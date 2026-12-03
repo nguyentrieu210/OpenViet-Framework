@@ -1,0 +1,26 @@
+# OpenVietERP
+
+An independent metadata-driven enterprise platform in Rust and React, inspired by Frappe Framework, ERPNext and Frappe HR.
+
+**Early development — not production ERP.** The initial slice defines typed document metadata, validates input and document lifecycle, serves read-only metadata, and renders it in a React Workbench. No production authentication, persistence, payroll or accounting is implemented.
+
+## Stack
+
+Rust / Axum / Tokio; React / TypeScript / Arco Design / Dockview / Vite. Planned infrastructure: PostgreSQL / SQLx, Valkey, Rauthy, S3, Wasmtime, Tauri, Flutter, OpenAPI, WebSocket and MCP. No Python backend or Tailwind.
+
+## Local development
+
+```sh
+cargo test --workspace
+cargo run -p ov-erp-server
+corepack pnpm install
+corepack pnpm dev
+```
+
+API: http://127.0.0.1:8080 ; Web: http://127.0.0.1:5173. Vite proxies /api. Both are loopback-only development services.
+
+## Architecture and contribution
+
+See [SPEC 001](specs/001-platform-architecture/spec.md), [scope](specs/README.md), [AGENTS.md](AGENTS.md) and [upstream references](docs/upstream.md).
+
+Public repository; licensing decision pending. No third-party ERP source has been copied into this initial baseline. Public visibility does not itself grant an open-source license.

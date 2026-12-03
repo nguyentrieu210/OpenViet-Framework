@@ -1,0 +1,10 @@
+{
+  "name": "openvieterp",
+  "private": true,
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "dev": "corepack pnpm --filter @openvieterp/web dev",
+    "build": "corepack pnpm --filter @openvieterp/web build",
+    "typecheck": "corepack pnpm --filter @openvieterp/web typecheck"
+  }
+}

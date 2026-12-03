@@ -1,0 +1,10 @@
+[package]
+name = "ov-erp-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ov-erp-framework = { path = "../framework" }
+axum.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
