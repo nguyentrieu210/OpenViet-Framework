@@ -1,6 +1,6 @@
 # Specification map
 
-The initial scope is organized into the following specification domains. SPEC 001 is the initial normative architecture; the remaining identifiers are reserved, not claims of implementation or completed specifications.
+The initial scope is organized into the following specification domains. SPEC 001 is the initial normative architecture and SPEC 021 describes the P0 development runtime. Identifiers 002–020 are reserved, not claims of implementation or completed specifications.
 
 | SPEC | Domain |
 | --- | --- |
@@ -24,3 +24,4 @@ The initial scope is organized into the following specification domains. SPEC 00
 | 018 | Frappe compatibility |
 | 019 | Plugin SDK and marketplace |
 | 020 | AI and MCP |
+| 021 | [P0 Enterprise runtime](021-p0-enterprise-runtime/spec.md) |

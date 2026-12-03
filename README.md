@@ -2,7 +2,7 @@
 
 An independent metadata-driven enterprise platform in Rust and React, inspired by Frappe Framework, ERPNext and Frappe HR.
 
-**Early development — not production ERP.** The initial slice defines typed document metadata, validates input and document lifecycle, serves read-only metadata, and renders it in a React Workbench. No production authentication, persistence, payroll or accounting is implemented.
+**Early development — not production ERP.** The initial slice defines typed document metadata, validates input and document lifecycle, serves read-only metadata, and renders it in a React Workbench. The P0 development runtime adds a PostgreSQL-backed approval service, Cedar policy, decimal money and versioned ZEN decisions, with an optional Temporal worker. No production identity, public write API, payroll or accounting is implemented. See [P0 runtime](docs/p0-runtime.md).
 
 ## Stack
 
