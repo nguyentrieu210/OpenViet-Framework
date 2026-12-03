@@ -1,6 +1,6 @@
 //! Durable workflow observes the authoritative database decision. No approval via untrusted signal.
 use super::{ApprovalStore, RequestKey};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use temporalio_client::{
     Client, ClientOptions, Connection, ConnectionOptions, Url, WorkflowIdConflictPolicy,
     WorkflowIdReusePolicy, WorkflowStartOptions,
@@ -23,7 +23,7 @@ pub struct ApprovalActivities {
 impl ApprovalActivities {
     #[activity]
     pub async fn status(
-        &self,
+        self: Arc<Self>,
         _ctx: ActivityContext,
         key: RequestKey,
     ) -> std::result::Result<String, ActivityError> {
@@ -35,6 +35,7 @@ impl ApprovalActivities {
 }
 
 #[workflow]
+#[derive(Default)]
 pub struct ApprovalWorkflow;
 
 #[workflow_methods]

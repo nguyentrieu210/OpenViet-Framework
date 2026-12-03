@@ -2,6 +2,15 @@
 
 Native dependencies: SQLx/PostgreSQL, rust_decimal, Cedar Policy, GoRules ZEN, optional Temporal Rust SDK. All rule and actor values are synthetic; the approval threshold is a demonstration, not a real business policy.
 
+## Build prerequisites
+
+The Temporal feature uses Protocol Buffers code generation. Install `protoc` and expose it on PATH or set `PROTOC` to its absolute executable path and `PROTOC_INCLUDE` to the matching include directory. The local Windows verification uses the official Protobuf v36.2 distribution. Keep tools and environment overrides outside Git.
+
+```sh
+cargo check --locked -p ov-erp-enterprise --all-features --all-targets
+cargo build --locked -p ov-erp-enterprise --features temporal --bin erp-p0-workflow
+```
+
 ## Local use (isolated database)
 Start the development PostgreSQL and Temporal services using deploy/dev/compose.yaml, providing POSTGRES_ADMIN_PASSWORD in the shell. In the dedicated database create a non-superuser NOBYPASSRLS login with a locally generated password and grant it CREATE on the openvieterp database (development migration owner). Set DATABASE_URL to that role, not postgres. No real secrets belong in Git. Production needs separate migration/operation roles and append-only audit grants.
 
