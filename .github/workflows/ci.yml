@@ -113,8 +113,8 @@ jobs:
         run: cargo build -p ovf-server --bin ovf-server && cargo build -p ovf-engine --bin ovf-cli
       - name: Install Playwright Chromium
         run: |
-          npm --prefix /tmp/pw-runner init -y
-          npm --prefix /tmp/pw-runner install @playwright/test@1.52.0
+          mkdir -p /tmp/pw-runner
+          (cd /tmp/pw-runner && npm init -y && npm install @playwright/test@latest)
           /tmp/pw-runner/node_modules/.bin/playwright install --with-deps chromium
           ln -s /tmp/pw-runner/node_modules e2e/node_modules
       - name: Run live Workbench E2E suite
