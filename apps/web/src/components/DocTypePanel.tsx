@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { Alert, Button, Spin, Tabs, Tag } from '@arco-design/web-react';
 import type { IDockviewPanelProps } from 'dockview-react';
 import { useWorkbench } from '../WorkbenchContext';
-import { panelIdForDocType } from '../registries';
+import type { MetadataRegistry } from '../registries';
 import type {
   AuditEntry,
   DocumentRecord,
@@ -13,13 +13,21 @@ import type {
   ValidationError,
   ValidationResponse,
 } from '../types';
+import {
+  ChildTableEditor,
+  childRowsToPayload,
+  createSampleChildRow,
+  type ChildRowValues,
+} from './ChildTableEditor';
+import { LinkInput } from './LinkInput';
 
 export interface DocTypePanelParams {
   app: string;
   name: string;
 }
 
-type FormValues = Record<string, string | boolean>;
+type FormFieldValue = string | boolean | ChildRowValues[];
+type FormValues = Record<string, FormFieldValue>;
 
 function newIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -31,7 +39,9 @@ function newIdempotencyKey(): string {
 function buildInitialValues(doc: RegisteredDocType): FormValues {
   const values: FormValues = {};
   for (const field of doc.fields) {
-    if (field.field_type === 'boolean') {
+    if (field.field_type === 'table') {
+      values[field.name] = [];
+    } else if (field.field_type === 'boolean') {
       values[field.name] = typeof field.default === 'boolean' ? field.default : false;
     } else if (field.default !== undefined && field.default !== null) {
       values[field.name] = String(field.default);
@@ -42,11 +52,38 @@ function buildInitialValues(doc: RegisteredDocType): FormValues {
   return values;
 }
 
-function recordToFormValues(doc: RegisteredDocType, record: DocumentRecord): FormValues {
+function recordToFormValues(
+  doc: RegisteredDocType,
+  record: DocumentRecord,
+  metadata: MetadataRegistry
+): FormValues {
   const values = buildInitialValues(doc);
   for (const field of doc.fields) {
     const raw = record.data[field.name];
-    if (field.field_type === 'boolean') {
+    if (field.field_type === 'table') {
+      const childDoc = field.child_doctype
+        ? metadata.resolveLinkTarget(doc.app, field.child_doctype)
+        : undefined;
+      if (Array.isArray(raw) && childDoc) {
+        values[field.name] = raw.map((item) => {
+          const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+          const row: ChildRowValues = {};
+          for (const col of childDoc.fields) {
+            const cell = obj[col.name];
+            if (col.field_type === 'boolean') {
+              row[col.name] = typeof cell === 'boolean' ? cell : false;
+            } else if (cell !== undefined && cell !== null) {
+              row[col.name] = String(cell);
+            } else {
+              row[col.name] = '';
+            }
+          }
+          return row;
+        });
+      } else {
+        values[field.name] = [];
+      }
+    } else if (field.field_type === 'boolean') {
       values[field.name] = typeof raw === 'boolean' ? raw : false;
     } else if (raw !== undefined && raw !== null) {
       values[field.name] = String(raw);
@@ -57,11 +94,18 @@ function recordToFormValues(doc: RegisteredDocType, record: DocumentRecord): For
   return values;
 }
 
-function buildSampleValues(doc: RegisteredDocType): FormValues {
+function buildSampleValues(doc: RegisteredDocType, metadata: MetadataRegistry): FormValues {
   const values = buildInitialValues(doc);
   for (const field of doc.fields) {
     if (field.read_only && values[field.name] !== '') continue;
     switch (field.field_type) {
+      case 'table': {
+        const childDoc = field.child_doctype
+          ? metadata.resolveLinkTarget(doc.app, field.child_doctype)
+          : undefined;
+        values[field.name] = childDoc ? [createSampleChildRow(childDoc)] : [];
+        break;
+      }
       case 'boolean':
         values[field.name] = typeof field.default === 'boolean' ? field.default : true;
         break;
@@ -95,10 +139,24 @@ function buildSampleValues(doc: RegisteredDocType): FormValues {
   return values;
 }
 
-function toPayload(doc: RegisteredDocType, values: FormValues): Record<string, unknown> {
+function toPayload(
+  doc: RegisteredDocType,
+  values: FormValues,
+  metadata: MetadataRegistry
+): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   for (const field of doc.fields) {
     const raw = values[field.name];
+    if (field.field_type === 'table') {
+      const childDoc = field.child_doctype
+        ? metadata.resolveLinkTarget(doc.app, field.child_doctype)
+        : undefined;
+      const rows = Array.isArray(raw) ? raw : [];
+      if (rows.length > 0 || field.required) {
+        payload[field.name] = childDoc ? childRowsToPayload(childDoc, rows) : rows;
+      }
+      continue;
+    }
     if (field.field_type === 'boolean') {
       payload[field.name] = Boolean(raw);
       continue;
@@ -152,7 +210,7 @@ function statusTagColor(status: DocumentState): string {
 
 export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   const { app, name } = props.params;
-  const { metadata, commands, health, authToken, principal, openSessionDialog } = useWorkbench();
+  const { metadata, health, authToken, principal, openSessionDialog } = useWorkbench();
   const baseId = useId();
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
 
@@ -179,7 +237,11 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   );
   const [busy, setBusy] = useState(false);
   const [validationErrors, setValidationErrors] = useState<ValidationError[]>([]);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; title: string; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'error';
+    title: string;
+    text: string;
+  } | null>(null);
   const [lastPayload, setLastPayload] = useState<Record<string, unknown> | null>(null);
 
   // Audit trail state
@@ -289,8 +351,10 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
   const listColumns = useMemo(() => {
     if (!doc) return [];
-    const marked = doc.fields.filter((f) => f.in_list_view);
-    return marked.length > 0 ? marked : doc.fields.slice(0, 3);
+    const marked = doc.fields.filter((f) => f.in_list_view && f.field_type !== 'table');
+    return marked.length > 0
+      ? marked
+      : doc.fields.filter((f) => f.field_type !== 'table').slice(0, 3);
   }, [doc]);
 
   const fieldErrorMap = useMemo(() => {
@@ -318,9 +382,12 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     });
   }
 
-  function updateField(fieldName: string, nextValue: string | boolean) {
+  function updateField(fieldName: string, nextValue: FormFieldValue, clearPath?: string) {
     setValues((prev) => ({ ...prev, [fieldName]: nextValue }));
-    setValidationErrors((prev) => prev.filter((e) => e.field !== fieldName));
+    const targetPath = clearPath ?? fieldName;
+    setValidationErrors((prev) =>
+      prev.filter((e) => e.field !== targetPath && e.field !== fieldName)
+    );
   }
 
   function startNewDraft() {
@@ -337,7 +404,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   function openExistingRecord(record: DocumentRecord) {
     if (!doc) return;
     setActiveRecord(record);
-    setValues(recordToFormValues(doc, record));
+    setValues(recordToFormValues(doc, record, metadata));
     setValidationErrors([]);
     setFeedback(null);
     setActiveTab('form');
@@ -345,7 +412,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
   async function handleStatelessValidate() {
     if (!doc || busy) return;
-    const payload = toPayload(doc, values);
+    const payload = toPayload(doc, values, metadata);
     setLastPayload(payload);
     setBusy(true);
     setFeedback(null);
@@ -389,7 +456,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       return;
     }
 
-    const payload = toPayload(doc, values);
+    const payload = toPayload(doc, values, metadata);
     setLastPayload(payload);
     setBusy(true);
     setFeedback(null);
@@ -429,12 +496,12 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
       const saved = body as DocumentRecord;
       setActiveRecord(saved);
-      setValues(recordToFormValues(doc, saved));
+      setValues(recordToFormValues(doc, saved, metadata));
       setIdempotencyKey(newIdempotencyKey());
       setFeedback({
         type: 'success',
         title: activeRecord ? 'Đã cập nhật bản nháp' : 'Đã tạo chứng từ mới',
-        text: `ID ${saved.id} · trạng thái ${saved.status} · v${saved.version}.`,
+        text: `${saved.doc_no ? `${saved.doc_no} · ` : ''}ID ${saved.id} · trạng thái ${saved.status} · v${saved.version}.`,
       });
       void fetchList();
     } catch (err) {
@@ -469,11 +536,11 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       }
       const updated = body as DocumentRecord;
       setActiveRecord(updated);
-      setValues(recordToFormValues(doc, updated));
+      setValues(recordToFormValues(doc, updated, metadata));
       setFeedback({
         type: 'success',
         title: action === 'submit' ? 'Đã Submit chứng từ' : 'Đã hủy (Cancel) chứng từ',
-        text: `ID ${updated.id} · trạng thái ${updated.status} · v${updated.version}.`,
+        text: `${updated.doc_no ? `${updated.doc_no} · ` : ''}ID ${updated.id} · trạng thái ${updated.status} · v${updated.version}.`,
       });
       void fetchList();
     } catch (err) {
@@ -501,6 +568,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
   const headingId = `${baseId}-heading`;
   const isFormLocked = Boolean(activeRecord && activeRecord.status !== 'draft');
+  const showDocNoColumn = Boolean(doc.naming_series);
 
   return (
     <div className="panel">
@@ -516,6 +584,11 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             <Tag color={doc.is_submittable ? 'arcoblue' : 'green'} size="small">
               {doc.is_submittable ? 'Submittable (Draft → Submitted → Cancelled)' : 'Standard'}
             </Tag>
+            {doc.naming_series && (
+              <Tag color="purple" size="small">
+                Series: {doc.naming_series}
+              </Tag>
+            )}
           </div>
           {doc.description && <p className="panel-subtitle">{doc.description}</p>}
         </div>
@@ -551,7 +624,10 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
       <Tabs activeTab={activeTab} onChange={setActiveTab} type="line">
         {canUseDocs && (
-          <Tabs.TabPane key="list" title={`Danh sách${listResult ? ` (${listResult.total})` : ''}`}>
+          <Tabs.TabPane
+            key="list"
+            title={`Danh sách${listResult ? ` (${listResult.total})` : ''}`}
+          >
             <div className="list-toolbar">
               <div className="list-filters">
                 <label htmlFor={`${baseId}-status`} className="field-label">
@@ -593,6 +669,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                   </caption>
                   <thead>
                     <tr>
+                      {showDocNoColumn && <th scope="col">Số chứng từ</th>}
                       {listColumns.map((col) => (
                         <th key={col.name} scope="col">
                           {col.label}
@@ -607,7 +684,10 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                   <tbody>
                     {!listResult || listResult.items.length === 0 ? (
                       <tr>
-                        <td colSpan={listColumns.length + 4} className="table-empty-cell">
+                        <td
+                          colSpan={listColumns.length + (showDocNoColumn ? 5 : 4)}
+                          className="table-empty-cell"
+                        >
                           Chưa có bản ghi nào. Nhấn &ldquo;+ Tạo {doc.label}&rdquo; để khởi tạo bản
                           nháp đầu tiên.
                         </td>
@@ -615,6 +695,11 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                     ) : (
                       listResult.items.map((row) => (
                         <tr key={row.id}>
+                          {showDocNoColumn && (
+                            <td>
+                              <code>{row.doc_no ?? '—'}</code>
+                            </td>
+                          )}
                           {listColumns.map((col) => {
                             const val = row.data[col.name];
                             const formatted =
@@ -655,11 +740,20 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
         <Tabs.TabPane
           key="form"
-          title={activeRecord ? `Bản ghi v${activeRecord.version}` : 'Biểu mẫu & Kiểm định'}
+          title={
+            activeRecord
+              ? `${activeRecord.doc_no ?? 'Bản ghi'} · v${activeRecord.version}`
+              : 'Biểu mẫu & Kiểm định'
+          }
         >
           {activeRecord && (
             <div className="record-banner">
               <div className="record-banner-meta">
+                {activeRecord.doc_no && (
+                  <Tag color="purple">
+                    <strong>{activeRecord.doc_no}</strong>
+                  </Tag>
+                )}
                 <Tag color={statusTagColor(activeRecord.status)}>{activeRecord.status}</Tag>
                 <code>{activeRecord.id}</code>
                 <span className="mono-muted">
@@ -749,10 +843,60 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                     const hasError = errors.length > 0;
                     const value = values[field.name];
                     const locked = isFormLocked || field.read_only;
-                    const linkedTarget =
-                      field.field_type === 'link' && field.target_doctype
-                        ? metadata.resolveLinkTarget(doc.app, field.target_doctype)
+
+                    if (field.field_type === 'table') {
+                      const childDoc = field.child_doctype
+                        ? metadata.resolveLinkTarget(doc.app, field.child_doctype)
                         : undefined;
+                      const rows = Array.isArray(value) ? value : [];
+                      return (
+                        <div key={field.name} className="field-group">
+                          <div className="field-label-row">
+                            <span className="field-label">
+                              {field.label}
+                              {field.required && (
+                                <span className="required-mark" aria-hidden="true">
+                                  {' '}
+                                  *
+                                </span>
+                              )}
+                            </span>
+                            <span className="field-type-badge">
+                              table ({field.child_doctype})
+                            </span>
+                          </div>
+                          {field.description && (
+                            <p id={descId} className="field-hint">
+                              {field.description}
+                            </p>
+                          )}
+                          {childDoc ? (
+                            <ChildTableEditor
+                              baseId={baseId}
+                              parentApp={doc.app}
+                              field={field}
+                              childDoc={childDoc}
+                              rows={rows}
+                              locked={locked}
+                              fieldErrorMap={fieldErrorMap}
+                              onChange={(nextRows, clearedPath) =>
+                                updateField(field.name, nextRows, clearedPath)
+                              }
+                            />
+                          ) : (
+                            <Alert
+                              type="warning"
+                              content={`Không tìm thấy child DocType: ${field.child_doctype}`}
+                            />
+                          )}
+                          {hasError && (
+                            <p id={errorId} className="field-error">
+                              {errors.map((err) => err.message).join('; ')}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    }
 
                     if (field.field_type === 'boolean') {
                       return (
@@ -792,6 +936,11 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                       );
                     }
 
+                    const linkedTarget =
+                      field.field_type === 'link' && field.target_doctype
+                        ? metadata.resolveLinkTarget(doc.app, field.target_doctype)
+                        : undefined;
+
                     return (
                       <div key={field.name} className="field-group">
                         <div className="field-label-row">
@@ -807,6 +956,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                           <span className="field-type-badge">
                             {field.field_type}
                             {field.scale !== undefined ? `(${field.scale})` : ''}
+                            {field.unique ? ' · unique' : ''}
                             {field.read_only ? ' · chỉ đọc' : ''}
                           </span>
                         </div>
@@ -850,37 +1000,18 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                             ))}
                           </select>
                         ) : field.field_type === 'link' ? (
-                          <div className="link-control-row">
-                            <input
-                              id={inputId}
-                              name={field.name}
-                              type="text"
-                              className={hasError ? 'control is-invalid' : 'control'}
-                              required={field.required}
-                              readOnly={locked}
-                              autoCorrect="off"
-                              autoCapitalize="none"
-                              spellCheck={false}
-                              aria-invalid={hasError || undefined}
-                              aria-describedby={describedBy}
-                              placeholder={`Mã ${field.target_doctype ?? ''}`}
-                              value={typeof value === 'string' ? value : ''}
-                              onChange={(ev) => updateField(field.name, ev.target.value)}
-                            />
-                            {linkedTarget && (
-                              <button
-                                type="button"
-                                className="link-jump-btn"
-                                onClick={() =>
-                                  commands.execute(
-                                    panelIdForDocType(linkedTarget.app, linkedTarget.name)
-                                  )
-                                }
-                              >
-                                Mở {linkedTarget.label}
-                              </button>
-                            )}
-                          </div>
+                          <LinkInput
+                            id={inputId}
+                            name={field.name}
+                            value={typeof value === 'string' ? value : ''}
+                            targetDoc={linkedTarget}
+                            targetName={field.target_doctype}
+                            required={field.required}
+                            readOnly={locked}
+                            hasError={hasError}
+                            describedBy={describedBy}
+                            onChange={(next) => updateField(field.name, next)}
+                          />
                         ) : field.field_type === 'date' ? (
                           <input
                             id={inputId}
@@ -982,7 +1113,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                   <Button
                     htmlType="button"
                     onClick={() => {
-                      setValues(buildSampleValues(doc));
+                      setValues(buildSampleValues(doc, metadata));
                       setValidationErrors([]);
                       setFeedback(null);
                     }}
@@ -993,7 +1124,9 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                     htmlType="button"
                     onClick={() => {
                       setValues(
-                        activeRecord ? recordToFormValues(doc, activeRecord) : buildInitialValues(doc)
+                        activeRecord
+                          ? recordToFormValues(doc, activeRecord, metadata)
+                          : buildInitialValues(doc)
                       );
                       setValidationErrors([]);
                       setFeedback(null);
@@ -1064,7 +1197,9 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
           <div className="schema-table-wrap">
             <table className="schema-table">
               <caption>
-                Định nghĩa trường của {doc.app}.{doc.name} (phiên bản {doc.version})
+                Định nghĩa trường của {doc.app}.{doc.name} (phiên bản {doc.version}
+                {doc.naming_series ? ` · series ${doc.naming_series}` : ''}
+                {doc.title_field ? ` · title_field=${doc.title_field}` : ''})
               </caption>
               <thead>
                 <tr>
@@ -1079,10 +1214,12 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
               <tbody>
                 {doc.fields.map((f) => {
                   const notes: string[] = [];
+                  if (f.unique) notes.push('unique');
                   if (f.read_only) notes.push('read_only');
                   if (f.in_list_view) notes.push('in_list_view');
                   if (f.scale !== undefined) notes.push(`scale=${f.scale}`);
                   if (f.target_doctype) notes.push(`link→${f.target_doctype}`);
+                  if (f.child_doctype) notes.push(`table→${f.child_doctype}`);
                   if (f.options && f.options.length > 0) {
                     notes.push(`options=[${f.options.join(', ')}]`);
                   }

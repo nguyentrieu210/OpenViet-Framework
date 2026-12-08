@@ -203,6 +203,7 @@ export function App() {
       run: openOverview,
     });
     for (const doc of doctypes) {
+      if (doc.is_child) continue;
       const appInfo = apps.find((a) => a.id === doc.app);
       reg.register({
         id: panelIdForDocType(doc.app, doc.name),
@@ -325,7 +326,10 @@ export function App() {
     const needle = normalizeSearchText(sidebarQuery);
     return apps
       .map((app) => {
-        const docs = metadata.getDocTypesByApp(app.id).filter((doc) => {
+        const docs = metadata
+          .getDocTypesByApp(app.id)
+          .filter((doc) => !doc.is_child)
+          .filter((doc) => {
           if (!needle) return true;
           const hay = normalizeSearchText(`${app.label} ${app.id} ${doc.label} ${doc.name}`);
           return hay.includes(needle);

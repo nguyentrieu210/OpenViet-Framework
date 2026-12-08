@@ -789,6 +789,52 @@ textarea.control {
   gap: 12px;
 }
 
+.child-table-wrap {
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: #ffffff;
+  padding: 8px;
+}
+
+.child-table th,
+.child-table td {
+  padding: 6px;
+}
+
+.child-col-idx {
+  width: 36px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.child-cell-control {
+  min-height: 32px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.child-row-remove {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: #fff5f5;
+  color: var(--danger);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.child-row-remove:hover {
+  background: #fee2e2;
+}
+
+.child-table-footer {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-start;
+}
+
 .statusbar {
   min-height: 24px;
   padding: 3px 14px;

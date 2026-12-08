@@ -6,7 +6,8 @@ export type FieldType =
   | 'boolean'
   | 'date'
   | 'select'
-  | 'link';
+  | 'link'
+  | 'table';
 
 export type DocumentState = 'draft' | 'submitted' | 'cancelled';
 
@@ -19,9 +20,11 @@ export interface FieldMetadata {
   default?: unknown;
   read_only: boolean;
   in_list_view: boolean;
+  unique: boolean;
   section?: string;
   options?: string[];
   target_doctype?: string;
+  child_doctype?: string;
   scale?: number;
 }
 
@@ -31,6 +34,9 @@ export interface DocTypeMetadata {
   version: number;
   description?: string;
   is_submittable: boolean;
+  is_child: boolean;
+  naming_series?: string;
+  title_field?: string;
   fields: FieldMetadata[];
 }
 
@@ -66,6 +72,7 @@ export interface PrincipalInfo {
 export interface DocumentRecord {
   tenant_id: string;
   id: string;
+  doc_no?: string;
   app: string;
   doctype: string;
   doctype_version: number;
@@ -79,6 +86,13 @@ export interface DocumentRecord {
   updated_at: string;
   submitted_at?: string;
   cancelled_at?: string;
+}
+
+export interface LinkOption {
+  id: string;
+  value: string;
+  label: string;
+  status: DocumentState;
 }
 
 export interface ListResult {

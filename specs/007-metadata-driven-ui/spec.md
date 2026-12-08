@@ -15,7 +15,9 @@ Metadata-driven views generate DocType inspection and form experiences directly 
   - `boolean`: checkbox control
   - `date`: native ISO date input (`YYYY-MM-DD`)
   - `select`: single-select dropdown populated strictly from metadata `options`
-  - `link`: reference text input annotated with its `target_doctype` (and quick jump to open the linked DocType when registered)
+  - `link`: reference text input annotated with its `target_doctype`, backed by `/api/docs/{app}/{doctype}/lookup` suggestions when authenticated (via `<datalist>`) and quick jump to open the linked DocType when registered
+  - `table`: editable child-table grid generated from the referenced `child_doctype` fields, supporting row add/remove, indexed row-level validation error highlighting, and read-only locking when the parent record is submitted or cancelled
+- Child DocTypes (`is_child == true`) are embedded within parent forms rather than opened as standalone document entries in primary navigation.
 - Fields honor `section` grouping (rendered in declaration order), `description` helper text, `default` initial values, `read_only`, and `required` indicators.
 - DocType views also expose a read-only schema/metadata summary (app, version, lifecycle mode `submittable` vs standard, field types, and constraints).
 

@@ -1,8 +1,8 @@
 use crate::error::{EngineError, Result};
 use crate::model::{AuditEntry, DocumentRecord, ListQuery, ListResult, OutboxEvent};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
-use ovf_core::DocumentState;
+use chrono::{DateTime, Datelike, Utc};
+use ovf_core::{render_naming_series, DocumentState};
 use serde_json::{json, Value};
 use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Transaction};
 use std::collections::BTreeMap;
@@ -14,6 +14,8 @@ pub struct CreateDocumentParams {
     pub app: String,
     pub doctype: String,
     pub doctype_version: u32,
+    pub naming_series: Option<String>,
+    pub unique_values: Vec<(String, String)>,
     pub data: Value,
     pub actor_id: String,
     pub idempotency_key: Option<String>,
@@ -26,6 +28,7 @@ pub struct UpdateDocumentParams {
     pub id: Uuid,
     pub doctype_version: u32,
     pub expected_version: i64,
+    pub unique_values: Vec<(String, String)>,
     pub data: Value,
     pub actor_id: String,
 }
@@ -49,6 +52,14 @@ pub trait DocumentStore: Send + Sync {
         doctype: &str,
         query: ListQuery,
     ) -> Result<ListResult>;
+    async fn search(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        query_text: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<DocumentRecord>>;
     async fn read(
         &self,
         tenant_id: Uuid,
@@ -89,6 +100,7 @@ fn parse_state(raw: &str) -> Result<DocumentState> {
 struct PgDocumentRow {
     tenant_id: Uuid,
     id: Uuid,
+    doc_no: Option<String>,
     app: String,
     doctype: String,
     doctype_version: i32,
@@ -113,6 +125,7 @@ impl TryFrom<PgDocumentRow> for DocumentRecord {
         Ok(Self {
             tenant_id: row.tenant_id,
             id: row.id,
+            doc_no: row.doc_no,
             app: row.app,
             doctype: row.doctype,
             doctype_version,
@@ -191,6 +204,62 @@ impl PgDocumentStore {
         Ok(tx)
     }
 
+    async fn allocate_doc_no(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        pattern: &str,
+    ) -> Result<String> {
+        let now = Utc::now();
+        let (series_key, _) = render_naming_series(pattern, now.year(), now.month(), 1)
+            .map_err(EngineError::Internal)?;
+        let seq: i64 = sqlx::query_scalar(
+            "INSERT INTO ovf.naming_counter (tenant_id, series_key, current_value)
+             VALUES ($1, $2, 1)
+             ON CONFLICT (tenant_id, series_key)
+             DO UPDATE SET current_value = ovf.naming_counter.current_value + 1
+             RETURNING current_value",
+        )
+        .bind(tenant_id)
+        .bind(&series_key)
+        .fetch_one(&mut **tx)
+        .await?;
+        let (_, formatted) = render_naming_series(pattern, now.year(), now.month(), seq)
+            .map_err(EngineError::Internal)?;
+        Ok(formatted)
+    }
+
+    async fn reserve_uniques(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        document_id: Uuid,
+        unique_values: &[(String, String)],
+    ) -> Result<()> {
+        for (field_name, field_value) in unique_values {
+            let affected = sqlx::query(
+                "INSERT INTO ovf.document_unique (tenant_id, app, doctype, field_name, field_value, document_id)
+                 VALUES ($1, $2, $3, $4, $5, $6)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(tenant_id)
+            .bind(app)
+            .bind(doctype)
+            .bind(field_name)
+            .bind(field_value)
+            .bind(document_id)
+            .execute(&mut **tx)
+            .await?
+            .rows_affected();
+            if affected == 0 {
+                return Err(EngineError::Conflict(format!(
+                    "duplicate value '{field_value}' for unique field '{field_name}'"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     async fn fetch_doc(
         tx: &mut Transaction<'_, Postgres>,
         tenant_id: Uuid,
@@ -200,10 +269,10 @@ impl PgDocumentStore {
         for_update: bool,
     ) -> Result<DocumentRecord> {
         let sql = if for_update {
-            "SELECT tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
+            "SELECT tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
              FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4 FOR UPDATE"
         } else {
-            "SELECT tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
+            "SELECT tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
              FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4"
         };
         let row: Option<PgDocumentRow> = sqlx::query_as(sql)
@@ -242,6 +311,7 @@ impl PgDocumentStore {
         let payload = json!({
             "tenant_id": doc.tenant_id,
             "document_id": doc.id,
+            "doc_no": doc.doc_no,
             "app": doc.app,
             "doctype": doc.doctype,
             "doctype_version": doc.doctype_version,
@@ -291,7 +361,7 @@ impl DocumentStore for PgDocumentStore {
         .await?;
 
         let rows: Vec<PgDocumentRow> = sqlx::query_as(
-            "SELECT tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
+            "SELECT tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
              FROM ovf.document
              WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND ($4::text IS NULL OR status=$4)
              ORDER BY updated_at DESC, id DESC
@@ -320,6 +390,38 @@ impl DocumentStore for PgDocumentStore {
         })
     }
 
+    async fn search(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        query_text: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<DocumentRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let pattern = query_text
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(|q| format!("%{}%", q.replace('%', "\\%").replace('_', "\\_")));
+        let rows: Vec<PgDocumentRow> = sqlx::query_as(
+            "SELECT tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
+             FROM ovf.document
+             WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND status <> 'cancelled'
+               AND ($4::text IS NULL OR coalesce(doc_no, '') ILIKE $4 ESCAPE '\\' OR data::text ILIKE $4 ESCAPE '\\')
+             ORDER BY updated_at DESC, id DESC
+             LIMIT $5",
+        )
+        .bind(tenant_id)
+        .bind(app)
+        .bind(doctype)
+        .bind(pattern)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        rows.into_iter().map(DocumentRecord::try_from).collect()
+    }
+
     async fn read(
         &self,
         tenant_id: Uuid,
@@ -338,7 +440,7 @@ impl DocumentStore for PgDocumentStore {
 
         if let Some(ref key) = params.idempotency_key {
             let existing: Option<PgDocumentRow> = sqlx::query_as(
-                "SELECT tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
+                "SELECT tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
                  FROM ovf.document
                  WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4
                  FOR UPDATE",
@@ -361,18 +463,24 @@ impl DocumentStore for PgDocumentStore {
             }
         }
 
+        let doc_no = match &params.naming_series {
+            Some(pattern) => Some(Self::allocate_doc_no(&mut tx, params.tenant_id, pattern).await?),
+            None => None,
+        };
+
         let new_id = Uuid::new_v4();
         let doctype_version = i32::try_from(params.doctype_version)
             .map_err(|_| EngineError::BadRequest("invalid doctype_version".into()))?;
 
         let inserted: Option<PgDocumentRow> = sqlx::query_as(
-            "INSERT INTO ovf.document (tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by)
-             VALUES ($1, $2, $3, $4, $5, $6, 'draft', 1, $7, $8, $8)
+            "INSERT INTO ovf.document (tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft', 1, $8, $9, $9)
              ON CONFLICT DO NOTHING
-             RETURNING tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
+             RETURNING tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
         )
         .bind(params.tenant_id)
         .bind(new_id)
+        .bind(&doc_no)
         .bind(&params.app)
         .bind(&params.doctype)
         .bind(doctype_version)
@@ -385,6 +493,15 @@ impl DocumentStore for PgDocumentStore {
         let doc = match inserted {
             Some(row) => {
                 let doc = DocumentRecord::try_from(row)?;
+                Self::reserve_uniques(
+                    &mut tx,
+                    params.tenant_id,
+                    &params.app,
+                    &params.doctype,
+                    doc.id,
+                    &params.unique_values,
+                )
+                .await?;
                 Self::append_audit_and_outbox(
                     &mut tx,
                     &doc,
@@ -396,12 +513,11 @@ impl DocumentStore for PgDocumentStore {
                 doc
             }
             None => {
-                // Concurrent idempotency insert race: re-read and compare payload.
                 let Some(ref key) = params.idempotency_key else {
                     return Err(EngineError::Conflict("document insert conflict".into()));
                 };
                 let existing: PgDocumentRow = sqlx::query_as(
-                    "SELECT tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
+                    "SELECT tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
                      FROM ovf.document
                      WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4",
                 )
@@ -452,11 +568,27 @@ impl DocumentStore for PgDocumentStore {
         let doctype_version = i32::try_from(params.doctype_version)
             .map_err(|_| EngineError::BadRequest("invalid doctype_version".into()))?;
 
+        sqlx::query("DELETE FROM ovf.document_unique WHERE tenant_id=$1 AND document_id=$2")
+            .bind(params.tenant_id)
+            .bind(params.id)
+            .execute(&mut *tx)
+            .await?;
+
+        Self::reserve_uniques(
+            &mut tx,
+            params.tenant_id,
+            &params.app,
+            &params.doctype,
+            params.id,
+            &params.unique_values,
+        )
+        .await?;
+
         let updated: PgDocumentRow = sqlx::query_as(
             "UPDATE ovf.document
              SET data=$5, doctype_version=$6, version=version+1, updated_by=$7, updated_at=now()
              WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
-             RETURNING tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
+             RETURNING tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
         )
         .bind(params.tenant_id)
         .bind(&params.app)
@@ -512,7 +644,7 @@ impl DocumentStore for PgDocumentStore {
                 "UPDATE ovf.document
                  SET status='submitted', version=version+1, updated_by=$5, updated_at=now(), submitted_at=now()
                  WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
-                 RETURNING tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
+                 RETURNING tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
                 "submit",
                 "document.submitted",
             ),
@@ -520,7 +652,7 @@ impl DocumentStore for PgDocumentStore {
                 "UPDATE ovf.document
                  SET status='cancelled', version=version+1, updated_by=$5, updated_at=now(), cancelled_at=now()
                  WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
-                 RETURNING tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
+                 RETURNING tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
                 "cancel",
                 "document.cancelled",
             ),
@@ -540,6 +672,14 @@ impl DocumentStore for PgDocumentStore {
             .fetch_one(&mut *tx)
             .await?;
 
+        if params.target_state == DocumentState::Cancelled {
+            sqlx::query("DELETE FROM ovf.document_unique WHERE tenant_id=$1 AND document_id=$2")
+                .bind(params.tenant_id)
+                .bind(params.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+
         let doc = DocumentRecord::try_from(updated)?;
         Self::append_audit_and_outbox(&mut tx, &doc, &params.actor_id, action, event_type).await?;
         tx.commit().await?;
@@ -554,7 +694,6 @@ impl DocumentStore for PgDocumentStore {
         id: Uuid,
     ) -> Result<Vec<AuditEntry>> {
         let mut tx = self.scoped(tenant_id).await?;
-        // Ensure document exists in this tenant and matches (app, doctype).
         let _ = Self::fetch_doc(&mut tx, tenant_id, app, doctype, id, false).await?;
 
         let rows: Vec<PgAuditRow> = sqlx::query_as(
@@ -578,6 +717,8 @@ impl DocumentStore for PgDocumentStore {
 struct MemoryState {
     docs: BTreeMap<(Uuid, Uuid), DocumentRecord>,
     idempotency: BTreeMap<(Uuid, String, String, String), Uuid>,
+    counters: BTreeMap<(Uuid, String), i64>,
+    uniques: BTreeMap<(Uuid, String, String, String, String), Uuid>,
     audits: BTreeMap<(Uuid, Uuid), Vec<AuditEntry>>,
     outbox: Vec<OutboxEvent>,
 }
@@ -637,6 +778,51 @@ impl DocumentStore for MemoryDocumentStore {
         })
     }
 
+    async fn search(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        query_text: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<DocumentRecord>> {
+        let guard = self.state.read().await;
+        let needle = query_text
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(str::to_lowercase);
+        let mut matches: Vec<DocumentRecord> = guard
+            .docs
+            .values()
+            .filter(|d| {
+                if d.tenant_id != tenant_id
+                    || d.app != app
+                    || d.doctype != doctype
+                    || d.status == DocumentState::Cancelled
+                {
+                    return false;
+                }
+                let Some(ref q) = needle else {
+                    return true;
+                };
+                if d.doc_no
+                    .as_deref()
+                    .is_some_and(|no| no.to_lowercase().contains(q))
+                {
+                    return true;
+                }
+                if d.id.to_string().to_lowercase().contains(q) {
+                    return true;
+                }
+                d.data.to_string().to_lowercase().contains(q)
+            })
+            .cloned()
+            .collect();
+        matches.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| b.id.cmp(&a.id)));
+        matches.truncate(usize::try_from(limit).unwrap_or(20));
+        Ok(matches)
+    }
+
     async fn read(
         &self,
         tenant_id: Uuid,
@@ -676,11 +862,46 @@ impl DocumentStore for MemoryDocumentStore {
             }
         }
 
+        // Check unique constraints before allocating counter or mutating state
+        for (field_name, field_value) in &params.unique_values {
+            let ukey = (
+                params.tenant_id,
+                params.app.clone(),
+                params.doctype.clone(),
+                field_name.clone(),
+                field_value.clone(),
+            );
+            if guard.uniques.contains_key(&ukey) {
+                return Err(EngineError::Conflict(format!(
+                    "duplicate value '{field_value}' for unique field '{field_name}'"
+                )));
+            }
+        }
+
         let now = Utc::now();
+        let doc_no = match &params.naming_series {
+            Some(pattern) => {
+                let (series_key, _) =
+                    render_naming_series(pattern, now.year(), now.month(), 1)
+                        .map_err(EngineError::Internal)?;
+                let entry = guard
+                    .counters
+                    .entry((params.tenant_id, series_key))
+                    .or_insert(0);
+                *entry += 1;
+                let (_, formatted) =
+                    render_naming_series(pattern, now.year(), now.month(), *entry)
+                        .map_err(EngineError::Internal)?;
+                Some(formatted)
+            }
+            None => None,
+        };
+
         let id = Uuid::new_v4();
         let record = DocumentRecord {
             tenant_id: params.tenant_id,
             id,
+            doc_no,
             app: params.app.clone(),
             doctype: params.doctype.clone(),
             doctype_version: params.doctype_version,
@@ -696,6 +917,19 @@ impl DocumentStore for MemoryDocumentStore {
             cancelled_at: None,
         };
 
+        for (field_name, field_value) in params.unique_values {
+            guard.uniques.insert(
+                (
+                    params.tenant_id,
+                    params.app.clone(),
+                    params.doctype.clone(),
+                    field_name,
+                    field_value,
+                ),
+                id,
+            );
+        }
+
         if let Some(ref key) = params.idempotency_key {
             guard.idempotency.insert(
                 (
@@ -708,15 +942,19 @@ impl DocumentStore for MemoryDocumentStore {
             );
         }
         guard.docs.insert((params.tenant_id, id), record.clone());
-        guard.audits.entry((params.tenant_id, id)).or_default().push(AuditEntry {
-            tenant_id: params.tenant_id,
-            document_id: id,
-            version: 1,
-            actor_id: params.actor_id.clone(),
-            action: "create".into(),
-            data_snapshot: params.data,
-            created_at: now,
-        });
+        guard
+            .audits
+            .entry((params.tenant_id, id))
+            .or_default()
+            .push(AuditEntry {
+                tenant_id: params.tenant_id,
+                document_id: id,
+                version: 1,
+                actor_id: params.actor_id.clone(),
+                action: "create".into(),
+                data_snapshot: params.data,
+                created_at: now,
+            });
         guard.outbox.push(OutboxEvent {
             tenant_id: params.tenant_id,
             id: Uuid::new_v4(),
@@ -728,6 +966,7 @@ impl DocumentStore for MemoryDocumentStore {
             payload: json!({
                 "tenant_id": record.tenant_id,
                 "document_id": record.id,
+                "doc_no": record.doc_no,
                 "app": record.app,
                 "doctype": record.doctype,
                 "version": 1,
@@ -743,7 +982,7 @@ impl DocumentStore for MemoryDocumentStore {
 
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
-        let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)) else {
+        let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
             return Err(EngineError::NotFound);
         };
         if existing.app != params.app || existing.doctype != params.doctype {
@@ -761,8 +1000,43 @@ impl DocumentStore for MemoryDocumentStore {
             )));
         }
 
+        // Check unique conflicts against OTHER documents before mutating
+        for (field_name, field_value) in &params.unique_values {
+            let ukey = (
+                params.tenant_id,
+                params.app.clone(),
+                params.doctype.clone(),
+                field_name.clone(),
+                field_value.clone(),
+            );
+            if let Some(&owner) = guard.uniques.get(&ukey) {
+                if owner != params.id {
+                    return Err(EngineError::Conflict(format!(
+                        "duplicate value '{field_value}' for unique field '{field_name}'"
+                    )));
+                }
+            }
+        }
+
+        // Replace unique reservations for this document
+        guard
+            .uniques
+            .retain(|(tid, _, _, _, _), doc_id| !(*tid == params.tenant_id && *doc_id == params.id));
+        for (field_name, field_value) in params.unique_values {
+            guard.uniques.insert(
+                (
+                    params.tenant_id,
+                    params.app.clone(),
+                    params.doctype.clone(),
+                    field_name,
+                    field_value,
+                ),
+                params.id,
+            );
+        }
+
         let now = Utc::now();
-        let mut updated = existing.clone();
+        let mut updated = existing;
         updated.data = params.data.clone();
         updated.doctype_version = params.doctype_version;
         updated.version += 1;
@@ -796,6 +1070,7 @@ impl DocumentStore for MemoryDocumentStore {
             payload: json!({
                 "tenant_id": updated.tenant_id,
                 "document_id": updated.id,
+                "doc_no": updated.doc_no,
                 "version": updated.version,
                 "status": "draft",
                 "actor_id": params.actor_id,
@@ -809,7 +1084,7 @@ impl DocumentStore for MemoryDocumentStore {
 
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
-        let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)) else {
+        let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
             return Err(EngineError::NotFound);
         };
         if existing.app != params.app || existing.doctype != params.doctype {
@@ -829,7 +1104,7 @@ impl DocumentStore for MemoryDocumentStore {
         }
 
         let now = Utc::now();
-        let mut updated = existing.clone();
+        let mut updated = existing;
         updated.status = params.target_state;
         updated.version += 1;
         updated.updated_by = params.actor_id.clone();
@@ -841,6 +1116,9 @@ impl DocumentStore for MemoryDocumentStore {
             }
             DocumentState::Cancelled => {
                 updated.cancelled_at = Some(now);
+                guard.uniques.retain(|(tid, _, _, _, _), doc_id| {
+                    !(*tid == params.tenant_id && *doc_id == params.id)
+                });
                 ("cancel", "document.cancelled")
             }
             DocumentState::Draft => {
@@ -877,6 +1155,7 @@ impl DocumentStore for MemoryDocumentStore {
             payload: json!({
                 "tenant_id": updated.tenant_id,
                 "document_id": updated.id,
+                "doc_no": updated.doc_no,
                 "version": updated.version,
                 "status": state_to_str(updated.status),
                 "actor_id": params.actor_id,

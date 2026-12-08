@@ -16,7 +16,10 @@
 
 ## DocType and field metadata
 
-- A `DocType` declares `name`, `label`, `version`, optional `description`, `is_submittable` (default `false`), and an ordered list of `Field` definitions.
+- A `DocType` declares `name`, `label`, `version`, optional `description`, `is_submittable` (default `false`), `is_child` (default `false`), optional `naming_series`, optional `title_field`, and an ordered list of `Field` definitions.
+- Child DocTypes (`is_child == true`) cannot be submittable, cannot declare `naming_series`, and cannot contain nested `table` fields.
+- `naming_series`, when set, follows `<PREFIX><optional .YYYY. / .MM.>.<3..8 # digits>` (for example `EXP-.YYYY.-.####`) and is validated at registration.
+- `title_field`, when set, must reference a declared non-table field of the same DocType.
 - Supported `FieldType` variants:
   - `text`: single-line string.
   - `textarea`: multi-line string.
@@ -26,7 +29,8 @@
   - `date`: strict ISO-8601 calendar date (`YYYY-MM-DD`), validated against real calendar month/day/leap-year rules.
   - `select`: string constrained to a non-empty list of unique non-empty `options`.
   - `link`: non-empty identifier string referencing `target_doctype` (`"DocType"` in the same app or `"app.DocType"` in the same app or a declared dependency).
-- Optional field metadata (`description`, `default`, `read_only`, `in_list_view`, `section`) informs UI rendering and metadata inspection without relaxing server validation. If `default` is supplied, it must satisfy the field's type constraints.
+  - `table`: ordered JSON array of child row objects referencing `child_doctype` (a registered DocType with `is_child == true`). Row errors report indexed field paths such as `items[0].amount_vnd`.
+- Optional field metadata (`description`, `default`, `read_only`, `in_list_view`, `unique`, `section`) informs UI rendering, uniqueness enforcement, and metadata inspection without relaxing server validation. `unique` is allowed only on scalar fields (`text`, `integer`, `date`, `link`). If `default` is supplied, it must satisfy the field's type constraints.
 
 ## Validation and lifecycle
 

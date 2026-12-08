@@ -165,7 +165,7 @@ async fn validate_document(
         );
     };
 
-    match doc.metadata.validate(&payload) {
+    match state.registry.validate_document(&app, &name, &payload) {
         Ok(()) => (
             StatusCode::OK,
             Json(json!({
@@ -216,6 +216,27 @@ async fn list_docs(
     let query = ListQuery::bounded(params.status, params.limit, params.offset);
     let result = runtime.service.list(&actor, &app, &doctype, query).await?;
     Ok(Json(result))
+}
+
+#[derive(Debug, Deserialize)]
+struct LookupParams {
+    q: Option<String>,
+    limit: Option<u32>,
+}
+
+async fn lookup_docs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype)): Path<(String, String)>,
+    Query(params): Query<LookupParams>,
+) -> Result<Json<Vec<ovf_engine::LinkOption>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers)?;
+    let options = runtime
+        .service
+        .lookup(&actor, &app, &doctype, params.q.as_deref(), params.limit)
+        .await?;
+    Ok(Json(options))
 }
 
 #[derive(Debug, Deserialize)]
@@ -346,6 +367,7 @@ pub fn build_router(state: AppState) -> Router {
                 .post(create_doc)
                 .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
         )
+        .route("/api/docs/{app}/{doctype}/lookup", get(lookup_docs))
         .route(
             "/api/docs/{app}/{doctype}/{id}",
             get(read_doc)
@@ -479,7 +501,7 @@ mod tests {
         let body = json_body(res).await;
         assert_eq!(body["platform"], "OpenVietFramework");
         assert_eq!(body["apps"], 1);
-        assert_eq!(body["doctypes"], 5);
+        assert_eq!(body["doctypes"], 6);
         assert_eq!(body["documents_enabled"], false);
 
         // Documents API fails closed with 503 when not configured
@@ -535,6 +557,9 @@ mod tests {
                     "category": "travel",
                     "amount_vnd": "2500000",
                     "currency": "VND",
+                    "items": [
+                        {"expense_type": "travel", "description": "Vé máy bay", "qty": 1, "amount_vnd": "2500000"}
+                    ],
                     "justification": "Đi công tác khách hàng"
                 })
                 .to_string(),
@@ -557,6 +582,9 @@ mod tests {
                     "category": "invalid",
                     "amount_vnd": 2500000,
                     "currency": "VND",
+                    "items": [
+                        {"expense_type": "invalid_kind", "description": " ", "qty": 1, "amount_vnd": "100"}
+                    ],
                     "justification": " ",
                     "extra": true
                 })
@@ -567,7 +595,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let body = json_body(res).await;
         assert_eq!(body["valid"], false);
-        assert_eq!(body["errors"].as_array().unwrap().len(), 5);
+        assert_eq!(body["errors"].as_array().unwrap().len(), 7);
     }
 
     #[tokio::test]
@@ -623,14 +651,17 @@ mod tests {
         assert_eq!(me["user_id"], "alice");
         assert_eq!(me["tenant_id"], tenant_a.to_string());
 
-        // Create ExpenseClaim as editor with Idempotency-Key
+        // Create ExpenseClaim as editor with Idempotency-Key & child items
         let payload = json!({
             "data": {
-                "requester": "EMP-001",
+                "requester": "EMP-0001",
                 "claim_date": "2026-12-08",
                 "category": "travel",
                 "amount_vnd": "2500000",
                 "currency": "VND",
+                "items": [
+                    {"expense_type": "travel", "description": "Vé máy bay", "qty": 1, "amount_vnd": "2500000"}
+                ],
                 "justification": "Đi công tác"
             }
         });
@@ -721,6 +752,7 @@ mod tests {
 
         // Audit trail has 3 entries
         let res = app
+            .clone()
             .oneshot(
                 Request::get(format!("/api/docs/demo/ExpenseClaim/{doc_id}/audit"))
                     .header(header::AUTHORIZATION, format!("Bearer {approver_token}"))
@@ -732,5 +764,34 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let audits = json_body(res).await;
         assert_eq!(audits.as_array().unwrap().len(), 3);
+
+        // Create Department and query /lookup endpoint
+        let dept_req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/docs/demo/Department")
+            .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"data": {"department_code": "ENG", "department_name": "Kỹ thuật", "active": true}})
+                    .to_string(),
+            ))
+            .unwrap();
+        let res = app.clone().oneshot(dept_req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
+        let res = app
+            .oneshot(
+                Request::get("/api/docs/demo/Department/lookup?q=ENG")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let options = json_body(res).await;
+        assert_eq!(options.as_array().unwrap().len(), 1);
+        assert_eq!(options[0]["value"], "ENG");
+        assert_eq!(options[0]["label"], "ENG — Kỹ thuật");
     }
 }

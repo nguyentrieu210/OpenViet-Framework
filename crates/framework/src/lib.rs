@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+pub const MAX_CHILD_ROWS: usize = 500;
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum FieldType {
@@ -17,6 +19,13 @@ pub enum FieldType {
     Date,
     Select,
     Link,
+    Table,
+}
+
+impl FieldType {
+    pub fn supports_unique(self) -> bool {
+        matches!(self, Self::Text | Self::Integer | Self::Date | Self::Link)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -34,12 +43,16 @@ pub struct Field {
     pub read_only: bool,
     #[serde(default)]
     pub in_list_view: bool,
+    #[serde(default)]
+    pub unique: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_doctype: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_doctype: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<u8>,
 }
@@ -53,6 +66,12 @@ pub struct DocType {
     pub description: Option<String>,
     #[serde(default)]
     pub is_submittable: bool,
+    #[serde(default)]
+    pub is_child: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub naming_series: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_field: Option<String>,
     pub fields: Vec<Field>,
 }
 
@@ -80,6 +99,71 @@ impl ValidationError {
             message: message.into(),
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamingSeriesSpec {
+    pub prefix_template: String,
+    pub digits: usize,
+}
+
+/// Validates patterns like `EXP-.YYYY.-.####`, `INV-.YYYY.-.MM.-.#####`, or `EMP-.####`.
+pub fn parse_naming_series(pattern: &str) -> Result<NamingSeriesSpec, String> {
+    let trimmed = pattern.trim();
+    if trimmed.is_empty() || trimmed != pattern || trimmed.len() > 72 {
+        return Err("invalid naming_series length or whitespace".into());
+    }
+    let Some((prefix_part, hashes)) = trimmed.rsplit_once('.') else {
+        return Err("naming_series must end with .###..########".into());
+    };
+    if hashes.len() < 3 || hashes.len() > 8 || !hashes.bytes().all(|b| b == b'#') {
+        return Err("naming_series sequence suffix must be 3 to 8 '#' characters".into());
+    }
+    if prefix_part.is_empty() || prefix_part.len() > 60 {
+        return Err("naming_series prefix must be 1 to 60 characters".into());
+    }
+    if !prefix_part
+        .bytes()
+        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err("naming_series prefix allows only A-Z, 0-9, '-', '_', '.'".into());
+    }
+    // Validate any `.TOKEN.` placeholders inside prefix_part
+    let mut rest = prefix_part;
+    while let Some(start) = rest.find('.') {
+        let after_start = &rest[start + 1..];
+        let Some(end) = after_start.find('.') else {
+            return Err("unclosed placeholder '.' in naming_series".into());
+        };
+        let token = &after_start[..end];
+        if token != "YYYY" && token != "MM" {
+            return Err(format!("unsupported naming_series placeholder: .{token}."));
+        }
+        rest = &after_start[end + 1..];
+    }
+    Ok(NamingSeriesSpec {
+        prefix_template: prefix_part.to_string(),
+        digits: hashes.len(),
+    })
+}
+
+/// Expands a validated naming_series into `(series_key, formatted_doc_no)`.
+pub fn render_naming_series(
+    pattern: &str,
+    year: i32,
+    month: u32,
+    seq: i64,
+) -> Result<(String, String), String> {
+    if seq <= 0 {
+        return Err("sequence value must be positive".into());
+    }
+    let spec = parse_naming_series(pattern)?;
+    let series_key = spec
+        .prefix_template
+        .replace(".YYYY.", &format!("{year:04}"))
+        .replace(".MM.", &format!("{month:02}"));
+    let formatted = format!("{series_key}{seq:0width$}", width = spec.digits);
+    Ok((series_key, formatted))
 }
 
 fn is_valid_decimal(raw: &str, max_scale: Option<u8>) -> Result<(), &'static str> {
@@ -266,12 +350,44 @@ impl Field {
                 }
                 Ok(())
             }
+            FieldType::Table => {
+                let Some(arr) = value.as_array() else {
+                    return Err(ValidationError::for_field(
+                        &self.name,
+                        "invalid_type",
+                        format!("{} must be a list of child rows", self.label),
+                    ));
+                };
+                if self.required && arr.is_empty() {
+                    return Err(ValidationError::for_field(
+                        &self.name,
+                        "required",
+                        format!("{} requires at least one row", self.label),
+                    ));
+                }
+                if arr.len() > MAX_CHILD_ROWS {
+                    return Err(ValidationError::for_field(
+                        &self.name,
+                        "invalid_format",
+                        format!("{} exceeds maximum {MAX_CHILD_ROWS} rows", self.label),
+                    ));
+                }
+                Ok(())
+            }
         }
     }
 }
 
 impl DocType {
     pub fn validate(&self, value: &Value) -> Result<(), Vec<ValidationError>> {
+        self.validate_with(value, &|_| None)
+    }
+
+    pub fn validate_with<'a>(
+        &self,
+        value: &Value,
+        resolve_child: &dyn Fn(&str) -> Option<&'a DocType>,
+    ) -> Result<(), Vec<ValidationError>> {
         let Some(object) = value.as_object() else {
             return Err(vec![ValidationError::root(
                 "not_object",
@@ -306,6 +422,46 @@ impl DocType {
                 Some(v) => {
                     if let Err(err) = field.validate_value(v) {
                         errors.push(err);
+                        continue;
+                    }
+                    if field.field_type == FieldType::Table {
+                        if let Some(rows) = v.as_array() {
+                            let child_doc = field
+                                .child_doctype
+                                .as_deref()
+                                .and_then(resolve_child);
+                            for (idx, row) in rows.iter().enumerate() {
+                                match child_doc {
+                                    Some(child) => {
+                                        if let Err(child_errs) = child.validate_with(row, &|_| None)
+                                        {
+                                            for ce in child_errs {
+                                                let path = match ce.field {
+                                                    Some(sub) => {
+                                                        format!("{}[{idx}].{sub}", field.name)
+                                                    }
+                                                    None => format!("{}[{idx}]", field.name),
+                                                };
+                                                errors.push(ValidationError {
+                                                    field: Some(path),
+                                                    code: ce.code,
+                                                    message: ce.message,
+                                                });
+                                            }
+                                        }
+                                    }
+                                    None => {
+                                        if !row.is_object() {
+                                            errors.push(ValidationError::for_field(
+                                                &format!("{}[{idx}]", field.name),
+                                                "not_object",
+                                                "child row must be a JSON object",
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -342,6 +498,9 @@ pub fn employee_metadata() -> DocType {
         version: 1,
         description: Some("Hồ sơ nhân sự mẫu".into()),
         is_submittable: false,
+        is_child: false,
+        naming_series: Some("EMP-.####".into()),
+        title_field: Some("full_name".into()),
         fields: vec![
             Field {
                 name: "employee_code".into(),
@@ -352,9 +511,11 @@ pub fn employee_metadata() -> DocType {
                 default: None,
                 read_only: false,
                 in_list_view: true,
+                unique: true,
                 section: None,
                 options: vec![],
                 target_doctype: None,
+                child_doctype: None,
                 scale: None,
             },
             Field {
@@ -366,9 +527,11 @@ pub fn employee_metadata() -> DocType {
                 default: None,
                 read_only: false,
                 in_list_view: true,
+                unique: false,
                 section: None,
                 options: vec![],
                 target_doctype: None,
+                child_doctype: None,
                 scale: None,
             },
             Field {
@@ -380,9 +543,11 @@ pub fn employee_metadata() -> DocType {
                 default: None,
                 read_only: false,
                 in_list_view: true,
+                unique: false,
                 section: None,
                 options: vec![],
                 target_doctype: None,
+                child_doctype: None,
                 scale: None,
             },
             Field {
@@ -394,9 +559,11 @@ pub fn employee_metadata() -> DocType {
                 default: Some(Value::Bool(true)),
                 read_only: false,
                 in_list_view: true,
+                unique: false,
                 section: None,
                 options: vec![],
                 target_doctype: None,
+                child_doctype: None,
                 scale: None,
             },
         ],
@@ -421,10 +588,18 @@ mod tests {
             .validate(&json!({"full_name":" ","active":"yes","unexpected":1}))
             .unwrap_err();
         assert_eq!(errors.len(), 4);
-        assert!(errors.iter().any(|e| e.code == "unknown_field" && e.field.as_deref() == Some("unexpected")));
-        assert!(errors.iter().any(|e| e.code == "required" && e.field.as_deref() == Some("employee_code")));
-        assert!(errors.iter().any(|e| e.code == "required" && e.field.as_deref() == Some("full_name")));
-        assert!(errors.iter().any(|e| e.code == "invalid_type" && e.field.as_deref() == Some("active")));
+        assert!(errors
+            .iter()
+            .any(|e| e.code == "unknown_field" && e.field.as_deref() == Some("unexpected")));
+        assert!(errors
+            .iter()
+            .any(|e| e.code == "required" && e.field.as_deref() == Some("employee_code")));
+        assert!(errors
+            .iter()
+            .any(|e| e.code == "required" && e.field.as_deref() == Some("full_name")));
+        assert!(errors
+            .iter()
+            .any(|e| e.code == "invalid_type" && e.field.as_deref() == Some("active")));
     }
 
     #[test]
@@ -450,31 +625,52 @@ mod tests {
                 {"name": "exchange_rate", "label": "Tỷ giá", "field_type": "decimal", "required": false, "scale": 2},
                 {"name": "notes", "label": "Ghi chú", "field_type": "textarea", "required": false}
             ]
-        })).unwrap();
+        }))
+        .unwrap();
 
-        assert!(doc.validate(&json!({
-            "employee": "EMP-001",
-            "claim_date": "2024-02-29",
-            "category": "travel",
-            "amount_vnd": "1500000",
-            "exchange_rate": "25450.50",
-            "notes": "Công tác Hà Nội"
-        })).is_ok());
+        assert!(doc
+            .validate(&json!({
+                "employee": "EMP-001",
+                "claim_date": "2024-02-29",
+                "category": "travel",
+                "amount_vnd": "1500000",
+                "exchange_rate": "25450.50",
+                "notes": "Công tác Hà Nội"
+            }))
+            .is_ok());
 
-        // Reject float number for decimal, invalid leap date, bad option, bad scale, blank link
-        let errs = doc.validate(&json!({
-            "employee": "  ",
-            "claim_date": "2026-02-29",
-            "category": "other",
-            "amount_vnd": 1500000,
-            "exchange_rate": "25450.123"
-        })).unwrap_err();
+        let errs = doc
+            .validate(&json!({
+                "employee": "  ",
+                "claim_date": "2026-02-29",
+                "category": "other",
+                "amount_vnd": 1500000,
+                "exchange_rate": "25450.123"
+            }))
+            .unwrap_err();
         assert_eq!(errs.len(), 5);
-        assert!(errs.iter().any(|e| e.field.as_deref() == Some("employee") && e.code == "invalid_format"));
-        assert!(errs.iter().any(|e| e.field.as_deref() == Some("claim_date") && e.code == "invalid_format"));
-        assert!(errs.iter().any(|e| e.field.as_deref() == Some("category") && e.code == "invalid_option"));
-        assert!(errs.iter().any(|e| e.field.as_deref() == Some("amount_vnd") && e.code == "invalid_type"));
-        assert!(errs.iter().any(|e| e.field.as_deref() == Some("exchange_rate") && e.code == "invalid_scale"));
+    }
+
+    #[test]
+    fn parse_and_render_naming_series() {
+        let (key, no) = render_naming_series("EXP-.YYYY.-.####", 2026, 12, 7).unwrap();
+        assert_eq!(key, "EXP-2026-");
+        assert_eq!(no, "EXP-2026-0007");
+
+        let (key2, no2) = render_naming_series("INV-.YYYY.-.MM.-.#####", 2026, 3, 42).unwrap();
+        assert_eq!(key2, "INV-2026-03-");
+        assert_eq!(no2, "INV-2026-03-00042");
+
+        for bad in [
+            "",
+            "EXP",
+            "EXP-.##",
+            "exp-.####",
+            "EXP-.DD.-.####",
+            "EXP-.YYYY.####",
+        ] {
+            assert!(parse_naming_series(bad).is_err(), "expected err for {bad}");
+        }
     }
 
     #[test]

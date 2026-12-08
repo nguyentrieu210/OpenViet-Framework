@@ -8,6 +8,8 @@ use uuid::Uuid;
 pub struct DocumentRecord {
     pub tenant_id: Uuid,
     pub id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc_no: Option<String>,
     pub app: String,
     pub doctype: String,
     pub doctype_version: u32,
@@ -24,6 +26,14 @@ pub struct DocumentRecord {
     pub submitted_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cancelled_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LinkOption {
+    pub id: Uuid,
+    pub value: String,
+    pub label: String,
+    pub status: DocumentState,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

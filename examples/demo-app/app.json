@@ -2,7 +2,7 @@
   "id": "demo",
   "label": "Ứng dụng mẫu",
   "version": 1,
-  "description": "Bộ DocType mẫu minh họa metadata động, liên kết tài liệu và kiểm định phía máy chủ.",
+  "description": "Bộ DocType mẫu minh họa metadata động, bảng con (child table), đánh số tự động (naming series), ràng buộc duy nhất và tra cứu liên kết.",
   "dependencies": [],
   "doctypes": [
     {
@@ -11,6 +11,7 @@
       "version": 1,
       "description": "Đơn vị tổ chức nội bộ trong công ty.",
       "is_submittable": false,
+      "title_field": "department_name",
       "fields": [
         {
           "name": "department_code",
@@ -18,8 +19,9 @@
           "field_type": "text",
           "required": true,
           "in_list_view": true,
+          "unique": true,
           "section": "Thông tin chung",
-          "description": "Mã định danh duy nhất (ví dụ: ENG, FIN, HR)."
+          "description": "Mã định danh duy nhất trong tenant (ví dụ: ENG, FIN, HR)."
         },
         {
           "name": "department_name",
@@ -44,8 +46,10 @@
       "name": "Employee",
       "label": "Nhân viên",
       "version": 1,
-      "description": "Hồ sơ nhân sự mẫu với trường liên kết phòng ban và ngày gia nhập.",
+      "description": "Hồ sơ nhân sự mẫu với mã duy nhất, đánh số tự động và liên kết phòng ban.",
       "is_submittable": false,
+      "naming_series": "EMP-.####",
+      "title_field": "full_name",
       "fields": [
         {
           "name": "employee_code",
@@ -53,6 +57,7 @@
           "field_type": "text",
           "required": true,
           "in_list_view": true,
+          "unique": true,
           "section": "Thông tin cơ bản"
         },
         {
@@ -107,6 +112,8 @@
       "version": 1,
       "description": "Theo dõi đầu việc nội bộ và phân công xử lý.",
       "is_submittable": false,
+      "naming_series": "TASK-.####",
+      "title_field": "subject",
       "fields": [
         {
           "name": "subject",
@@ -168,11 +175,50 @@
       ]
     },
     {
+      "name": "ExpenseClaimItem",
+      "label": "Chi tiết khoản chi",
+      "version": 1,
+      "description": "Bảng con lưu từng dòng chi phí thuộc Đề nghị thanh toán.",
+      "is_child": true,
+      "fields": [
+        {
+          "name": "expense_type",
+          "label": "Khoản mục",
+          "field_type": "select",
+          "required": true,
+          "options": ["travel", "lodging", "meals", "equipment", "software", "other"],
+          "default": "travel"
+        },
+        {
+          "name": "description",
+          "label": "Mô tả dòng chi",
+          "field_type": "text",
+          "required": true
+        },
+        {
+          "name": "qty",
+          "label": "SL",
+          "field_type": "integer",
+          "required": true,
+          "default": 1
+        },
+        {
+          "name": "amount_vnd",
+          "label": "Thành tiền (VND)",
+          "field_type": "decimal",
+          "required": true,
+          "scale": 0
+        }
+      ]
+    },
+    {
       "name": "ExpenseClaim",
       "label": "Đề nghị thanh toán",
       "version": 1,
-      "description": "Chứng từ đề nghị thanh toán chi phí (submittable, dùng chuỗi decimal chính xác cho tiền tệ).",
+      "description": "Chứng từ đề nghị thanh toán chi phí (submittable, đánh số tự động theo năm, kèm bảng con chi tiết khoản chi).",
       "is_submittable": true,
+      "naming_series": "EXP-.YYYY.-.####",
+      "title_field": "justification",
       "fields": [
         {
           "name": "requester",
@@ -203,7 +249,7 @@
         },
         {
           "name": "amount_vnd",
-          "label": "Số tiền (VND)",
+          "label": "Tổng tiền (VND)",
           "field_type": "decimal",
           "required": true,
           "scale": 0,
@@ -221,6 +267,15 @@
           "section": "Số liệu"
         },
         {
+          "name": "items",
+          "label": "Chi tiết khoản chi",
+          "field_type": "table",
+          "required": true,
+          "child_doctype": "ExpenseClaimItem",
+          "section": "Bảng chi tiết",
+          "description": "Khai báo tối thiểu một dòng chi phí thuộc chứng từ này."
+        },
+        {
           "name": "justification",
           "label": "Diễn giải",
           "field_type": "textarea",
@@ -235,6 +290,7 @@
       "version": 1,
       "description": "Ghi chú nhanh phục vụ thử nghiệm biểu mẫu đơn giản.",
       "is_submittable": false,
+      "title_field": "title",
       "fields": [
         {
           "name": "title",

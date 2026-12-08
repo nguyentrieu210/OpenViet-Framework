@@ -7,6 +7,7 @@ export function OverviewPanel() {
   const { metadata, commands, health, principal, openPalette, openSessionDialog } = useWorkbench();
   const apps = metadata.getApps();
   const doctypes = metadata.getDocTypes();
+  const standaloneDocTypes = doctypes.filter((d) => !d.is_child);
 
   return (
     <div className="panel">
@@ -69,12 +70,14 @@ export function OverviewPanel() {
         </div>
         <div className="metric-card">
           <span className="metric-label">DocType khả dụng</span>
-          <strong className="metric-value">{doctypes.length}</strong>
+          <strong className="metric-value">
+            {standaloneDocTypes.length} (+{doctypes.length - standaloneDocTypes.length} child)
+          </strong>
         </div>
       </section>
 
       {apps.map((app) => {
-        const appDocTypes = metadata.getDocTypesByApp(app.id);
+        const appDocTypes = metadata.getDocTypesByApp(app.id).filter((d) => !d.is_child);
         return (
           <section key={app.id} className="app-section">
             <div className="app-section-head">

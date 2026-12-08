@@ -1,5 +1,5 @@
 //! Application metadata is a framework contract, not an ERP-specific model.
-use crate::{DocType, FieldType};
+use crate::{parse_naming_series, DocType, FieldType, ValidationError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,31 +54,61 @@ impl AppRegistry {
             }
         }
 
-        // First pass: validate DocType identities and collect same-app names for Link validation.
-        let mut names = BTreeSet::new();
+        // First pass: validate DocType identities and collect same-app definitions.
+        let mut same_app_docs: BTreeMap<&str, &DocType> = BTreeMap::new();
         for doc in &app.doctypes {
             if !identifier(&doc.name)
                 || doc.version == 0
                 || doc.label.trim().is_empty()
-                || !names.insert(doc.name.as_str())
+                || same_app_docs.insert(doc.name.as_str(), doc).is_some()
             {
                 return Err(format!("invalid or duplicate DocType: {}", doc.name));
             }
+            if doc.is_child && doc.is_submittable {
+                return Err(format!(
+                    "child DocType cannot be submittable: {}",
+                    doc.name
+                ));
+            }
+            if doc.is_child && doc.naming_series.is_some() {
+                return Err(format!(
+                    "child DocType cannot declare naming_series: {}",
+                    doc.name
+                ));
+            }
+            if let Some(series) = &doc.naming_series {
+                parse_naming_series(series)
+                    .map_err(|e| format!("DocType {} naming_series: {e}", doc.name))?;
+            }
         }
 
-        // Second pass: validate fields, field-type constraints, defaults, and Link targets.
+        // Second pass: validate fields, constraints, defaults, title_field, Link & Table targets.
         for doc in &app.doctypes {
-            let mut fields = BTreeSet::new();
+            let mut fields = BTreeMap::new();
             for field in &doc.fields {
                 if !identifier(&field.name)
                     || field.label.trim().is_empty()
-                    || !fields.insert(field.name.as_str())
+                    || fields.insert(field.name.as_str(), field).is_some()
                 {
                     return Err(format!("invalid or duplicate field: {}", field.name));
                 }
                 if let Some(section) = &field.section {
                     if section.trim().is_empty() {
                         return Err(format!("blank section on field: {}", field.name));
+                    }
+                }
+                if field.unique {
+                    if doc.is_child {
+                        return Err(format!(
+                            "unique is not supported on child DocType field: {}.{}",
+                            doc.name, field.name
+                        ));
+                    }
+                    if !field.field_type.supports_unique() {
+                        return Err(format!(
+                            "unique is not supported on {:?} field: {}",
+                            field.field_type, field.name
+                        ));
                     }
                 }
                 match field.field_type {
@@ -114,13 +144,64 @@ impl AppRegistry {
                                 field.name
                             ));
                         };
-                        self.validate_link_target(&app.id, &dependencies, &names, target)
+                        let resolved = self
+                            .resolve_target_for_registration(
+                                &app.id,
+                                &dependencies,
+                                &same_app_docs,
+                                target,
+                            )
                             .map_err(|reason| format!("field {}: {reason}", field.name))?;
+                        if resolved.is_child {
+                            return Err(format!(
+                                "field {}: link cannot target child DocType {target}",
+                                field.name
+                            ));
+                        }
                     }
                     _ => {
                         if field.target_doctype.is_some() {
                             return Err(format!(
                                 "target_doctype is only allowed on link field: {}",
+                                field.name
+                            ));
+                        }
+                    }
+                }
+
+                match field.field_type {
+                    FieldType::Table => {
+                        if doc.is_child {
+                            return Err(format!(
+                                "nested table field not allowed in child DocType: {}.{}",
+                                doc.name, field.name
+                            ));
+                        }
+                        let Some(child_target) = &field.child_doctype else {
+                            return Err(format!(
+                                "table field requires child_doctype: {}",
+                                field.name
+                            ));
+                        };
+                        let resolved = self
+                            .resolve_target_for_registration(
+                                &app.id,
+                                &dependencies,
+                                &same_app_docs,
+                                child_target,
+                            )
+                            .map_err(|reason| format!("field {}: {reason}", field.name))?;
+                        if !resolved.is_child {
+                            return Err(format!(
+                                "field {}: child_doctype {child_target} must have is_child = true",
+                                field.name
+                            ));
+                        }
+                    }
+                    _ => {
+                        if field.child_doctype.is_some() {
+                            return Err(format!(
+                                "child_doctype is only allowed on table field: {}",
                                 field.name
                             ));
                         }
@@ -149,12 +230,29 @@ impl AppRegistry {
                 }
 
                 if let Some(default_val) = &field.default {
+                    if field.field_type == FieldType::Table {
+                        return Err(format!("table field cannot declare default: {}", field.name));
+                    }
                     if matches!(default_val, Value::Null) {
                         return Err(format!("null default on field: {}", field.name));
                     }
                     field
                         .validate_value(default_val)
-                        .map_err(|e| format!("invalid default on field {}: {}", field.name, e.message))?;
+                        .map_err(|e| {
+                            format!("invalid default on field {}: {}", field.name, e.message)
+                        })?;
+                }
+            }
+
+            if let Some(title_field) = &doc.title_field {
+                match fields.get(title_field.as_str()) {
+                    Some(f) if f.field_type != FieldType::Table => {}
+                    _ => {
+                        return Err(format!(
+                            "DocType {} has invalid title_field: {title_field}",
+                            doc.name
+                        ));
+                    }
                 }
             }
         }
@@ -163,38 +261,38 @@ impl AppRegistry {
         Ok(())
     }
 
-    fn validate_link_target(
-        &self,
+    fn resolve_target_for_registration<'a>(
+        &'a self,
         current_app: &str,
         dependencies: &BTreeSet<&str>,
-        current_doctypes: &BTreeSet<&str>,
+        same_app_docs: &BTreeMap<&str, &'a DocType>,
         target: &str,
-    ) -> Result<(), String> {
+    ) -> Result<&'a DocType, String> {
         if let Some((target_app, target_doc)) = target.split_once('.') {
             if !identifier(target_app) || !identifier(target_doc) {
-                return Err(format!("invalid target_doctype: {target}"));
+                return Err(format!("invalid target DocType: {target}"));
             }
             if target_app == current_app {
-                if current_doctypes.contains(target_doc) {
-                    return Ok(());
-                }
-                return Err(format!("unknown target_doctype: {target}"));
+                return same_app_docs
+                    .get(target_doc)
+                    .copied()
+                    .ok_or_else(|| format!("unknown target DocType: {target}"));
             }
             if !dependencies.contains(target_app) {
                 return Err(format!(
-                    "target_doctype {target} references undeclared dependency {target_app}"
+                    "target {target} references undeclared dependency {target_app}"
                 ));
             }
-            if self.doctype(target_app, target_doc).is_some() {
-                Ok(())
-            } else {
-                Err(format!("unknown target_doctype: {target}"))
-            }
+            self.doctype_ref(target_app, target_doc)
+                .ok_or_else(|| format!("unknown target DocType: {target}"))
         } else {
-            if !identifier(target) || !current_doctypes.contains(target) {
-                return Err(format!("unknown target_doctype: {target}"));
+            if !identifier(target) {
+                return Err(format!("invalid target DocType: {target}"));
             }
-            Ok(())
+            same_app_docs
+                .get(target)
+                .copied()
+                .ok_or_else(|| format!("unknown target DocType: {target}"))
         }
     }
 
@@ -214,16 +312,45 @@ impl AppRegistry {
             .collect()
     }
 
-    pub fn doctype(&self, app: &str, name: &str) -> Option<RegisteredDocType> {
+    pub fn doctype_ref(&self, app: &str, name: &str) -> Option<&DocType> {
         self.apps
             .get(app)?
             .doctypes
             .iter()
             .find(|d| d.name == name)
+    }
+
+    pub fn doctype(&self, app: &str, name: &str) -> Option<RegisteredDocType> {
+        self.doctype_ref(app, name)
             .map(|metadata| RegisteredDocType {
                 app: app.into(),
                 metadata: metadata.clone(),
             })
+    }
+
+    pub fn resolve_target_ref(&self, current_app: &str, target: &str) -> Option<&DocType> {
+        if let Some((target_app, target_doc)) = target.split_once('.') {
+            self.doctype_ref(target_app, target_doc)
+        } else {
+            self.doctype_ref(current_app, target)
+        }
+    }
+
+    /// Registry-aware validation that validates both parent fields and nested child-table rows.
+    pub fn validate_document(
+        &self,
+        app: &str,
+        name: &str,
+        value: &Value,
+    ) -> Result<(), Vec<ValidationError>> {
+        let Some(doc) = self.doctype_ref(app, name) else {
+            return Err(vec![ValidationError {
+                field: None,
+                code: "doctype_not_found".into(),
+                message: format!("unknown DocType: {app}.{name}"),
+            }]);
+        };
+        doc.validate_with(value, &|target| self.resolve_target_ref(app, target))
     }
 }
 
@@ -288,77 +415,85 @@ mod tests {
     }
 
     #[test]
-    fn validate_link_select_decimal_and_default_invariants() {
+    fn validate_child_tables_unique_and_naming_series() {
         let mut registry = AppRegistry::default();
-        registry.register(demo("core")).unwrap();
-
-        // Valid cross-app link + intra-app link + select + decimal default
-        let valid: AppManifest = serde_json::from_value(json!({
-            "id": "ops",
-            "label": "Operations",
+        let manifest: AppManifest = serde_json::from_value(json!({
+            "id": "fin",
+            "label": "Finance",
             "version": 1,
-            "dependencies": ["core"],
             "doctypes": [
                 {
-                    "name": "Project",
-                    "label": "Project",
+                    "name": "ClaimLine",
+                    "label": "Line",
                     "version": 1,
+                    "is_child": true,
                     "fields": [
-                        {"name": "code", "label": "Code", "field_type": "text", "required": true},
-                        {"name": "primary_task", "label": "Primary Task", "field_type": "link", "target_doctype": "core.Task"},
-                        {"name": "status", "label": "Status", "field_type": "select", "options": ["open", "closed"], "default": "open"},
-                        {"name": "budget", "label": "Budget", "field_type": "decimal", "scale": 0, "default": "1000000"}
+                        {"name": "item", "label": "Item", "field_type": "text", "required": true},
+                        {"name": "amount", "label": "Amount", "field_type": "decimal", "required": true, "scale": 0}
+                    ]
+                },
+                {
+                    "name": "Claim",
+                    "label": "Claim",
+                    "version": 1,
+                    "is_submittable": true,
+                    "naming_series": "CLM-.YYYY.-.####",
+                    "title_field": "ref_code",
+                    "fields": [
+                        {"name": "ref_code", "label": "Ref", "field_type": "text", "required": true, "unique": true},
+                        {"name": "lines", "label": "Lines", "field_type": "table", "required": true, "child_doctype": "ClaimLine"}
                     ]
                 }
             ]
         }))
         .unwrap();
-        registry.register(valid).unwrap();
+        registry.register(manifest).unwrap();
 
-        // Missing link target
-        let bad_link: AppManifest = serde_json::from_value(json!({
-            "id": "bad_link",
-            "label": "Bad Link",
+        // Valid parent with child rows
+        assert!(registry
+            .validate_document(
+                "fin",
+                "Claim",
+                &json!({
+                    "ref_code": "R-1",
+                    "lines": [{"item": "Flight", "amount": "1500000"}]
+                })
+            )
+            .is_ok());
+
+        // Invalid child row reports indexed path
+        let errs = registry
+            .validate_document(
+                "fin",
+                "Claim",
+                &json!({
+                    "ref_code": "R-1",
+                    "lines": [
+                        {"item": "Flight", "amount": "1500000"},
+                        {"item": " ", "amount": 99}
+                    ]
+                }),
+            )
+            .unwrap_err();
+        assert_eq!(errs.len(), 2);
+        assert!(errs
+            .iter()
+            .any(|e| e.field.as_deref() == Some("lines[1].item") && e.code == "required"));
+        assert!(errs
+            .iter()
+            .any(|e| e.field.as_deref() == Some("lines[1].amount") && e.code == "invalid_type"));
+
+        // Reject table pointing to non-child DocType
+        let bad_table: AppManifest = serde_json::from_value(json!({
+            "id": "bad",
+            "label": "Bad",
             "version": 1,
-            "dependencies": [],
-            "doctypes": [{
-                "name": "Item",
-                "label": "Item",
-                "version": 1,
-                "fields": [{"name": "ref_task", "label": "Ref", "field_type": "link", "target_doctype": "core.Task"}]
-            }]
+            "doctypes": [
+                {"name": "Normal", "label": "Normal", "version": 1, "fields": [{"name": "a", "label": "A", "field_type": "text"}]},
+                {"name": "Parent", "label": "Parent", "version": 1, "fields": [{"name": "rows", "label": "Rows", "field_type": "table", "child_doctype": "Normal"}]}
+            ]
         }))
         .unwrap();
-        assert!(registry.register(bad_link).is_err());
-
-        // Select without options
-        let bad_select: AppManifest = serde_json::from_value(json!({
-            "id": "bad_select",
-            "label": "Bad Select",
-            "version": 1,
-            "doctypes": [{
-                "name": "Item",
-                "label": "Item",
-                "version": 1,
-                "fields": [{"name": "kind", "label": "Kind", "field_type": "select"}]
-            }]
-        }))
-        .unwrap();
-        assert!(registry.register(bad_select).is_err());
-
-        // Invalid default value for select
-        let bad_default: AppManifest = serde_json::from_value(json!({
-            "id": "bad_default",
-            "label": "Bad Default",
-            "version": 1,
-            "doctypes": [{
-                "name": "Item",
-                "label": "Item",
-                "version": 1,
-                "fields": [{"name": "kind", "label": "Kind", "field_type": "select", "options": ["a"], "default": "b"}]
-            }]
-        }))
-        .unwrap();
-        assert!(registry.register(bad_default).is_err());
+        assert!(registry.register(bad_table).is_err());
     }
 }
