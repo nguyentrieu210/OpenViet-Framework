@@ -134,6 +134,30 @@ body,
   background: rgba(255, 255, 255, 0.18);
 }
 
+.session-pill {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e8f1f8;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.session-pill:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.session-pill.is-authenticated {
+  background: #14532d;
+  border-color: #4ade80;
+  color: #ecfdf5;
+}
+
 .topbar-reset-btn.arco-btn-outline {
   color: #e8f1f8;
   border-color: rgba(255, 255, 255, 0.35);
@@ -673,6 +697,96 @@ textarea.control {
   background: #f8fafc;
   font-weight: 700;
   color: var(--brand-navy);
+}
+
+.table-empty-cell {
+  text-align: center;
+  padding: 24px 12px;
+  color: var(--text-muted);
+}
+
+.list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-block-end: 14px;
+}
+
+.list-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.control-inline {
+  width: auto;
+  min-width: 140px;
+  min-height: 32px;
+  padding: 4px 8px;
+}
+
+.record-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-block-end: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.record-banner-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.audit-json {
+  display: inline-block;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.session-dialog-body {
+  padding: 14px 16px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.session-summary {
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: #f8fafc;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.session-roles {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.session-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .statusbar {

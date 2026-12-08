@@ -9,6 +9,7 @@ import { WorkbenchContext } from './WorkbenchContext';
 import { CommandPalette } from './components/CommandPalette';
 import { DocTypePanel } from './components/DocTypePanel';
 import { OverviewPanel } from './components/OverviewPanel';
+import { SessionDialog } from './components/SessionDialog';
 import { clearPersistedLayout, loadPersistedLayout, savePersistedLayout } from './layout';
 import {
   CommandRegistry,
@@ -16,10 +17,11 @@ import {
   normalizeSearchText,
   panelIdForDocType,
 } from './registries';
-import type { AppManifest, HealthInfo, RegisteredDocType } from './types';
+import type { AppManifest, HealthInfo, PrincipalInfo, RegisteredDocType } from './types';
 
 const WORKSPACE_ID = 'default';
 const USER_ID = 'dev-local';
+const SESSION_TOKEN_KEY = 'ovf:session:token';
 const KNOWN_COMPONENTS = new Set(['overview', 'doctype']);
 
 // Module-level stable component map prevents Dockview from remounting panels on parent re-renders.
@@ -27,6 +29,14 @@ const PANEL_COMPONENTS = {
   overview: OverviewPanel,
   doctype: DocTypePanel,
 };
+
+function readStoredToken(): string {
+  try {
+    return window.sessionStorage.getItem(SESSION_TOKEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
 
 export function App() {
   const dockRef = useRef<DockviewApi | null>(null);
@@ -36,10 +46,67 @@ export function App() {
   const [bootError, setBootError] = useState('');
   const [loading, setLoading] = useState(true);
 
+  const [authToken, setAuthToken] = useState<string>(() => readStoredToken());
+  const [principal, setPrincipal] = useState<PrincipalInfo | null>(null);
+  const [authError, setAuthError] = useState('');
+
   const [activePanelId, setActivePanelId] = useState<string | null>('overview');
   const [sidebarQuery, setSidebarQuery] = useState('');
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [sessionOpen, setSessionOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const applyToken = useCallback((token: string) => {
+    setAuthToken(token);
+    setAuthError('');
+    try {
+      if (token) {
+        window.sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+      } else {
+        window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
+      }
+    } catch {
+      // Ignore storage errors gracefully.
+    }
+  }, []);
+
+  const clearToken = useCallback(() => {
+    applyToken('');
+    setPrincipal(null);
+    setAuthError('');
+  }, [applyToken]);
+
+  // Verify Bearer token with /api/auth/me when documents API is active
+  useEffect(() => {
+    if (!health?.documents_enabled || !authToken) {
+      setPrincipal(null);
+      setAuthError('');
+      return;
+    }
+    const controller = new AbortController();
+    fetch('/api/auth/me', {
+      signal: controller.signal,
+      headers: { Authorization: `Bearer ${authToken}` },
+    })
+      .then(async (res) => {
+        const body = await res.json();
+        if (!res.ok) {
+          throw new Error(body.message || `Xác thực token thất bại (HTTP ${res.status})`);
+        }
+        return body as PrincipalInfo;
+      })
+      .then((info) => {
+        setPrincipal(info);
+        setAuthError('');
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setPrincipal(null);
+          setAuthError(String(err));
+        }
+      });
+    return () => controller.abort();
+  }, [health?.documents_enabled, authToken]);
 
   const openOverview = useCallback(() => {
     const dock = dockRef.current;
@@ -142,10 +209,24 @@ export function App() {
         title: doc.label,
         subtitle: `${doc.app}.${doc.name}${doc.description ? ` — ${doc.description}` : ''}`,
         group: appInfo?.label ?? doc.app,
-        keywords: [doc.app, doc.name, doc.label, appInfo?.label ?? '', doc.is_submittable ? 'submittable' : 'standard'],
+        keywords: [
+          doc.app,
+          doc.name,
+          doc.label,
+          appInfo?.label ?? '',
+          doc.is_submittable ? 'submittable' : 'standard',
+        ],
         run: () => openDocType(doc),
       });
     }
+    reg.register({
+      id: 'workbench:session',
+      title: 'Phiên xác thực (Bearer JWT)',
+      subtitle: 'Đăng nhập hoặc thay đổi token để dùng Document Engine',
+      group: 'Workbench',
+      keywords: ['auth', 'jwt', 'token', 'login', 'session', 'dang nhap'],
+      run: () => setSessionOpen(true),
+    });
     reg.register({
       id: 'workbench:reset-layout',
       title: 'Đặt lại bố cục Workbench',
@@ -260,9 +341,13 @@ export function App() {
       commands,
       health,
       activePanelId,
+      authToken,
+      principal,
+      authError,
       openPalette: () => setPaletteOpen(true),
+      openSessionDialog: () => setSessionOpen(true),
     }),
-    [metadata, commands, health, activePanelId]
+    [metadata, commands, health, activePanelId, authToken, principal, authError]
   );
 
   return (
@@ -297,6 +382,17 @@ export function App() {
             >
               <span>Tìm DocType hoặc lệnh...</span>
               <kbd className="kbd kbd-dark">Ctrl+K</kbd>
+            </button>
+            <button
+              type="button"
+              className={principal ? 'session-pill is-authenticated' : 'session-pill'}
+              onClick={() => setSessionOpen(true)}
+            >
+              {principal
+                ? `${principal.user_id} (${principal.roles[0]})`
+                : health?.documents_enabled
+                  ? 'Đăng nhập JWT'
+                  : 'Metadata Only'}
             </button>
             <Button
               size="small"
@@ -400,13 +496,28 @@ export function App() {
           <span>
             OpenVietFramework · {apps.length} ứng dụng · {doctypes.length} DocType
           </span>
-          <span>Development preview · metadata & server validation only</span>
+          <span>
+            Document Engine: {health ? health.storage_backend : '...'}
+            {principal ? ` · ${principal.user_id} @ ${principal.tenant_id.slice(0, 8)}` : ''}
+          </span>
         </footer>
 
         <CommandPalette
           open={paletteOpen}
           onClose={() => setPaletteOpen(false)}
           commands={commands}
+        />
+
+        <SessionDialog
+          open={sessionOpen}
+          onClose={() => setSessionOpen(false)}
+          documentsEnabled={Boolean(health?.documents_enabled)}
+          storageBackend={health?.storage_backend ?? 'disabled'}
+          currentToken={authToken}
+          principal={principal}
+          authError={authError}
+          onApplyToken={applyToken}
+          onClearToken={clearToken}
         />
       </div>
     </WorkbenchContext.Provider>

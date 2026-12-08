@@ -1,0 +1,911 @@
+use crate::error::{EngineError, Result};
+use crate::model::{AuditEntry, DocumentRecord, ListQuery, ListResult, OutboxEvent};
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use ovf_core::DocumentState;
+use serde_json::{json, Value};
+use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Transaction};
+use std::collections::BTreeMap;
+use tokio::sync::RwLock;
+use uuid::Uuid;
+
+pub struct CreateDocumentParams {
+    pub tenant_id: Uuid,
+    pub app: String,
+    pub doctype: String,
+    pub doctype_version: u32,
+    pub data: Value,
+    pub actor_id: String,
+    pub idempotency_key: Option<String>,
+}
+
+pub struct UpdateDocumentParams {
+    pub tenant_id: Uuid,
+    pub app: String,
+    pub doctype: String,
+    pub id: Uuid,
+    pub doctype_version: u32,
+    pub expected_version: i64,
+    pub data: Value,
+    pub actor_id: String,
+}
+
+pub struct TransitionDocumentParams {
+    pub tenant_id: Uuid,
+    pub app: String,
+    pub doctype: String,
+    pub id: Uuid,
+    pub expected_version: i64,
+    pub target_state: DocumentState,
+    pub actor_id: String,
+}
+
+#[async_trait]
+pub trait DocumentStore: Send + Sync {
+    async fn list(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        query: ListQuery,
+    ) -> Result<ListResult>;
+    async fn read(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+    ) -> Result<DocumentRecord>;
+    async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord>;
+    async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord>;
+    async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord>;
+    async fn audit(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+    ) -> Result<Vec<AuditEntry>>;
+}
+
+fn state_to_str(state: DocumentState) -> &'static str {
+    match state {
+        DocumentState::Draft => "draft",
+        DocumentState::Submitted => "submitted",
+        DocumentState::Cancelled => "cancelled",
+    }
+}
+
+fn parse_state(raw: &str) -> Result<DocumentState> {
+    match raw {
+        "draft" => Ok(DocumentState::Draft),
+        "submitted" => Ok(DocumentState::Submitted),
+        "cancelled" => Ok(DocumentState::Cancelled),
+        other => Err(EngineError::Internal(format!("invalid stored status: {other}"))),
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgDocumentRow {
+    tenant_id: Uuid,
+    id: Uuid,
+    app: String,
+    doctype: String,
+    doctype_version: i32,
+    data: Value,
+    status: String,
+    version: i64,
+    idempotency_key: Option<String>,
+    created_by: String,
+    updated_by: String,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    submitted_at: Option<DateTime<Utc>>,
+    cancelled_at: Option<DateTime<Utc>>,
+}
+
+impl TryFrom<PgDocumentRow> for DocumentRecord {
+    type Error = EngineError;
+
+    fn try_from(row: PgDocumentRow) -> Result<Self> {
+        let doctype_version = u32::try_from(row.doctype_version)
+            .map_err(|_| EngineError::Internal("negative doctype_version".into()))?;
+        Ok(Self {
+            tenant_id: row.tenant_id,
+            id: row.id,
+            app: row.app,
+            doctype: row.doctype,
+            doctype_version,
+            data: row.data,
+            status: parse_state(&row.status)?,
+            version: row.version,
+            idempotency_key: row.idempotency_key,
+            created_by: row.created_by,
+            updated_by: row.updated_by,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+            submitted_at: row.submitted_at,
+            cancelled_at: row.cancelled_at,
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgAuditRow {
+    tenant_id: Uuid,
+    document_id: Uuid,
+    version: i64,
+    actor_id: String,
+    action: String,
+    data_snapshot: Value,
+    created_at: DateTime<Utc>,
+}
+
+impl From<PgAuditRow> for AuditEntry {
+    fn from(row: PgAuditRow) -> Self {
+        Self {
+            tenant_id: row.tenant_id,
+            document_id: row.document_id,
+            version: row.version,
+            actor_id: row.actor_id,
+            action: row.action,
+            data_snapshot: row.data_snapshot,
+            created_at: row.created_at,
+        }
+    }
+}
+
+/// Authoritative PostgreSQL store backed by SQLx and mandatory Row-Level Security (SPEC 004).
+#[derive(Clone)]
+pub struct PgDocumentStore {
+    pool: PgPool,
+}
+
+impl PgDocumentStore {
+    pub async fn connect(url: &str) -> Result<Self> {
+        let pool = PgPoolOptions::new().max_connections(10).connect(url).await?;
+        let bypass: bool = sqlx::query_scalar(
+            "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user",
+        )
+        .fetch_one(&pool)
+        .await?;
+        if bypass {
+            return Err(EngineError::Internal(
+                "database role must not be superuser or BYPASSRLS".into(),
+            ));
+        }
+        Ok(Self { pool })
+    }
+
+    pub async fn migrate(&self) -> Result<()> {
+        sqlx::migrate!("./migrations").run(&self.pool).await?;
+        Ok(())
+    }
+
+    async fn scoped(&self, tenant_id: Uuid) -> Result<Transaction<'_, Postgres>> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
+            .bind(tenant_id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        Ok(tx)
+    }
+
+    async fn fetch_doc(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+        for_update: bool,
+    ) -> Result<DocumentRecord> {
+        let sql = if for_update {
+            "SELECT tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
+             FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4 FOR UPDATE"
+        } else {
+            "SELECT tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
+             FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4"
+        };
+        let row: Option<PgDocumentRow> = sqlx::query_as(sql)
+            .bind(tenant_id)
+            .bind(app)
+            .bind(doctype)
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
+        match row {
+            Some(r) => DocumentRecord::try_from(r),
+            None => Err(EngineError::NotFound),
+        }
+    }
+
+    async fn append_audit_and_outbox(
+        tx: &mut Transaction<'_, Postgres>,
+        doc: &DocumentRecord,
+        actor_id: &str,
+        action: &str,
+        event_type: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO ovf.document_audit (tenant_id, document_id, version, actor_id, action, data_snapshot)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(doc.tenant_id)
+        .bind(doc.id)
+        .bind(doc.version)
+        .bind(actor_id)
+        .bind(action)
+        .bind(&doc.data)
+        .execute(&mut **tx)
+        .await?;
+
+        let payload = json!({
+            "tenant_id": doc.tenant_id,
+            "document_id": doc.id,
+            "app": doc.app,
+            "doctype": doc.doctype,
+            "doctype_version": doc.doctype_version,
+            "version": doc.version,
+            "status": doc.status,
+            "actor_id": actor_id,
+        });
+        sqlx::query(
+            "INSERT INTO ovf.document_outbox (tenant_id, id, document_id, app, doctype, version, event_type, payload)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(doc.tenant_id)
+        .bind(Uuid::new_v4())
+        .bind(doc.id)
+        .bind(&doc.app)
+        .bind(&doc.doctype)
+        .bind(doc.version)
+        .bind(event_type)
+        .bind(payload)
+        .execute(&mut **tx)
+        .await?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl DocumentStore for PgDocumentStore {
+    async fn list(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        query: ListQuery,
+    ) -> Result<ListResult> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let status_filter = query.status.map(state_to_str);
+
+        let total: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM ovf.document
+             WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND ($4::text IS NULL OR status=$4)",
+        )
+        .bind(tenant_id)
+        .bind(app)
+        .bind(doctype)
+        .bind(status_filter)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let rows: Vec<PgDocumentRow> = sqlx::query_as(
+            "SELECT tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
+             FROM ovf.document
+             WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND ($4::text IS NULL OR status=$4)
+             ORDER BY updated_at DESC, id DESC
+             LIMIT $5 OFFSET $6",
+        )
+        .bind(tenant_id)
+        .bind(app)
+        .bind(doctype)
+        .bind(status_filter)
+        .bind(i64::from(query.limit))
+        .bind(i64::from(query.offset))
+        .fetch_all(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+
+        let items = rows
+            .into_iter()
+            .map(DocumentRecord::try_from)
+            .collect::<Result<Vec<_>>>()?;
+        Ok(ListResult {
+            items,
+            total: u64::try_from(total).unwrap_or(0),
+            limit: query.limit,
+            offset: query.offset,
+        })
+    }
+
+    async fn read(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+    ) -> Result<DocumentRecord> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let doc = Self::fetch_doc(&mut tx, tenant_id, app, doctype, id, false).await?;
+        tx.commit().await?;
+        Ok(doc)
+    }
+
+    async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+
+        if let Some(ref key) = params.idempotency_key {
+            let existing: Option<PgDocumentRow> = sqlx::query_as(
+                "SELECT tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
+                 FROM ovf.document
+                 WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4
+                 FOR UPDATE",
+            )
+            .bind(params.tenant_id)
+            .bind(&params.app)
+            .bind(&params.doctype)
+            .bind(key)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some(row) = existing {
+                let doc = DocumentRecord::try_from(row)?;
+                if doc.created_by == params.actor_id && doc.data == params.data {
+                    tx.commit().await?;
+                    return Ok(doc);
+                }
+                return Err(EngineError::Conflict(
+                    "idempotency key already used with different payload or actor".into(),
+                ));
+            }
+        }
+
+        let new_id = Uuid::new_v4();
+        let doctype_version = i32::try_from(params.doctype_version)
+            .map_err(|_| EngineError::BadRequest("invalid doctype_version".into()))?;
+
+        let inserted: Option<PgDocumentRow> = sqlx::query_as(
+            "INSERT INTO ovf.document (tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by)
+             VALUES ($1, $2, $3, $4, $5, $6, 'draft', 1, $7, $8, $8)
+             ON CONFLICT DO NOTHING
+             RETURNING tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
+        )
+        .bind(params.tenant_id)
+        .bind(new_id)
+        .bind(&params.app)
+        .bind(&params.doctype)
+        .bind(doctype_version)
+        .bind(&params.data)
+        .bind(&params.idempotency_key)
+        .bind(&params.actor_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let doc = match inserted {
+            Some(row) => {
+                let doc = DocumentRecord::try_from(row)?;
+                Self::append_audit_and_outbox(
+                    &mut tx,
+                    &doc,
+                    &params.actor_id,
+                    "create",
+                    "document.created",
+                )
+                .await?;
+                doc
+            }
+            None => {
+                // Concurrent idempotency insert race: re-read and compare payload.
+                let Some(ref key) = params.idempotency_key else {
+                    return Err(EngineError::Conflict("document insert conflict".into()));
+                };
+                let existing: PgDocumentRow = sqlx::query_as(
+                    "SELECT tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
+                     FROM ovf.document
+                     WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4",
+                )
+                .bind(params.tenant_id)
+                .bind(&params.app)
+                .bind(&params.doctype)
+                .bind(key)
+                .fetch_one(&mut *tx)
+                .await?;
+                let doc = DocumentRecord::try_from(existing)?;
+                if doc.created_by != params.actor_id || doc.data != params.data {
+                    return Err(EngineError::Conflict(
+                        "idempotency key already used with different payload or actor".into(),
+                    ));
+                }
+                doc
+            }
+        };
+
+        tx.commit().await?;
+        Ok(doc)
+    }
+
+    async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+        let current = Self::fetch_doc(
+            &mut tx,
+            params.tenant_id,
+            &params.app,
+            &params.doctype,
+            params.id,
+            true,
+        )
+        .await?;
+
+        if current.status != DocumentState::Draft {
+            return Err(EngineError::Conflict(
+                "submitted or cancelled documents cannot be edited".into(),
+            ));
+        }
+        if current.version != params.expected_version {
+            return Err(EngineError::Conflict(format!(
+                "version conflict: expected {}, current {}",
+                params.expected_version, current.version
+            )));
+        }
+
+        let doctype_version = i32::try_from(params.doctype_version)
+            .map_err(|_| EngineError::BadRequest("invalid doctype_version".into()))?;
+
+        let updated: PgDocumentRow = sqlx::query_as(
+            "UPDATE ovf.document
+             SET data=$5, doctype_version=$6, version=version+1, updated_by=$7, updated_at=now()
+             WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
+             RETURNING tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
+        )
+        .bind(params.tenant_id)
+        .bind(&params.app)
+        .bind(&params.doctype)
+        .bind(params.id)
+        .bind(&params.data)
+        .bind(doctype_version)
+        .bind(&params.actor_id)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let doc = DocumentRecord::try_from(updated)?;
+        Self::append_audit_and_outbox(
+            &mut tx,
+            &doc,
+            &params.actor_id,
+            "update",
+            "document.updated",
+        )
+        .await?;
+
+        tx.commit().await?;
+        Ok(doc)
+    }
+
+    async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+        let current = Self::fetch_doc(
+            &mut tx,
+            params.tenant_id,
+            &params.app,
+            &params.doctype,
+            params.id,
+            true,
+        )
+        .await?;
+
+        if !current.status.can_transition_to(params.target_state) {
+            return Err(EngineError::Conflict(format!(
+                "cannot transition document from {:?} to {:?}",
+                current.status, params.target_state
+            )));
+        }
+        if current.version != params.expected_version {
+            return Err(EngineError::Conflict(format!(
+                "version conflict: expected {}, current {}",
+                params.expected_version, current.version
+            )));
+        }
+
+        let (sql, action, event_type) = match params.target_state {
+            DocumentState::Submitted => (
+                "UPDATE ovf.document
+                 SET status='submitted', version=version+1, updated_by=$5, updated_at=now(), submitted_at=now()
+                 WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
+                 RETURNING tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
+                "submit",
+                "document.submitted",
+            ),
+            DocumentState::Cancelled => (
+                "UPDATE ovf.document
+                 SET status='cancelled', version=version+1, updated_by=$5, updated_at=now(), cancelled_at=now()
+                 WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
+                 RETURNING tenant_id, id, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
+                "cancel",
+                "document.cancelled",
+            ),
+            DocumentState::Draft => {
+                return Err(EngineError::Conflict(
+                    "cannot transition document back to draft".into(),
+                ));
+            }
+        };
+
+        let updated: PgDocumentRow = sqlx::query_as(sql)
+            .bind(params.tenant_id)
+            .bind(&params.app)
+            .bind(&params.doctype)
+            .bind(params.id)
+            .bind(&params.actor_id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+        let doc = DocumentRecord::try_from(updated)?;
+        Self::append_audit_and_outbox(&mut tx, &doc, &params.actor_id, action, event_type).await?;
+        tx.commit().await?;
+        Ok(doc)
+    }
+
+    async fn audit(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+    ) -> Result<Vec<AuditEntry>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        // Ensure document exists in this tenant and matches (app, doctype).
+        let _ = Self::fetch_doc(&mut tx, tenant_id, app, doctype, id, false).await?;
+
+        let rows: Vec<PgAuditRow> = sqlx::query_as(
+            "SELECT tenant_id, document_id, version, actor_id, action, data_snapshot, created_at
+             FROM ovf.document_audit
+             WHERE tenant_id=$1 AND document_id=$2
+             ORDER BY version ASC",
+        )
+        .bind(tenant_id)
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(rows.into_iter().map(AuditEntry::from).collect())
+    }
+}
+
+/// Tenant-isolated in-memory store for automated unit/integration tests and ephemeral local testing.
+#[derive(Default)]
+struct MemoryState {
+    docs: BTreeMap<(Uuid, Uuid), DocumentRecord>,
+    idempotency: BTreeMap<(Uuid, String, String, String), Uuid>,
+    audits: BTreeMap<(Uuid, Uuid), Vec<AuditEntry>>,
+    outbox: Vec<OutboxEvent>,
+}
+
+#[derive(Default)]
+pub struct MemoryDocumentStore {
+    state: RwLock<MemoryState>,
+}
+
+impl MemoryDocumentStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub async fn outbox_events(&self, tenant_id: Uuid) -> Vec<OutboxEvent> {
+        let guard = self.state.read().await;
+        guard
+            .outbox
+            .iter()
+            .filter(|e| e.tenant_id == tenant_id)
+            .cloned()
+            .collect()
+    }
+}
+
+#[async_trait]
+impl DocumentStore for MemoryDocumentStore {
+    async fn list(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        query: ListQuery,
+    ) -> Result<ListResult> {
+        let guard = self.state.read().await;
+        let mut matches: Vec<DocumentRecord> = guard
+            .docs
+            .values()
+            .filter(|d| {
+                d.tenant_id == tenant_id
+                    && d.app == app
+                    && d.doctype == doctype
+                    && query.status.is_none_or(|s| d.status == s)
+            })
+            .cloned()
+            .collect();
+        matches.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| b.id.cmp(&a.id)));
+        let total = matches.len() as u64;
+        let start = usize::try_from(query.offset).unwrap_or(usize::MAX);
+        let limit = usize::try_from(query.limit).unwrap_or(50);
+        let items = matches.into_iter().skip(start).take(limit).collect();
+        Ok(ListResult {
+            items,
+            total,
+            limit: query.limit,
+            offset: query.offset,
+        })
+    }
+
+    async fn read(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+    ) -> Result<DocumentRecord> {
+        let guard = self.state.read().await;
+        let Some(doc) = guard.docs.get(&(tenant_id, id)) else {
+            return Err(EngineError::NotFound);
+        };
+        if doc.app != app || doc.doctype != doctype {
+            return Err(EngineError::NotFound);
+        }
+        Ok(doc.clone())
+    }
+
+    async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord> {
+        let mut guard = self.state.write().await;
+
+        if let Some(ref key) = params.idempotency_key {
+            let idem_key = (
+                params.tenant_id,
+                params.app.clone(),
+                params.doctype.clone(),
+                key.clone(),
+            );
+            if let Some(&existing_id) = guard.idempotency.get(&idem_key) {
+                if let Some(existing) = guard.docs.get(&(params.tenant_id, existing_id)) {
+                    if existing.created_by == params.actor_id && existing.data == params.data {
+                        return Ok(existing.clone());
+                    }
+                    return Err(EngineError::Conflict(
+                        "idempotency key already used with different payload or actor".into(),
+                    ));
+                }
+            }
+        }
+
+        let now = Utc::now();
+        let id = Uuid::new_v4();
+        let record = DocumentRecord {
+            tenant_id: params.tenant_id,
+            id,
+            app: params.app.clone(),
+            doctype: params.doctype.clone(),
+            doctype_version: params.doctype_version,
+            data: params.data.clone(),
+            status: DocumentState::Draft,
+            version: 1,
+            idempotency_key: params.idempotency_key.clone(),
+            created_by: params.actor_id.clone(),
+            updated_by: params.actor_id.clone(),
+            created_at: now,
+            updated_at: now,
+            submitted_at: None,
+            cancelled_at: None,
+        };
+
+        if let Some(ref key) = params.idempotency_key {
+            guard.idempotency.insert(
+                (
+                    params.tenant_id,
+                    params.app.clone(),
+                    params.doctype.clone(),
+                    key.clone(),
+                ),
+                id,
+            );
+        }
+        guard.docs.insert((params.tenant_id, id), record.clone());
+        guard.audits.entry((params.tenant_id, id)).or_default().push(AuditEntry {
+            tenant_id: params.tenant_id,
+            document_id: id,
+            version: 1,
+            actor_id: params.actor_id.clone(),
+            action: "create".into(),
+            data_snapshot: params.data,
+            created_at: now,
+        });
+        guard.outbox.push(OutboxEvent {
+            tenant_id: params.tenant_id,
+            id: Uuid::new_v4(),
+            document_id: id,
+            app: record.app.clone(),
+            doctype: record.doctype.clone(),
+            version: 1,
+            event_type: "document.created".into(),
+            payload: json!({
+                "tenant_id": record.tenant_id,
+                "document_id": record.id,
+                "app": record.app,
+                "doctype": record.doctype,
+                "version": 1,
+                "status": "draft",
+                "actor_id": params.actor_id,
+            }),
+            created_at: now,
+            dispatched_at: None,
+        });
+
+        Ok(record)
+    }
+
+    async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
+        let mut guard = self.state.write().await;
+        let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)) else {
+            return Err(EngineError::NotFound);
+        };
+        if existing.app != params.app || existing.doctype != params.doctype {
+            return Err(EngineError::NotFound);
+        }
+        if existing.status != DocumentState::Draft {
+            return Err(EngineError::Conflict(
+                "submitted or cancelled documents cannot be edited".into(),
+            ));
+        }
+        if existing.version != params.expected_version {
+            return Err(EngineError::Conflict(format!(
+                "version conflict: expected {}, current {}",
+                params.expected_version, existing.version
+            )));
+        }
+
+        let now = Utc::now();
+        let mut updated = existing.clone();
+        updated.data = params.data.clone();
+        updated.doctype_version = params.doctype_version;
+        updated.version += 1;
+        updated.updated_by = params.actor_id.clone();
+        updated.updated_at = now;
+
+        guard
+            .docs
+            .insert((params.tenant_id, params.id), updated.clone());
+        guard
+            .audits
+            .entry((params.tenant_id, params.id))
+            .or_default()
+            .push(AuditEntry {
+                tenant_id: params.tenant_id,
+                document_id: params.id,
+                version: updated.version,
+                actor_id: params.actor_id.clone(),
+                action: "update".into(),
+                data_snapshot: params.data,
+                created_at: now,
+            });
+        guard.outbox.push(OutboxEvent {
+            tenant_id: params.tenant_id,
+            id: Uuid::new_v4(),
+            document_id: params.id,
+            app: updated.app.clone(),
+            doctype: updated.doctype.clone(),
+            version: updated.version,
+            event_type: "document.updated".into(),
+            payload: json!({
+                "tenant_id": updated.tenant_id,
+                "document_id": updated.id,
+                "version": updated.version,
+                "status": "draft",
+                "actor_id": params.actor_id,
+            }),
+            created_at: now,
+            dispatched_at: None,
+        });
+
+        Ok(updated)
+    }
+
+    async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord> {
+        let mut guard = self.state.write().await;
+        let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)) else {
+            return Err(EngineError::NotFound);
+        };
+        if existing.app != params.app || existing.doctype != params.doctype {
+            return Err(EngineError::NotFound);
+        }
+        if !existing.status.can_transition_to(params.target_state) {
+            return Err(EngineError::Conflict(format!(
+                "cannot transition document from {:?} to {:?}",
+                existing.status, params.target_state
+            )));
+        }
+        if existing.version != params.expected_version {
+            return Err(EngineError::Conflict(format!(
+                "version conflict: expected {}, current {}",
+                params.expected_version, existing.version
+            )));
+        }
+
+        let now = Utc::now();
+        let mut updated = existing.clone();
+        updated.status = params.target_state;
+        updated.version += 1;
+        updated.updated_by = params.actor_id.clone();
+        updated.updated_at = now;
+        let (action, event_type) = match params.target_state {
+            DocumentState::Submitted => {
+                updated.submitted_at = Some(now);
+                ("submit", "document.submitted")
+            }
+            DocumentState::Cancelled => {
+                updated.cancelled_at = Some(now);
+                ("cancel", "document.cancelled")
+            }
+            DocumentState::Draft => {
+                return Err(EngineError::Conflict(
+                    "cannot transition document back to draft".into(),
+                ));
+            }
+        };
+
+        guard
+            .docs
+            .insert((params.tenant_id, params.id), updated.clone());
+        guard
+            .audits
+            .entry((params.tenant_id, params.id))
+            .or_default()
+            .push(AuditEntry {
+                tenant_id: params.tenant_id,
+                document_id: params.id,
+                version: updated.version,
+                actor_id: params.actor_id.clone(),
+                action: action.into(),
+                data_snapshot: updated.data.clone(),
+                created_at: now,
+            });
+        guard.outbox.push(OutboxEvent {
+            tenant_id: params.tenant_id,
+            id: Uuid::new_v4(),
+            document_id: params.id,
+            app: updated.app.clone(),
+            doctype: updated.doctype.clone(),
+            version: updated.version,
+            event_type: event_type.into(),
+            payload: json!({
+                "tenant_id": updated.tenant_id,
+                "document_id": updated.id,
+                "version": updated.version,
+                "status": state_to_str(updated.status),
+                "actor_id": params.actor_id,
+            }),
+            created_at: now,
+            dispatched_at: None,
+        });
+
+        Ok(updated)
+    }
+
+    async fn audit(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+    ) -> Result<Vec<AuditEntry>> {
+        let guard = self.state.read().await;
+        let Some(existing) = guard.docs.get(&(tenant_id, id)) else {
+            return Err(EngineError::NotFound);
+        };
+        if existing.app != app || existing.doctype != doctype {
+            return Err(EngineError::NotFound);
+        }
+        Ok(guard
+            .audits
+            .get(&(tenant_id, id))
+            .cloned()
+            .unwrap_or_default())
+    }
+}

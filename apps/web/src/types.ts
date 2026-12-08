@@ -8,6 +8,8 @@ export type FieldType =
   | 'select'
   | 'link';
 
+export type DocumentState = 'draft' | 'submitted' | 'cancelled';
+
 export interface FieldMetadata {
   name: string;
   label: string;
@@ -51,6 +53,49 @@ export interface HealthInfo {
   platform: string;
   apps: number;
   doctypes: number;
+  documents_enabled: boolean;
+  storage_backend: 'postgres' | 'memory' | 'disabled';
+}
+
+export interface PrincipalInfo {
+  tenant_id: string;
+  user_id: string;
+  roles: string[];
+}
+
+export interface DocumentRecord {
+  tenant_id: string;
+  id: string;
+  app: string;
+  doctype: string;
+  doctype_version: number;
+  data: Record<string, unknown>;
+  status: DocumentState;
+  version: number;
+  idempotency_key?: string;
+  created_by: string;
+  updated_by: string;
+  created_at: string;
+  updated_at: string;
+  submitted_at?: string;
+  cancelled_at?: string;
+}
+
+export interface ListResult {
+  items: DocumentRecord[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface AuditEntry {
+  tenant_id: string;
+  document_id: string;
+  version: number;
+  actor_id: string;
+  action: string;
+  data_snapshot: Record<string, unknown>;
+  created_at: string;
 }
 
 export interface ValidationError {

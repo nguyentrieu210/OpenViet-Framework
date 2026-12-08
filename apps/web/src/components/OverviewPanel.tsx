@@ -4,7 +4,7 @@ import { useWorkbench } from '../WorkbenchContext';
 import { panelIdForDocType } from '../registries';
 
 export function OverviewPanel() {
-  const { metadata, commands, health, openPalette } = useWorkbench();
+  const { metadata, commands, health, principal, openPalette, openSessionDialog } = useWorkbench();
   const apps = metadata.getApps();
   const doctypes = metadata.getDocTypes();
 
@@ -14,13 +14,17 @@ export function OverviewPanel() {
         <div>
           <h1 className="panel-h1">OpenVietFramework Workbench</h1>
           <Typography.Paragraph className="panel-subtitle">
-            Nền tảng ERP điều khiển bằng metadata (Rust / Axum + React / Dockview). Mọi phân hệ,
-            DocType và biểu mẫu được nạp động từ máy chủ.
+            Nền tảng ứng dụng doanh nghiệp điều khiển bằng metadata (Rust / Axum + Cedar +
+            PostgreSQL RLS + React / Dockview). Mọi phân hệ, DocType, danh sách và biểu mẫu được
+            nạp động từ máy chủ.
           </Typography.Paragraph>
         </div>
         <div className="panel-actions">
           <Button type="primary" onClick={openPalette}>
             Bảng lệnh (Ctrl+K)
+          </Button>
+          <Button onClick={openSessionDialog}>
+            {principal ? `Phiên: ${principal.user_id}` : 'Đăng nhập JWT'}
           </Button>
           <Button onClick={() => commands.execute('workbench:reset-layout')}>
             Đặt lại bố cục
@@ -28,17 +32,35 @@ export function OverviewPanel() {
         </div>
       </div>
 
-      <Alert
-        type="info"
-        className="panel-alert"
-        content="Môi trường phát triển (SPEC 002 / 006 / 007): hỗ trợ kiểm tra metadata và kiểm định dữ liệu phía máy chủ (stateless). Chưa mở ghi dữ liệu bền vững cho đến khi hoàn thiện cách ly tenant và phân quyền (SPEC 005)."
-      />
+      {health?.documents_enabled ? (
+        <Alert
+          type={principal ? 'success' : 'info'}
+          className="panel-alert"
+          content={
+            principal
+              ? `Document Engine đang hoạt động (${health.storage_backend}). Đã xác thực với ${principal.user_id} (${principal.roles.join(', ')}) thuộc tenant ${principal.tenant_id}.`
+              : `Document Engine đang bật (${health.storage_backend}). Nhấn "Đăng nhập JWT" để nạp Bearer token và sử dụng Danh sách, Tạo/Sửa, Submit/Cancel và Audit trail.`
+          }
+        />
+      ) : (
+        <Alert
+          type="info"
+          className="panel-alert"
+          content="Chế độ xem metadata & kiểm định stateless (SPEC 002 / 006 / 007). Để bật lưu trữ Document Engine có RLS & Cedar (SPEC 003 / 004 / 005), đặt OVF_AUTH_SECRET và DATABASE_URL khi chạy ovf-server."
+        />
+      )}
 
       <section className="overview-metrics" aria-label="Trạng thái hệ thống">
         <div className="metric-card">
           <span className="metric-label">Trạng thái API</span>
           <strong className="metric-value">
             {health ? `${health.status.toUpperCase()} · ${health.mode}` : 'Đang kết nối...'}
+          </strong>
+        </div>
+        <div className="metric-card">
+          <span className="metric-label">Document Engine</span>
+          <strong className="metric-value">
+            {health ? health.storage_backend.toUpperCase() : '...'}
           </strong>
         </div>
         <div className="metric-card">
@@ -57,7 +79,10 @@ export function OverviewPanel() {
           <section key={app.id} className="app-section">
             <div className="app-section-head">
               <h2 className="panel-h2">
-                {app.label} <span className="mono-muted">({app.id} · v{app.version})</span>
+                {app.label}{' '}
+                <span className="mono-muted">
+                  ({app.id} · v{app.version})
+                </span>
               </h2>
               {app.description && <p className="section-desc">{app.description}</p>}
             </div>
@@ -84,7 +109,7 @@ export function OverviewPanel() {
                       type="secondary"
                       onClick={() => commands.execute(panelIdForDocType(doc.app, doc.name))}
                     >
-                      Mở biểu mẫu
+                      Mở DocType
                     </Button>
                   </div>
                 </article>

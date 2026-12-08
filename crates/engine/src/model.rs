@@ -1,0 +1,80 @@
+use chrono::{DateTime, Utc};
+use ovf_core::DocumentState;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DocumentRecord {
+    pub tenant_id: Uuid,
+    pub id: Uuid,
+    pub app: String,
+    pub doctype: String,
+    pub doctype_version: u32,
+    pub data: Value,
+    pub status: DocumentState,
+    pub version: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub idempotency_key: Option<String>,
+    pub created_by: String,
+    pub updated_by: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submitted_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancelled_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AuditEntry {
+    pub tenant_id: Uuid,
+    pub document_id: Uuid,
+    pub version: i64,
+    pub actor_id: String,
+    pub action: String,
+    pub data_snapshot: Value,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct OutboxEvent {
+    pub tenant_id: Uuid,
+    pub id: Uuid,
+    pub document_id: Uuid,
+    pub app: String,
+    pub doctype: String,
+    pub version: i64,
+    pub event_type: String,
+    pub payload: Value,
+    pub created_at: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dispatched_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ListQuery {
+    pub status: Option<DocumentState>,
+    pub limit: u32,
+    pub offset: u32,
+}
+
+impl ListQuery {
+    pub fn bounded(status: Option<DocumentState>, limit: Option<u32>, offset: Option<u32>) -> Self {
+        let limit = limit.unwrap_or(50).clamp(1, 100);
+        let offset = offset.unwrap_or(0);
+        Self {
+            status,
+            limit,
+            offset,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListResult {
+    pub items: Vec<DocumentRecord>,
+    pub total: u64,
+    pub limit: u32,
+    pub offset: u32,
+}
