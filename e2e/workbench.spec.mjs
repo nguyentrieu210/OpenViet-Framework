@@ -29,7 +29,7 @@ test.describe('OpenViet-Framework Workbench E2E', () => {
     const palette = page.locator('dialog.command-dialog:not(.session-dialog)');
     await expect(palette).toBeVisible();
     await palette.locator('input').fill('Danh mục');
-    await palette.locator('button', { hasText: 'Danh mục' }).first().click();
+    await palette.getByRole('option', { name: /Danh mục/ }).first().click();
 
     // 3. Create a real Category record and verify it appears in the List tab
     await page.getByRole('button', { name: '+ Tạo mới' }).first().click();
@@ -38,7 +38,7 @@ test.describe('OpenViet-Framework Workbench E2E', () => {
     await page.getByRole('button', { name: 'Lưu bản nháp' }).click();
 
     await expect(page.getByText('Đã tạo chứng từ mới')).toBeVisible();
-    await page.getByRole('tab', { name: /Danh sách/ }).first().click();
+    await page.getByText(/Danh sách \(1\)/).first().click();
     await expect(page.getByRole('cell', { name: 'E2E01', exact: true })).toBeVisible();
     await expect(page.getByRole('cell', { name: 'Playwright Category', exact: true })).toBeVisible();
 
