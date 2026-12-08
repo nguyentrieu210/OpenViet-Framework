@@ -2,214 +2,36 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { Alert, Button, Spin, Tabs, Tag } from '@arco-design/web-react';
 import type { IDockviewPanelProps } from 'dockview-react';
 import { useWorkbench } from '../WorkbenchContext';
-import type { MetadataRegistry } from '../registries';
 import type {
   AuditEntry,
   AvailableAction,
   DocumentRecord,
-  DocumentState,
-  FieldMetadata,
   ListResult,
   RegisteredDocType,
   ValidationError,
   ValidationResponse,
 } from '../types';
-import {
-  ChildTableEditor,
-  childRowsToPayload,
-  createSampleChildRow,
-  type ChildRowValues,
-} from './ChildTableEditor';
+import { ChildTableEditor } from './ChildTableEditor';
 import { AttachmentsSection } from './AttachmentsSection';
 import { LinkInput } from './LinkInput';
+import { DocTypeAuditView, DocTypeSchemaView } from './doctype/DocTypeAuditAndSchemaTabs';
+import { DocTypeListTab } from './doctype/DocTypeListTab';
+import {
+  buildInitialValues,
+  buildSampleValues,
+  computeFieldPermissions,
+  groupFieldsBySection,
+  newIdempotencyKey,
+  recordToFormValues,
+  statusTagColor,
+  toPayload,
+  type FormFieldValue,
+  type FormValues,
+} from './doctype/formHelpers';
 
 export interface DocTypePanelParams {
   app: string;
   name: string;
-}
-
-type FormFieldValue = string | boolean | ChildRowValues[];
-type FormValues = Record<string, FormFieldValue>;
-
-function newIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `ovf-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function buildInitialValues(doc: RegisteredDocType): FormValues {
-  const values: FormValues = {};
-  for (const field of doc.fields) {
-    if (field.field_type === 'table') {
-      values[field.name] = [];
-    } else if (field.field_type === 'boolean') {
-      values[field.name] = typeof field.default === 'boolean' ? field.default : false;
-    } else if (field.default !== undefined && field.default !== null) {
-      values[field.name] = String(field.default);
-    } else {
-      values[field.name] = '';
-    }
-  }
-  return values;
-}
-
-function recordToFormValues(
-  doc: RegisteredDocType,
-  record: DocumentRecord,
-  metadata: MetadataRegistry
-): FormValues {
-  const values = buildInitialValues(doc);
-  for (const field of doc.fields) {
-    const raw = record.data[field.name];
-    if (field.field_type === 'table') {
-      const childDoc = field.child_doctype
-        ? metadata.resolveLinkTarget(doc.app, field.child_doctype)
-        : undefined;
-      if (Array.isArray(raw) && childDoc) {
-        values[field.name] = raw.map((item) => {
-          const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
-          const row: ChildRowValues = {};
-          for (const col of childDoc.fields) {
-            const cell = obj[col.name];
-            if (col.field_type === 'boolean') {
-              row[col.name] = typeof cell === 'boolean' ? cell : false;
-            } else if (cell !== undefined && cell !== null) {
-              row[col.name] = String(cell);
-            } else {
-              row[col.name] = '';
-            }
-          }
-          return row;
-        });
-      } else {
-        values[field.name] = [];
-      }
-    } else if (field.field_type === 'boolean') {
-      values[field.name] = typeof raw === 'boolean' ? raw : false;
-    } else if (raw !== undefined && raw !== null) {
-      values[field.name] = String(raw);
-    } else {
-      values[field.name] = '';
-    }
-  }
-  return values;
-}
-
-function buildSampleValues(doc: RegisteredDocType, metadata: MetadataRegistry): FormValues {
-  const values = buildInitialValues(doc);
-  for (const field of doc.fields) {
-    if (field.read_only && values[field.name] !== '') continue;
-    switch (field.field_type) {
-      case 'table': {
-        const childDoc = field.child_doctype
-          ? metadata.resolveLinkTarget(doc.app, field.child_doctype)
-          : undefined;
-        values[field.name] = childDoc ? [createSampleChildRow(childDoc)] : [];
-        break;
-      }
-      case 'boolean':
-        values[field.name] = typeof field.default === 'boolean' ? field.default : true;
-        break;
-      case 'integer':
-        values[field.name] = field.default !== undefined ? String(field.default) : '3';
-        break;
-      case 'decimal':
-        values[field.name] = field.scale && field.scale > 0 ? '250000.50' : '2500000';
-        break;
-      case 'date':
-        values[field.name] = '2026-12-08';
-        break;
-      case 'select':
-        values[field.name] = field.options?.[0] ?? '';
-        break;
-      case 'link':
-        values[field.name] = `${(field.target_doctype ?? 'DOC').toUpperCase()}-001`;
-        break;
-      case 'textarea':
-        values[field.name] = `Nội dung mẫu cho ${field.label.toLowerCase()}.`;
-        break;
-      case 'text':
-        if (!values[field.name]) {
-          values[field.name] = field.name.includes('code')
-            ? `${doc.name.slice(0, 3).toUpperCase()}-001`
-            : `${field.label} mẫu`;
-        }
-        break;
-    }
-  }
-  return values;
-}
-
-function toPayload(
-  doc: RegisteredDocType,
-  values: FormValues,
-  metadata: MetadataRegistry,
-  hiddenFields: Set<string>
-): Record<string, unknown> {
-  const payload: Record<string, unknown> = {};
-  for (const field of doc.fields) {
-    if (hiddenFields.has(field.name)) continue;
-    const raw = values[field.name];
-    if (field.field_type === 'table') {
-      const childDoc = field.child_doctype
-        ? metadata.resolveLinkTarget(doc.app, field.child_doctype)
-        : undefined;
-      const rows = Array.isArray(raw) ? raw : [];
-      if (rows.length > 0 || field.required) {
-        payload[field.name] = childDoc ? childRowsToPayload(childDoc, rows) : rows;
-      }
-      continue;
-    }
-    if (field.field_type === 'boolean') {
-      payload[field.name] = Boolean(raw);
-      continue;
-    }
-    const text = typeof raw === 'string' ? raw : '';
-    if (text === '') {
-      continue;
-    }
-    if (field.field_type === 'integer') {
-      const trimmed = text.trim();
-      if (/^[+-]?\d+$/.test(trimmed)) {
-        const parsed = Number.parseInt(trimmed, 10);
-        payload[field.name] = Number.isSafeInteger(parsed) ? parsed : trimmed;
-      } else {
-        payload[field.name] = text;
-      }
-      continue;
-    }
-    payload[field.name] = text;
-  }
-  return payload;
-}
-
-interface FieldSection {
-  title: string;
-  fields: FieldMetadata[];
-}
-
-function groupFieldsBySection(fields: FieldMetadata[]): FieldSection[] {
-  const sections: FieldSection[] = [];
-  const byTitle = new Map<string, FieldSection>();
-
-  for (const field of fields) {
-    const title = field.section?.trim() || 'Thông tin chung';
-    let group = byTitle.get(title);
-    if (!group) {
-      group = { title, fields: [] };
-      byTitle.set(title, group);
-      sections.push(group);
-    }
-    group.fields.push(field);
-  }
-  return sections;
-}
-
-function statusTagColor(status: DocumentState): string {
-  if (status === 'submitted') return 'green';
-  if (status === 'cancelled') return 'red';
-  return 'orange';
 }
 
 export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
@@ -405,27 +227,10 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     }
   }, [canUseDocs, activeRecord, doc?.workflow, fetchAvailableActions]);
 
-  const { hiddenFields, readonlyFields } = useMemo(() => {
-    const empty = { hiddenFields: new Set<string>(), readonlyFields: new Set<string>() };
-    if (!principal || principal.roles.includes('admin')) return empty;
-    const matched = permissions.filter(
-      (p) => p.app === app && p.doctype === name && principal.roles.includes(p.role)
-    );
-    if (matched.length === 0) return empty;
-    const hidden = new Set(matched[0].hidden_fields);
-    const readonly = new Set(matched[0].readonly_fields);
-    for (const rule of matched.slice(1)) {
-      const nextHidden = new Set(rule.hidden_fields);
-      for (const f of [...hidden]) {
-        if (!nextHidden.has(f)) hidden.delete(f);
-      }
-      const nextReadonly = new Set(rule.readonly_fields);
-      for (const f of [...readonly]) {
-        if (!nextReadonly.has(f)) readonly.delete(f);
-      }
-    }
-    return { hiddenFields: hidden, readonlyFields: readonly };
-  }, [app, name, permissions, principal]);
+  const { hiddenFields, readonlyFields } = useMemo(
+    () => computeFieldPermissions(app, name, permissions, principal),
+    [app, name, permissions, principal]
+  );
 
   const visibleFields = useMemo(
     () => (doc ? doc.fields.filter((f) => !hiddenFields.has(f.name)) : []),
@@ -779,126 +584,23 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             key="list"
             title={`Danh sách${listResult ? ` (${listResult.total})` : ''}`}
           >
-            <div className="list-toolbar">
-              <div className="list-filters">
-                <label htmlFor={`${baseId}-status`} className="field-label">
-                  Trạng thái:
-                </label>
-                <select
-                  id={`${baseId}-status`}
-                  className="control control-inline"
-                  value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
-                >
-                  <option value="all">Tất cả</option>
-                  <option value="draft">Draft</option>
-                  <option value="submitted">Submitted</option>
-                  <option value="cancelled">Cancelled</option>
-                </select>
-              </div>
-              <div className="panel-actions">
-                <Button size="small" onClick={() => void fetchList()} loading={listLoading}>
-                  Làm mới
-                </Button>
-                <Button size="small" type="primary" onClick={startNewDraft}>
-                  + Tạo {doc.label}
-                </Button>
-              </div>
-            </div>
-
-            {listError && <Alert type="error" className="panel-alert" content={listError} />}
-
-            {listLoading && !listResult ? (
-              <div className="panel-center">
-                <Spin tip="Đang tải danh sách bản ghi..." />
-              </div>
-            ) : (
-              <div className="schema-table-wrap">
-                <table className="schema-table">
-                  <caption>
-                    Danh sách bản ghi {doc.app}.{doc.name} (Tenant: {principal?.tenant_id})
-                  </caption>
-                  <thead>
-                    <tr>
-                      {showDocNoColumn && <th scope="col">Số chứng từ</th>}
-                      {listColumns.map((col) => (
-                        <th key={col.name} scope="col">
-                          {col.label}
-                        </th>
-                      ))}
-                      <th scope="col">Trạng thái</th>
-                      {showWorkflowColumn && <th scope="col">Quy trình</th>}
-                      <th scope="col">Phiên bản</th>
-                      <th scope="col">Cập nhật</th>
-                      <th scope="col">Thao tác</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {!listResult || listResult.items.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={
-                            listColumns.length +
-                            4 +
-                            (showDocNoColumn ? 1 : 0) +
-                            (showWorkflowColumn ? 1 : 0)
-                          }
-                          className="table-empty-cell"
-                        >
-                          Chưa có bản ghi nào. Nhấn &ldquo;+ Tạo {doc.label}&rdquo; để khởi tạo bản
-                          nháp đầu tiên.
-                        </td>
-                      </tr>
-                    ) : (
-                      listResult.items.map((row) => (
-                        <tr key={row.id}>
-                          {showDocNoColumn && (
-                            <td>
-                              <code>{row.doc_no ?? '—'}</code>
-                            </td>
-                          )}
-                          {listColumns.map((col) => {
-                            const val = row.data[col.name];
-                            const formatted =
-                              val === undefined || val === null
-                                ? '—'
-                                : typeof val === 'boolean'
-                                  ? val
-                                    ? 'Có'
-                                    : 'Không'
-                                  : String(val);
-                            return <td key={col.name}>{formatted}</td>;
-                          })}
-                          <td>
-                            <Tag color={statusTagColor(row.status)} size="small">
-                              {row.status}
-                            </Tag>
-                          </td>
-                          {showWorkflowColumn && (
-                            <td>
-                              <Tag color="arcoblue" size="small">
-                                {workflowStateLabel(row.workflow_state)}
-                              </Tag>
-                            </td>
-                          )}
-                          <td>
-                            <code>v{row.version}</code>
-                          </td>
-                          <td className="mono-muted">
-                            {new Date(row.updated_at).toLocaleString('vi-VN')}
-                          </td>
-                          <td>
-                            <Button size="mini" onClick={() => openExistingRecord(row)}>
-                              Mở
-                            </Button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            <DocTypeListTab
+              baseId={baseId}
+              doc={doc}
+              tenantId={principal?.tenant_id}
+              statusFilter={statusFilter}
+              onStatusFilterChange={setStatusFilter}
+              listLoading={listLoading}
+              listError={listError}
+              listResult={listResult}
+              listColumns={listColumns}
+              showDocNoColumn={showDocNoColumn}
+              showWorkflowColumn={showWorkflowColumn}
+              workflowStateLabel={workflowStateLabel}
+              onRefresh={() => void fetchList()}
+              onCreateNew={startNewDraft}
+              onOpenRecord={openExistingRecord}
+            />
           </Tabs.TabPane>
         )}
 
@@ -1383,148 +1085,17 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
         {canUseDocs && activeRecord && (
           <Tabs.TabPane key="audit" title="Lịch sử Audit">
-            {auditError && <Alert type="error" className="panel-alert" content={auditError} />}
-            {auditLoading ? (
-              <Spin tip="Đang tải lịch sử audit..." />
-            ) : (
-              <div className="schema-table-wrap">
-                <table className="schema-table">
-                  <caption>Nhật ký thay đổi bất biến cho chứng từ {activeRecord.id}</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Phiên bản</th>
-                      <th scope="col">Hành động</th>
-                      <th scope="col">Người thực hiện</th>
-                      <th scope="col">Ghi chú</th>
-                      <th scope="col">Thời điểm</th>
-                      <th scope="col">Snapshot</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {audits.map((entry) => (
-                      <tr key={entry.version}>
-                        <td>
-                          <code>v{entry.version}</code>
-                        </td>
-                        <td>
-                          <Tag size="small">{entry.action}</Tag>
-                        </td>
-                        <td>
-                          <code>{entry.actor_id}</code>
-                        </td>
-                        <td>{entry.comment ?? '—'}</td>
-                        <td className="mono-muted">
-                          {new Date(entry.created_at).toLocaleString('vi-VN')}
-                        </td>
-                        <td>
-                          <code className="audit-json">{JSON.stringify(entry.data_snapshot)}</code>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+            <DocTypeAuditView
+              activeRecord={activeRecord}
+              audits={audits}
+              auditLoading={auditLoading}
+              auditError={auditError}
+            />
           </Tabs.TabPane>
         )}
 
         <Tabs.TabPane key="schema" title={`Metadata (${doc.fields.length} trường)`}>
-          <div className="schema-table-wrap">
-            <table className="schema-table">
-              <caption>
-                Định nghĩa trường của {doc.app}.{doc.name} (phiên bản {doc.version}
-                {doc.naming_series ? ` · series ${doc.naming_series}` : ''}
-                {doc.title_field ? ` · title_field=${doc.title_field}` : ''})
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">Tên trường</th>
-                  <th scope="col">Nhãn</th>
-                  <th scope="col">Kiểu</th>
-                  <th scope="col">Nhóm</th>
-                  <th scope="col">Bắt buộc</th>
-                  <th scope="col">Ràng buộc / Mặc định</th>
-                </tr>
-              </thead>
-              <tbody>
-                {doc.fields.map((f) => {
-                  const notes: string[] = [];
-                  if (f.unique) notes.push('unique');
-                  if (f.read_only) notes.push('read_only');
-                  if (f.in_list_view) notes.push('in_list_view');
-                  if (f.scale !== undefined) notes.push(`scale=${f.scale}`);
-                  if (f.target_doctype) notes.push(`link→${f.target_doctype}`);
-                  if (f.child_doctype) notes.push(`table→${f.child_doctype}`);
-                  if (f.options && f.options.length > 0) {
-                    notes.push(`options=[${f.options.join(', ')}]`);
-                  }
-                  if (f.default !== undefined) {
-                    notes.push(`default=${JSON.stringify(f.default)}`);
-                  }
-                  return (
-                    <tr key={f.name}>
-                      <td>
-                        <code>{f.name}</code>
-                      </td>
-                      <td>{f.label}</td>
-                      <td>
-                        <code>{f.field_type}</code>
-                      </td>
-                      <td>{f.section ?? 'Thông tin chung'}</td>
-                      <td>{f.required ? 'Có' : 'Không'}</td>
-                      <td>{notes.length > 0 ? notes.join(' · ') : '—'}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {doc.workflow && (
-            <div className="workflow-meta-box">
-              <h3 className="panel-h2">
-                Quy trình phê duyệt (Workflow v{doc.workflow.version}
-                {doc.workflow.routing_rule ? ` · ZEN rule: ${doc.workflow.routing_rule}` : ''})
-              </h3>
-              <div className="schema-table-wrap">
-                <table className="schema-table">
-                  <caption>Danh sách chuyển trạng thái hợp lệ</caption>
-                  <thead>
-                    <tr>
-                      <th scope="col">Hành động</th>
-                      <th scope="col">Từ trạng thái</th>
-                      <th scope="col">Tới trạng thái</th>
-                      <th scope="col">Vai trò được phép</th>
-                      <th scope="col">Ràng buộc</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {doc.workflow.transitions.map((tr) => {
-                      const flags: string[] = [];
-                      if (tr.forbid_creator) flags.push('cấm người tạo tự duyệt');
-                      if (tr.enforce_required_role) flags.push('theo cấp duyệt ZEN');
-                      if (tr.require_comment) flags.push('bắt buộc ghi chú');
-                      return (
-                        <tr key={`${tr.from_state}-${tr.action}`}>
-                          <td>
-                            <strong>{tr.label}</strong> (<code>{tr.action}</code>)
-                          </td>
-                          <td>
-                            <code>{tr.from_state}</code>
-                          </td>
-                          <td>
-                            <code>{tr.to_state}</code>
-                          </td>
-                          <td>{tr.allowed_roles.join(', ')}</td>
-                          <td>{flags.length > 0 ? flags.join(' · ') : '—'}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
+          <DocTypeSchemaView doc={doc} />
         </Tabs.TabPane>
         {canUseDocs && activeRecord && (
           <Tabs.TabPane key="attachments" title="Tệp đính kèm">

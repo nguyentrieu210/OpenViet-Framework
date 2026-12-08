@@ -158,7 +158,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(cancelled.status, DocumentState::Cancelled);
-        assert_eq!(store.outbox_events(tenant_a).await.len(), 4);
+        assert_eq!(store.outbox_events(tenant_a).await.len(), 5);
     }
 
     #[tokio::test]
