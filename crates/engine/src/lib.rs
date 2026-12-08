@@ -421,4 +421,81 @@ mod tests {
         assert_eq!(options[0].value, "ENG");
         assert_eq!(options[0].label, "ENG — Kỹ thuật mới");
     }
+
+    #[tokio::test]
+    async fn tenant_scoped_custom_doctypes_builder_and_isolation() {
+        let (service, _) = test_service();
+        let tenant_a = Uuid::new_v4();
+        let tenant_b = Uuid::new_v4();
+        let admin_a = Principal::from_verified(tenant_a, "admin_a".into(), [Role::Admin]).unwrap();
+        let editor_a =
+            Principal::from_verified(tenant_a, "editor_a".into(), [Role::Editor]).unwrap();
+        let admin_b = Principal::from_verified(tenant_b, "admin_b".into(), [Role::Admin]).unwrap();
+
+        let ticket_def: ovf_core::DocType = serde_json::from_value(json!({
+            "name": "SupportTicket",
+            "label": "Phiếu hỗ trợ",
+            "version": 1,
+            "is_submittable": true,
+            "naming_series": "TKT-.YYYY.-.####",
+            "title_field": "subject",
+            "fields": [
+                {"name": "subject", "label": "Tiêu đề", "field_type": "text", "required": true, "in_list_view": true},
+                {"name": "category", "label": "Danh mục", "field_type": "link", "required": false, "target_doctype": "demo.Category", "in_list_view": true},
+                {"name": "severity", "label": "Mức độ", "field_type": "select", "required": true, "options": ["low", "medium", "high"], "default": "medium", "in_list_view": true}
+            ]
+        }))
+        .unwrap();
+
+        // Editor cannot create schema (Cedar denies ManageSchema)
+        assert!(matches!(
+            service.create_custom_doctype(&editor_a, ticket_def.clone()).await,
+            Err(EngineError::Denied)
+        ));
+
+        // Admin registers custom DocType in tenant A
+        let registered = service
+            .create_custom_doctype(&admin_a, ticket_def.clone())
+            .await
+            .unwrap();
+        assert_eq!(registered.app, "custom");
+        assert_eq!(registered.metadata.name, "SupportTicket");
+
+        // Duplicate name in same tenant fails with Conflict
+        assert!(matches!(
+            service.create_custom_doctype(&admin_a, ticket_def).await,
+            Err(EngineError::Conflict(_))
+        ));
+
+        // Editor in tenant A can immediately create a document of custom.SupportTicket
+        let created = service
+            .create(
+                &editor_a,
+                "custom",
+                "SupportTicket",
+                json!({"subject": "Lỗi đồng bộ", "severity": "high"}),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(created
+            .doc_no
+            .as_deref()
+            .is_some_and(|no| no.starts_with("TKT-") && no.ends_with("-0001")));
+
+        // Tenant B cannot see or use tenant A's custom DocType
+        assert!(service.list_custom_doctypes(&admin_b).await.unwrap().is_empty());
+        assert!(matches!(
+            service
+                .create(
+                    &admin_b,
+                    "custom",
+                    "SupportTicket",
+                    json!({"subject": "Probe", "severity": "low"}),
+                    None,
+                )
+                .await,
+            Err(EngineError::DocTypeNotFound { .. })
+        ));
+    }
 }

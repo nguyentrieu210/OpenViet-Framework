@@ -182,4 +182,40 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
     assert!(outbox_a.len() >= 4);
     assert_eq!(outbox_b.len(), 1);
     assert!(outbox_b.iter().all(|e| e.tenant_id == tenant_b));
+
+    // 5. Dynamic tenant-scoped custom DocType isolation via PostgreSQL RLS (0004_custom_doctypes.sql)
+    let custom_def: ovf_core::DocType = serde_json::from_value(json!({
+        "name": "SupportTicket",
+        "label": "Phiếu hỗ trợ",
+        "version": 1,
+        "naming_series": "TKT-.####",
+        "title_field": "subject",
+        "fields": [
+            {"name": "subject", "label": "Tiêu đề", "field_type": "text", "required": true, "in_list_view": true},
+            {"name": "category", "label": "Danh mục", "field_type": "link", "target_doctype": "demo.Category"}
+        ]
+    }))
+    .unwrap();
+    service
+        .create_custom_doctype(&admin_a, custom_def)
+        .await
+        .unwrap();
+    let tkt = service
+        .create(
+            &editor_a,
+            "custom",
+            "SupportTicket",
+            json!({"subject": "RLS custom DocType ticket", "category": "ENG"}),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(tkt.doc_no.as_deref(), Some("TKT-0001"));
+    assert!(service.list_custom_doctypes(&admin_b).await.unwrap().is_empty());
+    assert!(matches!(
+        service
+            .list(&admin_b, "custom", "SupportTicket", ovf_engine::ListQuery::bounded(None, None, None))
+            .await,
+        Err(EngineError::DocTypeNotFound { .. })
+    ));
 }

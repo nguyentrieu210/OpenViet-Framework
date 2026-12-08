@@ -1,7 +1,7 @@
 pub mod registry;
 pub mod workflow;
 
-pub use registry::{AppManifest, AppRegistry, RegisteredDocType};
+pub use registry::{AppManifest, AppRegistry, RegisteredDocType, CUSTOM_APP_ID};
 pub use workflow::{WorkflowSpec, WorkflowStateSpec, WorkflowTransitionSpec};
 
 use serde::{Deserialize, Serialize};

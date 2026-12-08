@@ -5,6 +5,6 @@
   "scripts": {
     "dev": "corepack pnpm --filter @openviet-framework/web dev",
     "build": "corepack pnpm --filter @openviet-framework/web build",
-    "typecheck": "corepack pnpm --filter @openviet-framework/web typecheck"
+    "typecheck": "corepack pnpm --filter @openviet-framework/workbench typecheck && corepack pnpm --filter @openviet-framework/web typecheck"
   }
 }

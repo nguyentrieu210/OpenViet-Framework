@@ -21,6 +21,7 @@ pub enum Action {
     Audit,
     Workflow,
     Outbox,
+    ManageSchema,
 }
 
 impl Action {
@@ -35,6 +36,7 @@ impl Action {
             Self::Audit => "audit",
             Self::Workflow => "workflow",
             Self::Outbox => "outbox",
+            Self::ManageSchema => "manage_schema",
         }
     }
 }
@@ -140,8 +142,12 @@ mod tests {
         assert!(authz.authorize(&approver, tenant_a, "demo", "ExpenseClaim", None, Action::Create).is_err());
 
         // Admin: all in own tenant, denied cross-tenant
-        assert!(authz.authorize(&admin, tenant_a, "demo", "ExpenseClaim", None, Action::Submit).is_ok());
-        assert!(authz.authorize(&admin, tenant_b, "demo", "ExpenseClaim", None, Action::Read).is_err());
-        assert!(authz.authorize(&admin, tenant_b, "demo", "ExpenseClaim", None, Action::List).is_err());
+        assert!(authz.authorize(&admin, tenant_a, "demo", "ApprovalRequest", None, Action::Submit).is_ok());
+        assert!(authz.authorize(&admin, tenant_a, "custom", "Ticket", None, Action::ManageSchema).is_ok());
+        assert!(authz.authorize(&editor, tenant_a, "custom", "Ticket", None, Action::ManageSchema).is_err());
+        assert!(authz.authorize(&approver, tenant_a, "custom", "Ticket", None, Action::ManageSchema).is_err());
+        assert!(authz.authorize(&admin, tenant_b, "demo", "ApprovalRequest", None, Action::Read).is_err());
+        assert!(authz.authorize(&admin, tenant_b, "demo", "ApprovalRequest", None, Action::List).is_err());
+        assert!(authz.authorize(&admin, tenant_b, "custom", "Ticket", None, Action::ManageSchema).is_err());
     }
 }

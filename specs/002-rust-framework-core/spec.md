@@ -40,5 +40,6 @@
 
 ## HTTP metadata boundary
 
-- Development server endpoints expose read-only metadata (`/api/health`, `/api/apps`, `/api/doctypes`, `/api/doctypes/{app}/{name}`) and stateless server-side payload validation (`POST /api/doctypes/{app}/{name}/validate`).
+- Development server endpoints expose read-only metadata (`/api/health`, `/api/apps`, `/api/doctypes`, `/api/doctypes/{app}/{name}`, `/api/openapi.json`) and stateless server-side payload validation (`POST /api/doctypes/{app}/{name}/validate`).
+- `AppRegistry::with_custom_doctypes` overlays validated tenant-scoped custom DocTypes under the `custom` app namespace with access to all registered base apps as dependencies, without mutating shared base metadata.
 - No persistent write endpoints are exposed until tenant isolation and authorization (SPEC 005) are enforced.

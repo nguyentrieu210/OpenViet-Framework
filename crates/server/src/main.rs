@@ -120,6 +120,16 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
 
         let res = app
+            .clone()
+            .oneshot(Request::get("/api/openapi.json").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let openapi = json_body(res).await;
+        assert_eq!(openapi["openapi"], "3.1.0");
+        assert!(openapi["components"]["schemas"]["demo_ApprovalRequest"].is_object());
+
+        let res = app
             .oneshot(
                 Request::get("/api/docs/demo/Task")
                     .body(Body::empty())
@@ -285,5 +295,115 @@ mod tests {
         let approved = json_body(res).await;
         assert_eq!(approved["status"], "submitted");
         assert_eq!(approved["workflow_state"], "approved");
+    }
+
+    #[tokio::test]
+    async fn custom_doctype_http_endpoints_enforce_admin_rbac_and_work_live() {
+        let (app, verifier) = authenticated_app();
+        let tenant = Uuid::new_v4();
+        let admin_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap(),
+                300,
+            )
+            .unwrap();
+        let editor_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant, "editor".into(), [Role::Editor]).unwrap(),
+                300,
+            )
+            .unwrap();
+
+        let schema = json!({
+            "name": "SupportTicket",
+            "label": "Phiếu hỗ trợ",
+            "version": 1,
+            "is_submittable": false,
+            "naming_series": "TKT-.####",
+            "title_field": "subject",
+            "fields": [
+                {"name": "subject", "label": "Tiêu đề", "field_type": "text", "required": true, "in_list_view": true}
+            ]
+        });
+
+        // Editor is denied (403)
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/custom-doctypes")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(schema.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        // Admin creates custom DocType (201)
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/custom-doctypes")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(schema.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
+        // List custom DocTypes returns SupportTicket
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get("/api/custom-doctypes")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let list = json_body(res).await;
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0]["name"], "SupportTicket");
+
+        // Validate + Create document of custom.SupportTicket immediately works
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/doctypes/custom/SupportTicket/validate")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({"subject": "Hello"}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/docs/custom/SupportTicket")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({"data": {"subject": "First ticket"}}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let created = json_body(res).await;
+        assert_eq!(created["doc_no"], "TKT-0001");
     }
 }

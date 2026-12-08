@@ -24,7 +24,9 @@ pub struct RegisteredDocType {
     pub metadata: DocType,
 }
 
-#[derive(Debug, Default)]
+pub const CUSTOM_APP_ID: &str = "custom";
+
+#[derive(Debug, Default, Clone)]
 pub struct AppRegistry {
     apps: BTreeMap<String, AppManifest>,
 }
@@ -427,6 +429,30 @@ impl AppRegistry {
         }
     }
 
+    /// Overlays tenant-scoped dynamic custom DocTypes under the `custom` namespace,
+    /// validating all metadata invariants and link targets against existing base applications.
+    pub fn with_custom_doctypes(&self, custom_doctypes: Vec<DocType>) -> Result<Self, String> {
+        if custom_doctypes.is_empty() {
+            return Ok(self.clone());
+        }
+        let mut staged = self.clone();
+        let dependencies: Vec<String> = staged
+            .apps
+            .keys()
+            .filter(|id| id.as_str() != CUSTOM_APP_ID)
+            .cloned()
+            .collect();
+        staged.register(AppManifest {
+            id: CUSTOM_APP_ID.into(),
+            label: "Custom DocTypes".into(),
+            version: 1,
+            description: Some("Tenant-scoped dynamic DocTypes created at runtime.".into()),
+            dependencies,
+            doctypes: custom_doctypes,
+        })?;
+        Ok(staged)
+    }
+
     /// Registry-aware validation that validates both parent fields and nested child-table rows.
     pub fn validate_document(
         &self,
@@ -608,5 +634,43 @@ mod tests {
         y.dependencies.push("cyc_x".into());
         assert!(registry.register_all(vec![x, y]).is_err());
         assert_eq!(registry.applications().len(), 3);
+    }
+
+    #[test]
+    fn custom_doctypes_overlay_validates_and_links_to_base_apps() {
+        let mut base = AppRegistry::default();
+        base.register(demo("base_app")).unwrap();
+
+        let custom_doc: DocType = serde_json::from_value(json!({
+            "name": "SupportTicket",
+            "label": "Support Ticket",
+            "version": 1,
+            "is_submittable": true,
+            "naming_series": "TKT-.YYYY.-.####",
+            "title_field": "subject",
+            "fields": [
+                {"name": "subject", "label": "Subject", "field_type": "text", "required": true, "in_list_view": true},
+                {"name": "task", "label": "Related Task", "field_type": "link", "required": false, "target_doctype": "base_app.Task"}
+            ]
+        }))
+        .unwrap();
+
+        let overlaid = base.with_custom_doctypes(vec![custom_doc]).unwrap();
+        assert!(overlaid.doctype(CUSTOM_APP_ID, "SupportTicket").is_some());
+        assert!(base.doctype(CUSTOM_APP_ID, "SupportTicket").is_none());
+        assert!(overlaid
+            .validate_document(CUSTOM_APP_ID, "SupportTicket", &json!({"subject": "Login issue"}))
+            .is_ok());
+
+        let broken_link: DocType = serde_json::from_value(json!({
+            "name": "Broken",
+            "label": "Broken",
+            "version": 1,
+            "fields": [
+                {"name": "bad", "label": "Bad", "field_type": "link", "target_doctype": "base_app.Missing"}
+            ]
+        }))
+        .unwrap();
+        assert!(base.with_custom_doctypes(vec![broken_link]).is_err());
     }
 }

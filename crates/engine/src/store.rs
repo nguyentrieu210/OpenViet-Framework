@@ -2,7 +2,7 @@ use crate::error::{EngineError, Result};
 use crate::model::{AuditEntry, DocumentRecord, ListQuery, ListResult, OutboxEvent};
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Utc};
-use ovf_core::{render_naming_series, DocumentState};
+use ovf_core::{render_naming_series, DocType, DocumentState};
 use serde_json::{json, Value};
 use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Transaction};
 use std::collections::BTreeMap;
@@ -98,6 +98,13 @@ pub trait DocumentStore: Send + Sync {
         id: Uuid,
     ) -> Result<Vec<AuditEntry>>;
     async fn list_outbox(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<OutboxEvent>>;
+    async fn list_custom_doctypes(&self, tenant_id: Uuid) -> Result<Vec<DocType>>;
+    async fn create_custom_doctype(
+        &self,
+        tenant_id: Uuid,
+        doc: DocType,
+        actor_id: &str,
+    ) -> Result<DocType>;
 }
 
 fn state_to_str(state: DocumentState) -> &'static str {
@@ -913,6 +920,60 @@ impl DocumentStore for PgDocumentStore {
         tx.commit().await?;
         Ok(rows.into_iter().map(OutboxEvent::from).collect())
     }
+
+    async fn list_custom_doctypes(&self, tenant_id: Uuid) -> Result<Vec<DocType>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let raw_defs: Vec<Value> = sqlx::query_scalar(
+            "SELECT definition
+             FROM ovf.custom_doctype
+             WHERE tenant_id=$1
+             ORDER BY name ASC",
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut docs = Vec::with_capacity(raw_defs.len());
+        for def in raw_defs {
+            let parsed: DocType =
+                serde_json::from_value(def).map_err(|e| EngineError::Internal(e.to_string()))?;
+            docs.push(parsed);
+        }
+        Ok(docs)
+    }
+
+    async fn create_custom_doctype(
+        &self,
+        tenant_id: Uuid,
+        doc: DocType,
+        actor_id: &str,
+    ) -> Result<DocType> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let definition =
+            serde_json::to_value(&doc).map_err(|e| EngineError::Internal(e.to_string()))?;
+        let version = i32::try_from(doc.version)
+            .map_err(|_| EngineError::BadRequest("DocType version out of range".into()))?;
+        let res = sqlx::query(
+            "INSERT INTO ovf.custom_doctype (tenant_id, name, version, definition, created_by)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (tenant_id, name) DO NOTHING",
+        )
+        .bind(tenant_id)
+        .bind(&doc.name)
+        .bind(version)
+        .bind(&definition)
+        .bind(actor_id)
+        .execute(&mut *tx)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Err(EngineError::Conflict(format!(
+                "custom DocType '{}' already exists",
+                doc.name
+            )));
+        }
+        tx.commit().await?;
+        Ok(doc)
+    }
 }
 
 /// Tenant-isolated in-memory store for automated unit/integration tests and ephemeral local testing.
@@ -924,6 +985,7 @@ struct MemoryState {
     uniques: BTreeMap<(Uuid, String, String, String, String), Uuid>,
     audits: BTreeMap<(Uuid, Uuid), Vec<AuditEntry>>,
     outbox: Vec<OutboxEvent>,
+    custom_doctypes: BTreeMap<(Uuid, String), DocType>,
 }
 
 #[derive(Default)]
@@ -1515,5 +1577,33 @@ impl DocumentStore for MemoryDocumentStore {
         events.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
         events.truncate(usize::try_from(limit).unwrap_or(50));
         Ok(events)
+    }
+
+    async fn list_custom_doctypes(&self, tenant_id: Uuid) -> Result<Vec<DocType>> {
+        let guard = self.state.read().await;
+        Ok(guard
+            .custom_doctypes
+            .iter()
+            .filter(|((tid, _), _)| *tid == tenant_id)
+            .map(|(_, doc)| doc.clone())
+            .collect())
+    }
+
+    async fn create_custom_doctype(
+        &self,
+        tenant_id: Uuid,
+        doc: DocType,
+        _actor_id: &str,
+    ) -> Result<DocType> {
+        let mut guard = self.state.write().await;
+        let key = (tenant_id, doc.name.clone());
+        if guard.custom_doctypes.contains_key(&key) {
+            return Err(EngineError::Conflict(format!(
+                "custom DocType '{}' already exists",
+                doc.name
+            )));
+        }
+        guard.custom_doctypes.insert(key, doc.clone());
+        Ok(doc)
     }
 }

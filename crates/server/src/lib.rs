@@ -1,3 +1,5 @@
+pub mod openapi;
+
 use axum::{
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
@@ -5,7 +7,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use ovf_core::{AppManifest, AppRegistry, DocumentState, RegisteredDocType};
+use ovf_core::{AppManifest, AppRegistry, DocType, DocumentState, RegisteredDocType};
 use ovf_engine::{
     CedarAuthorizer, DocumentService, EngineError, Hs256JwtVerifier, ListQuery,
     MemoryDocumentStore, OidcJwksVerifier, PgDocumentStore, Principal, TokenVerifier,
@@ -193,45 +195,112 @@ async fn doctype(
         .ok_or(StatusCode::NOT_FOUND)
 }
 
+async fn openapi_spec(State(state): State<AppState>) -> Json<Value> {
+    Json(openapi::generate_openapi(state.platform, &state.registry))
+}
+
 async fn validate_document(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((app, name)): Path<(String, String)>,
     Json(payload): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
-    let Some(doc) = state.registry.doctype(&app, &name) else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({
-                "valid": false,
-                "error": "doctype_not_found",
-                "app": app,
-                "doctype": name
-            })),
-        );
-    };
-
-    match state.registry.validate_document(&app, &name, &payload) {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(json!({
-                "valid": true,
-                "app": doc.app,
-                "doctype": doc.metadata.name,
-                "version": doc.metadata.version,
-                "errors": []
-            })),
-        ),
-        Err(errors) => (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({
-                "valid": false,
-                "app": doc.app,
-                "doctype": doc.metadata.name,
-                "version": doc.metadata.version,
-                "errors": errors
-            })),
-        ),
+    if let Some(doc) = state.registry.doctype(&app, &name) {
+        return match state.registry.validate_document(&app, &name, &payload) {
+            Ok(()) => (
+                StatusCode::OK,
+                Json(json!({
+                    "valid": true,
+                    "app": doc.app,
+                    "doctype": doc.metadata.name,
+                    "version": doc.metadata.version,
+                    "errors": []
+                })),
+            ),
+            Err(errors) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({
+                    "valid": false,
+                    "app": doc.app,
+                    "doctype": doc.metadata.name,
+                    "version": doc.metadata.version,
+                    "errors": errors
+                })),
+            ),
+        };
     }
+
+    if app == ovf_core::CUSTOM_APP_ID {
+        if let Some(runtime) = &state.documents {
+            if let Ok(actor) = authenticate(runtime, &headers).await {
+                return match runtime
+                    .service
+                    .validate_document_for_actor(&actor, &app, &name, &payload)
+                    .await
+                {
+                    Ok(doc) => (
+                        StatusCode::OK,
+                        Json(json!({
+                            "valid": true,
+                            "app": doc.app,
+                            "doctype": doc.metadata.name,
+                            "version": doc.metadata.version,
+                            "errors": []
+                        })),
+                    ),
+                    Err(EngineError::Validation(errors)) => (
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        Json(json!({
+                            "valid": false,
+                            "app": app,
+                            "doctype": name,
+                            "errors": errors
+                        })),
+                    ),
+                    Err(_) => (
+                        StatusCode::NOT_FOUND,
+                        Json(json!({
+                            "valid": false,
+                            "error": "doctype_not_found",
+                            "app": app,
+                            "doctype": name
+                        })),
+                    ),
+                };
+            }
+        }
+    }
+
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({
+            "valid": false,
+            "error": "doctype_not_found",
+            "app": app,
+            "doctype": name
+        })),
+    )
+}
+
+async fn list_custom_doctypes(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<RegisteredDocType>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let docs = runtime.service.list_custom_doctypes(&actor).await?;
+    Ok(Json(docs))
+}
+
+async fn create_custom_doctype(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(doc): Json<DocType>,
+) -> Result<(StatusCode, Json<RegisteredDocType>), ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let created = runtime.service.create_custom_doctype(&actor, doc).await?;
+    Ok((StatusCode::CREATED, Json(created)))
 }
 
 async fn auth_me(
@@ -510,12 +579,19 @@ pub fn build_plugin_runtime() -> Result<PluginRuntime, Box<dyn std::error::Error
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health))
+        .route("/api/openapi.json", get(openapi_spec))
         .route("/api/apps", get(apps))
         .route("/api/doctypes", get(metadata))
         .route("/api/doctypes/{app}/{name}", get(doctype))
         .route(
             "/api/doctypes/{app}/{name}/validate",
             post(validate_document).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/custom-doctypes",
+            get(list_custom_doctypes)
+                .post(create_custom_doctype)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/auth/me", get(auth_me))
         .route(

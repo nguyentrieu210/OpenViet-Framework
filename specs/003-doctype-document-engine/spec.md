@@ -30,4 +30,9 @@ Each stored document carries:
 - `list` returns tenant-scoped documents for `(app, doctype)` with optional `status` filter, deterministic ordering (`updated_at DESC, id DESC`), and bounded pagination (`limit` 1..=100, `offset >= 0`).
 - `lookup` returns up to 20 lightweight `LinkOption` records (`id`, `value`, `label`, `status`) filtered by case-insensitive substring query across `doc_no`, `title_field`, and list-view fields within the authenticated tenant scope (governed by Cedar `list` permission).
 - `read` and `audit` return a single document or its ordered audit history only within the authenticated tenant scope.
-- Authenticated HTTP routes (`/api/docs/{app}/{doctype}`, `/api/docs/{app}/{doctype}/lookup`, `/api/docs/{app}/{doctype}/{id}`, `.../submit`, `.../cancel`, `.../audit`) expose the engine only when both authentication and storage are configured.
+- Authenticated HTTP routes (`/api/docs/{app}/{doctype}`, `/api/docs/{app}/{doctype}/lookup`, `/api/docs/{app}/{doctype}/{id}`, `.../submit`, `.../cancel`, `.../audit`, `/api/custom-doctypes`) expose the engine only when both authentication and storage are configured.
+
+## Dynamic tenant-scoped custom DocTypes
+
+- Tenant administrators (`Role::Admin`, authorized by Cedar `manage_schema`) may register dynamic custom DocTypes at runtime (`POST /api/custom-doctypes`) persisted in `ovf.custom_doctype` with `FORCE ROW LEVEL SECURITY` scoped to `(tenant_id, name)`.
+- Custom DocTypes live under the `custom` app namespace, pass full `AppRegistry::with_custom_doctypes` schema validation prior to storage, and are immediately usable for document CRUD, validation, naming series, unique constraints, and audit within the owning tenant only. Cross-tenant discovery or usage is unconditionally forbidden.

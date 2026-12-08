@@ -9,7 +9,9 @@ use crate::store::{
     CreateDocumentParams, DocumentStore, TransitionDocumentParams, UpdateDocumentParams,
     WorkflowTransitionParams,
 };
-use ovf_core::{AppRegistry, DocType, DocumentState, RegisteredDocType, WorkflowTransitionSpec};
+use ovf_core::{
+    AppRegistry, DocType, DocumentState, RegisteredDocType, WorkflowTransitionSpec, CUSTOM_APP_ID,
+};
 use serde_json::Value;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -124,20 +126,114 @@ impl DocumentService {
         }
     }
 
-    fn require_standalone_doctype(&self, app: &str, doctype: &str) -> Result<RegisteredDocType> {
-        let registered = self
-            .registry
-            .doctype(app, doctype)
-            .ok_or_else(|| EngineError::DocTypeNotFound {
-                app: app.into(),
-                doctype: doctype.into(),
-            })?;
+    async fn resolve_standalone_doctype(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+    ) -> Result<(Option<AppRegistry>, RegisteredDocType)> {
+        let (custom_registry, registered) = if app == CUSTOM_APP_ID {
+            let custom_docs = self.store.list_custom_doctypes(tenant_id).await?;
+            let reg = self
+                .registry
+                .with_custom_doctypes(custom_docs)
+                .map_err(EngineError::Internal)?;
+            let found = reg
+                .doctype(app, doctype)
+                .ok_or_else(|| EngineError::DocTypeNotFound {
+                    app: app.into(),
+                    doctype: doctype.into(),
+                })?;
+            (Some(reg), found)
+        } else {
+            let found = self
+                .registry
+                .doctype(app, doctype)
+                .ok_or_else(|| EngineError::DocTypeNotFound {
+                    app: app.into(),
+                    doctype: doctype.into(),
+                })?;
+            (None, found)
+        };
         if registered.metadata.is_child {
             return Err(EngineError::BadRequest(format!(
                 "child DocType {}.{} cannot be accessed standalone",
                 registered.app, registered.metadata.name
             )));
         }
+        Ok((custom_registry, registered))
+    }
+
+    fn active_registry<'a>(&'a self, custom: &'a Option<AppRegistry>) -> &'a AppRegistry {
+        custom.as_ref().unwrap_or(&self.registry)
+    }
+
+    pub async fn list_custom_doctypes(&self, actor: &Principal) -> Result<Vec<RegisteredDocType>> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            CUSTOM_APP_ID,
+            "_schema",
+            None,
+            Action::List,
+        )?;
+        let docs = self.store.list_custom_doctypes(actor.tenant_id()).await?;
+        Ok(docs
+            .into_iter()
+            .map(|metadata| RegisteredDocType {
+                app: CUSTOM_APP_ID.into(),
+                metadata,
+            })
+            .collect())
+    }
+
+    pub async fn create_custom_doctype(
+        &self,
+        actor: &Principal,
+        doc: DocType,
+    ) -> Result<RegisteredDocType> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            CUSTOM_APP_ID,
+            &doc.name,
+            None,
+            Action::ManageSchema,
+        )?;
+        let mut existing = self.store.list_custom_doctypes(actor.tenant_id()).await?;
+        if existing.iter().any(|d| d.name == doc.name) {
+            return Err(EngineError::Conflict(format!(
+                "custom DocType '{}' already exists",
+                doc.name
+            )));
+        }
+        existing.push(doc.clone());
+        self.registry
+            .with_custom_doctypes(existing)
+            .map_err(EngineError::BadRequest)?;
+        let saved = self
+            .store
+            .create_custom_doctype(actor.tenant_id(), doc, actor.user_id())
+            .await?;
+        Ok(RegisteredDocType {
+            app: CUSTOM_APP_ID.into(),
+            metadata: saved,
+        })
+    }
+
+    pub async fn validate_document_for_actor(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        data: &Value,
+    ) -> Result<RegisteredDocType> {
+        let (custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
+        self.active_registry(&custom_reg)
+            .validate_document(&registered.app, &registered.metadata.name, data)
+            .map_err(EngineError::Validation)?;
         Ok(registered)
     }
 
@@ -148,7 +244,9 @@ impl DocumentService {
         doctype: &str,
         query: ListQuery,
     ) -> Result<ListResult> {
-        let registered = self.require_standalone_doctype(app, doctype)?;
+        let (_custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -175,7 +273,9 @@ impl DocumentService {
         query_text: Option<&str>,
         limit: Option<u32>,
     ) -> Result<Vec<LinkOption>> {
-        let registered = self.require_standalone_doctype(app, doctype)?;
+        let (_custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -208,7 +308,9 @@ impl DocumentService {
         doctype: &str,
         id: Uuid,
     ) -> Result<DocumentRecord> {
-        let registered = self.require_standalone_doctype(app, doctype)?;
+        let (_custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -245,7 +347,9 @@ impl DocumentService {
         data: Value,
         idempotency_key: Option<String>,
     ) -> Result<DocumentRecord> {
-        let registered = self.require_standalone_doctype(app, doctype)?;
+        let (custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -262,7 +366,7 @@ impl DocumentService {
                 ));
             }
         }
-        self.registry
+        self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &data)
             .map_err(EngineError::Validation)?;
 
@@ -298,7 +402,9 @@ impl DocumentService {
         expected_version: i64,
         data: Value,
     ) -> Result<DocumentRecord> {
-        let registered = self.require_standalone_doctype(app, doctype)?;
+        let (custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -312,7 +418,7 @@ impl DocumentService {
                 "expected_version must be positive".into(),
             ));
         }
-        self.registry
+        self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &data)
             .map_err(EngineError::Validation)?;
 
@@ -347,7 +453,9 @@ impl DocumentService {
         id: Uuid,
         expected_version: i64,
     ) -> Result<DocumentRecord> {
-        let registered = self.require_standalone_doctype(app, doctype)?;
+        let (custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
         if !registered.metadata.is_submittable {
             return Err(EngineError::Conflict(format!(
                 "{}.{} is not submittable",
@@ -376,7 +484,7 @@ impl DocumentService {
                 id,
             )
             .await?;
-        self.registry
+        self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &existing.data)
             .map_err(EngineError::Validation)?;
 
@@ -401,7 +509,9 @@ impl DocumentService {
         id: Uuid,
         expected_version: i64,
     ) -> Result<DocumentRecord> {
-        let registered = self.require_standalone_doctype(app, doctype)?;
+        let (_custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
         if !registered.metadata.is_submittable {
             return Err(EngineError::Conflict(format!(
                 "{}.{} is not submittable",
@@ -442,7 +552,9 @@ impl DocumentService {
         doctype: &str,
         id: Uuid,
     ) -> Result<Vec<AvailableAction>> {
-        let registered = self.require_standalone_doctype(app, doctype)?;
+        let (_custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -512,7 +624,9 @@ impl DocumentService {
         action: &str,
         comment: Option<String>,
     ) -> Result<DocumentRecord> {
-        let registered = self.require_standalone_doctype(app, doctype)?;
+        let (custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
         let Some(wf) = &registered.metadata.workflow else {
             return Err(EngineError::Conflict(format!(
                 "{}.{} does not declare a workflow",
@@ -582,7 +696,7 @@ impl DocumentService {
         let initial_name = wf.initial_state().map(|s| s.name.as_str()).unwrap_or("");
         let leaving_initial = current_wf == initial_name;
         if leaving_initial || target_state.doc_status == DocumentState::Submitted {
-            self.registry
+            self.active_registry(&custom_reg)
                 .validate_document(&registered.app, &registered.metadata.name, &record.data)
                 .map_err(EngineError::Validation)?;
         }
@@ -629,7 +743,9 @@ impl DocumentService {
         doctype: &str,
         id: Uuid,
     ) -> Result<Vec<AuditEntry>> {
-        let registered = self.require_standalone_doctype(app, doctype)?;
+        let (_custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),

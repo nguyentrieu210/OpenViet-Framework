@@ -10,8 +10,11 @@ export interface WorkbenchContextValue {
   authToken: string;
   principal: PrincipalInfo | null;
   authError: string;
+  overviewTitle: string;
+  overviewSubtitle: string;
   openPalette: () => void;
   openSessionDialog: () => void;
+  refreshCustomDocTypes: () => Promise<void>;
 }
 
 export const WorkbenchContext = createContext<WorkbenchContextValue | null>(null);

@@ -6,11 +6,11 @@ Downstream business suites (such as `OpenViet-ERP` for Accounting, HRM, and ente
 
 ## Crates & Packages
 
-- `crates/framework` (`ovf-core`): `AppRegistry` with topological multi-app loading (`modules/`), typed `DocType` metadata (9 field types including exact `decimal` strings, child `table`, `unique`, `naming_series`, `link`, and `WorkflowSpec`).
-- `crates/engine` (`ovf-engine`): PostgreSQL-backed Document Engine with `FORCE ROW LEVEL SECURITY`, optimistic concurrency, idempotency keys, GoRules ZEN threshold routing, immutable audit trail, transactional outbox, production OIDC RS256 JWKS verification (`OidcJwksVerifier` for Rauthy/OIDC) + dev HS256 verifier, deny-by-default Cedar authorization, and `ovf-cli`.
+- `crates/framework` (`ovf-core`): `AppRegistry` with topological multi-app loading (`modules/`), `with_custom_doctypes` runtime overlay, typed `DocType` metadata (9 field types including exact `decimal` strings, child `table`, `unique`, `naming_series`, `link`, and `WorkflowSpec`).
+- `crates/engine` (`ovf-engine`): PostgreSQL-backed Document Engine with `FORCE ROW LEVEL SECURITY`, tenant-scoped dynamic custom DocTypes (`ovf.custom_doctype`), optimistic concurrency, idempotency keys, GoRules ZEN threshold routing, immutable audit trail, transactional outbox, production OIDC RS256 JWKS verification (`OidcJwksVerifier` for Rauthy/OIDC) + dev HS256 verifier, deny-by-default Cedar authorization (`manage_schema` Admin RBAC), and `ovf-cli`.
 - `crates/plugins` (`ovf-plugins`): capability-limited Wasmtime plugin sandbox (fuel & memory limits, zero ambient WASI/FS/network access).
-- `crates/server` (`ovf-server`): reusable Axum framework router library and standalone dev server loading bundled `examples/demo-app/app.json` plus any manifests in `modules/` or `OVF_MODULES_DIR`.
-- `apps/web` (`@openviet-framework/web`): pure metadata-driven Dockview Workbench with `Ctrl+K` Command Palette, persisted layout, List/CRUD/Workflow/Audit panels, and Outbox Inspector.
+- `crates/server` (`ovf-server`): reusable Axum framework router library (`/api/openapi.json`, `/api/custom-doctypes`, `/api/docs/*`, `/api/plugins/*`) and standalone dev server loading bundled `examples/demo-app/app.json` plus any manifests in `modules/` or `OVF_MODULES_DIR`.
+- `packages/workbench` (`@openviet-framework/workbench`) & `apps/web` (`@openviet-framework/web`): reusable, extensible Dockview Workbench package (`WorkbenchApp` with `extensions` API), `Ctrl+K` Command Palette, persisted layout, List/CRUD/Workflow/Audit panels, live **DocType Builder** UI, and Outbox Inspector.
 
 Document write APIs fail closed (`503`) unless `OVF_OIDC_JWKS_URL` (or `OVF_AUTH_SECRET`) and `DATABASE_URL` (or `OVF_DEV_MEMORY_STORE=1`) are configured.
 

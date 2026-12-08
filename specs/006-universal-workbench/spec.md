@@ -28,3 +28,8 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 - `Ctrl+K` / `Cmd+K` opens a modal command palette filtered by title, app, or keyword, supporting `ArrowUp`, `ArrowDown`, `Enter`, and `Escape` navigation and restoring focus cleanly on close.
 - Sidebar navigation, tabs, and controls remain operable via keyboard.
 - Narrow viewports adapt the navigation rail cleanly without obstructing the Dockview workspace.
+
+## Reusable workbench package and DocType Builder
+
+- `@openviet-framework/workbench` exports the reusable Dockview shell (`WorkbenchApp`), registries, and standard panels (`OverviewPanel`, `DocTypePanel`, `DocTypeBuilderPanel`, `OutboxPanel`, `CommandPalette`, `SessionDialog`) with typed extension hooks (`brandName`, `extraPanels`, `extraNavItems`, `extraCommands`) so downstream application suites (such as `OpenViet-ERP`) mount domain panels without duplicating workbench shell code.
+- The built-in `DocTypeBuilderPanel` enables authenticated tenant administrators to define and register custom DocTypes (`POST /api/custom-doctypes`) and immediately open them in the Workbench.

@@ -4,7 +4,7 @@ when { context.actor_tenant != context.resource_tenant };
 permit(principal, action, resource)
 when {
   context.roles.contains("admin") &&
-  ["list", "read", "create", "update", "submit", "cancel", "audit", "workflow", "outbox"].contains(context.action_name)
+  ["list", "read", "create", "update", "submit", "cancel", "audit", "workflow", "outbox", "manage_schema"].contains(context.action_name)
 };
 
 permit(principal, action, resource)

@@ -5,7 +5,16 @@ import { panelIdForDocType } from '../registries';
 import type { PluginManifestInfo } from '../types';
 
 export function OverviewPanel() {
-  const { metadata, commands, health, principal, openPalette, openSessionDialog } = useWorkbench();
+  const {
+    metadata,
+    commands,
+    health,
+    principal,
+    overviewTitle,
+    overviewSubtitle,
+    openPalette,
+    openSessionDialog,
+  } = useWorkbench();
   const [plugins, setPlugins] = useState<PluginManifestInfo[]>([]);
   const apps = metadata.getApps();
   const doctypes = metadata.getDocTypes();
@@ -24,16 +33,15 @@ export function OverviewPanel() {
     <div className="panel">
       <div className="panel-header">
         <div>
-          <h1 className="panel-h1">OpenVietFramework Workbench</h1>
-          <Typography.Paragraph className="panel-subtitle">
-            Nền tảng ứng dụng doanh nghiệp điều khiển bằng metadata (Rust / Axum + Cedar +
-            PostgreSQL RLS + React / Dockview). Mọi phân hệ, DocType, danh sách và biểu mẫu được
-            nạp động từ máy chủ.
-          </Typography.Paragraph>
+          <h1 className="panel-h1">{overviewTitle}</h1>
+          <Typography.Paragraph className="panel-subtitle">{overviewSubtitle}</Typography.Paragraph>
         </div>
         <div className="panel-actions">
           <Button type="primary" onClick={openPalette}>
             Bảng lệnh (Ctrl+K)
+          </Button>
+          <Button onClick={() => commands.execute('workbench:doctype-builder')}>
+            DocType Builder
           </Button>
           <Button onClick={openSessionDialog}>
             {principal ? `Phiên: ${principal.user_id}` : 'Đăng nhập JWT'}
@@ -51,14 +59,14 @@ export function OverviewPanel() {
           content={
             principal
               ? `Document Engine đang hoạt động (${health.storage_backend}). Đã xác thực với ${principal.user_id} (${principal.roles.join(', ')}) thuộc tenant ${principal.tenant_id}.`
-              : `Document Engine đang bật (${health.storage_backend}). Nhấn "Đăng nhập JWT" để nạp Bearer token và sử dụng Danh sách, Tạo/Sửa, Submit/Cancel và Audit trail.`
+              : `Document Engine đang bật (${health.storage_backend}). Nhấn "Đăng nhập JWT" để nạp Bearer token và sử dụng Danh sách, Tạo/Sửa, Submit/Cancel, DocType Builder và Audit trail.`
           }
         />
       ) : (
         <Alert
           type="info"
           className="panel-alert"
-          content="Chế độ xem metadata & kiểm định stateless (SPEC 002 / 006 / 007). Để bật lưu trữ Document Engine có RLS & Cedar (SPEC 003 / 004 / 005), đặt OVF_AUTH_SECRET và DATABASE_URL khi chạy ovf-server."
+          content="Chế độ xem metadata & kiểm định stateless (SPEC 002 / 006 / 007). Để bật lưu trữ Document Engine có RLS & Cedar (SPEC 003 / 004 / 005), đặt OVF_OIDC_JWKS_URL (hoặc OVF_AUTH_SECRET) và DATABASE_URL khi chạy server."
         />
       )}
 
@@ -158,9 +166,7 @@ export function OverviewPanel() {
                 </div>
                 {p.description && <p className="doctype-card-desc">{p.description}</p>}
                 <div className="doctype-card-footer">
-                  <span className="mono-muted">
-                    caps: {p.capabilities.join(', ')}
-                  </span>
+                  <span className="mono-muted">caps: {p.capabilities.join(', ')}</span>
                 </div>
               </article>
             ))}
