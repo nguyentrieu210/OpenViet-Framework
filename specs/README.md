@@ -15,5 +15,5 @@ OpenViet-Framework owns the **domain-neutral application platform** specificatio
 | 009 | [Reporting and printing](009-reporting-and-printing/spec.md) |
 | 018 | Frappe compatibility |
 | 019 | [Plugin SDK and marketplace](019-plugin-sdk-and-marketplace/spec.md) |
-| 020 | AI and MCP |
+| 020 | [AI and MCP](020-ai-and-mcp/spec.md) |
 | 022 | [App registry and dynamic modules](022-app-registry/spec.md) |

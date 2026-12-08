@@ -36,3 +36,9 @@ Each stored document carries:
 
 - Tenant administrators (`Role::Admin`, authorized by Cedar `manage_schema`) may register dynamic custom DocTypes at runtime (`POST /api/custom-doctypes`) persisted in `ovf.custom_doctype` with `FORCE ROW LEVEL SECURITY` scoped to `(tenant_id, name)`.
 - Custom DocTypes live under the `custom` app namespace, pass full `AppRegistry::with_custom_doctypes` schema validation prior to storage, and are immediately usable for document CRUD, validation, naming series, unique constraints, and audit within the owning tenant only. Cross-tenant discovery or usage is unconditionally forbidden.
+
+## Tenant-scoped document attachments
+
+- Files attached to a document are recorded in `ovf.attachment` with `FORCE ROW LEVEL SECURITY` and a composite foreign key `(tenant_id, document_id)` to `ovf.document`, while binary bytes live in a pluggable `BlobStore` (`MemoryBlobStore`, `LocalFsBlobStore`, or S3-compatible adapter) partitioned by `tenant_id`.
+- Uploads sanitize filenames (rejecting path separators and control characters), enforce bounded byte size (5 MiB max), compute a SHA-256 hex digest, and require Cedar `update` permission on the target document.
+- Downloads require Cedar `read` permission and return `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff` so stored bytes cannot execute active content in the browser.

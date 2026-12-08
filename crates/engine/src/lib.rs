@@ -1,23 +1,29 @@
 pub mod auth;
 pub mod authz;
+pub mod blob;
 pub mod error;
 pub mod model;
 pub mod rules;
 pub mod service;
 pub mod store;
+pub mod webhooks;
 
 pub use auth::{
     Hs256JwtVerifier, OidcJwksVerifier, Principal, Role, TokenVerifier, DEFAULT_AUDIENCE,
     DEFAULT_ISSUER, MIN_SECRET_BYTES,
 };
 pub use authz::{Action, CedarAuthorizer};
+pub use blob::{BlobStore, LocalFsBlobStore, MemoryBlobStore, MAX_ATTACHMENT_BYTES};
 pub use error::{EngineError, Result};
 pub use model::{
-    AuditEntry, AvailableAction, DocumentRecord, LinkOption, ListQuery, ListResult, OutboxEvent,
+    AttachmentRecord, AuditEntry, AvailableAction, CreateWebhookInput, DispatchSummary,
+    DocumentRecord, LinkOption, ListQuery, ListResult, OutboxDeliveryRecord, OutboxEvent,
+    WebhookSubscription,
 };
 pub use rules::{evaluate_routing_rule, RoutingDecision};
 pub use service::DocumentService;
 pub use store::{DocumentStore, MemoryDocumentStore, PgDocumentStore};
+pub use webhooks::{HttpWebhookSender, MockWebhookSender, WebhookSender};
 
 #[cfg(test)]
 mod tests {
@@ -497,5 +503,107 @@ mod tests {
                 .await,
             Err(EngineError::DocTypeNotFound { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn attachments_webhooks_and_hmac_outbox_dispatch() {
+        let mut registry = AppRegistry::default();
+        let manifest: AppManifest =
+            serde_json::from_str(include_str!("../../../examples/demo-app/app.json")).unwrap();
+        registry.register(manifest).unwrap();
+        let mock_sender = Arc::new(MockWebhookSender::new());
+        let service = DocumentService::new(
+            Arc::new(registry),
+            Arc::new(CedarAuthorizer::new().unwrap()),
+            Arc::new(MemoryDocumentStore::new()),
+        )
+        .with_webhook_sender(mock_sender.clone());
+
+        let tenant_a = Uuid::new_v4();
+        let tenant_b = Uuid::new_v4();
+        let admin_a = Principal::from_verified(tenant_a, "admin_a".into(), [Role::Admin]).unwrap();
+        let editor_a =
+            Principal::from_verified(tenant_a, "editor_a".into(), [Role::Editor]).unwrap();
+        let admin_b = Principal::from_verified(tenant_b, "admin_b".into(), [Role::Admin]).unwrap();
+
+        let note = service
+            .create(
+                &editor_a,
+                "demo",
+                "Note",
+                json!({"title": "Spec", "content": "Details"}),
+                None,
+            )
+            .await
+            .unwrap();
+
+        // Attachment upload, download, cross-tenant denial, delete
+        let att = service
+            .upload_attachment(
+                &editor_a,
+                "demo",
+                "Note",
+                note.id,
+                "report.txt",
+                Some("text/plain"),
+                b"hello attachment".to_vec(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(att.size_bytes, 16);
+        assert_eq!(att.sha256_hex.len(), 64);
+
+        let (dl_rec, dl_bytes) = service.download_attachment(&editor_a, att.id).await.unwrap();
+        assert_eq!(dl_rec.filename, "report.txt");
+        assert_eq!(dl_bytes, b"hello attachment");
+
+        // Tenant B cannot download Tenant A's attachment
+        assert!(matches!(
+            service.download_attachment(&admin_b, att.id).await,
+            Err(EngineError::NotFound)
+        ));
+
+        service.delete_attachment(&editor_a, att.id).await.unwrap();
+        assert!(service
+            .list_attachments(&editor_a, "demo", "Note", note.id)
+            .await
+            .unwrap()
+            .is_empty());
+
+        // Webhook subscription (Admin only) + Outbox dispatch with HMAC-SHA256
+        let hook_input = CreateWebhookInput {
+            name: "ERP Sync".into(),
+            target_url: "https://hooks.example.com/ovf".into(),
+            event_types: vec!["document.created".into()],
+            signing_secret: "local-test-webhook-secret-12345".into(),
+        };
+        assert!(matches!(
+            service.create_webhook(&editor_a, hook_input.clone()).await,
+            Err(EngineError::Denied)
+        ));
+        let sub = service.create_webhook(&admin_a, hook_input).await.unwrap();
+        assert!(service.list_webhooks(&admin_b).await.unwrap().is_empty());
+
+        let summary = service.dispatch_outbox(&admin_a, Some(20)).await.unwrap();
+        assert_eq!(summary.events_claimed, 1);
+        assert_eq!(summary.deliveries_succeeded, 1);
+        assert_eq!(summary.deliveries_failed, 0);
+
+        let calls = mock_sender.calls().await;
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].url, "https://hooks.example.com/ovf");
+        assert!(calls[0].signature.starts_with("sha256="));
+
+        // Second dispatch claims 0 because event is already dispatched
+        let second = service.dispatch_outbox(&admin_a, Some(20)).await.unwrap();
+        assert_eq!(second.events_claimed, 0);
+
+        let deliveries = service
+            .list_outbox_deliveries(&admin_a, Some(10))
+            .await
+            .unwrap();
+        assert_eq!(deliveries.len(), 1);
+        assert_eq!(deliveries[0].subscription_id, sub.id);
+        assert_eq!(deliveries[0].status, "delivered");
     }
 }

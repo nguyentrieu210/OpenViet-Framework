@@ -30,3 +30,8 @@ OpenVietFramework supports metadata-declared document workflows with server-enfo
 
 - `GET /api/docs/{app}/{doctype}/{id}/actions` returns transitions currently available to the authenticated actor as UI guidance; server-side enforcement on `POST .../workflow` remains authoritative.
 - `GET /api/outbox` exposes tenant-scoped outbox events to `admin` actors for operational inspection and reconciliation.
+
+## Webhook subscriptions and outbox dispatch
+
+- Tenant `admin` actors (Cedar `outbox` permission) may register webhook subscriptions (`ovf.webhook_subscription`, `FORCE ROW LEVEL SECURITY`) targeting validated `http://` or `https://` endpoints (rejecting link-local/cloud metadata addresses and non-HTTP schemes) for selected event types.
+- `POST /api/outbox/dispatch` claims undispatched tenant outbox events (using `FOR UPDATE SKIP LOCKED` on PostgreSQL), signs each JSON event body with `HMAC-SHA256` in header `X-OVF-Signature: sha256=<hex>`, records delivery status in `ovf.outbox_delivery` (`FORCE ROW LEVEL SECURITY`), and marks `dispatched_at` atomically.

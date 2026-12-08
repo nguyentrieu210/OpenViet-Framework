@@ -218,4 +218,67 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
             .await,
         Err(EngineError::DocTypeNotFound { .. })
     ));
+
+    // 6. Attachments & Webhooks + Outbox FOR UPDATE SKIP LOCKED dispatch under RLS (0005)
+    let mock_sender = Arc::new(ovf_engine::MockWebhookSender::new());
+    let service_with_mock = DocumentService::new(
+        build_test_registry(),
+        Arc::new(CedarAuthorizer::new().unwrap()),
+        Arc::new(
+            PgDocumentStore::connect(&db_url)
+                .await
+                .expect("reconnect for dispatch test"),
+        ),
+    )
+    .with_webhook_sender(mock_sender.clone());
+
+    let att = service_with_mock
+        .upload_attachment(
+            &editor_a,
+            "demo",
+            "ApprovalRequest",
+            req.id,
+            "quote.pdf",
+            Some("application/pdf"),
+            b"%PDF-1.4 sample".to_vec(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(att.filename, "quote.pdf");
+    // Tenant B blocked from reading Tenant A's attachment via PostgreSQL RLS
+    assert!(matches!(
+        service_with_mock.download_attachment(&admin_b, att.id).await,
+        Err(EngineError::NotFound)
+    ));
+
+    service_with_mock
+        .create_webhook(
+            &admin_a,
+            ovf_engine::CreateWebhookInput {
+                name: "CI Webhook".into(),
+                target_url: "https://hooks.example.com/ci".into(),
+                event_types: vec!["*".into()],
+                signing_secret: "ci-postgres-webhook-secret-123456".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(service_with_mock
+        .list_webhooks(&admin_b)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let summary = service_with_mock
+        .dispatch_outbox(&admin_a, Some(50))
+        .await
+        .unwrap();
+    assert!(summary.events_claimed >= 4);
+    assert_eq!(summary.deliveries_succeeded, summary.events_claimed);
+    assert_eq!(summary.deliveries_failed, 0);
+    assert!(service_with_mock
+        .list_outbox_deliveries(&admin_b, Some(50))
+        .await
+        .unwrap()
+        .is_empty());
 }

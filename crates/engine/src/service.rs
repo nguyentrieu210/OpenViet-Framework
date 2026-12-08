@@ -1,13 +1,22 @@
 use crate::auth::Principal;
 use crate::authz::{Action, CedarAuthorizer};
+use crate::blob::{
+    sanitize_content_type, sanitize_filename, sha256_hex, BlobStore, MemoryBlobStore,
+    MAX_ATTACHMENT_BYTES,
+};
 use crate::error::{EngineError, Result};
 use crate::model::{
-    AuditEntry, AvailableAction, DocumentRecord, LinkOption, ListQuery, ListResult, OutboxEvent,
+    AttachmentRecord, AuditEntry, AvailableAction, CreateWebhookInput, DispatchSummary,
+    DocumentRecord, LinkOption, ListQuery, ListResult, OutboxDeliveryRecord, OutboxEvent,
+    WebhookSubscription,
 };
 use crate::rules::evaluate_routing_rule;
 use crate::store::{
-    CreateDocumentParams, DocumentStore, TransitionDocumentParams, UpdateDocumentParams,
-    WorkflowTransitionParams,
+    CreateAttachmentParams, CreateDocumentParams, CreateWebhookParams, DocumentStore,
+    RecordDeliveryParams, TransitionDocumentParams, UpdateDocumentParams, WorkflowTransitionParams,
+};
+use crate::webhooks::{
+    sign_webhook_payload, validate_webhook_url, HttpWebhookSender, WebhookSender,
 };
 use ovf_core::{
     AppRegistry, DocType, DocumentState, RegisteredDocType, WorkflowTransitionSpec, CUSTOM_APP_ID,
@@ -111,6 +120,8 @@ pub struct DocumentService {
     registry: Arc<AppRegistry>,
     authorizer: Arc<CedarAuthorizer>,
     store: Arc<dyn DocumentStore>,
+    blobs: Arc<dyn BlobStore>,
+    webhook_sender: Arc<dyn WebhookSender>,
 }
 
 impl DocumentService {
@@ -119,11 +130,27 @@ impl DocumentService {
         authorizer: Arc<CedarAuthorizer>,
         store: Arc<dyn DocumentStore>,
     ) -> Self {
+        let sender: Arc<dyn WebhookSender> = match HttpWebhookSender::new() {
+            Ok(http) => Arc::new(http),
+            Err(_) => Arc::new(crate::webhooks::MockWebhookSender::new()),
+        };
         Self {
             registry,
             authorizer,
             store,
+            blobs: Arc::new(MemoryBlobStore::new()),
+            webhook_sender: sender,
         }
+    }
+
+    pub fn with_blobs(mut self, blobs: Arc<dyn BlobStore>) -> Self {
+        self.blobs = blobs;
+        self
+    }
+
+    pub fn with_webhook_sender(mut self, sender: Arc<dyn WebhookSender>) -> Self {
+        self.webhook_sender = sender;
+        self
     }
 
     async fn resolve_standalone_doctype(
@@ -779,5 +806,330 @@ impl DocumentService {
         )?;
         let bounded = limit.unwrap_or(50).clamp(1, 100);
         self.store.list_outbox(actor.tenant_id(), bounded).await
+    }
+
+    pub async fn list_attachments(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        document_id: Uuid,
+    ) -> Result<Vec<AttachmentRecord>> {
+        let (_custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            &registered.app,
+            &registered.metadata.name,
+            Some(document_id),
+            Action::Read,
+        )?;
+        self.store
+            .list_attachments(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+                document_id,
+            )
+            .await
+    }
+
+    pub async fn upload_attachment(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        document_id: Uuid,
+        filename: &str,
+        content_type: Option<&str>,
+        bytes: Vec<u8>,
+    ) -> Result<AttachmentRecord> {
+        let (_custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            &registered.app,
+            &registered.metadata.name,
+            Some(document_id),
+            Action::Update,
+        )?;
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            return Err(EngineError::BadRequest(format!(
+                "attachment exceeds maximum size of {MAX_ATTACHMENT_BYTES} bytes"
+            )));
+        }
+        let clean_name = sanitize_filename(filename)?;
+        let clean_ct = sanitize_content_type(content_type);
+        let size_bytes = i64::try_from(bytes.len())
+            .map_err(|_| EngineError::BadRequest("attachment too large".into()))?;
+        let digest = sha256_hex(&bytes);
+        let id = Uuid::new_v4();
+        let storage_key = format!("{id}_{digest}");
+
+        // Verify target document exists in tenant before persisting blob bytes
+        let _ = self
+            .store
+            .read(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+                document_id,
+            )
+            .await?;
+        self.blobs
+            .put(actor.tenant_id(), &storage_key, bytes)
+            .await?;
+        match self
+            .store
+            .create_attachment(CreateAttachmentParams {
+                tenant_id: actor.tenant_id(),
+                id,
+                app: registered.app,
+                doctype: registered.metadata.name,
+                document_id,
+                filename: clean_name,
+                content_type: clean_ct,
+                size_bytes,
+                sha256_hex: digest,
+                storage_key: storage_key.clone(),
+                actor_id: actor.user_id().to_string(),
+            })
+            .await
+        {
+            Ok(rec) => Ok(rec),
+            Err(err) => {
+                let _ = self.blobs.delete(actor.tenant_id(), &storage_key).await;
+                Err(err)
+            }
+        }
+    }
+
+    pub async fn download_attachment(
+        &self,
+        actor: &Principal,
+        attachment_id: Uuid,
+    ) -> Result<(AttachmentRecord, Vec<u8>)> {
+        let rec = self
+            .store
+            .read_attachment(actor.tenant_id(), attachment_id)
+            .await?;
+        self.authorizer.authorize(
+            actor,
+            rec.tenant_id,
+            &rec.app,
+            &rec.doctype,
+            Some(rec.document_id),
+            Action::Read,
+        )?;
+        let bytes = self.blobs.get(actor.tenant_id(), &rec.storage_key).await?;
+        Ok((rec, bytes))
+    }
+
+    pub async fn delete_attachment(
+        &self,
+        actor: &Principal,
+        attachment_id: Uuid,
+    ) -> Result<AttachmentRecord> {
+        let existing = self
+            .store
+            .read_attachment(actor.tenant_id(), attachment_id)
+            .await?;
+        self.authorizer.authorize(
+            actor,
+            existing.tenant_id,
+            &existing.app,
+            &existing.doctype,
+            Some(existing.document_id),
+            Action::Update,
+        )?;
+        let deleted = self
+            .store
+            .delete_attachment(actor.tenant_id(), attachment_id)
+            .await?;
+        let _ = self
+            .blobs
+            .delete(actor.tenant_id(), &deleted.storage_key)
+            .await;
+        Ok(deleted)
+    }
+
+    pub async fn list_webhooks(&self, actor: &Principal) -> Result<Vec<WebhookSubscription>> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            "_system",
+            "webhooks",
+            None,
+            Action::Outbox,
+        )?;
+        self.store.list_webhooks(actor.tenant_id()).await
+    }
+
+    pub async fn create_webhook(
+        &self,
+        actor: &Principal,
+        input: CreateWebhookInput,
+    ) -> Result<WebhookSubscription> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            "_system",
+            "webhooks",
+            None,
+            Action::Outbox,
+        )?;
+        let name = input.name.trim().to_string();
+        if name.is_empty() || name.len() > 120 {
+            return Err(EngineError::BadRequest(
+                "webhook name must be 1..=120 characters".into(),
+            ));
+        }
+        let target_url = validate_webhook_url(&input.target_url)?;
+        let secret = input.signing_secret.trim().to_string();
+        if secret.len() < 16 || secret.len() > 256 {
+            return Err(EngineError::BadRequest(
+                "signing_secret must be 16..=256 characters".into(),
+            ));
+        }
+        let event_types: Vec<String> = input
+            .event_types
+            .into_iter()
+            .map(|e| e.trim().to_string())
+            .filter(|e| !e.is_empty())
+            .collect();
+        if event_types.is_empty() {
+            return Err(EngineError::BadRequest(
+                "at least one event_type (or '*') is required".into(),
+            ));
+        }
+        self.store
+            .create_webhook(CreateWebhookParams {
+                tenant_id: actor.tenant_id(),
+                name,
+                target_url,
+                event_types,
+                signing_secret: secret,
+                actor_id: actor.user_id().to_string(),
+            })
+            .await
+    }
+
+    pub async fn delete_webhook(&self, actor: &Principal, webhook_id: Uuid) -> Result<()> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            "_system",
+            "webhooks",
+            Some(webhook_id),
+            Action::Outbox,
+        )?;
+        self.store
+            .delete_webhook(actor.tenant_id(), webhook_id)
+            .await
+    }
+
+    pub async fn dispatch_outbox(
+        &self,
+        actor: &Principal,
+        limit: Option<u32>,
+    ) -> Result<DispatchSummary> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            "_system",
+            "outbox",
+            None,
+            Action::Outbox,
+        )?;
+        let bounded = limit.unwrap_or(50).clamp(1, 100);
+        let events = self
+            .store
+            .claim_pending_outbox(actor.tenant_id(), bounded)
+            .await?;
+        let webhooks: Vec<WebhookSubscription> = self
+            .store
+            .list_webhooks(actor.tenant_id())
+            .await?
+            .into_iter()
+            .filter(|w| w.is_active)
+            .collect();
+
+        let mut succeeded = 0usize;
+        let mut failed = 0usize;
+
+        for ev in &events {
+            let body = serde_json::to_vec(ev).map_err(|e| EngineError::Internal(e.to_string()))?;
+            for sub in &webhooks {
+                let matches = sub
+                    .event_types
+                    .iter()
+                    .any(|et| et == "*" || et == &ev.event_type);
+                if !matches {
+                    continue;
+                }
+                let sig = sign_webhook_payload(&sub.signing_secret, &body);
+                match self
+                    .webhook_sender
+                    .send(&sub.target_url, &sig, &ev.event_type, ev.id, body.clone())
+                    .await
+                {
+                    Ok(code) => {
+                        succeeded += 1;
+                        self.store
+                            .record_outbox_delivery(RecordDeliveryParams {
+                                tenant_id: actor.tenant_id(),
+                                outbox_id: ev.id,
+                                subscription_id: sub.id,
+                                status: "delivered".into(),
+                                http_status: Some(i32::from(code)),
+                                last_error: None,
+                            })
+                            .await?;
+                    }
+                    Err(err_msg) => {
+                        failed += 1;
+                        self.store
+                            .record_outbox_delivery(RecordDeliveryParams {
+                                tenant_id: actor.tenant_id(),
+                                outbox_id: ev.id,
+                                subscription_id: sub.id,
+                                status: "failed".into(),
+                                http_status: None,
+                                last_error: Some(err_msg.chars().take(500).collect()),
+                            })
+                            .await?;
+                    }
+                }
+            }
+        }
+
+        Ok(DispatchSummary {
+            events_claimed: events.len(),
+            deliveries_succeeded: succeeded,
+            deliveries_failed: failed,
+        })
+    }
+
+    pub async fn list_outbox_deliveries(
+        &self,
+        actor: &Principal,
+        limit: Option<u32>,
+    ) -> Result<Vec<OutboxDeliveryRecord>> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            "_system",
+            "outbox",
+            None,
+            Action::Outbox,
+        )?;
+        let bounded = limit.unwrap_or(50).clamp(1, 100);
+        self.store
+            .list_outbox_deliveries(actor.tenant_id(), bounded)
+            .await
     }
 }

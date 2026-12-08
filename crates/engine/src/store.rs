@@ -1,5 +1,8 @@
 use crate::error::{EngineError, Result};
-use crate::model::{AuditEntry, DocumentRecord, ListQuery, ListResult, OutboxEvent};
+use crate::model::{
+    AttachmentRecord, AuditEntry, DocumentRecord, ListQuery, ListResult, OutboxDeliveryRecord,
+    OutboxEvent, WebhookSubscription,
+};
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Utc};
 use ovf_core::{render_naming_series, DocType, DocumentState};
@@ -61,6 +64,38 @@ pub struct WorkflowTransitionParams {
     pub actor_id: String,
 }
 
+pub struct CreateAttachmentParams {
+    pub tenant_id: Uuid,
+    pub id: Uuid,
+    pub app: String,
+    pub doctype: String,
+    pub document_id: Uuid,
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub sha256_hex: String,
+    pub storage_key: String,
+    pub actor_id: String,
+}
+
+pub struct CreateWebhookParams {
+    pub tenant_id: Uuid,
+    pub name: String,
+    pub target_url: String,
+    pub event_types: Vec<String>,
+    pub signing_secret: String,
+    pub actor_id: String,
+}
+
+pub struct RecordDeliveryParams {
+    pub tenant_id: Uuid,
+    pub outbox_id: Uuid,
+    pub subscription_id: Uuid,
+    pub status: String,
+    pub http_status: Option<i32>,
+    pub last_error: Option<String>,
+}
+
 #[async_trait]
 pub trait DocumentStore: Send + Sync {
     async fn list(
@@ -105,6 +140,29 @@ pub trait DocumentStore: Send + Sync {
         doc: DocType,
         actor_id: &str,
     ) -> Result<DocType>;
+    async fn list_attachments(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        document_id: Uuid,
+    ) -> Result<Vec<AttachmentRecord>>;
+    async fn create_attachment(&self, params: CreateAttachmentParams) -> Result<AttachmentRecord>;
+    async fn read_attachment(&self, tenant_id: Uuid, id: Uuid) -> Result<AttachmentRecord>;
+    async fn delete_attachment(&self, tenant_id: Uuid, id: Uuid) -> Result<AttachmentRecord>;
+    async fn list_webhooks(&self, tenant_id: Uuid) -> Result<Vec<WebhookSubscription>>;
+    async fn create_webhook(&self, params: CreateWebhookParams) -> Result<WebhookSubscription>;
+    async fn delete_webhook(&self, tenant_id: Uuid, id: Uuid) -> Result<()>;
+    async fn claim_pending_outbox(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<OutboxEvent>>;
+    async fn record_outbox_delivery(
+        &self,
+        params: RecordDeliveryParams,
+    ) -> Result<OutboxDeliveryRecord>;
+    async fn list_outbox_deliveries(
+        &self,
+        tenant_id: Uuid,
+        limit: u32,
+    ) -> Result<Vec<OutboxDeliveryRecord>>;
 }
 
 fn state_to_str(state: DocumentState) -> &'static str {
@@ -235,6 +293,97 @@ impl From<PgOutboxRow> for OutboxEvent {
             payload: row.payload,
             created_at: row.created_at,
             dispatched_at: row.dispatched_at,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgAttachmentRow {
+    tenant_id: Uuid,
+    id: Uuid,
+    app: String,
+    doctype: String,
+    document_id: Uuid,
+    filename: String,
+    content_type: String,
+    size_bytes: i64,
+    sha256_hex: String,
+    storage_key: String,
+    created_by: String,
+    created_at: DateTime<Utc>,
+}
+
+impl From<PgAttachmentRow> for AttachmentRecord {
+    fn from(row: PgAttachmentRow) -> Self {
+        Self {
+            tenant_id: row.tenant_id,
+            id: row.id,
+            app: row.app,
+            doctype: row.doctype,
+            document_id: row.document_id,
+            filename: row.filename,
+            content_type: row.content_type,
+            size_bytes: row.size_bytes,
+            sha256_hex: row.sha256_hex,
+            storage_key: row.storage_key,
+            created_by: row.created_by,
+            created_at: row.created_at,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgWebhookRow {
+    tenant_id: Uuid,
+    id: Uuid,
+    name: String,
+    target_url: String,
+    event_types: Vec<String>,
+    signing_secret: String,
+    is_active: bool,
+    created_by: String,
+    created_at: DateTime<Utc>,
+}
+
+impl From<PgWebhookRow> for WebhookSubscription {
+    fn from(row: PgWebhookRow) -> Self {
+        Self {
+            tenant_id: row.tenant_id,
+            id: row.id,
+            name: row.name,
+            target_url: row.target_url,
+            event_types: row.event_types,
+            signing_secret: row.signing_secret,
+            is_active: row.is_active,
+            created_by: row.created_by,
+            created_at: row.created_at,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgDeliveryRow {
+    tenant_id: Uuid,
+    id: Uuid,
+    outbox_id: Uuid,
+    subscription_id: Uuid,
+    status: String,
+    http_status: Option<i32>,
+    last_error: Option<String>,
+    delivered_at: DateTime<Utc>,
+}
+
+impl From<PgDeliveryRow> for OutboxDeliveryRecord {
+    fn from(row: PgDeliveryRow) -> Self {
+        Self {
+            tenant_id: row.tenant_id,
+            id: row.id,
+            outbox_id: row.outbox_id,
+            subscription_id: row.subscription_id,
+            status: row.status,
+            http_status: row.http_status,
+            last_error: row.last_error,
+            delivered_at: row.delivered_at,
         }
     }
 }
@@ -974,6 +1123,217 @@ impl DocumentStore for PgDocumentStore {
         tx.commit().await?;
         Ok(doc)
     }
+
+    async fn list_attachments(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        document_id: Uuid,
+    ) -> Result<Vec<AttachmentRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let _ = Self::fetch_doc(&mut tx, tenant_id, app, doctype, document_id, false).await?;
+        let rows: Vec<PgAttachmentRow> = sqlx::query_as(
+            "SELECT tenant_id, id, app, doctype, document_id, filename, content_type, size_bytes, sha256_hex, storage_key, created_by, created_at
+             FROM ovf.attachment
+             WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND document_id=$4
+             ORDER BY created_at DESC, id DESC",
+        )
+        .bind(tenant_id)
+        .bind(app)
+        .bind(doctype)
+        .bind(document_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(AttachmentRecord::from).collect())
+    }
+
+    async fn create_attachment(&self, params: CreateAttachmentParams) -> Result<AttachmentRecord> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+        let _ = Self::fetch_doc(
+            &mut tx,
+            params.tenant_id,
+            &params.app,
+            &params.doctype,
+            params.document_id,
+            false,
+        )
+        .await?;
+        let row: PgAttachmentRow = sqlx::query_as(
+            "INSERT INTO ovf.attachment
+                (tenant_id, id, app, doctype, document_id, filename, content_type, size_bytes, sha256_hex, storage_key, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             RETURNING tenant_id, id, app, doctype, document_id, filename, content_type, size_bytes, sha256_hex, storage_key, created_by, created_at",
+        )
+        .bind(params.tenant_id)
+        .bind(params.id)
+        .bind(&params.app)
+        .bind(&params.doctype)
+        .bind(params.document_id)
+        .bind(&params.filename)
+        .bind(&params.content_type)
+        .bind(params.size_bytes)
+        .bind(&params.sha256_hex)
+        .bind(&params.storage_key)
+        .bind(&params.actor_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(AttachmentRecord::from(row))
+    }
+
+    async fn read_attachment(&self, tenant_id: Uuid, id: Uuid) -> Result<AttachmentRecord> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let row: Option<PgAttachmentRow> = sqlx::query_as(
+            "SELECT tenant_id, id, app, doctype, document_id, filename, content_type, size_bytes, sha256_hex, storage_key, created_by, created_at
+             FROM ovf.attachment
+             WHERE tenant_id=$1 AND id=$2",
+        )
+        .bind(tenant_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        row.map(AttachmentRecord::from).ok_or(EngineError::NotFound)
+    }
+
+    async fn delete_attachment(&self, tenant_id: Uuid, id: Uuid) -> Result<AttachmentRecord> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let row: Option<PgAttachmentRow> = sqlx::query_as(
+            "DELETE FROM ovf.attachment
+             WHERE tenant_id=$1 AND id=$2
+             RETURNING tenant_id, id, app, doctype, document_id, filename, content_type, size_bytes, sha256_hex, storage_key, created_by, created_at",
+        )
+        .bind(tenant_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        row.map(AttachmentRecord::from).ok_or(EngineError::NotFound)
+    }
+
+    async fn list_webhooks(&self, tenant_id: Uuid) -> Result<Vec<WebhookSubscription>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgWebhookRow> = sqlx::query_as(
+            "SELECT tenant_id, id, name, target_url, event_types, signing_secret, is_active, created_by, created_at
+             FROM ovf.webhook_subscription
+             WHERE tenant_id=$1
+             ORDER BY created_at DESC, id DESC",
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(WebhookSubscription::from).collect())
+    }
+
+    async fn create_webhook(&self, params: CreateWebhookParams) -> Result<WebhookSubscription> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+        let id = Uuid::new_v4();
+        let row: PgWebhookRow = sqlx::query_as(
+            "INSERT INTO ovf.webhook_subscription
+                (tenant_id, id, name, target_url, event_types, signing_secret, is_active, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, true, $7)
+             RETURNING tenant_id, id, name, target_url, event_types, signing_secret, is_active, created_by, created_at",
+        )
+        .bind(params.tenant_id)
+        .bind(id)
+        .bind(&params.name)
+        .bind(&params.target_url)
+        .bind(&params.event_types)
+        .bind(&params.signing_secret)
+        .bind(&params.actor_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(WebhookSubscription::from(row))
+    }
+
+    async fn delete_webhook(&self, tenant_id: Uuid, id: Uuid) -> Result<()> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let res = sqlx::query("DELETE FROM ovf.webhook_subscription WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        if res.rows_affected() == 0 {
+            return Err(EngineError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn claim_pending_outbox(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<OutboxEvent>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgOutboxRow> = sqlx::query_as(
+            "WITH claimed AS (
+                SELECT tenant_id, id
+                FROM ovf.document_outbox
+                WHERE tenant_id = $1 AND dispatched_at IS NULL
+                ORDER BY created_at ASC, id ASC
+                LIMIT $2
+                FOR UPDATE SKIP LOCKED
+             )
+             UPDATE ovf.document_outbox o
+             SET dispatched_at = now()
+             FROM claimed c
+             WHERE o.tenant_id = c.tenant_id AND o.id = c.id
+             RETURNING o.tenant_id, o.id, o.document_id, o.app, o.doctype, o.version, o.event_type, o.payload, o.created_at, o.dispatched_at",
+        )
+        .bind(tenant_id)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(OutboxEvent::from).collect())
+    }
+
+    async fn record_outbox_delivery(
+        &self,
+        params: RecordDeliveryParams,
+    ) -> Result<OutboxDeliveryRecord> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+        let id = Uuid::new_v4();
+        let row: PgDeliveryRow = sqlx::query_as(
+            "INSERT INTO ovf.outbox_delivery
+                (tenant_id, id, outbox_id, subscription_id, status, http_status, last_error)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             RETURNING tenant_id, id, outbox_id, subscription_id, status, http_status, last_error, delivered_at",
+        )
+        .bind(params.tenant_id)
+        .bind(id)
+        .bind(params.outbox_id)
+        .bind(params.subscription_id)
+        .bind(&params.status)
+        .bind(params.http_status)
+        .bind(&params.last_error)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(OutboxDeliveryRecord::from(row))
+    }
+
+    async fn list_outbox_deliveries(
+        &self,
+        tenant_id: Uuid,
+        limit: u32,
+    ) -> Result<Vec<OutboxDeliveryRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgDeliveryRow> = sqlx::query_as(
+            "SELECT tenant_id, id, outbox_id, subscription_id, status, http_status, last_error, delivered_at
+             FROM ovf.outbox_delivery
+             WHERE tenant_id=$1
+             ORDER BY delivered_at DESC, id DESC
+             LIMIT $2",
+        )
+        .bind(tenant_id)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(OutboxDeliveryRecord::from).collect())
+    }
 }
 
 /// Tenant-isolated in-memory store for automated unit/integration tests and ephemeral local testing.
@@ -986,6 +1346,9 @@ struct MemoryState {
     audits: BTreeMap<(Uuid, Uuid), Vec<AuditEntry>>,
     outbox: Vec<OutboxEvent>,
     custom_doctypes: BTreeMap<(Uuid, String), DocType>,
+    attachments: BTreeMap<(Uuid, Uuid), AttachmentRecord>,
+    webhooks: BTreeMap<(Uuid, Uuid), WebhookSubscription>,
+    deliveries: Vec<OutboxDeliveryRecord>,
 }
 
 #[derive(Default)]
@@ -1605,5 +1968,175 @@ impl DocumentStore for MemoryDocumentStore {
         }
         guard.custom_doctypes.insert(key, doc.clone());
         Ok(doc)
+    }
+
+    async fn list_attachments(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        document_id: Uuid,
+    ) -> Result<Vec<AttachmentRecord>> {
+        let guard = self.state.read().await;
+        let Some(doc) = guard.docs.get(&(tenant_id, document_id)) else {
+            return Err(EngineError::NotFound);
+        };
+        if doc.app != app || doc.doctype != doctype {
+            return Err(EngineError::NotFound);
+        }
+        let mut list: Vec<AttachmentRecord> = guard
+            .attachments
+            .values()
+            .filter(|a| {
+                a.tenant_id == tenant_id
+                    && a.app == app
+                    && a.doctype == doctype
+                    && a.document_id == document_id
+            })
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        Ok(list)
+    }
+
+    async fn create_attachment(&self, params: CreateAttachmentParams) -> Result<AttachmentRecord> {
+        let mut guard = self.state.write().await;
+        let Some(doc) = guard.docs.get(&(params.tenant_id, params.document_id)) else {
+            return Err(EngineError::NotFound);
+        };
+        if doc.app != params.app || doc.doctype != params.doctype {
+            return Err(EngineError::NotFound);
+        }
+        let record = AttachmentRecord {
+            tenant_id: params.tenant_id,
+            id: params.id,
+            app: params.app,
+            doctype: params.doctype,
+            document_id: params.document_id,
+            filename: params.filename,
+            content_type: params.content_type,
+            size_bytes: params.size_bytes,
+            sha256_hex: params.sha256_hex,
+            storage_key: params.storage_key,
+            created_by: params.actor_id,
+            created_at: Utc::now(),
+        };
+        guard
+            .attachments
+            .insert((params.tenant_id, record.id), record.clone());
+        Ok(record)
+    }
+
+    async fn read_attachment(&self, tenant_id: Uuid, id: Uuid) -> Result<AttachmentRecord> {
+        let guard = self.state.read().await;
+        guard
+            .attachments
+            .get(&(tenant_id, id))
+            .cloned()
+            .ok_or(EngineError::NotFound)
+    }
+
+    async fn delete_attachment(&self, tenant_id: Uuid, id: Uuid) -> Result<AttachmentRecord> {
+        let mut guard = self.state.write().await;
+        guard
+            .attachments
+            .remove(&(tenant_id, id))
+            .ok_or(EngineError::NotFound)
+    }
+
+    async fn list_webhooks(&self, tenant_id: Uuid) -> Result<Vec<WebhookSubscription>> {
+        let guard = self.state.read().await;
+        let mut list: Vec<WebhookSubscription> = guard
+            .webhooks
+            .values()
+            .filter(|w| w.tenant_id == tenant_id)
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        Ok(list)
+    }
+
+    async fn create_webhook(&self, params: CreateWebhookParams) -> Result<WebhookSubscription> {
+        let mut guard = self.state.write().await;
+        let sub = WebhookSubscription {
+            tenant_id: params.tenant_id,
+            id: Uuid::new_v4(),
+            name: params.name,
+            target_url: params.target_url,
+            event_types: params.event_types,
+            signing_secret: params.signing_secret,
+            is_active: true,
+            created_by: params.actor_id,
+            created_at: Utc::now(),
+        };
+        guard
+            .webhooks
+            .insert((params.tenant_id, sub.id), sub.clone());
+        Ok(sub)
+    }
+
+    async fn delete_webhook(&self, tenant_id: Uuid, id: Uuid) -> Result<()> {
+        let mut guard = self.state.write().await;
+        guard
+            .webhooks
+            .remove(&(tenant_id, id))
+            .ok_or(EngineError::NotFound)?;
+        guard
+            .deliveries
+            .retain(|d| !(d.tenant_id == tenant_id && d.subscription_id == id));
+        Ok(())
+    }
+
+    async fn claim_pending_outbox(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<OutboxEvent>> {
+        let mut guard = self.state.write().await;
+        let max = usize::try_from(limit).unwrap_or(50);
+        let now = Utc::now();
+        let mut claimed = Vec::new();
+        for ev in &mut guard.outbox {
+            if claimed.len() >= max {
+                break;
+            }
+            if ev.tenant_id == tenant_id && ev.dispatched_at.is_none() {
+                ev.dispatched_at = Some(now);
+                claimed.push(ev.clone());
+            }
+        }
+        Ok(claimed)
+    }
+
+    async fn record_outbox_delivery(
+        &self,
+        params: RecordDeliveryParams,
+    ) -> Result<OutboxDeliveryRecord> {
+        let mut guard = self.state.write().await;
+        let rec = OutboxDeliveryRecord {
+            tenant_id: params.tenant_id,
+            id: Uuid::new_v4(),
+            outbox_id: params.outbox_id,
+            subscription_id: params.subscription_id,
+            status: params.status,
+            http_status: params.http_status,
+            last_error: params.last_error,
+            delivered_at: Utc::now(),
+        };
+        guard.deliveries.push(rec.clone());
+        Ok(rec)
+    }
+
+    async fn list_outbox_deliveries(
+        &self,
+        tenant_id: Uuid,
+        limit: u32,
+    ) -> Result<Vec<OutboxDeliveryRecord>> {
+        let guard = self.state.read().await;
+        let mut list: Vec<OutboxDeliveryRecord> = guard
+            .deliveries
+            .iter()
+            .filter(|d| d.tenant_id == tenant_id)
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| b.delivered_at.cmp(&a.delivered_at).then_with(|| b.id.cmp(&a.id)));
+        list.truncate(usize::try_from(limit).unwrap_or(50));
+        Ok(list)
     }
 }

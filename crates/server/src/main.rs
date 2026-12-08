@@ -406,4 +406,222 @@ mod tests {
         let created = json_body(res).await;
         assert_eq!(created["doc_no"], "TKT-0001");
     }
+
+    #[tokio::test]
+    async fn attachments_webhooks_and_mcp_jsonrpc_endpoints() {
+        let registry = Arc::new(build_demo_registry().unwrap());
+        let plugins = Arc::new(build_plugin_runtime().unwrap());
+        let verifier =
+            Hs256JwtVerifier::new(TEST_SECRET, DEFAULT_ISSUER, DEFAULT_AUDIENCE).unwrap();
+        let mock_sender = Arc::new(ovf_engine::MockWebhookSender::new());
+        let app = build_router(AppState {
+            platform: "OpenVietFramework",
+            registry: registry.clone(),
+            plugins,
+            documents: Some(DocumentRuntime {
+                service: Arc::new(
+                    DocumentService::new(
+                        registry,
+                        Arc::new(CedarAuthorizer::new().unwrap()),
+                        Arc::new(MemoryDocumentStore::new()),
+                    )
+                    .with_webhook_sender(mock_sender.clone()),
+                ),
+                verifier: Arc::new(verifier.clone()),
+                backend: "memory",
+                auth_mode: "hs256_dev",
+            }),
+        });
+
+        let tenant = Uuid::new_v4();
+        let admin_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap(),
+                300,
+            )
+            .unwrap();
+        let viewer_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant, "viewer".into(), [Role::Viewer]).unwrap(),
+                300,
+            )
+            .unwrap();
+
+        // 1. MCP initialize & tools/list
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/mcp")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let init_body = json_body(res).await;
+        assert_eq!(init_body["result"]["protocolVersion"], "2025-03-26");
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/mcp")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let tools_body = json_body(res).await;
+        assert_eq!(tools_body["result"]["tools"].as_array().unwrap().len(), 5);
+
+        // 2. MCP Viewer cannot create_document (Cedar denies -> isError: true)
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/mcp")
+                    .header(header::AUTHORIZATION, format!("Bearer {viewer_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": 3,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "create_document",
+                                "arguments": {"app": "demo", "doctype": "Note", "data": {"title": "Denied"}}
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let denied_body = json_body(res).await;
+        assert_eq!(denied_body["result"]["isError"], true);
+
+        // 3. MCP Admin creates Note document -> audited + emits outbox
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/mcp")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": 4,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "create_document",
+                                "arguments": {"app": "demo", "doctype": "Note", "data": {"title": "Via MCP"}}
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let mcp_created = json_body(res).await;
+        assert_eq!(mcp_created["result"]["isError"], false);
+        let created_doc: Value =
+            serde_json::from_str(mcp_created["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        let note_id = created_doc["id"].as_str().unwrap().to_string();
+
+        // 4. Upload attachment + download with nosniff
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/docs/demo/Note/{note_id}/attachments"))
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header("x-filename", "spec.txt")
+                    .header(header::CONTENT_TYPE, "text/plain")
+                    .body(Body::from("file bytes"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let att = json_body(res).await;
+        let att_id = att["id"].as_str().unwrap().to_string();
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/attachments/{att_id}/download"))
+                    .header(header::AUTHORIZATION, format!("Bearer {viewer_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(),
+            "nosniff"
+        );
+
+        // 5. Register webhook + dispatch outbox
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/webhooks")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "MCP Hook",
+                            "target_url": "https://hooks.example.com/mcp",
+                            "event_types": ["*"],
+                            "signing_secret": "webhook-signing-secret-12345"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/outbox/dispatch")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let summary = json_body(res).await;
+        assert_eq!(summary["events_claimed"], 1);
+        assert_eq!(summary["deliveries_succeeded"], 1);
+        assert_eq!(mock_sender.calls().await.len(), 1);
+    }
 }

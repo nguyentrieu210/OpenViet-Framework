@@ -1,17 +1,20 @@
+pub mod mcp;
 pub mod openapi;
 
 use axum::{
+    body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, State},
-    http::{header, HeaderMap, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use ovf_core::{AppManifest, AppRegistry, DocType, DocumentState, RegisteredDocType};
 use ovf_engine::{
-    CedarAuthorizer, DocumentService, EngineError, Hs256JwtVerifier, ListQuery,
-    MemoryDocumentStore, OidcJwksVerifier, PgDocumentStore, Principal, TokenVerifier,
-    DEFAULT_AUDIENCE, DEFAULT_ISSUER,
+    AttachmentRecord, BlobStore, CedarAuthorizer, CreateWebhookInput, DispatchSummary,
+    DocumentService, EngineError, Hs256JwtVerifier, ListQuery, LocalFsBlobStore, MemoryBlobStore,
+    MemoryDocumentStore, OidcJwksVerifier, OutboxDeliveryRecord, PgDocumentStore, Principal,
+    TokenVerifier, WebhookSubscription, DEFAULT_AUDIENCE, DEFAULT_ISSUER, MAX_ATTACHMENT_BYTES,
 };
 use ovf_plugins::{
     sample_plugin_manifest, PluginError, PluginManifest, PluginRuntime, SAMPLE_AUDIT_TAGGER_WAT,
@@ -151,7 +154,7 @@ pub async fn verify_bearer_header(
         .map_err(ApiError::from)
 }
 
-async fn authenticate(
+pub(crate) async fn authenticate(
     runtime: &DocumentRuntime,
     headers: &HeaderMap,
 ) -> Result<Principal, ApiError> {
@@ -515,6 +518,142 @@ async fn audit_doc(
     Ok(Json(entries))
 }
 
+// --- Attachments (SPEC 003) ---
+
+async fn list_attachments(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+) -> Result<Json<Vec<AttachmentRecord>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let rows = runtime
+        .service
+        .list_attachments(&actor, &app, &doctype, id)
+        .await?;
+    Ok(Json(rows))
+}
+
+async fn upload_attachment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<AttachmentRecord>), ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let filename = headers
+        .get("x-filename")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "bad_request", "message": "missing x-filename header"}),
+            )
+        })?;
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok());
+    let rec = runtime
+        .service
+        .upload_attachment(&actor, &app, &doctype, id, filename, content_type, body.to_vec())
+        .await?;
+    Ok((StatusCode::CREATED, Json(rec)))
+}
+
+async fn download_attachment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Response, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let (rec, bytes) = runtime.service.download_attachment(&actor, id).await?;
+    let mut resp = (StatusCode::OK, bytes).into_response();
+    if let Ok(ct) = HeaderValue::from_str(&rec.content_type) {
+        resp.headers_mut().insert(header::CONTENT_TYPE, ct);
+    }
+    let safe_name = rec.filename.replace('"', "_");
+    if let Ok(cd) = HeaderValue::from_str(&format!("attachment; filename=\"{safe_name}\"")) {
+        resp.headers_mut().insert(header::CONTENT_DISPOSITION, cd);
+    }
+    resp.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    Ok(resp)
+}
+
+async fn delete_attachment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<AttachmentRecord>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let deleted = runtime.service.delete_attachment(&actor, id).await?;
+    Ok(Json(deleted))
+}
+
+// --- Webhooks & Outbox Dispatch (SPEC 008) ---
+
+async fn list_webhooks(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<WebhookSubscription>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let list = runtime.service.list_webhooks(&actor).await?;
+    Ok(Json(list))
+}
+
+async fn create_webhook(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<CreateWebhookInput>,
+) -> Result<(StatusCode, Json<WebhookSubscription>), ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let created = runtime.service.create_webhook(&actor, input).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+async fn delete_webhook(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    runtime.service.delete_webhook(&actor, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn dispatch_outbox(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<OutboxParams>,
+) -> Result<Json<DispatchSummary>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let summary = runtime.service.dispatch_outbox(&actor, params.limit).await?;
+    Ok(Json(summary))
+}
+
+async fn list_outbox_deliveries(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<OutboxParams>,
+) -> Result<Json<Vec<OutboxDeliveryRecord>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let list = runtime
+        .service
+        .list_outbox_deliveries(&actor, params.limit)
+        .await?;
+    Ok(Json(list))
+}
+
 // --- SPEC 019 Wasmtime Plugin SDK ---
 
 async fn list_plugins(State(state): State<AppState>) -> Json<Vec<PluginManifest>> {
@@ -621,7 +760,28 @@ pub fn build_router(state: AppState) -> Router {
             post(execute_workflow).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/docs/{app}/{doctype}/{id}/audit", get(audit_doc))
+        .route(
+            "/api/docs/{app}/{doctype}/{id}/attachments",
+            get(list_attachments)
+                .post(upload_attachment)
+                .layer(DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES)),
+        )
+        .route("/api/attachments/{id}/download", get(download_attachment))
+        .route("/api/attachments/{id}", delete(delete_attachment))
         .route("/api/outbox", get(list_outbox))
+        .route("/api/outbox/dispatch", post(dispatch_outbox))
+        .route("/api/outbox/deliveries", get(list_outbox_deliveries))
+        .route(
+            "/api/webhooks",
+            get(list_webhooks)
+                .post(create_webhook)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route("/api/webhooks/{id}", delete(delete_webhook))
+        .route(
+            "/api/mcp",
+            post(mcp::handle_mcp).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
         .route("/api/plugins", get(list_plugins))
         .route(
             "/api/plugins/{id}/validate",
@@ -660,11 +820,17 @@ pub async fn init_document_runtime(
         return Ok(None);
     };
     let doc_authz = Arc::new(CedarAuthorizer::new()?);
+    let blobs: Arc<dyn BlobStore> = match env::var("OVF_BLOB_DIR") {
+        Ok(dir) if !dir.trim().is_empty() => Arc::new(LocalFsBlobStore::new(PathBuf::from(dir))),
+        _ => Arc::new(MemoryBlobStore::new()),
+    };
 
     if let Ok(db_url) = env::var("DATABASE_URL") {
         let doc_store = Arc::new(PgDocumentStore::connect(&db_url).await?);
         return Ok(Some(DocumentRuntime {
-            service: Arc::new(DocumentService::new(registry, doc_authz, doc_store)),
+            service: Arc::new(
+                DocumentService::new(registry, doc_authz, doc_store).with_blobs(blobs),
+            ),
             verifier,
             backend: "postgres",
             auth_mode,
@@ -676,11 +842,10 @@ pub async fn init_document_runtime(
             "WARNING: OVF_DEV_MEMORY_STORE=1 enabled — documents are stored in ephemeral memory only."
         );
         return Ok(Some(DocumentRuntime {
-            service: Arc::new(DocumentService::new(
-                registry,
-                doc_authz,
-                Arc::new(MemoryDocumentStore::new()),
-            )),
+            service: Arc::new(
+                DocumentService::new(registry, doc_authz, Arc::new(MemoryDocumentStore::new()))
+                    .with_blobs(blobs),
+            ),
             verifier,
             backend: "memory",
             auth_mode,

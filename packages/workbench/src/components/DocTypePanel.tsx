@@ -20,6 +20,7 @@ import {
   createSampleChildRow,
   type ChildRowValues,
 } from './ChildTableEditor';
+import { AttachmentsSection } from './AttachmentsSection';
 import { LinkInput } from './LinkInput';
 
 export interface DocTypePanelParams {
@@ -1476,6 +1477,16 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             </div>
           )}
         </Tabs.TabPane>
+        {canUseDocs && activeRecord && (
+          <Tabs.TabPane key="attachments" title="Tệp đính kèm">
+            <AttachmentsSection
+              app={doc.app}
+              doctype={doc.name}
+              documentId={activeRecord.id}
+              authToken={authToken}
+            />
+          </Tabs.TabPane>
+        )}
       </Tabs>
     </div>
   );

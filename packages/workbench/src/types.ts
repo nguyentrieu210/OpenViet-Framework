@@ -167,6 +167,48 @@ export interface OutboxEvent {
   dispatched_at?: string;
 }
 
+export interface AttachmentRecord {
+  tenant_id: string;
+  id: string;
+  app: string;
+  doctype: string;
+  document_id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256_hex: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface WebhookSubscription {
+  tenant_id: string;
+  id: string;
+  name: string;
+  target_url: string;
+  event_types: string[];
+  is_active: boolean;
+  created_by: string;
+  created_at: string;
+}
+
+export interface OutboxDeliveryRecord {
+  tenant_id: string;
+  id: string;
+  outbox_id: string;
+  subscription_id: string;
+  status: 'delivered' | 'failed' | string;
+  http_status?: number;
+  last_error?: string;
+  delivered_at: string;
+}
+
+export interface DispatchSummary {
+  events_claimed: number;
+  deliveries_succeeded: number;
+  deliveries_failed: number;
+}
+
 export interface PluginManifestInfo {
   id: string;
   label: string;

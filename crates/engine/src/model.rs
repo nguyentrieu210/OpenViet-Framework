@@ -106,3 +106,63 @@ pub struct ListResult {
     pub limit: u32,
     pub offset: u32,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AttachmentRecord {
+    pub tenant_id: Uuid,
+    pub id: Uuid,
+    pub app: String,
+    pub doctype: String,
+    pub document_id: Uuid,
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub sha256_hex: String,
+    #[serde(skip_serializing)]
+    pub storage_key: String,
+    pub created_by: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WebhookSubscription {
+    pub tenant_id: Uuid,
+    pub id: Uuid,
+    pub name: String,
+    pub target_url: String,
+    pub event_types: Vec<String>,
+    #[serde(skip_serializing)]
+    pub signing_secret: String,
+    pub is_active: bool,
+    pub created_by: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateWebhookInput {
+    pub name: String,
+    pub target_url: String,
+    pub event_types: Vec<String>,
+    pub signing_secret: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OutboxDeliveryRecord {
+    pub tenant_id: Uuid,
+    pub id: Uuid,
+    pub outbox_id: Uuid,
+    pub subscription_id: Uuid,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    pub delivered_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DispatchSummary {
+    pub events_claimed: usize,
+    pub deliveries_succeeded: usize,
+    pub deliveries_failed: usize,
+}
