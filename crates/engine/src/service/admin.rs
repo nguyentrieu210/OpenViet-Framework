@@ -152,15 +152,16 @@ impl DocumentService {
 
         let mut catalog = Vec::new();
         for manifest in self.registry.applications() {
+            let available_version = manifest.version.to_string();
             let rec = installed.get(&manifest.id);
             let installed_version = rec.map(|r| r.installed_version.clone());
             let upgrade_available = installed_version
                 .as_deref()
-                .is_some_and(|v| v != manifest.version);
+                .is_some_and(|v| v != available_version);
             catalog.push(AppCatalogStatus {
                 app_id: manifest.id.clone(),
-                name: manifest.name.clone(),
-                available_version: manifest.version.clone(),
+                name: manifest.label.clone(),
+                available_version,
                 doctype_count: manifest.doctypes.len(),
                 installed: rec.is_some(),
                 installed_version,
@@ -203,11 +204,12 @@ impl DocumentService {
             ));
         }
         let enabled = input.enabled.unwrap_or(true);
+        let version_str = manifest.version.to_string();
         self.store
             .upsert_installed_app(
                 actor.tenant_id(),
                 &manifest.id,
-                &manifest.version,
+                &version_str,
                 enabled,
                 input.settings,
                 actor.user_id(),
