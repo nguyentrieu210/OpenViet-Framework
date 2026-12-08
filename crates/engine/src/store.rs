@@ -2350,7 +2350,7 @@ impl DocumentStore for MemoryDocumentStore {
             .get(&(tenant_id, name.to_string()))
             .cloned()
             .unwrap_or_default();
-        list.sort_by(|a, b| b.version.cmp(&a.version));
+        list.sort_by_key(|a| std::cmp::Reverse(a.version));
         Ok(list)
     }
 
