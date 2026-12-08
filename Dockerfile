@@ -11,7 +11,12 @@ COPY crates ./crates
 COPY examples ./examples
 COPY modules ./modules
 
-RUN cargo build --release --bin ovf-server --bin ovf-cli
+RUN --mount=type=cache,target=/usr/local/cargo/registry,id=ovf-cargo-reg \
+    --mount=type=cache,target=/src/target,id=ovf-cargo-target \
+    cargo build --release --bin ovf-server --bin ovf-cli \
+    && mkdir -p /out \
+    && cp /src/target/release/ovf-server /out/ovf-server \
+    && cp /src/target/release/ovf-cli /out/ovf-cli
 
 FROM debian:bookworm-slim AS runtime
 
@@ -23,8 +28,8 @@ RUN apt-get update \
     && chown -R ovf:ovf /var/lib/ovf /app
 
 WORKDIR /app
-COPY --from=builder /src/target/release/ovf-server /usr/local/bin/ovf-server
-COPY --from=builder /src/target/release/ovf-cli /usr/local/bin/ovf-cli
+COPY --from=builder /out/ovf-server /usr/local/bin/ovf-server
+COPY --from=builder /out/ovf-cli /usr/local/bin/ovf-cli
 COPY --chown=ovf:ovf modules /app/modules
 
 USER ovf

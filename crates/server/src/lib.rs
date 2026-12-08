@@ -903,7 +903,9 @@ pub fn runtime_mode_from_env() -> String {
         .unwrap_or_else(|| "development".into())
 }
 
-pub fn init_blob_store() -> Result<(Arc<dyn BlobStore>, &'static str), Box<dyn std::error::Error>> {
+pub type ConfiguredBlobStore = (Arc<dyn BlobStore>, &'static str);
+
+pub fn init_blob_store() -> Result<ConfiguredBlobStore, Box<dyn std::error::Error>> {
     if let Ok(endpoint) = env::var("OVF_S3_ENDPOINT") {
         if !endpoint.trim().is_empty() {
             let bucket = env::var("OVF_S3_BUCKET")
