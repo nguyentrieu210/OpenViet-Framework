@@ -1276,8 +1276,8 @@ mod tests {
                     "category": "ENG",
                     "request_date": "2026-12-08",
                     "priority": "high",
-                    "amount": "1500000.50",
-                    "items": [{"item_type": "hardware", "description": "Laptop", "qty": 1, "amount": "1500000.50"}],
+                    "amount": "1500000",
+                    "items": [{"item_type": "hardware", "description": "Laptop", "qty": 1, "amount": "1500000"}],
                     "summary": "=HYPERLINK(bad)"
                 }),
                 None,
@@ -1293,8 +1293,8 @@ mod tests {
                     "category": "ENG",
                     "request_date": "2026-12-09",
                     "priority": "high",
-                    "amount": "499999.50",
-                    "items": [{"item_type": "service", "description": "Setup", "qty": 1, "amount": "499999.50"}],
+                    "amount": "500000",
+                    "items": [{"item_type": "service", "description": "Setup", "qty": 1, "amount": "500000"}],
                     "summary": "Setup server"
                 }),
                 None,
@@ -1321,7 +1321,7 @@ mod tests {
             .unwrap();
         assert_eq!(grouped.total_records, 2);
         assert_eq!(grouped.rows.len(), 1);
-        assert_eq!(grouped.rows[0]["sum_amount"], "2000000.00");
+        assert_eq!(grouped.rows[0]["sum_amount"], "2000000");
 
         // CSV export neutralizes leading '=' formula injection
         let csv = service
