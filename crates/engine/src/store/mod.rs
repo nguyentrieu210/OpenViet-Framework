@@ -6,9 +6,10 @@ pub use postgres::PgDocumentStore;
 
 use crate::error::{EngineError, Result};
 use crate::model::{
-    AttachmentRecord, AuditEntry, DocTypePermissionRule, DocumentRecord, ListQuery, ListResult,
-    OutboxDeliveryRecord, OutboxEvent, SchemaVersionEntry, UpsertPermissionInput,
-    WebhookSubscription,
+    AttachmentRecord, AuditEntry, BackgroundJobRecord, CreateNotificationInput,
+    DocTypePermissionRule, DocumentRecord, EnqueueJobInput, ListQuery, ListResult,
+    NotificationRecord, OutboxDeliveryRecord, OutboxEvent, SavedReport, SchemaVersionEntry,
+    UpsertPermissionInput, UpsertSavedReportInput, WebhookSubscription,
 };
 use async_trait::async_trait;
 use ovf_core::{DocType, DocumentState};
@@ -219,6 +220,56 @@ pub trait DocumentStore: Send + Sync {
         tenant_id: Uuid,
         limit: u32,
     ) -> Result<Vec<OutboxDeliveryRecord>>;
+    async fn list_saved_reports(&self, tenant_id: Uuid) -> Result<Vec<SavedReport>>;
+    async fn upsert_saved_report(
+        &self,
+        tenant_id: Uuid,
+        input: UpsertSavedReportInput,
+        actor_id: &str,
+    ) -> Result<SavedReport>;
+    async fn delete_saved_report(&self, tenant_id: Uuid, id: Uuid) -> Result<()>;
+    async fn list_notifications(
+        &self,
+        tenant_id: Uuid,
+        recipient_user_id: &str,
+        unread_only: bool,
+        limit: u32,
+    ) -> Result<Vec<NotificationRecord>>;
+    async fn create_notification(
+        &self,
+        tenant_id: Uuid,
+        input: CreateNotificationInput,
+    ) -> Result<NotificationRecord>;
+    async fn mark_notification_read(
+        &self,
+        tenant_id: Uuid,
+        recipient_user_id: &str,
+        id: Uuid,
+    ) -> Result<()>;
+    async fn mark_all_notifications_read(
+        &self,
+        tenant_id: Uuid,
+        recipient_user_id: &str,
+    ) -> Result<u64>;
+    async fn list_jobs(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<BackgroundJobRecord>>;
+    async fn enqueue_job(
+        &self,
+        tenant_id: Uuid,
+        input: EnqueueJobInput,
+        actor_id: &str,
+    ) -> Result<BackgroundJobRecord>;
+    async fn claim_queued_jobs(
+        &self,
+        tenant_id: Uuid,
+        limit: u32,
+    ) -> Result<Vec<BackgroundJobRecord>>;
+    async fn finish_job(
+        &self,
+        tenant_id: Uuid,
+        job_id: Uuid,
+        result: Option<Value>,
+        error: Option<&str>,
+    ) -> Result<()>;
 }
 
 pub(super) fn state_to_str(state: DocumentState) -> &'static str {

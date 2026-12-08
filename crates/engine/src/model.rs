@@ -244,3 +244,173 @@ pub struct UpsertPermissionInput {
     #[serde(default)]
     pub readonly_fields: Vec<String>,
 }
+
+// --- v1.1.0: Dynamic Report & Dashboard Builder (SPEC 009) ---
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SavedReport {
+    pub tenant_id: Uuid,
+    pub id: Uuid,
+    pub name: String,
+    pub label: String,
+    pub app: String,
+    pub doctype: String,
+    pub columns: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_by: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate_field: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aggregate_op: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status_filter: Option<String>,
+    pub chart_type: String,
+    pub created_by: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertSavedReportInput {
+    pub name: String,
+    pub label: String,
+    pub app: String,
+    pub doctype: String,
+    #[serde(default)]
+    pub columns: Vec<String>,
+    #[serde(default)]
+    pub group_by: Option<String>,
+    #[serde(default)]
+    pub aggregate_field: Option<String>,
+    #[serde(default)]
+    pub aggregate_op: Option<String>,
+    #[serde(default)]
+    pub status_filter: Option<String>,
+    #[serde(default = "default_chart_type")]
+    pub chart_type: String,
+}
+
+fn default_chart_type() -> String {
+    "table".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReportQuery {
+    pub app: String,
+    pub doctype: String,
+    #[serde(default)]
+    pub columns: Vec<String>,
+    #[serde(default)]
+    pub group_by: Option<String>,
+    #[serde(default)]
+    pub aggregate_field: Option<String>,
+    #[serde(default)]
+    pub aggregate_op: Option<String>,
+    #[serde(default)]
+    pub status_filter: Option<DocumentState>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReportChartPoint {
+    pub label: String,
+    pub value: String,
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReportResult {
+    pub app: String,
+    pub doctype: String,
+    pub columns: Vec<String>,
+    pub rows: Vec<serde_json::Map<String, Value>>,
+    pub total_records: u64,
+    pub chart_series: Vec<ReportChartPoint>,
+    pub generated_at: DateTime<Utc>,
+}
+
+// --- v1.1.0: Notification Center ---
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NotificationRecord {
+    pub tenant_id: Uuid,
+    pub id: Uuid,
+    pub recipient_user_id: String,
+    pub title: String,
+    pub body: String,
+    pub severity: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doctype: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_id: Option<Uuid>,
+    pub is_read: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateNotificationInput {
+    pub recipient_user_id: String,
+    pub title: String,
+    pub body: String,
+    #[serde(default = "default_severity")]
+    pub severity: String,
+    #[serde(default)]
+    pub app: Option<String>,
+    #[serde(default)]
+    pub doctype: Option<String>,
+    #[serde(default)]
+    pub document_id: Option<Uuid>,
+}
+
+fn default_severity() -> String {
+    "info".into()
+}
+
+// --- v1.1.0: Background Job Engine ---
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BackgroundJobRecord {
+    pub tenant_id: Uuid,
+    pub id: Uuid,
+    pub job_type: String,
+    pub payload: Value,
+    pub status: String,
+    pub attempt_count: i32,
+    pub max_attempts: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    pub created_by: String,
+    pub created_at: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnqueueJobInput {
+    pub job_type: String,
+    #[serde(default = "default_empty_obj")]
+    pub payload: Value,
+    #[serde(default = "default_max_attempts")]
+    pub max_attempts: i32,
+}
+
+fn default_empty_obj() -> Value {
+    Value::Object(serde_json::Map::new())
+}
+
+fn default_max_attempts() -> i32 {
+    3
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct JobRunSummary {
+    pub jobs_claimed: usize,
+    pub jobs_completed: usize,
+    pub jobs_failed: usize,
+}

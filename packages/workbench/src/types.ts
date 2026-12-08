@@ -278,6 +278,83 @@ export interface PluginManifestInfo {
   fuel_limit?: number;
 }
 
+export interface PluginExecutionReport {
+  plugin_id: string;
+  hook: string;
+  result: Record<string, unknown>;
+  logs: string[];
+  fuel_consumed: number;
+}
+
+export interface SavedReport {
+  tenant_id: string;
+  id: string;
+  name: string;
+  label: string;
+  app: string;
+  doctype: string;
+  columns: string[];
+  group_by?: string;
+  aggregate_field?: string;
+  aggregate_op?: 'count' | 'sum' | 'avg' | 'min' | 'max' | string;
+  status_filter?: string;
+  chart_type: 'table' | 'bar' | 'kpi' | string;
+  created_by: string;
+  updated_at: string;
+}
+
+export interface ReportChartPoint {
+  label: string;
+  value: string;
+  count: number;
+}
+
+export interface ReportResult {
+  app: string;
+  doctype: string;
+  columns: string[];
+  rows: Array<Record<string, unknown>>;
+  total_records: number;
+  chart_series: ReportChartPoint[];
+  generated_at: string;
+}
+
+export interface NotificationRecord {
+  tenant_id: string;
+  id: string;
+  recipient_user_id: string;
+  title: string;
+  body: string;
+  severity: 'info' | 'success' | 'warning' | 'error' | string;
+  app?: string;
+  doctype?: string;
+  document_id?: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface BackgroundJobRecord {
+  tenant_id: string;
+  id: string;
+  job_type: string;
+  payload: Record<string, unknown>;
+  status: 'queued' | 'running' | 'completed' | 'failed' | string;
+  attempt_count: number;
+  max_attempts: number;
+  last_error?: string;
+  result?: Record<string, unknown>;
+  created_by: string;
+  created_at: string;
+  started_at?: string;
+  completed_at?: string;
+}
+
+export interface JobRunSummary {
+  jobs_claimed: number;
+  jobs_completed: number;
+  jobs_failed: number;
+}
+
 export interface ValidationError {
   field?: string;
   code: string;

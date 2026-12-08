@@ -42,6 +42,9 @@ pub fn spawn_outbox_worker(
                         if let Err(err) = service.dispatch_outbox(&worker_actor, Some(50)).await {
                             eprintln!("outbox-worker error for tenant {tenant_id}: {err}");
                         }
+                        if let Err(err) = service.run_pending_jobs(&worker_actor, Some(20)).await {
+                            eprintln!("job-worker error for tenant {tenant_id}: {err}");
+                        }
                     }
                 }
             }

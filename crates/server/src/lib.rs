@@ -18,11 +18,13 @@ use ovf_core::{
     RegisteredDocType,
 };
 use ovf_engine::{
-    spawn_outbox_worker, AttachmentRecord, BlobReconcileReport, BlobStore, CedarAuthorizer,
-    CreateWebhookInput, DispatchSummary, DocTypePermissionRule, DocumentService, EngineError,
-    Hs256JwtVerifier, ListQuery, LocalFsBlobStore, MemoryBlobStore, MemoryDocumentStore,
-    OidcJwksVerifier, OutboxDeliveryRecord, PgDocumentStore, Principal, S3BlobConfig, S3BlobStore,
-    SchemaVersionEntry, TokenVerifier, UpsertPermissionInput, WebhookSubscription,
+    spawn_outbox_worker, AttachmentRecord, BackgroundJobRecord, BlobReconcileReport, BlobStore,
+    CedarAuthorizer, CreateNotificationInput, CreateWebhookInput, DispatchSummary,
+    DocTypePermissionRule, DocumentService, EngineError, EnqueueJobInput, Hs256JwtVerifier,
+    JobRunSummary, ListQuery, LocalFsBlobStore, MemoryBlobStore, MemoryDocumentStore,
+    NotificationRecord, OidcJwksVerifier, OutboxDeliveryRecord, PgDocumentStore, Principal,
+    ReportQuery, ReportResult, S3BlobConfig, S3BlobStore, SavedReport, SchemaVersionEntry,
+    TokenVerifier, UpsertPermissionInput, UpsertSavedReportInput, WebhookSubscription,
     DEFAULT_AUDIENCE, DEFAULT_ISSUER, MAX_ATTACHMENT_BYTES,
 };
 use ovf_plugins::{
@@ -762,6 +764,174 @@ async fn reconcile_blobs(
     Ok(Json(report))
 }
 
+// --- v1.1.0: Dynamic Report & Dashboard Builder (SPEC 009) ---
+
+async fn run_report_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(query): Json<ReportQuery>,
+) -> Result<Json<ReportResult>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let result = runtime.service.run_report(&actor, query).await?;
+    Ok(Json(result))
+}
+
+async fn export_report_csv_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(query): Json<ReportQuery>,
+) -> Result<Response, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let filename = format!("{}_{}_report.csv", query.app, query.doctype)
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    let csv = runtime.service.export_report_csv(&actor, query).await?;
+    let mut resp = (StatusCode::OK, csv).into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/csv; charset=utf-8"),
+    );
+    resp.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    if let Ok(val) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
+        resp.headers_mut().insert(header::CONTENT_DISPOSITION, val);
+    }
+    Ok(resp)
+}
+
+async fn list_saved_reports_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<SavedReport>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let list = runtime.service.list_saved_reports(&actor).await?;
+    Ok(Json(list))
+}
+
+async fn upsert_saved_report_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<UpsertSavedReportInput>,
+) -> Result<Json<SavedReport>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let saved = runtime.service.upsert_saved_report(&actor, input).await?;
+    Ok(Json(saved))
+}
+
+async fn delete_saved_report_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    runtime.service.delete_saved_report(&actor, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// --- v1.1.0: Notification Center ---
+
+#[derive(Debug, Deserialize)]
+struct NotificationQuery {
+    #[serde(default)]
+    unread_only: bool,
+    limit: Option<u32>,
+}
+
+async fn list_notifications_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<NotificationQuery>,
+) -> Result<Json<Vec<NotificationRecord>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let list = runtime
+        .service
+        .list_notifications(&actor, q.unread_only, q.limit)
+        .await?;
+    Ok(Json(list))
+}
+
+async fn create_notification_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<CreateNotificationInput>,
+) -> Result<(StatusCode, Json<NotificationRecord>), ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let created = runtime.service.create_notification(&actor, input).await?;
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+async fn mark_notification_read_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    runtime.service.mark_notification_read(&actor, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn mark_all_notifications_read_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let updated = runtime.service.mark_all_notifications_read(&actor).await?;
+    Ok(Json(json!({ "marked_read": updated })))
+}
+
+// --- v1.1.0: Background Job Engine ---
+
+async fn list_jobs_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<OutboxParams>,
+) -> Result<Json<Vec<BackgroundJobRecord>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let jobs = runtime.service.list_jobs(&actor, params.limit).await?;
+    Ok(Json(jobs))
+}
+
+async fn enqueue_job_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<EnqueueJobInput>,
+) -> Result<(StatusCode, Json<BackgroundJobRecord>), ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let job = runtime.service.enqueue_job(&actor, input).await?;
+    Ok((StatusCode::CREATED, Json(job)))
+}
+
+async fn run_jobs_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<OutboxParams>,
+) -> Result<Json<JobRunSummary>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let summary = runtime.service.run_pending_jobs(&actor, params.limit).await?;
+    Ok(Json(summary))
+}
+
 async fn list_outbox_deliveries(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -938,6 +1108,42 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
         .route("/api/auth/config", get(auth_config))
         .route("/api/auth/me", get(auth_me))
         .route("/api/admin/blobs/reconcile", post(reconcile_blobs))
+        .route(
+            "/api/reports",
+            get(list_saved_reports_handler)
+                .put(upsert_saved_report_handler)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route("/api/reports/{id}", delete(delete_saved_report_handler))
+        .route(
+            "/api/reports/run",
+            post(run_report_handler).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/reports/export.csv",
+            post(export_report_csv_handler).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/notifications",
+            get(list_notifications_handler)
+                .post(create_notification_handler)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/notifications/read-all",
+            post(mark_all_notifications_read_handler),
+        )
+        .route(
+            "/api/notifications/{id}/read",
+            post(mark_notification_read_handler),
+        )
+        .route(
+            "/api/jobs",
+            get(list_jobs_handler)
+                .post(enqueue_job_handler)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route("/api/jobs/run", post(run_jobs_handler))
         .route(
             "/api/docs/{app}/{doctype}",
             get(list_docs)

@@ -49,6 +49,23 @@ test.describe('OpenViet-Framework Workbench E2E', () => {
     await page.locator('#workbench-nav').getByRole('button', { name: /Phân quyền RBAC/ }).click();
     await expect(page.getByRole('heading', { name: /Phân quyền DocType/ }).first()).toBeVisible();
 
+    // 5. Open v1.1.0 Platform Panels: Report Builder, Workflow Designer, Notifications & Jobs, Plugin Manager
+    await page.locator('#workbench-nav').getByRole('button', { name: /Báo cáo & Dashboard/ }).click();
+    await expect(page.getByRole('heading', { name: /Report & Dashboard Builder/ }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Chạy báo cáo' }).click();
+    await expect(page.getByText('Tổng bản ghi: 1')).toBeVisible();
+
+    await page.locator('#workbench-nav').getByRole('button', { name: /Workflow Designer/ }).click();
+    await expect(page.getByRole('heading', { name: /Visual Workflow Designer/ }).first()).toBeVisible();
+
+    await page.locator('#workbench-nav').getByRole('button', { name: /Thông báo & Jobs/ }).click();
+    await expect(page.getByRole('heading', { name: /Notification Center/ }).first()).toBeVisible();
+
+    await page.locator('#workbench-nav').getByRole('button', { name: /Plugin Manager/ }).click();
+    await expect(page.getByRole('heading', { name: /Wasmtime Plugin Manager/ }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Chạy hook validate' }).click();
+    await expect(page.getByText(/sample-audit-tagger invoked/)).toBeVisible();
+
     expect(pageErrors).toEqual([]);
   });
 });

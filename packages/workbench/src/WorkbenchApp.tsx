@@ -17,10 +17,14 @@ import { WorkbenchContext } from './WorkbenchContext';
 import { CommandPalette } from './components/CommandPalette';
 import { DocTypeBuilderPanel } from './components/DocTypeBuilderPanel';
 import { DocTypePanel } from './components/DocTypePanel';
+import { NotificationsAndJobsPanel } from './components/NotificationsAndJobsPanel';
 import { OutboxPanel } from './components/OutboxPanel';
 import { OverviewPanel } from './components/OverviewPanel';
 import { PermissionsPanel } from './components/PermissionsPanel';
+import { PluginManagerPanel } from './components/PluginManagerPanel';
+import { ReportBuilderPanel } from './components/ReportBuilderPanel';
 import { SessionDialog } from './components/SessionDialog';
+import { WorkflowDesignerPanel } from './components/WorkflowDesignerPanel';
 import { clearPersistedLayout, loadPersistedLayout, savePersistedLayout } from './layout';
 import {
   CommandRegistry,
@@ -115,7 +119,17 @@ export function WorkbenchApp({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const knownComponents = useMemo(() => {
-    const ids = new Set(['overview', 'doctype', 'outbox', 'doctype-builder', 'permissions']);
+    const ids = new Set([
+      'overview',
+      'doctype',
+      'outbox',
+      'doctype-builder',
+      'permissions',
+      'reports',
+      'workflow-designer',
+      'notifications-jobs',
+      'plugins',
+    ]);
     for (const ext of extensions) {
       ids.add(ext.id);
     }
@@ -130,6 +144,10 @@ export function WorkbenchApp({
       outbox: OutboxPanel,
       'doctype-builder': DocTypeBuilderPanel,
       permissions: PermissionsPanel,
+      reports: ReportBuilderPanel,
+      'workflow-designer': WorkflowDesignerPanel,
+      'notifications-jobs': NotificationsAndJobsPanel,
+      plugins: PluginManagerPanel,
     };
     for (const ext of extensions) {
       map[ext.id] = ext.component;
@@ -334,6 +352,26 @@ export function WorkbenchApp({
     [openPanel]
   );
 
+  const openReports = useCallback(
+    () => openPanel('reports', 'Báo cáo & Dashboard', 'reports'),
+    [openPanel]
+  );
+
+  const openWorkflowDesigner = useCallback(
+    () => openPanel('workflow-designer', 'Workflow Designer', 'workflow-designer'),
+    [openPanel]
+  );
+
+  const openNotificationsJobs = useCallback(
+    () => openPanel('notifications-jobs', 'Thông báo & Jobs', 'notifications-jobs'),
+    [openPanel]
+  );
+
+  const openPlugins = useCallback(
+    () => openPanel('plugins', 'Plugin Manager', 'plugins'),
+    [openPanel]
+  );
+
   const openDocType = useCallback((doc: RegisteredDocType) => {
     const dock = dockRef.current;
     if (!dock) return;
@@ -493,6 +531,38 @@ export function WorkbenchApp({
       run: openPermissions,
     });
     reg.register({
+      id: 'workbench:reports',
+      title: 'Report & Dashboard Builder (SPEC 009)',
+      subtitle: 'Truy vấn động, nhóm/tổng hợp Decimal, biểu đồ và xuất CSV theo DocType',
+      group: 'Workbench',
+      keywords: ['report', 'dashboard', 'bao cao', 'csv', 'chart', 'analytics'],
+      run: openReports,
+    });
+    reg.register({
+      id: 'workbench:workflow-designer',
+      title: 'Visual Workflow Designer (SPEC 008)',
+      subtitle: 'Thiết kế trực quan trạng thái, chuyển bước và vai trò phê duyệt',
+      group: 'Workbench',
+      keywords: ['workflow', 'designer', 'quy trinh', 'state', 'transition', 'approval'],
+      run: openWorkflowDesigner,
+    });
+    reg.register({
+      id: 'workbench:notifications-jobs',
+      title: 'Notification Center & Background Jobs',
+      subtitle: 'Xem thông báo cá nhân và quản lý hàng đợi tác vụ nền của tenant',
+      group: 'Workbench',
+      keywords: ['notification', 'thong bao', 'job', 'queue', 'worker', 'background'],
+      run: openNotificationsJobs,
+    });
+    reg.register({
+      id: 'workbench:plugins',
+      title: 'Wasmtime Plugin Manager (SPEC 019)',
+      subtitle: 'Xem capability và chạy thử hook plugin WebAssembly trong sandbox',
+      group: 'Workbench',
+      keywords: ['plugin', 'wasm', 'wasmtime', 'sandbox', 'extension'],
+      run: openPlugins,
+    });
+    reg.register({
       id: 'workbench:outbox',
       title: 'Outbox Events Inspector',
       subtitle: 'Xem các sự kiện transactional outbox của tenant (yêu cầu admin)',
@@ -523,10 +593,14 @@ export function WorkbenchApp({
     extensions,
     openDocType,
     openDocTypeBuilder,
+    openNotificationsJobs,
     openOutbox,
     openOverview,
     openPanel,
     openPermissions,
+    openPlugins,
+    openReports,
+    openWorkflowDesigner,
     resetLayout,
   ]);
 
@@ -558,6 +632,22 @@ export function WorkbenchApp({
     }
     if (activePanelId === 'permissions') {
       document.title = `Phân quyền RBAC | ${brandName}`;
+      return;
+    }
+    if (activePanelId === 'reports') {
+      document.title = `Báo cáo & Dashboard | ${brandName}`;
+      return;
+    }
+    if (activePanelId === 'workflow-designer') {
+      document.title = `Workflow Designer | ${brandName}`;
+      return;
+    }
+    if (activePanelId === 'notifications-jobs') {
+      document.title = `Thông báo & Jobs | ${brandName}`;
+      return;
+    }
+    if (activePanelId === 'plugins') {
+      document.title = `Plugin Manager | ${brandName}`;
       return;
     }
     const ext = extensions.find((e) => e.id === activePanelId);
@@ -803,6 +893,42 @@ export function WorkbenchApp({
               >
                 <span className="nav-btn-label">Phân quyền RBAC</span>
                 <span className="nav-badge">RBAC</span>
+              </button>
+              <button
+                type="button"
+                className={activePanelId === 'reports' ? 'nav-btn is-active' : 'nav-btn'}
+                aria-current={activePanelId === 'reports' ? 'page' : undefined}
+                onClick={() => commands.execute('workbench:reports')}
+              >
+                <span className="nav-btn-label">Báo cáo &amp; Dashboard</span>
+                <span className="nav-badge">BI</span>
+              </button>
+              <button
+                type="button"
+                className={activePanelId === 'workflow-designer' ? 'nav-btn is-active' : 'nav-btn'}
+                aria-current={activePanelId === 'workflow-designer' ? 'page' : undefined}
+                onClick={() => commands.execute('workbench:workflow-designer')}
+              >
+                <span className="nav-btn-label">Workflow Designer</span>
+                <span className="nav-badge">Flow</span>
+              </button>
+              <button
+                type="button"
+                className={activePanelId === 'notifications-jobs' ? 'nav-btn is-active' : 'nav-btn'}
+                aria-current={activePanelId === 'notifications-jobs' ? 'page' : undefined}
+                onClick={() => commands.execute('workbench:notifications-jobs')}
+              >
+                <span className="nav-btn-label">Thông báo &amp; Jobs</span>
+                <span className="nav-badge">Jobs</span>
+              </button>
+              <button
+                type="button"
+                className={activePanelId === 'plugins' ? 'nav-btn is-active' : 'nav-btn'}
+                aria-current={activePanelId === 'plugins' ? 'page' : undefined}
+                onClick={() => commands.execute('workbench:plugins')}
+              >
+                <span className="nav-btn-label">Plugin Manager</span>
+                <span className="nav-badge">Wasm</span>
               </button>
               <button
                 type="button"

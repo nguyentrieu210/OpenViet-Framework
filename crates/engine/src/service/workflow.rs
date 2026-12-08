@@ -4,7 +4,7 @@ use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
-use crate::model::{AvailableAction, DocumentRecord};
+use crate::model::{AvailableAction, CreateNotificationInput, DocumentRecord};
 use crate::rules::evaluate_routing_rule;
 use crate::store::WorkflowTransitionParams;
 use ovf_core::{DocumentState, WorkflowTransitionSpec};
@@ -278,6 +278,39 @@ impl DocumentService {
             })
             .await?;
         self.emit_event(&rec, "document.workflow_transitioned", actor.user_id()).await;
+        if rec.created_by != actor.user_id() {
+            let severity = match target_state.doc_status {
+                DocumentState::Submitted => "success",
+                DocumentState::Cancelled => "warning",
+                DocumentState::Draft => "info",
+            };
+            let _ = self
+                .store
+                .create_notification(
+                    actor.tenant_id(),
+                    CreateNotificationInput {
+                        recipient_user_id: rec.created_by.clone(),
+                        title: format!(
+                            "{} {} ({})",
+                            rec.doc_no.as_deref().unwrap_or(&rec.doctype),
+                            transition.label,
+                            target_state.label
+                        ),
+                        body: format!(
+                            "Người dùng {} đã thực hiện '{}' trên {}.{}",
+                            actor.user_id(),
+                            transition.action,
+                            rec.app,
+                            rec.doctype
+                        ),
+                        severity: severity.into(),
+                        app: Some(rec.app.clone()),
+                        doctype: Some(rec.doctype.clone()),
+                        document_id: Some(rec.id),
+                    },
+                )
+                .await;
+        }
         Ok(rec)
     }
 }

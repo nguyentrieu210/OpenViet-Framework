@@ -2,6 +2,8 @@ mod attachments;
 mod documents;
 mod outbox;
 mod permissions;
+mod platform;
+mod reports;
 mod schema;
 mod workflow;
 

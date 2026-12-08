@@ -19,10 +19,12 @@ pub use blob::{
 };
 pub use error::{EngineError, Result};
 pub use model::{
-    AttachmentRecord, AuditEntry, AvailableAction, BlobReconcileReport, CreateWebhookInput,
-    DispatchSummary, DocTypePermissionRule, DocumentRecord, LinkOption, ListQuery, ListResult,
-    OutboxDeliveryRecord, OutboxEvent, RealtimeEvent, SchemaVersionEntry, UpsertPermissionInput,
-    WebhookSubscription,
+    AttachmentRecord, AuditEntry, AvailableAction, BackgroundJobRecord, BlobReconcileReport,
+    CreateNotificationInput, CreateWebhookInput, DispatchSummary, DocTypePermissionRule,
+    DocumentRecord, EnqueueJobInput, JobRunSummary, LinkOption, ListQuery, ListResult,
+    NotificationRecord, OutboxDeliveryRecord, OutboxEvent, RealtimeEvent, ReportChartPoint,
+    ReportQuery, ReportResult, SavedReport, SchemaVersionEntry, UpsertPermissionInput,
+    UpsertSavedReportInput, WebhookSubscription,
 };
 pub use rules::{evaluate_routing_rule, RoutingDecision};
 pub use service::DocumentService;
@@ -1245,5 +1247,219 @@ mod tests {
             blobs.get(tenant, "orphan_blob_12345").await,
             Err(EngineError::NotFound)
         ));
+    }
+
+    #[tokio::test]
+    async fn reports_csv_export_notifications_and_background_jobs_v11() {
+        let (service, _) = test_service();
+        let tenant = Uuid::new_v4();
+        let admin = Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap();
+        let editor = Principal::from_verified(tenant, "editor".into(), [Role::Editor]).unwrap();
+        let viewer = Principal::from_verified(tenant, "viewer".into(), [Role::Viewer]).unwrap();
+
+        service
+            .create(
+                &editor,
+                "demo",
+                "Category",
+                json!({"category_code": "ENG", "category_name": "Engineering"}),
+                None,
+            )
+            .await
+            .unwrap();
+        service
+            .create(
+                &editor,
+                "demo",
+                "ApprovalRequest",
+                json!({
+                    "category": "ENG",
+                    "request_date": "2026-12-08",
+                    "priority": "high",
+                    "amount": "1500000.50",
+                    "items": [{"item_type": "hardware", "description": "Laptop", "qty": 1, "amount": "1500000.50"}],
+                    "summary": "=HYPERLINK(bad)"
+                }),
+                None,
+            )
+            .await
+            .unwrap();
+        service
+            .create(
+                &editor,
+                "demo",
+                "ApprovalRequest",
+                json!({
+                    "category": "ENG",
+                    "request_date": "2026-12-09",
+                    "priority": "high",
+                    "amount": "499999.50",
+                    "items": [{"item_type": "service", "description": "Setup", "qty": 1, "amount": "499999.50"}],
+                    "summary": "Setup server"
+                }),
+                None,
+            )
+            .await
+            .unwrap();
+
+        // Grouped Decimal sum report
+        let grouped = service
+            .run_report(
+                &admin,
+                ReportQuery {
+                    app: "demo".into(),
+                    doctype: "ApprovalRequest".into(),
+                    columns: vec![],
+                    group_by: Some("category".into()),
+                    aggregate_field: Some("amount".into()),
+                    aggregate_op: Some("sum".into()),
+                    status_filter: None,
+                    limit: Some(100),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(grouped.total_records, 2);
+        assert_eq!(grouped.rows.len(), 1);
+        assert_eq!(grouped.rows[0]["sum_amount"], "2000000.00");
+
+        // CSV export neutralizes leading '=' formula injection
+        let csv = service
+            .export_report_csv(
+                &admin,
+                ReportQuery {
+                    app: "demo".into(),
+                    doctype: "ApprovalRequest".into(),
+                    columns: vec!["summary".into(), "amount".into()],
+                    group_by: None,
+                    aggregate_field: None,
+                    aggregate_op: None,
+                    status_filter: None,
+                    limit: Some(100),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(csv.contains("'=HYPERLINK(bad)"));
+
+        // Hidden field cannot be aggregated by restricted viewer
+        service
+            .upsert_permission(
+                &admin,
+                UpsertPermissionInput {
+                    app: "demo".into(),
+                    doctype: "ApprovalRequest".into(),
+                    role: "viewer".into(),
+                    allow_read: true,
+                    allow_create: false,
+                    allow_update: false,
+                    allow_submit: false,
+                    allow_cancel: false,
+                    hidden_fields: vec!["amount".into()],
+                    readonly_fields: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            service
+                .run_report(
+                    &viewer,
+                    ReportQuery {
+                        app: "demo".into(),
+                        doctype: "ApprovalRequest".into(),
+                        columns: vec![],
+                        group_by: Some("category".into()),
+                        aggregate_field: Some("amount".into()),
+                        aggregate_op: Some("sum".into()),
+                        status_filter: None,
+                        limit: None,
+                    },
+                )
+                .await,
+            Err(EngineError::Denied)
+        ));
+
+        // Saved report CRUD
+        let saved = service
+            .upsert_saved_report(
+                &admin,
+                UpsertSavedReportInput {
+                    name: "req_by_category".into(),
+                    label: "Đề xuất theo danh mục".into(),
+                    app: "demo".into(),
+                    doctype: "ApprovalRequest".into(),
+                    columns: vec![],
+                    group_by: Some("category".into()),
+                    aggregate_field: Some("amount".into()),
+                    aggregate_op: Some("sum".into()),
+                    status_filter: None,
+                    chart_type: "bar".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(service.list_saved_reports(&viewer).await.unwrap().len(), 1);
+        service.delete_saved_report(&admin, saved.id).await.unwrap();
+
+        // Notifications: create -> list unread -> mark read
+        let notif = service
+            .create_notification(
+                &admin,
+                CreateNotificationInput {
+                    recipient_user_id: "editor".into(),
+                    title: "Đã duyệt phiếu".into(),
+                    body: "Phiếu của bạn đã được phê duyệt.".into(),
+                    severity: "success".into(),
+                    app: Some("demo".into()),
+                    doctype: Some("ApprovalRequest".into()),
+                    document_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            service.list_notifications(&editor, true, Some(20)).await.unwrap().len(),
+            1
+        );
+        // Other user cannot see editor's notifications
+        assert!(service
+            .list_notifications(&viewer, false, Some(20))
+            .await
+            .unwrap()
+            .is_empty());
+        service.mark_notification_read(&editor, notif.id).await.unwrap();
+        assert!(service
+            .list_notifications(&editor, true, Some(20))
+            .await
+            .unwrap()
+            .is_empty());
+
+        // Background job engine: enqueue report.snapshot -> run_pending_jobs -> completed
+        let job = service
+            .enqueue_job(
+                &admin,
+                EnqueueJobInput {
+                    job_type: "report.snapshot".into(),
+                    payload: json!({
+                        "app": "demo",
+                        "doctype": "ApprovalRequest",
+                        "group_by": "category",
+                        "aggregate_field": "amount",
+                        "aggregate_op": "sum"
+                    }),
+                    max_attempts: 3,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(job.status, "queued");
+        let summary = service.run_pending_jobs(&admin, Some(10)).await.unwrap();
+        assert_eq!(summary.jobs_claimed, 1);
+        assert_eq!(summary.jobs_completed, 1);
+        assert_eq!(summary.jobs_failed, 0);
+        let jobs = service.list_jobs(&admin, Some(10)).await.unwrap();
+        assert_eq!(jobs[0].status, "completed");
+        assert_eq!(jobs[0].result.as_ref().unwrap()["total_records"], 2);
     }
 }

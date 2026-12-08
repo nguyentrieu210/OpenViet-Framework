@@ -2,7 +2,7 @@
 
 [package]
 name = "ovf-desktop"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "OpenViet-Framework Desktop Workbench (Tauri 2)"

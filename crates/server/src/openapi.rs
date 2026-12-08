@@ -208,6 +208,51 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         json!({ "post": op("Scan tenant BlobStore and purge unreferenced orphan blobs (Admin only)", true, "200", "OK") }),
     );
     paths.insert(
+        "/api/reports".into(),
+        json!({
+            "get": op("List saved tenant reports and dashboard widgets", true, "200", "OK"),
+            "put": op("Create or update a saved tenant report", true, "200", "OK")
+        }),
+    );
+    paths.insert(
+        "/api/reports/{id}".into(),
+        json!({ "delete": op("Delete a saved report", true, "204", "Deleted") }),
+    );
+    paths.insert(
+        "/api/reports/run".into(),
+        json!({ "post": op("Execute dynamic permission-aware report query with exact Decimal aggregation", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/reports/export.csv".into(),
+        json!({ "post": op("Export dynamic report result as RFC-4180 CSV with formula injection protection", true, "200", "text/csv") }),
+    );
+    paths.insert(
+        "/api/notifications".into(),
+        json!({
+            "get": op("List in-app notifications for the current user", true, "200", "OK"),
+            "post": op("Create an in-app notification within the tenant", true, "201", "Created")
+        }),
+    );
+    paths.insert(
+        "/api/notifications/{id}/read".into(),
+        json!({ "post": op("Mark a single notification as read", true, "204", "Updated") }),
+    );
+    paths.insert(
+        "/api/notifications/read-all".into(),
+        json!({ "post": op("Mark all unread notifications for the current user as read", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/jobs".into(),
+        json!({
+            "get": op("List tenant background jobs (Admin only)", true, "200", "OK"),
+            "post": op("Enqueue a durable background job (Admin only)", true, "201", "Created")
+        }),
+    );
+    paths.insert(
+        "/api/jobs/run".into(),
+        json!({ "post": op("Claim and execute queued tenant background jobs (Admin only)", true, "200", "OK") }),
+    );
+    paths.insert(
         "/api/outbox".into(),
         json!({ "get": op("Inspect tenant transactional outbox events (Admin only)", true, "200", "OK") }),
     );

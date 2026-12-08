@@ -5,9 +5,10 @@ use super::{
 };
 use crate::error::{EngineError, Result};
 use crate::model::{
-    AttachmentRecord, AuditEntry, DocTypePermissionRule, DocumentRecord, ListQuery, ListResult,
-    OutboxDeliveryRecord, OutboxEvent, SchemaVersionEntry, UpsertPermissionInput,
-    WebhookSubscription,
+    AttachmentRecord, AuditEntry, BackgroundJobRecord, CreateNotificationInput,
+    DocTypePermissionRule, DocumentRecord, EnqueueJobInput, ListQuery, ListResult,
+    NotificationRecord, OutboxDeliveryRecord, OutboxEvent, SavedReport, SchemaVersionEntry,
+    UpsertPermissionInput, UpsertSavedReportInput, WebhookSubscription,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Utc};
@@ -1618,5 +1619,402 @@ impl DocumentStore for PgDocumentStore {
         .await?;
         tx.commit().await?;
         Ok(rows.into_iter().map(OutboxDeliveryRecord::from).collect())
+    }
+
+    async fn list_saved_reports(&self, tenant_id: Uuid) -> Result<Vec<SavedReport>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgSavedReportRow> = sqlx::query_as(
+            "SELECT tenant_id, id, name, label, app, doctype, columns, group_by, aggregate_field, aggregate_op, status_filter, chart_type, created_by, updated_at
+             FROM ovf.saved_report
+             WHERE tenant_id=$1
+             ORDER BY updated_at DESC, name ASC",
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(SavedReport::from).collect())
+    }
+
+    async fn upsert_saved_report(
+        &self,
+        tenant_id: Uuid,
+        input: UpsertSavedReportInput,
+        actor_id: &str,
+    ) -> Result<SavedReport> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let id = Uuid::new_v4();
+        let row: PgSavedReportRow = sqlx::query_as(
+            "INSERT INTO ovf.saved_report
+                (tenant_id, id, name, label, app, doctype, columns, group_by, aggregate_field, aggregate_op, status_filter, chart_type, created_by, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())
+             ON CONFLICT (tenant_id, name)
+             DO UPDATE SET
+                label = EXCLUDED.label,
+                app = EXCLUDED.app,
+                doctype = EXCLUDED.doctype,
+                columns = EXCLUDED.columns,
+                group_by = EXCLUDED.group_by,
+                aggregate_field = EXCLUDED.aggregate_field,
+                aggregate_op = EXCLUDED.aggregate_op,
+                status_filter = EXCLUDED.status_filter,
+                chart_type = EXCLUDED.chart_type,
+                created_by = EXCLUDED.created_by,
+                updated_at = now()
+             RETURNING tenant_id, id, name, label, app, doctype, columns, group_by, aggregate_field, aggregate_op, status_filter, chart_type, created_by, updated_at",
+        )
+        .bind(tenant_id)
+        .bind(id)
+        .bind(&input.name)
+        .bind(&input.label)
+        .bind(&input.app)
+        .bind(&input.doctype)
+        .bind(&input.columns)
+        .bind(&input.group_by)
+        .bind(&input.aggregate_field)
+        .bind(&input.aggregate_op)
+        .bind(&input.status_filter)
+        .bind(&input.chart_type)
+        .bind(actor_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(SavedReport::from(row))
+    }
+
+    async fn delete_saved_report(&self, tenant_id: Uuid, id: Uuid) -> Result<()> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let res = sqlx::query("DELETE FROM ovf.saved_report WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        if res.rows_affected() == 0 {
+            return Err(EngineError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn list_notifications(
+        &self,
+        tenant_id: Uuid,
+        recipient_user_id: &str,
+        unread_only: bool,
+        limit: u32,
+    ) -> Result<Vec<NotificationRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgNotificationRow> = sqlx::query_as(
+            "SELECT tenant_id, id, recipient_user_id, title, body, severity, app, doctype, document_id, is_read, created_at
+             FROM ovf.notification
+             WHERE tenant_id=$1 AND recipient_user_id=$2 AND ($3 = false OR is_read = false)
+             ORDER BY created_at DESC, id DESC
+             LIMIT $4",
+        )
+        .bind(tenant_id)
+        .bind(recipient_user_id)
+        .bind(unread_only)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(NotificationRecord::from).collect())
+    }
+
+    async fn create_notification(
+        &self,
+        tenant_id: Uuid,
+        input: CreateNotificationInput,
+    ) -> Result<NotificationRecord> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let id = Uuid::new_v4();
+        let row: PgNotificationRow = sqlx::query_as(
+            "INSERT INTO ovf.notification
+                (tenant_id, id, recipient_user_id, title, body, severity, app, doctype, document_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             RETURNING tenant_id, id, recipient_user_id, title, body, severity, app, doctype, document_id, is_read, created_at",
+        )
+        .bind(tenant_id)
+        .bind(id)
+        .bind(&input.recipient_user_id)
+        .bind(&input.title)
+        .bind(&input.body)
+        .bind(&input.severity)
+        .bind(&input.app)
+        .bind(&input.doctype)
+        .bind(input.document_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(NotificationRecord::from(row))
+    }
+
+    async fn mark_notification_read(
+        &self,
+        tenant_id: Uuid,
+        recipient_user_id: &str,
+        id: Uuid,
+    ) -> Result<()> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let res = sqlx::query(
+            "UPDATE ovf.notification
+             SET is_read = true
+             WHERE tenant_id=$1 AND recipient_user_id=$2 AND id=$3",
+        )
+        .bind(tenant_id)
+        .bind(recipient_user_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        if res.rows_affected() == 0 {
+            return Err(EngineError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn mark_all_notifications_read(
+        &self,
+        tenant_id: Uuid,
+        recipient_user_id: &str,
+    ) -> Result<u64> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let res = sqlx::query(
+            "UPDATE ovf.notification
+             SET is_read = true
+             WHERE tenant_id=$1 AND recipient_user_id=$2 AND is_read = false",
+        )
+        .bind(tenant_id)
+        .bind(recipient_user_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(res.rows_affected())
+    }
+
+    async fn list_jobs(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<BackgroundJobRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgJobRow> = sqlx::query_as(
+            "SELECT tenant_id, id, job_type, payload, status, attempt_count, max_attempts, last_error, result, created_by, created_at, started_at, completed_at
+             FROM ovf.background_job
+             WHERE tenant_id=$1
+             ORDER BY created_at DESC, id DESC
+             LIMIT $2",
+        )
+        .bind(tenant_id)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(BackgroundJobRecord::from).collect())
+    }
+
+    async fn enqueue_job(
+        &self,
+        tenant_id: Uuid,
+        input: EnqueueJobInput,
+        actor_id: &str,
+    ) -> Result<BackgroundJobRecord> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let id = Uuid::new_v4();
+        let row: PgJobRow = sqlx::query_as(
+            "INSERT INTO ovf.background_job
+                (tenant_id, id, job_type, payload, status, attempt_count, max_attempts, created_by)
+             VALUES ($1, $2, $3, $4, 'queued', 0, $5, $6)
+             RETURNING tenant_id, id, job_type, payload, status, attempt_count, max_attempts, last_error, result, created_by, created_at, started_at, completed_at",
+        )
+        .bind(tenant_id)
+        .bind(id)
+        .bind(&input.job_type)
+        .bind(&input.payload)
+        .bind(input.max_attempts.clamp(1, 20))
+        .bind(actor_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(BackgroundJobRecord::from(row))
+    }
+
+    async fn claim_queued_jobs(
+        &self,
+        tenant_id: Uuid,
+        limit: u32,
+    ) -> Result<Vec<BackgroundJobRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgJobRow> = sqlx::query_as(
+            "WITH claimed AS (
+                SELECT tenant_id, id
+                FROM ovf.background_job
+                WHERE tenant_id=$1 AND status='queued'
+                ORDER BY created_at ASC, id ASC
+                LIMIT $2
+                FOR UPDATE SKIP LOCKED
+             )
+             UPDATE ovf.background_job j
+             SET status = 'running',
+                 attempt_count = j.attempt_count + 1,
+                 started_at = now()
+             FROM claimed c
+             WHERE j.tenant_id = c.tenant_id AND j.id = c.id
+             RETURNING j.tenant_id, j.id, j.job_type, j.payload, j.status, j.attempt_count, j.max_attempts, j.last_error, j.result, j.created_by, j.created_at, j.started_at, j.completed_at",
+        )
+        .bind(tenant_id)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(BackgroundJobRecord::from).collect())
+    }
+
+    async fn finish_job(
+        &self,
+        tenant_id: Uuid,
+        job_id: Uuid,
+        result: Option<Value>,
+        error: Option<&str>,
+    ) -> Result<()> {
+        let mut tx = self.scoped(tenant_id).await?;
+        match error {
+            None => {
+                sqlx::query(
+                    "UPDATE ovf.background_job
+                     SET status = 'completed',
+                         result = $3,
+                         last_error = NULL,
+                         completed_at = now()
+                     WHERE tenant_id=$1 AND id=$2",
+                )
+                .bind(tenant_id)
+                .bind(job_id)
+                .bind(&result)
+                .execute(&mut *tx)
+                .await?;
+            }
+            Some(err_msg) => {
+                sqlx::query(
+                    "UPDATE ovf.background_job
+                     SET status = CASE WHEN attempt_count >= max_attempts THEN 'failed' ELSE 'queued' END,
+                         last_error = $3,
+                         completed_at = CASE WHEN attempt_count >= max_attempts THEN now() ELSE NULL END
+                     WHERE tenant_id=$1 AND id=$2",
+                )
+                .bind(tenant_id)
+                .bind(job_id)
+                .bind(err_msg)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgSavedReportRow {
+    tenant_id: Uuid,
+    id: Uuid,
+    name: String,
+    label: String,
+    app: String,
+    doctype: String,
+    columns: Vec<String>,
+    group_by: Option<String>,
+    aggregate_field: Option<String>,
+    aggregate_op: Option<String>,
+    status_filter: Option<String>,
+    chart_type: String,
+    created_by: String,
+    updated_at: DateTime<Utc>,
+}
+
+impl From<PgSavedReportRow> for SavedReport {
+    fn from(r: PgSavedReportRow) -> Self {
+        Self {
+            tenant_id: r.tenant_id,
+            id: r.id,
+            name: r.name,
+            label: r.label,
+            app: r.app,
+            doctype: r.doctype,
+            columns: r.columns,
+            group_by: r.group_by,
+            aggregate_field: r.aggregate_field,
+            aggregate_op: r.aggregate_op,
+            status_filter: r.status_filter,
+            chart_type: r.chart_type,
+            created_by: r.created_by,
+            updated_at: r.updated_at,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgNotificationRow {
+    tenant_id: Uuid,
+    id: Uuid,
+    recipient_user_id: String,
+    title: String,
+    body: String,
+    severity: String,
+    app: Option<String>,
+    doctype: Option<String>,
+    document_id: Option<Uuid>,
+    is_read: bool,
+    created_at: DateTime<Utc>,
+}
+
+impl From<PgNotificationRow> for NotificationRecord {
+    fn from(r: PgNotificationRow) -> Self {
+        Self {
+            tenant_id: r.tenant_id,
+            id: r.id,
+            recipient_user_id: r.recipient_user_id,
+            title: r.title,
+            body: r.body,
+            severity: r.severity,
+            app: r.app,
+            doctype: r.doctype,
+            document_id: r.document_id,
+            is_read: r.is_read,
+            created_at: r.created_at,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgJobRow {
+    tenant_id: Uuid,
+    id: Uuid,
+    job_type: String,
+    payload: Value,
+    status: String,
+    attempt_count: i32,
+    max_attempts: i32,
+    last_error: Option<String>,
+    result: Option<Value>,
+    created_by: String,
+    created_at: DateTime<Utc>,
+    started_at: Option<DateTime<Utc>>,
+    completed_at: Option<DateTime<Utc>>,
+}
+
+impl From<PgJobRow> for BackgroundJobRecord {
+    fn from(r: PgJobRow) -> Self {
+        Self {
+            tenant_id: r.tenant_id,
+            id: r.id,
+            job_type: r.job_type,
+            payload: r.payload,
+            status: r.status,
+            attempt_count: r.attempt_count,
+            max_attempts: r.max_attempts,
+            last_error: r.last_error,
+            result: r.result,
+            created_by: r.created_by,
+            created_at: r.created_at,
+            started_at: r.started_at,
+            completed_at: r.completed_at,
+        }
     }
 }

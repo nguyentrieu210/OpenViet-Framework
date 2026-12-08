@@ -4,14 +4,15 @@ use super::{
 };
 use crate::error::{EngineError, Result};
 use crate::model::{
-    AttachmentRecord, AuditEntry, DocTypePermissionRule, DocumentRecord, ListQuery, ListResult,
-    OutboxDeliveryRecord, OutboxEvent, SchemaVersionEntry, UpsertPermissionInput,
-    WebhookSubscription,
+    AttachmentRecord, AuditEntry, BackgroundJobRecord, CreateNotificationInput,
+    DocTypePermissionRule, DocumentRecord, EnqueueJobInput, ListQuery, ListResult,
+    NotificationRecord, OutboxDeliveryRecord, OutboxEvent, SavedReport, SchemaVersionEntry,
+    UpsertPermissionInput, UpsertSavedReportInput, WebhookSubscription,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Utc};
 use ovf_core::{render_naming_series, DocType, DocumentState};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::RwLock;
 use uuid::Uuid;
@@ -33,6 +34,9 @@ struct MemoryState {
     attachments: BTreeMap<(Uuid, Uuid), AttachmentRecord>,
     webhooks: BTreeMap<(Uuid, Uuid), WebhookSubscription>,
     deliveries: Vec<OutboxDeliveryRecord>,
+    saved_reports: BTreeMap<(Uuid, Uuid), SavedReport>,
+    notifications: BTreeMap<(Uuid, Uuid), NotificationRecord>,
+    jobs: BTreeMap<(Uuid, Uuid), BackgroundJobRecord>,
 }
 
 #[derive(Default)]
@@ -1137,5 +1141,237 @@ impl DocumentStore for MemoryDocumentStore {
         list.sort_by(|a, b| b.delivered_at.cmp(&a.delivered_at).then_with(|| b.id.cmp(&a.id)));
         list.truncate(usize::try_from(limit).unwrap_or(50));
         Ok(list)
+    }
+
+    async fn list_saved_reports(&self, tenant_id: Uuid) -> Result<Vec<SavedReport>> {
+        let guard = self.state.read().await;
+        let mut list: Vec<SavedReport> = guard
+            .saved_reports
+            .values()
+            .filter(|r| r.tenant_id == tenant_id)
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.name.cmp(&b.name)));
+        Ok(list)
+    }
+
+    async fn upsert_saved_report(
+        &self,
+        tenant_id: Uuid,
+        input: UpsertSavedReportInput,
+        actor_id: &str,
+    ) -> Result<SavedReport> {
+        let mut guard = self.state.write().await;
+        let existing_id = guard
+            .saved_reports
+            .values()
+            .find(|r| r.tenant_id == tenant_id && r.name == input.name)
+            .map(|r| r.id);
+        let id = existing_id.unwrap_or_else(Uuid::new_v4);
+        let rec = SavedReport {
+            tenant_id,
+            id,
+            name: input.name,
+            label: input.label,
+            app: input.app,
+            doctype: input.doctype,
+            columns: input.columns,
+            group_by: input.group_by,
+            aggregate_field: input.aggregate_field,
+            aggregate_op: input.aggregate_op,
+            status_filter: input.status_filter,
+            chart_type: input.chart_type,
+            created_by: actor_id.to_string(),
+            updated_at: Utc::now(),
+        };
+        guard.saved_reports.insert((tenant_id, id), rec.clone());
+        Ok(rec)
+    }
+
+    async fn delete_saved_report(&self, tenant_id: Uuid, id: Uuid) -> Result<()> {
+        let mut guard = self.state.write().await;
+        guard
+            .saved_reports
+            .remove(&(tenant_id, id))
+            .ok_or(EngineError::NotFound)?;
+        Ok(())
+    }
+
+    async fn list_notifications(
+        &self,
+        tenant_id: Uuid,
+        recipient_user_id: &str,
+        unread_only: bool,
+        limit: u32,
+    ) -> Result<Vec<NotificationRecord>> {
+        let guard = self.state.read().await;
+        let mut list: Vec<NotificationRecord> = guard
+            .notifications
+            .values()
+            .filter(|n| {
+                n.tenant_id == tenant_id
+                    && n.recipient_user_id == recipient_user_id
+                    && (!unread_only || !n.is_read)
+            })
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        list.truncate(usize::try_from(limit).unwrap_or(50));
+        Ok(list)
+    }
+
+    async fn create_notification(
+        &self,
+        tenant_id: Uuid,
+        input: CreateNotificationInput,
+    ) -> Result<NotificationRecord> {
+        let mut guard = self.state.write().await;
+        let rec = NotificationRecord {
+            tenant_id,
+            id: Uuid::new_v4(),
+            recipient_user_id: input.recipient_user_id,
+            title: input.title,
+            body: input.body,
+            severity: input.severity,
+            app: input.app,
+            doctype: input.doctype,
+            document_id: input.document_id,
+            is_read: false,
+            created_at: Utc::now(),
+        };
+        guard.notifications.insert((tenant_id, rec.id), rec.clone());
+        Ok(rec)
+    }
+
+    async fn mark_notification_read(
+        &self,
+        tenant_id: Uuid,
+        recipient_user_id: &str,
+        id: Uuid,
+    ) -> Result<()> {
+        let mut guard = self.state.write().await;
+        let Some(n) = guard.notifications.get_mut(&(tenant_id, id)) else {
+            return Err(EngineError::NotFound);
+        };
+        if n.recipient_user_id != recipient_user_id {
+            return Err(EngineError::NotFound);
+        }
+        n.is_read = true;
+        Ok(())
+    }
+
+    async fn mark_all_notifications_read(
+        &self,
+        tenant_id: Uuid,
+        recipient_user_id: &str,
+    ) -> Result<u64> {
+        let mut guard = self.state.write().await;
+        let mut count = 0u64;
+        for n in guard.notifications.values_mut() {
+            if n.tenant_id == tenant_id
+                && n.recipient_user_id == recipient_user_id
+                && !n.is_read
+            {
+                n.is_read = true;
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+
+    async fn list_jobs(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<BackgroundJobRecord>> {
+        let guard = self.state.read().await;
+        let mut list: Vec<BackgroundJobRecord> = guard
+            .jobs
+            .values()
+            .filter(|j| j.tenant_id == tenant_id)
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        list.truncate(usize::try_from(limit).unwrap_or(50));
+        Ok(list)
+    }
+
+    async fn enqueue_job(
+        &self,
+        tenant_id: Uuid,
+        input: EnqueueJobInput,
+        actor_id: &str,
+    ) -> Result<BackgroundJobRecord> {
+        let mut guard = self.state.write().await;
+        let rec = BackgroundJobRecord {
+            tenant_id,
+            id: Uuid::new_v4(),
+            job_type: input.job_type,
+            payload: input.payload,
+            status: "queued".into(),
+            attempt_count: 0,
+            max_attempts: input.max_attempts.clamp(1, 20),
+            last_error: None,
+            result: None,
+            created_by: actor_id.to_string(),
+            created_at: Utc::now(),
+            started_at: None,
+            completed_at: None,
+        };
+        guard.jobs.insert((tenant_id, rec.id), rec.clone());
+        Ok(rec)
+    }
+
+    async fn claim_queued_jobs(
+        &self,
+        tenant_id: Uuid,
+        limit: u32,
+    ) -> Result<Vec<BackgroundJobRecord>> {
+        let mut guard = self.state.write().await;
+        let max = usize::try_from(limit).unwrap_or(20);
+        let mut ids: Vec<(DateTime<Utc>, Uuid)> = guard
+            .jobs
+            .values()
+            .filter(|j| j.tenant_id == tenant_id && j.status == "queued")
+            .map(|j| (j.created_at, j.id))
+            .collect();
+        ids.sort_by_key(|a| (a.0, a.1));
+        let now = Utc::now();
+        let mut claimed = Vec::new();
+        for (_, id) in ids.into_iter().take(max) {
+            if let Some(j) = guard.jobs.get_mut(&(tenant_id, id)) {
+                j.status = "running".into();
+                j.attempt_count += 1;
+                j.started_at = Some(now);
+                claimed.push(j.clone());
+            }
+        }
+        Ok(claimed)
+    }
+
+    async fn finish_job(
+        &self,
+        tenant_id: Uuid,
+        job_id: Uuid,
+        result: Option<Value>,
+        error: Option<&str>,
+    ) -> Result<()> {
+        let mut guard = self.state.write().await;
+        if let Some(j) = guard.jobs.get_mut(&(tenant_id, job_id)) {
+            match error {
+                None => {
+                    j.status = "completed".into();
+                    j.result = result;
+                    j.last_error = None;
+                    j.completed_at = Some(Utc::now());
+                }
+                Some(err_msg) => {
+                    j.last_error = Some(err_msg.to_string());
+                    if j.attempt_count >= j.max_attempts {
+                        j.status = "failed".into();
+                        j.completed_at = Some(Utc::now());
+                    } else {
+                        j.status = "queued".into();
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }

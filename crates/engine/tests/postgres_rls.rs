@@ -442,4 +442,78 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
     .await;
     assert!(delete_err.is_err(), "audit DELETE must be blocked by DB trigger");
     tx2.rollback().await.unwrap();
+
+    // 11. v1.1.0 Platform tables (0008_platform_v11.sql) RLS isolation: saved_report, notification, background_job
+    let saved_rep = service_with_mock
+        .upsert_saved_report(
+            &admin_a,
+            ovf_engine::UpsertSavedReportInput {
+                name: "cat_count".into(),
+                label: "Categories Count".into(),
+                app: "demo".into(),
+                doctype: "Category".into(),
+                columns: vec!["category_code".into(), "category_name".into()],
+                group_by: None,
+                aggregate_field: None,
+                aggregate_op: None,
+                status_filter: None,
+                chart_type: "table".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved_rep.name, "cat_count");
+    assert!(service_with_mock
+        .list_saved_reports(&admin_b)
+        .await
+        .unwrap()
+        .is_empty());
+
+    service_with_mock
+        .create_notification(
+            &admin_a,
+            ovf_engine::CreateNotificationInput {
+                recipient_user_id: "admin_a".into(),
+                title: "Welcome v1.1".into(),
+                body: "Tenant A notification".into(),
+                severity: "info".into(),
+                app: None,
+                doctype: None,
+                document_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!service_with_mock
+        .list_notifications(&admin_a, true, Some(10))
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(service_with_mock
+        .list_notifications(&admin_b, false, Some(10))
+        .await
+        .unwrap()
+        .is_empty());
+
+    service_with_mock
+        .enqueue_job(
+            &admin_a,
+            ovf_engine::EnqueueJobInput {
+                job_type: "report.snapshot".into(),
+                payload: json!({"app": "demo", "doctype": "Category"}),
+                max_attempts: 3,
+            },
+        )
+        .await
+        .unwrap();
+    let job_sum = service_with_mock
+        .run_pending_jobs(&admin_a, Some(10))
+        .await
+        .unwrap();
+    assert_eq!(job_sum.jobs_completed, 1);
+    assert!(service_with_mock
+        .list_jobs(&admin_b, Some(10))
+        .await
+        .unwrap()
+        .is_empty());
 }
