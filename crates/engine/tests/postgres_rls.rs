@@ -10,9 +10,40 @@ fn build_test_registry() -> Arc<AppRegistry> {
     let mut registry = AppRegistry::default();
     let demo: AppManifest =
         serde_json::from_str(include_str!("../../../examples/demo-app/app.json")).unwrap();
-    let hrm: AppManifest =
-        serde_json::from_str(include_str!("../../../modules/hrm/app.json")).unwrap();
-    registry.register_all(vec![hrm, demo]).unwrap();
+    let secondary: AppManifest = serde_json::from_value(json!({
+        "id": "workspace",
+        "label": "Workspace Extension",
+        "version": 1,
+        "dependencies": ["demo"],
+        "doctypes": [
+            {
+                "name": "Milestone",
+                "label": "Mốc công việc",
+                "version": 1,
+                "is_submittable": false,
+                "title_field": "title",
+                "fields": [
+                    {
+                        "name": "title",
+                        "label": "Tiêu đề",
+                        "field_type": "text",
+                        "required": true,
+                        "in_list_view": true
+                    },
+                    {
+                        "name": "category",
+                        "label": "Danh mục",
+                        "field_type": "link",
+                        "required": true,
+                        "target_doctype": "demo.Category"
+                    }
+                ]
+            }
+        ]
+    }))
+    .unwrap();
+    // Pass out-of-order to verify topological dependency resolution
+    registry.register_all(vec![secondary, demo]).unwrap();
     Arc::new(registry)
 }
 
@@ -39,12 +70,12 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
     let admin_b = Principal::from_verified(tenant_b, "admin_b".into(), [Role::Admin]).unwrap();
 
     // 1. Unique constraint scoped per tenant
-    let dept_a = service
+    let cat_a = service
         .create(
             &editor_a,
             "demo",
-            "Department",
-            json!({"department_code": "ENG", "department_name": "Kỹ thuật", "active": true}),
+            "Category",
+            json!({"category_code": "ENG", "category_name": "Kỹ thuật", "active": true}),
             None,
         )
         .await
@@ -54,8 +85,8 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
             .create(
                 &editor_a,
                 "demo",
-                "Department",
-                json!({"department_code": "ENG", "department_name": "Trùng"}),
+                "Category",
+                json!({"category_code": "ENG", "category_name": "Trùng"}),
                 None,
             )
             .await,
@@ -66,8 +97,8 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .create(
             &admin_b,
             "demo",
-            "Department",
-            json!({"department_code": "ENG", "department_name": "Engineering B", "active": true}),
+            "Category",
+            json!({"category_code": "ENG", "category_name": "Engineering B", "active": true}),
             None,
         )
         .await
@@ -75,43 +106,42 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
 
     // 2. RLS blocks tenant B from reading tenant A's record by exact UUID
     assert!(matches!(
-        service.read(&admin_b, "demo", "Department", dept_a.id).await,
+        service.read(&admin_b, "demo", "Category", cat_a.id).await,
         Err(EngineError::NotFound)
     ));
 
-    // 3. ExpenseClaim with child rows + naming_series + ZEN workflow + audit comment + outbox
-    let claim = service
+    // 3. ApprovalRequest with child rows + naming_series + ZEN workflow + audit comment + outbox
+    let req = service
         .create(
             &editor_a,
             "demo",
-            "ExpenseClaim",
+            "ApprovalRequest",
             json!({
-                "requester": "EMP-0001",
-                "claim_date": "2026-12-08",
-                "category": "travel",
-                "amount_vnd": "5000000",
-                "currency": "VND",
+                "category": "ENG",
+                "request_date": "2026-12-08",
+                "priority": "normal",
+                "amount": "5000000",
                 "items": [
-                    {"expense_type": "travel", "description": "Vé tàu", "qty": 1, "amount_vnd": "5000000"}
+                    {"item_type": "service", "description": "Cloud compute", "qty": 1, "amount": "5000000"}
                 ],
-                "justification": "Công tác miền Trung"
+                "summary": "Đề xuất mở rộng cụm máy chủ"
             }),
             Some(format!("pg-idem-{}", Uuid::new_v4())),
         )
         .await
         .unwrap();
-    assert!(claim
+    assert!(req
         .doc_no
         .as_deref()
-        .is_some_and(|no| no.starts_with("EXP-") && no.ends_with("-0001")));
-    assert_eq!(claim.workflow_state.as_deref(), Some("draft"));
+        .is_some_and(|no| no.starts_with("REQ-") && no.ends_with("-0001")));
+    assert_eq!(req.workflow_state.as_deref(), Some("draft"));
 
     let pending = service
         .execute_workflow(
             &editor_a,
             "demo",
-            "ExpenseClaim",
-            claim.id,
+            "ApprovalRequest",
+            req.id,
             1,
             "request_approval",
             None,
@@ -125,11 +155,11 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .execute_workflow(
             &approver_a,
             "demo",
-            "ExpenseClaim",
-            claim.id,
+            "ApprovalRequest",
+            req.id,
             2,
             "approve",
-            Some("Hợp lệ theo chứng từ gốc".into()),
+            Some("Hợp lệ theo tiêu chuẩn kỹ thuật".into()),
         )
         .await
         .unwrap();
@@ -137,13 +167,13 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
     assert_eq!(approved.workflow_state.as_deref(), Some("approved"));
 
     let audits = service
-        .audit(&admin_a, "demo", "ExpenseClaim", claim.id)
+        .audit(&admin_a, "demo", "ApprovalRequest", req.id)
         .await
         .unwrap();
     assert_eq!(audits.len(), 3);
     assert_eq!(
         audits[2].comment.as_deref(),
-        Some("Hợp lệ theo chứng từ gốc")
+        Some("Hợp lệ theo tiêu chuẩn kỹ thuật")
     );
 
     // 4. Outbox isolation via RLS

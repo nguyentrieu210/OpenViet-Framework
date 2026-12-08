@@ -6,13 +6,11 @@ edition.workspace = true
 [dependencies]
 ovf-core = { path = "../framework" }
 ovf-engine = { path = "../engine" }
-ovf-accounting = { path = "../accounting" }
 ovf-plugins = { path = "../plugins" }
 axum.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["serde"] }
 uuid = { version = "1", features = ["serde"] }
 
 [dev-dependencies]

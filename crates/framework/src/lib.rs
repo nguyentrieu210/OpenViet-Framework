@@ -495,21 +495,21 @@ impl DocumentState {
     }
 }
 
-pub fn employee_metadata() -> DocType {
+pub fn sample_record_metadata() -> DocType {
     DocType {
-        name: "Employee".into(),
-        label: "Nhân viên".into(),
+        name: "CatalogItem".into(),
+        label: "Mục danh mục".into(),
         version: 1,
-        description: Some("Hồ sơ nhân sự mẫu".into()),
+        description: Some("Bản ghi mẫu phục vụ kiểm định metadata".into()),
         is_submittable: false,
         is_child: false,
-        naming_series: Some("EMP-.####".into()),
-        title_field: Some("full_name".into()),
+        naming_series: Some("ITEM-.####".into()),
+        title_field: Some("display_name".into()),
         workflow: None,
         fields: vec![
             Field {
-                name: "employee_code".into(),
-                label: "Mã nhân viên".into(),
+                name: "item_code".into(),
+                label: "Mã định danh".into(),
                 field_type: FieldType::Text,
                 required: true,
                 description: None,
@@ -524,8 +524,8 @@ pub fn employee_metadata() -> DocType {
                 scale: None,
             },
             Field {
-                name: "full_name".into(),
-                label: "Họ và tên".into(),
+                name: "display_name".into(),
+                label: "Tên hiển thị".into(),
                 field_type: FieldType::Text,
                 required: true,
                 description: None,
@@ -540,8 +540,8 @@ pub fn employee_metadata() -> DocType {
                 scale: None,
             },
             Field {
-                name: "department".into(),
-                label: "Phòng ban".into(),
+                name: "group_name".into(),
+                label: "Nhóm".into(),
                 field_type: FieldType::Text,
                 required: false,
                 description: None,
@@ -557,7 +557,7 @@ pub fn employee_metadata() -> DocType {
             },
             Field {
                 name: "active".into(),
-                label: "Đang làm việc".into(),
+                label: "Đang hoạt động".into(),
                 field_type: FieldType::Boolean,
                 required: false,
                 description: None,
@@ -582,15 +582,15 @@ mod tests {
 
     #[test]
     fn valid_document() {
-        assert!(employee_metadata()
-            .validate(&json!({"employee_code":"EMP-1","full_name":"Demo","active":true}))
+        assert!(sample_record_metadata()
+            .validate(&json!({"item_code":"ITEM-1","display_name":"Demo","active":true}))
             .is_ok());
     }
 
     #[test]
     fn reject_missing_blank_wrong_and_unknown() {
-        let errors = employee_metadata()
-            .validate(&json!({"full_name":" ","active":"yes","unexpected":1}))
+        let errors = sample_record_metadata()
+            .validate(&json!({"display_name":" ","active":"yes","unexpected":1}))
             .unwrap_err();
         assert_eq!(errors.len(), 4);
         assert!(errors
@@ -598,10 +598,10 @@ mod tests {
             .any(|e| e.code == "unknown_field" && e.field.as_deref() == Some("unexpected")));
         assert!(errors
             .iter()
-            .any(|e| e.code == "required" && e.field.as_deref() == Some("employee_code")));
+            .any(|e| e.code == "required" && e.field.as_deref() == Some("item_code")));
         assert!(errors
             .iter()
-            .any(|e| e.code == "required" && e.field.as_deref() == Some("full_name")));
+            .any(|e| e.code == "required" && e.field.as_deref() == Some("display_name")));
         assert!(errors
             .iter()
             .any(|e| e.code == "invalid_type" && e.field.as_deref() == Some("active")));
@@ -609,7 +609,7 @@ mod tests {
 
     #[test]
     fn reject_non_object() {
-        let errors = employee_metadata().validate(&json!([])).unwrap_err();
+        let errors = sample_record_metadata().validate(&json!([])).unwrap_err();
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].code, "not_object");
         assert!(errors[0].field.is_none());
@@ -618,16 +618,16 @@ mod tests {
     #[test]
     fn validate_rich_field_types() {
         let doc: DocType = serde_json::from_value(json!({
-            "name": "ExpenseClaim",
-            "label": "Đề nghị thanh toán",
+            "name": "ApprovalRequest",
+            "label": "Phiếu đề xuất",
             "version": 1,
             "is_submittable": true,
             "fields": [
-                {"name": "employee", "label": "Nhân viên", "field_type": "link", "required": true, "target_doctype": "Employee"},
-                {"name": "claim_date", "label": "Ngày lập", "field_type": "date", "required": true},
-                {"name": "category", "label": "Loại chi phí", "field_type": "select", "required": true, "options": ["travel", "supplies"]},
-                {"name": "amount_vnd", "label": "Số tiền (VND)", "field_type": "decimal", "required": true, "scale": 0},
-                {"name": "exchange_rate", "label": "Tỷ giá", "field_type": "decimal", "required": false, "scale": 2},
+                {"name": "category", "label": "Danh mục", "field_type": "link", "required": true, "target_doctype": "Category"},
+                {"name": "request_date", "label": "Ngày lập", "field_type": "date", "required": true},
+                {"name": "priority", "label": "Ưu tiên", "field_type": "select", "required": true, "options": ["normal", "high"]},
+                {"name": "amount", "label": "Giá trị", "field_type": "decimal", "required": true, "scale": 0},
+                {"name": "rate", "label": "Hệ số", "field_type": "decimal", "required": false, "scale": 2},
                 {"name": "notes", "label": "Ghi chú", "field_type": "textarea", "required": false}
             ]
         }))
@@ -635,22 +635,22 @@ mod tests {
 
         assert!(doc
             .validate(&json!({
-                "employee": "EMP-001",
-                "claim_date": "2024-02-29",
-                "category": "travel",
-                "amount_vnd": "1500000",
-                "exchange_rate": "25450.50",
-                "notes": "Công tác Hà Nội"
+                "category": "CAT-001",
+                "request_date": "2024-02-29",
+                "priority": "normal",
+                "amount": "1500000",
+                "rate": "25450.50",
+                "notes": "Ghi chú kiểm thử"
             }))
             .is_ok());
 
         let errs = doc
             .validate(&json!({
-                "employee": "  ",
-                "claim_date": "2026-02-29",
-                "category": "other",
-                "amount_vnd": 1500000,
-                "exchange_rate": "25450.123"
+                "category": "  ",
+                "request_date": "2026-02-29",
+                "priority": "other",
+                "amount": 1500000,
+                "rate": "25450.123"
             }))
             .unwrap_err();
         assert_eq!(errs.len(), 5);

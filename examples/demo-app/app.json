@@ -1,31 +1,31 @@
 {
   "id": "demo",
-  "label": "Ứng dụng mẫu",
+  "label": "Demo App",
   "version": 1,
-  "description": "Bộ DocType mẫu minh họa metadata động, bảng con (child table), đánh số tự động (naming series), ràng buộc duy nhất và tra cứu liên kết.",
+  "description": "Domain-neutral sample application demonstrating dynamic metadata, child tables, naming series, unique constraints, link lookup, and workflow routing.",
   "dependencies": [],
   "doctypes": [
     {
-      "name": "Department",
-      "label": "Phòng ban",
+      "name": "Category",
+      "label": "Danh mục",
       "version": 1,
-      "description": "Đơn vị tổ chức nội bộ trong công ty.",
+      "description": "Danh mục phân loại chuẩn với ràng buộc mã duy nhất theo tenant.",
       "is_submittable": false,
-      "title_field": "department_name",
+      "title_field": "category_name",
       "fields": [
         {
-          "name": "department_code",
-          "label": "Mã phòng ban",
+          "name": "category_code",
+          "label": "Mã danh mục",
           "field_type": "text",
           "required": true,
           "in_list_view": true,
           "unique": true,
           "section": "Thông tin chung",
-          "description": "Mã định danh duy nhất trong tenant (ví dụ: ENG, FIN, HR)."
+          "description": "Mã định danh duy nhất trong tenant (ví dụ: OPS, ENG, GEN)."
         },
         {
-          "name": "department_name",
-          "label": "Tên phòng ban",
+          "name": "category_name",
+          "label": "Tên danh mục",
           "field_type": "text",
           "required": true,
           "in_list_view": true,
@@ -43,74 +43,10 @@
       ]
     },
     {
-      "name": "Employee",
-      "label": "Nhân viên",
-      "version": 1,
-      "description": "Hồ sơ nhân sự mẫu với mã duy nhất, đánh số tự động và liên kết phòng ban.",
-      "is_submittable": false,
-      "naming_series": "EMP-.####",
-      "title_field": "full_name",
-      "fields": [
-        {
-          "name": "employee_code",
-          "label": "Mã nhân viên",
-          "field_type": "text",
-          "required": true,
-          "in_list_view": true,
-          "unique": true,
-          "section": "Thông tin cơ bản"
-        },
-        {
-          "name": "full_name",
-          "label": "Họ và tên",
-          "field_type": "text",
-          "required": true,
-          "in_list_view": true,
-          "section": "Thông tin cơ bản"
-        },
-        {
-          "name": "department",
-          "label": "Phòng ban",
-          "field_type": "link",
-          "required": false,
-          "target_doctype": "Department",
-          "in_list_view": true,
-          "section": "Tổ chức",
-          "description": "Tham chiếu tới DocType Phòng ban trong cùng ứng dụng."
-        },
-        {
-          "name": "employment_type",
-          "label": "Loại hợp đồng",
-          "field_type": "select",
-          "required": true,
-          "options": ["full_time", "part_time", "contractor"],
-          "default": "full_time",
-          "in_list_view": true,
-          "section": "Tổ chức"
-        },
-        {
-          "name": "joined_date",
-          "label": "Ngày vào làm",
-          "field_type": "date",
-          "required": false,
-          "section": "Tổ chức"
-        },
-        {
-          "name": "active",
-          "label": "Đang làm việc",
-          "field_type": "boolean",
-          "required": false,
-          "default": true,
-          "in_list_view": true,
-          "section": "Trạng thái"
-        }
-      ]
-    },
-    {
       "name": "Task",
       "label": "Công việc",
       "version": 1,
-      "description": "Theo dõi đầu việc nội bộ và phân công xử lý.",
+      "description": "Theo dõi đầu việc mẫu với đánh số tự động và liên kết danh mục.",
       "is_submittable": false,
       "naming_series": "TASK-.####",
       "title_field": "subject",
@@ -124,11 +60,11 @@
           "section": "Chi tiết công việc"
         },
         {
-          "name": "assignee",
-          "label": "Người phụ trách",
+          "name": "category",
+          "label": "Danh mục",
           "field_type": "link",
           "required": false,
-          "target_doctype": "Employee",
+          "target_doctype": "Category",
           "in_list_view": true,
           "section": "Chi tiết công việc"
         },
@@ -175,23 +111,23 @@
       ]
     },
     {
-      "name": "ExpenseClaimItem",
-      "label": "Chi tiết khoản chi",
+      "name": "RequestItem",
+      "label": "Dòng chi tiết đề xuất",
       "version": 1,
-      "description": "Bảng con lưu từng dòng chi phí thuộc Đề nghị thanh toán.",
+      "description": "Bảng con lưu từng hạng mục trong một phiếu đề xuất phê duyệt.",
       "is_child": true,
       "fields": [
         {
-          "name": "expense_type",
-          "label": "Khoản mục",
+          "name": "item_type",
+          "label": "Loại hạng mục",
           "field_type": "select",
           "required": true,
-          "options": ["travel", "lodging", "meals", "equipment", "software", "other"],
-          "default": "travel"
+          "options": ["service", "hardware", "software", "other"],
+          "default": "service"
         },
         {
           "name": "description",
-          "label": "Mô tả dòng chi",
+          "label": "Mô tả",
           "field_type": "text",
           "required": true
         },
@@ -203,8 +139,8 @@
           "default": 1
         },
         {
-          "name": "amount_vnd",
-          "label": "Thành tiền (VND)",
+          "name": "amount",
+          "label": "Giá trị",
           "field_type": "decimal",
           "required": true,
           "scale": 0
@@ -212,16 +148,16 @@
       ]
     },
     {
-      "name": "ExpenseClaim",
-      "label": "Đề nghị thanh toán",
+      "name": "ApprovalRequest",
+      "label": "Phiếu đề xuất phê duyệt",
       "version": 1,
-      "description": "Chứng từ đề nghị thanh toán chi phí (submittable, đánh số tự động theo năm, kèm bảng con chi tiết khoản chi).",
+      "description": "Chứng từ mẫu có vòng đời Submit/Cancel, đánh số tự động theo năm, bảng con và luồng phê duyệt theo ngưỡng.",
       "is_submittable": true,
-      "naming_series": "EXP-.YYYY.-.####",
-      "title_field": "justification",
+      "naming_series": "REQ-.YYYY.-.####",
+      "title_field": "summary",
       "workflow": {
         "version": 1,
-        "routing_rule": "expense-approval-v1",
+        "routing_rule": "threshold-approval-v1",
         "states": [
           {
             "name": "draft",
@@ -297,62 +233,53 @@
       },
       "fields": [
         {
-          "name": "requester",
-          "label": "Người đề nghị",
+          "name": "category",
+          "label": "Danh mục",
           "field_type": "link",
           "required": true,
-          "target_doctype": "Employee",
+          "target_doctype": "Category",
           "in_list_view": true,
-          "section": "Chứng từ"
+          "section": "Thông tin chứng từ"
         },
         {
-          "name": "claim_date",
-          "label": "Ngày chứng từ",
+          "name": "request_date",
+          "label": "Ngày lập",
           "field_type": "date",
           "required": true,
           "in_list_view": true,
-          "section": "Chứng từ"
+          "section": "Thông tin chứng từ"
         },
         {
-          "name": "category",
-          "label": "Danh mục chi phí",
+          "name": "priority",
+          "label": "Mức độ ưu tiên",
           "field_type": "select",
           "required": true,
-          "options": ["travel", "equipment", "software", "other"],
-          "default": "travel",
+          "options": ["normal", "high", "urgent"],
+          "default": "normal",
           "in_list_view": true,
           "section": "Số liệu"
         },
         {
-          "name": "amount_vnd",
-          "label": "Tổng tiền (VND)",
+          "name": "amount",
+          "label": "Tổng giá trị",
           "field_type": "decimal",
           "required": true,
           "scale": 0,
           "in_list_view": true,
           "section": "Số liệu",
-          "description": "Nhập số nguyên VND dạng chuỗi thập phân chính xác (không dùng số thực dấu phẩy động)."
-        },
-        {
-          "name": "currency",
-          "label": "Tiền tệ",
-          "field_type": "text",
-          "required": true,
-          "default": "VND",
-          "read_only": true,
-          "section": "Số liệu"
+          "description": "Chuỗi số thập phân chính xác dùng cho luật định tuyến phê duyệt."
         },
         {
           "name": "items",
-          "label": "Chi tiết khoản chi",
+          "label": "Chi tiết hạng mục",
           "field_type": "table",
           "required": true,
-          "child_doctype": "ExpenseClaimItem",
+          "child_doctype": "RequestItem",
           "section": "Bảng chi tiết",
-          "description": "Khai báo tối thiểu một dòng chi phí thuộc chứng từ này."
+          "description": "Khai báo tối thiểu một dòng hạng mục thuộc phiếu đề xuất."
         },
         {
-          "name": "justification",
+          "name": "summary",
           "label": "Diễn giải",
           "field_type": "textarea",
           "required": true,

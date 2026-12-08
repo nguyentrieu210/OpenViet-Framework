@@ -1,0 +1,616 @@
+use axum::{
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use ovf_core::{AppManifest, AppRegistry, DocumentState, RegisteredDocType};
+use ovf_engine::{
+    CedarAuthorizer, DocumentService, EngineError, Hs256JwtVerifier, ListQuery,
+    MemoryDocumentStore, OidcJwksVerifier, PgDocumentStore, Principal, TokenVerifier,
+    DEFAULT_AUDIENCE, DEFAULT_ISSUER,
+};
+use ovf_plugins::{
+    sample_plugin_manifest, PluginError, PluginManifest, PluginRuntime, SAMPLE_AUDIT_TAGGER_WAT,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{env, path::PathBuf, sync::Arc};
+use uuid::Uuid;
+
+pub const WRITE_BODY_LIMIT: usize = 256 * 1024;
+pub const VALIDATE_BODY_LIMIT: usize = 64 * 1024;
+
+#[derive(Clone)]
+pub struct DocumentRuntime {
+    pub service: Arc<DocumentService>,
+    pub verifier: Arc<dyn TokenVerifier>,
+    pub backend: &'static str,
+    pub auth_mode: &'static str,
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub platform: &'static str,
+    pub registry: Arc<AppRegistry>,
+    pub plugins: Arc<PluginRuntime>,
+    pub documents: Option<DocumentRuntime>,
+}
+
+pub struct ApiError(pub StatusCode, pub Value);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(self.1)).into_response()
+    }
+}
+
+impl From<EngineError> for ApiError {
+    fn from(err: EngineError) -> Self {
+        match err {
+            EngineError::Unauthorized(msg) => Self(
+                StatusCode::UNAUTHORIZED,
+                json!({"error": "unauthorized", "message": msg}),
+            ),
+            EngineError::Denied => Self(
+                StatusCode::FORBIDDEN,
+                json!({"error": "forbidden", "message": "access denied"}),
+            ),
+            EngineError::DocTypeNotFound { app, doctype } => Self(
+                StatusCode::NOT_FOUND,
+                json!({"error": "doctype_not_found", "app": app, "doctype": doctype}),
+            ),
+            EngineError::NotFound => Self(
+                StatusCode::NOT_FOUND,
+                json!({"error": "not_found", "message": "document not found"}),
+            ),
+            EngineError::Validation(errors) => Self(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({"error": "validation_failed", "errors": errors}),
+            ),
+            EngineError::Conflict(msg) => Self(
+                StatusCode::CONFLICT,
+                json!({"error": "conflict", "message": msg}),
+            ),
+            EngineError::BadRequest(msg) => Self(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "bad_request", "message": msg}),
+            ),
+            EngineError::Internal(_) | EngineError::Db(_) | EngineError::Migration(_) => Self(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": "internal server error"}),
+            ),
+        }
+    }
+}
+
+impl From<PluginError> for ApiError {
+    fn from(err: PluginError) -> Self {
+        match err {
+            PluginError::NotFound(id) => Self(
+                StatusCode::NOT_FOUND,
+                json!({"error": "plugin_not_found", "plugin_id": id}),
+            ),
+            PluginError::CapabilityDenied(msg) => Self(
+                StatusCode::FORBIDDEN,
+                json!({"error": "capability_denied", "message": msg}),
+            ),
+            PluginError::PayloadTooLarge => Self(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                json!({"error": "payload_too_large", "message": err.to_string()}),
+            ),
+            PluginError::FuelExhausted => Self(
+                StatusCode::REQUEST_TIMEOUT,
+                json!({"error": "fuel_exhausted", "message": err.to_string()}),
+            ),
+            PluginError::InvalidManifest(msg) | PluginError::Execution(msg) => Self(
+                StatusCode::BAD_REQUEST,
+                json!({"error": "plugin_error", "message": msg}),
+            ),
+        }
+    }
+}
+
+pub fn require_runtime(state: &AppState) -> Result<&DocumentRuntime, ApiError> {
+    state.documents.as_ref().ok_or_else(|| {
+        ApiError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "error": "document_engine_unavailable",
+                "message": "Configure OVF_OIDC_JWKS_URL (or OVF_AUTH_SECRET) and DATABASE_URL (or OVF_DEV_MEMORY_STORE=1) to enable authenticated APIs."
+            }),
+        )
+    })
+}
+
+pub async fn verify_bearer_header(
+    verifier: &dyn TokenVerifier,
+    headers: &HeaderMap,
+) -> Result<Principal, ApiError> {
+    let raw = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::UNAUTHORIZED,
+                json!({"error": "unauthorized", "message": "missing Authorization Bearer token"}),
+            )
+        })?;
+    let token = raw.strip_prefix("Bearer ").ok_or_else(|| {
+        ApiError(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "unauthorized", "message": "Authorization header must use Bearer scheme"}),
+        )
+    })?;
+    verifier
+        .verify_bearer(token.trim())
+        .await
+        .map_err(ApiError::from)
+}
+
+async fn authenticate(
+    runtime: &DocumentRuntime,
+    headers: &HeaderMap,
+) -> Result<Principal, ApiError> {
+    verify_bearer_header(runtime.verifier.as_ref(), headers).await
+}
+
+async fn health(State(state): State<AppState>) -> Json<Value> {
+    let (documents_enabled, storage_backend, auth_mode) = match &state.documents {
+        Some(rt) => (true, rt.backend, rt.auth_mode),
+        None => (false, "disabled", "disabled"),
+    };
+    Json(json!({
+        "status": "ok",
+        "mode": "development",
+        "platform": state.platform,
+        "apps": state.registry.applications().len(),
+        "doctypes": state.registry.doctypes().len(),
+        "plugins": state.plugins.list_plugins().len(),
+        "documents_enabled": documents_enabled,
+        "storage_backend": storage_backend,
+        "auth_mode": auth_mode
+    }))
+}
+
+async fn apps(State(state): State<AppState>) -> Json<Vec<AppManifest>> {
+    Json(state.registry.applications())
+}
+
+async fn metadata(State(state): State<AppState>) -> Json<Vec<RegisteredDocType>> {
+    Json(state.registry.doctypes())
+}
+
+async fn doctype(
+    State(state): State<AppState>,
+    Path((app, name)): Path<(String, String)>,
+) -> Result<Json<RegisteredDocType>, StatusCode> {
+    state
+        .registry
+        .doctype(&app, &name)
+        .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+async fn validate_document(
+    State(state): State<AppState>,
+    Path((app, name)): Path<(String, String)>,
+    Json(payload): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let Some(doc) = state.registry.doctype(&app, &name) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "valid": false,
+                "error": "doctype_not_found",
+                "app": app,
+                "doctype": name
+            })),
+        );
+    };
+
+    match state.registry.validate_document(&app, &name, &payload) {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({
+                "valid": true,
+                "app": doc.app,
+                "doctype": doc.metadata.name,
+                "version": doc.metadata.version,
+                "errors": []
+            })),
+        ),
+        Err(errors) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({
+                "valid": false,
+                "app": doc.app,
+                "doctype": doc.metadata.name,
+                "version": doc.metadata.version,
+                "errors": errors
+            })),
+        ),
+    }
+}
+
+async fn auth_me(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Principal>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let principal = authenticate(runtime, &headers).await?;
+    Ok(Json(principal))
+}
+
+#[derive(Debug, Deserialize)]
+struct ListParams {
+    status: Option<DocumentState>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+}
+
+async fn list_docs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype)): Path<(String, String)>,
+    Query(params): Query<ListParams>,
+) -> Result<Json<ovf_engine::ListResult>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let query = ListQuery::bounded(params.status, params.limit, params.offset);
+    let result = runtime.service.list(&actor, &app, &doctype, query).await?;
+    Ok(Json(result))
+}
+
+#[derive(Debug, Deserialize)]
+struct LookupParams {
+    q: Option<String>,
+    limit: Option<u32>,
+}
+
+async fn lookup_docs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype)): Path<(String, String)>,
+    Query(params): Query<LookupParams>,
+) -> Result<Json<Vec<ovf_engine::LinkOption>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let options = runtime
+        .service
+        .lookup(&actor, &app, &doctype, params.q.as_deref(), params.limit)
+        .await?;
+    Ok(Json(options))
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateDocRequest {
+    data: Value,
+}
+
+async fn create_doc(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype)): Path<(String, String)>,
+    Json(body): Json<CreateDocRequest>,
+) -> Result<(StatusCode, Json<ovf_engine::DocumentRecord>), ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let idempotency_key = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let record = runtime
+        .service
+        .create(&actor, &app, &doctype, body.data, idempotency_key)
+        .await?;
+    Ok((StatusCode::CREATED, Json(record)))
+}
+
+async fn read_doc(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+) -> Result<Json<ovf_engine::DocumentRecord>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let record = runtime.service.read(&actor, &app, &doctype, id).await?;
+    Ok(Json(record))
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateDocRequest {
+    expected_version: i64,
+    data: Value,
+}
+
+async fn update_doc(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+    Json(body): Json<UpdateDocRequest>,
+) -> Result<Json<ovf_engine::DocumentRecord>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let record = runtime
+        .service
+        .update(&actor, &app, &doctype, id, body.expected_version, body.data)
+        .await?;
+    Ok(Json(record))
+}
+
+#[derive(Debug, Deserialize)]
+struct TransitionRequest {
+    expected_version: i64,
+}
+
+async fn submit_doc(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+    Json(body): Json<TransitionRequest>,
+) -> Result<Json<ovf_engine::DocumentRecord>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let record = runtime
+        .service
+        .submit(&actor, &app, &doctype, id, body.expected_version)
+        .await?;
+    Ok(Json(record))
+}
+
+async fn cancel_doc(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+    Json(body): Json<TransitionRequest>,
+) -> Result<Json<ovf_engine::DocumentRecord>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let record = runtime
+        .service
+        .cancel(&actor, &app, &doctype, id, body.expected_version)
+        .await?;
+    Ok(Json(record))
+}
+
+#[derive(Debug, Deserialize)]
+struct WorkflowActionRequest {
+    expected_version: i64,
+    action: String,
+    comment: Option<String>,
+}
+
+async fn available_actions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+) -> Result<Json<Vec<ovf_engine::AvailableAction>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let actions = runtime
+        .service
+        .available_actions(&actor, &app, &doctype, id)
+        .await?;
+    Ok(Json(actions))
+}
+
+async fn execute_workflow(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+    Json(body): Json<WorkflowActionRequest>,
+) -> Result<Json<ovf_engine::DocumentRecord>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let record = runtime
+        .service
+        .execute_workflow(
+            &actor,
+            &app,
+            &doctype,
+            id,
+            body.expected_version,
+            &body.action,
+            body.comment,
+        )
+        .await?;
+    Ok(Json(record))
+}
+
+#[derive(Debug, Deserialize)]
+struct OutboxParams {
+    limit: Option<u32>,
+}
+
+async fn list_outbox(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<OutboxParams>,
+) -> Result<Json<Vec<ovf_engine::OutboxEvent>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let events = runtime.service.list_outbox(&actor, params.limit).await?;
+    Ok(Json(events))
+}
+
+async fn audit_doc(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+) -> Result<Json<Vec<ovf_engine::AuditEntry>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let entries = runtime.service.audit(&actor, &app, &doctype, id).await?;
+    Ok(Json(entries))
+}
+
+// --- SPEC 019 Wasmtime Plugin SDK ---
+
+async fn list_plugins(State(state): State<AppState>) -> Json<Vec<PluginManifest>> {
+    Json(state.plugins.list_plugins())
+}
+
+async fn run_plugin_validate(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(payload): Json<Value>,
+) -> Result<Json<ovf_plugins::PluginExecutionReport>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let _actor = authenticate(runtime, &headers).await?;
+    let plugins = state.plugins.clone();
+    let report = tokio::task::spawn_blocking(move || plugins.run_validate_hook(&id, &payload))
+        .await
+        .map_err(|_| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": "internal_error", "message": "plugin worker task panicked"}),
+            )
+        })??;
+    Ok(Json(report))
+}
+
+pub fn build_registry_with_manifests(
+    mut manifests: Vec<AppManifest>,
+) -> Result<AppRegistry, Box<dyn std::error::Error>> {
+    if let Ok(dir) = env::var("OVF_MODULES_DIR") {
+        let from_dir = AppRegistry::load_manifests_from_dir(&PathBuf::from(dir))
+            .map_err(std::io::Error::other)?;
+        manifests.extend(from_dir);
+    } else {
+        let default_dir = PathBuf::from("modules");
+        if default_dir.is_dir() {
+            let from_dir =
+                AppRegistry::load_manifests_from_dir(&default_dir).map_err(std::io::Error::other)?;
+            manifests.extend(from_dir);
+        }
+    }
+
+    let mut registry = AppRegistry::default();
+    registry
+        .register_all(manifests)
+        .map_err(std::io::Error::other)?;
+    Ok(registry)
+}
+
+pub fn build_demo_registry() -> Result<AppRegistry, Box<dyn std::error::Error>> {
+    let demo: AppManifest =
+        serde_json::from_str(include_str!("../../../examples/demo-app/app.json"))?;
+    build_registry_with_manifests(vec![demo])
+}
+
+pub fn build_plugin_runtime() -> Result<PluginRuntime, Box<dyn std::error::Error>> {
+    let mut rt = PluginRuntime::new()?;
+    rt.register(sample_plugin_manifest(), SAMPLE_AUDIT_TAGGER_WAT.as_bytes())?;
+    Ok(rt)
+}
+
+pub fn build_router(state: AppState) -> Router {
+    Router::new()
+        .route("/api/health", get(health))
+        .route("/api/apps", get(apps))
+        .route("/api/doctypes", get(metadata))
+        .route("/api/doctypes/{app}/{name}", get(doctype))
+        .route(
+            "/api/doctypes/{app}/{name}/validate",
+            post(validate_document).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route("/api/auth/me", get(auth_me))
+        .route(
+            "/api/docs/{app}/{doctype}",
+            get(list_docs)
+                .post(create_doc)
+                .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
+        .route("/api/docs/{app}/{doctype}/lookup", get(lookup_docs))
+        .route(
+            "/api/docs/{app}/{doctype}/{id}",
+            get(read_doc)
+                .patch(update_doc)
+                .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/docs/{app}/{doctype}/{id}/submit",
+            post(submit_doc).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/docs/{app}/{doctype}/{id}/cancel",
+            post(cancel_doc).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route("/api/docs/{app}/{doctype}/{id}/actions", get(available_actions))
+        .route(
+            "/api/docs/{app}/{doctype}/{id}/workflow",
+            post(execute_workflow).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route("/api/docs/{app}/{doctype}/{id}/audit", get(audit_doc))
+        .route("/api/outbox", get(list_outbox))
+        .route("/api/plugins", get(list_plugins))
+        .route(
+            "/api/plugins/{id}/validate",
+            post(run_plugin_validate).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .with_state(state)
+}
+
+pub type ConfiguredVerifier = (Arc<dyn TokenVerifier>, &'static str);
+
+pub fn init_verifier() -> Result<Option<ConfiguredVerifier>, Box<dyn std::error::Error>> {
+    if let Ok(jwks_url) = env::var("OVF_OIDC_JWKS_URL") {
+        let issuer = env::var("OVF_OIDC_ISSUER")
+            .map_err(|_| "OVF_OIDC_ISSUER must be set when OVF_OIDC_JWKS_URL is configured")?;
+        let audience = env::var("OVF_OIDC_AUDIENCE").unwrap_or_else(|_| DEFAULT_AUDIENCE.into());
+        let verifier = Arc::new(OidcJwksVerifier::new(jwks_url, issuer, audience)?);
+        return Ok(Some((verifier, "oidc_jwks")));
+    }
+    if let Ok(secret) = env::var("OVF_AUTH_SECRET") {
+        let issuer = env::var("OVF_AUTH_ISSUER").unwrap_or_else(|_| DEFAULT_ISSUER.into());
+        let audience = env::var("OVF_AUTH_AUDIENCE").unwrap_or_else(|_| DEFAULT_AUDIENCE.into());
+        let verifier = Arc::new(Hs256JwtVerifier::new(
+            secret.into_bytes(),
+            issuer,
+            audience,
+        )?);
+        return Ok(Some((verifier, "hs256_dev")));
+    }
+    Ok(None)
+}
+
+pub async fn init_document_runtime(
+    registry: Arc<AppRegistry>,
+) -> Result<Option<DocumentRuntime>, Box<dyn std::error::Error>> {
+    let Some((verifier, auth_mode)) = init_verifier()? else {
+        return Ok(None);
+    };
+    let doc_authz = Arc::new(CedarAuthorizer::new()?);
+
+    if let Ok(db_url) = env::var("DATABASE_URL") {
+        let doc_store = Arc::new(PgDocumentStore::connect(&db_url).await?);
+        return Ok(Some(DocumentRuntime {
+            service: Arc::new(DocumentService::new(registry, doc_authz, doc_store)),
+            verifier,
+            backend: "postgres",
+            auth_mode,
+        }));
+    }
+
+    if env::var("OVF_DEV_MEMORY_STORE").as_deref() == Ok("1") {
+        eprintln!(
+            "WARNING: OVF_DEV_MEMORY_STORE=1 enabled — documents are stored in ephemeral memory only."
+        );
+        return Ok(Some(DocumentRuntime {
+            service: Arc::new(DocumentService::new(
+                registry,
+                doc_authz,
+                Arc::new(MemoryDocumentStore::new()),
+            )),
+            verifier,
+            backend: "memory",
+            auth_mode,
+        }));
+    }
+
+    Ok(None)
+}
+

@@ -53,24 +53,23 @@ mod tests {
         let other_tenant_admin =
             Principal::from_verified(tenant_b, "mallory".into(), [Role::Admin]).unwrap();
 
-        let claim_data = json!({
-            "requester": "EMP-0001",
-            "claim_date": "2026-12-08",
-            "category": "travel",
-            "amount_vnd": "2500000",
-            "currency": "VND",
+        let request_data = json!({
+            "category": "OPS",
+            "request_date": "2026-12-08",
+            "priority": "normal",
+            "amount": "2500000",
             "items": [
-                {"expense_type": "travel", "description": "Vé máy bay", "qty": 1, "amount_vnd": "2500000"}
+                {"item_type": "service", "description": "Cloud hosting", "qty": 1, "amount": "2500000"}
             ],
-            "justification": "Đi công tác khách hàng"
+            "summary": "Gia hạn hạ tầng máy chủ"
         });
 
         let created = service
             .create(
                 &editor,
                 "demo",
-                "ExpenseClaim",
-                claim_data.clone(),
+                "ApprovalRequest",
+                request_data.clone(),
                 Some("req-001".into()),
             )
             .await
@@ -81,15 +80,15 @@ mod tests {
         assert!(created
             .doc_no
             .as_deref()
-            .is_some_and(|no| no.starts_with("EXP-") && no.ends_with("-0001")));
+            .is_some_and(|no| no.starts_with("REQ-") && no.ends_with("-0001")));
 
         // Identical idempotent retry returns same document and same doc_no
         let replay = service
             .create(
                 &editor,
                 "demo",
-                "ExpenseClaim",
-                claim_data.clone(),
+                "ApprovalRequest",
+                request_data.clone(),
                 Some("req-001".into()),
             )
             .await
@@ -100,16 +99,16 @@ mod tests {
         // Cross-tenant admin cannot read tenant_a's document
         assert!(matches!(
             service
-                .read(&other_tenant_admin, "demo", "ExpenseClaim", created.id)
+                .read(&other_tenant_admin, "demo", "ApprovalRequest", created.id)
                 .await,
             Err(EngineError::NotFound)
         ));
 
         // Update draft succeeds, preserves doc_no, bumps version
-        let mut modified = claim_data.clone();
-        modified["amount_vnd"] = json!("3000000");
+        let mut modified = request_data.clone();
+        modified["amount"] = json!("3000000");
         let updated = service
-            .update(&editor, "demo", "ExpenseClaim", created.id, 1, modified)
+            .update(&editor, "demo", "ApprovalRequest", created.id, 1, modified)
             .await
             .unwrap();
         assert_eq!(updated.version, 2);
@@ -117,19 +116,19 @@ mod tests {
         // Editor cannot submit directly (Cedar denies)
         assert!(matches!(
             service
-                .submit(&editor, "demo", "ExpenseClaim", created.id, 2)
+                .submit(&editor, "demo", "ApprovalRequest", created.id, 2)
                 .await,
             Err(EngineError::Denied)
         ));
 
         // Approver submits & cancels
         let submitted = service
-            .submit(&approver, "demo", "ExpenseClaim", created.id, 2)
+            .submit(&approver, "demo", "ApprovalRequest", created.id, 2)
             .await
             .unwrap();
         assert_eq!(submitted.status, DocumentState::Submitted);
         let cancelled = service
-            .cancel(&approver, "demo", "ExpenseClaim", created.id, 3)
+            .cancel(&approver, "demo", "ApprovalRequest", created.id, 3)
             .await
             .unwrap();
         assert_eq!(cancelled.status, DocumentState::Cancelled);
@@ -147,20 +146,25 @@ mod tests {
         let director_admin =
             Principal::from_verified(tenant, "carol".into(), [Role::Admin]).unwrap();
 
-        // High-value claim (>= 10,000,000 VND) routes to admin via ZEN rule
-        let high_claim = json!({
-            "requester": "EMP-0001",
-            "claim_date": "2026-12-08",
-            "category": "equipment",
-            "amount_vnd": "15000000",
-            "currency": "VND",
+        // High-value request (>= 10,000,000) routes to admin via ZEN rule
+        let high_req = json!({
+            "category": "ENG",
+            "request_date": "2026-12-08",
+            "priority": "high",
+            "amount": "15000000",
             "items": [
-                {"expense_type": "equipment", "description": "Laptop dev", "qty": 1, "amount_vnd": "15000000"}
+                {"item_type": "hardware", "description": "Workstation", "qty": 1, "amount": "15000000"}
             ],
-            "justification": "Mua thiết bị phát triển"
+            "summary": "Trang bị máy trạm phát triển"
         });
         let doc = service
-            .create(&creator_admin, "demo", "ExpenseClaim", high_claim.clone(), None)
+            .create(
+                &creator_admin,
+                "demo",
+                "ApprovalRequest",
+                high_req.clone(),
+                None,
+            )
             .await
             .unwrap();
         assert_eq!(doc.workflow_state.as_deref(), Some("draft"));
@@ -170,7 +174,7 @@ mod tests {
             .execute_workflow(
                 &creator_admin,
                 "demo",
-                "ExpenseClaim",
+                "ApprovalRequest",
                 doc.id,
                 1,
                 "request_approval",
@@ -185,7 +189,14 @@ mod tests {
         // Direct edit while pending_approval is blocked
         assert!(matches!(
             service
-                .update(&creator_admin, "demo", "ExpenseClaim", doc.id, 2, high_claim.clone())
+                .update(
+                    &creator_admin,
+                    "demo",
+                    "ApprovalRequest",
+                    doc.id,
+                    2,
+                    high_req.clone()
+                )
                 .await,
             Err(EngineError::Conflict(_))
         ));
@@ -196,7 +207,7 @@ mod tests {
                 .execute_workflow(
                     &creator_admin,
                     "demo",
-                    "ExpenseClaim",
+                    "ApprovalRequest",
                     doc.id,
                     2,
                     "approve",
@@ -209,7 +220,15 @@ mod tests {
         // Approver cannot approve >= 10M tier (enforce_required_role = "admin")
         assert!(matches!(
             service
-                .execute_workflow(&approver, "demo", "ExpenseClaim", doc.id, 2, "approve", None)
+                .execute_workflow(
+                    &approver,
+                    "demo",
+                    "ApprovalRequest",
+                    doc.id,
+                    2,
+                    "approve",
+                    None
+                )
                 .await,
             Err(EngineError::Denied)
         ));
@@ -220,7 +239,7 @@ mod tests {
                 .execute_workflow(
                     &director_admin,
                     "demo",
-                    "ExpenseClaim",
+                    "ApprovalRequest",
                     doc.id,
                     2,
                     "reject",
@@ -235,11 +254,11 @@ mod tests {
             .execute_workflow(
                 &director_admin,
                 "demo",
-                "ExpenseClaim",
+                "ApprovalRequest",
                 doc.id,
                 2,
                 "reject",
-                Some("Cần bổ sung báo giá nhà cung cấp".into()),
+                Some("Cần bổ sung hồ sơ đối chiếu".into()),
             )
             .await
             .unwrap();
@@ -248,25 +267,33 @@ mod tests {
 
         // Creator reopens to draft -> clears required_role and unlocks editing
         let reopened = service
-            .execute_workflow(&creator_admin, "demo", "ExpenseClaim", doc.id, 3, "reopen", None)
+            .execute_workflow(
+                &creator_admin,
+                "demo",
+                "ApprovalRequest",
+                doc.id,
+                3,
+                "reopen",
+                None,
+            )
             .await
             .unwrap();
         assert_eq!(reopened.workflow_state.as_deref(), Some("draft"));
         assert_eq!(reopened.required_role, None);
 
         // Lower amount below 10M -> now approver CAN approve!
-        let mut lower = high_claim;
-        lower["amount_vnd"] = json!("8000000");
-        lower["items"][0]["amount_vnd"] = json!("8000000");
+        let mut lower = high_req;
+        lower["amount"] = json!("8000000");
+        lower["items"][0]["amount"] = json!("8000000");
         let revised = service
-            .update(&creator_admin, "demo", "ExpenseClaim", doc.id, 4, lower)
+            .update(&creator_admin, "demo", "ApprovalRequest", doc.id, 4, lower)
             .await
             .unwrap();
         let pending2 = service
             .execute_workflow(
                 &creator_admin,
                 "demo",
-                "ExpenseClaim",
+                "ApprovalRequest",
                 doc.id,
                 revised.version,
                 "request_approval",
@@ -278,7 +305,7 @@ mod tests {
 
         // Available actions for approver include approve & reject
         let actions = service
-            .available_actions(&approver, "demo", "ExpenseClaim", doc.id)
+            .available_actions(&approver, "demo", "ApprovalRequest", doc.id)
             .await
             .unwrap();
         assert_eq!(actions.len(), 2);
@@ -288,7 +315,7 @@ mod tests {
             .execute_workflow(
                 &approver,
                 "demo",
-                "ExpenseClaim",
+                "ApprovalRequest",
                 doc.id,
                 pending2.version,
                 "approve",
@@ -321,20 +348,20 @@ mod tests {
                 .create(
                     &admin_a,
                     "demo",
-                    "ExpenseClaimItem",
-                    json!({"expense_type": "travel", "description": "Taxi", "qty": 1, "amount_vnd": "100000"}),
+                    "RequestItem",
+                    json!({"item_type": "service", "description": "Hosting", "qty": 1, "amount": "100000"}),
                     None
                 )
                 .await,
             Err(EngineError::BadRequest(_))
         ));
 
-        let dept = service
+        let cat = service
             .create(
                 &admin_a,
                 "demo",
-                "Department",
-                json!({"department_code": "ENG", "department_name": "Kỹ thuật", "active": true}),
+                "Category",
+                json!({"category_code": "ENG", "category_name": "Kỹ thuật", "active": true}),
                 None,
             )
             .await
@@ -345,8 +372,8 @@ mod tests {
                 .create(
                     &admin_a,
                     "demo",
-                    "Department",
-                    json!({"department_code": "ENG", "department_name": "Trùng mã"}),
+                    "Category",
+                    json!({"category_code": "ENG", "category_name": "Trùng mã"}),
                     None
                 )
                 .await,
@@ -357,8 +384,8 @@ mod tests {
             .create(
                 &admin_b,
                 "demo",
-                "Department",
-                json!({"department_code": "ENG", "department_name": "Engineering B"}),
+                "Category",
+                json!({"category_code": "ENG", "category_name": "Engineering B"}),
                 None,
             )
             .await
@@ -368,10 +395,10 @@ mod tests {
             .update(
                 &admin_a,
                 "demo",
-                "Department",
-                dept.id,
+                "Category",
+                cat.id,
                 1,
-                json!({"department_code": "FIN", "department_name": "Tài chính", "active": true}),
+                json!({"category_code": "OPS", "category_name": "Vận hành", "active": true}),
             )
             .await
             .unwrap();
@@ -379,15 +406,15 @@ mod tests {
             .create(
                 &admin_a,
                 "demo",
-                "Department",
-                json!({"department_code": "ENG", "department_name": "Kỹ thuật mới"}),
+                "Category",
+                json!({"category_code": "ENG", "category_name": "Kỹ thuật mới"}),
                 None,
             )
             .await
             .unwrap();
 
         let options = service
-            .lookup(&admin_a, "demo", "Department", Some("kỹ thuật"), None)
+            .lookup(&admin_a, "demo", "Category", Some("kỹ thuật"), None)
             .await
             .unwrap();
         assert_eq!(options.len(), 1);

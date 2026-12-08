@@ -54,9 +54,7 @@ jobs:
       - name: Run PostgreSQL RLS integration tests
         env:
           DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/openviet_framework
-        run: |
-          cargo test -p ovf-engine --test postgres_rls -- --ignored
-          cargo test -p ovf-accounting --test postgres_rls -- --ignored
+        run: cargo test -p ovf-engine --test postgres_rls -- --ignored
 
   web:
     name: Web Typecheck & Build

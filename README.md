@@ -1,20 +1,22 @@
 # OpenViet-Framework
 
-An independent metadata-driven enterprise platform in Rust and React, inspired by Frappe Framework, ERPNext and Frappe HR.
+A domain-neutral, metadata-driven application framework in Rust and React, inspired by Frappe Framework.
 
-**Early development — not production ERP.** The platform baseline includes:
-- `ovf-core`: `AppRegistry` with topological multi-app loading (`modules/`), typed `DocType` metadata (9 field types including exact `decimal` strings, child `table`, `unique`, `naming_series`, `link`, and `WorkflowSpec`).
-- `ovf-engine`: PostgreSQL-backed Document Engine with `FORCE ROW LEVEL SECURITY`, optimistic concurrency, idempotency keys, GoRules ZEN workflow routing, immutable audit trail, transactional outbox, production OIDC RS256 JWKS verification (`OidcJwksVerifier` for Rauthy/OIDC) + dev HS256 verifier, and deny-by-default Cedar authorization.
-- `ovf-accounting`: double-entry immutable General Ledger (`rust_decimal`, balanced journals, PostgreSQL immutability trigger on `ovf_acc.gl_entry`, authorized reversals, Trial Balance & Account Ledger JSON/CSV reports).
-- `ovf-plugins`: capability-limited Wasmtime plugin sandbox (fuel & memory limits, zero ambient WASI/FS/network access).
-- `ovf-server` & `@openviet-framework/web`: dynamic Dockview Workbench with `Ctrl+K` Command Palette, persisted layout, List/CRUD/Workflow/Audit panels, Accounting & Trial Balance print/CSV panel, and Outbox Inspector.
-- `ovf-enterprise`: P0 approval runtime with GoRules ZEN decisions and optional Temporal worker. See [P0 runtime](docs/p0-runtime.md) and [Local development](docs/local-dev.md).
+Downstream business suites (such as `OpenViet-ERP` for Accounting, HRM, and enterprise modules) build on top of `OpenViet-Framework` without modifying framework core.
 
-Document and accounting APIs fail closed (`503`) unless `OVF_OIDC_JWKS_URL` (or `OVF_AUTH_SECRET`) and `DATABASE_URL` (or `OVF_DEV_MEMORY_STORE=1`) are configured.
+## Crates & Packages
+
+- `crates/framework` (`ovf-core`): `AppRegistry` with topological multi-app loading (`modules/`), typed `DocType` metadata (9 field types including exact `decimal` strings, child `table`, `unique`, `naming_series`, `link`, and `WorkflowSpec`).
+- `crates/engine` (`ovf-engine`): PostgreSQL-backed Document Engine with `FORCE ROW LEVEL SECURITY`, optimistic concurrency, idempotency keys, GoRules ZEN threshold routing, immutable audit trail, transactional outbox, production OIDC RS256 JWKS verification (`OidcJwksVerifier` for Rauthy/OIDC) + dev HS256 verifier, deny-by-default Cedar authorization, and `ovf-cli`.
+- `crates/plugins` (`ovf-plugins`): capability-limited Wasmtime plugin sandbox (fuel & memory limits, zero ambient WASI/FS/network access).
+- `crates/server` (`ovf-server`): reusable Axum framework router library and standalone dev server loading bundled `examples/demo-app/app.json` plus any manifests in `modules/` or `OVF_MODULES_DIR`.
+- `apps/web` (`@openviet-framework/web`): pure metadata-driven Dockview Workbench with `Ctrl+K` Command Palette, persisted layout, List/CRUD/Workflow/Audit panels, and Outbox Inspector.
+
+Document write APIs fail closed (`503`) unless `OVF_OIDC_JWKS_URL` (or `OVF_AUTH_SECRET`) and `DATABASE_URL` (or `OVF_DEV_MEMORY_STORE=1`) are configured.
 
 ## Stack
 
-Rust / Axum / Tokio; React / TypeScript / Arco Design / Dockview / Vite. Planned infrastructure: PostgreSQL / SQLx, Valkey, Rauthy, S3, Wasmtime, Tauri, Flutter, OpenAPI, WebSocket and MCP. No Python backend or Tailwind.
+Rust / Axum / Tokio / SQLx / PostgreSQL / Cedar / GoRules ZEN / Wasmtime; React / TypeScript / Arco Design / Dockview / Vite. No Python server runtime or Tailwind CSS.
 
 ## Local development
 
@@ -25,10 +27,10 @@ corepack pnpm install
 corepack pnpm dev
 ```
 
-API: http://127.0.0.1:8080 ; Web: http://127.0.0.1:5173. Vite proxies /api. Both are loopback-only development services.
+API: http://127.0.0.1:8080 ; Web: http://127.0.0.1:5173. Vite proxies `/api`. See [Local development](docs/local-dev.md) for PostgreSQL RLS and OIDC setup.
 
-## Architecture and contribution
+## Architecture and specifications
 
-See [SPEC 001](specs/001-platform-architecture/spec.md), [SPEC 002](specs/002-rust-framework-core/spec.md), [SPEC 003](specs/003-doctype-document-engine/spec.md), [SPEC 004](specs/004-database-and-migrations/spec.md), [SPEC 005](specs/005-identity-and-permissions/spec.md), [SPEC 006](specs/006-universal-workbench/spec.md), [SPEC 007](specs/007-metadata-driven-ui/spec.md), [SPEC 008](specs/008-workflow-and-automation/spec.md), [SPEC 009](specs/009-reporting-and-printing/spec.md), [SPEC 010](specs/010-accounting-and-finance/spec.md), [SPEC 019](specs/019-plugin-sdk-and-marketplace/spec.md), [scope](specs/README.md), [AGENTS.md](AGENTS.md) and [upstream references](docs/upstream.md).
+See [SPEC 001](specs/001-platform-architecture/spec.md), [SPEC 002](specs/002-rust-framework-core/spec.md), [SPEC 003](specs/003-doctype-document-engine/spec.md), [SPEC 004](specs/004-database-and-migrations/spec.md), [SPEC 005](specs/005-identity-and-permissions/spec.md), [SPEC 006](specs/006-universal-workbench/spec.md), [SPEC 007](specs/007-metadata-driven-ui/spec.md), [SPEC 008](specs/008-workflow-and-automation/spec.md), [SPEC 009](specs/009-reporting-and-printing/spec.md), [SPEC 019](specs/019-plugin-sdk-and-marketplace/spec.md), [SPEC 022](specs/022-app-registry/spec.md), [scope](specs/README.md), [AGENTS.md](AGENTS.md), and [upstream references](docs/upstream.md).
 
-Public repository; licensing decision pending. No third-party ERP source has been copied into this initial baseline. Public visibility does not itself grant an open-source license.
+Public repository; licensing decision pending. Public visibility does not itself grant an open-source license.

@@ -29,7 +29,7 @@ Paste the minted Bearer JWT into the Workbench **"Đăng nhập JWT"** dialog (s
 
 ## 3. PostgreSQL 17 with Row-Level Security
 
-Start the isolated local stack (PostgreSQL `127.0.0.1:55432`, Valkey `127.0.0.1:56379`, Temporal `127.0.0.1:7233`):
+Start the isolated local stack (PostgreSQL `127.0.0.1:55432`, Valkey `127.0.0.1:56379`):
 
 ```sh
 POSTGRES_ADMIN_PASSWORD="<local-password>" docker compose -f deploy/dev/compose.yaml up -d
@@ -51,7 +51,6 @@ export OVF_AUTH_SECRET="replace-with-a-local-random-32-byte-secret"
 
 cargo run -p ovf-engine --bin ovf-cli -- migrate
 cargo test -p ovf-engine --test postgres_rls -- --ignored
-cargo test -p ovf-accounting --test postgres_rls -- --ignored
 cargo run -p ovf-server
 ```
 
