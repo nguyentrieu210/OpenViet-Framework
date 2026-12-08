@@ -1,7 +1,7 @@
 use super::{
-    parse_state, state_to_str, CreateAttachmentParams, CreateDocumentParams, CreateWebhookParams,
-    DocumentStore, RecordDeliveryParams, TransitionDocumentParams, UpdateDocumentParams,
-    WorkflowTransitionParams,
+    parse_state, state_to_str, CreateAttachmentParams, CreateBackupSnapshotParams,
+    CreateDocumentParams, CreateWebhookParams, DocumentStore, RecordDeliveryParams,
+    TransitionDocumentParams, UpdateDocumentParams, WorkflowTransitionParams,
 };
 use crate::error::{EngineError, Result};
 use crate::model::{
@@ -2060,15 +2060,9 @@ impl DocumentStore for PgDocumentStore {
 
     async fn create_backup_snapshot(
         &self,
-        tenant_id: Uuid,
-        label: &str,
-        checksum_sha256: &str,
-        document_count: i32,
-        custom_doctype_count: i32,
-        payload: Value,
-        actor_id: &str,
+        params: CreateBackupSnapshotParams,
     ) -> Result<BackupSnapshotSummary> {
-        let mut tx = self.scoped(tenant_id).await?;
+        let mut tx = self.scoped(params.tenant_id).await?;
         let id = Uuid::new_v4();
         let row: PgBackupSummaryRow = sqlx::query_as(
             "INSERT INTO ovf.backup_snapshot
@@ -2076,14 +2070,14 @@ impl DocumentStore for PgDocumentStore {
              VALUES ($1, $2, $3, 'completed', $4, $5, $6, $7, $8)
              RETURNING tenant_id, id, label, status, checksum_sha256, document_count, custom_doctype_count, created_by, created_at",
         )
-        .bind(tenant_id)
+        .bind(params.tenant_id)
         .bind(id)
-        .bind(label)
-        .bind(checksum_sha256)
-        .bind(document_count)
-        .bind(custom_doctype_count)
-        .bind(&payload)
-        .bind(actor_id)
+        .bind(&params.label)
+        .bind(&params.checksum_sha256)
+        .bind(params.document_count)
+        .bind(params.custom_doctype_count)
+        .bind(&params.payload)
+        .bind(&params.actor_id)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;

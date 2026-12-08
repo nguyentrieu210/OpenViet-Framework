@@ -1,6 +1,7 @@
 use super::{
-    state_to_str, CreateAttachmentParams, CreateDocumentParams, CreateWebhookParams, DocumentStore,
-    RecordDeliveryParams, TransitionDocumentParams, UpdateDocumentParams, WorkflowTransitionParams,
+    state_to_str, CreateAttachmentParams, CreateBackupSnapshotParams, CreateDocumentParams,
+    CreateWebhookParams, DocumentStore, RecordDeliveryParams, TransitionDocumentParams,
+    UpdateDocumentParams, WorkflowTransitionParams,
 };
 use crate::error::{EngineError, Result};
 use crate::model::{
@@ -1495,31 +1496,27 @@ impl DocumentStore for MemoryDocumentStore {
 
     async fn create_backup_snapshot(
         &self,
-        tenant_id: Uuid,
-        label: &str,
-        checksum_sha256: &str,
-        document_count: i32,
-        custom_doctype_count: i32,
-        payload: Value,
-        actor_id: &str,
+        params: CreateBackupSnapshotParams,
     ) -> Result<BackupSnapshotSummary> {
         let mut guard = self.state.write().await;
         let summary = BackupSnapshotSummary {
-            tenant_id,
+            tenant_id: params.tenant_id,
             id: Uuid::new_v4(),
-            label: label.to_string(),
+            label: params.label,
             status: "completed".into(),
-            checksum_sha256: checksum_sha256.to_string(),
-            document_count,
-            custom_doctype_count,
-            created_by: actor_id.to_string(),
+            checksum_sha256: params.checksum_sha256,
+            document_count: params.document_count,
+            custom_doctype_count: params.custom_doctype_count,
+            created_by: params.actor_id,
             created_at: Utc::now(),
         };
         let rec = BackupSnapshotRecord {
             summary: summary.clone(),
-            payload,
+            payload: params.payload,
         };
-        guard.backup_snapshots.insert((tenant_id, summary.id), rec);
+        guard
+            .backup_snapshots
+            .insert((params.tenant_id, summary.id), rec);
         Ok(summary)
     }
 

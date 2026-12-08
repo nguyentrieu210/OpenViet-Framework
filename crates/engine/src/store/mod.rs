@@ -102,6 +102,16 @@ pub struct RecordDeliveryParams {
     pub last_error: Option<String>,
 }
 
+pub struct CreateBackupSnapshotParams {
+    pub tenant_id: Uuid,
+    pub label: String,
+    pub checksum_sha256: String,
+    pub document_count: i32,
+    pub custom_doctype_count: i32,
+    pub payload: Value,
+    pub actor_id: String,
+}
+
 #[async_trait]
 pub trait DocumentStore: Send + Sync {
     async fn list(
@@ -297,13 +307,7 @@ pub trait DocumentStore: Send + Sync {
     ) -> Result<Vec<BackupSnapshotSummary>>;
     async fn create_backup_snapshot(
         &self,
-        tenant_id: Uuid,
-        label: &str,
-        checksum_sha256: &str,
-        document_count: i32,
-        custom_doctype_count: i32,
-        payload: Value,
-        actor_id: &str,
+        params: CreateBackupSnapshotParams,
     ) -> Result<BackupSnapshotSummary>;
     async fn read_backup_snapshot(
         &self,

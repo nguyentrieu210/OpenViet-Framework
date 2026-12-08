@@ -12,6 +12,7 @@ use crate::model::{
     SavedReport, TenantUserRecord, UpsertPermissionInput, UpsertSavedReportInput,
     UpsertTenantUserInput,
 };
+use crate::store::CreateBackupSnapshotParams;
 use chrono::Utc;
 use ovf_core::DocType;
 use serde_json::{json, Value};
@@ -22,8 +23,44 @@ use uuid::Uuid;
 
 const ALLOWED_ROLES: [&str; 4] = ["viewer", "editor", "approver", "admin"];
 
+fn write_canonical_json(value: &Value, buf: &mut Vec<u8>) -> Result<()> {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {
+            serde_json::to_writer(&mut *buf, value)
+                .map_err(|e| EngineError::Internal(e.to_string()))?;
+        }
+        Value::Array(items) => {
+            buf.push(b'[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    buf.push(b',');
+                }
+                write_canonical_json(item, buf)?;
+            }
+            buf.push(b']');
+        }
+        Value::Object(map) => {
+            buf.push(b'{');
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            for (idx, k) in keys.into_iter().enumerate() {
+                if idx > 0 {
+                    buf.push(b',');
+                }
+                serde_json::to_writer(&mut *buf, k)
+                    .map_err(|e| EngineError::Internal(e.to_string()))?;
+                buf.push(b':');
+                write_canonical_json(&map[k], buf)?;
+            }
+            buf.push(b'}');
+        }
+    }
+    Ok(())
+}
+
 fn sha256_hex_json(payload: &Value) -> Result<String> {
-    let bytes = serde_json::to_vec(payload).map_err(|e| EngineError::Internal(e.to_string()))?;
+    let mut bytes = Vec::new();
+    write_canonical_json(payload, &mut bytes)?;
     let digest = Sha256::digest(&bytes);
     let mut out = String::with_capacity(64);
     for b in digest {
@@ -299,15 +336,15 @@ impl DocumentService {
         let custom_count = i32::try_from(custom_doctypes.len()).unwrap_or(i32::MAX);
 
         self.store
-            .create_backup_snapshot(
+            .create_backup_snapshot(CreateBackupSnapshotParams {
                 tenant_id,
-                &label,
-                &checksum,
+                label,
+                checksum_sha256: checksum,
                 document_count,
-                custom_count,
+                custom_doctype_count: custom_count,
                 payload,
-                actor.user_id(),
-            )
+                actor_id: actor.user_id().to_string(),
+            })
             .await
     }
 
