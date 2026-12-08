@@ -12,7 +12,7 @@ use temporalio_sdk::{
 };
 use uuid::Uuid;
 
-const QUEUE: &str = "openvieterp-approval-v1";
+const QUEUE: &str = "ovf-approval-v1";
 
 #[derive(Clone)]
 pub struct ApprovalActivities {

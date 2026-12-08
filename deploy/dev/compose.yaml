@@ -4,7 +4,7 @@ services:
     image: postgres:17
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD}
-      POSTGRES_DB: openvieterp
+      POSTGRES_DB: openviet_framework
     ports:
       - "127.0.0.1:55432:5432"
     volumes:

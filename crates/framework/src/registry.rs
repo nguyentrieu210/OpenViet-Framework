@@ -1,0 +1,364 @@
+//! Application metadata is a framework contract, not an ERP-specific model.
+use crate::{DocType, FieldType};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppManifest {
+    pub id: String,
+    pub label: String,
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub dependencies: Vec<String>,
+    pub doctypes: Vec<DocType>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RegisteredDocType {
+    pub app: String,
+    #[serde(flatten)]
+    pub metadata: DocType,
+}
+
+#[derive(Debug, Default)]
+pub struct AppRegistry {
+    apps: BTreeMap<String, AppManifest>,
+}
+
+fn identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 100
+        && value.as_bytes()[0].is_ascii_alphabetic()
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+impl AppRegistry {
+    /// Register trusted, code-reviewed manifests in dependency order. No side effects on rejection.
+    pub fn register(&mut self, app: AppManifest) -> Result<(), String> {
+        if !identifier(&app.id) || app.version == 0 || app.label.trim().is_empty() {
+            return Err("invalid application identity".into());
+        }
+        if self.apps.contains_key(&app.id) {
+            return Err(format!("duplicate application: {}", app.id));
+        }
+        let mut dependencies = BTreeSet::new();
+        for dependency in &app.dependencies {
+            if dependency == &app.id
+                || !self.apps.contains_key(dependency)
+                || !dependencies.insert(dependency.as_str())
+            {
+                return Err(format!("invalid or unavailable dependency: {dependency}"));
+            }
+        }
+
+        // First pass: validate DocType identities and collect same-app names for Link validation.
+        let mut names = BTreeSet::new();
+        for doc in &app.doctypes {
+            if !identifier(&doc.name)
+                || doc.version == 0
+                || doc.label.trim().is_empty()
+                || !names.insert(doc.name.as_str())
+            {
+                return Err(format!("invalid or duplicate DocType: {}", doc.name));
+            }
+        }
+
+        // Second pass: validate fields, field-type constraints, defaults, and Link targets.
+        for doc in &app.doctypes {
+            let mut fields = BTreeSet::new();
+            for field in &doc.fields {
+                if !identifier(&field.name)
+                    || field.label.trim().is_empty()
+                    || !fields.insert(field.name.as_str())
+                {
+                    return Err(format!("invalid or duplicate field: {}", field.name));
+                }
+                if let Some(section) = &field.section {
+                    if section.trim().is_empty() {
+                        return Err(format!("blank section on field: {}", field.name));
+                    }
+                }
+                match field.field_type {
+                    FieldType::Select => {
+                        if field.options.is_empty() {
+                            return Err(format!("select field requires options: {}", field.name));
+                        }
+                        let mut opts = BTreeSet::new();
+                        for opt in &field.options {
+                            if opt.trim().is_empty() || !opts.insert(opt.as_str()) {
+                                return Err(format!(
+                                    "invalid or duplicate option on field: {}",
+                                    field.name
+                                ));
+                            }
+                        }
+                    }
+                    _ => {
+                        if !field.options.is_empty() {
+                            return Err(format!(
+                                "options are only allowed on select field: {}",
+                                field.name
+                            ));
+                        }
+                    }
+                }
+
+                match field.field_type {
+                    FieldType::Link => {
+                        let Some(target) = &field.target_doctype else {
+                            return Err(format!(
+                                "link field requires target_doctype: {}",
+                                field.name
+                            ));
+                        };
+                        self.validate_link_target(&app.id, &dependencies, &names, target)
+                            .map_err(|reason| format!("field {}: {reason}", field.name))?;
+                    }
+                    _ => {
+                        if field.target_doctype.is_some() {
+                            return Err(format!(
+                                "target_doctype is only allowed on link field: {}",
+                                field.name
+                            ));
+                        }
+                    }
+                }
+
+                match field.field_type {
+                    FieldType::Decimal => {
+                        if let Some(scale) = field.scale {
+                            if scale > 18 {
+                                return Err(format!(
+                                    "decimal scale exceeds 18 on field: {}",
+                                    field.name
+                                ));
+                            }
+                        }
+                    }
+                    _ => {
+                        if field.scale.is_some() {
+                            return Err(format!(
+                                "scale is only allowed on decimal field: {}",
+                                field.name
+                            ));
+                        }
+                    }
+                }
+
+                if let Some(default_val) = &field.default {
+                    if matches!(default_val, Value::Null) {
+                        return Err(format!("null default on field: {}", field.name));
+                    }
+                    field
+                        .validate_value(default_val)
+                        .map_err(|e| format!("invalid default on field {}: {}", field.name, e.message))?;
+                }
+            }
+        }
+
+        self.apps.insert(app.id.clone(), app);
+        Ok(())
+    }
+
+    fn validate_link_target(
+        &self,
+        current_app: &str,
+        dependencies: &BTreeSet<&str>,
+        current_doctypes: &BTreeSet<&str>,
+        target: &str,
+    ) -> Result<(), String> {
+        if let Some((target_app, target_doc)) = target.split_once('.') {
+            if !identifier(target_app) || !identifier(target_doc) {
+                return Err(format!("invalid target_doctype: {target}"));
+            }
+            if target_app == current_app {
+                if current_doctypes.contains(target_doc) {
+                    return Ok(());
+                }
+                return Err(format!("unknown target_doctype: {target}"));
+            }
+            if !dependencies.contains(target_app) {
+                return Err(format!(
+                    "target_doctype {target} references undeclared dependency {target_app}"
+                ));
+            }
+            if self.doctype(target_app, target_doc).is_some() {
+                Ok(())
+            } else {
+                Err(format!("unknown target_doctype: {target}"))
+            }
+        } else {
+            if !identifier(target) || !current_doctypes.contains(target) {
+                return Err(format!("unknown target_doctype: {target}"));
+            }
+            Ok(())
+        }
+    }
+
+    pub fn applications(&self) -> Vec<AppManifest> {
+        self.apps.values().cloned().collect()
+    }
+
+    pub fn doctypes(&self) -> Vec<RegisteredDocType> {
+        self.apps
+            .values()
+            .flat_map(|app| {
+                app.doctypes.iter().map(|metadata| RegisteredDocType {
+                    app: app.id.clone(),
+                    metadata: metadata.clone(),
+                })
+            })
+            .collect()
+    }
+
+    pub fn doctype(&self, app: &str, name: &str) -> Option<RegisteredDocType> {
+        self.apps
+            .get(app)?
+            .doctypes
+            .iter()
+            .find(|d| d.name == name)
+            .map(|metadata| RegisteredDocType {
+                app: app.into(),
+                metadata: metadata.clone(),
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn demo(id: &str) -> AppManifest {
+        serde_json::from_value(json!({
+            "id": id,
+            "label": "Test",
+            "version": 1,
+            "dependencies": [],
+            "doctypes": [{
+                "name": "Task",
+                "label": "Task",
+                "version": 1,
+                "fields": [{"name": "title", "label": "Title", "field_type": "text", "required": true}]
+            }]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn namespaced_documents_and_dependencies() {
+        let mut registry = AppRegistry::default();
+        let mut dependent = demo("second");
+        dependent.dependencies.push("first".into());
+        assert!(registry.register(dependent.clone()).is_err());
+        assert!(registry.applications().is_empty());
+        registry.register(demo("first")).unwrap();
+        registry.register(dependent).unwrap();
+        assert_eq!(registry.doctypes().len(), 2);
+        assert_eq!(registry.doctype("first", "Task").unwrap().app, "first");
+        assert_eq!(registry.doctype("second", "Task").unwrap().app, "second");
+        assert!(registry.doctype("missing", "Task").is_none());
+    }
+
+    #[test]
+    fn reject_duplicate_apps_documents_fields() {
+        let mut registry = AppRegistry::default();
+        registry.register(demo("first")).unwrap();
+        assert!(registry.register(demo("first")).is_err());
+        let mut duplicate = demo("second");
+        duplicate.doctypes.push(duplicate.doctypes[0].clone());
+        assert!(registry.register(duplicate).is_err());
+        let mut duplicate = demo("third");
+        let field = duplicate.doctypes[0].fields[0].clone();
+        duplicate.doctypes[0].fields.push(field);
+        assert!(registry.register(duplicate).is_err());
+        assert_eq!(registry.applications().len(), 1);
+    }
+
+    #[test]
+    fn reject_invalid_identifiers_and_versions() {
+        let mut registry = AppRegistry::default();
+        assert!(registry.register(demo("bad/path")).is_err());
+        let mut bad = demo("bad");
+        bad.doctypes[0].version = 0;
+        assert!(registry.register(bad).is_err());
+    }
+
+    #[test]
+    fn validate_link_select_decimal_and_default_invariants() {
+        let mut registry = AppRegistry::default();
+        registry.register(demo("core")).unwrap();
+
+        // Valid cross-app link + intra-app link + select + decimal default
+        let valid: AppManifest = serde_json::from_value(json!({
+            "id": "ops",
+            "label": "Operations",
+            "version": 1,
+            "dependencies": ["core"],
+            "doctypes": [
+                {
+                    "name": "Project",
+                    "label": "Project",
+                    "version": 1,
+                    "fields": [
+                        {"name": "code", "label": "Code", "field_type": "text", "required": true},
+                        {"name": "primary_task", "label": "Primary Task", "field_type": "link", "target_doctype": "core.Task"},
+                        {"name": "status", "label": "Status", "field_type": "select", "options": ["open", "closed"], "default": "open"},
+                        {"name": "budget", "label": "Budget", "field_type": "decimal", "scale": 0, "default": "1000000"}
+                    ]
+                }
+            ]
+        }))
+        .unwrap();
+        registry.register(valid).unwrap();
+
+        // Missing link target
+        let bad_link: AppManifest = serde_json::from_value(json!({
+            "id": "bad_link",
+            "label": "Bad Link",
+            "version": 1,
+            "dependencies": [],
+            "doctypes": [{
+                "name": "Item",
+                "label": "Item",
+                "version": 1,
+                "fields": [{"name": "ref_task", "label": "Ref", "field_type": "link", "target_doctype": "core.Task"}]
+            }]
+        }))
+        .unwrap();
+        assert!(registry.register(bad_link).is_err());
+
+        // Select without options
+        let bad_select: AppManifest = serde_json::from_value(json!({
+            "id": "bad_select",
+            "label": "Bad Select",
+            "version": 1,
+            "doctypes": [{
+                "name": "Item",
+                "label": "Item",
+                "version": 1,
+                "fields": [{"name": "kind", "label": "Kind", "field_type": "select"}]
+            }]
+        }))
+        .unwrap();
+        assert!(registry.register(bad_select).is_err());
+
+        // Invalid default value for select
+        let bad_default: AppManifest = serde_json::from_value(json!({
+            "id": "bad_default",
+            "label": "Bad Default",
+            "version": 1,
+            "doctypes": [{
+                "name": "Item",
+                "label": "Item",
+                "version": 1,
+                "fields": [{"name": "kind", "label": "Kind", "field_type": "select", "options": ["a"], "default": "b"}]
+            }]
+        }))
+        .unwrap();
+        assert!(registry.register(bad_default).is_err());
+    }
+}

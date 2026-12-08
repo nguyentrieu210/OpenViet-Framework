@@ -1,5 +1,5 @@
 [package]
-name = "ov-erp-enterprise"
+name = "ovf-enterprise"
 version.workspace = true
 edition.workspace = true
 

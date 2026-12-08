@@ -1,6 +1,6 @@
 //! Local fixture CLI only. Not an identity provider and not safe as an internet-facing API.
 use anyhow::{bail, Context};
-use ov_erp_enterprise::{vnd, Actor, ApprovalStore, RequestKey, Role};
+use ovf_enterprise::{vnd, Actor, ApprovalStore, RequestKey, Role};
 use uuid::Uuid;
 
 #[tokio::main]

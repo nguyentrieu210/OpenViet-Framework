@@ -1,16 +1,16 @@
 # Specification map
 
-The initial scope is organized into the following specification domains. SPEC 001 is the initial normative architecture and SPEC 021 describes the P0 development runtime. Identifiers 002–020 are reserved, not claims of implementation or completed specifications.
+The initial scope is organized into the following specification domains. SPEC 001 is the initial normative architecture; SPEC 002, 006, 007 and 021 specify the active framework, workbench, metadata UI and P0 runtime baselines. Unlinked identifiers are reserved, not claims of implementation or completed specifications.
 
 | SPEC | Domain |
 | --- | --- |
-| 001 | Enterprise platform architecture |
-| 002 | Rust framework core |
+| 001 | [Enterprise platform architecture](001-platform-architecture/spec.md) |
+| 002 | [Rust framework core](002-rust-framework-core/spec.md) |
 | 003 | DocType and document engine |
 | 004 | Database and migrations |
 | 005 | Identity and permissions |
-| 006 | Universal workbench |
-| 007 | Metadata-driven UI |
+| 006 | [Universal workbench](006-universal-workbench/spec.md) |
+| 007 | [Metadata-driven UI](007-metadata-driven-ui/spec.md) |
 | 008 | Workflow and automation |
 | 009 | Reporting and printing |
 | 010 | Accounting and finance |

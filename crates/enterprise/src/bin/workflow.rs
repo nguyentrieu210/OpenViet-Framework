@@ -1,5 +1,5 @@
 use anyhow::{bail, Context};
-use ov_erp_enterprise::{workflow, ApprovalStore};
+use ovf_enterprise::{workflow, ApprovalStore};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

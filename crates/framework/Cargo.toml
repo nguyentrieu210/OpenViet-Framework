@@ -1,5 +1,5 @@
 [package]
-name = "ov-erp-framework"
+name = "ovf-core"
 version.workspace = true
 edition.workspace = true
 

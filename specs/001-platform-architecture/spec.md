@@ -2,7 +2,7 @@
 
 ## Purpose
 
-OpenVietERP is a metadata-driven enterprise application framework and ERP suite, with independently implemented behavior compatible where specified with the Frappe ecosystem. It is a modular monolith with a Rust server and a React workbench.
+OpenVietFramework is a metadata-driven enterprise application framework and ERP suite, with independently implemented behavior compatible where specified with the Frappe ecosystem. It is a modular monolith with a Rust server and a React workbench.
 
 ## Platform contract
 

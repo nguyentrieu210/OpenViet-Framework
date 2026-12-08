@@ -1,0 +1,255 @@
+{
+  "id": "demo",
+  "label": "Ứng dụng mẫu",
+  "version": 1,
+  "description": "Bộ DocType mẫu minh họa metadata động, liên kết tài liệu và kiểm định phía máy chủ.",
+  "dependencies": [],
+  "doctypes": [
+    {
+      "name": "Department",
+      "label": "Phòng ban",
+      "version": 1,
+      "description": "Đơn vị tổ chức nội bộ trong công ty.",
+      "is_submittable": false,
+      "fields": [
+        {
+          "name": "department_code",
+          "label": "Mã phòng ban",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thông tin chung",
+          "description": "Mã định danh duy nhất (ví dụ: ENG, FIN, HR)."
+        },
+        {
+          "name": "department_name",
+          "label": "Tên phòng ban",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thông tin chung"
+        },
+        {
+          "name": "active",
+          "label": "Đang hoạt động",
+          "field_type": "boolean",
+          "required": false,
+          "default": true,
+          "in_list_view": true,
+          "section": "Thông tin chung"
+        }
+      ]
+    },
+    {
+      "name": "Employee",
+      "label": "Nhân viên",
+      "version": 1,
+      "description": "Hồ sơ nhân sự mẫu với trường liên kết phòng ban và ngày gia nhập.",
+      "is_submittable": false,
+      "fields": [
+        {
+          "name": "employee_code",
+          "label": "Mã nhân viên",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thông tin cơ bản"
+        },
+        {
+          "name": "full_name",
+          "label": "Họ và tên",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thông tin cơ bản"
+        },
+        {
+          "name": "department",
+          "label": "Phòng ban",
+          "field_type": "link",
+          "required": false,
+          "target_doctype": "Department",
+          "in_list_view": true,
+          "section": "Tổ chức",
+          "description": "Tham chiếu tới DocType Phòng ban trong cùng ứng dụng."
+        },
+        {
+          "name": "employment_type",
+          "label": "Loại hợp đồng",
+          "field_type": "select",
+          "required": true,
+          "options": ["full_time", "part_time", "contractor"],
+          "default": "full_time",
+          "in_list_view": true,
+          "section": "Tổ chức"
+        },
+        {
+          "name": "joined_date",
+          "label": "Ngày vào làm",
+          "field_type": "date",
+          "required": false,
+          "section": "Tổ chức"
+        },
+        {
+          "name": "active",
+          "label": "Đang làm việc",
+          "field_type": "boolean",
+          "required": false,
+          "default": true,
+          "in_list_view": true,
+          "section": "Trạng thái"
+        }
+      ]
+    },
+    {
+      "name": "Task",
+      "label": "Công việc",
+      "version": 1,
+      "description": "Theo dõi đầu việc nội bộ và phân công xử lý.",
+      "is_submittable": false,
+      "fields": [
+        {
+          "name": "subject",
+          "label": "Tiêu đề",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Chi tiết công việc"
+        },
+        {
+          "name": "assignee",
+          "label": "Người phụ trách",
+          "field_type": "link",
+          "required": false,
+          "target_doctype": "Employee",
+          "in_list_view": true,
+          "section": "Chi tiết công việc"
+        },
+        {
+          "name": "status",
+          "label": "Trạng thái",
+          "field_type": "select",
+          "required": true,
+          "options": ["open", "in_progress", "done", "cancelled"],
+          "default": "open",
+          "in_list_view": true,
+          "section": "Tiến độ"
+        },
+        {
+          "name": "priority",
+          "label": "Mức ưu tiên (1-5)",
+          "field_type": "integer",
+          "required": false,
+          "default": 3,
+          "section": "Tiến độ"
+        },
+        {
+          "name": "due_date",
+          "label": "Hạn hoàn thành",
+          "field_type": "date",
+          "required": false,
+          "section": "Tiến độ"
+        },
+        {
+          "name": "completed",
+          "label": "Hoàn thành",
+          "field_type": "boolean",
+          "required": false,
+          "default": false,
+          "section": "Tiến độ"
+        },
+        {
+          "name": "notes",
+          "label": "Mô tả chi tiết",
+          "field_type": "textarea",
+          "required": false,
+          "section": "Ghi chú"
+        }
+      ]
+    },
+    {
+      "name": "ExpenseClaim",
+      "label": "Đề nghị thanh toán",
+      "version": 1,
+      "description": "Chứng từ đề nghị thanh toán chi phí (submittable, dùng chuỗi decimal chính xác cho tiền tệ).",
+      "is_submittable": true,
+      "fields": [
+        {
+          "name": "requester",
+          "label": "Người đề nghị",
+          "field_type": "link",
+          "required": true,
+          "target_doctype": "Employee",
+          "in_list_view": true,
+          "section": "Chứng từ"
+        },
+        {
+          "name": "claim_date",
+          "label": "Ngày chứng từ",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true,
+          "section": "Chứng từ"
+        },
+        {
+          "name": "category",
+          "label": "Danh mục chi phí",
+          "field_type": "select",
+          "required": true,
+          "options": ["travel", "equipment", "software", "other"],
+          "default": "travel",
+          "in_list_view": true,
+          "section": "Số liệu"
+        },
+        {
+          "name": "amount_vnd",
+          "label": "Số tiền (VND)",
+          "field_type": "decimal",
+          "required": true,
+          "scale": 0,
+          "in_list_view": true,
+          "section": "Số liệu",
+          "description": "Nhập số nguyên VND dạng chuỗi thập phân chính xác (không dùng số thực dấu phẩy động)."
+        },
+        {
+          "name": "currency",
+          "label": "Tiền tệ",
+          "field_type": "text",
+          "required": true,
+          "default": "VND",
+          "read_only": true,
+          "section": "Số liệu"
+        },
+        {
+          "name": "justification",
+          "label": "Diễn giải",
+          "field_type": "textarea",
+          "required": true,
+          "section": "Diễn giải"
+        }
+      ]
+    },
+    {
+      "name": "Note",
+      "label": "Ghi chú",
+      "version": 1,
+      "description": "Ghi chú nhanh phục vụ thử nghiệm biểu mẫu đơn giản.",
+      "is_submittable": false,
+      "fields": [
+        {
+          "name": "title",
+          "label": "Tiêu đề",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "content",
+          "label": "Nội dung",
+          "field_type": "textarea",
+          "required": false
+        }
+      ]
+    }
+  ]
+}
