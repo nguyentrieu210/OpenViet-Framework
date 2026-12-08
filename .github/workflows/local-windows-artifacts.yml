@@ -1,0 +1,58 @@
+name: Local Windows Backend Artifacts
+on:
+  push:
+    branches: ['ci/local-windows-backend-*']
+    paths: ['.github/workflows/local-windows-artifacts.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-backend:
+    name: Windows x64 backend binaries
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_INCREMENTAL: 'false'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: local-windows-backend
+      - name: Compile API and CLI
+        run: cargo build --locked -p ovf-server -p ovf-engine --bin ovf-server --bin ovf-cli
+      - name: Prepare and smoke-test Windows binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force artifact | Out-Null
+          Copy-Item target/debug/ovf-server.exe,target/debug/ovf-cli.exe artifact/
+          $env:OVF_ENV = 'development'
+          $env:OVF_BIND_ADDR = '127.0.0.1:18080'
+          $env:OVF_DEV_MEMORY_STORE = '1'
+          $env:OVF_AUTH_SECRET = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+          $env:OVF_OUTBOX_WORKER = '0'
+          $p = Start-Process -FilePath "$PWD/artifact/ovf-server.exe" -PassThru
+          try {
+            $health = $null
+            for ($i=0; $i -lt 25; $i++) {
+              if ($p.HasExited) { throw "Backend exited: $($p.ExitCode)" }
+              try { $health = Invoke-RestMethod http://127.0.0.1:18080/api/health -TimeoutSec 2; break } catch { Start-Sleep -Seconds 1 }
+            }
+            if (!$health -or !$health.documents_enabled -or $health.storage_backend -ne 'memory') { throw 'Backend memory-mode health check failed' }
+            $schema = Invoke-RestMethod http://127.0.0.1:18080/api/openapi.json
+            if ($schema.openapi -ne '3.1.0') { throw 'OpenAPI contract failed' }
+            $token = & "$PWD/artifact/ovf-cli.exe" mint-token 11111111-1111-4111-8111-111111111111 ci-tester admin
+            if ($LASTEXITCODE -ne 0 -or !$token) { throw 'CLI token mint failed' }
+            $null = Invoke-RestMethod http://127.0.0.1:18080/api/auth/me -Headers @{Authorization = "Bearer $token"}
+          } finally { if (!$p.HasExited) { Stop-Process -Id $p.Id } }
+          $manifest = @{build_commit=$env:GITHUB_SHA;source_commit=(git rev-parse HEAD^);platform='windows-x64';files=@(Get-ChildItem artifact/*.exe | ForEach-Object {@{name=$_.Name;sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash}})}
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content artifact/manifest.json -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ovf-windows-backend-${{ github.sha }}
+          path: artifact/
+          if-no-files-found: error
+          retention-days: 7
