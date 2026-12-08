@@ -15,6 +15,12 @@ pub struct DocumentRecord {
     pub doctype_version: u32,
     pub data: Value,
     pub status: DocumentState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow_state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub required_role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow_rule_version: Option<i32>,
     pub version: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
@@ -26,6 +32,16 @@ pub struct DocumentRecord {
     pub submitted_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cancelled_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AvailableAction {
+    pub action: String,
+    pub label: String,
+    pub to_state: String,
+    pub to_state_label: String,
+    pub target_doc_status: DocumentState,
+    pub require_comment: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,6 +59,8 @@ pub struct AuditEntry {
     pub version: i64,
     pub actor_id: String,
     pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
     pub data_snapshot: Value,
     pub created_at: DateTime<Utc>,
 }

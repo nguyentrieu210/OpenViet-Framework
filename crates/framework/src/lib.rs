@@ -1,6 +1,8 @@
 pub mod registry;
+pub mod workflow;
 
 pub use registry::{AppManifest, AppRegistry, RegisteredDocType};
+pub use workflow::{WorkflowSpec, WorkflowStateSpec, WorkflowTransitionSpec};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -72,6 +74,8 @@ pub struct DocType {
     pub naming_series: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_field: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<WorkflowSpec>,
     pub fields: Vec<Field>,
 }
 
@@ -501,6 +505,7 @@ pub fn employee_metadata() -> DocType {
         is_child: false,
         naming_series: Some("EMP-.####".into()),
         title_field: Some("full_name".into()),
+        workflow: None,
         fields: vec![
             Field {
                 name: "employee_code".into(),

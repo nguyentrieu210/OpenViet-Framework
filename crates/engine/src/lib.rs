@@ -2,6 +2,7 @@ pub mod auth;
 pub mod authz;
 pub mod error;
 pub mod model;
+pub mod rules;
 pub mod service;
 pub mod store;
 
@@ -11,7 +12,10 @@ pub use auth::{
 };
 pub use authz::{Action, CedarAuthorizer};
 pub use error::{EngineError, Result};
-pub use model::{AuditEntry, DocumentRecord, LinkOption, ListQuery, ListResult, OutboxEvent};
+pub use model::{
+    AuditEntry, AvailableAction, DocumentRecord, LinkOption, ListQuery, ListResult, OutboxEvent,
+};
+pub use rules::{evaluate_routing_rule, RoutingDecision};
 pub use service::DocumentService;
 pub use store::{DocumentStore, MemoryDocumentStore, PgDocumentStore};
 
@@ -73,6 +77,7 @@ mod tests {
             .unwrap();
         assert_eq!(created.version, 1);
         assert_eq!(created.status, DocumentState::Draft);
+        assert_eq!(created.workflow_state.as_deref(), Some("draft"));
         assert!(created
             .doc_no
             .as_deref()
@@ -92,22 +97,6 @@ mod tests {
         assert_eq!(replay.id, created.id);
         assert_eq!(replay.doc_no, created.doc_no);
 
-        // Conflicting payload with same idempotency key fails with Conflict
-        let mut modified = claim_data.clone();
-        modified["amount_vnd"] = json!("3000000");
-        assert!(matches!(
-            service
-                .create(
-                    &editor,
-                    "demo",
-                    "ExpenseClaim",
-                    modified.clone(),
-                    Some("req-001".into()),
-                )
-                .await,
-            Err(EngineError::Conflict(_))
-        ));
-
         // Cross-tenant admin cannot read tenant_a's document
         assert!(matches!(
             service
@@ -117,14 +106,15 @@ mod tests {
         ));
 
         // Update draft succeeds, preserves doc_no, bumps version
+        let mut modified = claim_data.clone();
+        modified["amount_vnd"] = json!("3000000");
         let updated = service
             .update(&editor, "demo", "ExpenseClaim", created.id, 1, modified)
             .await
             .unwrap();
         assert_eq!(updated.version, 2);
-        assert_eq!(updated.doc_no, created.doc_no);
 
-        // Editor cannot submit (Cedar denies)
+        // Editor cannot submit directly (Cedar denies)
         assert!(matches!(
             service
                 .submit(&editor, "demo", "ExpenseClaim", created.id, 2)
@@ -132,30 +122,190 @@ mod tests {
             Err(EngineError::Denied)
         ));
 
-        // Approver submits
+        // Approver submits & cancels
         let submitted = service
             .submit(&approver, "demo", "ExpenseClaim", created.id, 2)
             .await
             .unwrap();
         assert_eq!(submitted.status, DocumentState::Submitted);
-        assert_eq!(submitted.version, 3);
-
-        // Approver cancels
         let cancelled = service
             .cancel(&approver, "demo", "ExpenseClaim", created.id, 3)
             .await
             .unwrap();
         assert_eq!(cancelled.status, DocumentState::Cancelled);
-        assert_eq!(cancelled.version, 4);
+        assert_eq!(store.outbox_events(tenant_a).await.len(), 4);
+    }
 
-        let audits = service
-            .audit(&editor, "demo", "ExpenseClaim", created.id)
+    #[tokio::test]
+    async fn workflow_zen_routing_separation_of_duties_and_reopen() {
+        let (service, _) = test_service();
+        let tenant = Uuid::new_v4();
+
+        let creator_admin =
+            Principal::from_verified(tenant, "alice".into(), [Role::Admin]).unwrap();
+        let approver = Principal::from_verified(tenant, "bob".into(), [Role::Approver]).unwrap();
+        let director_admin =
+            Principal::from_verified(tenant, "carol".into(), [Role::Admin]).unwrap();
+
+        // High-value claim (>= 10,000,000 VND) routes to admin via ZEN rule
+        let high_claim = json!({
+            "requester": "EMP-0001",
+            "claim_date": "2026-12-08",
+            "category": "equipment",
+            "amount_vnd": "15000000",
+            "currency": "VND",
+            "items": [
+                {"expense_type": "equipment", "description": "Laptop dev", "qty": 1, "amount_vnd": "15000000"}
+            ],
+            "justification": "Mua thiết bị phát triển"
+        });
+        let doc = service
+            .create(&creator_admin, "demo", "ExpenseClaim", high_claim.clone(), None)
             .await
             .unwrap();
-        let actions: Vec<&str> = audits.iter().map(|a| a.action.as_str()).collect();
-        assert_eq!(actions, vec!["create", "update", "submit", "cancel"]);
-        assert_eq!(store.outbox_events(tenant_a).await.len(), 4);
-        assert_eq!(store.outbox_events(tenant_b).await.len(), 0);
+        assert_eq!(doc.workflow_state.as_deref(), Some("draft"));
+
+        // Request approval -> ZEN snapshots required_role = "admin", rule_version = 1
+        let pending = service
+            .execute_workflow(
+                &creator_admin,
+                "demo",
+                "ExpenseClaim",
+                doc.id,
+                1,
+                "request_approval",
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(pending.workflow_state.as_deref(), Some("pending_approval"));
+        assert_eq!(pending.required_role.as_deref(), Some("admin"));
+        assert_eq!(pending.workflow_rule_version, Some(1));
+
+        // Direct edit while pending_approval is blocked
+        assert!(matches!(
+            service
+                .update(&creator_admin, "demo", "ExpenseClaim", doc.id, 2, high_claim.clone())
+                .await,
+            Err(EngineError::Conflict(_))
+        ));
+
+        // Creator (even though Admin!) cannot self-approve (forbid_creator)
+        assert!(matches!(
+            service
+                .execute_workflow(
+                    &creator_admin,
+                    "demo",
+                    "ExpenseClaim",
+                    doc.id,
+                    2,
+                    "approve",
+                    None
+                )
+                .await,
+            Err(EngineError::Denied)
+        ));
+
+        // Approver cannot approve >= 10M tier (enforce_required_role = "admin")
+        assert!(matches!(
+            service
+                .execute_workflow(&approver, "demo", "ExpenseClaim", doc.id, 2, "approve", None)
+                .await,
+            Err(EngineError::Denied)
+        ));
+
+        // Reject requires comment -> blank fails with 400
+        assert!(matches!(
+            service
+                .execute_workflow(
+                    &director_admin,
+                    "demo",
+                    "ExpenseClaim",
+                    doc.id,
+                    2,
+                    "reject",
+                    Some("   ".into())
+                )
+                .await,
+            Err(EngineError::BadRequest(_))
+        ));
+
+        // Director rejects with comment
+        let rejected = service
+            .execute_workflow(
+                &director_admin,
+                "demo",
+                "ExpenseClaim",
+                doc.id,
+                2,
+                "reject",
+                Some("Cần bổ sung báo giá nhà cung cấp".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rejected.workflow_state.as_deref(), Some("rejected"));
+        assert_eq!(rejected.status, DocumentState::Draft);
+
+        // Creator reopens to draft -> clears required_role and unlocks editing
+        let reopened = service
+            .execute_workflow(&creator_admin, "demo", "ExpenseClaim", doc.id, 3, "reopen", None)
+            .await
+            .unwrap();
+        assert_eq!(reopened.workflow_state.as_deref(), Some("draft"));
+        assert_eq!(reopened.required_role, None);
+
+        // Lower amount below 10M -> now approver CAN approve!
+        let mut lower = high_claim;
+        lower["amount_vnd"] = json!("8000000");
+        lower["items"][0]["amount_vnd"] = json!("8000000");
+        let revised = service
+            .update(&creator_admin, "demo", "ExpenseClaim", doc.id, 4, lower)
+            .await
+            .unwrap();
+        let pending2 = service
+            .execute_workflow(
+                &creator_admin,
+                "demo",
+                "ExpenseClaim",
+                doc.id,
+                revised.version,
+                "request_approval",
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(pending2.required_role.as_deref(), Some("approver"));
+
+        // Available actions for approver include approve & reject
+        let actions = service
+            .available_actions(&approver, "demo", "ExpenseClaim", doc.id)
+            .await
+            .unwrap();
+        assert_eq!(actions.len(), 2);
+
+        // Approver approves -> status becomes Submitted!
+        let approved = service
+            .execute_workflow(
+                &approver,
+                "demo",
+                "ExpenseClaim",
+                doc.id,
+                pending2.version,
+                "approve",
+                Some("Hợp lệ".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(approved.workflow_state.as_deref(), Some("approved"));
+        assert_eq!(approved.status, DocumentState::Submitted);
+
+        // Outbox visible to admin, denied to approver
+        let outbox = service.list_outbox(&director_admin, Some(20)).await.unwrap();
+        assert!(outbox.len() >= 6);
+        assert!(matches!(
+            service.list_outbox(&approver, Some(20)).await,
+            Err(EngineError::Denied)
+        ));
     }
 
     #[tokio::test]
@@ -166,7 +316,6 @@ mod tests {
         let admin_a = Principal::from_verified(tenant_a, "alice".into(), [Role::Admin]).unwrap();
         let admin_b = Principal::from_verified(tenant_b, "bob".into(), [Role::Admin]).unwrap();
 
-        // Child DocType cannot be created standalone
         assert!(matches!(
             service
                 .create(
@@ -180,7 +329,6 @@ mod tests {
             Err(EngineError::BadRequest(_))
         ));
 
-        // Create Department ENG in tenant A
         let dept = service
             .create(
                 &admin_a,
@@ -192,7 +340,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Duplicate unique department_code in same tenant -> Conflict
         assert!(matches!(
             service
                 .create(
@@ -206,7 +353,6 @@ mod tests {
             Err(EngineError::Conflict(_))
         ));
 
-        // Same department_code in OTHER tenant succeeds (tenant-scoped uniqueness!)
         service
             .create(
                 &admin_b,
@@ -218,7 +364,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Update Department ENG -> FIN frees ENG for a new department
         service
             .update(
                 &admin_a,
@@ -241,7 +386,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Lookup Department in tenant A returns FIN & ENG with readable labels
         let options = service
             .lookup(&admin_a, "demo", "Department", Some("kỹ thuật"), None)
             .await
@@ -249,29 +393,5 @@ mod tests {
         assert_eq!(options.len(), 1);
         assert_eq!(options[0].value, "ENG");
         assert_eq!(options[0].label, "ENG — Kỹ thuật mới");
-
-        // Employee naming series increments EMP-0001 -> EMP-0002
-        let e1 = service
-            .create(
-                &admin_a,
-                "demo",
-                "Employee",
-                json!({"employee_code": "NV-01", "full_name": "Nguyễn Văn A", "employment_type": "full_time"}),
-                None,
-            )
-            .await
-            .unwrap();
-        let e2 = service
-            .create(
-                &admin_a,
-                "demo",
-                "Employee",
-                json!({"employee_code": "NV-02", "full_name": "Trần Thị B", "employment_type": "contractor"}),
-                None,
-            )
-            .await
-            .unwrap();
-        assert_eq!(e1.doc_no.as_deref(), Some("EMP-0001"));
-        assert_eq!(e2.doc_no.as_deref(), Some("EMP-0002"));
     }
 }

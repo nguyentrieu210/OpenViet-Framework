@@ -15,6 +15,7 @@ pub struct CreateDocumentParams {
     pub doctype: String,
     pub doctype_version: u32,
     pub naming_series: Option<String>,
+    pub initial_workflow_state: Option<String>,
     pub unique_values: Vec<(String, String)>,
     pub data: Value,
     pub actor_id: String,
@@ -28,6 +29,7 @@ pub struct UpdateDocumentParams {
     pub id: Uuid,
     pub doctype_version: u32,
     pub expected_version: i64,
+    pub required_workflow_state: Option<String>,
     pub unique_values: Vec<(String, String)>,
     pub data: Value,
     pub actor_id: String,
@@ -40,6 +42,22 @@ pub struct TransitionDocumentParams {
     pub id: Uuid,
     pub expected_version: i64,
     pub target_state: DocumentState,
+    pub actor_id: String,
+}
+
+pub struct WorkflowTransitionParams {
+    pub tenant_id: Uuid,
+    pub app: String,
+    pub doctype: String,
+    pub id: Uuid,
+    pub expected_version: i64,
+    pub expected_workflow_state: String,
+    pub next_workflow_state: String,
+    pub next_doc_status: DocumentState,
+    pub next_required_role: Option<String>,
+    pub next_rule_version: Option<i32>,
+    pub action: String,
+    pub comment: Option<String>,
     pub actor_id: String,
 }
 
@@ -70,6 +88,8 @@ pub trait DocumentStore: Send + Sync {
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord>;
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord>;
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord>;
+    async fn workflow_transition(&self, params: WorkflowTransitionParams)
+        -> Result<DocumentRecord>;
     async fn audit(
         &self,
         tenant_id: Uuid,
@@ -77,6 +97,7 @@ pub trait DocumentStore: Send + Sync {
         doctype: &str,
         id: Uuid,
     ) -> Result<Vec<AuditEntry>>;
+    async fn list_outbox(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<OutboxEvent>>;
 }
 
 fn state_to_str(state: DocumentState) -> &'static str {
@@ -92,9 +113,13 @@ fn parse_state(raw: &str) -> Result<DocumentState> {
         "draft" => Ok(DocumentState::Draft),
         "submitted" => Ok(DocumentState::Submitted),
         "cancelled" => Ok(DocumentState::Cancelled),
-        other => Err(EngineError::Internal(format!("invalid stored status: {other}"))),
+        other => Err(EngineError::Internal(format!(
+            "invalid stored status: {other}"
+        ))),
     }
 }
+
+const DOC_COLS: &str = "tenant_id, id, doc_no, app, doctype, doctype_version, data, status, workflow_state, required_role, workflow_rule_version, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at";
 
 #[derive(sqlx::FromRow)]
 struct PgDocumentRow {
@@ -106,6 +131,9 @@ struct PgDocumentRow {
     doctype_version: i32,
     data: Value,
     status: String,
+    workflow_state: Option<String>,
+    required_role: Option<String>,
+    workflow_rule_version: Option<i32>,
     version: i64,
     idempotency_key: Option<String>,
     created_by: String,
@@ -131,6 +159,9 @@ impl TryFrom<PgDocumentRow> for DocumentRecord {
             doctype_version,
             data: row.data,
             status: parse_state(&row.status)?,
+            workflow_state: row.workflow_state,
+            required_role: row.required_role,
+            workflow_rule_version: row.workflow_rule_version,
             version: row.version,
             idempotency_key: row.idempotency_key,
             created_by: row.created_by,
@@ -150,6 +181,7 @@ struct PgAuditRow {
     version: i64,
     actor_id: String,
     action: String,
+    comment: Option<String>,
     data_snapshot: Value,
     created_at: DateTime<Utc>,
 }
@@ -162,8 +194,40 @@ impl From<PgAuditRow> for AuditEntry {
             version: row.version,
             actor_id: row.actor_id,
             action: row.action,
+            comment: row.comment,
             data_snapshot: row.data_snapshot,
             created_at: row.created_at,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgOutboxRow {
+    tenant_id: Uuid,
+    id: Uuid,
+    document_id: Uuid,
+    app: String,
+    doctype: String,
+    version: i64,
+    event_type: String,
+    payload: Value,
+    created_at: DateTime<Utc>,
+    dispatched_at: Option<DateTime<Utc>>,
+}
+
+impl From<PgOutboxRow> for OutboxEvent {
+    fn from(row: PgOutboxRow) -> Self {
+        Self {
+            tenant_id: row.tenant_id,
+            id: row.id,
+            document_id: row.document_id,
+            app: row.app,
+            doctype: row.doctype,
+            version: row.version,
+            event_type: row.event_type,
+            payload: row.payload,
+            created_at: row.created_at,
+            dispatched_at: row.dispatched_at,
         }
     }
 }
@@ -269,13 +333,15 @@ impl PgDocumentStore {
         for_update: bool,
     ) -> Result<DocumentRecord> {
         let sql = if for_update {
-            "SELECT tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
-             FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4 FOR UPDATE"
+            format!(
+                "SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4 FOR UPDATE"
+            )
         } else {
-            "SELECT tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
-             FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4"
+            format!(
+                "SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4"
+            )
         };
-        let row: Option<PgDocumentRow> = sqlx::query_as(sql)
+        let row: Option<PgDocumentRow> = sqlx::query_as(&sql)
             .bind(tenant_id)
             .bind(app)
             .bind(doctype)
@@ -293,17 +359,19 @@ impl PgDocumentStore {
         doc: &DocumentRecord,
         actor_id: &str,
         action: &str,
+        comment: Option<&str>,
         event_type: &str,
     ) -> Result<()> {
         sqlx::query(
-            "INSERT INTO ovf.document_audit (tenant_id, document_id, version, actor_id, action, data_snapshot)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO ovf.document_audit (tenant_id, document_id, version, actor_id, action, comment, data_snapshot)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(doc.tenant_id)
         .bind(doc.id)
         .bind(doc.version)
         .bind(actor_id)
         .bind(action)
+        .bind(comment)
         .bind(&doc.data)
         .execute(&mut **tx)
         .await?;
@@ -317,6 +385,10 @@ impl PgDocumentStore {
             "doctype_version": doc.doctype_version,
             "version": doc.version,
             "status": doc.status,
+            "workflow_state": doc.workflow_state,
+            "required_role": doc.required_role,
+            "action": action,
+            "comment": comment,
             "actor_id": actor_id,
         });
         sqlx::query(
@@ -360,21 +432,21 @@ impl DocumentStore for PgDocumentStore {
         .fetch_one(&mut *tx)
         .await?;
 
-        let rows: Vec<PgDocumentRow> = sqlx::query_as(
-            "SELECT tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
-             FROM ovf.document
+        let sql = format!(
+            "SELECT {DOC_COLS} FROM ovf.document
              WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND ($4::text IS NULL OR status=$4)
              ORDER BY updated_at DESC, id DESC
-             LIMIT $5 OFFSET $6",
-        )
-        .bind(tenant_id)
-        .bind(app)
-        .bind(doctype)
-        .bind(status_filter)
-        .bind(i64::from(query.limit))
-        .bind(i64::from(query.offset))
-        .fetch_all(&mut *tx)
-        .await?;
+             LIMIT $5 OFFSET $6"
+        );
+        let rows: Vec<PgDocumentRow> = sqlx::query_as(&sql)
+            .bind(tenant_id)
+            .bind(app)
+            .bind(doctype)
+            .bind(status_filter)
+            .bind(i64::from(query.limit))
+            .bind(i64::from(query.offset))
+            .fetch_all(&mut *tx)
+            .await?;
 
         tx.commit().await?;
 
@@ -403,21 +475,21 @@ impl DocumentStore for PgDocumentStore {
             .map(str::trim)
             .filter(|q| !q.is_empty())
             .map(|q| format!("%{}%", q.replace('%', "\\%").replace('_', "\\_")));
-        let rows: Vec<PgDocumentRow> = sqlx::query_as(
-            "SELECT tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
-             FROM ovf.document
+        let sql = format!(
+            "SELECT {DOC_COLS} FROM ovf.document
              WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND status <> 'cancelled'
                AND ($4::text IS NULL OR coalesce(doc_no, '') ILIKE $4 ESCAPE '\\' OR data::text ILIKE $4 ESCAPE '\\')
              ORDER BY updated_at DESC, id DESC
-             LIMIT $5",
-        )
-        .bind(tenant_id)
-        .bind(app)
-        .bind(doctype)
-        .bind(pattern)
-        .bind(i64::from(limit))
-        .fetch_all(&mut *tx)
-        .await?;
+             LIMIT $5"
+        );
+        let rows: Vec<PgDocumentRow> = sqlx::query_as(&sql)
+            .bind(tenant_id)
+            .bind(app)
+            .bind(doctype)
+            .bind(pattern)
+            .bind(i64::from(limit))
+            .fetch_all(&mut *tx)
+            .await?;
         tx.commit().await?;
         rows.into_iter().map(DocumentRecord::try_from).collect()
     }
@@ -439,18 +511,18 @@ impl DocumentStore for PgDocumentStore {
         let mut tx = self.scoped(params.tenant_id).await?;
 
         if let Some(ref key) = params.idempotency_key {
-            let existing: Option<PgDocumentRow> = sqlx::query_as(
-                "SELECT tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
-                 FROM ovf.document
+            let sql = format!(
+                "SELECT {DOC_COLS} FROM ovf.document
                  WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4
-                 FOR UPDATE",
-            )
-            .bind(params.tenant_id)
-            .bind(&params.app)
-            .bind(&params.doctype)
-            .bind(key)
-            .fetch_optional(&mut *tx)
-            .await?;
+                 FOR UPDATE"
+            );
+            let existing: Option<PgDocumentRow> = sqlx::query_as(&sql)
+                .bind(params.tenant_id)
+                .bind(&params.app)
+                .bind(&params.doctype)
+                .bind(key)
+                .fetch_optional(&mut *tx)
+                .await?;
             if let Some(row) = existing {
                 let doc = DocumentRecord::try_from(row)?;
                 if doc.created_by == params.actor_id && doc.data == params.data {
@@ -472,23 +544,25 @@ impl DocumentStore for PgDocumentStore {
         let doctype_version = i32::try_from(params.doctype_version)
             .map_err(|_| EngineError::BadRequest("invalid doctype_version".into()))?;
 
-        let inserted: Option<PgDocumentRow> = sqlx::query_as(
-            "INSERT INTO ovf.document (tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft', 1, $8, $9, $9)
+        let insert_sql = format!(
+            "INSERT INTO ovf.document (tenant_id, id, doc_no, app, doctype, doctype_version, data, status, workflow_state, version, idempotency_key, created_by, updated_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft', $8, 1, $9, $10, $10)
              ON CONFLICT DO NOTHING
-             RETURNING tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
-        )
-        .bind(params.tenant_id)
-        .bind(new_id)
-        .bind(&doc_no)
-        .bind(&params.app)
-        .bind(&params.doctype)
-        .bind(doctype_version)
-        .bind(&params.data)
-        .bind(&params.idempotency_key)
-        .bind(&params.actor_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+             RETURNING {DOC_COLS}"
+        );
+        let inserted: Option<PgDocumentRow> = sqlx::query_as(&insert_sql)
+            .bind(params.tenant_id)
+            .bind(new_id)
+            .bind(&doc_no)
+            .bind(&params.app)
+            .bind(&params.doctype)
+            .bind(doctype_version)
+            .bind(&params.data)
+            .bind(&params.initial_workflow_state)
+            .bind(&params.idempotency_key)
+            .bind(&params.actor_id)
+            .fetch_optional(&mut *tx)
+            .await?;
 
         let doc = match inserted {
             Some(row) => {
@@ -507,6 +581,7 @@ impl DocumentStore for PgDocumentStore {
                     &doc,
                     &params.actor_id,
                     "create",
+                    None,
                     "document.created",
                 )
                 .await?;
@@ -516,17 +591,17 @@ impl DocumentStore for PgDocumentStore {
                 let Some(ref key) = params.idempotency_key else {
                     return Err(EngineError::Conflict("document insert conflict".into()));
                 };
-                let existing: PgDocumentRow = sqlx::query_as(
-                    "SELECT tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at
-                     FROM ovf.document
-                     WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4",
-                )
-                .bind(params.tenant_id)
-                .bind(&params.app)
-                .bind(&params.doctype)
-                .bind(key)
-                .fetch_one(&mut *tx)
-                .await?;
+                let existing_sql = format!(
+                    "SELECT {DOC_COLS} FROM ovf.document
+                     WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4"
+                );
+                let existing: PgDocumentRow = sqlx::query_as(&existing_sql)
+                    .bind(params.tenant_id)
+                    .bind(&params.app)
+                    .bind(&params.doctype)
+                    .bind(key)
+                    .fetch_one(&mut *tx)
+                    .await?;
                 let doc = DocumentRecord::try_from(existing)?;
                 if doc.created_by != params.actor_id || doc.data != params.data {
                     return Err(EngineError::Conflict(
@@ -558,6 +633,14 @@ impl DocumentStore for PgDocumentStore {
                 "submitted or cancelled documents cannot be edited".into(),
             ));
         }
+        if let Some(ref req_wf) = params.required_workflow_state {
+            if current.workflow_state.as_deref() != Some(req_wf.as_str()) {
+                return Err(EngineError::Conflict(format!(
+                    "document in workflow state '{}' cannot be edited directly; must be in '{req_wf}'",
+                    current.workflow_state.as_deref().unwrap_or("none")
+                )));
+            }
+        }
         if current.version != params.expected_version {
             return Err(EngineError::Conflict(format!(
                 "version conflict: expected {}, current {}",
@@ -584,21 +667,22 @@ impl DocumentStore for PgDocumentStore {
         )
         .await?;
 
-        let updated: PgDocumentRow = sqlx::query_as(
+        let sql = format!(
             "UPDATE ovf.document
              SET data=$5, doctype_version=$6, version=version+1, updated_by=$7, updated_at=now()
              WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
-             RETURNING tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
-        )
-        .bind(params.tenant_id)
-        .bind(&params.app)
-        .bind(&params.doctype)
-        .bind(params.id)
-        .bind(&params.data)
-        .bind(doctype_version)
-        .bind(&params.actor_id)
-        .fetch_one(&mut *tx)
-        .await?;
+             RETURNING {DOC_COLS}"
+        );
+        let updated: PgDocumentRow = sqlx::query_as(&sql)
+            .bind(params.tenant_id)
+            .bind(&params.app)
+            .bind(&params.doctype)
+            .bind(params.id)
+            .bind(&params.data)
+            .bind(doctype_version)
+            .bind(&params.actor_id)
+            .fetch_one(&mut *tx)
+            .await?;
 
         let doc = DocumentRecord::try_from(updated)?;
         Self::append_audit_and_outbox(
@@ -606,6 +690,7 @@ impl DocumentStore for PgDocumentStore {
             &doc,
             &params.actor_id,
             "update",
+            None,
             "document.updated",
         )
         .await?;
@@ -641,18 +726,22 @@ impl DocumentStore for PgDocumentStore {
 
         let (sql, action, event_type) = match params.target_state {
             DocumentState::Submitted => (
-                "UPDATE ovf.document
-                 SET status='submitted', version=version+1, updated_by=$5, updated_at=now(), submitted_at=now()
-                 WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
-                 RETURNING tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
+                format!(
+                    "UPDATE ovf.document
+                     SET status='submitted', version=version+1, updated_by=$5, updated_at=now(), submitted_at=now()
+                     WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
+                     RETURNING {DOC_COLS}"
+                ),
                 "submit",
                 "document.submitted",
             ),
             DocumentState::Cancelled => (
-                "UPDATE ovf.document
-                 SET status='cancelled', version=version+1, updated_by=$5, updated_at=now(), cancelled_at=now()
-                 WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
-                 RETURNING tenant_id, id, doc_no, app, doctype, doctype_version, data, status, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at",
+                format!(
+                    "UPDATE ovf.document
+                     SET status='cancelled', version=version+1, updated_by=$5, updated_at=now(), cancelled_at=now()
+                     WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
+                     RETURNING {DOC_COLS}"
+                ),
                 "cancel",
                 "document.cancelled",
             ),
@@ -663,7 +752,7 @@ impl DocumentStore for PgDocumentStore {
             }
         };
 
-        let updated: PgDocumentRow = sqlx::query_as(sql)
+        let updated: PgDocumentRow = sqlx::query_as(&sql)
             .bind(params.tenant_id)
             .bind(&params.app)
             .bind(&params.doctype)
@@ -681,7 +770,102 @@ impl DocumentStore for PgDocumentStore {
         }
 
         let doc = DocumentRecord::try_from(updated)?;
-        Self::append_audit_and_outbox(&mut tx, &doc, &params.actor_id, action, event_type).await?;
+        Self::append_audit_and_outbox(&mut tx, &doc, &params.actor_id, action, None, event_type)
+            .await?;
+        tx.commit().await?;
+        Ok(doc)
+    }
+
+    async fn workflow_transition(
+        &self,
+        params: WorkflowTransitionParams,
+    ) -> Result<DocumentRecord> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+        let current = Self::fetch_doc(
+            &mut tx,
+            params.tenant_id,
+            &params.app,
+            &params.doctype,
+            params.id,
+            true,
+        )
+        .await?;
+
+        if current.version != params.expected_version {
+            return Err(EngineError::Conflict(format!(
+                "version conflict: expected {}, current {}",
+                params.expected_version, current.version
+            )));
+        }
+        if current.workflow_state.as_deref() != Some(params.expected_workflow_state.as_str()) {
+            return Err(EngineError::Conflict(format!(
+                "workflow state changed concurrently: expected '{}', current '{}'",
+                params.expected_workflow_state,
+                current.workflow_state.as_deref().unwrap_or("none")
+            )));
+        }
+        if current.status != params.next_doc_status
+            && !current.status.can_transition_to(params.next_doc_status)
+        {
+            return Err(EngineError::Conflict(format!(
+                "illegal document status transition {:?} -> {:?}",
+                current.status, params.next_doc_status
+            )));
+        }
+
+        let set_submitted = current.status != DocumentState::Submitted
+            && params.next_doc_status == DocumentState::Submitted;
+        let set_cancelled = current.status != DocumentState::Cancelled
+            && params.next_doc_status == DocumentState::Cancelled;
+
+        let sql = format!(
+            "UPDATE ovf.document
+             SET status=$5,
+                 workflow_state=$6,
+                 required_role=$7,
+                 workflow_rule_version=$8,
+                 version=version+1,
+                 updated_by=$9,
+                 updated_at=now(),
+                 submitted_at = CASE WHEN $10 THEN now() ELSE submitted_at END,
+                 cancelled_at = CASE WHEN $11 THEN now() ELSE cancelled_at END
+             WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
+             RETURNING {DOC_COLS}"
+        );
+        let updated: PgDocumentRow = sqlx::query_as(&sql)
+            .bind(params.tenant_id)
+            .bind(&params.app)
+            .bind(&params.doctype)
+            .bind(params.id)
+            .bind(state_to_str(params.next_doc_status))
+            .bind(&params.next_workflow_state)
+            .bind(&params.next_required_role)
+            .bind(params.next_rule_version)
+            .bind(&params.actor_id)
+            .bind(set_submitted)
+            .bind(set_cancelled)
+            .fetch_one(&mut *tx)
+            .await?;
+
+        if set_cancelled {
+            sqlx::query("DELETE FROM ovf.document_unique WHERE tenant_id=$1 AND document_id=$2")
+                .bind(params.tenant_id)
+                .bind(params.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+
+        let doc = DocumentRecord::try_from(updated)?;
+        let audit_action = format!("workflow:{}", params.action);
+        Self::append_audit_and_outbox(
+            &mut tx,
+            &doc,
+            &params.actor_id,
+            &audit_action,
+            params.comment.as_deref(),
+            "document.workflow_transitioned",
+        )
+        .await?;
         tx.commit().await?;
         Ok(doc)
     }
@@ -697,7 +881,7 @@ impl DocumentStore for PgDocumentStore {
         let _ = Self::fetch_doc(&mut tx, tenant_id, app, doctype, id, false).await?;
 
         let rows: Vec<PgAuditRow> = sqlx::query_as(
-            "SELECT tenant_id, document_id, version, actor_id, action, data_snapshot, created_at
+            "SELECT tenant_id, document_id, version, actor_id, action, comment, data_snapshot, created_at
              FROM ovf.document_audit
              WHERE tenant_id=$1 AND document_id=$2
              ORDER BY version ASC",
@@ -709,6 +893,23 @@ impl DocumentStore for PgDocumentStore {
 
         tx.commit().await?;
         Ok(rows.into_iter().map(AuditEntry::from).collect())
+    }
+
+    async fn list_outbox(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<OutboxEvent>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgOutboxRow> = sqlx::query_as(
+            "SELECT tenant_id, id, document_id, app, doctype, version, event_type, payload, created_at, dispatched_at
+             FROM ovf.document_outbox
+             WHERE tenant_id=$1
+             ORDER BY created_at DESC, id DESC
+             LIMIT $2",
+        )
+        .bind(tenant_id)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(OutboxEvent::from).collect())
     }
 }
 
@@ -862,7 +1063,6 @@ impl DocumentStore for MemoryDocumentStore {
             }
         }
 
-        // Check unique constraints before allocating counter or mutating state
         for (field_name, field_value) in &params.unique_values {
             let ukey = (
                 params.tenant_id,
@@ -907,6 +1107,9 @@ impl DocumentStore for MemoryDocumentStore {
             doctype_version: params.doctype_version,
             data: params.data.clone(),
             status: DocumentState::Draft,
+            workflow_state: params.initial_workflow_state,
+            required_role: None,
+            workflow_rule_version: None,
             version: 1,
             idempotency_key: params.idempotency_key.clone(),
             created_by: params.actor_id.clone(),
@@ -952,6 +1155,7 @@ impl DocumentStore for MemoryDocumentStore {
                 version: 1,
                 actor_id: params.actor_id.clone(),
                 action: "create".into(),
+                comment: None,
                 data_snapshot: params.data,
                 created_at: now,
             });
@@ -971,6 +1175,7 @@ impl DocumentStore for MemoryDocumentStore {
                 "doctype": record.doctype,
                 "version": 1,
                 "status": "draft",
+                "workflow_state": record.workflow_state,
                 "actor_id": params.actor_id,
             }),
             created_at: now,
@@ -993,6 +1198,14 @@ impl DocumentStore for MemoryDocumentStore {
                 "submitted or cancelled documents cannot be edited".into(),
             ));
         }
+        if let Some(ref req_wf) = params.required_workflow_state {
+            if existing.workflow_state.as_deref() != Some(req_wf.as_str()) {
+                return Err(EngineError::Conflict(format!(
+                    "document in workflow state '{}' cannot be edited directly; must be in '{req_wf}'",
+                    existing.workflow_state.as_deref().unwrap_or("none")
+                )));
+            }
+        }
         if existing.version != params.expected_version {
             return Err(EngineError::Conflict(format!(
                 "version conflict: expected {}, current {}",
@@ -1000,7 +1213,6 @@ impl DocumentStore for MemoryDocumentStore {
             )));
         }
 
-        // Check unique conflicts against OTHER documents before mutating
         for (field_name, field_value) in &params.unique_values {
             let ukey = (
                 params.tenant_id,
@@ -1018,7 +1230,6 @@ impl DocumentStore for MemoryDocumentStore {
             }
         }
 
-        // Replace unique reservations for this document
         guard
             .uniques
             .retain(|(tid, _, _, _, _), doc_id| !(*tid == params.tenant_id && *doc_id == params.id));
@@ -1056,6 +1267,7 @@ impl DocumentStore for MemoryDocumentStore {
                 version: updated.version,
                 actor_id: params.actor_id.clone(),
                 action: "update".into(),
+                comment: None,
                 data_snapshot: params.data,
                 created_at: now,
             });
@@ -1141,6 +1353,7 @@ impl DocumentStore for MemoryDocumentStore {
                 version: updated.version,
                 actor_id: params.actor_id.clone(),
                 action: action.into(),
+                comment: None,
                 data_snapshot: updated.data.clone(),
                 created_at: now,
             });
@@ -1158,6 +1371,107 @@ impl DocumentStore for MemoryDocumentStore {
                 "doc_no": updated.doc_no,
                 "version": updated.version,
                 "status": state_to_str(updated.status),
+                "actor_id": params.actor_id,
+            }),
+            created_at: now,
+            dispatched_at: None,
+        });
+
+        Ok(updated)
+    }
+
+    async fn workflow_transition(
+        &self,
+        params: WorkflowTransitionParams,
+    ) -> Result<DocumentRecord> {
+        let mut guard = self.state.write().await;
+        let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
+            return Err(EngineError::NotFound);
+        };
+        if existing.app != params.app || existing.doctype != params.doctype {
+            return Err(EngineError::NotFound);
+        }
+        if existing.version != params.expected_version {
+            return Err(EngineError::Conflict(format!(
+                "version conflict: expected {}, current {}",
+                params.expected_version, existing.version
+            )));
+        }
+        if existing.workflow_state.as_deref() != Some(params.expected_workflow_state.as_str()) {
+            return Err(EngineError::Conflict(format!(
+                "workflow state changed concurrently: expected '{}', current '{}'",
+                params.expected_workflow_state,
+                existing.workflow_state.as_deref().unwrap_or("none")
+            )));
+        }
+        if existing.status != params.next_doc_status
+            && !existing.status.can_transition_to(params.next_doc_status)
+        {
+            return Err(EngineError::Conflict(format!(
+                "illegal document status transition {:?} -> {:?}",
+                existing.status, params.next_doc_status
+            )));
+        }
+
+        let now = Utc::now();
+        let mut updated = existing.clone();
+        if existing.status != DocumentState::Submitted
+            && params.next_doc_status == DocumentState::Submitted
+        {
+            updated.submitted_at = Some(now);
+        }
+        if existing.status != DocumentState::Cancelled
+            && params.next_doc_status == DocumentState::Cancelled
+        {
+            updated.cancelled_at = Some(now);
+            guard.uniques.retain(|(tid, _, _, _, _), doc_id| {
+                !(*tid == params.tenant_id && *doc_id == params.id)
+            });
+        }
+        updated.status = params.next_doc_status;
+        updated.workflow_state = Some(params.next_workflow_state);
+        updated.required_role = params.next_required_role;
+        updated.workflow_rule_version = params.next_rule_version;
+        updated.version += 1;
+        updated.updated_by = params.actor_id.clone();
+        updated.updated_at = now;
+
+        let audit_action = format!("workflow:{}", params.action);
+        guard
+            .docs
+            .insert((params.tenant_id, params.id), updated.clone());
+        guard
+            .audits
+            .entry((params.tenant_id, params.id))
+            .or_default()
+            .push(AuditEntry {
+                tenant_id: params.tenant_id,
+                document_id: params.id,
+                version: updated.version,
+                actor_id: params.actor_id.clone(),
+                action: audit_action.clone(),
+                comment: params.comment.clone(),
+                data_snapshot: updated.data.clone(),
+                created_at: now,
+            });
+        guard.outbox.push(OutboxEvent {
+            tenant_id: params.tenant_id,
+            id: Uuid::new_v4(),
+            document_id: params.id,
+            app: updated.app.clone(),
+            doctype: updated.doctype.clone(),
+            version: updated.version,
+            event_type: "document.workflow_transitioned".into(),
+            payload: json!({
+                "tenant_id": updated.tenant_id,
+                "document_id": updated.id,
+                "doc_no": updated.doc_no,
+                "version": updated.version,
+                "status": state_to_str(updated.status),
+                "workflow_state": updated.workflow_state,
+                "required_role": updated.required_role,
+                "action": audit_action,
+                "comment": params.comment,
                 "actor_id": params.actor_id,
             }),
             created_at: now,
@@ -1186,5 +1500,18 @@ impl DocumentStore for MemoryDocumentStore {
             .get(&(tenant_id, id))
             .cloned()
             .unwrap_or_default())
+    }
+
+    async fn list_outbox(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<OutboxEvent>> {
+        let guard = self.state.read().await;
+        let mut events: Vec<OutboxEvent> = guard
+            .outbox
+            .iter()
+            .filter(|e| e.tenant_id == tenant_id)
+            .cloned()
+            .collect();
+        events.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        events.truncate(usize::try_from(limit).unwrap_or(50));
+        Ok(events)
     }
 }

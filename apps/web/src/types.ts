@@ -28,6 +28,32 @@ export interface FieldMetadata {
   scale?: number;
 }
 
+export interface WorkflowStateSpec {
+  name: string;
+  label: string;
+  doc_status: DocumentState;
+  is_initial: boolean;
+  is_terminal: boolean;
+}
+
+export interface WorkflowTransitionSpec {
+  action: string;
+  label: string;
+  from_state: string;
+  to_state: string;
+  allowed_roles: string[];
+  forbid_creator: boolean;
+  enforce_required_role: boolean;
+  require_comment: boolean;
+}
+
+export interface WorkflowSpec {
+  version: number;
+  routing_rule?: string;
+  states: WorkflowStateSpec[];
+  transitions: WorkflowTransitionSpec[];
+}
+
 export interface DocTypeMetadata {
   name: string;
   label: string;
@@ -37,6 +63,7 @@ export interface DocTypeMetadata {
   is_child: boolean;
   naming_series?: string;
   title_field?: string;
+  workflow?: WorkflowSpec;
   fields: FieldMetadata[];
 }
 
@@ -78,6 +105,9 @@ export interface DocumentRecord {
   doctype_version: number;
   data: Record<string, unknown>;
   status: DocumentState;
+  workflow_state?: string;
+  required_role?: string;
+  workflow_rule_version?: number;
   version: number;
   idempotency_key?: string;
   created_by: string;
@@ -86,6 +116,15 @@ export interface DocumentRecord {
   updated_at: string;
   submitted_at?: string;
   cancelled_at?: string;
+}
+
+export interface AvailableAction {
+  action: string;
+  label: string;
+  to_state: string;
+  to_state_label: string;
+  target_doc_status: DocumentState;
+  require_comment: boolean;
 }
 
 export interface LinkOption {
@@ -108,6 +147,7 @@ export interface AuditEntry {
   version: number;
   actor_id: string;
   action: string;
+  comment?: string;
   data_snapshot: Record<string, unknown>;
   created_at: string;
 }

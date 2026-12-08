@@ -27,6 +27,6 @@ API: http://127.0.0.1:8080 ; Web: http://127.0.0.1:5173. Vite proxies /api. Both
 
 ## Architecture and contribution
 
-See [SPEC 001](specs/001-platform-architecture/spec.md), [SPEC 002](specs/002-rust-framework-core/spec.md), [SPEC 003](specs/003-doctype-document-engine/spec.md), [SPEC 004](specs/004-database-and-migrations/spec.md), [SPEC 005](specs/005-identity-and-permissions/spec.md), [SPEC 006](specs/006-universal-workbench/spec.md), [SPEC 007](specs/007-metadata-driven-ui/spec.md), [scope](specs/README.md), [AGENTS.md](AGENTS.md) and [upstream references](docs/upstream.md).
+See [SPEC 001](specs/001-platform-architecture/spec.md), [SPEC 002](specs/002-rust-framework-core/spec.md), [SPEC 003](specs/003-doctype-document-engine/spec.md), [SPEC 004](specs/004-database-and-migrations/spec.md), [SPEC 005](specs/005-identity-and-permissions/spec.md), [SPEC 006](specs/006-universal-workbench/spec.md), [SPEC 007](specs/007-metadata-driven-ui/spec.md), [SPEC 008](specs/008-workflow-and-automation/spec.md), [scope](specs/README.md), [AGENTS.md](AGENTS.md) and [upstream references](docs/upstream.md).
 
 Public repository; licensing decision pending. No third-party ERP source has been copied into this initial baseline. Public visibility does not itself grant an open-source license.

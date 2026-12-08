@@ -5,6 +5,7 @@ import { useWorkbench } from '../WorkbenchContext';
 import type { MetadataRegistry } from '../registries';
 import type {
   AuditEntry,
+  AvailableAction,
   DocumentRecord,
   DocumentState,
   FieldMetadata,
@@ -244,10 +245,13 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   } | null>(null);
   const [lastPayload, setLastPayload] = useState<Record<string, unknown> | null>(null);
 
-  // Audit trail state
+  // Audit trail & workflow actions state
   const [audits, setAudits] = useState<AuditEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditError, setAuditError] = useState('');
+  const [availableActions, setAvailableActions] = useState<AvailableAction[]>([]);
+  const [pendingCommentAction, setPendingCommentAction] = useState<AvailableAction | null>(null);
+  const [workflowComment, setWorkflowComment] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -335,6 +339,30 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     [app, name, authToken, canUseDocs]
   );
 
+  const fetchAvailableActions = useCallback(
+    async (recordId: string) => {
+      if (!canUseDocs || !doc?.workflow) {
+        setAvailableActions([]);
+        return;
+      }
+      try {
+        const res = await fetch(
+          `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(name)}/${encodeURIComponent(recordId)}/actions`,
+          { headers: { Authorization: `Bearer ${authToken}` } }
+        );
+        if (!res.ok) {
+          setAvailableActions([]);
+          return;
+        }
+        const items = (await res.json()) as AvailableAction[];
+        setAvailableActions(items);
+      } catch {
+        setAvailableActions([]);
+      }
+    },
+    [app, name, authToken, canUseDocs, doc?.workflow]
+  );
+
   useEffect(() => {
     if (canUseDocs && activeTab === 'list') {
       void fetchList();
@@ -346,6 +374,14 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       void fetchAudit(activeRecord.id);
     }
   }, [canUseDocs, activeTab, activeRecord, fetchAudit]);
+
+  useEffect(() => {
+    if (canUseDocs && activeRecord && doc?.workflow) {
+      void fetchAvailableActions(activeRecord.id);
+    } else {
+      setAvailableActions([]);
+    }
+  }, [canUseDocs, activeRecord, doc?.workflow, fetchAvailableActions]);
 
   const sections = useMemo(() => (doc ? groupFieldsBySection(doc.fields) : []), [doc]);
 
@@ -398,6 +434,9 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     setValidationErrors([]);
     setFeedback(null);
     setAudits([]);
+    setAvailableActions([]);
+    setPendingCommentAction(null);
+    setWorkflowComment('');
     setActiveTab('form');
   }
 
@@ -407,6 +446,8 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     setValues(recordToFormValues(doc, record, metadata));
     setValidationErrors([]);
     setFeedback(null);
+    setPendingCommentAction(null);
+    setWorkflowComment('');
     setActiveTab('form');
   }
 
@@ -550,6 +591,57 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     }
   }
 
+  async function handleWorkflowAction(action: AvailableAction, commentText?: string) {
+    if (!doc || !activeRecord || !canUseDocs || busy) return;
+    if (action.require_comment && (!commentText || !commentText.trim())) {
+      setPendingCommentAction(action);
+      setWorkflowComment('');
+      return;
+    }
+    setBusy(true);
+    setFeedback(null);
+    setValidationErrors([]);
+    try {
+      const res = await fetch(
+        `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/${encodeURIComponent(activeRecord.id)}/workflow`,
+        {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            expected_version: activeRecord.version,
+            action: action.action,
+            comment: commentText?.trim() || undefined,
+          }),
+        }
+      );
+      const body = await res.json();
+      if (res.status === 422 && Array.isArray(body.errors)) {
+        setValidationErrors(body.errors as ValidationError[]);
+        focusFirstValidationError(body.errors as ValidationError[]);
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(body.message || `Thao tác quy trình thất bại (HTTP ${res.status})`);
+      }
+      const updated = body as DocumentRecord;
+      setActiveRecord(updated);
+      setValues(recordToFormValues(doc, updated, metadata));
+      setPendingCommentAction(null);
+      setWorkflowComment('');
+      setFeedback({
+        type: 'success',
+        title: `Đã thực hiện: ${action.label}`,
+        text: `${updated.doc_no ? `${updated.doc_no} · ` : ''}quy trình: ${updated.workflow_state ?? updated.status}${updated.required_role ? ` (cần duyệt: ${updated.required_role})` : ''} · v${updated.version}.`,
+      });
+      void fetchList();
+      void fetchAvailableActions(updated.id);
+    } catch (err) {
+      setFeedback({ type: 'error', title: 'Chuyển quy trình thất bại', text: String(err) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="panel panel-center">
@@ -567,8 +659,18 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   }
 
   const headingId = `${baseId}-heading`;
-  const isFormLocked = Boolean(activeRecord && activeRecord.status !== 'draft');
+  const initialWorkflowState = doc.workflow?.states.find((s) => s.is_initial)?.name;
+  const isFormLocked = Boolean(
+    activeRecord &&
+      (activeRecord.status !== 'draft' ||
+        (initialWorkflowState && activeRecord.workflow_state !== initialWorkflowState))
+  );
   const showDocNoColumn = Boolean(doc.naming_series);
+  const showWorkflowColumn = Boolean(doc.workflow);
+  const workflowStateLabel = (stateName?: string) => {
+    if (!stateName) return '—';
+    return doc.workflow?.states.find((s) => s.name === stateName)?.label ?? stateName;
+  };
 
   return (
     <div className="panel">
@@ -676,6 +778,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                         </th>
                       ))}
                       <th scope="col">Trạng thái</th>
+                      {showWorkflowColumn && <th scope="col">Quy trình</th>}
                       <th scope="col">Phiên bản</th>
                       <th scope="col">Cập nhật</th>
                       <th scope="col">Thao tác</th>
@@ -685,7 +788,12 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                     {!listResult || listResult.items.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={listColumns.length + (showDocNoColumn ? 5 : 4)}
+                          colSpan={
+                            listColumns.length +
+                            4 +
+                            (showDocNoColumn ? 1 : 0) +
+                            (showWorkflowColumn ? 1 : 0)
+                          }
                           className="table-empty-cell"
                         >
                           Chưa có bản ghi nào. Nhấn &ldquo;+ Tạo {doc.label}&rdquo; để khởi tạo bản
@@ -717,6 +825,13 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                               {row.status}
                             </Tag>
                           </td>
+                          {showWorkflowColumn && (
+                            <td>
+                              <Tag color="arcoblue" size="small">
+                                {workflowStateLabel(row.workflow_state)}
+                              </Tag>
+                            </td>
+                          )}
                           <td>
                             <code>v{row.version}</code>
                           </td>
@@ -755,6 +870,19 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                   </Tag>
                 )}
                 <Tag color={statusTagColor(activeRecord.status)}>{activeRecord.status}</Tag>
+                {activeRecord.workflow_state && (
+                  <Tag color="arcoblue">
+                    Quy trình: {workflowStateLabel(activeRecord.workflow_state)}
+                  </Tag>
+                )}
+                {activeRecord.required_role && (
+                  <Tag color="gold">
+                    Cấp duyệt: {activeRecord.required_role}
+                    {activeRecord.workflow_rule_version
+                      ? ` (rule v${activeRecord.workflow_rule_version})`
+                      : ''}
+                  </Tag>
+                )}
                 <code>{activeRecord.id}</code>
                 <span className="mono-muted">
                   v{activeRecord.version} · tạo bởi {activeRecord.created_by} · cập nhật bởi{' '}
@@ -762,31 +890,86 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                 </span>
               </div>
               <div className="panel-actions">
-                {doc.is_submittable && activeRecord.status === 'draft' && (
-                  <Button
-                    size="small"
-                    type="primary"
-                    status="success"
-                    loading={busy}
-                    onClick={() => void handleLifecycle('submit')}
-                  >
-                    Submit chứng từ
-                  </Button>
-                )}
-                {doc.is_submittable && activeRecord.status === 'submitted' && (
-                  <Button
-                    size="small"
-                    status="danger"
-                    loading={busy}
-                    onClick={() => void handleLifecycle('cancel')}
-                  >
-                    Hủy (Cancel)
-                  </Button>
+                {doc.workflow ? (
+                  availableActions.map((act) => (
+                    <Button
+                      key={act.action}
+                      size="small"
+                      type={act.target_doc_status === 'submitted' ? 'primary' : 'secondary'}
+                      status={
+                        act.target_doc_status === 'cancelled' || act.action === 'reject'
+                          ? 'danger'
+                          : act.target_doc_status === 'submitted'
+                            ? 'success'
+                            : undefined
+                      }
+                      loading={busy}
+                      onClick={() => void handleWorkflowAction(act)}
+                    >
+                      {act.label}
+                    </Button>
+                  ))
+                ) : (
+                  <>
+                    {doc.is_submittable && activeRecord.status === 'draft' && (
+                      <Button
+                        size="small"
+                        type="primary"
+                        status="success"
+                        loading={busy}
+                        onClick={() => void handleLifecycle('submit')}
+                      >
+                        Submit chứng từ
+                      </Button>
+                    )}
+                    {doc.is_submittable && activeRecord.status === 'submitted' && (
+                      <Button
+                        size="small"
+                        status="danger"
+                        loading={busy}
+                        onClick={() => void handleLifecycle('cancel')}
+                      >
+                        Hủy (Cancel)
+                      </Button>
+                    )}
+                  </>
                 )}
                 <Button size="small" onClick={startNewDraft}>
                   Bản nháp mới
                 </Button>
               </div>
+              {pendingCommentAction && (
+                <div className="workflow-comment-bar">
+                  <label htmlFor={`${baseId}-wf-comment`} className="field-label">
+                    Ghi chú bắt buộc cho &ldquo;{pendingCommentAction.label}&rdquo;:
+                  </label>
+                  <input
+                    id={`${baseId}-wf-comment`}
+                    type="text"
+                    className="control control-inline workflow-comment-input"
+                    value={workflowComment}
+                    onChange={(ev) => setWorkflowComment(ev.target.value)}
+                    placeholder="Nhập lý do / ý kiến xử lý..."
+                  />
+                  <Button
+                    size="small"
+                    type="primary"
+                    loading={busy}
+                    onClick={() => void handleWorkflowAction(pendingCommentAction, workflowComment)}
+                  >
+                    Xác nhận {pendingCommentAction.label}
+                  </Button>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      setPendingCommentAction(null);
+                      setWorkflowComment('');
+                    }}
+                  >
+                    Đóng
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 
@@ -794,7 +977,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             <Alert
               type="warning"
               className="panel-alert"
-              content="Chứng từ đã chuyển khỏi trạng thái Draft nên không thể chỉnh sửa trực tiếp (SPEC 003)."
+              content="Chứng từ đang ở trạng thái khóa chỉnh sửa trực tiếp (đang chờ duyệt, đã phê duyệt hoặc đã hủy theo SPEC 003/008)."
             />
           )}
 
@@ -1162,6 +1345,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                       <th scope="col">Phiên bản</th>
                       <th scope="col">Hành động</th>
                       <th scope="col">Người thực hiện</th>
+                      <th scope="col">Ghi chú</th>
                       <th scope="col">Thời điểm</th>
                       <th scope="col">Snapshot</th>
                     </tr>
@@ -1178,6 +1362,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                         <td>
                           <code>{entry.actor_id}</code>
                         </td>
+                        <td>{entry.comment ?? '—'}</td>
                         <td className="mono-muted">
                           {new Date(entry.created_at).toLocaleString('vi-VN')}
                         </td>
@@ -1244,6 +1429,52 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
               </tbody>
             </table>
           </div>
+
+          {doc.workflow && (
+            <div className="workflow-meta-box">
+              <h3 className="panel-h2">
+                Quy trình phê duyệt (Workflow v{doc.workflow.version}
+                {doc.workflow.routing_rule ? ` · ZEN rule: ${doc.workflow.routing_rule}` : ''})
+              </h3>
+              <div className="schema-table-wrap">
+                <table className="schema-table">
+                  <caption>Danh sách chuyển trạng thái hợp lệ</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Hành động</th>
+                      <th scope="col">Từ trạng thái</th>
+                      <th scope="col">Tới trạng thái</th>
+                      <th scope="col">Vai trò được phép</th>
+                      <th scope="col">Ràng buộc</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {doc.workflow.transitions.map((tr) => {
+                      const flags: string[] = [];
+                      if (tr.forbid_creator) flags.push('cấm người tạo tự duyệt');
+                      if (tr.enforce_required_role) flags.push('theo cấp duyệt ZEN');
+                      if (tr.require_comment) flags.push('bắt buộc ghi chú');
+                      return (
+                        <tr key={`${tr.from_state}-${tr.action}`}>
+                          <td>
+                            <strong>{tr.label}</strong> (<code>{tr.action}</code>)
+                          </td>
+                          <td>
+                            <code>{tr.from_state}</code>
+                          </td>
+                          <td>
+                            <code>{tr.to_state}</code>
+                          </td>
+                          <td>{tr.allowed_roles.join(', ')}</td>
+                          <td>{flags.length > 0 ? flags.join(' · ') : '—'}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </Tabs.TabPane>
       </Tabs>
     </div>

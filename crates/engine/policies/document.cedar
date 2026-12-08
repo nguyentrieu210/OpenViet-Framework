@@ -4,7 +4,7 @@ when { context.actor_tenant != context.resource_tenant };
 permit(principal, action, resource)
 when {
   context.roles.contains("admin") &&
-  ["list", "read", "create", "update", "submit", "cancel", "audit"].contains(context.action_name)
+  ["list", "read", "create", "update", "submit", "cancel", "audit", "workflow", "outbox"].contains(context.action_name)
 };
 
 permit(principal, action, resource)
@@ -16,11 +16,11 @@ when {
 permit(principal, action, resource)
 when {
   context.roles.contains("editor") &&
-  ["list", "read", "create", "update", "audit"].contains(context.action_name)
+  ["list", "read", "create", "update", "audit", "workflow"].contains(context.action_name)
 };
 
 permit(principal, action, resource)
 when {
   context.roles.contains("approver") &&
-  ["list", "read", "submit", "cancel", "audit"].contains(context.action_name)
+  ["list", "read", "submit", "cancel", "audit", "workflow"].contains(context.action_name)
 };

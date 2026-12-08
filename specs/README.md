@@ -1,6 +1,6 @@
 # Specification map
 
-The initial scope is organized into the following specification domains. SPEC 001 is the initial normative architecture; SPEC 002–007 and 021 specify the active framework, document engine, database/RLS, identity/Cedar, workbench, metadata UI and P0 runtime baselines. Unlinked identifiers are reserved, not claims of implementation or completed specifications.
+The initial scope is organized into the following specification domains. SPEC 001 is the initial normative architecture; SPEC 002–008 and 021 specify the active framework, document engine, database/RLS, identity/Cedar, workbench, metadata UI, workflow/automation and P0 runtime baselines. Unlinked identifiers are reserved, not claims of implementation or completed specifications.
 
 | SPEC | Domain |
 | --- | --- |
@@ -11,7 +11,7 @@ The initial scope is organized into the following specification domains. SPEC 00
 | 005 | [Identity and permissions](005-identity-and-permissions/spec.md) |
 | 006 | [Universal workbench](006-universal-workbench/spec.md) |
 | 007 | [Metadata-driven UI](007-metadata-driven-ui/spec.md) |
-| 008 | Workflow and automation |
+| 008 | [Workflow and automation](008-workflow-and-automation/spec.md) |
 | 009 | Reporting and printing |
 | 010 | Accounting and finance |
 | 011 | Inventory and warehouse |

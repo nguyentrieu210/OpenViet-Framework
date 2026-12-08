@@ -19,6 +19,8 @@ pub enum Action {
     Submit,
     Cancel,
     Audit,
+    Workflow,
+    Outbox,
 }
 
 impl Action {
@@ -31,6 +33,8 @@ impl Action {
             Self::Submit => "submit",
             Self::Cancel => "cancel",
             Self::Audit => "audit",
+            Self::Workflow => "workflow",
+            Self::Outbox => "outbox",
         }
     }
 }

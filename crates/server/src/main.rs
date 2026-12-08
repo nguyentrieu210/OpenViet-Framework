@@ -330,6 +330,66 @@ async fn cancel_doc(
     Ok(Json(record))
 }
 
+#[derive(Debug, Deserialize)]
+struct WorkflowActionRequest {
+    expected_version: i64,
+    action: String,
+    comment: Option<String>,
+}
+
+async fn available_actions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+) -> Result<Json<Vec<ovf_engine::AvailableAction>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers)?;
+    let actions = runtime
+        .service
+        .available_actions(&actor, &app, &doctype, id)
+        .await?;
+    Ok(Json(actions))
+}
+
+async fn execute_workflow(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+    Json(body): Json<WorkflowActionRequest>,
+) -> Result<Json<ovf_engine::DocumentRecord>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers)?;
+    let record = runtime
+        .service
+        .execute_workflow(
+            &actor,
+            &app,
+            &doctype,
+            id,
+            body.expected_version,
+            &body.action,
+            body.comment,
+        )
+        .await?;
+    Ok(Json(record))
+}
+
+#[derive(Debug, Deserialize)]
+struct OutboxParams {
+    limit: Option<u32>,
+}
+
+async fn list_outbox(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<OutboxParams>,
+) -> Result<Json<Vec<ovf_engine::OutboxEvent>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers)?;
+    let events = runtime.service.list_outbox(&actor, params.limit).await?;
+    Ok(Json(events))
+}
+
 async fn audit_doc(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -382,7 +442,13 @@ pub fn build_router(state: AppState) -> Router {
             "/api/docs/{app}/{doctype}/{id}/cancel",
             post(cancel_doc).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
+        .route("/api/docs/{app}/{doctype}/{id}/actions", get(available_actions))
+        .route(
+            "/api/docs/{app}/{doctype}/{id}/workflow",
+            post(execute_workflow).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
         .route("/api/docs/{app}/{doctype}/{id}/audit", get(audit_doc))
+        .route("/api/outbox", get(list_outbox))
         .with_state(state)
 }
 
@@ -780,6 +846,7 @@ mod tests {
         assert_eq!(res.status(), StatusCode::CREATED);
 
         let res = app
+            .clone()
             .oneshot(
                 Request::get("/api/docs/demo/Department/lookup?q=ENG")
                     .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
@@ -793,5 +860,103 @@ mod tests {
         assert_eq!(options.as_array().unwrap().len(), 1);
         assert_eq!(options[0]["value"], "ENG");
         assert_eq!(options[0]["label"], "ENG — Kỹ thuật");
+
+        // Workflow HTTP flow: create claim -> request_approval (ZEN routes to approver) -> approve -> outbox
+        let wf_claim = json!({
+            "data": {
+                "requester": "EMP-0001",
+                "claim_date": "2026-12-08",
+                "category": "travel",
+                "amount_vnd": "4000000",
+                "currency": "VND",
+                "items": [
+                    {"expense_type": "travel", "description": "Khách sạn", "qty": 2, "amount_vnd": "4000000"}
+                ],
+                "justification": "Công tác Đà Nẵng"
+            }
+        });
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/docs/demo/ExpenseClaim")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(wf_claim.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let wf_doc = json_body(res).await;
+        let wf_id = wf_doc["id"].as_str().unwrap().to_string();
+        assert_eq!(wf_doc["workflow_state"], "draft");
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/docs/demo/ExpenseClaim/{wf_id}/workflow"))
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"expected_version": 1, "action": "request_approval"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let pending = json_body(res).await;
+        assert_eq!(pending["workflow_state"], "pending_approval");
+        assert_eq!(pending["required_role"], "approver");
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/docs/demo/ExpenseClaim/{wf_id}/actions"))
+                    .header(header::AUTHORIZATION, format!("Bearer {approver_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let actions = json_body(res).await;
+        assert_eq!(actions.as_array().unwrap().len(), 2);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/docs/demo/ExpenseClaim/{wf_id}/workflow"))
+                    .header(header::AUTHORIZATION, format!("Bearer {approver_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"expected_version": 2, "action": "approve", "comment": "Đã kiểm tra hóa đơn"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let approved = json_body(res).await;
+        assert_eq!(approved["workflow_state"], "approved");
+        assert_eq!(approved["status"], "submitted");
+
+        // Outbox denied for editor -> 403
+        let res = app
+            .oneshot(
+                Request::get("/api/outbox")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
     }
 }

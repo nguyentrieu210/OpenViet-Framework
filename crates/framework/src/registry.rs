@@ -76,9 +76,16 @@ impl AppRegistry {
                     doc.name
                 ));
             }
+            if doc.is_child && doc.workflow.is_some() {
+                return Err(format!("child DocType cannot declare workflow: {}", doc.name));
+            }
             if let Some(series) = &doc.naming_series {
                 parse_naming_series(series)
                     .map_err(|e| format!("DocType {} naming_series: {e}", doc.name))?;
+            }
+            if let Some(wf) = &doc.workflow {
+                wf.validate(doc.is_submittable)
+                    .map_err(|e| format!("DocType {} workflow: {e}", doc.name))?;
             }
         }
 
