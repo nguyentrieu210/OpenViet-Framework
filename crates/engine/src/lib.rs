@@ -37,14 +37,18 @@ mod tests {
     use std::sync::Arc;
     use uuid::Uuid;
 
-    fn test_service() -> (DocumentService, Arc<MemoryDocumentStore>) {
+    fn demo_registry() -> Arc<AppRegistry> {
         let mut registry = AppRegistry::default();
         let manifest: AppManifest =
             serde_json::from_str(include_str!("../../../examples/demo-app/app.json")).unwrap();
         registry.register(manifest).unwrap();
+        Arc::new(registry)
+    }
+
+    fn test_service() -> (DocumentService, Arc<MemoryDocumentStore>) {
         let store = Arc::new(MemoryDocumentStore::new());
         let service = DocumentService::new(
-            Arc::new(registry),
+            demo_registry(),
             Arc::new(CedarAuthorizer::new().unwrap()),
             store.clone(),
         );

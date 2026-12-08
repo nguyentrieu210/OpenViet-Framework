@@ -2738,7 +2738,7 @@ impl DocumentStore for MemoryDocumentStore {
         let guard = self.state.read().await;
         let mut pairs: Vec<(Uuid, DateTime<Utc>)> =
             guard.tenant_index.iter().map(|(&id, &ts)| (id, ts)).collect();
-        pairs.sort_by(|a, b| b.1.cmp(&a.1));
+        pairs.sort_by_key(|a| std::cmp::Reverse(a.1));
         Ok(pairs.into_iter().map(|(id, _)| id).collect())
     }
 
