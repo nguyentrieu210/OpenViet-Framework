@@ -810,25 +810,30 @@ mod tests {
             .await
             .unwrap();
 
-        // Hide `category_name` from viewer (which is `title_field` for Category)
-        service
-            .upsert_permission(
-                &admin,
-                UpsertPermissionInput {
-                    app: "demo".into(),
-                    doctype: "Category".into(),
-                    role: "viewer".into(),
-                    allow_read: true,
-                    allow_create: false,
-                    allow_update: false,
-                    allow_submit: false,
-                    allow_cancel: false,
-                    hidden_fields: vec!["category_name".into()],
-                    readonly_fields: vec![],
-                },
-            )
-            .await
-            .unwrap();
+        let approver =
+            Principal::from_verified(tenant, "approver".into(), [Role::Approver]).unwrap();
+
+        // Hide `category_name` from viewer (for lookup) and approver (for audit)
+        for role_name in ["viewer", "approver"] {
+            service
+                .upsert_permission(
+                    &admin,
+                    UpsertPermissionInput {
+                        app: "demo".into(),
+                        doctype: "Category".into(),
+                        role: role_name.into(),
+                        allow_read: true,
+                        allow_create: false,
+                        allow_update: false,
+                        allow_submit: false,
+                        allow_cancel: false,
+                        hidden_fields: vec!["category_name".into()],
+                        readonly_fields: vec![],
+                    },
+                )
+                .await
+                .unwrap();
+        }
 
         let options = service
             .lookup(&viewer, "demo", "Category", Some("SEC"), Some(10))
@@ -838,37 +843,39 @@ mod tests {
         assert!(!options[0].label.contains("TopSecretName"));
 
         let audit_entries = service
-            .audit(&viewer, "demo", "Category", cat.id)
+            .audit(&approver, "demo", "Category", cat.id)
             .await
             .unwrap();
         assert_eq!(audit_entries.len(), 1);
         assert!(audit_entries[0].data_snapshot.get("category_name").is_none());
 
-        // Now revoke read permission entirely for viewer
-        service
-            .upsert_permission(
-                &admin,
-                UpsertPermissionInput {
-                    app: "demo".into(),
-                    doctype: "Category".into(),
-                    role: "viewer".into(),
-                    allow_read: false,
-                    allow_create: false,
-                    allow_update: false,
-                    allow_submit: false,
-                    allow_cancel: false,
-                    hidden_fields: vec![],
-                    readonly_fields: vec![],
-                },
-            )
-            .await
-            .unwrap();
+        // Now revoke read permission entirely for viewer & approver
+        for role_name in ["viewer", "approver"] {
+            service
+                .upsert_permission(
+                    &admin,
+                    UpsertPermissionInput {
+                        app: "demo".into(),
+                        doctype: "Category".into(),
+                        role: role_name.into(),
+                        allow_read: false,
+                        allow_create: false,
+                        allow_update: false,
+                        allow_submit: false,
+                        allow_cancel: false,
+                        hidden_fields: vec![],
+                        readonly_fields: vec![],
+                    },
+                )
+                .await
+                .unwrap();
+        }
         assert!(matches!(
             service.lookup(&viewer, "demo", "Category", None, Some(10)).await,
             Err(EngineError::Denied)
         ));
         assert!(matches!(
-            service.audit(&viewer, "demo", "Category", cat.id).await,
+            service.audit(&approver, "demo", "Category", cat.id).await,
             Err(EngineError::Denied)
         ));
         assert!(matches!(
