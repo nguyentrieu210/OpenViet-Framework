@@ -1254,7 +1254,7 @@ mod tests {
 
     #[tokio::test]
     async fn v12_identity_apps_and_backup_http_endpoints() {
-        let (app, verifier) = test_app_with_docs();
+        let (app, verifier) = authenticated_app();
         let tenant = Uuid::new_v4();
         let admin_token = verifier
             .issue_token(
