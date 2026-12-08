@@ -7,8 +7,8 @@ pub mod service;
 pub mod store;
 
 pub use auth::{
-    Hs256JwtVerifier, Principal, Role, TokenVerifier, DEFAULT_AUDIENCE, DEFAULT_ISSUER,
-    MIN_SECRET_BYTES,
+    Hs256JwtVerifier, OidcJwksVerifier, Principal, Role, TokenVerifier, DEFAULT_AUDIENCE,
+    DEFAULT_ISSUER, MIN_SECRET_BYTES,
 };
 pub use authz::{Action, CedarAuthorizer};
 pub use error::{EngineError, Result};

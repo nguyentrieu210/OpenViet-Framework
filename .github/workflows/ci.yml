@@ -50,10 +50,13 @@ jobs:
         run: |
           psql -h 127.0.0.1 -U postgres -d openviet_framework -c "CREATE ROLE ovf_app LOGIN PASSWORD 'ci_app_password' NOSUPERUSER NOBYPASSRLS;"
           psql -h 127.0.0.1 -U postgres -d openviet_framework -c "GRANT CREATE ON DATABASE openviet_framework TO ovf_app;"
-      - name: Run PostgreSQL RLS integration test
+          psql -h 127.0.0.1 -U postgres -d openviet_framework -c "GRANT USAGE, CREATE ON SCHEMA public TO ovf_app;"
+      - name: Run PostgreSQL RLS integration tests
         env:
           DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/openviet_framework
-        run: cargo test -p ovf-engine --test postgres_rls -- --ignored
+        run: |
+          cargo test -p ovf-engine --test postgres_rls -- --ignored
+          cargo test -p ovf-accounting --test postgres_rls -- --ignored
 
   web:
     name: Web Typecheck & Build

@@ -6,6 +6,7 @@ import {
   type DockviewReadyEvent,
 } from 'dockview-react';
 import { WorkbenchContext } from './WorkbenchContext';
+import { AccountingPanel } from './components/AccountingPanel';
 import { CommandPalette } from './components/CommandPalette';
 import { DocTypePanel } from './components/DocTypePanel';
 import { OutboxPanel } from './components/OutboxPanel';
@@ -23,13 +24,14 @@ import type { AppManifest, HealthInfo, PrincipalInfo, RegisteredDocType } from '
 const WORKSPACE_ID = 'default';
 const USER_ID = 'dev-local';
 const SESSION_TOKEN_KEY = 'ovf:session:token';
-const KNOWN_COMPONENTS = new Set(['overview', 'doctype', 'outbox']);
+const KNOWN_COMPONENTS = new Set(['overview', 'doctype', 'outbox', 'accounting']);
 
 // Module-level stable component map prevents Dockview from remounting panels on parent re-renders.
 const PANEL_COMPONENTS = {
   overview: OverviewPanel,
   doctype: DocTypePanel,
   outbox: OutboxPanel,
+  accounting: AccountingPanel,
 };
 
 function readStoredToken(): string {
@@ -124,6 +126,23 @@ export function App() {
       });
     }
     setActivePanelId('overview');
+    setMobileNavOpen(false);
+  }, []);
+
+  const openAccounting = useCallback(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    const existing = dock.getPanel('accounting');
+    if (existing) {
+      existing.api.setActive();
+    } else {
+      dock.addPanel({
+        id: 'accounting',
+        title: 'Kế toán & Sổ cái',
+        component: 'accounting',
+      });
+    }
+    setActivePanelId('accounting');
     setMobileNavOpen(false);
   }, []);
 
@@ -240,6 +259,14 @@ export function App() {
       });
     }
     reg.register({
+      id: 'module:accounting',
+      title: 'Kế toán & Sổ cái (SPEC 009/010)',
+      subtitle: 'Hệ thống tài khoản, bút toán kép, đảo sổ và bảng cân đối phát sinh',
+      group: 'Phân hệ chuyên sâu',
+      keywords: ['accounting', 'ke toan', 'so cai', 'journal', 'trial balance', 'gl'],
+      run: openAccounting,
+    });
+    reg.register({
       id: 'workbench:outbox',
       title: 'Outbox Events Inspector',
       subtitle: 'Xem các sự kiện transactional outbox của tenant (yêu cầu admin)',
@@ -264,7 +291,7 @@ export function App() {
       run: resetLayout,
     });
     return reg;
-  }, [apps, doctypes, openDocType, openOutbox, openOverview, resetLayout]);
+  }, [apps, doctypes, openAccounting, openDocType, openOutbox, openOverview, resetLayout]);
 
   // Global Ctrl+K / Cmd+K shortcut for command palette
   useEffect(() => {
@@ -286,6 +313,10 @@ export function App() {
     }
     if (activePanelId === 'outbox') {
       document.title = 'Outbox Events | OpenVietFramework';
+      return;
+    }
+    if (activePanelId === 'accounting') {
+      document.title = 'Kế toán & Sổ cái | OpenVietFramework';
       return;
     }
     const parts = activePanelId.split(':');
@@ -471,6 +502,15 @@ export function App() {
                 onClick={() => commands.execute('nav:overview')}
               >
                 Tổng quan
+              </button>
+              <button
+                type="button"
+                className={activePanelId === 'accounting' ? 'nav-btn is-active' : 'nav-btn'}
+                aria-current={activePanelId === 'accounting' ? 'page' : undefined}
+                onClick={() => commands.execute('module:accounting')}
+              >
+                <span className="nav-btn-label">Kế toán & Sổ cái</span>
+                <span className="nav-badge">GL</span>
               </button>
               <button
                 type="button"

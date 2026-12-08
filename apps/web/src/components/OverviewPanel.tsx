@@ -1,13 +1,24 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Button, Tag, Typography } from '@arco-design/web-react';
 import { useWorkbench } from '../WorkbenchContext';
 import { panelIdForDocType } from '../registries';
+import type { PluginManifestInfo } from '../types';
 
 export function OverviewPanel() {
   const { metadata, commands, health, principal, openPalette, openSessionDialog } = useWorkbench();
+  const [plugins, setPlugins] = useState<PluginManifestInfo[]>([]);
   const apps = metadata.getApps();
   const doctypes = metadata.getDocTypes();
   const standaloneDocTypes = doctypes.filter((d) => !d.is_child);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/plugins', { signal: controller.signal })
+      .then((r) => (r.ok ? (r.json() as Promise<PluginManifestInfo[]>) : []))
+      .then((list) => setPlugins(list))
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   return (
     <div className="panel">
@@ -59,9 +70,11 @@ export function OverviewPanel() {
           </strong>
         </div>
         <div className="metric-card">
-          <span className="metric-label">Document Engine</span>
+          <span className="metric-label">Xác thực / Lưu trữ</span>
           <strong className="metric-value">
-            {health ? health.storage_backend.toUpperCase() : '...'}
+            {health
+              ? `${(health.auth_mode ?? 'disabled').toUpperCase()} · ${health.storage_backend.toUpperCase()}`
+              : '...'}
           </strong>
         </div>
         <div className="metric-card">
@@ -121,6 +134,39 @@ export function OverviewPanel() {
           </section>
         );
       })}
+
+      {plugins.length > 0 && (
+        <section className="app-section">
+          <div className="app-section-head">
+            <h2 className="panel-h2">
+              Wasmtime Plugins <span className="mono-muted">(SPEC 019 sandbox)</span>
+            </h2>
+          </div>
+          <div className="doctype-grid">
+            {plugins.map((p) => (
+              <article key={p.id} className="doctype-card">
+                <div className="doctype-card-top">
+                  <div>
+                    <h3 className="doctype-card-title">{p.label}</h3>
+                    <div className="mono-muted">
+                      {p.id} · v{p.version}
+                    </div>
+                  </div>
+                  <Tag color="purple" size="small">
+                    Wasm
+                  </Tag>
+                </div>
+                {p.description && <p className="doctype-card-desc">{p.description}</p>}
+                <div className="doctype-card-footer">
+                  <span className="mono-muted">
+                    caps: {p.capabilities.join(', ')}
+                  </span>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

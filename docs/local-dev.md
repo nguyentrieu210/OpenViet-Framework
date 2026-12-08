@@ -40,6 +40,7 @@ Create a non-superuser `NOBYPASSRLS` login role (`PgDocumentStore::connect` reje
 ```sql
 CREATE ROLE ovf_app LOGIN PASSWORD '<local-app-password>' NOSUPERUSER NOBYPASSRLS;
 GRANT CREATE ON DATABASE openviet_framework TO ovf_app;
+GRANT USAGE, CREATE ON SCHEMA public TO ovf_app;
 ```
 
 Run migrations and start the server:
@@ -50,5 +51,19 @@ export OVF_AUTH_SECRET="replace-with-a-local-random-32-byte-secret"
 
 cargo run -p ovf-engine --bin ovf-cli -- migrate
 cargo test -p ovf-engine --test postgres_rls -- --ignored
+cargo test -p ovf-accounting --test postgres_rls -- --ignored
+cargo run -p ovf-server
+```
+
+## 4. Production OIDC (Rauthy RS256 JWKS)
+
+Set the OIDC provider JWKS URL, issuer, and audience to enable asymmetric RS256 verification instead of HS256 dev tokens:
+
+```sh
+export OVF_OIDC_JWKS_URL="https://auth.example.com/auth/v1/oidc/certs"
+export OVF_OIDC_ISSUER="https://auth.example.com/auth/v1"
+export OVF_OIDC_AUDIENCE="ovf-api"
+export DATABASE_URL="postgres://ovf_app:<password>@127.0.0.1:55432/openviet_framework"
+
 cargo run -p ovf-server
 ```

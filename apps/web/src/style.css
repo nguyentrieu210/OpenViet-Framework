@@ -857,6 +857,29 @@ textarea.control {
   border-top: 1px solid var(--border-subtle);
 }
 
+.inline-create-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block-end: 14px;
+}
+
+@media print {
+  .topbar,
+  .sidebar,
+  .statusbar,
+  .no-print,
+  .dv-tabs-and-actions-container {
+    display: none !important;
+  }
+
+  .panel {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+}
+
 .statusbar {
   min-height: 24px;
   padding: 3px 14px;

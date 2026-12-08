@@ -9,10 +9,10 @@ OpenVietFramework separates identity verification from business authorization. A
 - Document endpoints require `Authorization: Bearer <token>`.
 - `Principal` carries server-verified `tenant_id` (UUID), `user_id` (1..=200 chars), and `roles` (`viewer`, `editor`, `approver`, `admin`).
 - Tenant ID, actor ID, and roles are never accepted from untrusted request bodies or arbitrary headers.
-- `TokenVerifier` defines the verification contract:
-  - The baseline `Hs256JwtVerifier` validates RFC 7519 HS256 JWT signatures using constant-time comparison against a server-configured secret (`OVF_AUTH_SECRET`, minimum 32 bytes), verifying `iss`, `aud`, `exp`, `sub`, `tenant_id`, and `roles`.
-  - Production deployments plug an OIDC/JWKS verifier (such as Rauthy) into the same `TokenVerifier` boundary without changing authorization or engine logic.
-- Missing, malformed, expired, or invalid tokens return `401 Unauthorized`.
+- `TokenVerifier` defines the asynchronous verification contract:
+  - **Production OIDC (`OidcJwksVerifier`)**: verifies asymmetric RFC 7519 `RS256` (RSASSA-PKCS1-v1_5 + SHA-256) JWT signatures against an OIDC provider's JWKS endpoint (such as Rauthy `OVF_OIDC_JWKS_URL`), matching `kid`, caching parsed RSA public keys with TTL and rate-limited refresh on unknown `kid`, verifying `iss`, `aud` (string or array), `exp`, `nbf`, `sub`, `tenant_id`, and `roles` (or mapped `groups`).
+  - **Development HS256 (`Hs256JwtVerifier`)**: validates `HS256` JWT signatures using constant-time comparison against `OVF_AUTH_SECRET` (minimum 32 bytes) when OIDC JWKS is not configured.
+- Missing, malformed, expired, not-yet-valid, or invalid tokens return `401 Unauthorized`.
 
 ## Authorization (Cedar Policy)
 
