@@ -11,7 +11,7 @@ use crate::model::{
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Utc};
 use ovf_core::{render_naming_series, DocType, DocumentState};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::RwLock;
 use uuid::Uuid;

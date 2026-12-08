@@ -28,7 +28,7 @@ corepack pnpm install
 corepack pnpm dev
 ```
 
-API: http://127.0.0.1:8080 ; Web: http://127.0.0.1:5173. Vite proxies `/api`. See [Local development](docs/local-dev.md) for PostgreSQL RLS and OIDC setup, and [Production deployment](docs/production-deploy.md) for Docker Compose (Postgres 17 + MinIO S3 + Valkey + Caddy + optional Rauthy OIDC).
+API: http://127.0.0.1:8080 ; Web: http://127.0.0.1:5173. Vite proxies `/api`. See [Local development](docs/local-dev.md) for PostgreSQL RLS and OIDC setup, [Production deployment](docs/production-deploy.md) for Docker Compose (Postgres 17 + MinIO S3 + Valkey + Caddy + optional Rauthy OIDC), and [Operations & Backup/Restore](docs/operations.md) for production guardrails, backup/restore, and load testing.
 
 ## Architecture and specifications
 
