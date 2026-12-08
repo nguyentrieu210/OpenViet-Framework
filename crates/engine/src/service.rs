@@ -24,7 +24,7 @@ use ovf_core::{
 };
 use chrono::Utc;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
@@ -154,15 +154,108 @@ fn hidden_fields_for_actor(
     Ok(hidden)
 }
 
-fn mask_record_fields(record: &mut DocumentRecord, hidden: &BTreeSet<String>) {
+fn mask_value_fields(val: &mut Value, hidden: &BTreeSet<String>) {
     if hidden.is_empty() {
         return;
     }
-    if let Some(obj) = record.data.as_object_mut() {
+    if let Some(obj) = val.as_object_mut() {
         for field in hidden {
             obj.remove(field);
         }
     }
+}
+
+fn mask_record_fields(record: &mut DocumentRecord, hidden: &BTreeSet<String>) {
+    mask_value_fields(&mut record.data, hidden);
+}
+
+/// P0-06: Fill missing fields with their schema default so legacy documents remain readable/editable
+/// after non-breaking schema evolutions.
+fn apply_schema_defaults(doc: &DocType, data: &mut Value) {
+    let Some(obj) = data.as_object_mut() else {
+        return;
+    };
+    for field in &doc.fields {
+        if let Some(ref default_val) = field.default {
+            if !obj.contains_key(&field.name) {
+                obj.insert(field.name.clone(), default_val.clone());
+            }
+        }
+    }
+}
+
+/// P0-06: Prevent breaking schema mutations when documents already exist for a custom DocType.
+fn enforce_schema_compatibility(old: &DocType, new: &DocType) -> Result<()> {
+    let old_map: BTreeMap<&str, &ovf_core::Field> =
+        old.fields.iter().map(|f| (f.name.as_str(), f)).collect();
+    let new_map: BTreeMap<&str, &ovf_core::Field> =
+        new.fields.iter().map(|f| (f.name.as_str(), f)).collect();
+
+    for (&name, &old_f) in &old_map {
+        let Some(&new_f) = new_map.get(name) else {
+            return Err(EngineError::Conflict(format!(
+                "cannot remove field '{name}' while documents exist"
+            )));
+        };
+        if new_f.field_type != old_f.field_type {
+            return Err(EngineError::Conflict(format!(
+                "cannot change field_type of '{name}' while documents exist"
+            )));
+        }
+        if !old_f.required && new_f.required && new_f.default.is_none() {
+            return Err(EngineError::Conflict(format!(
+                "making field '{name}' required requires a default value while documents exist"
+            )));
+        }
+    }
+    for (&name, &new_f) in &new_map {
+        if !old_map.contains_key(name) && new_f.required && new_f.default.is_none() {
+            return Err(EngineError::Conflict(format!(
+                "adding required field '{name}' requires a default value while documents exist"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// P1-03: Enforce metadata `field.read_only` on the backend for non-admin actors.
+fn enforce_readonly_fields(
+    actor: &Principal,
+    doc: &DocType,
+    existing_data: Option<&Value>,
+    new_data: &Value,
+) -> Result<()> {
+    if actor.role_names().contains(&"admin") {
+        return Ok(());
+    }
+    let Some(new_obj) = new_data.as_object() else {
+        return Ok(());
+    };
+    match existing_data.and_then(|v| v.as_object()) {
+        None => {
+            for field in &doc.fields {
+                if !field.read_only {
+                    continue;
+                }
+                if let Some(val) = new_obj.get(&field.name) {
+                    if !val.is_null() && field.default.as_ref() != Some(val) {
+                        return Err(EngineError::Denied);
+                    }
+                }
+            }
+        }
+        Some(old_obj) => {
+            for field in &doc.fields {
+                if !field.read_only {
+                    continue;
+                }
+                if new_obj.get(&field.name) != old_obj.get(&field.name) {
+                    return Err(EngineError::Denied);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn enforce_action_and_field_write_rules(
@@ -237,6 +330,7 @@ pub struct DocumentService {
     webhook_sender: Arc<dyn WebhookSender>,
     events_tx: broadcast::Sender<RealtimeEvent>,
     active_tenants: RwLock<BTreeSet<Uuid>>,
+    outbox_retry_delay_secs: i32,
 }
 
 impl DocumentService {
@@ -258,15 +352,32 @@ impl DocumentService {
             webhook_sender: sender,
             events_tx,
             active_tenants: RwLock::new(BTreeSet::new()),
+            outbox_retry_delay_secs: 15,
         }
+    }
+
+    pub fn with_outbox_retry_delay_secs(mut self, secs: i32) -> Self {
+        self.outbox_retry_delay_secs = secs.max(0);
+        self
     }
 
     pub async fn track_tenant(&self, tenant_id: Uuid) {
         self.active_tenants.write().await.insert(tenant_id);
+        let _ = self.store.record_tenant(tenant_id).await;
     }
 
     pub async fn tracked_tenants(&self) -> Vec<Uuid> {
         self.active_tenants.read().await.iter().copied().collect()
+    }
+
+    /// P1-01: Combines in-memory active tenants with the durable `ovf.tenant_index` table so
+    /// outbox workers resume processing all tenants immediately after a restart.
+    pub async fn discover_all_tenants(&self) -> Vec<Uuid> {
+        let mut all: BTreeSet<Uuid> = self.active_tenants.read().await.iter().copied().collect();
+        if let Ok(indexed) = self.store.list_indexed_tenants().await {
+            all.extend(indexed);
+        }
+        all.into_iter().collect()
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<RealtimeEvent> {
@@ -275,6 +386,7 @@ impl DocumentService {
 
     async fn emit_event(&self, rec: &DocumentRecord, event_type: &str, actor_id: &str) {
         self.active_tenants.write().await.insert(rec.tenant_id);
+        let _ = self.store.record_tenant(rec.tenant_id).await;
         let _ = self.events_tx.send(RealtimeEvent {
             tenant_id: rec.tenant_id,
             app: rec.app.clone(),
@@ -414,8 +526,15 @@ impl DocumentService {
             )));
         }
         let existing = self.store.list_custom_doctypes(actor.tenant_id()).await?;
-        if !existing.iter().any(|d| d.name == name) {
+        let Some(old_doc) = existing.iter().find(|d| d.name == name).cloned() else {
             return Err(EngineError::NotFound);
+        };
+        if self
+            .store
+            .has_documents(actor.tenant_id(), CUSTOM_APP_ID, name)
+            .await?
+        {
+            enforce_schema_compatibility(&old_doc, &doc)?;
         }
         let staged: Vec<DocType> = existing
             .into_iter()
@@ -651,10 +770,9 @@ impl DocumentService {
                 query,
             )
             .await?;
-        if !hidden.is_empty() {
-            for item in &mut result.items {
-                mask_record_fields(item, &hidden);
-            }
+        for item in &mut result.items {
+            apply_schema_defaults(&registered.metadata, &mut item.data);
+            mask_record_fields(item, &hidden);
         }
         Ok(result)
     }
@@ -678,6 +796,15 @@ impl DocumentService {
             None,
             Action::List,
         )?;
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        let hidden = hidden_fields_for_actor(actor, &perm_rules)?;
         let bounded = limit.unwrap_or(20).clamp(1, 20);
         let rows = self
             .store
@@ -691,7 +818,11 @@ impl DocumentService {
             .await?;
         Ok(rows
             .into_iter()
-            .map(|r| to_link_option(&registered.metadata, r))
+            .map(|mut r| {
+                apply_schema_defaults(&registered.metadata, &mut r.data);
+                mask_record_fields(&mut r, &hidden);
+                to_link_option(&registered.metadata, r)
+            })
             .collect())
     }
 
@@ -739,6 +870,7 @@ impl DocumentService {
             Some(record.id),
             Action::Read,
         )?;
+        apply_schema_defaults(&registered.metadata, &mut record.data);
         mask_record_fields(&mut record, &hidden);
         Ok(record)
     }
@@ -748,7 +880,7 @@ impl DocumentService {
         actor: &Principal,
         app: &str,
         doctype: &str,
-        data: Value,
+        mut data: Value,
         idempotency_key: Option<String>,
     ) -> Result<DocumentRecord> {
         let (custom_reg, registered) = self
@@ -770,7 +902,9 @@ impl DocumentService {
                 &registered.metadata.name,
             )
             .await?;
+        apply_schema_defaults(&registered.metadata, &mut data);
         enforce_action_and_field_write_rules(actor, &perm_rules, Action::Create, None, Some(&data))?;
+        enforce_readonly_fields(actor, &registered.metadata, None, &data)?;
         if let Some(ref key) = idempotency_key {
             let trimmed = key.trim();
             if trimmed.is_empty() || trimmed.chars().count() > 200 {
@@ -816,7 +950,7 @@ impl DocumentService {
         doctype: &str,
         id: Uuid,
         expected_version: i64,
-        data: Value,
+        mut data: Value,
     ) -> Result<DocumentRecord> {
         let (custom_reg, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
@@ -837,8 +971,12 @@ impl DocumentService {
                 &registered.metadata.name,
             )
             .await?;
-        if !actor_matching_rules(actor, &perm_rules).is_empty() {
-            let existing = self
+        apply_schema_defaults(&registered.metadata, &mut data);
+        let has_perm_rules = !actor_matching_rules(actor, &perm_rules).is_empty();
+        let has_readonly_meta = !actor.role_names().contains(&"admin")
+            && registered.metadata.fields.iter().any(|f| f.read_only);
+        if has_perm_rules || has_readonly_meta {
+            let mut existing = self
                 .store
                 .read(
                     actor.tenant_id(),
@@ -847,13 +985,19 @@ impl DocumentService {
                     id,
                 )
                 .await?;
-            enforce_action_and_field_write_rules(
-                actor,
-                &perm_rules,
-                Action::Update,
-                Some(&existing.data),
-                Some(&data),
-            )?;
+            apply_schema_defaults(&registered.metadata, &mut existing.data);
+            if has_perm_rules {
+                enforce_action_and_field_write_rules(
+                    actor,
+                    &perm_rules,
+                    Action::Update,
+                    Some(&existing.data),
+                    Some(&data),
+                )?;
+            }
+            if has_readonly_meta {
+                enforce_readonly_fields(actor, &registered.metadata, Some(&existing.data), &data)?;
+            }
         }
         if expected_version <= 0 {
             return Err(EngineError::BadRequest(
@@ -929,7 +1073,7 @@ impl DocumentService {
                 "expected_version must be positive".into(),
             ));
         }
-        let existing = self
+        let mut existing = self
             .store
             .read(
                 actor.tenant_id(),
@@ -938,6 +1082,7 @@ impl DocumentService {
                 id,
             )
             .await?;
+        apply_schema_defaults(&registered.metadata, &mut existing.data);
         self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &existing.data)
             .map_err(EngineError::Validation)?;
@@ -1032,6 +1177,15 @@ impl DocumentService {
             Some(id),
             Action::Read,
         )?;
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        let _ = hidden_fields_for_actor(actor, &perm_rules)?;
         let Some(wf) = &registered.metadata.workflow else {
             return Ok(Vec::new());
         };
@@ -1069,6 +1223,30 @@ impl DocumentService {
                 continue;
             }
             if let Some(target) = wf.state(&tr.to_state) {
+                if target.doc_status == DocumentState::Submitted
+                    && enforce_action_and_field_write_rules(
+                        actor,
+                        &perm_rules,
+                        Action::Submit,
+                        None,
+                        None,
+                    )
+                    .is_err()
+                {
+                    continue;
+                }
+                if target.doc_status == DocumentState::Cancelled
+                    && enforce_action_and_field_write_rules(
+                        actor,
+                        &perm_rules,
+                        Action::Cancel,
+                        None,
+                        None,
+                    )
+                    .is_err()
+                {
+                    continue;
+                }
                 actions.push(AvailableAction {
                     action: tr.action.clone(),
                     label: tr.label.clone(),
@@ -1110,6 +1288,15 @@ impl DocumentService {
             Some(id),
             Action::Workflow,
         )?;
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        let _ = hidden_fields_for_actor(actor, &perm_rules)?;
         if expected_version <= 0 {
             return Err(EngineError::BadRequest(
                 "expected_version must be positive".into(),
@@ -1127,7 +1314,7 @@ impl DocumentService {
             }
         }
 
-        let record = self
+        let mut record = self
             .store
             .read(
                 actor.tenant_id(),
@@ -1136,6 +1323,7 @@ impl DocumentService {
                 id,
             )
             .await?;
+        apply_schema_defaults(&registered.metadata, &mut record.data);
 
         let current_wf = record
             .workflow_state
@@ -1154,6 +1342,11 @@ impl DocumentService {
 
         if !actor_can_execute_transition(actor, &record, transition) {
             return Err(EngineError::Denied);
+        }
+        if target_state.doc_status == DocumentState::Submitted {
+            enforce_action_and_field_write_rules(actor, &perm_rules, Action::Submit, None, None)?;
+        } else if target_state.doc_status == DocumentState::Cancelled {
+            enforce_action_and_field_write_rules(actor, &perm_rules, Action::Cancel, None, None)?;
         }
         if transition.require_comment && cleaned_comment.is_none() {
             return Err(EngineError::BadRequest(format!(
@@ -1226,14 +1419,30 @@ impl DocumentService {
             Some(id),
             Action::Audit,
         )?;
-        self.store
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        let hidden = hidden_fields_for_actor(actor, &perm_rules)?;
+        let mut entries = self
+            .store
             .audit(
                 actor.tenant_id(),
                 &registered.app,
                 &registered.metadata.name,
                 id,
             )
-            .await
+            .await?;
+        if !hidden.is_empty() {
+            for entry in &mut entries {
+                mask_value_fields(&mut entry.data_snapshot, &hidden);
+            }
+        }
+        Ok(entries)
     }
 
     pub async fn list_outbox(
@@ -1271,6 +1480,15 @@ impl DocumentService {
             Some(document_id),
             Action::Read,
         )?;
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        let _ = hidden_fields_for_actor(actor, &perm_rules)?;
         self.store
             .list_attachments(
                 actor.tenant_id(),
@@ -1303,6 +1521,15 @@ impl DocumentService {
             Some(document_id),
             Action::Update,
         )?;
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        enforce_action_and_field_write_rules(actor, &perm_rules, Action::Update, None, None)?;
         if bytes.len() > MAX_ATTACHMENT_BYTES {
             return Err(EngineError::BadRequest(format!(
                 "attachment exceeds maximum size of {MAX_ATTACHMENT_BYTES} bytes"
@@ -1371,6 +1598,11 @@ impl DocumentService {
             Some(rec.document_id),
             Action::Read,
         )?;
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(actor.tenant_id(), &rec.app, &rec.doctype)
+            .await?;
+        let _ = hidden_fields_for_actor(actor, &perm_rules)?;
         let bytes = self.blobs.get(actor.tenant_id(), &rec.storage_key).await?;
         Ok((rec, bytes))
     }
@@ -1392,6 +1624,11 @@ impl DocumentService {
             Some(existing.document_id),
             Action::Update,
         )?;
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(actor.tenant_id(), &existing.app, &existing.doctype)
+            .await?;
+        enforce_action_and_field_write_rules(actor, &perm_rules, Action::Update, None, None)?;
         let deleted = self
             .store
             .delete_attachment(actor.tenant_id(), attachment_id)
@@ -1452,7 +1689,8 @@ impl DocumentService {
                 "at least one event_type (or '*') is required".into(),
             ));
         }
-        self.store
+        let sub = self
+            .store
             .create_webhook(CreateWebhookParams {
                 tenant_id: actor.tenant_id(),
                 name,
@@ -1461,7 +1699,9 @@ impl DocumentService {
                 signing_secret: secret,
                 actor_id: actor.user_id().to_string(),
             })
-            .await
+            .await?;
+        self.track_tenant(actor.tenant_id()).await;
+        Ok(sub)
     }
 
     pub async fn delete_webhook(&self, actor: &Principal, webhook_id: Uuid) -> Result<()> {
@@ -1494,7 +1734,7 @@ impl DocumentService {
         let bounded = limit.unwrap_or(50).clamp(1, 100);
         let events = self
             .store
-            .claim_pending_outbox(actor.tenant_id(), bounded)
+            .lease_pending_outbox(actor.tenant_id(), bounded, 60)
             .await?;
         let webhooks: Vec<WebhookSubscription> = self
             .store
@@ -1509,6 +1749,9 @@ impl DocumentService {
 
         for ev in &events {
             let body = serde_json::to_vec(ev).map_err(|e| EngineError::Internal(e.to_string()))?;
+            let mut event_failed = false;
+            let mut last_err: Option<String> = None;
+
             for sub in &webhooks {
                 let matches = sub
                     .event_types
@@ -1538,6 +1781,9 @@ impl DocumentService {
                     }
                     Err(err_msg) => {
                         failed += 1;
+                        event_failed = true;
+                        let truncated: String = err_msg.chars().take(500).collect();
+                        last_err = Some(truncated.clone());
                         self.store
                             .record_outbox_delivery(RecordDeliveryParams {
                                 tenant_id: actor.tenant_id(),
@@ -1545,11 +1791,27 @@ impl DocumentService {
                                 subscription_id: sub.id,
                                 status: "failed".into(),
                                 http_status: None,
-                                last_error: Some(err_msg.chars().take(500).collect()),
+                                last_error: Some(truncated),
                             })
                             .await?;
                     }
                 }
+            }
+
+            if event_failed {
+                self.store
+                    .mark_outbox_failed(
+                        actor.tenant_id(),
+                        ev.id,
+                        last_err.as_deref().unwrap_or("webhook delivery failed"),
+                        5,
+                        self.outbox_retry_delay_secs,
+                    )
+                    .await?;
+            } else {
+                self.store
+                    .mark_outbox_dispatched(actor.tenant_id(), ev.id)
+                    .await?;
             }
         }
 

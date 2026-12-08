@@ -78,6 +78,18 @@ pub struct OutboxEvent {
     pub created_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dispatched_at: Option<DateTime<Utc>>,
+    #[serde(default = "default_outbox_status")]
+    pub status: String,
+    #[serde(default)]
+    pub attempt_count: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_retry_at: Option<DateTime<Utc>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
+
+fn default_outbox_status() -> String {
+    "pending".into()
 }
 
 #[derive(Debug, Clone, Default)]

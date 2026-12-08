@@ -181,7 +181,24 @@ pub trait DocumentStore: Send + Sync {
     async fn list_webhooks(&self, tenant_id: Uuid) -> Result<Vec<WebhookSubscription>>;
     async fn create_webhook(&self, params: CreateWebhookParams) -> Result<WebhookSubscription>;
     async fn delete_webhook(&self, tenant_id: Uuid, id: Uuid) -> Result<()>;
-    async fn claim_pending_outbox(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<OutboxEvent>>;
+    async fn has_documents(&self, tenant_id: Uuid, app: &str, doctype: &str) -> Result<bool>;
+    async fn record_tenant(&self, tenant_id: Uuid) -> Result<()>;
+    async fn list_indexed_tenants(&self) -> Result<Vec<Uuid>>;
+    async fn lease_pending_outbox(
+        &self,
+        tenant_id: Uuid,
+        limit: u32,
+        lease_secs: i32,
+    ) -> Result<Vec<OutboxEvent>>;
+    async fn mark_outbox_dispatched(&self, tenant_id: Uuid, outbox_id: Uuid) -> Result<()>;
+    async fn mark_outbox_failed(
+        &self,
+        tenant_id: Uuid,
+        outbox_id: Uuid,
+        error: &str,
+        max_attempts: i32,
+        retry_delay_secs: i32,
+    ) -> Result<()>;
     async fn record_outbox_delivery(
         &self,
         params: RecordDeliveryParams,
@@ -306,6 +323,10 @@ struct PgOutboxRow {
     payload: Value,
     created_at: DateTime<Utc>,
     dispatched_at: Option<DateTime<Utc>>,
+    status: String,
+    attempt_count: i32,
+    next_retry_at: Option<DateTime<Utc>>,
+    last_error: Option<String>,
 }
 
 impl From<PgOutboxRow> for OutboxEvent {
@@ -321,6 +342,10 @@ impl From<PgOutboxRow> for OutboxEvent {
             payload: row.payload,
             created_at: row.created_at,
             dispatched_at: row.dispatched_at,
+            status: row.status,
+            attempt_count: row.attempt_count,
+            next_retry_at: row.next_retry_at,
+            last_error: row.last_error,
         }
     }
 }
@@ -513,6 +538,10 @@ impl PgDocumentStore {
         migrator.set_ignore_missing(true);
         migrator.run(&self.pool).await?;
         Ok(())
+    }
+
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
     }
 
     async fn scoped(&self, tenant_id: Uuid) -> Result<Transaction<'_, Postgres>> {
@@ -1154,7 +1183,7 @@ impl DocumentStore for PgDocumentStore {
     async fn list_outbox(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<OutboxEvent>> {
         let mut tx = self.scoped(tenant_id).await?;
         let rows: Vec<PgOutboxRow> = sqlx::query_as(
-            "SELECT tenant_id, id, document_id, app, doctype, version, event_type, payload, created_at, dispatched_at
+            "SELECT tenant_id, id, document_id, app, doctype, version, event_type, payload, created_at, dispatched_at, status, attempt_count, next_retry_at, last_error
              FROM ovf.document_outbox
              WHERE tenant_id=$1
              ORDER BY created_at DESC, id DESC
@@ -1192,14 +1221,26 @@ impl DocumentStore for PgDocumentStore {
     async fn create_custom_doctype(
         &self,
         tenant_id: Uuid,
-        doc: DocType,
+        mut doc: DocType,
         actor_id: &str,
     ) -> Result<DocType> {
         let mut tx = self.scoped(tenant_id).await?;
+        let max_hist_ver: i32 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(version), 0)
+             FROM ovf.custom_doctype_history
+             WHERE tenant_id=$1 AND name=$2",
+        )
+        .bind(tenant_id)
+        .bind(&doc.name)
+        .fetch_one(&mut *tx)
+        .await?;
+        let version = max_hist_ver
+            .checked_add(1)
+            .ok_or_else(|| EngineError::Internal("schema version overflow".into()))?;
+        doc.version = u32::try_from(version)
+            .map_err(|_| EngineError::BadRequest("DocType version out of range".into()))?;
         let definition =
             serde_json::to_value(&doc).map_err(|e| EngineError::Internal(e.to_string()))?;
-        let version = i32::try_from(doc.version)
-            .map_err(|_| EngineError::BadRequest("DocType version out of range".into()))?;
         let res = sqlx::query(
             "INSERT INTO ovf.custom_doctype (tenant_id, name, version, definition, created_by)
              VALUES ($1, $2, $3, $4, $5)
@@ -1227,7 +1268,11 @@ impl DocumentStore for PgDocumentStore {
         .bind(version)
         .bind(&definition)
         .bind(actor_id)
-        .bind(Some("Initial version"))
+        .bind(if max_hist_ver == 0 {
+            Some("Initial version")
+        } else {
+            Some("Recreated schema")
+        })
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -1570,29 +1615,124 @@ impl DocumentStore for PgDocumentStore {
         Ok(())
     }
 
-    async fn claim_pending_outbox(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<OutboxEvent>> {
+    async fn has_documents(&self, tenant_id: Uuid, app: &str, doctype: &str) -> Result<bool> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3)",
+        )
+        .bind(tenant_id)
+        .bind(app)
+        .bind(doctype)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(exists)
+    }
+
+    async fn record_tenant(&self, tenant_id: Uuid) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO ovf.tenant_index (tenant_id, last_seen_at)
+             VALUES ($1, now())
+             ON CONFLICT (tenant_id) DO UPDATE SET last_seen_at = now()",
+        )
+        .bind(tenant_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn list_indexed_tenants(&self) -> Result<Vec<Uuid>> {
+        let rows: Vec<Uuid> =
+            sqlx::query_scalar("SELECT tenant_id FROM ovf.tenant_index ORDER BY last_seen_at DESC")
+                .fetch_all(&self.pool)
+                .await?;
+        Ok(rows)
+    }
+
+    async fn lease_pending_outbox(
+        &self,
+        tenant_id: Uuid,
+        limit: u32,
+        lease_secs: i32,
+    ) -> Result<Vec<OutboxEvent>> {
         let mut tx = self.scoped(tenant_id).await?;
         let rows: Vec<PgOutboxRow> = sqlx::query_as(
-            "WITH claimed AS (
+            "WITH leased AS (
                 SELECT tenant_id, id
                 FROM ovf.document_outbox
-                WHERE tenant_id = $1 AND dispatched_at IS NULL
+                WHERE tenant_id = $1
+                  AND status = 'pending'
+                  AND dispatched_at IS NULL
+                  AND (locked_until IS NULL OR locked_until < now())
+                  AND (next_retry_at IS NULL OR next_retry_at <= now())
                 ORDER BY created_at ASC, id ASC
                 LIMIT $2
                 FOR UPDATE SKIP LOCKED
              )
              UPDATE ovf.document_outbox o
-             SET dispatched_at = now()
-             FROM claimed c
-             WHERE o.tenant_id = c.tenant_id AND o.id = c.id
-             RETURNING o.tenant_id, o.id, o.document_id, o.app, o.doctype, o.version, o.event_type, o.payload, o.created_at, o.dispatched_at",
+             SET locked_until = now() + (interval '1 second' * GREATEST(1, $3))
+             FROM leased l
+             WHERE o.tenant_id = l.tenant_id AND o.id = l.id
+             RETURNING o.tenant_id, o.id, o.document_id, o.app, o.doctype, o.version, o.event_type, o.payload, o.created_at, o.dispatched_at, o.status, o.attempt_count, o.next_retry_at, o.last_error",
         )
         .bind(tenant_id)
         .bind(i64::from(limit))
+        .bind(lease_secs)
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok(rows.into_iter().map(OutboxEvent::from).collect())
+    }
+
+    async fn mark_outbox_dispatched(&self, tenant_id: Uuid, outbox_id: Uuid) -> Result<()> {
+        let mut tx = self.scoped(tenant_id).await?;
+        sqlx::query(
+            "UPDATE ovf.document_outbox
+             SET status = 'dispatched',
+                 dispatched_at = now(),
+                 locked_until = NULL,
+                 next_retry_at = NULL,
+                 last_error = NULL
+             WHERE tenant_id = $1 AND id = $2",
+        )
+        .bind(tenant_id)
+        .bind(outbox_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn mark_outbox_failed(
+        &self,
+        tenant_id: Uuid,
+        outbox_id: Uuid,
+        error: &str,
+        max_attempts: i32,
+        retry_delay_secs: i32,
+    ) -> Result<()> {
+        let mut tx = self.scoped(tenant_id).await?;
+        sqlx::query(
+            "UPDATE ovf.document_outbox
+             SET attempt_count = attempt_count + 1,
+                 locked_until = NULL,
+                 last_error = $3,
+                 status = CASE WHEN attempt_count + 1 >= $4 THEN 'dead_letter' ELSE 'pending' END,
+                 next_retry_at = CASE
+                     WHEN attempt_count + 1 >= $4 THEN NULL
+                     ELSE now() + (interval '1 second' * LEAST(300, GREATEST(0, $5 * (attempt_count + 1))))
+                 END
+             WHERE tenant_id = $1 AND id = $2",
+        )
+        .bind(tenant_id)
+        .bind(outbox_id)
+        .bind(error)
+        .bind(max_attempts)
+        .bind(retry_delay_secs)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn record_outbox_delivery(
@@ -1651,6 +1791,8 @@ struct MemoryState {
     uniques: BTreeMap<(Uuid, String, String, String, String), Uuid>,
     audits: BTreeMap<(Uuid, Uuid), Vec<AuditEntry>>,
     outbox: Vec<OutboxEvent>,
+    outbox_locks: BTreeMap<(Uuid, Uuid), DateTime<Utc>>,
+    tenant_index: BTreeMap<Uuid, DateTime<Utc>>,
     custom_doctypes: BTreeMap<(Uuid, String), DocType>,
     custom_doctype_history: BTreeMap<(Uuid, String), Vec<SchemaVersionEntry>>,
     permissions: BTreeMap<(Uuid, Uuid), DocTypePermissionRule>,
@@ -1915,6 +2057,10 @@ impl DocumentStore for MemoryDocumentStore {
             }),
             created_at: now,
             dispatched_at: None,
+            status: "pending".into(),
+            attempt_count: 0,
+            next_retry_at: None,
+            last_error: None,
         });
 
         Ok(record)
@@ -2024,6 +2170,10 @@ impl DocumentStore for MemoryDocumentStore {
             }),
             created_at: now,
             dispatched_at: None,
+            status: "pending".into(),
+            attempt_count: 0,
+            next_retry_at: None,
+            last_error: None,
         });
 
         Ok(updated)
@@ -2110,6 +2260,10 @@ impl DocumentStore for MemoryDocumentStore {
             }),
             created_at: now,
             dispatched_at: None,
+            status: "pending".into(),
+            attempt_count: 0,
+            next_retry_at: None,
+            last_error: None,
         });
 
         Ok(updated)
@@ -2211,6 +2365,10 @@ impl DocumentStore for MemoryDocumentStore {
             }),
             created_at: now,
             dispatched_at: None,
+            status: "pending".into(),
+            attempt_count: 0,
+            next_retry_at: None,
+            last_error: None,
         });
 
         Ok(updated)
@@ -2263,7 +2421,7 @@ impl DocumentStore for MemoryDocumentStore {
     async fn create_custom_doctype(
         &self,
         tenant_id: Uuid,
-        doc: DocType,
+        mut doc: DocType,
         actor_id: &str,
     ) -> Result<DocType> {
         let mut guard = self.state.write().await;
@@ -2274,6 +2432,12 @@ impl DocumentStore for MemoryDocumentStore {
                 doc.name
             )));
         }
+        let max_hist_ver = guard
+            .custom_doctype_history
+            .get(&key)
+            .and_then(|entries| entries.iter().map(|e| e.version).max())
+            .unwrap_or(0);
+        doc.version = max_hist_ver + 1;
         guard.custom_doctypes.insert(key.clone(), doc.clone());
         guard
             .custom_doctype_history
@@ -2285,7 +2449,11 @@ impl DocumentStore for MemoryDocumentStore {
                 version: doc.version,
                 definition: doc.clone(),
                 actor_id: actor_id.to_string(),
-                change_note: Some("Initial version".into()),
+                change_note: Some(if max_hist_ver == 0 {
+                    "Initial version".into()
+                } else {
+                    "Recreated schema".into()
+                }),
                 created_at: Utc::now(),
             });
         Ok(doc)
@@ -2552,21 +2720,109 @@ impl DocumentStore for MemoryDocumentStore {
         Ok(())
     }
 
-    async fn claim_pending_outbox(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<OutboxEvent>> {
+    async fn has_documents(&self, tenant_id: Uuid, app: &str, doctype: &str) -> Result<bool> {
+        let guard = self.state.read().await;
+        Ok(guard
+            .docs
+            .values()
+            .any(|d| d.tenant_id == tenant_id && d.app == app && d.doctype == doctype))
+    }
+
+    async fn record_tenant(&self, tenant_id: Uuid) -> Result<()> {
+        let mut guard = self.state.write().await;
+        guard.tenant_index.insert(tenant_id, Utc::now());
+        Ok(())
+    }
+
+    async fn list_indexed_tenants(&self) -> Result<Vec<Uuid>> {
+        let guard = self.state.read().await;
+        let mut pairs: Vec<(Uuid, DateTime<Utc>)> =
+            guard.tenant_index.iter().map(|(&id, &ts)| (id, ts)).collect();
+        pairs.sort_by(|a, b| b.1.cmp(&a.1));
+        Ok(pairs.into_iter().map(|(id, _)| id).collect())
+    }
+
+    async fn lease_pending_outbox(
+        &self,
+        tenant_id: Uuid,
+        limit: u32,
+        lease_secs: i32,
+    ) -> Result<Vec<OutboxEvent>> {
         let mut guard = self.state.write().await;
         let max = usize::try_from(limit).unwrap_or(50);
         let now = Utc::now();
-        let mut claimed = Vec::new();
-        for ev in &mut guard.outbox {
-            if claimed.len() >= max {
+        let lease_until = now + chrono::Duration::seconds(i64::from(lease_secs.max(1)));
+        let mut leased = Vec::new();
+        let mut leased_ids = Vec::new();
+        for ev in &guard.outbox {
+            if leased.len() >= max {
                 break;
             }
-            if ev.tenant_id == tenant_id && ev.dispatched_at.is_none() {
-                ev.dispatched_at = Some(now);
-                claimed.push(ev.clone());
+            if ev.tenant_id != tenant_id || ev.status != "pending" || ev.dispatched_at.is_some() {
+                continue;
+            }
+            if ev.next_retry_at.is_some_and(|t| t > now) {
+                continue;
+            }
+            if guard
+                .outbox_locks
+                .get(&(tenant_id, ev.id))
+                .is_some_and(|&until| until >= now)
+            {
+                continue;
+            }
+            leased_ids.push(ev.id);
+            leased.push(ev.clone());
+        }
+        for id in leased_ids {
+            guard.outbox_locks.insert((tenant_id, id), lease_until);
+        }
+        Ok(leased)
+    }
+
+    async fn mark_outbox_dispatched(&self, tenant_id: Uuid, outbox_id: Uuid) -> Result<()> {
+        let mut guard = self.state.write().await;
+        guard.outbox_locks.remove(&(tenant_id, outbox_id));
+        if let Some(ev) = guard
+            .outbox
+            .iter_mut()
+            .find(|e| e.tenant_id == tenant_id && e.id == outbox_id)
+        {
+            ev.status = "dispatched".into();
+            ev.dispatched_at = Some(Utc::now());
+            ev.next_retry_at = None;
+            ev.last_error = None;
+        }
+        Ok(())
+    }
+
+    async fn mark_outbox_failed(
+        &self,
+        tenant_id: Uuid,
+        outbox_id: Uuid,
+        error: &str,
+        max_attempts: i32,
+        retry_delay_secs: i32,
+    ) -> Result<()> {
+        let mut guard = self.state.write().await;
+        guard.outbox_locks.remove(&(tenant_id, outbox_id));
+        if let Some(ev) = guard
+            .outbox
+            .iter_mut()
+            .find(|e| e.tenant_id == tenant_id && e.id == outbox_id)
+        {
+            ev.attempt_count += 1;
+            ev.last_error = Some(error.to_string());
+            if ev.attempt_count >= max_attempts {
+                ev.status = "dead_letter".into();
+                ev.next_retry_at = None;
+            } else {
+                ev.status = "pending".into();
+                let delay = (retry_delay_secs.max(0) * ev.attempt_count).min(300);
+                ev.next_retry_at = Some(Utc::now() + chrono::Duration::seconds(i64::from(delay)));
             }
         }
-        Ok(claimed)
+        Ok(())
     }
 
     async fn record_outbox_delivery(

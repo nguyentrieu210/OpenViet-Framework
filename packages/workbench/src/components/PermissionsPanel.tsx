@@ -6,7 +6,8 @@ import type { DocTypePermissionRule } from '../types';
 const ROLES = ['viewer', 'editor', 'approver', 'admin'] as const;
 
 export function PermissionsPanel() {
-  const { metadata, health, authToken, principal, openSessionDialog } = useWorkbench();
+  const { metadata, health, authToken, principal, openSessionDialog, refreshPermissions } =
+    useWorkbench();
   const standaloneDocTypes = useMemo(
     () => metadata.getDocTypes().filter((d) => !d.is_child),
     [metadata]
@@ -101,6 +102,7 @@ export function PermissionsPanel() {
       if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
       setNotice(`Đã lưu luật phân quyền cho ${selectedDoc.app}.${selectedDoc.name} (${role}).`);
       await loadRules();
+      await refreshPermissions();
     } catch (err) {
       setError(String(err));
     } finally {
@@ -118,6 +120,7 @@ export function PermissionsPanel() {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       await loadRules();
+      await refreshPermissions();
     } catch (err) {
       setError(String(err));
     }

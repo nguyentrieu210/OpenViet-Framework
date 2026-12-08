@@ -1,5 +1,6 @@
 pub mod mcp;
 pub mod openapi;
+pub mod rate_limit;
 
 use axum::{
     body::Bytes,
@@ -859,6 +860,14 @@ pub fn build_plugin_runtime() -> Result<PluginRuntime, Box<dyn std::error::Error
 }
 
 pub fn build_router(state: AppState) -> Router {
+    build_router_with_limiter(state, rate_limit::RateLimiter::from_env())
+}
+
+pub fn build_router_with_rate_limit(state: AppState, max_per_minute: u32) -> Router {
+    build_router_with_limiter(state, rate_limit::RateLimiter::new(max_per_minute))
+}
+
+fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/openapi.json", get(openapi_spec))
@@ -952,6 +961,10 @@ pub fn build_router(state: AppState) -> Router {
             "/api/plugins/{id}/validate",
             post(run_plugin_validate).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
+        .layer(axum::middleware::from_fn_with_state(
+            limiter,
+            rate_limit::rate_limit_middleware,
+        ))
         .with_state(state)
 }
 
@@ -997,6 +1010,38 @@ pub fn runtime_mode_from_env() -> String {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "development".into())
+}
+
+/// P0-05: Guardrails preventing insecure development fallbacks when `OVF_ENV=production`.
+pub fn validate_production_config(
+    mode: &str,
+    auth_mode: &str,
+    storage_backend: &str,
+    blob_backend: &str,
+    allow_hs256_in_prod: bool,
+) -> Result<(), String> {
+    if !mode.eq_ignore_ascii_case("production") {
+        return Ok(());
+    }
+    if storage_backend == "memory" {
+        return Err(
+            "OVF_DEV_MEMORY_STORE=1 is forbidden when OVF_ENV=production; configure DATABASE_URL"
+                .into(),
+        );
+    }
+    if auth_mode == "hs256_dev" && !allow_hs256_in_prod {
+        return Err(
+            "HS256 dev tokens (OVF_AUTH_SECRET) are forbidden when OVF_ENV=production; configure OVF_OIDC_JWKS_URL or set OVF_ALLOW_HS256_IN_PROD=1 for staging"
+                .into(),
+        );
+    }
+    if storage_backend == "postgres" && blob_backend == "memory" {
+        return Err(
+            "MemoryBlobStore is forbidden when OVF_ENV=production; configure OVF_S3_ENDPOINT or OVF_BLOB_DIR"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 pub type ConfiguredBlobStore = (Arc<dyn BlobStore>, &'static str);
@@ -1087,10 +1132,14 @@ pub async fn init_document_runtime(
     let Some((verifier, auth_mode)) = init_verifier()? else {
         return Ok(None);
     };
+    let mode = runtime_mode_from_env();
+    let allow_hs256 = env::var("OVF_ALLOW_HS256_IN_PROD").as_deref() == Ok("1");
     let doc_authz = Arc::new(CedarAuthorizer::new()?);
-    let (blobs, _blob_backend) = init_blob_store()?;
+    let (blobs, blob_backend) = init_blob_store()?;
 
     if let Some(db_url) = env_non_empty("DATABASE_URL") {
+        validate_production_config(&mode, auth_mode, "postgres", blob_backend, allow_hs256)
+            .map_err(std::io::Error::other)?;
         let doc_store = Arc::new(PgDocumentStore::connect(&db_url).await?);
         if env::var("OVF_AUTO_MIGRATE").as_deref() == Ok("1") {
             doc_store.migrate().await?;
@@ -1106,6 +1155,8 @@ pub async fn init_document_runtime(
     }
 
     if env::var("OVF_DEV_MEMORY_STORE").as_deref() == Ok("1") {
+        validate_production_config(&mode, auth_mode, "memory", blob_backend, allow_hs256)
+            .map_err(std::io::Error::other)?;
         eprintln!(
             "WARNING: OVF_DEV_MEMORY_STORE=1 enabled — documents are stored in ephemeral memory only."
         );

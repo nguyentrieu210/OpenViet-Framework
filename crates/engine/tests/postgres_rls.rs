@@ -56,10 +56,11 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .expect("connect with NOBYPASSRLS role");
     store.migrate().await.expect("apply migrations 0001..0003");
 
+    let pg_store = Arc::new(store);
     let service = DocumentService::new(
         build_test_registry(),
         Arc::new(CedarAuthorizer::new().unwrap()),
-        Arc::new(store),
+        pg_store.clone(),
     );
 
     let tenant_a = Uuid::new_v4();
@@ -366,4 +367,66 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .read(&viewer_a, "custom", "SupportTicket", tkt.id)
         .await
         .unwrap();
+
+    // 8. P1-07: Recreating a deleted custom DocType increments version cleanly without history PK collision
+    let recreated = service_with_mock
+        .create_custom_doctype(
+            &admin_a,
+            serde_json::from_value(json!({
+                "name": "UnusedSchema",
+                "label": "Recreated Unused Schema",
+                "version": 1,
+                "fields": [{"name": "note", "label": "Note", "field_type": "text", "required": true}]
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(recreated.metadata.version, 2);
+    assert_eq!(
+        service_with_mock
+            .list_custom_doctype_history(&admin_a, "UnusedSchema")
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // 9. P1-01: Restart-safe tenant discovery via ovf.tenant_index
+    let discovered = service_with_mock.discover_all_tenants().await;
+    assert!(discovered.contains(&tenant_a));
+    assert!(discovered.contains(&tenant_b));
+
+    // 10. P1-05: Database-level audit immutability trigger blocks UPDATE and DELETE on ovf.document_audit
+    let mut tx = pg_store.pool().begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
+        .bind(tenant_a.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let update_err = sqlx::query(
+        "UPDATE ovf.document_audit SET action = 'tampered' WHERE tenant_id = $1 AND document_id = $2",
+    )
+    .bind(tenant_a)
+    .bind(cat_a.id)
+    .execute(&mut *tx)
+    .await;
+    assert!(update_err.is_err(), "audit UPDATE must be blocked by DB trigger");
+    tx.rollback().await.unwrap();
+
+    let mut tx2 = pg_store.pool().begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
+        .bind(tenant_a.to_string())
+        .execute(&mut *tx2)
+        .await
+        .unwrap();
+    let delete_err = sqlx::query(
+        "DELETE FROM ovf.document_audit WHERE tenant_id = $1 AND document_id = $2",
+    )
+    .bind(tenant_a)
+    .bind(cat_a.id)
+    .execute(&mut *tx2)
+    .await;
+    assert!(delete_err.is_err(), "audit DELETE must be blocked by DB trigger");
+    tx2.rollback().await.unwrap();
 }

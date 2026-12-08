@@ -956,4 +956,92 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
     }
+
+    #[tokio::test]
+    async fn production_config_guard_and_rate_limiter_enforced() {
+        // P0-05: Production guardrails
+        assert!(ovf_server::validate_production_config(
+            "production",
+            "oidc_jwks",
+            "postgres",
+            "s3",
+            false
+        )
+        .is_ok());
+        assert!(ovf_server::validate_production_config(
+            "production",
+            "oidc_jwks",
+            "memory",
+            "memory",
+            false
+        )
+        .is_err());
+        assert!(ovf_server::validate_production_config(
+            "production",
+            "hs256_dev",
+            "postgres",
+            "s3",
+            false
+        )
+        .is_err());
+        assert!(ovf_server::validate_production_config(
+            "production",
+            "hs256_dev",
+            "postgres",
+            "s3",
+            true
+        )
+        .is_ok());
+        assert!(ovf_server::validate_production_config(
+            "production",
+            "oidc_jwks",
+            "postgres",
+            "memory",
+            false
+        )
+        .is_err());
+        assert!(ovf_server::validate_production_config(
+            "development",
+            "hs256_dev",
+            "memory",
+            "memory",
+            false
+        )
+        .is_ok());
+
+        // P1-12: Sliding-window rate limiter returns 429 after quota exceeded, while /api/health bypasses
+        let limited_app = ovf_server::build_router_with_rate_limit(
+            AppState {
+                platform: "OpenVietFramework",
+                registry: Arc::new(build_demo_registry().unwrap()),
+                plugins: Arc::new(build_plugin_runtime().unwrap()),
+                documents: None,
+            },
+            2,
+        );
+        for _ in 0..2 {
+            let res = limited_app
+                .clone()
+                .oneshot(Request::get("/api/apps").body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+        }
+        let blocked = limited_app
+            .clone()
+            .oneshot(Request::get("/api/apps").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            blocked.headers().get(header::RETRY_AFTER).unwrap(),
+            "60"
+        );
+        // Health check bypasses rate limit
+        let health_res = limited_app
+            .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(health_res.status(), StatusCode::OK);
+    }
 }

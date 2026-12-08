@@ -23,6 +23,7 @@ import {
 } from './registries';
 import type {
   AppManifest,
+  DocTypePermissionRule,
   HealthInfo,
   PrincipalInfo,
   RealtimeEvent,
@@ -50,7 +51,6 @@ export interface WorkbenchAppProps {
 }
 
 const WORKSPACE_ID = 'default';
-const USER_ID = 'dev-local';
 const SESSION_TOKEN_KEY = 'ovf:session:token';
 
 function readStoredToken(): string {
@@ -78,7 +78,11 @@ export function WorkbenchApp({
 
   const [authToken, setAuthToken] = useState<string>(() => readStoredToken());
   const [principal, setPrincipal] = useState<PrincipalInfo | null>(null);
+  const [permissions, setPermissions] = useState<DocTypePermissionRule[]>([]);
   const [authError, setAuthError] = useState('');
+  const layoutUserId = principal ? `${principal.tenant_id}:${principal.user_id}` : 'anonymous';
+  const layoutUserIdRef = useRef<string>(layoutUserId);
+  layoutUserIdRef.current = layoutUserId;
   const [realtimeConnected, setRealtimeConnected] = useState(false);
   const [lastRealtimeEvent, setLastRealtimeEvent] = useState<RealtimeEvent | null>(null);
 
@@ -129,8 +133,29 @@ export function WorkbenchApp({
     applyToken('');
     setPrincipal(null);
     setCustomDoctypes([]);
+    setPermissions([]);
     setAuthError('');
   }, [applyToken]);
+
+  const refreshPermissions = useCallback(async () => {
+    if (!health?.documents_enabled || !authToken) {
+      setPermissions([]);
+      return;
+    }
+    try {
+      const res = await fetch('/api/permissions', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.ok) {
+        const list = (await res.json()) as DocTypePermissionRule[];
+        setPermissions(list);
+      } else {
+        setPermissions([]);
+      }
+    } catch {
+      // Non-fatal if permissions fail to refresh
+    }
+  }, [health?.documents_enabled, authToken]);
 
   const refreshCustomDocTypes = useCallback(async () => {
     if (!health?.documents_enabled || !authToken) {
@@ -152,11 +177,12 @@ export function WorkbenchApp({
     }
   }, [health?.documents_enabled, authToken]);
 
-  // Verify Bearer token with /api/auth/me and fetch tenant custom DocTypes
+  // Verify Bearer token with /api/auth/me and fetch tenant custom DocTypes & permissions
   useEffect(() => {
     if (!health?.documents_enabled || !authToken) {
       setPrincipal(null);
       setCustomDoctypes([]);
+      setPermissions([]);
       setAuthError('');
       return;
     }
@@ -176,16 +202,18 @@ export function WorkbenchApp({
         setPrincipal(info);
         setAuthError('');
         void refreshCustomDocTypes();
+        void refreshPermissions();
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
           setPrincipal(null);
           setCustomDoctypes([]);
+          setPermissions([]);
           setAuthError(String(err));
         }
       });
     return () => controller.abort();
-  }, [health?.documents_enabled, authToken, refreshCustomDocTypes]);
+  }, [health?.documents_enabled, authToken, refreshCustomDocTypes, refreshPermissions]);
 
   // Authenticated tenant-scoped SSE realtime stream (Bearer token in header, never in URL)
   useEffect(() => {
@@ -304,7 +332,7 @@ export function WorkbenchApp({
   }, []);
 
   const resetLayout = useCallback(() => {
-    clearPersistedLayout(WORKSPACE_ID, USER_ID);
+    clearPersistedLayout(WORKSPACE_ID, layoutUserIdRef.current);
     const dock = dockRef.current;
     if (!dock) return;
     dock.clear();
@@ -522,13 +550,13 @@ export function WorkbenchApp({
       dockRef.current = dock;
 
       let restored = false;
-      const saved = loadPersistedLayout(WORKSPACE_ID, USER_ID, knownComponents);
+      const saved = loadPersistedLayout(WORKSPACE_ID, layoutUserIdRef.current, knownComponents);
       if (saved) {
         try {
           dock.fromJSON(saved);
           restored = dock.panels.length > 0;
         } catch {
-          clearPersistedLayout(WORKSPACE_ID, USER_ID);
+          clearPersistedLayout(WORKSPACE_ID, layoutUserIdRef.current);
           dock.clear();
         }
       }
@@ -548,7 +576,7 @@ export function WorkbenchApp({
         window.clearTimeout(timer);
         timer = window.setTimeout(() => {
           if (dock.panels.length > 0) {
-            savePersistedLayout(WORKSPACE_ID, USER_ID, dock.toJSON());
+            savePersistedLayout(WORKSPACE_ID, layoutUserIdRef.current, dock.toJSON());
           }
         }, 150);
       });
@@ -592,6 +620,7 @@ export function WorkbenchApp({
       authToken,
       principal,
       authError,
+      permissions,
       overviewTitle,
       overviewSubtitle,
       realtimeConnected,
@@ -599,6 +628,7 @@ export function WorkbenchApp({
       openPalette: () => setPaletteOpen(true),
       openSessionDialog: () => setSessionOpen(true),
       refreshCustomDocTypes,
+      refreshPermissions,
     }),
     [
       metadata,
@@ -608,11 +638,13 @@ export function WorkbenchApp({
       authToken,
       principal,
       authError,
+      permissions,
       overviewTitle,
       overviewSubtitle,
       realtimeConnected,
       lastRealtimeEvent,
       refreshCustomDocTypes,
+      refreshPermissions,
     ]
   );
 

@@ -1,6 +1,6 @@
 import React, { createContext, useContext } from 'react';
 import type { CommandRegistry, MetadataRegistry } from './registries';
-import type { HealthInfo, PrincipalInfo, RealtimeEvent } from './types';
+import type { DocTypePermissionRule, HealthInfo, PrincipalInfo, RealtimeEvent } from './types';
 
 export interface WorkbenchContextValue {
   metadata: MetadataRegistry;
@@ -10,6 +10,7 @@ export interface WorkbenchContextValue {
   authToken: string;
   principal: PrincipalInfo | null;
   authError: string;
+  permissions: DocTypePermissionRule[];
   overviewTitle: string;
   overviewSubtitle: string;
   realtimeConnected: boolean;
@@ -17,6 +18,7 @@ export interface WorkbenchContextValue {
   openPalette: () => void;
   openSessionDialog: () => void;
   refreshCustomDocTypes: () => Promise<void>;
+  refreshPermissions: () => Promise<void>;
 }
 
 export const WorkbenchContext = createContext<WorkbenchContextValue | null>(null);

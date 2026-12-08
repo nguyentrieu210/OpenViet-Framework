@@ -144,10 +144,12 @@ function buildSampleValues(doc: RegisteredDocType, metadata: MetadataRegistry): 
 function toPayload(
   doc: RegisteredDocType,
   values: FormValues,
-  metadata: MetadataRegistry
+  metadata: MetadataRegistry,
+  hiddenFields: Set<string>
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   for (const field of doc.fields) {
+    if (hiddenFields.has(field.name)) continue;
     const raw = values[field.name];
     if (field.field_type === 'table') {
       const childDoc = field.child_doctype
@@ -212,8 +214,15 @@ function statusTagColor(status: DocumentState): string {
 
 export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   const { app, name } = props.params;
-  const { metadata, health, authToken, principal, lastRealtimeEvent, openSessionDialog } =
-    useWorkbench();
+  const {
+    metadata,
+    health,
+    authToken,
+    principal,
+    permissions,
+    lastRealtimeEvent,
+    openSessionDialog,
+  } = useWorkbench();
   const baseId = useId();
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
 
@@ -396,15 +405,42 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     }
   }, [canUseDocs, activeRecord, doc?.workflow, fetchAvailableActions]);
 
-  const sections = useMemo(() => (doc ? groupFieldsBySection(doc.fields) : []), [doc]);
+  const { hiddenFields, readonlyFields } = useMemo(() => {
+    const empty = { hiddenFields: new Set<string>(), readonlyFields: new Set<string>() };
+    if (!principal || principal.roles.includes('admin')) return empty;
+    const matched = permissions.filter(
+      (p) => p.app === app && p.doctype === name && principal.roles.includes(p.role)
+    );
+    if (matched.length === 0) return empty;
+    const hidden = new Set(matched[0].hidden_fields);
+    const readonly = new Set(matched[0].readonly_fields);
+    for (const rule of matched.slice(1)) {
+      const nextHidden = new Set(rule.hidden_fields);
+      for (const f of [...hidden]) {
+        if (!nextHidden.has(f)) hidden.delete(f);
+      }
+      const nextReadonly = new Set(rule.readonly_fields);
+      for (const f of [...readonly]) {
+        if (!nextReadonly.has(f)) readonly.delete(f);
+      }
+    }
+    return { hiddenFields: hidden, readonlyFields: readonly };
+  }, [app, name, permissions, principal]);
+
+  const visibleFields = useMemo(
+    () => (doc ? doc.fields.filter((f) => !hiddenFields.has(f.name)) : []),
+    [doc, hiddenFields]
+  );
+
+  const sections = useMemo(() => groupFieldsBySection(visibleFields), [visibleFields]);
 
   const listColumns = useMemo(() => {
     if (!doc) return [];
-    const marked = doc.fields.filter((f) => f.in_list_view && f.field_type !== 'table');
+    const marked = visibleFields.filter((f) => f.in_list_view && f.field_type !== 'table');
     return marked.length > 0
       ? marked
-      : doc.fields.filter((f) => f.field_type !== 'table').slice(0, 3);
-  }, [doc]);
+      : visibleFields.filter((f) => f.field_type !== 'table').slice(0, 3);
+  }, [doc, visibleFields]);
 
   const fieldErrorMap = useMemo(() => {
     const map = new Map<string, ValidationError[]>();
@@ -466,7 +502,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
   async function handleStatelessValidate() {
     if (!doc || busy) return;
-    const payload = toPayload(doc, values, metadata);
+    const payload = toPayload(doc, values, metadata, hiddenFields);
     setLastPayload(payload);
     setBusy(true);
     setFeedback(null);
@@ -510,7 +546,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       return;
     }
 
-    const payload = toPayload(doc, values, metadata);
+    const payload = toPayload(doc, values, metadata, hiddenFields);
     setLastPayload(payload);
     setBusy(true);
     setFeedback(null);
@@ -1038,7 +1074,8 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                       [descId, errorId].filter(Boolean).join(' ') || undefined;
                     const hasError = errors.length > 0;
                     const value = values[field.name];
-                    const locked = isFormLocked || field.read_only;
+                    const locked =
+                      isFormLocked || field.read_only || readonlyFields.has(field.name);
 
                     if (field.field_type === 'table') {
                       const childDoc = field.child_doctype

@@ -165,6 +165,10 @@ export interface OutboxEvent {
   payload: Record<string, unknown>;
   created_at: string;
   dispatched_at?: string;
+  status?: 'pending' | 'dispatched' | 'dead_letter' | string;
+  attempt_count?: number;
+  next_retry_at?: string;
+  last_error?: string;
 }
 
 export interface AttachmentRecord {

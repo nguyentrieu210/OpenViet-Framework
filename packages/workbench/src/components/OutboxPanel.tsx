@@ -245,9 +245,26 @@ export function OutboxPanel() {
                               <code>v{ev.version}</code>
                             </td>
                             <td>
-                              <Tag color={ev.dispatched_at ? 'green' : 'orange'} size="small">
-                                {ev.dispatched_at ? 'dispatched' : 'pending'}
+                              <Tag
+                                color={
+                                  ev.status === 'dead_letter'
+                                    ? 'red'
+                                    : ev.dispatched_at || ev.status === 'dispatched'
+                                      ? 'green'
+                                      : 'orange'
+                                }
+                                size="small"
+                              >
+                                {ev.status ?? (ev.dispatched_at ? 'dispatched' : 'pending')}
+                                {ev.attempt_count && ev.attempt_count > 0
+                                  ? ` (${ev.attempt_count}x)`
+                                  : ''}
                               </Tag>
+                              {ev.last_error && (
+                                <div className="mono-muted" style={{ fontSize: 11, marginTop: 2 }}>
+                                  {ev.last_error}
+                                </div>
+                              )}
                             </td>
                             <td className="mono-muted">
                               {new Date(ev.created_at).toLocaleString('vi-VN')}

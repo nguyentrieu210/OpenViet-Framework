@@ -770,4 +770,351 @@ mod tests {
             .await
             .unwrap();
     }
+
+    #[tokio::test]
+    async fn unified_authz_masks_lookup_audit_and_guards_attachments() {
+        let service = DocumentService::new(
+            demo_registry(),
+            Arc::new(CedarAuthorizer::new().unwrap()),
+            Arc::new(MemoryDocumentStore::new()),
+        );
+        let tenant = Uuid::new_v4();
+        let admin = Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap();
+        let editor = Principal::from_verified(tenant, "editor".into(), [Role::Editor]).unwrap();
+        let viewer = Principal::from_verified(tenant, "viewer".into(), [Role::Viewer]).unwrap();
+
+        let cat = service
+            .create(
+                &editor,
+                "demo",
+                "Category",
+                json!({"category_code": "SEC", "category_name": "TopSecretName", "active": true}),
+                None,
+            )
+            .await
+            .unwrap();
+        let att = service
+            .upload_attachment(
+                &editor,
+                "demo",
+                "Category",
+                cat.id,
+                "spec.txt",
+                Some("text/plain"),
+                b"confidential".to_vec(),
+            )
+            .await
+            .unwrap();
+
+        // Hide `category_name` from viewer (which is `title_field` for Category)
+        service
+            .upsert_permission(
+                &admin,
+                UpsertPermissionInput {
+                    app: "demo".into(),
+                    doctype: "Category".into(),
+                    role: "viewer".into(),
+                    allow_read: true,
+                    allow_create: false,
+                    allow_update: false,
+                    allow_submit: false,
+                    allow_cancel: false,
+                    hidden_fields: vec!["category_name".into()],
+                    readonly_fields: vec![],
+                },
+            )
+            .await
+            .unwrap();
+
+        let options = service
+            .lookup(&viewer, "demo", "Category", Some("SEC"), Some(10))
+            .await
+            .unwrap();
+        assert_eq!(options.len(), 1);
+        assert!(!options[0].label.contains("TopSecretName"));
+
+        let audit_entries = service
+            .audit(&viewer, "demo", "Category", cat.id)
+            .await
+            .unwrap();
+        assert_eq!(audit_entries.len(), 1);
+        assert!(audit_entries[0].data_snapshot.get("category_name").is_none());
+
+        // Now revoke read permission entirely for viewer
+        service
+            .upsert_permission(
+                &admin,
+                UpsertPermissionInput {
+                    app: "demo".into(),
+                    doctype: "Category".into(),
+                    role: "viewer".into(),
+                    allow_read: false,
+                    allow_create: false,
+                    allow_update: false,
+                    allow_submit: false,
+                    allow_cancel: false,
+                    hidden_fields: vec![],
+                    readonly_fields: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            service.lookup(&viewer, "demo", "Category", None, Some(10)).await,
+            Err(EngineError::Denied)
+        ));
+        assert!(matches!(
+            service.audit(&viewer, "demo", "Category", cat.id).await,
+            Err(EngineError::Denied)
+        ));
+        assert!(matches!(
+            service.list_attachments(&viewer, "demo", "Category", cat.id).await,
+            Err(EngineError::Denied)
+        ));
+        assert!(matches!(
+            service.download_attachment(&viewer, att.id).await,
+            Err(EngineError::Denied)
+        ));
+    }
+
+    #[tokio::test]
+    async fn backend_enforces_metadata_readonly_fields_and_schema_compat() {
+        let service = DocumentService::new(
+            demo_registry(),
+            Arc::new(CedarAuthorizer::new().unwrap()),
+            Arc::new(MemoryDocumentStore::new()),
+        );
+        let tenant = Uuid::new_v4();
+        let admin = Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap();
+        let editor = Principal::from_verified(tenant, "editor".into(), [Role::Editor]).unwrap();
+
+        let schema_v1: ovf_core::DocType = serde_json::from_value(json!({
+            "name": "Device",
+            "label": "Device",
+            "version": 1,
+            "fields": [
+                {"name": "name", "label": "Name", "field_type": "text", "required": true},
+                {"name": "origin", "label": "Origin", "field_type": "text", "default": "SYSTEM", "read_only": true}
+            ]
+        }))
+        .unwrap();
+        service
+            .create_custom_doctype(&admin, schema_v1)
+            .await
+            .unwrap();
+
+        // Non-admin cannot forge read_only field on create
+        assert!(matches!(
+            service
+                .create(
+                    &editor,
+                    "custom",
+                    "Device",
+                    json!({"name": "Router", "origin": "FORGED"}),
+                    None,
+                )
+                .await,
+            Err(EngineError::Denied)
+        ));
+        // Omitting read_only field auto-fills default `"SYSTEM"`
+        let created = service
+            .create(&editor, "custom", "Device", json!({"name": "Router"}), None)
+            .await
+            .unwrap();
+        assert_eq!(created.data["origin"], "SYSTEM");
+
+        // Non-admin cannot mutate read_only field on update
+        assert!(matches!(
+            service
+                .update(
+                    &editor,
+                    "custom",
+                    "Device",
+                    created.id,
+                    1,
+                    json!({"name": "Router", "origin": "TAMPERED"}),
+                )
+                .await,
+            Err(EngineError::Denied)
+        ));
+
+        // P0-06: Breaking schema change (removing field or adding required without default) blocked
+        let breaking_drop: ovf_core::DocType = serde_json::from_value(json!({
+            "name": "Device",
+            "label": "Device",
+            "version": 1,
+            "fields": [
+                {"name": "name", "label": "Name", "field_type": "text", "required": true}
+            ]
+        }))
+        .unwrap();
+        assert!(matches!(
+            service
+                .update_custom_doctype(&admin, "Device", breaking_drop, None)
+                .await,
+            Err(EngineError::Conflict(_))
+        ));
+
+        let breaking_req: ovf_core::DocType = serde_json::from_value(json!({
+            "name": "Device",
+            "label": "Device",
+            "version": 1,
+            "fields": [
+                {"name": "name", "label": "Name", "field_type": "text", "required": true},
+                {"name": "origin", "label": "Origin", "field_type": "text", "default": "SYSTEM", "read_only": true},
+                {"name": "serial", "label": "Serial", "field_type": "text", "required": true}
+            ]
+        }))
+        .unwrap();
+        assert!(matches!(
+            service
+                .update_custom_doctype(&admin, "Device", breaking_req, None)
+                .await,
+            Err(EngineError::Conflict(_))
+        ));
+
+        // Compatible evolution: required field WITH default succeeds and legacy doc inherits default
+        let compat_v2: ovf_core::DocType = serde_json::from_value(json!({
+            "name": "Device",
+            "label": "Device",
+            "version": 1,
+            "fields": [
+                {"name": "name", "label": "Name", "field_type": "text", "required": true},
+                {"name": "origin", "label": "Origin", "field_type": "text", "default": "SYSTEM", "read_only": true},
+                {"name": "tier", "label": "Tier", "field_type": "text", "required": true, "default": "standard"}
+            ]
+        }))
+        .unwrap();
+        let updated_schema = service
+            .update_custom_doctype(&admin, "Device", compat_v2, Some("Add tier with default".into()))
+            .await
+            .unwrap();
+        assert_eq!(updated_schema.metadata.version, 2);
+
+        let legacy_read = service
+            .read(&editor, "custom", "Device", created.id)
+            .await
+            .unwrap();
+        assert_eq!(legacy_read.data["tier"], "standard");
+
+        let legacy_update = service
+            .update(
+                &editor,
+                "custom",
+                "Device",
+                created.id,
+                1,
+                json!({"name": "Router Pro", "origin": "SYSTEM"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(legacy_update.data["tier"], "standard");
+
+        // P1-07: Delete then recreate unused custom DocType increments version without history collision
+        let ephem: ovf_core::DocType = serde_json::from_value(json!({
+            "name": "Ephemeral",
+            "label": "Ephemeral",
+            "version": 1,
+            "fields": [{"name": "body", "label": "Body", "field_type": "text", "required": true}]
+        }))
+        .unwrap();
+        let v1 = service.create_custom_doctype(&admin, ephem.clone()).await.unwrap();
+        assert_eq!(v1.metadata.version, 1);
+        service.delete_custom_doctype(&admin, "Ephemeral").await.unwrap();
+        let v2 = service.create_custom_doctype(&admin, ephem).await.unwrap();
+        assert_eq!(v2.metadata.version, 2);
+        let hist = service.list_custom_doctype_history(&admin, "Ephemeral").await.unwrap();
+        assert_eq!(hist.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn outbox_retries_after_failure_and_dead_letters_after_max_attempts() {
+        let store = Arc::new(MemoryDocumentStore::new());
+        let mock_sender = Arc::new(MockWebhookSender::new());
+        let service = DocumentService::new(
+            demo_registry(),
+            Arc::new(CedarAuthorizer::new().unwrap()),
+            store.clone(),
+        )
+        .with_webhook_sender(mock_sender.clone())
+        .with_outbox_retry_delay_secs(0);
+
+        let tenant = Uuid::new_v4();
+        let admin = Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap();
+        service
+            .create_webhook(
+                &admin,
+                CreateWebhookInput {
+                    name: "Flaky Hook".into(),
+                    target_url: "https://hooks.example.com/flaky".into(),
+                    event_types: vec!["document.created".into()],
+                    signing_secret: "flaky-webhook-secret-123456".into(),
+                },
+            )
+            .await
+            .unwrap();
+        service
+            .create(
+                &admin,
+                "demo",
+                "Category",
+                json!({"category_code": "RETRY", "category_name": "Retry Test"}),
+                None,
+            )
+            .await
+            .unwrap();
+
+        // P1-01: Tenant discovery finds tenant even on a fresh service sharing the store
+        let fresh_service = DocumentService::new(
+            demo_registry(),
+            Arc::new(CedarAuthorizer::new().unwrap()),
+            store.clone(),
+        );
+        assert!(fresh_service.discover_all_tenants().await.contains(&tenant));
+
+        // Fail first attempt -> event stays pending, NOT marked dispatched
+        mock_sender.set_fail_next(1).await;
+        let s1 = service.dispatch_outbox(&admin, Some(10)).await.unwrap();
+        assert_eq!(s1.events_claimed, 1);
+        assert_eq!(s1.deliveries_failed, 1);
+        let events_after_fail = service.list_outbox(&admin, Some(10)).await.unwrap();
+        assert_eq!(events_after_fail[0].status, "pending");
+        assert_eq!(events_after_fail[0].attempt_count, 1);
+        assert!(events_after_fail[0].dispatched_at.is_none());
+        assert!(events_after_fail[0].last_error.is_some());
+
+        // Retry succeeds -> event finalized as dispatched
+        let s2 = service.dispatch_outbox(&admin, Some(10)).await.unwrap();
+        assert_eq!(s2.events_claimed, 1);
+        assert_eq!(s2.deliveries_succeeded, 1);
+        let events_after_ok = service.list_outbox(&admin, Some(10)).await.unwrap();
+        assert_eq!(events_after_ok[0].status, "dispatched");
+        assert!(events_after_ok[0].dispatched_at.is_some());
+
+        // Dead-letter after 5 consecutive failures
+        service
+            .create(
+                &admin,
+                "demo",
+                "Category",
+                json!({"category_code": "DLQ", "category_name": "Dead Letter"}),
+                None,
+            )
+            .await
+            .unwrap();
+        mock_sender.set_fail_next(5).await;
+        for _ in 0..5 {
+            let s = service.dispatch_outbox(&admin, Some(10)).await.unwrap();
+            assert_eq!(s.events_claimed, 1);
+            assert_eq!(s.deliveries_failed, 1);
+        }
+        let all_events = service.list_outbox(&admin, Some(10)).await.unwrap();
+        let dlq = all_events.iter().find(|e| e.status == "dead_letter").unwrap();
+        assert_eq!(dlq.attempt_count, 5);
+        assert!(dlq.dispatched_at.is_none());
+
+        // Subsequent dispatch claims nothing
+        let s_empty = service.dispatch_outbox(&admin, Some(10)).await.unwrap();
+        assert_eq!(s_empty.events_claimed, 0);
+    }
 }

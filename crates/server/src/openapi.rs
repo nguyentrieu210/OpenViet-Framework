@@ -1,4 +1,6 @@
 //! Dynamic OpenAPI 3.1.0 document generated from `ovf_core::AppRegistry`.
+//! Built programmatically with `serde_json::Map` (grouped by domain) to stay modular
+//! and never hit `json!` macro recursion limits.
 use ovf_core::{AppRegistry, DocType, FieldType};
 use serde_json::{json, Map, Value};
 
@@ -65,6 +67,179 @@ fn doctype_schema(doc: &DocType) -> Value {
     Value::Object(obj)
 }
 
+fn op(summary: &str, secured: bool, status: &str, desc: &str) -> Value {
+    let mut m = Map::new();
+    m.insert("summary".into(), Value::String(summary.into()));
+    if secured {
+        m.insert("security".into(), json!([{ "bearerAuth": [] }]));
+    }
+    let mut resp = Map::new();
+    resp.insert(status.into(), json!({ "description": desc }));
+    m.insert("responses".into(), Value::Object(resp));
+    Value::Object(m)
+}
+
+fn add_metadata_paths(paths: &mut Map<String, Value>) {
+    paths.insert(
+        "/api/health".into(),
+        json!({ "get": op("Service health & capabilities", false, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/apps".into(),
+        json!({ "get": op("List registered AppManifests", false, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/doctypes".into(),
+        json!({ "get": op("List registered DocTypes", false, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/doctypes/{app}/{name}".into(),
+        json!({ "get": op("Get single DocType metadata", false, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/doctypes/{app}/{name}/validate".into(),
+        json!({ "post": op("Validate payload against DocType schema", false, "200", "Valid") }),
+    );
+    paths.insert(
+        "/api/auth/me".into(),
+        json!({ "get": op("Inspect verified JWT Principal", true, "200", "OK") }),
+    );
+}
+
+fn add_schema_and_rbac_paths(paths: &mut Map<String, Value>) {
+    paths.insert(
+        "/api/custom-doctypes".into(),
+        json!({
+            "get": op("List tenant-scoped dynamic custom DocTypes", true, "200", "OK"),
+            "post": op("Register a new tenant-scoped custom DocType (Admin only)", true, "201", "Created")
+        }),
+    );
+    paths.insert(
+        "/api/custom-doctypes/{name}".into(),
+        json!({
+            "put": op("Update custom DocType schema with backward-compatibility checks (Admin only)", true, "200", "Updated"),
+            "delete": op("Delete unused custom DocType (Admin only, 409 if documents exist)", true, "204", "Deleted")
+        }),
+    );
+    paths.insert(
+        "/api/custom-doctypes/{name}/history".into(),
+        json!({ "get": op("List immutable schema version history", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/permissions".into(),
+        json!({
+            "get": op("List tenant DocType & field-level permission rules", true, "200", "OK"),
+            "put": op("Upsert per-role DocType & field-level permission rule (Admin only)", true, "200", "Saved")
+        }),
+    );
+    paths.insert(
+        "/api/permissions/{id}".into(),
+        json!({ "delete": op("Delete permission rule (Admin only)", true, "204", "Deleted") }),
+    );
+    paths.insert(
+        "/api/import/frappe".into(),
+        json!({ "post": op("SPEC 018 Frappe DocType JSON importer (dry-run default)", true, "200", "Report") }),
+    );
+}
+
+fn add_document_and_workflow_paths(paths: &mut Map<String, Value>) {
+    paths.insert(
+        "/api/docs/{app}/{doctype}".into(),
+        json!({
+            "get": op("List tenant documents", true, "200", "OK"),
+            "post": op("Create draft document", true, "201", "Created")
+        }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/lookup".into(),
+        json!({ "get": op("Search link options", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/{id}".into(),
+        json!({
+            "get": op("Read document by ID", true, "200", "OK"),
+            "patch": op("Update draft document with optimistic concurrency", true, "200", "OK")
+        }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/{id}/submit".into(),
+        json!({ "post": op("Submit submittable document", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/{id}/cancel".into(),
+        json!({ "post": op("Cancel submitted document", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/{id}/actions".into(),
+        json!({ "get": op("List available workflow actions for actor", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/{id}/workflow".into(),
+        json!({ "post": op("Execute workflow transition", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/{id}/audit".into(),
+        json!({ "get": op("Read immutable document audit trail", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/{id}/attachments".into(),
+        json!({
+            "get": op("List tenant-scoped attachments for document", true, "200", "OK"),
+            "post": op("Upload attachment bytes (header x-filename, max 5 MiB)", true, "201", "Created")
+        }),
+    );
+    paths.insert(
+        "/api/attachments/{id}/download".into(),
+        json!({ "get": op("Download attachment safely (nosniff)", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/attachments/{id}".into(),
+        json!({ "delete": op("Delete attachment", true, "200", "OK") }),
+    );
+}
+
+fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
+    paths.insert(
+        "/api/outbox".into(),
+        json!({ "get": op("Inspect tenant transactional outbox events (Admin only)", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/outbox/dispatch".into(),
+        json!({ "post": op("Lease and dispatch pending tenant outbox events (Admin only)", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/outbox/deliveries".into(),
+        json!({ "get": op("List recent webhook delivery logs (Admin only)", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/webhooks".into(),
+        json!({
+            "get": op("List tenant webhook subscriptions (Admin only)", true, "200", "OK"),
+            "post": op("Create HMAC-SHA256 webhook subscription (Admin only)", true, "201", "Created")
+        }),
+    );
+    paths.insert(
+        "/api/webhooks/{id}".into(),
+        json!({ "delete": op("Delete webhook subscription (Admin only)", true, "204", "Deleted") }),
+    );
+    paths.insert(
+        "/api/events".into(),
+        json!({ "get": op("Tenant-scoped realtime Server-Sent Events (SSE) stream", true, "200", "text/event-stream") }),
+    );
+    paths.insert(
+        "/api/mcp".into(),
+        json!({ "post": op("Authenticated MCP JSON-RPC 2.0 gateway (SPEC 020)", true, "200", "JSON-RPC") }),
+    );
+    paths.insert(
+        "/api/plugins".into(),
+        json!({ "get": op("List registered Wasmtime plugins", false, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/plugins/{id}/validate".into(),
+        json!({ "post": op("Invoke sandboxed Wasmtime plugin validate hook", true, "200", "OK") }),
+    );
+}
+
 pub fn generate_openapi(platform: &str, registry: &AppRegistry) -> Value {
     let mut schemas = Map::new();
     for registered in registry.doctypes() {
@@ -72,12 +247,18 @@ pub fn generate_openapi(platform: &str, registry: &AppRegistry) -> Value {
         schemas.insert(key, doctype_schema(&registered.metadata));
     }
 
+    let mut paths = Map::new();
+    add_metadata_paths(&mut paths);
+    add_schema_and_rbac_paths(&mut paths);
+    add_document_and_workflow_paths(&mut paths);
+    add_platform_runtime_paths(&mut paths);
+
     json!({
         "openapi": "3.1.0",
         "info": {
             "title": format!("{platform} API"),
             "version": env!("CARGO_PKG_VERSION"),
-            "description": "Metadata-driven Document Engine, Workflow, Custom DocType Schema, and Wasmtime Plugin API."
+            "description": "Metadata-driven Document Engine, Workflow, Custom DocType Schema, RBAC, Attachments, Webhooks, MCP, and Wasmtime Plugin API."
         },
         "components": {
             "securitySchemes": {
@@ -89,60 +270,6 @@ pub fn generate_openapi(platform: &str, registry: &AppRegistry) -> Value {
             },
             "schemas": Value::Object(schemas)
         },
-        "paths": {
-            "/api/health": { "get": { "summary": "Service health & capabilities", "responses": { "200": { "description": "OK" } } } },
-            "/api/apps": { "get": { "summary": "List registered AppManifests", "responses": { "200": { "description": "OK" } } } },
-            "/api/doctypes": { "get": { "summary": "List registered DocTypes", "responses": { "200": { "description": "OK" } } } },
-            "/api/doctypes/{app}/{name}": { "get": { "summary": "Get single DocType metadata", "responses": { "200": { "description": "OK" }, "404": { "description": "Not Found" } } } },
-            "/api/doctypes/{app}/{name}/validate": { "post": { "summary": "Validate document payload against DocType schema", "responses": { "200": { "description": "Valid" }, "422": { "description": "Validation failed" } } } },
-            "/api/custom-doctypes": {
-                "get": { "summary": "List tenant-scoped dynamic custom DocTypes", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } },
-                "post": { "summary": "Register a new tenant-scoped custom DocType (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "201": { "description": "Created" }, "403": { "description": "Forbidden" }, "409": { "description": "Conflict" } } }
-            },
-            "/api/custom-doctypes/{name}": {
-                "put": { "summary": "Update custom DocType schema, bump version, and archive history (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Updated" } } },
-                "delete": { "summary": "Delete custom DocType when no documents exist (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "204": { "description": "Deleted" }, "409": { "description": "Documents exist" } } }
-            },
-            "/api/custom-doctypes/{name}/history": { "get": { "summary": "List immutable schema version history for custom DocType", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
-            "/api/permissions": {
-                "get": { "summary": "List tenant DocType & field-level permission rules", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } },
-                "put": { "summary": "Upsert per-role DocType & field-level permission rule (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Saved" } } }
-            },
-            "/api/permissions/{id}": { "delete": { "summary": "Delete permission rule (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "204": { "description": "Deleted" } } } },
-            "/api/auth/me": { "get": { "summary": "Inspect verified JWT Principal", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
-            "/api/docs/{app}/{doctype}": {
-                "get": { "summary": "List tenant documents", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } },
-                "post": { "summary": "Create draft document", "security": [{ "bearerAuth": [] }], "responses": { "201": { "description": "Created" } } }
-            },
-            "/api/docs/{app}/{doctype}/lookup": { "get": { "summary": "Search link options", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
-            "/api/docs/{app}/{doctype}/{id}": {
-                "get": { "summary": "Read document by ID", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } },
-                "patch": { "summary": "Update draft document with optimistic concurrency", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } }
-            },
-            "/api/docs/{app}/{doctype}/{id}/submit": { "post": { "summary": "Submit submittable document", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
-            "/api/docs/{app}/{doctype}/{id}/cancel": { "post": { "summary": "Cancel submitted document", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
-            "/api/docs/{app}/{doctype}/{id}/actions": { "get": { "summary": "List available workflow actions for actor", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
-            "/api/docs/{app}/{doctype}/{id}/workflow": { "post": { "summary": "Execute workflow transition", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
-            "/api/docs/{app}/{doctype}/{id}/audit": { "get": { "summary": "Read immutable document audit trail", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
-            "/api/docs/{app}/{doctype}/{id}/attachments": {
-                "get": { "summary": "List tenant-scoped attachments for a document", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } },
-                "post": { "summary": "Upload attachment bytes (header x-filename, max 5 MiB)", "security": [{ "bearerAuth": [] }], "responses": { "201": { "description": "Created" } } }
-            },
-            "/api/attachments/{id}/download": { "get": { "summary": "Download attachment safely (nosniff)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
-            "/api/attachments/{id}": { "delete": { "summary": "Delete attachment", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
-            "/api/outbox": { "get": { "summary": "Inspect tenant transactional outbox events (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
-            "/api/outbox/dispatch": { "post": { "summary": "Claim and dispatch pending tenant outbox events to subscribed webhooks (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
-            "/api/outbox/deliveries": { "get": { "summary": "List recent webhook delivery logs (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
-            "/api/webhooks": {
-                "get": { "summary": "List tenant webhook subscriptions (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } },
-                "post": { "summary": "Create HMAC-SHA256 webhook subscription (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "201": { "description": "Created" } } }
-            },
-            "/api/webhooks/{id}": { "delete": { "summary": "Delete webhook subscription (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "204": { "description": "No Content" } } } },
-            "/api/import/frappe": { "post": { "summary": "SPEC 018 Frappe DocType JSON importer (dry-run by default; apply=true requires Admin)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Dry-run report" }, "201": { "description": "Imported & registered" }, "422": { "description": "Conflicts reported" } } } },
-            "/api/events": { "get": { "summary": "Tenant-scoped realtime Server-Sent Events (SSE) stream", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "text/event-stream" } } } },
-            "/api/mcp": { "post": { "summary": "Authenticated MCP JSON-RPC 2.0 gateway (SPEC 020)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "JSON-RPC response" } } } },
-            "/api/plugins": { "get": { "summary": "List registered Wasmtime plugins", "responses": { "200": { "description": "OK" } } } },
-            "/api/plugins/{id}/validate": { "post": { "summary": "Invoke sandboxed Wasmtime plugin validate hook", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } }
-        }
+        "paths": Value::Object(paths)
     })
 }

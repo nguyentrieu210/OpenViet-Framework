@@ -30,7 +30,7 @@ pub fn spawn_outbox_worker(
                     }
                 }
                 _ = ticker.tick() => {
-                    let tenants = service.tracked_tenants().await;
+                    let tenants = service.discover_all_tenants().await;
                     for tenant_id in tenants {
                         let Ok(worker_actor) = Principal::from_verified(
                             tenant_id,
