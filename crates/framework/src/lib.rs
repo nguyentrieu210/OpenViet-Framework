@@ -1,6 +1,11 @@
+pub mod frappe;
 pub mod registry;
 pub mod workflow;
 
+pub use frappe::{
+    dry_run_frappe_import, normalize_doctype_name, FrappeDocTypeInput, FrappeFieldInput,
+    FrappeImportReport,
+};
 pub use registry::{AppManifest, AppRegistry, RegisteredDocType, CUSTOM_APP_ID};
 pub use workflow::{WorkflowSpec, WorkflowStateSpec, WorkflowTransitionSpec};
 

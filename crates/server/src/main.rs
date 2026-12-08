@@ -624,4 +624,131 @@ mod tests {
         assert_eq!(summary["deliveries_succeeded"], 1);
         assert_eq!(mock_sender.calls().await.len(), 1);
     }
+
+    #[tokio::test]
+    async fn frappe_import_dry_run_apply_and_realtime_event_isolation() {
+        let registry = Arc::new(build_demo_registry().unwrap());
+        let plugins = Arc::new(build_plugin_runtime().unwrap());
+        let verifier =
+            Hs256JwtVerifier::new(TEST_SECRET, DEFAULT_ISSUER, DEFAULT_AUDIENCE).unwrap();
+        let doc_service = Arc::new(DocumentService::new(
+            registry.clone(),
+            Arc::new(CedarAuthorizer::new().unwrap()),
+            Arc::new(MemoryDocumentStore::new()),
+        ));
+        let mut rx = doc_service.subscribe_events();
+        let app = build_router(AppState {
+            platform: "OpenVietFramework",
+            registry,
+            plugins,
+            documents: Some(DocumentRuntime {
+                service: doc_service,
+                verifier: Arc::new(verifier.clone()),
+                backend: "memory",
+                auth_mode: "hs256_dev",
+            }),
+        });
+
+        let tenant_a = Uuid::new_v4();
+        let admin_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant_a, "admin".into(), [Role::Admin]).unwrap(),
+                300,
+            )
+            .unwrap();
+        let editor_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant_a, "editor".into(), [Role::Editor]).unwrap(),
+                300,
+            )
+            .unwrap();
+
+        let frappe_payload = json!({
+            "doctype": "DocType",
+            "name": "Helpdesk Case",
+            "is_submittable": 0,
+            "autoname": "naming_series:HD-.YYYY.-.####",
+            "title_field": "subject",
+            "fields": [
+                {"fieldname": "subject", "label": "Subject", "fieldtype": "Data", "reqd": 1, "in_list_view": 1},
+                {"fieldname": "category", "label": "Category", "fieldtype": "Link", "options": "Category"},
+                {"fieldname": "priority", "label": "Priority", "fieldtype": "Select", "options": "Low\nHigh", "default": "Low", "reqd": 1}
+            ]
+        });
+
+        // 1. Dry-run allowed for Editor with zero side effects
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/import/frappe")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(frappe_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let dry = json_body(res).await;
+        assert_eq!(dry["dry_run_valid"], true);
+        assert_eq!(dry["doctype"]["name"], "HelpdeskCase");
+
+        // 2. Apply denied for Editor (403)
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/import/frappe?apply=true")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(frappe_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        // 3. Apply succeeds for Admin (201)
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/import/frappe?apply=true")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(frappe_payload.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
+        // 4. Create document of imported HelpdeskCase -> emits realtime event scoped to tenant_a
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/docs/custom/HelpdeskCase")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"data": {"subject": "Imported from Frappe", "priority": "High"}})
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
+        let ev = rx.try_recv().unwrap();
+        assert_eq!(ev.tenant_id, tenant_a);
+        assert_eq!(ev.app, "custom");
+        assert_eq!(ev.doctype, "HelpdeskCase");
+        assert_eq!(ev.event_type, "document.created");
+    }
 }

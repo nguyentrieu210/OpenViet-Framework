@@ -18,7 +18,7 @@ pub use error::{EngineError, Result};
 pub use model::{
     AttachmentRecord, AuditEntry, AvailableAction, CreateWebhookInput, DispatchSummary,
     DocumentRecord, LinkOption, ListQuery, ListResult, OutboxDeliveryRecord, OutboxEvent,
-    WebhookSubscription,
+    RealtimeEvent, WebhookSubscription,
 };
 pub use rules::{evaluate_routing_rule, RoutingDecision};
 pub use service::DocumentService;

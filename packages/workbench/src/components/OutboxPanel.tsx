@@ -9,7 +9,7 @@ import type {
 } from '../types';
 
 export function OutboxPanel() {
-  const { health, authToken, principal, openSessionDialog } = useWorkbench();
+  const { health, authToken, principal, lastRealtimeEvent, openSessionDialog } = useWorkbench();
   const [events, setEvents] = useState<OutboxEvent[]>([]);
   const [webhooks, setWebhooks] = useState<WebhookSubscription[]>([]);
   const [deliveries, setDeliveries] = useState<OutboxDeliveryRecord[]>([]);
@@ -66,6 +66,12 @@ export function OutboxPanel() {
       setDeliveries([]);
     }
   }, [isAdmin, loadAll]);
+
+  useEffect(() => {
+    if (isAdmin && lastRealtimeEvent) {
+      void loadAll();
+    }
+  }, [isAdmin, lastRealtimeEvent, loadAll]);
 
   const handleDispatch = async () => {
     if (!isAdmin) return;

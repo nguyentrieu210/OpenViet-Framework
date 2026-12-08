@@ -209,6 +209,24 @@ export interface DispatchSummary {
   deliveries_failed: number;
 }
 
+export interface RealtimeEvent {
+  tenant_id: string;
+  app: string;
+  doctype: string;
+  document_id: string;
+  version: number;
+  event_type: string;
+  actor_id: string;
+  timestamp: string;
+}
+
+export interface FrappeImportReport {
+  doctype: DocTypeMetadata;
+  warnings: string[];
+  conflicts: string[];
+  dry_run_valid: boolean;
+}
+
 export interface PluginManifestInfo {
   id: string;
   label: string;

@@ -1,6 +1,6 @@
 import React, { createContext, useContext } from 'react';
 import type { CommandRegistry, MetadataRegistry } from './registries';
-import type { HealthInfo, PrincipalInfo } from './types';
+import type { HealthInfo, PrincipalInfo, RealtimeEvent } from './types';
 
 export interface WorkbenchContextValue {
   metadata: MetadataRegistry;
@@ -12,6 +12,8 @@ export interface WorkbenchContextValue {
   authError: string;
   overviewTitle: string;
   overviewSubtitle: string;
+  realtimeConnected: boolean;
+  lastRealtimeEvent: RealtimeEvent | null;
   openPalette: () => void;
   openSessionDialog: () => void;
   refreshCustomDocTypes: () => Promise<void>;

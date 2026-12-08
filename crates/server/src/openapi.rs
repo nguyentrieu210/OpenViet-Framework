@@ -128,6 +128,8 @@ pub fn generate_openapi(platform: &str, registry: &AppRegistry) -> Value {
                 "post": { "summary": "Create HMAC-SHA256 webhook subscription (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "201": { "description": "Created" } } }
             },
             "/api/webhooks/{id}": { "delete": { "summary": "Delete webhook subscription (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "204": { "description": "No Content" } } } },
+            "/api/import/frappe": { "post": { "summary": "SPEC 018 Frappe DocType JSON importer (dry-run by default; apply=true requires Admin)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Dry-run report" }, "201": { "description": "Imported & registered" }, "422": { "description": "Conflicts reported" } } } },
+            "/api/events": { "get": { "summary": "Tenant-scoped realtime Server-Sent Events (SSE) stream", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "text/event-stream" } } } },
             "/api/mcp": { "post": { "summary": "Authenticated MCP JSON-RPC 2.0 gateway (SPEC 020)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "JSON-RPC response" } } } },
             "/api/plugins": { "get": { "summary": "List registered Wasmtime plugins", "responses": { "200": { "description": "OK" } } } },
             "/api/plugins/{id}/validate": { "post": { "summary": "Invoke sandboxed Wasmtime plugin validate hook", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } }

@@ -5,11 +5,17 @@ use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
-    response::{IntoResponse, Response},
+    response::{
+        sse::{Event as SseEvent, KeepAlive, Sse},
+        IntoResponse, Response,
+    },
     routing::{delete, get, post},
     Json, Router,
 };
-use ovf_core::{AppManifest, AppRegistry, DocType, DocumentState, RegisteredDocType};
+use ovf_core::{
+    AppManifest, AppRegistry, DocType, DocumentState, FrappeDocTypeInput, FrappeImportReport,
+    RegisteredDocType,
+};
 use ovf_engine::{
     AttachmentRecord, BlobStore, CedarAuthorizer, CreateWebhookInput, DispatchSummary,
     DocumentService, EngineError, Hs256JwtVerifier, ListQuery, LocalFsBlobStore, MemoryBlobStore,
@@ -21,7 +27,8 @@ use ovf_plugins::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{env, path::PathBuf, sync::Arc};
+use std::{convert::Infallible, env, path::PathBuf, sync::Arc, time::Duration};
+use tokio_stream::{wrappers::BroadcastStream, StreamExt};
 use uuid::Uuid;
 
 pub const WRITE_BODY_LIMIT: usize = 256 * 1024;
@@ -654,6 +661,62 @@ async fn list_outbox_deliveries(
     Ok(Json(list))
 }
 
+// --- SPEC 018 Frappe DocType Importer ---
+
+#[derive(Debug, Deserialize)]
+struct ImportFrappeQuery {
+    #[serde(default)]
+    apply: bool,
+}
+
+async fn import_frappe(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ImportFrappeQuery>,
+    Json(input): Json<FrappeDocTypeInput>,
+) -> Result<(StatusCode, Json<FrappeImportReport>), ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let report = runtime
+        .service
+        .import_frappe_doctype(&actor, &input, q.apply)
+        .await?;
+    if q.apply && !report.dry_run_valid {
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(report)));
+    }
+    let status = if q.apply {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(report)))
+}
+
+// --- Tenant-Scoped Realtime SSE Stream ---
+
+async fn realtime_events(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Sse<impl tokio_stream::Stream<Item = Result<SseEvent, Infallible>>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let tenant_id = actor.tenant_id();
+    let rx = runtime.service.subscribe_events();
+    let stream = BroadcastStream::new(rx).filter_map(move |msg| match msg {
+        Ok(ev) if ev.tenant_id == tenant_id => SseEvent::default()
+            .event(ev.event_type.clone())
+            .json_data(&ev)
+            .ok()
+            .map(Ok),
+        _ => None,
+    });
+    Ok(Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(15))
+            .text("keep-alive"),
+    ))
+}
+
 // --- SPEC 019 Wasmtime Plugin SDK ---
 
 async fn list_plugins(State(state): State<AppState>) -> Json<Vec<PluginManifest>> {
@@ -778,6 +841,11 @@ pub fn build_router(state: AppState) -> Router {
                 .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/webhooks/{id}", delete(delete_webhook))
+        .route(
+            "/api/import/frappe",
+            post(import_frappe).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
+        .route("/api/events", get(realtime_events))
         .route(
             "/api/mcp",
             post(mcp::handle_mcp).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),

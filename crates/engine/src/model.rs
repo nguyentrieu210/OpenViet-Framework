@@ -166,3 +166,15 @@ pub struct DispatchSummary {
     pub deliveries_succeeded: usize,
     pub deliveries_failed: usize,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RealtimeEvent {
+    pub tenant_id: Uuid,
+    pub app: String,
+    pub doctype: String,
+    pub document_id: Uuid,
+    pub version: i64,
+    pub event_type: String,
+    pub actor_id: String,
+    pub timestamp: DateTime<Utc>,
+}

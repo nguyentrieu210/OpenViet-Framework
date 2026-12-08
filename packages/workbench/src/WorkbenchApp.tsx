@@ -20,7 +20,13 @@ import {
   normalizeSearchText,
   panelIdForDocType,
 } from './registries';
-import type { AppManifest, HealthInfo, PrincipalInfo, RegisteredDocType } from './types';
+import type {
+  AppManifest,
+  HealthInfo,
+  PrincipalInfo,
+  RealtimeEvent,
+  RegisteredDocType,
+} from './types';
 
 export interface WorkbenchModuleExtension {
   id: string;
@@ -72,6 +78,8 @@ export function WorkbenchApp({
   const [authToken, setAuthToken] = useState<string>(() => readStoredToken());
   const [principal, setPrincipal] = useState<PrincipalInfo | null>(null);
   const [authError, setAuthError] = useState('');
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [lastRealtimeEvent, setLastRealtimeEvent] = useState<RealtimeEvent | null>(null);
 
   const [activePanelId, setActivePanelId] = useState<string | null>('overview');
   const [sidebarQuery, setSidebarQuery] = useState('');
@@ -176,6 +184,70 @@ export function WorkbenchApp({
       });
     return () => controller.abort();
   }, [health?.documents_enabled, authToken, refreshCustomDocTypes]);
+
+  // Authenticated tenant-scoped SSE realtime stream (Bearer token in header, never in URL)
+  useEffect(() => {
+    if (!health?.documents_enabled || !authToken || !principal) {
+      setRealtimeConnected(false);
+      return;
+    }
+    const controller = new AbortController();
+    let cancelled = false;
+
+    const connect = async () => {
+      try {
+        const res = await fetch('/api/events', {
+          signal: controller.signal,
+          headers: {
+            Authorization: `Bearer ${authToken}`,
+            Accept: 'text/event-stream',
+          },
+        });
+        if (!res.ok || !res.body) {
+          setRealtimeConnected(false);
+          return;
+        }
+        setRealtimeConnected(true);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (!cancelled) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (line.startsWith('data:')) {
+              const jsonText = line.slice(5).trim();
+              if (jsonText) {
+                try {
+                  const ev = JSON.parse(jsonText) as RealtimeEvent;
+                  setLastRealtimeEvent(ev);
+                } catch {
+                  // Ignore non-JSON keep-alive frames
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore abort/network drops
+      } finally {
+        if (!cancelled) {
+          setRealtimeConnected(false);
+        }
+      }
+    };
+
+    void connect();
+    return () => {
+      cancelled = true;
+      controller.abort();
+      setRealtimeConnected(false);
+    };
+  }, [health?.documents_enabled, authToken, principal]);
 
   const openPanel = useCallback((id: string, title: string, component: string) => {
     const dock = dockRef.current;
@@ -502,6 +574,8 @@ export function WorkbenchApp({
       authError,
       overviewTitle,
       overviewSubtitle,
+      realtimeConnected,
+      lastRealtimeEvent,
       openPalette: () => setPaletteOpen(true),
       openSessionDialog: () => setSessionOpen(true),
       refreshCustomDocTypes,
@@ -516,6 +590,8 @@ export function WorkbenchApp({
       authError,
       overviewTitle,
       overviewSubtitle,
+      realtimeConnected,
+      lastRealtimeEvent,
       refreshCustomDocTypes,
     ]
   );
@@ -699,6 +775,7 @@ export function WorkbenchApp({
           <span>
             Document Engine: {health ? health.storage_backend : '...'}
             {principal ? ` · ${principal.user_id} @ ${principal.tenant_id.slice(0, 8)}` : ''}
+            {realtimeConnected ? ' · ● Live' : ''}
           </span>
         </footer>
 

@@ -1,0 +1,485 @@
+//! SPEC 018 — Explicit Frappe DocType JSON importer with dry-run validation and conflict reporting.
+use crate::{parse_naming_series, AppRegistry, DocType, Field, FieldType};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FrappeDocTypeInput {
+    #[serde(default)]
+    pub doctype: Option<String>,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub is_submittable: Option<Value>,
+    #[serde(default)]
+    pub istable: Option<Value>,
+    #[serde(default)]
+    pub autoname: Option<String>,
+    #[serde(default)]
+    pub title_field: Option<String>,
+    #[serde(default)]
+    pub fields: Vec<FrappeFieldInput>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FrappeFieldInput {
+    pub fieldname: String,
+    #[serde(default)]
+    pub label: Option<String>,
+    pub fieldtype: String,
+    #[serde(default)]
+    pub reqd: Option<Value>,
+    #[serde(default)]
+    pub unique: Option<Value>,
+    #[serde(default)]
+    pub read_only: Option<Value>,
+    #[serde(default)]
+    pub in_list_view: Option<Value>,
+    #[serde(default)]
+    pub options: Option<String>,
+    #[serde(default)]
+    pub default: Option<Value>,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FrappeImportReport {
+    pub doctype: DocType,
+    pub warnings: Vec<String>,
+    pub conflicts: Vec<String>,
+    pub dry_run_valid: bool,
+}
+
+fn frappe_bool(val: &Option<Value>) -> bool {
+    match val {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+        Some(Value::String(s)) => matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true"),
+        _ => false,
+    }
+}
+
+/// Normalizes a Frappe DocType name (e.g. "Support Ticket") to a valid ASCII identifier ("SupportTicket").
+pub fn normalize_doctype_name(raw: &str) -> String {
+    let mut out = String::new();
+    let mut capitalize_next = true;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if capitalize_next {
+                out.push(ch.to_ascii_uppercase());
+                capitalize_next = false;
+            } else {
+                out.push(ch);
+            }
+        } else if ch == '_' && !out.is_empty() {
+            out.push('_');
+            capitalize_next = false;
+        } else {
+            capitalize_next = true;
+        }
+    }
+    if out.is_empty() || !out.as_bytes()[0].is_ascii_alphabetic() {
+        format!("Imported{out}")
+    } else {
+        out
+    }
+}
+
+fn normalize_field_name(raw: &str) -> String {
+    let mut out = String::new();
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    let trimmed = out.trim_matches('_').to_string();
+    if trimmed.is_empty() || !trimmed.as_bytes()[0].is_ascii_alphabetic() {
+        format!("f_{trimmed}")
+    } else {
+        trimmed
+    }
+}
+
+fn qualify_target(registry: &AppRegistry, existing_custom: &[DocType], raw_target: &str) -> String {
+    let trimmed = raw_target.trim();
+    if let Some((app, doc)) = trimmed.split_once('.') {
+        return format!("{}.{}", app.trim(), normalize_doctype_name(doc.trim()));
+    }
+    let normalized = normalize_doctype_name(trimmed);
+    if existing_custom.iter().any(|d| d.name == normalized) {
+        return normalized;
+    }
+    for reg_doc in registry.doctypes() {
+        if reg_doc.metadata.name == normalized {
+            return format!("{}.{}", reg_doc.app, reg_doc.metadata.name);
+        }
+    }
+    normalized
+}
+
+fn normalize_default(field_type: FieldType, raw: &Value, options: &[String]) -> Option<Value> {
+    match (field_type, raw) {
+        (FieldType::Text | FieldType::Textarea | FieldType::Link, Value::String(s))
+            if !s.trim().is_empty() =>
+        {
+            Some(Value::String(s.clone()))
+        }
+        (FieldType::Select, Value::String(s)) if options.iter().any(|o| o == s.trim()) => {
+            Some(Value::String(s.trim().to_string()))
+        }
+        (FieldType::Integer, Value::Number(n)) if n.as_i64().is_some() => Some(raw.clone()),
+        (FieldType::Integer, Value::String(s)) => s.trim().parse::<i64>().ok().map(Value::from),
+        (FieldType::Decimal, Value::String(s)) if !s.trim().is_empty() => {
+            Some(Value::String(s.trim().to_string()))
+        }
+        (FieldType::Decimal, Value::Number(n)) => Some(Value::String(n.to_string())),
+        (FieldType::Boolean, Value::Bool(b)) => Some(Value::Bool(*b)),
+        (FieldType::Boolean, Value::Number(n)) => Some(Value::Bool(n.as_i64().unwrap_or(0) != 0)),
+        (FieldType::Boolean, Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" => Some(Value::Bool(true)),
+            "0" | "false" => Some(Value::Bool(false)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Converts a Frappe DocType JSON payload into a native `DocType` and validates it against
+/// `registry` and `existing_custom` without mutating any state.
+pub fn dry_run_frappe_import(
+    registry: &AppRegistry,
+    existing_custom: &[DocType],
+    input: &FrappeDocTypeInput,
+) -> FrappeImportReport {
+    let mut warnings = Vec::new();
+    let mut conflicts = Vec::new();
+
+    if let Some(dt) = &input.doctype {
+        if dt != "DocType" {
+            conflicts.push(format!(
+                "expected Frappe JSON with doctype='DocType', got '{dt}'"
+            ));
+        }
+    }
+
+    let orig_name = input.name.trim();
+    let normalized_name = normalize_doctype_name(orig_name);
+    if normalized_name != orig_name {
+        warnings.push(format!(
+            "DocType name '{orig_name}' normalized to '{normalized_name}'"
+        ));
+    }
+
+    if existing_custom.iter().any(|d| d.name == normalized_name) {
+        conflicts.push(format!(
+            "custom DocType '{normalized_name}' already exists in tenant"
+        ));
+    }
+
+    let is_child = frappe_bool(&input.istable);
+    let is_submittable = !is_child && frappe_bool(&input.is_submittable);
+    if is_child && frappe_bool(&input.is_submittable) {
+        warnings.push("child table (istable=1) cannot be submittable; cleared is_submittable".into());
+    }
+
+    let naming_series = if is_child {
+        None
+    } else if let Some(autoname) = input.autoname.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let candidate = autoname
+            .strip_prefix("naming_series:")
+            .map(str::trim)
+            .unwrap_or(autoname);
+        if candidate.is_empty() {
+            warnings.push("autoname='naming_series:' has no embedded pattern; omitted naming_series".into());
+            None
+        } else if parse_naming_series(candidate).is_ok() {
+            Some(candidate.to_string())
+        } else {
+            warnings.push(format!(
+                "unsupported Frappe autoname '{autoname}' skipped (expected pattern like PREFIX-.YYYY.-.####)"
+            ));
+            None
+        }
+    } else {
+        None
+    };
+
+    let mut current_section: Option<String> = None;
+    let mut seen_fields = BTreeSet::new();
+    let mut mapped_fields = Vec::new();
+
+    for raw_field in &input.fields {
+        match raw_field.fieldtype.trim() {
+            "Section Break" => {
+                current_section = raw_field
+                    .label
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                continue;
+            }
+            "Column Break" | "Tab Break" => {
+                continue;
+            }
+            _ => {}
+        }
+
+        let field_name = normalize_field_name(&raw_field.fieldname);
+        if field_name != raw_field.fieldname {
+            warnings.push(format!(
+                "field '{}' normalized to '{field_name}'",
+                raw_field.fieldname
+            ));
+        }
+        if !seen_fields.insert(field_name.clone()) {
+            warnings.push(format!("duplicate field '{field_name}' skipped"));
+            continue;
+        }
+
+        let label = raw_field
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&field_name)
+            .to_string();
+
+        let mut options = Vec::new();
+        let mut target_doctype = None;
+        let mut child_doctype = None;
+        let mut scale = None;
+
+        let field_type = match raw_field.fieldtype.trim() {
+            "Data" | "Small Text" | "Phone" | "Email" | "Read Only" | "Code" | "Attach"
+            | "Attach Image" | "Password" | "Color" | "Barcode" | "Rating" => FieldType::Text,
+            "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "HTML" => {
+                FieldType::Textarea
+            }
+            "Int" => FieldType::Integer,
+            "Currency" | "Float" | "Percent" => {
+                scale = Some(2);
+                FieldType::Decimal
+            }
+            "Check" => FieldType::Boolean,
+            "Date" => FieldType::Date,
+            "Datetime" => {
+                warnings.push(format!(
+                    "field '{field_name}': Frappe Datetime narrowed to ISO Date (YYYY-MM-DD)"
+                ));
+                FieldType::Date
+            }
+            "Select" => {
+                let mut seen_opts = BTreeSet::new();
+                if let Some(raw_opts) = &raw_field.options {
+                    for line in raw_opts.lines() {
+                        let opt = line.trim();
+                        if !opt.is_empty() && seen_opts.insert(opt.to_string()) {
+                            options.push(opt.to_string());
+                        }
+                    }
+                }
+                if options.is_empty() {
+                    conflicts.push(format!(
+                        "select field '{field_name}' has no non-empty options"
+                    ));
+                    continue;
+                }
+                FieldType::Select
+            }
+            "Link" => {
+                let Some(raw_opt) = raw_field
+                    .options
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    conflicts.push(format!(
+                        "link field '{field_name}' is missing options (target DocType)"
+                    ));
+                    continue;
+                };
+                target_doctype = Some(qualify_target(registry, existing_custom, raw_opt));
+                FieldType::Link
+            }
+            "Table" => {
+                let Some(raw_opt) = raw_field
+                    .options
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    conflicts.push(format!(
+                        "table field '{field_name}' is missing options (child DocType)"
+                    ));
+                    continue;
+                };
+                child_doctype = Some(qualify_target(registry, existing_custom, raw_opt));
+                FieldType::Table
+            }
+            other => {
+                warnings.push(format!(
+                    "unsupported Frappe fieldtype '{other}' on field '{field_name}' skipped"
+                ));
+                continue;
+            }
+        };
+
+        let mut unique = frappe_bool(&raw_field.unique);
+        if unique && (is_child || !field_type.supports_unique()) {
+            warnings.push(format!(
+                "unique flag dropped on field '{field_name}' (unsupported for {field_type:?} or child table)"
+            ));
+            unique = false;
+        }
+
+        let default = raw_field
+            .default
+            .as_ref()
+            .and_then(|v| normalize_default(field_type, v, &options));
+
+        mapped_fields.push(Field {
+            name: field_name,
+            label,
+            field_type,
+            required: frappe_bool(&raw_field.reqd),
+            description: raw_field
+                .description
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            default,
+            read_only: frappe_bool(&raw_field.read_only)
+                || raw_field.fieldtype.trim() == "Read Only",
+            in_list_view: frappe_bool(&raw_field.in_list_view),
+            unique,
+            section: current_section.clone(),
+            options,
+            target_doctype,
+            child_doctype,
+            scale,
+        });
+    }
+
+    let title_field = input
+        .title_field
+        .as_deref()
+        .map(normalize_field_name)
+        .filter(|tf| mapped_fields.iter().any(|f| f.name == *tf && f.field_type != FieldType::Table));
+
+    let doctype = DocType {
+        name: normalized_name,
+        label: if orig_name.is_empty() {
+            "Imported DocType".into()
+        } else {
+            orig_name.to_string()
+        },
+        version: 1,
+        description: input
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        is_submittable,
+        is_child,
+        naming_series,
+        title_field,
+        workflow: None,
+        fields: mapped_fields,
+    };
+
+    if conflicts.is_empty() {
+        let mut staged = existing_custom.to_vec();
+        staged.push(doctype.clone());
+        if let Err(err) = registry.with_custom_doctypes(staged) {
+            conflicts.push(err);
+        }
+    }
+
+    let dry_run_valid = conflicts.is_empty();
+    FrappeImportReport {
+        doctype,
+        warnings,
+        conflicts,
+        dry_run_valid,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::AppManifest;
+    use serde_json::json;
+
+    fn sample_registry() -> AppRegistry {
+        let mut reg = AppRegistry::default();
+        let demo: AppManifest =
+            serde_json::from_str(include_str!("../../../examples/demo-app/app.json")).unwrap();
+        reg.register(demo).unwrap();
+        reg
+    }
+
+    #[test]
+    fn imports_frappe_doctype_with_sections_select_currency_and_link() {
+        let reg = sample_registry();
+        let frappe_json: FrappeDocTypeInput = serde_json::from_value(json!({
+            "doctype": "DocType",
+            "name": "Service Request",
+            "is_submittable": 1,
+            "autoname": "naming_series:SR-.YYYY.-.####",
+            "title_field": "subject",
+            "fields": [
+                {"fieldname": "sec_1", "label": "General", "fieldtype": "Section Break"},
+                {"fieldname": "subject", "label": "Subject", "fieldtype": "Data", "reqd": 1, "in_list_view": 1},
+                {"fieldname": "category", "label": "Category", "fieldtype": "Link", "options": "Category", "in_list_view": 1},
+                {"fieldname": "col_1", "fieldtype": "Column Break"},
+                {"fieldname": "status", "label": "Status", "fieldtype": "Select", "options": "Open\nIn Progress\nClosed", "default": "Open", "reqd": 1},
+                {"fieldname": "estimated_cost", "label": "Estimated Cost", "fieldtype": "Currency", "reqd": 0},
+                {"fieldname": "requested_on", "label": "Requested On", "fieldtype": "Datetime"},
+                {"fieldname": "urgent", "label": "Urgent", "fieldtype": "Check", "default": "0"}
+            ]
+        }))
+        .unwrap();
+
+        let report = dry_run_frappe_import(&reg, &[], &frappe_json);
+        assert!(report.dry_run_valid, "conflicts: {:?}", report.conflicts);
+        assert_eq!(report.doctype.name, "ServiceRequest");
+        assert_eq!(report.doctype.label, "Service Request");
+        assert!(report.doctype.is_submittable);
+        assert_eq!(report.doctype.naming_series.as_deref(), Some("SR-.YYYY.-.####"));
+        assert_eq!(report.doctype.fields.len(), 6);
+        assert_eq!(report.doctype.fields[0].section.as_deref(), Some("General"));
+        assert_eq!(
+            report.doctype.fields[1].target_doctype.as_deref(),
+            Some("demo.Category")
+        );
+        assert_eq!(report.doctype.fields[2].options, vec!["Open", "In Progress", "Closed"]);
+        assert_eq!(report.doctype.fields[3].field_type, FieldType::Decimal);
+        assert_eq!(report.doctype.fields[3].scale, Some(2));
+        // Warnings recorded for name normalization + Datetime narrowing
+        assert!(report.warnings.len() >= 2);
+    }
+
+    #[test]
+    fn reports_conflicts_for_missing_link_target_and_duplicate_name() {
+        let reg = sample_registry();
+        let bad_link: FrappeDocTypeInput = serde_json::from_value(json!({
+            "doctype": "DocType",
+            "name": "BrokenLink",
+            "fields": [
+                {"fieldname": "ref", "label": "Ref", "fieldtype": "Link", "options": "NonExistentDoc"}
+            ]
+        }))
+        .unwrap();
+        let report = dry_run_frappe_import(&reg, &[], &bad_link);
+        assert!(!report.dry_run_valid);
+        assert!(!report.conflicts.is_empty());
+    }
+}

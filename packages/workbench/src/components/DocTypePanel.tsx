@@ -212,7 +212,8 @@ function statusTagColor(status: DocumentState): string {
 
 export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   const { app, name } = props.params;
-  const { metadata, health, authToken, principal, openSessionDialog } = useWorkbench();
+  const { metadata, health, authToken, principal, lastRealtimeEvent, openSessionDialog } =
+    useWorkbench();
   const baseId = useId();
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
 
@@ -315,6 +316,17 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       setListLoading(false);
     }
   }, [app, name, authToken, canUseDocs, statusFilter]);
+
+  useEffect(() => {
+    if (
+      canUseDocs &&
+      lastRealtimeEvent &&
+      lastRealtimeEvent.app === app &&
+      lastRealtimeEvent.doctype === name
+    ) {
+      void fetchList();
+    }
+  }, [app, name, canUseDocs, lastRealtimeEvent, fetchList]);
 
   const fetchAudit = useCallback(
     async (recordId: string) => {

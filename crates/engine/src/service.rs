@@ -8,7 +8,7 @@ use crate::error::{EngineError, Result};
 use crate::model::{
     AttachmentRecord, AuditEntry, AvailableAction, CreateWebhookInput, DispatchSummary,
     DocumentRecord, LinkOption, ListQuery, ListResult, OutboxDeliveryRecord, OutboxEvent,
-    WebhookSubscription,
+    RealtimeEvent, WebhookSubscription,
 };
 use crate::rules::evaluate_routing_rule;
 use crate::store::{
@@ -19,10 +19,13 @@ use crate::webhooks::{
     sign_webhook_payload, validate_webhook_url, HttpWebhookSender, WebhookSender,
 };
 use ovf_core::{
-    AppRegistry, DocType, DocumentState, RegisteredDocType, WorkflowTransitionSpec, CUSTOM_APP_ID,
+    dry_run_frappe_import, AppRegistry, DocType, DocumentState, FrappeDocTypeInput,
+    FrappeImportReport, RegisteredDocType, WorkflowTransitionSpec, CUSTOM_APP_ID,
 };
+use chrono::Utc;
 use serde_json::Value;
 use std::sync::Arc;
+use tokio::sync::broadcast;
 use uuid::Uuid;
 
 fn extract_unique_values(doc: &DocType, data: &Value) -> Vec<(String, String)> {
@@ -122,6 +125,7 @@ pub struct DocumentService {
     store: Arc<dyn DocumentStore>,
     blobs: Arc<dyn BlobStore>,
     webhook_sender: Arc<dyn WebhookSender>,
+    events_tx: broadcast::Sender<RealtimeEvent>,
 }
 
 impl DocumentService {
@@ -134,13 +138,32 @@ impl DocumentService {
             Ok(http) => Arc::new(http),
             Err(_) => Arc::new(crate::webhooks::MockWebhookSender::new()),
         };
+        let (events_tx, _) = broadcast::channel(256);
         Self {
             registry,
             authorizer,
             store,
             blobs: Arc::new(MemoryBlobStore::new()),
             webhook_sender: sender,
+            events_tx,
         }
+    }
+
+    pub fn subscribe_events(&self) -> broadcast::Receiver<RealtimeEvent> {
+        self.events_tx.subscribe()
+    }
+
+    fn emit_event(&self, rec: &DocumentRecord, event_type: &str, actor_id: &str) {
+        let _ = self.events_tx.send(RealtimeEvent {
+            tenant_id: rec.tenant_id,
+            app: rec.app.clone(),
+            doctype: rec.doctype.clone(),
+            document_id: rec.id,
+            version: rec.version,
+            event_type: event_type.to_string(),
+            actor_id: actor_id.to_string(),
+            timestamp: Utc::now(),
+        });
     }
 
     pub fn with_blobs(mut self, blobs: Arc<dyn BlobStore>) -> Self {
@@ -246,6 +269,35 @@ impl DocumentService {
             app: CUSTOM_APP_ID.into(),
             metadata: saved,
         })
+    }
+
+    pub async fn import_frappe_doctype(
+        &self,
+        actor: &Principal,
+        input: &FrappeDocTypeInput,
+        apply: bool,
+    ) -> Result<FrappeImportReport> {
+        let action = if apply {
+            Action::ManageSchema
+        } else {
+            Action::List
+        };
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            CUSTOM_APP_ID,
+            "_schema",
+            None,
+            action,
+        )?;
+        let existing = self.store.list_custom_doctypes(actor.tenant_id()).await?;
+        let report = dry_run_frappe_import(&self.registry, &existing, input);
+        if apply && report.dry_run_valid {
+            self.store
+                .create_custom_doctype(actor.tenant_id(), report.doctype.clone(), actor.user_id())
+                .await?;
+        }
+        Ok(report)
     }
 
     pub async fn validate_document_for_actor(
@@ -404,7 +456,8 @@ impl DocumentService {
             .as_ref()
             .and_then(|wf| wf.initial_state().map(|s| s.name.clone()));
 
-        self.store
+        let rec = self
+            .store
             .create(CreateDocumentParams {
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
@@ -417,7 +470,9 @@ impl DocumentService {
                 actor_id: actor.user_id().to_string(),
                 idempotency_key: idempotency_key.map(|k| k.trim().to_string()),
             })
-            .await
+            .await?;
+        self.emit_event(&rec, "document.created", actor.user_id());
+        Ok(rec)
     }
 
     pub async fn update(
@@ -456,7 +511,8 @@ impl DocumentService {
             .as_ref()
             .and_then(|wf| wf.initial_state().map(|s| s.name.clone()));
 
-        self.store
+        let rec = self
+            .store
             .update(UpdateDocumentParams {
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
@@ -469,7 +525,9 @@ impl DocumentService {
                 data,
                 actor_id: actor.user_id().to_string(),
             })
-            .await
+            .await?;
+        self.emit_event(&rec, "document.updated", actor.user_id());
+        Ok(rec)
     }
 
     pub async fn submit(
@@ -515,7 +573,8 @@ impl DocumentService {
             .validate_document(&registered.app, &registered.metadata.name, &existing.data)
             .map_err(EngineError::Validation)?;
 
-        self.store
+        let rec = self
+            .store
             .transition(TransitionDocumentParams {
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
@@ -525,7 +584,9 @@ impl DocumentService {
                 target_state: DocumentState::Submitted,
                 actor_id: actor.user_id().to_string(),
             })
-            .await
+            .await?;
+        self.emit_event(&rec, "document.submitted", actor.user_id());
+        Ok(rec)
     }
 
     pub async fn cancel(
@@ -559,7 +620,8 @@ impl DocumentService {
             ));
         }
 
-        self.store
+        let rec = self
+            .store
             .transition(TransitionDocumentParams {
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
@@ -569,7 +631,9 @@ impl DocumentService {
                 target_state: DocumentState::Cancelled,
                 actor_id: actor.user_id().to_string(),
             })
-            .await
+            .await?;
+        self.emit_event(&rec, "document.cancelled", actor.user_id());
+        Ok(rec)
     }
 
     pub async fn available_actions(
@@ -744,7 +808,8 @@ impl DocumentService {
                 (record.required_role.clone(), record.workflow_rule_version)
             };
 
-        self.store
+        let rec = self
+            .store
             .workflow_transition(WorkflowTransitionParams {
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
@@ -760,7 +825,9 @@ impl DocumentService {
                 comment: cleaned_comment,
                 actor_id: actor.user_id().to_string(),
             })
-            .await
+            .await?;
+        self.emit_event(&rec, "document.workflow_transitioned", actor.user_id());
+        Ok(rec)
     }
 
     pub async fn audit(
