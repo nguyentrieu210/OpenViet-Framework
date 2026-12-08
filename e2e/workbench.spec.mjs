@@ -66,6 +66,25 @@ test.describe('OpenViet-Framework Workbench E2E', () => {
     await page.getByRole('button', { name: 'Chạy hook validate' }).click();
     await expect(page.getByText(/sample-audit-tagger invoked/)).toBeVisible();
 
+    // 6. Open v1.2.0 Platform Admin Panel: Identity Users, App Installer/Upgrade, Backup & Restore
+    await page.locator('#workbench-nav').getByRole('button', { name: /Quản trị nền tảng/ }).click();
+    await expect(page.getByRole('heading', { name: /Quản trị nền tảng/ }).first()).toBeVisible();
+    await page.getByLabel('User ID').fill('e2e_user');
+    await page.getByLabel('Họ và tên').fill('E2E Tester');
+    await page.getByRole('button', { name: 'Lưu người dùng' }).click();
+    await expect(page.getByText(/Đã lưu người dùng e2e_user/)).toBeVisible();
+
+    await page.getByText(/Ứng dụng & Nâng cấp/).first().click();
+    await page.getByRole('button', { name: 'Cài đặt ứng dụng' }).first().click();
+    await expect(page.getByText(/Đã cài đặt\/đồng bộ ứng dụng demo/)).toBeVisible();
+
+    await page.getByText(/Sao lưu & Khôi phục/).first().click();
+    await page.getByLabel('Nhãn bản sao lưu').fill('E2E Snapshot');
+    await page.getByRole('button', { name: 'Tạo bản sao lưu' }).click();
+    await expect(page.getByText(/Đã tạo bản sao lưu "E2E Snapshot"/)).toBeVisible();
+    await page.getByRole('button', { name: 'Khôi phục' }).first().click();
+    await expect(page.getByText(/Khôi phục thành công/)).toBeVisible();
+
     expect(pageErrors).toEqual([]);
   });
 });

@@ -5,10 +5,11 @@ use super::{
 };
 use crate::error::{EngineError, Result};
 use crate::model::{
-    AttachmentRecord, AuditEntry, BackgroundJobRecord, CreateNotificationInput,
-    DocTypePermissionRule, DocumentRecord, EnqueueJobInput, ListQuery, ListResult,
-    NotificationRecord, OutboxDeliveryRecord, OutboxEvent, SavedReport, SchemaVersionEntry,
-    UpsertPermissionInput, UpsertSavedReportInput, WebhookSubscription,
+    AttachmentRecord, AuditEntry, BackgroundJobRecord, BackupSnapshotRecord, BackupSnapshotSummary,
+    CreateNotificationInput, DocTypePermissionRule, DocumentRecord, EnqueueJobInput,
+    InstalledAppRecord, ListQuery, ListResult, NotificationRecord, OutboxDeliveryRecord,
+    OutboxEvent, SavedReport, SchemaVersionEntry, TenantUserRecord, UpsertPermissionInput,
+    UpsertSavedReportInput, UpsertTenantUserInput, WebhookSubscription,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Utc};
@@ -1908,6 +1909,254 @@ impl DocumentStore for PgDocumentStore {
         tx.commit().await?;
         Ok(())
     }
+
+    async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgTenantUserRow> = sqlx::query_as(
+            "SELECT tenant_id, user_id, display_name, email, roles, status, updated_by, updated_at
+             FROM ovf.tenant_user
+             WHERE tenant_id=$1
+             ORDER BY user_id ASC",
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(TenantUserRecord::from).collect())
+    }
+
+    async fn upsert_tenant_user(
+        &self,
+        tenant_id: Uuid,
+        input: UpsertTenantUserInput,
+        actor_id: &str,
+    ) -> Result<TenantUserRecord> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let row: PgTenantUserRow = sqlx::query_as(
+            "INSERT INTO ovf.tenant_user
+                (tenant_id, user_id, display_name, email, roles, status, updated_by, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+             ON CONFLICT (tenant_id, user_id)
+             DO UPDATE SET
+                display_name = EXCLUDED.display_name,
+                email = EXCLUDED.email,
+                roles = EXCLUDED.roles,
+                status = EXCLUDED.status,
+                updated_by = EXCLUDED.updated_by,
+                updated_at = now()
+             RETURNING tenant_id, user_id, display_name, email, roles, status, updated_by, updated_at",
+        )
+        .bind(tenant_id)
+        .bind(&input.user_id)
+        .bind(&input.display_name)
+        .bind(&input.email)
+        .bind(&input.roles)
+        .bind(&input.status)
+        .bind(actor_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(TenantUserRecord::from(row))
+    }
+
+    async fn delete_tenant_user(&self, tenant_id: Uuid, user_id: &str) -> Result<()> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let res = sqlx::query("DELETE FROM ovf.tenant_user WHERE tenant_id=$1 AND user_id=$2")
+            .bind(tenant_id)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        if res.rows_affected() == 0 {
+            return Err(EngineError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn list_installed_apps(&self, tenant_id: Uuid) -> Result<Vec<InstalledAppRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgInstalledAppRow> = sqlx::query_as(
+            "SELECT tenant_id, app_id, installed_version, enabled, settings, installed_by, installed_at, upgraded_at
+             FROM ovf.installed_app
+             WHERE tenant_id=$1
+             ORDER BY app_id ASC",
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(InstalledAppRecord::from).collect())
+    }
+
+    async fn upsert_installed_app(
+        &self,
+        tenant_id: Uuid,
+        app_id: &str,
+        version: &str,
+        enabled: bool,
+        settings: Value,
+        actor_id: &str,
+    ) -> Result<InstalledAppRecord> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let row: PgInstalledAppRow = sqlx::query_as(
+            "INSERT INTO ovf.installed_app
+                (tenant_id, app_id, installed_version, enabled, settings, installed_by, installed_at, upgraded_at)
+             VALUES ($1, $2, $3, $4, $5, $6, now(), now())
+             ON CONFLICT (tenant_id, app_id)
+             DO UPDATE SET
+                installed_version = EXCLUDED.installed_version,
+                enabled = EXCLUDED.enabled,
+                settings = EXCLUDED.settings,
+                installed_by = EXCLUDED.installed_by,
+                upgraded_at = now()
+             RETURNING tenant_id, app_id, installed_version, enabled, settings, installed_by, installed_at, upgraded_at",
+        )
+        .bind(tenant_id)
+        .bind(app_id)
+        .bind(version)
+        .bind(enabled)
+        .bind(&settings)
+        .bind(actor_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(InstalledAppRecord::from(row))
+    }
+
+    async fn delete_installed_app(&self, tenant_id: Uuid, app_id: &str) -> Result<()> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let res = sqlx::query("DELETE FROM ovf.installed_app WHERE tenant_id=$1 AND app_id=$2")
+            .bind(tenant_id)
+            .bind(app_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        if res.rows_affected() == 0 {
+            return Err(EngineError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn list_backup_snapshots(
+        &self,
+        tenant_id: Uuid,
+        limit: u32,
+    ) -> Result<Vec<BackupSnapshotSummary>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgBackupSummaryRow> = sqlx::query_as(
+            "SELECT tenant_id, id, label, status, checksum_sha256, document_count, custom_doctype_count, created_by, created_at
+             FROM ovf.backup_snapshot
+             WHERE tenant_id=$1
+             ORDER BY created_at DESC, id DESC
+             LIMIT $2",
+        )
+        .bind(tenant_id)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(BackupSnapshotSummary::from).collect())
+    }
+
+    async fn create_backup_snapshot(
+        &self,
+        tenant_id: Uuid,
+        label: &str,
+        checksum_sha256: &str,
+        document_count: i32,
+        custom_doctype_count: i32,
+        payload: Value,
+        actor_id: &str,
+    ) -> Result<BackupSnapshotSummary> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let id = Uuid::new_v4();
+        let row: PgBackupSummaryRow = sqlx::query_as(
+            "INSERT INTO ovf.backup_snapshot
+                (tenant_id, id, label, status, checksum_sha256, document_count, custom_doctype_count, payload, created_by)
+             VALUES ($1, $2, $3, 'completed', $4, $5, $6, $7, $8)
+             RETURNING tenant_id, id, label, status, checksum_sha256, document_count, custom_doctype_count, created_by, created_at",
+        )
+        .bind(tenant_id)
+        .bind(id)
+        .bind(label)
+        .bind(checksum_sha256)
+        .bind(document_count)
+        .bind(custom_doctype_count)
+        .bind(&payload)
+        .bind(actor_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(BackupSnapshotSummary::from(row))
+    }
+
+    async fn read_backup_snapshot(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<BackupSnapshotRecord> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let row: Option<PgBackupFullRow> = sqlx::query_as(
+            "SELECT tenant_id, id, label, status, checksum_sha256, document_count, custom_doctype_count, payload, created_by, created_at
+             FROM ovf.backup_snapshot
+             WHERE tenant_id=$1 AND id=$2",
+        )
+        .bind(tenant_id)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        row.map(BackupSnapshotRecord::from)
+            .ok_or(EngineError::NotFound)
+    }
+
+    async fn mark_backup_snapshot_status(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+        status: &str,
+    ) -> Result<()> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let res = sqlx::query(
+            "UPDATE ovf.backup_snapshot SET status=$3 WHERE tenant_id=$1 AND id=$2",
+        )
+        .bind(tenant_id)
+        .bind(id)
+        .bind(status)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        if res.rows_affected() == 0 {
+            return Err(EngineError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn delete_backup_snapshot(&self, tenant_id: Uuid, id: Uuid) -> Result<()> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let res = sqlx::query("DELETE FROM ovf.backup_snapshot WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        if res.rows_affected() == 0 {
+            return Err(EngineError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn count_tenant_documents(&self, tenant_id: Uuid) -> Result<i32> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM ovf.document WHERE tenant_id=$1",
+        )
+        .bind(tenant_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(i32::try_from(count).unwrap_or(i32::MAX))
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -2015,6 +2264,122 @@ impl From<PgJobRow> for BackgroundJobRecord {
             created_at: r.created_at,
             started_at: r.started_at,
             completed_at: r.completed_at,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgTenantUserRow {
+    tenant_id: Uuid,
+    user_id: String,
+    display_name: String,
+    email: Option<String>,
+    roles: Vec<String>,
+    status: String,
+    updated_by: String,
+    updated_at: DateTime<Utc>,
+}
+
+impl From<PgTenantUserRow> for TenantUserRecord {
+    fn from(r: PgTenantUserRow) -> Self {
+        Self {
+            tenant_id: r.tenant_id,
+            user_id: r.user_id,
+            display_name: r.display_name,
+            email: r.email,
+            roles: r.roles,
+            status: r.status,
+            updated_by: r.updated_by,
+            updated_at: r.updated_at,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgInstalledAppRow {
+    tenant_id: Uuid,
+    app_id: String,
+    installed_version: String,
+    enabled: bool,
+    settings: Value,
+    installed_by: String,
+    installed_at: DateTime<Utc>,
+    upgraded_at: DateTime<Utc>,
+}
+
+impl From<PgInstalledAppRow> for InstalledAppRecord {
+    fn from(r: PgInstalledAppRow) -> Self {
+        Self {
+            tenant_id: r.tenant_id,
+            app_id: r.app_id,
+            installed_version: r.installed_version,
+            enabled: r.enabled,
+            settings: r.settings,
+            installed_by: r.installed_by,
+            installed_at: r.installed_at,
+            upgraded_at: r.upgraded_at,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgBackupSummaryRow {
+    tenant_id: Uuid,
+    id: Uuid,
+    label: String,
+    status: String,
+    checksum_sha256: String,
+    document_count: i32,
+    custom_doctype_count: i32,
+    created_by: String,
+    created_at: DateTime<Utc>,
+}
+
+impl From<PgBackupSummaryRow> for BackupSnapshotSummary {
+    fn from(r: PgBackupSummaryRow) -> Self {
+        Self {
+            tenant_id: r.tenant_id,
+            id: r.id,
+            label: r.label,
+            status: r.status,
+            checksum_sha256: r.checksum_sha256,
+            document_count: r.document_count,
+            custom_doctype_count: r.custom_doctype_count,
+            created_by: r.created_by,
+            created_at: r.created_at,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgBackupFullRow {
+    tenant_id: Uuid,
+    id: Uuid,
+    label: String,
+    status: String,
+    checksum_sha256: String,
+    document_count: i32,
+    custom_doctype_count: i32,
+    payload: Value,
+    created_by: String,
+    created_at: DateTime<Utc>,
+}
+
+impl From<PgBackupFullRow> for BackupSnapshotRecord {
+    fn from(r: PgBackupFullRow) -> Self {
+        Self {
+            summary: BackupSnapshotSummary {
+                tenant_id: r.tenant_id,
+                id: r.id,
+                label: r.label,
+                status: r.status,
+                checksum_sha256: r.checksum_sha256,
+                document_count: r.document_count,
+                custom_doctype_count: r.custom_doctype_count,
+                created_by: r.created_by,
+                created_at: r.created_at,
+            },
+            payload: r.payload,
         }
     }
 }

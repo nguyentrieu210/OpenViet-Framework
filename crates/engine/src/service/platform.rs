@@ -4,8 +4,8 @@ use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
 use crate::model::{
-    BackgroundJobRecord, CreateNotificationInput, EnqueueJobInput, JobRunSummary,
-    NotificationRecord, ReportQuery,
+    BackgroundJobRecord, CreateBackupInput, CreateNotificationInput, EnqueueJobInput,
+    JobRunSummary, NotificationRecord, ReportQuery,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -140,10 +140,10 @@ impl DocumentService {
         input.job_type = input.job_type.trim().to_string();
         if !matches!(
             input.job_type.as_str(),
-            "outbox.dispatch" | "blobs.reconcile" | "report.snapshot"
+            "outbox.dispatch" | "blobs.reconcile" | "report.snapshot" | "backup.snapshot"
         ) {
             return Err(EngineError::BadRequest(format!(
-                "unsupported job_type '{}'; supported: outbox.dispatch, blobs.reconcile, report.snapshot",
+                "unsupported job_type '{}'; supported: outbox.dispatch, blobs.reconcile, report.snapshot, backup.snapshot",
                 input.job_type
             )));
         }
@@ -205,6 +205,18 @@ impl DocumentService {
                         "chart_series": report.chart_series,
                         "generated_at": report.generated_at,
                     }))
+                }
+                "backup.snapshot" => {
+                    let label = job
+                        .payload
+                        .get("label")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string);
+                    let summary = self
+                        .create_backup_snapshot(actor, CreateBackupInput { label })
+                        .await?;
+                    serde_json::to_value(summary)
+                        .map_err(|e| EngineError::Internal(e.to_string()))
                 }
                 other => Err(EngineError::BadRequest(format!(
                     "unsupported job_type '{other}'"

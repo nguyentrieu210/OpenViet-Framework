@@ -253,6 +253,46 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         json!({ "post": op("Claim and execute queued tenant background jobs (Admin only)", true, "200", "OK") }),
     );
     paths.insert(
+        "/api/admin/users".into(),
+        json!({
+            "get": op("List tenant identity directory users and role assignments (Admin only)", true, "200", "OK"),
+            "put": op("Create or update a tenant user profile and RBAC roles (Admin only)", true, "200", "OK")
+        }),
+    );
+    paths.insert(
+        "/api/admin/users/{user_id}".into(),
+        json!({ "delete": op("Remove a user from the tenant directory (Admin only)", true, "204", "Deleted") }),
+    );
+    paths.insert(
+        "/api/admin/apps".into(),
+        json!({
+            "get": op("List application catalog with per-tenant installation and upgrade status", true, "200", "OK"),
+            "post": op("Install, upgrade, or update settings for a registered application (Admin only)", true, "200", "OK")
+        }),
+    );
+    paths.insert(
+        "/api/admin/apps/{app_id}".into(),
+        json!({ "delete": op("Uninstall an application from the current tenant (Admin only)", true, "204", "Deleted") }),
+    );
+    paths.insert(
+        "/api/admin/backups".into(),
+        json!({
+            "get": op("List tenant logical backup snapshots (Admin only)", true, "200", "OK"),
+            "post": op("Capture a SHA-256 verified logical tenant backup snapshot (Admin only)", true, "201", "Created")
+        }),
+    );
+    paths.insert(
+        "/api/admin/backups/{id}".into(),
+        json!({
+            "get": op("Download full JSON payload of a tenant backup snapshot (Admin only)", true, "200", "OK"),
+            "delete": op("Delete a tenant backup snapshot (Admin only)", true, "204", "Deleted")
+        }),
+    );
+    paths.insert(
+        "/api/admin/backups/{id}/restore".into(),
+        json!({ "post": op("Verify SHA-256 checksum and restore tenant metadata, roles, reports, and apps from snapshot (Admin only)", true, "200", "OK") }),
+    );
+    paths.insert(
         "/api/outbox".into(),
         json!({ "get": op("Inspect tenant transactional outbox events (Admin only)", true, "200", "OK") }),
     );

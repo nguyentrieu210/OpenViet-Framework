@@ -19,12 +19,14 @@ pub use blob::{
 };
 pub use error::{EngineError, Result};
 pub use model::{
-    AttachmentRecord, AuditEntry, AvailableAction, BackgroundJobRecord, BlobReconcileReport,
+    AppCatalogStatus, AttachmentRecord, AuditEntry, AvailableAction, BackgroundJobRecord,
+    BackupSnapshotRecord, BackupSnapshotSummary, BlobReconcileReport, CreateBackupInput,
     CreateNotificationInput, CreateWebhookInput, DispatchSummary, DocTypePermissionRule,
-    DocumentRecord, EnqueueJobInput, JobRunSummary, LinkOption, ListQuery, ListResult,
-    NotificationRecord, OutboxDeliveryRecord, OutboxEvent, RealtimeEvent, ReportChartPoint,
-    ReportQuery, ReportResult, SavedReport, SchemaVersionEntry, UpsertPermissionInput,
-    UpsertSavedReportInput, WebhookSubscription,
+    DocumentRecord, EnqueueJobInput, InstallAppInput, InstalledAppRecord, JobRunSummary,
+    LinkOption, ListQuery, ListResult, NotificationRecord, OutboxDeliveryRecord, OutboxEvent,
+    RealtimeEvent, ReportChartPoint, ReportQuery, ReportResult, RestoreSnapshotReport, SavedReport,
+    SchemaVersionEntry, TenantUserRecord, UpsertPermissionInput, UpsertSavedReportInput,
+    UpsertTenantUserInput, WebhookSubscription,
 };
 pub use rules::{evaluate_routing_rule, RoutingDecision};
 pub use service::DocumentService;
@@ -1461,5 +1463,91 @@ mod tests {
         let jobs = service.list_jobs(&admin, Some(10)).await.unwrap();
         assert_eq!(jobs[0].status, "completed");
         assert_eq!(jobs[0].result.as_ref().unwrap()["total_records"], 2);
+    }
+
+    #[tokio::test]
+    async fn identity_app_manager_and_backup_restore_v12() {
+        let (service, _store) = test_service();
+        let tenant = Uuid::new_v4();
+        let admin = Principal::from_verified(tenant, "root_admin".into(), [Role::Admin]).unwrap();
+        let viewer = Principal::from_verified(tenant, "viewer_u".into(), [Role::Viewer]).unwrap();
+
+        // 1. Identity & User/Role Directory (Admin-only)
+        assert!(matches!(
+            service.list_tenant_users(&viewer).await,
+            Err(EngineError::Denied)
+        ));
+        let u = service
+            .upsert_tenant_user(
+                &admin,
+                UpsertTenantUserInput {
+                    user_id: "alice".into(),
+                    display_name: "Alice Nguyen".into(),
+                    email: Some("alice@example.com".into()),
+                    roles: vec!["editor".into(), "approver".into()],
+                    status: "active".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(u.roles, vec!["approver".to_string(), "editor".to_string()]);
+        assert_eq!(service.list_tenant_users(&admin).await.unwrap().len(), 1);
+        // Self-delete protection
+        assert!(matches!(
+            service.delete_tenant_user(&admin, "root_admin").await,
+            Err(EngineError::BadRequest(_))
+        ));
+
+        // 2. Application Installer & Upgrade Manager
+        let cat_before = service.list_app_catalog(&viewer).await.unwrap();
+        assert_eq!(cat_before.len(), 1);
+        assert!(!cat_before[0].installed);
+        let installed = service
+            .install_or_upgrade_app(
+                &admin,
+                InstallAppInput {
+                    app_id: "demo".into(),
+                    enabled: Some(true),
+                    settings: json!({"locale": "vi-VN"}),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(installed.app_id, "demo");
+        assert!(installed.enabled);
+        let cat_after = service.list_app_catalog(&admin).await.unwrap();
+        assert!(cat_after[0].installed);
+        assert!(!cat_after[0].upgrade_available);
+
+        // 3. Backup Snapshot + SHA-256 Verified Restore
+        let snap = service
+            .create_backup_snapshot(
+                &admin,
+                CreateBackupInput {
+                    label: Some("Pre-upgrade checkpoint".into()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(snap.checksum_sha256.len(), 64);
+
+        // Delete alice & uninstall demo, then restore snapshot and verify recovery!
+        service.delete_tenant_user(&admin, "alice").await.unwrap();
+        service.uninstall_app(&admin, "demo").await.unwrap();
+        assert!(service.list_tenant_users(&admin).await.unwrap().is_empty());
+
+        let report = service.restore_backup_snapshot(&admin, snap.id).await.unwrap();
+        assert!(report.checksum_verified);
+        assert_eq!(report.tenant_users_restored, 1);
+        assert_eq!(report.installed_apps_restored, 1);
+        assert_eq!(service.list_tenant_users(&admin).await.unwrap().len(), 1);
+        assert!(service.list_app_catalog(&admin).await.unwrap()[0].installed);
+
+        service.delete_backup_snapshot(&admin, snap.id).await.unwrap();
+        assert!(service
+            .list_backup_snapshots(&admin, Some(10))
+            .await
+            .unwrap()
+            .is_empty());
     }
 }

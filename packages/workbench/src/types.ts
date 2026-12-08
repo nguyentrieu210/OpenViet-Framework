@@ -355,6 +355,53 @@ export interface JobRunSummary {
   jobs_failed: number;
 }
 
+export interface TenantUserRecord {
+  tenant_id: string;
+  user_id: string;
+  display_name: string;
+  email?: string;
+  roles: string[];
+  status: 'active' | 'suspended' | string;
+  updated_by: string;
+  updated_at: string;
+}
+
+export interface AppCatalogStatus {
+  app_id: string;
+  name: string;
+  available_version: string;
+  doctype_count: number;
+  installed: boolean;
+  installed_version?: string;
+  upgrade_available: boolean;
+  enabled: boolean;
+  settings: Record<string, unknown>;
+  upgraded_at?: string;
+}
+
+export interface BackupSnapshotSummary {
+  tenant_id: string;
+  id: string;
+  label: string;
+  status: 'completed' | 'restored' | 'failed' | string;
+  checksum_sha256: string;
+  document_count: number;
+  custom_doctype_count: number;
+  created_by: string;
+  created_at: string;
+}
+
+export interface RestoreSnapshotReport {
+  snapshot_id: string;
+  checksum_verified: boolean;
+  custom_doctypes_restored: number;
+  saved_reports_restored: number;
+  permissions_restored: number;
+  tenant_users_restored: number;
+  installed_apps_restored: number;
+  restored_at: string;
+}
+
 export interface ValidationError {
   field?: string;
   code: string;

@@ -21,6 +21,7 @@ import { NotificationsAndJobsPanel } from './components/NotificationsAndJobsPane
 import { OutboxPanel } from './components/OutboxPanel';
 import { OverviewPanel } from './components/OverviewPanel';
 import { PermissionsPanel } from './components/PermissionsPanel';
+import { PlatformAdminPanel } from './components/PlatformAdminPanel';
 import { PluginManagerPanel } from './components/PluginManagerPanel';
 import { ReportBuilderPanel } from './components/ReportBuilderPanel';
 import { SessionDialog } from './components/SessionDialog';
@@ -129,6 +130,7 @@ export function WorkbenchApp({
       'workflow-designer',
       'notifications-jobs',
       'plugins',
+      'platform-admin',
     ]);
     for (const ext of extensions) {
       ids.add(ext.id);
@@ -148,6 +150,7 @@ export function WorkbenchApp({
       'workflow-designer': WorkflowDesignerPanel,
       'notifications-jobs': NotificationsAndJobsPanel,
       plugins: PluginManagerPanel,
+      'platform-admin': PlatformAdminPanel,
     };
     for (const ext of extensions) {
       map[ext.id] = ext.component;
@@ -372,6 +375,11 @@ export function WorkbenchApp({
     [openPanel]
   );
 
+  const openPlatformAdmin = useCallback(
+    () => openPanel('platform-admin', 'Quản trị nền tảng', 'platform-admin'),
+    [openPanel]
+  );
+
   const openDocType = useCallback((doc: RegisteredDocType) => {
     const dock = dockRef.current;
     if (!dock) return;
@@ -563,6 +571,14 @@ export function WorkbenchApp({
       run: openPlugins,
     });
     reg.register({
+      id: 'workbench:platform-admin',
+      title: 'Quản trị nền tảng (Identity, Apps & Backup)',
+      subtitle: 'Quản lý người dùng & vai trò, cài đặt/nâng cấp ứng dụng và sao lưu/khôi phục SHA-256',
+      group: 'Workbench',
+      keywords: ['admin', 'user', 'identity', 'app', 'install', 'upgrade', 'backup', 'restore'],
+      run: openPlatformAdmin,
+    });
+    reg.register({
       id: 'workbench:outbox',
       title: 'Outbox Events Inspector',
       subtitle: 'Xem các sự kiện transactional outbox của tenant (yêu cầu admin)',
@@ -598,6 +614,7 @@ export function WorkbenchApp({
     openOverview,
     openPanel,
     openPermissions,
+    openPlatformAdmin,
     openPlugins,
     openReports,
     openWorkflowDesigner,
@@ -648,6 +665,10 @@ export function WorkbenchApp({
     }
     if (activePanelId === 'plugins') {
       document.title = `Plugin Manager | ${brandName}`;
+      return;
+    }
+    if (activePanelId === 'platform-admin') {
+      document.title = `Quản trị nền tảng | ${brandName}`;
       return;
     }
     const ext = extensions.find((e) => e.id === activePanelId);
@@ -929,6 +950,15 @@ export function WorkbenchApp({
               >
                 <span className="nav-btn-label">Plugin Manager</span>
                 <span className="nav-badge">Wasm</span>
+              </button>
+              <button
+                type="button"
+                className={activePanelId === 'platform-admin' ? 'nav-btn is-active' : 'nav-btn'}
+                aria-current={activePanelId === 'platform-admin' ? 'page' : undefined}
+                onClick={() => commands.execute('workbench:platform-admin')}
+              >
+                <span className="nav-btn-label">Quản trị nền tảng</span>
+                <span className="nav-badge">Ops</span>
               </button>
               <button
                 type="button"

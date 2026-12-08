@@ -6,10 +6,11 @@ pub use postgres::PgDocumentStore;
 
 use crate::error::{EngineError, Result};
 use crate::model::{
-    AttachmentRecord, AuditEntry, BackgroundJobRecord, CreateNotificationInput,
-    DocTypePermissionRule, DocumentRecord, EnqueueJobInput, ListQuery, ListResult,
-    NotificationRecord, OutboxDeliveryRecord, OutboxEvent, SavedReport, SchemaVersionEntry,
-    UpsertPermissionInput, UpsertSavedReportInput, WebhookSubscription,
+    AttachmentRecord, AuditEntry, BackgroundJobRecord, BackupSnapshotRecord, BackupSnapshotSummary,
+    CreateNotificationInput, DocTypePermissionRule, DocumentRecord, EnqueueJobInput,
+    InstalledAppRecord, ListQuery, ListResult, NotificationRecord, OutboxDeliveryRecord,
+    OutboxEvent, SavedReport, SchemaVersionEntry, TenantUserRecord, UpsertPermissionInput,
+    UpsertSavedReportInput, UpsertTenantUserInput, WebhookSubscription,
 };
 use async_trait::async_trait;
 use ovf_core::{DocType, DocumentState};
@@ -270,6 +271,53 @@ pub trait DocumentStore: Send + Sync {
         result: Option<Value>,
         error: Option<&str>,
     ) -> Result<()>;
+    async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>>;
+    async fn upsert_tenant_user(
+        &self,
+        tenant_id: Uuid,
+        input: UpsertTenantUserInput,
+        actor_id: &str,
+    ) -> Result<TenantUserRecord>;
+    async fn delete_tenant_user(&self, tenant_id: Uuid, user_id: &str) -> Result<()>;
+    async fn list_installed_apps(&self, tenant_id: Uuid) -> Result<Vec<InstalledAppRecord>>;
+    async fn upsert_installed_app(
+        &self,
+        tenant_id: Uuid,
+        app_id: &str,
+        version: &str,
+        enabled: bool,
+        settings: Value,
+        actor_id: &str,
+    ) -> Result<InstalledAppRecord>;
+    async fn delete_installed_app(&self, tenant_id: Uuid, app_id: &str) -> Result<()>;
+    async fn list_backup_snapshots(
+        &self,
+        tenant_id: Uuid,
+        limit: u32,
+    ) -> Result<Vec<BackupSnapshotSummary>>;
+    async fn create_backup_snapshot(
+        &self,
+        tenant_id: Uuid,
+        label: &str,
+        checksum_sha256: &str,
+        document_count: i32,
+        custom_doctype_count: i32,
+        payload: Value,
+        actor_id: &str,
+    ) -> Result<BackupSnapshotSummary>;
+    async fn read_backup_snapshot(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<BackupSnapshotRecord>;
+    async fn mark_backup_snapshot_status(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+        status: &str,
+    ) -> Result<()>;
+    async fn delete_backup_snapshot(&self, tenant_id: Uuid, id: Uuid) -> Result<()>;
+    async fn count_tenant_documents(&self, tenant_id: Uuid) -> Result<i32>;
 }
 
 pub(super) fn state_to_str(state: DocumentState) -> &'static str {

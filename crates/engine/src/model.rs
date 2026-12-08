@@ -414,3 +414,113 @@ pub struct JobRunSummary {
     pub jobs_completed: usize,
     pub jobs_failed: usize,
 }
+
+// --- v1.2.0: Identity & User/Role Directory ---
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TenantUserRecord {
+    pub tenant_id: Uuid,
+    pub user_id: String,
+    pub display_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    pub roles: Vec<String>,
+    pub status: String,
+    pub updated_by: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertTenantUserInput {
+    pub user_id: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
+    #[serde(default = "default_user_status")]
+    pub status: String,
+}
+
+fn default_user_status() -> String {
+    "active".into()
+}
+
+// --- v1.2.0: Application Installer & Upgrade Manager ---
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct InstalledAppRecord {
+    pub tenant_id: Uuid,
+    pub app_id: String,
+    pub installed_version: String,
+    pub enabled: bool,
+    pub settings: Value,
+    pub installed_by: String,
+    pub installed_at: DateTime<Utc>,
+    pub upgraded_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstallAppInput {
+    pub app_id: String,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default = "default_empty_obj")]
+    pub settings: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppCatalogStatus {
+    pub app_id: String,
+    pub name: String,
+    pub available_version: String,
+    pub doctype_count: usize,
+    pub installed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub installed_version: Option<String>,
+    pub upgrade_available: bool,
+    pub enabled: bool,
+    pub settings: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upgraded_at: Option<DateTime<Utc>>,
+}
+
+// --- v1.2.0: Backup & Restore Manager ---
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BackupSnapshotSummary {
+    pub tenant_id: Uuid,
+    pub id: Uuid,
+    pub label: String,
+    pub status: String,
+    pub checksum_sha256: String,
+    pub document_count: i32,
+    pub custom_doctype_count: i32,
+    pub created_by: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BackupSnapshotRecord {
+    #[serde(flatten)]
+    pub summary: BackupSnapshotSummary,
+    pub payload: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateBackupInput {
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RestoreSnapshotReport {
+    pub snapshot_id: Uuid,
+    pub checksum_verified: bool,
+    pub custom_doctypes_restored: usize,
+    pub saved_reports_restored: usize,
+    pub permissions_restored: usize,
+    pub tenant_users_restored: usize,
+    pub installed_apps_restored: usize,
+    pub restored_at: DateTime<Utc>,
+}

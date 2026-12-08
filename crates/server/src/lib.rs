@@ -18,14 +18,17 @@ use ovf_core::{
     RegisteredDocType,
 };
 use ovf_engine::{
-    spawn_outbox_worker, AttachmentRecord, BackgroundJobRecord, BlobReconcileReport, BlobStore,
-    CedarAuthorizer, CreateNotificationInput, CreateWebhookInput, DispatchSummary,
+    spawn_outbox_worker, AppCatalogStatus, AttachmentRecord, BackgroundJobRecord,
+    BackupSnapshotRecord, BackupSnapshotSummary, BlobReconcileReport, BlobStore, CedarAuthorizer,
+    CreateBackupInput, CreateNotificationInput, CreateWebhookInput, DispatchSummary,
     DocTypePermissionRule, DocumentService, EngineError, EnqueueJobInput, Hs256JwtVerifier,
-    JobRunSummary, ListQuery, LocalFsBlobStore, MemoryBlobStore, MemoryDocumentStore,
-    NotificationRecord, OidcJwksVerifier, OutboxDeliveryRecord, PgDocumentStore, Principal,
-    ReportQuery, ReportResult, S3BlobConfig, S3BlobStore, SavedReport, SchemaVersionEntry,
-    TokenVerifier, UpsertPermissionInput, UpsertSavedReportInput, WebhookSubscription,
-    DEFAULT_AUDIENCE, DEFAULT_ISSUER, MAX_ATTACHMENT_BYTES,
+    InstallAppInput, InstalledAppRecord, JobRunSummary, ListQuery, LocalFsBlobStore,
+    MemoryBlobStore, MemoryDocumentStore, NotificationRecord, OidcJwksVerifier,
+    OutboxDeliveryRecord, PgDocumentStore, Principal, ReportQuery, ReportResult,
+    RestoreSnapshotReport, S3BlobConfig, S3BlobStore, SavedReport, SchemaVersionEntry,
+    TenantUserRecord, TokenVerifier, UpsertPermissionInput, UpsertSavedReportInput,
+    UpsertTenantUserInput, WebhookSubscription, DEFAULT_AUDIENCE, DEFAULT_ISSUER,
+    MAX_ATTACHMENT_BYTES,
 };
 use ovf_plugins::{
     sample_plugin_manifest, PluginError, PluginManifest, PluginRuntime, SAMPLE_AUDIT_TAGGER_WAT,
@@ -1002,6 +1005,135 @@ async fn realtime_events(
     ))
 }
 
+// --- v1.2.0: Identity & User/Role Management, App Installer/Upgrader, Backup & Restore ---
+
+async fn list_tenant_users_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<TenantUserRecord>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let users = runtime.service.list_tenant_users(&actor).await?;
+    Ok(Json(users))
+}
+
+async fn upsert_tenant_user_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<UpsertTenantUserInput>,
+) -> Result<Json<TenantUserRecord>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let user = runtime.service.upsert_tenant_user(&actor, input).await?;
+    Ok(Json(user))
+}
+
+async fn delete_tenant_user_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(user_id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    runtime.service.delete_tenant_user(&actor, &user_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_app_catalog_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<AppCatalogStatus>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let catalog = runtime.service.list_app_catalog(&actor).await?;
+    Ok(Json(catalog))
+}
+
+async fn install_or_upgrade_app_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<InstallAppInput>,
+) -> Result<Json<InstalledAppRecord>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let rec = runtime.service.install_or_upgrade_app(&actor, input).await?;
+    Ok(Json(rec))
+}
+
+async fn uninstall_app_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(app_id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    runtime.service.uninstall_app(&actor, &app_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct BackupListParams {
+    limit: Option<u32>,
+}
+
+async fn list_backups_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<BackupListParams>,
+) -> Result<Json<Vec<BackupSnapshotSummary>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let list = runtime
+        .service
+        .list_backup_snapshots(&actor, q.limit)
+        .await?;
+    Ok(Json(list))
+}
+
+async fn create_backup_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<CreateBackupInput>,
+) -> Result<(StatusCode, Json<BackupSnapshotSummary>), ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let snap = runtime.service.create_backup_snapshot(&actor, input).await?;
+    Ok((StatusCode::CREATED, Json(snap)))
+}
+
+async fn read_backup_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<BackupSnapshotRecord>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let snap = runtime.service.read_backup_snapshot(&actor, id).await?;
+    Ok(Json(snap))
+}
+
+async fn restore_backup_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<RestoreSnapshotReport>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let report = runtime.service.restore_backup_snapshot(&actor, id).await?;
+    Ok(Json(report))
+}
+
+async fn delete_backup_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    runtime.service.delete_backup_snapshot(&actor, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 // --- SPEC 019 Wasmtime Plugin SDK ---
 
 async fn list_plugins(State(state): State<AppState>) -> Json<Vec<PluginManifest>> {
@@ -1144,6 +1276,31 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
                 .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/jobs/run", post(run_jobs_handler))
+        .route(
+            "/api/admin/users",
+            get(list_tenant_users_handler)
+                .put(upsert_tenant_user_handler)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route("/api/admin/users/{user_id}", delete(delete_tenant_user_handler))
+        .route(
+            "/api/admin/apps",
+            get(list_app_catalog_handler)
+                .post(install_or_upgrade_app_handler)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route("/api/admin/apps/{app_id}", delete(uninstall_app_handler))
+        .route(
+            "/api/admin/backups",
+            get(list_backups_handler)
+                .post(create_backup_handler)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/admin/backups/{id}",
+            get(read_backup_handler).delete(delete_backup_handler),
+        )
+        .route("/api/admin/backups/{id}/restore", post(restore_backup_handler))
         .route(
             "/api/docs/{app}/{doctype}",
             get(list_docs)

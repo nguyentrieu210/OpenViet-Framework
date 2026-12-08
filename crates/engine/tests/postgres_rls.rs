@@ -516,4 +516,78 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .await
         .unwrap()
         .is_empty());
+
+    // 12. v1.2.0 Platform admin tables (0009_platform_v12.sql) RLS isolation: tenant_user, installed_app, backup_snapshot
+    service_with_mock
+        .upsert_tenant_user(
+            &admin_a,
+            ovf_engine::UpsertTenantUserInput {
+                user_id: "u_a".into(),
+                display_name: "User A".into(),
+                email: Some("ua@example.com".into()),
+                roles: vec!["editor".into()],
+                status: "active".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        service_with_mock
+            .list_tenant_users(&admin_a)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(service_with_mock
+        .list_tenant_users(&admin_b)
+        .await
+        .unwrap()
+        .is_empty());
+
+    service_with_mock
+        .install_or_upgrade_app(
+            &admin_a,
+            ovf_engine::InstallAppInput {
+                app_id: "demo".into(),
+                enabled: Some(true),
+                settings: json!({"tier": "enterprise"}),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(service_with_mock
+        .list_app_catalog(&admin_a)
+        .await
+        .unwrap()[0]
+        .installed);
+    assert!(!service_with_mock
+        .list_app_catalog(&admin_b)
+        .await
+        .unwrap()[0]
+        .installed);
+
+    let snap_a = service_with_mock
+        .create_backup_snapshot(
+            &admin_a,
+            ovf_engine::CreateBackupInput {
+                label: Some("RLS Snapshot A".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(service_with_mock
+        .list_backup_snapshots(&admin_b, Some(10))
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(matches!(
+        service_with_mock.read_backup_snapshot(&admin_b, snap_a.id).await,
+        Err(EngineError::NotFound)
+    ));
+    let restore_a = service_with_mock
+        .restore_backup_snapshot(&admin_a, snap_a.id)
+        .await
+        .unwrap();
+    assert!(restore_a.checksum_verified);
 }

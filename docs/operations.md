@@ -59,3 +59,18 @@ Run the multi-tenant concurrency and optimistic locking contention benchmark via
 ```sh
 cargo test -p ovf-server --test load_concurrency -- --nocapture
 ```
+
+## 7. Production Deployment via Prebuilt GHCR Images (`v1.2.0+`)
+
+Deploy directly from GitHub Container Registry without compiling Rust or Node on production hosts:
+
+```sh
+cd deploy/prod
+cp .env.example .env
+# Replace placeholder secrets and set OVF_SITE_ADDRESS (e.g. app.example.com)
+docker compose -f compose.ghcr.yaml --profile backup up -d
+```
+
+- `compose.ghcr.yaml` pulls `ghcr.io/nguyentrieu210/openviet-framework-api:${OVF_IMAGE_TAG}` and `ghcr.io/nguyentrieu210/openviet-framework-web:${OVF_IMAGE_TAG}`.
+- Enabling `--profile backup` runs `backup.sh` periodically into the `ovf-backups` volume with SHA-256 verification and automatic retention pruning (`OVF_BACKUP_RETENTION_DAYS`).
+- In addition to full PostgreSQL dumps, tenant admins can capture, download, and SHA-256-verify restore logical tenant snapshots (custom DocTypes, RBAC permissions, saved reports, tenant users, installed apps) via `/api/admin/backups` or the Workbench **Quản trị nền tảng** panel.

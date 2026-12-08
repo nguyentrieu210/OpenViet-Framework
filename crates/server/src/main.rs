@@ -1251,4 +1251,110 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(json_body(res).await["jobs_completed"], 1);
     }
+
+    #[tokio::test]
+    async fn v12_identity_apps_and_backup_http_endpoints() {
+        let (app, verifier) = test_app_with_docs();
+        let tenant = Uuid::new_v4();
+        let admin_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap(),
+                300,
+            )
+            .unwrap();
+
+        // Upsert tenant user
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri("/api/admin/users")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "user_id": "bob",
+                            "display_name": "Bob Tran",
+                            "email": "bob@example.com",
+                            "roles": ["editor"],
+                            "status": "active"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(json_body(res).await["user_id"], "bob");
+
+        // Install app
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/admin/apps")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"app_id": "demo", "enabled": true, "settings": {"env": "prod"}})
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(json_body(res).await["app_id"], "demo");
+
+        // Create backup snapshot -> restore -> delete
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/admin/backups")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({"label": "HTTP Test Backup"}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let snap = json_body(res).await;
+        let snap_id = snap["id"].as_str().unwrap().to_string();
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri(format!("/api/admin/backups/{snap_id}/restore"))
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let restored = json_body(res).await;
+        assert_eq!(restored["checksum_verified"], true);
+        assert_eq!(restored["tenant_users_restored"], 1);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri(format!("/api/admin/backups/{snap_id}"))
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    }
 }

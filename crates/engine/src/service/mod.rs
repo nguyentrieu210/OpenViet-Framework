@@ -1,3 +1,4 @@
+mod admin;
 mod attachments;
 mod documents;
 mod outbox;

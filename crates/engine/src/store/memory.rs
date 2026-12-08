@@ -4,10 +4,11 @@ use super::{
 };
 use crate::error::{EngineError, Result};
 use crate::model::{
-    AttachmentRecord, AuditEntry, BackgroundJobRecord, CreateNotificationInput,
-    DocTypePermissionRule, DocumentRecord, EnqueueJobInput, ListQuery, ListResult,
-    NotificationRecord, OutboxDeliveryRecord, OutboxEvent, SavedReport, SchemaVersionEntry,
-    UpsertPermissionInput, UpsertSavedReportInput, WebhookSubscription,
+    AttachmentRecord, AuditEntry, BackgroundJobRecord, BackupSnapshotRecord, BackupSnapshotSummary,
+    CreateNotificationInput, DocTypePermissionRule, DocumentRecord, EnqueueJobInput,
+    InstalledAppRecord, ListQuery, ListResult, NotificationRecord, OutboxDeliveryRecord,
+    OutboxEvent, SavedReport, SchemaVersionEntry, TenantUserRecord, UpsertPermissionInput,
+    UpsertSavedReportInput, UpsertTenantUserInput, WebhookSubscription,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Utc};
@@ -37,6 +38,9 @@ struct MemoryState {
     saved_reports: BTreeMap<(Uuid, Uuid), SavedReport>,
     notifications: BTreeMap<(Uuid, Uuid), NotificationRecord>,
     jobs: BTreeMap<(Uuid, Uuid), BackgroundJobRecord>,
+    tenant_users: BTreeMap<(Uuid, String), TenantUserRecord>,
+    installed_apps: BTreeMap<(Uuid, String), InstalledAppRecord>,
+    backup_snapshots: BTreeMap<(Uuid, Uuid), BackupSnapshotRecord>,
 }
 
 #[derive(Default)]
@@ -1373,5 +1377,196 @@ impl DocumentStore for MemoryDocumentStore {
             }
         }
         Ok(())
+    }
+
+    async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>> {
+        let guard = self.state.read().await;
+        let mut list: Vec<TenantUserRecord> = guard
+            .tenant_users
+            .values()
+            .filter(|u| u.tenant_id == tenant_id)
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| a.user_id.cmp(&b.user_id));
+        Ok(list)
+    }
+
+    async fn upsert_tenant_user(
+        &self,
+        tenant_id: Uuid,
+        input: UpsertTenantUserInput,
+        actor_id: &str,
+    ) -> Result<TenantUserRecord> {
+        let mut guard = self.state.write().await;
+        let rec = TenantUserRecord {
+            tenant_id,
+            user_id: input.user_id.clone(),
+            display_name: input.display_name,
+            email: input.email,
+            roles: input.roles,
+            status: input.status,
+            updated_by: actor_id.to_string(),
+            updated_at: Utc::now(),
+        };
+        guard
+            .tenant_users
+            .insert((tenant_id, input.user_id), rec.clone());
+        Ok(rec)
+    }
+
+    async fn delete_tenant_user(&self, tenant_id: Uuid, user_id: &str) -> Result<()> {
+        let mut guard = self.state.write().await;
+        guard
+            .tenant_users
+            .remove(&(tenant_id, user_id.to_string()))
+            .ok_or(EngineError::NotFound)?;
+        Ok(())
+    }
+
+    async fn list_installed_apps(&self, tenant_id: Uuid) -> Result<Vec<InstalledAppRecord>> {
+        let guard = self.state.read().await;
+        let mut list: Vec<InstalledAppRecord> = guard
+            .installed_apps
+            .values()
+            .filter(|a| a.tenant_id == tenant_id)
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| a.app_id.cmp(&b.app_id));
+        Ok(list)
+    }
+
+    async fn upsert_installed_app(
+        &self,
+        tenant_id: Uuid,
+        app_id: &str,
+        version: &str,
+        enabled: bool,
+        settings: Value,
+        actor_id: &str,
+    ) -> Result<InstalledAppRecord> {
+        let mut guard = self.state.write().await;
+        let now = Utc::now();
+        let installed_at = guard
+            .installed_apps
+            .get(&(tenant_id, app_id.to_string()))
+            .map(|a| a.installed_at)
+            .unwrap_or(now);
+        let rec = InstalledAppRecord {
+            tenant_id,
+            app_id: app_id.to_string(),
+            installed_version: version.to_string(),
+            enabled,
+            settings,
+            installed_by: actor_id.to_string(),
+            installed_at,
+            upgraded_at: now,
+        };
+        guard
+            .installed_apps
+            .insert((tenant_id, app_id.to_string()), rec.clone());
+        Ok(rec)
+    }
+
+    async fn delete_installed_app(&self, tenant_id: Uuid, app_id: &str) -> Result<()> {
+        let mut guard = self.state.write().await;
+        guard
+            .installed_apps
+            .remove(&(tenant_id, app_id.to_string()))
+            .ok_or(EngineError::NotFound)?;
+        Ok(())
+    }
+
+    async fn list_backup_snapshots(
+        &self,
+        tenant_id: Uuid,
+        limit: u32,
+    ) -> Result<Vec<BackupSnapshotSummary>> {
+        let guard = self.state.read().await;
+        let mut list: Vec<BackupSnapshotSummary> = guard
+            .backup_snapshots
+            .values()
+            .filter(|s| s.summary.tenant_id == tenant_id)
+            .map(|s| s.summary.clone())
+            .collect();
+        list.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        list.truncate(usize::try_from(limit).unwrap_or(50));
+        Ok(list)
+    }
+
+    async fn create_backup_snapshot(
+        &self,
+        tenant_id: Uuid,
+        label: &str,
+        checksum_sha256: &str,
+        document_count: i32,
+        custom_doctype_count: i32,
+        payload: Value,
+        actor_id: &str,
+    ) -> Result<BackupSnapshotSummary> {
+        let mut guard = self.state.write().await;
+        let summary = BackupSnapshotSummary {
+            tenant_id,
+            id: Uuid::new_v4(),
+            label: label.to_string(),
+            status: "completed".into(),
+            checksum_sha256: checksum_sha256.to_string(),
+            document_count,
+            custom_doctype_count,
+            created_by: actor_id.to_string(),
+            created_at: Utc::now(),
+        };
+        let rec = BackupSnapshotRecord {
+            summary: summary.clone(),
+            payload,
+        };
+        guard.backup_snapshots.insert((tenant_id, summary.id), rec);
+        Ok(summary)
+    }
+
+    async fn read_backup_snapshot(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<BackupSnapshotRecord> {
+        let guard = self.state.read().await;
+        guard
+            .backup_snapshots
+            .get(&(tenant_id, id))
+            .cloned()
+            .ok_or(EngineError::NotFound)
+    }
+
+    async fn mark_backup_snapshot_status(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+        status: &str,
+    ) -> Result<()> {
+        let mut guard = self.state.write().await;
+        let rec = guard
+            .backup_snapshots
+            .get_mut(&(tenant_id, id))
+            .ok_or(EngineError::NotFound)?;
+        rec.summary.status = status.to_string();
+        Ok(())
+    }
+
+    async fn delete_backup_snapshot(&self, tenant_id: Uuid, id: Uuid) -> Result<()> {
+        let mut guard = self.state.write().await;
+        guard
+            .backup_snapshots
+            .remove(&(tenant_id, id))
+            .ok_or(EngineError::NotFound)?;
+        Ok(())
+    }
+
+    async fn count_tenant_documents(&self, tenant_id: Uuid) -> Result<i32> {
+        let guard = self.state.read().await;
+        let count = guard
+            .docs
+            .values()
+            .filter(|d| d.tenant_id == tenant_id)
+            .count();
+        Ok(i32::try_from(count).unwrap_or(i32::MAX))
     }
 }
