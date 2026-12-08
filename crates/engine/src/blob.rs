@@ -1,11 +1,19 @@
 //! Tenant-partitioned blob storage for document attachments (SPEC 003).
+//! Supports in-memory storage, local filesystem (`LocalFsBlobStore`), and S3-compatible
+//! object storage (`S3BlobStore` with AWS SigV4 signing for MinIO, Cloudflare R2, and AWS S3).
 use crate::error::{EngineError, Result};
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use hmac::{Hmac, Mac};
+use reqwest::{redirect::Policy, Client, Method};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Duration;
 use tokio::sync::RwLock;
 use uuid::Uuid;
+
+type HmacSha256 = Hmac<Sha256>;
 
 pub const MAX_ATTACHMENT_BYTES: usize = 5 * 1024 * 1024;
 
@@ -170,6 +178,208 @@ impl BlobStore for LocalFsBlobStore {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct S3BlobConfig {
+    pub endpoint: String,
+    pub bucket: String,
+    pub region: String,
+    pub access_key_id: String,
+    pub secret_access_key: String,
+}
+
+/// S3-compatible path-style object storage adapter signed with AWS Signature Version 4.
+/// Compatible with MinIO, Cloudflare R2, Garage, and AWS S3 without external SDK bloat.
+pub struct S3BlobStore {
+    client: Client,
+    endpoint: String,
+    host_header: String,
+    bucket: String,
+    region: String,
+    access_key_id: String,
+    secret_access_key: String,
+}
+
+fn hmac_sha256_bytes(key: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts arbitrary key length");
+    mac.update(data);
+    mac.finalize().into_bytes().to_vec()
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+impl S3BlobStore {
+    pub fn new(config: S3BlobConfig) -> Result<Self> {
+        let endpoint = config.endpoint.trim().trim_end_matches('/').to_string();
+        let rest = endpoint
+            .strip_prefix("https://")
+            .or_else(|| endpoint.strip_prefix("http://"))
+            .ok_or_else(|| {
+                EngineError::BadRequest("S3 endpoint must start with http:// or https://".into())
+            })?;
+        let host_header = rest.split('/').next().unwrap_or("").to_string();
+        if host_header.is_empty() {
+            return Err(EngineError::BadRequest("invalid S3 endpoint host".into()));
+        }
+        let bucket = config.bucket.trim().to_string();
+        if bucket.is_empty()
+            || !bucket
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
+        {
+            return Err(EngineError::BadRequest("invalid S3 bucket name".into()));
+        }
+        let region = if config.region.trim().is_empty() {
+            "us-east-1".into()
+        } else {
+            config.region.trim().to_string()
+        };
+        if config.access_key_id.trim().is_empty() || config.secret_access_key.trim().is_empty() {
+            return Err(EngineError::BadRequest(
+                "S3 access_key_id and secret_access_key are required".into(),
+            ));
+        }
+        let client = Client::builder()
+            .timeout(Duration::from_secs(30))
+            .redirect(Policy::none())
+            .build()
+            .map_err(|e| EngineError::Internal(e.to_string()))?;
+        Ok(Self {
+            client,
+            endpoint,
+            host_header,
+            bucket,
+            region,
+            access_key_id: config.access_key_id.trim().to_string(),
+            secret_access_key: config.secret_access_key.trim().to_string(),
+        })
+    }
+
+    pub fn canonical_uri(&self, tenant_id: Uuid, key: &str) -> Result<String> {
+        validate_storage_key(key)?;
+        Ok(format!("/{}/{tenant_id}/{key}", self.bucket))
+    }
+
+    pub fn sign_v4_headers(
+        &self,
+        method: &str,
+        canonical_uri: &str,
+        payload_hash: &str,
+        now: DateTime<Utc>,
+    ) -> (String, String) {
+        let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
+        let date_stamp = now.format("%Y%m%d").to_string();
+
+        let canonical_headers = format!(
+            "host:{}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n",
+            self.host_header
+        );
+        let signed_headers = "host;x-amz-content-sha256;x-amz-date";
+        let canonical_request = format!(
+            "{method}\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+        );
+        let scope = format!("{date_stamp}/{}/s3/aws4_request", self.region);
+        let string_to_sign = format!(
+            "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
+            sha256_hex(canonical_request.as_bytes())
+        );
+
+        let k_date = hmac_sha256_bytes(
+            format!("AWS4{}", self.secret_access_key).as_bytes(),
+            date_stamp.as_bytes(),
+        );
+        let k_region = hmac_sha256_bytes(&k_date, self.region.as_bytes());
+        let k_service = hmac_sha256_bytes(&k_region, b"s3");
+        let k_signing = hmac_sha256_bytes(&k_service, b"aws4_request");
+        let signature = hex_encode(&hmac_sha256_bytes(&k_signing, string_to_sign.as_bytes()));
+
+        let authorization = format!(
+            "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_headers}, Signature={signature}",
+            self.access_key_id
+        );
+        (amz_date, authorization)
+    }
+
+    async fn send_signed(
+        &self,
+        method: Method,
+        tenant_id: Uuid,
+        key: &str,
+        body: Vec<u8>,
+    ) -> Result<reqwest::Response> {
+        let uri = self.canonical_uri(tenant_id, key)?;
+        let payload_hash = sha256_hex(&body);
+        let (amz_date, auth) =
+            self.sign_v4_headers(method.as_str(), &uri, &payload_hash, Utc::now());
+        let url = format!("{}{uri}", self.endpoint);
+        let req = self
+            .client
+            .request(method, &url)
+            .header("host", &self.host_header)
+            .header("x-amz-date", amz_date)
+            .header("x-amz-content-sha256", payload_hash)
+            .header("authorization", auth)
+            .body(body);
+        req.send()
+            .await
+            .map_err(|e| EngineError::Internal(format!("S3 request failed: {e}")))
+    }
+}
+
+#[async_trait]
+impl BlobStore for S3BlobStore {
+    async fn put(&self, tenant_id: Uuid, key: &str, bytes: Vec<u8>) -> Result<()> {
+        let resp = self.send_signed(Method::PUT, tenant_id, key, bytes).await?;
+        if resp.status().is_success() {
+            Ok(())
+        } else {
+            Err(EngineError::Internal(format!(
+                "S3 PUT failed with HTTP {}",
+                resp.status()
+            )))
+        }
+    }
+
+    async fn get(&self, tenant_id: Uuid, key: &str) -> Result<Vec<u8>> {
+        let resp = self
+            .send_signed(Method::GET, tenant_id, key, Vec::new())
+            .await?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(EngineError::NotFound);
+        }
+        if !resp.status().is_success() {
+            return Err(EngineError::Internal(format!(
+                "S3 GET failed with HTTP {}",
+                resp.status()
+            )));
+        }
+        resp.bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| EngineError::Internal(format!("S3 body read failed: {e}")))
+    }
+
+    async fn delete(&self, tenant_id: Uuid, key: &str) -> Result<()> {
+        let resp = self
+            .send_signed(Method::DELETE, tenant_id, key, Vec::new())
+            .await?;
+        if resp.status().is_success() || resp.status() == reqwest::StatusCode::NOT_FOUND {
+            Ok(())
+        } else {
+            Err(EngineError::Internal(format!(
+                "S3 DELETE failed with HTTP {}",
+                resp.status()
+            )))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +396,34 @@ mod tests {
         assert_eq!(sanitize_content_type(Some("bad header\r\n")), "application/octet-stream");
         assert_eq!(sanitize_content_type(None), "application/octet-stream");
         assert_eq!(sha256_hex(b"hello").len(), 64);
+    }
+
+    #[test]
+    fn s3_sigv4_signing_and_tenant_partitioning() {
+        let store = S3BlobStore::new(S3BlobConfig {
+            endpoint: "http://minio:9000".into(),
+            bucket: "ovf-blobs".into(),
+            region: "us-east-1".into(),
+            access_key_id: "AKIAEXAMPLE".into(),
+            secret_access_key: "SECRETEXAMPLEKEY123456".into(),
+        })
+        .unwrap();
+
+        let tenant = Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap();
+        let uri = store.canonical_uri(tenant, "abc_123.bin").unwrap();
+        assert_eq!(uri, "/ovf-blobs/11111111-1111-4111-8111-111111111111/abc_123.bin");
+        assert!(store.canonical_uri(tenant, "../escape").is_err());
+
+        let fixed_time = DateTime::parse_from_rfc3339("2026-12-08T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let payload_hash = sha256_hex(b"test-payload");
+        let (amz_date, auth) = store.sign_v4_headers("PUT", &uri, &payload_hash, fixed_time);
+        assert_eq!(amz_date, "20261208T000000Z");
+        assert!(auth.starts_with(
+            "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/20261208/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature="
+        ));
+        let sig = auth.rsplit("Signature=").next().unwrap();
+        assert_eq!(sig.len(), 64);
     }
 }

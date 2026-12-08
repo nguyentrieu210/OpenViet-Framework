@@ -7,13 +7,16 @@ pub mod rules;
 pub mod service;
 pub mod store;
 pub mod webhooks;
+pub mod worker;
 
 pub use auth::{
     Hs256JwtVerifier, OidcJwksVerifier, Principal, Role, TokenVerifier, DEFAULT_AUDIENCE,
     DEFAULT_ISSUER, MIN_SECRET_BYTES,
 };
 pub use authz::{Action, CedarAuthorizer};
-pub use blob::{BlobStore, LocalFsBlobStore, MemoryBlobStore, MAX_ATTACHMENT_BYTES};
+pub use blob::{
+    BlobStore, LocalFsBlobStore, MemoryBlobStore, S3BlobConfig, S3BlobStore, MAX_ATTACHMENT_BYTES,
+};
 pub use error::{EngineError, Result};
 pub use model::{
     AttachmentRecord, AuditEntry, AvailableAction, CreateWebhookInput, DispatchSummary,
@@ -24,6 +27,7 @@ pub use rules::{evaluate_routing_rule, RoutingDecision};
 pub use service::DocumentService;
 pub use store::{DocumentStore, MemoryDocumentStore, PgDocumentStore};
 pub use webhooks::{HttpWebhookSender, MockWebhookSender, WebhookSender};
+pub use worker::spawn_outbox_worker;
 
 #[cfg(test)]
 mod tests {

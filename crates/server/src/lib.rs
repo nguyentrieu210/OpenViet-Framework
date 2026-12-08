@@ -17,10 +17,11 @@ use ovf_core::{
     RegisteredDocType,
 };
 use ovf_engine::{
-    AttachmentRecord, BlobStore, CedarAuthorizer, CreateWebhookInput, DispatchSummary,
-    DocumentService, EngineError, Hs256JwtVerifier, ListQuery, LocalFsBlobStore, MemoryBlobStore,
-    MemoryDocumentStore, OidcJwksVerifier, OutboxDeliveryRecord, PgDocumentStore, Principal,
-    TokenVerifier, WebhookSubscription, DEFAULT_AUDIENCE, DEFAULT_ISSUER, MAX_ATTACHMENT_BYTES,
+    spawn_outbox_worker, AttachmentRecord, BlobStore, CedarAuthorizer, CreateWebhookInput,
+    DispatchSummary, DocumentService, EngineError, Hs256JwtVerifier, ListQuery, LocalFsBlobStore,
+    MemoryBlobStore, MemoryDocumentStore, OidcJwksVerifier, OutboxDeliveryRecord, PgDocumentStore,
+    Principal, S3BlobConfig, S3BlobStore, TokenVerifier, WebhookSubscription, DEFAULT_AUDIENCE,
+    DEFAULT_ISSUER, MAX_ATTACHMENT_BYTES,
 };
 use ovf_plugins::{
     sample_plugin_manifest, PluginError, PluginManifest, PluginRuntime, SAMPLE_AUDIT_TAGGER_WAT,
@@ -175,7 +176,7 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
     };
     Json(json!({
         "status": "ok",
-        "mode": "development",
+        "mode": runtime_mode_from_env(),
         "platform": state.platform,
         "apps": state.registry.applications().len(),
         "doctypes": state.registry.doctypes().len(),
@@ -860,17 +861,24 @@ pub fn build_router(state: AppState) -> Router {
 
 pub type ConfiguredVerifier = (Arc<dyn TokenVerifier>, &'static str);
 
+fn env_non_empty(key: &str) -> Option<String> {
+    env::var(key)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
 pub fn init_verifier() -> Result<Option<ConfiguredVerifier>, Box<dyn std::error::Error>> {
-    if let Ok(jwks_url) = env::var("OVF_OIDC_JWKS_URL") {
-        let issuer = env::var("OVF_OIDC_ISSUER")
-            .map_err(|_| "OVF_OIDC_ISSUER must be set when OVF_OIDC_JWKS_URL is configured")?;
-        let audience = env::var("OVF_OIDC_AUDIENCE").unwrap_or_else(|_| DEFAULT_AUDIENCE.into());
+    if let Some(jwks_url) = env_non_empty("OVF_OIDC_JWKS_URL") {
+        let issuer = env_non_empty("OVF_OIDC_ISSUER")
+            .ok_or("OVF_OIDC_ISSUER must be set when OVF_OIDC_JWKS_URL is configured")?;
+        let audience = env_non_empty("OVF_OIDC_AUDIENCE").unwrap_or_else(|| DEFAULT_AUDIENCE.into());
         let verifier = Arc::new(OidcJwksVerifier::new(jwks_url, issuer, audience)?);
         return Ok(Some((verifier, "oidc_jwks")));
     }
-    if let Ok(secret) = env::var("OVF_AUTH_SECRET") {
-        let issuer = env::var("OVF_AUTH_ISSUER").unwrap_or_else(|_| DEFAULT_ISSUER.into());
-        let audience = env::var("OVF_AUTH_AUDIENCE").unwrap_or_else(|_| DEFAULT_AUDIENCE.into());
+    if let Some(secret) = env_non_empty("OVF_AUTH_SECRET") {
+        let issuer = env_non_empty("OVF_AUTH_ISSUER").unwrap_or_else(|| DEFAULT_ISSUER.into());
+        let audience = env_non_empty("OVF_AUTH_AUDIENCE").unwrap_or_else(|| DEFAULT_AUDIENCE.into());
         let verifier = Arc::new(Hs256JwtVerifier::new(
             secret.into_bytes(),
             issuer,
@@ -881,6 +889,100 @@ pub fn init_verifier() -> Result<Option<ConfiguredVerifier>, Box<dyn std::error:
     Ok(None)
 }
 
+pub fn bind_addr_from_env() -> String {
+    env::var("OVF_BIND_ADDR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "127.0.0.1:8080".into())
+}
+
+pub fn runtime_mode_from_env() -> String {
+    env::var("OVF_ENV")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "development".into())
+}
+
+pub fn init_blob_store() -> Result<(Arc<dyn BlobStore>, &'static str), Box<dyn std::error::Error>> {
+    if let Ok(endpoint) = env::var("OVF_S3_ENDPOINT") {
+        if !endpoint.trim().is_empty() {
+            let bucket = env::var("OVF_S3_BUCKET")
+                .map_err(|_| "OVF_S3_BUCKET is required when OVF_S3_ENDPOINT is set")?;
+            let region = env::var("OVF_S3_REGION").unwrap_or_else(|_| "us-east-1".into());
+            let access_key_id = env::var("OVF_S3_ACCESS_KEY_ID")
+                .map_err(|_| "OVF_S3_ACCESS_KEY_ID is required when OVF_S3_ENDPOINT is set")?;
+            let secret_access_key = env::var("OVF_S3_SECRET_ACCESS_KEY")
+                .map_err(|_| "OVF_S3_SECRET_ACCESS_KEY is required when OVF_S3_ENDPOINT is set")?;
+            let store = S3BlobStore::new(S3BlobConfig {
+                endpoint,
+                bucket,
+                region,
+                access_key_id,
+                secret_access_key,
+            })?;
+            return Ok((Arc::new(store), "s3"));
+        }
+    }
+    if let Ok(dir) = env::var("OVF_BLOB_DIR") {
+        if !dir.trim().is_empty() {
+            return Ok((Arc::new(LocalFsBlobStore::new(PathBuf::from(dir))), "local_fs"));
+        }
+    }
+    Ok((Arc::new(MemoryBlobStore::new()), "memory"))
+}
+
+pub fn maybe_spawn_outbox_worker(
+    service: Arc<DocumentService>,
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) -> Option<tokio::task::JoinHandle<()>> {
+    if env::var("OVF_OUTBOX_WORKER").as_deref() != Ok("1") {
+        return None;
+    }
+    let poll_secs = env::var("OVF_OUTBOX_POLL_SECS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(5)
+        .clamp(1, 300);
+    let seed_tenants: Vec<Uuid> = env::var("OVF_OUTBOX_TENANTS")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|raw| Uuid::parse_str(raw.trim()).ok())
+        .collect();
+    println!(
+        "Background outbox worker enabled (poll: {poll_secs}s, seed tenants: {})",
+        seed_tenants.len()
+    );
+    Some(spawn_outbox_worker(
+        service,
+        Duration::from_secs(poll_secs),
+        seed_tenants,
+        shutdown_rx,
+    ))
+}
+
+pub async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+}
+
 pub async fn init_document_runtime(
     registry: Arc<AppRegistry>,
 ) -> Result<Option<DocumentRuntime>, Box<dyn std::error::Error>> {
@@ -888,13 +990,13 @@ pub async fn init_document_runtime(
         return Ok(None);
     };
     let doc_authz = Arc::new(CedarAuthorizer::new()?);
-    let blobs: Arc<dyn BlobStore> = match env::var("OVF_BLOB_DIR") {
-        Ok(dir) if !dir.trim().is_empty() => Arc::new(LocalFsBlobStore::new(PathBuf::from(dir))),
-        _ => Arc::new(MemoryBlobStore::new()),
-    };
+    let (blobs, _blob_backend) = init_blob_store()?;
 
-    if let Ok(db_url) = env::var("DATABASE_URL") {
+    if let Some(db_url) = env_non_empty("DATABASE_URL") {
         let doc_store = Arc::new(PgDocumentStore::connect(&db_url).await?);
+        if env::var("OVF_AUTO_MIGRATE").as_deref() == Ok("1") {
+            doc_store.migrate().await?;
+        }
         return Ok(Some(DocumentRuntime {
             service: Arc::new(
                 DocumentService::new(registry, doc_authz, doc_store).with_blobs(blobs),

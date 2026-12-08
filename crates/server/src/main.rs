@@ -1,5 +1,7 @@
 use ovf_server::{
-    build_demo_registry, build_plugin_runtime, build_router, init_document_runtime, AppState,
+    bind_addr_from_env, build_demo_registry, build_plugin_runtime, build_router,
+    init_document_runtime, maybe_spawn_outbox_worker, runtime_mode_from_env, shutdown_signal,
+    AppState,
 };
 use std::sync::Arc;
 
@@ -10,17 +12,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let documents = init_document_runtime(registry.clone()).await?;
     let backend = documents.as_ref().map_or("disabled", |d| d.backend);
     let auth_mode = documents.as_ref().map_or("disabled", |d| d.auth_mode);
+
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let worker_handle = documents
+        .as_ref()
+        .and_then(|d| maybe_spawn_outbox_worker(d.service.clone(), shutdown_rx));
+
     let app = build_router(AppState {
         platform: "OpenVietFramework",
         registry,
         plugins,
         documents,
     });
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
+    let bind_addr = bind_addr_from_env();
+    let mode = runtime_mode_from_env();
+    let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
     println!(
-        "OpenVietFramework dev API: http://127.0.0.1:8080 (storage: {backend}, auth: {auth_mode})"
+        "OpenVietFramework API ({mode}): http://{bind_addr} (storage: {backend}, auth: {auth_mode})"
     );
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            let _ = shutdown_tx.send(true);
+        })
+        .await?;
+    if let Some(handle) = worker_handle {
+        let _ = handle.await;
+    }
     Ok(())
 }
 

@@ -24,8 +24,9 @@ use ovf_core::{
 };
 use chrono::Utc;
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::sync::Arc;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
 
 fn extract_unique_values(doc: &DocType, data: &Value) -> Vec<(String, String)> {
@@ -126,6 +127,7 @@ pub struct DocumentService {
     blobs: Arc<dyn BlobStore>,
     webhook_sender: Arc<dyn WebhookSender>,
     events_tx: broadcast::Sender<RealtimeEvent>,
+    active_tenants: RwLock<BTreeSet<Uuid>>,
 }
 
 impl DocumentService {
@@ -146,14 +148,24 @@ impl DocumentService {
             blobs: Arc::new(MemoryBlobStore::new()),
             webhook_sender: sender,
             events_tx,
+            active_tenants: RwLock::new(BTreeSet::new()),
         }
+    }
+
+    pub async fn track_tenant(&self, tenant_id: Uuid) {
+        self.active_tenants.write().await.insert(tenant_id);
+    }
+
+    pub async fn tracked_tenants(&self) -> Vec<Uuid> {
+        self.active_tenants.read().await.iter().copied().collect()
     }
 
     pub fn subscribe_events(&self) -> broadcast::Receiver<RealtimeEvent> {
         self.events_tx.subscribe()
     }
 
-    fn emit_event(&self, rec: &DocumentRecord, event_type: &str, actor_id: &str) {
+    async fn emit_event(&self, rec: &DocumentRecord, event_type: &str, actor_id: &str) {
+        self.active_tenants.write().await.insert(rec.tenant_id);
         let _ = self.events_tx.send(RealtimeEvent {
             tenant_id: rec.tenant_id,
             app: rec.app.clone(),
@@ -471,7 +483,7 @@ impl DocumentService {
                 idempotency_key: idempotency_key.map(|k| k.trim().to_string()),
             })
             .await?;
-        self.emit_event(&rec, "document.created", actor.user_id());
+        self.emit_event(&rec, "document.created", actor.user_id()).await;
         Ok(rec)
     }
 
@@ -526,7 +538,7 @@ impl DocumentService {
                 actor_id: actor.user_id().to_string(),
             })
             .await?;
-        self.emit_event(&rec, "document.updated", actor.user_id());
+        self.emit_event(&rec, "document.updated", actor.user_id()).await;
         Ok(rec)
     }
 
@@ -585,7 +597,7 @@ impl DocumentService {
                 actor_id: actor.user_id().to_string(),
             })
             .await?;
-        self.emit_event(&rec, "document.submitted", actor.user_id());
+        self.emit_event(&rec, "document.submitted", actor.user_id()).await;
         Ok(rec)
     }
 
@@ -632,7 +644,7 @@ impl DocumentService {
                 actor_id: actor.user_id().to_string(),
             })
             .await?;
-        self.emit_event(&rec, "document.cancelled", actor.user_id());
+        self.emit_event(&rec, "document.cancelled", actor.user_id()).await;
         Ok(rec)
     }
 
@@ -826,7 +838,7 @@ impl DocumentService {
                 actor_id: actor.user_id().to_string(),
             })
             .await?;
-        self.emit_event(&rec, "document.workflow_transitioned", actor.user_id());
+        self.emit_event(&rec, "document.workflow_transitioned", actor.user_id()).await;
         Ok(rec)
     }
 

@@ -8,7 +8,7 @@ ovf-core = { path = "../framework" }
 ovf-engine = { path = "../engine" }
 ovf-plugins = { path = "../plugins" }
 axum.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal", "sync", "time"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 serde.workspace = true
 serde_json.workspace = true

@@ -1,0 +1,45 @@
+# Production deployment guide
+
+This repository ships multi-stage container builds (`Dockerfile`, `Dockerfile.web`) and a complete production Docker Compose stack (`deploy/prod/compose.yaml`) combining:
+
+- **PostgreSQL 17** with automatic `NOSUPERUSER NOBYPASSRLS` application role provisioning (`deploy/prod/init-rls-role.sh`)
+- **MinIO** S3-compatible object storage (`ovf-blobs` bucket, signed with AWS SigV4; swap `OVF_S3_ENDPOINT` for AWS S3 or Cloudflare R2 in cloud deployments)
+- **Valkey 8** cache
+- **`ovf-server`** running as non-root `ovf` (`UID 10001`) with `OVF_AUTO_MIGRATE=1`, `OVF_OUTBOX_WORKER=1`, and graceful `SIGTERM` shutdown
+- **Caddy 2** serving the compiled React Workbench SPA and reverse-proxying `/api/*` + SSE `/api/events` with security headers and optional automatic HTTPS
+- **Optional Rauthy OIDC** (`--profile oidc`) for production RS256 JWKS authentication
+
+## 1. Configure secrets
+
+```sh
+cp deploy/prod/.env.example deploy/prod/.env
+# Edit deploy/prod/.env and generate unique random passwords/secrets (never commit .env)
+```
+
+## 2. Launch stack
+
+```sh
+docker compose --env-file deploy/prod/.env -f deploy/prod/compose.yaml up -d --build
+```
+
+Verify health:
+
+```sh
+curl -fsS http://127.0.0.1:8088/api/health
+```
+
+## 3. Mint an initial dev/staging token (when using HS256 staging mode)
+
+```sh
+docker compose --env-file deploy/prod/.env -f deploy/prod/compose.yaml exec api \
+  ovf-cli mint-token 11111111-1111-4111-8111-111111111111 admin admin
+```
+
+For production deployments, remove `OVF_AUTH_SECRET` and configure `OVF_OIDC_JWKS_URL`, `OVF_OIDC_ISSUER`, and `OVF_OIDC_AUDIENCE` pointing to your Rauthy / OIDC identity provider.
+
+## 4. Prebuilt GHCR images
+
+Tagged releases (`v*`) publish multi-stage images to GitHub Container Registry:
+
+- `ghcr.io/nguyentrieu210/openviet-framework-api:<tag>`
+- `ghcr.io/nguyentrieu210/openviet-framework-web:<tag>`
