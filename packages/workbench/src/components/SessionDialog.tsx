@@ -1,17 +1,21 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Alert, Button, Tag } from '@arco-design/web-react';
-import type { PrincipalInfo } from '../types';
+import type { AuthConfig, PrincipalInfo } from '../types';
 
 interface SessionDialogProps {
   open: boolean;
   onClose: () => void;
   documentsEnabled: boolean;
   storageBackend: string;
+  authConfig?: AuthConfig | null;
+  apiBaseUrl?: string;
   currentToken: string;
   principal: PrincipalInfo | null;
   authError: string;
   onApplyToken: (token: string) => void;
   onClearToken: () => void;
+  onStartOidcLogin?: () => void;
+  onChangeApiBaseUrl?: (nextUrl: string) => void;
 }
 
 export function SessionDialog({
@@ -19,29 +23,36 @@ export function SessionDialog({
   onClose,
   documentsEnabled,
   storageBackend,
+  authConfig,
+  apiBaseUrl = '',
   currentToken,
   principal,
   authError,
   onApplyToken,
   onClearToken,
+  onStartOidcLogin,
+  onChangeApiBaseUrl,
 }: SessionDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
   const inputId = useId();
+  const apiUrlInputId = useId();
   const [draftToken, setDraftToken] = useState(currentToken);
+  const [draftApiUrl, setDraftApiUrl] = useState(apiBaseUrl);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open) {
       setDraftToken(currentToken);
+      setDraftApiUrl(apiBaseUrl);
       if (!dialog.open) {
         dialog.showModal();
       }
     } else if (dialog.open) {
       dialog.close();
     }
-  }, [open, currentToken]);
+  }, [open, currentToken, apiBaseUrl]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -137,6 +148,18 @@ export function SessionDialog({
 
         {authError && <Alert type="error" className="panel-alert" content={authError} />}
 
+        {authConfig?.oidc_pkce_enabled && onStartOidcLogin && (
+          <div className="session-summary" style={{ marginBottom: 12 }}>
+            <div style={{ marginBottom: 8 }}>
+              <strong>Đăng nhập SSO (OIDC PKCE):</strong>{' '}
+              <code>{authConfig.issuer || authConfig.authorize_url}</code>
+            </div>
+            <Button type="primary" onClick={onStartOidcLogin}>
+              Đăng nhập bằng SSO (OIDC)
+            </Button>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="session-form">
           <div className="field-group">
             <label htmlFor={inputId} className="field-label">
@@ -172,6 +195,31 @@ export function SessionDialog({
             )}
           </div>
         </form>
+
+        {onChangeApiBaseUrl && (
+          <div className="field-group" style={{ marginTop: 14 }}>
+            <label htmlFor={apiUrlInputId} className="field-label">
+              API Server URL (Desktop / Kết nối máy chủ từ xa)
+            </label>
+            <div className="inline-create-bar">
+              <input
+                id={apiUrlInputId}
+                className="control control-mono"
+                type="url"
+                value={draftApiUrl}
+                onChange={(e) => setDraftApiUrl(e.target.value)}
+                placeholder="Để trống để dùng cùng domain, hoặc https://api.example.com"
+              />
+              <Button
+                htmlType="button"
+                size="small"
+                onClick={() => onChangeApiBaseUrl(draftApiUrl)}
+              >
+                Lưu máy chủ
+              </Button>
+            </div>
+          </div>
+        )}
 
         <details className="payload-preview">
           <summary>Lệnh tạo JWT phát triển bằng ovf-cli</summary>

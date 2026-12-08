@@ -9,7 +9,7 @@ use chrono::{DateTime, Datelike, Utc};
 use ovf_core::{render_naming_series, DocType, DocumentState};
 use serde_json::{json, Value};
 use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Transaction};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -182,6 +182,14 @@ pub trait DocumentStore: Send + Sync {
     async fn create_webhook(&self, params: CreateWebhookParams) -> Result<WebhookSubscription>;
     async fn delete_webhook(&self, tenant_id: Uuid, id: Uuid) -> Result<()>;
     async fn has_documents(&self, tenant_id: Uuid, app: &str, doctype: &str) -> Result<bool>;
+    async fn link_target_exists(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        value: &str,
+    ) -> Result<bool>;
+    async fn list_all_attachment_keys(&self, tenant_id: Uuid) -> Result<BTreeSet<String>>;
     async fn record_tenant(&self, tenant_id: Uuid) -> Result<()>;
     async fn list_indexed_tenants(&self) -> Result<Vec<Uuid>>;
     async fn lease_pending_outbox(
@@ -1629,6 +1637,57 @@ impl DocumentStore for PgDocumentStore {
         Ok(exists)
     }
 
+    async fn link_target_exists(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        value: &str,
+    ) -> Result<bool> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1
+                FROM ovf.document d
+                WHERE d.tenant_id = $1
+                  AND d.app = $2
+                  AND d.doctype = $3
+                  AND d.status <> 'cancelled'
+                  AND (d.doc_no = $4 OR d.id::text = $4)
+             ) OR EXISTS(
+                SELECT 1
+                FROM ovf.document_unique u
+                JOIN ovf.document d
+                  ON d.tenant_id = u.tenant_id AND d.id = u.document_id
+                WHERE u.tenant_id = $1
+                  AND u.app = $2
+                  AND u.doctype = $3
+                  AND u.field_value = $4
+                  AND d.status <> 'cancelled'
+             )",
+        )
+        .bind(tenant_id)
+        .bind(app)
+        .bind(doctype)
+        .bind(value)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(exists)
+    }
+
+    async fn list_all_attachment_keys(&self, tenant_id: Uuid) -> Result<BTreeSet<String>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let keys: Vec<String> = sqlx::query_scalar(
+            "SELECT storage_key FROM ovf.attachment WHERE tenant_id=$1",
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(keys.into_iter().collect())
+    }
+
     async fn record_tenant(&self, tenant_id: Uuid) -> Result<()> {
         sqlx::query(
             "INSERT INTO ovf.tenant_index (tenant_id, last_seen_at)
@@ -2726,6 +2785,50 @@ impl DocumentStore for MemoryDocumentStore {
             .docs
             .values()
             .any(|d| d.tenant_id == tenant_id && d.app == app && d.doctype == doctype))
+    }
+
+    async fn link_target_exists(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        value: &str,
+    ) -> Result<bool> {
+        let guard = self.state.read().await;
+        let direct_match = guard.docs.values().any(|d| {
+            d.tenant_id == tenant_id
+                && d.app == app
+                && d.doctype == doctype
+                && d.status != DocumentState::Cancelled
+                && (d.doc_no.as_deref() == Some(value) || d.id.to_string() == value)
+        });
+        if direct_match {
+            return Ok(true);
+        }
+        let unique_match = guard
+            .uniques
+            .iter()
+            .any(|((tid, a, dt, _, fv), doc_id)| {
+                *tid == tenant_id
+                    && a == app
+                    && dt == doctype
+                    && fv == value
+                    && guard
+                        .docs
+                        .get(&(tenant_id, *doc_id))
+                        .is_some_and(|d| d.status != DocumentState::Cancelled)
+            });
+        Ok(unique_match)
+    }
+
+    async fn list_all_attachment_keys(&self, tenant_id: Uuid) -> Result<BTreeSet<String>> {
+        let guard = self.state.read().await;
+        Ok(guard
+            .attachments
+            .values()
+            .filter(|a| a.tenant_id == tenant_id)
+            .map(|a| a.storage_key.clone())
+            .collect())
     }
 
     async fn record_tenant(&self, tenant_id: Uuid) -> Result<()> {

@@ -81,6 +81,19 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         )
         .await
         .unwrap();
+    // P1-02: Link referential integrity rejects nonexistent Category on live PostgreSQL
+    assert!(matches!(
+        service
+            .create(
+                &editor_a,
+                "demo",
+                "Task",
+                json!({"subject": "Bad link", "category": "DOES_NOT_EXIST", "status": "open"}),
+                None,
+            )
+            .await,
+        Err(EngineError::Validation(_))
+    ));
     assert!(matches!(
         service
             .create(

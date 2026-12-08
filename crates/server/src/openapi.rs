@@ -200,6 +200,14 @@ fn add_document_and_workflow_paths(paths: &mut Map<String, Value>) {
 
 fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
     paths.insert(
+        "/api/auth/config".into(),
+        json!({ "get": op("Discover public OIDC PKCE / authentication configuration", false, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/admin/blobs/reconcile".into(),
+        json!({ "post": op("Scan tenant BlobStore and purge unreferenced orphan blobs (Admin only)", true, "200", "OK") }),
+    );
+    paths.insert(
         "/api/outbox".into(),
         json!({ "get": op("Inspect tenant transactional outbox events (Admin only)", true, "200", "OK") }),
     );

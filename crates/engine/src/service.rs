@@ -6,9 +6,10 @@ use crate::blob::{
 };
 use crate::error::{EngineError, Result};
 use crate::model::{
-    AttachmentRecord, AuditEntry, AvailableAction, CreateWebhookInput, DispatchSummary,
-    DocTypePermissionRule, DocumentRecord, LinkOption, ListQuery, ListResult, OutboxDeliveryRecord,
-    OutboxEvent, RealtimeEvent, SchemaVersionEntry, UpsertPermissionInput, WebhookSubscription,
+    AttachmentRecord, AuditEntry, AvailableAction, BlobReconcileReport, CreateWebhookInput,
+    DispatchSummary, DocTypePermissionRule, DocumentRecord, LinkOption, ListQuery, ListResult,
+    OutboxDeliveryRecord, OutboxEvent, RealtimeEvent, SchemaVersionEntry, UpsertPermissionInput,
+    WebhookSubscription,
 };
 use crate::rules::evaluate_routing_rule;
 use crate::store::{
@@ -19,8 +20,8 @@ use crate::webhooks::{
     sign_webhook_payload, validate_webhook_url, HttpWebhookSender, WebhookSender,
 };
 use ovf_core::{
-    dry_run_frappe_import, AppRegistry, DocType, DocumentState, FrappeDocTypeInput,
-    FrappeImportReport, RegisteredDocType, WorkflowTransitionSpec, CUSTOM_APP_ID,
+    dry_run_frappe_import, AppRegistry, DocType, DocumentState, FieldType, FrappeDocTypeInput,
+    FrappeImportReport, RegisteredDocType, ValidationError, WorkflowTransitionSpec, CUSTOM_APP_ID,
 };
 use chrono::Utc;
 use serde_json::Value;
@@ -449,6 +450,107 @@ impl DocumentService {
 
     fn active_registry<'a>(&'a self, custom: &'a Option<AppRegistry>) -> &'a AppRegistry {
         custom.as_ref().unwrap_or(&self.registry)
+    }
+
+    /// P1-02: Verify that every non-empty `FieldType::Link` reference (top-level and child table
+    /// rows) points to an existing, non-cancelled record inside the actor's tenant.
+    async fn verify_link_references(
+        &self,
+        tenant_id: Uuid,
+        registry: &AppRegistry,
+        app: &str,
+        doc: &DocType,
+        data: &Value,
+    ) -> Result<()> {
+        let Some(obj) = data.as_object() else {
+            return Ok(());
+        };
+        let mut errors = Vec::new();
+        for field in &doc.fields {
+            match field.field_type {
+                FieldType::Link => {
+                    let Some(target) = field.target_doctype.as_deref() else {
+                        continue;
+                    };
+                    let Some(val) = obj
+                        .get(&field.name)
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        continue;
+                    };
+                    let (target_app, target_dt) = target.split_once('.').unwrap_or((app, target));
+                    if !self
+                        .store
+                        .link_target_exists(tenant_id, target_app, target_dt, val)
+                        .await?
+                    {
+                        errors.push(ValidationError {
+                            field: Some(field.name.clone()),
+                            code: "broken_link".into(),
+                            message: format!(
+                                "referenced {target_app}.{target_dt} '{val}' does not exist or is cancelled"
+                            ),
+                        });
+                    }
+                }
+                FieldType::Table => {
+                    let Some(child_ref) = field.child_doctype.as_deref() else {
+                        continue;
+                    };
+                    let (child_app, child_name) =
+                        child_ref.split_once('.').unwrap_or((app, child_ref));
+                    let Some(child_reg) = registry.doctype(child_app, child_name) else {
+                        continue;
+                    };
+                    let Some(rows) = obj.get(&field.name).and_then(Value::as_array) else {
+                        continue;
+                    };
+                    for (idx, row) in rows.iter().enumerate() {
+                        let Some(row_obj) = row.as_object() else {
+                            continue;
+                        };
+                        for col in &child_reg.metadata.fields {
+                            if col.field_type != FieldType::Link {
+                                continue;
+                            }
+                            let Some(target) = col.target_doctype.as_deref() else {
+                                continue;
+                            };
+                            let Some(val) = row_obj
+                                .get(&col.name)
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            else {
+                                continue;
+                            };
+                            let (target_app, target_dt) =
+                                target.split_once('.').unwrap_or((child_app, target));
+                            if !self
+                                .store
+                                .link_target_exists(tenant_id, target_app, target_dt, val)
+                                .await?
+                            {
+                                errors.push(ValidationError {
+                                    field: Some(format!("{}[{idx}].{}", field.name, col.name)),
+                                    code: "broken_link".into(),
+                                    message: format!(
+                                        "referenced {target_app}.{target_dt} '{val}' does not exist or is cancelled"
+                                    ),
+                                });
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !errors.is_empty() {
+            return Err(EngineError::Validation(errors));
+        }
+        Ok(())
     }
 
     pub async fn list_custom_doctypes(&self, actor: &Principal) -> Result<Vec<RegisteredDocType>> {
@@ -916,6 +1018,14 @@ impl DocumentService {
         self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &data)
             .map_err(EngineError::Validation)?;
+        self.verify_link_references(
+            actor.tenant_id(),
+            self.active_registry(&custom_reg),
+            &registered.app,
+            &registered.metadata,
+            &data,
+        )
+        .await?;
 
         let unique_values = extract_unique_values(&registered.metadata, &data);
         let initial_workflow_state = registered
@@ -1007,6 +1117,14 @@ impl DocumentService {
         self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &data)
             .map_err(EngineError::Validation)?;
+        self.verify_link_references(
+            actor.tenant_id(),
+            self.active_registry(&custom_reg),
+            &registered.app,
+            &registered.metadata,
+            &data,
+        )
+        .await?;
 
         let unique_values = extract_unique_values(&registered.metadata, &data);
         let required_workflow_state = registered
@@ -1638,6 +1756,40 @@ impl DocumentService {
             .delete(actor.tenant_id(), &deleted.storage_key)
             .await;
         Ok(deleted)
+    }
+
+    /// P1-10: Scan the tenant's BlobStore partition and delete unreferenced orphan blobs left
+    /// behind by interrupted uploads or transient storage failures.
+    pub async fn reconcile_orphan_blobs(&self, actor: &Principal) -> Result<BlobReconcileReport> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            "_system",
+            "blobs",
+            None,
+            Action::ManageSchema,
+        )?;
+        let keys = self.blobs.list_keys(actor.tenant_id()).await?;
+        let referenced = self
+            .store
+            .list_all_attachment_keys(actor.tenant_id())
+            .await?;
+        let mut deleted_orphans = 0usize;
+        let mut failed_deletes = 0usize;
+        for key in &keys {
+            if !referenced.contains(key) {
+                match self.blobs.delete(actor.tenant_id(), key).await {
+                    Ok(()) => deleted_orphans += 1,
+                    Err(_) => failed_deletes += 1,
+                }
+            }
+        }
+        Ok(BlobReconcileReport {
+            scanned_blobs: keys.len(),
+            referenced_blobs: referenced.len(),
+            deleted_orphans,
+            failed_deletes,
+        })
     }
 
     pub async fn list_webhooks(&self, actor: &Principal) -> Result<Vec<WebhookSubscription>> {

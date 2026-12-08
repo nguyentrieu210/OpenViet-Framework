@@ -19,9 +19,10 @@ pub use blob::{
 };
 pub use error::{EngineError, Result};
 pub use model::{
-    AttachmentRecord, AuditEntry, AvailableAction, CreateWebhookInput, DispatchSummary,
-    DocTypePermissionRule, DocumentRecord, LinkOption, ListQuery, ListResult, OutboxDeliveryRecord,
-    OutboxEvent, RealtimeEvent, SchemaVersionEntry, UpsertPermissionInput, WebhookSubscription,
+    AttachmentRecord, AuditEntry, AvailableAction, BlobReconcileReport, CreateWebhookInput,
+    DispatchSummary, DocTypePermissionRule, DocumentRecord, LinkOption, ListQuery, ListResult,
+    OutboxDeliveryRecord, OutboxEvent, RealtimeEvent, SchemaVersionEntry, UpsertPermissionInput,
+    WebhookSubscription,
 };
 pub use rules::{evaluate_routing_rule, RoutingDecision};
 pub use service::DocumentService;
@@ -66,6 +67,17 @@ mod tests {
             Principal::from_verified(tenant_a, "bob".into(), [Role::Approver]).unwrap();
         let other_tenant_admin =
             Principal::from_verified(tenant_b, "mallory".into(), [Role::Admin]).unwrap();
+
+        service
+            .create(
+                &editor,
+                "demo",
+                "Category",
+                json!({"category_code": "OPS", "category_name": "Operations", "active": true}),
+                None,
+            )
+            .await
+            .unwrap();
 
         let request_data = json!({
             "category": "OPS",
@@ -159,6 +171,17 @@ mod tests {
         let approver = Principal::from_verified(tenant, "bob".into(), [Role::Approver]).unwrap();
         let director_admin =
             Principal::from_verified(tenant, "carol".into(), [Role::Admin]).unwrap();
+
+        service
+            .create(
+                &creator_admin,
+                "demo",
+                "Category",
+                json!({"category_code": "ENG", "category_name": "Engineering", "active": true}),
+                None,
+            )
+            .await
+            .unwrap();
 
         // High-value request (>= 10,000,000) routes to admin via ZEN rule
         let high_req = json!({
@@ -1127,5 +1150,100 @@ mod tests {
         // Subsequent dispatch claims nothing
         let s_empty = service.dispatch_outbox(&admin, Some(10)).await.unwrap();
         assert_eq!(s_empty.events_claimed, 0);
+    }
+
+    #[tokio::test]
+    async fn link_field_referential_integrity_and_orphan_blob_reconciliation() {
+        let blobs = Arc::new(MemoryBlobStore::new());
+        let service = DocumentService::new(
+            demo_registry(),
+            Arc::new(CedarAuthorizer::new().unwrap()),
+            Arc::new(MemoryDocumentStore::new()),
+        )
+        .with_blobs(blobs.clone());
+        let tenant = Uuid::new_v4();
+        let admin = Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap();
+        let editor = Principal::from_verified(tenant, "editor".into(), [Role::Editor]).unwrap();
+
+        // P1-02: Creating Task with missing Category fails with Validation("broken_link")
+        let err = service
+            .create(
+                &editor,
+                "demo",
+                "Task",
+                json!({"subject": "Broken ref", "category": "NO_SUCH_CAT", "status": "open"}),
+                None,
+            )
+            .await
+            .unwrap_err();
+        match err {
+            EngineError::Validation(errs) => {
+                assert_eq!(errs.len(), 1);
+                assert_eq!(errs[0].code, "broken_link");
+                assert_eq!(errs[0].field.as_deref(), Some("category"));
+            }
+            other => panic!("expected Validation(broken_link), got {other:?}"),
+        }
+
+        // Seed Category -> Task succeeds
+        let cat = service
+            .create(
+                &editor,
+                "demo",
+                "Category",
+                json!({"category_code": "FIN", "category_name": "Finance"}),
+                None,
+            )
+            .await
+            .unwrap();
+        let task = service
+            .create(
+                &editor,
+                "demo",
+                "Task",
+                json!({"subject": "Valid ref", "category": "FIN", "status": "open"}),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(task.data["category"], "FIN");
+
+        // P1-10: Upload real attachment + plant an orphan blob -> reconcile deletes only orphan
+        let att = service
+            .upload_attachment(
+                &editor,
+                "demo",
+                "Category",
+                cat.id,
+                "valid.txt",
+                Some("text/plain"),
+                b"live-attachment".to_vec(),
+            )
+            .await
+            .unwrap();
+        blobs
+            .put(tenant, "orphan_blob_12345", b"stale-bytes".to_vec())
+            .await
+            .unwrap();
+
+        // Non-admin cannot reconcile blobs
+        assert!(matches!(
+            service.reconcile_orphan_blobs(&editor).await,
+            Err(EngineError::Denied)
+        ));
+
+        let report = service.reconcile_orphan_blobs(&admin).await.unwrap();
+        assert_eq!(report.scanned_blobs, 2);
+        assert_eq!(report.referenced_blobs, 1);
+        assert_eq!(report.deleted_orphans, 1);
+        assert_eq!(report.failed_deletes, 0);
+
+        // Live attachment still downloads cleanly, orphan is gone
+        let (_, downloaded) = service.download_attachment(&editor, att.id).await.unwrap();
+        assert_eq!(downloaded, b"live-attachment");
+        assert!(matches!(
+            blobs.get(tenant, "orphan_blob_12345").await,
+            Err(EngineError::NotFound)
+        ));
     }
 }

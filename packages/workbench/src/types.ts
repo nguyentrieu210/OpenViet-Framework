@@ -92,6 +92,16 @@ export interface HealthInfo {
   auth_mode?: 'oidc_jwks' | 'hs256_dev' | 'disabled';
 }
 
+export interface AuthConfig {
+  auth_mode: 'oidc_jwks' | 'hs256_dev' | 'disabled' | string;
+  oidc_pkce_enabled: boolean;
+  issuer?: string | null;
+  client_id?: string | null;
+  authorize_url?: string | null;
+  token_url?: string | null;
+  scopes?: string;
+}
+
 export interface PrincipalInfo {
   tenant_id: string;
   user_id: string;

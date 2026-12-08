@@ -1,4 +1,10 @@
 export {
+  apiUrl,
+  getApiBaseUrl,
+  installApiBaseUrlInterceptor,
+  setApiBaseUrl,
+} from './api';
+export {
   WorkbenchApp,
   type WorkbenchAppProps,
   type WorkbenchModuleExtension,

@@ -245,7 +245,25 @@ mod tests {
         assert_eq!(plugin_report["result"]["ok"], true);
         assert_eq!(plugin_report["logs"][0], "sample-audit-tagger invoked");
 
-        // 2. Create ApprovalRequest -> request_approval -> approve
+        // 2. Seed Category "OPS", then create ApprovalRequest -> request_approval -> approve
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/docs/demo/Category")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"data": {"category_code": "OPS", "category_name": "Operations", "active": true}})
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
         let res = app
             .clone()
             .oneshot(
@@ -819,6 +837,25 @@ mod tests {
         let perm = json_body(res).await;
         let perm_id = perm["id"].as_str().unwrap().to_string();
 
+        // Seed Category "OPS" for ApprovalRequest link integrity
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/docs/demo/Category")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({"data": {"category_code": "OPS", "category_name": "Operations", "active": true}})
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
         // Viewer creates blocked; Admin creates; Viewer reads with `amount` stripped
         let res = app
             .clone()
@@ -1043,5 +1080,38 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(health_res.status(), StatusCode::OK);
+
+        // P1-09 & P1-10: Auth discovery config and admin blob reconciliation endpoints
+        let (authed_app, verifier) = authenticated_app();
+        let tenant = Uuid::new_v4();
+        let admin_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap(),
+                300,
+            )
+            .unwrap();
+        let cfg_res = authed_app
+            .clone()
+            .oneshot(Request::get("/api/auth/config").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(cfg_res.status(), StatusCode::OK);
+        let cfg_body = json_body(cfg_res).await;
+        assert_eq!(cfg_body["auth_mode"], "hs256_dev");
+
+        let gc_res = authed_app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/admin/blobs/reconcile")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(gc_res.status(), StatusCode::OK);
+        let gc_body = json_body(gc_res).await;
+        assert_eq!(gc_body["deleted_orphans"], 0);
     }
 }

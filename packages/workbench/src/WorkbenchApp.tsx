@@ -6,6 +6,13 @@ import {
   type DockviewReadyEvent,
   type IDockviewPanelProps,
 } from 'dockview-react';
+import {
+  detectTauriDefaultApiUrl,
+  getApiBaseUrl,
+  installApiBaseUrlInterceptor,
+  setApiBaseUrl,
+} from './api';
+import { completeOidcPkceCallback, startOidcPkceLogin } from './oidc';
 import { WorkbenchContext } from './WorkbenchContext';
 import { CommandPalette } from './components/CommandPalette';
 import { DocTypeBuilderPanel } from './components/DocTypeBuilderPanel';
@@ -23,6 +30,7 @@ import {
 } from './registries';
 import type {
   AppManifest,
+  AuthConfig,
   DocTypePermissionRule,
   HealthInfo,
   PrincipalInfo,
@@ -47,6 +55,7 @@ export interface WorkbenchAppProps {
   brandSubtitle?: string;
   overviewTitle?: string;
   overviewSubtitle?: string;
+  apiBaseUrl?: string;
   extensions?: WorkbenchModuleExtension[];
 }
 
@@ -66,15 +75,28 @@ export function WorkbenchApp({
   brandSubtitle = 'Universal Workbench',
   overviewTitle = 'OpenVietFramework Workbench',
   overviewSubtitle = 'Nền tảng ứng dụng điều khiển bằng metadata (Rust / Axum + Cedar + PostgreSQL RLS + React / Dockview). Mọi phân hệ, DocType, danh sách và biểu mẫu được nạp động từ máy chủ.',
+  apiBaseUrl,
   extensions = [],
 }: WorkbenchAppProps) {
+  installApiBaseUrlInterceptor(apiBaseUrl);
+
   const dockRef = useRef<DockviewApi | null>(null);
   const [baseApps, setBaseApps] = useState<AppManifest[]>([]);
   const [baseDoctypes, setBaseDoctypes] = useState<RegisteredDocType[]>([]);
   const [customDoctypes, setCustomDoctypes] = useState<RegisteredDocType[]>([]);
   const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [authConfig, setAuthConfig] = useState<AuthConfig | null>(null);
+  const [currentApiBase, setCurrentApiBase] = useState<string>(() => getApiBaseUrl());
   const [bootError, setBootError] = useState('');
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    void detectTauriDefaultApiUrl().then((detected) => {
+      if (detected) {
+        setCurrentApiBase(detected);
+      }
+    });
+  }, []);
 
   const [authToken, setAuthToken] = useState<string>(() => readStoredToken());
   const [principal, setPrincipal] = useState<PrincipalInfo | null>(null);
@@ -345,7 +367,7 @@ export function WorkbenchApp({
     setMobileNavOpen(false);
   }, []);
 
-  // Load metadata catalog & health from server
+  // Load metadata catalog, health & auth config from server (and complete OIDC PKCE callback if present)
   useEffect(() => {
     const controller = new AbortController();
     Promise.all([
@@ -361,12 +383,29 @@ export function WorkbenchApp({
         if (!r.ok) throw new Error(`Không tải được danh sách DocType (HTTP ${r.status})`);
         return r.json() as Promise<RegisteredDocType[]>;
       }),
+      fetch('/api/auth/config', { signal: controller.signal })
+        .then((r) => (r.ok ? (r.json() as Promise<AuthConfig>) : null))
+        .catch(() => null),
     ])
-      .then(([healthData, appsData, doctypesData]) => {
+      .then(([healthData, appsData, doctypesData, cfgData]) => {
         setHealth(healthData);
         setBaseApps(appsData);
         setBaseDoctypes(doctypesData);
+        setAuthConfig(cfgData);
         setLoading(false);
+        if (cfgData?.oidc_pkce_enabled) {
+          void completeOidcPkceCallback(cfgData)
+            .then((token) => {
+              if (token) {
+                applyToken(token);
+              }
+            })
+            .catch((err) => {
+              if (!controller.signal.aborted) {
+                setAuthError(String(err));
+              }
+            });
+        }
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
@@ -375,7 +414,7 @@ export function WorkbenchApp({
         }
       });
     return () => controller.abort();
-  }, []);
+  }, [applyToken, currentApiBase]);
 
   const apps = useMemo<AppManifest[]>(() => {
     if (customDoctypes.length === 0) return baseApps;
@@ -851,11 +890,23 @@ export function WorkbenchApp({
           onClose={() => setSessionOpen(false)}
           documentsEnabled={Boolean(health?.documents_enabled)}
           storageBackend={health?.storage_backend ?? 'disabled'}
+          authConfig={authConfig}
+          apiBaseUrl={currentApiBase}
           currentToken={authToken}
           principal={principal}
           authError={authError}
           onApplyToken={applyToken}
           onClearToken={clearToken}
+          onStartOidcLogin={() => {
+            if (!authConfig) return;
+            void startOidcPkceLogin(authConfig).catch((err) => setAuthError(String(err)));
+          }}
+          onChangeApiBaseUrl={(nextUrl) => {
+            const normalized = setApiBaseUrl(nextUrl);
+            setCurrentApiBase(normalized);
+            setBootError('');
+            setLoading(true);
+          }}
         />
       </div>
     </WorkbenchContext.Provider>

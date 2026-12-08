@@ -3,8 +3,10 @@ name: Desktop Shell Check (Tauri 2)
 on:
   push:
     branches: [main]
+    tags: ["v*"]
     paths:
       - "apps/desktop/**"
+      - "packages/workbench/**"
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
 
@@ -31,3 +33,37 @@ jobs:
         run: mkdir -p apps/web/dist && touch apps/web/dist/index.html
       - name: Check Tauri desktop crate
         run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+  tauri-release-matrix:
+    name: Cross-Platform Desktop Check (${{ matrix.os }})
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Enable Corepack
+        run: corepack enable
+      - name: Install web dependencies & build dist
+        run: corepack pnpm install --frozen-lockfile && corepack pnpm build
+      - name: Install Linux WebKitGTK / GTK system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            pkg-config
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/desktop/src-tauri -> target"
+      - name: Build Tauri 2 release binary
+        run: cargo build --release --manifest-path apps/desktop/src-tauri/Cargo.toml

@@ -83,6 +83,7 @@ pub trait BlobStore: Send + Sync {
     async fn put(&self, tenant_id: Uuid, key: &str, bytes: Vec<u8>) -> Result<()>;
     async fn get(&self, tenant_id: Uuid, key: &str) -> Result<Vec<u8>>;
     async fn delete(&self, tenant_id: Uuid, key: &str) -> Result<()>;
+    async fn list_keys(&self, tenant_id: Uuid) -> Result<Vec<String>>;
 }
 
 #[derive(Default)]
@@ -119,6 +120,15 @@ impl BlobStore for MemoryBlobStore {
         let mut guard = self.blobs.write().await;
         guard.remove(&(tenant_id, key.to_string()));
         Ok(())
+    }
+
+    async fn list_keys(&self, tenant_id: Uuid) -> Result<Vec<String>> {
+        let guard = self.blobs.read().await;
+        Ok(guard
+            .keys()
+            .filter(|(tid, _)| *tid == tenant_id)
+            .map(|(_, k)| k.clone())
+            .collect())
     }
 }
 
@@ -175,6 +185,30 @@ impl BlobStore for LocalFsBlobStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(EngineError::Internal(e.to_string())),
         }
+    }
+
+    async fn list_keys(&self, tenant_id: Uuid) -> Result<Vec<String>> {
+        let dir = self.root.join(tenant_id.to_string());
+        let mut rd = match tokio::fs::read_dir(&dir).await {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(EngineError::Internal(e.to_string())),
+        };
+        let mut keys = Vec::new();
+        while let Some(entry) = rd
+            .next_entry()
+            .await
+            .map_err(|e| EngineError::Internal(e.to_string()))?
+        {
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if name.ends_with(".tmp") || validate_storage_key(&name).is_err() {
+                continue;
+            }
+            keys.push(name);
+        }
+        Ok(keys)
     }
 }
 
@@ -273,6 +307,17 @@ impl S3BlobStore {
         payload_hash: &str,
         now: DateTime<Utc>,
     ) -> (String, String) {
+        self.sign_v4_headers_with_query(method, canonical_uri, "", payload_hash, now)
+    }
+
+    pub fn sign_v4_headers_with_query(
+        &self,
+        method: &str,
+        canonical_uri: &str,
+        canonical_query: &str,
+        payload_hash: &str,
+        now: DateTime<Utc>,
+    ) -> (String, String) {
         let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
         let date_stamp = now.format("%Y%m%d").to_string();
 
@@ -282,7 +327,7 @@ impl S3BlobStore {
         );
         let signed_headers = "host;x-amz-content-sha256;x-amz-date";
         let canonical_request = format!(
-            "{method}\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+            "{method}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
         );
         let scope = format!("{date_stamp}/{}/s3/aws4_request", self.region);
         let string_to_sign = format!(
@@ -378,6 +423,61 @@ impl BlobStore for S3BlobStore {
             )))
         }
     }
+
+    async fn list_keys(&self, tenant_id: Uuid) -> Result<Vec<String>> {
+        let canonical_uri = format!("/{}", self.bucket);
+        let canonical_query = format!("list-type=2&prefix={tenant_id}%2F");
+        let payload_hash = sha256_hex(b"");
+        let (amz_date, auth) = self.sign_v4_headers_with_query(
+            "GET",
+            &canonical_uri,
+            &canonical_query,
+            &payload_hash,
+            Utc::now(),
+        );
+        let url = format!("{}{canonical_uri}?{canonical_query}", self.endpoint);
+        let resp = self
+            .client
+            .get(&url)
+            .header("host", &self.host_header)
+            .header("x-amz-date", amz_date)
+            .header("x-amz-content-sha256", payload_hash)
+            .header("authorization", auth)
+            .send()
+            .await
+            .map_err(|e| EngineError::Internal(format!("S3 ListObjectsV2 failed: {e}")))?;
+        if !resp.status().is_success() {
+            return Err(EngineError::Internal(format!(
+                "S3 ListObjectsV2 failed with HTTP {}",
+                resp.status()
+            )));
+        }
+        let xml = resp
+            .text()
+            .await
+            .map_err(|e| EngineError::Internal(format!("S3 list body read failed: {e}")))?;
+        Ok(extract_s3_list_keys(&xml, tenant_id))
+    }
+}
+
+pub(crate) fn extract_s3_list_keys(xml: &str, tenant_id: Uuid) -> Vec<String> {
+    let prefix = format!("{tenant_id}/");
+    let mut keys = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find("<Key>") {
+        let after_start = &rest[start + 5..];
+        let Some(end) = after_start.find("</Key>") else {
+            break;
+        };
+        let raw_key = &after_start[..end];
+        if let Some(stripped) = raw_key.strip_prefix(&prefix) {
+            if validate_storage_key(stripped).is_ok() {
+                keys.push(stripped.to_string());
+            }
+        }
+        rest = &after_start[end + 6..];
+    }
+    keys
 }
 
 #[cfg(test)]
@@ -425,5 +525,10 @@ mod tests {
         ));
         let sig = auth.rsplit("Signature=").next().unwrap();
         assert_eq!(sig.len(), 64);
+
+        let xml = format!(
+            "<ListBucketResult><Contents><Key>{tenant}/file_a.bin</Key></Contents><Contents><Key>other-tenant/file_b.bin</Key></Contents></ListBucketResult>"
+        );
+        assert_eq!(extract_s3_list_keys(&xml, tenant), vec!["file_a.bin"]);
     }
 }

@@ -18,10 +18,10 @@ use ovf_core::{
     RegisteredDocType,
 };
 use ovf_engine::{
-    spawn_outbox_worker, AttachmentRecord, BlobStore, CedarAuthorizer, CreateWebhookInput,
-    DispatchSummary, DocTypePermissionRule, DocumentService, EngineError, Hs256JwtVerifier,
-    ListQuery, LocalFsBlobStore, MemoryBlobStore, MemoryDocumentStore, OidcJwksVerifier,
-    OutboxDeliveryRecord, PgDocumentStore, Principal, S3BlobConfig, S3BlobStore,
+    spawn_outbox_worker, AttachmentRecord, BlobReconcileReport, BlobStore, CedarAuthorizer,
+    CreateWebhookInput, DispatchSummary, DocTypePermissionRule, DocumentService, EngineError,
+    Hs256JwtVerifier, ListQuery, LocalFsBlobStore, MemoryBlobStore, MemoryDocumentStore,
+    OidcJwksVerifier, OutboxDeliveryRecord, PgDocumentStore, Principal, S3BlobConfig, S3BlobStore,
     SchemaVersionEntry, TokenVerifier, UpsertPermissionInput, WebhookSubscription,
     DEFAULT_AUDIENCE, DEFAULT_ISSUER, MAX_ATTACHMENT_BYTES,
 };
@@ -728,6 +728,40 @@ async fn dispatch_outbox(
     Ok(Json(summary))
 }
 
+async fn auth_config(State(state): State<AppState>) -> Json<Value> {
+    let auth_mode = state
+        .documents
+        .as_ref()
+        .map_or("disabled", |rt| rt.auth_mode);
+    let client_id = env_non_empty("OVF_OIDC_CLIENT_ID");
+    let authorize_url = env_non_empty("OVF_OIDC_AUTHORIZE_URL");
+    let token_url = env_non_empty("OVF_OIDC_TOKEN_URL");
+    let issuer = env_non_empty("OVF_OIDC_ISSUER");
+    let scopes = env_non_empty("OVF_OIDC_SCOPES")
+        .unwrap_or_else(|| "openid profile email".into());
+    let oidc_pkce_enabled =
+        client_id.is_some() && authorize_url.is_some() && token_url.is_some();
+    Json(json!({
+        "auth_mode": auth_mode,
+        "oidc_pkce_enabled": oidc_pkce_enabled,
+        "issuer": issuer,
+        "client_id": client_id,
+        "authorize_url": authorize_url,
+        "token_url": token_url,
+        "scopes": scopes
+    }))
+}
+
+async fn reconcile_blobs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<BlobReconcileReport>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let report = runtime.service.reconcile_orphan_blobs(&actor).await?;
+    Ok(Json(report))
+}
+
 async fn list_outbox_deliveries(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -901,7 +935,9 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
                 .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/permissions/{id}", delete(delete_permission))
+        .route("/api/auth/config", get(auth_config))
         .route("/api/auth/me", get(auth_me))
+        .route("/api/admin/blobs/reconcile", post(reconcile_blobs))
         .route(
             "/api/docs/{app}/{doctype}",
             get(list_docs)

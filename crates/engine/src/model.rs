@@ -120,6 +120,14 @@ pub struct ListResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BlobReconcileReport {
+    pub scanned_blobs: usize,
+    pub referenced_blobs: usize,
+    pub deleted_orphans: usize,
+    pub failed_deletes: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AttachmentRecord {
     pub tenant_id: Uuid,
     pub id: Uuid,
