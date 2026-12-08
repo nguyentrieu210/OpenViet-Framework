@@ -836,6 +836,7 @@ impl DocumentService {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn upload_attachment(
         &self,
         actor: &Principal,
