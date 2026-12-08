@@ -10,8 +10,8 @@ test.describe('OpenViet-Framework Workbench E2E', () => {
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
     await page.goto('/');
-    await expect(page.getByText('OpenVietFramework Workbench')).toBeVisible();
-    await expect(page.getByRole('button', { name: /Danh mục/ })).toBeVisible();
+    await expect(page.getByText('OpenVietFramework Workbench').first()).toBeVisible();
+    await expect(page.locator('#workbench-nav').getByRole('button', { name: /Danh mục/ })).toBeVisible();
 
     // 1. Authenticate using the minted dev JWT in SessionDialog
     test.skip(!ADMIN_TOKEN, 'OVF_E2E_TOKEN must be provided by CI or caller');
@@ -20,7 +20,7 @@ test.describe('OpenViet-Framework Workbench E2E', () => {
     await expect(dialog).toBeVisible();
     await dialog.locator('textarea').fill(ADMIN_TOKEN);
     await dialog.getByRole('button', { name: 'Xác minh & Áp dụng' }).click();
-    await expect(dialog.getByText('alice')).toBeVisible();
+    await expect(dialog.getByText('alice', { exact: true })).toBeVisible();
     await dialog.getByRole('button', { name: 'Đóng (Esc)' }).click();
     await expect(page.locator('.session-pill')).toContainText('alice (admin)');
 
@@ -32,22 +32,22 @@ test.describe('OpenViet-Framework Workbench E2E', () => {
     await palette.locator('button', { hasText: 'Danh mục' }).first().click();
 
     // 3. Create a real Category record and verify it appears in the List tab
-    await page.getByRole('button', { name: '+ Tạo mới' }).click();
+    await page.getByRole('button', { name: '+ Tạo mới' }).first().click();
     await page.locator('input[name="category_code"]').fill('E2E01');
     await page.locator('input[name="category_name"]').fill('Playwright Category');
     await page.getByRole('button', { name: 'Lưu bản nháp' }).click();
 
-    await expect(page.getByText(/Đã tạo bản nháp thành công|Đã lưu/)).toBeVisible();
-    await page.getByRole('tab', { name: /Danh sách/ }).click();
-    await expect(page.getByRole('cell', { name: 'E2E01' })).toBeVisible();
-    await expect(page.getByRole('cell', { name: 'Playwright Category' })).toBeVisible();
+    await expect(page.getByText('Đã tạo chứng từ mới')).toBeVisible();
+    await page.getByRole('tab', { name: /Danh sách/ }).first().click();
+    await expect(page.getByRole('cell', { name: 'E2E01', exact: true })).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'Playwright Category', exact: true })).toBeVisible();
 
     // 4. Open DocType Builder & RBAC Permissions panels
-    await page.getByRole('button', { name: /DocType Builder/ }).click();
-    await expect(page.getByRole('heading', { name: /DocType Builder/ })).toBeVisible();
+    await page.locator('#workbench-nav').getByRole('button', { name: /DocType Builder/ }).click();
+    await expect(page.getByRole('heading', { name: /DocType Builder/ }).first()).toBeVisible();
 
-    await page.getByRole('button', { name: /Phân quyền RBAC/ }).click();
-    await expect(page.getByRole('heading', { name: /Phân quyền DocType/ })).toBeVisible();
+    await page.locator('#workbench-nav').getByRole('button', { name: /Phân quyền RBAC/ }).click();
+    await expect(page.getByRole('heading', { name: /Phân quyền DocType/ }).first()).toBeVisible();
 
     expect(pageErrors).toEqual([]);
   });
