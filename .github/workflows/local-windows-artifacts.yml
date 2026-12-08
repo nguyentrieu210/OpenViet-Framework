@@ -2,7 +2,7 @@ name: Local Windows Backend Artifacts
 on:
   push:
     branches: ['ci/local-windows-backend-*']
-    paths: ['.github/workflows/local-windows-artifacts.yml']
+    paths: ['.github/workflows/local-windows-artifacts.yml', 'Cargo.lock']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,8 +15,11 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_DEV_INCREMENTAL: 'false'
       CARGO_BUILD_JOBS: '2'
+      OVF_SOURCE_COMMIT: '44098d02ca5e01edd310bf16d86be0f13ee3c6a3'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -48,7 +51,7 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or !$token) { throw 'CLI token mint failed' }
             $null = Invoke-RestMethod http://127.0.0.1:18080/api/auth/me -Headers @{Authorization = "Bearer $token"}
           } finally { if (!$p.HasExited) { Stop-Process -Id $p.Id } }
-          $manifest = @{build_commit=$env:GITHUB_SHA;source_commit=(git rev-parse HEAD^);platform='windows-x64';files=@(Get-ChildItem artifact/*.exe | ForEach-Object {@{name=$_.Name;sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash}})}
+          $manifest = @{build_commit=$env:GITHUB_SHA;source_commit=$env:OVF_SOURCE_COMMIT;lock_sha256=(Get-FileHash Cargo.lock -Algorithm SHA256).Hash;platform='windows-x64';files=@(Get-ChildItem artifact/*.exe | ForEach-Object {@{name=$_.Name;sha256=(Get-FileHash $_.FullName -Algorithm SHA256).Hash}})}
           $manifest | ConvertTo-Json -Depth 5 | Set-Content artifact/manifest.json -Encoding utf8
       - uses: actions/upload-artifact@v4
         with:
