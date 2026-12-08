@@ -178,3 +178,49 @@ pub struct RealtimeEvent {
     pub actor_id: String,
     pub timestamp: DateTime<Utc>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SchemaVersionEntry {
+    pub tenant_id: Uuid,
+    pub name: String,
+    pub version: u32,
+    pub definition: ovf_core::DocType,
+    pub actor_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change_note: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DocTypePermissionRule {
+    pub tenant_id: Uuid,
+    pub id: Uuid,
+    pub app: String,
+    pub doctype: String,
+    pub role: String,
+    pub allow_read: bool,
+    pub allow_create: bool,
+    pub allow_update: bool,
+    pub allow_submit: bool,
+    pub allow_cancel: bool,
+    pub hidden_fields: Vec<String>,
+    pub readonly_fields: Vec<String>,
+    pub created_by: String,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertPermissionInput {
+    pub app: String,
+    pub doctype: String,
+    pub role: String,
+    pub allow_read: bool,
+    pub allow_create: bool,
+    pub allow_update: bool,
+    pub allow_submit: bool,
+    pub allow_cancel: bool,
+    #[serde(default)]
+    pub hidden_fields: Vec<String>,
+    #[serde(default)]
+    pub readonly_fields: Vec<String>,
+}

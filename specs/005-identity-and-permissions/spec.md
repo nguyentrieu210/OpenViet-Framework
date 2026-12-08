@@ -25,6 +25,11 @@ OpenVietFramework separates identity verification from business authorization. A
   - `admin`: `list`, `read`, `create`, `update`, `submit`, `cancel`, `audit`.
 - Unknown actions, unknown roles, or policy evaluation errors deny access (`403 Forbidden`).
 
+## Tenant-scoped DocType and field-level permissions
+
+- Tenant administrators (`Role::Admin`, authorized by Cedar `manage_schema`) may configure per-`(app, doctype, role)` permission rules in `ovf.doctype_permission` (`FORCE ROW LEVEL SECURITY`) specifying `allow_read`, `allow_create`, `allow_update`, `allow_submit`, `allow_cancel`, `hidden_fields`, and `readonly_fields`.
+- Server-side `DocumentService` enforces configured rules on all interactive REST and MCP operations: `hidden_fields` are stripped from `read` and `list` responses for restricted non-admin roles, and attempts to set or modify `hidden_fields` or `readonly_fields` fail with `403 Forbidden`.
+
 ## Fail-closed defaults
 
 - No secrets or demo signing keys are stored in source control.

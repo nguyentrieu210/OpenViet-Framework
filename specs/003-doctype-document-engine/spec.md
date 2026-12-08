@@ -36,6 +36,7 @@ Each stored document carries:
 
 - Tenant administrators (`Role::Admin`, authorized by Cedar `manage_schema`) may register dynamic custom DocTypes at runtime (`POST /api/custom-doctypes`) persisted in `ovf.custom_doctype` with `FORCE ROW LEVEL SECURITY` scoped to `(tenant_id, name)`.
 - Custom DocTypes live under the `custom` app namespace, pass full `AppRegistry::with_custom_doctypes` schema validation prior to storage, and are immediately usable for document CRUD, validation, naming series, unique constraints, and audit within the owning tenant only. Cross-tenant discovery or usage is unconditionally forbidden.
+- Updating a custom DocType (`PUT /api/custom-doctypes/{name}`) atomically increments `version` and appends an immutable schema snapshot to `ovf.custom_doctype_history` (`FORCE ROW LEVEL SECURITY`). Deleting a custom DocType (`DELETE /api/custom-doctypes/{name}`) fails with `409 Conflict` whenever any document of that DocType exists in the tenant.
 
 ## Tenant-scoped document attachments
 

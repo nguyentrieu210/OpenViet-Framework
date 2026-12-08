@@ -769,4 +769,191 @@ mod tests {
         assert_eq!(ev.doctype, "HelpdeskCase");
         assert_eq!(ev.event_type, "document.created");
     }
+
+    #[tokio::test]
+    async fn permissions_api_and_custom_doctype_update_history_delete() {
+        let (app, verifier) = authenticated_app();
+        let tenant = Uuid::new_v4();
+        let admin_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap(),
+                300,
+            )
+            .unwrap();
+        let viewer_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant, "viewer".into(), [Role::Viewer]).unwrap(),
+                300,
+            )
+            .unwrap();
+
+        // 1. Upsert field-level permission hiding `amount` on demo.ApprovalRequest from viewer
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri("/api/permissions")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "app": "demo",
+                            "doctype": "ApprovalRequest",
+                            "role": "viewer",
+                            "allow_read": true,
+                            "allow_create": false,
+                            "allow_update": false,
+                            "allow_submit": false,
+                            "allow_cancel": false,
+                            "hidden_fields": ["amount"],
+                            "readonly_fields": []
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let perm = json_body(res).await;
+        let perm_id = perm["id"].as_str().unwrap().to_string();
+
+        // Viewer creates blocked; Admin creates; Viewer reads with `amount` stripped
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/docs/demo/ApprovalRequest")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "data": {
+                                "category": "OPS",
+                                "request_date": "2026-12-08",
+                                "priority": "normal",
+                                "amount": "5000000",
+                                "items": [{"item_type": "service", "description": "DNS", "qty": 1, "amount": "5000000"}],
+                                "summary": "Secret amount test"
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let created = json_body(res).await;
+        let doc_id = created["id"].as_str().unwrap().to_string();
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/docs/demo/ApprovalRequest/{doc_id}"))
+                    .header(header::AUTHORIZATION, format!("Bearer {viewer_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let masked = json_body(res).await;
+        assert!(masked["data"].get("amount").is_none());
+        assert_eq!(masked["data"]["summary"], "Secret amount test");
+
+        // Delete permission rule
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri(format!("/api/permissions/{perm_id}"))
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+        // 2. Custom DocType create -> PUT update (v2) -> GET history -> DELETE
+        let v1 = json!({
+            "name": "TempSchema",
+            "label": "Temp v1",
+            "version": 1,
+            "fields": [{"name": "title", "label": "Title", "field_type": "text", "required": true}]
+        });
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/custom-doctypes")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(v1.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+
+        let v2_req = json!({
+            "doctype": {
+                "name": "TempSchema",
+                "label": "Temp v2",
+                "version": 1,
+                "fields": [
+                    {"name": "title", "label": "Title", "field_type": "text", "required": true},
+                    {"name": "code", "label": "Code", "field_type": "text", "required": false}
+                ]
+            },
+            "change_note": "Add code field"
+        });
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri("/api/custom-doctypes/TempSchema")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(v2_req.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let updated = json_body(res).await;
+        assert_eq!(updated["version"], 2);
+
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get("/api/custom-doctypes/TempSchema/history")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(json_body(res).await.as_array().unwrap().len(), 2);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::DELETE)
+                    .uri("/api/custom-doctypes/TempSchema")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    }
 }

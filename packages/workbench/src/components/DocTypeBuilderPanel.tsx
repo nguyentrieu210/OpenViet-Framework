@@ -2,7 +2,12 @@ import React, { useState } from 'react';
 import { Alert, Button, Tabs, Tag } from '@arco-design/web-react';
 import { useWorkbench } from '../WorkbenchContext';
 import { panelIdForDocType } from '../registries';
-import type { FieldType, FrappeImportReport, RegisteredDocType } from '../types';
+import type {
+  FieldType,
+  FrappeImportReport,
+  RegisteredDocType,
+  SchemaVersionEntry,
+} from '../types';
 
 interface DraftField {
   name: string;
@@ -103,6 +108,10 @@ export function DocTypeBuilderPanel() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [createdDoc, setCreatedDoc] = useState<RegisteredDocType | null>(null);
+  const [editingName, setEditingName] = useState<string | null>(null);
+  const [changeNote, setChangeNote] = useState('');
+  const [historyTarget, setHistoryTarget] = useState<string | null>(null);
+  const [historyRows, setHistoryRows] = useState<SchemaVersionEntry[]>([]);
 
   // Frappe Importer (SPEC 018) state
   const [frappeJson, setFrappeJson] = useState(SAMPLE_FRAPPE_JSON);
@@ -166,13 +175,21 @@ export function DocTypeBuilderPanel() {
         }),
       };
 
-      const res = await fetch('/api/custom-doctypes', {
-        method: 'POST',
+      const isEdit = Boolean(editingName);
+      const url = isEdit
+        ? `/api/custom-doctypes/${encodeURIComponent(editingName!)}`
+        : '/api/custom-doctypes';
+      const res = await fetch(url, {
+        method: isEdit ? 'PUT' : 'POST',
         headers: {
           Authorization: `Bearer ${authToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(
+          isEdit
+            ? { doctype: payload, change_note: changeNote.trim() || undefined }
+            : payload
+        ),
       });
       const body = await res.json();
       if (!res.ok) {
@@ -181,10 +198,79 @@ export function DocTypeBuilderPanel() {
       const created = body as RegisteredDocType;
       await refreshCustomDocTypes();
       setCreatedDoc(created);
+      setEditingName(null);
+      setChangeNote('');
     } catch (err) {
       setError(String(err));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const startEditDocType = (doc: RegisteredDocType) => {
+    setEditingName(doc.name);
+    setName(doc.name);
+    setLabel(doc.label);
+    setDescription(doc.description ?? '');
+    setNamingSeries(doc.naming_series ?? '');
+    setIsSubmittable(doc.is_submittable);
+    setTitleField(doc.title_field ?? '');
+    setChangeNote('');
+    setFields(
+      doc.fields
+        .filter((f) => f.field_type !== 'table')
+        .map((f) => ({
+          name: f.name,
+          label: f.label,
+          field_type: f.field_type as DraftField['field_type'],
+          required: f.required,
+          in_list_view: f.in_list_view,
+          unique: f.unique,
+          options: (f.options ?? []).join(', '),
+          target_doctype: f.target_doctype ?? '',
+          scale: f.scale !== undefined ? String(f.scale) : '',
+        }))
+    );
+    setError('');
+    setCreatedDoc(null);
+  };
+
+  const handleDeleteCustom = async (docName: string) => {
+    if (!authToken) return;
+    setError('');
+    try {
+      const res = await fetch(`/api/custom-doctypes/${encodeURIComponent(docName)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || body.error || `HTTP ${res.status}`);
+      }
+      await refreshCustomDocTypes();
+      if (editingName === docName) setEditingName(null);
+      if (historyTarget === docName) {
+        setHistoryTarget(null);
+        setHistoryRows([]);
+      }
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const loadHistory = async (docName: string) => {
+    if (!authToken) return;
+    setError('');
+    try {
+      const res = await fetch(`/api/custom-doctypes/${encodeURIComponent(docName)}/history`, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
+      setHistoryTarget(docName);
+      setHistoryRows(body as SchemaVersionEntry[]);
+    } catch (err) {
+      setError(String(err));
     }
   };
 
@@ -525,9 +611,23 @@ export function DocTypeBuilderPanel() {
             </fieldset>
 
             <div className="form-actions">
+              {editingName && (
+                <input
+                  className="control control-inline"
+                  style={{ minWidth: 240 }}
+                  value={changeNote}
+                  onChange={(e) => setChangeNote(e.target.value)}
+                  placeholder="Ghi chú thay đổi phiên bản (tùy chọn)"
+                />
+              )}
               <Button type="primary" htmlType="submit" loading={submitting} disabled={!authToken}>
-                Đăng ký Custom DocType
+                {editingName
+                  ? `Cập nhật custom.${editingName} (tăng version)`
+                  : 'Đăng ký Custom DocType'}
               </Button>
+              {editingName && (
+                <Button onClick={() => setEditingName(null)}>Hủy chỉnh sửa</Button>
+              )}
             </div>
           </form>
         </Tabs.TabPane>
@@ -687,17 +787,72 @@ export function DocTypeBuilderPanel() {
                 </div>
                 <div className="doctype-card-footer">
                   <span className="mono-muted">{doc.fields.length} trường</span>
-                  <Button
-                    size="small"
-                    type="secondary"
-                    onClick={() => commands.execute(panelIdForDocType(doc.app, doc.name))}
-                  >
-                    Mở DocType
-                  </Button>
+                  <div className="panel-actions">
+                    <Button
+                      size="mini"
+                      type="secondary"
+                      onClick={() => commands.execute(panelIdForDocType(doc.app, doc.name))}
+                    >
+                      Mở
+                    </Button>
+                    {isAdmin && (
+                      <Button size="mini" onClick={() => startEditDocType(doc)}>
+                        Sửa
+                      </Button>
+                    )}
+                    <Button size="mini" onClick={() => void loadHistory(doc.name)}>
+                      Lịch sử
+                    </Button>
+                    {isAdmin && (
+                      <Button
+                        size="mini"
+                        status="danger"
+                        onClick={() => void handleDeleteCustom(doc.name)}
+                      >
+                        Xóa
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </article>
             ))}
           </div>
+
+          {historyTarget && (
+            <div className="workflow-meta-box">
+              <h3 className="panel-h2">
+                Lịch sử phiên bản schema: custom.{historyTarget} ({historyRows.length})
+              </h3>
+              <div className="schema-table-wrap">
+                <table className="schema-table">
+                  <thead>
+                    <tr>
+                      <th>Version</th>
+                      <th>Số trường</th>
+                      <th>Người sửa</th>
+                      <th>Ghi chú</th>
+                      <th>Thời điểm</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {historyRows.map((h) => (
+                      <tr key={h.version}>
+                        <td>
+                          <code>v{h.version}</code>
+                        </td>
+                        <td>{h.definition.fields.length}</td>
+                        <td>{h.actor_id}</td>
+                        <td>{h.change_note ?? '—'}</td>
+                        <td className="mono-muted">
+                          {new Date(h.created_at).toLocaleString('vi-VN')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </section>
       )}
     </div>

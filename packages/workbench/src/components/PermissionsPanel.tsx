@@ -1,0 +1,380 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, Button, Spin, Tag } from '@arco-design/web-react';
+import { useWorkbench } from '../WorkbenchContext';
+import type { DocTypePermissionRule } from '../types';
+
+const ROLES = ['viewer', 'editor', 'approver', 'admin'] as const;
+
+export function PermissionsPanel() {
+  const { metadata, health, authToken, principal, openSessionDialog } = useWorkbench();
+  const standaloneDocTypes = useMemo(
+    () => metadata.getDocTypes().filter((d) => !d.is_child),
+    [metadata]
+  );
+
+  const [rules, setRules] = useState<DocTypePermissionRule[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const [selectedKey, setSelectedKey] = useState<string>(() =>
+    standaloneDocTypes[0] ? `${standaloneDocTypes[0].app}.${standaloneDocTypes[0].name}` : ''
+  );
+  const [role, setRole] = useState<string>('viewer');
+  const [allowRead, setAllowRead] = useState(true);
+  const [allowCreate, setAllowCreate] = useState(false);
+  const [allowUpdate, setAllowUpdate] = useState(false);
+  const [allowSubmit, setAllowSubmit] = useState(false);
+  const [allowCancel, setAllowCancel] = useState(false);
+  const [hiddenFields, setHiddenFields] = useState<string[]>([]);
+  const [readonlyFields, setReadonlyFields] = useState<string[]>([]);
+
+  const isAdmin = Boolean(
+    health?.documents_enabled && authToken && principal?.roles.includes('admin')
+  );
+
+  const selectedDoc = useMemo(() => {
+    const [app, name] = selectedKey.split('.');
+    return standaloneDocTypes.find((d) => d.app === app && d.name === name) ?? standaloneDocTypes[0];
+  }, [selectedKey, standaloneDocTypes]);
+
+  useEffect(() => {
+    if (!selectedKey && standaloneDocTypes[0]) {
+      setSelectedKey(`${standaloneDocTypes[0].app}.${standaloneDocTypes[0].name}`);
+    }
+  }, [selectedKey, standaloneDocTypes]);
+
+  const loadRules = useCallback(async () => {
+    if (!health?.documents_enabled || !authToken || !principal) return;
+    setLoading(true);
+    setError('');
+    try {
+      const res = await fetch('/api/permissions', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
+      setRules(body as DocTypePermissionRule[]);
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [authToken, health?.documents_enabled, principal]);
+
+  useEffect(() => {
+    void loadRules();
+  }, [loadRules]);
+
+  const toggleField = (list: string[], setter: (v: string[]) => void, field: string) => {
+    setter(list.includes(field) ? list.filter((f) => f !== field) : [...list, field]);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedDoc || !isAdmin) return;
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch('/api/permissions', {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          app: selectedDoc.app,
+          doctype: selectedDoc.name,
+          role,
+          allow_read: allowRead,
+          allow_create: allowCreate,
+          allow_update: allowUpdate,
+          allow_submit: allowSubmit,
+          allow_cancel: allowCancel,
+          hidden_fields: hiddenFields,
+          readonly_fields: readonlyFields,
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
+      setNotice(`Đã lưu luật phân quyền cho ${selectedDoc.app}.${selectedDoc.name} (${role}).`);
+      await loadRules();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!isAdmin) return;
+    setError('');
+    try {
+      const res = await fetch(`/api/permissions/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await loadRules();
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  return (
+    <div className="panel">
+      <div className="panel-header">
+        <div>
+          <h1 className="panel-h1">Phân quyền DocType &amp; Trường dữ liệu (RBAC)</h1>
+          <p className="panel-subtitle">
+            Cấu hình quyền đọc/ghi và ẩn/chỉ-đọc từng trường (<code>hidden_fields</code>,{' '}
+            <code>readonly_fields</code>) lưu trong <code>ovf.doctype_permission</code> có
+            PostgreSQL RLS, áp dụng đồng nhất cho cả REST API và MCP.
+          </p>
+        </div>
+        <div className="panel-actions">
+          <Button size="small" onClick={() => void loadRules()} loading={loading}>
+            Làm mới
+          </Button>
+        </div>
+      </div>
+
+      {!health?.documents_enabled ? (
+        <Alert
+          type="info"
+          className="panel-alert"
+          content="Document Engine đang tắt. Bật xác thực và lưu trữ để cấu hình phân quyền theo tenant."
+        />
+      ) : !principal ? (
+        <Alert
+          type="info"
+          className="panel-alert"
+          content="Đăng nhập Bearer JWT để xem hoặc cấu hình phân quyền của tenant."
+          action={
+            <Button size="mini" type="primary" onClick={openSessionDialog}>
+              Đăng nhập JWT
+            </Button>
+          }
+        />
+      ) : (
+        <>
+          {error && <Alert type="error" className="panel-alert" content={error} />}
+          {notice && <Alert type="success" className="panel-alert" content={notice} />}
+
+          {isAdmin && selectedDoc && (
+            <form className="doc-form" onSubmit={handleSave} style={{ marginBottom: 20 }}>
+              <fieldset className="form-section">
+                <legend className="form-section-title">Thêm / Cập nhật luật phân quyền</legend>
+                <div className="form-grid">
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="perm-doctype">
+                      DocType
+                    </label>
+                    <select
+                      id="perm-doctype"
+                      className="control"
+                      value={`${selectedDoc.app}.${selectedDoc.name}`}
+                      onChange={(e) => {
+                        setSelectedKey(e.target.value);
+                        setHiddenFields([]);
+                        setReadonlyFields([]);
+                      }}
+                    >
+                      {standaloneDocTypes.map((d) => (
+                        <option key={`${d.app}.${d.name}`} value={`${d.app}.${d.name}`}>
+                          {d.label} ({d.app}.{d.name})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="perm-role">
+                      Vai trò (Role)
+                    </label>
+                    <select
+                      id="perm-role"
+                      className="control"
+                      value={role}
+                      onChange={(e) => setRole(e.target.value)}
+                    >
+                      {ROLES.map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="inline-create-bar" style={{ marginTop: 12 }}>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={allowRead}
+                      onChange={(e) => setAllowRead(e.target.checked)}
+                    />
+                    <span>Read / List</span>
+                  </label>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={allowCreate}
+                      onChange={(e) => setAllowCreate(e.target.checked)}
+                    />
+                    <span>Create</span>
+                  </label>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={allowUpdate}
+                      onChange={(e) => setAllowUpdate(e.target.checked)}
+                    />
+                    <span>Update</span>
+                  </label>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={allowSubmit}
+                      onChange={(e) => setAllowSubmit(e.target.checked)}
+                    />
+                    <span>Submit</span>
+                  </label>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={allowCancel}
+                      onChange={(e) => setAllowCancel(e.target.checked)}
+                    />
+                    <span>Cancel</span>
+                  </label>
+                </div>
+
+                <div className="schema-table-wrap" style={{ marginTop: 10 }}>
+                  <table className="schema-table">
+                    <caption>Quyền cấp trường cho {selectedDoc.app}.{selectedDoc.name}</caption>
+                    <thead>
+                      <tr>
+                        <th>Trường</th>
+                        <th>Nhãn</th>
+                        <th>Ẩn (Hidden on Read)</th>
+                        <th>Chỉ đọc (Read-only on Write)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedDoc.fields.map((f) => (
+                        <tr key={f.name}>
+                          <td>
+                            <code>{f.name}</code>
+                          </td>
+                          <td>{f.label}</td>
+                          <td>
+                            <input
+                              type="checkbox"
+                              checked={hiddenFields.includes(f.name)}
+                              onChange={() => toggleField(hiddenFields, setHiddenFields, f.name)}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              type="checkbox"
+                              checked={readonlyFields.includes(f.name)}
+                              onChange={() =>
+                                toggleField(readonlyFields, setReadonlyFields, f.name)
+                              }
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="form-actions" style={{ marginTop: 12 }}>
+                  <Button type="primary" htmlType="submit" loading={saving}>
+                    Lưu luật phân quyền
+                  </Button>
+                </div>
+              </fieldset>
+            </form>
+          )}
+
+          {loading && rules.length === 0 ? (
+            <div className="panel-center">
+              <Spin tip="Đang tải danh sách phân quyền..." />
+            </div>
+          ) : (
+            <div className="schema-table-wrap">
+              <table className="schema-table">
+                <caption>Các luật phân quyền đang hiệu lực ({rules.length})</caption>
+                <thead>
+                  <tr>
+                    <th>DocType</th>
+                    <th>Vai trò</th>
+                    <th>Quyền hành động</th>
+                    <th>Trường bị ẩn</th>
+                    <th>Trường chỉ đọc</th>
+                    {isAdmin && <th>Thao tác</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rules.length === 0 ? (
+                    <tr>
+                      <td colSpan={isAdmin ? 6 : 5} className="table-empty-cell">
+                        Chưa có luật phân quyền tùy chỉnh (đang dùng mặc định Cedar policy).
+                      </td>
+                    </tr>
+                  ) : (
+                    rules.map((r) => {
+                      const actions = [
+                        r.allow_read && 'read',
+                        r.allow_create && 'create',
+                        r.allow_update && 'update',
+                        r.allow_submit && 'submit',
+                        r.allow_cancel && 'cancel',
+                      ].filter(Boolean);
+                      return (
+                        <tr key={r.id}>
+                          <td>
+                            <code>
+                              {r.app}.{r.doctype}
+                            </code>
+                          </td>
+                          <td>
+                            <Tag color="arcoblue" size="small">
+                              {r.role}
+                            </Tag>
+                          </td>
+                          <td>{actions.join(', ') || 'none'}</td>
+                          <td>
+                            {r.hidden_fields.length > 0 ? r.hidden_fields.join(', ') : '—'}
+                          </td>
+                          <td>
+                            {r.readonly_fields.length > 0 ? r.readonly_fields.join(', ') : '—'}
+                          </td>
+                          {isAdmin && (
+                            <td>
+                              <Button
+                                size="mini"
+                                status="danger"
+                                onClick={() => void handleDelete(r.id)}
+                              >
+                                Xóa
+                              </Button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

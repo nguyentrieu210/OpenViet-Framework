@@ -227,6 +227,33 @@ export interface FrappeImportReport {
   dry_run_valid: boolean;
 }
 
+export interface SchemaVersionEntry {
+  tenant_id: string;
+  name: string;
+  version: number;
+  definition: DocTypeMetadata;
+  actor_id: string;
+  change_note?: string;
+  created_at: string;
+}
+
+export interface DocTypePermissionRule {
+  tenant_id: string;
+  id: string;
+  app: string;
+  doctype: string;
+  role: 'viewer' | 'editor' | 'approver' | 'admin' | string;
+  allow_read: boolean;
+  allow_create: boolean;
+  allow_update: boolean;
+  allow_submit: boolean;
+  allow_cancel: boolean;
+  hidden_fields: string[];
+  readonly_fields: string[];
+  created_by: string;
+  updated_at: string;
+}
+
 export interface PluginManifestInfo {
   id: string;
   label: string;

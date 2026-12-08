@@ -12,6 +12,7 @@ import { DocTypeBuilderPanel } from './components/DocTypeBuilderPanel';
 import { DocTypePanel } from './components/DocTypePanel';
 import { OutboxPanel } from './components/OutboxPanel';
 import { OverviewPanel } from './components/OverviewPanel';
+import { PermissionsPanel } from './components/PermissionsPanel';
 import { SessionDialog } from './components/SessionDialog';
 import { clearPersistedLayout, loadPersistedLayout, savePersistedLayout } from './layout';
 import {
@@ -88,7 +89,7 @@ export function WorkbenchApp({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const knownComponents = useMemo(() => {
-    const ids = new Set(['overview', 'doctype', 'outbox', 'doctype-builder']);
+    const ids = new Set(['overview', 'doctype', 'outbox', 'doctype-builder', 'permissions']);
     for (const ext of extensions) {
       ids.add(ext.id);
     }
@@ -102,6 +103,7 @@ export function WorkbenchApp({
       doctype: DocTypePanel,
       outbox: OutboxPanel,
       'doctype-builder': DocTypeBuilderPanel,
+      permissions: PermissionsPanel,
     };
     for (const ext of extensions) {
       map[ext.id] = ext.component;
@@ -277,6 +279,11 @@ export function WorkbenchApp({
     [openPanel]
   );
 
+  const openPermissions = useCallback(
+    () => openPanel('permissions', 'Phân quyền RBAC', 'permissions'),
+    [openPanel]
+  );
+
   const openDocType = useCallback((doc: RegisteredDocType) => {
     const dock = dockRef.current;
     if (!dock) return;
@@ -405,10 +412,18 @@ export function WorkbenchApp({
     reg.register({
       id: 'workbench:doctype-builder',
       title: 'DocType Builder (Runtime Schema)',
-      subtitle: 'Tạo DocType tùy chỉnh theo tenant (Admin) và xem OpenAPI 3.1',
+      subtitle: 'Tạo/Sửa DocType tùy chỉnh theo tenant (Admin) và import Frappe JSON',
       group: 'Workbench',
-      keywords: ['builder', 'schema', 'doctype', 'custom', 'openapi', 'studio'],
+      keywords: ['builder', 'schema', 'doctype', 'custom', 'openapi', 'studio', 'frappe'],
       run: openDocTypeBuilder,
+    });
+    reg.register({
+      id: 'workbench:permissions',
+      title: 'Phân quyền RBAC & Field-Level',
+      subtitle: 'Quản trị quyền theo DocType, ẩn trường và chỉ đọc theo vai trò',
+      group: 'Workbench',
+      keywords: ['rbac', 'permission', 'phan quyen', 'field', 'security', 'cedar'],
+      run: openPermissions,
     });
     reg.register({
       id: 'workbench:outbox',
@@ -444,6 +459,7 @@ export function WorkbenchApp({
     openOutbox,
     openOverview,
     openPanel,
+    openPermissions,
     resetLayout,
   ]);
 
@@ -471,6 +487,10 @@ export function WorkbenchApp({
     }
     if (activePanelId === 'doctype-builder') {
       document.title = `DocType Builder | ${brandName}`;
+      return;
+    }
+    if (activePanelId === 'permissions') {
+      document.title = `Phân quyền RBAC | ${brandName}`;
       return;
     }
     const ext = extensions.find((e) => e.id === activePanelId);
@@ -703,6 +723,15 @@ export function WorkbenchApp({
               >
                 <span className="nav-btn-label">DocType Builder</span>
                 <span className="nav-badge">Schema</span>
+              </button>
+              <button
+                type="button"
+                className={activePanelId === 'permissions' ? 'nav-btn is-active' : 'nav-btn'}
+                aria-current={activePanelId === 'permissions' ? 'page' : undefined}
+                onClick={() => commands.execute('workbench:permissions')}
+              >
+                <span className="nav-btn-label">Phân quyền RBAC</span>
+                <span className="nav-badge">RBAC</span>
               </button>
               <button
                 type="button"

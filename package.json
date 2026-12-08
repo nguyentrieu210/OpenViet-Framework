@@ -1,6 +1,7 @@
 {
   "name": "openviet-framework",
   "private": true,
+  "license": "Apache-2.0",
   "packageManager": "pnpm@12.21.0",
   "scripts": {
     "dev": "corepack pnpm --filter @openviet-framework/web dev",

@@ -20,8 +20,8 @@ pub use blob::{
 pub use error::{EngineError, Result};
 pub use model::{
     AttachmentRecord, AuditEntry, AvailableAction, CreateWebhookInput, DispatchSummary,
-    DocumentRecord, LinkOption, ListQuery, ListResult, OutboxDeliveryRecord, OutboxEvent,
-    RealtimeEvent, WebhookSubscription,
+    DocTypePermissionRule, DocumentRecord, LinkOption, ListQuery, ListResult, OutboxDeliveryRecord,
+    OutboxEvent, RealtimeEvent, SchemaVersionEntry, UpsertPermissionInput, WebhookSubscription,
 };
 pub use rules::{evaluate_routing_rule, RoutingDecision};
 pub use service::DocumentService;
@@ -609,5 +609,165 @@ mod tests {
         assert_eq!(deliveries.len(), 1);
         assert_eq!(deliveries[0].subscription_id, sub.id);
         assert_eq!(deliveries[0].status, "delivered");
+    }
+
+    #[tokio::test]
+    async fn field_level_permissions_and_custom_doctype_versioning_and_safe_delete() {
+        let (service, _) = test_service();
+        let tenant = Uuid::new_v4();
+        let admin = Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap();
+        let editor = Principal::from_verified(tenant, "editor".into(), [Role::Editor]).unwrap();
+        let viewer = Principal::from_verified(tenant, "viewer".into(), [Role::Viewer]).unwrap();
+
+        // 1. Custom DocType create -> update (v2 + history) -> delete blocked when doc exists
+        let mut custom_doc: ovf_core::DocType = serde_json::from_value(json!({
+            "name": "AssetItem",
+            "label": "Tài sản",
+            "version": 1,
+            "title_field": "title",
+            "fields": [
+                {"name": "title", "label": "Tên", "field_type": "text", "required": true, "in_list_view": true},
+                {"name": "cost", "label": "Nguyên giá", "field_type": "decimal", "required": false, "scale": 0}
+            ]
+        }))
+        .unwrap();
+        service
+            .create_custom_doctype(&admin, custom_doc.clone())
+            .await
+            .unwrap();
+
+        custom_doc.fields.push(
+            serde_json::from_value(json!({
+                "name": "serial",
+                "label": "Số serial",
+                "field_type": "text",
+                "required": false
+            }))
+            .unwrap(),
+        );
+        let updated_schema = service
+            .update_custom_doctype(&admin, "AssetItem", custom_doc, Some("Add serial".into()))
+            .await
+            .unwrap();
+        assert_eq!(updated_schema.metadata.version, 2);
+        let history = service
+            .list_custom_doctype_history(&admin, "AssetItem")
+            .await
+            .unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].version, 2);
+
+        let rec = service
+            .create(
+                &editor,
+                "custom",
+                "AssetItem",
+                json!({"title": "MacBook", "cost": "45000000", "serial": "SN-01"}),
+                None,
+            )
+            .await
+            .unwrap();
+
+        // Delete blocked with 409 Conflict because a record exists
+        assert!(matches!(
+            service.delete_custom_doctype(&admin, "AssetItem").await,
+            Err(EngineError::Conflict(_))
+        ));
+
+        // 2. Field-level permissions: hide `cost` from viewer, make `cost` readonly for editor
+        service
+            .upsert_permission(
+                &admin,
+                UpsertPermissionInput {
+                    app: "custom".into(),
+                    doctype: "AssetItem".into(),
+                    role: "viewer".into(),
+                    allow_read: true,
+                    allow_create: false,
+                    allow_update: false,
+                    allow_submit: false,
+                    allow_cancel: false,
+                    hidden_fields: vec!["cost".into()],
+                    readonly_fields: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        service
+            .upsert_permission(
+                &admin,
+                UpsertPermissionInput {
+                    app: "custom".into(),
+                    doctype: "AssetItem".into(),
+                    role: "editor".into(),
+                    allow_read: true,
+                    allow_create: true,
+                    allow_update: true,
+                    allow_submit: false,
+                    allow_cancel: false,
+                    hidden_fields: vec![],
+                    readonly_fields: vec!["cost".into()],
+                },
+            )
+            .await
+            .unwrap();
+
+        // Viewer read & list strip `cost`, while Admin still sees `cost`
+        let viewer_doc = service
+            .read(&viewer, "custom", "AssetItem", rec.id)
+            .await
+            .unwrap();
+        assert!(viewer_doc.data.get("cost").is_none());
+        assert_eq!(viewer_doc.data["title"], "MacBook");
+
+        let admin_doc = service
+            .read(&admin, "custom", "AssetItem", rec.id)
+            .await
+            .unwrap();
+        assert_eq!(admin_doc.data["cost"], "45000000");
+
+        // Editor cannot modify readonly `cost`, but CAN modify `title`
+        assert!(matches!(
+            service
+                .update(
+                    &editor,
+                    "custom",
+                    "AssetItem",
+                    rec.id,
+                    1,
+                    json!({"title": "MacBook", "cost": "99000000", "serial": "SN-01"})
+                )
+                .await,
+            Err(EngineError::Denied)
+        ));
+        let ok_edit = service
+            .update(
+                &editor,
+                "custom",
+                "AssetItem",
+                rec.id,
+                1,
+                json!({"title": "MacBook Pro", "cost": "45000000", "serial": "SN-01"}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_edit.version, 2);
+
+        // Unused custom DocType can be deleted cleanly
+        let empty_doc: ovf_core::DocType = serde_json::from_value(json!({
+            "name": "TempNote",
+            "label": "Temp",
+            "version": 1,
+            "fields": [{"name": "body", "label": "Body", "field_type": "text", "required": true}]
+        }))
+        .unwrap();
+        service
+            .create_custom_doctype(&admin, empty_doc)
+            .await
+            .unwrap();
+        service
+            .delete_custom_doctype(&admin, "TempNote")
+            .await
+            .unwrap();
     }
 }

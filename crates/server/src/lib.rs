@@ -9,7 +9,7 @@ use axum::{
         sse::{Event as SseEvent, KeepAlive, Sse},
         IntoResponse, Response,
     },
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use ovf_core::{
@@ -18,10 +18,11 @@ use ovf_core::{
 };
 use ovf_engine::{
     spawn_outbox_worker, AttachmentRecord, BlobStore, CedarAuthorizer, CreateWebhookInput,
-    DispatchSummary, DocumentService, EngineError, Hs256JwtVerifier, ListQuery, LocalFsBlobStore,
-    MemoryBlobStore, MemoryDocumentStore, OidcJwksVerifier, OutboxDeliveryRecord, PgDocumentStore,
-    Principal, S3BlobConfig, S3BlobStore, TokenVerifier, WebhookSubscription, DEFAULT_AUDIENCE,
-    DEFAULT_ISSUER, MAX_ATTACHMENT_BYTES,
+    DispatchSummary, DocTypePermissionRule, DocumentService, EngineError, Hs256JwtVerifier,
+    ListQuery, LocalFsBlobStore, MemoryBlobStore, MemoryDocumentStore, OidcJwksVerifier,
+    OutboxDeliveryRecord, PgDocumentStore, Principal, S3BlobConfig, S3BlobStore,
+    SchemaVersionEntry, TokenVerifier, UpsertPermissionInput, WebhookSubscription,
+    DEFAULT_AUDIENCE, DEFAULT_ISSUER, MAX_ATTACHMENT_BYTES,
 };
 use ovf_plugins::{
     sample_plugin_manifest, PluginError, PluginManifest, PluginRuntime, SAMPLE_AUDIT_TAGGER_WAT,
@@ -312,6 +313,84 @@ async fn create_custom_doctype(
     let actor = authenticate(runtime, &headers).await?;
     let created = runtime.service.create_custom_doctype(&actor, doc).await?;
     Ok((StatusCode::CREATED, Json(created)))
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateCustomDocTypeRequest {
+    doctype: DocType,
+    change_note: Option<String>,
+}
+
+async fn update_custom_doctype(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    Json(body): Json<UpdateCustomDocTypeRequest>,
+) -> Result<Json<RegisteredDocType>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let updated = runtime
+        .service
+        .update_custom_doctype(&actor, &name, body.doctype, body.change_note)
+        .await?;
+    Ok(Json(updated))
+}
+
+async fn delete_custom_doctype(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    runtime.service.delete_custom_doctype(&actor, &name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_custom_doctype_history(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Result<Json<Vec<SchemaVersionEntry>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let history = runtime
+        .service
+        .list_custom_doctype_history(&actor, &name)
+        .await?;
+    Ok(Json(history))
+}
+
+async fn list_permissions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<DocTypePermissionRule>>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let list = runtime.service.list_permissions(&actor).await?;
+    Ok(Json(list))
+}
+
+async fn upsert_permission(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<UpsertPermissionInput>,
+) -> Result<Json<DocTypePermissionRule>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let saved = runtime.service.upsert_permission(&actor, input).await?;
+    Ok(Json(saved))
+}
+
+async fn delete_permission(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    runtime.service.delete_permission(&actor, id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn auth_me(
@@ -796,6 +875,23 @@ pub fn build_router(state: AppState) -> Router {
                 .post(create_custom_doctype)
                 .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
+        .route(
+            "/api/custom-doctypes/{name}",
+            put(update_custom_doctype)
+                .delete(delete_custom_doctype)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/custom-doctypes/{name}/history",
+            get(list_custom_doctype_history),
+        )
+        .route(
+            "/api/permissions",
+            get(list_permissions)
+                .put(upsert_permission)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route("/api/permissions/{id}", delete(delete_permission))
         .route("/api/auth/me", get(auth_me))
         .route(
             "/api/docs/{app}/{doctype}",

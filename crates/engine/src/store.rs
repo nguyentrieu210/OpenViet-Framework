@@ -1,7 +1,8 @@
 use crate::error::{EngineError, Result};
 use crate::model::{
-    AttachmentRecord, AuditEntry, DocumentRecord, ListQuery, ListResult, OutboxDeliveryRecord,
-    OutboxEvent, WebhookSubscription,
+    AttachmentRecord, AuditEntry, DocTypePermissionRule, DocumentRecord, ListQuery, ListResult,
+    OutboxDeliveryRecord, OutboxEvent, SchemaVersionEntry, UpsertPermissionInput,
+    WebhookSubscription,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Utc};
@@ -140,6 +141,33 @@ pub trait DocumentStore: Send + Sync {
         doc: DocType,
         actor_id: &str,
     ) -> Result<DocType>;
+    async fn update_custom_doctype(
+        &self,
+        tenant_id: Uuid,
+        doc: DocType,
+        actor_id: &str,
+        change_note: Option<&str>,
+    ) -> Result<DocType>;
+    async fn delete_custom_doctype(&self, tenant_id: Uuid, name: &str) -> Result<()>;
+    async fn list_custom_doctype_history(
+        &self,
+        tenant_id: Uuid,
+        name: &str,
+    ) -> Result<Vec<SchemaVersionEntry>>;
+    async fn list_permissions(&self, tenant_id: Uuid) -> Result<Vec<DocTypePermissionRule>>;
+    async fn list_permissions_for_doctype(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+    ) -> Result<Vec<DocTypePermissionRule>>;
+    async fn upsert_permission(
+        &self,
+        tenant_id: Uuid,
+        input: UpsertPermissionInput,
+        actor_id: &str,
+    ) -> Result<DocTypePermissionRule>;
+    async fn delete_permission(&self, tenant_id: Uuid, id: Uuid) -> Result<()>;
     async fn list_attachments(
         &self,
         tenant_id: Uuid,
@@ -384,6 +412,76 @@ impl From<PgDeliveryRow> for OutboxDeliveryRecord {
             http_status: row.http_status,
             last_error: row.last_error,
             delivered_at: row.delivered_at,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgSchemaHistoryRow {
+    tenant_id: Uuid,
+    name: String,
+    version: i32,
+    definition: Value,
+    actor_id: String,
+    change_note: Option<String>,
+    created_at: DateTime<Utc>,
+}
+
+impl TryFrom<PgSchemaHistoryRow> for SchemaVersionEntry {
+    type Error = EngineError;
+
+    fn try_from(row: PgSchemaHistoryRow) -> Result<Self> {
+        let version = u32::try_from(row.version)
+            .map_err(|_| EngineError::Internal("negative schema version".into()))?;
+        let definition: DocType = serde_json::from_value(row.definition)
+            .map_err(|e| EngineError::Internal(e.to_string()))?;
+        Ok(Self {
+            tenant_id: row.tenant_id,
+            name: row.name,
+            version,
+            definition,
+            actor_id: row.actor_id,
+            change_note: row.change_note,
+            created_at: row.created_at,
+        })
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct PgPermissionRow {
+    tenant_id: Uuid,
+    id: Uuid,
+    app: String,
+    doctype: String,
+    role: String,
+    allow_read: bool,
+    allow_create: bool,
+    allow_update: bool,
+    allow_submit: bool,
+    allow_cancel: bool,
+    hidden_fields: Vec<String>,
+    readonly_fields: Vec<String>,
+    created_by: String,
+    updated_at: DateTime<Utc>,
+}
+
+impl From<PgPermissionRow> for DocTypePermissionRule {
+    fn from(row: PgPermissionRow) -> Self {
+        Self {
+            tenant_id: row.tenant_id,
+            id: row.id,
+            app: row.app,
+            doctype: row.doctype,
+            role: row.role,
+            allow_read: row.allow_read,
+            allow_create: row.allow_create,
+            allow_update: row.allow_update,
+            allow_submit: row.allow_submit,
+            allow_cancel: row.allow_cancel,
+            hidden_fields: row.hidden_fields,
+            readonly_fields: row.readonly_fields,
+            created_by: row.created_by,
+            updated_at: row.updated_at,
         }
     }
 }
@@ -1120,8 +1218,216 @@ impl DocumentStore for PgDocumentStore {
                 doc.name
             )));
         }
+        sqlx::query(
+            "INSERT INTO ovf.custom_doctype_history (tenant_id, name, version, definition, actor_id, change_note)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(tenant_id)
+        .bind(&doc.name)
+        .bind(version)
+        .bind(&definition)
+        .bind(actor_id)
+        .bind(Some("Initial version"))
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(doc)
+    }
+
+    async fn update_custom_doctype(
+        &self,
+        tenant_id: Uuid,
+        mut doc: DocType,
+        actor_id: &str,
+        change_note: Option<&str>,
+    ) -> Result<DocType> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let current_ver: Option<i32> = sqlx::query_scalar(
+            "SELECT version FROM ovf.custom_doctype WHERE tenant_id=$1 AND name=$2 FOR UPDATE",
+        )
+        .bind(tenant_id)
+        .bind(&doc.name)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(cur) = current_ver else {
+            return Err(EngineError::NotFound);
+        };
+        let next_ver_i32 = cur
+            .checked_add(1)
+            .ok_or_else(|| EngineError::Internal("schema version overflow".into()))?;
+        doc.version = u32::try_from(next_ver_i32)
+            .map_err(|_| EngineError::Internal("invalid schema version".into()))?;
+        let definition =
+            serde_json::to_value(&doc).map_err(|e| EngineError::Internal(e.to_string()))?;
+
+        sqlx::query(
+            "UPDATE ovf.custom_doctype
+             SET version=$3, definition=$4, updated_at=now()
+             WHERE tenant_id=$1 AND name=$2",
+        )
+        .bind(tenant_id)
+        .bind(&doc.name)
+        .bind(next_ver_i32)
+        .bind(&definition)
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query(
+            "INSERT INTO ovf.custom_doctype_history (tenant_id, name, version, definition, actor_id, change_note)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+        )
+        .bind(tenant_id)
+        .bind(&doc.name)
+        .bind(next_ver_i32)
+        .bind(&definition)
+        .bind(actor_id)
+        .bind(change_note)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(doc)
+    }
+
+    async fn delete_custom_doctype(&self, tenant_id: Uuid, name: &str) -> Result<()> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let has_docs: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM ovf.document WHERE tenant_id=$1 AND app='custom' AND doctype=$2)",
+        )
+        .bind(tenant_id)
+        .bind(name)
+        .fetch_one(&mut *tx)
+        .await?;
+        if has_docs {
+            return Err(EngineError::Conflict(format!(
+                "cannot delete custom DocType '{name}' while documents exist"
+            )));
+        }
+        let res = sqlx::query("DELETE FROM ovf.custom_doctype WHERE tenant_id=$1 AND name=$2")
+            .bind(tenant_id)
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        if res.rows_affected() == 0 {
+            return Err(EngineError::NotFound);
+        }
+        Ok(())
+    }
+
+    async fn list_custom_doctype_history(
+        &self,
+        tenant_id: Uuid,
+        name: &str,
+    ) -> Result<Vec<SchemaVersionEntry>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgSchemaHistoryRow> = sqlx::query_as(
+            "SELECT tenant_id, name, version, definition, actor_id, change_note, created_at
+             FROM ovf.custom_doctype_history
+             WHERE tenant_id=$1 AND name=$2
+             ORDER BY version DESC",
+        )
+        .bind(tenant_id)
+        .bind(name)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        rows.into_iter().map(SchemaVersionEntry::try_from).collect()
+    }
+
+    async fn list_permissions(&self, tenant_id: Uuid) -> Result<Vec<DocTypePermissionRule>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgPermissionRow> = sqlx::query_as(
+            "SELECT tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, created_by, updated_at
+             FROM ovf.doctype_permission
+             WHERE tenant_id=$1
+             ORDER BY app ASC, doctype ASC, role ASC",
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(DocTypePermissionRule::from).collect())
+    }
+
+    async fn list_permissions_for_doctype(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+    ) -> Result<Vec<DocTypePermissionRule>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgPermissionRow> = sqlx::query_as(
+            "SELECT tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, created_by, updated_at
+             FROM ovf.doctype_permission
+             WHERE tenant_id=$1 AND app=$2 AND doctype=$3
+             ORDER BY role ASC",
+        )
+        .bind(tenant_id)
+        .bind(app)
+        .bind(doctype)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(DocTypePermissionRule::from).collect())
+    }
+
+    async fn upsert_permission(
+        &self,
+        tenant_id: Uuid,
+        input: UpsertPermissionInput,
+        actor_id: &str,
+    ) -> Result<DocTypePermissionRule> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let id = Uuid::new_v4();
+        let row: PgPermissionRow = sqlx::query_as(
+            "INSERT INTO ovf.doctype_permission
+                (tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, created_by, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())
+             ON CONFLICT (tenant_id, app, doctype, role)
+             DO UPDATE SET
+                allow_read = EXCLUDED.allow_read,
+                allow_create = EXCLUDED.allow_create,
+                allow_update = EXCLUDED.allow_update,
+                allow_submit = EXCLUDED.allow_submit,
+                allow_cancel = EXCLUDED.allow_cancel,
+                hidden_fields = EXCLUDED.hidden_fields,
+                readonly_fields = EXCLUDED.readonly_fields,
+                created_by = EXCLUDED.created_by,
+                updated_at = now()
+             RETURNING tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, created_by, updated_at",
+        )
+        .bind(tenant_id)
+        .bind(id)
+        .bind(&input.app)
+        .bind(&input.doctype)
+        .bind(&input.role)
+        .bind(input.allow_read)
+        .bind(input.allow_create)
+        .bind(input.allow_update)
+        .bind(input.allow_submit)
+        .bind(input.allow_cancel)
+        .bind(&input.hidden_fields)
+        .bind(&input.readonly_fields)
+        .bind(actor_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(DocTypePermissionRule::from(row))
+    }
+
+    async fn delete_permission(&self, tenant_id: Uuid, id: Uuid) -> Result<()> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let res = sqlx::query("DELETE FROM ovf.doctype_permission WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant_id)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        if res.rows_affected() == 0 {
+            return Err(EngineError::NotFound);
+        }
+        Ok(())
     }
 
     async fn list_attachments(
@@ -1346,6 +1652,8 @@ struct MemoryState {
     audits: BTreeMap<(Uuid, Uuid), Vec<AuditEntry>>,
     outbox: Vec<OutboxEvent>,
     custom_doctypes: BTreeMap<(Uuid, String), DocType>,
+    custom_doctype_history: BTreeMap<(Uuid, String), Vec<SchemaVersionEntry>>,
+    permissions: BTreeMap<(Uuid, Uuid), DocTypePermissionRule>,
     attachments: BTreeMap<(Uuid, Uuid), AttachmentRecord>,
     webhooks: BTreeMap<(Uuid, Uuid), WebhookSubscription>,
     deliveries: Vec<OutboxDeliveryRecord>,
@@ -1956,7 +2264,7 @@ impl DocumentStore for MemoryDocumentStore {
         &self,
         tenant_id: Uuid,
         doc: DocType,
-        _actor_id: &str,
+        actor_id: &str,
     ) -> Result<DocType> {
         let mut guard = self.state.write().await;
         let key = (tenant_id, doc.name.clone());
@@ -1966,8 +2274,165 @@ impl DocumentStore for MemoryDocumentStore {
                 doc.name
             )));
         }
-        guard.custom_doctypes.insert(key, doc.clone());
+        guard.custom_doctypes.insert(key.clone(), doc.clone());
+        guard
+            .custom_doctype_history
+            .entry(key)
+            .or_default()
+            .push(SchemaVersionEntry {
+                tenant_id,
+                name: doc.name.clone(),
+                version: doc.version,
+                definition: doc.clone(),
+                actor_id: actor_id.to_string(),
+                change_note: Some("Initial version".into()),
+                created_at: Utc::now(),
+            });
         Ok(doc)
+    }
+
+    async fn update_custom_doctype(
+        &self,
+        tenant_id: Uuid,
+        mut doc: DocType,
+        actor_id: &str,
+        change_note: Option<&str>,
+    ) -> Result<DocType> {
+        let mut guard = self.state.write().await;
+        let key = (tenant_id, doc.name.clone());
+        let Some(existing) = guard.custom_doctypes.get(&key) else {
+            return Err(EngineError::NotFound);
+        };
+        doc.version = existing.version + 1;
+        guard.custom_doctypes.insert(key.clone(), doc.clone());
+        guard
+            .custom_doctype_history
+            .entry(key)
+            .or_default()
+            .push(SchemaVersionEntry {
+                tenant_id,
+                name: doc.name.clone(),
+                version: doc.version,
+                definition: doc.clone(),
+                actor_id: actor_id.to_string(),
+                change_note: change_note.map(str::to_string),
+                created_at: Utc::now(),
+            });
+        Ok(doc)
+    }
+
+    async fn delete_custom_doctype(&self, tenant_id: Uuid, name: &str) -> Result<()> {
+        let mut guard = self.state.write().await;
+        let has_docs = guard
+            .docs
+            .values()
+            .any(|d| d.tenant_id == tenant_id && d.app == "custom" && d.doctype == name);
+        if has_docs {
+            return Err(EngineError::Conflict(format!(
+                "cannot delete custom DocType '{name}' while documents exist"
+            )));
+        }
+        guard
+            .custom_doctypes
+            .remove(&(tenant_id, name.to_string()))
+            .ok_or(EngineError::NotFound)?;
+        Ok(())
+    }
+
+    async fn list_custom_doctype_history(
+        &self,
+        tenant_id: Uuid,
+        name: &str,
+    ) -> Result<Vec<SchemaVersionEntry>> {
+        let guard = self.state.read().await;
+        let mut list = guard
+            .custom_doctype_history
+            .get(&(tenant_id, name.to_string()))
+            .cloned()
+            .unwrap_or_default();
+        list.sort_by(|a, b| b.version.cmp(&a.version));
+        Ok(list)
+    }
+
+    async fn list_permissions(&self, tenant_id: Uuid) -> Result<Vec<DocTypePermissionRule>> {
+        let guard = self.state.read().await;
+        let mut list: Vec<DocTypePermissionRule> = guard
+            .permissions
+            .values()
+            .filter(|p| p.tenant_id == tenant_id)
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| {
+            a.app
+                .cmp(&b.app)
+                .then_with(|| a.doctype.cmp(&b.doctype))
+                .then_with(|| a.role.cmp(&b.role))
+        });
+        Ok(list)
+    }
+
+    async fn list_permissions_for_doctype(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+    ) -> Result<Vec<DocTypePermissionRule>> {
+        let guard = self.state.read().await;
+        let mut list: Vec<DocTypePermissionRule> = guard
+            .permissions
+            .values()
+            .filter(|p| p.tenant_id == tenant_id && p.app == app && p.doctype == doctype)
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| a.role.cmp(&b.role));
+        Ok(list)
+    }
+
+    async fn upsert_permission(
+        &self,
+        tenant_id: Uuid,
+        input: UpsertPermissionInput,
+        actor_id: &str,
+    ) -> Result<DocTypePermissionRule> {
+        let mut guard = self.state.write().await;
+        let existing_id = guard
+            .permissions
+            .values()
+            .find(|p| {
+                p.tenant_id == tenant_id
+                    && p.app == input.app
+                    && p.doctype == input.doctype
+                    && p.role == input.role
+            })
+            .map(|p| p.id);
+        let id = existing_id.unwrap_or_else(Uuid::new_v4);
+        let rule = DocTypePermissionRule {
+            tenant_id,
+            id,
+            app: input.app,
+            doctype: input.doctype,
+            role: input.role,
+            allow_read: input.allow_read,
+            allow_create: input.allow_create,
+            allow_update: input.allow_update,
+            allow_submit: input.allow_submit,
+            allow_cancel: input.allow_cancel,
+            hidden_fields: input.hidden_fields,
+            readonly_fields: input.readonly_fields,
+            created_by: actor_id.to_string(),
+            updated_at: Utc::now(),
+        };
+        guard.permissions.insert((tenant_id, id), rule.clone());
+        Ok(rule)
+    }
+
+    async fn delete_permission(&self, tenant_id: Uuid, id: Uuid) -> Result<()> {
+        let mut guard = self.state.write().await;
+        guard
+            .permissions
+            .remove(&(tenant_id, id))
+            .ok_or(EngineError::NotFound)?;
+        Ok(())
     }
 
     async fn list_attachments(

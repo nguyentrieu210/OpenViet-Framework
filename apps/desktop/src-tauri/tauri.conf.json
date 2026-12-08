@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OpenVietFramework",
+  "version": "1.0.0",
+  "identifier": "io.openviet.framework",
+  "build": {
+    "beforeDevCommand": "corepack pnpm --filter @openviet-framework/web dev",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeBuildCommand": "corepack pnpm --filter @openviet-framework/web build",
+    "frontendDist": "../../web/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "OpenVietFramework Workbench",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:* https:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:;"
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

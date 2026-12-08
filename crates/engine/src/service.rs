@@ -7,8 +7,8 @@ use crate::blob::{
 use crate::error::{EngineError, Result};
 use crate::model::{
     AttachmentRecord, AuditEntry, AvailableAction, CreateWebhookInput, DispatchSummary,
-    DocumentRecord, LinkOption, ListQuery, ListResult, OutboxDeliveryRecord, OutboxEvent,
-    RealtimeEvent, WebhookSubscription,
+    DocTypePermissionRule, DocumentRecord, LinkOption, ListQuery, ListResult, OutboxDeliveryRecord,
+    OutboxEvent, RealtimeEvent, SchemaVersionEntry, UpsertPermissionInput, WebhookSubscription,
 };
 use crate::rules::evaluate_routing_rule;
 use crate::store::{
@@ -118,6 +118,115 @@ fn actor_can_execute_transition(
         }
     }
     true
+}
+
+fn actor_matching_rules<'a>(
+    actor: &Principal,
+    rules: &'a [DocTypePermissionRule],
+) -> Vec<&'a DocTypePermissionRule> {
+    let roles = actor.role_names();
+    if roles.contains(&"admin") {
+        return Vec::new();
+    }
+    rules
+        .iter()
+        .filter(|r| roles.contains(&r.role.as_str()))
+        .collect()
+}
+
+fn hidden_fields_for_actor(
+    actor: &Principal,
+    rules: &[DocTypePermissionRule],
+) -> Result<BTreeSet<String>> {
+    let matched = actor_matching_rules(actor, rules);
+    if matched.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    if !matched.iter().any(|r| r.allow_read) {
+        return Err(EngineError::Denied);
+    }
+    // A field is hidden if EVERY matching role hides it.
+    let mut hidden: BTreeSet<String> = matched[0].hidden_fields.iter().cloned().collect();
+    for rule in &matched[1..] {
+        let next: BTreeSet<String> = rule.hidden_fields.iter().cloned().collect();
+        hidden.retain(|f| next.contains(f));
+    }
+    Ok(hidden)
+}
+
+fn mask_record_fields(record: &mut DocumentRecord, hidden: &BTreeSet<String>) {
+    if hidden.is_empty() {
+        return;
+    }
+    if let Some(obj) = record.data.as_object_mut() {
+        for field in hidden {
+            obj.remove(field);
+        }
+    }
+}
+
+fn enforce_action_and_field_write_rules(
+    actor: &Principal,
+    rules: &[DocTypePermissionRule],
+    action: Action,
+    existing_data: Option<&Value>,
+    new_data: Option<&Value>,
+) -> Result<()> {
+    let matched = actor_matching_rules(actor, rules);
+    if matched.is_empty() {
+        return Ok(());
+    }
+    let allowed = match action {
+        Action::Create => matched.iter().any(|r| r.allow_create),
+        Action::Update => matched.iter().any(|r| r.allow_update),
+        Action::Submit => matched.iter().any(|r| r.allow_submit),
+        Action::Cancel => matched.iter().any(|r| r.allow_cancel),
+        _ => true,
+    };
+    if !allowed {
+        return Err(EngineError::Denied);
+    }
+    let Some(new_obj) = new_data.and_then(|v| v.as_object()) else {
+        return Ok(());
+    };
+    // A field is write-restricted if EVERY matching role marks it hidden or readonly.
+    let mut restricted: BTreeSet<String> = matched[0]
+        .hidden_fields
+        .iter()
+        .chain(matched[0].readonly_fields.iter())
+        .cloned()
+        .collect();
+    for rule in &matched[1..] {
+        let next: BTreeSet<String> = rule
+            .hidden_fields
+            .iter()
+            .chain(rule.readonly_fields.iter())
+            .cloned()
+            .collect();
+        restricted.retain(|f| next.contains(f));
+    }
+    if restricted.is_empty() {
+        return Ok(());
+    }
+    match existing_data.and_then(|v| v.as_object()) {
+        None => {
+            for field in &restricted {
+                if let Some(val) = new_obj.get(field) {
+                    if !val.is_null() {
+                        return Err(EngineError::Denied);
+                    }
+                }
+            }
+        }
+        Some(old_obj) => {
+            for field in &restricted {
+                if new_obj.get(field) != old_obj.get(field) {
+                    return Err(EngineError::Denied);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub struct DocumentService {
@@ -283,6 +392,184 @@ impl DocumentService {
         })
     }
 
+    pub async fn update_custom_doctype(
+        &self,
+        actor: &Principal,
+        name: &str,
+        doc: DocType,
+        change_note: Option<String>,
+    ) -> Result<RegisteredDocType> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            CUSTOM_APP_ID,
+            name,
+            None,
+            Action::ManageSchema,
+        )?;
+        if doc.name != name {
+            return Err(EngineError::BadRequest(format!(
+                "custom DocType name '{}' cannot be renamed to '{}'",
+                name, doc.name
+            )));
+        }
+        let existing = self.store.list_custom_doctypes(actor.tenant_id()).await?;
+        if !existing.iter().any(|d| d.name == name) {
+            return Err(EngineError::NotFound);
+        }
+        let staged: Vec<DocType> = existing
+            .into_iter()
+            .map(|d| if d.name == name { doc.clone() } else { d })
+            .collect();
+        self.registry
+            .with_custom_doctypes(staged)
+            .map_err(EngineError::BadRequest)?;
+        let note = change_note
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if let Some(ref n) = note {
+            if n.chars().count() > 500 {
+                return Err(EngineError::BadRequest(
+                    "change_note must be at most 500 characters".into(),
+                ));
+            }
+        }
+        let saved = self
+            .store
+            .update_custom_doctype(actor.tenant_id(), doc, actor.user_id(), note.as_deref())
+            .await?;
+        Ok(RegisteredDocType {
+            app: CUSTOM_APP_ID.into(),
+            metadata: saved,
+        })
+    }
+
+    pub async fn delete_custom_doctype(&self, actor: &Principal, name: &str) -> Result<()> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            CUSTOM_APP_ID,
+            name,
+            None,
+            Action::ManageSchema,
+        )?;
+        self.store
+            .delete_custom_doctype(actor.tenant_id(), name)
+            .await
+    }
+
+    pub async fn list_custom_doctype_history(
+        &self,
+        actor: &Principal,
+        name: &str,
+    ) -> Result<Vec<SchemaVersionEntry>> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            CUSTOM_APP_ID,
+            name,
+            None,
+            Action::List,
+        )?;
+        self.store
+            .list_custom_doctype_history(actor.tenant_id(), name)
+            .await
+    }
+
+    pub async fn list_permissions(&self, actor: &Principal) -> Result<Vec<DocTypePermissionRule>> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            "_system",
+            "permissions",
+            None,
+            Action::List,
+        )?;
+        let all = self.store.list_permissions(actor.tenant_id()).await?;
+        let roles = actor.role_names();
+        if roles.contains(&"admin") {
+            Ok(all)
+        } else {
+            Ok(all
+                .into_iter()
+                .filter(|r| roles.contains(&r.role.as_str()))
+                .collect())
+        }
+    }
+
+    pub async fn upsert_permission(
+        &self,
+        actor: &Principal,
+        mut input: UpsertPermissionInput,
+    ) -> Result<DocTypePermissionRule> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            "_system",
+            "permissions",
+            None,
+            Action::ManageSchema,
+        )?;
+        input.app = input.app.trim().to_string();
+        input.doctype = input.doctype.trim().to_string();
+        input.role = input.role.trim().to_ascii_lowercase();
+        if !matches!(
+            input.role.as_str(),
+            "viewer" | "editor" | "approver" | "admin"
+        ) {
+            return Err(EngineError::BadRequest(format!(
+                "invalid role: {}",
+                input.role
+            )));
+        }
+        let (_custom_reg, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), &input.app, &input.doctype)
+            .await?;
+        let valid_fields: BTreeSet<&str> = registered
+            .metadata
+            .fields
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect();
+        let clean_field_list = |fields: Vec<String>| -> Result<Vec<String>> {
+            let mut seen = BTreeSet::new();
+            let mut out = Vec::new();
+            for raw in fields {
+                let f = raw.trim().to_string();
+                if f.is_empty() {
+                    continue;
+                }
+                if !valid_fields.contains(f.as_str()) {
+                    return Err(EngineError::BadRequest(format!(
+                        "unknown field '{f}' on {}.{}",
+                        registered.app, registered.metadata.name
+                    )));
+                }
+                if seen.insert(f.clone()) {
+                    out.push(f);
+                }
+            }
+            Ok(out)
+        };
+        input.hidden_fields = clean_field_list(input.hidden_fields)?;
+        input.readonly_fields = clean_field_list(input.readonly_fields)?;
+        self.store
+            .upsert_permission(actor.tenant_id(), input, actor.user_id())
+            .await
+    }
+
+    pub async fn delete_permission(&self, actor: &Principal, id: Uuid) -> Result<()> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            "_system",
+            "permissions",
+            Some(id),
+            Action::ManageSchema,
+        )?;
+        self.store.delete_permission(actor.tenant_id(), id).await
+    }
+
     pub async fn import_frappe_doctype(
         &self,
         actor: &Principal,
@@ -346,14 +633,30 @@ impl DocumentService {
             None,
             Action::List,
         )?;
-        self.store
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        let hidden = hidden_fields_for_actor(actor, &perm_rules)?;
+        let mut result = self
+            .store
             .list(
                 actor.tenant_id(),
                 &registered.app,
                 &registered.metadata.name,
                 query,
             )
-            .await
+            .await?;
+        if !hidden.is_empty() {
+            for item in &mut result.items {
+                mask_record_fields(item, &hidden);
+            }
+        }
+        Ok(result)
     }
 
     pub async fn lookup(
@@ -410,7 +713,16 @@ impl DocumentService {
             Some(id),
             Action::Read,
         )?;
-        let record = self
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        let hidden = hidden_fields_for_actor(actor, &perm_rules)?;
+        let mut record = self
             .store
             .read(
                 actor.tenant_id(),
@@ -427,6 +739,7 @@ impl DocumentService {
             Some(record.id),
             Action::Read,
         )?;
+        mask_record_fields(&mut record, &hidden);
         Ok(record)
     }
 
@@ -449,6 +762,15 @@ impl DocumentService {
             None,
             Action::Create,
         )?;
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        enforce_action_and_field_write_rules(actor, &perm_rules, Action::Create, None, Some(&data))?;
         if let Some(ref key) = idempotency_key {
             let trimmed = key.trim();
             if trimmed.is_empty() || trimmed.chars().count() > 200 {
@@ -507,6 +829,32 @@ impl DocumentService {
             Some(id),
             Action::Update,
         )?;
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        if !actor_matching_rules(actor, &perm_rules).is_empty() {
+            let existing = self
+                .store
+                .read(
+                    actor.tenant_id(),
+                    &registered.app,
+                    &registered.metadata.name,
+                    id,
+                )
+                .await?;
+            enforce_action_and_field_write_rules(
+                actor,
+                &perm_rules,
+                Action::Update,
+                Some(&existing.data),
+                Some(&data),
+            )?;
+        }
         if expected_version <= 0 {
             return Err(EngineError::BadRequest(
                 "expected_version must be positive".into(),
@@ -567,6 +915,15 @@ impl DocumentService {
             Some(id),
             Action::Submit,
         )?;
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        enforce_action_and_field_write_rules(actor, &perm_rules, Action::Submit, None, None)?;
         if expected_version <= 0 {
             return Err(EngineError::BadRequest(
                 "expected_version must be positive".into(),
@@ -626,6 +983,15 @@ impl DocumentService {
             Some(id),
             Action::Cancel,
         )?;
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        enforce_action_and_field_write_rules(actor, &perm_rules, Action::Cancel, None, None)?;
         if expected_version <= 0 {
             return Err(EngineError::BadRequest(
                 "expected_version must be positive".into(),

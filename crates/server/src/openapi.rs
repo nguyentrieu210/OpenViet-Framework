@@ -99,6 +99,16 @@ pub fn generate_openapi(platform: &str, registry: &AppRegistry) -> Value {
                 "get": { "summary": "List tenant-scoped dynamic custom DocTypes", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } },
                 "post": { "summary": "Register a new tenant-scoped custom DocType (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "201": { "description": "Created" }, "403": { "description": "Forbidden" }, "409": { "description": "Conflict" } } }
             },
+            "/api/custom-doctypes/{name}": {
+                "put": { "summary": "Update custom DocType schema, bump version, and archive history (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Updated" } } },
+                "delete": { "summary": "Delete custom DocType when no documents exist (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "204": { "description": "Deleted" }, "409": { "description": "Documents exist" } } }
+            },
+            "/api/custom-doctypes/{name}/history": { "get": { "summary": "List immutable schema version history for custom DocType", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
+            "/api/permissions": {
+                "get": { "summary": "List tenant DocType & field-level permission rules", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } },
+                "put": { "summary": "Upsert per-role DocType & field-level permission rule (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "Saved" } } }
+            },
+            "/api/permissions/{id}": { "delete": { "summary": "Delete permission rule (Admin only)", "security": [{ "bearerAuth": [] }], "responses": { "204": { "description": "Deleted" } } } },
             "/api/auth/me": { "get": { "summary": "Inspect verified JWT Principal", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } } },
             "/api/docs/{app}/{doctype}": {
                 "get": { "summary": "List tenant documents", "security": [{ "bearerAuth": [] }], "responses": { "200": { "description": "OK" } } },

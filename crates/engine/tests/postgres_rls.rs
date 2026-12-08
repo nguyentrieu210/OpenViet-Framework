@@ -281,4 +281,89 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .await
         .unwrap()
         .is_empty());
+
+    // 7. Schema versioning, safe delete guard & field-level permissions under RLS (0006)
+    let mut updated_ticket: ovf_core::DocType = serde_json::from_value(json!({
+        "name": "SupportTicket",
+        "label": "Phiếu hỗ trợ v2",
+        "version": 1,
+        "naming_series": "TKT-.####",
+        "title_field": "subject",
+        "fields": [
+            {"name": "subject", "label": "Tiêu đề", "field_type": "text", "required": true, "in_list_view": true},
+            {"name": "category", "label": "Danh mục", "field_type": "link", "target_doctype": "demo.Category"},
+            {"name": "internal_note", "label": "Ghi chú nội bộ", "field_type": "text"}
+        ]
+    }))
+    .unwrap();
+    let v2 = service_with_mock
+        .update_custom_doctype(
+            &admin_a,
+            "SupportTicket",
+            updated_ticket.clone(),
+            Some("Add internal_note".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(v2.metadata.version, 2);
+    assert_eq!(
+        service_with_mock
+            .list_custom_doctype_history(&admin_a, "SupportTicket")
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(service_with_mock
+        .list_custom_doctype_history(&admin_b, "SupportTicket")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(matches!(
+        service_with_mock
+            .delete_custom_doctype(&admin_a, "SupportTicket")
+            .await,
+        Err(EngineError::Conflict(_))
+    ));
+
+    // Upsert permission hiding `internal_note` from viewer in tenant A (isolated from tenant B)
+    let viewer_a = Principal::from_verified(tenant_a, "viewer_a".into(), [Role::Viewer]).unwrap();
+    service_with_mock
+        .upsert_permission(
+            &admin_a,
+            ovf_engine::UpsertPermissionInput {
+                app: "custom".into(),
+                doctype: "SupportTicket".into(),
+                role: "viewer".into(),
+                allow_read: true,
+                allow_create: false,
+                allow_update: false,
+                allow_submit: false,
+                allow_cancel: false,
+                hidden_fields: vec!["internal_note".into()],
+                readonly_fields: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    assert!(service_with_mock
+        .list_permissions(&admin_b)
+        .await
+        .unwrap()
+        .is_empty());
+
+    updated_ticket.name = "UnusedSchema".into();
+    service_with_mock
+        .create_custom_doctype(&admin_a, updated_ticket)
+        .await
+        .unwrap();
+    service_with_mock
+        .delete_custom_doctype(&admin_a, "UnusedSchema")
+        .await
+        .unwrap();
+    // Verify viewer_a can still read SupportTicket with field-level policy active
+    let _ = service_with_mock
+        .read(&viewer_a, "custom", "SupportTicket", tkt.id)
+        .await
+        .unwrap();
 }
