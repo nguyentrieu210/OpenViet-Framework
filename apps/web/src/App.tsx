@@ -8,6 +8,7 @@ import {
 import { WorkbenchContext } from './WorkbenchContext';
 import { CommandPalette } from './components/CommandPalette';
 import { DocTypePanel } from './components/DocTypePanel';
+import { OutboxPanel } from './components/OutboxPanel';
 import { OverviewPanel } from './components/OverviewPanel';
 import { SessionDialog } from './components/SessionDialog';
 import { clearPersistedLayout, loadPersistedLayout, savePersistedLayout } from './layout';
@@ -22,12 +23,13 @@ import type { AppManifest, HealthInfo, PrincipalInfo, RegisteredDocType } from '
 const WORKSPACE_ID = 'default';
 const USER_ID = 'dev-local';
 const SESSION_TOKEN_KEY = 'ovf:session:token';
-const KNOWN_COMPONENTS = new Set(['overview', 'doctype']);
+const KNOWN_COMPONENTS = new Set(['overview', 'doctype', 'outbox']);
 
 // Module-level stable component map prevents Dockview from remounting panels on parent re-renders.
 const PANEL_COMPONENTS = {
   overview: OverviewPanel,
   doctype: DocTypePanel,
+  outbox: OutboxPanel,
 };
 
 function readStoredToken(): string {
@@ -122,6 +124,23 @@ export function App() {
       });
     }
     setActivePanelId('overview');
+    setMobileNavOpen(false);
+  }, []);
+
+  const openOutbox = useCallback(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    const existing = dock.getPanel('outbox');
+    if (existing) {
+      existing.api.setActive();
+    } else {
+      dock.addPanel({
+        id: 'outbox',
+        title: 'Outbox Events',
+        component: 'outbox',
+      });
+    }
+    setActivePanelId('outbox');
     setMobileNavOpen(false);
   }, []);
 
@@ -221,6 +240,14 @@ export function App() {
       });
     }
     reg.register({
+      id: 'workbench:outbox',
+      title: 'Outbox Events Inspector',
+      subtitle: 'Xem các sự kiện transactional outbox của tenant (yêu cầu admin)',
+      group: 'Workbench',
+      keywords: ['outbox', 'events', 'su kien', 'queue', 'audit'],
+      run: openOutbox,
+    });
+    reg.register({
       id: 'workbench:session',
       title: 'Phiên xác thực (Bearer JWT)',
       subtitle: 'Đăng nhập hoặc thay đổi token để dùng Document Engine',
@@ -237,7 +264,7 @@ export function App() {
       run: resetLayout,
     });
     return reg;
-  }, [apps, doctypes, openDocType, openOverview, resetLayout]);
+  }, [apps, doctypes, openDocType, openOutbox, openOverview, resetLayout]);
 
   // Global Ctrl+K / Cmd+K shortcut for command palette
   useEffect(() => {
@@ -255,6 +282,10 @@ export function App() {
   useEffect(() => {
     if (!activePanelId || activePanelId === 'overview') {
       document.title = 'Tổng quan | OpenVietFramework';
+      return;
+    }
+    if (activePanelId === 'outbox') {
+      document.title = 'Outbox Events | OpenVietFramework';
       return;
     }
     const parts = activePanelId.split(':');
@@ -440,6 +471,15 @@ export function App() {
                 onClick={() => commands.execute('nav:overview')}
               >
                 Tổng quan
+              </button>
+              <button
+                type="button"
+                className={activePanelId === 'outbox' ? 'nav-btn is-active' : 'nav-btn'}
+                aria-current={activePanelId === 'outbox' ? 'page' : undefined}
+                onClick={() => commands.execute('workbench:outbox')}
+              >
+                <span className="nav-btn-label">Outbox Events</span>
+                <span className="nav-badge">Admin</span>
               </button>
             </div>
 

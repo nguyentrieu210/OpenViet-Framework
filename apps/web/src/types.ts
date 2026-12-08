@@ -152,6 +152,19 @@ export interface AuditEntry {
   created_at: string;
 }
 
+export interface OutboxEvent {
+  tenant_id: string;
+  id: string;
+  document_id: string;
+  app: string;
+  doctype: string;
+  version: number;
+  event_type: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+  dispatched_at?: string;
+}
+
 export interface ValidationError {
   field?: string;
   code: string;

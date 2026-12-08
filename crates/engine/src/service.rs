@@ -89,7 +89,7 @@ fn actor_can_execute_transition(
     let has_allowed = tr
         .allowed_roles
         .iter()
-        .any(|allowed| actor_roles.iter().any(|r| *r == allowed.as_str()));
+        .any(|allowed| actor_roles.contains(&allowed.as_str()));
     if !has_allowed {
         return false;
     }

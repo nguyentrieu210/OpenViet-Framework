@@ -1,0 +1,54 @@
+# Local development guide
+
+## 1. Metadata-only mode (zero infrastructure)
+
+Runs `ovf-server` with bundled `examples/demo-app/app.json` + all `<dir>/app.json` manifests inside `modules/` (override directory with `OVF_MODULES_DIR`). Document write APIs fail closed (`503`).
+
+```sh
+cargo run -p ovf-server
+corepack pnpm install
+corepack pnpm dev
+```
+
+## 2. Ephemeral dev mode (JWT + Cedar + Workflow + Outbox in memory)
+
+Set a local >= 32-byte signing secret outside Git, enable ephemeral memory storage, and mint a signed JWT via `ovf-cli`:
+
+```sh
+# Generate a local secret (>= 32 bytes) in your shell — never commit secrets.
+export OVF_AUTH_SECRET="replace-with-a-local-random-32-byte-secret"
+export OVF_DEV_MEMORY_STORE=1
+
+cargo run -p ovf-engine --bin ovf-cli -- mint-token \
+  11111111-1111-4111-8111-111111111111 alice admin
+
+cargo run -p ovf-server
+```
+
+Paste the minted Bearer JWT into the Workbench **"Đăng nhập JWT"** dialog (stored in `sessionStorage`).
+
+## 3. PostgreSQL 17 with Row-Level Security
+
+Start the isolated local stack (PostgreSQL `127.0.0.1:55432`, Valkey `127.0.0.1:56379`, Temporal `127.0.0.1:7233`):
+
+```sh
+POSTGRES_ADMIN_PASSWORD="<local-password>" docker compose -f deploy/dev/compose.yaml up -d
+```
+
+Create a non-superuser `NOBYPASSRLS` login role (`PgDocumentStore::connect` rejects superusers and `BYPASSRLS` roles):
+
+```sql
+CREATE ROLE ovf_app LOGIN PASSWORD '<local-app-password>' NOSUPERUSER NOBYPASSRLS;
+GRANT CREATE ON DATABASE openviet_framework TO ovf_app;
+```
+
+Run migrations and start the server:
+
+```sh
+export DATABASE_URL="postgres://ovf_app:<local-app-password>@127.0.0.1:55432/openviet_framework"
+export OVF_AUTH_SECRET="replace-with-a-local-random-32-byte-secret"
+
+cargo run -p ovf-engine --bin ovf-cli -- migrate
+cargo test -p ovf-engine --test postgres_rls -- --ignored
+cargo run -p ovf-server
+```

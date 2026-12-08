@@ -13,7 +13,7 @@ use ovf_engine::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{env, sync::Arc};
+use std::{env, path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
 const WRITE_BODY_LIMIT: usize = 256 * 1024;
@@ -402,11 +402,33 @@ async fn audit_doc(
 }
 
 pub fn build_registry() -> Result<AppRegistry, Box<dyn std::error::Error>> {
-    let mut registry = AppRegistry::default();
-    // Trusted bundled example; app install/upload and per-site persistence are not exposed yet.
-    let manifest: AppManifest =
+    let mut manifests: Vec<AppManifest> = Vec::new();
+    // Always include the trusted bundled demo manifest as baseline.
+    let demo: AppManifest =
         serde_json::from_str(include_str!("../../../examples/demo-app/app.json"))?;
-    registry.register(manifest).map_err(std::io::Error::other)?;
+    manifests.push(demo);
+
+    if let Ok(dir) = env::var("OVF_MODULES_DIR") {
+        let from_dir = AppRegistry::load_manifests_from_dir(&PathBuf::from(dir))
+            .map_err(std::io::Error::other)?;
+        manifests.extend(from_dir);
+    } else {
+        let default_dir = PathBuf::from("modules");
+        if default_dir.is_dir() {
+            let from_dir =
+                AppRegistry::load_manifests_from_dir(&default_dir).map_err(std::io::Error::other)?;
+            manifests.extend(from_dir);
+        } else {
+            let hrm: AppManifest =
+                serde_json::from_str(include_str!("../../../modules/hrm/app.json"))?;
+            manifests.push(hrm);
+        }
+    }
+
+    let mut registry = AppRegistry::default();
+    registry
+        .register_all(manifests)
+        .map_err(std::io::Error::other)?;
     Ok(registry)
 }
 
@@ -566,9 +588,24 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let body = json_body(res).await;
         assert_eq!(body["platform"], "OpenVietFramework");
-        assert_eq!(body["apps"], 1);
-        assert_eq!(body["doctypes"], 6);
+        assert_eq!(body["apps"], 2);
+        assert_eq!(body["doctypes"], 8);
         assert_eq!(body["documents_enabled"], false);
+
+        // Cross-app HRM module DocType is discoverable
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get("/api/doctypes/hrm/LeaveRequest")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let hrm_doc = json_body(res).await;
+        assert_eq!(hrm_doc["app"], "hrm");
+        assert_eq!(hrm_doc["name"], "LeaveRequest");
 
         // Documents API fails closed with 503 when not configured
         let res = app

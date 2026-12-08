@@ -3,6 +3,7 @@ use crate::{parse_naming_series, DocType, FieldType, ValidationError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppManifest {
@@ -268,6 +269,89 @@ impl AppRegistry {
         Ok(())
     }
 
+    /// Registers a batch of manifests in deterministic topological dependency order.
+    /// No side effects on failure (duplicate IDs, missing dependencies, cycles, or schema errors).
+    pub fn register_all(&mut self, manifests: Vec<AppManifest>) -> Result<(), String> {
+        let mut by_id: BTreeMap<String, AppManifest> = BTreeMap::new();
+        for manifest in manifests {
+            if !identifier(&manifest.id) {
+                return Err(format!("invalid application identity: {}", manifest.id));
+            }
+            if self.apps.contains_key(&manifest.id) || by_id.contains_key(&manifest.id) {
+                return Err(format!("duplicate application: {}", manifest.id));
+            }
+            by_id.insert(manifest.id.clone(), manifest);
+        }
+
+        let mut resolved: BTreeSet<String> = self.apps.keys().cloned().collect();
+        let mut ordered: Vec<AppManifest> = Vec::with_capacity(by_id.len());
+        let mut remaining = by_id;
+
+        while !remaining.is_empty() {
+            let ready_ids: Vec<String> = remaining
+                .iter()
+                .filter(|(_, m)| m.dependencies.iter().all(|dep| resolved.contains(dep)))
+                .map(|(id, _)| id.clone())
+                .collect();
+
+            if ready_ids.is_empty() {
+                let stuck: Vec<String> = remaining.keys().cloned().collect();
+                return Err(format!(
+                    "missing or cyclic application dependencies involving: {}",
+                    stuck.join(", ")
+                ));
+            }
+
+            for id in ready_ids {
+                if let Some(manifest) = remaining.remove(&id) {
+                    resolved.insert(id);
+                    ordered.push(manifest);
+                }
+            }
+        }
+
+        // Validate against a staged clone so partial batches never mutate `self`.
+        let mut staged = Self {
+            apps: self.apps.clone(),
+        };
+        for manifest in ordered {
+            staged.register(manifest)?;
+        }
+        self.apps = staged.apps;
+        Ok(())
+    }
+
+    /// Loads `<subdir>/app.json` manifests from `dir` in deterministic directory order.
+    pub fn load_manifests_from_dir(dir: &Path) -> Result<Vec<AppManifest>, String> {
+        if !dir.exists() {
+            return Ok(Vec::new());
+        }
+        let entries = std::fs::read_dir(dir)
+            .map_err(|e| format!("failed to read modules dir {}: {e}", dir.display()))?;
+        let mut paths = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("dir entry error: {e}"))?;
+            let path = entry.path();
+            if path.is_dir() {
+                let manifest_path = path.join("app.json");
+                if manifest_path.is_file() {
+                    paths.push(manifest_path);
+                }
+            }
+        }
+        paths.sort();
+
+        let mut manifests = Vec::with_capacity(paths.len());
+        for path in paths {
+            let raw = std::fs::read_to_string(&path)
+                .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+            let manifest: AppManifest = serde_json::from_str(&raw)
+                .map_err(|e| format!("invalid manifest JSON in {}: {e}", path.display()))?;
+            manifests.push(manifest);
+        }
+        Ok(manifests)
+    }
+
     fn resolve_target_for_registration<'a>(
         &'a self,
         current_app: &str,
@@ -502,5 +586,27 @@ mod tests {
         }))
         .unwrap();
         assert!(registry.register(bad_table).is_err());
+    }
+
+    #[test]
+    fn register_all_orders_dependencies_and_rejects_cycles_atomically() {
+        let mut registry = AppRegistry::default();
+        let a = demo("app_a");
+        let mut b = demo("app_b");
+        b.dependencies.push("app_a".into());
+        let mut c = demo("app_c");
+        c.dependencies.push("app_b".into());
+
+        // Pass in reverse order; register_all resolves A -> B -> C
+        registry.register_all(vec![c, b, a]).unwrap();
+        assert_eq!(registry.applications().len(), 3);
+
+        // Cyclic batch leaves existing registry untouched
+        let mut x = demo("cyc_x");
+        x.dependencies.push("cyc_y".into());
+        let mut y = demo("cyc_y");
+        y.dependencies.push("cyc_x".into());
+        assert!(registry.register_all(vec![x, y]).is_err());
+        assert_eq!(registry.applications().len(), 3);
     }
 }
