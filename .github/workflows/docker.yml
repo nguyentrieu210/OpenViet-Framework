@@ -51,6 +51,12 @@ jobs:
           cache-from: type=gha,scope=ovf-web
           cache-to: type=gha,scope=ovf-web,mode=max
 
+      - name: Verify embedded and hosted identity ingress
+        if: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          OVF_CADDY_TEST_IMAGE: ovf-web:ci
+        run: python3 e2e/auth-ingress-check.py
+
       - name: Smoke test API and Web/Caddy containers
         if: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v') }}
         timeout-minutes: 2

@@ -4,8 +4,58 @@
 	header {
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
-		Referrer-Policy "strict-origin-when-cross-origin"
+		?Referrer-Policy "strict-origin-when-cross-origin"
 		-Server
+	}
+
+	@rauthy_google_page {
+		expression `"{$OVF_RAUTHY_EMBEDDED_VERSION:}" == "0.38"`
+		method GET HEAD
+		path /auth/v1/providers/callback
+		not query ovf_provider_ui=legacy
+	}
+	handle @rauthy_google_page {
+		header {
+			Cache-Control "no-store"
+			Referrer-Policy "no-referrer"
+			defer
+		}
+		root * /srv/www
+		rewrite * /index.html
+		file_server
+	}
+
+	@rauthy_recovery_page {
+		expression `"{$OVF_RAUTHY_EMBEDDED_VERSION:}" == "0.38"`
+		method GET HEAD
+		header Accept *text/html*
+		path_regexp rauthy_recovery ^/auth/v1/users/[A-Za-z0-9]{2,64}/reset/[A-Za-z0-9]{64}$
+	}
+	handle @rauthy_recovery_page {
+		header {
+			Cache-Control "no-store"
+			Referrer-Policy "no-referrer"
+			defer
+		}
+		root * /srv/www
+		rewrite * /index.html
+		file_server
+	}
+
+	@rauthy_provider_return {
+		method GET HEAD
+		path /auth/v1/providers/callback
+		query ovf_provider_ui=legacy
+	}
+	@rauthy path /auth/v1 /auth/v1/*
+	handle @rauthy {
+		uri @rauthy_provider_return query -ovf_provider_ui
+		header {
+			Cache-Control "no-store"
+			Referrer-Policy "no-referrer"
+			defer
+		}
+		reverse_proxy {$OVF_RAUTHY_UPSTREAM:rauthy:8080}
 	}
 
 	@sse path /api/events

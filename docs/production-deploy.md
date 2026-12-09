@@ -6,7 +6,7 @@ This repository ships multi-stage container builds (`Dockerfile`, `Dockerfile.we
 - **MinIO** S3-compatible object storage (`ovf-blobs` bucket, signed with AWS SigV4; swap `OVF_S3_ENDPOINT` for AWS S3 or Cloudflare R2 in cloud deployments)
 - **Valkey 8** cache
 - **`ovf-server`** running as non-root `ovf` (`UID 10001`) with `OVF_AUTO_MIGRATE=1`, `OVF_OUTBOX_WORKER=1`, and graceful `SIGTERM` shutdown
-- **Caddy 2** serving the compiled React Workbench SPA and reverse-proxying `/api/*` + SSE `/api/events` with security headers and optional automatic HTTPS
+- **Caddy 2** serving the compiled React Workbench SPA, reverse-proxying `/api/*` + SSE `/api/events`, and preserving the optional same-origin `/auth/v1/*` identity API with method-specific custom callback/recovery document routes
 - **Optional Rauthy OIDC** (`--profile oidc`) for production RS256 JWKS authentication
 
 ## 1. Configure secrets
@@ -51,6 +51,6 @@ The Docker workflow summary records immutable `repository@sha256:...` references
 
 ## 5. Browser identity and self-service
 
-API token verification and browser login are configured separately. In addition to JWKS, issuer and audience, set the browser client ID, authorization URL and token URL in the API environment. The production Compose files pass these variables through. Optional registration, recovery, account and logout pages use explicit provider-owned URLs.
+API token verification and browser login are configured separately. In addition to JWKS, issuer and audience, set the browser client ID, authorization URL and token URL in the API environment. The production Compose files pass these variables through. Optional registration, recovery, account and logout capabilities use explicit provider-owned URLs. The custom same-origin OpenViet identity UI is separately enabled by the three `OVF_RAUTHY_*` adapter settings and a reachable `OVF_RAUTHY_UPSTREAM` for Caddy; leave the adapter settings empty for generic hosted OIDC.
 
 Follow [Identity and application entry](identity.md) for exact variables, Rauthy RS256 and tenant-claim mapping, the fixed `/auth/callback` redirect, SMTP, Google federation, pending-access behavior and session limitations. The existing optional Rauthy profile does not configure a complete production identity service by itself. No production provider settings or user credentials are changed by building the frontend.

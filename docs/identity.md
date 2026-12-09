@@ -1,6 +1,6 @@
 # Identity and application entry
 
-OpenViet separates the public entry screens from the Workbench. Login uses an OIDC authorization-code flow with S256 PKCE. Registration, passwords, passkeys, email verification, recovery and upstream Google sign-in stay with the identity provider. The framework owns tenant isolation and business authorization.
+OpenViet separates the public entry screens from the Workbench. Login uses an OIDC authorization-code flow with S256 PKCE. Registration, passwords, passkeys, email verification, recovery and upstream Google sign-in remain owned by the identity provider. An explicitly configured Rauthy 0.38 adapter can present those actions through the OpenViet entry UI on the same origin; generic OIDC providers retain their hosted flow. The framework owns tenant isolation and business authorization.
 
 ## Public configuration
 
@@ -20,12 +20,53 @@ The API exposes public capabilities at `GET /api/auth/config`. Both production C
 | `OVF_OIDC_PASSWORD_RESET_URL` | Optional provider recovery page |
 | `OVF_OIDC_ACCOUNT_URL` | Optional provider account and security settings |
 | `OVF_OIDC_END_SESSION_URL` | Optional provider end-session endpoint |
+| `OVF_RAUTHY_EMBEDDED_VERSION` | Explicit opt-in to the tested `0.38` frontend adapter |
+| `OVF_RAUTHY_BASE_URL` | Same-origin public Rauthy base, ending in `/auth/v1` or `/auth/v1/` |
+| `OVF_RAUTHY_POW_WORKER_URL` | Exact tested provider proof-of-work worker URL |
 
 The response includes `provider_name`, `registration_url`, `password_reset_url`, `account_url`, `end_session_url`, and `allow_developer_login` alongside the original OIDC fields. An omitted optional URL is `null`. No email sender credentials, client secrets or signing secrets are returned.
 
 Browser endpoints must use HTTPS without embedded username/password, fragments, backslashes or control characters. Exact loopback HTTP endpoints are accepted only when `OVF_ENV=development`. A similarly named host such as `localhost.example.com` is not loopback. The API advertises `oidc_pkce_enabled=true` only when its actual authentication mode is `oidc_jwks` and client ID, issuer, authorization URL and token URL are all usable. Optional self-service URLs are unavailable until that condition is met.
 
 Manual JWT login is available only with `OVF_ENV=development` and the HS256 verifier. Setting `OVF_ALLOW_HS256_IN_PROD=1` for a staging API does not turn the developer-token form on in production mode.
+
+## Custom OpenViet identity screens
+
+The custom entry screens are adapted from the existing OpenVietGIS UI. They do not copy the GIS application session or its confidential OIDC client into Framework. Framework continues to own its public client, its PKCE transaction, `/auth/callback`, access-token validation and business authorization. Rauthy remains the only authority for credentials, MFA, registration, verification and recovery.
+
+The public response contains `rauthy_embedded: null` unless all three adapter settings are explicitly configured, OIDC is usable, the base has the expected `/auth/v1` path, and issuer, authorization URL, token URL and worker URL share that origin and the expected endpoint paths. The browser additionally checks its own origin before activating the adapter. The value is then:
+
+```json
+{
+  "version": "0.38",
+  "base_url": "https://app.example.com/auth/v1",
+  "pow_worker_url": "https://app.example.com/auth/v1/_app/immutable/workers/pow-BqNzXLEp.js"
+}
+```
+
+The worker filename belongs to the tested provider build. A provider upgrade that changes this contract requires a reviewed adapter update and registration/recovery/MFA checks. An arbitrary script URL is not accepted. Unsupported or incomplete configuration retains the generic hosted OIDC flow. Registration and recovery remain separately gated by their existing optional capability URLs, which must match the adapter's `/users/register` and `/users/password_reset` endpoints; the custom UI does not enable self-registration or email delivery on the provider.
+
+### Same-origin ingress
+
+Set `OVF_RAUTHY_UPSTREAM` on the web service to an internal, reachable Rauthy upstream, such as `rauthy:8080` on a shared private container network. It is a reverse-proxy target, not a public issuer. The existing optional Compose `oidc` profile is a legacy 0.28.4 starter and must not be mistaken for the tested 0.38 identity deployment. This repository does not upgrade a provider or provision its private settings.
+
+Only with `OVF_RAUTHY_EMBEDDED_VERSION=0.38` does the production Caddyfile or development/preview proxy split these routes. With that setting empty, all provider routes retain their hosted behavior:
+
+| Request | Destination |
+| --- | --- |
+| `GET`/`HEAD /auth/v1/providers/callback` | Framework SPA Google return screen |
+| The same callback with `ovf_provider_ui=legacy` | Rauthy hosted callback; the proxy removes only this marker |
+| `GET`/`HEAD /auth/v1/users/<user-id>/reset/<64-character-token>` with `Accept: text/html` | Framework SPA recovery screen |
+| The same recovery `GET` with `Accept: application/json` | Rauthy; returns provider recovery state |
+| Every other `/auth/v1` request, including authorize `GET`, callback `POST`, registration `POST`, recovery `PUT`, discovery and worker assets | Rauthy with the complete path, method, headers and body preserved |
+
+Do not strip `/auth/v1` at the reverse proxy, serve `index.html` for its POST requests, or redirect the JSON recovery request to the SPA. The authorization HTML remains with Rauthy because the adapter uses its server-issued CSRF value. The two custom HTML responses and proxied identity responses use `Cache-Control: no-store` and `Referrer-Policy: no-referrer` in production, so recovery URLs are not sent as resource referrers.
+
+Rauthy must be configured for the actual public HTTPS hostname, issuer and proxy behavior. Preserve the discovery issuer exactly, including its trailing slash. Moving an existing issuer to another hostname would affect token validation, existing clients, host-scoped cookies and passkey RP IDs; a UI migration does not authorize that identity migration. Prefer hosting the Framework entry UI on the identity service's already intended public origin, or provision a separately reviewed identity deployment. Never rewrite cookie domains to share sessions with unrelated hosts.
+
+Google's authorized upstream redirect is the public `https://app.example.com/auth/v1/providers/callback`; the Framework OIDC redirect remains `https://app.example.com/auth/callback`. They serve different transactions. Keep Google's credentials and provider configuration in Rauthy. The browser handles the upstream Google callback using its one-use state/PKCE context and submits the result back to Rauthy. A stock provider flow, such as linking Google from the provider account dashboard, may return to the provider callback UI only after the adapter verifies the provider's stored transaction context and a same-origin, allowlisted initiating page; it adds a routing marker without copying storage secrets into the URL. The marker only selects a document handler and grants no authentication or access. A malformed custom transaction is rejected rather than converted to a hosted flow. The app accepts the final identity only after its own PKCE completion and API validation. Recovery links likewise keep the provider's original path, token and CSRF checks.
+
+For development/preview, set `OVF_RAUTHY_EMBEDDED_VERSION=0.38` on the Vite process for the custom callback/recovery documents. `OVF_DEV_RAUTHY_UPSTREAM` selects the provider target (default `https://localhost:18443`). Use a disposable provider whose public endpoints match the browser origin. The proxy retains TLS certificate verification; use a trusted local CA for an HTTPS development provider. Do not disable TLS checks or point a local rehearsal at production credentials.
 
 ## Rauthy client setup
 
@@ -79,11 +120,11 @@ The existing tenant user directory is a business profile/RBAC directory. Creatin
 
 Set `OVF_OIDC_REGISTRATION_URL` only when self-registration is enabled at the provider. Current Rauthy uses `/auth/v1/users/register`; the relevant open-registration setting is `OPEN_USER_REG` (or the equivalent setting for the installed version). For invitation-only operation, leave the URL empty.
 
-Configure and verify the provider's email delivery before offering registration and recovery to real users. Registration completion, email validation and password-reset magic links are processed by Rauthy. OpenViet's email-verification page gives guidance and a route back to login; it never marks an address as verified merely because someone visits that route.
+Configure and verify the provider's email delivery before offering registration and recovery to real users. Registration completion, email validation and password-reset magic links are validated by Rauthy; the configured custom UI can render the supported recovery flow without taking over that validation. OpenViet's email-verification page gives guidance and a route back to login; it never marks an address as verified merely because someone visits that route.
 
 Current Rauthy provides a recovery form at `/auth/v1/users/password_reset` and an account dashboard at `/auth/v1/account`. Verify that these paths exist on the installed version before setting the corresponding URLs. If a version only exposes recovery from its authorization screen, keep the separate recovery URL unset and use the provider's login flow.
 
-For Google sign-in, configure Google as an upstream provider in Rauthy. The Google OAuth credentials and Google-to-Rauthy callback belong to Rauthy; they are not stored in Framework frontend configuration. Rauthy's sign-in page displays enabled providers. A Google identity still needs deliberate tenant and business-role assignment before entering the Workbench.
+For Google sign-in, configure Google as an upstream provider in Rauthy. The Google OAuth credentials and Google-to-Rauthy callback belong to Rauthy; they are not stored in Framework frontend configuration. The hosted sign-in page displays enabled providers; the custom OpenViet adapter shows Google only when Rauthy advertises an enabled, visible Google provider. A Google identity still needs deliberate tenant and business-role assignment before entering the Workbench.
 
 Do not enable open registration by modifying a production identity service as part of a frontend build. The site's owner chooses whether accounts are invitation-only or self-service.
 
@@ -112,6 +153,16 @@ Before enabling a real site, check:
 - Registration and recovery email arrive through the configured provider; verification links complete at the provider.
 - Logout clears the local session and the optional provider logout returns to an allowed destination.
 - Google sign-in appears only when configured at the provider.
+
+## Isolated ingress regression check
+
+On a Linux development host with Docker and an already cached Caddy image, run:
+
+```sh
+OVF_CADDY_TEST_IMAGE=caddy:2-alpine python3 e2e/auth-ingress-check.py
+```
+
+The standard-library-only fixture runs the committed Caddyfile against a temporary loopback mock and synthetic requests, in both custom and generic modes. It checks HTML/JSON separation, provider callback fallback, unchanged method/body/CSRF/cookies, and no-store/no-referrer response headers. It does not read `.env`, contact an identity service, pull an image or modify a running deployment. A locally built Framework web image can be used in place of `caddy:2-alpine`.
 
 ## Upstream references
 

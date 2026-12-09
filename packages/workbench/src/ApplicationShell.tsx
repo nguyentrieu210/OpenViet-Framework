@@ -1,14 +1,27 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   IconApps, IconHome, IconUser, IconSafe, IconCode, IconRight, IconSearch,
-  IconRefresh, IconNotification, IconArrowRight, IconArrowLeft,
+  IconRefresh, IconNotification, IconArrowRight,
 } from '@arco-design/web-react/icon';
+import {Modal, ConfigProvider} from '@arco-design/web-react';
+import viVN from '@arco-design/web-react/es/locale/vi-VN';
+import {FrameworkLanding} from './entry/LandingPage';
+import {AccountForm} from './entry/AccountForm';
+import {RecoveryPage} from './entry/RecoveryPage';
+import {GoogleReturn} from './entry/GoogleReturn';
+import {canUseEmbeddedRauthy, canUseSameOriginRauthy, createRauthyClient} from './identity/rauthy';
+import {createRauthyRecoveryClient} from './identity/rauthy-recovery';
+import type {OidcSession} from './oidc';
+import './entry/account-dialog.css';
 import { WorkbenchApp, type WorkbenchAppProps } from './WorkbenchApp';
 import { IdentityProvider, useIdentity } from './identity/IdentityContext';
 import { navigate, safeIdentityUrl, safeReturnTo, useLocation } from './identity/navigation';
 import { normalizeSearchText } from './registries';
 import type { AppManifest, NotificationRecord } from './types';
 import './application.css';
+
+const brandMark = new URL('./entry/assets/brand-mark.svg', import.meta.url).href;
+const vietnameseLocale = {...viVN, ColorPicker: {history: 'Màu đã dùng', preset: 'Màu có sẵn', empty: 'Chưa có màu', singleColor: 'Màu đơn', gradientColor: 'Màu chuyển sắc'}};
 
 export type ApplicationShellProps = WorkbenchAppProps;
 
@@ -20,6 +33,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/forgot-password': 'Khôi phục mật khẩu',
   '/verify-email': 'Xác thực email',
   '/auth/callback': 'Đang xác thực',
+  '/auth/v1/providers/callback': 'Đăng nhập Google',
   '/apps': 'Ứng dụng của bạn',
   '/account': 'Tài khoản của tôi',
   '/portal': 'Cổng cá nhân',
@@ -37,7 +51,7 @@ function Link({ href, children, onClick, ...props }: React.AnchorHTMLAttributes<
 
 function Brand({ name }: { name: string }) {
   return <Link href="/" className="ovf-entry-brand" aria-label={name + ' — Trang chủ'}>
-    <span className="ovf-entry-mark" aria-hidden="true"><IconApps /></span>
+    <img src={brandMark} width="32" height="32" alt=""/>
     <span>{name}</span>
   </Link>;
 }
@@ -90,52 +104,6 @@ function PublicHeader({ brandName, pathname }: { brandName: string; pathname: st
   </header>;
 }
 
-function Landing({ brandName }: { brandName: string }) {
-  const { status } = useIdentity();
-  const next = status === 'authenticated' ? '/apps' : status === 'pending' ? '/setup' : '/login';
-  return <div className="ovf-entry-landing">
-    <section className="ovf-entry-hero">
-      <div className="ovf-entry-hero-copy">
-        <p className="ovf-entry-eyebrow">KHÔNG GIAN LÀM VIỆC OPENVIET</p>
-        <h1 tabIndex={-1}>Một tài khoản.<br /><span>Mọi công việc.</span></h1>
-        <p className="ovf-entry-lead">Truy cập ứng dụng, dữ liệu và công việc của tổ chức từ một nơi. Bắt đầu với tài khoản của bạn.</p>
-        <div className="ovf-entry-actions">
-          <Link href={next} className="ovf-entry-button">
-            {status === 'authenticated' ? 'Mở ứng dụng' : status === 'pending' ? 'Xem quyền truy cập' : 'Đăng nhập'}<IconArrowRight aria-hidden="true" />
-          </Link>
-          {status !== 'authenticated' && status !== 'pending' &&
-            <Link href="/signup" className="ovf-entry-button is-secondary">Tạo tài khoản</Link>}
-        </div>
-        <p className="ovf-entry-caption"><IconSafe aria-hidden="true" /> Tài khoản chung, quyền truy cập theo tổ chức.</p>
-      </div>
-      <div className="ovf-entry-illustration" role="img" aria-label="Minh họa không gian ứng dụng OpenViet">
-        <div className="ovf-entry-preview-top"><span className="ovf-entry-mark"><IconApps /></span><strong>{brandName}</strong><span className="ovf-entry-preview-user"><IconUser /></span></div>
-        <div className="ovf-entry-preview-body">
-          <div className="ovf-entry-preview-rail"><IconHome /><IconApps /><IconNotification /></div>
-          <div className="ovf-entry-preview-content">
-            <span className="ovf-entry-preview-kicker">KHÔNG GIAN CỦA BẠN</span>
-            <strong>Công việc bắt đầu từ đây.</strong>
-            <div className="ovf-entry-preview-grid">
-              <div><IconApps /><span>Ứng dụng</span></div>
-              <div><IconNotification /><span>Thông báo</span></div>
-              <div><IconUser /><span>Tài khoản</span></div>
-            </div>
-            <div className="ovf-entry-preview-row"><span /><i /><i /></div>
-            <div className="ovf-entry-preview-row"><span /><i /><i /></div>
-            <div className="ovf-entry-preview-row"><span /><i /><i /></div>
-          </div>
-        </div>
-        <div className="ovf-entry-preview-note"><IconSafe /> Một nơi để bắt đầu, kết nối toàn bộ công việc.</div>
-      </div>
-    </section>
-    <section className="ovf-entry-principles" aria-label="Cách sử dụng OpenViet">
-      <div><span>01</span><h2>Đăng nhập một lần</h2><p>Dùng tài khoản tổ chức để bắt đầu phiên làm việc.</p></div>
-      <div><span>02</span><h2>Chọn ứng dụng</h2><p>Mở các phân hệ đã được đăng ký trong hệ thống.</p></div>
-      <div><span>03</span><h2>Làm việc cùng nhau</h2><p>Truy cập dữ liệu và thực hiện công việc theo quyền được cấp.</p></div>
-    </section>
-  </div>;
-}
-
 function DeveloperLogin({ returnTo }: { returnTo: string }) {
   const identity = useIdentity();
   const [token, setToken] = useState('');
@@ -185,7 +153,9 @@ function ServerSettings({ showError = false }: { showError?: boolean }) {
   </details>;
 }
 
-function AuthPage({ pathname, search }: { pathname: string; search: string }) {
+function AuthPage({ pathname, search, brandName, onClose }: {
+  pathname: string; search: string; brandName: string; onClose: () => void;
+}) {
   const identity = useIdentity();
   const [email, setEmail] = useState('');
   const returnTo = safeReturnTo(new URLSearchParams(search).get('next'));
@@ -194,86 +164,71 @@ function AuthPage({ pathname, search }: { pathname: string; search: string }) {
   const ready = identity.config?.oidc_pkce_enabled === true;
   const registration = safeIdentityUrl(identity.config?.registration_url);
   const reset = safeIdentityUrl(identity.config?.password_reset_url);
-  const account = safeIdentityUrl(identity.config?.account_url);
+  const client = useMemo(() => identity.config && canUseEmbeddedRauthy(identity.config)
+    ? createRauthyClient(identity.config, returnTo) : null, [identity.config, returnTo]);
   const isLoading = identity.status === 'loading';
-  let title = 'Đăng nhập';
-  let subtitle = 'Chào mừng bạn trở lại. Tiếp tục vào không gian làm việc của mình.';
-  if (pathname === '/signup') {
-    title = 'Tạo tài khoản';
-    subtitle = 'Bắt đầu với một tài khoản dùng chung cho các ứng dụng OpenViet.';
-  } else if (pathname === '/forgot-password') {
-    title = 'Quên mật khẩu?';
-    subtitle = 'Khôi phục quyền truy cập bằng email đã dùng để đăng ký.';
-  } else if (pathname === '/verify-email') {
-    title = 'Kiểm tra email của bạn';
-    subtitle = 'Mở thư xác thực và làm theo hướng dẫn để hoàn tất đăng ký.';
-  }
-
-  return <div className="ovf-entry-auth-layout">
-    <aside className="ovf-entry-auth-aside">
-      <p className="ovf-entry-eyebrow">CHÀO MỪNG ĐẾN OPENVIET</p>
-      <h2>Không gian làm việc<br />của cả tổ chức.</h2>
-      <p>Một tài khoản để kết nối với những ứng dụng và công việc bạn được giao.</p>
-      <div className="ovf-entry-aside-note"><IconSafe aria-hidden="true" /><div><strong>Bạn kiểm soát tài khoản.</strong><span>Tổ chức cấp quyền vào dữ liệu.</span></div></div>
-    </aside>
-    <section className="ovf-entry-auth-card" aria-labelledby="ovf-auth-title">
-      <Link href="/" className="ovf-entry-back"><IconArrowLeft aria-hidden="true" /> Trang chủ</Link>
-      <h1 id="ovf-auth-title" tabIndex={-1}>{title}</h1>
-      <p className="ovf-entry-subtitle">{subtitle}</p>
-      {identity.error && <Notice error>{identity.error}</Notice>}
-      {isLoading ? <Busy label="Đang kiểm tra dịch vụ tài khoản…" /> : <>
-        {pathname === '/login' && <>
-          {ready ? <form className="ovf-entry-auth-form" onSubmit={(event) => {
-            event.preventDefault();
-            void identity.signIn({ loginHint: email.trim() || undefined, returnTo });
-          }}>
-            <label htmlFor="ovf-login-email">Email <span>(không bắt buộc)</span></label>
-            <input id="ovf-login-email" type="email" autoComplete="username" placeholder="ban@congty.vn"
-              value={email} onChange={(event) => setEmail(event.target.value)} maxLength={254} />
-            <button type="submit" className="ovf-entry-button" disabled={identity.busy}>
-              {identity.busy ? 'Đang chuyển đến đăng nhập…' : 'Tiếp tục đăng nhập'}<IconArrowRight aria-hidden="true" />
-            </button>
-            <p className="ovf-entry-caption">Bạn sẽ tiếp tục tại {provider} để xác thực tài khoản.</p>
-          </form> : <div className="ovf-entry-service-state">
-            <IconSafe aria-hidden="true" />
-            <h2>Dịch vụ đăng nhập chưa sẵn sàng</h2>
-            <p>Quản trị viên cần kết nối dịch vụ tài khoản cho hệ thống này.</p>
-            <button type="button" className="ovf-entry-button is-secondary" onClick={identity.retry} disabled={identity.busy}><IconRefresh aria-hidden="true" /> Kiểm tra lại</button>
-          </div>}
-          <div className="ovf-entry-auth-links">
-            <Link href={withNext('/forgot-password')}>Quên mật khẩu?</Link>
-            <Link href={withNext('/signup')}>Tạo tài khoản mới</Link>
-          </div>
-          <DeveloperLogin returnTo={returnTo} />
-          <ServerSettings />
-        </>}
-        {pathname === '/signup' && <>
-          {registration ? <>
-            <div className="ovf-entry-auth-step"><span>1</span><div><strong>Tạo tài khoản tại {provider}</strong><p>Dùng email của bạn và hoàn tất xác thực email theo hướng dẫn.</p></div></div>
-            <div className="ovf-entry-auth-step"><span>2</span><div><strong>Nhận quyền vào tổ chức</strong><p>Quản trị viên cấp không gian làm việc và vai trò phù hợp cho tài khoản mới.</p></div></div>
-            <ProviderLink url={registration}>Tạo tài khoản với {provider}</ProviderLink>
-            <p className="ovf-entry-caption">Việc đăng ký chưa cấp quyền truy cập dữ liệu của tổ chức.</p>
-            <Link className="ovf-entry-text-link" href={withNext('/verify-email')}>Đã đăng ký và đang chờ email?</Link>
-          </> : <Notice>Đăng ký trực tuyến chưa được mở. Hãy liên hệ quản trị viên của tổ chức để được tạo hoặc mời tài khoản.</Notice>}
-          <p className="ovf-entry-auth-bottom">Đã có tài khoản? <Link href={withNext('/login')}>Đăng nhập</Link></p>
-        </>}
-        {pathname === '/forgot-password' && <>
-          {reset ? <>
-            <p className="ovf-entry-body-copy">Nhập email ở trang khôi phục của {provider}. Dịch vụ tài khoản sẽ hướng dẫn bạn đặt lại mật khẩu.</p>
-            <ProviderLink url={reset}>Mở trang khôi phục mật khẩu</ProviderLink>
-          </> : <Notice>Khôi phục mật khẩu trực tuyến chưa được cấu hình. Hãy liên hệ quản trị viên hoặc dịch vụ tài khoản của tổ chức.</Notice>}
-          <p className="ovf-entry-auth-bottom"><Link href={withNext('/login')}>Quay lại đăng nhập</Link></p>
-        </>}
-        {pathname === '/verify-email' && <>
-          <div className="ovf-entry-email-mark" aria-hidden="true">@</div>
-          <p className="ovf-entry-body-copy">Nếu vừa đăng ký, hãy kiểm tra hộp thư và mục thư rác. Link trong email do {provider} gửi sẽ xác thực tài khoản của bạn.</p>
-          <Link className="ovf-entry-button" href={withNext('/login')}>Tôi đã xác thực, đăng nhập<IconArrowRight aria-hidden="true" /></Link>
-          {account && <ProviderLink url={account} secondary newTab>Mở trang tài khoản</ProviderLink>}
-          <p className="ovf-entry-caption">Nếu chưa nhận được thư, sử dụng hướng dẫn gửi lại tại dịch vụ tài khoản hoặc liên hệ quản trị viên.</p>
-        </>}
-      </>}
-    </section>
-  </div>;
+  const title = pathname === '/signup' ? 'Tạo tài khoản'
+    : pathname === '/forgot-password' ? 'Quên mật khẩu?'
+    : pathname === '/verify-email' ? 'Kiểm tra email của bạn' : 'Đăng nhập';
+  const subtitle = pathname === '/signup' ? 'Tạo tài khoản để bắt đầu với OpenViet.'
+    : pathname === '/forgot-password' ? 'Nhập email để nhận hướng dẫn đặt lại mật khẩu.'
+    : pathname === '/verify-email' ? 'Mở liên kết trong thư để hoàn tất thiết lập tài khoản.'
+    : 'Chào mừng bạn trở lại.';
+  const signedIn = async (session: OidcSession, signal?: AbortSignal) => {
+    await identity.acceptEmbeddedSession(session, signal);
+  };
+  return <Modal visible title={<div className="ovf-auth-title">
+    <img src={brandMark} width="32" height="32" alt=""/>
+    <div><span>{brandName}</span><h1 id="ovf-auth-title">{title}</h1></div>
+  </div>} footer={null} onCancel={onClose} focusLock escToExit
+    className="ovf-account-dialog ovf-auth-entry" wrapClassName="ovf-account-wrap"
+    getPopupContainer={() => document.querySelector<HTMLElement>('.ovf-landing') || document.body}>
+    <p className="ovf-account-help">{subtitle}</p>
+    {identity.error && <Notice error>{identity.error}</Notice>}
+    {isLoading ? <Busy label="Đang kiểm tra dịch vụ tài khoản…"/> : <>
+      {pathname === '/verify-email' ? <div className="ovf-account-form">
+        <p>Kiểm tra hộp thư đến và thư rác. Liên kết trong email sẽ giúp bạn xác minh địa chỉ và thiết lập tài khoản.</p>
+        <Link href={withNext('/login')} className="ovf-entry-button">Quay lại đăng nhập</Link>
+      </div> : client ? <>
+        {pathname === '/signup' && !client.registrationEnabled ? <Notice>Đăng ký trực tuyến chưa được mở. Hãy liên hệ quản trị viên để được mời vào hệ thống.</Notice>
+          : pathname === '/forgot-password' && !client.recoveryEnabled ? <Notice>Khôi phục mật khẩu trực tuyến chưa được mở. Hãy liên hệ quản trị viên để được hỗ trợ.</Notice>
+          : <AccountForm key={pathname} client={client}
+            mode={pathname === '/signup' ? 'register' : pathname === '/forgot-password' ? 'reset' : 'login'}
+            onSignedIn={signedIn}/>}
+      </> : pathname === '/login' ? <>
+        {ready ? <form className="ovf-entry-auth-form" onSubmit={(event) => {
+          event.preventDefault();
+          void identity.signIn({loginHint: email.trim() || undefined, returnTo});
+        }}>
+          <label htmlFor="ovf-login-email">Email <span>(không bắt buộc)</span></label>
+          <input id="ovf-login-email" type="email" autoComplete="username" placeholder="ban@congty.vn"
+            value={email} onChange={(event) => setEmail(event.target.value)} maxLength={254}/>
+          <button type="submit" className="ovf-entry-button" disabled={identity.busy}>
+            {identity.busy ? 'Đang chuyển đến đăng nhập…' : 'Tiếp tục đăng nhập'}<IconArrowRight aria-hidden="true"/>
+          </button>
+          <p className="ovf-entry-caption">Tiếp tục với tài khoản {provider}.</p>
+        </form> : <div className="ovf-entry-service-state">
+          <IconSafe aria-hidden="true"/><h2>Dịch vụ đăng nhập chưa sẵn sàng</h2>
+          <p>Quản trị viên cần kết nối dịch vụ tài khoản cho hệ thống này.</p>
+          <button type="button" className="ovf-entry-button is-secondary" onClick={identity.retry} disabled={identity.busy}>
+            <IconRefresh aria-hidden="true"/> Kiểm tra lại
+          </button>
+        </div>}
+      </> : pathname === '/signup' ? <>
+        {registration ? <ProviderLink url={registration}>Tạo tài khoản với {provider}</ProviderLink>
+          : <Notice>Đăng ký trực tuyến chưa được mở. Hãy liên hệ quản trị viên để được tạo hoặc mời tài khoản.</Notice>}
+      </> : reset ? <ProviderLink url={reset}>Mở trang khôi phục mật khẩu</ProviderLink>
+        : <Notice>Khôi phục mật khẩu trực tuyến chưa được cấu hình. Hãy liên hệ quản trị viên để được hỗ trợ.</Notice>}
+      {pathname === '/signup' && <p className="ovf-account-caption">Tổ chức sẽ cấp quyền truy cập sau khi tài khoản được xác minh.</p>}
+      <div className="ovf-account-switch">
+        {pathname === '/login' ? <>
+          {reset && <Link href={withNext('/forgot-password')}>Quên mật khẩu?</Link>}
+          {registration && <span>Chưa có tài khoản? <Link href={withNext('/signup')}>Đăng ký</Link></span>}
+        </> : <span>Đã có tài khoản? <Link href={withNext('/login')}>Đăng nhập</Link></span>}
+      </div>
+      {pathname === '/login' && <><DeveloperLogin returnTo={returnTo}/><ServerSettings/></>}
+    </>}
+  </Modal>;
 }
 
 function PendingAccess() {
@@ -289,7 +244,7 @@ function PendingAccess() {
       <p>Bạn vẫn có thể quản lý thông tin tài khoản tại dịch vụ tài khoản.</p>
     </div>
     <div className="ovf-entry-actions">
-      {identity.config?.oidc_pkce_enabled && <button type="button" className="ovf-entry-button" onClick={() => void identity.signIn({ returnTo: '/apps' })} disabled={identity.busy}>Đăng nhập lại<IconArrowRight aria-hidden="true" /></button>}
+      {identity.config?.oidc_pkce_enabled && <button type="button" className="ovf-entry-button" onClick={() => navigate('/login?next=%2Fapps')} disabled={identity.busy}>Đăng nhập lại<IconArrowRight aria-hidden="true" /></button>}
       <button type="button" className="ovf-entry-button is-secondary" onClick={identity.retry} disabled={identity.busy}><IconRefresh aria-hidden="true" /> Kiểm tra quyền truy cập</button>
       <Link href="/account" className="ovf-entry-text-link">Xem tài khoản</Link>
     </div>
@@ -444,12 +399,30 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const { pathname, search } = useLocation();
   const returnTo = safeReturnTo(pathname + search);
   const privateRoute = PRIVATE_ROUTES.has(pathname);
+  const authRoute = ['/login', '/signup', '/forgot-password', '/verify-email'].includes(pathname);
+  const publicEntry = pathname === '/' || authRoute;
+  const recoveryClient = useMemo(() => identity.config && canUseEmbeddedRauthy(identity.config)
+    ? createRauthyRecoveryClient(identity.config, brandName) : null, [identity.config, brandName]);
+  const recoveryRoute = /^\/auth\/v1\/users\/[A-Za-z0-9]{2,64}\/reset\/[A-Za-z0-9]{64}$/.test(pathname);
+  const googleReturn = pathname === '/auth/v1/providers/callback';
+  const authTrigger = useRef<HTMLElement | null>(null);
+  const openAuth = (path: '/login' | '/signup') => {
+    authTrigger.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    navigate(path);
+  };
+  const closeAuth = () => {
+    navigate('/');
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+      if (authTrigger.current?.isConnected && authTrigger.current.getClientRects().length) authTrigger.current.focus({preventScroll: true});
+      else document.querySelector<HTMLElement>('[data-entry-login]')?.focus({preventScroll: true});
+    }));
+  };
   const isAdmin = Boolean(identity.principal?.roles.includes('admin'));
   const requestedWorkbench = pathname === '/app' || pathname === '/studio';
   const showWorkbench = requestedWorkbench && identity.status === 'authenticated' && (pathname !== '/studio' || isAdmin);
   const principalKey = identity.status === 'authenticated' && identity.principal ? identity.principal.tenant_id + ':' + identity.principal.user_id : null;
   const [openedWorkbench, setOpenedWorkbench] = useState<string | null>(null);
-  const mainRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (showWorkbench && principalKey) setOpenedWorkbench(principalKey);
@@ -469,12 +442,13 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   }, [identity.status, pathname, privateRoute, returnTo, search]);
 
   useEffect(() => {
-    if (showWorkbench) return;
+    if (showWorkbench || recoveryRoute) return;
     document.title = (PAGE_TITLES[pathname] || 'Không tìm thấy trang') + ' | ' + brandName;
+    if (authRoute) return;
     window.scrollTo({ top: 0 });
     const frame = window.requestAnimationFrame(() => mainRef.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }));
     return () => window.cancelAnimationFrame(frame);
-  }, [pathname, brandName, showWorkbench, identity.status]);
+  }, [pathname, brandName, showWorkbench, identity.status, authRoute, recoveryRoute]);
 
   let page: React.ReactNode;
   if (privateRoute && (identity.status === 'loading' || identity.status === 'anonymous')) {
@@ -483,10 +457,22 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     page = <section className="ovf-entry-status-page"><h1 tabIndex={-1}>Chưa thể kết nối</h1><Notice error>{identity.error || 'Không kiểm tra được phiên làm việc. Vui lòng thử lại.'}</Notice><button type="button" className="ovf-entry-button" onClick={identity.retry}>Thử lại</button><Link href="/login" className="ovf-entry-text-link">Về đăng nhập</Link></section>;
   } else if (privateRoute && identity.status === 'pending' && pathname !== '/account') {
     page = <PendingAccess />;
-  } else if (pathname === '/') {
-    page = <Landing brandName={brandName} />;
-  } else if (['/login', '/signup', '/forgot-password', '/verify-email'].includes(pathname)) {
-    page = <AuthPage pathname={pathname} search={search} />;
+  } else if (publicEntry) {
+    page = <FrameworkLanding brandName={brandName} authenticated={identity.status === 'authenticated'}
+      pending={identity.status === 'pending'} canRegister={Boolean(safeIdentityUrl(identity.config?.registration_url))}
+      onLogin={() => openAuth('/login')} onRegister={() => openAuth('/signup')}
+      onOpenApps={() => navigate(identity.status === 'pending' ? '/setup' : '/apps')}/>;
+  } else if (googleReturn) {
+    page = identity.config && canUseSameOriginRauthy(identity.config)
+      ? <GoogleReturn config={identity.config}/>
+      : <section className="ovf-entry-status-page"><h1>Đăng nhập Google</h1>{identity.status === 'loading'
+        ? <Busy label="Đang kết nối dịch vụ tài khoản…"/>
+        : <><Notice error>Dịch vụ đăng nhập chưa được kết nối cho địa chỉ này.</Notice><Link href="/login">Quay lại đăng nhập</Link></>}</section>;
+  } else if (recoveryRoute) {
+    page = recoveryClient ? <RecoveryPage key={pathname} client={recoveryClient} brandName={brandName}/>
+      : <section className="ovf-entry-status-page"><h1>Khôi phục tài khoản</h1>{identity.status === 'loading'
+        ? <Busy label="Đang kết nối dịch vụ tài khoản…"/>
+        : <><Notice error>Dịch vụ khôi phục tài khoản chưa được kết nối cho địa chỉ này.</Notice><Link href="/login">Quay lại đăng nhập</Link></>}</section>;
   } else if (pathname === '/auth/callback') {
     page = identity.error ? <section className="ovf-entry-status-page"><h1 tabIndex={-1}>Chưa thể đăng nhập</h1><Notice error>{identity.error}</Notice><Link href="/login" className="ovf-entry-button">Đăng nhập lại</Link></section> : <Busy label="Đang hoàn tất đăng nhập…" />;
   } else if (pathname === '/apps') {
@@ -513,15 +499,17 @@ function ApplicationExperience(props: WorkbenchAppProps) {
         onOpenApps={() => navigate('/apps')} onOpenAccount={() => navigate('/account')} />
     </div>}
     {!showWorkbench && <div className="ovf-entry">
-      <a href="#ovf-entry-main" className="ovf-entry-skip">Chuyển đến nội dung</a>
-      <PublicHeader brandName={brandName} pathname={pathname} />
-      <main id="ovf-entry-main" ref={mainRef} className="ovf-entry-main">{page}</main>
-      <footer className="ovf-entry-footer"><span>{brandName}</span><span>Không gian số cho tổ chức của bạn.</span></footer>
+      {!publicEntry && <a href="#ovf-entry-main" className="ovf-entry-skip">Chuyển đến nội dung</a>}
+      {!publicEntry && !recoveryRoute && !googleReturn && <PublicHeader brandName={brandName} pathname={pathname} />}
+      {publicEntry ? <div ref={mainRef} className="ovf-entry-public">{page}</div>
+        : <main id="ovf-entry-main" ref={mainRef} className="ovf-entry-main">{page}</main>}
+      {!publicEntry && !recoveryRoute && !googleReturn && <footer className="ovf-entry-footer"><span>{brandName}</span><span>Không gian số cho tổ chức của bạn.</span></footer>}
+      {authRoute && <AuthPage key={pathname} pathname={pathname} search={search} brandName={brandName} onClose={closeAuth}/>}
     </div>}
   </>;
 }
 
 /** Public entry, identity screens and a single persistent Workbench for the verified user. */
 export function ApplicationShell(props: ApplicationShellProps) {
-  return <IdentityProvider apiBaseUrl={props.apiBaseUrl}><ApplicationExperience {...props} /></IdentityProvider>;
+  return <ConfigProvider locale={vietnameseLocale}><IdentityProvider apiBaseUrl={props.apiBaseUrl}><ApplicationExperience {...props} /></IdentityProvider></ConfigProvider>;
 }

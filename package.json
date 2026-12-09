@@ -1,7 +1,7 @@
 {
   "name": "openviet-framework",
   "private": true,
-  "license": "Apache-2.0",
+  "license": "(Apache-2.0 AND AGPL-3.0-or-later)",
   "packageManager": "pnpm@12.21.0",
   "scripts": {
     "dev": "corepack pnpm --filter @openviet-framework/web dev",

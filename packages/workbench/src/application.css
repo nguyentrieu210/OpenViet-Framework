@@ -1,11 +1,11 @@
 .ovf-entry {
-  --entry-ink: #183638;
-  --entry-muted: #657778;
-  --entry-accent: #14695f;
-  --entry-accent-hover: #0e554d;
-  --entry-line: #dce7e3;
-  --entry-page: #f8faf8;
-  --entry-soft: #edf4f0;
+  --entry-ink: #1d273a;
+  --entry-muted: #667387;
+  --entry-accent: #165dff;
+  --entry-accent-hover: #0e42d2;
+  --entry-line: #e5eaf1;
+  --entry-page: #f7f9fc;
+  --entry-soft: #edf3ff;
   --entry-white: #ffffff;
   min-height: 100%;
   color: var(--entry-ink);

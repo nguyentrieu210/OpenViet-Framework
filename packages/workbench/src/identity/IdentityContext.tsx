@@ -30,6 +30,7 @@ export interface IdentityContextValue {
   configureServer: (next: string) => Promise<boolean>;
   signIn: (options?: { loginHint?: string; returnTo?: string }) => Promise<void>;
   signOut: () => Promise<void>;
+  acceptEmbeddedSession: (session: OidcSession, signal?: AbortSignal) => Promise<'authenticated' | 'pending'>;
   applyDeveloperToken: (token: string) => Promise<boolean>;
   retry: () => void;
   clearError: () => void;
@@ -266,6 +267,50 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
     }
   }, [config]);
 
+  const acceptEmbeddedSession = useCallback(async (session: OidcSession, signal?: AbortSignal): Promise<'authenticated' | 'pending'> => {
+    signal?.throwIfAborted();
+    if (!config?.oidc_pkce_enabled || session.issuer !== config.issuer || session.clientId !== config.client_id ||
+        typeof session.token !== 'string' || !session.token || session.token.length > 65_536) {
+      throw new Error('Phiên đăng nhập không khớp với ứng dụng. Vui lòng thử lại.');
+    }
+    if (actionBusy.current) throw new Error('Đang xử lý phiên đăng nhập. Vui lòng chờ.');
+    actionBusy.current = true;
+    const current = ++generation.current;
+    setBusy(true);
+    setError('');
+    const controller = new AbortController();
+    const abort = () => controller.abort(signal?.reason);
+    signal?.addEventListener('abort', abort, { once: true });
+    const timeout = window.setTimeout(() => controller.abort(), 15_000);
+    try {
+      const metadata: SessionMetadata = {
+        apiBase: getApiBaseUrl(), expiresAt: session.expiresAt, idToken: session.idToken,
+        issuer: session.issuer, clientId: session.clientId,
+      };
+      const expiresAt = tokenExpiry(session.token, metadata);
+      if (expiresAt !== undefined && expiresAt <= Date.now()) throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng thử lại.');
+      const verified = await verifyToken(session.token, controller.signal);
+      signal?.throwIfAborted();
+      if (current !== generation.current) throw new DOMException('Cancelled', 'AbortError');
+      if (verified.status === 'anonymous') throw new Error(verified.message);
+      accept(session.token, metadata, verified);
+      navigate(verified.status === 'pending' ? '/setup' : safeReturnTo(session.returnTo), { replace: true });
+      return verified.status;
+    } catch (reason) {
+      if (current === generation.current && !signal?.aborted) {
+        setError(reason instanceof Error ? reason.message : 'Không kiểm tra được phiên đăng nhập.');
+      }
+      throw reason;
+    } finally {
+      window.clearTimeout(timeout);
+      signal?.removeEventListener('abort', abort);
+      if (current === generation.current) {
+        actionBusy.current = false;
+        setBusy(false);
+      }
+    }
+  }, [accept, config]);
+
   const signOut = useCallback(async () => {
     const metadata = metadataRef.current;
     const endpoint = safeIdentityUrl(config?.end_session_url);
@@ -400,8 +445,8 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
   const clearError = useCallback(() => setError(''), []);
   const value = useMemo<IdentityContextValue>(() => ({
     status, token, principal, config, health, error, busy, serverUrl, canConfigureServer, configureServer,
-    signIn, signOut, applyDeveloperToken, retry, clearError,
-  }), [status, token, principal, config, health, error, busy, serverUrl, canConfigureServer, configureServer, signIn, signOut, applyDeveloperToken, retry, clearError]);
+    signIn, signOut, acceptEmbeddedSession, applyDeveloperToken, retry, clearError,
+  }), [status, token, principal, config, health, error, busy, serverUrl, canConfigureServer, configureServer, signIn, signOut, acceptEmbeddedSession, applyDeveloperToken, retry, clearError]);
   return <IdentityContext.Provider value={value}>{children}</IdentityContext.Provider>;
 }
 

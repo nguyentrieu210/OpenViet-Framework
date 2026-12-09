@@ -92,6 +92,12 @@ export interface HealthInfo {
   auth_mode?: 'oidc_jwks' | 'hs256_dev' | 'disabled';
 }
 
+export interface RauthyEmbeddedConfig {
+  version: '0.38';
+  base_url: string;
+  pow_worker_url: string;
+}
+
 export interface AuthConfig {
   auth_mode: 'oidc_jwks' | 'hs256_dev' | 'disabled' | string;
   oidc_pkce_enabled: boolean;
@@ -106,6 +112,7 @@ export interface AuthConfig {
   account_url?: string | null;
   end_session_url?: string | null;
   allow_developer_login?: boolean;
+  rauthy_embedded?: RauthyEmbeddedConfig | null;
 }
 
 export interface PrincipalInfo {
