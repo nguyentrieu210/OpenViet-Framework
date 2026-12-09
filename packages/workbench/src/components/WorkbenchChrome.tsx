@@ -57,13 +57,14 @@ interface ChromeProps {
   sessionLabel: string;
   authenticated: boolean;
   onSession: () => void;
+  onOpenApps?: () => void;
   onPalette: () => void;
   onReset: () => void;
 }
 
 export function WorkbenchHeader({
   brandName, brandSubtitle, mode, preferences, onThemeChange, mobileNavOpen, onToggleMobile,
-  sessionLabel, authenticated, onSession, onPalette, onReset,
+  sessionLabel, authenticated, onSession, onOpenApps, onPalette, onReset,
 }: ChromeProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
@@ -90,7 +91,9 @@ export function WorkbenchHeader({
           aria-expanded={mobileNavOpen} aria-controls="workbench-nav" onClick={onToggleMobile}>
           <IconMenuUnfold aria-hidden="true" />
         </button>
-        <span className="wb-brand-mark" aria-hidden="true"><IconApps /></span>
+        {onOpenApps ? (
+          <button type="button" className="wb-icon-btn" aria-label="Ứng dụng của tôi" title="Ứng dụng của tôi" onClick={onOpenApps}><IconApps aria-hidden="true" /></button>
+        ) : <span className="wb-brand-mark" aria-hidden="true"><IconApps /></span>}
         <strong className="brand" title={brandName}>{brandName}</strong>
         <span className="brand-meta" title={brandSubtitle}>{mode === 'studio' ? 'Developer Studio' : 'Business Workbench'}</span>
       </div>

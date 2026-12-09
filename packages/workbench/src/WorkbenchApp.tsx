@@ -58,6 +58,13 @@ export interface WorkbenchModuleExtension {
   component: React.FunctionComponent<IDockviewPanelProps<any>>;
 }
 
+export interface ManagedWorkbenchSession {
+  token: string;
+  principal: PrincipalInfo;
+  config: AuthConfig | null;
+  health: HealthInfo | null;
+}
+
 export interface WorkbenchAppProps {
   brandName?: string;
   brandSubtitle?: string;
@@ -65,6 +72,13 @@ export interface WorkbenchAppProps {
   overviewSubtitle?: string;
   apiBaseUrl?: string;
   extensions?: WorkbenchModuleExtension[];
+  /** Supplied by ApplicationShell after server-side identity verification. */
+  managedSession?: ManagedWorkbenchSession;
+  onOpenApps?: () => void;
+  onOpenAccount?: () => void;
+  entryMode?: WorkbenchMode;
+  initialAppId?: string;
+  active?: boolean;
 }
 
 const WORKSPACE_ID = 'default';
@@ -85,15 +99,25 @@ export function WorkbenchApp({
   overviewSubtitle = 'Nền tảng ứng dụng điều khiển bằng metadata (Rust / Axum + Cedar + PostgreSQL RLS + React / Dockview). Mọi phân hệ, DocType, danh sách và biểu mẫu được nạp động từ máy chủ.',
   apiBaseUrl,
   extensions = [],
+  managedSession,
+  onOpenApps,
+  onOpenAccount,
+  entryMode,
+  initialAppId,
+  active = true,
 }: WorkbenchAppProps) {
   installApiBaseUrlInterceptor(apiBaseUrl);
 
   const dockRef = useRef<DockviewApi | null>(null);
+  const [dockReady, setDockReady] = useState(false);
+  const isManaged = Boolean(managedSession);
   const [baseApps, setBaseApps] = useState<AppManifest[]>([]);
   const [baseDoctypes, setBaseDoctypes] = useState<RegisteredDocType[]>([]);
   const [customDoctypes, setCustomDoctypes] = useState<RegisteredDocType[]>([]);
-  const [health, setHealth] = useState<HealthInfo | null>(null);
-  const [authConfig, setAuthConfig] = useState<AuthConfig | null>(null);
+  const [loadedHealth, setHealth] = useState<HealthInfo | null>(null);
+  const health = managedSession?.health ?? loadedHealth;
+  const [loadedAuthConfig, setAuthConfig] = useState<AuthConfig | null>(null);
+  const authConfig = managedSession?.config ?? loadedAuthConfig;
   const [currentApiBase, setCurrentApiBase] = useState<string>(() => getApiBaseUrl());
   const [bootError, setBootError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -106,8 +130,10 @@ export function WorkbenchApp({
     });
   }, []);
 
-  const [authToken, setAuthToken] = useState<string>(() => readStoredToken());
-  const [principal, setPrincipal] = useState<PrincipalInfo | null>(null);
+  const [standaloneToken, setAuthToken] = useState<string>(() => readStoredToken());
+  const authToken = managedSession ? managedSession.token : standaloneToken;
+  const [standalonePrincipal, setPrincipal] = useState<PrincipalInfo | null>(null);
+  const principal = managedSession ? managedSession.principal : standalonePrincipal;
   const [permissions, setPermissions] = useState<DocTypePermissionRule[]>([]);
   const [authError, setAuthError] = useState('');
   const layoutUserId = principal ? `${principal.tenant_id}:${principal.user_id}` : 'anonymous';
@@ -121,7 +147,11 @@ export function WorkbenchApp({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sessionOpen, setSessionOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [preferences, setPreferences] = useState(() => readPreferences(brandName));
+  const [preferences, setPreferences] = useState(() => ({ ...readPreferences(brandName), ...(entryMode ? { mode: entryMode } : {}) }));
+  const openSession = useCallback(() => {
+    if (isManaged && onOpenAccount) onOpenAccount();
+    else setSessionOpen(true);
+  }, [isManaged, onOpenAccount]);
   const canUseStudio = Boolean(principal?.roles.includes('admin') || health?.documents_enabled === false);
   const mode: WorkbenchMode = preferences.mode === 'studio' && canUseStudio ? 'studio' : 'business';
   const setMode = useCallback((next: WorkbenchMode) => setPreferences((prev) => ({ ...prev, mode: next })), []);
@@ -131,10 +161,15 @@ export function WorkbenchApp({
   const closeMobile = useCallback(() => setMobileNavOpen(false), []);
 
   useEffect(() => {
+    if (entryMode) setMode(entryMode);
+  }, [entryMode, setMode]);
+
+  useEffect(() => {
     savePreferences(brandName, preferences);
   }, [brandName, preferences]);
 
   useEffect(() => {
+    if (!active) return;
     const body = document.body;
     const previous = body.getAttribute('arco-theme');
     body.setAttribute('arco-theme', preferences.theme === 'dark' ? 'dark' : 'light');
@@ -142,7 +177,7 @@ export function WorkbenchApp({
       if (previous === null) body.removeAttribute('arco-theme');
       else body.setAttribute('arco-theme', previous);
     };
-  }, [preferences.theme]);
+  }, [preferences.theme, active]);
 
   const knownComponents = useMemo(() => {
     const ids = new Set([
@@ -254,6 +289,11 @@ export function WorkbenchApp({
       setAuthError('');
       return;
     }
+    if (isManaged) {
+      void refreshCustomDocTypes();
+      void refreshPermissions();
+      return;
+    }
     const controller = new AbortController();
     fetch('/api/auth/me', {
       signal: controller.signal,
@@ -281,7 +321,7 @@ export function WorkbenchApp({
         }
       });
     return () => controller.abort();
-  }, [health?.documents_enabled, authToken, refreshCustomDocTypes, refreshPermissions]);
+  }, [health?.documents_enabled, authToken, isManaged, refreshCustomDocTypes, refreshPermissions]);
 
   // Authenticated tenant-scoped SSE realtime stream (Bearer token in header, never in URL)
   useEffect(() => {
@@ -464,11 +504,11 @@ export function WorkbenchApp({
         setBaseDoctypes(doctypesData);
         setAuthConfig(cfgData);
         setLoading(false);
-        if (cfgData?.oidc_pkce_enabled) {
+        if (!isManaged && cfgData?.oidc_pkce_enabled) {
           void completeOidcPkceCallback(cfgData)
             .then((token) => {
               if (token) {
-                applyToken(token);
+                applyToken(token.token);
               }
             })
             .catch((err) => {
@@ -485,7 +525,7 @@ export function WorkbenchApp({
         }
       });
     return () => controller.abort();
-  }, [applyToken, currentApiBase]);
+  }, [applyToken, currentApiBase, isManaged]);
 
   const apps = useMemo<AppManifest[]>(() => {
     if (customDoctypes.length === 0) return baseApps;
@@ -613,11 +653,18 @@ export function WorkbenchApp({
     });
     reg.register({
       id: 'workbench:session',
-      title: 'Phiên xác thực (Bearer JWT)',
-      subtitle: 'Đăng nhập hoặc thay đổi token để dùng Document Engine',
+      title: isManaged ? 'Tài khoản của tôi' : 'Phiên xác thực (Bearer JWT)',
+      subtitle: isManaged ? 'Thông tin tài khoản và không gian làm việc' : 'Đăng nhập hoặc thay đổi token để dùng Document Engine',
       group: 'Workbench',
       keywords: ['auth', 'jwt', 'token', 'login', 'session', 'dang nhap'],
-      run: () => setSessionOpen(true),
+      run: openSession,
+    });
+    if (onOpenApps) reg.register({
+      id: 'application:apps',
+      title: 'Ứng dụng của tôi',
+      group: 'Điều hướng',
+      keywords: ['apps', 'launcher', 'home', 'ung dung'],
+      run: onOpenApps,
     });
     reg.register({
       id: 'workbench:reset-layout',
@@ -644,10 +691,14 @@ export function WorkbenchApp({
     openReports,
     openWorkflowDesigner,
     resetLayout,
+    isManaged,
+    openSession,
+    onOpenApps,
   ]);
 
-  // Global Ctrl+K / Cmd+K shortcut for command palette
+  // A retained, hidden Workbench must not intercept the public/account page keyboard.
   useEffect(() => {
+    if (!active) { setPaletteOpen(false); setSessionOpen(false); return; }
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -656,10 +707,11 @@ export function WorkbenchApp({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [active]);
 
   // Keep page <title> synchronized with active tab
   useEffect(() => {
+    if (!active) return;
     if (!activePanelId || activePanelId === 'overview') {
       document.title = `Tổng quan | ${brandName}`;
       return;
@@ -706,7 +758,7 @@ export function WorkbenchApp({
       const found = metadata.getDocType(parts[1], parts[2]);
       document.title = `${found?.label ?? parts[2]} | ${brandName}`;
     }
-  }, [activePanelId, brandName, extensions, metadata]);
+  }, [active, activePanelId, brandName, extensions, metadata]);
 
   const disposablesRef = useRef<Array<{ dispose: () => void }>>([]);
 
@@ -723,6 +775,7 @@ export function WorkbenchApp({
     (event: DockviewReadyEvent) => {
       const dock = event.api;
       dockRef.current = dock;
+      setDockReady(true);
 
       let restored = false;
       const saved = loadPersistedLayout(WORKSPACE_ID, layoutUserIdRef.current, knownComponents);
@@ -769,6 +822,18 @@ export function WorkbenchApp({
     [knownComponents]
   );
 
+  const entryAppRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!initialAppId) { entryAppRef.current = undefined; return; }
+    if (!active || !dockReady || loading || entryAppRef.current === initialAppId) return;
+    const app = apps.find((item) => item.id === initialAppId);
+    if (!app) return;
+    entryAppRef.current = initialAppId;
+    setSidebarQuery(app.label);
+    const first = metadata.getDocTypesByApp(app.id).find((doc) => !doc.is_child);
+    if (first) openDocType(first);
+  }, [active, initialAppId, dockReady, loading, apps, metadata, openDocType]);
+
   const filteredApps = useMemo(() => {
     const needle = normalizeSearchText(sidebarQuery);
     return apps
@@ -802,7 +867,7 @@ export function WorkbenchApp({
       realtimeConnected,
       lastRealtimeEvent,
       openPalette: () => setPaletteOpen(true),
-      openSessionDialog: () => setSessionOpen(true),
+      openSessionDialog: openSession,
       refreshCustomDocTypes,
       refreshPermissions,
     }),
@@ -822,6 +887,7 @@ export function WorkbenchApp({
       lastRealtimeEvent,
       refreshCustomDocTypes,
       refreshPermissions,
+      openSession,
     ]
   );
 
@@ -842,7 +908,8 @@ export function WorkbenchApp({
           onToggleMobile={() => setMobileNavOpen((prev) => !prev)}
           sessionLabel={principal ? principal.user_id + ' (' + principal.roles[0] + ')' : health?.documents_enabled ? 'Đăng nhập' : 'Phiên làm việc'}
           authenticated={Boolean(principal)}
-          onSession={() => setSessionOpen(true)}
+          onSession={openSession}
+          onOpenApps={onOpenApps}
           onPalette={() => setPaletteOpen(true)}
           onReset={() => commands.execute('workbench:reset-layout')}
         />
@@ -899,7 +966,7 @@ export function WorkbenchApp({
           studioMode={mode === 'studio'}
         />
 
-        <SessionDialog
+        {!isManaged && <SessionDialog
           open={sessionOpen}
           onClose={() => setSessionOpen(false)}
           documentsEnabled={Boolean(health?.documents_enabled)}
@@ -921,7 +988,7 @@ export function WorkbenchApp({
             setBootError('');
             setLoading(true);
           }}
-        />
+        />}
       </div>
     </WorkbenchContext.Provider>
   );

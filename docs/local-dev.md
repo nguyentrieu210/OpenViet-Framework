@@ -25,7 +25,7 @@ cargo run -p ovf-engine --bin ovf-cli -- mint-token \
 cargo run -p ovf-server
 ```
 
-Paste the minted Bearer JWT into the Workbench **"Đăng nhập JWT"** dialog (stored in `sessionStorage`).
+Open `/login` and use the development-token form to validate the minted Bearer JWT. This form is available only when the API reports explicit development mode with HS256 authentication. The verified session leads to the application launcher before the Workbench.
 
 ## 3. PostgreSQL 17 with Row-Level Security
 
@@ -60,9 +60,12 @@ Set the OIDC provider JWKS URL, issuer, and audience to enable asymmetric RS256 
 
 ```sh
 export OVF_OIDC_JWKS_URL="https://auth.example.com/auth/v1/oidc/certs"
-export OVF_OIDC_ISSUER="https://auth.example.com/auth/v1"
+export OVF_OIDC_ISSUER="https://auth.example.com/auth/v1/"
 export OVF_OIDC_AUDIENCE="ovf-api"
 export DATABASE_URL="postgres://ovf_app:<password>@127.0.0.1:55432/openviet_framework"
 
 cargo run -p ovf-server
 ```
+
+
+For browser login, signup, recovery and account pages, also configure the public OIDC client endpoints described in [Identity and application entry](identity.md). JWKS settings alone enable API verification but do not configure a browser sign-in flow.

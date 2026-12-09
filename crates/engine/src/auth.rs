@@ -139,7 +139,12 @@ struct JwtClaims {
     iss: String,
     aud: AudienceClaim,
     sub: String,
-    tenant_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tenant_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    custom: Option<CustomIdentityClaims>,
+    #[serde(default, rename = "typ", skip_serializing_if = "Option::is_none")]
+    token_type: Option<String>,
     #[serde(default)]
     roles: Vec<String>,
     /// Rauthy and many OIDC providers emit role memberships under `groups`.
@@ -152,41 +157,90 @@ struct JwtClaims {
     exp: i64,
 }
 
-fn validate_claims(claims: JwtClaims, expected_issuer: &str, expected_audience: &str) -> Result<Principal> {
+/// Rauthy maps administrator-managed custom attributes under `custom`.
+#[derive(Debug, Serialize, Deserialize)]
+struct CustomIdentityClaims {
+    #[serde(default)]
+    tenant_id: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClaimMode {
+    Development,
+    Oidc,
+}
+
+fn validate_claims(
+    claims: JwtClaims,
+    expected_issuer: &str,
+    expected_audience: &str,
+    mode: ClaimMode,
+) -> Result<Principal> {
     if claims.iss != expected_issuer || !claims.aud.contains(expected_audience) {
         return Err(EngineError::Unauthorized(
             "JWT issuer or audience mismatch".into(),
         ));
     }
     let now = Utc::now().timestamp();
-    if claims.exp + CLOCK_SKEW_SECS <= now {
+    if claims.exp.saturating_add(CLOCK_SKEW_SECS) <= now {
         return Err(EngineError::Unauthorized("JWT expired".into()));
     }
     if let Some(nbf) = claims.nbf {
-        if nbf - CLOCK_SKEW_SECS > now {
+        if nbf.saturating_sub(CLOCK_SKEW_SECS) > now {
             return Err(EngineError::Unauthorized("JWT not yet valid".into()));
         }
     }
-    let tenant_id = Uuid::parse_str(&claims.tenant_id)
-        .map_err(|_| EngineError::Unauthorized("invalid tenant_id claim".into()))?;
+    let subject = claims.sub.trim();
+    if subject.is_empty() || subject.chars().count() > 200 {
+        return Err(EngineError::Unauthorized("invalid subject claim".into()));
+    }
+    // Rauthy labels ID tokens as `Id`. They are never API bearer credentials.
+    // Other OIDC providers may omit this nonstandard payload claim.
+    if mode == ClaimMode::Oidc
+        && claims.token_type.as_deref().is_some_and(|kind| kind != "Bearer")
+    {
+        return Err(EngineError::Unauthorized("OIDC access token required".into()));
+    }
+
+    let nested_tenant = if mode == ClaimMode::Oidc {
+        claims.custom.and_then(|custom| custom.tenant_id)
+    } else {
+        None
+    };
+    let parse_tenant = |value: &str| {
+        Uuid::parse_str(value)
+            .map_err(|_| EngineError::Unauthorized("invalid tenant_id claim".into()))
+    };
+    let root_tenant = claims.tenant_id.as_deref().map(parse_tenant).transpose()?;
+    let nested_tenant = nested_tenant.as_deref().map(parse_tenant).transpose()?;
+    if let (Some(root), Some(nested)) = (root_tenant, nested_tenant) {
+        if root != nested {
+            return Err(EngineError::Unauthorized("ambiguous tenant_id claims".into()));
+        }
+    }
+    let tenant_id = root_tenant.or(nested_tenant).ok_or_else(|| {
+        if mode == ClaimMode::Oidc {
+            EngineError::IdentityAccessPending
+        } else {
+            EngineError::Unauthorized("missing tenant_id claim".into())
+        }
+    })?;
 
     let using_explicit_roles = !claims.roles.is_empty();
-    let raw_roles = if using_explicit_roles {
-        claims.roles
-    } else {
-        claims.groups
-    };
-
+    let raw_roles = if using_explicit_roles { claims.roles } else { claims.groups };
     let mut parsed_roles = Vec::with_capacity(raw_roles.len());
     for raw_role in &raw_roles {
         if let Some(role) = Role::parse(raw_role) {
             parsed_roles.push(role);
-        } else if using_explicit_roles {
-            // Strict rejection for explicit `roles` claims; ignore unrelated OIDC groups when falling back to `groups`.
+        } else if mode == ClaimMode::Development && using_explicit_roles {
+            // Preserve strict dev tokens. OIDC roles may include unrelated IdP roles;
+            // none of those grant OpenViet capabilities (including `rauthy_admin`).
             return Err(EngineError::Unauthorized(format!("unknown role: {raw_role}")));
         }
     }
-
+    if mode == ClaimMode::Oidc && parsed_roles.is_empty() {
+        return Err(EngineError::IdentityAccessPending);
+    }
     Principal::from_verified(tenant_id, claims.sub, parsed_roles)
 }
 
@@ -235,7 +289,9 @@ impl Hs256JwtVerifier {
             iss: self.issuer.clone(),
             aud: AudienceClaim::Single(self.audience.clone()),
             sub: principal.user_id().to_string(),
-            tenant_id: principal.tenant_id().to_string(),
+            tenant_id: Some(principal.tenant_id().to_string()),
+            custom: None,
+            token_type: None,
             roles: principal
                 .role_names()
                 .into_iter()
@@ -303,7 +359,7 @@ impl TokenVerifier for Hs256JwtVerifier {
         let claims: JwtClaims = serde_json::from_slice(&claims_bytes)
             .map_err(|_| EngineError::Unauthorized("invalid JWT claims".into()))?;
 
-        validate_claims(claims, &self.issuer, &self.audience)
+        validate_claims(claims, &self.issuer, &self.audience, ClaimMode::Development)
     }
 }
 
@@ -552,7 +608,7 @@ impl TokenVerifier for OidcJwksVerifier {
         let claims: JwtClaims = serde_json::from_slice(&claims_bytes)
             .map_err(|_| EngineError::Unauthorized("invalid JWT claims".into()))?;
 
-        validate_claims(claims, &self.issuer, &self.audience)
+        validate_claims(claims, &self.issuer, &self.audience, ClaimMode::Oidc)
     }
 }
 
@@ -675,4 +731,122 @@ mod tests {
         parts[1] = &forged_claims;
         assert!(verifier.verify_bearer(&parts.join(".")).await.is_err());
     }
+
+    #[tokio::test]
+    async fn oidc_custom_tenant_and_pending_access_preserve_security_boundaries() {
+        let private_key = RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+        let public_key = RsaPublicKey::from(&private_key);
+        let jwks = json!({"keys": [{
+            "kty": "RSA", "kid": "identity-test", "use": "sig", "alg": "RS256",
+            "n": URL_SAFE_NO_PAD.encode(public_key.n().to_bytes_be()),
+            "e": URL_SAFE_NO_PAD.encode(public_key.e().to_bytes_be())
+        }]}).to_string();
+        let verifier = OidcJwksVerifier::from_jwks_json(
+            &jwks, "https://id.example.test/auth/v1", "ovf-api",
+        ).unwrap();
+        let key = SigningKey::<Sha256>::new(private_key);
+        let header = URL_SAFE_NO_PAD.encode(
+            serde_json::to_vec(&json!({"alg": "RS256", "kid": "identity-test"})).unwrap(),
+        );
+        let sign = |claims: &serde_json::Value| {
+            let body = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap());
+            let input = format!("{header}.{body}");
+            let signature = key.sign(input.as_bytes());
+            format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature.to_bytes()))
+        };
+        let tenant = Uuid::new_v4();
+        let now = Utc::now().timestamp();
+        let claims = json!({
+            "iss": "https://id.example.test/auth/v1", "aud": "ovf-api", "sub": "new-user",
+            "typ": "Bearer", "exp": now + 300,
+            "custom": {"tenant_id": tenant.to_string()},
+            "roles": ["editor", "rauthy_admin", "unrelated-role"]
+        });
+        let principal = verifier.verify_bearer(&sign(&claims)).await.unwrap();
+        assert_eq!(principal.tenant_id(), tenant);
+        assert_eq!(principal.role_names(), vec!["editor"]);
+
+        let mut identical = claims.clone();
+        identical["tenant_id"] = json!(tenant.to_string());
+        assert_eq!(verifier.verify_bearer(&sign(&identical)).await.unwrap(), principal);
+
+        let mut no_tenant = claims.clone();
+        no_tenant.as_object_mut().unwrap().remove("custom");
+        let mut no_roles = claims.clone();
+        no_roles["roles"] = json!(["rauthy_admin"]);
+        // An explicit unrelated role must not fall back to a more privileged group.
+        no_roles["groups"] = json!(["admin"]);
+        let mut empty_roles = claims.clone();
+        empty_roles["roles"] = json!([]);
+        for pending in [&no_tenant, &no_roles, &empty_roles] {
+            assert!(matches!(
+                verifier.verify_bearer(&sign(pending)).await,
+                Err(EngineError::IdentityAccessPending)
+            ));
+        }
+
+        let mut groups_only = claims.clone();
+        groups_only.as_object_mut().unwrap().remove("roles");
+        groups_only["groups"] = json!(["viewer", "rauthy_admin"]);
+        assert_eq!(verifier.verify_bearer(&sign(&groups_only)).await.unwrap().role_names(), vec!["viewer"]);
+
+        let mut invalids = Vec::new();
+        for (field, value) in [
+            ("tenant_id", json!(Uuid::new_v4().to_string())),
+            ("tenant_id", json!("not-a-uuid")),
+            ("iss", json!("https://untrusted.example.test")),
+            ("aud", json!("another-app")),
+            ("exp", json!(now - 60)),
+            ("nbf", json!(now + 60)),
+            ("sub", json!("  ")),
+            ("typ", json!("Id")),
+        ] {
+            let mut invalid = claims.clone();
+            invalid[field] = value;
+            invalids.push(invalid);
+        }
+        // Missing workspace claims must never hide invalid issuer, expiry, or subject.
+        for (field, value) in [
+            ("iss", json!("https://untrusted.example.test")),
+            ("aud", json!("another-app")),
+            ("exp", json!(now - 60)),
+            ("sub", json!("")),
+        ] {
+            let mut invalid = no_tenant.clone();
+            invalid[field] = value;
+            invalids.push(invalid);
+        }
+        for invalid in invalids {
+            assert!(matches!(
+                verifier.verify_bearer(&sign(&invalid)).await,
+                Err(EngineError::Unauthorized(_))
+            ), "{invalid}");
+        }
+        // No verified signature => no access-pending response.
+        let signed = sign(&claims);
+        let mut parts: Vec<_> = signed.split('.').collect();
+        let forged = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&no_tenant).unwrap());
+        parts[1] = &forged;
+        assert!(matches!(verifier.verify_bearer(&parts.join(".")).await, Err(EngineError::Unauthorized(_))));
+    }
+
+    #[test]
+    fn development_claims_stay_strict_and_do_not_use_custom_tenant() {
+        let base = json!({
+            "iss": DEFAULT_ISSUER, "aud": DEFAULT_AUDIENCE, "sub": "dev-user",
+            "exp": Utc::now().timestamp() + 300,
+            "tenant_id": Uuid::new_v4().to_string(), "roles": ["editor", "typo"]
+        });
+        let verify = |value| validate_claims(
+            serde_json::from_value(value).unwrap(), DEFAULT_ISSUER, DEFAULT_AUDIENCE,
+            ClaimMode::Development,
+        );
+        assert!(matches!(verify(base.clone()), Err(EngineError::Unauthorized(_))));
+        let mut nested = base;
+        nested["custom"] = json!({"tenant_id": nested["tenant_id"]});
+        nested["roles"] = json!(["admin"]);
+        nested.as_object_mut().unwrap().remove("tenant_id");
+        assert!(matches!(verify(nested), Err(EngineError::Unauthorized(_))));
+    }
+
 }

@@ -30,3 +30,8 @@ OVF_STAGING_URL=http://127.0.0.1:8088 node ../../scripts/staging-uat.mjs
 
 - **Database toàn cục (`pg_dump` / `pg_restore` + SHA-256)**: xem [operations.md](../../docs/operations.md).
 - **Snapshot từng tenant qua UI/API (`v1.2.0`)**: mở Workbench → **Quản trị nền tảng → Sao lưu & Khôi phục** hoặc gọi `POST /api/admin/backups` và `POST /api/admin/backups/{id}/restore`.
+
+
+## Public login, signup and recovery
+
+See [Identity and application entry](../../docs/identity.md). Both production Compose files now pass the public OIDC browser client and optional self-service URLs from `.env` into the API. Configure an exact `/auth/callback` redirect, RS256 access tokens and administrator-assigned tenant/role claims. Leave self-service URLs empty when those provider capabilities are disabled. A newly registered identity does not receive company access automatically.

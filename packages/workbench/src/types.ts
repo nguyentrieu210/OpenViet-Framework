@@ -100,6 +100,12 @@ export interface AuthConfig {
   authorize_url?: string | null;
   token_url?: string | null;
   scopes?: string;
+  provider_name?: string;
+  registration_url?: string | null;
+  password_reset_url?: string | null;
+  account_url?: string | null;
+  end_session_url?: string | null;
+  allow_developer_login?: boolean;
 }
 
 export interface PrincipalInfo {

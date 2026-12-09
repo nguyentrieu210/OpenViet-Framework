@@ -1,6 +1,6 @@
 import React from 'react';
-import { WorkbenchApp } from '@openviet-framework/workbench';
+import { ApplicationShell } from '@openviet-framework/workbench';
 
 export function App() {
-  return <WorkbenchApp />;
+  return <ApplicationShell />;
 }

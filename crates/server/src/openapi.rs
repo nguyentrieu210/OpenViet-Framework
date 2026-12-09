@@ -102,7 +102,15 @@ fn add_metadata_paths(paths: &mut Map<String, Value>) {
     );
     paths.insert(
         "/api/auth/me".into(),
-        json!({ "get": op("Inspect verified JWT Principal", true, "200", "OK") }),
+        json!({ "get": {
+            "summary": "Inspect verified JWT Principal",
+            "security": [{ "bearerAuth": [] }],
+            "responses": {
+                "200": { "description": "Verified tenant and user roles" },
+                "401": { "description": "Missing, invalid or expired access token" },
+                "403": { "description": "Verified OIDC identity without assigned workspace access; error=identity_access_pending" }
+            }
+        } }),
     );
 }
 
@@ -201,7 +209,7 @@ fn add_document_and_workflow_paths(paths: &mut Map<String, Value>) {
 fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
     paths.insert(
         "/api/auth/config".into(),
-        json!({ "get": op("Discover public OIDC PKCE / authentication configuration", false, "200", "OK") }),
+        json!({ "get": op("Discover public OIDC PKCE configuration and identity self-service capabilities", false, "200", "OK") }),
     );
     paths.insert(
         "/api/admin/blobs/reconcile".into(),

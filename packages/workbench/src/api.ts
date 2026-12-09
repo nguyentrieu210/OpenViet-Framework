@@ -65,10 +65,18 @@ export function installApiBaseUrlInterceptor(initialBaseUrl?: string): void {
   }
   const originalFetch = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
-    if (typeof input === 'string' && input.startsWith('/api/')) {
-      return originalFetch(apiUrl(input), init);
-    }
-    return originalFetch(input, init);
+    const isApi = typeof input === 'string' && input.startsWith('/api/');
+    return originalFetch(isApi ? apiUrl(input as string) : input, init).then((response) => {
+      if (isApi && response.status === 401) {
+        const authorization = new Headers(init?.headers).get('Authorization');
+        if (authorization?.startsWith('Bearer ')) {
+          window.dispatchEvent(new CustomEvent('ovf:unauthorized', {
+            detail: { token: authorization.slice(7) },
+          }));
+        }
+      }
+      return response;
+    });
   };
   interceptorInstalled = true;
 }

@@ -1,0 +1,125 @@
+# Identity and application entry
+
+OpenViet separates the public entry screens from the Workbench. Login uses an OIDC authorization-code flow with S256 PKCE. Registration, passwords, passkeys, email verification, recovery and upstream Google sign-in stay with the identity provider. The framework owns tenant isolation and business authorization.
+
+## Public configuration
+
+The API exposes public capabilities at `GET /api/auth/config`. Both production Compose files pass the following environment variables through to the API:
+
+| Variable | Purpose |
+| --- | --- |
+| `OVF_OIDC_JWKS_URL` | Signature verification keys used by the API |
+| `OVF_OIDC_ISSUER` | Exact expected token issuer |
+| `OVF_OIDC_AUDIENCE` | Expected access-token audience |
+| `OVF_OIDC_CLIENT_ID` | Public browser client ID; never a client secret |
+| `OVF_OIDC_AUTHORIZE_URL` | Browser authorization endpoint |
+| `OVF_OIDC_TOKEN_URL` | Code-exchange endpoint with permitted frontend origin |
+| `OVF_OIDC_SCOPES` | Requested scopes; default `openid profile email` |
+| `OVF_IDENTITY_PROVIDER_NAME` | Display name, default `OpenViet ID` |
+| `OVF_OIDC_REGISTRATION_URL` | Optional provider registration page |
+| `OVF_OIDC_PASSWORD_RESET_URL` | Optional provider recovery page |
+| `OVF_OIDC_ACCOUNT_URL` | Optional provider account and security settings |
+| `OVF_OIDC_END_SESSION_URL` | Optional provider end-session endpoint |
+
+The response includes `provider_name`, `registration_url`, `password_reset_url`, `account_url`, `end_session_url`, and `allow_developer_login` alongside the original OIDC fields. An omitted optional URL is `null`. No email sender credentials, client secrets or signing secrets are returned.
+
+Browser endpoints must use HTTPS without embedded username/password, fragments, backslashes or control characters. Exact loopback HTTP endpoints are accepted only when `OVF_ENV=development`. A similarly named host such as `localhost.example.com` is not loopback. The API advertises `oidc_pkce_enabled=true` only when its actual authentication mode is `oidc_jwks` and client ID, issuer, authorization URL and token URL are all usable. Optional self-service URLs are unavailable until that condition is met.
+
+Manual JWT login is available only with `OVF_ENV=development` and the HS256 verifier. Setting `OVF_ALLOW_HS256_IN_PROD=1` for a staging API does not turn the developer-token form on in production mode.
+
+## Rauthy client setup
+
+Use a dedicated OpenViet Framework client on the chosen identity service. Do not repurpose the existing OpenVietGIS client or change GIS users, roles, attributes or databases.
+
+1. Create a **public** OIDC client, for example `ovf-web`. Enable `authorization_code` and S256 PKCE. The browser must not contain a client secret.
+2. Register the exact redirect URI `https://app.example.com/auth/callback`. Register the appropriate origin `https://app.example.com` for the browser token exchange. Development callback origins and ports must be registered separately; avoid wildcard redirects.
+3. Configure **RS256** access-token signing. Rauthy's default algorithm may differ; the Framework verifier currently supports RS256.
+4. Read the issuer, authorization, token, JWKS and end-session URLs from that provider's discovery document and configure the corresponding variables. Rauthy 0.38.0 returns an issuer with a trailing slash, for example `https://auth.example.com/auth/v1/`; copy the exact discovery value rather than normalizing it.
+5. Configure `OVF_OIDC_AUDIENCE` to match the actual access-token `aud`. Rauthy commonly uses the client ID as the audience, so an `ovf-web` client may need `OVF_OIDC_AUDIENCE=ovf-web`. Do not assume that naming the backend `ovf-api` changes the provider's tokens.
+6. Allow the required scopes. For a custom tenant scope named `ovf_access`, a typical request is `openid profile email groups ovf_access`.
+
+The API accepts the access token only. Rauthy ID tokens carry `typ=Id` and are rejected as API bearer credentials. The browser may retain the returned ID token solely as the provider's logout hint.
+
+### Tenant and role assignment
+
+Create an administrator-managed user attribute named `tenant_id`. Keep it noneditable by end users and map it into the **access token**, not only the ID token, through a custom scope allowed for this client. Assign a valid tenant UUID and one or more Framework roles to each authorized user.
+
+Accepted business claims are:
+
+```json
+{
+  "sub": "provider-user-id",
+  "custom": {
+    "tenant_id": "11111111-1111-4111-8111-111111111111"
+  },
+  "roles": ["viewer"]
+}
+```
+
+This is a claim-shape illustration, not a signed token or a predefined tenant. Provision real memberships in the identity provider.
+
+The framework also supports the existing root `tenant_id` claim. If root and nested tenant claims are both present, they must parse as the same UUID. Invalid or conflicting tenant claims are rejected.
+
+Only `viewer`, `editor`, `approver` and `admin` grant Framework capabilities. Unrelated OIDC roles are ignored; `rauthy_admin` never grants Framework administrator access. A nonempty `roles` claim takes precedence over `groups`, even if it contains only unrelated roles. When explicit roles are absent or empty, recognized `groups` can supply the business roles. Ensure these familiar role names are assigned for OpenViet deliberately; do not propagate another application's generic `admin` role into this client.
+
+Signing in proves identity. It does not create a company, give the user a default tenant, or grant administrator rights. A verified identity that has no assigned tenant or business role receives:
+
+```json
+{
+  "error": "identity_access_pending",
+  "message": "Identity verified; ask your administrator for workspace access."
+}
+```
+
+The status is `403`. No principal is created and protected document, report, attachment and administration endpoints remain inaccessible. Invalid signatures, issuer, audience, expiry, subject or ambiguous tenant claims receive `401` instead.
+
+The existing tenant user directory is a business profile/RBAC directory. Creating a directory record does not create a provider password, provision an OIDC account or update signed token claims. This release supports the single active tenant verified in the access token; it does not implement self-service company creation or a multi-company membership selector.
+
+## Registration, email and Google
+
+Set `OVF_OIDC_REGISTRATION_URL` only when self-registration is enabled at the provider. Current Rauthy uses `/auth/v1/users/register`; the relevant open-registration setting is `OPEN_USER_REG` (or the equivalent setting for the installed version). For invitation-only operation, leave the URL empty.
+
+Configure and verify the provider's email delivery before offering registration and recovery to real users. Registration completion, email validation and password-reset magic links are processed by Rauthy. OpenViet's email-verification page gives guidance and a route back to login; it never marks an address as verified merely because someone visits that route.
+
+Current Rauthy provides a recovery form at `/auth/v1/users/password_reset` and an account dashboard at `/auth/v1/account`. Verify that these paths exist on the installed version before setting the corresponding URLs. If a version only exposes recovery from its authorization screen, keep the separate recovery URL unset and use the provider's login flow.
+
+For Google sign-in, configure Google as an upstream provider in Rauthy. The Google OAuth credentials and Google-to-Rauthy callback belong to Rauthy; they are not stored in Framework frontend configuration. Rauthy's sign-in page displays enabled providers. A Google identity still needs deliberate tenant and business-role assignment before entering the Workbench.
+
+Do not enable open registration by modifying a production identity service as part of a frontend build. The site's owner chooses whether accounts are invitation-only or self-service.
+
+## Session lifecycle
+
+The fixed browser callback is `/auth/callback`. The browser binds it to a one-time PKCE transaction, checks state and transaction age, exchanges the code once, and validates the returned access token with `/api/auth/me`. Application return destinations are restricted to recognized same-site routes.
+
+Browser credentials are scoped to the current browser session. This release does not persist refresh tokens or perform background refresh. When the access token expires, the user returns to login. A still-valid provider session can make the next authorization quick without re-entering credentials.
+
+Local logout clears browser credentials and returns to the public entry experience. Provider logout is a separate capability. With Rauthy, an `id_token_hint` lets the provider identify the client and validate `post_logout_redirect_uri`; `client_id` alone is not a substitute. Register the exact post-logout target used by the frontend, for example `https://app.example.com/login`. Without an ID token hint, the provider can show its own logout confirmation and may return to its own account page.
+
+The API currently verifies JWTs offline against cached signing keys. Clearing the browser session or the provider session does not by itself make an already-issued access token fail cryptographic verification before its expiry. Use appropriately short access-token lifetimes. Back-channel logout, online revocation checks and immediate global token invalidation are not implemented in this change.
+
+## Deployment checks
+
+`deploy/prod/.env.example` contains public endpoint examples and intentionally empty optional self-service settings. Copy those settings into the deployment's protected environment configuration, configure the provider and restart the API through the normal deployment process.
+
+The existing optional `oidc` Compose profile is a legacy provider starter, not a complete configured production identity deployment. It does not provision a Framework client, SMTP, persistent identity storage or TLS by itself. This change passes Framework browser configuration through to the API; it does not upgrade or mutate an existing Rauthy service.
+
+Before enabling a real site, check:
+
+- The public config reports a usable OIDC client and only intended self-service capabilities.
+- Login returns through the registered callback and the API accepts the access token's issuer, audience, RS256 signature, tenant and role claims.
+- A new unassigned account reaches the pending-access state and cannot call protected APIs.
+- Assigned viewer and editor users retain their existing server-enforced permission boundaries.
+- Registration and recovery email arrive through the configured provider; verification links complete at the provider.
+- Logout clears the local session and the optional provider logout returns to an allowed destination.
+- Google sign-in appears only when configured at the provider.
+
+## Upstream references
+
+These references describe provider behavior; no upstream implementation was copied.
+
+- [Rauthy custom scopes and attributes](https://sebadob.github.io/rauthy/work/custom_scopes_attributes.html)
+- [Rauthy reference configuration](https://sebadob.github.io/rauthy/config/config.html)
+- [Rauthy first-start and email setup](https://sebadob.github.io/rauthy/getting_started/first_start.html)
+- [Rauthy session behavior](https://sebadob.github.io/rauthy/config/sessions.html)
+- [Rauthy RP-initiated logout implementation](https://github.com/sebadob/rauthy/blob/main/src/service/src/oidc/logout.rs)
+- [OIDC RP-initiated logout specification](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)

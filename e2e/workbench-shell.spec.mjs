@@ -1,28 +1,19 @@
 import { expect, test } from '@playwright/test';
+import { loginToWorkbench as login } from './helpers.mjs';
 
 const ADMIN_TOKEN = process.env.OVF_E2E_TOKEN || '';
 const GRID_TOKEN = process.env.OVF_E2E_GRID_TOKEN || '';
 const VIEWER_TOKEN = process.env.OVF_E2E_VIEWER_TOKEN || '';
-
-async function login(page, token) {
-  await page.locator('.session-pill').click();
-  const dialog = page.locator('dialog.session-dialog');
-  await dialog.locator('textarea').fill(token);
-  await dialog.getByRole('button', { name: 'Xác minh & Áp dụng' }).click();
-  await expect(page.locator('.session-pill')).toHaveClass(/is-authenticated/);
-  await dialog.getByRole('button', { name: 'Đóng (Esc)' }).click();
-}
 
 test.describe('Enterprise workbench shell', () => {
   test('business/studio, tabs, sidebar, themes and mobile navigation', async ({ page }) => {
     test.skip(!ADMIN_TOKEN, 'CI requires an admin token');
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto('/');
+    await login(page, ADMIN_TOKEN);
     const shell = page.locator('.ovf-workbench');
     await expect(shell).toHaveAttribute('data-mode', 'business');
     await expect(page.locator('#workbench-nav').getByRole('button', { name: /DocType Builder/ })).toHaveCount(0);
-    await login(page, ADMIN_TOKEN);
     if (process.env.OVF_QA_SCREENSHOTS) await page.screenshot({ path: process.env.OVF_QA_SCREENSHOTS + '/business-home.jpg', type: 'jpeg', quality: 75 });
 
     const nav = page.locator('#workbench-nav');
@@ -96,7 +87,6 @@ test.describe('Enterprise workbench shell', () => {
 
   test('viewer does not see Studio and page-level data grid filters and exports', async ({ page }) => {
     test.skip(!GRID_TOKEN || !VIEWER_TOKEN, 'CI requires isolated grid admin and viewer tokens');
-    await page.goto('/');
     await login(page, GRID_TOKEN);
     const nav = page.locator('#workbench-nav');
     await nav.getByRole('button', { name: 'Danh mục', exact: true }).click();

@@ -1,3 +1,5 @@
+export { ApplicationShell } from './ApplicationShell';
+export { IdentityProvider, useIdentity, type IdentityContextValue } from './identity/IdentityContext';
 export {
   apiUrl,
   getApiBaseUrl,
@@ -7,6 +9,7 @@ export {
 export {
   WorkbenchApp,
   type WorkbenchAppProps,
+  type ManagedWorkbenchSession,
   type WorkbenchModuleExtension,
 } from './WorkbenchApp';
 export {
