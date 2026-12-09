@@ -1,28 +1,20 @@
 import { expect, test } from '@playwright/test';
+import { loginToWorkbench } from './helpers.mjs';
 
 const ADMIN_TOKEN = process.env.OVF_E2E_TOKEN || '';
 
 test.describe('OpenViet-Framework Workbench E2E', () => {
-  test('boots metadata, authenticates via SessionDialog, runs CRUD and opens admin panels', async ({
+  test('authenticates through the entry page, runs CRUD and opens admin panels', async ({
     page,
   }) => {
     const pageErrors = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    await page.goto('/');
-    await expect(page.getByText('OpenVietFramework Workbench').first()).toBeVisible();
-    await expect(page.locator('#workbench-nav').getByRole('button', { name: /Danh mục/ })).toBeVisible();
-
-    // 1. Authenticate using the minted dev JWT in SessionDialog
+    // Authenticate through the shared entry before rendering business data.
     test.skip(!ADMIN_TOKEN, 'OVF_E2E_TOKEN must be provided by CI or caller');
-    await page.locator('.session-pill').click();
-    const dialog = page.locator('dialog.session-dialog');
-    await expect(dialog).toBeVisible();
-    await dialog.locator('textarea').fill(ADMIN_TOKEN);
-    await dialog.getByRole('button', { name: 'Xác minh & Áp dụng' }).click();
-    await expect(dialog.getByText('alice', { exact: true })).toBeVisible();
-    await dialog.getByRole('button', { name: 'Đóng (Esc)' }).click();
-    await expect(page.locator('.session-pill')).toContainText('alice (admin)');
+    await loginToWorkbench(page, ADMIN_TOKEN);
+    await expect(page.locator('#workbench-nav').getByRole('button', { name: /Danh mục/ })).toBeVisible();
+    await expect(page.locator('.session-pill')).toContainText('alice');
 
     // 2. Open Command Palette with Ctrl+K and navigate to Danh mục (Category)
     await page.keyboard.press('Control+k');

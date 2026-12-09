@@ -43,3 +43,10 @@ Tagged releases (`v*`) publish multi-stage images to GitHub Container Registry:
 
 - `ghcr.io/nguyentrieu210/openviet-framework-api:<tag>`
 - `ghcr.io/nguyentrieu210/openviet-framework-web:<tag>`
+
+
+## 5. Browser identity and self-service
+
+API token verification and browser login are configured separately. In addition to JWKS, issuer and audience, set the browser client ID, authorization URL and token URL in the API environment. The production Compose files pass these variables through. Optional registration, recovery, account and logout pages use explicit provider-owned URLs.
+
+Follow [Identity and application entry](identity.md) for exact variables, Rauthy RS256 and tenant-claim mapping, the fixed `/auth/callback` redirect, SMTP, Google federation, pending-access behavior and session limitations. The existing optional Rauthy profile does not configure a complete production identity service by itself. No production provider settings or user credentials are changed by building the frontend.

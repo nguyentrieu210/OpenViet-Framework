@@ -30,6 +30,27 @@ corepack pnpm dev
 
 API: http://127.0.0.1:8080 ; Web: http://127.0.0.1:5173. Vite proxies `/api`. See [Local development](docs/local-dev.md) for PostgreSQL RLS and OIDC setup, [Production deployment](docs/production-deploy.md) for Docker Compose (Postgres 17 + MinIO S3 + Valkey + Caddy + optional Rauthy OIDC), and [Operations & Backup/Restore](docs/operations.md) for production guardrails, backup/restore, and load testing.
 
+## User entry and shared identity
+
+The web client now starts at a public OpenViet entry page. `ApplicationShell` provides the account journey and mounts the existing `WorkbenchApp` only after the API verifies workspace access. Downstream suites can import `ApplicationShell` with the same brand and extension props; direct `WorkbenchApp` embedding remains supported, including metadata-only development previews. The standard protected entry does not grant an anonymous Workbench session.
+
+| Route | Behavior |
+| --- | --- |
+| `/` | Public home with login and registration entry points |
+| `/login` | Authorization-code login with S256 PKCE and a fixed callback |
+| `/signup` | Registration through the configured identity provider |
+| `/forgot-password`, `/verify-email` | Provider recovery and verification guidance |
+| `/auth/callback` | One-use code exchange and API identity verification |
+| `/setup` | Verified identity awaiting administrator-assigned workspace access |
+| `/apps` | Searchable catalog of applications registered by the server |
+| `/app`, `/studio` | Shared Workbench; Studio entry requires an administrator |
+| `/account` | Verified account/workspace details, provider account settings and logout |
+| `/portal` | Personal notifications from the existing tenant-scoped API |
+
+The launcher and account pages retain the mounted Workbench for the same verified user, preserving unsaved forms during in-app navigation. Signing out or changing user/tenant discards that mounted session. A developer-token form is available only when the server advertises development HS256 authentication.
+
+See [Identity setup](docs/identity.md) for Rauthy/OIDC client configuration, SMTP and Google provider setup, tenant claims, session behavior and the required deployment settings. Registration does not grant business data access. Optional identity actions clearly report when the provider is not configured; the frontend does not emulate password handling or email delivery. Company creation, multi-company membership selection, customer/vendor portal engines, Web Forms and Website Builder are outside this change.
+
 ## Architecture and specifications
 
 See [SPEC 001](specs/001-platform-architecture/spec.md), [SPEC 002](specs/002-rust-framework-core/spec.md), [SPEC 003](specs/003-doctype-document-engine/spec.md), [SPEC 004](specs/004-database-and-migrations/spec.md), [SPEC 005](specs/005-identity-and-permissions/spec.md), [SPEC 006](specs/006-universal-workbench/spec.md), [SPEC 007](specs/007-metadata-driven-ui/spec.md), [SPEC 008](specs/008-workflow-and-automation/spec.md), [SPEC 009](specs/009-reporting-and-printing/spec.md), [SPEC 018](specs/018-frappe-compatibility/spec.md), [SPEC 019](specs/019-plugin-sdk-and-marketplace/spec.md), [SPEC 020](specs/020-ai-and-mcp/spec.md), [SPEC 022](specs/022-app-registry/spec.md), [scope](specs/README.md), [AGENTS.md](AGENTS.md), and [upstream references](docs/upstream.md).

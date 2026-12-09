@@ -6,6 +6,8 @@ pub type Result<T> = std::result::Result<T, EngineError>;
 pub enum EngineError {
     #[error("unauthorized: {0}")]
     Unauthorized(String),
+    #[error("identity verified; workspace access is pending")]
+    IdentityAccessPending,
     #[error("access denied")]
     Denied,
     #[error("doctype not found: {app}.{doctype}")]

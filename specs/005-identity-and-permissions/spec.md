@@ -13,6 +13,22 @@ OpenVietFramework separates identity verification from business authorization. A
   - **Production OIDC (`OidcJwksVerifier`)**: verifies asymmetric RFC 7519 `RS256` (RSASSA-PKCS1-v1_5 + SHA-256) JWT signatures against an OIDC provider's JWKS endpoint (such as Rauthy `OVF_OIDC_JWKS_URL`), matching `kid`, caching parsed RSA public keys with TTL and rate-limited refresh on unknown `kid`, verifying `iss`, `aud` (string or array), `exp`, `nbf`, `sub`, `tenant_id`, and `roles` (or mapped `groups`).
   - **Development HS256 (`Hs256JwtVerifier`)**: validates `HS256` JWT signatures using constant-time comparison against `OVF_AUTH_SECRET` (minimum 32 bytes) when OIDC JWKS is not configured.
 - Missing, malformed, expired, not-yet-valid, or invalid tokens return `401 Unauthorized`.
+- OIDC business membership may be represented by a root `tenant_id` or Rauthy's administrator-managed `custom.tenant_id`. Both must be valid UUIDs; when both exist, they must identify the same tenant. An invalid or conflicting value is unauthorized.
+- OIDC role mapping accepts only `viewer`, `editor`, `approver`, and `admin`. Unrelated provider roles never grant capabilities; in particular `rauthy_admin` does not imply framework `admin`. Nonempty explicit `roles` take precedence over `groups`, including when all explicit roles are unrelated. Development HS256 claims remain strict.
+- A cryptographically verified OIDC identity with valid issuer, audience, lifetime and subject but without a tenant or recognized role receives `403` with stable code `identity_access_pending`. It does not produce a `Principal` or gain access to documents. Invalid signatures, identity claims and ID tokens must not be reported as pending membership.
+- API credentials are access tokens. A Rauthy payload `typ=Id` is rejected; an ID token may be retained by the browser only for provider logout, never sent as an API bearer token.
+
+## Browser identity experience
+
+- The public entry experience presents login, registration, password recovery, email-verification guidance and account management separately from the business Workbench. An unauthenticated visitor cannot open a business workspace through a client-side route.
+- Authentication uses a public OIDC client with authorization code and S256 PKCE. Passwords, passkeys, Google federation, registration, email delivery and recovery belong to the configured identity provider; the framework does not implement a second credential database.
+- `GET /api/auth/config` exposes only public capabilities: provider label, client ID, issuer, authorization/token endpoints, scopes, optional registration/recovery/account/end-session URLs, and whether development-token login is available. OIDC is usable only with an active OIDC verifier and complete valid browser configuration.
+- Public service URLs must be absolute HTTPS without embedded credentials or fragments. Loopback HTTP is permitted only in explicit development mode. Missing or unsafe optional URLs make the corresponding capability unavailable.
+- Manual JWT login is a developer capability enabled only in explicit development mode with the HS256 verifier. It is not presented in production.
+- The PKCE callback is bound to the initiating transaction and its exact redirect URI; expired, replayed or state-mismatched callbacks cannot create a session. Return destinations are limited to trusted application routes.
+- The browser validates the access token with the API before displaying assigned company and role data. Client-side token parsing is used only for session expiry, not authorization.
+- Self-registration creates an identity only. Workspace membership, business roles and tenant ownership remain administrator-controlled. The user cannot grant themselves a tenant or business role through signup, company selection or an arbitrary request field.
+- Session logout removes browser credentials and private workspace state. When configured, provider logout is offered through the provider's validated end-session endpoint; the browser never claims that clearing its own session revokes every outstanding JWT.
 
 ## Authorization (Cedar Policy)
 
