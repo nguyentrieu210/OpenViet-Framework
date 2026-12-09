@@ -98,7 +98,10 @@ pub async fn rate_limit_middleware(
     req: Request,
     next: Next,
 ) -> Response {
-    if limiter.max_per_minute == 0 || req.uri().path() == "/api/health" {
+    if limiter.max_per_minute == 0
+        || req.uri().path() == "/api/health"
+        || req.method() == axum::http::Method::OPTIONS
+    {
         return next.run(req).await;
     }
     if !limiter.check(bucket_key(&req)) {

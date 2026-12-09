@@ -387,6 +387,14 @@ impl DocumentService {
                 "backup snapshot checksum verification failed".into(),
             ));
         }
+        if snapshot
+            .payload
+            .get("tenant_id")
+            .and_then(Value::as_str)
+            .is_some_and(|tid| tid != tenant_id.to_string())
+        {
+            return Err(EngineError::Denied);
+        }
 
         let custom_doctypes: Vec<DocType> = snapshot
             .payload

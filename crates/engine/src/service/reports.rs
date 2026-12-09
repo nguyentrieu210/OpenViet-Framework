@@ -416,6 +416,27 @@ impl DocumentService {
         let (_custom_reg, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), &input.app, &input.doctype)
             .await?;
+        let perm_rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        let hidden = hidden_fields_for_actor(actor, &perm_rules)?;
+        if input.columns.iter().any(|c| hidden.contains(c.trim()))
+            || input
+                .group_by
+                .as_deref()
+                .is_some_and(|f| hidden.contains(f.trim()))
+            || input
+                .aggregate_field
+                .as_deref()
+                .is_some_and(|f| hidden.contains(f.trim()))
+        {
+            return Err(EngineError::Denied);
+        }
         input.app = registered.app;
         input.doctype = registered.metadata.name;
         self.store

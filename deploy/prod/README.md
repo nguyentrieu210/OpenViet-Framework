@@ -14,12 +14,17 @@ cp .env.example .env
 docker compose -f compose.ghcr.yaml --profile backup up -d
 ```
 
-## Kiểm tra trạng thái
+## Kiểm tra trạng thái & Nghiệm thu Staging (UAT)
 
 ```sh
 docker compose -f compose.ghcr.yaml ps
 curl -fsS http://127.0.0.1:8088/api/health
+
+# Chạy bộ nghiệm thu tự động (health, Desktop CORS, bảo mật fail-closed, tải song song)
+OVF_STAGING_URL=http://127.0.0.1:8088 node ../../scripts/staging-uat.mjs
 ```
+
+> **Kết nối Desktop Windows (Tauri 2)**: `ovf-server` (`v1.2.1+`) mặc định cho phép CORS từ `http://tauri.localhost` và `tauri://localhost`. Mở ứng dụng Desktop → bấm nút phiên đăng nhập góc trên phải → nhập URL máy chủ staging vào **API Server URL** → bấm **Kiểm tra kết nối** → **Lưu máy chủ** → đăng nhập OIDC/JWT.
 
 ## Sao lưu & Khôi phục thủ công
 

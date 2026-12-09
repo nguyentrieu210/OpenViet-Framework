@@ -39,6 +39,40 @@ export function SessionDialog({
   const apiUrlInputId = useId();
   const [draftToken, setDraftToken] = useState(currentToken);
   const [draftApiUrl, setDraftApiUrl] = useState(apiBaseUrl);
+  const [probeStatus, setProbeStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [probing, setProbing] = useState(false);
+
+  async function handleTestConnection() {
+    setProbing(true);
+    setProbeStatus(null);
+    const base = draftApiUrl.trim().replace(/\/+$/, '');
+    const target = base ? `${base}/api/health` : '/api/health';
+    try {
+      const res = await fetch(target);
+      const body = (await res.json()) as {
+        status?: string;
+        mode?: string;
+        storage_backend?: string;
+        auth_mode?: string;
+        platform?: string;
+      };
+      if (!res.ok) {
+        setProbeStatus({ ok: false, text: `HTTP ${res.status} từ ${target}` });
+      } else {
+        setProbeStatus({
+          ok: true,
+          text: `Kết nối OK (${body.platform ?? 'OVF'} · ${body.mode ?? 'dev'} · DB: ${body.storage_backend ?? 'unknown'} · Auth: ${body.auth_mode ?? 'unknown'})`,
+        });
+      }
+    } catch (err) {
+      setProbeStatus({
+        ok: false,
+        text: `Không kết nối được ${target}: ${String(err)}`,
+      });
+    } finally {
+      setProbing(false);
+    }
+  }
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -213,11 +247,26 @@ export function SessionDialog({
               <Button
                 htmlType="button"
                 size="small"
+                loading={probing}
+                onClick={() => void handleTestConnection()}
+              >
+                Kiểm tra kết nối
+              </Button>
+              <Button
+                htmlType="button"
+                size="small"
                 onClick={() => onChangeApiBaseUrl(draftApiUrl)}
               >
                 Lưu máy chủ
               </Button>
             </div>
+            {probeStatus && (
+              <Alert
+                type={probeStatus.ok ? 'success' : 'error'}
+                content={probeStatus.text}
+                style={{ marginTop: 8 }}
+              />
+            )}
           </div>
         )}
 

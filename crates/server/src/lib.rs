@@ -1,3 +1,4 @@
+pub mod cors;
 pub mod mcp;
 pub mod openapi;
 pub mod rate_limit;
@@ -1363,6 +1364,10 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
         .layer(axum::middleware::from_fn_with_state(
             limiter,
             rate_limit::rate_limit_middleware,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            cors::CorsConfig::from_env(),
+            cors::cors_middleware,
         ))
         .with_state(state)
 }

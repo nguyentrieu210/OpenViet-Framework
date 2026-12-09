@@ -1357,4 +1357,136 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::NO_CONTENT);
     }
+
+    #[tokio::test]
+    async fn v121_cors_desktop_preflight_and_saved_report_rbac() {
+        let (app, verifier) = authenticated_app();
+        let tenant = Uuid::new_v4();
+        let admin_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap(),
+                300,
+            )
+            .unwrap();
+        let editor_token = verifier
+            .issue_token(
+                &Principal::from_verified(tenant, "editor".into(), [Role::Editor]).unwrap(),
+                300,
+            )
+            .unwrap();
+
+        // 1. Windows Tauri 2 Desktop origin preflight succeeds with exact CORS headers
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::OPTIONS)
+                    .uri("/api/docs/demo/Category")
+                    .header(header::ORIGIN, "http://tauri.localhost")
+                    .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                    .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "authorization,content-type")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            res.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .and_then(|v| v.to_str().ok()),
+            Some("http://tauri.localhost")
+        );
+
+        // 2. Unlisted external origin preflight is rejected with 403 and zero wildcard CORS
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::OPTIONS)
+                    .uri("/api/docs/demo/Category")
+                    .header(header::ORIGIN, "https://evil.example")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        assert!(res.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+
+        // 3. macOS/Linux Tauri origin GET /api/health echoes CORS header
+        let res = app
+            .clone()
+            .oneshot(
+                Request::get("/api/health")
+                    .header(header::ORIGIN, "tauri://localhost")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .and_then(|v| v.to_str().ok()),
+            Some("tauri://localhost")
+        );
+
+        // 4. Hide `amount` on demo.ApprovalRequest from editor -> editor cannot save report aggregating `amount`
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri("/api/permissions")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "app": "demo",
+                            "doctype": "ApprovalRequest",
+                            "role": "editor",
+                            "allow_read": true,
+                            "allow_create": true,
+                            "allow_update": true,
+                            "allow_submit": false,
+                            "allow_cancel": false,
+                            "hidden_fields": ["amount"],
+                            "readonly_fields": []
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri("/api/reports")
+                    .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({
+                            "name": "leaked_amount_report",
+                            "label": "Should Be Denied",
+                            "app": "demo",
+                            "doctype": "ApprovalRequest",
+                            "group_by": "category",
+                            "aggregate_field": "amount",
+                            "aggregate_op": "sum",
+                            "chart_type": "bar"
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
 }

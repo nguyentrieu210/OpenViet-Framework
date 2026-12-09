@@ -76,7 +76,7 @@ services:
       '
 
   api:
-    image: ghcr.io/nguyentrieu210/openviet-framework-api:${OVF_IMAGE_TAG:-v1.2.0}
+    image: ghcr.io/nguyentrieu210/openviet-framework-api:${OVF_IMAGE_TAG:-v1.2.1}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -99,6 +99,7 @@ services:
       OVF_S3_ACCESS_KEY_ID: ${OVF_S3_ACCESS_KEY_ID:?set OVF_S3_ACCESS_KEY_ID}
       OVF_S3_SECRET_ACCESS_KEY: ${OVF_S3_SECRET_ACCESS_KEY:?set OVF_S3_SECRET_ACCESS_KEY}
       OVF_RATE_LIMIT_PER_MIN: ${OVF_RATE_LIMIT_PER_MIN:-300}
+      OVF_CORS_ORIGINS: ${OVF_CORS_ORIGINS:-}
       OVF_OUTBOX_WORKER: ${OVF_OUTBOX_WORKER:-1}
       OVF_OUTBOX_POLL_SECS: ${OVF_OUTBOX_POLL_SECS:-5}
     healthcheck:
@@ -108,7 +109,7 @@ services:
       retries: 10
 
   web:
-    image: ghcr.io/nguyentrieu210/openviet-framework-web:${OVF_IMAGE_TAG:-v1.2.0}
+    image: ghcr.io/nguyentrieu210/openviet-framework-web:${OVF_IMAGE_TAG:-v1.2.1}
     restart: unless-stopped
     depends_on:
       api:
