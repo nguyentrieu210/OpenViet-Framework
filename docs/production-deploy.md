@@ -12,7 +12,8 @@ This repository ships multi-stage container builds (`Dockerfile`, `Dockerfile.we
 ## 1. Configure secrets
 
 ```sh
-cp deploy/prod/.env.example deploy/prod/.env
+cp -n deploy/prod/.env.example deploy/prod/.env
+chmod 600 deploy/prod/.env
 # Edit deploy/prod/.env and generate unique random passwords/secrets (never commit .env)
 ```
 

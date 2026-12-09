@@ -66,7 +66,8 @@ Deploy directly from GitHub Container Registry without compiling Rust or Node on
 
 ```sh
 cd deploy/prod
-cp .env.example .env
+cp -n .env.example .env
+chmod 600 .env
 # Replace placeholder secrets, choose an existing reviewed OVF_IMAGE_TAG and set OVF_SITE_ADDRESS.
 # The GHCR stack requires a tag explicitly; this PR does not publish v1.3.0.
 docker compose -f compose.ghcr.yaml --profile backup up -d
