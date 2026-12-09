@@ -1,13 +1,15 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CommandRegistry, WorkbenchCommand } from '../registries';
+import { isStudioCommand } from '../preferences';
 
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
   commands: CommandRegistry;
+  studioMode?: boolean;
 }
 
-export function CommandPalette({ open, onClose, commands }: CommandPaletteProps) {
+export function CommandPalette({ open, onClose, commands, studioMode = false }: CommandPaletteProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const titleId = useId();
@@ -16,7 +18,7 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
 
-  const results = useMemo(() => commands.search(query), [commands, query]);
+  const results = useMemo(() => commands.search(query).filter((cmd) => studioMode || !isStudioCommand(cmd.id)), [commands, query, studioMode]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -75,6 +77,14 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing) return;
+    if (e.key === 'Escape') {
+      // Search inputs consume Escape to clear their value in some browsers.
+      // Close the palette consistently instead of leaving the shell modal/inert.
+      e.preventDefault();
+      e.stopPropagation();
+      dialogRef.current?.close();
+      return;
+    }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (results.length > 0) {

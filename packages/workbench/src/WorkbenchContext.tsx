@@ -13,6 +13,7 @@ export interface WorkbenchContextValue {
   permissions: DocTypePermissionRule[];
   overviewTitle: string;
   overviewSubtitle: string;
+  studioMode?: boolean;
   realtimeConnected: boolean;
   lastRealtimeEvent: RealtimeEvent | null;
   openPalette: () => void;

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Tag, Typography } from '@arco-design/web-react';
+import { IconApps, IconFile, IconRight, IconSearch, IconDashboard, IconNotification } from '@arco-design/web-react/icon';
 import { useWorkbench } from '../WorkbenchContext';
 import { panelIdForDocType } from '../registries';
 import type { PluginManifestInfo } from '../types';
@@ -12,6 +13,7 @@ export function OverviewPanel() {
     principal,
     overviewTitle,
     overviewSubtitle,
+    studioMode,
     openPalette,
     openSessionDialog,
   } = useWorkbench();
@@ -21,13 +23,59 @@ export function OverviewPanel() {
   const standaloneDocTypes = doctypes.filter((d) => !d.is_child);
 
   useEffect(() => {
+    if (!studioMode) return;
     const controller = new AbortController();
     fetch('/api/plugins', { signal: controller.signal })
       .then((r) => (r.ok ? (r.json() as Promise<PluginManifestInfo[]>) : []))
       .then((list) => setPlugins(list))
       .catch(() => {});
     return () => controller.abort();
-  }, []);
+  }, [studioMode]);
+
+  if (!studioMode) {
+    return (
+      <div className="panel wb-business-home">
+        <section className="wb-business-intro">
+          <div className="panel-header">
+            <div>
+              <h1 className="panel-h1">{overviewTitle}</h1>
+              <p className="panel-subtitle">
+                {principal ? 'Xin chào, ' + principal.user_id + '. Chọn phân hệ để bắt đầu làm việc.' : 'Chọn ứng dụng và danh mục để bắt đầu làm việc.'}
+              </p>
+            </div>
+            {!principal && health?.documents_enabled && <Button type="primary" onClick={openSessionDialog}>Đăng nhập</Button>}
+          </div>
+          <div className="wb-quick-links">
+            <Button type="secondary" icon={<IconSearch />} onClick={openPalette}>Tìm kiếm</Button>
+            <Button icon={<IconDashboard />} onClick={() => commands.execute('workbench:reports')}>Báo cáo & Dashboard</Button>
+            <Button icon={<IconNotification />} onClick={() => commands.execute('workbench:notifications-jobs')}>Thông báo</Button>
+          </div>
+        </section>
+        <h2 className="wb-home-heading">Ứng dụng của bạn</h2>
+        <div className="wb-home-sections">
+          {apps.map((app) => {
+            const docs = metadata.getDocTypesByApp(app.id).filter((d) => !d.is_child);
+            return (
+              <section key={app.id} className="wb-home-app">
+                <header className="wb-home-app-header">
+                  <IconApps aria-hidden="true" /><h2>{app.label}</h2><span>{docs.length} danh mục</span>
+                </header>
+                <div className="wb-home-app-list">
+                  {docs.map((doc) => (
+                    <button key={doc.name} type="button" className="wb-home-link" onClick={() => commands.execute(panelIdForDocType(doc.app, doc.name))}>
+                      <IconFile aria-hidden="true" /><span>{doc.label}</span><IconRight aria-hidden="true" />
+                    </button>
+                  ))}
+                  {!docs.length && <div className="wb-home-empty">Chưa có danh mục.</div>}
+                </div>
+              </section>
+            );
+          })}
+          {!apps.length && <div className="wb-home-empty">Chưa có ứng dụng khả dụng.</div>}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="panel">
