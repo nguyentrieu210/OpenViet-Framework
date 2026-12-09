@@ -67,14 +67,15 @@ Deploy directly from GitHub Container Registry without compiling Rust or Node on
 ```sh
 cd deploy/prod
 cp .env.example .env
-# Replace placeholder secrets and set OVF_SITE_ADDRESS (e.g. app.example.com)
+# Replace placeholder secrets, choose an existing reviewed OVF_IMAGE_TAG and set OVF_SITE_ADDRESS.
+# The GHCR stack requires a tag explicitly; this PR does not publish v1.3.0.
 docker compose -f compose.ghcr.yaml --profile backup up -d
 ```
 
-- `compose.ghcr.yaml` pulls `ghcr.io/nguyentrieu210/openviet-framework-api:${OVF_IMAGE_TAG}` and `ghcr.io/nguyentrieu210/openviet-framework-web:${OVF_IMAGE_TAG}`.
+- `compose.ghcr.yaml` pulls `ghcr.io/nguyentrieu210/openviet-framework-api:${OVF_IMAGE_TAG}` and `ghcr.io/nguyentrieu210/openviet-framework-web:${OVF_IMAGE_TAG}`. The tag must identify a reviewed image already published by main/release CI; there is no implicit fallback to an older release. [Production deployment configuration](../deploy/prod/README.md) documents quota settings and the optional read-only Marketplace overlay.
 - Enabling `--profile backup` runs `backup.sh` periodically into the `ovf-backups` volume with SHA-256 verification and automatic retention pruning (`OVF_BACKUP_RETENTION_DAYS`).
 - Tenant admins can capture and download format `2.0.0` snapshots through `/api/admin/backups`. These include business documents, immutable audits, naming and unique reservations, custom schemas, configuration, tenant users, permissions, jobs, schedules, activity and attachment bytes. Downloaded artifacts contain private tenant data and webhook configuration and require protected storage.
-- Complete snapshots are limited to 64 MiB of JSON and 50,000 total rows. Larger tenants use infrastructure recovery. The PostgreSQL dump script covers database contents; independently back up the configured S3 bucket or local blob directory and retain deployment/identity-provider configuration.
+- Legacy synchronous format-2 snapshots remain limited to 64 MiB of JSON and 50,000 total rows. Larger tenants use the durable format-3 archive flow described in [large-backups.md](large-backups.md), with an explicit per-archive byte quota. The PostgreSQL dump script covers database contents; independently back up the configured S3 bucket or local blob directory and retain deployment/identity-provider configuration.
 - To recover a downloaded artifact, import its `payload` and `checksum_sha256` through `POST /api/admin/backups/import`, then restore the returned snapshot ID. The verified administrator and every imported row must have the same tenant UUID. Prefer an empty datastore with the matching schema; restore refuses changed existing rows rather than rolling business history backward.
 - Identical restores are idempotent. A checksum, tenant, attachment inventory, byte count, storage identity or conflicting-row error aborts restore. Legacy metadata-only snapshot restore remains available for old artifacts; it cannot reconstruct absent documents or file bytes.
 - SHA-256 verifies artifact integrity, not the sender's identity. Import only trusted artifacts through an authorized administrator session.
