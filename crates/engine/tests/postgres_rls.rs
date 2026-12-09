@@ -225,10 +225,19 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .await
         .unwrap();
     assert_eq!(tkt.doc_no.as_deref(), Some("TKT-0001"));
-    assert!(service.list_custom_doctypes(&admin_b).await.unwrap().is_empty());
+    assert!(service
+        .list_custom_doctypes(&admin_b)
+        .await
+        .unwrap()
+        .is_empty());
     assert!(matches!(
         service
-            .list(&admin_b, "custom", "SupportTicket", ovf_engine::ListQuery::bounded(None, None, None))
+            .list(
+                &admin_b,
+                "custom",
+                "SupportTicket",
+                ovf_engine::ListQuery::bounded(None, None, None)
+            )
             .await,
         Err(EngineError::DocTypeNotFound { .. })
     ));
@@ -261,7 +270,9 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
     assert_eq!(att.filename, "quote.pdf");
     // Tenant B blocked from reading Tenant A's attachment via PostgreSQL RLS
     assert!(matches!(
-        service_with_mock.download_attachment(&admin_b, att.id).await,
+        service_with_mock
+            .download_attachment(&admin_b, att.id)
+            .await,
         Err(EngineError::NotFound)
     ));
 
@@ -356,6 +367,7 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
                 allow_cancel: false,
                 hidden_fields: vec!["internal_note".into()],
                 readonly_fields: vec![],
+                owner_only: false,
             },
         )
         .await
@@ -424,7 +436,10 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
     .bind(cat_a.id)
     .execute(&mut *tx)
     .await;
-    assert!(update_err.is_err(), "audit UPDATE must be blocked by DB trigger");
+    assert!(
+        update_err.is_err(),
+        "audit UPDATE must be blocked by DB trigger"
+    );
     tx.rollback().await.unwrap();
 
     let mut tx2 = pg_store.pool().begin().await.unwrap();
@@ -433,14 +448,16 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .execute(&mut *tx2)
         .await
         .unwrap();
-    let delete_err = sqlx::query(
-        "DELETE FROM ovf.document_audit WHERE tenant_id = $1 AND document_id = $2",
-    )
-    .bind(tenant_a)
-    .bind(cat_a.id)
-    .execute(&mut *tx2)
-    .await;
-    assert!(delete_err.is_err(), "audit DELETE must be blocked by DB trigger");
+    let delete_err =
+        sqlx::query("DELETE FROM ovf.document_audit WHERE tenant_id = $1 AND document_id = $2")
+            .bind(tenant_a)
+            .bind(cat_a.id)
+            .execute(&mut *tx2)
+            .await;
+    assert!(
+        delete_err.is_err(),
+        "audit DELETE must be blocked by DB trigger"
+    );
     tx2.rollback().await.unwrap();
 
     // 11. v1.1.0 Platform tables (0008_platform_v11.sql) RLS isolation: saved_report, notification, background_job
@@ -458,6 +475,7 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
                 aggregate_op: None,
                 status_filter: None,
                 chart_type: "table".into(),
+                query_options: serde_json::json!({}),
             },
         )
         .await
@@ -527,6 +545,7 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
                 email: Some("ua@example.com".into()),
                 roles: vec!["editor".into()],
                 status: "active".into(),
+                user_type: "system".into(),
             },
         )
         .await
@@ -556,16 +575,8 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         )
         .await
         .unwrap();
-    assert!(service_with_mock
-        .list_app_catalog(&admin_a)
-        .await
-        .unwrap()[0]
-        .installed);
-    assert!(!service_with_mock
-        .list_app_catalog(&admin_b)
-        .await
-        .unwrap()[0]
-        .installed);
+    assert!(service_with_mock.list_app_catalog(&admin_a).await.unwrap()[0].installed);
+    assert!(!service_with_mock.list_app_catalog(&admin_b).await.unwrap()[0].installed);
 
     let snap_a = service_with_mock
         .create_backup_snapshot(
@@ -582,7 +593,9 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .unwrap()
         .is_empty());
     assert!(matches!(
-        service_with_mock.read_backup_snapshot(&admin_b, snap_a.id).await,
+        service_with_mock
+            .read_backup_snapshot(&admin_b, snap_a.id)
+            .await,
         Err(EngineError::NotFound)
     ));
     let restore_a = service_with_mock
@@ -590,4 +603,316 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .await
         .unwrap();
     assert!(restore_a.checksum_verified);
+}
+
+#[tokio::test]
+#[ignore = "requires live PostgreSQL DATABASE_URL with a NOBYPASSRLS role"]
+async fn live_postgres_platform_authority_leases_schedules_and_complete_snapshot() {
+    use chrono::{Duration, Utc};
+    use ovf_engine::platform::{ActivityInput, JobScheduleInput, RoleProfileInput};
+    use ovf_engine::{DocumentStore, EnqueueJobInput, UpsertTenantUserInput};
+    let db_url = env::var("DATABASE_URL").unwrap();
+    let store = Arc::new(PgDocumentStore::connect(&db_url).await.unwrap());
+    store.migrate().await.unwrap();
+    let service = DocumentService::new(
+        build_test_registry(),
+        Arc::new(CedarAuthorizer::new().unwrap()),
+        store.clone(),
+    );
+    let tenant = Uuid::new_v4();
+    let admin = Principal::from_verified(tenant, "root".into(), [Role::Admin]).unwrap();
+    service
+        .upsert_role_profile(
+            &admin,
+            RoleProfileInput {
+                name: "business_reader".into(),
+                label: "Business reader".into(),
+                capability_roles: vec!["viewer".into()],
+                enabled: true,
+                expected_revision: None,
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .upsert_tenant_user(
+            &admin,
+            UpsertTenantUserInput {
+                user_id: "alice".into(),
+                display_name: "Alice".into(),
+                email: None,
+                roles: vec!["business_reader".into()],
+                status: "active".into(),
+                user_type: "system".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let stale = Principal::from_verified(tenant, "alice".into(), [Role::Admin]).unwrap();
+    let resolved = service.resolve_principal(stale.clone()).await.unwrap();
+    assert_eq!(resolved.capability_role_names(), vec!["viewer"]);
+    assert!(resolved.role_names().contains(&"business_reader"));
+    let doc = service
+        .create(
+            &admin,
+            "demo",
+            "Category",
+            json!({"category_code":"PGRECOVERY","category_name":"QA","active":true}),
+            None,
+        )
+        .await
+        .unwrap();
+    service
+        .add_document_activity(
+            &admin,
+            "demo",
+            "Category",
+            doc.id,
+            ActivityInput {
+                kind: "assignment".into(),
+                body: "Inspect".into(),
+                assignee_user_id: Some("alice".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .list_notifications(&resolved, false, Some(10))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    service.delete_tenant_user(&admin, "alice").await.unwrap();
+    assert!(matches!(
+        service.resolve_principal(stale).await,
+        Err(EngineError::Denied)
+    ));
+
+    service
+        .upsert_schedule(
+            &admin,
+            JobScheduleInput {
+                id: None,
+                name: "QA reconcile".into(),
+                job_type: "blobs.reconcile".into(),
+                payload: json!({}),
+                interval_seconds: 60,
+                enabled: true,
+                next_run_at: Some(Utc::now() - Duration::seconds(1)),
+                expected_revision: None,
+            },
+        )
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(
+        service.enqueue_due_schedules(&admin),
+        service.enqueue_due_schedules(&admin)
+    );
+    assert_eq!(a.unwrap() + b.unwrap(), 1);
+    assert_eq!(service.list_schedules(&admin).await.unwrap()[0].revision, 2);
+
+    let failed = service
+        .enqueue_job(
+            &admin,
+            EnqueueJobInput {
+                job_type: "report.snapshot".into(),
+                payload: json!({}),
+                max_attempts: 1,
+            },
+        )
+        .await
+        .unwrap();
+    let summary = service.run_pending_jobs(&admin, Some(10)).await.unwrap();
+    assert_eq!(
+        (
+            summary.jobs_claimed,
+            summary.jobs_completed,
+            summary.jobs_failed
+        ),
+        (2, 1, 1)
+    );
+    assert_eq!(
+        store
+            .list_jobs(tenant, 10)
+            .await
+            .unwrap()
+            .iter()
+            .find(|j| j.id == failed.id)
+            .unwrap()
+            .status,
+        "failed"
+    );
+    let retry = store
+        .enqueue_job(
+            tenant,
+            EnqueueJobInput {
+                job_type: "blobs.reconcile".into(),
+                payload: json!({}),
+                max_attempts: 3,
+            },
+            "root",
+        )
+        .await
+        .unwrap();
+    let first = store.claim_queued_jobs(tenant, 1).await.unwrap().remove(0);
+    let pool = sqlx::PgPool::connect(&db_url).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.tenant_id',$1,true)")
+        .bind(tenant.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE ovf.background_job SET lease_until=now()-interval '1 second' WHERE tenant_id=$1 AND id=$2").bind(tenant).bind(retry.id).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let second = store.claim_queued_jobs(tenant, 1).await.unwrap().remove(0);
+    assert_eq!(second.attempt_count, 2);
+    assert_ne!(first.lease_token, second.lease_token);
+    assert!(matches!(
+        store
+            .finish_job(
+                tenant,
+                retry.id,
+                first.lease_token.unwrap(),
+                Some(json!({})),
+                None
+            )
+            .await,
+        Err(EngineError::Conflict(_))
+    ));
+    store
+        .finish_job(
+            tenant,
+            retry.id,
+            second.lease_token.unwrap(),
+            Some(json!({"ok":true})),
+            None,
+        )
+        .await
+        .unwrap();
+    let attachment = service
+        .upload_attachment(
+            &admin,
+            "demo",
+            "Category",
+            doc.id,
+            "qa.txt",
+            Some("text/plain"),
+            b"QA recovery bytes".to_vec(),
+        )
+        .await
+        .unwrap();
+    let snapshot = service
+        .create_backup_snapshot(
+            &admin,
+            ovf_engine::CreateBackupInput {
+                label: Some("SQL complete".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let payload = service
+        .read_backup_snapshot(&admin, snapshot.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        payload.payload["tables"]["document"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(payload.payload["blobs"].as_array().unwrap().len(), 1);
+    let restored = service
+        .restore_backup_snapshot(&admin, snapshot.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            restored.documents_restored,
+            restored.audits_restored,
+            restored.attachments_restored
+        ),
+        (1, 1, 1)
+    );
+    assert_eq!(
+        service
+            .download_attachment(&admin, attachment.id)
+            .await
+            .unwrap()
+            .1,
+        b"QA recovery bytes"
+    );
+    service
+        .update(
+            &admin,
+            "demo",
+            "Category",
+            doc.id,
+            1,
+            json!({"category_code":"PGRECOVERY","category_name":"Newer","active":true}),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.restore_backup_snapshot(&admin, snapshot.id).await,
+        Err(EngineError::Conflict(_))
+    ));
+
+    let other = Principal::from_verified(Uuid::new_v4(), "root".into(), [Role::Admin]).unwrap();
+    assert!(service.list_role_profiles(&other).await.unwrap().is_empty());
+    assert!(service.list_schedules(&other).await.unwrap().is_empty());
+    assert!(service
+        .list_document_activity(&other, "demo", "Category", doc.id)
+        .await
+        .is_err());
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.tenant_id',$1,true)")
+        .bind(tenant.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert!(sqlx::query(
+        "DELETE FROM ovf.platform_record WHERE tenant_id=$1 AND kind='security_audit'"
+    )
+    .bind(tenant)
+    .execute(&mut *tx)
+    .await
+    .is_err());
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires live PostgreSQL DATABASE_URL with a NOBYPASSRLS role"]
+async fn live_postgres_blob_guard_serializes_across_store_instances_and_releases_on_drop() {
+    use ovf_engine::DocumentStore;
+    let url = env::var("DATABASE_URL").unwrap();
+    let first = PgDocumentStore::connect(&url).await.unwrap();
+    let second = PgDocumentStore::connect(&url).await.unwrap();
+    let tenant = Uuid::new_v4();
+    let guard = first.lock_blob_operations(tenant).await.unwrap();
+    assert!(matches!(
+        second.lock_blob_operations(tenant).await,
+        Err(EngineError::Conflict(_))
+    ));
+    let other = second.lock_blob_operations(Uuid::new_v4()).await.unwrap();
+    drop(other);
+    drop(guard);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            match second.lock_blob_operations(tenant).await {
+                Ok(guard) => {
+                    drop(guard);
+                    break;
+                }
+                Err(EngineError::Conflict(_)) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await
+                }
+                Err(error) => panic!("unexpected blob lock error: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
 }

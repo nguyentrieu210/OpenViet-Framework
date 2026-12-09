@@ -13,6 +13,8 @@ sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 rust_decimal = { version = "1", features = ["serde-with-str"] }
+bigdecimal = "0.4"
+num-bigint = "0.4"
 cedar-policy = "4.14"
 zen-engine = "2.1.8"
 thiserror = "2"
@@ -23,6 +25,8 @@ rsa = { version = "0.9", features = ["sha2"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 base64 = "0.22"
 subtle = "2"
+url = "2"
+lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }
 
 [dev-dependencies]
 rand = "0.8"

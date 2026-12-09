@@ -1,21 +1,28 @@
-import { createHash } from 'node:crypto';
-import { expect, test } from '@playwright/test';
-import { loginToWorkbench } from './helpers.mjs';
+import { createHash } from "node:crypto";
+import { expect, test } from "@playwright/test";
+import { loginToWorkbench } from "./helpers.mjs";
 
-const BASE_URL = process.env.OVF_E2E_BASE_URL || 'http://127.0.0.1:4173';
-const ADMIN_TOKEN = process.env.OVF_E2E_TOKEN || '';
-const IDENTITY = 'https://identity.test';
+const BASE_URL = process.env.OVF_E2E_BASE_URL || "http://127.0.0.1:4173";
+const ADMIN_TOKEN = process.env.OVF_E2E_TOKEN || "";
+const IDENTITY = "https://identity.test";
 const PRINCIPAL = {
-  user_id: 'identity-test-user',
-  tenant_id: '11111111-1111-4111-8111-111111111111',
-  roles: ['viewer'],
+  user_id: "identity-test-user",
+  tenant_id: "11111111-1111-4111-8111-111111111111",
+  roles: ["viewer"],
+  capability_roles: ["viewer"],
+  user_type: "system",
+  can_access_workbench: true,
 };
 function fixtureToken(exp = Math.floor(Date.now() / 1000) + 1800) {
   return [
-    Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url'),
-    Buffer.from(JSON.stringify({ sub: PRINCIPAL.user_id, exp })).toString('base64url'),
-    'browser-fixture-not-a-real-signature',
-  ].join('.');
+    Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString(
+      "base64url",
+    ),
+    Buffer.from(JSON.stringify({ sub: PRINCIPAL.user_id, exp })).toString(
+      "base64url",
+    ),
+    "browser-fixture-not-a-real-signature",
+  ].join(".");
 }
 
 /**
@@ -27,300 +34,576 @@ async function installIdentityFixture(page, options = {}) {
   const state = { exchanges: [], authorizations: [], meCalls: 0 };
   const accessToken = fixtureToken(options.exp);
   const config = {
-    auth_mode: options.developer ? 'hs256_dev' : 'oidc_jwks',
+    auth_mode: options.developer ? "hs256_dev" : "oidc_jwks",
     oidc_pkce_enabled: !options.developer,
-    provider_name: 'OpenViet ID',
+    provider_name: "OpenViet ID",
     issuer: IDENTITY,
-    client_id: 'openviet-web',
-    authorize_url: IDENTITY + '/authorize',
-    token_url: IDENTITY + '/token',
-    registration_url: IDENTITY + '/register',
-    password_reset_url: IDENTITY + '/reset',
-    account_url: IDENTITY + '/account',
+    client_id: "openviet-web",
+    authorize_url: IDENTITY + "/authorize",
+    token_url: IDENTITY + "/token",
+    registration_url: IDENTITY + "/register",
+    password_reset_url: IDENTITY + "/reset",
+    account_url: IDENTITY + "/account",
     end_session_url: null,
     allow_developer_login: Boolean(options.developer),
-    scopes: 'openid profile email',
+    scopes: "openid profile email",
   };
-  const json = (route, body, status = 200) => route.fulfill({
-    status, contentType: 'application/json', body: JSON.stringify(body),
-    headers: { 'access-control-allow-origin': new URL(BASE_URL).origin },
-  });
-  await page.route('**/api/health', route => json(route, {
-    status: 'ok', mode: 'development', platform: 'OpenVietFramework',
-    apps: 1, doctypes: 1, documents_enabled: true, storage_backend: 'memory',
-    auth_mode: config.auth_mode,
-  }));
-  await page.route('**/api/auth/config', route => json(route, config));
-  await page.route('**/api/apps', route => json(route, [{
-    id: 'demo', label: 'Ứng dụng mẫu', version: 1, dependencies: [],
-    description: 'Danh mục thử nghiệm', doctypes: [],
-  }]));
-  await page.route('**/api/auth/me', route => {
+  const json = (route, body, status = 200) =>
+    route.fulfill({
+      status,
+      contentType: "application/json",
+      body: JSON.stringify(body),
+      headers: { "access-control-allow-origin": new URL(BASE_URL).origin },
+    });
+  await page.route("**/api/health", (route) =>
+    json(route, {
+      status: "ok",
+      mode: "development",
+      platform: "OpenVietFramework",
+      apps: 1,
+      doctypes: 1,
+      documents_enabled: true,
+      storage_backend: "memory",
+      auth_mode: config.auth_mode,
+    }),
+  );
+  await page.route("**/api/auth/config", (route) => json(route, config));
+  await page.route("**/api/apps", (route) =>
+    json(route, [
+      {
+        id: "demo",
+        label: "Ứng dụng mẫu",
+        version: 1,
+        dependencies: [],
+        description: "Danh mục thử nghiệm",
+        doctypes: [],
+      },
+    ]),
+  );
+  // The launcher now loads tenant app links. Keep this protocol fixture fully isolated
+  // from the live backend, which correctly rejects its unsigned synthetic token.
+  await page.route("**/api/member-content/**", (route) => json(route, []));
+  await page.route("**/api/auth/me", (route) => {
     state.meCalls += 1;
-    if (options.invalid) return json(route, { error: 'unauthorized', message: 'Phiên đăng nhập đã hết hạn.' }, 401);
-    if (options.pending) return json(route, { error: 'identity_access_pending', message: 'Tài khoản chưa được cấp không gian làm việc.' }, 403);
+    if (options.invalid)
+      return json(
+        route,
+        { error: "unauthorized", message: "Phiên đăng nhập đã hết hạn." },
+        401,
+      );
+    if (options.pending)
+      return json(
+        route,
+        {
+          error: "identity_access_pending",
+          message: "Tài khoản chưa được cấp không gian làm việc.",
+        },
+        403,
+      );
     return json(route, PRINCIPAL);
   });
-  await page.route(IDENTITY + '/authorize**', route => {
+  await page.route(IDENTITY + "/authorize**", (route) => {
     const url = new URL(route.request().url());
     state.authorizations.push(Object.fromEntries(url.searchParams));
-    const callback = new URL(url.searchParams.get('redirect_uri'));
-    callback.searchParams.set('code', 'browser-fixture-code');
-    if (!options.missingState) callback.searchParams.set('state', options.badState ? 'unexpected-state' : url.searchParams.get('state'));
+    const callback = new URL(url.searchParams.get("redirect_uri"));
+    callback.searchParams.set("code", "browser-fixture-code");
+    if (!options.missingState)
+      callback.searchParams.set(
+        "state",
+        options.badState ? "unexpected-state" : url.searchParams.get("state"),
+      );
     return route.fulfill({
-      status: 200, contentType: 'text/html',
-      body: '<!doctype html><title>Test identity provider</title><script>location.replace(' + JSON.stringify(callback.href) + ')</script>',
+      status: 200,
+      contentType: "text/html",
+      body:
+        "<!doctype html><title>Test identity provider</title><script>location.replace(" +
+        JSON.stringify(callback.href) +
+        ")</script>",
     });
   });
-  await page.route(IDENTITY + '/token', route => {
-    const fields = Object.fromEntries(new URLSearchParams(route.request().postData() || ''));
+  await page.route(IDENTITY + "/token", (route) => {
+    const fields = Object.fromEntries(
+      new URLSearchParams(route.request().postData() || ""),
+    );
     state.exchanges.push(fields);
-    return json(route, options.idOnly
-      ? { id_token: accessToken, token_type: 'Bearer', expires_in: 1800 }
-      : { access_token: accessToken, token_type: 'Bearer', expires_in: 1800 });
+    return json(
+      route,
+      options.idOnly
+        ? { id_token: accessToken, token_type: "Bearer", expires_in: 1800 }
+        : { access_token: accessToken, token_type: "Bearer", expires_in: 1800 },
+    );
   });
-  await page.route(IDENTITY + '/register', route => route.fulfill({ contentType: 'text/html', body: '<h1>Provider registration</h1>' }));
-  await page.route(IDENTITY + '/reset', route => route.fulfill({ contentType: 'text/html', body: '<h1>Provider password recovery</h1>' }));
-  await page.route(IDENTITY + '/account', route => route.fulfill({ contentType: 'text/html', body: '<h1>Provider account</h1>' }));
+  await page.route(IDENTITY + "/register", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<h1>Provider registration</h1>",
+    }),
+  );
+  await page.route(IDENTITY + "/reset", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<h1>Provider password recovery</h1>",
+    }),
+  );
+  await page.route(IDENTITY + "/account", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<h1>Provider account</h1>",
+    }),
+  );
   return { state, config, accessToken };
 }
 
-async function startLogin(page, next = '/apps') {
-  await page.goto('/login?next=' + encodeURIComponent(next));
-  await page.getByRole('button', { name: 'Tiếp tục đăng nhập', exact: true }).click();
+async function startLogin(page, next = "/apps") {
+  await page.goto("/login?next=" + encodeURIComponent(next));
+  await page
+    .getByRole("button", { name: "Tiếp tục đăng nhập", exact: true })
+    .click();
 }
 
-test.describe('Identity browser protocol (deterministic fixture)', () => {
-  test('anonymous protected routes lead to login and keep business UI out of the page', async ({ page }) => {
+test.describe("Identity browser protocol (deterministic fixture)", () => {
+  test("anonymous protected routes lead to login and keep business UI out of the page", async ({
+    page,
+  }) => {
     await installIdentityFixture(page);
-    for (const path of ['/app', '/studio', '/apps', '/account']) {
+    for (const path of ["/app", "/studio", "/apps", "/account"]) {
       await page.goto(path);
-      await expect(page.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeVisible();
-      await expect(page.locator('.ovf-workbench')).toHaveCount(0);
+      await expect(
+        page.getByRole("heading", { name: "Đăng nhập", exact: true }),
+      ).toBeVisible();
+      await expect(page.locator(".ovf-workbench")).toHaveCount(0);
       await expect(page).toHaveURL(/\/login(?:\?|$)/);
     }
-    await expect(page.getByText('Đăng nhập phát triển', { exact: true })).toHaveCount(0);
-    await expect(page.getByText('Máy chủ kết nối', { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByText("Đăng nhập phát triển", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByText("Máy chủ kết nối", { exact: true }),
+    ).toHaveCount(0);
   });
 
-  test('registration and recovery hand off to the configured identity provider', async ({ page }) => {
+  test("registration and recovery hand off to the configured identity provider", async ({
+    page,
+  }) => {
     await installIdentityFixture(page);
-    await page.goto('/signup');
-    await expect(page.locator('a[href="' + IDENTITY + '/register"]')).toBeVisible();
-    await expect(page.locator('input[type=password]')).toHaveCount(0);
+    await page.goto("/signup");
+    await expect(
+      page.locator('a[href="' + IDENTITY + '/register"]'),
+    ).toBeVisible();
+    await expect(page.locator("input[type=password]")).toHaveCount(0);
     await page.locator('a[href="' + IDENTITY + '/register"]').click();
-    await expect(page.getByRole('heading', { name: 'Provider registration' })).toBeVisible();
-    await page.goto(BASE_URL + '/forgot-password');
+    await expect(
+      page.getByRole("heading", { name: "Provider registration" }),
+    ).toBeVisible();
+    await page.goto(BASE_URL + "/forgot-password");
     await page.locator('a[href="' + IDENTITY + '/reset"]').click();
-    await expect(page.getByRole('heading', { name: 'Provider password recovery' })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Provider password recovery" }),
+    ).toBeVisible();
   });
 
-  test('PKCE login uses a fixed callback, matches the verifier, exchanges only once and opens the launcher', async ({ page }) => {
+  test("PKCE login uses a fixed callback, matches the verifier, exchanges only once and opens the launcher", async ({
+    page,
+  }) => {
     const { state } = await installIdentityFixture(page);
     await startLogin(page);
-    await expect(page.getByRole('heading', { name: 'Ứng dụng của bạn', exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Ứng dụng của bạn", exact: true }),
+    ).toBeVisible();
     expect(state.authorizations).toHaveLength(1);
     expect(state.exchanges).toHaveLength(1);
     const authorization = state.authorizations[0];
     const exchange = state.exchanges[0];
-    expect(authorization.response_type).toBe('code');
-    expect(authorization.code_challenge_method).toBe('S256');
-    expect(authorization.redirect_uri).toBe(BASE_URL + '/auth/callback');
+    expect(authorization.response_type).toBe("code");
+    expect(authorization.code_challenge_method).toBe("S256");
+    expect(authorization.redirect_uri).toBe(BASE_URL + "/auth/callback");
     expect(exchange.redirect_uri).toBe(authorization.redirect_uri);
-    expect(exchange.grant_type).toBe('authorization_code');
+    expect(exchange.grant_type).toBe("authorization_code");
     expect(exchange.code_verifier.length).toBeGreaterThanOrEqual(43);
-    expect(createHash('sha256').update(exchange.code_verifier).digest('base64url')).toBe(authorization.code_challenge);
+    expect(
+      createHash("sha256").update(exchange.code_verifier).digest("base64url"),
+    ).toBe(authorization.code_challenge);
     expect(exchange.client_secret).toBeUndefined();
-    await expect(page.getByText('Đăng nhập phát triển', { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByText("Đăng nhập phát triển", { exact: true }),
+    ).toHaveCount(0);
   });
 
-  test('a valid identity without tenant membership waits for access and cannot open Workbench', async ({ page }) => {
+  test("a valid identity without tenant membership waits for access and cannot open Workbench", async ({
+    page,
+  }) => {
     await installIdentityFixture(page, { pending: true });
     await startLogin(page);
-    await expect(page.getByRole('heading', { name: 'Chờ cấp quyền truy cập', exact: true })).toBeVisible();
-    await expect(page.locator('.ovf-workbench')).toHaveCount(0);
-    await page.goto('/app');
-    await expect(page.getByRole('heading', { name: 'Chờ cấp quyền truy cập', exact: true })).toBeVisible();
-    await expect(page.locator('.ovf-workbench')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Kiểm tra quyền truy cập', exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", {
+        name: "Chờ cấp quyền truy cập",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(page.locator(".ovf-workbench")).toHaveCount(0);
+    await page.goto("/app");
+    await expect(
+      page.getByRole("heading", {
+        name: "Chờ cấp quyền truy cập",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(page.locator(".ovf-workbench")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", {
+        name: "Kiểm tra quyền truy cập",
+        exact: true,
+      }),
+    ).toBeVisible();
   });
 
-  test('callback state mismatch is rejected before exchanging a code', async ({ page }) => {
+  test("callback state mismatch is rejected before exchanging a code", async ({
+    page,
+  }) => {
     const { state } = await installIdentityFixture(page, { badState: true });
     await startLogin(page);
-    await expect(page.getByRole('alert').first()).toBeVisible();
+    await expect(page.getByRole("alert").first()).toBeVisible();
     expect(state.exchanges).toHaveLength(0);
-    await expect(page.locator('.ovf-workbench')).toHaveCount(0);
-    expect(await page.evaluate(() => sessionStorage.getItem('ovf:session:token'))).toBeNull();
+    await expect(page.locator(".ovf-workbench")).toHaveCount(0);
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("ovf:session:token")),
+    ).toBeNull();
   });
 
-  test('callback with missing state is rejected and cannot silently authenticate', async ({ page }) => {
-    const { state } = await installIdentityFixture(page, { missingState: true });
+  test("callback with missing state is rejected and cannot silently authenticate", async ({
+    page,
+  }) => {
+    const { state } = await installIdentityFixture(page, {
+      missingState: true,
+    });
     await startLogin(page);
-    await expect(page.getByRole('alert').first()).toBeVisible();
+    await expect(page.getByRole("alert").first()).toBeVisible();
     expect(state.exchanges).toHaveLength(0);
-    await expect(page.locator('.ovf-workbench')).toHaveCount(0);
+    await expect(page.locator(".ovf-workbench")).toHaveCount(0);
   });
 
-  test('ID-token-only response cannot become an API bearer session', async ({ page }) => {
+  test("ID-token-only response cannot become an API bearer session", async ({
+    page,
+  }) => {
     const { state } = await installIdentityFixture(page, { idOnly: true });
     await startLogin(page);
-    await expect(page.getByRole('alert').first()).toBeVisible();
+    await expect(page.getByRole("alert").first()).toBeVisible();
     expect(state.exchanges).toHaveLength(1);
     expect(state.meCalls).toBe(0);
-    expect(await page.evaluate(() => sessionStorage.getItem('ovf:session:token'))).toBeNull();
-    await expect(page.locator('.ovf-workbench')).toHaveCount(0);
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("ovf:session:token")),
+    ).toBeNull();
+    await expect(page.locator(".ovf-workbench")).toHaveCount(0);
   });
 
-  test('external return URLs are replaced by the local launcher', async ({ page }) => {
+  test("external return URLs are replaced by the local launcher", async ({
+    page,
+  }) => {
     await installIdentityFixture(page);
-    await startLogin(page, 'https://untrusted.example/steal');
-    await expect(page.getByRole('heading', { name: 'Ứng dụng của bạn', exact: true })).toBeVisible();
-    await expect(page).toHaveURL(BASE_URL + '/apps');
+    await startLogin(page, "https://untrusted.example/steal");
+    await expect(
+      page.getByRole("heading", { name: "Ứng dụng của bạn", exact: true }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(BASE_URL + "/apps");
   });
 
-  test('logout clears the browser token and subsequent private navigation requires login', async ({ page }) => {
+  test("logout clears the browser token and subsequent private navigation requires login", async ({
+    page,
+  }) => {
     await installIdentityFixture(page);
     await startLogin(page);
-    await expect(page.getByRole('heading', { name: 'Ứng dụng của bạn', exact: true })).toBeVisible();
-    await page.goto('/account');
-    await expect(page.getByRole('heading', { name: 'Tài khoản của tôi', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click();
-    expect(await page.evaluate(() => sessionStorage.getItem('ovf:session:token'))).toBeNull();
-    await page.goto('/app');
-    await expect(page.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Ứng dụng của bạn", exact: true }),
+    ).toBeVisible();
+    await page.goto("/account");
+    await expect(
+      page.getByRole("heading", { name: "Tài khoản của tôi", exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Đăng xuất", exact: true }).click();
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("ovf:session:token")),
+    ).toBeNull();
+    await page.goto("/app");
+    await expect(
+      page.getByRole("heading", { name: "Đăng nhập", exact: true }),
+    ).toBeVisible();
   });
 
-  test('invalid stored credentials are removed instead of opening the launcher', async ({ page }) => {
-    const { accessToken } = await installIdentityFixture(page, { invalid: true });
-    await page.addInitScript(token => sessionStorage.setItem('ovf:session:token', token), accessToken);
-    await page.goto('/apps');
-    await expect(page.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeVisible();
-    await expect(page.getByRole('alert').first()).toBeVisible();
-    expect(await page.evaluate(() => sessionStorage.getItem('ovf:session:token'))).toBeNull();
-    await expect(page.locator('.ovf-workbench')).toHaveCount(0);
+  test("invalid stored credentials are removed instead of opening the launcher", async ({
+    page,
+  }) => {
+    const { accessToken } = await installIdentityFixture(page, {
+      invalid: true,
+    });
+    await page.addInitScript(
+      (token) => sessionStorage.setItem("ovf:session:token", token),
+      accessToken,
+    );
+    await page.goto("/apps");
+    await expect(
+      page.getByRole("heading", { name: "Đăng nhập", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("alert").first()).toBeVisible();
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("ovf:session:token")),
+    ).toBeNull();
+    await expect(page.locator(".ovf-workbench")).toHaveCount(0);
   });
 
-  test('temporary configuration failure offers retry and then resumes sign-in', async ({ page }) => {
+  test("temporary configuration failure offers retry and then resumes sign-in", async ({
+    page,
+  }) => {
     const { config } = await installIdentityFixture(page);
     let failed = true;
-    await page.route('**/api/auth/config', route => route.fulfill({
-      status: failed ? 503 : 200, contentType: 'application/json',
-      body: JSON.stringify(failed ? { error: 'unavailable' } : config),
-    }));
-    await page.goto('/login');
-    await expect(page.getByRole('alert').first()).toBeVisible();
-    await expect(page.locator('.ovf-workbench')).toHaveCount(0);
+    await page.route("**/api/auth/config", (route) =>
+      route.fulfill({
+        status: failed ? 503 : 200,
+        contentType: "application/json",
+        body: JSON.stringify(failed ? { error: "unavailable" } : config),
+      }),
+    );
+    await page.goto("/login");
+    await expect(page.getByRole("alert").first()).toBeVisible();
+    await expect(page.locator(".ovf-workbench")).toHaveCount(0);
     failed = false;
-    await page.getByRole('button', { name: 'Kiểm tra lại', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Tiếp tục đăng nhập', exact: true })).toBeVisible();
-    await expect(page.getByRole('alert')).toHaveCount(0);
+    await page
+      .getByRole("button", { name: "Kiểm tra lại", exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", { name: "Tiếp tục đăng nhập", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
   });
 
-  test('expired stored tokens are removed before sending them to a protected API', async ({ page }) => {
-    const { state, accessToken } = await installIdentityFixture(page, { exp: Math.floor(Date.now() / 1000) - 60 });
-    await page.addInitScript(token => sessionStorage.setItem('ovf:session:token', token), accessToken);
-    await page.goto('/apps');
-    await expect(page.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeVisible();
-    await expect(page.getByRole('alert').first()).toBeVisible();
+  test("expired stored tokens are removed before sending them to a protected API", async ({
+    page,
+  }) => {
+    const { state, accessToken } = await installIdentityFixture(page, {
+      exp: Math.floor(Date.now() / 1000) - 60,
+    });
+    await page.addInitScript(
+      (token) => sessionStorage.setItem("ovf:session:token", token),
+      accessToken,
+    );
+    await page.goto("/apps");
+    await expect(
+      page.getByRole("heading", { name: "Đăng nhập", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("alert").first()).toBeVisible();
     expect(state.meCalls).toBe(0);
-    expect(await page.evaluate(() => sessionStorage.getItem('ovf:session:token'))).toBeNull();
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("ovf:session:token")),
+    ).toBeNull();
   });
 
-  test('a viewer cannot enter Studio by navigating directly', async ({ page }) => {
+  test("a viewer cannot enter Studio by navigating directly", async ({
+    page,
+  }) => {
     await installIdentityFixture(page);
-    await startLogin(page, '/studio');
-    await expect(page.getByRole('heading', { name: 'Bạn chưa có quyền vào Studio', exact: true })).toBeVisible();
-    await expect(page.locator('.ovf-workbench')).toHaveCount(0);
+    await startLogin(page, "/studio");
+    await expect(
+      page.getByRole("heading", {
+        name: "Bạn chưa có quyền vào Studio",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(page.locator(".ovf-workbench")).toHaveCount(0);
   });
 
-  test('Desktop checks a new server without credentials and clears the old session before switching', async ({ page }) => {
+  test("Desktop checks a new server without credentials and clears the old session before switching", async ({
+    page,
+  }) => {
     await page.addInitScript(() => {
-      window.__TAURI_INTERNALS__ = { invoke: async () => ({ default_api_url: '' }) };
+      window.__TAURI_INTERNALS__ = {
+        invoke: async () => ({ default_api_url: "" }),
+      };
     });
     const { config } = await installIdentityFixture(page);
-    const target = 'https://new-api.test';
+    const target = "https://new-api.test";
     const requests = [];
-    await page.context().addCookies([{ name: 'probe-cookie', value: 'must-not-be-forwarded', url: target, secure: true, sameSite: 'None' }]);
-    await page.route(target + '/api/**', async route => {
-      requests.push({ path: new URL(route.request().url()).pathname, headers: await route.request().allHeaders() });
-      const body = route.request().url().endsWith('/auth/config') ? config : {
-        status: 'ok', mode: 'development', documents_enabled: true, storage_backend: 'memory', auth_mode: 'oidc_jwks',
-      };
+    await page
+      .context()
+      .addCookies([
+        {
+          name: "probe-cookie",
+          value: "must-not-be-forwarded",
+          url: target,
+          secure: true,
+          sameSite: "None",
+        },
+      ]);
+    await page.route(target + "/api/**", async (route) => {
+      requests.push({
+        path: new URL(route.request().url()).pathname,
+        headers: await route.request().allHeaders(),
+      });
+      const body = route.request().url().endsWith("/auth/config")
+        ? config
+        : {
+            status: "ok",
+            mode: "development",
+            documents_enabled: true,
+            storage_backend: "memory",
+            auth_mode: "oidc_jwks",
+          };
       await route.fulfill({
-        contentType: 'application/json', body: JSON.stringify(body),
-        headers: { 'access-control-allow-origin': new URL(BASE_URL).origin },
+        contentType: "application/json",
+        body: JSON.stringify(body),
+        headers: { "access-control-allow-origin": new URL(BASE_URL).origin },
       });
     });
     await startLogin(page);
-    await expect(page.getByRole('heading', { name: 'Ứng dụng của bạn', exact: true })).toBeVisible();
-    await page.goto('/account');
-    await page.getByText('Máy chủ kết nối', { exact: true }).click();
-    await page.getByLabel('Địa chỉ máy chủ', { exact: true }).fill(target);
-    await page.getByRole('button', { name: 'Kiểm tra và kết nối', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Tiếp tục đăng nhập', exact: true })).toBeVisible();
-    expect(requests.some(request => request.path === '/api/health')).toBeTruthy();
-    expect(requests.every(request => request.headers.authorization === undefined && request.headers.cookie === undefined)).toBeTruthy();
-    expect(await page.evaluate(() => sessionStorage.getItem('ovf:session:token'))).toBeNull();
-    expect(await page.evaluate(() => localStorage.getItem('ovf:api_base_url'))).toBe(target);
-    await expect(page.locator('.ovf-workbench')).toHaveCount(0);
+    await expect(
+      page.getByRole("heading", { name: "Ứng dụng của bạn", exact: true }),
+    ).toBeVisible();
+    await page.goto("/account");
+    await page.getByText("Máy chủ kết nối", { exact: true }).click();
+    await page.getByLabel("Địa chỉ máy chủ", { exact: true }).fill(target);
+    await page
+      .getByRole("button", { name: "Kiểm tra và kết nối", exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Đăng nhập", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Tiếp tục đăng nhập", exact: true }),
+    ).toBeVisible();
+    expect(
+      requests.some((request) => request.path === "/api/health"),
+    ).toBeTruthy();
+    expect(
+      requests.every(
+        (request) =>
+          request.headers.authorization === undefined &&
+          request.headers.cookie === undefined,
+      ),
+    ).toBeTruthy();
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("ovf:session:token")),
+    ).toBeNull();
+    expect(
+      await page.evaluate(() => localStorage.getItem("ovf:api_base_url")),
+    ).toBe(target);
+    await expect(page.locator(".ovf-workbench")).toHaveCount(0);
   });
 
-  test('mobile login offers keyboard-accessible real sign-in without horizontal overflow', async ({ page }) => {
+  test("mobile login offers keyboard-accessible real sign-in without horizontal overflow", async ({
+    page,
+  }) => {
     await installIdentityFixture(page);
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto('/login');
-    const button = page.getByRole('button', { name: 'Tiếp tục đăng nhập', exact: true });
+    await page.goto("/login");
+    const button = page.getByRole("button", {
+      name: "Tiếp tục đăng nhập",
+      exact: true,
+    });
     await expect(button).toBeVisible();
     await button.focus();
     await expect(button).toBeFocused();
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
-    if (process.env.OVF_QA_SCREENSHOTS) await page.screenshot({ path: process.env.OVF_QA_SCREENSHOTS + '/identity-login-mobile.jpg', type: 'jpeg', quality: 80 });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBeTruthy();
+    if (process.env.OVF_QA_SCREENSHOTS)
+      await page.screenshot({
+        path: process.env.OVF_QA_SCREENSHOTS + "/identity-login-mobile.jpg",
+        type: "jpeg",
+        quality: 80,
+      });
   });
 });
 
-test.describe('Identity live API', () => {
-  test('real API verifies development entry, launcher and account before opening the shared Workbench', async ({ page }) => {
-    test.skip(!ADMIN_TOKEN, 'OVF_E2E_TOKEN must be provided by CI or caller');
+test.describe("Identity live API", () => {
+  test("real API verifies development entry, launcher and account before opening the shared Workbench", async ({
+    page,
+  }) => {
+    test.skip(!ADMIN_TOKEN, "OVF_E2E_TOKEN must be provided by CI or caller");
     const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await page.goto('/login');
-    await page.getByText('Đăng nhập phát triển', { exact: true }).click();
-    await page.getByLabel('Mã truy cập phát triển', { exact: true }).fill(ADMIN_TOKEN);
-    await page.getByRole('button', { name: 'Xác minh và đăng nhập', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Ứng dụng của bạn', exact: true })).toBeVisible();
-    if (process.env.OVF_QA_SCREENSHOTS) await page.screenshot({ path: process.env.OVF_QA_SCREENSHOTS + '/identity-launcher.jpg', type: 'jpeg', quality: 80 });
-    await page.goto('/account');
-    await expect(page.getByRole('heading', { name: 'Tài khoản của tôi', exact: true })).toBeVisible();
-    await expect(page.getByText('alice', { exact: true }).first()).toBeVisible();
-    await page.goto('/apps');
-    await page.getByRole('link', { name: 'Mở không gian làm việc', exact: true }).click();
-    await expect(page.locator('.ovf-workbench')).toBeVisible();
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto("/login");
+    await page.getByText("Đăng nhập phát triển", { exact: true }).click();
+    await page
+      .getByLabel("Mã truy cập phát triển", { exact: true })
+      .fill(ADMIN_TOKEN);
+    await page
+      .getByRole("button", { name: "Xác minh và đăng nhập", exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Ứng dụng của bạn", exact: true }),
+    ).toBeVisible();
+    if (process.env.OVF_QA_SCREENSHOTS)
+      await page.screenshot({
+        path: process.env.OVF_QA_SCREENSHOTS + "/identity-launcher.jpg",
+        type: "jpeg",
+        quality: 80,
+      });
+    await page.goto("/account");
+    await expect(
+      page.getByRole("heading", { name: "Tài khoản của tôi", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("alice", { exact: true }).first(),
+    ).toBeVisible();
+    await page.goto("/apps");
+    await page
+      .getByRole("link", { name: "Mở không gian làm việc", exact: true })
+      .click();
+    await expect(page.locator(".ovf-workbench")).toBeVisible();
     expect(errors).toEqual([]);
   });
 
-  test('real development verifier rejects a fabricated token', async ({ page }) => {
-    test.skip(!ADMIN_TOKEN, 'Live development identity requires the configured test API');
-    await page.goto('/login');
-    await page.getByText('Đăng nhập phát triển', { exact: true }).click();
-    await page.getByLabel('Mã truy cập phát triển', { exact: true }).fill('not.a.verified-token');
-    await page.getByRole('button', { name: 'Xác minh và đăng nhập', exact: true }).click();
-    await expect(page.getByRole('alert').first()).toBeVisible();
-    await expect(page.locator('.ovf-workbench')).toHaveCount(0);
-    expect(await page.evaluate(() => sessionStorage.getItem('ovf:session:token'))).toBeNull();
+  test("real development verifier rejects a fabricated token", async ({
+    page,
+  }) => {
+    test.skip(
+      !ADMIN_TOKEN,
+      "Live development identity requires the configured test API",
+    );
+    await page.goto("/login");
+    await page.getByText("Đăng nhập phát triển", { exact: true }).click();
+    await page
+      .getByLabel("Mã truy cập phát triển", { exact: true })
+      .fill("not.a.verified-token");
+    await page
+      .getByRole("button", { name: "Xác minh và đăng nhập", exact: true })
+      .click();
+    await expect(page.getByRole("alert").first()).toBeVisible();
+    await expect(page.locator(".ovf-workbench")).toHaveCount(0);
+    expect(
+      await page.evaluate(() => sessionStorage.getItem("ovf:session:token")),
+    ).toBeNull();
   });
 
-  test('switching between account, applications and Workbench preserves an unsaved form', async ({ page }) => {
-    test.skip(!ADMIN_TOKEN, 'Live development identity requires the configured test API');
+  test("switching between account, applications and Workbench preserves an unsaved form", async ({
+    page,
+  }) => {
+    test.skip(
+      !ADMIN_TOKEN,
+      "Live development identity requires the configured test API",
+    );
     await loginToWorkbench(page, ADMIN_TOKEN);
-    await page.locator('#workbench-nav').getByRole('button', { name: 'Danh mục', exact: true }).click();
-    await page.getByRole('button', { name: '+ Tạo mới', exact: true }).first().click();
-    await page.locator('input[name="category_code"]').fill('IDENTITY-UNSAVED');
+    await page
+      .locator("#workbench-nav")
+      .getByRole("button", { name: "Danh mục", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "+ Tạo mới", exact: true })
+      .first()
+      .click();
+    await page.locator('input[name="category_code"]').fill("IDENTITY-UNSAVED");
     // SPA navigation preserves the one mounted Dockview instance.
-    await page.getByRole('button', { name: 'Ứng dụng của tôi', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Ứng dụng của bạn', exact: true })).toBeVisible();
-    await page.getByRole('link', { name: 'Mở không gian làm việc', exact: true }).click();
-    await expect(page.locator('input[name="category_code"]')).toHaveValue('IDENTITY-UNSAVED');
+    await page
+      .getByRole("button", { name: "Ứng dụng của tôi", exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Ứng dụng của bạn", exact: true }),
+    ).toBeVisible();
+    await page
+      .getByRole("link", { name: "Mở không gian làm việc", exact: true })
+      .click();
+    await expect(page.locator('input[name="category_code"]')).toHaveValue(
+      "IDENTITY-UNSAVED",
+    );
   });
 });

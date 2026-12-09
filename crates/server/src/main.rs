@@ -139,7 +139,11 @@ mod tests {
 
         let res = app
             .clone()
-            .oneshot(Request::get("/api/openapi.json").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get("/api/openapi.json")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
@@ -433,7 +437,9 @@ mod tests {
                     .uri("/api/docs/custom/SupportTicket")
                     .header(header::AUTHORIZATION, format!("Bearer {editor_token}"))
                     .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(json!({"data": {"subject": "First ticket"}}).to_string()))
+                    .body(Body::from(
+                        json!({"data": {"subject": "First ticket"}}).to_string(),
+                    ))
                     .unwrap(),
             )
             .await
@@ -520,7 +526,11 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let tools_body = json_body(res).await;
-        assert_eq!(tools_body["result"]["tools"].as_array().unwrap().len(), 5);
+        assert!(tools_body["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "search_documents"));
 
         // 2. MCP Viewer cannot create_document (Cedar denies -> isError: true)
         let res = app
@@ -579,10 +589,73 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         let mcp_created = json_body(res).await;
         assert_eq!(mcp_created["result"]["isError"], false);
-        let created_doc: Value =
-            serde_json::from_str(mcp_created["result"]["content"][0]["text"].as_str().unwrap())
-                .unwrap();
+        let created_doc: Value = serde_json::from_str(
+            mcp_created["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
         let note_id = created_doc["id"].as_str().unwrap().to_string();
+
+        // Typed query arguments must be honored through MCP, including invalid input rejection.
+        for (arguments, expected_total, expected_error) in [
+            (
+                json!({"app":"demo","doctype":"Note","q":"Via","sort_by":"title","sort_dir":"asc",
+                "filters":[{"field":"title","op":"eq","value":"Via MCP"}]}),
+                Some(1),
+                false,
+            ),
+            (
+                json!({"app":"demo","doctype":"Note","q":"absent"}),
+                Some(0),
+                false,
+            ),
+            (
+                json!({"app":"demo","doctype":"Note","offset":-1}),
+                None,
+                true,
+            ),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(Method::POST)
+                        .uri("/api/mcp")
+                        .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            json!({"jsonrpc":"2.0","id":20,"method":"tools/call",
+                    "params":{"name":"list_documents","arguments":arguments}})
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let payload = json_body(response).await;
+            assert_eq!(payload["result"]["isError"], expected_error);
+            if let Some(total) = expected_total {
+                let records: Value =
+                    serde_json::from_str(payload["result"]["content"][0]["text"].as_str().unwrap())
+                        .unwrap();
+                assert_eq!(records["total"], total);
+            }
+        }
+        let search = app
+            .clone()
+            .oneshot(
+                Request::get("/api/search?q=Via&limit=20")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(search.status(), StatusCode::OK);
+        let search = json_body(search).await;
+        assert_eq!(search["items"][0]["id"], note_id);
+        assert_eq!(search["complete"], true);
 
         // 4. Upload attachment + download with nosniff
         let res = app
@@ -1070,10 +1143,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(
-            blocked.headers().get(header::RETRY_AFTER).unwrap(),
-            "60"
-        );
+        assert_eq!(blocked.headers().get(header::RETRY_AFTER).unwrap(), "60");
         // Health check bypasses rate limit
         let health_res = limited_app
             .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
@@ -1092,7 +1162,11 @@ mod tests {
             .unwrap();
         let cfg_res = authed_app
             .clone()
-            .oneshot(Request::get("/api/auth/config").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::get("/api/auth/config")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(cfg_res.status(), StatusCode::OK);
@@ -1384,7 +1458,10 @@ mod tests {
                     .uri("/api/docs/demo/Category")
                     .header(header::ORIGIN, "http://tauri.localhost")
                     .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
-                    .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "authorization,content-type")
+                    .header(
+                        header::ACCESS_CONTROL_REQUEST_HEADERS,
+                        "authorization,content-type",
+                    )
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1412,7 +1489,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
-        assert!(res.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+        assert!(res
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .is_none());
 
         // 3. macOS/Linux Tauri origin GET /api/health echoes CORS header
         let res = app

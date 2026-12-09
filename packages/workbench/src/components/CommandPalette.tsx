@@ -1,6 +1,22 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { CommandRegistry, WorkbenchCommand } from '../registries';
-import { isStudioCommand } from '../preferences';
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { CommandRegistry, WorkbenchCommand } from "../registries";
+import { isStudioCommand } from "../preferences";
+import { useWorkbench } from "../WorkbenchContext";
+import { responseJson } from "../dataQuery";
+
+interface DocumentSearchResult {
+  app: string;
+  doctype: string;
+  id: string;
+  doc_no?: string;
+  title: string;
+}
+interface DocumentSearchResponse {
+  items: DocumentSearchResult[];
+  has_more: boolean;
+  complete: boolean;
+  scanned_doctypes: number;
+}
 
 interface CommandPaletteProps {
   open: boolean;
@@ -9,16 +25,95 @@ interface CommandPaletteProps {
   studioMode?: boolean;
 }
 
-export function CommandPalette({ open, onClose, commands, studioMode = false }: CommandPaletteProps) {
+export function CommandPalette({
+  open,
+  onClose,
+  commands,
+  studioMode = false,
+}: CommandPaletteProps) {
+  const { authToken, principal, openDocument } = useWorkbench();
+  const [documents, setDocuments] = useState<DocumentSearchResponse | null>(
+    null,
+  );
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const titleId = useId();
   const listboxId = useId();
 
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
 
-  const results = useMemo(() => commands.search(query).filter((cmd) => studioMode || !isStudioCommand(cmd.id)), [commands, query, studioMode]);
+  const commandResults = useMemo(
+    () =>
+      commands
+        .search(query)
+        .filter((cmd) => studioMode || !isStudioCommand(cmd.id)),
+    [commands, query, studioMode],
+  );
+  const results = useMemo<WorkbenchCommand[]>(
+    () => [
+      ...commandResults,
+      ...(documents?.items ?? []).map((doc) => ({
+        id: `document:${doc.app}:${doc.doctype}:${doc.id}`,
+        title: doc.title || doc.doc_no || doc.id,
+        subtitle: [doc.app, doc.doctype, doc.doc_no]
+          .filter(Boolean)
+          .join(" · "),
+        group: "Chứng từ",
+        keywords: [],
+        run: () => openDocument?.(doc.app, doc.doctype, doc.id),
+      })),
+    ],
+    [commandResults, documents, openDocument],
+  );
+
+  useEffect(() => {
+    setDocuments(null);
+    setSearchError("");
+    const needle = query.trim();
+    if (
+      !open ||
+      !authToken ||
+      !principal ||
+      !openDocument ||
+      needle.length < 2
+    ) {
+      setSearching(false);
+      return;
+    }
+    const controller = new AbortController();
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      void fetch(
+        "/api/search?" +
+          new URLSearchParams({ q: needle.slice(0, 200), limit: "20" }),
+        {
+          headers: { Authorization: `Bearer ${authToken}` },
+          signal: controller.signal,
+        },
+      )
+        .then((res) => responseJson<DocumentSearchResponse>(res))
+        .then((response) => {
+          if (!controller.signal.aborted) setDocuments(response);
+        })
+        .catch((error) => {
+          if (!controller.signal.aborted) setSearchError(String(error));
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false);
+        });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, open, authToken, principal, openDocument]);
+
+  useEffect(() => {
+    if (selectedIndex >= results.length) setSelectedIndex(0);
+  }, [results.length, selectedIndex]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -29,7 +124,7 @@ export function CommandPalette({ open, onClose, commands, studioMode = false }: 
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open) {
-      setQuery('');
+      setQuery("");
       setSelectedIndex(0);
       if (!dialog.open) {
         dialog.showModal();
@@ -43,11 +138,16 @@ export function CommandPalette({ open, onClose, commands, studioMode = false }: 
   // Light-dismiss fallback for browsers without <dialog closedby="any">
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
+    if (!dialog || "closedBy" in HTMLDialogElement.prototype) return;
 
     const isOutside = (e: PointerEvent) => {
       const r = dialog.getBoundingClientRect();
-      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      return (
+        e.clientX < r.left ||
+        e.clientX > r.right ||
+        e.clientY < r.top ||
+        e.clientY > r.bottom
+      );
     };
 
     let pressedOutside = false;
@@ -61,11 +161,11 @@ export function CommandPalette({ open, onClose, commands, studioMode = false }: 
       pressedOutside = false;
     };
 
-    dialog.addEventListener('pointerdown', onPointerDown);
-    dialog.addEventListener('pointerup', onPointerUp);
+    dialog.addEventListener("pointerdown", onPointerDown);
+    dialog.addEventListener("pointerup", onPointerUp);
     return () => {
-      dialog.removeEventListener('pointerdown', onPointerDown);
-      dialog.removeEventListener('pointerup', onPointerUp);
+      dialog.removeEventListener("pointerdown", onPointerDown);
+      dialog.removeEventListener("pointerup", onPointerUp);
     };
   }, []);
 
@@ -77,7 +177,7 @@ export function CommandPalette({ open, onClose, commands, studioMode = false }: 
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.nativeEvent.isComposing) return;
-    if (e.key === 'Escape') {
+    if (e.key === "Escape") {
       // Search inputs consume Escape to clear their value in some browsers.
       // Close the palette consistently instead of leaving the shell modal/inert.
       e.preventDefault();
@@ -85,17 +185,17 @@ export function CommandPalette({ open, onClose, commands, studioMode = false }: 
       dialogRef.current?.close();
       return;
     }
-    if (e.key === 'ArrowDown') {
+    if (e.key === "ArrowDown") {
       e.preventDefault();
       if (results.length > 0) {
         setSelectedIndex((idx) => (idx + 1) % results.length);
       }
-    } else if (e.key === 'ArrowUp') {
+    } else if (e.key === "ArrowUp") {
       e.preventDefault();
       if (results.length > 0) {
         setSelectedIndex((idx) => (idx - 1 + results.length) % results.length);
       }
-    } else if (e.key === 'Enter') {
+    } else if (e.key === "Enter") {
       const active = results[selectedIndex];
       if (active) {
         e.preventDefault();
@@ -104,8 +204,9 @@ export function CommandPalette({ open, onClose, commands, studioMode = false }: 
     }
   }
 
-  const activeOptionId =
-    results[selectedIndex] ? `${listboxId}-opt-${selectedIndex}` : undefined;
+  const activeOptionId = results[selectedIndex]
+    ? `${listboxId}-opt-${selectedIndex}`
+    : undefined;
 
   return (
     <dialog
@@ -114,11 +215,11 @@ export function CommandPalette({ open, onClose, commands, studioMode = false }: 
       aria-labelledby={titleId}
       onClose={() => {
         if (dialogRef.current) {
-          dialogRef.current.returnValue = '';
+          dialogRef.current.returnValue = "";
         }
         onClose();
       }}
-      {...({ closedby: 'any' } as Record<string, string>)}
+      {...({ closedby: "any" } as Record<string, string>)}
     >
       <div className="command-dialog-header">
         <h1 id={titleId} className="command-dialog-title">
@@ -136,7 +237,7 @@ export function CommandPalette({ open, onClose, commands, studioMode = false }: 
 
       <search className="command-search-wrap">
         <label htmlFor={`${listboxId}-input`} className="visually-hidden">
-          Tìm DocType hoặc lệnh Workbench
+          Tìm DocType, lệnh hoặc chứng từ
         </label>
         <input
           ref={inputRef}
@@ -146,7 +247,7 @@ export function CommandPalette({ open, onClose, commands, studioMode = false }: 
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Nhập tên DocType, phân hệ hoặc lệnh..."
+          placeholder="Nhập tên DocType, lệnh hoặc tìm chứng từ (từ 2 ký tự)..."
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="none"
@@ -158,9 +259,30 @@ export function CommandPalette({ open, onClose, commands, studioMode = false }: 
         />
       </search>
 
-      <ul id={listboxId} role="listbox" aria-label="Danh sách lệnh" className="command-list">
+      <div className="command-search-status" role="status" aria-live="polite">
+        {searching && <span>Đang tìm chứng từ được phép truy cập…</span>}
+        {searchError && <span>Không tìm được chứng từ: {searchError}</span>}
+        {!searching && documents?.has_more && (
+          <span>Còn kết quả khác. Nhập cụ thể hơn để thu hẹp tìm kiếm.</span>
+        )}
+        {!searching && documents && !documents.complete && (
+          <span>
+            {" "}
+            Đã tìm trong {documents.scanned_doctypes} DocType; dùng bộ lọc tại
+            từng danh sách để mở rộng phạm vi.
+          </span>
+        )}
+      </div>
+      <ul
+        id={listboxId}
+        role="listbox"
+        aria-label="Danh sách lệnh"
+        className="command-list"
+      >
         {results.length === 0 ? (
-          <li className="command-empty">Không tìm thấy lệnh hoặc DocType phù hợp.</li>
+          <li className="command-empty">
+            Không tìm thấy lệnh, DocType hoặc chứng từ phù hợp.
+          </li>
         ) : (
           results.map((cmd, idx) => {
             const isSelected = idx === selectedIndex;
@@ -170,13 +292,19 @@ export function CommandPalette({ open, onClose, commands, studioMode = false }: 
                 id={`${listboxId}-opt-${idx}`}
                 role="option"
                 aria-selected={isSelected}
-                className={isSelected ? 'command-item is-active' : 'command-item'}
+                className={
+                  isSelected ? "command-item is-active" : "command-item"
+                }
                 onMouseEnter={() => setSelectedIndex(idx)}
                 onClick={() => runCommand(cmd)}
               >
                 <div className="command-item-main">
                   <span className="command-item-title">{cmd.title}</span>
-                  {cmd.subtitle && <span className="command-item-subtitle">{cmd.subtitle}</span>}
+                  {cmd.subtitle && (
+                    <span className="command-item-subtitle">
+                      {cmd.subtitle}
+                    </span>
+                  )}
                 </div>
                 <span className="command-item-meta">
                   <span className="command-group-pill">{cmd.group}</span>
@@ -190,10 +318,13 @@ export function CommandPalette({ open, onClose, commands, studioMode = false }: 
 
       <div className="command-dialog-footer">
         <span>
-          <kbd className="kbd">↑</kbd> <kbd className="kbd">↓</kbd> chọn ·{' '}
-          <kbd className="kbd">Enter</kbd> mở · <kbd className="kbd">Esc</kbd> đóng
+          <kbd className="kbd">↑</kbd> <kbd className="kbd">↓</kbd> chọn ·{" "}
+          <kbd className="kbd">Enter</kbd> mở · <kbd className="kbd">Esc</kbd>{" "}
+          đóng
         </span>
-        <span>{results.length} lệnh</span>
+        <span>
+          {commandResults.length} lệnh · {documents?.items.length ?? 0} chứng từ
+        </span>
       </div>
     </dialog>
   );

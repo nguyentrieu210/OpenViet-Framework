@@ -1,89 +1,66 @@
-import React from 'react';
-import { Button } from '@arco-design/web-react';
-import { useWorkbench } from '../WorkbenchContext';
-import type { FieldMetadata, RegisteredDocType, ValidationError } from '../types';
-import { LinkInput } from './LinkInput';
+import React, { useState } from "react";
+import { Alert, Button } from "@arco-design/web-react";
+import type {
+  FieldMetadata,
+  RegisteredDocType,
+  ValidationError,
+} from "../types";
+import {
+  ScalarFieldControl,
+  type AttachmentContext,
+} from "./ScalarFieldControl";
+import { fieldInputValue, fieldPayload, conditionsMatch } from "../fieldValues";
 
 export type ChildRowValues = Record<string, string | boolean>;
-
-export function createDefaultChildRow(childDoc: RegisteredDocType): ChildRowValues {
-  const row: ChildRowValues = {};
-  for (const field of childDoc.fields) {
-    if (field.field_type === 'boolean') {
-      row[field.name] = typeof field.default === 'boolean' ? field.default : false;
-    } else if (field.default !== undefined && field.default !== null) {
-      row[field.name] = String(field.default);
-    } else {
-      row[field.name] = '';
-    }
+export function createDefaultChildRow(doc: RegisteredDocType): ChildRowValues {
+  return Object.fromEntries(
+    doc.fields.map((f) => [
+      f.name,
+      f.field_type === "boolean"
+        ? f.default === true
+        : fieldInputValue(f, f.default),
+    ]),
+  );
+}
+export function createSampleChildRow(doc: RegisteredDocType): ChildRowValues {
+  const row = createDefaultChildRow(doc);
+  for (const f of doc.fields) {
+    if (row[f.name] !== "" && row[f.name] !== false) continue;
+    if (f.field_type === "boolean") row[f.name] = true;
+    else if (["integer", "decimal"].includes(f.field_type)) row[f.name] = "1";
+    else if (f.field_type === "date")
+      row[f.name] = new Date().toISOString().slice(0, 10);
+    else if (f.field_type === "datetime")
+      row[f.name] = fieldInputValue(f, new Date().toISOString());
+    else if (f.field_type === "time") row[f.name] = "08:00";
+    else if (f.field_type === "select") row[f.name] = f.options?.[0] ?? "";
+    else if (f.field_type === "json") row[f.name] = "{}";
+    else if (f.field_type === "geolocation")
+      row[f.name] = '{"lat":10.8,"lon":106.7}';
+    else if (f.field_type === "email") row[f.name] = "user@example.com";
+    else if (f.field_type === "url") row[f.name] = "https://example.com";
+    else if (f.field_type === "color") row[f.name] = "#1677ff";
+    else if (!["attach", "image", "link"].includes(f.field_type))
+      row[f.name] = f.label + " mẫu";
   }
   return row;
 }
-
-export function createSampleChildRow(childDoc: RegisteredDocType): ChildRowValues {
-  const row = createDefaultChildRow(childDoc);
-  for (const field of childDoc.fields) {
-    switch (field.field_type) {
-      case 'boolean':
-        row[field.name] = typeof field.default === 'boolean' ? field.default : true;
-        break;
-      case 'integer':
-        row[field.name] = field.default !== undefined ? String(field.default) : '1';
-        break;
-      case 'decimal':
-        row[field.name] = field.scale && field.scale > 0 ? '250000.50' : '2500000';
-        break;
-      case 'date':
-        row[field.name] = '2026-12-08';
-        break;
-      case 'select':
-        row[field.name] = field.options?.[0] ?? '';
-        break;
-      case 'link':
-        row[field.name] = `${(field.target_doctype ?? 'DOC').toUpperCase()}-001`;
-        break;
-      case 'textarea':
-      case 'text':
-        if (!row[field.name]) {
-          row[field.name] = `${field.label} mẫu`;
-        }
-        break;
-    }
-  }
-  return row;
-}
-
 export function childRowsToPayload(
-  childDoc: RegisteredDocType,
-  rows: ChildRowValues[]
+  doc: RegisteredDocType,
+  rows: ChildRowValues[],
 ): Record<string, unknown>[] {
   return rows.map((row) => {
-    const out: Record<string, unknown> = {};
-    for (const field of childDoc.fields) {
-      const raw = row[field.name];
-      if (field.field_type === 'boolean') {
-        out[field.name] = Boolean(raw);
-        continue;
-      }
-      const text = typeof raw === 'string' ? raw : '';
-      if (text === '') continue;
-      if (field.field_type === 'integer') {
-        const trimmed = text.trim();
-        if (/^[+-]?\d+$/.test(trimmed)) {
-          const parsed = Number.parseInt(trimmed, 10);
-          out[field.name] = Number.isSafeInteger(parsed) ? parsed : trimmed;
-        } else {
-          out[field.name] = text;
-        }
-        continue;
-      }
-      out[field.name] = text;
+    const result: Record<string, unknown> = {};
+    for (const f of doc.fields) {
+      const value = row[f.name];
+      if (f.field_type === "boolean") result[f.name] = Boolean(value);
+      else if (typeof value === "string" && value !== "")
+        result[f.name] = fieldPayload(f, value);
     }
-    return out;
+    return result;
   });
 }
-
-interface ChildTableEditorProps {
+interface Props {
   baseId: string;
   parentApp: string;
   field: FieldMetadata;
@@ -91,9 +68,9 @@ interface ChildTableEditorProps {
   rows: ChildRowValues[];
   locked: boolean;
   fieldErrorMap: Map<string, ValidationError[]>;
-  onChange: (nextRows: ChildRowValues[], clearedPath?: string) => void;
+  attachment?: AttachmentContext;
+  onChange: (rows: ChildRowValues[], clearedPath?: string) => void;
 }
-
 export function ChildTableEditor({
   baseId,
   parentApp,
@@ -102,212 +79,254 @@ export function ChildTableEditor({
   rows,
   locked,
   fieldErrorMap,
+  attachment,
   onChange,
-}: ChildTableEditorProps) {
-  const { metadata } = useWorkbench();
-
-  function updateCell(rowIndex: number, colName: string, nextValue: string | boolean) {
-    const nextRows = rows.map((r, idx) => (idx === rowIndex ? { ...r, [colName]: nextValue } : r));
-    onChange(nextRows, `${field.name}[${rowIndex}].${colName}`);
-  }
-
-  function addRow() {
-    onChange([...rows, createDefaultChildRow(childDoc)], field.name);
-  }
-
-  function removeRow(rowIndex: number) {
+}: Props) {
+  const [paste, setPaste] = useState("");
+  const [pasteError, setPasteError] = useState("");
+  const columns = childDoc.fields.filter((f) => f.field_type !== "table");
+  const editable = columns.filter((f) => !f.read_only);
+  function update(row: number, name: string, value: string | boolean) {
     onChange(
-      rows.filter((_, idx) => idx !== rowIndex),
-      field.name
+      rows.map((r, i) => (i === row ? { ...r, [name]: value } : r)),
+      field.name + "[" + row + "]." + name,
     );
   }
-
+  function move(index: number, direction: number) {
+    const target = index + direction;
+    if (target < 0 || target >= rows.length) return;
+    const next = [...rows];
+    [next[index], next[target]] = [next[target], next[index]];
+    onChange(next, field.name);
+  }
+  function appendClipboard() {
+    try {
+      const lines = paste.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+      if (!paste.trim() || lines.length > 500)
+        throw new Error("Dán từ 1 đến 500 dòng mỗi lần.");
+      const added = lines.map((line, index) => {
+        const cells = line.split("\t");
+        if (cells.length > editable.length)
+          throw new Error("Dòng " + (index + 1) + " có quá nhiều cột.");
+        if (cells.some((cell) => cell.includes('"')))
+          throw new Error(
+            "Ô chứa dấu nháy hoặc nhiều dòng: nhập trực tiếp để giữ đúng nội dung.",
+          );
+        const row = createDefaultChildRow(childDoc);
+        editable.forEach((col, i) => {
+          const cell = cells[i] ?? "";
+          if (col.field_type === "boolean") {
+            if (!["", "true", "false", "1", "0", "Có", "Không"].includes(cell))
+              throw new Error(
+                "Giá trị Có/Không không hợp lệ ở dòng " + (index + 1),
+              );
+            row[col.name] = ["true", "1", "Có"].includes(cell);
+          } else row[col.name] = cell;
+        });
+        return row;
+      });
+      onChange([...rows, ...added], field.name);
+      setPaste("");
+      setPasteError("");
+    } catch (e) {
+      setPasteError(String(e));
+    }
+  }
   return (
     <div className="child-table-wrap">
       <div className="schema-table-wrap">
         <table className="schema-table child-table">
           <caption>
-            {field.label} ({childDoc.app}.{childDoc.name})
+            {field.label} ({rows.length} dòng)
           </caption>
           <thead>
             <tr>
-              <th scope="col" className="child-col-idx">
-                #
-              </th>
-              {childDoc.fields.map((col) => (
-                <th key={col.name} scope="col">
+              <th>#</th>
+              {columns.map((col) => (
+                <th key={col.name}>
                   {col.label}
-                  {col.required && (
-                    <span className="required-mark" aria-hidden="true">
-                      {' '}
-                      *
-                    </span>
-                  )}
+                  {col.required ? " *" : ""}
                 </th>
               ))}
-              {!locked && <th scope="col">Xóa</th>}
+              {!locked && <th>Thao tác</th>}
             </tr>
           </thead>
           <tbody>
-            {rows.length === 0 ? (
+            {!rows.length ? (
               <tr>
-                <td
-                  colSpan={childDoc.fields.length + (locked ? 1 : 2)}
-                  className="table-empty-cell"
-                >
-                  Chưa có dòng chi tiết nào.
+                <td colSpan={columns.length + 2} className="table-empty-cell">
+                  Chưa có dòng dữ liệu.
                 </td>
               </tr>
             ) : (
-              rows.map((row, rowIdx) => (
-                <tr key={rowIdx}>
-                  <td className="child-col-idx">{rowIdx + 1}</td>
-                  {childDoc.fields.map((col) => {
-                    const errPath = `${field.name}[${rowIdx}].${col.name}`;
-                    const cellId = `${baseId}-field-${errPath}`;
-                    const errs = fieldErrorMap.get(errPath) ?? [];
-                    const hasErr = errs.length > 0;
-                    const errId = hasErr ? `${cellId}-err` : undefined;
-                    const val = row[col.name];
-                    const cellLocked = locked || col.read_only;
-
-                    return (
-                      <td key={col.name}>
-                        {col.field_type === 'boolean' ? (
-                          <input
-                            id={cellId}
-                            type="checkbox"
-                            aria-label={`${col.label} dòng ${rowIdx + 1}`}
-                            checked={Boolean(val)}
-                            disabled={cellLocked}
-                            aria-invalid={hasErr || undefined}
-                            aria-describedby={errId}
-                            onChange={(ev) => updateCell(rowIdx, col.name, ev.target.checked)}
-                          />
-                        ) : col.field_type === 'select' ? (
-                          <select
-                            id={cellId}
-                            aria-label={`${col.label} dòng ${rowIdx + 1}`}
-                            className={
-                              hasErr
-                                ? 'control child-cell-control is-invalid'
-                                : 'control child-cell-control'
-                            }
-                            disabled={cellLocked}
-                            aria-invalid={hasErr || undefined}
-                            aria-describedby={errId}
-                            value={typeof val === 'string' ? val : ''}
-                            onChange={(ev) => updateCell(rowIdx, col.name, ev.target.value)}
+              rows.map((row, index) => {
+                const current = Object.fromEntries(
+                  columns.map((f) => [
+                    f.name,
+                    typeof row[f.name] === "string"
+                      ? fieldPayload(f, row[f.name] as string)
+                      : row[f.name],
+                  ]),
+                );
+                return (
+                  <tr key={index}>
+                    <td>{index + 1}</td>
+                    {columns.map((col) => {
+                      const path = field.name + "[" + index + "]." + col.name;
+                      const errors = fieldErrorMap.get(path) ?? [];
+                      const id =
+                        baseId +
+                        "-" +
+                        field.name +
+                        "-" +
+                        index +
+                        "-" +
+                        col.name;
+                      const readOnly =
+                        locked ||
+                        col.read_only ||
+                        conditionsMatch(
+                          col.read_only_when,
+                          current,
+                          childDoc.fields,
+                        );
+                      const visible =
+                        !col.visible_when?.length ||
+                        conditionsMatch(
+                          col.visible_when,
+                          current,
+                          childDoc.fields,
+                        );
+                      return (
+                        <td key={col.name}>
+                          {!visible ? (
+                            <span>—</span>
+                          ) : col.field_type === "boolean" ? (
+                            <input
+                              id={id}
+                              type="checkbox"
+                              aria-label={col.label + " dòng " + (index + 1)}
+                              checked={Boolean(row[col.name])}
+                              disabled={readOnly}
+                              onChange={(e) =>
+                                update(index, col.name, e.target.checked)
+                              }
+                            />
+                          ) : (
+                            <ScalarFieldControl
+                              field={{
+                                ...col,
+                                required:
+                                  col.required ||
+                                  conditionsMatch(
+                                    col.required_when,
+                                    current,
+                                    childDoc.fields,
+                                  ),
+                              }}
+                              id={id}
+                              value={
+                                typeof row[col.name] === "string"
+                                  ? (row[col.name] as string)
+                                  : ""
+                              }
+                              locked={readOnly}
+                              hasError={errors.length > 0}
+                              describedBy={
+                                errors.length ? id + "-error" : undefined
+                              }
+                              parentApp={parentApp}
+                              compact
+                              attachment={attachment}
+                              onChange={(value) =>
+                                update(index, col.name, value)
+                              }
+                            />
+                          )}
+                          {!!errors.length && (
+                            <p className="field-error" id={id + "-error"}>
+                              {errors.map((e) => e.message).join("; ")}
+                            </p>
+                          )}
+                        </td>
+                      );
+                    })}
+                    {!locked && (
+                      <td>
+                        <div className="panel-actions">
+                          <Button
+                            size="mini"
+                            disabled={index === 0}
+                            aria-label={"Đưa dòng " + (index + 1) + " lên"}
+                            onClick={() => move(index, -1)}
                           >
-                            <option value="">-- Chọn --</option>
-                            {(col.options ?? []).map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                        ) : col.field_type === 'link' ? (
-                          <LinkInput
-                            id={cellId}
-                            name={errPath}
-                            value={typeof val === 'string' ? val : ''}
-                            targetDoc={
-                              col.target_doctype
-                                ? metadata.resolveLinkTarget(parentApp, col.target_doctype)
-                                : undefined
+                            ↑
+                          </Button>
+                          <Button
+                            size="mini"
+                            disabled={index === rows.length - 1}
+                            aria-label={"Đưa dòng " + (index + 1) + " xuống"}
+                            onClick={() => move(index, 1)}
+                          >
+                            ↓
+                          </Button>
+                          <Button
+                            size="mini"
+                            status="danger"
+                            aria-label={"Xóa dòng " + (index + 1)}
+                            onClick={() =>
+                              onChange(
+                                rows.filter((_, i) => i !== index),
+                                field.name,
+                              )
                             }
-                            targetName={col.target_doctype}
-                            required={col.required}
-                            readOnly={cellLocked}
-                            hasError={hasErr}
-                            describedBy={errId}
-                            compact
-                            onChange={(next) => updateCell(rowIdx, col.name, next)}
-                          />
-                        ) : col.field_type === 'date' ? (
-                          <input
-                            id={cellId}
-                            type="date"
-                            aria-label={`${col.label} dòng ${rowIdx + 1}`}
-                            className={
-                              hasErr
-                                ? 'control child-cell-control is-invalid'
-                                : 'control child-cell-control'
-                            }
-                            readOnly={cellLocked}
-                            aria-invalid={hasErr || undefined}
-                            aria-describedby={errId}
-                            value={typeof val === 'string' ? val : ''}
-                            onChange={(ev) => updateCell(rowIdx, col.name, ev.target.value)}
-                          />
-                        ) : col.field_type === 'decimal' || col.field_type === 'integer' ? (
-                          <input
-                            id={cellId}
-                            type="text"
-                            inputMode={col.field_type === 'decimal' ? 'decimal' : 'numeric'}
-                            aria-label={`${col.label} dòng ${rowIdx + 1}`}
-                            className={
-                              hasErr
-                                ? 'control control-mono child-cell-control is-invalid'
-                                : 'control control-mono child-cell-control'
-                            }
-                            readOnly={cellLocked}
-                            autoCorrect="off"
-                            spellCheck={false}
-                            aria-invalid={hasErr || undefined}
-                            aria-describedby={errId}
-                            value={typeof val === 'string' ? val : ''}
-                            onChange={(ev) => updateCell(rowIdx, col.name, ev.target.value)}
-                          />
-                        ) : (
-                          <input
-                            id={cellId}
-                            type="text"
-                            aria-label={`${col.label} dòng ${rowIdx + 1}`}
-                            className={
-                              hasErr
-                                ? 'control child-cell-control is-invalid'
-                                : 'control child-cell-control'
-                            }
-                            readOnly={cellLocked}
-                            aria-invalid={hasErr || undefined}
-                            aria-describedby={errId}
-                            value={typeof val === 'string' ? val : ''}
-                            onChange={(ev) => updateCell(rowIdx, col.name, ev.target.value)}
-                          />
-                        )}
-                        {hasErr && (
-                          <p id={errId} className="field-error">
-                            {errs.map((e) => e.message).join('; ')}
-                          </p>
-                        )}
+                          >
+                            Xóa
+                          </Button>
+                        </div>
                       </td>
-                    );
-                  })}
-                  {!locked && (
-                    <td>
-                      <button
-                        type="button"
-                        className="child-row-remove"
-                        aria-label={`Xóa dòng ${rowIdx + 1}`}
-                        onClick={() => removeRow(rowIdx)}
-                      >
-                        ×
-                      </button>
-                    </td>
-                  )}
-                </tr>
-              ))
+                    )}
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
       </div>
-
       {!locked && (
         <div className="child-table-footer">
-          <Button size="small" htmlType="button" onClick={addRow}>
+          <Button
+            size="small"
+            onClick={() =>
+              onChange([...rows, createDefaultChildRow(childDoc)], field.name)
+            }
+          >
             + Thêm dòng
           </Button>
+          <details className="wb-filter-editor">
+            <summary>Dán bảng từ Excel</summary>
+            <div className="wb-filter-body">
+              <p className="field-hint">
+                Thứ tự cột: {editable.map((c) => c.label).join(" · ")}. Chỉ thêm
+                dòng; kiểm tra trước khi lưu chứng từ.
+              </p>
+              <textarea
+                className="control"
+                aria-label="Dữ liệu bảng cần dán"
+                rows={4}
+                value={paste}
+                onChange={(e) => setPaste(e.target.value)}
+              />
+              {pasteError && <Alert type="error" content={pasteError} />}
+              <Button
+                size="small"
+                disabled={!paste.trim()}
+                onClick={appendClipboard}
+              >
+                Thêm các dòng đã dán
+              </Button>
+            </div>
+          </details>
         </div>
       )}
     </div>

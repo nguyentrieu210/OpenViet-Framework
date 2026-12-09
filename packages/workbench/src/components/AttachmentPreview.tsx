@@ -1,0 +1,92 @@
+import React, { useEffect, useState } from "react";
+import { Alert, Button, Spin } from "@arco-design/web-react";
+import { downloadBlob } from "../dataQuery";
+export function AttachmentPreview({
+  id,
+  token,
+  filename,
+  onClose,
+}: {
+  id: string;
+  token: string;
+  filename?: string;
+  onClose: () => void;
+}) {
+  const [state, setState] = useState<{
+    url: string;
+    type: string;
+    blob: Blob;
+  } | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    let url = "";
+    setState(null);
+    setError("");
+    void (async () => {
+      try {
+        const res = await fetch(
+          "/api/attachments/" + encodeURIComponent(id) + "/download",
+          {
+            headers: { Authorization: "Bearer " + token },
+            signal: controller.signal,
+          },
+        );
+        if (!res.ok)
+          throw new Error("Không tải được tệp (HTTP " + res.status + ").");
+        const blob = await res.blob();
+        if (controller.signal.aborted) return;
+        url = URL.createObjectURL(blob);
+        setState({ url, type: blob.type.split(";")[0], blob });
+      } catch (e) {
+        if (!controller.signal.aborted) setError(String(e));
+      }
+    })();
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id, token]);
+  const image =
+    state &&
+    [
+      "image/png",
+      "image/jpeg",
+      "image/webp",
+      "image/gif",
+      "image/avif",
+    ].includes(state.type);
+  return (
+    <section className="wb-attachment-preview" aria-label="Xem trước tệp">
+      <div className="panel-actions">
+        <strong>{filename || "Tệp đính kèm"}</strong>
+        <Button size="small" onClick={onClose}>
+          Đóng xem trước
+        </Button>
+        {state && (
+          <Button
+            size="small"
+            onClick={() => downloadBlob(state.blob, filename || id)}
+          >
+            Tải xuống
+          </Button>
+        )}
+      </div>
+      {error ? (
+        <Alert type="error" content={error} />
+      ) : !state ? (
+        <Spin />
+      ) : image ? (
+        <img src={state.url} alt={filename || "Ảnh đính kèm"} />
+      ) : state.type === "application/pdf" ? (
+        <iframe
+          title={filename || "PDF đính kèm"}
+          src={state.url}
+          sandbox="allow-same-origin"
+        />
+      ) : (
+        <p>Định dạng này có thể tải về để xem trong ứng dụng phù hợp.</p>
+      )}
+    </section>
+  );
+}

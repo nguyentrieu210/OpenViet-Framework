@@ -9,10 +9,11 @@ import { navigate, safeIdentityUrl, safeReturnTo, useLocation } from './identity
 import { normalizeSearchText } from './registries';
 import type { AppManifest, NotificationRecord } from './types';
 import './application.css';
+import { WebsiteBuilder, PublicPage, PublicWebForm, ExternalApps, PortalDocuments, Marketplace } from './WebsiteExperience';
 
 export type ApplicationShellProps = WorkbenchAppProps;
 
-const PRIVATE_ROUTES = new Set(['/apps', '/app', '/studio', '/account', '/portal', '/setup']);
+const PRIVATE_ROUTES = new Set(['/apps', '/app', '/studio', '/account', '/portal', '/setup', '/website', '/marketplace', '/admin']);
 const PAGE_TITLES: Record<string, string> = {
   '/': 'Trang chủ',
   '/login': 'Đăng nhập',
@@ -22,7 +23,10 @@ const PAGE_TITLES: Record<string, string> = {
   '/auth/callback': 'Đang xác thực',
   '/apps': 'Ứng dụng của bạn',
   '/account': 'Tài khoản của tôi',
-  '/portal': 'Cổng cá nhân',
+  '/portal': 'Cổng khách hàng',
+  '/website': 'Website & Portal',
+  '/marketplace': 'Quản lý ứng dụng',
+  '/admin': 'Quản trị hệ thống',
   '/setup': 'Quyền truy cập',
 };
 
@@ -322,11 +326,11 @@ function Launcher() {
     return () => controller.abort();
   }, [identity.token, reload]);
   const needle = normalizeSearchText(query);
-  const filtered = apps.filter((app) => normalizeSearchText(app.label + ' ' + app.id).includes(needle));
+  const filtered = identity.principal?.can_access_workbench === false ? [] : apps.filter((app) => normalizeSearchText(app.label + ' ' + app.id).includes(needle));
   return <div className="ovf-entry-dashboard">
     <section className="ovf-entry-page-heading">
       <div><p className="ovf-entry-eyebrow">KHÔNG GIAN LÀM VIỆC</p><h1 tabIndex={-1}>Ứng dụng của bạn</h1><p>Chọn ứng dụng để tiếp tục công việc trong tổ chức.</p></div>
-      <Link href="/app" className="ovf-entry-button">Mở không gian làm việc<IconArrowRight aria-hidden="true" /></Link>
+      {identity.principal?.can_access_workbench !== false && <Link href="/app" className="ovf-entry-button">Mở không gian làm việc<IconArrowRight aria-hidden="true" /></Link>}
     </section>
     <div className="ovf-entry-tenant">
       <span className="ovf-entry-tenant-icon"><IconHome aria-hidden="true" /></span>
@@ -347,7 +351,9 @@ function Launcher() {
           </Link>)}</div> :
           <div className="ovf-entry-empty"><IconApps aria-hidden="true" /><h3>{query ? 'Không tìm thấy ứng dụng' : 'Chưa có ứng dụng'}</h3><p>{query ? 'Thử tìm bằng tên khác hoặc xóa nội dung tìm kiếm.' : 'Quản trị viên cần đăng ký ứng dụng để bắt đầu.'}</p>{query && <button className="ovf-entry-text-button" type="button" onClick={() => setQuery('')}>Xóa tìm kiếm</button>}</div>}
     </section>
+    <ExternalApps />
     <section className="ovf-entry-shortcuts" aria-label="Truy cập nhanh">
+      {(identity.principal?.roles.includes('admin') || identity.principal?.capability_roles?.includes('admin')) && <><Link href="/website"><IconHome aria-hidden="true" /><div><strong>Website & Portal</strong><span>Xuất bản trang và biểu mẫu.</span></div><IconRight aria-hidden="true" /></Link><Link href="/marketplace"><IconApps aria-hidden="true" /><div><strong>Quản lý ứng dụng</strong><span>Cài đặt và cấu hình danh mục.</span></div><IconRight aria-hidden="true" /></Link></>}
       <Link href="/portal"><IconNotification aria-hidden="true" /><div><strong>Cổng cá nhân</strong><span>Theo dõi thông báo dành cho bạn.</span></div><IconRight aria-hidden="true" /></Link>
       {identity.principal?.roles.includes('admin') &&
         <Link href="/studio"><IconCode aria-hidden="true" /><div><strong>Developer Studio</strong><span>Thiết lập ứng dụng và phân quyền.</span></div><IconRight aria-hidden="true" /></Link>}
@@ -420,6 +426,7 @@ function Portal() {
   const shown = onlyUnread ? notifications.filter((item) => !item.is_read) : notifications;
   return <div className="ovf-entry-dashboard">
     <section className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">THÔNG TIN DÀNH CHO BẠN</p><h1 tabIndex={-1}>Cổng cá nhân</h1><p>Theo dõi các thông báo trong không gian tổ chức của bạn.</p></div><Link href="/apps" className="ovf-entry-button is-secondary">Mở ứng dụng<IconArrowRight aria-hidden="true" /></Link></section>
+    <PortalDocuments />
     <section className="ovf-entry-notification-section" aria-labelledby="ovf-notification-title">
       <div className="ovf-entry-section-heading"><div><h2 id="ovf-notification-title">Thông báo của tôi</h2><p>Hiển thị tối đa 50 thông báo gần nhất.</p></div>
         <div className="ovf-entry-notification-actions"><label><input type="checkbox" checked={onlyUnread} onChange={(event) => setOnlyUnread(event.target.checked)} /> Chưa đọc</label><button type="button" className="ovf-entry-text-button" disabled={loading} onClick={() => setReload((value) => value + 1)}><IconRefresh aria-hidden="true" /> Làm mới</button></div>
@@ -444,9 +451,11 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const { pathname, search } = useLocation();
   const returnTo = safeReturnTo(pathname + search);
   const privateRoute = PRIVATE_ROUTES.has(pathname);
-  const isAdmin = Boolean(identity.principal?.roles.includes('admin'));
-  const requestedWorkbench = pathname === '/app' || pathname === '/studio';
-  const showWorkbench = requestedWorkbench && identity.status === 'authenticated' && (pathname !== '/studio' || isAdmin);
+  const isAdmin = Boolean(identity.principal?.roles.includes('admin') || identity.principal?.capability_roles?.includes('admin'));
+  const canAccessWorkbench = identity.principal?.can_access_workbench !== false;
+  const publicMatch = pathname.match(/^\/(site|forms)\/([0-9a-f-]{36})\/([a-z0-9][a-z0-9_-]{0,79})$/i);
+  const requestedWorkbench = pathname === '/app' || pathname === '/studio' || pathname === '/admin';
+  const showWorkbench = requestedWorkbench && canAccessWorkbench && identity.status === 'authenticated' && (pathname === '/app' || isAdmin);
   const principalKey = identity.status === 'authenticated' && identity.principal ? identity.principal.tenant_id + ':' + identity.principal.user_id : null;
   const [openedWorkbench, setOpenedWorkbench] = useState<string | null>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -457,7 +466,9 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   }, [showWorkbench, principalKey]);
 
   useEffect(() => {
-    if (privateRoute && identity.status === 'anonymous') {
+    if (requestedWorkbench && identity.status === 'authenticated' && !canAccessWorkbench) {
+      navigate('/portal', { replace: true });
+    } else if (privateRoute && identity.status === 'anonymous') {
       navigate('/login?next=' + encodeURIComponent(returnTo), { replace: true });
     } else if (privateRoute && identity.status === 'pending' && pathname !== '/setup' && pathname !== '/account') {
       navigate('/setup', { replace: true });
@@ -466,7 +477,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     } else if (pathname === '/login' && identity.status === 'authenticated') {
       navigate(safeReturnTo(new URLSearchParams(search).get('next')), { replace: true });
     }
-  }, [identity.status, pathname, privateRoute, returnTo, search]);
+  }, [identity.status, pathname, privateRoute, returnTo, search, requestedWorkbench, canAccessWorkbench]);
 
   useEffect(() => {
     if (showWorkbench) return;
@@ -483,6 +494,12 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     page = <section className="ovf-entry-status-page"><h1 tabIndex={-1}>Chưa thể kết nối</h1><Notice error>{identity.error || 'Không kiểm tra được phiên làm việc. Vui lòng thử lại.'}</Notice><button type="button" className="ovf-entry-button" onClick={identity.retry}>Thử lại</button><Link href="/login" className="ovf-entry-text-link">Về đăng nhập</Link></section>;
   } else if (privateRoute && identity.status === 'pending' && pathname !== '/account') {
     page = <PendingAccess />;
+  } else if (publicMatch) {
+    page = publicMatch[1] === 'site' ? <PublicPage tenant={publicMatch[2]} slug={publicMatch[3]} /> : <PublicWebForm tenant={publicMatch[2]} slug={publicMatch[3]} />;
+  } else if (pathname === '/website' || pathname === '/marketplace') {
+    page = isAdmin && canAccessWorkbench ? pathname === '/website' ? <WebsiteBuilder /> : <Marketplace /> : <section className="ovf-entry-status-page"><h1 tabIndex={-1}>Bạn chưa có quyền quản trị</h1><Link href="/portal" className="ovf-entry-button">Về cổng cá nhân</Link></section>;
+  } else if (requestedWorkbench && !canAccessWorkbench) {
+    page = <Busy label="Đang mở cổng khách hàng…" />;
   } else if (pathname === '/') {
     page = <Landing brandName={brandName} />;
   } else if (['/login', '/signup', '/forgot-password', '/verify-email'].includes(pathname)) {
@@ -495,7 +512,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     page = <Account />;
   } else if (pathname === '/portal') {
     page = <Portal />;
-  } else if (pathname === '/studio' && !isAdmin) {
+  } else if ((pathname === '/studio' || pathname === '/admin') && !isAdmin) {
     page = <section className="ovf-entry-status-page"><span className="ovf-entry-status-icon"><IconSafe aria-hidden="true" /></span><h1 tabIndex={-1}>Bạn chưa có quyền vào Studio</h1><p className="ovf-entry-subtitle">Developer Studio dành cho quản trị viên của tổ chức.</p><Link href="/apps" className="ovf-entry-button">Về ứng dụng<IconArrowRight aria-hidden="true" /></Link></section>;
   } else if (pathname === '/setup') {
     page = <Busy label="Đang mở không gian làm việc…" />;
@@ -508,7 +525,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     {mountWorkbench && identity.principal && identity.config && identity.health && <div className="ovf-entry-workbench-host" hidden={!showWorkbench} inert={!showWorkbench}>
       <WorkbenchApp {...props} key={principalKey!} brandName={brandName}
         managedSession={{ token: identity.token, principal: identity.principal, config: identity.config, health: identity.health }}
-        active={showWorkbench} entryMode={pathname === '/studio' ? 'studio' : pathname === '/app' ? 'business' : undefined}
+        active={showWorkbench} entryMode={pathname === '/studio' || pathname === '/admin' ? 'studio' : pathname === '/app' ? 'business' : undefined}
         initialAppId={pathname === '/app' ? new URLSearchParams(search).get('app') || undefined : undefined}
         onOpenApps={() => navigate('/apps')} onOpenAccount={() => navigate('/account')} />
     </div>}

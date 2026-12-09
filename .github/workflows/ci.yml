@@ -54,7 +54,7 @@ jobs:
       - name: Run PostgreSQL RLS integration tests
         env:
           DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/openviet_framework
-        run: cargo test -p ovf-engine --test postgres_rls -- --ignored
+        run: cargo test -p ovf-engine -- --ignored --test-threads=1
       - name: Verify Backup & Restore round-trip (PostgreSQL 17 pg_dump / pg_restore)
         run: |
           chmod +x deploy/prod/backup.sh deploy/prod/restore.sh

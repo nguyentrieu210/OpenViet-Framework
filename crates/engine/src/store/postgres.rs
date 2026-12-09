@@ -1,3 +1,5 @@
+#[path = "postgres_queries.rs"]
+mod queries;
 use super::{
     parse_state, state_to_str, CreateAttachmentParams, CreateBackupSnapshotParams,
     CreateDocumentParams, CreateWebhookParams, DocumentStore, RecordDeliveryParams,
@@ -20,6 +22,24 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 const DOC_COLS: &str = "tenant_id, id, doc_no, app, doctype, doctype_version, data, status, workflow_state, required_role, workflow_rule_version, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at";
+
+async fn pg_insert_notification(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    input: CreateNotificationInput,
+    send_email: bool,
+) -> Result<NotificationRecord> {
+    let id = Uuid::new_v4();
+    let row=sqlx::query_as::<_,PgNotificationRow>("INSERT INTO ovf.notification (tenant_id,id,recipient_user_id,title,body,severity,app,doctype,document_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING tenant_id,id,recipient_user_id,title,body,severity,app,doctype,document_id,is_read,created_at")
+        .bind(tenant_id).bind(id).bind(input.recipient_user_id).bind(input.title).bind(input.body).bind(input.severity)
+        .bind(input.app).bind(input.doctype).bind(input.document_id).fetch_one(&mut **tx).await?;
+    if send_email {
+        sqlx::query("INSERT INTO ovf.background_job (tenant_id,id,job_type,payload,status,max_attempts,created_by) VALUES ($1,$2,'notification.email',$3,'queued',5,'system-notifications')")
+            .bind(tenant_id).bind(Uuid::new_v4()).bind(json!({"notification_id":id})).execute(&mut **tx).await?;
+    }
+    Ok(NotificationRecord::from(row))
+}
 
 #[derive(sqlx::FromRow)]
 struct PgDocumentRow {
@@ -276,6 +296,7 @@ struct PgPermissionRow {
     allow_cancel: bool,
     hidden_fields: Vec<String>,
     readonly_fields: Vec<String>,
+    owner_only: bool,
     created_by: String,
     updated_at: DateTime<Utc>,
 }
@@ -295,6 +316,7 @@ impl From<PgPermissionRow> for DocTypePermissionRule {
             allow_cancel: row.allow_cancel,
             hidden_fields: row.hidden_fields,
             readonly_fields: row.readonly_fields,
+            owner_only: row.owner_only,
             created_by: row.created_by,
             updated_at: row.updated_at,
         }
@@ -305,11 +327,15 @@ impl From<PgPermissionRow> for DocTypePermissionRule {
 #[derive(Clone)]
 pub struct PgDocumentStore {
     pool: PgPool,
+    blob_guard_pool: PgPool,
 }
 
 impl PgDocumentStore {
     pub async fn connect(url: &str) -> Result<Self> {
-        let pool = PgPoolOptions::new().max_connections(10).connect(url).await?;
+        let pool = PgPoolOptions::new()
+            .max_connections(10)
+            .connect(url)
+            .await?;
         let bypass: bool = sqlx::query_scalar(
             "SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user",
         )
@@ -320,7 +346,16 @@ impl PgDocumentStore {
                 "database role must not be superuser or BYPASSRLS".into(),
             ));
         }
-        Ok(Self { pool })
+        // Keep long-lived blob guards out of the business-query pool: a guard
+        // still needs ordinary transactions to commit attachment metadata.
+        let blob_guard_pool = PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(std::time::Duration::from_secs(3))
+            .connect_lazy(url)?;
+        Ok(Self {
+            pool,
+            blob_guard_pool,
+        })
     }
 
     pub async fn migrate(&self) -> Result<()> {
@@ -486,6 +521,104 @@ impl PgDocumentStore {
 
 #[async_trait]
 impl DocumentStore for PgDocumentStore {
+    async fn list_site_content(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+    ) -> Result<Vec<crate::website::SiteContent>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows:Vec<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM ovf.site_content c WHERE tenant_id=$1 AND kind=$2 ORDER BY key").bind(tenant_id).bind(kind).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        rows.into_iter()
+            .map(|v| serde_json::from_value(v).map_err(|e| EngineError::Internal(e.to_string())))
+            .collect()
+    }
+    async fn read_site_content(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        key: &str,
+    ) -> Result<crate::website::SiteContent> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let row: Option<Value> = sqlx::query_scalar(
+            "SELECT to_jsonb(c) FROM ovf.site_content c WHERE tenant_id=$1 AND kind=$2 AND key=$3",
+        )
+        .bind(tenant_id)
+        .bind(kind)
+        .bind(key)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        serde_json::from_value(row.ok_or(EngineError::NotFound)?)
+            .map_err(|e| EngineError::Internal(e.to_string()))
+    }
+    async fn save_site_content(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        key: &str,
+        input: crate::website::SiteContentInput,
+        actor: &str,
+    ) -> Result<crate::website::SiteContent> {
+        let mut tx = self.scoped(tenant_id).await?;
+        // A tenant/key advisory lock also serializes concurrent first inserts.
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+            .bind(format!("{tenant_id}:{kind}:{key}"))
+            .execute(&mut *tx)
+            .await?;
+        let old:Option<Value>=sqlx::query_scalar("SELECT to_jsonb(c) FROM ovf.site_content c WHERE tenant_id=$1 AND kind=$2 AND key=$3 FOR UPDATE").bind(tenant_id).bind(kind).bind(key).fetch_optional(&mut *tx).await?;
+        let old = old
+            .map(serde_json::from_value::<crate::website::SiteContent>)
+            .transpose()
+            .map_err(|e| EngineError::Internal(e.to_string()))?;
+        if old.as_ref().map(|r| r.version) != input.expected_version {
+            return Err(EngineError::Conflict(
+                "website content changed; reload before saving".into(),
+            ));
+        }
+        let version = old.as_ref().map_or(1, |r| r.version + 1);
+        let (published_payload, published_version) = match input.publish {
+            Some(true) => (Some(input.payload.clone()), Some(version)),
+            Some(false) => (None, None),
+            None => (
+                old.as_ref().and_then(|r| r.published_payload.clone()),
+                old.as_ref().and_then(|r| r.published_version),
+            ),
+        };
+        let value:Value=sqlx::query_scalar("INSERT INTO ovf.site_content(tenant_id,kind,key,version,payload,published_payload,published_version,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(tenant_id,kind,key) DO UPDATE SET version=$4,payload=$5,published_payload=$6,published_version=$7,updated_by=$8,updated_at=now() RETURNING to_jsonb(site_content)")
+            .bind(tenant_id).bind(kind).bind(key).bind(version).bind(&input.payload).bind(published_payload).bind(published_version).bind(actor).fetch_one(&mut *tx).await?;
+        sqlx::query("INSERT INTO ovf.site_content_history(tenant_id,kind,key,version,payload,publish,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7)").bind(tenant_id).bind(kind).bind(key).bind(version).bind(input.payload).bind(input.publish).bind(actor).execute(&mut *tx).await?;
+        tx.commit().await?;
+        serde_json::from_value(value).map_err(|e| EngineError::Internal(e.to_string()))
+    }
+    async fn query_documents(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        query: crate::query::PreparedDocumentQuery,
+        all: bool,
+    ) -> Result<ListResult> {
+        self.query_records(tenant_id, app, doctype, query, all)
+            .await
+    }
+    async fn lock_blob_operations(&self, tenant_id: Uuid) -> Result<Box<dyn Send>> {
+        let mut tx = self.blob_guard_pool.begin().await?;
+        let acquired: bool =
+            sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))")
+                .bind(format!("ovf.blobs:{tenant_id}"))
+                .fetch_one(&mut *tx)
+                .await?;
+        if !acquired {
+            return Err(EngineError::Conflict(
+                "tenant blob operation is active; retry later".into(),
+            ));
+        }
+        // Transaction drop rolls back and releases the advisory lock on success,
+        // errors and cancellation, including a worker deadline.
+        Ok(Box::new(tx))
+    }
+
     async fn list(
         &self,
         tenant_id: Uuid,
@@ -582,6 +715,44 @@ impl DocumentStore for PgDocumentStore {
         Ok(doc)
     }
 
+    async fn preflight_create(
+        &self,
+        params: &CreateDocumentParams,
+    ) -> Result<Option<DocumentRecord>> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+        if let Some(key) = &params.idempotency_key {
+            let sql = format!("SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4");
+            let existing: Option<PgDocumentRow> = sqlx::query_as(&sql)
+                .bind(params.tenant_id)
+                .bind(&params.app)
+                .bind(&params.doctype)
+                .bind(key)
+                .fetch_optional(&mut *tx)
+                .await?;
+            if let Some(row) = existing {
+                let record = DocumentRecord::try_from(row)?;
+                if record.created_by == params.actor_id && record.data == params.data {
+                    tx.commit().await?;
+                    return Ok(Some(record));
+                }
+                return Err(EngineError::Conflict(
+                    "idempotency key already used with different payload or actor".into(),
+                ));
+            }
+        }
+        for (field, value) in &params.unique_values {
+            let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ovf.document_unique WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND field_name=$4 AND field_value=$5)")
+                .bind(params.tenant_id).bind(&params.app).bind(&params.doctype).bind(field).bind(value).fetch_one(&mut *tx).await?;
+            if exists {
+                return Err(EngineError::Conflict(format!(
+                    "duplicate value for unique field '{field}'"
+                )));
+            }
+        }
+        tx.commit().await?;
+        Ok(None)
+    }
+
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
 
@@ -609,6 +780,28 @@ impl DocumentStore for PgDocumentStore {
                 ));
             }
         }
+
+        let source_comment = if let Some(source) = &params.source {
+            let record = Self::fetch_doc(
+                &mut tx,
+                params.tenant_id,
+                &params.app,
+                &params.doctype,
+                source.document_id,
+                true,
+            )
+            .await?;
+            if record.version != source.expected_version
+                || (source.amend && record.status != DocumentState::Cancelled)
+            {
+                return Err(EngineError::Conflict(
+                    "source document state or version changed".into(),
+                ));
+            }
+            Some(source.comment())
+        } else {
+            None
+        };
 
         let doc_no = match &params.naming_series {
             Some(pattern) => Some(Self::allocate_doc_no(&mut tx, params.tenant_id, pattern).await?),
@@ -656,7 +849,7 @@ impl DocumentStore for PgDocumentStore {
                     &doc,
                     &params.actor_id,
                     "create",
-                    None,
+                    source_comment.as_deref(),
                     "document.created",
                 )
                 .await?;
@@ -941,6 +1134,15 @@ impl DocumentStore for PgDocumentStore {
             "document.workflow_transitioned",
         )
         .await?;
+        if let Some(delivery) = params.notification {
+            pg_insert_notification(
+                &mut tx,
+                params.tenant_id,
+                delivery.input,
+                delivery.send_email,
+            )
+            .await?;
+        }
         tx.commit().await?;
         Ok(doc)
     }
@@ -1173,7 +1375,7 @@ impl DocumentStore for PgDocumentStore {
     async fn list_permissions(&self, tenant_id: Uuid) -> Result<Vec<DocTypePermissionRule>> {
         let mut tx = self.scoped(tenant_id).await?;
         let rows: Vec<PgPermissionRow> = sqlx::query_as(
-            "SELECT tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, created_by, updated_at
+            "SELECT tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, created_by, updated_at
              FROM ovf.doctype_permission
              WHERE tenant_id=$1
              ORDER BY app ASC, doctype ASC, role ASC",
@@ -1193,7 +1395,7 @@ impl DocumentStore for PgDocumentStore {
     ) -> Result<Vec<DocTypePermissionRule>> {
         let mut tx = self.scoped(tenant_id).await?;
         let rows: Vec<PgPermissionRow> = sqlx::query_as(
-            "SELECT tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, created_by, updated_at
+            "SELECT tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, created_by, updated_at
              FROM ovf.doctype_permission
              WHERE tenant_id=$1 AND app=$2 AND doctype=$3
              ORDER BY role ASC",
@@ -1217,8 +1419,8 @@ impl DocumentStore for PgDocumentStore {
         let id = Uuid::new_v4();
         let row: PgPermissionRow = sqlx::query_as(
             "INSERT INTO ovf.doctype_permission
-                (tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, created_by, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())
+                (tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, created_by, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now())
              ON CONFLICT (tenant_id, app, doctype, role)
              DO UPDATE SET
                 allow_read = EXCLUDED.allow_read,
@@ -1228,9 +1430,10 @@ impl DocumentStore for PgDocumentStore {
                 allow_cancel = EXCLUDED.allow_cancel,
                 hidden_fields = EXCLUDED.hidden_fields,
                 readonly_fields = EXCLUDED.readonly_fields,
+                owner_only = EXCLUDED.owner_only,
                 created_by = EXCLUDED.created_by,
                 updated_at = now()
-             RETURNING tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, created_by, updated_at",
+             RETURNING tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, created_by, updated_at",
         )
         .bind(tenant_id)
         .bind(id)
@@ -1244,6 +1447,7 @@ impl DocumentStore for PgDocumentStore {
         .bind(input.allow_cancel)
         .bind(&input.hidden_fields)
         .bind(&input.readonly_fields)
+        .bind(input.owner_only)
         .bind(actor_id)
         .fetch_one(&mut *tx)
         .await?;
@@ -1460,12 +1664,11 @@ impl DocumentStore for PgDocumentStore {
 
     async fn list_all_attachment_keys(&self, tenant_id: Uuid) -> Result<BTreeSet<String>> {
         let mut tx = self.scoped(tenant_id).await?;
-        let keys: Vec<String> = sqlx::query_scalar(
-            "SELECT storage_key FROM ovf.attachment WHERE tenant_id=$1",
-        )
-        .bind(tenant_id)
-        .fetch_all(&mut *tx)
-        .await?;
+        let keys: Vec<String> =
+            sqlx::query_scalar("SELECT storage_key FROM ovf.attachment WHERE tenant_id=$1")
+                .bind(tenant_id)
+                .fetch_all(&mut *tx)
+                .await?;
         tx.commit().await?;
         Ok(keys.into_iter().collect())
     }
@@ -1625,7 +1828,7 @@ impl DocumentStore for PgDocumentStore {
     async fn list_saved_reports(&self, tenant_id: Uuid) -> Result<Vec<SavedReport>> {
         let mut tx = self.scoped(tenant_id).await?;
         let rows: Vec<PgSavedReportRow> = sqlx::query_as(
-            "SELECT tenant_id, id, name, label, app, doctype, columns, group_by, aggregate_field, aggregate_op, status_filter, chart_type, created_by, updated_at
+            "SELECT tenant_id, id, name, label, app, doctype, columns, group_by, aggregate_field, aggregate_op, status_filter, chart_type, created_by, updated_at, query_options
              FROM ovf.saved_report
              WHERE tenant_id=$1
              ORDER BY updated_at DESC, name ASC",
@@ -1647,8 +1850,8 @@ impl DocumentStore for PgDocumentStore {
         let id = Uuid::new_v4();
         let row: PgSavedReportRow = sqlx::query_as(
             "INSERT INTO ovf.saved_report
-                (tenant_id, id, name, label, app, doctype, columns, group_by, aggregate_field, aggregate_op, status_filter, chart_type, created_by, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())
+                (tenant_id, id, name, label, app, doctype, columns, group_by, aggregate_field, aggregate_op, status_filter, chart_type, created_by, updated_at, query_options)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), $14)
              ON CONFLICT (tenant_id, name)
              DO UPDATE SET
                 label = EXCLUDED.label,
@@ -1660,9 +1863,10 @@ impl DocumentStore for PgDocumentStore {
                 aggregate_op = EXCLUDED.aggregate_op,
                 status_filter = EXCLUDED.status_filter,
                 chart_type = EXCLUDED.chart_type,
+                query_options = EXCLUDED.query_options,
                 created_by = EXCLUDED.created_by,
                 updated_at = now()
-             RETURNING tenant_id, id, name, label, app, doctype, columns, group_by, aggregate_field, aggregate_op, status_filter, chart_type, created_by, updated_at",
+             RETURNING tenant_id, id, name, label, app, doctype, columns, group_by, aggregate_field, aggregate_op, status_filter, chart_type, created_by, updated_at, query_options",
         )
         .bind(tenant_id)
         .bind(id)
@@ -1677,6 +1881,7 @@ impl DocumentStore for PgDocumentStore {
         .bind(&input.status_filter)
         .bind(&input.chart_type)
         .bind(actor_id)
+        .bind(&input.query_options)
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -1722,32 +1927,35 @@ impl DocumentStore for PgDocumentStore {
         Ok(rows.into_iter().map(NotificationRecord::from).collect())
     }
 
+    async fn read_notification(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<NotificationRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let row=sqlx::query_as::<_,PgNotificationRow>("SELECT tenant_id,id,recipient_user_id,title,body,severity,app,doctype,document_id,is_read,created_at FROM ovf.notification WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant_id).bind(id).fetch_optional(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(row.map(NotificationRecord::from))
+    }
+    async fn create_notification_with_email(
+        &self,
+        tenant_id: Uuid,
+        input: CreateNotificationInput,
+        send_email: bool,
+    ) -> Result<NotificationRecord> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let record = pg_insert_notification(&mut tx, tenant_id, input, send_email).await?;
+        tx.commit().await?;
+        Ok(record)
+    }
     async fn create_notification(
         &self,
         tenant_id: Uuid,
         input: CreateNotificationInput,
     ) -> Result<NotificationRecord> {
-        let mut tx = self.scoped(tenant_id).await?;
-        let id = Uuid::new_v4();
-        let row: PgNotificationRow = sqlx::query_as(
-            "INSERT INTO ovf.notification
-                (tenant_id, id, recipient_user_id, title, body, severity, app, doctype, document_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-             RETURNING tenant_id, id, recipient_user_id, title, body, severity, app, doctype, document_id, is_read, created_at",
-        )
-        .bind(tenant_id)
-        .bind(id)
-        .bind(&input.recipient_user_id)
-        .bind(&input.title)
-        .bind(&input.body)
-        .bind(&input.severity)
-        .bind(&input.app)
-        .bind(&input.doctype)
-        .bind(input.document_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(NotificationRecord::from(row))
+        self.create_notification_with_email(tenant_id, input, false)
+            .await
     }
 
     async fn mark_notification_read(
@@ -1793,10 +2001,193 @@ impl DocumentStore for PgDocumentStore {
         Ok(res.rows_affected())
     }
 
+    async fn export_tenant_backup(&self, tenant_id: Uuid) -> Result<Value> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SELECT set_config('app.tenant_id',$1,true)")
+            .bind(tenant_id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        let mut tables = serde_json::Map::new();
+        let mut total = 0_i64;
+        let mut bytes = 0_i64;
+        for (table, _) in crate::backup::TABLES {
+            let stats: (i64,i64)=sqlx::query_as(&format!("SELECT count(*),coalesce(sum(pg_column_size(t)),0)::bigint FROM ovf.{table} t WHERE tenant_id=$1"))
+                .bind(tenant_id).fetch_one(&mut *tx).await?;
+            total += stats.0;
+            bytes += stats.1;
+            if total > crate::backup::MAX_BACKUP_ROWS as i64
+                || bytes > crate::backup::MAX_BACKUP_BYTES as i64
+            {
+                return Err(EngineError::BadRequest(
+                    "tenant exceeds application backup limits; use infrastructure backup".into(),
+                ));
+            }
+            let values: Value=sqlx::query_scalar(&format!("SELECT coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) FROM ovf.{table} t WHERE tenant_id=$1"))
+                .bind(tenant_id).fetch_one(&mut *tx).await?;
+            tables.insert((*table).into(), values);
+        }
+        tx.commit().await?;
+        let rows = Value::Object(tables);
+        crate::backup::validate_rows(tenant_id, &rows)?;
+        Ok(rows)
+    }
+
+    async fn restore_tenant_backup(
+        &self,
+        tenant_id: Uuid,
+        rows: &Value,
+        validate_only: bool,
+    ) -> Result<()> {
+        crate::backup::validate_rows(tenant_id, rows)?;
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SELECT set_config('app.tenant_id',$1,true)")
+            .bind(tenant_id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+            .bind(format!("ovf.restore:{tenant_id}"))
+            .execute(&mut *tx)
+            .await?;
+        for (table, keys) in crate::backup::TABLES {
+            let join = keys
+                .iter()
+                .map(|k| format!("existing_row.{k}=incoming.{k}"))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            let conflict: bool=sqlx::query_scalar(&format!("SELECT EXISTS (SELECT 1 FROM jsonb_populate_recordset(NULL::ovf.{table},$1) incoming JOIN ovf.{table} existing_row ON {join} WHERE to_jsonb(existing_row) IS DISTINCT FROM to_jsonb(incoming))"))
+                .bind(&rows[*table]).fetch_one(&mut *tx).await?;
+            if conflict {
+                return Err(EngineError::Conflict(format!("restore would overwrite changed records in {table}; restore into an empty tenant datastore")));
+            }
+        }
+        if !validate_only {
+            for (table, keys) in crate::backup::TABLES {
+                let primary = keys.join(",");
+                sqlx::query(&format!("INSERT INTO ovf.{table} SELECT * FROM jsonb_populate_recordset(NULL::ovf.{table},$1) ON CONFLICT ({primary}) DO NOTHING"))
+                    .bind(&rows[*table]).execute(&mut *tx).await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn platform_records_by_subject(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        user_id: &str,
+        limit: u32,
+    ) -> Result<Vec<crate::platform::PlatformRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows=sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record WHERE tenant_id=$1 AND kind=$2 AND payload->>'user_id'=$3 ORDER BY key LIMIT $4")
+            .bind(tenant_id).bind(kind).bind(user_id).bind(i64::from(limit)).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+    async fn platform_records(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        scope: &str,
+        limit: u32,
+    ) -> Result<Vec<crate::platform::PlatformRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let records = sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record WHERE tenant_id=$1 AND kind=$2 AND scope=$3 ORDER BY updated_at DESC,key LIMIT $4")
+            .bind(tenant_id).bind(kind).bind(scope).bind(i64::from(limit)).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(records)
+    }
+    async fn platform_record(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        key: &str,
+    ) -> Result<Option<crate::platform::PlatformRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let record = sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record WHERE tenant_id=$1 AND kind=$2 AND key=$3")
+            .bind(tenant_id).bind(kind).bind(key).fetch_optional(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(record)
+    }
+    async fn save_platform_record(
+        &self,
+        record: crate::platform::PlatformRecord,
+        expected_revision: Option<i64>,
+        notification: Option<crate::platform::NotificationDelivery>,
+    ) -> Result<crate::platform::PlatformRecord> {
+        let mut tx = self.scoped(record.tenant_id).await?;
+        let previous = sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record WHERE tenant_id=$1 AND kind=$2 AND key=$3 FOR UPDATE")
+            .bind(record.tenant_id).bind(&record.kind).bind(&record.key).fetch_optional(&mut *tx).await?;
+        if previous.as_ref().map(|r| r.revision) != expected_revision
+            || (previous.is_some() && matches!(record.kind.as_str(), "activity" | "security_audit"))
+        {
+            return Err(EngineError::Conflict(
+                "platform record revision changed".into(),
+            ));
+        }
+        let saved = sqlx::query_as::<_,crate::platform::PlatformRecord>("INSERT INTO ovf.platform_record (tenant_id,kind,key,scope,revision,payload,updated_by) VALUES ($1,$2,$3,$4,1,$5,$6)
+            ON CONFLICT (tenant_id,kind,key) DO UPDATE SET scope=EXCLUDED.scope,revision=ovf.platform_record.revision+1,payload=EXCLUDED.payload,updated_by=EXCLUDED.updated_by,updated_at=now()
+            WHERE ovf.platform_record.revision=$7 RETURNING tenant_id,kind,key,scope,revision,payload,updated_by,updated_at")
+            .bind(record.tenant_id).bind(&record.kind).bind(&record.key).bind(&record.scope).bind(&record.payload).bind(&record.updated_by).bind(expected_revision)
+            .fetch_optional(&mut *tx).await?.ok_or_else(||EngineError::Conflict("platform record revision changed".into()))?;
+        if matches!(
+            record.kind.as_str(),
+            "role" | "schedule" | "share" | "data_scope"
+        ) {
+            sqlx::query("INSERT INTO ovf.platform_record (tenant_id,kind,key,scope,revision,payload,updated_by) VALUES ($1,'security_audit',$2,$3,1,$4,$5)")
+                .bind(record.tenant_id).bind(Uuid::new_v4().to_string()).bind(&record.kind)
+                .bind(json!({"key":record.key,"before":previous.map(|r|r.payload),"after":record.payload})).bind(&record.updated_by).execute(&mut *tx).await?;
+        }
+        if let Some(delivery) = notification {
+            pg_insert_notification(
+                &mut tx,
+                record.tenant_id,
+                delivery.input,
+                delivery.send_email,
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(saved)
+    }
+    async fn enqueue_due_schedules(&self, tenant_id: Uuid, limit: u32) -> Result<usize> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let records = sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record
+            WHERE tenant_id=$1 AND kind='schedule' AND (payload->>'enabled')::boolean=true AND (payload->>'next_run_at')::timestamptz <= now()
+            ORDER BY (payload->>'next_run_at')::timestamptz,key LIMIT $2 FOR UPDATE SKIP LOCKED")
+            .bind(tenant_id).bind(i64::from(limit)).fetch_all(&mut *tx).await?;
+        let now = Utc::now();
+        for rec in &records {
+            let mut schedule: crate::platform::JobSchedule =
+                serde_json::from_value(rec.payload.clone())
+                    .map_err(|e| EngineError::Internal(e.to_string()))?;
+            if !crate::platform::allowed_job(&schedule.job_type) || schedule.interval_seconds < 60 {
+                return Err(EngineError::BadRequest("invalid persisted schedule".into()));
+            }
+            let id = Uuid::new_v4();
+            sqlx::query("INSERT INTO ovf.background_job (tenant_id,id,job_type,payload,status,max_attempts,created_by) VALUES ($1,$2,$3,$4,'queued',3,$5)")
+                .bind(tenant_id).bind(id).bind(&schedule.job_type).bind(&schedule.payload).bind(&schedule.created_by).execute(&mut *tx).await?;
+            schedule.last_job_id = Some(id);
+            schedule.next_run_at =
+                now + chrono::Duration::seconds(i64::from(schedule.interval_seconds));
+            schedule.revision = rec.revision + 1;
+            sqlx::query("UPDATE ovf.platform_record SET payload=$4,revision=revision+1,updated_at=now() WHERE tenant_id=$1 AND kind='schedule' AND key=$2 AND revision=$3")
+                .bind(tenant_id).bind(&rec.key).bind(rec.revision).bind(serde_json::to_value(schedule).map_err(|e|EngineError::Internal(e.to_string()))?).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(records.len())
+    }
+
     async fn list_jobs(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<BackgroundJobRecord>> {
         let mut tx = self.scoped(tenant_id).await?;
         let rows: Vec<PgJobRow> = sqlx::query_as(
-            "SELECT tenant_id, id, job_type, payload, status, attempt_count, max_attempts, last_error, result, created_by, created_at, started_at, completed_at
+            "SELECT tenant_id, id, job_type, payload, status, attempt_count, max_attempts, lease_token, lease_until, next_attempt_at, last_error, result, created_by, created_at, started_at, completed_at
              FROM ovf.background_job
              WHERE tenant_id=$1
              ORDER BY created_at DESC, id DESC
@@ -1822,7 +2213,7 @@ impl DocumentStore for PgDocumentStore {
             "INSERT INTO ovf.background_job
                 (tenant_id, id, job_type, payload, status, attempt_count, max_attempts, created_by)
              VALUES ($1, $2, $3, $4, 'queued', 0, $5, $6)
-             RETURNING tenant_id, id, job_type, payload, status, attempt_count, max_attempts, last_error, result, created_by, created_at, started_at, completed_at",
+             RETURNING tenant_id, id, job_type, payload, status, attempt_count, max_attempts, lease_token, lease_until, next_attempt_at, last_error, result, created_by, created_at, started_at, completed_at",
         )
         .bind(tenant_id)
         .bind(id)
@@ -1842,27 +2233,17 @@ impl DocumentStore for PgDocumentStore {
         limit: u32,
     ) -> Result<Vec<BackgroundJobRecord>> {
         let mut tx = self.scoped(tenant_id).await?;
-        let rows: Vec<PgJobRow> = sqlx::query_as(
-            "WITH claimed AS (
-                SELECT tenant_id, id
-                FROM ovf.background_job
-                WHERE tenant_id=$1 AND status='queued'
-                ORDER BY created_at ASC, id ASC
-                LIMIT $2
-                FOR UPDATE SKIP LOCKED
-             )
-             UPDATE ovf.background_job j
-             SET status = 'running',
-                 attempt_count = j.attempt_count + 1,
-                 started_at = now()
-             FROM claimed c
-             WHERE j.tenant_id = c.tenant_id AND j.id = c.id
-             RETURNING j.tenant_id, j.id, j.job_type, j.payload, j.status, j.attempt_count, j.max_attempts, j.last_error, j.result, j.created_by, j.created_at, j.started_at, j.completed_at",
-        )
-        .bind(tenant_id)
-        .bind(i64::from(limit))
-        .fetch_all(&mut *tx)
-        .await?;
+        sqlx::query("UPDATE ovf.background_job SET status=CASE WHEN attempt_count>=max_attempts THEN 'failed' ELSE 'queued' END,
+            completed_at=CASE WHEN attempt_count>=max_attempts THEN now() ELSE NULL END,
+            last_error='worker lease expired',lease_token=NULL,lease_until=NULL,next_attempt_at=now()
+            WHERE tenant_id=$1 AND status='running' AND (lease_until IS NULL OR lease_until<=now())")
+            .bind(tenant_id).execute(&mut *tx).await?;
+        let rows=sqlx::query_as::<_,PgJobRow>("WITH claimed AS (
+            SELECT tenant_id,id FROM ovf.background_job WHERE tenant_id=$1 AND status='queued' AND next_attempt_at<=now() AND attempt_count<max_attempts
+            ORDER BY next_attempt_at,created_at,id LIMIT $2 FOR UPDATE SKIP LOCKED)
+            UPDATE ovf.background_job j SET status='running',attempt_count=j.attempt_count+1,started_at=now(),lease_token=$3,lease_until=now()+interval '300 seconds'
+            FROM claimed c WHERE j.tenant_id=c.tenant_id AND j.id=c.id RETURNING j.*")
+            .bind(tenant_id).bind(i64::from(limit)).bind(Uuid::new_v4()).fetch_all(&mut *tx).await?;
         tx.commit().await?;
         Ok(rows.into_iter().map(BackgroundJobRecord::from).collect())
     }
@@ -1871,49 +2252,41 @@ impl DocumentStore for PgDocumentStore {
         &self,
         tenant_id: Uuid,
         job_id: Uuid,
+        lease_token: Uuid,
         result: Option<Value>,
         error: Option<&str>,
     ) -> Result<()> {
         let mut tx = self.scoped(tenant_id).await?;
-        match error {
-            None => {
-                sqlx::query(
-                    "UPDATE ovf.background_job
-                     SET status = 'completed',
-                         result = $3,
-                         last_error = NULL,
-                         completed_at = now()
-                     WHERE tenant_id=$1 AND id=$2",
-                )
-                .bind(tenant_id)
-                .bind(job_id)
-                .bind(&result)
-                .execute(&mut *tx)
-                .await?;
-            }
-            Some(err_msg) => {
-                sqlx::query(
-                    "UPDATE ovf.background_job
-                     SET status = CASE WHEN attempt_count >= max_attempts THEN 'failed' ELSE 'queued' END,
-                         last_error = $3,
-                         completed_at = CASE WHEN attempt_count >= max_attempts THEN now() ELSE NULL END
-                     WHERE tenant_id=$1 AND id=$2",
-                )
-                .bind(tenant_id)
-                .bind(job_id)
-                .bind(err_msg)
-                .execute(&mut *tx)
-                .await?;
-            }
+        let changed=sqlx::query("UPDATE ovf.background_job SET
+            status=CASE WHEN $5::text IS NULL THEN 'completed' WHEN attempt_count>=max_attempts THEN 'failed' ELSE 'queued' END,
+            result=$4,last_error=$5,completed_at=CASE WHEN $5::text IS NULL OR attempt_count>=max_attempts THEN now() ELSE NULL END,
+            next_attempt_at=now()+make_interval(secs=>LEAST(300,5*power(2,LEAST(attempt_count,6)))::double precision),
+            lease_token=NULL,lease_until=NULL
+            WHERE tenant_id=$1 AND id=$2 AND status='running' AND lease_token=$3 AND lease_until>now()")
+            .bind(tenant_id).bind(job_id).bind(lease_token).bind(result).bind(error).execute(&mut *tx).await?;
+        if changed.rows_affected() != 1 {
+            return Err(EngineError::Conflict("job lease is stale".into()));
         }
         tx.commit().await?;
         Ok(())
     }
 
+    async fn read_tenant_user(
+        &self,
+        tenant_id: Uuid,
+        user_id: &str,
+    ) -> Result<Option<TenantUserRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let row=sqlx::query_as::<_,PgTenantUserRow>("SELECT tenant_id,user_id,display_name,email,roles,status,user_type,updated_by,updated_at FROM ovf.tenant_user WHERE tenant_id=$1 AND user_id=$2")
+            .bind(tenant_id).bind(user_id).fetch_optional(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(row.map(TenantUserRecord::from))
+    }
+
     async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>> {
         let mut tx = self.scoped(tenant_id).await?;
         let rows: Vec<PgTenantUserRow> = sqlx::query_as(
-            "SELECT tenant_id, user_id, display_name, email, roles, status, updated_by, updated_at
+            "SELECT tenant_id, user_id, display_name, email, roles, status, user_type, updated_by, updated_at
              FROM ovf.tenant_user
              WHERE tenant_id=$1
              ORDER BY user_id ASC",
@@ -1932,19 +2305,31 @@ impl DocumentStore for PgDocumentStore {
         actor_id: &str,
     ) -> Result<TenantUserRecord> {
         let mut tx = self.scoped(tenant_id).await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+            .bind(format!("ovf.directory:{tenant_id}:{}", input.user_id))
+            .execute(&mut *tx)
+            .await?;
+        let before: Option<Value> = sqlx::query_scalar(
+            "SELECT to_jsonb(u) FROM ovf.tenant_user u WHERE tenant_id=$1 AND user_id=$2",
+        )
+        .bind(tenant_id)
+        .bind(&input.user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
         let row: PgTenantUserRow = sqlx::query_as(
             "INSERT INTO ovf.tenant_user
-                (tenant_id, user_id, display_name, email, roles, status, updated_by, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+                (tenant_id, user_id, display_name, email, roles, status, user_type, updated_by, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
              ON CONFLICT (tenant_id, user_id)
              DO UPDATE SET
                 display_name = EXCLUDED.display_name,
                 email = EXCLUDED.email,
                 roles = EXCLUDED.roles,
                 status = EXCLUDED.status,
+                user_type = EXCLUDED.user_type,
                 updated_by = EXCLUDED.updated_by,
                 updated_at = now()
-             RETURNING tenant_id, user_id, display_name, email, roles, status, updated_by, updated_at",
+             RETURNING tenant_id, user_id, display_name, email, roles, status, user_type, updated_by, updated_at",
         )
         .bind(tenant_id)
         .bind(&input.user_id)
@@ -1952,11 +2337,15 @@ impl DocumentStore for PgDocumentStore {
         .bind(&input.email)
         .bind(&input.roles)
         .bind(&input.status)
+        .bind(&input.user_type)
         .bind(actor_id)
         .fetch_one(&mut *tx)
         .await?;
+        let record = TenantUserRecord::from(row);
+        sqlx::query("INSERT INTO ovf.platform_record (tenant_id,kind,key,scope,revision,payload,updated_by) VALUES ($1,'security_audit',$2,'tenant_user',1,$3,$4)")
+            .bind(tenant_id).bind(Uuid::new_v4().to_string()).bind(json!({"key":record.user_id,"before":before,"after":record})).bind(actor_id).execute(&mut *tx).await?;
         tx.commit().await?;
-        Ok(TenantUserRecord::from(row))
+        Ok(record)
     }
 
     async fn delete_tenant_user(&self, tenant_id: Uuid, user_id: &str) -> Result<()> {
@@ -2111,14 +2500,13 @@ impl DocumentStore for PgDocumentStore {
         status: &str,
     ) -> Result<()> {
         let mut tx = self.scoped(tenant_id).await?;
-        let res = sqlx::query(
-            "UPDATE ovf.backup_snapshot SET status=$3 WHERE tenant_id=$1 AND id=$2",
-        )
-        .bind(tenant_id)
-        .bind(id)
-        .bind(status)
-        .execute(&mut *tx)
-        .await?;
+        let res =
+            sqlx::query("UPDATE ovf.backup_snapshot SET status=$3 WHERE tenant_id=$1 AND id=$2")
+                .bind(tenant_id)
+                .bind(id)
+                .bind(status)
+                .execute(&mut *tx)
+                .await?;
         tx.commit().await?;
         if res.rows_affected() == 0 {
             return Err(EngineError::NotFound);
@@ -2142,12 +2530,10 @@ impl DocumentStore for PgDocumentStore {
 
     async fn count_tenant_documents(&self, tenant_id: Uuid) -> Result<i32> {
         let mut tx = self.scoped(tenant_id).await?;
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM ovf.document WHERE tenant_id=$1",
-        )
-        .bind(tenant_id)
-        .fetch_one(&mut *tx)
-        .await?;
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM ovf.document WHERE tenant_id=$1")
+            .bind(tenant_id)
+            .fetch_one(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(i32::try_from(count).unwrap_or(i32::MAX))
     }
@@ -2169,6 +2555,7 @@ struct PgSavedReportRow {
     chart_type: String,
     created_by: String,
     updated_at: DateTime<Utc>,
+    query_options: Value,
 }
 
 impl From<PgSavedReportRow> for SavedReport {
@@ -2186,6 +2573,7 @@ impl From<PgSavedReportRow> for SavedReport {
             aggregate_op: r.aggregate_op,
             status_filter: r.status_filter,
             chart_type: r.chart_type,
+            query_options: r.query_options,
             created_by: r.created_by,
             updated_at: r.updated_at,
         }
@@ -2234,6 +2622,9 @@ struct PgJobRow {
     status: String,
     attempt_count: i32,
     max_attempts: i32,
+    lease_token: Option<Uuid>,
+    lease_until: Option<DateTime<Utc>>,
+    next_attempt_at: DateTime<Utc>,
     last_error: Option<String>,
     result: Option<Value>,
     created_by: String,
@@ -2252,6 +2643,9 @@ impl From<PgJobRow> for BackgroundJobRecord {
             status: r.status,
             attempt_count: r.attempt_count,
             max_attempts: r.max_attempts,
+            lease_token: r.lease_token,
+            lease_until: r.lease_until,
+            next_attempt_at: r.next_attempt_at,
             last_error: r.last_error,
             result: r.result,
             created_by: r.created_by,
@@ -2270,6 +2664,7 @@ struct PgTenantUserRow {
     email: Option<String>,
     roles: Vec<String>,
     status: String,
+    user_type: String,
     updated_by: String,
     updated_at: DateTime<Utc>,
 }
@@ -2283,6 +2678,7 @@ impl From<PgTenantUserRow> for TenantUserRecord {
             email: r.email,
             roles: r.roles,
             status: r.status,
+            user_type: r.user_type,
             updated_by: r.updated_by,
             updated_at: r.updated_at,
         }

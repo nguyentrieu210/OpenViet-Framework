@@ -6,7 +6,7 @@ Downstream business suites (such as `OpenViet-ERP` for Accounting, HRM, and ente
 
 ## Crates & Packages
 
-- `crates/framework` (`ovf-core`): `AppRegistry` with topological multi-app loading (`modules/`), `with_custom_doctypes` runtime overlay, SPEC 018 Frappe DocType JSON importer (`dry_run_frappe_import`), typed `DocType` metadata (9 field types including exact `decimal` strings, child `table`, `unique`, `naming_series`, `link`, and `WorkflowSpec`).
+- `crates/framework` (`ovf-core`): `AppRegistry` with topological multi-app loading (`modules/`), `with_custom_doctypes` runtime overlay, SPEC 018 Frappe DocType JSON importer (`dry_run_frappe_import`), typed `DocType` metadata (20 field types including exact `decimal` strings, child `table`, `unique`, `naming_series`, `link`, and `WorkflowSpec`).
 - `crates/engine` (`ovf-engine`): PostgreSQL-backed Document Engine with `FORCE ROW LEVEL SECURITY`, tenant-scoped dynamic custom DocTypes (`ovf.custom_doctype`), tenant-scoped file attachments (`ovf.attachment` + pluggable `BlobStore`), HMAC-SHA256 webhook subscriptions & `FOR UPDATE SKIP LOCKED` outbox dispatcher, tenant-scoped realtime event broadcast, optimistic concurrency, idempotency keys, GoRules ZEN threshold routing, immutable audit trail, production OIDC RS256 JWKS verification (`OidcJwksVerifier` for Rauthy/OIDC) + dev HS256 verifier, deny-by-default Cedar authorization (`manage_schema` Admin RBAC), and `ovf-cli`.
 - `crates/plugins` (`ovf-plugins`): capability-limited Wasmtime plugin sandbox (fuel & memory limits, zero ambient WASI/FS/network access).
 - `crates/server` (`ovf-server`): reusable Axum framework router library (`/api/openapi.json`, `/api/mcp` SPEC 020 JSON-RPC 2.0, `/api/import/frappe` SPEC 018, `/api/events` SSE realtime stream, `/api/custom-doctypes`, `/api/docs/*`, `/api/attachments/*`, `/api/webhooks`, `/api/outbox/dispatch`, `/api/plugins/*`) and standalone dev server loading bundled `examples/demo-app/app.json` plus any manifests in `modules/` or `OVF_MODULES_DIR`.
@@ -45,11 +45,18 @@ The web client now starts at a public OpenViet entry page. `ApplicationShell` pr
 | `/apps` | Searchable catalog of applications registered by the server |
 | `/app`, `/studio` | Shared Workbench; Studio entry requires an administrator |
 | `/account` | Verified account/workspace details, provider account settings and logout |
-| `/portal` | Personal notifications from the existing tenant-scoped API |
+| `/portal` | Customer collections with ownership, sharing, field masks and data scopes, plus personal notifications |
+| `/website` | Website, Web Form, portal collection and external application authoring |
+| `/site/{tenant}/{slug}`, `/forms/{tenant}/{slug}` | Explicitly published pages and forms |
+| `/marketplace`, `/admin` | Registered application management and system administration |
 
 The launcher and account pages retain the mounted Workbench for the same verified user, preserving unsaved forms during in-app navigation. Signing out or changing user/tenant discards that mounted session. A developer-token form is available only when the server advertises development HS256 authentication.
 
-See [Identity setup](docs/identity.md) for Rauthy/OIDC client configuration, SMTP and Google provider setup, tenant claims, session behavior and the required deployment settings. Registration does not grant business data access. Optional identity actions clearly report when the provider is not configured; the frontend does not emulate password handling or email delivery. Company creation, multi-company membership selection, customer/vendor portal engines, Web Forms and Website Builder are outside this change.
+See [Identity setup](docs/identity.md) for Rauthy/OIDC client configuration, SMTP and Google provider setup, tenant claims, session behavior and the required deployment settings. Registration does not grant business data access. Optional identity actions clearly report when the provider is not configured; the frontend does not emulate password handling or email delivery. Self-service company creation and multi-company membership selection remain outside this release. Website, Web Form and portal engines are now included; their published configurations never grant data access by themselves.
+
+## Version 1.3 capabilities
+
+See [Release scope and operating limits](docs/release-v1.3.0.md), [Data contracts](docs/data-experience.md), [Workbench experience](docs/workbench-experience.md), [Website and Portal specification](specs/023-website-portal/spec.md), and [Typed data experience specification](specs/024-data-experience/spec.md). The shared entry belongs to Framework; GIS and ERP retain separate repositories and domain backends.
 
 ## Architecture and specifications
 

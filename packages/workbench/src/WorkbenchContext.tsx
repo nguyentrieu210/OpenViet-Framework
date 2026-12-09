@@ -1,6 +1,11 @@
-import React, { createContext, useContext } from 'react';
-import type { CommandRegistry, MetadataRegistry } from './registries';
-import type { DocTypePermissionRule, HealthInfo, PrincipalInfo, RealtimeEvent } from './types';
+import React, { createContext, useContext } from "react";
+import type { CommandRegistry, MetadataRegistry } from "./registries";
+import type {
+  DocTypePermissionRule,
+  HealthInfo,
+  PrincipalInfo,
+  RealtimeEvent,
+} from "./types";
 
 export interface WorkbenchContextValue {
   metadata: MetadataRegistry;
@@ -16,18 +21,23 @@ export interface WorkbenchContextValue {
   studioMode?: boolean;
   realtimeConnected: boolean;
   lastRealtimeEvent: RealtimeEvent | null;
+  openDocument?: (app: string, doctype: string, id: string) => void;
   openPalette: () => void;
   openSessionDialog: () => void;
   refreshCustomDocTypes: () => Promise<void>;
   refreshPermissions: () => Promise<void>;
 }
 
-export const WorkbenchContext = createContext<WorkbenchContextValue | null>(null);
+export const WorkbenchContext = createContext<WorkbenchContextValue | null>(
+  null,
+);
 
 export function useWorkbench(): WorkbenchContextValue {
   const ctx = useContext(WorkbenchContext);
   if (!ctx) {
-    throw new Error('useWorkbench must be used within WorkbenchContext.Provider');
+    throw new Error(
+      "useWorkbench must be used within WorkbenchContext.Provider",
+    );
   }
   return ctx;
 }

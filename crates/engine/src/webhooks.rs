@@ -67,7 +67,9 @@ fn extract_host_and_port(url: &str) -> Result<(String, u16)> {
     }
     if let Some(bracket_rest) = authority.strip_prefix('[') {
         let Some((ipv6_host, after)) = bracket_rest.split_once(']') else {
-            return Err(EngineError::BadRequest("invalid IPv6 host in target_url".into()));
+            return Err(EngineError::BadRequest(
+                "invalid IPv6 host in target_url".into(),
+            ));
         };
         let port = if let Some(p) = after.strip_prefix(':') {
             p.parse::<u16>()
@@ -75,7 +77,9 @@ fn extract_host_and_port(url: &str) -> Result<(String, u16)> {
         } else if after.is_empty() {
             default_port
         } else {
-            return Err(EngineError::BadRequest("invalid authority in target_url".into()));
+            return Err(EngineError::BadRequest(
+                "invalid authority in target_url".into(),
+            ));
         };
         return Ok((ipv6_host.to_ascii_lowercase(), port));
     }

@@ -35,3 +35,26 @@ OpenVietFramework supports metadata-declared document workflows with server-enfo
 
 - Tenant `admin` actors (Cedar `outbox` permission) may register webhook subscriptions (`ovf.webhook_subscription`, `FORCE ROW LEVEL SECURITY`) targeting validated `http://` or `https://` endpoints (rejecting link-local/cloud metadata addresses and non-HTTP schemes) for selected event types.
 - `POST /api/outbox/dispatch` claims undispatched tenant outbox events (using `FOR UPDATE SKIP LOCKED` on PostgreSQL), signs each JSON event body with `HMAC-SHA256` in header `X-OVF-Signature: sha256=<hex>`, records delivery status in `ovf.outbox_delivery` (`FORCE ROW LEVEL SECURITY`), and marks `dispatched_at` atomically.
+
+
+## Durable jobs and interval scheduling
+
+- Only registered typed jobs are accepted: `outbox.dispatch`, `blobs.reconcile`, `report.snapshot` and `backup.snapshot`. Jobs never execute arbitrary SQL, shell commands or user scripts.
+- Workers claim one ready job at a time with a unique fenced lease (300 seconds). Each execution is bounded to 240 seconds. Failure from payload parsing or an awaited service operation is recorded on that job and does not bypass completion bookkeeping.
+- Failed attempts requeue with bounded exponential delay until `max_attempts`; exhausted jobs become failed. Expired running leases can be reclaimed after a worker crash, and a stale lease cannot finish a newer attempt. Delivery is at least once, so durable side effects require idempotency.
+- Tenant administrators can create revisioned interval schedules with an allowed job type, bounded object payload, enabled flag, next run time and interval between 60 seconds and one year. Enqueueing the due job and advancing its schedule commit atomically. Missed intervals produce one new run from the current time, not an unbounded catch-up storm.
+- The background worker rediscovers tenants and enqueues due schedules before processing jobs. Schedules do not accept cron expressions.
+
+## Document activity and assignment
+
+- Comments are append-only records bound to a document and visible only after document read authorization. Comment text is bounded to 4,000 bytes.
+- Assignment additionally requires update authorization and an active tenant directory recipient who can already read the document. Assignment does not grant document access.
+- The activity entry and recipient notification commit atomically; notification details contain the document reference and assignment actor without copying document values.
+
+
+## Notification email delivery
+
+- When SMTP is configured, eligible business notifications enqueue an internal typed `notification.email` job atomically with their notification row. Assignment activity and workflow transition notifications are part of their respective write transactions.
+- Public job enqueue and interval schedules do not accept the internal email job type. It references a tenant notification UUID, not a client-selected SMTP endpoint, address or message.
+- Delivery checks active directory membership, current email address and current access to any referenced document. SMTP requires certificate-verified TLS or STARTTLS, uses bounded network timeouts and obtains credentials from server configuration only.
+- Failed deliveries use the existing durable retry and lease fencing policy. Stable Message-ID values permit relay-side deduplication when supported; delivery remains at least once. A successful job records SMTP acceptance, not guaranteed inbox delivery.

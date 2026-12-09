@@ -15,7 +15,7 @@ OpenVietFramework separates identity verification from business authorization. A
 - Missing, malformed, expired, not-yet-valid, or invalid tokens return `401 Unauthorized`.
 - OIDC business membership may be represented by a root `tenant_id` or Rauthy's administrator-managed `custom.tenant_id`. Both must be valid UUIDs; when both exist, they must identify the same tenant. An invalid or conflicting value is unauthorized.
 - OIDC role mapping accepts only `viewer`, `editor`, `approver`, and `admin`. Unrelated provider roles never grant capabilities; in particular `rauthy_admin` does not imply framework `admin`. Nonempty explicit `roles` take precedence over `groups`, including when all explicit roles are unrelated. Development HS256 claims remain strict.
-- A cryptographically verified OIDC identity with valid issuer, audience, lifetime and subject but without a tenant or recognized role receives `403` with stable code `identity_access_pending`. It does not produce a `Principal` or gain access to documents. Invalid signatures, identity claims and ID tokens must not be reported as pending membership.
+- A cryptographically verified OIDC identity without a tenant receives `403` with stable code `identity_access_pending`. With a verified tenant but no built-in capabilities, the verifier may construct an internal zero-capability candidate; the API must immediately resolve it against the authoritative tenant directory before any endpoint executes. An unprovisioned candidate receives `identity_access_pending`. Invalid signatures, identity claims and ID tokens are unauthorized, never pending membership.
 - API credentials are access tokens. A Rauthy payload `typ=Id` is rejected; an ID token may be retained by the browser only for provider logout, never sent as an API bearer token.
 
 ## Browser identity experience
@@ -50,3 +50,28 @@ OpenVietFramework separates identity verification from business authorization. A
 
 - No secrets or demo signing keys are stored in source control.
 - When `OVF_AUTH_SECRET` or storage is not configured, persistent document routes fail closed (`503 Service Unavailable`) while metadata inspection and stateless validation remain available in development mode.
+
+
+## Authoritative directory and business roles
+
+- Authentication resolves the verified subject against its tenant directory on every request. An existing directory row overrides token capabilities; suspension, account type and role/profile changes apply to already-issued JWTs on the next request. Removing access retains a suspended row so that an old token cannot fall back to its original grants.
+- When no directory row exists, only built-in capabilities already asserted by the configured trusted identity provider are accepted for bootstrap. Unrecognized role names never become capabilities.
+- Tenant administrators manage versioned business role profiles with identifier, label, enabled status and an explicit set of built-in capability roles. Business role names participate in document/workflow rules; Cedar receives only their server-expanded capabilities. Profile writes use optimistic revisions and append immutable security history.
+- Directory changes append security history in the same transaction. A current administrator cannot suspend, remove or demote their own administrator membership through the directory API.
+- A directory member is either `system` or `website`. Website members cannot obtain Workbench access or administrator capabilities, require explicit document permission grants, and are restricted to their own records. Identity registration does not create a system membership.
+
+## Row scope and capability composition
+
+- A permission rule may set `owner_only`; ownership is the server-stamped `created_by`. Every record access, workflow, attachment and audit path must enforce row scope. Lists, lookup and report stores filter authorized rows before counts, aggregation, ordering or pagination.
+- Only rules granting the requested action contribute field permissions. A role denied read must not unhide another role's fields, and a role denied update must not relax another role's write restrictions.
+- When a principal has both owner-only and unrestricted grants, field projection and writable fields use conservative restrictions across those scopes, preventing an owner-only role from revealing fields on unowned records.
+- Write responses obey read projection. If an actor may create/update but may not read, a successful mutation returns empty document data instead of leaking fields or throwing an authorization error after commit.
+
+
+## Explicit read sharing and user data scopes
+
+- Administrators may create a versioned, revocable read-only share for a specific document and active tenant member with an existing explicit DocType read grant. Shares may expire. A share relaxes only `created_by` ownership for Read/List/Audit; ordinary Cedar, field masking, data scopes and all mutation checks remain in effect.
+- Per-user data scopes reference current metadata Link fields and a nonempty set of at most 100 allowed stored string values. Multiple field scopes are combined with AND, including for an administrator who has an assigned scope. Missing or non-string stored values deny access; schema defaults do not fill access-control fields implicitly.
+- The server loads and validates current scopes and shares on every authenticated request. Unknown/deleted/non-Link scoped fields and malformed persisted definitions fail closed.
+- Scope predicates apply before list counts, pagination, lookup and report aggregation; read/audit/attachments/workflow enforce them on records, and create/update enforce them on the final normalized document data. Sharing never bypasses a data scope.
+- Definitions and revocations use optimistic revisions and append immutable security history. Disabled definitions remain auditable; authorization never trusts caller-supplied share IDs or scope values.

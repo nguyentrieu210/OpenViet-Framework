@@ -1,13 +1,18 @@
+pub mod conditions;
+mod field_values;
 pub mod frappe;
 pub mod registry;
 pub mod workflow;
 
+pub use conditions::{
+    compare_decimal_strings, conditions_match, validate_conditions, ConditionOp, FieldCondition,
+};
 pub use frappe::{
     dry_run_frappe_import, normalize_doctype_name, FrappeDocTypeInput, FrappeFieldInput,
     FrappeImportReport,
 };
 pub use registry::{AppManifest, AppRegistry, RegisteredDocType, CUSTOM_APP_ID};
-pub use workflow::{WorkflowSpec, WorkflowStateSpec, WorkflowTransitionSpec};
+pub use workflow::{WorkflowRoutingRule, WorkflowSpec, WorkflowStateSpec, WorkflowTransitionSpec};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,6 +29,17 @@ pub enum FieldType {
     Decimal,
     Boolean,
     Date,
+    Datetime,
+    Time,
+    Email,
+    Url,
+    Phone,
+    Color,
+    Json,
+    RichText,
+    Attach,
+    Image,
+    Geolocation,
     Select,
     Link,
     Table,
@@ -31,7 +47,17 @@ pub enum FieldType {
 
 impl FieldType {
     pub fn supports_unique(self) -> bool {
-        matches!(self, Self::Text | Self::Integer | Self::Date | Self::Link)
+        matches!(
+            self,
+            Self::Text
+                | Self::Integer
+                | Self::Date
+                | Self::Datetime
+                | Self::Time
+                | Self::Email
+                | Self::Phone
+                | Self::Link
+        )
     }
 }
 
@@ -62,6 +88,12 @@ pub struct Field {
     pub child_doctype: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub visible_when: Vec<FieldCondition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_when: Vec<FieldCondition>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_only_when: Vec<FieldCondition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -247,7 +279,7 @@ fn is_valid_iso_date(raw: &str) -> bool {
 impl Field {
     pub fn validate_value(&self, value: &Value) -> Result<(), ValidationError> {
         match self.field_type {
-            FieldType::Text | FieldType::Textarea => {
+            FieldType::Text | FieldType::Textarea | FieldType::RichText => {
                 let Some(s) = value.as_str() else {
                     return Err(ValidationError::for_field(
                         &self.name,
@@ -263,6 +295,18 @@ impl Field {
                     ));
                 }
                 Ok(())
+            }
+            FieldType::Datetime
+            | FieldType::Time
+            | FieldType::Email
+            | FieldType::Url
+            | FieldType::Phone
+            | FieldType::Color
+            | FieldType::Json
+            | FieldType::Attach
+            | FieldType::Image
+            | FieldType::Geolocation => {
+                field_values::validate_extended(self.field_type, value, &self.name, &self.label)
             }
             FieldType::Integer => {
                 if value.as_i64().is_some() {
@@ -419,8 +463,11 @@ impl DocType {
             ));
         }
         for field in &self.fields {
+            let required = field.required
+                || (!field.required_when.is_empty()
+                    && conditions_match(&field.required_when, &self.fields, value));
             match object.get(&field.name) {
-                None | Some(Value::Null) if field.required => {
+                None | Some(Value::Null) if required => {
                     errors.push(ValidationError::for_field(
                         &field.name,
                         "required",
@@ -428,6 +475,17 @@ impl DocType {
                     ));
                 }
                 None | Some(Value::Null) => {}
+                Some(v)
+                    if required
+                        && (v.as_str().is_some_and(|s| s.trim().is_empty())
+                            || v.as_array().is_some_and(Vec::is_empty)) =>
+                {
+                    errors.push(ValidationError::for_field(
+                        &field.name,
+                        "required",
+                        format!("{} is required", field.label),
+                    ));
+                }
                 Some(v) => {
                     if let Err(err) = field.validate_value(v) {
                         errors.push(err);
@@ -435,10 +493,7 @@ impl DocType {
                     }
                     if field.field_type == FieldType::Table {
                         if let Some(rows) = v.as_array() {
-                            let child_doc = field
-                                .child_doctype
-                                .as_deref()
-                                .and_then(resolve_child);
+                            let child_doc = field.child_doctype.as_deref().and_then(resolve_child);
                             for (idx, row) in rows.iter().enumerate() {
                                 match child_doc {
                                     Some(child) => {
@@ -527,6 +582,9 @@ pub fn sample_record_metadata() -> DocType {
                 target_doctype: None,
                 child_doctype: None,
                 scale: None,
+                visible_when: Vec::new(),
+                required_when: Vec::new(),
+                read_only_when: Vec::new(),
             },
             Field {
                 name: "display_name".into(),
@@ -543,6 +601,9 @@ pub fn sample_record_metadata() -> DocType {
                 target_doctype: None,
                 child_doctype: None,
                 scale: None,
+                visible_when: Vec::new(),
+                required_when: Vec::new(),
+                read_only_when: Vec::new(),
             },
             Field {
                 name: "group_name".into(),
@@ -559,6 +620,9 @@ pub fn sample_record_metadata() -> DocType {
                 target_doctype: None,
                 child_doctype: None,
                 scale: None,
+                visible_when: Vec::new(),
+                required_when: Vec::new(),
+                read_only_when: Vec::new(),
             },
             Field {
                 name: "active".into(),
@@ -575,6 +639,9 @@ pub fn sample_record_metadata() -> DocType {
                 target_doctype: None,
                 child_doctype: None,
                 scale: None,
+                visible_when: Vec::new(),
+                required_when: Vec::new(),
+                read_only_when: Vec::new(),
             },
         ],
     }

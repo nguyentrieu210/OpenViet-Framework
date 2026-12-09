@@ -1,860 +1,851 @@
-import React, { useState } from 'react';
-import { Alert, Button, Tabs, Tag } from '@arco-design/web-react';
-import { useWorkbench } from '../WorkbenchContext';
-import { panelIdForDocType } from '../registries';
+import { principalHasRole } from "../roles";
+import React, { useState } from "react";
+import { Alert, Button, Tabs, Tag } from "@arco-design/web-react";
+import { useWorkbench } from "../WorkbenchContext";
+import { panelIdForDocType } from "../registries";
+import { fieldInputValue, fieldPayload } from "../fieldValues";
+import { responseJson } from "../dataQuery";
 import type {
+  DocTypeMetadata,
+  FieldMetadata,
   FieldType,
   FrappeImportReport,
   RegisteredDocType,
   SchemaVersionEntry,
-} from '../types';
+} from "../types";
+import { ConditionEditor } from "./ConditionEditor";
 
-interface DraftField {
-  name: string;
-  label: string;
-  field_type: Exclude<FieldType, 'table'>;
-  required: boolean;
-  in_list_view: boolean;
-  unique: boolean;
-  options: string;
-  target_doctype: string;
-  scale: string;
-}
-
-function emptyField(): DraftField {
+const fieldTypes: FieldType[] = [
+  "text",
+  "textarea",
+  "rich_text",
+  "integer",
+  "decimal",
+  "boolean",
+  "date",
+  "datetime",
+  "time",
+  "email",
+  "url",
+  "phone",
+  "color",
+  "json",
+  "geolocation",
+  "select",
+  "link",
+  "table",
+  "attach",
+  "image",
+];
+function newField(): FieldMetadata {
   return {
-    name: '',
-    label: '',
-    field_type: 'text',
+    name: "",
+    label: "",
+    field_type: "text",
     required: false,
+    read_only: false,
     in_list_view: true,
     unique: false,
-    options: '',
-    target_doctype: '',
-    scale: '',
   };
 }
-
-const SAMPLE_FRAPPE_JSON = JSON.stringify(
+function newDoc(): DocTypeMetadata {
+  return {
+    name: "",
+    label: "",
+    version: 1,
+    is_submittable: false,
+    is_child: false,
+    fields: [newField()],
+  };
+}
+const sample = JSON.stringify(
   {
-    doctype: 'DocType',
-    name: 'Helpdesk Case',
-    is_submittable: 0,
-    autoname: 'naming_series:HD-.YYYY.-.####',
-    title_field: 'subject',
+    doctype: "DocType",
+    name: "Support Case",
     fields: [
-      { fieldname: 'sec_1', label: 'Thông tin chính', fieldtype: 'Section Break' },
-      { fieldname: 'subject', label: 'Tiêu đề', fieldtype: 'Data', reqd: 1, in_list_view: 1 },
-      { fieldname: 'category', label: 'Danh mục', fieldtype: 'Link', options: 'Category', in_list_view: 1 },
       {
-        fieldname: 'priority',
-        label: 'Mức ưu tiên',
-        fieldtype: 'Select',
-        options: 'Low\nMedium\nHigh',
-        default: 'Medium',
+        fieldname: "subject",
+        label: "Tiêu đề",
+        fieldtype: "Data",
         reqd: 1,
         in_list_view: 1,
       },
-      { fieldname: 'estimated_budget', label: 'Dự toán', fieldtype: 'Currency' },
-      { fieldname: 'description', label: 'Chi tiết', fieldtype: 'Text' },
     ],
   },
   null,
-  2
+  2,
 );
-
 export function DocTypeBuilderPanel() {
   const {
     metadata,
-    commands,
     authToken,
     principal,
-    health,
+    commands,
     openSessionDialog,
     refreshCustomDocTypes,
   } = useWorkbench();
-
-  const [name, setName] = useState('SupportTicket');
-  const [label, setLabel] = useState('Phiếu hỗ trợ');
-  const [description, setDescription] = useState('DocType tùy chỉnh tạo động theo tenant.');
-  const [namingSeries, setNamingSeries] = useState('TKT-.YYYY.-.####');
-  const [isSubmittable, setIsSubmittable] = useState(false);
-  const [titleField, setTitleField] = useState('subject');
-  const [fields, setFields] = useState<DraftField[]>([
-    {
-      name: 'subject',
-      label: 'Tiêu đề',
-      field_type: 'text',
-      required: true,
-      in_list_view: true,
-      unique: false,
-      options: '',
-      target_doctype: '',
-      scale: '',
-    },
-    {
-      name: 'severity',
-      label: 'Mức độ',
-      field_type: 'select',
-      required: true,
-      in_list_view: true,
-      unique: false,
-      options: 'low, medium, high',
-      target_doctype: '',
-      scale: '',
-    },
-  ]);
-
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
-  const [createdDoc, setCreatedDoc] = useState<RegisteredDocType | null>(null);
-  const [editingName, setEditingName] = useState<string | null>(null);
-  const [changeNote, setChangeNote] = useState('');
-  const [historyTarget, setHistoryTarget] = useState<string | null>(null);
-  const [historyRows, setHistoryRows] = useState<SchemaVersionEntry[]>([]);
-
-  // Frappe Importer (SPEC 018) state
-  const [frappeJson, setFrappeJson] = useState(SAMPLE_FRAPPE_JSON);
-  const [frappeLoading, setFrappeLoading] = useState(false);
-  const [frappeError, setFrappeError] = useState('');
-  const [frappeReport, setFrappeReport] = useState<FrappeImportReport | null>(null);
-  const [frappeAppliedName, setFrappeAppliedName] = useState('');
-
-  const customDocs = metadata.getDocTypesByApp('custom').filter((d) => !d.is_child);
-  const isAdmin = Boolean(principal?.roles.includes('admin'));
-
-  const updateField = (idx: number, patch: Partial<DraftField>) => {
-    setFields((prev) => prev.map((f, i) => (i === idx ? { ...f, ...patch } : f)));
-  };
-
-  const addField = () => setFields((prev) => [...prev, emptyField()]);
-  const removeField = (idx: number) =>
-    setFields((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : prev));
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const [draft, setDraft] = useState<DocTypeMetadata>(newDoc);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [changeNote, setChangeNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [history, setHistory] = useState<{
+    name: string;
+    rows: SchemaVersionEntry[];
+  } | null>(null);
+  const [frappe, setFrappe] = useState(sample);
+  const [report, setReport] = useState<FrappeImportReport | null>(null);
+  const isAdmin = Boolean(principalHasRole(principal, "admin"));
+  const custom = metadata.getDocTypesByApp("custom");
+  const childDocs = metadata.getDocTypes().filter((d) => d.is_child);
+  function updateField(index: number, patch: Partial<FieldMetadata>) {
+    setDraft((prev) => ({
+      ...prev,
+      fields: prev.fields.map((f, i) => (i === index ? { ...f, ...patch } : f)),
+    }));
+  }
+  function moveField(index: number, direction: number) {
+    setDraft((prev) => {
+      const fields = [...prev.fields];
+      const to = index + direction;
+      if (to < 0 || to >= fields.length) return prev;
+      [fields[index], fields[to]] = [fields[to], fields[index]];
+      return { ...prev, fields };
+    });
+  }
+  function edit(doc: RegisteredDocType) {
+    const { app: _app, ...rest } = doc;
+    setDraft(structuredClone(rest));
+    setEditing(doc.name);
+    setChangeNote("");
+    setError("");
+    setNotice("");
+  }
+  function reset() {
+    setDraft(newDoc());
+    setEditing(null);
+    setChangeNote("");
+  }
+  async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!authToken) {
       openSessionDialog();
       return;
     }
-    setSubmitting(true);
-    setError('');
-    setCreatedDoc(null);
+    if (!isAdmin) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
     try {
+      const names = new Set<string>();
+      for (const field of draft.fields) {
+        if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(field.name) || !field.label.trim())
+          throw new Error("Tên trường phải là định danh hợp lệ và có nhãn.");
+        if (names.has(field.name))
+          throw new Error("Trùng tên trường: " + field.name);
+        names.add(field.name);
+        if (
+          field.field_type === "table" &&
+          (!field.child_doctype || draft.is_child)
+        )
+          throw new Error(
+            "Bảng con cần chọn một Child DocType và không được lồng trong Child DocType.",
+          );
+      }
       const payload = {
-        name: name.trim(),
-        label: label.trim(),
-        version: 1,
-        description: description.trim() || undefined,
-        is_submittable: isSubmittable,
-        is_child: false,
-        naming_series: namingSeries.trim() || undefined,
-        title_field: titleField.trim() || undefined,
-        fields: fields.map((f) => {
-          const item: Record<string, unknown> = {
-            name: f.name.trim(),
-            label: f.label.trim(),
-            field_type: f.field_type,
-            required: f.required,
-            in_list_view: f.in_list_view,
-            unique: f.unique,
-          };
-          if (f.field_type === 'select') {
-            item.options = f.options
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean);
-          }
-          if (f.field_type === 'link' && f.target_doctype.trim()) {
-            item.target_doctype = f.target_doctype.trim();
-          }
-          if (f.field_type === 'decimal' && f.scale.trim() !== '') {
-            item.scale = Number(f.scale.trim());
-          }
-          return item;
-        }),
+        ...draft,
+        name: draft.name.trim(),
+        label: draft.label.trim(),
+        fields: draft.fields.map((field) => ({
+          ...field,
+          name: field.name.trim(),
+          label: field.label.trim(),
+        })),
       };
-
-      const isEdit = Boolean(editingName);
-      const url = isEdit
-        ? `/api/custom-doctypes/${encodeURIComponent(editingName!)}`
-        : '/api/custom-doctypes';
-      const res = await fetch(url, {
-        method: isEdit ? 'PUT' : 'POST',
-        headers: {
-          Authorization: `Bearer ${authToken}`,
-          'Content-Type': 'application/json',
+      const res = await fetch(
+        editing
+          ? "/api/custom-doctypes/" + encodeURIComponent(editing)
+          : "/api/custom-doctypes",
+        {
+          method: editing ? "PUT" : "POST",
+          headers: {
+            Authorization: "Bearer " + authToken,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(
+            editing
+              ? {
+                  doctype: payload,
+                  change_note: changeNote.trim() || undefined,
+                }
+              : payload,
+          ),
         },
-        body: JSON.stringify(
-          isEdit
-            ? { doctype: payload, change_note: changeNote.trim() || undefined }
-            : payload
+      );
+      const saved = await responseJson<RegisteredDocType>(res);
+      await refreshCustomDocTypes();
+      setDraft({ ...payload, version: saved.version });
+      setEditing(saved.name);
+      setNotice("Đã lưu custom." + saved.name + " · v" + saved.version);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove(doc: RegisteredDocType) {
+    if (
+      !window.confirm(
+        "Xóa định nghĩa " +
+          doc.label +
+          "? Máy chủ sẽ từ chối nếu dữ liệu hoặc liên kết không cho phép.",
+      )
+    )
+      return;
+    setBusy(true);
+    setError("");
+    try {
+      await responseJson(
+        await fetch("/api/custom-doctypes/" + encodeURIComponent(doc.name), {
+          method: "DELETE",
+          headers: { Authorization: "Bearer " + authToken },
+        }),
+      );
+      await refreshCustomDocTypes();
+      if (editing === doc.name) reset();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function showHistory(name: string) {
+    try {
+      setHistory({
+        name,
+        rows: await responseJson<SchemaVersionEntry[]>(
+          await fetch(
+            "/api/custom-doctypes/" + encodeURIComponent(name) + "/history",
+            { headers: { Authorization: "Bearer " + authToken } },
+          ),
         ),
       });
-      const body = await res.json();
-      if (!res.ok) {
-        throw new Error(body.message || body.error || `HTTP ${res.status}`);
-      }
-      const created = body as RegisteredDocType;
-      await refreshCustomDocTypes();
-      setCreatedDoc(created);
-      setEditingName(null);
-      setChangeNote('');
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setSubmitting(false);
+    } catch (e) {
+      setError(String(e));
     }
-  };
-
-  const startEditDocType = (doc: RegisteredDocType) => {
-    setEditingName(doc.name);
-    setName(doc.name);
-    setLabel(doc.label);
-    setDescription(doc.description ?? '');
-    setNamingSeries(doc.naming_series ?? '');
-    setIsSubmittable(doc.is_submittable);
-    setTitleField(doc.title_field ?? '');
-    setChangeNote('');
-    setFields(
-      doc.fields
-        .filter((f) => f.field_type !== 'table')
-        .map((f) => ({
-          name: f.name,
-          label: f.label,
-          field_type: f.field_type as DraftField['field_type'],
-          required: f.required,
-          in_list_view: f.in_list_view,
-          unique: f.unique,
-          options: (f.options ?? []).join(', '),
-          target_doctype: f.target_doctype ?? '',
-          scale: f.scale !== undefined ? String(f.scale) : '',
-        }))
-    );
-    setError('');
-    setCreatedDoc(null);
-  };
-
-  const handleDeleteCustom = async (docName: string) => {
-    if (!authToken) return;
-    setError('');
+  }
+  async function importFrappe(apply: boolean) {
+    setBusy(true);
+    setError("");
+    setNotice("");
     try {
-      const res = await fetch(`/api/custom-doctypes/${encodeURIComponent(docName)}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.message || body.error || `HTTP ${res.status}`);
-      }
-      await refreshCustomDocTypes();
-      if (editingName === docName) setEditingName(null);
-      if (historyTarget === docName) {
-        setHistoryTarget(null);
-        setHistoryRows([]);
-      }
-    } catch (err) {
-      setError(String(err));
-    }
-  };
-
-  const loadHistory = async (docName: string) => {
-    if (!authToken) return;
-    setError('');
-    try {
-      const res = await fetch(`/api/custom-doctypes/${encodeURIComponent(docName)}/history`, {
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
-      setHistoryTarget(docName);
-      setHistoryRows(body as SchemaVersionEntry[]);
-    } catch (err) {
-      setError(String(err));
-    }
-  };
-
-  const runFrappeImport = async (apply: boolean) => {
-    if (!authToken) {
-      openSessionDialog();
-      return;
-    }
-    setFrappeLoading(true);
-    setFrappeError('');
-    setFrappeAppliedName('');
-    try {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(frappeJson);
-      } catch {
-        throw new Error('JSON đầu vào không hợp lệ.');
-      }
-      const res = await fetch(`/api/import/frappe?apply=${apply ? 'true' : 'false'}`, {
-        method: 'POST',
+      const input = JSON.parse(frappe);
+      const res = await fetch("/api/import/frappe?apply=" + apply, {
+        method: "POST",
         headers: {
-          Authorization: `Bearer ${authToken}`,
-          'Content-Type': 'application/json',
+          Authorization: "Bearer " + authToken,
+          "Content-Type": "application/json",
         },
-        body: JSON.stringify(parsed),
+        body: JSON.stringify(input),
       });
       const body = await res.json();
-      if (res.status === 422 && body.doctype) {
-        setFrappeReport(body as FrappeImportReport);
-        return;
-      }
-      if (!res.ok) {
-        throw new Error(body.message || body.error || `HTTP ${res.status}`);
-      }
-      const report = body as FrappeImportReport;
-      setFrappeReport(report);
-      if (apply && report.dry_run_valid) {
+      if (!res.ok && res.status !== 422)
+        throw new Error(body.message || "Import không thành công.");
+      setReport(body as FrappeImportReport);
+      if (apply && res.ok && body.dry_run_valid) {
         await refreshCustomDocTypes();
-        setFrappeAppliedName(report.doctype.name);
+        setNotice("Đã nhập schema " + body.doctype.name);
       }
-    } catch (err) {
-      setFrappeError(String(err));
+    } catch (e) {
+      setError(String(e));
     } finally {
-      setFrappeLoading(false);
+      setBusy(false);
     }
-  };
-
+  }
   return (
-    <div className="panel">
-      <div className="panel-header">
+    <section className="panel">
+      <div className="panel-title-row">
         <div>
-          <h1 className="panel-h1">DocType Builder &amp; Frappe Importer</h1>
+          <h1 className="panel-h1">DocType Builder</h1>
           <p className="panel-subtitle">
-            Tạo DocType tùy chỉnh hoặc nhập trực tiếp JSON DocType của Frappe (SPEC 018) theo
-            tenant (lưu <code>ovf.custom_doctype</code> có PostgreSQL RLS, Admin Cedar{' '}
-            <code>manage_schema</code>).
+            Thiết kế cấu trúc dữ liệu, bảng con và quy tắc biểu mẫu.
           </p>
         </div>
-        <div className="panel-actions">
-          <a
-            href="/api/openapi.json"
-            target="_blank"
-            rel="noreferrer"
-            className="arco-btn arco-btn-secondary arco-btn-size-default"
-          >
-            Xem OpenAPI 3.1 JSON
-          </a>
-        </div>
+        <Button size="small" onClick={reset}>
+          DocType mới
+        </Button>
       </div>
-
-      {!health?.documents_enabled && (
+      {!isAdmin && (
         <Alert
           type="warning"
-          className="panel-alert"
-          content="Document Engine đang tắt. Bật OVF_OIDC_JWKS_URL (hoặc OVF_AUTH_SECRET) + DATABASE_URL / OVF_DEV_MEMORY_STORE=1 để tạo custom DocType."
+          content="Tài khoản quản trị có thể tạo và sửa cấu trúc dữ liệu."
         />
       )}
-
-      {health?.documents_enabled && !principal && (
-        <Alert
-          type="info"
-          className="panel-alert"
-          content="Cần đăng nhập JWT với quyền admin để đăng ký hoặc import custom DocType mới."
-          action={
-            <Button size="small" type="primary" onClick={openSessionDialog}>
-              Đăng nhập JWT
-            </Button>
-          }
-        />
+      {error && <Alert type="error" className="panel-alert" content={error} />}
+      {notice && (
+        <Alert type="success" className="panel-alert" content={notice} />
       )}
-
-      {principal && !isAdmin && (
-        <Alert
-          type="warning"
-          className="panel-alert"
-          content={`Tài khoản hiện tại (${principal.user_id}: ${principal.roles.join(', ')}) chỉ được chạy Dry-Run; lưu schema yêu cầu quyền admin (Cedar manage_schema).`}
-        />
-      )}
-
-      <Tabs defaultActiveTab="visual" type="line">
-        <Tabs.TabPane key="visual" title="Tạo thủ công">
-          {error && <Alert type="error" className="panel-alert" content={error} />}
-
-          {createdDoc && (
-            <Alert
-              type="success"
-              className="panel-alert"
-              content={`Đã đăng ký thành công custom.${createdDoc.name} (${createdDoc.label}).`}
-              action={
-                <Button
-                  size="small"
-                  type="primary"
-                  onClick={() =>
-                    commands.execute(panelIdForDocType(createdDoc.app, createdDoc.name))
-                  }
-                >
-                  Mở {createdDoc.label}
-                </Button>
-              }
-            />
-          )}
-
-          <form className="doc-form" onSubmit={handleSubmit}>
-            <fieldset className="form-section">
-              <legend className="form-section-title">Định danh DocType (app: custom)</legend>
+      <Tabs defaultActiveTab="visual">
+        <Tabs.TabPane key="visual" title="Thiết kế cấu trúc">
+          <form onSubmit={save}>
+            <fieldset disabled={!isAdmin || busy} className="form-fieldset">
+              <legend>
+                {editing ? "Chỉnh sửa " + editing : "Tạo DocType"}
+              </legend>
               <div className="form-grid">
-                <div className="field-group">
-                  <label className="field-label" htmlFor="dtb-name">
-                    Tên kỹ thuật (ASCII) <span className="req-mark">*</span>
-                  </label>
+                <label>
+                  Tên định danh
                   <input
-                    id="dtb-name"
                     className="control"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    aria-label="Tên DocType"
                     required
+                    value={draft.name}
+                    readOnly={Boolean(editing)}
+                    onChange={(e) =>
+                      setDraft({ ...draft, name: e.target.value })
+                    }
                     placeholder="SupportTicket"
                   />
-                </div>
-
-                <div className="field-group">
-                  <label className="field-label" htmlFor="dtb-label">
-                    Nhãn hiển thị <span className="req-mark">*</span>
-                  </label>
+                </label>
+                <label>
+                  Nhãn hiển thị
                   <input
-                    id="dtb-label"
                     className="control"
-                    value={label}
-                    onChange={(e) => setLabel(e.target.value)}
+                    aria-label="Nhãn DocType"
                     required
-                    placeholder="Phiếu hỗ trợ"
+                    value={draft.label}
+                    onChange={(e) =>
+                      setDraft({ ...draft, label: e.target.value })
+                    }
                   />
-                </div>
-
-                <div className="field-group">
-                  <label className="field-label" htmlFor="dtb-series">
-                    Naming Series (tùy chọn)
-                  </label>
+                </label>
+                <label>
+                  Chuỗi đánh số
                   <input
-                    id="dtb-series"
                     className="control"
-                    value={namingSeries}
-                    onChange={(e) => setNamingSeries(e.target.value)}
+                    value={draft.naming_series ?? ""}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        naming_series: e.target.value || undefined,
+                      })
+                    }
                     placeholder="TKT-.YYYY.-.####"
                   />
-                </div>
-
-                <div className="field-group">
-                  <label className="field-label" htmlFor="dtb-title-field">
-                    Title Field (tùy chọn)
-                  </label>
-                  <input
-                    id="dtb-title-field"
+                </label>
+                <label>
+                  Trường tiêu đề
+                  <select
                     className="control"
-                    value={titleField}
-                    onChange={(e) => setTitleField(e.target.value)}
-                    placeholder="subject"
-                  />
-                </div>
-
-                <div className="field-group">
-                  <label className="field-label" htmlFor="dtb-desc">
-                    Mô tả
-                  </label>
-                  <input
-                    id="dtb-desc"
-                    className="control"
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                  />
-                </div>
-
-                <div className="field-group">
-                  <label className="checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={isSubmittable}
-                      onChange={(e) => setIsSubmittable(e.target.checked)}
-                    />
-                    <span>Hỗ trợ quy trình Submit / Cancel (Submittable)</span>
-                  </label>
-                </div>
-              </div>
-            </fieldset>
-
-            <fieldset className="form-section">
-              <legend className="form-section-title">
-                Danh sách trường dữ liệu ({fields.length})
-              </legend>
-              <div className="child-table-wrap">
-                <div className="schema-table-wrap">
-                  <table className="schema-table child-table">
-                    <thead>
-                      <tr>
-                        <th>#</th>
-                        <th>Tên trường</th>
-                        <th>Nhãn</th>
-                        <th>Kiểu</th>
-                        <th>Bắt buộc</th>
-                        <th>List</th>
-                        <th>Unique</th>
-                        <th>Options / Target / Scale</th>
-                        <th aria-label="Xóa" />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {fields.map((f, idx) => (
-                        <tr key={idx}>
-                          <td className="child-col-idx">{idx + 1}</td>
-                          <td>
-                            <input
-                              className="control child-cell-control"
-                              value={f.name}
-                              onChange={(e) => updateField(idx, { name: e.target.value })}
-                              placeholder="field_name"
-                              required
-                            />
-                          </td>
-                          <td>
-                            <input
-                              className="control child-cell-control"
-                              value={f.label}
-                              onChange={(e) => updateField(idx, { label: e.target.value })}
-                              placeholder="Nhãn"
-                              required
-                            />
-                          </td>
-                          <td>
-                            <select
-                              className="control child-cell-control"
-                              value={f.field_type}
-                              onChange={(e) =>
-                                updateField(idx, {
-                                  field_type: e.target.value as DraftField['field_type'],
-                                })
-                              }
-                            >
-                              <option value="text">text</option>
-                              <option value="textarea">textarea</option>
-                              <option value="integer">integer</option>
-                              <option value="decimal">decimal</option>
-                              <option value="boolean">boolean</option>
-                              <option value="date">date</option>
-                              <option value="select">select</option>
-                              <option value="link">link</option>
-                            </select>
-                          </td>
-                          <td>
-                            <input
-                              type="checkbox"
-                              checked={f.required}
-                              onChange={(e) => updateField(idx, { required: e.target.checked })}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="checkbox"
-                              checked={f.in_list_view}
-                              onChange={(e) => updateField(idx, { in_list_view: e.target.checked })}
-                            />
-                          </td>
-                          <td>
-                            <input
-                              type="checkbox"
-                              checked={f.unique}
-                              onChange={(e) => updateField(idx, { unique: e.target.checked })}
-                            />
-                          </td>
-                          <td>
-                            {f.field_type === 'select' && (
-                              <input
-                                className="control child-cell-control"
-                                value={f.options}
-                                onChange={(e) => updateField(idx, { options: e.target.value })}
-                                placeholder="opt1, opt2"
-                              />
-                            )}
-                            {f.field_type === 'link' && (
-                              <input
-                                className="control child-cell-control"
-                                value={f.target_doctype}
-                                onChange={(e) =>
-                                  updateField(idx, { target_doctype: e.target.value })
-                                }
-                                placeholder="demo.Category"
-                              />
-                            )}
-                            {f.field_type === 'decimal' && (
-                              <input
-                                className="control child-cell-control"
-                                value={f.scale}
-                                onChange={(e) => updateField(idx, { scale: e.target.value })}
-                                placeholder="scale (0-18)"
-                              />
-                            )}
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className="child-row-remove"
-                              onClick={() => removeField(idx)}
-                              title="Xóa trường"
-                            >
-                              ×
-                            </button>
-                          </td>
-                        </tr>
+                    value={draft.title_field ?? ""}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        title_field: e.target.value || undefined,
+                      })
+                    }
+                  >
+                    <option value="">Mặc định</option>
+                    {draft.fields
+                      .filter((f) => f.field_type !== "table")
+                      .map((f, i) => (
+                        <option key={i} value={f.name}>
+                          {f.label || f.name}
+                        </option>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-                <div className="child-table-footer">
-                  <Button size="small" onClick={addField}>
-                    + Thêm trường
-                  </Button>
-                </div>
+                  </select>
+                </label>
+                <label>
+                  Mô tả
+                  <input
+                    className="control"
+                    value={draft.description ?? ""}
+                    onChange={(e) =>
+                      setDraft({ ...draft, description: e.target.value })
+                    }
+                  />
+                </label>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={draft.is_child}
+                    disabled={Boolean(draft.workflow)}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        is_child: e.target.checked,
+                        is_submittable: e.target.checked
+                          ? false
+                          : draft.is_submittable,
+                      })
+                    }
+                  />
+                  Bảng con (nhúng trong chứng từ)
+                </label>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={draft.is_submittable}
+                    disabled={draft.is_child}
+                    onChange={(e) =>
+                      setDraft({ ...draft, is_submittable: e.target.checked })
+                    }
+                  />
+                  Có phê duyệt / hủy
+                </label>
+              </div>
+              {draft.workflow && (
+                <p className="field-hint">
+                  Workflow hiện tại được giữ nguyên. Chỉnh sửa quy trình trong
+                  Workflow Designer.
+                </p>
+              )}
+              <div className="wb-schema-fields">
+                {draft.fields.map((field, index) => (
+                  <section className="wb-schema-field" key={index}>
+                    <div className="wb-schema-field-head">
+                      <strong>Trường {index + 1}</strong>
+                      <div className="panel-actions">
+                        <Button
+                          size="mini"
+                          disabled={index === 0}
+                          onClick={() => moveField(index, -1)}
+                        >
+                          ↑
+                        </Button>
+                        <Button
+                          size="mini"
+                          disabled={index === draft.fields.length - 1}
+                          onClick={() => moveField(index, 1)}
+                        >
+                          ↓
+                        </Button>
+                        <Button
+                          size="mini"
+                          status="danger"
+                          disabled={draft.fields.length === 1}
+                          onClick={() =>
+                            setDraft({
+                              ...draft,
+                              fields: draft.fields.filter(
+                                (_, i) => i !== index,
+                              ),
+                            })
+                          }
+                        >
+                          Xóa trường
+                        </Button>
+                      </div>
+                    </div>
+                    <div className="form-grid">
+                      <label>
+                        Tên trường
+                        <input
+                          className="control"
+                          aria-label={"Tên trường " + (index + 1)}
+                          required
+                          value={field.name}
+                          onChange={(e) =>
+                            updateField(index, { name: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Nhãn
+                        <input
+                          className="control"
+                          aria-label={"Nhãn trường " + (index + 1)}
+                          required
+                          value={field.label}
+                          onChange={(e) =>
+                            updateField(index, { label: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Kiểu
+                        <select
+                          className="control"
+                          aria-label={"Kiểu trường " + (index + 1)}
+                          value={field.field_type}
+                          onChange={(e) =>
+                            updateField(index, {
+                              field_type: e.target.value as FieldType,
+                            })
+                          }
+                        >
+                          {fieldTypes
+                            .filter(
+                              (type) => !draft.is_child || type !== "table",
+                            )
+                            .map((type) => (
+                              <option key={type}>{type}</option>
+                            ))}
+                        </select>
+                      </label>
+                      {field.field_type === "table" && (
+                        <label>
+                          Child DocType
+                          <select
+                            className="control"
+                            required
+                            value={field.child_doctype ?? ""}
+                            onChange={(e) =>
+                              updateField(index, {
+                                child_doctype: e.target.value,
+                              })
+                            }
+                          >
+                            <option value="">Chọn bảng con đã tạo</option>
+                            {childDocs.map((d) => (
+                              <option
+                                key={d.app + "." + d.name}
+                                value={d.app + "." + d.name}
+                              >
+                                {d.label} ({d.app}.{d.name})
+                              </option>
+                            ))}
+                            {field.child_doctype &&
+                              !childDocs.some(
+                                (d) =>
+                                  d.app + "." + d.name === field.child_doctype,
+                              ) && (
+                                <option value={field.child_doctype}>
+                                  {field.child_doctype}
+                                </option>
+                              )}
+                          </select>
+                        </label>
+                      )}
+                      {field.field_type === "link" && (
+                        <label>
+                          DocType liên kết
+                          <select
+                            className="control"
+                            required
+                            value={field.target_doctype ?? ""}
+                            onChange={(e) =>
+                              updateField(index, {
+                                target_doctype: e.target.value,
+                              })
+                            }
+                          >
+                            <option value="">Chọn DocType</option>
+                            {metadata
+                              .getDocTypes()
+                              .filter((d) => !d.is_child)
+                              .map((d) => (
+                                <option
+                                  key={d.app + "." + d.name}
+                                  value={d.app + "." + d.name}
+                                >
+                                  {d.label} ({d.app}.{d.name})
+                                </option>
+                              ))}
+                            {field.target_doctype &&
+                              !metadata
+                                .getDocTypes()
+                                .some(
+                                  (d) =>
+                                    d.app + "." + d.name ===
+                                    field.target_doctype,
+                                ) && (
+                                <option value={field.target_doctype}>
+                                  {field.target_doctype}
+                                </option>
+                              )}
+                          </select>
+                        </label>
+                      )}
+                      {field.field_type === "select" && (
+                        <label>
+                          Lựa chọn (mỗi dòng một giá trị)
+                          <textarea
+                            className="control"
+                            value={(field.options ?? []).join("\n")}
+                            onChange={(e) =>
+                              updateField(index, {
+                                options: e.target.value.split("\n"),
+                              })
+                            }
+                          />
+                        </label>
+                      )}
+                      {field.field_type === "decimal" && (
+                        <label>
+                          Số chữ số thập phân
+                          <input
+                            className="control"
+                            type="number"
+                            min={0}
+                            max={18}
+                            value={field.scale ?? 2}
+                            onChange={(e) =>
+                              updateField(index, {
+                                scale: Number(e.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                      )}
+                    </div>
+                    <div className="panel-actions">
+                      {(
+                        [
+                          "required",
+                          "read_only",
+                          "in_list_view",
+                          "unique",
+                        ] as const
+                      ).map((key, i) => (
+                        <label className="checkbox-row" key={key}>
+                          <input
+                            type="checkbox"
+                            checked={field[key]}
+                            onChange={(e) =>
+                              updateField(index, { [key]: e.target.checked })
+                            }
+                          />
+                          {
+                            [
+                              "Bắt buộc",
+                              "Chỉ đọc",
+                              "Hiện danh sách",
+                              "Không trùng",
+                            ][i]
+                          }
+                        </label>
+                      ))}
+                    </div>
+                    <details>
+                      <summary>Nhóm, giá trị mặc định và điều kiện</summary>
+                      <div className="form-grid">
+                        <label>
+                          Nhóm thông tin
+                          <input
+                            className="control"
+                            value={field.section ?? ""}
+                            onChange={(e) =>
+                              updateField(index, {
+                                section: e.target.value || undefined,
+                              })
+                            }
+                          />
+                        </label>
+                        <label>
+                          Hướng dẫn
+                          <input
+                            className="control"
+                            value={field.description ?? ""}
+                            onChange={(e) =>
+                              updateField(index, {
+                                description: e.target.value || undefined,
+                              })
+                            }
+                          />
+                        </label>
+                        {field.field_type !== "table" && (
+                          <label>
+                            Giá trị mặc định
+                            {field.field_type === "boolean" ? (
+                              <select
+                                className="control"
+                                value={
+                                  field.default === undefined
+                                    ? ""
+                                    : String(field.default)
+                                }
+                                onChange={(e) =>
+                                  updateField(index, {
+                                    default:
+                                      e.target.value === ""
+                                        ? undefined
+                                        : e.target.value === "true",
+                                  })
+                                }
+                              >
+                                <option value="">Không đặt</option>
+                                <option value="true">Có</option>
+                                <option value="false">Không</option>
+                              </select>
+                            ) : (
+                              <input
+                                className="control"
+                                value={fieldInputValue(field, field.default)}
+                                onChange={(e) =>
+                                  updateField(index, {
+                                    default:
+                                      e.target.value === ""
+                                        ? undefined
+                                        : fieldPayload(field, e.target.value),
+                                  })
+                                }
+                              />
+                            )}
+                          </label>
+                        )}
+                      </div>
+                      {(
+                        [
+                          "visible_when",
+                          "required_when",
+                          "read_only_when",
+                        ] as const
+                      ).map((key, i) => (
+                        <div key={key}>
+                          <h3 className="panel-h3">
+                            {
+                              [
+                                "Hiện trường khi",
+                                "Bắt buộc khi",
+                                "Chỉ đọc khi",
+                              ][i]
+                            }
+                          </h3>
+                          <ConditionEditor
+                            fields={draft.fields.filter((_, j) => j !== index)}
+                            value={field[key]}
+                            onChange={(conditions) =>
+                              updateField(index, { [key]: conditions })
+                            }
+                          />
+                        </div>
+                      ))}
+                    </details>
+                  </section>
+                ))}
+              </div>
+              <Button
+                size="small"
+                onClick={() =>
+                  setDraft({ ...draft, fields: [...draft.fields, newField()] })
+                }
+              >
+                + Thêm trường
+              </Button>
+              {editing && (
+                <label>
+                  Ghi chú thay đổi
+                  <input
+                    className="control"
+                    value={changeNote}
+                    onChange={(e) => setChangeNote(e.target.value)}
+                  />
+                </label>
+              )}
+              <div className="form-actions">
+                <Button type="primary" htmlType="submit" loading={busy}>
+                  {editing ? "Cập nhật cấu trúc" : "Đăng ký Custom DocType"}
+                </Button>
+                {editing && <Button onClick={reset}>Hủy chỉnh sửa</Button>}
               </div>
             </fieldset>
-
-            <div className="form-actions">
-              {editingName && (
-                <input
-                  className="control control-inline"
-                  style={{ minWidth: 240 }}
-                  value={changeNote}
-                  onChange={(e) => setChangeNote(e.target.value)}
-                  placeholder="Ghi chú thay đổi phiên bản (tùy chọn)"
-                />
-              )}
-              <Button type="primary" htmlType="submit" loading={submitting} disabled={!authToken}>
-                {editingName
-                  ? `Cập nhật custom.${editingName} (tăng version)`
-                  : 'Đăng ký Custom DocType'}
-              </Button>
-              {editingName && (
-                <Button onClick={() => setEditingName(null)}>Hủy chỉnh sửa</Button>
-              )}
-            </div>
           </form>
         </Tabs.TabPane>
-
-        <Tabs.TabPane key="frappe" title="Import Frappe JSON (SPEC 018)">
-          {frappeError && <Alert type="error" className="panel-alert" content={frappeError} />}
-
-          {frappeAppliedName && (
-            <Alert
-              type="success"
-              className="panel-alert"
-              content={`Đã import và kích hoạt thành công custom.${frappeAppliedName}.`}
-              action={
-                <Button
-                  size="small"
-                  type="primary"
-                  onClick={() =>
-                    commands.execute(panelIdForDocType('custom', frappeAppliedName))
-                  }
-                >
-                  Mở custom.{frappeAppliedName}
-                </Button>
-              }
-            />
-          )}
-
-          <div className="field-group">
-            <label className="field-label" htmlFor="frappe-json-input">
-              Dán nội dung tệp Frappe DocType JSON
-            </label>
-            <textarea
-              id="frappe-json-input"
-              className="control"
-              rows={14}
-              value={frappeJson}
-              onChange={(e) => setFrappeJson(e.target.value)}
-              spellCheck={false}
-              style={{ fontFamily: 'monospace', fontSize: 12 }}
-            />
-          </div>
-
-          <div className="form-actions" style={{ marginTop: 12 }}>
+        <Tabs.TabPane key="frappe" title="Import Frappe JSON">
+          <p>
+            Nhập schema DocType. Xem trước các ánh xạ và xung đột trước khi áp
+            dụng.
+          </p>
+          <textarea
+            className="control control-mono"
+            rows={14}
+            aria-label="Frappe DocType JSON"
+            value={frappe}
+            onChange={(e) => {
+              setFrappe(e.target.value);
+              setReport(null);
+            }}
+          />
+          <div className="panel-actions">
             <Button
-              loading={frappeLoading}
-              disabled={!authToken}
-              onClick={() => void runFrappeImport(false)}
+              disabled={!isAdmin}
+              loading={busy}
+              onClick={() => void importFrappe(false)}
             >
-              Dry-Run Kiểm tra
+              Kiểm tra / Dry run
             </Button>
             <Button
               type="primary"
-              loading={frappeLoading}
-              disabled={!authToken || !isAdmin}
-              onClick={() => void runFrappeImport(true)}
+              disabled={!isAdmin || !report?.dry_run_valid}
+              loading={busy}
+              onClick={() => void importFrappe(true)}
             >
-              Áp dụng vào Tenant (Admin)
+              Áp dụng schema
             </Button>
           </div>
-
-          {frappeReport && (
-            <section className="app-section" style={{ marginTop: 16 }}>
+          {report && (
+            <>
               <Alert
-                type={frappeReport.dry_run_valid ? 'success' : 'error'}
-                className="panel-alert"
+                type={report.dry_run_valid ? "success" : "error"}
                 content={
-                  frappeReport.dry_run_valid
-                    ? `Dry-Run hợp lệ: custom.${frappeReport.doctype.name} (${frappeReport.doctype.fields.length} trường, ${frappeReport.warnings.length} cảnh báo).`
-                    : `Phát hiện ${frappeReport.conflicts.length} xung đột cần xử lý trước khi áp dụng.`
+                  report.dry_run_valid
+                    ? "Schema đủ điều kiện nhập."
+                    : "Schema có xung đột cần xử lý."
                 }
               />
-
-              {frappeReport.conflicts.length > 0 && (
-                <div className="panel-alert">
-                  <strong>Xung đột (Conflicts):</strong>
-                  <ul>
-                    {frappeReport.conflicts.map((c, i) => (
-                      <li key={i}>{c}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {frappeReport.warnings.length > 0 && (
-                <div className="panel-alert">
-                  <strong>Cảnh báo ánh xạ (Warnings):</strong>
-                  <ul>
-                    {frappeReport.warnings.map((w, i) => (
-                      <li key={i}>{w}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              <div className="schema-table-wrap">
-                <table className="schema-table">
-                  <caption>
-                    Bản ánh xạ DocType: custom.{frappeReport.doctype.name} (
-                    {frappeReport.doctype.label})
-                  </caption>
-                  <thead>
-                    <tr>
-                      <th>Trường</th>
-                      <th>Nhãn</th>
-                      <th>Kiểu OVF</th>
-                      <th>Nhóm</th>
-                      <th>Bắt buộc</th>
-                      <th>Chi tiết</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {frappeReport.doctype.fields.map((f) => (
-                      <tr key={f.name}>
-                        <td>
-                          <code>{f.name}</code>
-                        </td>
-                        <td>{f.label}</td>
-                        <td>
-                          <code>{f.field_type}</code>
-                        </td>
-                        <td>{f.section ?? '—'}</td>
-                        <td>{f.required ? 'Có' : 'Không'}</td>
-                        <td>
-                          {f.target_doctype
-                            ? `link→${f.target_doctype}`
-                            : f.options?.length
-                              ? `[${f.options.join(', ')}]`
-                              : f.scale !== undefined
-                                ? `scale=${f.scale}`
-                                : '—'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+              <pre className="wb-json-preview">
+                {JSON.stringify(
+                  {
+                    warnings: report.warnings,
+                    conflicts: report.conflicts,
+                    doctype: report.doctype,
+                  },
+                  null,
+                  2,
+                )}
+              </pre>
+            </>
           )}
         </Tabs.TabPane>
       </Tabs>
-
-      {customDocs.length > 0 && (
-        <section className="app-section">
-          <h2 className="panel-h2">Custom DocType hiện có của tenant ({customDocs.length})</h2>
-          <div className="doctype-grid">
-            {customDocs.map((doc) => (
-              <article key={doc.name} className="doctype-card">
-                <div className="doctype-card-top">
-                  <div>
-                    <h3 className="doctype-card-title">{doc.label}</h3>
-                    <div className="mono-muted">
-                      custom.{doc.name} · v{doc.version}
-                    </div>
-                  </div>
-                  <Tag color="green" size="small">
-                    Custom
-                  </Tag>
-                </div>
-                <div className="doctype-card-footer">
-                  <span className="mono-muted">{doc.fields.length} trường</span>
-                  <div className="panel-actions">
-                    <Button
-                      size="mini"
-                      type="secondary"
-                      onClick={() => commands.execute(panelIdForDocType(doc.app, doc.name))}
-                    >
-                      Mở
-                    </Button>
-                    {isAdmin && (
-                      <Button size="mini" onClick={() => startEditDocType(doc)}>
-                        Sửa
-                      </Button>
-                    )}
-                    <Button size="mini" onClick={() => void loadHistory(doc.name)}>
-                      Lịch sử
-                    </Button>
-                    {isAdmin && (
-                      <Button
-                        size="mini"
-                        status="danger"
-                        onClick={() => void handleDeleteCustom(doc.name)}
-                      >
-                        Xóa
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
-
-          {historyTarget && (
-            <div className="workflow-meta-box">
-              <h3 className="panel-h2">
-                Lịch sử phiên bản schema: custom.{historyTarget} ({historyRows.length})
-              </h3>
-              <div className="schema-table-wrap">
-                <table className="schema-table">
-                  <thead>
-                    <tr>
-                      <th>Version</th>
-                      <th>Số trường</th>
-                      <th>Người sửa</th>
-                      <th>Ghi chú</th>
-                      <th>Thời điểm</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {historyRows.map((h) => (
-                      <tr key={h.version}>
-                        <td>
-                          <code>v{h.version}</code>
-                        </td>
-                        <td>{h.definition.fields.length}</td>
-                        <td>{h.actor_id}</td>
-                        <td>{h.change_note ?? '—'}</td>
-                        <td className="mono-muted">
-                          {new Date(h.created_at).toLocaleString('vi-VN')}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+      <h2 className="panel-h2">Custom DocTypes ({custom.length})</h2>
+      <div className="wb-schema-catalog">
+        {custom.map((doc) => (
+          <div className="wb-saved-view" key={doc.name}>
+            <strong>{doc.label}</strong>
+            <code>
+              custom.{doc.name} · v{doc.version}
+            </code>
+            {doc.is_child && <Tag>Bảng con</Tag>}
+            <div className="panel-actions">
+              {!doc.is_child && (
+                <Button
+                  size="mini"
+                  onClick={() =>
+                    commands.execute(panelIdForDocType(doc.app, doc.name))
+                  }
+                >
+                  Mở
+                </Button>
+              )}
+              <Button size="mini" disabled={!isAdmin} onClick={() => edit(doc)}>
+                Sửa
+              </Button>
+              <Button size="mini" onClick={() => void showHistory(doc.name)}>
+                Lịch sử
+              </Button>
+              <Button
+                size="mini"
+                status="danger"
+                disabled={!isAdmin || busy}
+                onClick={() => void remove(doc)}
+              >
+                Xóa
+              </Button>
             </div>
-          )}
-        </section>
+          </div>
+        ))}
+      </div>
+      {history && (
+        <details open>
+          <summary>Lịch sử {history.name}</summary>
+          <pre className="wb-json-preview">
+            {JSON.stringify(history.rows, null, 2)}
+          </pre>
+        </details>
       )}
-    </div>
+    </section>
   );
 }

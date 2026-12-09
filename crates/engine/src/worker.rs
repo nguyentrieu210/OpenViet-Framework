@@ -42,6 +42,9 @@ pub fn spawn_outbox_worker(
                         if let Err(err) = service.dispatch_outbox(&worker_actor, Some(50)).await {
                             eprintln!("outbox-worker error for tenant {tenant_id}: {err}");
                         }
+                        if let Err(err) = service.enqueue_due_schedules(&worker_actor).await {
+                            eprintln!("schedule-worker error for tenant {tenant_id}: {err}");
+                        }
                         if let Err(err) = service.run_pending_jobs(&worker_actor, Some(20)).await {
                             eprintln!("job-worker error for tenant {tenant_id}: {err}");
                         }
@@ -90,7 +93,13 @@ mod tests {
             .await
             .unwrap();
         service
-            .create(&admin, "demo", "Note", json!({"title": "Async dispatch"}), None)
+            .create(
+                &admin,
+                "demo",
+                "Note",
+                json!({"title": "Async dispatch"}),
+                None,
+            )
             .await
             .unwrap();
 

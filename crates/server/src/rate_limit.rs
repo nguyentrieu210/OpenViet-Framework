@@ -86,7 +86,11 @@ fn bucket_key(req: &Request) -> u64 {
         .and_then(|v| v.to_str().ok())
     {
         "xff".hash(&mut hasher);
-        xff.split(',').next().unwrap_or(xff).trim().hash(&mut hasher);
+        xff.split(',')
+            .next()
+            .unwrap_or(xff)
+            .trim()
+            .hash(&mut hasher);
     } else {
         "anon".hash(&mut hasher);
     }

@@ -1,0 +1,338 @@
+//! Preview and apply use the same metadata, permissions and store constraints as normal creates.
+//! Each row commits independently. The batch UUID plus source row number is its retry key.
+use super::documents::extract_unique_values;
+use super::permissions::{enforce_action_and_field_write_rules, mask_value_fields};
+use super::DocumentService;
+use crate::auth::Principal;
+use crate::authz::Action;
+use crate::error::{EngineError, Result};
+use ovf_core::{DocType, FieldType};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
+
+pub const MAX_IMPORT_ROWS: usize = 5000;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImportInput {
+    pub batch_id: Uuid,
+    pub rows: Vec<Value>,
+    #[serde(default)]
+    pub mapping: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportError {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportRowResult {
+    pub row: usize,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doc_no: Option<String>,
+    pub errors: Vec<ImportError>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportResult {
+    pub batch_id: Uuid,
+    pub mode: String,
+    pub total_rows: usize,
+    pub valid_rows: usize,
+    pub applied_rows: usize,
+    pub failed_rows: usize,
+    pub rows: Vec<ImportRowResult>,
+    pub warnings: Vec<String>,
+}
+
+fn map_row(
+    doc: &DocType,
+    row: &Value,
+    mapping: Option<&BTreeMap<String, String>>,
+) -> Result<Value> {
+    let source = row
+        .as_object()
+        .filter(|row| row.len() <= 100)
+        .ok_or_else(|| {
+            EngineError::BadRequest("each row must be an object with at most 100 columns".into())
+        })?;
+    let mut result = Map::new();
+    for (column, value) in source {
+        let target = match mapping {
+            Some(mapping) => match mapping
+                .get(column)
+                .map(|v| v.trim())
+                .filter(|v| !v.is_empty())
+            {
+                Some(target) => target,
+                None => continue,
+            },
+            None => column.as_str(),
+        };
+        let field = doc
+            .fields
+            .iter()
+            .find(|f| f.name == target)
+            .ok_or_else(|| EngineError::BadRequest(format!("unknown mapped field '{target}'")))?;
+        let value = match value {
+            Value::String(text) => {
+                let trimmed = text.trim();
+                let type_name = serde_json::to_value(field.field_type)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned));
+                let text_type = matches!(
+                    type_name.as_deref(),
+                    Some("text" | "textarea" | "rich_text")
+                );
+                if trimmed.is_empty() && !text_type {
+                    continue;
+                }
+                match field.field_type {
+                    FieldType::Integer => trimmed
+                        .parse::<i64>()
+                        .map(|v| Value::Number(v.into()))
+                        .map_err(|_| {
+                        EngineError::BadRequest(format!("field '{target}' requires an integer"))
+                    })?,
+                    FieldType::Boolean => match trimmed.to_ascii_lowercase().as_str() {
+                        "true" | "1" | "yes" => Value::Bool(true),
+                        "false" | "0" | "no" => Value::Bool(false),
+                        _ => {
+                            return Err(EngineError::BadRequest(format!(
+                                "field '{target}' requires true/false"
+                            )))
+                        }
+                    },
+                    FieldType::Table => serde_json::from_str(trimmed).map_err(|_| {
+                        EngineError::BadRequest(format!("field '{target}' requires a JSON array"))
+                    })?,
+                    _ if matches!(type_name.as_deref(), Some("json" | "geolocation")) => {
+                        serde_json::from_str(trimmed).map_err(|_| {
+                            EngineError::BadRequest(format!("field '{target}' requires valid JSON"))
+                        })?
+                    }
+                    _ if text_type => Value::String(text.clone()),
+                    _ => Value::String(trimmed.to_owned()),
+                }
+            }
+            other => other.clone(),
+        };
+        if result.insert(target.to_owned(), value).is_some() {
+            return Err(EngineError::BadRequest(format!(
+                "multiple columns map to field '{target}'"
+            )));
+        }
+    }
+    Ok(Value::Object(result))
+}
+
+fn row_errors(error: EngineError) -> Vec<ImportError> {
+    match error {
+        EngineError::Validation(errors) => errors
+            .into_iter()
+            .map(|error| ImportError {
+                field: error.field,
+                code: error.code,
+                message: error.message,
+            })
+            .collect(),
+        EngineError::Denied | EngineError::Unauthorized(_) => vec![ImportError {
+            field: None,
+            code: "permission_denied".into(),
+            message: "row is not permitted for this account".into(),
+        }],
+        EngineError::Conflict(message) => vec![ImportError {
+            field: None,
+            code: "conflict".into(),
+            message,
+        }],
+        EngineError::BadRequest(message) => vec![ImportError {
+            field: None,
+            code: "invalid_row".into(),
+            message,
+        }],
+        EngineError::NotFound | EngineError::DocTypeNotFound { .. } => vec![ImportError {
+            field: None,
+            code: "not_found".into(),
+            message: "referenced document or metadata was not found".into(),
+        }],
+        _ => vec![ImportError {
+            field: None,
+            code: "storage_error".into(),
+            message: "row could not be stored; retry the unchanged batch".into(),
+        }],
+    }
+}
+
+impl DocumentService {
+    /// Authorization for file parsing before any untrusted upload is decoded.
+    pub async fn check_import_access(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+    ) -> Result<()> {
+        let (_, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            &registered.app,
+            &registered.metadata.name,
+            None,
+            Action::Create,
+        )?;
+        let rules = self
+            .store
+            .list_permissions_for_doctype(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+            )
+            .await?;
+        enforce_action_and_field_write_rules(actor, &rules, Action::Create, None, None)
+    }
+
+    pub async fn preview_import(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        input: ImportInput,
+    ) -> Result<ImportResult> {
+        self.execute_import(actor, app, doctype, input, false).await
+    }
+
+    pub async fn apply_import(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        input: ImportInput,
+    ) -> Result<ImportResult> {
+        self.execute_import(actor, app, doctype, input, true).await
+    }
+
+    async fn execute_import(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        input: ImportInput,
+        apply: bool,
+    ) -> Result<ImportResult> {
+        self.check_import_access(actor, app, doctype).await?;
+        if input.batch_id.is_nil() || input.rows.is_empty() || input.rows.len() > MAX_IMPORT_ROWS {
+            return Err(EngineError::BadRequest(
+                "batch_id must be a non-nil UUID and rows must contain 1..5000 entries".into(),
+            ));
+        }
+        let (_, registered) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
+        if let Some(mapping) = &input.mapping {
+            if mapping.len() > 100 {
+                return Err(EngineError::BadRequest(
+                    "mapping is limited to 100 columns".into(),
+                ));
+            }
+            let mut targets = BTreeSet::new();
+            for target in mapping.values().map(|v| v.trim()).filter(|v| !v.is_empty()) {
+                if !registered.metadata.fields.iter().any(|f| f.name == target)
+                    || !targets.insert(target)
+                {
+                    return Err(EngineError::BadRequest(
+                        "mapping targets must be unique, known field names".into(),
+                    ));
+                }
+            }
+        }
+        let mut result = ImportResult {
+            batch_id: input.batch_id, mode: if apply { "apply" } else { "preview" }.into(),
+            total_rows: input.rows.len(), valid_rows: 0, applied_rows: 0, failed_rows: 0, rows: Vec::with_capacity(input.rows.len()),
+            warnings: vec!["Rows commit independently. Preview does not reserve unique values; concurrent changes are rechecked during apply. Retry with the same batch_id and unchanged row order/payload.".into()],
+        };
+        let mut unique_rows: BTreeSet<(String, String)> = BTreeSet::new();
+        for (index, source) in input.rows.iter().enumerate() {
+            let mut row = ImportRowResult {
+                row: index + 1,
+                status: "invalid".into(),
+                data: None,
+                document_id: None,
+                doc_no: None,
+                errors: Vec::new(),
+            };
+            let checked = async {
+                let data = map_row(&registered.metadata, source, input.mapping.as_ref())?;
+                let key = format!("import:{}:{}", input.batch_id, index + 1);
+                let (params, rules) = self
+                    .prepare_create_params(actor, app, doctype, data, Some(key))
+                    .await?;
+                let uniques = extract_unique_values(&registered.metadata, &params.data);
+                for pair in &uniques {
+                    if unique_rows.contains(pair) {
+                        return Err(EngineError::Conflict(format!(
+                            "duplicate value within this batch for unique field '{}'",
+                            pair.0
+                        )));
+                    }
+                }
+                let existing = self.store.preflight_create(&params).await?;
+                let mut visible_data = params.data.clone();
+                // Create-only actors receive row outcomes but no document payload.
+                match super::permissions::hidden_fields_for_actor(actor, &rules) {
+                    Ok(hidden) => mask_value_fields(&mut visible_data, &hidden),
+                    Err(_) => visible_data = Value::Object(Map::new()),
+                }
+                let stored = if apply {
+                    match existing {
+                        Some(record) => Some(record),
+                        None => {
+                            let record = self.store.create(params).await?;
+                            self.emit_event(&record, "document.created", actor.user_id())
+                                .await;
+                            Some(record)
+                        }
+                    }
+                } else {
+                    existing
+                };
+                Ok((visible_data, stored, uniques))
+            }
+            .await;
+            match checked {
+                Ok((data, stored, uniques)) => {
+                    unique_rows.extend(uniques);
+                    row.status = if apply { "applied" } else { "valid" }.into();
+                    row.data = Some(data);
+                    if let Some(record) = stored {
+                        row.document_id = Some(record.id);
+                        row.doc_no = record.doc_no;
+                    }
+                    result.valid_rows += 1;
+                    if apply {
+                        result.applied_rows += 1;
+                    }
+                }
+                Err(error) => {
+                    row.errors = row_errors(error);
+                    result.failed_rows += 1;
+                }
+            }
+            result.rows.push(row);
+        }
+        Ok(result)
+    }
+}

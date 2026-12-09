@@ -486,14 +486,23 @@ mod tests {
 
     #[test]
     fn filename_and_content_type_sanitization() {
-        assert_eq!(sanitize_filename("invoice-2026.pdf").unwrap(), "invoice-2026.pdf");
+        assert_eq!(
+            sanitize_filename("invoice-2026.pdf").unwrap(),
+            "invoice-2026.pdf"
+        );
         assert!(sanitize_filename("../etc/passwd").is_err());
         assert!(sanitize_filename("a/b.txt").is_err());
         assert!(sanitize_filename("a\\b.txt").is_err());
         assert!(sanitize_filename("   ").is_err());
 
-        assert_eq!(sanitize_content_type(Some("application/pdf; charset=utf-8")), "application/pdf");
-        assert_eq!(sanitize_content_type(Some("bad header\r\n")), "application/octet-stream");
+        assert_eq!(
+            sanitize_content_type(Some("application/pdf; charset=utf-8")),
+            "application/pdf"
+        );
+        assert_eq!(
+            sanitize_content_type(Some("bad header\r\n")),
+            "application/octet-stream"
+        );
         assert_eq!(sanitize_content_type(None), "application/octet-stream");
         assert_eq!(sha256_hex(b"hello").len(), 64);
     }
@@ -511,7 +520,10 @@ mod tests {
 
         let tenant = Uuid::parse_str("11111111-1111-4111-8111-111111111111").unwrap();
         let uri = store.canonical_uri(tenant, "abc_123.bin").unwrap();
-        assert_eq!(uri, "/ovf-blobs/11111111-1111-4111-8111-111111111111/abc_123.bin");
+        assert_eq!(
+            uri,
+            "/ovf-blobs/11111111-1111-4111-8111-111111111111/abc_123.bin"
+        );
         assert!(store.canonical_uri(tenant, "../escape").is_err());
 
         let fixed_time = DateTime::parse_from_rfc3339("2026-12-08T00:00:00Z")

@@ -160,7 +160,10 @@ async fn multi_tenant_concurrent_load_and_optimistic_lock_contention() {
         }
     }
     assert_eq!(ok_count, 1, "exactly one contender must win version 1 -> 2");
-    assert_eq!(conflict_count, 11, "all 11 losing contenders must get 409 Conflict");
+    assert_eq!(
+        conflict_count, 11,
+        "all 11 losing contenders must get 409 Conflict"
+    );
 
     // Phase 3: Concurrent multi-tenant read verification (zero cross-tenant bleed)
     let mut read_handles = Vec::new();

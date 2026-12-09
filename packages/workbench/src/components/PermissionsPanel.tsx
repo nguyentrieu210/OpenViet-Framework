@@ -1,28 +1,37 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Spin, Tag } from '@arco-design/web-react';
-import { useWorkbench } from '../WorkbenchContext';
-import type { DocTypePermissionRule } from '../types';
-
-const ROLES = ['viewer', 'editor', 'approver', 'admin'] as const;
+import { useRoleCatalog } from "../roles";
+import { principalHasRole } from "../roles";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { Alert, Button, Spin, Tag } from "@arco-design/web-react";
+import { useWorkbench } from "../WorkbenchContext";
+import type { DocTypePermissionRule } from "../types";
+import { DataScopesPanel } from "./RecordAccessPanels";
 
 export function PermissionsPanel() {
-  const { metadata, health, authToken, principal, openSessionDialog, refreshPermissions } =
-    useWorkbench();
+  const {
+    metadata,
+    health,
+    authToken,
+    principal,
+    openSessionDialog,
+    refreshPermissions,
+  } = useWorkbench();
   const standaloneDocTypes = useMemo(
     () => metadata.getDocTypes().filter((d) => !d.is_child),
-    [metadata]
+    [metadata],
   );
 
   const [rules, setRules] = useState<DocTypePermissionRule[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   const [selectedKey, setSelectedKey] = useState<string>(() =>
-    standaloneDocTypes[0] ? `${standaloneDocTypes[0].app}.${standaloneDocTypes[0].name}` : ''
+    standaloneDocTypes[0]
+      ? `${standaloneDocTypes[0].app}.${standaloneDocTypes[0].name}`
+      : "",
   );
-  const [role, setRole] = useState<string>('viewer');
+  const [role, setRole] = useState<string>("viewer");
   const [allowRead, setAllowRead] = useState(true);
   const [allowCreate, setAllowCreate] = useState(false);
   const [allowUpdate, setAllowUpdate] = useState(false);
@@ -30,28 +39,37 @@ export function PermissionsPanel() {
   const [allowCancel, setAllowCancel] = useState(false);
   const [hiddenFields, setHiddenFields] = useState<string[]>([]);
   const [readonlyFields, setReadonlyFields] = useState<string[]>([]);
+  const [ownerOnly, setOwnerOnly] = useState(false);
+  const { roles: roleCatalog, error: roleError } = useRoleCatalog(authToken);
 
   const isAdmin = Boolean(
-    health?.documents_enabled && authToken && principal?.roles.includes('admin')
+    health?.documents_enabled &&
+      authToken &&
+      principalHasRole(principal, "admin"),
   );
 
   const selectedDoc = useMemo(() => {
-    const [app, name] = selectedKey.split('.');
-    return standaloneDocTypes.find((d) => d.app === app && d.name === name) ?? standaloneDocTypes[0];
+    const [app, name] = selectedKey.split(".");
+    return (
+      standaloneDocTypes.find((d) => d.app === app && d.name === name) ??
+      standaloneDocTypes[0]
+    );
   }, [selectedKey, standaloneDocTypes]);
 
   useEffect(() => {
     if (!selectedKey && standaloneDocTypes[0]) {
-      setSelectedKey(`${standaloneDocTypes[0].app}.${standaloneDocTypes[0].name}`);
+      setSelectedKey(
+        `${standaloneDocTypes[0].app}.${standaloneDocTypes[0].name}`,
+      );
     }
   }, [selectedKey, standaloneDocTypes]);
 
   const loadRules = useCallback(async () => {
     if (!health?.documents_enabled || !authToken || !principal) return;
     setLoading(true);
-    setError('');
+    setError("");
     try {
-      const res = await fetch('/api/permissions', {
+      const res = await fetch("/api/permissions", {
         headers: { Authorization: `Bearer ${authToken}` },
       });
       const body = await res.json();
@@ -68,22 +86,28 @@ export function PermissionsPanel() {
     void loadRules();
   }, [loadRules]);
 
-  const toggleField = (list: string[], setter: (v: string[]) => void, field: string) => {
-    setter(list.includes(field) ? list.filter((f) => f !== field) : [...list, field]);
+  const toggleField = (
+    list: string[],
+    setter: (v: string[]) => void,
+    field: string,
+  ) => {
+    setter(
+      list.includes(field) ? list.filter((f) => f !== field) : [...list, field],
+    );
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDoc || !isAdmin) return;
     setSaving(true);
-    setError('');
-    setNotice('');
+    setError("");
+    setNotice("");
     try {
-      const res = await fetch('/api/permissions', {
-        method: 'PUT',
+      const res = await fetch("/api/permissions", {
+        method: "PUT",
         headers: {
           Authorization: `Bearer ${authToken}`,
-          'Content-Type': 'application/json',
+          "Content-Type": "application/json",
         },
         body: JSON.stringify({
           app: selectedDoc.app,
@@ -96,11 +120,14 @@ export function PermissionsPanel() {
           allow_cancel: allowCancel,
           hidden_fields: hiddenFields,
           readonly_fields: readonlyFields,
+          owner_only: ownerOnly,
         }),
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
-      setNotice(`Đã lưu luật phân quyền cho ${selectedDoc.app}.${selectedDoc.name} (${role}).`);
+      setNotice(
+        `Đã lưu luật phân quyền cho ${selectedDoc.app}.${selectedDoc.name} (${role}).`,
+      );
       await loadRules();
       await refreshPermissions();
     } catch (err) {
@@ -112,10 +139,10 @@ export function PermissionsPanel() {
 
   const handleDelete = async (id: string) => {
     if (!isAdmin) return;
-    setError('');
+    setError("");
     try {
       const res = await fetch(`/api/permissions/${id}`, {
-        method: 'DELETE',
+        method: "DELETE",
         headers: { Authorization: `Bearer ${authToken}` },
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -130,15 +157,22 @@ export function PermissionsPanel() {
     <div className="panel">
       <div className="panel-header">
         <div>
-          <h1 className="panel-h1">Phân quyền DocType &amp; Trường dữ liệu (RBAC)</h1>
+          <h1 className="panel-h1">
+            Phân quyền DocType &amp; Trường dữ liệu (RBAC)
+          </h1>
           <p className="panel-subtitle">
-            Cấu hình quyền đọc/ghi và ẩn/chỉ-đọc từng trường (<code>hidden_fields</code>,{' '}
-            <code>readonly_fields</code>) lưu trong <code>ovf.doctype_permission</code> có
-            PostgreSQL RLS, áp dụng đồng nhất cho cả REST API và MCP.
+            Cấu hình quyền đọc/ghi và ẩn/chỉ-đọc từng trường (
+            <code>hidden_fields</code>, <code>readonly_fields</code>) lưu trong{" "}
+            <code>ovf.doctype_permission</code> có PostgreSQL RLS, áp dụng đồng
+            nhất cho cả REST API và MCP.
           </p>
         </div>
         <div className="panel-actions">
-          <Button size="small" onClick={() => void loadRules()} loading={loading}>
+          <Button
+            size="small"
+            onClick={() => void loadRules()}
+            loading={loading}
+          >
             Làm mới
           </Button>
         </div>
@@ -163,13 +197,27 @@ export function PermissionsPanel() {
         />
       ) : (
         <>
-          {error && <Alert type="error" className="panel-alert" content={error} />}
-          {notice && <Alert type="success" className="panel-alert" content={notice} />}
+          {(error || roleError) && (
+            <Alert
+              type="error"
+              className="panel-alert"
+              content={error || roleError}
+            />
+          )}
+          {notice && (
+            <Alert type="success" className="panel-alert" content={notice} />
+          )}
 
           {isAdmin && selectedDoc && (
-            <form className="doc-form" onSubmit={handleSave} style={{ marginBottom: 20 }}>
+            <form
+              className="doc-form"
+              onSubmit={handleSave}
+              style={{ marginBottom: 20 }}
+            >
               <fieldset className="form-section">
-                <legend className="form-section-title">Thêm / Cập nhật luật phân quyền</legend>
+                <legend className="form-section-title">
+                  Thêm / Cập nhật luật phân quyền
+                </legend>
                 <div className="form-grid">
                   <div className="field-group">
                     <label className="field-label" htmlFor="perm-doctype">
@@ -186,7 +234,10 @@ export function PermissionsPanel() {
                       }}
                     >
                       {standaloneDocTypes.map((d) => (
-                        <option key={`${d.app}.${d.name}`} value={`${d.app}.${d.name}`}>
+                        <option
+                          key={`${d.app}.${d.name}`}
+                          value={`${d.app}.${d.name}`}
+                        >
                           {d.label} ({d.app}.{d.name})
                         </option>
                       ))}
@@ -203,16 +254,26 @@ export function PermissionsPanel() {
                       value={role}
                       onChange={(e) => setRole(e.target.value)}
                     >
-                      {ROLES.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
+                      {roleCatalog
+                        .filter((role) => role.enabled)
+                        .map((role) => (
+                          <option key={role.name} value={role.name}>
+                            {role.label}
+                          </option>
+                        ))}
                     </select>
                   </div>
                 </div>
 
                 <div className="inline-create-bar" style={{ marginTop: 12 }}>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={ownerOnly}
+                      onChange={(e) => setOwnerOnly(e.target.checked)}
+                    />
+                    Chỉ bản ghi do người dùng tạo
+                  </label>
                   <label className="checkbox-row">
                     <input
                       type="checkbox"
@@ -257,7 +318,9 @@ export function PermissionsPanel() {
 
                 <div className="schema-table-wrap" style={{ marginTop: 10 }}>
                   <table className="schema-table">
-                    <caption>Quyền cấp trường cho {selectedDoc.app}.{selectedDoc.name}</caption>
+                    <caption>
+                      Quyền cấp trường cho {selectedDoc.app}.{selectedDoc.name}
+                    </caption>
                     <thead>
                       <tr>
                         <th>Trường</th>
@@ -277,7 +340,13 @@ export function PermissionsPanel() {
                             <input
                               type="checkbox"
                               checked={hiddenFields.includes(f.name)}
-                              onChange={() => toggleField(hiddenFields, setHiddenFields, f.name)}
+                              onChange={() =>
+                                toggleField(
+                                  hiddenFields,
+                                  setHiddenFields,
+                                  f.name,
+                                )
+                              }
                             />
                           </td>
                           <td>
@@ -285,7 +354,11 @@ export function PermissionsPanel() {
                               type="checkbox"
                               checked={readonlyFields.includes(f.name)}
                               onChange={() =>
-                                toggleField(readonlyFields, setReadonlyFields, f.name)
+                                toggleField(
+                                  readonlyFields,
+                                  setReadonlyFields,
+                                  f.name,
+                                )
                               }
                             />
                           </td>
@@ -311,7 +384,9 @@ export function PermissionsPanel() {
           ) : (
             <div className="schema-table-wrap">
               <table className="schema-table">
-                <caption>Các luật phân quyền đang hiệu lực ({rules.length})</caption>
+                <caption>
+                  Các luật phân quyền đang hiệu lực ({rules.length})
+                </caption>
                 <thead>
                   <tr>
                     <th>DocType</th>
@@ -325,18 +400,22 @@ export function PermissionsPanel() {
                 <tbody>
                   {rules.length === 0 ? (
                     <tr>
-                      <td colSpan={isAdmin ? 6 : 5} className="table-empty-cell">
-                        Chưa có luật phân quyền tùy chỉnh (đang dùng mặc định Cedar policy).
+                      <td
+                        colSpan={isAdmin ? 6 : 5}
+                        className="table-empty-cell"
+                      >
+                        Chưa có luật phân quyền tùy chỉnh (đang dùng mặc định
+                        Cedar policy).
                       </td>
                     </tr>
                   ) : (
                     rules.map((r) => {
                       const actions = [
-                        r.allow_read && 'read',
-                        r.allow_create && 'create',
-                        r.allow_update && 'update',
-                        r.allow_submit && 'submit',
-                        r.allow_cancel && 'cancel',
+                        r.allow_read && "read",
+                        r.allow_create && "create",
+                        r.allow_update && "update",
+                        r.allow_submit && "submit",
+                        r.allow_cancel && "cancel",
                       ].filter(Boolean);
                       return (
                         <tr key={r.id}>
@@ -350,15 +429,43 @@ export function PermissionsPanel() {
                               {r.role}
                             </Tag>
                           </td>
-                          <td>{actions.join(', ') || 'none'}</td>
                           <td>
-                            {r.hidden_fields.length > 0 ? r.hidden_fields.join(', ') : '—'}
+                            {actions.join(", ") || "none"}
+                            {r.owner_only && (
+                              <div>
+                                <Tag size="small">Chỉ chủ sở hữu</Tag>
+                              </div>
+                            )}
                           </td>
                           <td>
-                            {r.readonly_fields.length > 0 ? r.readonly_fields.join(', ') : '—'}
+                            {r.hidden_fields.length > 0
+                              ? r.hidden_fields.join(", ")
+                              : "—"}
+                          </td>
+                          <td>
+                            {r.readonly_fields.length > 0
+                              ? r.readonly_fields.join(", ")
+                              : "—"}
                           </td>
                           {isAdmin && (
                             <td>
+                              <Button
+                                size="mini"
+                                onClick={() => {
+                                  setSelectedKey(r.app + "." + r.doctype);
+                                  setRole(r.role);
+                                  setAllowRead(r.allow_read);
+                                  setAllowCreate(r.allow_create);
+                                  setAllowUpdate(r.allow_update);
+                                  setAllowSubmit(r.allow_submit);
+                                  setAllowCancel(r.allow_cancel);
+                                  setHiddenFields(r.hidden_fields);
+                                  setReadonlyFields(r.readonly_fields);
+                                  setOwnerOnly(Boolean(r.owner_only));
+                                }}
+                              >
+                                Sửa
+                              </Button>
                               <Button
                                 size="mini"
                                 status="danger"
@@ -376,6 +483,7 @@ export function PermissionsPanel() {
               </table>
             </div>
           )}
+          {isAdmin && <DataScopesPanel />}
         </>
       )}
     </div>

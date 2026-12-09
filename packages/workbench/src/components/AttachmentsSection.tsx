@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Spin } from '@arco-design/web-react';
-import type { AttachmentRecord } from '../types';
+import React, { useCallback, useEffect, useState } from "react";
+import { Alert, Button, Spin } from "@arco-design/web-react";
+import type { AttachmentRecord } from "../types";
+import { AttachmentPreview } from "./AttachmentPreview";
 
 interface AttachmentsSectionProps {
   app: string;
@@ -22,17 +23,18 @@ export function AttachmentsSection({
   authToken,
 }: AttachmentsSectionProps) {
   const [items, setItems] = useState<AttachmentRecord[]>([]);
+  const [preview, setPreview] = useState<AttachmentRecord | null>(null);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setError("");
     try {
       const res = await fetch(
         `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(doctype)}/${documentId}/attachments`,
-        { headers: { Authorization: `Bearer ${authToken}` } }
+        { headers: { Authorization: `Bearer ${authToken}` } },
       );
       const body = await res.json();
       if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
@@ -50,22 +52,22 @@ export function AttachmentsSection({
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    e.target.value = '';
+    e.target.value = "";
     if (!file) return;
     setUploading(true);
-    setError('');
+    setError("");
     try {
       const res = await fetch(
         `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(doctype)}/${documentId}/attachments`,
         {
-          method: 'POST',
+          method: "POST",
           headers: {
             Authorization: `Bearer ${authToken}`,
-            'x-filename': file.name,
-            'content-type': file.type || 'application/octet-stream',
+            "x-filename": file.name,
+            "content-type": file.type || "application/octet-stream",
           },
           body: file,
-        }
+        },
       );
       const body = await res.json();
       if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
@@ -78,7 +80,7 @@ export function AttachmentsSection({
   };
 
   const handleDownload = async (att: AttachmentRecord) => {
-    setError('');
+    setError("");
     try {
       const res = await fetch(`/api/attachments/${att.id}/download`, {
         headers: { Authorization: `Bearer ${authToken}` },
@@ -86,7 +88,7 @@ export function AttachmentsSection({
       if (!res.ok) throw new Error(`Không tải được tệp (HTTP ${res.status})`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
+      const a = document.createElement("a");
       a.href = url;
       a.download = att.filename;
       a.click();
@@ -97,10 +99,10 @@ export function AttachmentsSection({
   };
 
   const handleDelete = async (att: AttachmentRecord) => {
-    setError('');
+    setError("");
     try {
       const res = await fetch(`/api/attachments/${att.id}`, {
-        method: 'DELETE',
+        method: "DELETE",
         headers: { Authorization: `Bearer ${authToken}` },
       });
       if (!res.ok) {
@@ -115,15 +117,26 @@ export function AttachmentsSection({
 
   return (
     <div>
+      {preview && (
+        <AttachmentPreview
+          key={preview.id}
+          id={preview.id}
+          token={authToken}
+          filename={preview.filename}
+          onClose={() => setPreview(null)}
+        />
+      )}
       <div className="list-toolbar">
         <div className="list-filters">
           <label className="arco-btn arco-btn-primary arco-btn-size-small">
-            <span>{uploading ? 'Đang tải lên...' : '+ Đính kèm tệp (tối đa 5 MiB)'}</span>
+            <span>
+              {uploading ? "Đang tải lên..." : "+ Đính kèm tệp (tối đa 5 MiB)"}
+            </span>
             <input
               type="file"
               onChange={(e) => void handleUpload(e)}
               disabled={uploading}
-              style={{ display: 'none' }}
+              style={{ display: "none" }}
             />
           </label>
         </div>
@@ -141,7 +154,9 @@ export function AttachmentsSection({
       ) : (
         <div className="schema-table-wrap">
           <table className="schema-table">
-            <caption>Tệp đính kèm cách ly theo tenant (SHA-256 + nosniff)</caption>
+            <caption>
+              Tệp đính kèm cách ly theo tenant (SHA-256 + nosniff)
+            </caption>
             <thead>
               <tr>
                 <th scope="col">Tên tệp</th>
@@ -175,7 +190,13 @@ export function AttachmentsSection({
                     <td>{att.created_by}</td>
                     <td>
                       <div className="panel-actions">
-                        <Button size="mini" onClick={() => void handleDownload(att)}>
+                        <Button size="mini" onClick={() => setPreview(att)}>
+                          Xem trước
+                        </Button>
+                        <Button
+                          size="mini"
+                          onClick={() => void handleDownload(att)}
+                        >
                           Tải xuống
                         </Button>
                         <Button

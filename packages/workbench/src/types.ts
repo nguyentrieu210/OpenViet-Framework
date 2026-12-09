@@ -1,15 +1,44 @@
-export type FieldType =
-  | 'text'
-  | 'textarea'
-  | 'integer'
-  | 'decimal'
-  | 'boolean'
-  | 'date'
-  | 'select'
-  | 'link'
-  | 'table';
+import type { DataFilter, ReportAggregate } from "./dataQuery";
 
-export type DocumentState = 'draft' | 'submitted' | 'cancelled';
+export type FieldType =
+  | "text"
+  | "textarea"
+  | "integer"
+  | "decimal"
+  | "boolean"
+  | "date"
+  | "datetime"
+  | "time"
+  | "email"
+  | "url"
+  | "phone"
+  | "color"
+  | "json"
+  | "rich_text"
+  | "attach"
+  | "image"
+  | "geolocation"
+  | "select"
+  | "link"
+  | "table";
+
+export type DocumentState = "draft" | "submitted" | "cancelled";
+
+export interface FieldCondition {
+  field: string;
+  op:
+    | "eq"
+    | "ne"
+    | "gt"
+    | "gte"
+    | "lt"
+    | "lte"
+    | "in"
+    | "not_in"
+    | "is_set"
+    | "is_not_set";
+  value?: unknown;
+}
 
 export interface FieldMetadata {
   name: string;
@@ -26,6 +55,9 @@ export interface FieldMetadata {
   target_doctype?: string;
   child_doctype?: string;
   scale?: number;
+  visible_when?: FieldCondition[];
+  required_when?: FieldCondition[];
+  read_only_when?: FieldCondition[];
 }
 
 export interface WorkflowStateSpec {
@@ -45,11 +77,13 @@ export interface WorkflowTransitionSpec {
   forbid_creator: boolean;
   enforce_required_role: boolean;
   require_comment: boolean;
+  conditions?: FieldCondition[];
 }
 
 export interface WorkflowSpec {
   version: number;
   routing_rule?: string;
+  routing_rules?: { conditions: FieldCondition[]; required_role: string }[];
   states: WorkflowStateSpec[];
   transitions: WorkflowTransitionSpec[];
 }
@@ -88,12 +122,12 @@ export interface HealthInfo {
   doctypes: number;
   plugins?: number;
   documents_enabled: boolean;
-  storage_backend: 'postgres' | 'memory' | 'disabled';
-  auth_mode?: 'oidc_jwks' | 'hs256_dev' | 'disabled';
+  storage_backend: "postgres" | "memory" | "disabled";
+  auth_mode?: "oidc_jwks" | "hs256_dev" | "disabled";
 }
 
 export interface AuthConfig {
-  auth_mode: 'oidc_jwks' | 'hs256_dev' | 'disabled' | string;
+  auth_mode: "oidc_jwks" | "hs256_dev" | "disabled" | string;
   oidc_pkce_enabled: boolean;
   issuer?: string | null;
   client_id?: string | null;
@@ -112,6 +146,9 @@ export interface PrincipalInfo {
   tenant_id: string;
   user_id: string;
   roles: string[];
+  capability_roles?: string[];
+  user_type?: "system" | "website";
+  can_access_workbench?: boolean;
 }
 
 export interface DocumentRecord {
@@ -181,7 +218,7 @@ export interface OutboxEvent {
   payload: Record<string, unknown>;
   created_at: string;
   dispatched_at?: string;
-  status?: 'pending' | 'dispatched' | 'dead_letter' | string;
+  status?: "pending" | "dispatched" | "dead_letter" | string;
   attempt_count?: number;
   next_retry_at?: string;
   last_error?: string;
@@ -217,7 +254,7 @@ export interface OutboxDeliveryRecord {
   id: string;
   outbox_id: string;
   subscription_id: string;
-  status: 'delivered' | 'failed' | string;
+  status: "delivered" | "failed" | string;
   http_status?: number;
   last_error?: string;
   delivered_at: string;
@@ -262,7 +299,7 @@ export interface DocTypePermissionRule {
   id: string;
   app: string;
   doctype: string;
-  role: 'viewer' | 'editor' | 'approver' | 'admin' | string;
+  role: "viewer" | "editor" | "approver" | "admin" | string;
   allow_read: boolean;
   allow_create: boolean;
   allow_update: boolean;
@@ -270,6 +307,7 @@ export interface DocTypePermissionRule {
   allow_cancel: boolean;
   hidden_fields: string[];
   readonly_fields: string[];
+  owner_only?: boolean;
   created_by: string;
   updated_at: string;
 }
@@ -302,9 +340,16 @@ export interface SavedReport {
   columns: string[];
   group_by?: string;
   aggregate_field?: string;
-  aggregate_op?: 'count' | 'sum' | 'avg' | 'min' | 'max' | string;
+  aggregate_op?: "count" | "sum" | "avg" | "min" | "max" | string;
   status_filter?: string;
-  chart_type: 'table' | 'bar' | 'kpi' | string;
+  chart_type: "table" | "bar" | "kpi" | string;
+  query_options?: {
+    q?: string;
+    filters?: DataFilter[];
+    aggregates?: ReportAggregate[];
+    sort_by?: string;
+    sort_dir?: "asc" | "desc";
+  };
   created_by: string;
   updated_at: string;
 }
@@ -323,6 +368,11 @@ export interface ReportResult {
   total_records: number;
   chart_series: ReportChartPoint[];
   generated_at: string;
+  total_rows?: number;
+  offset?: number;
+  limit?: number;
+  has_more?: boolean;
+  aggregates_complete?: boolean;
 }
 
 export interface NotificationRecord {
@@ -331,7 +381,7 @@ export interface NotificationRecord {
   recipient_user_id: string;
   title: string;
   body: string;
-  severity: 'info' | 'success' | 'warning' | 'error' | string;
+  severity: "info" | "success" | "warning" | "error" | string;
   app?: string;
   doctype?: string;
   document_id?: string;
@@ -344,7 +394,7 @@ export interface BackgroundJobRecord {
   id: string;
   job_type: string;
   payload: Record<string, unknown>;
-  status: 'queued' | 'running' | 'completed' | 'failed' | string;
+  status: "queued" | "running" | "completed" | "failed" | string;
   attempt_count: number;
   max_attempts: number;
   last_error?: string;
@@ -367,7 +417,8 @@ export interface TenantUserRecord {
   display_name: string;
   email?: string;
   roles: string[];
-  status: 'active' | 'suspended' | string;
+  status: "active" | "suspended" | string;
+  user_type?: "system" | "website";
   updated_by: string;
   updated_at: string;
 }
@@ -389,7 +440,7 @@ export interface BackupSnapshotSummary {
   tenant_id: string;
   id: string;
   label: string;
-  status: 'completed' | 'restored' | 'failed' | string;
+  status: "completed" | "restored" | "failed" | string;
   checksum_sha256: string;
   document_count: number;
   custom_doctype_count: number;

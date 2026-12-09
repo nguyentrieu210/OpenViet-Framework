@@ -1,4 +1,7 @@
-use super::permissions::{enforce_action_and_field_write_rules, hidden_fields_for_actor};
+use super::permissions::{
+    enforce_action_and_field_write_rules, enforce_record_access, hidden_fields_for_actor,
+    mask_write_response,
+};
 use super::schema::apply_schema_defaults;
 use super::DocumentService;
 use crate::auth::Principal;
@@ -78,6 +81,7 @@ impl DocumentService {
                 id,
             )
             .await?;
+        enforce_record_access(actor, &perm_rules, &record, Action::Read)?;
         if self
             .authorizer
             .authorize(
@@ -99,10 +103,24 @@ impl DocumentService {
             .unwrap_or("");
         let mut actions = Vec::new();
         for tr in wf.transitions_from(current_wf) {
-            if !actor_can_execute_transition(actor, &record, tr) {
+            if !actor_can_execute_transition(actor, &record, tr)
+                || !ovf_core::conditions_match(
+                    &tr.conditions,
+                    &registered.metadata.fields,
+                    &record.data,
+                )
+            {
                 continue;
             }
             if let Some(target) = wf.state(&tr.to_state) {
+                let permission = match target.doc_status {
+                    DocumentState::Submitted => Action::Submit,
+                    DocumentState::Cancelled => Action::Cancel,
+                    DocumentState::Draft => Action::Workflow,
+                };
+                if enforce_record_access(actor, &perm_rules, &record, permission).is_err() {
+                    continue;
+                }
                 if target.doc_status == DocumentState::Submitted
                     && enforce_action_and_field_write_rules(
                         actor,
@@ -203,6 +221,7 @@ impl DocumentService {
                 id,
             )
             .await?;
+        enforce_record_access(actor, &perm_rules, &record, Action::Read)?;
         apply_schema_defaults(&registered.metadata, &mut record.data);
 
         let current_wf = record
@@ -220,7 +239,19 @@ impl DocumentService {
             .state(&transition.to_state)
             .ok_or_else(|| EngineError::Internal("invalid workflow target state".into()))?;
 
-        if !actor_can_execute_transition(actor, &record, transition) {
+        let row_action = match target_state.doc_status {
+            DocumentState::Submitted => Action::Submit,
+            DocumentState::Cancelled => Action::Cancel,
+            DocumentState::Draft => Action::Workflow,
+        };
+        enforce_record_access(actor, &perm_rules, &record, row_action)?;
+        if !actor_can_execute_transition(actor, &record, transition)
+            || !ovf_core::conditions_match(
+                &transition.conditions,
+                &registered.metadata.fields,
+                &record.data,
+            )
+        {
             return Err(EngineError::Denied);
         }
         if target_state.doc_status == DocumentState::Submitted {
@@ -243,12 +274,51 @@ impl DocumentService {
                 .map_err(EngineError::Validation)?;
         }
 
+        self.verify_attachment_references(
+            actor,
+            self.active_registry(&custom_reg),
+            &registered.app,
+            &registered.metadata,
+            &record.data,
+        )
+        .await?;
+        self.validate_extensions(
+            actor,
+            &registered.app,
+            &registered.metadata.name,
+            "workflow",
+            &record.data,
+        )
+        .await?;
+
         // Evaluate versioned GoRules ZEN routing rule when leaving initial draft into review
         let (next_required_role, next_rule_version) =
             if leaving_initial && target_state.doc_status == DocumentState::Draft {
                 if let Some(rule_id) = wf.routing_rule.as_deref() {
                     let decision = evaluate_routing_rule(rule_id, &record.data).await?;
                     (Some(decision.required_role), Some(decision.rule_version))
+                } else if !wf.routing_rules.is_empty() {
+                    let rule = wf
+                        .routing_rules
+                        .iter()
+                        .find(|rule| {
+                            ovf_core::conditions_match(
+                                &rule.conditions,
+                                &registered.metadata.fields,
+                                &record.data,
+                            )
+                        })
+                        .ok_or_else(|| {
+                            EngineError::BadRequest(
+                                "no workflow routing rule matches this document".into(),
+                            )
+                        })?;
+                    (
+                        Some(rule.required_role.clone()),
+                        Some(i32::try_from(wf.version).map_err(|_| {
+                            EngineError::BadRequest("workflow version too large".into())
+                        })?),
+                    )
                 } else {
                     (None, None)
                 }
@@ -259,10 +329,47 @@ impl DocumentService {
                 (record.required_role.clone(), record.workflow_rule_version)
             };
 
-        let rec = self
+        let notification = if record.created_by != actor.user_id() {
+            let severity = match target_state.doc_status {
+                DocumentState::Submitted => "success",
+                DocumentState::Cancelled => "warning",
+                DocumentState::Draft => "info",
+            };
+            let input = CreateNotificationInput {
+                recipient_user_id: record.created_by.clone(),
+                title: format!(
+                    "{} {} ({})",
+                    record.doc_no.as_deref().unwrap_or(&record.doctype),
+                    transition.label,
+                    target_state.label
+                ),
+                body: format!(
+                    "Người dùng {} đã thực hiện '{}' trên {}.{}",
+                    actor.user_id(),
+                    transition.action,
+                    record.app,
+                    record.doctype
+                ),
+                severity: severity.into(),
+                app: Some(record.app.clone()),
+                doctype: Some(record.doctype.clone()),
+                document_id: Some(id),
+            };
+            Some(crate::platform::NotificationDelivery {
+                send_email: self
+                    .notification_email_enabled(actor.tenant_id(), &input.recipient_user_id)
+                    .await?,
+                input,
+            })
+        } else {
+            None
+        };
+
+        let mut rec = self
             .store
             .workflow_transition(WorkflowTransitionParams {
                 tenant_id: actor.tenant_id(),
+                notification,
                 app: registered.app,
                 doctype: registered.metadata.name,
                 id,
@@ -277,40 +384,9 @@ impl DocumentService {
                 actor_id: actor.user_id().to_string(),
             })
             .await?;
-        self.emit_event(&rec, "document.workflow_transitioned", actor.user_id()).await;
-        if rec.created_by != actor.user_id() {
-            let severity = match target_state.doc_status {
-                DocumentState::Submitted => "success",
-                DocumentState::Cancelled => "warning",
-                DocumentState::Draft => "info",
-            };
-            let _ = self
-                .store
-                .create_notification(
-                    actor.tenant_id(),
-                    CreateNotificationInput {
-                        recipient_user_id: rec.created_by.clone(),
-                        title: format!(
-                            "{} {} ({})",
-                            rec.doc_no.as_deref().unwrap_or(&rec.doctype),
-                            transition.label,
-                            target_state.label
-                        ),
-                        body: format!(
-                            "Người dùng {} đã thực hiện '{}' trên {}.{}",
-                            actor.user_id(),
-                            transition.action,
-                            rec.app,
-                            rec.doctype
-                        ),
-                        severity: severity.into(),
-                        app: Some(rec.app.clone()),
-                        doctype: Some(rec.doctype.clone()),
-                        document_id: Some(rec.id),
-                    },
-                )
-                .await;
-        }
+        self.emit_event(&rec, "document.workflow_transitioned", actor.user_id())
+            .await;
+        mask_write_response(actor, &perm_rules, &mut rec);
         Ok(rec)
     }
 }

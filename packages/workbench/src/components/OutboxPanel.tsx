@@ -1,43 +1,49 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Spin, Tabs, Tag } from '@arco-design/web-react';
-import { useWorkbench } from '../WorkbenchContext';
+import { principalHasRole } from "../roles";
+import React, { useCallback, useEffect, useState } from "react";
+import { Alert, Button, Spin, Tabs, Tag } from "@arco-design/web-react";
+import { useWorkbench } from "../WorkbenchContext";
 import type {
   DispatchSummary,
   OutboxDeliveryRecord,
   OutboxEvent,
   WebhookSubscription,
-} from '../types';
+} from "../types";
 
 export function OutboxPanel() {
-  const { health, authToken, principal, lastRealtimeEvent, openSessionDialog } = useWorkbench();
+  const { health, authToken, principal, lastRealtimeEvent, openSessionDialog } =
+    useWorkbench();
   const [events, setEvents] = useState<OutboxEvent[]>([]);
   const [webhooks, setWebhooks] = useState<WebhookSubscription[]>([]);
   const [deliveries, setDeliveries] = useState<OutboxDeliveryRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [dispatching, setDispatching] = useState(false);
-  const [dispatchResult, setDispatchResult] = useState<DispatchSummary | null>(null);
-  const [error, setError] = useState('');
+  const [dispatchResult, setDispatchResult] = useState<DispatchSummary | null>(
+    null,
+  );
+  const [error, setError] = useState("");
 
-  const [hookName, setHookName] = useState('External Sync');
-  const [hookUrl, setHookUrl] = useState('https://hooks.example.com/ovf');
-  const [hookEvents, setHookEvents] = useState('*');
-  const [hookSecret, setHookSecret] = useState('');
+  const [hookName, setHookName] = useState("External Sync");
+  const [hookUrl, setHookUrl] = useState("https://hooks.example.com/ovf");
+  const [hookEvents, setHookEvents] = useState("*");
+  const [hookSecret, setHookSecret] = useState("");
   const [creatingHook, setCreatingHook] = useState(false);
 
   const isAdmin = Boolean(
-    health?.documents_enabled && authToken && principal?.roles.includes('admin')
+    health?.documents_enabled &&
+      authToken &&
+      principalHasRole(principal, "admin"),
   );
 
   const loadAll = useCallback(async () => {
     if (!isAdmin) return;
     setLoading(true);
-    setError('');
+    setError("");
     try {
       const headers = { Authorization: `Bearer ${authToken}` };
       const [evRes, hookRes, delRes] = await Promise.all([
-        fetch('/api/outbox?limit=50', { headers }),
-        fetch('/api/webhooks', { headers }),
-        fetch('/api/outbox/deliveries?limit=50', { headers }),
+        fetch("/api/outbox?limit=50", { headers }),
+        fetch("/api/webhooks", { headers }),
+        fetch("/api/outbox/deliveries?limit=50", { headers }),
       ]);
       const [evBody, hookBody, delBody] = await Promise.all([
         evRes.json(),
@@ -45,8 +51,10 @@ export function OutboxPanel() {
         delRes.json(),
       ]);
       if (!evRes.ok) throw new Error(evBody.message || `HTTP ${evRes.status}`);
-      if (!hookRes.ok) throw new Error(hookBody.message || `HTTP ${hookRes.status}`);
-      if (!delRes.ok) throw new Error(delBody.message || `HTTP ${delRes.status}`);
+      if (!hookRes.ok)
+        throw new Error(hookBody.message || `HTTP ${hookRes.status}`);
+      if (!delRes.ok)
+        throw new Error(delBody.message || `HTTP ${delRes.status}`);
       setEvents(evBody as OutboxEvent[]);
       setWebhooks(hookBody as WebhookSubscription[]);
       setDeliveries(delBody as OutboxDeliveryRecord[]);
@@ -76,11 +84,11 @@ export function OutboxPanel() {
   const handleDispatch = async () => {
     if (!isAdmin) return;
     setDispatching(true);
-    setError('');
+    setError("");
     setDispatchResult(null);
     try {
-      const res = await fetch('/api/outbox/dispatch?limit=50', {
-        method: 'POST',
+      const res = await fetch("/api/outbox/dispatch?limit=50", {
+        method: "POST",
         headers: { Authorization: `Bearer ${authToken}` },
       });
       const body = await res.json();
@@ -98,19 +106,19 @@ export function OutboxPanel() {
     e.preventDefault();
     if (!isAdmin) return;
     setCreatingHook(true);
-    setError('');
+    setError("");
     try {
-      const res = await fetch('/api/webhooks', {
-        method: 'POST',
+      const res = await fetch("/api/webhooks", {
+        method: "POST",
         headers: {
           Authorization: `Bearer ${authToken}`,
-          'Content-Type': 'application/json',
+          "Content-Type": "application/json",
         },
         body: JSON.stringify({
           name: hookName.trim(),
           target_url: hookUrl.trim(),
           event_types: hookEvents
-            .split(',')
+            .split(",")
             .map((s) => s.trim())
             .filter(Boolean),
           signing_secret: hookSecret.trim(),
@@ -118,7 +126,7 @@ export function OutboxPanel() {
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
-      setHookSecret('');
+      setHookSecret("");
       await loadAll();
     } catch (err) {
       setError(String(err));
@@ -129,10 +137,10 @@ export function OutboxPanel() {
 
   const handleDeleteWebhook = async (id: string) => {
     if (!isAdmin) return;
-    setError('');
+    setError("");
     try {
       const res = await fetch(`/api/webhooks/${id}`, {
-        method: 'DELETE',
+        method: "DELETE",
         headers: { Authorization: `Bearer ${authToken}` },
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -148,8 +156,9 @@ export function OutboxPanel() {
         <div>
           <h1 className="panel-h1">Transactional Outbox &amp; Webhooks</h1>
           <p className="panel-subtitle">
-            Nhật ký sự kiện bền vững (SPEC 003 / 008), quản lý webhook ký HMAC-SHA256 và chạy
-            Outbox Dispatcher cách ly theo tenant (chỉ vai trò <code>admin</code>).
+            Nhật ký sự kiện bền vững (SPEC 003 / 008), quản lý webhook ký
+            HMAC-SHA256 và chạy Outbox Dispatcher cách ly theo tenant (chỉ vai
+            trò <code>admin</code>).
           </p>
         </div>
         <div className="panel-actions">
@@ -190,7 +199,9 @@ export function OutboxPanel() {
         />
       ) : (
         <>
-          {error && <Alert type="error" className="panel-alert" content={error} />}
+          {error && (
+            <Alert type="error" className="panel-alert" content={error} />
+          )}
           {dispatchResult && (
             <Alert
               type="success"
@@ -200,7 +211,10 @@ export function OutboxPanel() {
           )}
 
           <Tabs defaultActiveTab="events" type="line">
-            <Tabs.TabPane key="events" title={`Outbox Events (${events.length})`}>
+            <Tabs.TabPane
+              key="events"
+              title={`Outbox Events (${events.length})`}
+            >
               {loading && events.length === 0 ? (
                 <div className="panel-center">
                   <Spin tip="Đang tải sự kiện outbox..." />
@@ -209,7 +223,8 @@ export function OutboxPanel() {
                 <div className="schema-table-wrap">
                   <table className="schema-table">
                     <caption>
-                      50 sự kiện outbox gần nhất (Tenant: {principal?.tenant_id})
+                      50 sự kiện outbox gần nhất (Tenant: {principal?.tenant_id}
+                      )
                     </caption>
                     <thead>
                       <tr>
@@ -247,30 +262,37 @@ export function OutboxPanel() {
                             <td>
                               <Tag
                                 color={
-                                  ev.status === 'dead_letter'
-                                    ? 'red'
-                                    : ev.dispatched_at || ev.status === 'dispatched'
-                                      ? 'green'
-                                      : 'orange'
+                                  ev.status === "dead_letter"
+                                    ? "red"
+                                    : ev.dispatched_at ||
+                                        ev.status === "dispatched"
+                                      ? "green"
+                                      : "orange"
                                 }
                                 size="small"
                               >
-                                {ev.status ?? (ev.dispatched_at ? 'dispatched' : 'pending')}
+                                {ev.status ??
+                                  (ev.dispatched_at ? "dispatched" : "pending")}
                                 {ev.attempt_count && ev.attempt_count > 0
                                   ? ` (${ev.attempt_count}x)`
-                                  : ''}
+                                  : ""}
                               </Tag>
                               {ev.last_error && (
-                                <div className="mono-muted" style={{ fontSize: 11, marginTop: 2 }}>
+                                <div
+                                  className="mono-muted"
+                                  style={{ fontSize: 11, marginTop: 2 }}
+                                >
                                   {ev.last_error}
                                 </div>
                               )}
                             </td>
                             <td className="mono-muted">
-                              {new Date(ev.created_at).toLocaleString('vi-VN')}
+                              {new Date(ev.created_at).toLocaleString("vi-VN")}
                             </td>
                             <td>
-                              <code className="audit-json">{JSON.stringify(ev.payload)}</code>
+                              <code className="audit-json">
+                                {JSON.stringify(ev.payload)}
+                              </code>
                             </td>
                           </tr>
                         ))
@@ -281,8 +303,14 @@ export function OutboxPanel() {
               )}
             </Tabs.TabPane>
 
-            <Tabs.TabPane key="webhooks" title={`Webhooks (${webhooks.length})`}>
-              <form className="inline-create-bar" onSubmit={handleCreateWebhook}>
+            <Tabs.TabPane
+              key="webhooks"
+              title={`Webhooks (${webhooks.length})`}
+            >
+              <form
+                className="inline-create-bar"
+                onSubmit={handleCreateWebhook}
+              >
                 <input
                   className="control control-inline"
                   value={hookName}
@@ -313,14 +341,21 @@ export function OutboxPanel() {
                   placeholder="Signing secret (>= 16 ký tự)"
                   required
                 />
-                <Button type="primary" size="small" htmlType="submit" loading={creatingHook}>
+                <Button
+                  type="primary"
+                  size="small"
+                  htmlType="submit"
+                  loading={creatingHook}
+                >
                   + Thêm Webhook
                 </Button>
               </form>
 
               <div className="schema-table-wrap">
                 <table className="schema-table">
-                  <caption>Webhook subscriptions ký HMAC-SHA256 (X-OVF-Signature)</caption>
+                  <caption>
+                    Webhook subscriptions ký HMAC-SHA256 (X-OVF-Signature)
+                  </caption>
                   <thead>
                     <tr>
                       <th scope="col">Tên</th>
@@ -346,10 +381,13 @@ export function OutboxPanel() {
                           <td>
                             <code>{w.target_url}</code>
                           </td>
-                          <td>{w.event_types.join(', ')}</td>
+                          <td>{w.event_types.join(", ")}</td>
                           <td>
-                            <Tag color={w.is_active ? 'green' : 'gray'} size="small">
-                              {w.is_active ? 'active' : 'disabled'}
+                            <Tag
+                              color={w.is_active ? "green" : "gray"}
+                              size="small"
+                            >
+                              {w.is_active ? "active" : "disabled"}
                             </Tag>
                           </td>
                           <td>
@@ -369,7 +407,10 @@ export function OutboxPanel() {
               </div>
             </Tabs.TabPane>
 
-            <Tabs.TabPane key="deliveries" title={`Deliveries (${deliveries.length})`}>
+            <Tabs.TabPane
+              key="deliveries"
+              title={`Deliveries (${deliveries.length})`}
+            >
               <div className="schema-table-wrap">
                 <table className="schema-table">
                   <caption>Lịch sử gửi webhook gần nhất</caption>
@@ -393,18 +434,21 @@ export function OutboxPanel() {
                       deliveries.map((d) => (
                         <tr key={d.id}>
                           <td>
-                            <Tag color={d.status === 'delivered' ? 'green' : 'red'} size="small">
+                            <Tag
+                              color={d.status === "delivered" ? "green" : "red"}
+                              size="small"
+                            >
                               {d.status}
                             </Tag>
                           </td>
-                          <td>{d.http_status ?? '—'}</td>
+                          <td>{d.http_status ?? "—"}</td>
                           <td>
                             <code>{d.outbox_id.slice(0, 8)}…</code>
                           </td>
                           <td className="mono-muted">
-                            {new Date(d.delivered_at).toLocaleString('vi-VN')}
+                            {new Date(d.delivered_at).toLocaleString("vi-VN")}
                           </td>
-                          <td>{d.last_error ?? '—'}</td>
+                          <td>{d.last_error ?? "—"}</td>
                         </tr>
                       ))
                     )}

@@ -63,8 +63,8 @@ impl CedarAuthorizer {
         action: Action,
     ) -> Result<()> {
         let uid = |kind: &str, id: &str| -> Result<EntityUid> {
-            let ty = EntityTypeName::from_str(kind)
-                .map_err(|e| EngineError::Internal(e.to_string()))?;
+            let ty =
+                EntityTypeName::from_str(kind).map_err(|e| EngineError::Internal(e.to_string()))?;
             let eid = EntityId::from_str(id).expect("EntityId parsing is infallible");
             Ok(EntityUid::from_type_name_and_id(ty, eid))
         };
@@ -78,7 +78,7 @@ impl CedarAuthorizer {
             json!({
                 "actor_tenant": actor.tenant_id().to_string(),
                 "resource_tenant": resource_tenant.to_string(),
-                "roles": actor.role_names(),
+                "roles": actor.capability_role_names(),
                 "app": app,
                 "doctype": doctype,
                 "action_name": action.as_str(),
@@ -96,7 +96,8 @@ impl CedarAuthorizer {
         )
         .map_err(|e| EngineError::Internal(e.to_string()))?;
 
-        let response = Authorizer::new().is_authorized(&request, &self.policies, &Entities::empty());
+        let response =
+            Authorizer::new().is_authorized(&request, &self.policies, &Entities::empty());
         if response.decision() == Decision::Allow
             && response.diagnostics().errors().next().is_none()
         {
@@ -124,30 +125,173 @@ mod tests {
         let admin = Principal::from_verified(tenant_a, "ad1".into(), [Role::Admin]).unwrap();
 
         // Viewer: read/list only
-        assert!(authz.authorize(&viewer, tenant_a, "demo", "Task", None, Action::List).is_ok());
-        assert!(authz.authorize(&viewer, tenant_a, "demo", "Task", None, Action::Read).is_ok());
-        assert!(authz.authorize(&viewer, tenant_a, "demo", "Task", None, Action::Create).is_err());
-        assert!(authz.authorize(&viewer, tenant_a, "demo", "Task", None, Action::Submit).is_err());
+        assert!(authz
+            .authorize(&viewer, tenant_a, "demo", "Task", None, Action::List)
+            .is_ok());
+        assert!(authz
+            .authorize(&viewer, tenant_a, "demo", "Task", None, Action::Read)
+            .is_ok());
+        assert!(authz
+            .authorize(&viewer, tenant_a, "demo", "Task", None, Action::Create)
+            .is_err());
+        assert!(authz
+            .authorize(&viewer, tenant_a, "demo", "Task", None, Action::Submit)
+            .is_err());
 
         // Editor: create/update/audit, no submit/cancel
-        assert!(authz.authorize(&editor, tenant_a, "demo", "ExpenseClaim", None, Action::Create).is_ok());
-        assert!(authz.authorize(&editor, tenant_a, "demo", "ExpenseClaim", None, Action::Update).is_ok());
-        assert!(authz.authorize(&editor, tenant_a, "demo", "ExpenseClaim", None, Action::Audit).is_ok());
-        assert!(authz.authorize(&editor, tenant_a, "demo", "ExpenseClaim", None, Action::Submit).is_err());
-        assert!(authz.authorize(&editor, tenant_a, "demo", "ExpenseClaim", None, Action::Cancel).is_err());
+        assert!(authz
+            .authorize(
+                &editor,
+                tenant_a,
+                "demo",
+                "ExpenseClaim",
+                None,
+                Action::Create
+            )
+            .is_ok());
+        assert!(authz
+            .authorize(
+                &editor,
+                tenant_a,
+                "demo",
+                "ExpenseClaim",
+                None,
+                Action::Update
+            )
+            .is_ok());
+        assert!(authz
+            .authorize(
+                &editor,
+                tenant_a,
+                "demo",
+                "ExpenseClaim",
+                None,
+                Action::Audit
+            )
+            .is_ok());
+        assert!(authz
+            .authorize(
+                &editor,
+                tenant_a,
+                "demo",
+                "ExpenseClaim",
+                None,
+                Action::Submit
+            )
+            .is_err());
+        assert!(authz
+            .authorize(
+                &editor,
+                tenant_a,
+                "demo",
+                "ExpenseClaim",
+                None,
+                Action::Cancel
+            )
+            .is_err());
 
         // Approver: submit/cancel/read/list/audit, no create/update
-        assert!(authz.authorize(&approver, tenant_a, "demo", "ExpenseClaim", None, Action::Submit).is_ok());
-        assert!(authz.authorize(&approver, tenant_a, "demo", "ExpenseClaim", None, Action::Cancel).is_ok());
-        assert!(authz.authorize(&approver, tenant_a, "demo", "ExpenseClaim", None, Action::Create).is_err());
+        assert!(authz
+            .authorize(
+                &approver,
+                tenant_a,
+                "demo",
+                "ExpenseClaim",
+                None,
+                Action::Submit
+            )
+            .is_ok());
+        assert!(authz
+            .authorize(
+                &approver,
+                tenant_a,
+                "demo",
+                "ExpenseClaim",
+                None,
+                Action::Cancel
+            )
+            .is_ok());
+        assert!(authz
+            .authorize(
+                &approver,
+                tenant_a,
+                "demo",
+                "ExpenseClaim",
+                None,
+                Action::Create
+            )
+            .is_err());
 
         // Admin: all in own tenant, denied cross-tenant
-        assert!(authz.authorize(&admin, tenant_a, "demo", "ApprovalRequest", None, Action::Submit).is_ok());
-        assert!(authz.authorize(&admin, tenant_a, "custom", "Ticket", None, Action::ManageSchema).is_ok());
-        assert!(authz.authorize(&editor, tenant_a, "custom", "Ticket", None, Action::ManageSchema).is_err());
-        assert!(authz.authorize(&approver, tenant_a, "custom", "Ticket", None, Action::ManageSchema).is_err());
-        assert!(authz.authorize(&admin, tenant_b, "demo", "ApprovalRequest", None, Action::Read).is_err());
-        assert!(authz.authorize(&admin, tenant_b, "demo", "ApprovalRequest", None, Action::List).is_err());
-        assert!(authz.authorize(&admin, tenant_b, "custom", "Ticket", None, Action::ManageSchema).is_err());
+        assert!(authz
+            .authorize(
+                &admin,
+                tenant_a,
+                "demo",
+                "ApprovalRequest",
+                None,
+                Action::Submit
+            )
+            .is_ok());
+        assert!(authz
+            .authorize(
+                &admin,
+                tenant_a,
+                "custom",
+                "Ticket",
+                None,
+                Action::ManageSchema
+            )
+            .is_ok());
+        assert!(authz
+            .authorize(
+                &editor,
+                tenant_a,
+                "custom",
+                "Ticket",
+                None,
+                Action::ManageSchema
+            )
+            .is_err());
+        assert!(authz
+            .authorize(
+                &approver,
+                tenant_a,
+                "custom",
+                "Ticket",
+                None,
+                Action::ManageSchema
+            )
+            .is_err());
+        assert!(authz
+            .authorize(
+                &admin,
+                tenant_b,
+                "demo",
+                "ApprovalRequest",
+                None,
+                Action::Read
+            )
+            .is_err());
+        assert!(authz
+            .authorize(
+                &admin,
+                tenant_b,
+                "demo",
+                "ApprovalRequest",
+                None,
+                Action::List
+            )
+            .is_err());
+        assert!(authz
+            .authorize(
+                &admin,
+                tenant_b,
+                "custom",
+                "Ticket",
+                None,
+                Action::ManageSchema
+            )
+            .is_err());
     }
 }

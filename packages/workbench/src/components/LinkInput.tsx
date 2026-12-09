@@ -1,7 +1,7 @@
-import React, { useEffect, useId, useState } from 'react';
-import { useWorkbench } from '../WorkbenchContext';
-import { panelIdForDocType } from '../registries';
-import type { LinkOption, RegisteredDocType } from '../types';
+import React, { useEffect, useId, useState } from "react";
+import { useWorkbench } from "../WorkbenchContext";
+import { panelIdForDocType } from "../registries";
+import type { LinkOption, RegisteredDocType } from "../types";
 
 interface LinkInputProps {
   id: string;
@@ -30,29 +30,74 @@ export function LinkInput({
   compact,
   onChange,
 }: LinkInputProps) {
-  const { commands, health, authToken, principal } = useWorkbench();
+  const { commands, health, authToken, principal, openDocument } =
+    useWorkbench();
   const listId = useId();
   const [options, setOptions] = useState<LinkOption[]>([]);
   const [touched, setTouched] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState("");
+  async function openReference() {
+    if (!targetDoc) return;
+    if (!value.trim()) {
+      commands.execute(panelIdForDocType(targetDoc.app, targetDoc.name));
+      return;
+    }
+    setOpening(true);
+    setOpenError("");
+    try {
+      let option = options.find(
+        (item) => item.value === value || item.id === value,
+      );
+      if (!option) {
+        const params = new URLSearchParams({ q: value, limit: "20" });
+        const res = await fetch(
+          "/api/docs/" +
+            encodeURIComponent(targetDoc.app) +
+            "/" +
+            encodeURIComponent(targetDoc.name) +
+            "/lookup?" +
+            params,
+          { headers: { Authorization: "Bearer " + authToken } },
+        );
+        if (!res.ok) throw new Error("Không tra cứu được bản ghi liên kết.");
+        const result = (await res.json()) as LinkOption[];
+        option = result.find(
+          (item) => item.value === value || item.id === value,
+        );
+      }
+      if (!option || !openDocument)
+        throw new Error("Chưa tìm được bản ghi liên kết khớp chính xác.");
+      openDocument(targetDoc.app, targetDoc.name, option.id);
+    } catch (e) {
+      setOpenError(String(e));
+    } finally {
+      setOpening(false);
+    }
+  }
 
   const canLookup = Boolean(
-    targetDoc && health?.documents_enabled && authToken && principal && !readOnly
+    targetDoc &&
+      health?.documents_enabled &&
+      authToken &&
+      principal &&
+      !readOnly,
   );
 
   useEffect(() => {
     if (!canLookup || !targetDoc || !touched) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      const qs = new URLSearchParams({ limit: '20' });
+      const qs = new URLSearchParams({ limit: "20" });
       if (value.trim()) {
-        qs.set('q', value.trim());
+        qs.set("q", value.trim());
       }
       fetch(
         `/api/docs/${encodeURIComponent(targetDoc.app)}/${encodeURIComponent(targetDoc.name)}/lookup?${qs.toString()}`,
         {
           signal: controller.signal,
           headers: { Authorization: `Bearer ${authToken}` },
-        }
+        },
       )
         .then((res) => (res.ok ? (res.json() as Promise<LinkOption[]>) : []))
         .then((items) => setOptions(items))
@@ -77,11 +122,11 @@ export function LinkInput({
         className={
           compact
             ? hasError
-              ? 'control child-cell-control is-invalid'
-              : 'control child-cell-control'
+              ? "control child-cell-control is-invalid"
+              : "control child-cell-control"
             : hasError
-              ? 'control is-invalid'
-              : 'control'
+              ? "control is-invalid"
+              : "control"
         }
         required={required}
         readOnly={readOnly}
@@ -90,7 +135,7 @@ export function LinkInput({
         spellCheck={false}
         aria-invalid={hasError || undefined}
         aria-describedby={describedBy}
-        placeholder={`Mã ${targetName ?? targetDoc?.name ?? ''}`}
+        placeholder={`Mã ${targetName ?? targetDoc?.name ?? ""}`}
         value={value}
         onFocus={() => setTouched(true)}
         onChange={(ev) => {
@@ -107,14 +152,24 @@ export function LinkInput({
           ))}
         </datalist>
       )}
-      {!compact && targetDoc && (
+      {targetDoc && (
         <button
           type="button"
           className="link-jump-btn"
-          onClick={() => commands.execute(panelIdForDocType(targetDoc.app, targetDoc.name))}
+          disabled={opening}
+          onClick={() => void openReference()}
         >
-          Mở {targetDoc.label}
+          {opening
+            ? "Đang mở..."
+            : value
+              ? "Mở bản ghi"
+              : "Mở " + targetDoc.label}
         </button>
+      )}
+      {openError && (
+        <span className="field-error" role="alert">
+          {openError}
+        </span>
       )}
     </div>
   );

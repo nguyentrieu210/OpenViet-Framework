@@ -8,9 +8,8 @@ use crate::authz::Action;
 use crate::error::{EngineError, Result};
 use crate::model::{
     AppCatalogStatus, BackupSnapshotRecord, BackupSnapshotSummary, CreateBackupInput,
-    DocTypePermissionRule, InstallAppInput, InstalledAppRecord, RestoreSnapshotReport,
-    SavedReport, TenantUserRecord, UpsertPermissionInput, UpsertSavedReportInput,
-    UpsertTenantUserInput,
+    DocTypePermissionRule, InstallAppInput, InstalledAppRecord, RestoreSnapshotReport, SavedReport,
+    TenantUserRecord, UpsertPermissionInput, UpsertSavedReportInput, UpsertTenantUserInput,
 };
 use crate::store::CreateBackupSnapshotParams;
 use chrono::Utc;
@@ -20,8 +19,6 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use uuid::Uuid;
-
-const ALLOWED_ROLES: [&str; 4] = ["viewer", "editor", "approver", "admin"];
 
 fn write_canonical_json(value: &Value, buf: &mut Vec<u8>) -> Result<()> {
     match value {
@@ -58,7 +55,7 @@ fn write_canonical_json(value: &Value, buf: &mut Vec<u8>) -> Result<()> {
     Ok(())
 }
 
-fn sha256_hex_json(payload: &Value) -> Result<String> {
+pub(super) fn sha256_hex_json(payload: &Value) -> Result<String> {
     let mut bytes = Vec::new();
     write_canonical_json(payload, &mut bytes)?;
     let digest = Sha256::digest(&bytes);
@@ -125,12 +122,26 @@ impl DocumentService {
                 "status must be 'active' or 'suspended'".into(),
             ));
         }
+        if !matches!(input.user_type.as_str(), "system" | "website") {
+            return Err(EngineError::BadRequest(
+                "user_type must be system or website".into(),
+            ));
+        }
+        if input.user_id == actor.user_id()
+            && (input.status != "active"
+                || input.user_type != "system"
+                || !input.roles.iter().any(|r| r == "admin"))
+        {
+            return Err(EngineError::BadRequest(
+                "the current administrator cannot suspend or demote themselves".into(),
+            ));
+        }
         let mut clean_roles = BTreeSet::new();
         for role in &input.roles {
             let r = role.trim().to_ascii_lowercase();
-            if !ALLOWED_ROLES.contains(&r.as_str()) {
+            if !self.role_is_assignable(actor.tenant_id(), &r).await? {
                 return Err(EngineError::BadRequest(format!(
-                    "unsupported role '{role}'; allowed: viewer, editor, approver, admin"
+                    "unsupported or disabled role '{role}'"
                 )));
             }
             clean_roles.insert(r);
@@ -163,9 +174,28 @@ impl DocumentService {
                 "cannot delete the currently authenticated admin user".into(),
             ));
         }
+        let existing = self
+            .store
+            .list_tenant_users(actor.tenant_id())
+            .await?
+            .into_iter()
+            .find(|u| u.user_id == trimmed)
+            .ok_or(EngineError::NotFound)?;
         self.store
-            .delete_tenant_user(actor.tenant_id(), trimmed)
-            .await
+            .upsert_tenant_user(
+                actor.tenant_id(),
+                UpsertTenantUserInput {
+                    user_id: existing.user_id,
+                    display_name: existing.display_name,
+                    email: existing.email,
+                    roles: existing.roles,
+                    status: "suspended".into(),
+                    user_type: existing.user_type,
+                },
+                actor.user_id(),
+            )
+            .await?;
+        Ok(())
     }
 
     // --- Application Installer & Upgrade Manager ---
@@ -203,10 +233,8 @@ impl DocumentService {
                 installed: rec.is_some(),
                 installed_version,
                 upgrade_available,
-                enabled: rec.map(|r| r.enabled).unwrap_or(false),
-                settings: rec
-                    .map(|r| r.settings.clone())
-                    .unwrap_or_else(|| json!({})),
+                enabled: rec.map(|r| r.enabled).unwrap_or(true),
+                settings: rec.map(|r| r.settings.clone()).unwrap_or_else(|| json!({})),
                 upgraded_at: rec.map(|r| r.upgraded_at),
             });
         }
@@ -263,9 +291,26 @@ impl DocumentService {
             None,
             Action::ManageSchema,
         )?;
+        let app_id = app_id.trim();
+        let existing = self
+            .store
+            .list_installed_apps(actor.tenant_id())
+            .await?
+            .into_iter()
+            .find(|entry| entry.app_id == app_id)
+            .ok_or(EngineError::NotFound)?;
+        // Keep a disabled tombstone: removing the override would reactivate a registry default.
         self.store
-            .delete_installed_app(actor.tenant_id(), app_id.trim())
-            .await
+            .upsert_installed_app(
+                actor.tenant_id(),
+                app_id,
+                &existing.installed_version,
+                false,
+                existing.settings,
+                actor.user_id(),
+            )
+            .await?;
+        Ok(())
     }
 
     // --- Backup & Restore Manager ---
@@ -314,26 +359,13 @@ impl DocumentService {
             ));
         }
 
-        let custom_doctypes = self.store.list_custom_doctypes(tenant_id).await?;
-        let permissions = self.store.list_permissions(tenant_id).await?;
-        let saved_reports = self.store.list_saved_reports(tenant_id).await?;
-        let tenant_users = self.store.list_tenant_users(tenant_id).await?;
-        let installed_apps = self.store.list_installed_apps(tenant_id).await?;
-        let document_count = self.store.count_tenant_documents(tenant_id).await?;
-
-        let payload = json!({
-            "format_version": "1.2.0",
-            "tenant_id": tenant_id,
-            "captured_at": Utc::now(),
-            "document_count": document_count,
-            "custom_doctypes": custom_doctypes,
-            "permissions": permissions,
-            "saved_reports": saved_reports,
-            "tenant_users": tenant_users,
-            "installed_apps": installed_apps,
-        });
+        let payload = self.capture_complete_backup(tenant_id).await?;
         let checksum = sha256_hex_json(&payload)?;
-        let custom_count = i32::try_from(custom_doctypes.len()).unwrap_or(i32::MAX);
+        let tables = &payload["tables"];
+        let document_count = i32::try_from(crate::backup::table_count(tables, "document"))
+            .map_err(|_| EngineError::BadRequest("too many documents".into()))?;
+        let custom_count = i32::try_from(crate::backup::table_count(tables, "custom_doctype"))
+            .map_err(|_| EngineError::BadRequest("too many custom DocTypes".into()))?;
 
         self.store
             .create_backup_snapshot(CreateBackupSnapshotParams {
@@ -361,9 +393,7 @@ impl DocumentService {
             Some(id),
             Action::ManageSchema,
         )?;
-        self.store
-            .read_backup_snapshot(actor.tenant_id(), id)
-            .await
+        self.store.read_backup_snapshot(actor.tenant_id(), id).await
     }
 
     pub async fn restore_backup_snapshot(
@@ -396,13 +426,25 @@ impl DocumentService {
             return Err(EngineError::Denied);
         }
 
+        if snapshot
+            .payload
+            .get("format_version")
+            .and_then(Value::as_str)
+            == Some("2.0.0")
+        {
+            return self
+                .restore_complete_backup(actor, id, &snapshot.payload)
+                .await;
+        }
         let custom_doctypes: Vec<DocType> = snapshot
             .payload
             .get("custom_doctypes")
             .cloned()
             .map(serde_json::from_value)
             .transpose()
-            .map_err(|e| EngineError::BadRequest(format!("invalid custom_doctypes in snapshot: {e}")))?
+            .map_err(|e| {
+                EngineError::BadRequest(format!("invalid custom_doctypes in snapshot: {e}"))
+            })?
             .unwrap_or_default();
         let permissions: Vec<DocTypePermissionRule> = snapshot
             .payload
@@ -418,7 +460,9 @@ impl DocumentService {
             .cloned()
             .map(serde_json::from_value)
             .transpose()
-            .map_err(|e| EngineError::BadRequest(format!("invalid saved_reports in snapshot: {e}")))?
+            .map_err(|e| {
+                EngineError::BadRequest(format!("invalid saved_reports in snapshot: {e}"))
+            })?
             .unwrap_or_default();
         let tenant_users: Vec<TenantUserRecord> = snapshot
             .payload
@@ -434,7 +478,9 @@ impl DocumentService {
             .cloned()
             .map(serde_json::from_value)
             .transpose()
-            .map_err(|e| EngineError::BadRequest(format!("invalid installed_apps in snapshot: {e}")))?
+            .map_err(|e| {
+                EngineError::BadRequest(format!("invalid installed_apps in snapshot: {e}"))
+            })?
             .unwrap_or_default();
 
         let existing_custom: BTreeSet<String> = self
@@ -480,6 +526,7 @@ impl DocumentService {
                         allow_cancel: p.allow_cancel,
                         hidden_fields: p.hidden_fields,
                         readonly_fields: p.readonly_fields,
+                        owner_only: p.owner_only,
                     },
                     actor.user_id(),
                 )
@@ -503,6 +550,7 @@ impl DocumentService {
                         aggregate_op: r.aggregate_op,
                         status_filter: r.status_filter,
                         chart_type: r.chart_type,
+                        query_options: r.query_options,
                     },
                     actor.user_id(),
                 )
@@ -520,6 +568,7 @@ impl DocumentService {
                         display_name: u.display_name,
                         email: u.email,
                         roles: u.roles,
+                        user_type: u.user_type,
                         status: u.status,
                     },
                     actor.user_id(),
@@ -550,6 +599,9 @@ impl DocumentService {
         Ok(RestoreSnapshotReport {
             snapshot_id: id,
             checksum_verified: true,
+            documents_restored: 0,
+            audits_restored: 0,
+            attachments_restored: 0,
             custom_doctypes_restored: custom_restored,
             saved_reports_restored: reports_restored,
             permissions_restored: perms_restored,

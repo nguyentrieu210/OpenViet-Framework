@@ -20,8 +20,10 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 /// Tenant-isolated in-memory store for automated unit/integration tests and ephemeral local testing.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct MemoryState {
+    site_content: BTreeMap<(Uuid, String, String), crate::website::SiteContent>,
+    site_content_history: Vec<crate::website::SiteContentHistory>,
     docs: BTreeMap<(Uuid, Uuid), DocumentRecord>,
     idempotency: BTreeMap<(Uuid, String, String, String), Uuid>,
     counters: BTreeMap<(Uuid, String), i64>,
@@ -39,14 +41,133 @@ struct MemoryState {
     saved_reports: BTreeMap<(Uuid, Uuid), SavedReport>,
     notifications: BTreeMap<(Uuid, Uuid), NotificationRecord>,
     jobs: BTreeMap<(Uuid, Uuid), BackgroundJobRecord>,
+    platform_records: BTreeMap<(Uuid, String, String), crate::platform::PlatformRecord>,
     tenant_users: BTreeMap<(Uuid, String), TenantUserRecord>,
     installed_apps: BTreeMap<(Uuid, String), InstalledAppRecord>,
     backup_snapshots: BTreeMap<(Uuid, Uuid), BackupSnapshotRecord>,
 }
 
+fn memory_insert_notification(
+    state: &mut MemoryState,
+    tenant_id: Uuid,
+    input: CreateNotificationInput,
+    send_email: bool,
+) -> NotificationRecord {
+    let now = Utc::now();
+    let record = NotificationRecord {
+        tenant_id,
+        id: Uuid::new_v4(),
+        recipient_user_id: input.recipient_user_id,
+        title: input.title,
+        body: input.body,
+        severity: input.severity,
+        app: input.app,
+        doctype: input.doctype,
+        document_id: input.document_id,
+        is_read: false,
+        created_at: now,
+    };
+    state
+        .notifications
+        .insert((tenant_id, record.id), record.clone());
+    if send_email {
+        let id = Uuid::new_v4();
+        state.jobs.insert(
+            (tenant_id, id),
+            BackgroundJobRecord {
+                tenant_id,
+                id,
+                job_type: "notification.email".into(),
+                payload: json!({"notification_id":record.id}),
+                status: "queued".into(),
+                attempt_count: 0,
+                max_attempts: 5,
+                lease_token: None,
+                lease_until: None,
+                next_attempt_at: now,
+                last_error: None,
+                result: None,
+                created_by: "system-notifications".into(),
+                created_at: now,
+                started_at: None,
+                completed_at: None,
+            },
+        );
+    }
+    record
+}
+
+fn memory_backup_rows(state: &MemoryState, tenant_id: Uuid) -> Result<Value> {
+    let mut tables = serde_json::Map::new();
+    macro_rules! records {
+        ($name:literal,$source:expr) => {{
+            let rows = ($source)
+                .filter(|r| r.tenant_id == tenant_id)
+                .map(serde_json::to_value)
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|e| EngineError::Internal(e.to_string()))?;
+            tables.insert($name.into(), Value::Array(rows));
+        }};
+    }
+    records!("document", state.docs.values());
+    records!(
+        "document_audit",
+        state.audits.values().flat_map(|v| v.iter())
+    );
+    records!("document_outbox", state.outbox.iter());
+    records!("outbox_delivery", state.deliveries.iter());
+    records!("doctype_permission", state.permissions.values());
+    records!("saved_report", state.saved_reports.values());
+    records!("notification", state.notifications.values());
+    records!("background_job", state.jobs.values());
+    records!("tenant_user", state.tenant_users.values());
+    records!("installed_app", state.installed_apps.values());
+    records!("platform_record", state.platform_records.values());
+    records!("site_content", state.site_content.values());
+    records!("site_content_history", state.site_content_history.iter());
+    records!(
+        "custom_doctype_history",
+        state.custom_doctype_history.values().flat_map(|v| v.iter())
+    );
+    let attachments = state
+        .attachments
+        .values()
+        .filter(|r| r.tenant_id == tenant_id)
+        .map(|r| {
+            let mut v =
+                serde_json::to_value(r).map_err(|e| EngineError::Internal(e.to_string()))?;
+            v["storage_key"] = Value::String(r.storage_key.clone());
+            Ok(v)
+        })
+        .collect::<Result<Vec<Value>>>()?;
+    tables.insert("attachment".into(), Value::Array(attachments));
+    let hooks = state
+        .webhooks
+        .values()
+        .filter(|r| r.tenant_id == tenant_id)
+        .map(|r| {
+            let mut v =
+                serde_json::to_value(r).map_err(|e| EngineError::Internal(e.to_string()))?;
+            v["signing_secret"] = Value::String(r.signing_secret.clone());
+            Ok(v)
+        })
+        .collect::<Result<Vec<Value>>>()?;
+    tables.insert("webhook_subscription".into(), Value::Array(hooks));
+    tables.insert("custom_doctype".into(),Value::Array(state.custom_doctypes.iter().filter(|((tid,_),_)|*tid==tenant_id)
+        .map(|((_,name),doc)|json!({"tenant_id":tenant_id,"name":name,"version":doc.version,"definition":doc})).collect()));
+    tables.insert("naming_counter".into(),Value::Array(state.counters.iter().filter(|((tid,_),_)|*tid==tenant_id)
+        .map(|((_,series),value)|json!({"tenant_id":tenant_id,"series_key":series,"current_value":value})).collect()));
+    tables.insert("document_unique".into(),Value::Array(state.uniques.iter().filter(|((tid,_,_,_,_),_)|*tid==tenant_id)
+        .map(|((_,app,doctype,field,value),doc_id)|json!({"tenant_id":tenant_id,"app":app,"doctype":doctype,"field_name":field,"field_value":value,"document_id":doc_id})).collect()));
+    let rows = Value::Object(tables);
+    crate::backup::validate_rows(tenant_id, &rows)?;
+    Ok(rows)
+}
+
 #[derive(Default)]
 pub struct MemoryDocumentStore {
     state: RwLock<MemoryState>,
+    blob_locks: tokio::sync::Mutex<BTreeMap<Uuid, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl MemoryDocumentStore {
@@ -67,6 +188,143 @@ impl MemoryDocumentStore {
 
 #[async_trait]
 impl DocumentStore for MemoryDocumentStore {
+    async fn list_site_content(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+    ) -> Result<Vec<crate::website::SiteContent>> {
+        Ok(self
+            .state
+            .read()
+            .await
+            .site_content
+            .values()
+            .filter(|row| row.tenant_id == tenant_id && row.kind == kind)
+            .cloned()
+            .collect())
+    }
+    async fn read_site_content(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        key: &str,
+    ) -> Result<crate::website::SiteContent> {
+        self.state
+            .read()
+            .await
+            .site_content
+            .get(&(tenant_id, kind.into(), key.into()))
+            .cloned()
+            .ok_or(EngineError::NotFound)
+    }
+    async fn save_site_content(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        key: &str,
+        input: crate::website::SiteContentInput,
+        actor: &str,
+    ) -> Result<crate::website::SiteContent> {
+        let mut guard = self.state.write().await;
+        let identity = (tenant_id, kind.to_string(), key.to_string());
+        let old = guard.site_content.get(&identity);
+        if old.map(|row| row.version) != input.expected_version {
+            return Err(EngineError::Conflict(
+                "website content changed; reload before saving".into(),
+            ));
+        }
+        let version = old.map_or(1, |row| row.version + 1);
+        let (published_payload, published_version) = match input.publish {
+            Some(true) => (Some(input.payload.clone()), Some(version)),
+            Some(false) => (None, None),
+            None => (
+                old.and_then(|r| r.published_payload.clone()),
+                old.and_then(|r| r.published_version),
+            ),
+        };
+        let record = crate::website::SiteContent {
+            tenant_id,
+            kind: kind.into(),
+            key: key.into(),
+            version,
+            payload: input.payload,
+            published_payload,
+            published_version,
+            updated_by: actor.into(),
+            updated_at: Utc::now(),
+        };
+        guard.site_content.insert(identity, record.clone());
+        guard
+            .site_content_history
+            .push(crate::website::SiteContentHistory {
+                tenant_id,
+                kind: kind.into(),
+                key: key.into(),
+                version,
+                payload: record.payload.clone(),
+                publish: input.publish,
+                actor_id: actor.into(),
+                created_at: record.updated_at,
+            });
+        Ok(record)
+    }
+    async fn query_documents(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        query: crate::query::PreparedDocumentQuery,
+        all: bool,
+    ) -> Result<ListResult> {
+        let guard = self.state.read().await;
+        let mut matches = Vec::new();
+        let mut bytes = 0usize;
+        for record in guard.docs.values().filter(|d| {
+            d.tenant_id == tenant_id && d.app == app && d.doctype == doctype && query.matches(d)
+        }) {
+            if all {
+                bytes = bytes.saturating_add(record.data.to_string().len() + 1024);
+                if matches.len() as u64 >= crate::query::MAX_REPORT_RECORDS
+                    || bytes > crate::query::MAX_REPORT_BYTES
+                {
+                    return Err(EngineError::BadRequest("report exceeds 100000 records or 32 MiB; narrow the filters (no partial aggregate was returned)".into()));
+                }
+            }
+            matches.push(record);
+        }
+        matches.sort_by(|a, b| query.compare(a, b));
+        let total = matches.len() as u64;
+        let items = if all {
+            matches.into_iter().cloned().collect()
+        } else {
+            matches
+                .into_iter()
+                .skip(query.offset as usize)
+                .take(query.limit as usize)
+                .cloned()
+                .collect()
+        };
+        Ok(ListResult {
+            items,
+            total,
+            limit: query.limit,
+            offset: if all { 0 } else { query.offset },
+        })
+    }
+    async fn lock_blob_operations(&self, tenant_id: Uuid) -> Result<Box<dyn Send>> {
+        let lock = {
+            let mut locks = self.blob_locks.lock().await;
+            locks
+                .entry(tenant_id)
+                .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        };
+        let guard = lock.try_lock_owned().map_err(|_| {
+            EngineError::Conflict("tenant blob operation is active; retry later".into())
+        })?;
+        Ok(Box::new(guard))
+    }
+
     async fn list(
         &self,
         tenant_id: Uuid,
@@ -86,7 +344,11 @@ impl DocumentStore for MemoryDocumentStore {
             })
             .cloned()
             .collect();
-        matches.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| b.id.cmp(&a.id)));
+        matches.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         let total = matches.len() as u64;
         let start = usize::try_from(query.offset).unwrap_or(usize::MAX);
         let limit = usize::try_from(query.limit).unwrap_or(50);
@@ -139,7 +401,11 @@ impl DocumentStore for MemoryDocumentStore {
             })
             .cloned()
             .collect();
-        matches.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| b.id.cmp(&a.id)));
+        matches.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         matches.truncate(usize::try_from(limit).unwrap_or(20));
         Ok(matches)
     }
@@ -159,6 +425,44 @@ impl DocumentStore for MemoryDocumentStore {
             return Err(EngineError::NotFound);
         }
         Ok(doc.clone())
+    }
+
+    async fn preflight_create(
+        &self,
+        params: &CreateDocumentParams,
+    ) -> Result<Option<DocumentRecord>> {
+        let guard = self.state.read().await;
+        if let Some(key) = &params.idempotency_key {
+            if let Some(id) = guard.idempotency.get(&(
+                params.tenant_id,
+                params.app.clone(),
+                params.doctype.clone(),
+                key.clone(),
+            )) {
+                if let Some(existing) = guard.docs.get(&(params.tenant_id, *id)) {
+                    if existing.created_by == params.actor_id && existing.data == params.data {
+                        return Ok(Some(existing.clone()));
+                    }
+                    return Err(EngineError::Conflict(
+                        "idempotency key already used with different payload or actor".into(),
+                    ));
+                }
+            }
+        }
+        for (field, value) in &params.unique_values {
+            if guard.uniques.contains_key(&(
+                params.tenant_id,
+                params.app.clone(),
+                params.doctype.clone(),
+                field.clone(),
+                value.clone(),
+            )) {
+                return Err(EngineError::Conflict(format!(
+                    "duplicate value for unique field '{field}'"
+                )));
+            }
+        }
+        Ok(None)
     }
 
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord> {
@@ -183,6 +487,24 @@ impl DocumentStore for MemoryDocumentStore {
             }
         }
 
+        let source_comment = if let Some(source) = &params.source {
+            let record = guard
+                .docs
+                .get(&(params.tenant_id, source.document_id))
+                .filter(|r| r.app == params.app && r.doctype == params.doctype)
+                .ok_or(EngineError::NotFound)?;
+            if record.version != source.expected_version
+                || (source.amend && record.status != DocumentState::Cancelled)
+            {
+                return Err(EngineError::Conflict(
+                    "source document state or version changed".into(),
+                ));
+            }
+            Some(source.comment())
+        } else {
+            None
+        };
+
         for (field_name, field_value) in &params.unique_values {
             let ukey = (
                 params.tenant_id,
@@ -201,17 +523,15 @@ impl DocumentStore for MemoryDocumentStore {
         let now = Utc::now();
         let doc_no = match &params.naming_series {
             Some(pattern) => {
-                let (series_key, _) =
-                    render_naming_series(pattern, now.year(), now.month(), 1)
-                        .map_err(EngineError::Internal)?;
+                let (series_key, _) = render_naming_series(pattern, now.year(), now.month(), 1)
+                    .map_err(EngineError::Internal)?;
                 let entry = guard
                     .counters
                     .entry((params.tenant_id, series_key))
                     .or_insert(0);
                 *entry += 1;
-                let (_, formatted) =
-                    render_naming_series(pattern, now.year(), now.month(), *entry)
-                        .map_err(EngineError::Internal)?;
+                let (_, formatted) = render_naming_series(pattern, now.year(), now.month(), *entry)
+                    .map_err(EngineError::Internal)?;
                 Some(formatted)
             }
             None => None,
@@ -275,7 +595,7 @@ impl DocumentStore for MemoryDocumentStore {
                 version: 1,
                 actor_id: params.actor_id.clone(),
                 action: "create".into(),
-                comment: None,
+                comment: source_comment.clone(),
                 data_snapshot: params.data,
                 created_at: now,
             });
@@ -297,6 +617,7 @@ impl DocumentStore for MemoryDocumentStore {
                 "status": "draft",
                 "workflow_state": record.workflow_state,
                 "actor_id": params.actor_id,
+                "comment": source_comment,
             }),
             created_at: now,
             dispatched_at: None,
@@ -354,9 +675,9 @@ impl DocumentStore for MemoryDocumentStore {
             }
         }
 
-        guard
-            .uniques
-            .retain(|(tid, _, _, _, _), doc_id| !(*tid == params.tenant_id && *doc_id == params.id));
+        guard.uniques.retain(|(tid, _, _, _, _), doc_id| {
+            !(*tid == params.tenant_id && *doc_id == params.id)
+        });
         for (field_name, field_value) in params.unique_values {
             guard.uniques.insert(
                 (
@@ -614,6 +935,14 @@ impl DocumentStore for MemoryDocumentStore {
             last_error: None,
         });
 
+        if let Some(delivery) = params.notification {
+            memory_insert_notification(
+                &mut guard,
+                params.tenant_id,
+                delivery.input,
+                delivery.send_email,
+            );
+        }
         Ok(updated)
     }
 
@@ -646,7 +975,11 @@ impl DocumentStore for MemoryDocumentStore {
             .filter(|e| e.tenant_id == tenant_id)
             .cloned()
             .collect();
-        events.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        events.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         events.truncate(usize::try_from(limit).unwrap_or(50));
         Ok(events)
     }
@@ -830,6 +1163,7 @@ impl DocumentStore for MemoryDocumentStore {
             allow_cancel: input.allow_cancel,
             hidden_fields: input.hidden_fields,
             readonly_fields: input.readonly_fields,
+            owner_only: input.owner_only,
             created_by: actor_id.to_string(),
             updated_at: Utc::now(),
         };
@@ -871,7 +1205,11 @@ impl DocumentStore for MemoryDocumentStore {
             })
             .cloned()
             .collect();
-        list.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        list.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         Ok(list)
     }
 
@@ -928,7 +1266,11 @@ impl DocumentStore for MemoryDocumentStore {
             .filter(|w| w.tenant_id == tenant_id)
             .cloned()
             .collect();
-        list.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        list.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         Ok(list)
     }
 
@@ -989,19 +1331,16 @@ impl DocumentStore for MemoryDocumentStore {
         if direct_match {
             return Ok(true);
         }
-        let unique_match = guard
-            .uniques
-            .iter()
-            .any(|((tid, a, dt, _, fv), doc_id)| {
-                *tid == tenant_id
-                    && a == app
-                    && dt == doctype
-                    && fv == value
-                    && guard
-                        .docs
-                        .get(&(tenant_id, *doc_id))
-                        .is_some_and(|d| d.status != DocumentState::Cancelled)
-            });
+        let unique_match = guard.uniques.iter().any(|((tid, a, dt, _, fv), doc_id)| {
+            *tid == tenant_id
+                && a == app
+                && dt == doctype
+                && fv == value
+                && guard
+                    .docs
+                    .get(&(tenant_id, *doc_id))
+                    .is_some_and(|d| d.status != DocumentState::Cancelled)
+        });
         Ok(unique_match)
     }
 
@@ -1023,8 +1362,11 @@ impl DocumentStore for MemoryDocumentStore {
 
     async fn list_indexed_tenants(&self) -> Result<Vec<Uuid>> {
         let guard = self.state.read().await;
-        let mut pairs: Vec<(Uuid, DateTime<Utc>)> =
-            guard.tenant_index.iter().map(|(&id, &ts)| (id, ts)).collect();
+        let mut pairs: Vec<(Uuid, DateTime<Utc>)> = guard
+            .tenant_index
+            .iter()
+            .map(|(&id, &ts)| (id, ts))
+            .collect();
         pairs.sort_by_key(|a| std::cmp::Reverse(a.1));
         Ok(pairs.into_iter().map(|(id, _)| id).collect())
     }
@@ -1143,7 +1485,11 @@ impl DocumentStore for MemoryDocumentStore {
             .filter(|d| d.tenant_id == tenant_id)
             .cloned()
             .collect();
-        list.sort_by(|a, b| b.delivered_at.cmp(&a.delivered_at).then_with(|| b.id.cmp(&a.id)));
+        list.sort_by(|a, b| {
+            b.delivered_at
+                .cmp(&a.delivered_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         list.truncate(usize::try_from(limit).unwrap_or(50));
         Ok(list)
     }
@@ -1156,7 +1502,11 @@ impl DocumentStore for MemoryDocumentStore {
             .filter(|r| r.tenant_id == tenant_id)
             .cloned()
             .collect();
-        list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.name.cmp(&b.name)));
+        list.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then_with(|| a.name.cmp(&b.name))
+        });
         Ok(list)
     }
 
@@ -1186,6 +1536,7 @@ impl DocumentStore for MemoryDocumentStore {
             aggregate_op: input.aggregate_op,
             status_filter: input.status_filter,
             chart_type: input.chart_type,
+            query_options: input.query_options,
             created_by: actor_id.to_string(),
             updated_at: Utc::now(),
         };
@@ -1220,32 +1571,46 @@ impl DocumentStore for MemoryDocumentStore {
             })
             .cloned()
             .collect();
-        list.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        list.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         list.truncate(usize::try_from(limit).unwrap_or(50));
         Ok(list)
     }
 
+    async fn read_notification(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<NotificationRecord>> {
+        Ok(self
+            .state
+            .read()
+            .await
+            .notifications
+            .get(&(tenant_id, id))
+            .cloned())
+    }
+    async fn create_notification_with_email(
+        &self,
+        tenant_id: Uuid,
+        input: CreateNotificationInput,
+        send_email: bool,
+    ) -> Result<NotificationRecord> {
+        let mut state = self.state.write().await;
+        Ok(memory_insert_notification(
+            &mut state, tenant_id, input, send_email,
+        ))
+    }
     async fn create_notification(
         &self,
         tenant_id: Uuid,
         input: CreateNotificationInput,
     ) -> Result<NotificationRecord> {
-        let mut guard = self.state.write().await;
-        let rec = NotificationRecord {
-            tenant_id,
-            id: Uuid::new_v4(),
-            recipient_user_id: input.recipient_user_id,
-            title: input.title,
-            body: input.body,
-            severity: input.severity,
-            app: input.app,
-            doctype: input.doctype,
-            document_id: input.document_id,
-            is_read: false,
-            created_at: Utc::now(),
-        };
-        guard.notifications.insert((tenant_id, rec.id), rec.clone());
-        Ok(rec)
+        self.create_notification_with_email(tenant_id, input, false)
+            .await
     }
 
     async fn mark_notification_read(
@@ -1273,13 +1638,410 @@ impl DocumentStore for MemoryDocumentStore {
         let mut guard = self.state.write().await;
         let mut count = 0u64;
         for n in guard.notifications.values_mut() {
-            if n.tenant_id == tenant_id
-                && n.recipient_user_id == recipient_user_id
-                && !n.is_read
-            {
+            if n.tenant_id == tenant_id && n.recipient_user_id == recipient_user_id && !n.is_read {
                 n.is_read = true;
                 count += 1;
             }
+        }
+        Ok(count)
+    }
+
+    async fn export_tenant_backup(&self, tenant_id: Uuid) -> Result<Value> {
+        memory_backup_rows(&*self.state.read().await, tenant_id)
+    }
+    async fn restore_tenant_backup(
+        &self,
+        tenant_id: Uuid,
+        rows: &Value,
+        validate_only: bool,
+    ) -> Result<()> {
+        crate::backup::validate_rows(tenant_id, rows)?;
+        let mut guard = self.state.write().await;
+        let current = memory_backup_rows(&guard, tenant_id)?;
+        let mut merged = serde_json::Map::new();
+        for (table, keys) in crate::backup::TABLES {
+            let key = |row: &Value| {
+                serde_json::to_string(&keys.iter().map(|k| &row[*k]).collect::<Vec<_>>())
+                    .map_err(|e| EngineError::BadRequest(e.to_string()))
+            };
+            let mut entries = std::collections::BTreeMap::new();
+            for row in current[*table]
+                .as_array()
+                .ok_or_else(|| EngineError::BadRequest("invalid current backup".into()))?
+            {
+                entries.insert(key(row)?, row.clone());
+            }
+            for row in rows[*table]
+                .as_array()
+                .ok_or_else(|| EngineError::BadRequest("invalid backup array".into()))?
+            {
+                let k = key(row)?;
+                if entries.get(&k).is_some_and(|old| old != row) {
+                    return Err(EngineError::Conflict(format!(
+                        "restore would overwrite changed records in {table}"
+                    )));
+                }
+                entries.insert(k, row.clone());
+            }
+            merged.insert(
+                (*table).into(),
+                Value::Array(entries.into_values().collect()),
+            );
+        }
+        let rows = Value::Object(merged);
+        let parse = |name: &str| -> Result<Vec<Value>> {
+            rows[name]
+                .as_array()
+                .cloned()
+                .ok_or_else(|| EngineError::BadRequest("invalid restore table".into()))
+        };
+        let mut next = guard.clone();
+        macro_rules! restore_map {
+            ($table:literal,$field:ident,$ty:ty,$key:expr) => {{
+                for value in parse($table)? {
+                    let record: $ty = serde_json::from_value(value)
+                        .map_err(|e| EngineError::BadRequest(e.to_string()))?;
+                    let key = ($key)(&record);
+                    next.$field.insert(key, record);
+                }
+            }};
+        }
+        restore_map!("document", docs, DocumentRecord, |r: &DocumentRecord| (
+            r.tenant_id,
+            r.id
+        ));
+        restore_map!(
+            "attachment",
+            attachments,
+            AttachmentRecord,
+            |r: &AttachmentRecord| (r.tenant_id, r.id)
+        );
+        restore_map!(
+            "webhook_subscription",
+            webhooks,
+            WebhookSubscription,
+            |r: &WebhookSubscription| (r.tenant_id, r.id)
+        );
+        restore_map!(
+            "doctype_permission",
+            permissions,
+            DocTypePermissionRule,
+            |r: &DocTypePermissionRule| (r.tenant_id, r.id)
+        );
+        restore_map!(
+            "saved_report",
+            saved_reports,
+            SavedReport,
+            |r: &SavedReport| (r.tenant_id, r.id)
+        );
+        restore_map!(
+            "notification",
+            notifications,
+            NotificationRecord,
+            |r: &NotificationRecord| (r.tenant_id, r.id)
+        );
+        restore_map!(
+            "background_job",
+            jobs,
+            BackgroundJobRecord,
+            |r: &BackgroundJobRecord| (r.tenant_id, r.id)
+        );
+        restore_map!(
+            "tenant_user",
+            tenant_users,
+            TenantUserRecord,
+            |r: &TenantUserRecord| (r.tenant_id, r.user_id.clone())
+        );
+        restore_map!(
+            "installed_app",
+            installed_apps,
+            InstalledAppRecord,
+            |r: &InstalledAppRecord| (r.tenant_id, r.app_id.clone())
+        );
+        restore_map!(
+            "platform_record",
+            platform_records,
+            crate::platform::PlatformRecord,
+            |r: &crate::platform::PlatformRecord| (r.tenant_id, r.kind.clone(), r.key.clone())
+        );
+        restore_map!(
+            "site_content",
+            site_content,
+            crate::website::SiteContent,
+            |r: &crate::website::SiteContent| (r.tenant_id, r.kind.clone(), r.key.clone())
+        );
+        next.site_content_history
+            .retain(|r| r.tenant_id != tenant_id);
+        for value in parse("site_content_history")? {
+            next.site_content_history.push(
+                serde_json::from_value(value)
+                    .map_err(|e| EngineError::BadRequest(e.to_string()))?,
+            );
+        }
+        next.audits.retain(|(tid, _), _| *tid != tenant_id);
+        for v in parse("document_audit")? {
+            let r: AuditEntry =
+                serde_json::from_value(v).map_err(|e| EngineError::BadRequest(e.to_string()))?;
+            if !next.docs.contains_key(&(tenant_id, r.document_id)) {
+                return Err(EngineError::BadRequest("audit document missing".into()));
+            }
+            next.audits
+                .entry((tenant_id, r.document_id))
+                .or_default()
+                .push(r);
+        }
+        next.custom_doctype_history
+            .retain(|(tid, _), _| *tid != tenant_id);
+        for v in parse("custom_doctype_history")? {
+            let r: SchemaVersionEntry =
+                serde_json::from_value(v).map_err(|e| EngineError::BadRequest(e.to_string()))?;
+            next.custom_doctype_history
+                .entry((tenant_id, r.name.clone()))
+                .or_default()
+                .push(r);
+        }
+        next.outbox.retain(|r| r.tenant_id != tenant_id);
+        for v in parse("document_outbox")? {
+            next.outbox.push(
+                serde_json::from_value(v).map_err(|e| EngineError::BadRequest(e.to_string()))?,
+            );
+        }
+        next.deliveries.retain(|r| r.tenant_id != tenant_id);
+        for v in parse("outbox_delivery")? {
+            next.deliveries.push(
+                serde_json::from_value(v).map_err(|e| EngineError::BadRequest(e.to_string()))?,
+            );
+        }
+        let text = |v: &Value, k: &str| -> Result<String> {
+            v[k].as_str()
+                .map(str::to_string)
+                .ok_or_else(|| EngineError::BadRequest(format!("invalid backup field {k}")))
+        };
+        for v in parse("custom_doctype")? {
+            let doc: DocType = serde_json::from_value(v["definition"].clone())
+                .map_err(|e| EngineError::BadRequest(e.to_string()))?;
+            if doc.name != text(&v, "name")? {
+                return Err(EngineError::BadRequest("DocType identity mismatch".into()));
+            }
+            next.custom_doctypes
+                .insert((tenant_id, doc.name.clone()), doc);
+        }
+        for v in parse("naming_counter")? {
+            next.counters.insert(
+                (tenant_id, text(&v, "series_key")?),
+                v["current_value"]
+                    .as_i64()
+                    .filter(|n| *n >= 0)
+                    .ok_or_else(|| EngineError::BadRequest("invalid naming counter".into()))?,
+            );
+        }
+        for v in parse("document_unique")? {
+            let id = Uuid::parse_str(&text(&v, "document_id")?)
+                .map_err(|e| EngineError::BadRequest(e.to_string()))?;
+            if !next.docs.contains_key(&(tenant_id, id)) {
+                return Err(EngineError::BadRequest(
+                    "unique reservation document missing".into(),
+                ));
+            }
+            next.uniques.insert(
+                (
+                    tenant_id,
+                    text(&v, "app")?,
+                    text(&v, "doctype")?,
+                    text(&v, "field_name")?,
+                    text(&v, "field_value")?,
+                ),
+                id,
+            );
+        }
+        for r in next.docs.values().filter(|r| r.tenant_id == tenant_id) {
+            if let Some(key) = &r.idempotency_key {
+                let key = (tenant_id, r.app.clone(), r.doctype.clone(), key.clone());
+                if next.idempotency.get(&key).is_some_and(|id| *id != r.id) {
+                    return Err(EngineError::Conflict(
+                        "idempotency collision during restore".into(),
+                    ));
+                }
+                next.idempotency.insert(key, r.id);
+            }
+        }
+        for a in next
+            .attachments
+            .values()
+            .filter(|a| a.tenant_id == tenant_id)
+        {
+            if !next
+                .docs
+                .get(&(tenant_id, a.document_id))
+                .is_some_and(|d| d.app == a.app && d.doctype == a.doctype)
+            {
+                return Err(EngineError::BadRequest(
+                    "attachment document missing".into(),
+                ));
+            }
+        }
+        if !validate_only {
+            *guard = next;
+        }
+        Ok(())
+    }
+
+    async fn platform_records_by_subject(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        user_id: &str,
+        limit: u32,
+    ) -> Result<Vec<crate::platform::PlatformRecord>> {
+        let state = self.state.read().await;
+        let mut rows: Vec<_> = state
+            .platform_records
+            .values()
+            .filter(|r| {
+                r.tenant_id == tenant_id
+                    && r.kind == kind
+                    && r.payload["user_id"].as_str() == Some(user_id)
+            })
+            .cloned()
+            .collect();
+        rows.sort_by(|a, b| a.key.cmp(&b.key));
+        rows.truncate(limit as usize);
+        Ok(rows)
+    }
+    async fn platform_records(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        scope: &str,
+        limit: u32,
+    ) -> Result<Vec<crate::platform::PlatformRecord>> {
+        let guard = self.state.read().await;
+        let mut records: Vec<_> = guard
+            .platform_records
+            .values()
+            .filter(|r| r.tenant_id == tenant_id && r.kind == kind && r.scope == scope)
+            .cloned()
+            .collect();
+        records.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.key.cmp(&b.key)));
+        records.truncate(limit as usize);
+        Ok(records)
+    }
+    async fn platform_record(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        key: &str,
+    ) -> Result<Option<crate::platform::PlatformRecord>> {
+        Ok(self
+            .state
+            .read()
+            .await
+            .platform_records
+            .get(&(tenant_id, kind.into(), key.into()))
+            .cloned())
+    }
+    async fn save_platform_record(
+        &self,
+        mut record: crate::platform::PlatformRecord,
+        expected_revision: Option<i64>,
+        notification: Option<crate::platform::NotificationDelivery>,
+    ) -> Result<crate::platform::PlatformRecord> {
+        let mut guard = self.state.write().await;
+        let key = (record.tenant_id, record.kind.clone(), record.key.clone());
+        let existing = guard.platform_records.get(&key);
+        if existing.map(|r| r.revision) != expected_revision
+            || (existing.is_some() && matches!(record.kind.as_str(), "activity" | "security_audit"))
+        {
+            return Err(EngineError::Conflict(
+                "platform record revision changed".into(),
+            ));
+        }
+        record.revision = expected_revision.unwrap_or(0) + 1;
+        record.updated_at = Utc::now();
+        if matches!(
+            record.kind.as_str(),
+            "role" | "schedule" | "share" | "data_scope"
+        ) {
+            let audit = crate::platform::PlatformRecord {
+                tenant_id: record.tenant_id,
+                kind: "security_audit".into(),
+                key: Uuid::new_v4().to_string(),
+                scope: record.kind.clone(),
+                revision: 1,
+                payload: json!({"key":record.key,"before":existing.map(|r|&r.payload),"after":record.payload}),
+                updated_by: record.updated_by.clone(),
+                updated_at: record.updated_at,
+            };
+            guard.platform_records.insert(
+                (audit.tenant_id, audit.kind.clone(), audit.key.clone()),
+                audit,
+            );
+        }
+        guard.platform_records.insert(key, record.clone());
+        if let Some(delivery) = notification {
+            memory_insert_notification(
+                &mut guard,
+                record.tenant_id,
+                delivery.input,
+                delivery.send_email,
+            );
+        }
+        Ok(record)
+    }
+    async fn enqueue_due_schedules(&self, tenant_id: Uuid, limit: u32) -> Result<usize> {
+        let mut guard = self.state.write().await;
+        let now = Utc::now();
+        let mut due = Vec::new();
+        for (key, record) in &guard.platform_records {
+            if record.tenant_id != tenant_id || record.kind != "schedule" {
+                continue;
+            }
+            let schedule: crate::platform::JobSchedule =
+                serde_json::from_value(record.payload.clone())
+                    .map_err(|e| EngineError::Internal(e.to_string()))?;
+            if schedule.enabled && schedule.next_run_at <= now {
+                due.push((key.clone(), schedule));
+            }
+        }
+        due.sort_by_key(|(_, s)| (s.next_run_at, s.id));
+        let mut count = 0;
+        for (key, mut schedule) in due.into_iter().take(limit as usize) {
+            if !crate::platform::allowed_job(&schedule.job_type) || schedule.interval_seconds < 60 {
+                return Err(EngineError::BadRequest("invalid persisted schedule".into()));
+            }
+            let id = Uuid::new_v4();
+            let job = BackgroundJobRecord {
+                tenant_id,
+                id,
+                job_type: schedule.job_type.clone(),
+                payload: schedule.payload.clone(),
+                status: "queued".into(),
+                attempt_count: 0,
+                max_attempts: 3,
+                lease_token: None,
+                lease_until: None,
+                next_attempt_at: now,
+                last_error: None,
+                result: None,
+                created_by: schedule.created_by.clone(),
+                created_at: now,
+                started_at: None,
+                completed_at: None,
+            };
+            schedule.last_job_id = Some(id);
+            schedule.next_run_at =
+                now + chrono::Duration::seconds(i64::from(schedule.interval_seconds));
+            let record = guard
+                .platform_records
+                .get_mut(&key)
+                .ok_or(EngineError::NotFound)?;
+            record.revision += 1;
+            schedule.revision = record.revision;
+            record.payload =
+                serde_json::to_value(schedule).map_err(|e| EngineError::Internal(e.to_string()))?;
+            record.updated_at = now;
+            guard.jobs.insert((tenant_id, id), job);
+            count += 1;
         }
         Ok(count)
     }
@@ -1292,7 +2054,11 @@ impl DocumentStore for MemoryDocumentStore {
             .filter(|j| j.tenant_id == tenant_id)
             .cloned()
             .collect();
-        list.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        list.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         list.truncate(usize::try_from(limit).unwrap_or(50));
         Ok(list)
     }
@@ -1312,6 +2078,9 @@ impl DocumentStore for MemoryDocumentStore {
             status: "queued".into(),
             attempt_count: 0,
             max_attempts: input.max_attempts.clamp(1, 20),
+            lease_token: None,
+            lease_until: None,
+            next_attempt_at: Utc::now(),
             last_error: None,
             result: None,
             created_by: actor_id.to_string(),
@@ -1329,23 +2098,49 @@ impl DocumentStore for MemoryDocumentStore {
         limit: u32,
     ) -> Result<Vec<BackgroundJobRecord>> {
         let mut guard = self.state.write().await;
-        let max = usize::try_from(limit).unwrap_or(20);
-        let mut ids: Vec<(DateTime<Utc>, Uuid)> = guard
+        let now = Utc::now();
+        for job in guard.jobs.values_mut().filter(|j| {
+            j.tenant_id == tenant_id
+                && j.status == "running"
+                && j.lease_until.is_none_or(|t| t <= now)
+        }) {
+            if job.attempt_count >= job.max_attempts {
+                job.status = "failed".into();
+                job.completed_at = Some(now);
+                job.lease_token = None;
+                job.lease_until = None;
+                job.last_error = Some("worker lease expired after final attempt".into());
+            } else {
+                job.status = "queued".into();
+                job.next_attempt_at = now;
+                job.lease_token = None;
+                job.lease_until = None;
+            }
+        }
+        let mut ids: Vec<_> = guard
             .jobs
             .values()
-            .filter(|j| j.tenant_id == tenant_id && j.status == "queued")
-            .map(|j| (j.created_at, j.id))
+            .filter(|j| {
+                j.tenant_id == tenant_id
+                    && j.status == "queued"
+                    && j.next_attempt_at <= now
+                    && j.attempt_count < j.max_attempts
+            })
+            .map(|j| (j.next_attempt_at, j.created_at, j.id))
             .collect();
-        ids.sort_by_key(|a| (a.0, a.1));
-        let now = Utc::now();
+        ids.sort();
         let mut claimed = Vec::new();
-        for (_, id) in ids.into_iter().take(max) {
-            if let Some(j) = guard.jobs.get_mut(&(tenant_id, id)) {
-                j.status = "running".into();
-                j.attempt_count += 1;
-                j.started_at = Some(now);
-                claimed.push(j.clone());
-            }
+        for (_, _, id) in ids.into_iter().take(limit as usize) {
+            let j = guard
+                .jobs
+                .get_mut(&(tenant_id, id))
+                .ok_or(EngineError::NotFound)?;
+            j.status = "running".into();
+            j.attempt_count += 1;
+            j.started_at = Some(now);
+            j.lease_token = Some(Uuid::new_v4());
+            j.lease_until = Some(now + chrono::Duration::seconds(300));
+            claimed.push(j.clone());
         }
         Ok(claimed)
     }
@@ -1354,30 +2149,57 @@ impl DocumentStore for MemoryDocumentStore {
         &self,
         tenant_id: Uuid,
         job_id: Uuid,
+        lease_token: Uuid,
         result: Option<Value>,
         error: Option<&str>,
     ) -> Result<()> {
         let mut guard = self.state.write().await;
-        if let Some(j) = guard.jobs.get_mut(&(tenant_id, job_id)) {
-            match error {
-                None => {
-                    j.status = "completed".into();
-                    j.result = result;
-                    j.last_error = None;
-                    j.completed_at = Some(Utc::now());
-                }
-                Some(err_msg) => {
-                    j.last_error = Some(err_msg.to_string());
-                    if j.attempt_count >= j.max_attempts {
-                        j.status = "failed".into();
-                        j.completed_at = Some(Utc::now());
-                    } else {
-                        j.status = "queued".into();
-                    }
-                }
+        let j = guard
+            .jobs
+            .get_mut(&(tenant_id, job_id))
+            .ok_or(EngineError::NotFound)?;
+        let now = Utc::now();
+        if j.status != "running"
+            || j.lease_token != Some(lease_token)
+            || j.lease_until.is_none_or(|t| t <= now)
+        {
+            return Err(EngineError::Conflict("job lease is stale".into()));
+        }
+        j.lease_token = None;
+        j.lease_until = None;
+        if let Some(err) = error {
+            j.last_error = Some(err.into());
+            if j.attempt_count >= j.max_attempts {
+                j.status = "failed".into();
+                j.completed_at = Some(now);
+            } else {
+                j.status = "queued".into();
+                j.next_attempt_at = now
+                    + chrono::Duration::seconds(
+                        (5_i64 * (1_i64 << j.attempt_count.min(6))).min(300),
+                    );
             }
+        } else {
+            j.status = "completed".into();
+            j.result = result;
+            j.last_error = None;
+            j.completed_at = Some(now);
         }
         Ok(())
+    }
+
+    async fn read_tenant_user(
+        &self,
+        tenant_id: Uuid,
+        user_id: &str,
+    ) -> Result<Option<TenantUserRecord>> {
+        Ok(self
+            .state
+            .read()
+            .await
+            .tenant_users
+            .get(&(tenant_id, user_id.to_string()))
+            .cloned())
     }
 
     async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>> {
@@ -1406,9 +2228,24 @@ impl DocumentStore for MemoryDocumentStore {
             email: input.email,
             roles: input.roles,
             status: input.status,
+            user_type: input.user_type,
             updated_by: actor_id.to_string(),
             updated_at: Utc::now(),
         };
+        let audit_key = Uuid::new_v4().to_string();
+        let audit = crate::platform::PlatformRecord {
+            tenant_id,
+            kind: "security_audit".into(),
+            key: audit_key.clone(),
+            scope: "tenant_user".into(),
+            revision: 1,
+            payload: json!({"key":rec.user_id,"before":guard.tenant_users.get(&(tenant_id,rec.user_id.clone())),"after":rec}),
+            updated_by: actor_id.into(),
+            updated_at: rec.updated_at,
+        };
+        guard
+            .platform_records
+            .insert((tenant_id, "security_audit".into(), audit_key), audit);
         guard
             .tenant_users
             .insert((tenant_id, input.user_id), rec.clone());
@@ -1489,7 +2326,11 @@ impl DocumentStore for MemoryDocumentStore {
             .filter(|s| s.summary.tenant_id == tenant_id)
             .map(|s| s.summary.clone())
             .collect();
-        list.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+        list.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
         list.truncate(usize::try_from(limit).unwrap_or(50));
         Ok(list)
     }
@@ -1565,5 +2406,109 @@ impl DocumentStore for MemoryDocumentStore {
             .filter(|d| d.tenant_id == tenant_id)
             .count();
         Ok(i32::try_from(count).unwrap_or(i32::MAX))
+    }
+}
+#[cfg(test)]
+mod lease_tests {
+    use super::*;
+    #[tokio::test]
+    async fn expired_worker_leases_are_reclaimed_and_stale_completions_rejected() {
+        let store = MemoryDocumentStore::new();
+        let tenant = Uuid::new_v4();
+        let job = store
+            .enqueue_job(
+                tenant,
+                EnqueueJobInput {
+                    job_type: "blobs.reconcile".into(),
+                    payload: json!({}),
+                    max_attempts: 2,
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        let first = store.claim_queued_jobs(tenant, 1).await.unwrap().remove(0);
+        let first_token = first.lease_token.unwrap();
+        assert!(store.claim_queued_jobs(tenant, 1).await.unwrap().is_empty());
+        {
+            let mut state = store.state.write().await;
+            state.jobs.get_mut(&(tenant, job.id)).unwrap().lease_until =
+                Some(Utc::now() - chrono::Duration::seconds(1));
+        }
+        let second = store.claim_queued_jobs(tenant, 1).await.unwrap().remove(0);
+        assert_eq!(second.attempt_count, 2);
+        assert_ne!(second.lease_token, Some(first_token));
+        assert!(matches!(
+            store
+                .finish_job(tenant, job.id, first_token, Some(json!({})), None)
+                .await,
+            Err(EngineError::Conflict(_))
+        ));
+        store
+            .finish_job(
+                tenant,
+                job.id,
+                second.lease_token.unwrap(),
+                Some(json!({"ok":true})),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store.list_jobs(tenant, 10).await.unwrap()[0].status,
+            "completed"
+        );
+    }
+    #[tokio::test]
+    async fn retry_delay_and_final_lease_exhaustion_do_not_strand_running_jobs() {
+        let store = MemoryDocumentStore::new();
+        let tenant = Uuid::new_v4();
+        let job = store
+            .enqueue_job(
+                tenant,
+                EnqueueJobInput {
+                    job_type: "blobs.reconcile".into(),
+                    payload: json!({}),
+                    max_attempts: 2,
+                },
+                "admin",
+            )
+            .await
+            .unwrap();
+        let first = store.claim_queued_jobs(tenant, 1).await.unwrap().remove(0);
+        store
+            .finish_job(
+                tenant,
+                job.id,
+                first.lease_token.unwrap(),
+                None,
+                Some("transient"),
+            )
+            .await
+            .unwrap();
+        let queued = store.list_jobs(tenant, 10).await.unwrap().remove(0);
+        assert_eq!(queued.status, "queued");
+        assert!(queued.next_attempt_at > Utc::now());
+        assert!(store.claim_queued_jobs(tenant, 1).await.unwrap().is_empty());
+        {
+            let mut state = store.state.write().await;
+            state
+                .jobs
+                .get_mut(&(tenant, job.id))
+                .unwrap()
+                .next_attempt_at = Utc::now() - chrono::Duration::seconds(1);
+        }
+        let second = store.claim_queued_jobs(tenant, 1).await.unwrap().remove(0);
+        assert_eq!(second.attempt_count, 2);
+        {
+            let mut state = store.state.write().await;
+            state.jobs.get_mut(&(tenant, job.id)).unwrap().lease_until =
+                Some(Utc::now() - chrono::Duration::seconds(1));
+        }
+        assert!(store.claim_queued_jobs(tenant, 1).await.unwrap().is_empty());
+        let failed = store.list_jobs(tenant, 10).await.unwrap().remove(0);
+        assert_eq!(failed.status, "failed");
+        assert!(failed.completed_at.is_some());
+        assert!(failed.lease_token.is_none());
     }
 }

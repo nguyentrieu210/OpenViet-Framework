@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 const NAVIGATION_EVENT = 'ovf:navigation';
-const RETURN_PATHS = new Set(['/apps', '/app', '/studio', '/account', '/portal', '/setup']);
+const RETURN_PATHS = new Set(['/apps', '/app', '/studio', '/account', '/portal', '/setup', '/website', '/marketplace', '/admin']);
 
 export interface ApplicationLocation {
   pathname: string;

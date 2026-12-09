@@ -1,8 +1,12 @@
 pub mod cors;
+mod document_plugins;
 mod identity;
+mod import_files;
 pub mod mcp;
 pub mod openapi;
+mod platform;
 pub mod rate_limit;
+mod website;
 
 use axum::{
     body::Bytes,
@@ -23,12 +27,12 @@ use ovf_engine::{
     spawn_outbox_worker, AppCatalogStatus, AttachmentRecord, BackgroundJobRecord,
     BackupSnapshotRecord, BackupSnapshotSummary, BlobReconcileReport, BlobStore, CedarAuthorizer,
     CreateBackupInput, CreateNotificationInput, CreateWebhookInput, DispatchSummary,
-    DocTypePermissionRule, DocumentService, EngineError, EnqueueJobInput, Hs256JwtVerifier,
-    InstallAppInput, InstalledAppRecord, JobRunSummary, ListQuery, LocalFsBlobStore,
+    DocTypePermissionRule, DocumentQuery, DocumentService, EngineError, EnqueueJobInput,
+    Hs256JwtVerifier, InstallAppInput, InstalledAppRecord, JobRunSummary, LocalFsBlobStore,
     MemoryBlobStore, MemoryDocumentStore, NotificationRecord, OidcJwksVerifier,
     OutboxDeliveryRecord, PgDocumentStore, Principal, ReportQuery, ReportResult,
     RestoreSnapshotReport, S3BlobConfig, S3BlobStore, SavedReport, SchemaVersionEntry,
-    TenantUserRecord, TokenVerifier, UpsertPermissionInput, UpsertSavedReportInput,
+    SortDirection, TenantUserRecord, TokenVerifier, UpsertPermissionInput, UpsertSavedReportInput,
     UpsertTenantUserInput, WebhookSubscription, DEFAULT_AUDIENCE, DEFAULT_ISSUER,
     MAX_ATTACHMENT_BYTES,
 };
@@ -179,7 +183,12 @@ pub(crate) async fn authenticate(
     runtime: &DocumentRuntime,
     headers: &HeaderMap,
 ) -> Result<Principal, ApiError> {
-    verify_bearer_header(runtime.verifier.as_ref(), headers).await
+    let verified = verify_bearer_header(runtime.verifier.as_ref(), headers).await?;
+    runtime
+        .service
+        .resolve_principal(verified)
+        .await
+        .map_err(ApiError::from)
 }
 
 async fn health(State(state): State<AppState>) -> Json<Value> {
@@ -200,8 +209,27 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
     }))
 }
 
-async fn apps(State(state): State<AppState>) -> Json<Vec<AppManifest>> {
-    Json(state.registry.applications())
+async fn apps(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<AppManifest>>, ApiError> {
+    let mut applications = state.registry.applications();
+    if headers.contains_key(axum::http::header::AUTHORIZATION) {
+        let runtime = require_runtime(&state)?;
+        let actor = authenticate(runtime, &headers).await?;
+        let mut enabled = Vec::new();
+        for app in applications {
+            if runtime
+                .service
+                .application_is_enabled(actor.tenant_id(), &app.id)
+                .await?
+            {
+                enabled.push(app);
+            }
+        }
+        applications = enabled;
+    }
+    Ok(Json(applications))
 }
 
 async fn metadata(State(state): State<AppState>) -> Json<Vec<RegisteredDocType>> {
@@ -408,10 +436,12 @@ async fn delete_permission(
 async fn auth_me(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<Principal>, ApiError> {
+) -> Result<Json<Value>, ApiError> {
     let runtime = require_runtime(&state)?;
     let principal = authenticate(runtime, &headers).await?;
-    Ok(Json(principal))
+    Ok(Json(
+        json!({"tenant_id":principal.tenant_id(),"user_id":principal.user_id(),"roles":principal.role_names(),"capability_roles":principal.capability_role_names(),"user_type":principal.user_type(),"can_access_workbench":principal.can_access_workbench()}),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -419,6 +449,10 @@ struct ListParams {
     status: Option<DocumentState>,
     limit: Option<u32>,
     offset: Option<u32>,
+    q: Option<String>,
+    sort_by: Option<String>,
+    sort_dir: Option<SortDirection>,
+    filters: Option<String>,
 }
 
 async fn list_docs(
@@ -429,9 +463,118 @@ async fn list_docs(
 ) -> Result<Json<ovf_engine::ListResult>, ApiError> {
     let runtime = require_runtime(&state)?;
     let actor = authenticate(runtime, &headers).await?;
-    let query = ListQuery::bounded(params.status, params.limit, params.offset);
-    let result = runtime.service.list(&actor, &app, &doctype, query).await?;
+    let filters = params
+        .filters
+        .as_deref()
+        .map(|text| {
+            serde_json::from_str(text).map_err(|_| {
+                EngineError::BadRequest("filters must be a JSON array of typed predicates".into())
+            })
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let query = DocumentQuery {
+        status: params.status,
+        limit: params.limit,
+        offset: params.offset,
+        q: params.q,
+        sort_by: params.sort_by,
+        sort_dir: params.sort_dir,
+        filters,
+    };
+    let result = runtime
+        .service
+        .query_documents(&actor, &app, &doctype, query)
+        .await?;
     Ok(Json(result))
+}
+
+async fn copy_doc_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+    Json(input): Json<ovf_engine::DeriveDocumentInput>,
+) -> Result<(StatusCode, Json<ovf_engine::DocumentRecord>), ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let key = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            runtime
+                .service
+                .copy_document(&actor, &app, &doctype, id, input, key)
+                .await?,
+        ),
+    ))
+}
+
+async fn amend_doc_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+    Json(input): Json<ovf_engine::DeriveDocumentInput>,
+) -> Result<(StatusCode, Json<ovf_engine::DocumentRecord>), ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let key = headers
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    Ok((
+        StatusCode::CREATED,
+        Json(
+            runtime
+                .service
+                .amend_document(&actor, &app, &doctype, id, input, key)
+                .await?,
+        ),
+    ))
+}
+
+async fn global_search_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(input): Query<ovf_engine::GlobalSearchInput>,
+) -> Result<Json<ovf_engine::GlobalSearchResult>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    Ok(Json(runtime.service.global_search(&actor, input).await?))
+}
+
+async fn preview_import_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype)): Path<(String, String)>,
+    Json(input): Json<ovf_engine::ImportInput>,
+) -> Result<Json<ovf_engine::ImportResult>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    Ok(Json(
+        runtime
+            .service
+            .preview_import(&actor, &app, &doctype, input)
+            .await?,
+    ))
+}
+
+async fn apply_import_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype)): Path<(String, String)>,
+    Json(input): Json<ovf_engine::ImportInput>,
+) -> Result<Json<ovf_engine::ImportResult>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    Ok(Json(
+        runtime
+            .service
+            .apply_import(&actor, &app, &doctype, input)
+            .await?,
+    ))
 }
 
 #[derive(Debug, Deserialize)]
@@ -655,7 +798,15 @@ async fn upload_attachment(
         .and_then(|v| v.to_str().ok());
     let rec = runtime
         .service
-        .upload_attachment(&actor, &app, &doctype, id, filename, content_type, body.to_vec())
+        .upload_attachment(
+            &actor,
+            &app,
+            &doctype,
+            id,
+            filename,
+            content_type,
+            body.to_vec(),
+        )
         .await?;
     Ok((StatusCode::CREATED, Json(rec)))
 }
@@ -735,7 +886,10 @@ async fn dispatch_outbox(
 ) -> Result<Json<DispatchSummary>, ApiError> {
     let runtime = require_runtime(&state)?;
     let actor = authenticate(runtime, &headers).await?;
-    let summary = runtime.service.dispatch_outbox(&actor, params.limit).await?;
+    let summary = runtime
+        .service
+        .dispatch_outbox(&actor, params.limit)
+        .await?;
     Ok(Json(summary))
 }
 
@@ -925,7 +1079,10 @@ async fn run_jobs_handler(
 ) -> Result<Json<JobRunSummary>, ApiError> {
     let runtime = require_runtime(&state)?;
     let actor = authenticate(runtime, &headers).await?;
-    let summary = runtime.service.run_pending_jobs(&actor, params.limit).await?;
+    let summary = runtime
+        .service
+        .run_pending_jobs(&actor, params.limit)
+        .await?;
     Ok(Json(summary))
 }
 
@@ -1050,7 +1207,10 @@ async fn install_or_upgrade_app_handler(
 ) -> Result<Json<InstalledAppRecord>, ApiError> {
     let runtime = require_runtime(&state)?;
     let actor = authenticate(runtime, &headers).await?;
-    let rec = runtime.service.install_or_upgrade_app(&actor, input).await?;
+    let rec = runtime
+        .service
+        .install_or_upgrade_app(&actor, input)
+        .await?;
     Ok(Json(rec))
 }
 
@@ -1091,7 +1251,10 @@ async fn create_backup_handler(
 ) -> Result<(StatusCode, Json<BackupSnapshotSummary>), ApiError> {
     let runtime = require_runtime(&state)?;
     let actor = authenticate(runtime, &headers).await?;
-    let snap = runtime.service.create_backup_snapshot(&actor, input).await?;
+    let snap = runtime
+        .service
+        .create_backup_snapshot(&actor, input)
+        .await?;
     Ok((StatusCode::CREATED, Json(snap)))
 }
 
@@ -1164,8 +1327,8 @@ pub fn build_registry_with_manifests(
     } else {
         let default_dir = PathBuf::from("modules");
         if default_dir.is_dir() {
-            let from_dir =
-                AppRegistry::load_manifests_from_dir(&default_dir).map_err(std::io::Error::other)?;
+            let from_dir = AppRegistry::load_manifests_from_dir(&default_dir)
+                .map_err(std::io::Error::other)?;
             manifests.extend(from_dir);
         }
     }
@@ -1186,6 +1349,9 @@ pub fn build_demo_registry() -> Result<AppRegistry, Box<dyn std::error::Error>> 
 pub fn build_plugin_runtime() -> Result<PluginRuntime, Box<dyn std::error::Error>> {
     let mut rt = PluginRuntime::new()?;
     rt.register(sample_plugin_manifest(), SAMPLE_AUDIT_TAGGER_WAT.as_bytes())?;
+    if let Some(dir) = env_non_empty("OVF_PLUGINS_DIR") {
+        document_plugins::load_packages(&mut rt, std::path::Path::new(&dir))?;
+    }
     Ok(rt)
 }
 
@@ -1276,7 +1442,44 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
                 .put(upsert_tenant_user_handler)
                 .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
-        .route("/api/admin/users/{user_id}", delete(delete_tenant_user_handler))
+        .route(
+            "/api/admin/users/{user_id}",
+            delete(delete_tenant_user_handler),
+        )
+        .route(
+            "/api/admin/roles",
+            get(platform::roles)
+                .post(platform::save_role)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/admin/data-scopes",
+            get(platform::data_scopes)
+                .post(platform::save_data_scope)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/docs/{app}/{doctype}/{id}/shares",
+            get(platform::shares)
+                .post(platform::save_share)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/schedules",
+            get(platform::schedules)
+                .post(platform::save_schedule)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/docs/{app}/{doctype}/{id}/activity",
+            get(platform::activity)
+                .post(platform::add_activity)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/admin/backups/import",
+            post(platform::import_backup).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
         .route(
             "/api/admin/apps",
             get(list_app_catalog_handler)
@@ -1294,14 +1497,44 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
             "/api/admin/backups/{id}",
             get(read_backup_handler).delete(delete_backup_handler),
         )
-        .route("/api/admin/backups/{id}/restore", post(restore_backup_handler))
+        .route(
+            "/api/admin/backups/{id}/restore",
+            post(restore_backup_handler),
+        )
         .route(
             "/api/docs/{app}/{doctype}",
             get(list_docs)
                 .post(create_doc)
                 .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
         )
+        .route("/api/search", get(global_search_handler))
         .route("/api/docs/{app}/{doctype}/lookup", get(lookup_docs))
+        .route("/api/site-content/{kind}", get(website::list_content))
+        .route(
+            "/api/site-content/{kind}/{key}",
+            put(website::save_content).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
+        .route("/api/member-content/{kind}", get(website::member_content))
+        .route("/api/public/{tenant}/pages/{key}", get(website::page))
+        .route(
+            "/api/public/{tenant}/forms/{key}",
+            get(website::form)
+                .post(website::submit)
+                .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/docs/{app}/{doctype}/import/parse",
+            post(import_files::parse_file)
+                .layer(DefaultBodyLimit::max(import_files::IMPORT_FILE_BYTES)),
+        )
+        .route(
+            "/api/docs/{app}/{doctype}/import/preview",
+            post(preview_import_handler).layer(DefaultBodyLimit::max(5 * 1024 * 1024)),
+        )
+        .route(
+            "/api/docs/{app}/{doctype}/import/apply",
+            post(apply_import_handler).layer(DefaultBodyLimit::max(5 * 1024 * 1024)),
+        )
         .route(
             "/api/docs/{app}/{doctype}/{id}",
             get(read_doc)
@@ -1316,12 +1549,23 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
             "/api/docs/{app}/{doctype}/{id}/cancel",
             post(cancel_doc).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
-        .route("/api/docs/{app}/{doctype}/{id}/actions", get(available_actions))
+        .route(
+            "/api/docs/{app}/{doctype}/{id}/actions",
+            get(available_actions),
+        )
         .route(
             "/api/docs/{app}/{doctype}/{id}/workflow",
             post(execute_workflow).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/docs/{app}/{doctype}/{id}/audit", get(audit_doc))
+        .route(
+            "/api/docs/{app}/{doctype}/{id}/copy",
+            post(copy_doc_handler).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/docs/{app}/{doctype}/{id}/amend",
+            post(amend_doc_handler).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
         .route(
             "/api/docs/{app}/{doctype}/{id}/attachments",
             get(list_attachments)
@@ -1378,13 +1622,15 @@ pub fn init_verifier() -> Result<Option<ConfiguredVerifier>, Box<dyn std::error:
     if let Some(jwks_url) = env_non_empty("OVF_OIDC_JWKS_URL") {
         let issuer = env_non_empty("OVF_OIDC_ISSUER")
             .ok_or("OVF_OIDC_ISSUER must be set when OVF_OIDC_JWKS_URL is configured")?;
-        let audience = env_non_empty("OVF_OIDC_AUDIENCE").unwrap_or_else(|| DEFAULT_AUDIENCE.into());
+        let audience =
+            env_non_empty("OVF_OIDC_AUDIENCE").unwrap_or_else(|| DEFAULT_AUDIENCE.into());
         let verifier = Arc::new(OidcJwksVerifier::new(jwks_url, issuer, audience)?);
         return Ok(Some((verifier, "oidc_jwks")));
     }
     if let Some(secret) = env_non_empty("OVF_AUTH_SECRET") {
         let issuer = env_non_empty("OVF_AUTH_ISSUER").unwrap_or_else(|| DEFAULT_ISSUER.into());
-        let audience = env_non_empty("OVF_AUTH_AUDIENCE").unwrap_or_else(|| DEFAULT_AUDIENCE.into());
+        let audience =
+            env_non_empty("OVF_AUTH_AUDIENCE").unwrap_or_else(|| DEFAULT_AUDIENCE.into());
         let verifier = Arc::new(Hs256JwtVerifier::new(
             secret.into_bytes(),
             issuer,
@@ -1465,7 +1711,10 @@ pub fn init_blob_store() -> Result<ConfiguredBlobStore, Box<dyn std::error::Erro
     }
     if let Ok(dir) = env::var("OVF_BLOB_DIR") {
         if !dir.trim().is_empty() {
-            return Ok((Arc::new(LocalFsBlobStore::new(PathBuf::from(dir))), "local_fs"));
+            return Ok((
+                Arc::new(LocalFsBlobStore::new(PathBuf::from(dir))),
+                "local_fs",
+            ));
         }
     }
     Ok((Arc::new(MemoryBlobStore::new()), "memory"))
@@ -1533,6 +1782,10 @@ pub async fn init_document_runtime(
     let allow_hs256 = env::var("OVF_ALLOW_HS256_IN_PROD").as_deref() == Ok("1");
     let doc_authz = Arc::new(CedarAuthorizer::new()?);
     let (blobs, blob_backend) = init_blob_store()?;
+    let mail_sender = ovf_engine::mail::mailer_from_env()?;
+    let validation_hooks = Arc::new(document_plugins::WasmDocumentHooks(Arc::new(
+        build_plugin_runtime()?,
+    )));
 
     if let Some(db_url) = env_non_empty("DATABASE_URL") {
         validate_production_config(&mode, auth_mode, "postgres", blob_backend, allow_hs256)
@@ -1543,7 +1796,10 @@ pub async fn init_document_runtime(
         }
         return Ok(Some(DocumentRuntime {
             service: Arc::new(
-                DocumentService::new(registry, doc_authz, doc_store).with_blobs(blobs),
+                DocumentService::new(registry, doc_authz, doc_store)
+                    .with_blobs(blobs)
+                    .with_validation_hooks(validation_hooks)
+                    .with_mail_sender(mail_sender),
             ),
             verifier,
             backend: "postgres",
@@ -1560,7 +1816,9 @@ pub async fn init_document_runtime(
         return Ok(Some(DocumentRuntime {
             service: Arc::new(
                 DocumentService::new(registry, doc_authz, Arc::new(MemoryDocumentStore::new()))
-                    .with_blobs(blobs),
+                    .with_blobs(blobs)
+                    .with_validation_hooks(validation_hooks)
+                    .with_mail_sender(mail_sender),
             ),
             verifier,
             backend: "memory",
@@ -1570,4 +1828,3 @@ pub async fn init_document_runtime(
 
     Ok(None)
 }
-

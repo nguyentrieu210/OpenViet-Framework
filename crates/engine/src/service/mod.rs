@@ -1,11 +1,26 @@
+mod access;
+mod activity;
 mod admin;
+mod attachment_references;
 mod attachments;
+mod backup;
+mod document_derivation;
 mod documents;
+mod mail_delivery;
+mod schedules;
+mod security;
+pub use document_derivation::DeriveDocumentInput;
+mod data_transfer;
+mod global_search;
+pub use data_transfer::{ImportError, ImportInput, ImportResult, ImportRowResult};
+pub use global_search::{GlobalSearchInput, GlobalSearchItem, GlobalSearchResult};
 mod outbox;
 mod permissions;
 mod platform;
+mod report_execution;
 mod reports;
 mod schema;
+mod website;
 mod workflow;
 
 use crate::authz::CedarAuthorizer;
@@ -22,11 +37,13 @@ use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
 
 pub struct DocumentService {
+    pub(crate) validation_hooks: Option<Arc<dyn crate::hooks::DocumentValidationHooks>>,
     registry: Arc<AppRegistry>,
     authorizer: Arc<CedarAuthorizer>,
     store: Arc<dyn DocumentStore>,
     blobs: Arc<dyn BlobStore>,
     webhook_sender: Arc<dyn WebhookSender>,
+    mail_sender: Arc<dyn crate::mail::MailSender>,
     events_tx: broadcast::Sender<RealtimeEvent>,
     active_tenants: RwLock<BTreeSet<Uuid>>,
     outbox_retry_delay_secs: i32,
@@ -44,11 +61,13 @@ impl DocumentService {
         };
         let (events_tx, _) = broadcast::channel(256);
         Self {
+            validation_hooks: None,
             registry,
             authorizer,
             store,
             blobs: Arc::new(MemoryBlobStore::new()),
             webhook_sender: sender,
+            mail_sender: Arc::new(crate::mail::DisabledMailSender),
             events_tx,
             active_tenants: RwLock::new(BTreeSet::new()),
             outbox_retry_delay_secs: 15,
@@ -57,6 +76,13 @@ impl DocumentService {
 
     pub fn with_outbox_retry_delay_secs(mut self, secs: i32) -> Self {
         self.outbox_retry_delay_secs = secs.max(0);
+        self
+    }
+    pub fn with_validation_hooks(
+        mut self,
+        hooks: Arc<dyn crate::hooks::DocumentValidationHooks>,
+    ) -> Self {
+        self.validation_hooks = Some(hooks);
         self
     }
 
@@ -98,6 +124,11 @@ impl DocumentService {
         });
     }
 
+    pub fn with_mail_sender(mut self, sender: Arc<dyn crate::mail::MailSender>) -> Self {
+        self.mail_sender = sender;
+        self
+    }
+
     pub fn with_blobs(mut self, blobs: Arc<dyn BlobStore>) -> Self {
         self.blobs = blobs;
         self
@@ -108,12 +139,26 @@ impl DocumentService {
         self
     }
 
+    /// Registry apps without a tenant override remain available for backwards compatibility.
+    /// An explicit disabled entry is authoritative for every document operation.
+    pub async fn application_is_enabled(&self, tenant_id: Uuid, app: &str) -> Result<bool> {
+        Ok(!self
+            .store
+            .list_installed_apps(tenant_id)
+            .await?
+            .iter()
+            .any(|entry| entry.app_id == app && !entry.enabled))
+    }
+
     pub(super) async fn resolve_standalone_doctype(
         &self,
         tenant_id: Uuid,
         app: &str,
         doctype: &str,
     ) -> Result<(Option<AppRegistry>, RegisteredDocType)> {
+        if !self.application_is_enabled(tenant_id, app).await? {
+            return Err(EngineError::Denied);
+        }
         let (custom_registry, registered) = if app == CUSTOM_APP_ID {
             let custom_docs = self.store.list_custom_doctypes(tenant_id).await?;
             let reg = self
@@ -128,13 +173,12 @@ impl DocumentService {
                 })?;
             (Some(reg), found)
         } else {
-            let found = self
-                .registry
-                .doctype(app, doctype)
-                .ok_or_else(|| EngineError::DocTypeNotFound {
+            let found = self.registry.doctype(app, doctype).ok_or_else(|| {
+                EngineError::DocTypeNotFound {
                     app: app.into(),
                     doctype: doctype.into(),
-                })?;
+                }
+            })?;
             (None, found)
         };
         if registered.metadata.is_child {
@@ -146,7 +190,10 @@ impl DocumentService {
         Ok((custom_registry, registered))
     }
 
-    pub(super) fn active_registry<'a>(&'a self, custom: &'a Option<AppRegistry>) -> &'a AppRegistry {
+    pub(super) fn active_registry<'a>(
+        &'a self,
+        custom: &'a Option<AppRegistry>,
+    ) -> &'a AppRegistry {
         custom.as_ref().unwrap_or(&self.registry)
     }
 }

@@ -11,7 +11,18 @@ fn field_schema(field: &ovf_core::Field) -> Value {
         schema.insert("description".into(), Value::String(desc.clone()));
     }
     match field.field_type {
-        FieldType::Text | FieldType::Textarea | FieldType::Link => {
+        FieldType::Text
+        | FieldType::Textarea
+        | FieldType::Link
+        | FieldType::RichText
+        | FieldType::Email
+        | FieldType::Url
+        | FieldType::Phone
+        | FieldType::Color
+        | FieldType::Attach
+        | FieldType::Image
+        | FieldType::Time
+        | FieldType::Datetime => {
             schema.insert("type".into(), Value::String("string".into()));
         }
         FieldType::Integer => {
@@ -35,6 +46,15 @@ fn field_schema(field: &ovf_core::Field) -> Value {
                 "enum".into(),
                 Value::Array(field.options.iter().cloned().map(Value::String).collect()),
             );
+        }
+        FieldType::Json => {
+            schema.insert("type".into(), json!(["object", "array"]));
+        }
+        FieldType::Geolocation => {
+            schema.insert("type".into(), json!("object"));
+            schema.insert("properties".into(), json!({"lat":{"type":"number","minimum":-90,"maximum":90},"lon":{"type":"number","minimum":-180,"maximum":180}}));
+            schema.insert("required".into(), json!(["lat", "lon"]));
+            schema.insert("additionalProperties".into(), json!(false));
         }
         FieldType::Table => {
             schema.insert("type".into(), Value::String("array".into()));

@@ -1,8 +1,6 @@
-use crate::DocumentState;
+use crate::{DocumentState, FieldCondition};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-
-const KNOWN_ROLES: &[&str] = &["viewer", "editor", "approver", "admin"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorkflowStateSpec {
@@ -28,6 +26,8 @@ pub struct WorkflowTransitionSpec {
     pub enforce_required_role: bool,
     #[serde(default)]
     pub require_comment: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<FieldCondition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -37,6 +37,15 @@ pub struct WorkflowSpec {
     pub routing_rule: Option<String>,
     pub states: Vec<WorkflowStateSpec>,
     pub transitions: Vec<WorkflowTransitionSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routing_rules: Vec<WorkflowRoutingRule>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkflowRoutingRule {
+    #[serde(default)]
+    pub conditions: Vec<FieldCondition>,
+    pub required_role: String,
 }
 
 fn valid_ident(value: &str) -> bool {
@@ -59,6 +68,26 @@ impl WorkflowSpec {
         if let Some(rule) = &self.routing_rule {
             if rule.trim().is_empty() || rule.len() > 100 {
                 return Err("invalid workflow routing_rule".into());
+            }
+        }
+        if self.routing_rule.is_some() && !self.routing_rules.is_empty() {
+            return Err("choose either a registered routing_rule or typed routing_rules".into());
+        }
+        if self.routing_rules.len() > 50 {
+            return Err("at most 50 routing rules are allowed".into());
+        }
+        for (index, rule) in self.routing_rules.iter().enumerate() {
+            if rule.required_role.is_empty()
+                || rule.required_role.len() > 64
+                || !rule
+                    .required_role
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+            {
+                return Err("invalid routing required_role".into());
+            }
+            if rule.conditions.is_empty() && index + 1 != self.routing_rules.len() {
+                return Err("unconditional routing fallback must be the last rule".into());
             }
         }
 
@@ -134,7 +163,12 @@ impl WorkflowSpec {
                 ));
             }
             for role in &tr.allowed_roles {
-                if !KNOWN_ROLES.contains(&role.as_str()) {
+                if role.is_empty()
+                    || role.len() > 64
+                    || !role.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'
+                    })
+                {
                     return Err(format!(
                         "unknown role '{role}' in workflow transition {}",
                         tr.action
@@ -154,7 +188,11 @@ impl WorkflowSpec {
         self.states.iter().find(|s| s.name == name)
     }
 
-    pub fn find_transition(&self, from_state: &str, action: &str) -> Option<&WorkflowTransitionSpec> {
+    pub fn find_transition(
+        &self,
+        from_state: &str,
+        action: &str,
+    ) -> Option<&WorkflowTransitionSpec> {
         self.transitions
             .iter()
             .find(|t| t.from_state == from_state && t.action == action)
