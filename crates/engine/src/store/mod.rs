@@ -128,7 +128,22 @@ pub struct CreateBackupSnapshotParams {
 }
 
 #[async_trait]
-pub trait DocumentStore: Send + Sync {
+pub trait DocumentStore:
+    Send
+    + Sync
+    + crate::archives::ArchiveStore
+    + crate::organizations::OrganizationStore
+    + crate::data_operations::DataOperationStore
+{
+    async fn marketplace_entitlements(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<crate::marketplace::Entitlement>>;
+    async fn apply_marketplace_billing_event(
+        &self,
+        event: crate::marketplace::BillingEvent,
+    ) -> Result<bool>;
+
     async fn list_site_content(
         &self,
         tenant_id: Uuid,

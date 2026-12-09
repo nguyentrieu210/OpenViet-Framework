@@ -1,10 +1,15 @@
+mod archives;
 pub mod cors;
+mod data_operations;
 mod document_plugins;
 mod identity;
 mod import_files;
+mod marketplace;
 pub mod mcp;
 pub mod openapi;
+mod organizations;
 mod platform;
+mod print_pdf;
 pub mod rate_limit;
 mod website;
 
@@ -183,10 +188,18 @@ pub(crate) async fn authenticate(
     runtime: &DocumentRuntime,
     headers: &HeaderMap,
 ) -> Result<Principal, ApiError> {
-    let verified = verify_bearer_header(runtime.verifier.as_ref(), headers).await?;
+    let token = organizations::bearer(headers)?;
+    if token.starts_with(ovf_engine::organizations::SESSION_PREFIX) {
+        return runtime
+            .service
+            .resolve_organization_session_for_issuer(token, runtime.verifier.expected_issuer())
+            .await
+            .map_err(ApiError::from);
+    }
+    let identity = runtime.verifier.verify_identity(token).await?;
     runtime
         .service
-        .resolve_principal(verified)
+        .resolve_identity_tenant(&identity)
         .await
         .map_err(ApiError::from)
 }
@@ -1304,7 +1317,27 @@ async fn run_plugin_validate(
     Json(payload): Json<Value>,
 ) -> Result<Json<ovf_plugins::PluginExecutionReport>, ApiError> {
     let runtime = require_runtime(&state)?;
-    let _actor = authenticate(runtime, &headers).await?;
+    let actor = authenticate(runtime, &headers).await?;
+    for package in runtime
+        .service
+        .marketplace
+        .packages
+        .values()
+        .filter_map(|versions| versions.last())
+    {
+        if package
+            .payload
+            .plugins
+            .iter()
+            .any(|plugin| plugin.manifest["id"].as_str() == Some(id.as_str()))
+            && !runtime
+                .service
+                .application_is_enabled(actor.tenant_id(), &package.payload.app.id)
+                .await?
+        {
+            return Err(ovf_engine::EngineError::Denied.into());
+        }
+    }
     let plugins = state.plugins.clone();
     let report = tokio::task::spawn_blocking(move || plugins.run_validate_hook(&id, &payload))
         .await
@@ -1333,6 +1366,12 @@ pub fn build_registry_with_manifests(
         }
     }
 
+    manifests.extend(
+        marketplace::configured_catalog()?
+            .packages
+            .values()
+            .filter_map(|versions| versions.last().map(|package| package.payload.app.clone())),
+    );
     let mut registry = AppRegistry::default();
     registry
         .register_all(manifests)
@@ -1352,6 +1391,18 @@ pub fn build_plugin_runtime() -> Result<PluginRuntime, Box<dyn std::error::Error
     if let Some(dir) = env_non_empty("OVF_PLUGINS_DIR") {
         document_plugins::load_packages(&mut rt, std::path::Path::new(&dir))?;
     }
+    use base64::Engine as _;
+    for package in marketplace::configured_catalog()?
+        .packages
+        .values()
+        .filter_map(|versions| versions.last())
+    {
+        for plugin in &package.payload.plugins {
+            let manifest: PluginManifest = serde_json::from_value(plugin.manifest.clone())?;
+            let wasm = base64::engine::general_purpose::STANDARD.decode(&plugin.wasm_base64)?;
+            rt.register(manifest, &wasm)?;
+        }
+    }
     Ok(rt)
 }
 
@@ -1365,6 +1416,8 @@ pub fn build_router_with_rate_limit(state: AppState, max_per_minute: u32) -> Rou
 
 fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) -> Router {
     Router::new()
+        .merge(archives::routes())
+        .merge(data_operations::routes())
         .route("/api/health", get(health))
         .route("/api/openapi.json", get(openapi_spec))
         .route("/api/apps", get(apps))
@@ -1399,6 +1452,42 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
         .route("/api/permissions/{id}", delete(delete_permission))
         .route("/api/auth/config", get(auth_config))
         .route("/api/auth/me", get(auth_me))
+        .route("/api/identity", get(organizations::me))
+        .route(
+            "/api/organizations",
+            get(organizations::list)
+                .post(organizations::create)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/organizations/{tenant}/session",
+            post(organizations::switch),
+        )
+        .route(
+            "/api/organization/invitations",
+            get(organizations::invitations)
+                .post(organizations::invite)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/organization/invitations/{id}",
+            delete(organizations::revoke_invitation),
+        )
+        .route(
+            "/api/invitations/accept",
+            post(organizations::accept).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/organization/members",
+            get(organizations::members)
+                .put(organizations::update_member)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/organization/members/{user}",
+            delete(organizations::revoke_member),
+        )
+        .route("/api/auth/session/logout", post(organizations::logout))
         .route("/api/admin/blobs/reconcile", post(reconcile_blobs))
         .route(
             "/api/reports",
@@ -1487,6 +1576,28 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
                 .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/admin/apps/{app_id}", delete(uninstall_app_handler))
+        .route("/api/marketplace/catalog", get(marketplace::catalog))
+        .route(
+            "/api/marketplace/packages/{app}/{version}",
+            get(marketplace::package_download),
+        )
+        .route("/api/marketplace/status", get(marketplace::status))
+        .route(
+            "/api/marketplace/install",
+            post(marketplace::install).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/marketplace/billing/checkout",
+            post(marketplace::checkout).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/marketplace/billing/portal",
+            post(marketplace::billing_portal).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/marketplace/billing/webhook",
+            post(marketplace::webhook).layer(DefaultBodyLimit::max(512 * 1024)),
+        )
         .route(
             "/api/admin/backups",
             get(list_backups_handler)
@@ -1516,6 +1627,13 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
         )
         .route("/api/member-content/{kind}", get(website::member_content))
         .route("/api/public/{tenant}/pages/{key}", get(website::page))
+        .route("/api/public/{tenant}/site", get(website::site_context))
+        .route("/api/public/{tenant}/blog", get(website::blog_index))
+        .route("/api/public/{tenant}/blog/{key}", get(website::blog_post))
+        .route(
+            "/api/docs/{app}/{doctype}/{id}/print.pdf",
+            post(print_pdf::document_pdf).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
         .route(
             "/api/public/{tenant}/forms/{key}",
             get(website::form)
@@ -1624,7 +1742,12 @@ pub fn init_verifier() -> Result<Option<ConfiguredVerifier>, Box<dyn std::error:
             .ok_or("OVF_OIDC_ISSUER must be set when OVF_OIDC_JWKS_URL is configured")?;
         let audience =
             env_non_empty("OVF_OIDC_AUDIENCE").unwrap_or_else(|| DEFAULT_AUDIENCE.into());
-        let verifier = Arc::new(OidcJwksVerifier::new(jwks_url, issuer, audience)?);
+        let mut verifier = OidcJwksVerifier::new(jwks_url, issuer, audience)?;
+        if let Some(endpoint) = env_non_empty("OVF_OIDC_USERINFO_URL") {
+            verifier = verifier
+                .with_userinfo_endpoint(endpoint, runtime_mode_from_env() == "development")?;
+        }
+        let verifier = Arc::new(verifier);
         return Ok(Some((verifier, "oidc_jwks")));
     }
     if let Some(secret) = env_non_empty("OVF_AUTH_SECRET") {
@@ -1720,6 +1843,26 @@ pub fn init_blob_store() -> Result<ConfiguredBlobStore, Box<dyn std::error::Erro
     Ok((Arc::new(MemoryBlobStore::new()), "memory"))
 }
 
+pub fn maybe_spawn_data_operation_worker(
+    service: Arc<DocumentService>,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+) -> Option<tokio::task::JoinHandle<()>> {
+    if env::var("OVF_OUTBOX_WORKER").as_deref() != Ok("1") {
+        return None;
+    }
+    let tenants = env::var("OVF_OUTBOX_TENANTS")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|id| Uuid::parse_str(id.trim()).ok())
+        .collect();
+    Some(ovf_engine::worker::spawn_data_operation_worker(
+        service,
+        Duration::from_secs(1),
+        tenants,
+        shutdown,
+    ))
+}
+
 pub fn maybe_spawn_outbox_worker(
     service: Arc<DocumentService>,
     shutdown_rx: tokio::sync::watch::Receiver<bool>,
@@ -1797,9 +1940,16 @@ pub async fn init_document_runtime(
         return Ok(Some(DocumentRuntime {
             service: Arc::new(
                 DocumentService::new(registry, doc_authz, doc_store)
+                    .with_data_operation_limits(
+                        ovf_engine::data_operations::DataOperationLimits::from_env()?,
+                    )
                     .with_blobs(blobs)
                     .with_validation_hooks(validation_hooks)
-                    .with_mail_sender(mail_sender),
+                    .with_mail_sender(mail_sender)
+                    .with_marketplace(
+                        marketplace::configured_catalog()?,
+                        marketplace::configured_billing()?,
+                    ),
             ),
             verifier,
             backend: "postgres",
@@ -1816,9 +1966,16 @@ pub async fn init_document_runtime(
         return Ok(Some(DocumentRuntime {
             service: Arc::new(
                 DocumentService::new(registry, doc_authz, Arc::new(MemoryDocumentStore::new()))
+                    .with_data_operation_limits(
+                        ovf_engine::data_operations::DataOperationLimits::from_env()?,
+                    )
                     .with_blobs(blobs)
                     .with_validation_hooks(validation_hooks)
-                    .with_mail_sender(mail_sender),
+                    .with_mail_sender(mail_sender)
+                    .with_marketplace(
+                        marketplace::configured_catalog()?,
+                        marketplace::configured_billing()?,
+                    ),
             ),
             verifier,
             backend: "memory",

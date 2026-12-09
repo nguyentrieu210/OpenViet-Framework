@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Alert, Button } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
-import { displayValue, responseJson } from "../dataQuery";
+import { displayValue, responseJson, downloadBlob } from "../dataQuery";
 import type {
   DocumentRecord,
   FieldMetadata,
@@ -142,6 +142,20 @@ export function DocumentPrintPreview({
       setBusy(false);
     }
   }
+  async function downloadServerPdf() {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const response = await fetch(`/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/${record.id}/print.pdf`, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + authToken, "Content-Type": "application/json" },
+        body: JSON.stringify({ format_key: templateKey || undefined, expected_version: record.version,
+          fields: selected, title, page_size: size, landscape, letterhead: heading, footer }),
+      });
+      if (!response.ok) { await responseJson(response); return; }
+      downloadBlob(await response.blob(), (record.doc_no || doc.name + "-" + record.id) + ".pdf");
+      setNotice("Đã tải PDF được tạo trên máy chủ từ bản ghi được phép đọc.");
+    } catch (error) { setError(String(error)); } finally { setBusy(false); }
+  }
   const visible = fields.filter((f) => selected.includes(f.name));
   return createPortal(
     <div className="ovf-print-host">
@@ -271,8 +285,9 @@ export function DocumentPrintPreview({
               </Button>
             </div>
           )}
+          <Button type="primary" loading={busy} disabled={!visible.length}
+            onClick={() => void downloadServerPdf()}>Tải PDF từ máy chủ</Button>
           <Button
-            type="primary"
             disabled={!visible.length}
             onClick={() => window.print()}
           >

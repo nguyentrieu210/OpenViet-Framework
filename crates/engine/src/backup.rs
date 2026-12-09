@@ -35,6 +35,14 @@ pub(crate) const TABLES: &[(&str, &[&str])] = &[
 ];
 
 pub(crate) fn validate_rows(tenant_id: Uuid, rows: &Value) -> Result<()> {
+    validate_rows_with_limits(tenant_id, rows, true)
+}
+
+pub(crate) fn validate_rows_with_limits(
+    tenant_id: Uuid,
+    rows: &Value,
+    bounded: bool,
+) -> Result<()> {
     let tables = rows
         .as_object()
         .ok_or_else(|| EngineError::BadRequest("invalid backup table payload".into()))?;
@@ -54,7 +62,7 @@ pub(crate) fn validate_rows(tenant_id: Uuid, rows: &Value) -> Result<()> {
             .and_then(Value::as_array)
             .ok_or_else(|| EngineError::BadRequest(format!("missing backup table {table}")))?;
         total = total.saturating_add(values.len());
-        if total > MAX_BACKUP_ROWS {
+        if bounded && total > MAX_BACKUP_ROWS {
             return Err(EngineError::BadRequest(
                 "tenant backup exceeds row limit; use infrastructure backup".into(),
             ));
@@ -81,7 +89,7 @@ pub(crate) fn validate_rows(tenant_id: Uuid, rows: &Value) -> Result<()> {
             }
         }
     }
-    if rows.to_string().len() > MAX_BACKUP_BYTES {
+    if bounded && rows.to_string().len() > MAX_BACKUP_BYTES {
         return Err(EngineError::BadRequest(
             "tenant backup exceeds 64 MiB; use infrastructure backup".into(),
         ));

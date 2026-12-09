@@ -233,7 +233,9 @@ impl DocumentService {
                 installed: rec.is_some(),
                 installed_version,
                 upgrade_available,
-                enabled: rec.map(|r| r.enabled).unwrap_or(true),
+                enabled: self
+                    .application_is_enabled(actor.tenant_id(), &manifest.id)
+                    .await?,
                 settings: rec.map(|r| r.settings.clone()).unwrap_or_else(|| json!({})),
                 upgraded_at: rec.map(|r| r.upgraded_at),
             });
@@ -269,6 +271,10 @@ impl DocumentService {
             ));
         }
         let enabled = input.enabled.unwrap_or(true);
+        if enabled {
+            self.authorize_package_install(actor, app_id, &input.settings)
+                .await?;
+        }
         let version_str = manifest.version.to_string();
         self.store
             .upsert_installed_app(

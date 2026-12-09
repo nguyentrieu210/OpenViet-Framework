@@ -14,14 +14,14 @@ use serde_json::{Map, Value};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-struct Metric {
-    field: Option<QueryField>,
-    op: String,
-    alias: String,
+pub(super) struct Metric {
+    pub(super) field: Option<QueryField>,
+    pub(super) op: String,
+    pub(super) alias: String,
 }
 
 #[derive(Default, Clone)]
-struct Accumulator {
+pub(super) struct Accumulator {
     count: u64,
     numbers: u64,
     sum: BigDecimal,
@@ -30,7 +30,37 @@ struct Accumulator {
 }
 
 impl Accumulator {
-    fn add(&mut self, metric: &Metric, value: Option<Value>) -> Result<()> {
+    pub(super) fn snapshot(&self) -> Value {
+        serde_json::json!({"count":self.count,"numbers":self.numbers,"sum":self.sum.to_plain_string(),
+            "min":self.min.as_ref().map(BigDecimal::to_plain_string),"max":self.max.as_ref().map(BigDecimal::to_plain_string)})
+    }
+    pub(super) fn restore(value: &Value) -> Result<Self> {
+        let required = |name: &str| {
+            value
+                .get(name)
+                .and_then(Value::as_u64)
+                .ok_or_else(|| EngineError::Internal("invalid aggregate checkpoint".into()))
+        };
+        let decimal = |name: &str| {
+            value
+                .get(name)
+                .filter(|v| !v.is_null())
+                .map(|v| {
+                    value_as_decimal(v)
+                        .ok_or_else(|| EngineError::Internal("invalid decimal checkpoint".into()))
+                })
+                .transpose()
+        };
+        Ok(Self {
+            count: required("count")?,
+            numbers: required("numbers")?,
+            sum: decimal("sum")?
+                .ok_or_else(|| EngineError::Internal("missing aggregate sum".into()))?,
+            min: decimal("min")?,
+            max: decimal("max")?,
+        })
+    }
+    pub(super) fn add(&mut self, metric: &Metric, value: Option<Value>) -> Result<()> {
         if value.as_ref().is_none_or(|v| !v.is_null()) {
             self.count += 1;
         }
@@ -61,7 +91,7 @@ impl Accumulator {
         Ok(())
     }
 
-    fn result(&self, metric: &Metric) -> Result<Value> {
+    pub(super) fn result(&self, metric: &Metric) -> Result<Value> {
         if metric.op == "count" {
             return Ok(Value::Number(self.count.into()));
         }
@@ -123,7 +153,7 @@ fn rounded_average(sum: &BigDecimal, count: u64) -> Result<BigDecimal> {
     Ok(BigDecimal::new(quotient, 18))
 }
 
-fn resolve_metrics(
+pub(super) fn resolve_metrics(
     doc: &DocType,
     hidden: &BTreeSet<String>,
     query: &ReportQuery,

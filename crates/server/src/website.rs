@@ -1,6 +1,6 @@
 use crate::{authenticate, require_runtime, ApiError, AppState};
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     Json,
 };
@@ -121,4 +121,44 @@ pub(crate) async fn submit(
             .submit_web_form(tenant, &key, actor.as_ref(), input)
             .await?,
     ))
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct BlogQuery {
+    tag: Option<String>,
+    q: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
+pub(crate) async fn site_context(
+    State(state): State<AppState>,
+    Path(tenant): Path<Uuid>,
+) -> Result<Json<Value>, ApiError> {
+    let rt = require_runtime(&state)?;
+    Ok(Json(rt.service.public_site_context(tenant).await?))
+}
+pub(crate) async fn blog_index(
+    State(state): State<AppState>,
+    Path(tenant): Path<Uuid>,
+    Query(query): Query<BlogQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let rt = require_runtime(&state)?;
+    Ok(Json(
+        rt.service
+            .public_blog_posts(
+                tenant,
+                query.tag.as_deref(),
+                query.q.as_deref(),
+                query.offset.unwrap_or(0),
+                query.limit.unwrap_or(12),
+            )
+            .await?,
+    ))
+}
+pub(crate) async fn blog_post(
+    State(state): State<AppState>,
+    Path((tenant, key)): Path<(Uuid, String)>,
+) -> Result<Json<PublicContent>, ApiError> {
+    let rt = require_runtime(&state)?;
+    Ok(Json(rt.service.public_blog_post(tenant, &key).await?))
 }

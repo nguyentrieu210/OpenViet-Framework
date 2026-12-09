@@ -1,3 +1,9 @@
+#[path = "memory_archives.rs"]
+mod archives;
+#[path = "data_memory.rs"]
+mod data_operations;
+#[path = "memory_organizations.rs"]
+mod organizations;
 use super::{
     state_to_str, CreateAttachmentParams, CreateBackupSnapshotParams, CreateDocumentParams,
     CreateWebhookParams, DocumentStore, RecordDeliveryParams, TransitionDocumentParams,
@@ -22,6 +28,14 @@ use uuid::Uuid;
 /// Tenant-isolated in-memory store for automated unit/integration tests and ephemeral local testing.
 #[derive(Default, Clone)]
 struct MemoryState {
+    organization_memberships:
+        BTreeMap<(String, Uuid), crate::organizations::OrganizationMembership>,
+    organization_creations: BTreeMap<(String, String), crate::organizations::OrganizationCreation>,
+    organization_invitations: BTreeMap<String, crate::organizations::OrganizationInvitation>,
+    organization_sessions: BTreeMap<String, crate::organizations::OrganizationSession>,
+    marketplace_entitlements: BTreeMap<(Uuid, String), crate::marketplace::Entitlement>,
+    marketplace_billing_events: BTreeMap<(Uuid, String), String>,
+
     site_content: BTreeMap<(Uuid, String, String), crate::website::SiteContent>,
     site_content_history: Vec<crate::website::SiteContentHistory>,
     docs: BTreeMap<(Uuid, Uuid), DocumentRecord>,
@@ -98,6 +112,14 @@ fn memory_insert_notification(
 }
 
 fn memory_backup_rows(state: &MemoryState, tenant_id: Uuid) -> Result<Value> {
+    memory_backup_rows_with_limits(state, tenant_id, true)
+}
+
+fn memory_backup_rows_with_limits(
+    state: &MemoryState,
+    tenant_id: Uuid,
+    bounded: bool,
+) -> Result<Value> {
     let mut tables = serde_json::Map::new();
     macro_rules! records {
         ($name:literal,$source:expr) => {{
@@ -160,17 +182,257 @@ fn memory_backup_rows(state: &MemoryState, tenant_id: Uuid) -> Result<Value> {
     tables.insert("document_unique".into(),Value::Array(state.uniques.iter().filter(|((tid,_,_,_,_),_)|*tid==tenant_id)
         .map(|((_,app,doctype,field,value),doc_id)|json!({"tenant_id":tenant_id,"app":app,"doctype":doctype,"field_name":field,"field_value":value,"document_id":doc_id})).collect()));
     let rows = Value::Object(tables);
-    crate::backup::validate_rows(tenant_id, &rows)?;
+    crate::backup::validate_rows_with_limits(tenant_id, &rows, bounded)?;
     Ok(rows)
 }
 
 #[derive(Default)]
 pub struct MemoryDocumentStore {
+    data_state: RwLock<data_operations::DataMemoryState>,
     state: RwLock<MemoryState>,
+    archives: RwLock<archives::MemoryArchives>,
     blob_locks: tokio::sync::Mutex<BTreeMap<Uuid, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl MemoryDocumentStore {
+    async fn restore_memory_backup(
+        &self,
+        tenant_id: Uuid,
+        rows: &Value,
+        validate_only: bool,
+        bounded: bool,
+    ) -> Result<()> {
+        crate::backup::validate_rows_with_limits(tenant_id, rows, bounded)?;
+        let mut guard = self.state.write().await;
+        let current = memory_backup_rows_with_limits(&guard, tenant_id, bounded)?;
+        let mut merged = serde_json::Map::new();
+        for (table, keys) in crate::backup::TABLES {
+            let key = |row: &Value| {
+                serde_json::to_string(&keys.iter().map(|k| &row[*k]).collect::<Vec<_>>())
+                    .map_err(|e| EngineError::BadRequest(e.to_string()))
+            };
+            let mut entries = std::collections::BTreeMap::new();
+            for row in current[*table]
+                .as_array()
+                .ok_or_else(|| EngineError::BadRequest("invalid current backup".into()))?
+            {
+                entries.insert(key(row)?, row.clone());
+            }
+            for row in rows[*table]
+                .as_array()
+                .ok_or_else(|| EngineError::BadRequest("invalid backup array".into()))?
+            {
+                let k = key(row)?;
+                if entries.get(&k).is_some_and(|old| old != row) {
+                    return Err(EngineError::Conflict(format!(
+                        "restore would overwrite changed records in {table}"
+                    )));
+                }
+                entries.insert(k, row.clone());
+            }
+            merged.insert(
+                (*table).into(),
+                Value::Array(entries.into_values().collect()),
+            );
+        }
+        let rows = Value::Object(merged);
+        let parse = |name: &str| -> Result<Vec<Value>> {
+            rows[name]
+                .as_array()
+                .cloned()
+                .ok_or_else(|| EngineError::BadRequest("invalid restore table".into()))
+        };
+        let mut next = guard.clone();
+        macro_rules! restore_map {
+            ($table:literal,$field:ident,$ty:ty,$key:expr) => {{
+                for value in parse($table)? {
+                    let record: $ty = serde_json::from_value(value)
+                        .map_err(|e| EngineError::BadRequest(e.to_string()))?;
+                    let key = ($key)(&record);
+                    next.$field.insert(key, record);
+                }
+            }};
+        }
+        restore_map!("document", docs, DocumentRecord, |r: &DocumentRecord| (
+            r.tenant_id,
+            r.id
+        ));
+        restore_map!(
+            "attachment",
+            attachments,
+            AttachmentRecord,
+            |r: &AttachmentRecord| (r.tenant_id, r.id)
+        );
+        restore_map!(
+            "webhook_subscription",
+            webhooks,
+            WebhookSubscription,
+            |r: &WebhookSubscription| (r.tenant_id, r.id)
+        );
+        restore_map!(
+            "doctype_permission",
+            permissions,
+            DocTypePermissionRule,
+            |r: &DocTypePermissionRule| (r.tenant_id, r.id)
+        );
+        restore_map!(
+            "saved_report",
+            saved_reports,
+            SavedReport,
+            |r: &SavedReport| (r.tenant_id, r.id)
+        );
+        restore_map!(
+            "notification",
+            notifications,
+            NotificationRecord,
+            |r: &NotificationRecord| (r.tenant_id, r.id)
+        );
+        restore_map!(
+            "background_job",
+            jobs,
+            BackgroundJobRecord,
+            |r: &BackgroundJobRecord| (r.tenant_id, r.id)
+        );
+        restore_map!(
+            "tenant_user",
+            tenant_users,
+            TenantUserRecord,
+            |r: &TenantUserRecord| (r.tenant_id, r.user_id.clone())
+        );
+        restore_map!(
+            "installed_app",
+            installed_apps,
+            InstalledAppRecord,
+            |r: &InstalledAppRecord| (r.tenant_id, r.app_id.clone())
+        );
+        restore_map!(
+            "platform_record",
+            platform_records,
+            crate::platform::PlatformRecord,
+            |r: &crate::platform::PlatformRecord| (r.tenant_id, r.kind.clone(), r.key.clone())
+        );
+        restore_map!(
+            "site_content",
+            site_content,
+            crate::website::SiteContent,
+            |r: &crate::website::SiteContent| (r.tenant_id, r.kind.clone(), r.key.clone())
+        );
+        next.site_content_history
+            .retain(|r| r.tenant_id != tenant_id);
+        for value in parse("site_content_history")? {
+            next.site_content_history.push(
+                serde_json::from_value(value)
+                    .map_err(|e| EngineError::BadRequest(e.to_string()))?,
+            );
+        }
+        next.audits.retain(|(tid, _), _| *tid != tenant_id);
+        for v in parse("document_audit")? {
+            let r: AuditEntry =
+                serde_json::from_value(v).map_err(|e| EngineError::BadRequest(e.to_string()))?;
+            if !next.docs.contains_key(&(tenant_id, r.document_id)) {
+                return Err(EngineError::BadRequest("audit document missing".into()));
+            }
+            next.audits
+                .entry((tenant_id, r.document_id))
+                .or_default()
+                .push(r);
+        }
+        next.custom_doctype_history
+            .retain(|(tid, _), _| *tid != tenant_id);
+        for v in parse("custom_doctype_history")? {
+            let r: SchemaVersionEntry =
+                serde_json::from_value(v).map_err(|e| EngineError::BadRequest(e.to_string()))?;
+            next.custom_doctype_history
+                .entry((tenant_id, r.name.clone()))
+                .or_default()
+                .push(r);
+        }
+        next.outbox.retain(|r| r.tenant_id != tenant_id);
+        for v in parse("document_outbox")? {
+            next.outbox.push(
+                serde_json::from_value(v).map_err(|e| EngineError::BadRequest(e.to_string()))?,
+            );
+        }
+        next.deliveries.retain(|r| r.tenant_id != tenant_id);
+        for v in parse("outbox_delivery")? {
+            next.deliveries.push(
+                serde_json::from_value(v).map_err(|e| EngineError::BadRequest(e.to_string()))?,
+            );
+        }
+        let text = |v: &Value, k: &str| -> Result<String> {
+            v[k].as_str()
+                .map(str::to_string)
+                .ok_or_else(|| EngineError::BadRequest(format!("invalid backup field {k}")))
+        };
+        for v in parse("custom_doctype")? {
+            let doc: DocType = serde_json::from_value(v["definition"].clone())
+                .map_err(|e| EngineError::BadRequest(e.to_string()))?;
+            if doc.name != text(&v, "name")? {
+                return Err(EngineError::BadRequest("DocType identity mismatch".into()));
+            }
+            next.custom_doctypes
+                .insert((tenant_id, doc.name.clone()), doc);
+        }
+        for v in parse("naming_counter")? {
+            next.counters.insert(
+                (tenant_id, text(&v, "series_key")?),
+                v["current_value"]
+                    .as_i64()
+                    .filter(|n| *n >= 0)
+                    .ok_or_else(|| EngineError::BadRequest("invalid naming counter".into()))?,
+            );
+        }
+        for v in parse("document_unique")? {
+            let id = Uuid::parse_str(&text(&v, "document_id")?)
+                .map_err(|e| EngineError::BadRequest(e.to_string()))?;
+            if !next.docs.contains_key(&(tenant_id, id)) {
+                return Err(EngineError::BadRequest(
+                    "unique reservation document missing".into(),
+                ));
+            }
+            next.uniques.insert(
+                (
+                    tenant_id,
+                    text(&v, "app")?,
+                    text(&v, "doctype")?,
+                    text(&v, "field_name")?,
+                    text(&v, "field_value")?,
+                ),
+                id,
+            );
+        }
+        for r in next.docs.values().filter(|r| r.tenant_id == tenant_id) {
+            if let Some(key) = &r.idempotency_key {
+                let key = (tenant_id, r.app.clone(), r.doctype.clone(), key.clone());
+                if next.idempotency.get(&key).is_some_and(|id| *id != r.id) {
+                    return Err(EngineError::Conflict(
+                        "idempotency collision during restore".into(),
+                    ));
+                }
+                next.idempotency.insert(key, r.id);
+            }
+        }
+        for a in next
+            .attachments
+            .values()
+            .filter(|a| a.tenant_id == tenant_id)
+        {
+            if !next
+                .docs
+                .get(&(tenant_id, a.document_id))
+                .is_some_and(|d| d.app == a.app && d.doctype == a.doctype)
+            {
+                return Err(EngineError::BadRequest(
+                    "attachment document missing".into(),
+                ));
+            }
+        }
+        if !validate_only {
+            *guard = next;
+        }
+        Ok(())
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -188,6 +450,52 @@ impl MemoryDocumentStore {
 
 #[async_trait]
 impl DocumentStore for MemoryDocumentStore {
+    async fn marketplace_entitlements(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<crate::marketplace::Entitlement>> {
+        Ok(self
+            .state
+            .read()
+            .await
+            .marketplace_entitlements
+            .values()
+            .filter(|row| row.tenant_id == tenant_id)
+            .cloned()
+            .collect())
+    }
+    async fn apply_marketplace_billing_event(
+        &self,
+        event: crate::marketplace::BillingEvent,
+    ) -> Result<bool> {
+        let mut state = self.state.write().await;
+        let tenant = event.entitlement.tenant_id;
+        let event_key = (tenant, event.event_id.clone());
+        if let Some(hash) = state.marketplace_billing_events.get(&event_key) {
+            return if hash == &event.payload_sha256 {
+                Ok(false)
+            } else {
+                Err(EngineError::Conflict(
+                    "billing event identity reused with changed payload".into(),
+                ))
+            };
+        }
+        let key = (tenant, event.entitlement.app_id.clone());
+        let apply = state
+            .marketplace_entitlements
+            .get(&key)
+            .is_none_or(|old| old.accepts(&event.entitlement));
+        state
+            .marketplace_billing_events
+            .insert(event_key, event.payload_sha256);
+        if apply {
+            state
+                .marketplace_entitlements
+                .insert(key, event.entitlement);
+        }
+        Ok(apply)
+    }
+
     async fn list_site_content(
         &self,
         tenant_id: Uuid,
@@ -1655,235 +1963,8 @@ impl DocumentStore for MemoryDocumentStore {
         rows: &Value,
         validate_only: bool,
     ) -> Result<()> {
-        crate::backup::validate_rows(tenant_id, rows)?;
-        let mut guard = self.state.write().await;
-        let current = memory_backup_rows(&guard, tenant_id)?;
-        let mut merged = serde_json::Map::new();
-        for (table, keys) in crate::backup::TABLES {
-            let key = |row: &Value| {
-                serde_json::to_string(&keys.iter().map(|k| &row[*k]).collect::<Vec<_>>())
-                    .map_err(|e| EngineError::BadRequest(e.to_string()))
-            };
-            let mut entries = std::collections::BTreeMap::new();
-            for row in current[*table]
-                .as_array()
-                .ok_or_else(|| EngineError::BadRequest("invalid current backup".into()))?
-            {
-                entries.insert(key(row)?, row.clone());
-            }
-            for row in rows[*table]
-                .as_array()
-                .ok_or_else(|| EngineError::BadRequest("invalid backup array".into()))?
-            {
-                let k = key(row)?;
-                if entries.get(&k).is_some_and(|old| old != row) {
-                    return Err(EngineError::Conflict(format!(
-                        "restore would overwrite changed records in {table}"
-                    )));
-                }
-                entries.insert(k, row.clone());
-            }
-            merged.insert(
-                (*table).into(),
-                Value::Array(entries.into_values().collect()),
-            );
-        }
-        let rows = Value::Object(merged);
-        let parse = |name: &str| -> Result<Vec<Value>> {
-            rows[name]
-                .as_array()
-                .cloned()
-                .ok_or_else(|| EngineError::BadRequest("invalid restore table".into()))
-        };
-        let mut next = guard.clone();
-        macro_rules! restore_map {
-            ($table:literal,$field:ident,$ty:ty,$key:expr) => {{
-                for value in parse($table)? {
-                    let record: $ty = serde_json::from_value(value)
-                        .map_err(|e| EngineError::BadRequest(e.to_string()))?;
-                    let key = ($key)(&record);
-                    next.$field.insert(key, record);
-                }
-            }};
-        }
-        restore_map!("document", docs, DocumentRecord, |r: &DocumentRecord| (
-            r.tenant_id,
-            r.id
-        ));
-        restore_map!(
-            "attachment",
-            attachments,
-            AttachmentRecord,
-            |r: &AttachmentRecord| (r.tenant_id, r.id)
-        );
-        restore_map!(
-            "webhook_subscription",
-            webhooks,
-            WebhookSubscription,
-            |r: &WebhookSubscription| (r.tenant_id, r.id)
-        );
-        restore_map!(
-            "doctype_permission",
-            permissions,
-            DocTypePermissionRule,
-            |r: &DocTypePermissionRule| (r.tenant_id, r.id)
-        );
-        restore_map!(
-            "saved_report",
-            saved_reports,
-            SavedReport,
-            |r: &SavedReport| (r.tenant_id, r.id)
-        );
-        restore_map!(
-            "notification",
-            notifications,
-            NotificationRecord,
-            |r: &NotificationRecord| (r.tenant_id, r.id)
-        );
-        restore_map!(
-            "background_job",
-            jobs,
-            BackgroundJobRecord,
-            |r: &BackgroundJobRecord| (r.tenant_id, r.id)
-        );
-        restore_map!(
-            "tenant_user",
-            tenant_users,
-            TenantUserRecord,
-            |r: &TenantUserRecord| (r.tenant_id, r.user_id.clone())
-        );
-        restore_map!(
-            "installed_app",
-            installed_apps,
-            InstalledAppRecord,
-            |r: &InstalledAppRecord| (r.tenant_id, r.app_id.clone())
-        );
-        restore_map!(
-            "platform_record",
-            platform_records,
-            crate::platform::PlatformRecord,
-            |r: &crate::platform::PlatformRecord| (r.tenant_id, r.kind.clone(), r.key.clone())
-        );
-        restore_map!(
-            "site_content",
-            site_content,
-            crate::website::SiteContent,
-            |r: &crate::website::SiteContent| (r.tenant_id, r.kind.clone(), r.key.clone())
-        );
-        next.site_content_history
-            .retain(|r| r.tenant_id != tenant_id);
-        for value in parse("site_content_history")? {
-            next.site_content_history.push(
-                serde_json::from_value(value)
-                    .map_err(|e| EngineError::BadRequest(e.to_string()))?,
-            );
-        }
-        next.audits.retain(|(tid, _), _| *tid != tenant_id);
-        for v in parse("document_audit")? {
-            let r: AuditEntry =
-                serde_json::from_value(v).map_err(|e| EngineError::BadRequest(e.to_string()))?;
-            if !next.docs.contains_key(&(tenant_id, r.document_id)) {
-                return Err(EngineError::BadRequest("audit document missing".into()));
-            }
-            next.audits
-                .entry((tenant_id, r.document_id))
-                .or_default()
-                .push(r);
-        }
-        next.custom_doctype_history
-            .retain(|(tid, _), _| *tid != tenant_id);
-        for v in parse("custom_doctype_history")? {
-            let r: SchemaVersionEntry =
-                serde_json::from_value(v).map_err(|e| EngineError::BadRequest(e.to_string()))?;
-            next.custom_doctype_history
-                .entry((tenant_id, r.name.clone()))
-                .or_default()
-                .push(r);
-        }
-        next.outbox.retain(|r| r.tenant_id != tenant_id);
-        for v in parse("document_outbox")? {
-            next.outbox.push(
-                serde_json::from_value(v).map_err(|e| EngineError::BadRequest(e.to_string()))?,
-            );
-        }
-        next.deliveries.retain(|r| r.tenant_id != tenant_id);
-        for v in parse("outbox_delivery")? {
-            next.deliveries.push(
-                serde_json::from_value(v).map_err(|e| EngineError::BadRequest(e.to_string()))?,
-            );
-        }
-        let text = |v: &Value, k: &str| -> Result<String> {
-            v[k].as_str()
-                .map(str::to_string)
-                .ok_or_else(|| EngineError::BadRequest(format!("invalid backup field {k}")))
-        };
-        for v in parse("custom_doctype")? {
-            let doc: DocType = serde_json::from_value(v["definition"].clone())
-                .map_err(|e| EngineError::BadRequest(e.to_string()))?;
-            if doc.name != text(&v, "name")? {
-                return Err(EngineError::BadRequest("DocType identity mismatch".into()));
-            }
-            next.custom_doctypes
-                .insert((tenant_id, doc.name.clone()), doc);
-        }
-        for v in parse("naming_counter")? {
-            next.counters.insert(
-                (tenant_id, text(&v, "series_key")?),
-                v["current_value"]
-                    .as_i64()
-                    .filter(|n| *n >= 0)
-                    .ok_or_else(|| EngineError::BadRequest("invalid naming counter".into()))?,
-            );
-        }
-        for v in parse("document_unique")? {
-            let id = Uuid::parse_str(&text(&v, "document_id")?)
-                .map_err(|e| EngineError::BadRequest(e.to_string()))?;
-            if !next.docs.contains_key(&(tenant_id, id)) {
-                return Err(EngineError::BadRequest(
-                    "unique reservation document missing".into(),
-                ));
-            }
-            next.uniques.insert(
-                (
-                    tenant_id,
-                    text(&v, "app")?,
-                    text(&v, "doctype")?,
-                    text(&v, "field_name")?,
-                    text(&v, "field_value")?,
-                ),
-                id,
-            );
-        }
-        for r in next.docs.values().filter(|r| r.tenant_id == tenant_id) {
-            if let Some(key) = &r.idempotency_key {
-                let key = (tenant_id, r.app.clone(), r.doctype.clone(), key.clone());
-                if next.idempotency.get(&key).is_some_and(|id| *id != r.id) {
-                    return Err(EngineError::Conflict(
-                        "idempotency collision during restore".into(),
-                    ));
-                }
-                next.idempotency.insert(key, r.id);
-            }
-        }
-        for a in next
-            .attachments
-            .values()
-            .filter(|a| a.tenant_id == tenant_id)
-        {
-            if !next
-                .docs
-                .get(&(tenant_id, a.document_id))
-                .is_some_and(|d| d.app == a.app && d.doctype == a.doctype)
-            {
-                return Err(EngineError::BadRequest(
-                    "attachment document missing".into(),
-                ));
-            }
-        }
-        if !validate_only {
-            *guard = next;
-        }
-        Ok(())
+        self.restore_memory_backup(tenant_id, rows, validate_only, true)
+            .await
     }
 
     async fn platform_records_by_subject(
@@ -1947,6 +2028,14 @@ impl DocumentStore for MemoryDocumentStore {
         notification: Option<crate::platform::NotificationDelivery>,
     ) -> Result<crate::platform::PlatformRecord> {
         let mut guard = self.state.write().await;
+        if record.kind == "role"
+            && guard
+                .tenant_users
+                .contains_key(&(record.tenant_id, record.updated_by.clone()))
+            && !organizations::directory_admin(&guard, record.tenant_id, &record.updated_by)
+        {
+            return Err(EngineError::Denied);
+        }
         let key = (record.tenant_id, record.kind.clone(), record.key.clone());
         let existing = guard.platform_records.get(&key);
         if existing.map(|r| r.revision) != expected_revision
@@ -2008,6 +2097,25 @@ impl DocumentStore for MemoryDocumentStore {
         for (key, mut schedule) in due.into_iter().take(limit as usize) {
             if !crate::platform::allowed_job(&schedule.job_type) || schedule.interval_seconds < 60 {
                 return Err(EngineError::BadRequest("invalid persisted schedule".into()));
+            }
+            if !organizations::directory_admin(&guard, tenant_id, &schedule.created_by) {
+                schedule.enabled = false;
+                let record = guard
+                    .platform_records
+                    .get_mut(&key)
+                    .ok_or(EngineError::NotFound)?;
+                record.revision += 1;
+                schedule.revision = record.revision;
+                record.payload = serde_json::to_value(&schedule)
+                    .map_err(|e| EngineError::Internal(e.to_string()))?;
+                record.updated_at = now;
+                let audit_key = Uuid::new_v4().to_string();
+                guard.platform_records.insert((tenant_id,"security_audit".into(),audit_key.clone()),crate::platform::PlatformRecord{
+                    tenant_id,kind:"security_audit".into(),key:audit_key,scope:"schedule".into(),revision:1,
+                    payload:json!({"action":"schedule.disabled","reason":"creator_authority_unavailable","schedule_id":schedule.id,"created_by":schedule.created_by}),
+                    updated_by:"system:scheduler".into(),updated_at:now,
+                });
+                continue;
             }
             let id = Uuid::new_v4();
             let job = BackgroundJobRecord {
@@ -2221,6 +2329,29 @@ impl DocumentStore for MemoryDocumentStore {
         actor_id: &str,
     ) -> Result<TenantUserRecord> {
         let mut guard = self.state.write().await;
+        // Serialize role changes with organization grants; stale administrators
+        // cannot demote each other after the first transaction removes authority.
+        if (guard
+            .tenant_users
+            .contains_key(&(tenant_id, actor_id.into()))
+            || guard
+                .organization_memberships
+                .values()
+                .any(|m| m.tenant_id == tenant_id && m.user_id == actor_id))
+            && !organizations::directory_admin(&guard, tenant_id, actor_id)
+        {
+            return Err(EngineError::Denied);
+        }
+        if input.status == "active" {
+            if let Some(member) = guard
+                .organization_memberships
+                .values_mut()
+                .find(|m| m.tenant_id == tenant_id && m.user_id == input.user_id)
+            {
+                member.status = "active".into();
+                member.updated_at = Utc::now();
+            }
+        }
         let rec = TenantUserRecord {
             tenant_id,
             user_id: input.user_id.clone(),

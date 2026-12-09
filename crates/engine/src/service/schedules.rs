@@ -78,6 +78,7 @@ impl DocumentService {
             .map(|r| serde_json::from_value(r.payload))
             .transpose()
             .map_err(|e| EngineError::Internal(e.to_string()))?;
+        let actor = self.ensure_background_creator(actor).await?;
         let schedule = JobSchedule {
             id,
             name: input.name,

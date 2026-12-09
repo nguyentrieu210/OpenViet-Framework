@@ -1,12 +1,19 @@
 mod access;
 mod activity;
 mod admin;
+mod archives;
 mod attachment_references;
 mod attachments;
 mod backup;
+mod data_operation_execution;
+mod data_operation_xlsx;
+mod data_operations;
+mod data_scheduled_report;
 mod document_derivation;
 mod documents;
+mod job_authority;
 mod mail_delivery;
+mod organizations;
 mod schedules;
 mod security;
 pub use document_derivation::DeriveDocumentInput;
@@ -14,6 +21,8 @@ mod data_transfer;
 mod global_search;
 pub use data_transfer::{ImportError, ImportInput, ImportResult, ImportRowResult};
 pub use global_search::{GlobalSearchInput, GlobalSearchItem, GlobalSearchResult};
+mod experience;
+mod marketplace;
 mod outbox;
 mod permissions;
 mod platform;
@@ -37,6 +46,10 @@ use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
 
 pub struct DocumentService {
+    pub marketplace: Arc<crate::marketplace::MarketplaceCatalog>,
+    pub billing: Option<Arc<crate::billing::StripeBilling>>,
+    data_limits: crate::data_operations::DataOperationLimits,
+    data_worker_lock: tokio::sync::Mutex<()>,
     pub(crate) validation_hooks: Option<Arc<dyn crate::hooks::DocumentValidationHooks>>,
     registry: Arc<AppRegistry>,
     authorizer: Arc<CedarAuthorizer>,
@@ -47,6 +60,7 @@ pub struct DocumentService {
     events_tx: broadcast::Sender<RealtimeEvent>,
     active_tenants: RwLock<BTreeSet<Uuid>>,
     outbox_retry_delay_secs: i32,
+    archive_jobs_lock: tokio::sync::Mutex<()>,
 }
 
 impl DocumentService {
@@ -61,6 +75,10 @@ impl DocumentService {
         };
         let (events_tx, _) = broadcast::channel(256);
         Self {
+            marketplace: Arc::new(crate::marketplace::MarketplaceCatalog::default()),
+            billing: None,
+            data_limits: crate::data_operations::DataOperationLimits::default(),
+            data_worker_lock: tokio::sync::Mutex::new(()),
             validation_hooks: None,
             registry,
             authorizer,
@@ -71,7 +89,16 @@ impl DocumentService {
             events_tx,
             active_tenants: RwLock::new(BTreeSet::new()),
             outbox_retry_delay_secs: 15,
+            archive_jobs_lock: tokio::sync::Mutex::new(()),
         }
+    }
+
+    pub fn with_data_operation_limits(
+        mut self,
+        limits: crate::data_operations::DataOperationLimits,
+    ) -> Self {
+        self.data_limits = limits;
+        self
     }
 
     pub fn with_outbox_retry_delay_secs(mut self, secs: i32) -> Self {
@@ -129,6 +156,16 @@ impl DocumentService {
         self
     }
 
+    pub fn with_marketplace(
+        mut self,
+        catalog: Arc<crate::marketplace::MarketplaceCatalog>,
+        billing: Option<Arc<crate::billing::StripeBilling>>,
+    ) -> Self {
+        self.marketplace = catalog;
+        self.billing = billing;
+        self
+    }
+
     pub fn with_blobs(mut self, blobs: Arc<dyn BlobStore>) -> Self {
         self.blobs = blobs;
         self
@@ -142,12 +179,26 @@ impl DocumentService {
     /// Registry apps without a tenant override remain available for backwards compatibility.
     /// An explicit disabled entry is authoritative for every document operation.
     pub async fn application_is_enabled(&self, tenant_id: Uuid, app: &str) -> Result<bool> {
-        Ok(!self
-            .store
-            .list_installed_apps(tenant_id)
-            .await?
-            .iter()
-            .any(|entry| entry.app_id == app && !entry.enabled))
+        let installed = self.store.list_installed_apps(tenant_id).await?;
+        let entry = installed.iter().find(|entry| entry.app_id == app);
+        if let Some(package) = self.marketplace.current(app) {
+            let Some(entry) = entry else {
+                return Ok(false);
+            };
+            if !entry.enabled
+                || entry.installed_version != package.payload.app.version.to_string()
+                || entry.settings["marketplace_digest"].as_str() != Some(package.digest.as_str())
+            {
+                return Ok(false);
+            }
+            if package.payload.requires_subscription
+                && !self.package_entitlement_active(tenant_id, app).await?
+            {
+                return Ok(false);
+            }
+            return Ok(true);
+        }
+        Ok(entry.is_none_or(|entry| entry.enabled))
     }
 
     pub(super) async fn resolve_standalone_doctype(

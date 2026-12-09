@@ -185,9 +185,26 @@ impl Principal {
     }
 }
 
+include!("auth_identity.rs");
+include!("auth_userinfo.rs");
+#[cfg(test)]
+#[path = "auth_userinfo_tests.rs"]
+mod userinfo_tests;
+
 #[async_trait]
 pub trait TokenVerifier: Send + Sync {
+    /// Production verifiers bind existing organization sessions to the configured issuer.
+    fn expected_issuer(&self) -> Option<&str> {
+        None
+    }
     async fn verify_bearer(&self, token: &str) -> Result<Principal>;
+    /// Verifies the same access-token signature/issuer/audience/time constraints,
+    /// while permitting a verified identity that has not joined a tenant yet.
+    async fn verify_identity(&self, token: &str) -> Result<VerifiedIdentity>;
+    /// Profile enrichment is opt-in for identity UI/invitations, never the data path.
+    async fn verify_identity_profile(&self, token: &str) -> Result<VerifiedIdentity> {
+        self.verify_identity(token).await
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -199,7 +216,7 @@ struct JwtHeader {
     kid: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 enum AudienceClaim {
     Single(String),
@@ -215,11 +232,17 @@ impl AudienceClaim {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct JwtClaims {
     iss: String,
     aud: AudienceClaim,
     sub: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    email_verified: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tenant_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -239,7 +262,7 @@ struct JwtClaims {
 }
 
 /// Rauthy maps administrator-managed custom attributes under `custom`.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct CustomIdentityClaims {
     #[serde(default)]
     tenant_id: Option<String>,
@@ -386,6 +409,9 @@ impl Hs256JwtVerifier {
             iss: self.issuer.clone(),
             aud: AudienceClaim::Single(self.audience.clone()),
             sub: principal.user_id().to_string(),
+            email: None,
+            email_verified: None,
+            name: None,
             tenant_id: Some(principal.tenant_id().to_string()),
             custom: None,
             token_type: None,
@@ -420,9 +446,8 @@ impl Hs256JwtVerifier {
     }
 }
 
-#[async_trait]
-impl TokenVerifier for Hs256JwtVerifier {
-    async fn verify_bearer(&self, token: &str) -> Result<Principal> {
+impl Hs256JwtVerifier {
+    async fn verified_claims(&self, token: &str) -> Result<JwtClaims> {
         let mut parts = token.split('.');
         let (Some(header_b64), Some(claims_b64), Some(sig_b64), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -458,7 +483,30 @@ impl TokenVerifier for Hs256JwtVerifier {
         let claims: JwtClaims = serde_json::from_slice(&claims_bytes)
             .map_err(|_| EngineError::Unauthorized("invalid JWT claims".into()))?;
 
-        validate_claims(claims, &self.issuer, &self.audience, ClaimMode::Development)
+        Ok(claims)
+    }
+}
+
+#[async_trait]
+impl TokenVerifier for Hs256JwtVerifier {
+    fn expected_issuer(&self) -> Option<&str> {
+        Some(&self.issuer)
+    }
+    async fn verify_bearer(&self, token: &str) -> Result<Principal> {
+        validate_claims(
+            self.verified_claims(token).await?,
+            &self.issuer,
+            &self.audience,
+            ClaimMode::Development,
+        )
+    }
+    async fn verify_identity(&self, token: &str) -> Result<VerifiedIdentity> {
+        validate_identity_claims(
+            self.verified_claims(token).await?,
+            &self.issuer,
+            &self.audience,
+            ClaimMode::Development,
+        )
     }
 }
 
@@ -537,6 +585,7 @@ fn parse_jwks(raw_json: &str) -> Result<CachedJwks> {
 #[derive(Clone)]
 pub struct OidcJwksVerifier {
     jwks_url: Option<String>,
+    userinfo_url: Option<String>,
     issuer: String,
     audience: String,
     client: reqwest::Client,
@@ -564,6 +613,7 @@ impl OidcJwksVerifier {
             .map_err(|e| EngineError::Internal(e.to_string()))?;
         Ok(Self {
             jwks_url: Some(jwks_url),
+            userinfo_url: None,
             issuer: issuer.into(),
             audience: audience.into(),
             client,
@@ -588,6 +638,7 @@ impl OidcJwksVerifier {
             .map_err(|e| EngineError::Internal(e.to_string()))?;
         Ok(Self {
             jwks_url: None,
+            userinfo_url: None,
             issuer: issuer.into(),
             audience: audience.into(),
             client,
@@ -665,9 +716,8 @@ impl OidcJwksVerifier {
     }
 }
 
-#[async_trait]
-impl TokenVerifier for OidcJwksVerifier {
-    async fn verify_bearer(&self, token: &str) -> Result<Principal> {
+impl OidcJwksVerifier {
+    async fn verified_claims(&self, token: &str) -> Result<JwtClaims> {
         let mut parts = token.split('.');
         let (Some(header_b64), Some(claims_b64), Some(sig_b64), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -712,7 +762,34 @@ impl TokenVerifier for OidcJwksVerifier {
         let claims: JwtClaims = serde_json::from_slice(&claims_bytes)
             .map_err(|_| EngineError::Unauthorized("invalid JWT claims".into()))?;
 
-        validate_claims(claims, &self.issuer, &self.audience, ClaimMode::Oidc)
+        Ok(claims)
+    }
+}
+
+#[async_trait]
+impl TokenVerifier for OidcJwksVerifier {
+    fn expected_issuer(&self) -> Option<&str> {
+        Some(&self.issuer)
+    }
+    async fn verify_bearer(&self, token: &str) -> Result<Principal> {
+        validate_claims(
+            self.verified_claims(token).await?,
+            &self.issuer,
+            &self.audience,
+            ClaimMode::Oidc,
+        )
+    }
+    async fn verify_identity(&self, token: &str) -> Result<VerifiedIdentity> {
+        validate_identity_claims(
+            self.verified_claims(token).await?,
+            &self.issuer,
+            &self.audience,
+            ClaimMode::Oidc,
+        )
+    }
+    async fn verify_identity_profile(&self, token: &str) -> Result<VerifiedIdentity> {
+        let identity = self.verify_identity(token).await?;
+        self.load_userinfo(identity, token).await
     }
 }
 
@@ -879,6 +956,39 @@ mod tests {
 
         let mut no_tenant = claims.clone();
         no_tenant.as_object_mut().unwrap().remove("custom");
+        let mut verified_email = no_tenant.clone();
+        verified_email["email"] = json!("verified@example.test");
+        verified_email["email_verified"] = json!(true);
+        let identity = verifier
+            .verify_identity(&sign(&verified_email))
+            .await
+            .unwrap();
+        assert!(identity.legacy_principal().is_none());
+        assert!(identity.email_verified());
+        assert_eq!(identity.subject(), "new-user");
+        assert_eq!(identity.email(), Some("verified@example.test"));
+        verified_email["email_verified"] = json!("true");
+        assert!(verifier
+            .verify_identity(&sign(&verified_email))
+            .await
+            .is_err());
+        verified_email["email_verified"] = json!(false);
+        assert!(!verifier
+            .verify_identity(&sign(&verified_email))
+            .await
+            .unwrap()
+            .email_verified());
+        verified_email["typ"] = json!("Id");
+        assert!(verifier
+            .verify_identity(&sign(&verified_email))
+            .await
+            .is_err());
+        verified_email["typ"] = json!("Bearer");
+        verified_email["aud"] = json!("another-client");
+        assert!(verifier
+            .verify_identity(&sign(&verified_email))
+            .await
+            .is_err());
         let mut no_roles = claims.clone();
         no_roles["roles"] = json!(["rauthy_admin"]);
         // An explicit unrelated role must not fall back to a more privileged group.

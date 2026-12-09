@@ -24,6 +24,9 @@ sha2 = "0.10"
 rsa = { version = "0.9", features = ["sha2"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 base64 = "0.22"
+csv-core = "0.1.13"
+calamine = { version = "0.40", features = ["chrono"] }
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
 subtle = "2"
 url = "2"
 lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "webpki-roots"] }

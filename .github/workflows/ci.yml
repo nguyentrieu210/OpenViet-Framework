@@ -21,6 +21,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Install independent PDF validation tool
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Workspace tests (incl. multi-tenant concurrency & load)
         run: cargo test --workspace -- --nocapture
 
@@ -120,6 +122,8 @@ jobs:
         run: corepack enable
       - name: Install web dependencies & build
         run: corepack pnpm install --frozen-lockfile && corepack pnpm build
+      - name: Provision signed Marketplace QA package
+        run: node e2e/provision-marketplace-fixture.mjs "$RUNNER_TEMP/ovf-marketplace" >> "$GITHUB_ENV"
       - name: Build ovf-server and ovf-cli
         run: cargo build -p ovf-server --bin ovf-server && cargo build -p ovf-engine --bin ovf-cli
       - name: Install Playwright Chromium
@@ -132,6 +136,7 @@ jobs:
         env:
           OVF_ENV: development
           OVF_DEV_MEMORY_STORE: "1"
+          OVF_OUTBOX_WORKER: "1"
           OVF_AUTH_SECRET: "e2e-test-secret-0123456789abcdef0123456789"
           OVF_BIND_ADDR: "127.0.0.1:8080"
           NODE_PATH: "/tmp/pw-runner/node_modules"

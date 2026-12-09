@@ -51,15 +51,39 @@ pub(crate) fn public_auth_config(
         .filter(|name| !name.is_empty() && name.chars().count() <= 80)
         .unwrap_or_else(|| "OpenViet ID".into());
     let scopes = env("OVF_OIDC_SCOPES").unwrap_or_else(|| "openid profile email".into());
+    let google_provider_id = if oidc_pkce_enabled {
+        env("OVF_OIDC_GOOGLE_PROVIDER_ID").filter(|id| {
+            !id.is_empty()
+                && id.len() <= 128
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+    } else {
+        None
+    };
+    let profile_lookup_configured =
+        oidc_pkce_enabled && public_url(env("OVF_OIDC_USERINFO_URL"), development).is_some();
+    let diagnostics = json!([
+        {"code":"oidc_access_verifier","ready":auth_mode=="oidc_jwks","message":"API verifies RS256 access tokens with configured issuer and audience."},
+        {"code":"browser_pkce","ready":oidc_pkce_enabled,"message":"Public browser client and authorization/token endpoints are configured."},
+        {"code":"verified_profile","ready":profile_lookup_configured,"message":"Optional server userinfo lookup is configured; otherwise verified profile claims must be present in the access token."},
+        {"code":"registration_link","ready":service_url("OVF_OIDC_REGISTRATION_URL").is_some(),"message":"Registration URL is configured. Email delivery must be verified separately at the identity provider."},
+        {"code":"google_button","ready":google_provider_id.is_some(),"message":"An upstream provider ID is configured for the Google button. Provider credentials and callback must be configured in Rauthy."}
+    ]);
 
     json!({
         "auth_mode": auth_mode,
         "oidc_pkce_enabled": oidc_pkce_enabled,
+        "organizations_enabled": matches!(auth_mode, "oidc_jwks" | "hs256_dev"),
         "issuer": issuer,
         "client_id": client_id,
         "authorize_url": authorize_url,
         "token_url": token_url,
         "scopes": scopes,
+        "google_provider_id": google_provider_id,
+        "profile_lookup_configured": profile_lookup_configured,
+        "diagnostics": diagnostics,
         "provider_name": provider_name,
         "registration_url": service_url("OVF_OIDC_REGISTRATION_URL"),
         "password_reset_url": service_url("OVF_OIDC_PASSWORD_RESET_URL"),

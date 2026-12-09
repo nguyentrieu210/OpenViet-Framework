@@ -1,3 +1,4 @@
+import { openDataOperations } from "../dataOperations";
 import React, {
   useCallback,
   useEffect,
@@ -128,7 +129,12 @@ export function ReportBuilderPanel() {
       );
       if (requestId === requestRef.current) setResult(data);
     } catch (e) {
-      if (requestId === requestRef.current) setError(String(e));
+      if (requestId === requestRef.current) {
+        if (/report exceeds|100000 records|32 MiB/i.test(String(e))) {
+          setNotice("Báo cáo vượt phạm vi xử lý nhanh; đã chuyển sang tác vụ chạy nền.");
+          openDataOperations({ kind: "report", app: next.app, doctype: next.doctype, query: next, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
+        } else setError(String(e));
+      }
     } finally {
       if (requestId === requestRef.current) setLoading(false);
     }
@@ -154,7 +160,9 @@ export function ReportBuilderPanel() {
         query.app + "_" + query.doctype + "_complete.csv",
       );
     } catch (e) {
-      setError(String(e));
+      if (/report exceeds|100000 records|32 MiB/i.test(String(e))) {
+        openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
+      } else setError(String(e));
     } finally {
       setExporting(false);
     }
@@ -261,6 +269,8 @@ export function ReportBuilderPanel() {
           >
             Xuất CSV đầy đủ
           </Button>
+          <Button disabled={!canUse || loading} onClick={() => openDataOperations({ kind: "report", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id })}>Chạy báo cáo nền</Button>
+          <Button disabled={!canUse || exporting} onClick={() => openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id })}>Xuất CSV lớn</Button>
         </div>
       </div>
       {!canUse && (

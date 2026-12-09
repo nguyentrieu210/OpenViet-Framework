@@ -11,11 +11,23 @@ impl DocumentService {
     /// A stored directory entry is authoritative on every authenticated request.
     /// A missing entry retains administrator-managed IdP grants for bootstrap.
     pub async fn resolve_principal(&self, verified: Principal) -> Result<Principal> {
+        let membership = self
+            .store
+            .organization_membership_for_user(verified.tenant_id(), verified.user_id())
+            .await?;
+        if membership.as_ref().is_some_and(|m| m.status != "active") {
+            return Err(EngineError::Denied);
+        }
         let Some(user) = self
             .store
             .read_tenant_user(verified.tenant_id(), verified.user_id())
             .await?
         else {
+            // A directory-managed membership can never fall back to old JWT grants,
+            // including after directory deletion or a tenant data restore.
+            if membership.is_some() {
+                return Err(EngineError::Denied);
+            }
             if verified.capability_role_names().is_empty() {
                 return Err(EngineError::IdentityAccessPending);
             }

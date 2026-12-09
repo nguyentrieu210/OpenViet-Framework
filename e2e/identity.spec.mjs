@@ -37,6 +37,7 @@ async function installIdentityFixture(page, options = {}) {
     auth_mode: options.developer ? "hs256_dev" : "oidc_jwks",
     oidc_pkce_enabled: !options.developer,
     provider_name: "OpenViet ID",
+    google_provider_id: options.googleProvider || null,
     issuer: IDENTITY,
     client_id: "openviet-web",
     authorize_url: IDENTITY + "/authorize",
@@ -606,4 +607,16 @@ test.describe("Identity live API", () => {
       "IDENTITY-UNSAVED",
     );
   });
+});
+
+
+test("configured Google entry preserves PKCE and uses only the configured provider hint", async ({ page }) => {
+  const { state } = await installIdentityFixture(page, { googleProvider: "google-upstream-id" });
+  await page.goto("/login");
+  await page.getByRole("button", { name: "Tiếp tục với Google", exact: true }).click();
+  await expect(page).toHaveURL(/\/apps$/);
+  expect(state.authorizations).toHaveLength(1);
+  expect(state.authorizations[0].idp_hint).toBe("google-upstream-id");
+  expect(state.authorizations[0].code_challenge_method).toBe("S256");
+  expect(new URL(state.authorizations[0].redirect_uri).pathname).toBe("/auth/callback");
 });

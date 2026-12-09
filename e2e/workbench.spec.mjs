@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { loginToWorkbench } from "./helpers.mjs";
+import { waitForQaOutboxIdle } from '../scripts/outbox-quiescence.mjs';
 
 const ADMIN_TOKEN = process.env.OVF_E2E_TOKEN || "";
 
@@ -142,6 +143,7 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
 
     await page.getByRole("tab", { name: /Sao lưu & Khôi phục/ }).click();
     await page.getByLabel("Nhãn bản sao lưu").fill(backupLabel);
+    await waitForQaOutboxIdle(new URL(page.url()).origin, ADMIN_TOKEN);
     const backupResponse = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === "/api/admin/backups" &&

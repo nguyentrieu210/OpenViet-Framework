@@ -1,4 +1,5 @@
 import { useRoleCatalog } from "../roles";
+import { BackupArchivesPanel } from "./BackupArchivesPanel";
 import { responseJson } from "../dataQuery";
 import { RolesPanel, SchedulesPanel } from "./PlatformAutomationPanels";
 import { principalHasRole } from "../roles";
@@ -642,6 +643,7 @@ export function PlatformAdminPanel(_props: IDockviewPanelProps) {
           key="backups"
           title={`Sao lưu & Khôi phục (${backups.length})`}
         >
+          {isAdmin && <BackupArchivesPanel />}
           {isAdmin && (
             <Card
               title="Tạo bản sao lưu tenant (Logical Snapshot + SHA-256)"

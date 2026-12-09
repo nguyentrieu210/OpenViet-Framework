@@ -23,3 +23,9 @@ A website user does not gain access to Workbench or Studio through account creat
 The application launcher may display tenant-published external application links filtered by the verified user's roles. The destination application performs its own OIDC session establishment and authorization. Tokens are never placed in URLs or transferred to an external application by the launcher.
 
 Dashboard widgets reference existing saved reports in the same tenant. Viewing a dashboard does not bypass each report's permissions or change its completeness guarantees.
+
+## Theme, menu, blog and visual layout
+
+Tenant administrators may version and publish a theme, a two-level navigation menu and blog posts. Public pages and blog routes use only published main theme/menu revisions. Theme values are typed color/font/width presets, never executable CSS. Nested page sections, hero blocks, quotes and separators obey an aggregate 100-block limit and three levels of section nesting. Text is escaped at every depth.
+
+Blog summaries expose only published posts whose display instant has arrived. Tag/search filtering and paging operate before response slicing; unpublished and future posts do not appear in counts. Draft edits preserve the previously published article. Public indexes omit full block trees.

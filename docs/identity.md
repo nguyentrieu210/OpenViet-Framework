@@ -14,6 +14,8 @@ The API exposes public capabilities at `GET /api/auth/config`. Both production C
 | `OVF_OIDC_CLIENT_ID` | Public browser client ID; never a client secret |
 | `OVF_OIDC_AUTHORIZE_URL` | Browser authorization endpoint |
 | `OVF_OIDC_TOKEN_URL` | Code-exchange endpoint with permitted frontend origin |
+| `OVF_OIDC_USERINFO_URL` | Optional server-only verified profile lookup at the issuer HTTPS origin |
+| `OVF_OIDC_GOOGLE_PROVIDER_ID` | Configured Rauthy upstream provider ID for the branded Google PKCE button |
 | `OVF_OIDC_SCOPES` | Requested scopes; default `openid profile email` |
 | `OVF_IDENTITY_PROVIDER_NAME` | Display name, default `OpenViet ID` |
 | `OVF_OIDC_REGISTRATION_URL` | Optional provider registration page |
@@ -40,7 +42,9 @@ Use a dedicated OpenViet Framework client on the chosen identity service. Do not
 
 The API accepts the access token only. Rauthy ID tokens carry `typ=Id` and are rejected as API bearer credentials. The browser may retain the returned ID token solely as the provider's logout hint.
 
-### Tenant and role assignment
+### Legacy tenant and role assignment
+
+Normal onboarding now uses [organization setup and invitations](organizations.md). The claim mapping below remains supported for existing tenants and trusted bootstrap; new users do not need a tenant attribute before creating their own organization or accepting an invitation.
 
 Create an administrator-managed user attribute named `tenant_id`. Keep it noneditable by end users and map it into the **access token**, not only the ID token, through a custom scope allowed for this client. Assign a valid tenant UUID and one or more Framework roles to each authorized user.
 
@@ -73,7 +77,7 @@ Signing in proves identity. It does not create a company, give the user a defaul
 
 The status is `403`. No principal is created and protected document, report, attachment and administration endpoints remain inaccessible. Invalid signatures, issuer, audience, expiry, subject or ambiguous tenant claims receive `401` instead.
 
-The existing tenant user directory is a business profile/RBAC directory. Creating a directory record does not create a provider password, provision an OIDC account or update signed token claims. This release supports the single active tenant verified in the access token; it does not implement self-service company creation or a multi-company membership selector.
+The existing tenant user directory is a business profile/RBAC directory. Creating a directory record does not create a provider password, provision an OIDC account or update signed token claims. The organization layer now supports self-service creation of fresh tenants, addressed invitations and an authoritative membership selector. It issues expiring opaque organization sessions after server validation; the browser never receives authority merely by choosing a tenant UUID. See [organizations.md](organizations.md) for migration, revocation and backup boundaries.
 
 ## Registration, email and Google
 
@@ -83,13 +87,15 @@ Configure and verify the provider's email delivery before offering registration 
 
 Current Rauthy provides a recovery form at `/auth/v1/users/password_reset` and an account dashboard at `/auth/v1/account`. Verify that these paths exist on the installed version before setting the corresponding URLs. If a version only exposes recovery from its authorization screen, keep the separate recovery URL unset and use the provider's login flow.
 
-For Google sign-in, configure Google as an upstream provider in Rauthy. The Google OAuth credentials and Google-to-Rauthy callback belong to Rauthy; they are not stored in Framework frontend configuration. Rauthy's sign-in page displays enabled providers. A Google identity still needs deliberate tenant and business-role assignment before entering the Workbench.
+For Google sign-in, configure Google as an upstream provider in Rauthy. The Google OAuth credentials and Google-to-Rauthy callback belong to Rauthy; they are not stored in Framework frontend configuration. Rauthy's sign-in page displays enabled providers. A Google identity must explicitly create a new organization or accept an addressed invitation before entering an existing Workbench. Set `OVF_OIDC_GOOGLE_PROVIDER_ID` to the configured provider ID to expose the branded Google button. It adds the Rauthy `idp_hint` to the same S256 PKCE flow; it does not exchange Google credentials in the Framework.
 
 Do not enable open registration by modifying a production identity service as part of a frontend build. The site's owner chooses whether accounts are invitation-only or self-service.
 
 ## Session lifecycle
 
 The fixed browser callback is `/auth/callback`. The browser binds it to a one-time PKCE transaction, checks state and transaction age, exchanges the code once, and validates the returned access token with `/api/auth/me`. Application return destinations are restricted to recognized same-site routes.
+
+After setup, invitation acceptance or organization switching, the browser uses a short-lived server-issued organization session. Its expiry never exceeds the source OIDC access token expiry; server logout revokes that organization session. The directory and membership are resolved on every data request, so role changes and suspension affect existing sessions.
 
 Browser credentials are scoped to the current browser session. This release does not persist refresh tokens or perform background refresh. When the access token expires, the user returns to login. A still-valid provider session can make the next authorization quick without re-entering credentials.
 
@@ -107,7 +113,7 @@ Before enabling a real site, check:
 
 - The public config reports a usable OIDC client and only intended self-service capabilities.
 - Login returns through the registered callback and the API accepts the access token's issuer, audience, RS256 signature, tenant and role claims.
-- A new unassigned account reaches the pending-access state and cannot call protected APIs.
+- A new unassigned account reaches organization setup, can create a fresh tenant or accept an addressed invitation, and cannot select another tenant or call its data APIs.
 - Assigned viewer and editor users retain their existing server-enforced permission boundaries.
 - Registration and recovery email arrive through the configured provider; verification links complete at the provider.
 - Logout clears the local session and the optional provider logout returns to an allowed destination.
@@ -123,3 +129,28 @@ These references describe provider behavior; no upstream implementation was copi
 - [Rauthy session behavior](https://sebadob.github.io/rauthy/config/sessions.html)
 - [Rauthy RP-initiated logout implementation](https://github.com/sebadob/rauthy/blob/main/src/service/src/oidc/logout.rs)
 - [OIDC RP-initiated logout specification](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
+
+
+## Verified email and userinfo
+
+Some access tokens omit profile fields even when the provider supports them. Set `OVF_OIDC_USERINFO_URL` to the exact discovery `userinfo_endpoint` to permit a server-side profile lookup for identity/setup/invitation operations. For the observed Framework deployment, that endpoint is `https://framework.openvietgis.cloud/auth/v1/oidc/userinfo` and its issuer is `https://framework.openvietgis.cloud/auth/v1/`.
+
+The verifier first validates the access-token signature, issuer, audience and time claims. The optional profile request sends the token only in the Authorization header, follows no redirect, has a five-second timeout and reads at most 64 KiB. The configured URL must share the issuer's HTTPS origin, without credentials, query or fragment. Only explicit development permits exact loopback HTTP. The returned `sub` must exactly match the verified access-token subject. `email_verified` must be the JSON boolean `true`; the string `"true"`, a missing email or an unverified email cannot authorize an email-addressed invitation. Profile lookup never runs on ordinary document/report/attachment authentication.
+
+If no userinfo endpoint is configured, the signed access token can supply `email` and boolean `email_verified` directly. An invitation bound to an exact issuer/subject remains usable without sharing email. No browser-supplied email or ID token is used for membership authorization.
+
+## Google upstream and email activation
+
+Rauthy 0.38 exposes a Google provider type. Configure its Google OAuth client in Rauthy's administration UI. The upstream callback for the observed Framework domain is `https://framework.openvietgis.cloud/auth/v1/providers/callback`. The Framework browser callback remains `https://framework.openvietgis.cloud/auth/callback`. These are different OAuth clients and callbacks. Register the exact Google callback in the Google Cloud OAuth web-client settings and keep the Google client secret in Rauthy's protected configuration/storage. Then configure the returned Rauthy provider ID as `OVF_OIDC_GOOGLE_PROVIDER_ID`; do not place the Google secret in the frontend or public auth config.
+
+Configure SMTP in Rauthy for its registration verification and recovery messages, including the actual provider's host, port, TLS mode, sender and credentials. Business notification SMTP (`OVF_SMTP_*`) is a separate service and does not configure Rauthy email. Do not disable email verification or enable immediate unverified account activation to work around missing mail delivery.
+
+The read-only metadata inspection on 9 December 2026 found the Framework IdP discovery operational with S256 and email/email_verified claims advertised. Its public provider list was empty, so no Google button was publicly offered. The inspected Framework IdP configuration had self-registration enabled and immediate activation disabled. Its SMTP host, port, TLS mode, sender and credentials were present through protected environment configuration; only the presence of those values was inspected. GIS has a separately configured IdP. No credentials were copied, email sent or production configuration changed. These observations do not claim a successful real Google or email-delivery test.
+
+## Read-only diagnostics
+
+`GET /api/auth/config` includes safe configuration diagnostics. A ready flag means the corresponding URL/ID is configured; it does not certify live SMTP delivery or external OAuth credentials.
+
+Run `node tools/identity-diagnostics.mjs --base-url https://framework.openvietgis.cloud` to check the live public config, issuer discovery, supported PKCE methods and public provider list. The script performs bounded GET requests only and does not accept or print credentials. Identity-provider registration, Google login and mail delivery require separate end-to-end checks with authorized test accounts after the actual external credentials are configured.
+
+Provider references: [Rauthy upstream providers and idp_hint](https://sebadob.github.io/rauthy/auth_providers/index.html), [Rauthy 0.38 provider types](https://github.com/sebadob/rauthy/blob/v0.38.0/src/api_types/src/auth_providers.rs), [Rauthy 0.38 access claims](https://github.com/sebadob/rauthy/blob/v0.38.0/src/jwt/src/claims.rs), [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect).

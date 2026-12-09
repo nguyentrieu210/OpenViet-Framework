@@ -75,3 +75,18 @@ OpenVietFramework separates identity verification from business authorization. A
 - The server loads and validates current scopes and shares on every authenticated request. Unknown/deleted/non-Link scoped fields and malformed persisted definitions fail closed.
 - Scope predicates apply before list counts, pagination, lookup and report aggregation; read/audit/attachments/workflow enforce them on records, and create/update enforce them on the final normalized document data. Sharing never bypasses a data scope.
 - Definitions and revocations use optimistic revisions and append immutable security history. Disabled definitions remain auditable; authorization never trusts caller-supplied share IDs or scope values.
+
+
+## Organization authority and identity-only onboarding
+
+- `VerifiedIdentity` is a server-created result of the same RS256 issuer/audience/signature/time checks. It is never deserialized from an HTTP request. An identity without tenant grants may use setup/list/invitation endpoints while tenant data APIs still require a resolved Principal.
+- The issuer and subject pair defines a stable identity digest. Existing trusted tenant claims can adopt their legacy directory user ID once; a different issuer cannot take over the same subject. Fresh members use a stable internal identity-derived user ID.
+- Organization creation always generates a new tenant server-side and atomically records its owner, directory, display profile and identity-scoped idempotency ledger. The request cannot choose a tenant, roles or owner ID. Concurrent identical requests return the same tenant; changed payloads with the same key conflict.
+- Invitations require the same issuer and an exact subject and/or a provider-verified email, carry explicit validated roles/type and expiry, persist only a credential hash, and are single-use. Concurrent acceptance is idempotent for the accepted identity. A second invitation does not overwrite an existing membership's roles. Suspended/revoked members need explicit administrator reactivation.
+- Switching issues a random opaque bearer whose stored authority is a membership reference, not client role claims. Its expiry is no later than the source OIDC expiry and at most one hour. Every request resolves current membership, directory, profiles, scopes and shares. A missing directory for a managed membership denies access, including worker re-resolution.
+- Membership/directory mutations serialize at the tenant boundary and recheck managed administrator authority. Revocation invalidates sessions and suspends directory access. Administrators cannot revoke or demote themselves.
+- Organization security tables use FORCE RLS with server-derived verified identity, tenant or credential-hash contexts. They are excluded from tenant logical recovery; business restore cannot revive identity grants or session credentials.
+- An optional same-origin HTTPS userinfo lookup enriches identity-only/profile operations. It follows no redirects, has a five-second timeout and 64 KiB cap, checks exact sub and strict boolean email_verified, and never accepts an ID token or browser email as business authority. Development loopback is explicit.
+- The optional Google entry uses only a configured Rauthy upstream ID via idp_hint in the existing S256 PKCE flow. Real upstream OAuth secrets and IdP email delivery remain provider configuration, never frontend capabilities inferred from a route's existence.
+
+The complete API/storage/recovery contract is maintained in [organizations.md](../../docs/organizations.md).

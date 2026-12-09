@@ -1,0 +1,29 @@
+{
+  "format_version": 1,
+  "publisher_id": "example_publisher",
+  "app": {
+    "id": "market_notes",
+    "label": "Ghi chú nội bộ",
+    "version": 1,
+    "description": "Ứng dụng metadata có thể ký, phân phối, cài và dùng với biểu mẫu Workbench.",
+    "dependencies": [],
+    "doctypes": [
+      {
+        "name": "Note",
+        "label": "Ghi chú",
+        "version": 1,
+        "title_field": "title",
+        "fields": [
+          {"name":"title","label":"Tiêu đề","field_type":"text","required":true,"in_list_view":true},
+          {"name":"body","label":"Nội dung","field_type":"rich_text"}
+        ]
+      }
+    ]
+  },
+  "license": "Apache-2.0",
+  "homepage": "",
+  "capabilities": ["metadata"],
+  "plugins": [],
+  "previous_digest": null,
+  "requires_subscription": false
+}

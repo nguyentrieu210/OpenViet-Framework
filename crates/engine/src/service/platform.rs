@@ -4,10 +4,9 @@ use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
 use crate::model::{
-    BackgroundJobRecord, CreateBackupInput, CreateNotificationInput, EnqueueJobInput,
-    JobRunSummary, NotificationRecord, ReportQuery,
+    BackgroundJobRecord, CreateNotificationInput, EnqueueJobInput, JobRunSummary,
+    NotificationRecord, ReportQuery,
 };
-use serde_json::json;
 use uuid::Uuid;
 
 impl DocumentService {
@@ -153,6 +152,7 @@ impl DocumentService {
                 input.job_type
             )));
         }
+        let actor = self.ensure_background_creator(actor).await?;
         let job = self
             .store
             .enqueue_job(actor.tenant_id(), input, actor.user_id())
@@ -227,6 +227,20 @@ impl DocumentService {
         actor: &Principal,
         job: &BackgroundJobRecord,
     ) -> Result<serde_json::Value> {
+        if job.tenant_id != actor.tenant_id() {
+            return Err(EngineError::Denied);
+        }
+        // Internal notification delivery is transactionally generated and is not an
+        // accepted public/scheduled job type. All business jobs use their creator.
+        let creator = if job.job_type == "notification.email" {
+            None
+        } else {
+            Some(
+                self.authoritative_background_creator(job.tenant_id, &job.created_by)
+                    .await?,
+            )
+        };
+        let actor = creator.as_ref().unwrap_or(actor);
         match job.job_type.as_str() {
             "notification.email" => {
                 let id = job
@@ -253,10 +267,7 @@ impl DocumentService {
             "report.snapshot" => {
                 let query: ReportQuery = serde_json::from_value(job.payload.clone())
                     .map_err(|e| EngineError::BadRequest(format!("invalid report payload: {e}")))?;
-                let report = self.run_report(actor, query).await?;
-                Ok(
-                    json!({"app":report.app,"doctype":report.doctype,"total_records":report.total_records,"row_count":report.rows.len(),"chart_series":report.chart_series,"generated_at":report.generated_at}),
-                )
+                self.run_scheduled_report(actor, query, job.id).await
             }
             "backup.snapshot" => {
                 let label = job
@@ -265,8 +276,14 @@ impl DocumentService {
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_string);
                 serde_json::to_value(
-                    self.create_backup_snapshot(actor, CreateBackupInput { label })
-                        .await?,
+                    self.create_backup_archive(
+                        actor,
+                        crate::archives::ArchiveCreateInput {
+                            label,
+                            import_manifest: None,
+                        },
+                    )
+                    .await?,
                 )
                 .map_err(|e| EngineError::Internal(e.to_string()))
             }

@@ -361,6 +361,26 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
     );
 }
 
+fn add_organization_paths(paths: &mut Map<String, Value>) {
+    for (path,method,summary,status) in [
+        ("/api/identity","get","Read verified issuer/subject profile and allowed organization memberships","200"),
+        ("/api/organizations","get","List active and suspended memberships of the verified identity","200"),
+        ("/api/organizations","post","Create a new tenant and owner membership with identity-scoped idempotency","201"),
+        ("/api/organizations/{tenant}/session","post","Issue an expiring opaque session after authoritative membership resolution","200"),
+        ("/api/organization/invitations","get","List invitations without invitation credentials (admin)","200"),
+        ("/api/organization/invitations","post","Create an email-verified or subject-bound invitation; credential returned once (admin)","201"),
+        ("/api/organization/invitations/{id}","delete","Revoke an unused invitation (admin)","204"),
+        ("/api/invitations/accept","post","Accept an addressed one-use invitation transactionally","200"),
+        ("/api/organization/members","get","List authoritative tenant members (admin)","200"),
+        ("/api/organization/members","put","Update roles/status/type of an existing member (admin)","200"),
+        ("/api/organization/members/{user}","delete","Revoke membership and active organization sessions (admin)","204"),
+        ("/api/auth/session/logout","post","Revoke the supplied opaque organization session","204"),
+    ] {
+        let entry=paths.entry(path.to_string()).or_insert_with(||json!({}));
+        entry.as_object_mut().expect("path is an object").insert(method.into(),op(summary,true,status,"Organization identity response"));
+    }
+}
+
 pub fn generate_openapi(platform: &str, registry: &AppRegistry) -> Value {
     let mut schemas = Map::new();
     for registered in registry.doctypes() {
@@ -373,6 +393,7 @@ pub fn generate_openapi(platform: &str, registry: &AppRegistry) -> Value {
     add_schema_and_rbac_paths(&mut paths);
     add_document_and_workflow_paths(&mut paths);
     add_platform_runtime_paths(&mut paths);
+    add_organization_paths(&mut paths);
 
     json!({
         "openapi": "3.1.0",
@@ -386,7 +407,7 @@ pub fn generate_openapi(platform: &str, registry: &AppRegistry) -> Value {
                 "bearerAuth": {
                     "type": "http",
                     "scheme": "bearer",
-                    "bearerFormat": "JWT"
+                    "bearerFormat": "OIDC access JWT or server-issued opaque organization session"
                 }
             },
             "schemas": Value::Object(schemas)

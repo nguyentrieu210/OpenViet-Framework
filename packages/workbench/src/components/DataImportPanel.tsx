@@ -1,3 +1,4 @@
+import { openDataOperations } from "../dataOperations";
 import React, { useState } from "react";
 import { Alert, Button, Tag } from "@arco-design/web-react";
 import type {
@@ -46,7 +47,7 @@ export function DataImportPanel({
   fields: FieldMetadata[];
   onApplied: () => void;
 }) {
-  const { authToken } = useWorkbench();
+  const { authToken, principal } = useWorkbench();
   const [file, setFile] = useState<File | null>(null);
   const [parsed, setParsed] = useState<ParsedFile | null>(null);
   const [mapping, setMapping] = useState<Record<string, string>>({});
@@ -78,7 +79,10 @@ export function DataImportPanel({
     invalidate();
     setFile(next);
     try {
-      if (next.size > 5 * 1024 * 1024) throw new Error("Tệp vượt quá 5 MiB.");
+      if (next.size > 5 * 1024 * 1024) {
+        openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, file: next, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
+        return;
+      }
       const format = next.name.toLowerCase().endsWith(".xlsx")
         ? "xlsx"
         : next.name.toLowerCase().endsWith(".csv")
@@ -112,7 +116,10 @@ export function DataImportPanel({
       }
       setMapping(mapped);
     } catch (e) {
-      setError(String(e));
+      const message = String(e);
+      if (/vượt.*5[.,]?000|tối đa 5[.,]?000|5 MiB|5000 (?:rows|entries)|Mỗi lần nhập/i.test(message)) {
+        openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, file: next, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
+      } else setError(message);
     } finally {
       setBusy(false);
     }
@@ -186,9 +193,10 @@ export function DataImportPanel({
     <div className="wb-import-panel">
       <h2 className="panel-h2">Nhập dữ liệu CSV / XLSX</h2>
       <p>
-        Chọn tệp, ánh xạ cột và kiểm tra từng dòng trước khi nhập. Tối đa 5 MiB,
-        5.000 dòng và 100 cột.
+        Nhập nhanh tối đa 5 MiB và 5.000 dòng. Tệp lớn hơn tự chuyển sang tác vụ chạy nền,
+        có thể tiếp tục sau gián đoạn và xem lỗi từng dòng.
       </p>
+      <Button onClick={() => openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, ownerKey: principal?.tenant_id + ":" + principal?.user_id })}>Nhập chạy nền / tệp lớn</Button>
       <label className="wb-file-button">
         {busy ? "Đang xử lý..." : "Chọn tệp CSV / XLSX"}
         <input

@@ -69,3 +69,12 @@ cargo run -p ovf-server
 
 
 For browser login, signup, recovery and account pages, also configure the public OIDC client endpoints described in [Identity and application entry](identity.md). JWKS settings alone enable API verification but do not configure a browser sign-in flow.
+
+
+## 5. Test prerequisites and integrated acceptance
+
+The server renders PDF natively in Rust. Its Unicode regression additionally requires the independent Poppler **pdftotext** command in the test environment. On Debian/Ubuntu, install **poppler-utils** before running the full Rust workspace tests. A missing tool fails that test explicitly; it is not silently skipped. CI installs this test dependency. It is not required in the deployed API image.
+
+For full PostgreSQL acceptance, use a disposable NOSUPERUSER NOBYPASSRLS database and run the ignored integration cases sequentially. The memory store is useful for functional development but does not certify RLS, durable resume or large-volume behavior. Enable **OVF_OUTBOX_WORKER=1** when testing scheduled jobs, background data operations and archives.
+
+Before starting the API for Marketplace browser tests, run **node e2e/provision-marketplace-fixture.mjs /tmp/ovf-marketplace-qa** and load its three environment values into the API/test processes. The generated private key is kept in memory only. See [signed Marketplace](signed-marketplace.md), [release verification commands](release-v1.3.0.md) and the [handoff checklist](release-readiness.md) for matching API/web, fixtures and provider-activation boundaries.

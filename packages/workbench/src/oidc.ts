@@ -25,6 +25,7 @@ export interface OidcSession {
 }
 
 export interface OidcLoginOptions {
+  idpHint?: string;
   loginHint?: string;
   returnTo?: string;
   redirectPath?: string;
@@ -80,6 +81,7 @@ export async function startOidcPkceLogin(config: AuthConfig, options: OidcLoginO
   url.searchParams.set('code_challenge', base64UrlEncode(new Uint8Array(digest)));
   url.searchParams.set('code_challenge_method', 'S256');
   if (options.loginHint?.trim()) url.searchParams.set('login_hint', options.loginHint.trim().slice(0, 254));
+  if (options.idpHint && options.idpHint === config.google_provider_id) url.searchParams.set('idp_hint', options.idpHint);
   window.location.assign(url.toString());
 }
 

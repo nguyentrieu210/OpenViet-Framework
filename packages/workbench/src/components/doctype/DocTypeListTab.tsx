@@ -22,6 +22,7 @@ import {
   type ListQuery,
 } from "../../dataQuery";
 import { useWorkbench } from "../../WorkbenchContext";
+import { DocumentViews } from "../DocumentViews";
 import { FilterEditor } from "../FilterEditor";
 import { statusTagColor } from "./formHelpers";
 
@@ -390,6 +391,7 @@ export function DocTypeListTab({
           onClose={() => setNotice("")}
         />
       )}
+      <DocumentViews doc={doc} fields={listColumns} query={query} onOpenRecord={onOpenRecord}>
       {listLoading && !listResult ? (
         <div className="panel-center">
           <Spin tip="Đang tải dữ liệu..." />
@@ -573,6 +575,7 @@ export function DocTypeListTab({
           Cuối
         </Button>
       </div>
+      </DocumentViews>
     </>
   );
 }

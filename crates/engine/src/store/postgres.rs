@@ -1,3 +1,9 @@
+#[path = "postgres_archives.rs"]
+mod archives;
+#[path = "data_postgres.rs"]
+mod data_operations;
+#[path = "postgres_organizations.rs"]
+mod organizations;
 #[path = "postgres_queries.rs"]
 mod queries;
 use super::{
@@ -521,6 +527,64 @@ impl PgDocumentStore {
 
 #[async_trait]
 impl DocumentStore for PgDocumentStore {
+    async fn marketplace_entitlements(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<crate::marketplace::Entitlement>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<Value> = sqlx::query_scalar(
+            "SELECT payload FROM ovf.marketplace_entitlement WHERE tenant_id=$1 ORDER BY app_id",
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        rows.into_iter()
+            .map(|value| {
+                serde_json::from_value(value).map_err(|e| EngineError::Internal(e.to_string()))
+            })
+            .collect()
+    }
+    async fn apply_marketplace_billing_event(
+        &self,
+        event: crate::marketplace::BillingEvent,
+    ) -> Result<bool> {
+        let tenant = event.entitlement.tenant_id;
+        let mut tx = self.scoped(tenant).await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+            .bind(format!("marketplace:{tenant}:{}", event.entitlement.app_id))
+            .execute(&mut *tx)
+            .await?;
+        let inserted=sqlx::query("INSERT INTO ovf.marketplace_billing_event(tenant_id,event_id,payload_sha256) VALUES($1,$2,$3) ON CONFLICT DO NOTHING")
+            .bind(tenant).bind(&event.event_id).bind(&event.payload_sha256).execute(&mut *tx).await?.rows_affected();
+        if inserted == 0 {
+            let prior: String = sqlx::query_scalar("SELECT payload_sha256 FROM ovf.marketplace_billing_event WHERE tenant_id=$1 AND event_id=$2")
+                .bind(tenant).bind(&event.event_id).fetch_one(&mut *tx).await?;
+            if prior != event.payload_sha256 {
+                return Err(EngineError::Conflict(
+                    "billing event identity reused with changed payload".into(),
+                ));
+            }
+            tx.commit().await?;
+            return Ok(false);
+        }
+        let prior: Option<Value> = sqlx::query_scalar("SELECT payload FROM ovf.marketplace_entitlement WHERE tenant_id=$1 AND app_id=$2 FOR UPDATE")
+            .bind(tenant).bind(&event.entitlement.app_id).fetch_optional(&mut *tx).await?;
+        let prior: Option<crate::marketplace::Entitlement> = prior
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|e| EngineError::Internal(e.to_string()))?;
+        let apply = prior
+            .as_ref()
+            .is_none_or(|old| old.accepts(&event.entitlement));
+        if apply {
+            sqlx::query("INSERT INTO ovf.marketplace_entitlement(tenant_id,app_id,payload) VALUES($1,$2,$3) ON CONFLICT(tenant_id,app_id) DO UPDATE SET payload=EXCLUDED.payload")
+                .bind(tenant).bind(event.entitlement.app_id.clone()).bind(serde_json::to_value(event.entitlement).map_err(|e|EngineError::Internal(e.to_string()))?).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(apply)
+    }
+
     async fn list_site_content(
         &self,
         tenant_id: Uuid,
@@ -2122,6 +2186,22 @@ impl DocumentStore for PgDocumentStore {
         notification: Option<crate::platform::NotificationDelivery>,
     ) -> Result<crate::platform::PlatformRecord> {
         let mut tx = self.scoped(record.tenant_id).await?;
+        if record.kind == "role" {
+            organizations::lock_tenant(&mut tx, record.tenant_id).await?;
+            let known: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM ovf.tenant_user WHERE tenant_id=$1 AND user_id=$2)",
+            )
+            .bind(record.tenant_id)
+            .bind(&record.updated_by)
+            .fetch_one(&mut *tx)
+            .await?;
+            if known
+                && !organizations::directory_admin(&mut tx, record.tenant_id, &record.updated_by)
+                    .await?
+            {
+                return Err(EngineError::Denied);
+            }
+        }
         let previous = sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record WHERE tenant_id=$1 AND kind=$2 AND key=$3 FOR UPDATE")
             .bind(record.tenant_id).bind(&record.kind).bind(&record.key).fetch_optional(&mut *tx).await?;
         if previous.as_ref().map(|r| r.revision) != expected_revision
@@ -2158,11 +2238,13 @@ impl DocumentStore for PgDocumentStore {
     }
     async fn enqueue_due_schedules(&self, tenant_id: Uuid, limit: u32) -> Result<usize> {
         let mut tx = self.scoped(tenant_id).await?;
+        organizations::lock_tenant(&mut tx, tenant_id).await?;
         let records = sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record
             WHERE tenant_id=$1 AND kind='schedule' AND (payload->>'enabled')::boolean=true AND (payload->>'next_run_at')::timestamptz <= now()
             ORDER BY (payload->>'next_run_at')::timestamptz,key LIMIT $2 FOR UPDATE SKIP LOCKED")
             .bind(tenant_id).bind(i64::from(limit)).fetch_all(&mut *tx).await?;
         let now = Utc::now();
+        let mut enqueued = 0;
         for rec in &records {
             let mut schedule: crate::platform::JobSchedule =
                 serde_json::from_value(rec.payload.clone())
@@ -2170,7 +2252,17 @@ impl DocumentStore for PgDocumentStore {
             if !crate::platform::allowed_job(&schedule.job_type) || schedule.interval_seconds < 60 {
                 return Err(EngineError::BadRequest("invalid persisted schedule".into()));
             }
+            if !organizations::directory_admin(&mut tx, tenant_id, &schedule.created_by).await? {
+                schedule.enabled = false;
+                schedule.revision = rec.revision + 1;
+                sqlx::query("UPDATE ovf.platform_record SET payload=$4,revision=revision+1,updated_at=now() WHERE tenant_id=$1 AND kind='schedule' AND key=$2 AND revision=$3")
+                    .bind(tenant_id).bind(&rec.key).bind(rec.revision).bind(serde_json::to_value(&schedule).map_err(|e|EngineError::Internal(e.to_string()))?).execute(&mut *tx).await?;
+                sqlx::query("INSERT INTO ovf.platform_record(tenant_id,kind,key,scope,revision,payload,updated_by) VALUES($1,'security_audit',$2,'schedule',1,$3,'system:scheduler')")
+                    .bind(tenant_id).bind(Uuid::new_v4().to_string()).bind(json!({"action":"schedule.disabled","reason":"creator_authority_unavailable","schedule_id":schedule.id,"created_by":schedule.created_by})).execute(&mut *tx).await?;
+                continue;
+            }
             let id = Uuid::new_v4();
+            enqueued += 1;
             sqlx::query("INSERT INTO ovf.background_job (tenant_id,id,job_type,payload,status,max_attempts,created_by) VALUES ($1,$2,$3,$4,'queued',3,$5)")
                 .bind(tenant_id).bind(id).bind(&schedule.job_type).bind(&schedule.payload).bind(&schedule.created_by).execute(&mut *tx).await?;
             schedule.last_job_id = Some(id);
@@ -2181,7 +2273,7 @@ impl DocumentStore for PgDocumentStore {
                 .bind(tenant_id).bind(&rec.key).bind(rec.revision).bind(serde_json::to_value(schedule).map_err(|e|EngineError::Internal(e.to_string()))?).execute(&mut *tx).await?;
         }
         tx.commit().await?;
-        Ok(records.len())
+        Ok(enqueued)
     }
 
     async fn list_jobs(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<BackgroundJobRecord>> {
@@ -2305,6 +2397,16 @@ impl DocumentStore for PgDocumentStore {
         actor_id: &str,
     ) -> Result<TenantUserRecord> {
         let mut tx = self.scoped(tenant_id).await?;
+        organizations::lock_tenant(&mut tx, tenant_id).await?;
+        let managed:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ovf.identity_membership WHERE tenant_id=$1 AND user_id=$2) OR EXISTS(SELECT 1 FROM ovf.tenant_user WHERE tenant_id=$1 AND user_id=$2)")
+            .bind(tenant_id).bind(actor_id).fetch_one(&mut *tx).await?;
+        if managed && !organizations::directory_admin(&mut tx, tenant_id, actor_id).await? {
+            return Err(EngineError::Denied);
+        }
+        if input.status == "active" {
+            sqlx::query("UPDATE ovf.identity_membership SET status='active',updated_at=now() WHERE tenant_id=$1 AND user_id=$2")
+                .bind(tenant_id).bind(&input.user_id).execute(&mut *tx).await?;
+        }
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
             .bind(format!("ovf.directory:{tenant_id}:{}", input.user_id))
             .execute(&mut *tx)
@@ -2350,6 +2452,7 @@ impl DocumentStore for PgDocumentStore {
 
     async fn delete_tenant_user(&self, tenant_id: Uuid, user_id: &str) -> Result<()> {
         let mut tx = self.scoped(tenant_id).await?;
+        organizations::lock_tenant(&mut tx, tenant_id).await?;
         let res = sqlx::query("DELETE FROM ovf.tenant_user WHERE tenant_id=$1 AND user_id=$2")
             .bind(tenant_id)
             .bind(user_id)

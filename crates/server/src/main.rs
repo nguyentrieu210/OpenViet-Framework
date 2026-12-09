@@ -1,7 +1,7 @@
 use ovf_server::{
     bind_addr_from_env, build_demo_registry, build_plugin_runtime, build_router,
-    init_document_runtime, maybe_spawn_outbox_worker, runtime_mode_from_env, shutdown_signal,
-    AppState,
+    init_document_runtime, maybe_spawn_data_operation_worker, maybe_spawn_outbox_worker,
+    runtime_mode_from_env, shutdown_signal, AppState,
 };
 use std::sync::Arc;
 
@@ -16,7 +16,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let worker_handle = documents
         .as_ref()
-        .and_then(|d| maybe_spawn_outbox_worker(d.service.clone(), shutdown_rx));
+        .and_then(|d| maybe_spawn_outbox_worker(d.service.clone(), shutdown_rx.clone()));
+
+    let archive_handle = if std::env::var("OVF_OUTBOX_WORKER").as_deref() == Ok("1") {
+        documents.as_ref().map(|d| {
+            ovf_engine::spawn_archive_worker(
+                d.service.clone(),
+                std::time::Duration::from_secs(5),
+                shutdown_rx.clone(),
+            )
+        })
+    } else {
+        None
+    };
+    let data_worker_handle = documents
+        .as_ref()
+        .and_then(|d| maybe_spawn_data_operation_worker(d.service.clone(), shutdown_rx));
 
     let app = build_router(AppState {
         platform: "OpenVietFramework",
@@ -36,7 +51,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = shutdown_tx.send(true);
         })
         .await?;
+    if let Some(handle) = archive_handle {
+        let _ = handle.await;
+    }
     if let Some(handle) = worker_handle {
+        let _ = handle.await;
+    }
+    if let Some(handle) = data_worker_handle {
         let _ = handle.await;
     }
     Ok(())

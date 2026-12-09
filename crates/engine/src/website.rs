@@ -39,11 +39,48 @@ pub struct SiteContentInput {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PageBlock {
-    Heading { text: String },
-    Paragraph { text: String },
-    Image { url: String, alt: String },
-    Link { url: String, label: String },
-    Form { slug: String },
+    Heading {
+        text: String,
+    },
+    Paragraph {
+        text: String,
+    },
+    Image {
+        url: String,
+        alt: String,
+    },
+    Link {
+        url: String,
+        label: String,
+    },
+    Form {
+        slug: String,
+    },
+    Hero {
+        heading: String,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        image_url: String,
+        #[serde(default)]
+        action_label: String,
+        #[serde(default)]
+        action_url: String,
+    },
+    Section {
+        columns: Vec<Vec<PageBlock>>,
+        tone: String,
+        spacing: String,
+    },
+    Quote {
+        text: String,
+        #[serde(default)]
+        attribution: String,
+    },
+    Divider,
+    Spacer {
+        size: String,
+    },
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

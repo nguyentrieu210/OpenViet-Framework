@@ -2,7 +2,7 @@ use super::*;
 use crate::query::{FieldKind, FilterOp, PreparedDocumentQuery, QueryField, SortDirection};
 use sqlx::QueryBuilder;
 
-fn field_expr(builder: &mut QueryBuilder<'_, Postgres>, field: &QueryField) {
+pub(super) fn field_expr(builder: &mut QueryBuilder<'_, Postgres>, field: &QueryField) {
     if field.kind == FieldKind::Timestamp && !field.system {
         builder.push("to_char((");
     } else if field.kind == FieldKind::Time {
@@ -77,7 +77,7 @@ fn bound_value(builder: &mut QueryBuilder<'_, Postgres>, field: &QueryField, val
     }
 }
 
-fn predicates(
+pub(super) fn predicates(
     builder: &mut QueryBuilder<'_, Postgres>,
     tenant_id: Uuid,
     app: &str,

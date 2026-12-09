@@ -13,7 +13,16 @@ use uuid::Uuid;
 fn content_kind(kind: &str) -> Result<()> {
     if matches!(
         kind,
-        "page" | "form" | "portal" | "external_app" | "print_format" | "dashboard"
+        "page"
+            | "form"
+            | "portal"
+            | "external_app"
+            | "print_format"
+            | "dashboard"
+            | "theme"
+            | "menu"
+            | "blog_post"
+            | "doctype_view"
     ) {
         Ok(())
     } else {
@@ -85,30 +94,13 @@ impl DocumentService {
                         "page description or blocks exceed limits".into(),
                     ));
                 }
-                for block in page.blocks {
-                    match block {
-                        PageBlock::Heading { text: value } => text(&value, 300)?,
-                        PageBlock::Paragraph { text: value } => text(&value, 10_000)?,
-                        PageBlock::Image { url, alt } => {
-                            if !safe_public_url(&url) {
-                                return Err(EngineError::BadRequest("unsafe image URL".into()));
-                            }
-                            text(&alt, 300)?;
-                        }
-                        PageBlock::Link { url, label } => {
-                            if !safe_public_url(&url) {
-                                return Err(EngineError::BadRequest("unsafe link URL".into()));
-                            }
-                            text(&label, 300)?;
-                        }
-                        PageBlock::Form { slug } => {
-                            if !valid_content_key(&slug) {
-                                return Err(EngineError::BadRequest("invalid form slug".into()));
-                            }
-                        }
-                    }
-                }
+                super::experience::validate_blocks(&page.blocks)?;
             }
+            "theme" | "menu" | "blog_post" | "doctype_view" => {
+                self.validate_experience_content(actor, kind, input.payload.clone())
+                    .await?;
+            }
+
             "form" => {
                 let form: WebForm = decode(input.payload.clone())?;
                 text(&form.title, 200)?;
@@ -405,7 +397,7 @@ impl DocumentService {
     ) -> Result<Vec<PublicContent>> {
         if !matches!(
             kind,
-            "portal" | "external_app" | "print_format" | "dashboard"
+            "portal" | "external_app" | "print_format" | "dashboard" | "doctype_view"
         ) {
             return Err(EngineError::Denied);
         }

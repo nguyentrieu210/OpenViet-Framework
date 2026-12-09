@@ -1,11 +1,17 @@
+pub mod archives;
 pub mod auth;
 pub mod authz;
 pub mod backup;
+pub mod billing;
 pub mod blob;
+pub mod data_operations;
 pub mod error;
+pub mod experience;
 pub mod hooks;
 pub mod mail;
+pub mod marketplace;
 pub mod model;
+pub mod organizations;
 pub mod platform;
 pub mod query;
 pub mod rules;
@@ -16,8 +22,8 @@ pub mod website;
 pub mod worker;
 
 pub use auth::{
-    Hs256JwtVerifier, OidcJwksVerifier, Principal, Role, TokenVerifier, DEFAULT_AUDIENCE,
-    DEFAULT_ISSUER, MIN_SECRET_BYTES,
+    Hs256JwtVerifier, OidcJwksVerifier, Principal, Role, TokenVerifier, VerifiedIdentity,
+    DEFAULT_AUDIENCE, DEFAULT_ISSUER, MIN_SECRET_BYTES,
 };
 pub use authz::{Action, CedarAuthorizer};
 pub use blob::{
@@ -42,7 +48,7 @@ pub use service::{
 };
 pub use store::{DocumentStore, MemoryDocumentStore, PgDocumentStore};
 pub use webhooks::{HttpWebhookSender, MockWebhookSender, WebhookSender};
-pub use worker::spawn_outbox_worker;
+pub use worker::{spawn_archive_worker, spawn_outbox_worker};
 
 #[cfg(test)]
 mod tests {

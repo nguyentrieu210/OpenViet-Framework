@@ -129,6 +129,10 @@ export interface HealthInfo {
 export interface AuthConfig {
   auth_mode: "oidc_jwks" | "hs256_dev" | "disabled" | string;
   oidc_pkce_enabled: boolean;
+  organizations_enabled?: boolean;
+  google_provider_id?: string | null;
+  profile_lookup_configured?: boolean;
+  diagnostics?: { code: string; ready: boolean; message: string }[];
   issuer?: string | null;
   client_id?: string | null;
   authorize_url?: string | null;

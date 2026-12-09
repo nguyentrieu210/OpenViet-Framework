@@ -20,4 +20,10 @@ Form visibility, conditional required/read-only fields, workflow transition pred
 
 ## Printing
 
-Print previews use authorized document data and escape text. They support selected fields, letterhead/footer, paper size and orientation. Browser printing supports the user's installed printer and browser PDF destination. This is distinct from an unattended server PDF-generation service.
+Print previews use authorized document data and escape text. They support selected fields, letterhead/footer, paper size and orientation. Browser printing supports the user's installed printer and browser PDF destination. The authenticated server PDF service follows SPEC 009 and uses the same authorized stored record.
+
+## Metadata-configured document views
+
+Table, calendar, Kanban, Gantt and tree views use server-authorized documents. Published configurations select fields declared on the DocType. Calendar/Gantt date windows include records beginning before the month and spanning its boundary; unscheduled records remain visible separately. Date-only values never shift with a timezone. Datetime windows use explicit timezone rules, including daylight-saving transitions.
+
+A visual view loads all pages of its bounded query or fails visibly; no partial success may imply a complete calendar or hierarchy. Kanban writes use normal document version checks and field/workflow permissions. Column values never substitute for document approval states. Tree views preserve visible orphan and cyclic records without infinite recursion or access to hidden parents.

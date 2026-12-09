@@ -83,7 +83,7 @@ pub(super) fn default_columns(doc: &DocType, hidden: &BTreeSet<String>) -> Vec<S
     cols
 }
 
-fn csv_escape_cell(raw: &str) -> String {
+pub(super) fn csv_escape_cell(raw: &str) -> String {
     let formula = raw.trim_start_matches([' ', '\t', '\r', '\n']);
     let neutralized = if formula.starts_with('=')
         || formula.starts_with('+')
@@ -103,7 +103,7 @@ fn csv_escape_cell(raw: &str) -> String {
     }
 }
 
-fn value_to_csv_text(val: Option<&Value>) -> String {
+pub(super) fn value_to_csv_text(val: Option<&Value>) -> String {
     match val {
         None | Some(Value::Null) => String::new(),
         Some(Value::String(s)) => s.clone(),

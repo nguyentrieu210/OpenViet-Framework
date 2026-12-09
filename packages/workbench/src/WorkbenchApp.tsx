@@ -1,3 +1,4 @@
+import { DataOperationsPanel } from "./components/DataOperationsPanel";
 import "./advanced.css";
 import { principalHasRole } from "./roles";
 import React, {
@@ -246,6 +247,7 @@ export function WorkbenchApp({
       "doctype-builder",
       "permissions",
       "reports",
+      "data-operations",
       "workflow-designer",
       "notifications-jobs",
       "plugins",
@@ -269,6 +271,7 @@ export function WorkbenchApp({
       "doctype-builder": DocTypeBuilderPanel,
       permissions: PermissionsPanel,
       reports: ReportBuilderPanel,
+      "data-operations": DataOperationsPanel,
       "workflow-designer": WorkflowDesignerPanel,
       "notifications-jobs": NotificationsAndJobsPanel,
       plugins: PluginManagerPanel,
@@ -477,6 +480,15 @@ export function WorkbenchApp({
     },
     [],
   );
+
+  const openDataOperationsPanel = useCallback(
+    () => openPanel("data-operations", "Tác vụ dữ liệu", "data-operations"),
+    [openPanel],
+  );
+  useEffect(() => {
+    window.addEventListener("ovf:open-data-operations", openDataOperationsPanel);
+    return () => window.removeEventListener("ovf:open-data-operations", openDataOperationsPanel);
+  }, [openDataOperationsPanel]);
 
   const openOverview = useCallback(
     () => openPanel("overview", "Tổng quan", "overview"),
@@ -730,6 +742,14 @@ export function WorkbenchApp({
       run: openPermissions,
     });
     reg.register({
+      id: "workbench:data-operations",
+      title: "Tác vụ dữ liệu lớn",
+      subtitle: "Nhập, xuất và báo cáo chạy nền; tiếp tục sau gián đoạn, xem tiến độ và lỗi từng dòng",
+      group: "Workbench",
+      keywords: ["import", "export", "background", "nhap", "xuat", "du lieu", "csv", "xlsx"],
+      run: openDataOperationsPanel,
+    });
+    reg.register({
       id: "workbench:reports",
       title: "Report & Dashboard Builder (SPEC 009)",
       subtitle:
@@ -847,6 +867,7 @@ export function WorkbenchApp({
     openPlatformAdmin,
     openPlugins,
     openReports,
+    openDataOperationsPanel,
     openWorkflowDesigner,
     resetLayout,
     isManaged,
@@ -888,6 +909,10 @@ export function WorkbenchApp({
     }
     if (activePanelId === "permissions") {
       document.title = `Phân quyền RBAC | ${brandName}`;
+      return;
+    }
+    if (activePanelId === "data-operations") {
+      document.title = "Tác vụ dữ liệu | " + brandName;
       return;
     }
     if (activePanelId === "reports") {

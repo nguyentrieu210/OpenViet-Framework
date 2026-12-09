@@ -3,6 +3,7 @@ import { detectTauriDefaultApiUrl, getApiBaseUrl, installApiBaseUrlInterceptor, 
 import { clearOidcTransaction, completeOidcPkceCallback, startOidcPkceLogin, type OidcSession } from '../oidc';
 import type { AuthConfig, HealthInfo, PrincipalInfo } from '../types';
 import { navigate, safeIdentityUrl, safeReturnTo } from './navigation';
+import { rememberInvitation, type OrganizationSessionResult } from './organizations';
 
 const TOKEN_KEY = 'ovf:session:token';
 const META_KEY = 'ovf:session:metadata';
@@ -11,6 +12,7 @@ export const UNAUTHORIZED_EVENT = 'ovf:unauthorized';
 export type IdentityStatus = 'loading' | 'anonymous' | 'authenticated' | 'pending' | 'error';
 interface SessionMetadata {
   apiBase: string;
+  sourceToken?: string;
   expiresAt?: number;
   idToken?: string;
   issuer?: string;
@@ -20,6 +22,8 @@ interface SessionMetadata {
 export interface IdentityContextValue {
   status: IdentityStatus;
   token: string;
+  identityToken: string;
+  adoptOrganizationSession: (session: OrganizationSessionResult) => Promise<void>;
   principal: PrincipalInfo | null;
   config: AuthConfig | null;
   health: HealthInfo | null;
@@ -28,7 +32,7 @@ export interface IdentityContextValue {
   serverUrl: string;
   canConfigureServer: boolean;
   configureServer: (next: string) => Promise<boolean>;
-  signIn: (options?: { loginHint?: string; returnTo?: string }) => Promise<void>;
+  signIn: (options?: { loginHint?: string; returnTo?: string; provider?: 'google' }) => Promise<void>;
   signOut: () => Promise<void>;
   applyDeveloperToken: (token: string) => Promise<boolean>;
   retry: () => void;
@@ -98,6 +102,14 @@ async function verifyToken(token: string, signal?: AbortSignal): Promise<Verific
     return { status: 'anonymous', message: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.' };
   }
   if (response.status === 403) {
+    // One unavailable tenant does not erase a verified identity's other memberships.
+    const identity = await fetch('/api/identity', { signal, cache: 'no-store', headers: { Authorization: 'Bearer ' + token } });
+    if (identity.ok) {
+      const profile = await identity.json() as { issuer?: string; subject?: string; organizations?: unknown };
+      if (typeof profile.issuer === 'string' && typeof profile.subject === 'string' && Array.isArray(profile.organizations)) {
+        return { status: 'pending', message: 'Quyền tại tổ chức hiện tại đã thay đổi. Hãy chọn một tổ chức còn quyền truy cập.' };
+      }
+    }
     return { status: 'anonymous', message: 'Tài khoản này chưa được phép truy cập. Vui lòng liên hệ quản trị viên.' };
   }
   if (!response.ok) throw new Error('Không kiểm tra được phiên đăng nhập. Vui lòng thử lại.');
@@ -106,6 +118,22 @@ async function verifyToken(token: string, signal?: AbortSignal): Promise<Verific
     throw new Error('Máy chủ trả về thông tin tài khoản không hợp lệ.');
   }
   return { status: 'authenticated', principal: body as PrincipalInfo };
+}
+
+/** A rejected tenant session never removes a separately verified source identity. */
+async function recoverSourceIdentity(candidate: string, metadata: SessionMetadata, signal?: AbortSignal): Promise<{ token: string; metadata: SessionMetadata } | null> {
+  const source = metadata.sourceToken;
+  if (!candidate.startsWith('ovf_session_') || !source || source === candidate) return null;
+  const response = await fetch('/api/identity', {
+    signal, credentials: 'omit', cache: 'no-store', headers: { Authorization: 'Bearer ' + source },
+  });
+  if (!response.ok) return null;
+  const profile = await response.json() as { issuer?: string; subject?: string; expires_at?: string; organizations?: unknown };
+  const expiry = typeof profile.expires_at === 'string' ? Date.parse(profile.expires_at) : NaN;
+  if (typeof profile.issuer !== 'string' || typeof profile.subject !== 'string' || !Array.isArray(profile.organizations) ||
+      !Number.isFinite(expiry) || expiry <= Date.now() || (metadata.issuer && metadata.issuer !== profile.issuer)) return null;
+  // This restores identity selection only. No tenant Principal comes from the source response.
+  return { token: source, metadata: { ...metadata, sourceToken: undefined, expiresAt: expiry } };
 }
 
 export function IdentityProvider({ children, apiBaseUrl }: { children: React.ReactNode; apiBaseUrl?: string }) {
@@ -125,6 +153,7 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
   const metadataRef = useRef<SessionMetadata>({ apiBase: getApiBaseUrl() });
   const activeToken = useRef('');
   const actionBusy = useRef(false);
+  const recoveringToken = useRef('');
 
   const clear = useCallback(() => {
     generation.current += 1;
@@ -139,7 +168,7 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
     actionBusy.current = false;
   }, []);
 
-  const expire = useCallback(() => {
+  const clearExpired = useCallback(() => {
     const returnTo = safeReturnTo(window.location.pathname + window.location.search);
     clear();
     setError('Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.');
@@ -165,6 +194,30 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
     setError('');
   }, []);
 
+  const expire = useCallback(() => {
+    const candidate = activeToken.current;
+    const metadata = metadataRef.current;
+    if (!candidate.startsWith('ovf_session_') || !metadata.sourceToken || metadata.sourceToken === candidate) {
+      clearExpired(); return;
+    }
+    if (recoveringToken.current === candidate) return;
+    recoveringToken.current = candidate;
+    const current = generation.current;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 10_000);
+    setPrincipal(null); setStatus('loading');
+    void recoverSourceIdentity(candidate, metadata, controller.signal).catch(() => null).then(recovered => {
+      if (activeToken.current !== candidate || generation.current !== current) return;
+      if (recovered) {
+        accept(recovered.token, recovered.metadata, { status: 'pending', message: 'Hãy chọn một tổ chức còn quyền truy cập.' });
+        navigate('/setup', { replace: true });
+      } else clearExpired();
+    }).finally(() => {
+      window.clearTimeout(timeout);
+      if (recoveringToken.current === candidate) recoveringToken.current = '';
+    });
+  }, [accept, clearExpired]);
+
   useEffect(() => {
     const current = ++generation.current;
     const controller = new AbortController();
@@ -173,6 +226,7 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
     setStatus('loading');
     setError('');
     const boot = async () => {
+      rememberInvitation();
       await detectTauriDefaultApiUrl();
       if (disposed) return;
       setServerUrl(getApiBaseUrl());
@@ -215,13 +269,25 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
       }
       const expiresAt = tokenExpiry(saved.token, saved.metadata);
       if (expiresAt !== undefined && expiresAt <= Date.now()) {
-        expire();
+        const recovered = await recoverSourceIdentity(saved.token, saved.metadata, controller.signal);
+        if (disposed || generation.current !== current) return;
+        if (recovered) {
+          accept(recovered.token, recovered.metadata, { status: 'pending', message: 'Hãy chọn một tổ chức còn quyền truy cập.' });
+          navigate('/setup', { replace: true });
+        } else clearExpired();
         return;
       }
-      const verified = await verifyToken(saved.token, controller.signal);
+      let verified = await verifyToken(saved.token, controller.signal);
+      if (verified.status === 'anonymous') {
+        const recovered = await recoverSourceIdentity(saved.token, saved.metadata, controller.signal);
+        if (recovered) {
+          saved = recovered;
+          verified = { status: 'pending', message: 'Hãy chọn một tổ chức còn quyền truy cập.' };
+        }
+      }
       if (disposed || generation.current !== current) return;
       accept(saved.token, saved.metadata, verified);
-      if (verified.status === 'pending') navigate('/setup', { replace: true });
+      if (verified.status === 'pending') navigate(callback?.returnTo === '/invite' || window.location.pathname === '/invite' ? '/invite' : '/setup', { replace: true });
       else if (callback) navigate(verified.status === 'authenticated' ? callback.returnTo : '/login', { replace: true });
     };
     void boot().catch((reason: unknown) => {
@@ -243,9 +309,9 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
       controller.abort();
       window.clearTimeout(timeout);
     };
-  }, [apiBaseUrl, revision, accept, expire, clear]);
+  }, [apiBaseUrl, revision, accept, clearExpired, clear]);
 
-  const signIn = useCallback(async (options: { loginHint?: string; returnTo?: string } = {}) => {
+  const signIn = useCallback(async (options: { loginHint?: string; returnTo?: string; provider?: 'google' } = {}) => {
     if (actionBusy.current) return;
     if (!config) {
       setError('Đang tải cấu hình đăng nhập. Vui lòng thử lại.');
@@ -258,6 +324,7 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
       const next = options.returnTo ?? new URLSearchParams(window.location.search).get('next');
       await startOidcPkceLogin(config, {
         loginHint: options.loginHint, returnTo: safeReturnTo(next), redirectPath: '/auth/callback',
+        idpHint: options.provider === 'google' ? config.google_provider_id || undefined : undefined,
       });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Không mở được trang đăng nhập.');
@@ -269,7 +336,15 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
   const signOut = useCallback(async () => {
     const metadata = metadataRef.current;
     const endpoint = safeIdentityUrl(config?.end_session_url);
+    const previousToken = activeToken.current;
     clear();
+    if (previousToken.startsWith('ovf_session_')) {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 3000);
+      try { await fetch('/api/auth/session/logout', { method: 'POST', signal: controller.signal, headers: { Authorization: 'Bearer ' + previousToken } }); }
+      catch { /* Local logout remains effective when the server cannot be reached. */ }
+      finally { window.clearTimeout(timeout); }
+    }
     setError('');
     navigate('/login', { replace: true });
     if (endpoint) {
@@ -319,6 +394,26 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
       }
     }
   }, [accept, config]);
+
+  const adoptOrganizationSession = useCallback(async (session: OrganizationSessionResult): Promise<void> => {
+    if (!session.token?.startsWith('ovf_session_') || !Number.isFinite(Date.parse(session.expires_at))) {
+      throw new Error('Máy chủ trả về phiên tổ chức không hợp lệ.');
+    }
+    const previousToken = activeToken.current;
+    const previousMetadata = metadataRef.current;
+    const verified = await verifyToken(session.token);
+    if (verified.status !== 'authenticated') throw new Error('Không xác nhận được quyền vào tổ chức.');
+    if (activeToken.current !== previousToken) throw new Error('Phiên làm việc đã thay đổi. Vui lòng thử lại.');
+    const sourceToken = previousMetadata.sourceToken || (previousToken.startsWith('ovf_session_') ? session.token : previousToken);
+    accept(session.token, { ...previousMetadata, sourceToken, expiresAt: Date.parse(session.expires_at) }, verified);
+    if (previousToken.startsWith('ovf_session_') && previousToken !== session.token) {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 3000);
+      try { await fetch('/api/auth/session/logout', { method: 'POST', signal: controller.signal, headers: { Authorization: 'Bearer ' + previousToken } }); }
+      catch { /* The previous token still has a server-enforced short expiry. */ }
+      finally { window.clearTimeout(timeout); }
+    }
+  }, [accept]);
 
   const configureServer = useCallback(async (raw: string): Promise<boolean> => {
     if (!canConfigureServer || actionBusy.current) return false;
@@ -374,6 +469,7 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
         const result = await verifyToken(token, controller.signal);
         if (activeToken.current !== token || controller.signal.aborted) return;
         if (result.status === 'anonymous') expire();
+        else if (result.status === 'authenticated') setPrincipal(result.principal);
         else if (result.status === 'pending' && status === 'authenticated') {
           accept(token, metadataRef.current, result);
           navigate('/setup', { replace: true });
@@ -399,9 +495,9 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
   const retry = useCallback(() => setRevision((value) => value + 1), []);
   const clearError = useCallback(() => setError(''), []);
   const value = useMemo<IdentityContextValue>(() => ({
-    status, token, principal, config, health, error, busy, serverUrl, canConfigureServer, configureServer,
+    status, token, identityToken: metadataRef.current.sourceToken || token, adoptOrganizationSession, principal, config, health, error, busy, serverUrl, canConfigureServer, configureServer,
     signIn, signOut, applyDeveloperToken, retry, clearError,
-  }), [status, token, principal, config, health, error, busy, serverUrl, canConfigureServer, configureServer, signIn, signOut, applyDeveloperToken, retry, clearError]);
+  }), [status, token, adoptOrganizationSession, principal, config, health, error, busy, serverUrl, canConfigureServer, configureServer, signIn, signOut, applyDeveloperToken, retry, clearError]);
   return <IdentityContext.Provider value={value}>{children}</IdentityContext.Provider>;
 }
 

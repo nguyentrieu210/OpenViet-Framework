@@ -6,7 +6,7 @@ This change extends the existing Workbench. The identity and website shell remai
 
 - Lists use server pagination, search, status and typed AND filters. Sorting and column choices are saved per tenant, user and DocType in browser storage. Named views are local to that browser.
 - Metadata fields that collide with record columns are qualified as `data.<field>`. A metadata `status` filter is distinct from the document envelope `status`.
-- The current-page CSV action is separate from complete CSV export. Complete export runs the same server query and surfaces resource-limit errors.
+- The current-page CSV action is separate from complete CSV export. Complete export uses the same permitted query; a synchronous capacity refusal can carry that exact query into a durable background operation.
 - The command palette calls the permission-filtered global search endpoint after two characters. It cancels stale requests, opens exact records, and displays the server's incomplete-scope/more-results indicators.
 - Record PATCH requests preserve omitted permission-masked fields. Clearing a visible optional field sends null; clearing a child table sends an empty array.
 
@@ -22,23 +22,29 @@ Workflow editing includes state identities and flags, transition endpoints and r
 
 ## Import and reports
 
-CSV/XLSX files are parsed by the bounded backend parser; the browser does not implement ZIP/XML parsing. Users choose a sheet, map columns, inspect preview errors and explicitly choose partial import if needed. Apply and retry retain the same immutable batch ID to prevent duplicates. Per-row results can be downloaded.
+CSV/XLSX files are parsed by bounded backend parsers; the browser does not implement ZIP/XML parsing. The interactive path supports sheet selection, mapping, preview and explicit partial import. Large inputs open the background operation panel, upload in immutable chunks and expose worksheet/mapping preview, progress, paged row outcomes, cancellation and resume. Stable row identities prevent retry duplicates. Successful rows remain after cancellation. See [large-data-operations.md](large-data-operations.md) for format-specific quotas and durable contracts.
 
-Reports include selected columns, search, typed filters, multiple aggregates, grouping, pagination and complete export. Saved reports persist advanced query options. The table retains exact backend values; chart scaling alone uses floating-point numbers.
+Reports include selected columns, search, typed filters, multiple aggregates, grouping, pagination and complete export. Saved reports persist advanced query options. The background report path captures an immutable authorized source, processes every admitted row, and only publishes completed totals/artifacts. Authority is rechecked during execution and download. The table retains exact backend values; chart scaling alone uses floating-point numbers.
 
 Dashboards support up to 24 widgets, personal browser layouts and published team layouts. At most two dashboard report requests execute concurrently. Each query uses the current user's permissions. Published configuration uses optimistic version checks.
 
+## Configured views and shared application experience
+
+Published metadata configurations add Calendar, Kanban, Gantt and Tree beside the table. Calendar/Gantt query the selected date window, include prior-month overlaps and unscheduled rows, and fetch all pages before rendering up to an explicit 2,000-record limit. Kanban moves ordinary draft records with optimistic version checks. Tree uses stored self-Link values and shows cycles/unavailable parents explicitly. These are permission-preserving document views, not a project scheduling engine.
+
+The public shell supports organization setup, addressed invitations, membership switching, account management and website-only Portal entry. Changing the tenant/user remounts Workbench to isolate saved layout and unsaved forms. CMS authoring manages safe visual page blocks, theme/menu presets and blog drafts/publication. Public /catalog exposes signed native packages; private Marketplace performs reviewed activation and optional provider-backed checkout. Details and activation boundaries are in [Organizations](organizations.md), [CMS](cms-views-server-pdf.md) and [Marketplace](signed-marketplace.md).
+
 ## Printing, activity and administration
 
-A saved document has a print-preview dialog with selected visible fields, plain-text letterhead/footer, paper size and orientation. Templates are versioned published site content. Printing uses the browser's print/Save as PDF operation, not a server PDF renderer or arbitrary HTML templates.
+A saved document has a print-preview dialog with selected visible fields, plain-text letterhead/footer, paper size and orientation. Templates are versioned published site content. Both browser print and native server PDF download are available. The server rechecks record access, masks, template scope and expected document version, then embeds a Vietnamese font and paginates approved text layout. Arbitrary HTML/Jinja and remote resource fetching are unavailable. See [CMS/views/server PDF](cms-views-server-pdf.md).
 
-Document activity shows server-backed comments and assignments. Notification actions open the exact document. The admin UI edits named roles with capability grants, system/website tenant users, interval schedules and imported backup snapshots. Importing a backup does not automatically restore it.
+Document activity shows server-backed comments and assignments. Notification actions open the exact document. The admin UI edits named roles with capability grants, system/website tenant users, interval schedules and imported backup snapshots. The background archive panel supports chunked authenticated transfer, verification, cancellation/resume and insert-only recovery under current administrative authority. Importing a backup does not automatically restore it.
 
 SSE connections retry with bounded exponential backoff; authentication denial stops retries. Cleanup aborts the active stream and timers.
 
 ## Verification
 
 - `pnpm --filter @openviet-framework/workbench typecheck`
-- `node --test packages/workbench/tests/field-values.test.mjs`
+- `node --test packages/workbench/tests/*.test.mjs`
 
-The pure-value tests cover exact decimal comparisons, structured and datetime round trips, safe integer handling, record/data column collisions, query pagination and CSV formula neutralization. End-to-end coverage must run against the integrated backend; a successful typecheck alone does not validate API behavior.
+The tests cover exact decimal comparisons, structured/datetime round trips, safe integer handling, record/data column collisions, query pagination, CSV formula neutralization, date/DST windows, tree cycles, signed-package tampering and bounded download behavior. End-to-end coverage must run against the integrated backend; a successful typecheck alone does not validate API behavior.

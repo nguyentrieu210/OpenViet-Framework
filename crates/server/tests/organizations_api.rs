@@ -1,0 +1,156 @@
+//! HTTP identity-only fixture. Real signature, issuer/audience and strict
+//! email_verified decoding are exercised by the engine's RS256 verifier tests.
+use async_trait::async_trait;
+use axum::{
+    body::{to_bytes, Body},
+    http::{Request, StatusCode},
+};
+use ovf_engine::{
+    CedarAuthorizer, DocumentService, EngineError, MemoryDocumentStore, Principal, TokenVerifier,
+    VerifiedIdentity,
+};
+use ovf_server::{
+    build_demo_registry, build_plugin_runtime, build_router, AppState, DocumentRuntime,
+};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+struct IdentityFixture;
+#[async_trait]
+impl TokenVerifier for IdentityFixture {
+    async fn verify_bearer(&self, _: &str) -> ovf_engine::Result<Principal> {
+        Err(EngineError::IdentityAccessPending)
+    }
+    async fn verify_identity(&self, token: &str) -> ovf_engine::Result<VerifiedIdentity> {
+        if !matches!(
+            token,
+            "owner-identity-fixture" | "outsider-identity-fixture"
+        ) {
+            return Err(EngineError::Unauthorized(
+                "fixture credential rejected".into(),
+            ));
+        }
+        VerifiedIdentity::from_verified(
+            "https://test-id.example.test".into(),
+            token.into(),
+            None,
+            false,
+            None,
+            (SystemTime::now() + Duration::from_secs(600)).into(),
+            None,
+        )
+    }
+}
+fn router() -> axum::Router {
+    let registry = Arc::new(build_demo_registry().unwrap());
+    let service = Arc::new(DocumentService::new(
+        registry.clone(),
+        Arc::new(CedarAuthorizer::new().unwrap()),
+        Arc::new(MemoryDocumentStore::new()),
+    ));
+    build_router(AppState {
+        platform: "test",
+        registry,
+        plugins: Arc::new(build_plugin_runtime().unwrap()),
+        documents: Some(DocumentRuntime {
+            service,
+            verifier: Arc::new(IdentityFixture),
+            backend: "memory",
+            auth_mode: "oidc_jwks",
+        }),
+    })
+}
+async fn request(
+    app: &axum::Router,
+    method: &str,
+    path: &str,
+    token: &str,
+    input: Value,
+) -> (StatusCode, Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .body(Body::from(input.to_string()))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+#[tokio::test]
+async fn identity_only_can_setup_but_cannot_select_an_existing_tenant_or_client_grants() {
+    let app = router();
+    let identity = "owner-identity-fixture";
+    assert_eq!(
+        request(&app, "GET", "/api/auth/me", identity, Value::Null)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (_, me) = request(&app, "GET", "/api/identity", identity, Value::Null).await;
+    assert_eq!(me["organizations"], json!([]));
+    let invalid = json!({"name":"Hijack","display_name":"Owner","idempotency_key":Uuid::new_v4(),"tenant_id":Uuid::new_v4(),"roles":["admin"]});
+    assert_eq!(
+        request(&app, "POST", "/api/organizations", identity, invalid)
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let create =
+        json!({"name":"API organization","display_name":"Owner","idempotency_key":Uuid::new_v4()});
+    let (status, session) =
+        request(&app, "POST", "/api/organizations", identity, create.clone()).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let token = session["token"].as_str().unwrap();
+    let tenant = session["organization"]["tenant_id"].as_str().unwrap();
+    let (_, again) = request(&app, "POST", "/api/organizations", identity, create).await;
+    assert_eq!(again["organization"]["tenant_id"], tenant);
+    let (status, me) = request(&app, "GET", "/api/auth/me", token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["tenant_id"], tenant);
+    assert_eq!(me["roles"], json!(["admin"]));
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            &format!("/api/organizations/{tenant}/session"),
+            "outsider-identity-fixture",
+            json!({})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        request(
+            &app,
+            "PUT",
+            "/api/organization/members",
+            token,
+            json!({"user_id":"uninvited","display_name":"Uninvited","roles":["admin"]})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request(&app, "POST", "/api/auth/session/logout", token, json!({}))
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        request(&app, "GET", "/api/auth/me", token, Value::Null)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}

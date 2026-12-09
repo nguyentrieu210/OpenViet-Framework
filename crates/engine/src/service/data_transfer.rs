@@ -56,7 +56,7 @@ pub struct ImportResult {
     pub warnings: Vec<String>,
 }
 
-fn map_row(
+pub(super) fn map_row(
     doc: &DocType,
     row: &Value,
     mapping: Option<&BTreeMap<String, String>>,
@@ -137,7 +137,7 @@ fn map_row(
     Ok(Value::Object(result))
 }
 
-fn row_errors(error: EngineError) -> Vec<ImportError> {
+pub(super) fn row_errors(error: EngineError) -> Vec<ImportError> {
     match error {
         EngineError::Validation(errors) => errors
             .into_iter()
