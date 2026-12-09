@@ -194,8 +194,10 @@ export function PortalDocuments() {
   const identity = useIdentity(); const collections = useResource<PublicContent[]>('/api/member-content/portal', identity.token);
   const [selected, setSelected] = useState(''); const [offset, setOffset] = useState(0); const [query, setQuery] = useState('');
   const [items, setItems] = useState<DocumentRecord[]>([]); const [total, setTotal] = useState(0); const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [detail, setDetail] = useState<DocumentRecord | null>(null);
-  const chosen = collections.data?.find((item) => item.key === selected);
-  useEffect(() => { if (!selected && collections.data?.length) setSelected(collections.data[0].key); }, [collections.data, selected]);
+  // Derive the initial selection synchronously so a delayed default effect cannot
+  // overwrite a user's first choice while collections are loading.
+  const activeKey = collections.data?.some((item) => item.key === selected) ? selected : collections.data?.[0]?.key || '';
+  const chosen = collections.data?.find((item) => item.key === activeKey);
   useEffect(() => {
     if (!chosen) return; const controller = new AbortController(); setBusy(true); setError(''); setDetail(null); setItems([]); setTotal(0);
     const timer = window.setTimeout(() => void request<{ items: DocumentRecord[]; total: number }>(`/api/docs/${encodeURIComponent(chosen.payload.app || '')}/${encodeURIComponent(chosen.payload.doctype || '')}?${new URLSearchParams({ limit: '20', offset: String(offset), q: query })}`, identity.token, { signal: controller.signal }).then((data) => { if (!controller.signal.aborted) { setItems(data.items); setTotal(data.total); } }).catch((err) => { if (!controller.signal.aborted) setError(String(err.message)); }).finally(() => { if (!controller.signal.aborted) setBusy(false); }), 200);
@@ -203,7 +205,7 @@ export function PortalDocuments() {
   }, [chosen, identity.token, offset, query]);
   return <section className="ovf-site-portal"><h2>Dữ liệu dành cho bạn</h2><Feedback error={collections.error || error} loading={collections.loading} />
     {!collections.loading && !collections.data?.length ? <p>Chưa có danh mục được chia sẻ cho tài khoản của bạn.</p> : <>
-      <div className="ovf-site-toolbar"><label>Danh mục<select value={selected} onChange={(event) => { setSelected(event.target.value); setOffset(0); }} >{collections.data?.map((item) => <option key={item.key} value={item.key}>{item.payload.title}</option>)}</select></label><label>Tìm dữ liệu<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} /></label></div>
+      <div className="ovf-site-toolbar"><label>Danh mục<select value={activeKey} onChange={(event) => { setSelected(event.target.value); setOffset(0); }} >{collections.data?.map((item) => <option key={item.key} value={item.key}>{item.payload.title}</option>)}</select></label><label>Tìm dữ liệu<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} /></label></div>
       <p>{chosen?.payload.description}</p><Feedback loading={busy} />
       {!busy && <><div className="ovf-site-record-list">{items.map((record) => <button key={record.id} onClick={() => setDetail(record)}><strong>{record.doc_no || record.id}</strong><span>{Object.values(record.data).filter((value) => typeof value === 'string' || typeof value === 'number').slice(0, 3).join(' · ')}</span><small>{record.status}</small></button>)}</div><div className="ovf-site-toolbar"><span>{total} bản ghi</span><button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 20))}>Trang trước</button><button disabled={offset + items.length >= total} onClick={() => setOffset(offset + 20)}>Trang sau</button></div></>}
       {detail && <section className="ovf-site-detail"><div className="ovf-site-section-heading"><h3>{detail.doc_no || detail.id}</h3><button onClick={() => setDetail(null)}>Đóng</button></div><dl>{Object.entries(detail.data).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value != null && typeof value === 'object' ? <pre>{JSON.stringify(value, null, 2)}</pre> : String(value ?? '')}</dd></div>)}</dl></section>}

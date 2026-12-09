@@ -116,6 +116,20 @@ test.describe('Published website and customer portal', () => {
       allow_update: false, allow_submit: false, allow_cancel: false, owner_only: true,
       hidden_fields: ['private_note'], readonly_fields: [],
     });
+    // A second permitted collection must not overwrite the user's first selection.
+    const emptyType = 'QAPortalEmpty' + suffix;
+    await api(request, 'POST', '/api/custom-doctypes', {
+      name: emptyType, label: emptyType, version: 1, fields: [{ name: 'name', label: 'Name', field_type: 'text' }],
+    });
+    await api(request, 'PUT', '/api/permissions', {
+      app: 'custom', doctype: emptyType, role: 'editor', allow_read: true, allow_create: false,
+      allow_update: false, allow_submit: false, allow_cancel: false, owner_only: true,
+      hidden_fields: [], readonly_fields: [],
+    });
+    await api(request, 'PUT', '/api/site-content/portal/qa-first-' + suffix, {
+      expected_version: null, publish: true,
+      payload: { title: 'Empty collection ' + suffix, app: 'custom', doctype: emptyType },
+    });
     const own = await api(request, 'POST', '/api/docs/custom/' + leadType, { data: { name: 'Của tôi ' + suffix } }, token);
     await api(request, 'POST', '/api/docs/custom/' + leadType, { data: { name: 'Người khác ' + suffix, private_note: 'NEVER_VISIBLE' } });
     await api(request, 'PUT', '/api/site-content/portal/qa-portal-' + suffix, {
@@ -135,6 +149,8 @@ test.describe('Published website and customer portal', () => {
     await page.getByRole('button', { name: 'Xác minh và đăng nhập', exact: true }).click();
     await expect(page).toHaveURL(/\/portal$/);
     await expect(page.locator('.ovf-workbench')).toHaveCount(0);
+    await page.getByRole('combobox', { name: 'Danh mục', exact: true }).selectOption('qa-portal-' + suffix);
+    await expect(page.getByRole('combobox', { name: 'Danh mục', exact: true })).toHaveValue('qa-portal-' + suffix);
     await expect(page.getByText('Của tôi ' + suffix, { exact: true })).toBeVisible();
     await expect(page.getByText('Người khác ' + suffix, { exact: true })).toHaveCount(0);
     await expect(page.getByText('NEVER_VISIBLE', { exact: true })).toHaveCount(0);
