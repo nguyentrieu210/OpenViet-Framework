@@ -100,9 +100,9 @@ test.describe("Published CMS, configured views and signed applications", () => {
     await page.getByText("Cấu hình chế độ xem", { exact: true }).click();
     await page.getByLabel("Mã cấu hình", { exact: true }).fill("qa-calendar-" + suffix);
     await page.locator(".wb-view-editor").getByLabel("Tên chế độ xem", { exact: true }).fill("Calendar " + suffix);
-    await page.getByLabel("Trường tiêu đề", { exact: true }).selectOption("title");
-    await page.getByLabel("Ngày bắt đầu", { exact: true }).selectOption("start");
-    await page.getByLabel("Ngày kết thúc", { exact: true }).selectOption("end");
+    await page.locator(".wb-view-editor").getByRole("combobox", { name: "Trường tiêu đề", exact: true }).selectOption("title");
+    await page.locator(".wb-view-editor").getByRole("combobox", { name: "Ngày bắt đầu", exact: true }).selectOption("start");
+    await page.locator(".wb-view-editor").getByRole("combobox", { name: "Ngày kết thúc", exact: true }).selectOption("end");
     await page.getByRole("button", { name: "Lưu và xuất bản chế độ xem", exact: true }).click();
     await expect(page.getByLabel("Kiểu hiển thị", { exact: true })).toHaveValue("qa-calendar-" + suffix);
     await expect(page.locator(".wb-view-count")).toContainText("105 bản ghi");

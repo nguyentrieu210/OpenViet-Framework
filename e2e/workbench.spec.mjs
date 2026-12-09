@@ -85,7 +85,7 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
       .getByLabel("DocType báo cáo", { exact: true })
       .selectOption("demo.Category");
     await page.getByLabel("Tìm kiếm", { exact: true }).fill(categoryTitle);
-    await page.getByRole("button", { name: "Chạy báo cáo" }).click();
+    await page.getByRole("button", { name: "Chạy báo cáo", exact: true }).click();
     await expect(page.getByText("Tổng bản ghi: 1")).toBeVisible();
 
     await page

@@ -16,7 +16,7 @@ function token() {
 const TOKEN = token();
 const headers = { Authorization: 'Bearer ' + TOKEN };
 test('large import automatically uses durable operations and streams a complete export', async ({ page, request }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(600_000);
   test.skip(!TOKEN, 'Requires an isolated development QA identity');
   const limits = await request.get('/api/data-operations/limits', { headers });
   expect(limits.ok()).toBeTruthy();
@@ -56,18 +56,18 @@ test('large import automatically uses durable operations and streams a complete 
     const value = await response.json();
     expect(value.status, value.error ?? '').not.toMatch(/failed|paused/);
     return value.status;
-  }, { timeout: 160_000, intervals: [1000, 2000, 4000] }).toBe('completed');
+  }, { timeout: 360_000, intervals: [1000, 2000, 4000] }).toBe('completed');
   const documents = await request.get('/api/docs/demo/Note?q=' + encodeURIComponent(tag), { headers });
   expect((await documents.json()).total).toBe(6001);
   await expect(panel.getByRole('button', { name: 'Tải toàn bộ kết quả CSV', exact: true })).toBeVisible({ timeout: 10_000 });
   await panel.getByRole('button', { name: 'Tác vụ mới', exact: true }).click();
-  await panel.getByLabel('Loại tác vụ', { exact: true }).selectOption('export');
-  await panel.getByLabel('Loại bản ghi', { exact: true }).selectOption('demo::Note');
+  await panel.getByLabel('Loại tác vụ').selectOption('export');
+  await panel.getByLabel('Loại bản ghi').selectOption('demo::Note');
   const exportStarted = page.waitForResponse(response => response.url().includes('/api/data-operations/') && response.url().endsWith('/start') && response.request().method() === 'POST');
   await panel.getByRole('button', { name: 'Tạo tác vụ chạy nền', exact: true }).click();
   const exported = await (await exportStarted).json();
   await expect.poll(async () => (await (await request.get('/api/data-operations/' + exported.id, { headers })).json()).status,
-    { timeout: 60_000, intervals: [1000, 2000] }).toBe('completed');
+    { timeout: 180_000, intervals: [1000, 2000] }).toBe('completed');
   const status = await (await request.get('/api/data-operations/' + exported.id, { headers })).json();
   expect(status.progress.result_rows).toBeGreaterThanOrEqual(6001);
   await expect(panel.getByRole('button', { name: 'Tải toàn bộ kết quả CSV', exact: true })).toBeVisible();

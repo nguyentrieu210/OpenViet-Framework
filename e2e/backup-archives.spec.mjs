@@ -30,6 +30,7 @@ test('complete archive streams to a file, uploads and verifies it, then restores
   const created = await request.post('/api/docs/demo/Note', { headers, data: { data: { title: label, content: 'Tài liệu tiếng Việt để kiểm tra sao lưu.' } } });
   expect(created.ok(), await created.text()).toBeTruthy();
   await waitForQaOutboxIdle(baseURL, TOKEN);
+  await page.goto('/admin');
   await page.locator('#workbench-nav').getByRole('button', { name: /Quản trị nền tảng/ }).click();
   await page.getByRole('tab', { name: /Sao lưu & Khôi phục/ }).click();
   const panel = page.locator('.backup-archives');

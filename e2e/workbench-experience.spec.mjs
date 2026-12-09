@@ -30,9 +30,10 @@ const schema = (name, fields, extra = {}) => ({
   fields,
   ...extra,
 });
-async function json(request, method, url, data) {
+async function json(request, method, url, data, timeout = 30_000) {
   const response = await request.fetch(url, {
     method,
+    timeout,
     headers,
     ...(data === undefined ? {} : { data }),
   });
@@ -67,6 +68,8 @@ async function downloadText(download) {
 test.describe("Workbench complete data experience", () => {
   test.describe.configure({ mode: "serial", timeout: 120_000 });
   test.beforeAll(async ({ request }) => {
+    // The PostgreSQL fixture writes 1005 audited rows before UI assertions begin.
+    test.setTimeout(180_000);
     test.skip(!TOKEN, "Run against an isolated QA tenant with OVF_E2E_TOKEN");
     await json(
       request,
@@ -159,6 +162,7 @@ test.describe("Workbench complete data experience", () => {
       "POST",
       `/api/docs/custom/${dataName}/import/apply`,
       { batch_id: randomUUID(), rows },
+      120_000,
     );
     expect(imported.failed_rows).toBe(0);
     expect(imported.applied_rows).toBe(1005);

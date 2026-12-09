@@ -550,13 +550,19 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         )
         .await
         .unwrap();
+    // Enqueuing the report above persists its authoritative creator. The
+    // explicit user and that creator must both be tenant A records; tenant B
+    // remains empty below, preserving the RLS isolation assertion.
+    let users_a: std::collections::BTreeSet<_> = service_with_mock
+        .list_tenant_users(&admin_a)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|user| user.user_id)
+        .collect();
     assert_eq!(
-        service_with_mock
-            .list_tenant_users(&admin_a)
-            .await
-            .unwrap()
-            .len(),
-        1
+        users_a,
+        std::collections::BTreeSet::from([admin_a.user_id().to_owned(), "u_a".to_owned(),])
     );
     assert!(service_with_mock
         .list_tenant_users(&admin_b)
