@@ -44,6 +44,10 @@ Tagged releases (`v*`) publish multi-stage images to GitHub Container Registry:
 - `ghcr.io/nguyentrieu210/openviet-framework-api:<tag>`
 - `ghcr.io/nguyentrieu210/openviet-framework-web:<tag>`
 
+Pushes to `main` also publish `sha-<full-commit-SHA>` tags for both images, after both local builds and the API/Web smoke tests succeed. These pushes reuse the exact tested images and do not update `latest`. Pull requests and manual workflow dispatches build and smoke-test only; they never publish images, including a manual dispatch at a release tag.
+
+The Docker workflow summary records immutable `repository@sha256:...` references. Pin both API and Web deployments to those digests and verify their `org.opencontainers.image.revision` and `org.opencontainers.image.source` labels against the approved commit and repository. Main image publication does not deploy a running environment.
+
 
 ## 5. Browser identity and self-service
 

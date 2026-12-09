@@ -21,16 +21,8 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
-      - name: Log in to GHCR on release tags
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Build API image (local smoke)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v') }}
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -38,27 +30,14 @@ jobs:
           load: true
           push: false
           tags: ovf-api:ci
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=ovf-api
           cache-to: type=gha,scope=ovf-api,mode=max
 
-      - name: Smoke test API container (/api/health & /api/openapi.json)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        run: |
-          docker run -d --name ovf-smoke -p 18080:8080 ovf-api:ci
-          trap 'docker logs ovf-smoke || true; docker rm -f ovf-smoke || true' EXIT
-          for i in $(seq 1 20); do
-            if curl -fsS http://127.0.0.1:18080/api/health; then
-              echo ""
-              break
-            fi
-            sleep 1
-          done
-          curl -fsS http://127.0.0.1:18080/api/health | grep -q '"platform":"OpenVietFramework"'
-          curl -fsS http://127.0.0.1:18080/api/health | grep -q '"mode":"production"'
-          curl -fsS http://127.0.0.1:18080/api/openapi.json | grep -q '"openapi":"3.1.0"'
-
       - name: Build Web + Caddy image (local)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v') }}
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -66,11 +45,79 @@ jobs:
           load: true
           push: false
           tags: ovf-web:ci
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=ovf-web
           cache-to: type=gha,scope=ovf-web,mode=max
 
+      - name: Smoke test API and Web/Caddy containers
+        if: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v') }}
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker logs ovf-api-smoke || true
+            docker logs ovf-web-smoke || true
+            docker rm -f ovf-web-smoke ovf-api-smoke || true
+            docker network rm ovf-smoke-net || true
+          }
+          trap cleanup EXIT
+          docker network create ovf-smoke-net
+          docker run -d --name ovf-api-smoke --network ovf-smoke-net --network-alias api -p 127.0.0.1:18080:8080 ovf-api:ci
+          docker run -d --name ovf-web-smoke --network ovf-smoke-net -p 127.0.0.1:18081:80 -e OVF_SITE_ADDRESS=:80 ovf-web:ci
+          for i in $(seq 1 20); do
+            if curl --max-time 3 -fsS http://127.0.0.1:18081/api/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl --max-time 5 -fsS http://127.0.0.1:18080/api/health -o "$RUNNER_TEMP/ovf-api-health.json"
+          grep -q '"platform":"OpenVietFramework"' "$RUNNER_TEMP/ovf-api-health.json"
+          curl --max-time 5 -fsS http://127.0.0.1:18081/api/health -o "$RUNNER_TEMP/ovf-web-health.json"
+          grep -q '"mode":"production"' "$RUNNER_TEMP/ovf-web-health.json"
+          curl --max-time 5 -fsS http://127.0.0.1:18081/api/openapi.json -o "$RUNNER_TEMP/ovf-openapi.json"
+          grep -q '"openapi":"3.1.0"' "$RUNNER_TEMP/ovf-openapi.json"
+          for path in / /login /auth/callback; do
+            curl --max-time 5 -fsS "http://127.0.0.1:18081$path" -o "$RUNNER_TEMP/ovf-web-page.html"
+            grep -q 'id="root"' "$RUNNER_TEMP/ovf-web-page.html"
+          done
+
+      - name: Log in to GHCR for main or release pushes
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish tested commit images (main push only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          api_image="ghcr.io/nguyentrieu210/openviet-framework-api:sha-$GITHUB_SHA"
+          web_image="ghcr.io/nguyentrieu210/openviet-framework-web:sha-$GITHUB_SHA"
+          docker tag ovf-api:ci "$api_image"
+          docker tag ovf-web:ci "$web_image"
+          docker push "$api_image"
+          docker push "$web_image"
+          api_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$api_image")"
+          web_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$web_image")"
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Tested main commit images
+
+          Source revision: $GITHUB_SHA
+
+          Deploy using the immutable digest references:
+
+          - $api_digest
+          - $web_digest
+
+          Main publishes only sha-$GITHUB_SHA; it does not move latest.
+          EOF
+
       - name: Build & Push API image to GHCR (release tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -79,11 +126,14 @@ jobs:
           tags: |
             ghcr.io/nguyentrieu210/openviet-framework-api:${{ github.ref_name }}
             ghcr.io/nguyentrieu210/openviet-framework-api:latest
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=ovf-api
           cache-to: type=gha,scope=ovf-api,mode=max
 
       - name: Build & Push Web image to GHCR (release tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -92,5 +142,8 @@ jobs:
           tags: |
             ghcr.io/nguyentrieu210/openviet-framework-web:${{ github.ref_name }}
             ghcr.io/nguyentrieu210/openviet-framework-web:latest
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=ovf-web
           cache-to: type=gha,scope=ovf-web,mode=max
