@@ -140,10 +140,7 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
       page.getByText(/Đã cài đặt\/đồng bộ ứng dụng demo/),
     ).toBeVisible();
 
-    await page
-      .getByText(/Sao lưu & Khôi phục/)
-      .first()
-      .click();
+    await page.getByRole("tab", { name: /Sao lưu & Khôi phục/ }).click();
     await page.getByLabel("Nhãn bản sao lưu").fill(backupLabel);
     const backupResponse = page.waitForResponse(
       (response) =>
@@ -151,7 +148,16 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
         response.request().method() === "POST",
       { timeout: 60000 },
     );
-    await page.getByRole("button", { name: "Tạo bản sao lưu" }).click();
+    const emitted = page.waitForRequest(
+      (request) =>
+        new URL(request.url()).pathname === "/api/admin/backups" &&
+        request.method() === "POST",
+      { timeout: 5000 },
+    );
+    await page
+      .getByRole("button", { name: "Tạo bản sao lưu", exact: true })
+      .click();
+    await emitted;
     const backup = await backupResponse;
     expect(backup.ok(), await backup.text()).toBeTruthy();
     await expect(
