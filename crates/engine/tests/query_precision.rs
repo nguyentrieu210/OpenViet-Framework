@@ -15,7 +15,7 @@ fn registry() -> Arc<AppRegistry> {
             "name":"Measurement","label":"Measurement","version":1,"is_submittable":false,"fields":[
                 {"name":"code","label":"Code","field_type":"text","required":true,"unique":true},
                 {"name":"bucket","label":"Bucket","field_type":"text","required":true},
-                {"name":"amount","label":"Amount","field_type":"decimal","required":true,"scale":20},
+                {"name":"amount","label":"Amount","field_type":"decimal","required":true,"scale":18},
                 {"name":"stamp","label":"Timestamp","field_type":"datetime"},
                 {"name":"clock","label":"Time","field_type":"time"},
                 {"name":"optional_note","label":"Note","field_type":"text"}

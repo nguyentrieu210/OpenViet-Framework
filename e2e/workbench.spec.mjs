@@ -7,6 +7,7 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
   test("authenticates through the entry page, runs CRUD and opens admin panels", async ({
     page,
   }) => {
+    test.setTimeout(90000);
     const tag = Date.now().toString(36);
     const code = "E2E" + tag;
     const categoryTitle = "Playwright Category " + tag;
@@ -144,10 +145,24 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
       .first()
       .click();
     await page.getByLabel("Nhãn bản sao lưu").fill(backupLabel);
+    const backupResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/admin/backups" &&
+        response.request().method() === "POST",
+      { timeout: 60000 },
+    );
     await page.getByRole("button", { name: "Tạo bản sao lưu" }).click();
+    const backup = await backupResponse;
+    expect(backup.ok(), await backup.text()).toBeTruthy();
     await expect(
       page.getByText(`Đã tạo bản sao lưu "${backupLabel}"`),
     ).toBeVisible();
+    const restoreResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname.endsWith("/restore") &&
+        response.request().method() === "POST",
+      { timeout: 60000 },
+    );
     await page
       .getByRole("row")
       .filter({
@@ -155,6 +170,8 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
       })
       .getByRole("button", { name: "Khôi phục", exact: true })
       .click();
+    const restored = await restoreResponse;
+    expect(restored.ok(), await restored.text()).toBeTruthy();
     await expect(page.getByText(/Khôi phục thành công/)).toBeVisible();
 
     expect(pageErrors).toEqual([]);

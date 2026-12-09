@@ -26,7 +26,7 @@ CSV/XLSX files are parsed by the bounded backend parser; the browser does not im
 
 Reports include selected columns, search, typed filters, multiple aggregates, grouping, pagination and complete export. Saved reports persist advanced query options. The table retains exact backend values; chart scaling alone uses floating-point numbers.
 
-Dashboards support up to eight widgets, personal browser layouts and published team layouts. At most two dashboard report requests execute concurrently. Each query uses the current user's permissions. Published configuration uses optimistic version checks.
+Dashboards support up to 24 widgets, personal browser layouts and published team layouts. At most two dashboard report requests execute concurrently. Each query uses the current user's permissions. Published configuration uses optimistic version checks.
 
 ## Printing, activity and administration
 

@@ -148,6 +148,16 @@ test("named role, owner-only access, Link scopes and document shares retain fiel
         readonly_fields: [],
         owner_only: name === source,
       });
+    expect(
+      (
+        await api(
+          request,
+          VIEWER,
+          "GET",
+          `/api/docs/custom/${source}?limit=100`,
+        )
+      ).total,
+    ).toBe(0);
     await api(
       request,
       ADMIN,
@@ -173,7 +183,7 @@ test("named role, owner-only access, Link scopes and document shares retain fiel
           `/api/docs/custom/${source}?limit=100`,
         )
       ).total,
-    ).toBe(0);
+    ).toBe(1);
     await loginToWorkbench(page, ADMIN);
     await page
       .getByRole("button", { name: "Developer Studio", exact: true })
@@ -215,6 +225,16 @@ test("named role, owner-only access, Link scopes and document shares retain fiel
     expect(
       scopes.find((item) => item.doctype === source).allowed_values,
     ).toEqual(["A"]);
+    expect(
+      (
+        await api(
+          request,
+          VIEWER,
+          "GET",
+          `/api/docs/custom/${source}?limit=100`,
+        )
+      ).total,
+    ).toBe(0);
     await openDoc(page, source);
     const row = page.locator(".wb-data-grid tr").filter({
       has: page.getByRole("cell", { name: "Allowed record", exact: true }),

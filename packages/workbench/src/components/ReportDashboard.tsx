@@ -56,7 +56,7 @@ function readPersonalWidgets(key: string): Widget[] {
             (w) =>
               w && typeof w.id === "string" && typeof w.report_id === "string",
           )
-          .slice(0, 8)
+          .slice(0, 24)
       : [];
   } catch {
     return [];
@@ -182,7 +182,7 @@ export function ReportDashboard({
     setSaveKey(selected);
     setWidgets(
       team.payload.widgets
-        .slice(0, 8)
+        .slice(0, 24)
         .map((w) => ({ ...w, id: crypto.randomUUID() })),
     );
   }
@@ -329,7 +329,7 @@ export function ReportDashboard({
         </select>
         <Button
           size="small"
-          disabled={!choice || widgets.length >= 8}
+          disabled={!choice || widgets.length >= 24}
           onClick={() => {
             setWidgets([
               ...widgets,
