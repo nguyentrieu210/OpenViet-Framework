@@ -33,3 +33,14 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 
 - `@openviet-framework/workbench` exports the reusable Dockview shell (`WorkbenchApp`), registries, and standard panels (`OverviewPanel`, `DocTypePanel`, `DocTypeBuilderPanel`, `OutboxPanel`, `CommandPalette`, `SessionDialog`) with typed extension hooks (`brandName`, `extraPanels`, `extraNavItems`, `extraCommands`) so downstream application suites (such as `OpenViet-ERP`) mount domain panels without duplicating workbench shell code.
 - The built-in `DocTypeBuilderPanel` enables authenticated tenant administrators to define and register custom DocTypes (`POST /api/custom-doctypes`) and immediately open them in the Workbench.
+
+
+## Enterprise chrome and work modes
+
+- Business Workbench is the default presentation: application navigation, business documents, reports and personal notifications. Developer Studio groups metadata, permissions, workflow design, plugins and operational tools for administrators (or metadata-only development mode).
+- Work mode changes the visible navigation, palette and panel presentation; it is not an authorization boundary. The server remains authoritative for all access. Switching modes, themes or sidebar width must not reset Dockview or discard an unsaved form.
+- A fixed activity rail controls mode and navigation visibility. The adjacent application tree supports collapse/expand, filtering and a keyboard/pointer-adjustable width. On narrow screens it becomes an overlay that closes when a document is selected.
+- One semantic token set drives Enterprise, light and dark themes, including the Dockview tab strip. Presentation preferences are validated and persisted locally per application brand, separately from the existing layout storage.
+- Dockview uses the common icon-bearing tab renderer and native tab context menu. Maximize/restore and tab closing reuse the Dockview API rather than opening duplicate shells.
+- Standard metadata forms adapt column count to the panel's own available width. Child tables and long text span the form width. Business mode hides developer-only schema and payload inspection controls.
+- Generic lists allow filtering, sorting, column visibility and CSV export of only the authorized fields and loaded rows displayed on the current page. They must not imply a database-wide search or export; exact decimal sorting avoids binary floating-point conversion, and CSV export neutralizes formula-like text.

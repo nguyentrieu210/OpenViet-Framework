@@ -42,6 +42,8 @@ test.describe('OpenViet-Framework Workbench E2E', () => {
     await expect(page.getByRole('cell', { name: 'E2E01', exact: true })).toBeVisible();
     await expect(page.getByRole('cell', { name: 'Playwright Category', exact: true })).toBeVisible();
 
+    // Studio tools are deliberately separate from business navigation.
+    await page.getByRole('button', { name: 'Developer Studio', exact: true }).click();
     // 4. Open DocType Builder & RBAC Permissions panels
     await page.locator('#workbench-nav').getByRole('button', { name: /DocType Builder/ }).click();
     await expect(page.getByRole('heading', { name: /DocType Builder/ }).first()).toBeVisible();

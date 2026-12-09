@@ -4,9 +4,9 @@ import { useWorkbench } from '../WorkbenchContext';
 import type { BackgroundJobRecord, JobRunSummary, NotificationRecord } from '../types';
 
 export function NotificationsAndJobsPanel() {
-  const { health, authToken, principal, lastRealtimeEvent, openSessionDialog } = useWorkbench();
+  const { health, authToken, principal, lastRealtimeEvent, openSessionDialog, studioMode } = useWorkbench();
   const canUse = Boolean(health?.documents_enabled && authToken && principal);
-  const isAdmin = Boolean(canUse && principal?.roles.includes('admin'));
+  const isAdmin = Boolean(studioMode && canUse && principal?.roles.includes('admin'));
 
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [jobs, setJobs] = useState<BackgroundJobRecord[]>([]);
@@ -15,6 +15,8 @@ export function NotificationsAndJobsPanel() {
   const [runSummary, setRunSummary] = useState<JobRunSummary | null>(null);
   const [error, setError] = useState('');
 
+  const [activeTab, setActiveTab] = useState('notifications');
+  useEffect(() => { if (!studioMode && activeTab === 'jobs') setActiveTab('notifications'); }, [studioMode, activeTab]);
   const [jobType, setJobType] = useState('blobs.reconcile');
   const [jobPayload, setJobPayload] = useState('{}');
 
@@ -118,10 +120,9 @@ export function NotificationsAndJobsPanel() {
     <div className="panel">
       <div className="panel-header">
         <div>
-          <h1 className="panel-h1">Notification Center &amp; Background Jobs</h1>
+          <h1 className="panel-h1">{studioMode ? 'Notification Center & Background Jobs' : 'Thông báo'}</h1>
           <p className="panel-subtitle">
-            Trung tâm thông báo in-app theo người dùng (tự động gửi khi chuyển quy trình phê duyệt)
-            và hàng đợi tác vụ nền bền vững (<code>ovf.background_job</code>).
+            {studioMode ? 'Thông báo người dùng và hàng đợi tác vụ nền.' : 'Theo dõi các thông báo và yêu cầu phê duyệt của bạn.'}
           </p>
         </div>
         <div className="panel-actions">
@@ -136,7 +137,7 @@ export function NotificationsAndJobsPanel() {
       ) : !principal ? (
         <Alert
           type="info"
-          content="Đăng nhập để xem thông báo cá nhân và hàng đợi tác vụ nền."
+          content={studioMode ? "Đăng nhập để xem thông báo và tác vụ nền." : "Đăng nhập để xem thông báo cá nhân."}
           action={
             <Button size="mini" type="primary" onClick={openSessionDialog}>
               Đăng nhập
@@ -154,7 +155,7 @@ export function NotificationsAndJobsPanel() {
             />
           )}
 
-          <Tabs defaultActiveTab="notifications" type="line">
+          <Tabs activeTab={activeTab} onChange={setActiveTab} type="line">
             <Tabs.TabPane key="notifications" title={`Thông báo (${unreadCount} chưa đọc)`}>
               <div className="panel-actions" style={{ marginBottom: 12 }}>
                 <Button size="small" disabled={unreadCount === 0} onClick={() => void handleMarkAllRead()}>
@@ -228,7 +229,7 @@ export function NotificationsAndJobsPanel() {
               )}
             </Tabs.TabPane>
 
-            <Tabs.TabPane key="jobs" title={`Background Jobs (${jobs.length})`}>
+            {studioMode && <Tabs.TabPane key="jobs" title={`Background Jobs (${jobs.length})`}>
               {!isAdmin ? (
                 <Alert type="warning" content="Chỉ vai trò admin mới có quyền quản lý Background Jobs." />
               ) : (
@@ -330,7 +331,7 @@ export function NotificationsAndJobsPanel() {
                   </div>
                 </>
               )}
-            </Tabs.TabPane>
+            </Tabs.TabPane>}
           </Tabs>
         </>
       )}

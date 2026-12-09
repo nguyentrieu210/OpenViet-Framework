@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Spin } from '@arco-design/web-react';
 import {
   DockviewReact,
+  themeDark,
+  themeLight,
   type DockviewApi,
   type DockviewReadyEvent,
   type IDockviewPanelProps,
@@ -26,6 +27,8 @@ import { PluginManagerPanel } from './components/PluginManagerPanel';
 import { ReportBuilderPanel } from './components/ReportBuilderPanel';
 import { SessionDialog } from './components/SessionDialog';
 import { WorkflowDesignerPanel } from './components/WorkflowDesignerPanel';
+import { WorkbenchHeader, WorkbenchNavigation, WorkbenchTab } from './components/WorkbenchChrome';
+import { readPreferences, savePreferences, type WorkbenchMode, type WorkbenchTheme } from './preferences';
 import { clearPersistedLayout, loadPersistedLayout, savePersistedLayout } from './layout';
 import {
   CommandRegistry,
@@ -118,6 +121,28 @@ export function WorkbenchApp({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sessionOpen, setSessionOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [preferences, setPreferences] = useState(() => readPreferences(brandName));
+  const canUseStudio = Boolean(principal?.roles.includes('admin') || health?.documents_enabled === false);
+  const mode: WorkbenchMode = preferences.mode === 'studio' && canUseStudio ? 'studio' : 'business';
+  const setMode = useCallback((next: WorkbenchMode) => setPreferences((prev) => ({ ...prev, mode: next })), []);
+  const setTheme = useCallback((theme: WorkbenchTheme) => setPreferences((prev) => ({ ...prev, theme })), []);
+  const toggleSidebar = useCallback(() => setPreferences((prev) => ({ ...prev, sidebarCollapsed: !prev.sidebarCollapsed })), []);
+  const setSidebarWidth = useCallback((sidebarWidth: number) => setPreferences((prev) => ({ ...prev, sidebarWidth })), []);
+  const closeMobile = useCallback(() => setMobileNavOpen(false), []);
+
+  useEffect(() => {
+    savePreferences(brandName, preferences);
+  }, [brandName, preferences]);
+
+  useEffect(() => {
+    const body = document.body;
+    const previous = body.getAttribute('arco-theme');
+    body.setAttribute('arco-theme', preferences.theme === 'dark' ? 'dark' : 'light');
+    return () => {
+      if (previous === null) body.removeAttribute('arco-theme');
+      else body.setAttribute('arco-theme', previous);
+    };
+  }, [preferences.theme]);
 
   const knownComponents = useMemo(() => {
     const ids = new Set([
@@ -773,6 +798,7 @@ export function WorkbenchApp({
       permissions,
       overviewTitle,
       overviewSubtitle,
+      studioMode: mode === 'studio',
       realtimeConnected,
       lastRealtimeEvent,
       openPalette: () => setPaletteOpen(true),
@@ -791,6 +817,7 @@ export function WorkbenchApp({
       permissions,
       overviewTitle,
       overviewSubtitle,
+      mode,
       realtimeConnected,
       lastRealtimeEvent,
       refreshCustomDocTypes,
@@ -800,238 +827,68 @@ export function WorkbenchApp({
 
   return (
     <WorkbenchContext.Provider value={contextValue}>
-      <div className="shell">
+      <div className="shell ovf-workbench" data-theme={preferences.theme} data-mode={mode}>
         <a href="#workbench-main" className="skip-link visually-hidden">
           Chuyển tới không gian làm việc
         </a>
 
-        <header className="topbar">
-          <div className="topbar-left">
-            <button
-              type="button"
-              className="mobile-nav-toggle"
-              aria-expanded={mobileNavOpen}
-              aria-controls="workbench-nav"
-              onClick={() => setMobileNavOpen((prev) => !prev)}
-            >
-              Menu
-            </button>
-            <strong className="brand">{brandName}</strong>
-            <span className="brand-meta">
-              {brandSubtitle} · {health ? health.mode.toUpperCase() : 'DEV'}
-            </span>
-          </div>
-
-          <div className="topbar-actions">
-            <button
-              type="button"
-              className="palette-trigger"
-              onClick={() => setPaletteOpen(true)}
-            >
-              <span>Tìm DocType hoặc lệnh...</span>
-              <kbd className="kbd kbd-dark">Ctrl+K</kbd>
-            </button>
-            <button
-              type="button"
-              className={principal ? 'session-pill is-authenticated' : 'session-pill'}
-              onClick={() => setSessionOpen(true)}
-            >
-              {principal
-                ? `${principal.user_id} (${principal.roles[0]})`
-                : health?.documents_enabled
-                  ? 'Đăng nhập JWT'
-                  : 'Metadata Only'}
-            </button>
-            <Button
-              size="small"
-              type="outline"
-              className="topbar-reset-btn"
-              onClick={() => commands.execute('workbench:reset-layout')}
-            >
-              Đặt lại bố cục
-            </Button>
-          </div>
-        </header>
+        <WorkbenchHeader
+          brandName={brandName}
+          brandSubtitle={brandSubtitle}
+          mode={mode}
+          preferences={preferences}
+          onThemeChange={setTheme}
+          mobileNavOpen={mobileNavOpen}
+          onToggleMobile={() => setMobileNavOpen((prev) => !prev)}
+          sessionLabel={principal ? principal.user_id + ' (' + principal.roles[0] + ')' : health?.documents_enabled ? 'Đăng nhập' : 'Phiên làm việc'}
+          authenticated={Boolean(principal)}
+          onSession={() => setSessionOpen(true)}
+          onPalette={() => setPaletteOpen(true)}
+          onReset={() => commands.execute('workbench:reset-layout')}
+        />
 
         <div className="body">
-          <nav
-            id="workbench-nav"
-            aria-label="Phân hệ và DocType"
-            className={mobileNavOpen ? 'sidebar is-open' : 'sidebar'}
-          >
-            <search className="sidebar-search">
-              <label htmlFor="sidebar-filter" className="visually-hidden">
-                Lọc DocType trong thanh điều hướng
-              </label>
-              <input
-                id="sidebar-filter"
-                type="search"
-                className="sidebar-filter-input"
-                value={sidebarQuery}
-                onChange={(e) => setSidebarQuery(e.target.value)}
-                placeholder="Lọc nhanh..."
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </search>
-
-            <div className="nav-section">
-              <div className="caption">KHÔNG GIAN</div>
-              <button
-                type="button"
-                className={activePanelId === 'overview' ? 'nav-btn is-active' : 'nav-btn'}
-                aria-current={activePanelId === 'overview' ? 'page' : undefined}
-                onClick={() => commands.execute('nav:overview')}
-              >
-                Tổng quan
-              </button>
-              {extensions.map((ext) => (
-                <button
-                  key={ext.id}
-                  type="button"
-                  className={activePanelId === ext.id ? 'nav-btn is-active' : 'nav-btn'}
-                  aria-current={activePanelId === ext.id ? 'page' : undefined}
-                  onClick={() => commands.execute(`ext:${ext.id}`)}
-                >
-                  <span className="nav-btn-label">{ext.title}</span>
-                  {ext.badge && <span className="nav-badge">{ext.badge}</span>}
-                </button>
-              ))}
-              <button
-                type="button"
-                className={activePanelId === 'doctype-builder' ? 'nav-btn is-active' : 'nav-btn'}
-                aria-current={activePanelId === 'doctype-builder' ? 'page' : undefined}
-                onClick={() => commands.execute('workbench:doctype-builder')}
-              >
-                <span className="nav-btn-label">DocType Builder</span>
-                <span className="nav-badge">Schema</span>
-              </button>
-              <button
-                type="button"
-                className={activePanelId === 'permissions' ? 'nav-btn is-active' : 'nav-btn'}
-                aria-current={activePanelId === 'permissions' ? 'page' : undefined}
-                onClick={() => commands.execute('workbench:permissions')}
-              >
-                <span className="nav-btn-label">Phân quyền RBAC</span>
-                <span className="nav-badge">RBAC</span>
-              </button>
-              <button
-                type="button"
-                className={activePanelId === 'reports' ? 'nav-btn is-active' : 'nav-btn'}
-                aria-current={activePanelId === 'reports' ? 'page' : undefined}
-                onClick={() => commands.execute('workbench:reports')}
-              >
-                <span className="nav-btn-label">Báo cáo &amp; Dashboard</span>
-                <span className="nav-badge">BI</span>
-              </button>
-              <button
-                type="button"
-                className={activePanelId === 'workflow-designer' ? 'nav-btn is-active' : 'nav-btn'}
-                aria-current={activePanelId === 'workflow-designer' ? 'page' : undefined}
-                onClick={() => commands.execute('workbench:workflow-designer')}
-              >
-                <span className="nav-btn-label">Workflow Designer</span>
-                <span className="nav-badge">Flow</span>
-              </button>
-              <button
-                type="button"
-                className={activePanelId === 'notifications-jobs' ? 'nav-btn is-active' : 'nav-btn'}
-                aria-current={activePanelId === 'notifications-jobs' ? 'page' : undefined}
-                onClick={() => commands.execute('workbench:notifications-jobs')}
-              >
-                <span className="nav-btn-label">Thông báo &amp; Jobs</span>
-                <span className="nav-badge">Jobs</span>
-              </button>
-              <button
-                type="button"
-                className={activePanelId === 'plugins' ? 'nav-btn is-active' : 'nav-btn'}
-                aria-current={activePanelId === 'plugins' ? 'page' : undefined}
-                onClick={() => commands.execute('workbench:plugins')}
-              >
-                <span className="nav-btn-label">Plugin Manager</span>
-                <span className="nav-badge">Wasm</span>
-              </button>
-              <button
-                type="button"
-                className={activePanelId === 'platform-admin' ? 'nav-btn is-active' : 'nav-btn'}
-                aria-current={activePanelId === 'platform-admin' ? 'page' : undefined}
-                onClick={() => commands.execute('workbench:platform-admin')}
-              >
-                <span className="nav-btn-label">Quản trị nền tảng</span>
-                <span className="nav-badge">Ops</span>
-              </button>
-              <button
-                type="button"
-                className={activePanelId === 'outbox' ? 'nav-btn is-active' : 'nav-btn'}
-                aria-current={activePanelId === 'outbox' ? 'page' : undefined}
-                onClick={() => commands.execute('workbench:outbox')}
-              >
-                <span className="nav-btn-label">Outbox Events</span>
-                <span className="nav-badge">Admin</span>
-              </button>
-            </div>
-
-            {loading && (
-              <div className="sidebar-status">
-                <Spin size={16} /> <span>Đang nạp metadata...</span>
-              </div>
-            )}
-
-            {bootError && (
-              <div className="sidebar-status">
-                <Alert type="error" content={bootError} />
-              </div>
-            )}
-
-            {filteredApps.map(({ app, docs }) => (
-              <div key={app.id} className="nav-section">
-                <div className="caption">
-                  {app.label} <span className="caption-meta">({docs.length})</span>
-                </div>
-                <ul className="nav-list">
-                  {docs.map((doc) => {
-                    const id = panelIdForDocType(doc.app, doc.name);
-                    const isActive = activePanelId === id;
-                    return (
-                      <li key={id}>
-                        <button
-                          type="button"
-                          className={isActive ? 'nav-btn is-active' : 'nav-btn'}
-                          aria-current={isActive ? 'page' : undefined}
-                          onClick={() => commands.execute(id)}
-                        >
-                          <span className="nav-btn-label">{doc.label}</span>
-                          {doc.is_submittable && (
-                            <span className="nav-badge" title="Chứng từ có quy trình Submit">
-                              Sub
-                            </span>
-                          )}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-          </nav>
-
+          <WorkbenchNavigation
+            mode={mode}
+            canUseStudio={canUseStudio}
+            preferences={preferences}
+            onModeChange={setMode}
+            onToggleSidebar={toggleSidebar}
+            onSidebarWidth={setSidebarWidth}
+            mobileNavOpen={mobileNavOpen}
+            onCloseMobile={closeMobile}
+            activePanelId={activePanelId}
+            commands={commands}
+            extensions={extensions}
+            filteredApps={filteredApps}
+            sidebarQuery={sidebarQuery}
+            onSidebarQuery={setSidebarQuery}
+            loading={loading}
+            bootError={bootError}
+          />
           <main id="workbench-main" className="workspace" tabIndex={-1}>
             <DockviewReact
-              className="dockview-theme-light"
+              className="ovf-dockview"
+              theme={preferences.theme === 'dark' ? themeDark : themeLight}
               components={panelComponents}
+              defaultTabComponent={WorkbenchTab}
+              keyboardNavigation
+              getTabContextMenuItems={() => ['maximize', 'separator', 'close', 'closeOthers', 'closeRight', 'closeAll']}
               onReady={handleDockReady}
             />
           </main>
         </div>
 
         <footer className="statusbar">
-          <span>
-            {brandName} · {apps.length} ứng dụng · {doctypes.length} DocType
+          <span className="wb-status-main">
+            <span className={'wb-status-dot' + (health?.status === 'ok' ? ' is-online' : '')} aria-hidden="true" />
+            {bootError ? 'Mất kết nối' : loading ? 'Đang kết nối' : health?.status === 'ok' ? 'Đã kết nối' : 'Chưa sẵn sàng'}
+            <span className="wb-status-separator" />
+            {apps.length} ứng dụng · {doctypes.filter((doc) => !doc.is_child).length} danh mục
           </span>
-          <span>
-            Document Engine: {health ? health.storage_backend : '...'}
-            {principal ? ` · ${principal.user_id} @ ${principal.tenant_id.slice(0, 8)}` : ''}
-            {realtimeConnected ? ' · ● Live' : ''}
+          <span className="wb-status-detail">
+            {mode === 'studio' && health ? 'Engine: ' + health.storage_backend + ' · ' : ''}
+            {realtimeConnected ? 'Đồng bộ trực tiếp' : principal ? 'Đã đăng nhập' : 'Chưa đăng nhập'}
           </span>
         </footer>
 
@@ -1039,6 +896,7 @@ export function WorkbenchApp({
           open={paletteOpen}
           onClose={() => setPaletteOpen(false)}
           commands={commands}
+          studioMode={mode === 'studio'}
         />
 
         <SessionDialog

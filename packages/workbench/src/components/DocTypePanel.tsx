@@ -44,6 +44,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     permissions,
     lastRealtimeEvent,
     openSessionDialog,
+    studioMode,
   } = useWorkbench();
   const baseId = useId();
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
@@ -56,6 +57,9 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   const [loadError, setLoadError] = useState('');
 
   const [activeTab, setActiveTab] = useState<string>(canUseDocs ? 'list' : 'form');
+  useEffect(() => {
+    if (!studioMode && activeTab === 'schema') setActiveTab(canUseDocs ? 'list' : 'form');
+  }, [studioMode, activeTab, canUseDocs]);
 
   // List view state
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -534,7 +538,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             <h2 id={headingId} className="panel-h1">
               {doc.label}
             </h2>
-            <Tag color="gray" size="small">
+            {studioMode && <><Tag color="gray" size="small">
               {doc.app}.{doc.name} · v{doc.version}
             </Tag>
             <Tag color={doc.is_submittable ? 'arcoblue' : 'green'} size="small">
@@ -544,11 +548,11 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
               <Tag color="purple" size="small">
                 Series: {doc.naming_series}
               </Tag>
-            )}
+            )}</>}
           </div>
           {doc.description && <p className="panel-subtitle">{doc.description}</p>}
         </div>
-        {canUseDocs && (
+        {canUseDocs && activeTab !== 'list' && (
           <div className="panel-actions">
             <Button type="primary" size="small" onClick={startNewDraft}>
               + Tạo mới
@@ -588,6 +592,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
               baseId={baseId}
               doc={doc}
               tenantId={principal?.tenant_id}
+              studioMode={studioMode}
               statusFilter={statusFilter}
               onStatusFilterChange={setStatusFilter}
               listLoading={listLoading}
@@ -609,7 +614,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
           title={
             activeRecord
               ? `${activeRecord.doc_no ?? 'Bản ghi'} · v${activeRecord.version}`
-              : 'Biểu mẫu & Kiểm định'
+              : studioMode ? 'Biểu mẫu & Kiểm định' : 'Biểu mẫu'
           }
         >
           {activeRecord && (
@@ -634,9 +639,9 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                       : ''}
                   </Tag>
                 )}
-                <code>{activeRecord.id}</code>
+                {studioMode && <code>{activeRecord.id}</code>}
                 <span className="mono-muted">
-                  v{activeRecord.version} · tạo bởi {activeRecord.created_by} · cập nhật bởi{' '}
+                  {studioMode && ('v' + activeRecord.version + ' · ')}tạo bởi {activeRecord.created_by} · cập nhật bởi{' '}
                   {activeRecord.updated_by}
                 </span>
               </div>
@@ -785,7 +790,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                         : undefined;
                       const rows = Array.isArray(value) ? value : [];
                       return (
-                        <div key={field.name} className="field-group">
+                        <div key={field.name} className="field-group field-group-wide">
                           <div className="field-label-row">
                             <span className="field-label">
                               {field.label}
@@ -877,7 +882,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                         : undefined;
 
                     return (
-                      <div key={field.name} className="field-group">
+                      <div key={field.name} className={field.field_type === 'textarea' ? 'field-group field-group-wide' : 'field-group'}>
                         <div className="field-label-row">
                           <label htmlFor={inputId} className="field-label">
                             {field.label}
@@ -1035,17 +1040,17 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                   {activeRecord ? 'Cập nhật bản nháp' : 'Lưu bản nháp'}
                 </Button>
               )}
-              <Button
+              {(studioMode || !canUseDocs) && <Button
                 htmlType={canUseDocs ? 'button' : 'submit'}
                 type={canUseDocs ? 'secondary' : 'primary'}
                 loading={busy}
                 onClick={canUseDocs ? () => void handleStatelessValidate() : undefined}
               >
                 Kiểm định phía máy chủ
-              </Button>
+              </Button>}
               {!isFormLocked && (
                 <>
-                  <Button
+                  {(studioMode || !canUseDocs) && <Button
                     htmlType="button"
                     onClick={() => {
                       setValues(buildSampleValues(doc, metadata));
@@ -1054,7 +1059,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                     }}
                   >
                     Điền dữ liệu mẫu
-                  </Button>
+                  </Button>}
                   <Button
                     htmlType="button"
                     onClick={() => {
@@ -1075,7 +1080,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             </div>
           </form>
 
-          {lastPayload && (
+          {studioMode && lastPayload && (
             <details className="payload-preview">
               <summary>JSON payload gửi gần nhất</summary>
               <pre>{JSON.stringify(lastPayload, null, 2)}</pre>
@@ -1094,9 +1099,9 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
           </Tabs.TabPane>
         )}
 
-        <Tabs.TabPane key="schema" title={`Metadata (${doc.fields.length} trường)`}>
+        {studioMode && <Tabs.TabPane key="schema" title={`Metadata (${doc.fields.length} trường)`}>
           <DocTypeSchemaView doc={doc} />
-        </Tabs.TabPane>
+        </Tabs.TabPane>}
         {canUseDocs && activeRecord && (
           <Tabs.TabPane key="attachments" title="Tệp đính kèm">
             <AttachmentsSection
