@@ -7,6 +7,7 @@ import './website.css';
 
 import { request, useResource, contentUrl, type Block, type ContentKind, type Payload, type SiteContent, type PublicContent } from './websiteContent';
 import { SiteFrame, CmsBlog, CmsFields, BlockEditor } from './WebsiteCms';
+import { RoleWorkspaceEditor } from './RoleWorkspaceEditor';
 interface FormSchema { title: string; description: string; fields: FieldMetadata[]; allow_anonymous: boolean }
 
 function Feedback({ error, loading }: { error?: string; loading?: boolean }) {
@@ -130,9 +131,10 @@ function initialPayload(kind: ContentKind): Payload {
   if (kind === 'blog_post') return { title: 'Bài viết mới', description: '', author: '', published_at: new Date().toISOString(), tags: [], cover_url: '', blocks: [{ type: 'paragraph', text: 'Nội dung bài viết.' }] };
   if (kind === 'page') return { title: 'Trang mới', description: '', blocks: [{ type: 'heading', text: 'Nội dung của bạn' }, { type: 'paragraph', text: 'Giới thiệu sản phẩm hoặc dịch vụ.' }] };
   if (kind === 'external_app') return { title: 'Ứng dụng mới', url: '', description: '', roles: [] };
+  if (kind === 'role_workspace') return { title: 'Không gian làm việc mới', description: '', roles: [], shortcuts: [] };
   return { title: kind === 'form' ? 'Biểu mẫu mới' : 'Danh mục cổng khách hàng', description: '', app: '', doctype: '', ...(kind === 'form' ? { fields: [], allow_anonymous: false, fixed_values: {}, success_message: 'Đã tiếp nhận thông tin.' } : {}) };
 }
-const KIND_LABELS: Record<ContentKind, string> = { page: 'Trang website', form: 'Web Form', portal: 'Cổng khách hàng', external_app: 'Ứng dụng liên kết', theme: 'Giao diện', menu: 'Menu', blog_post: 'Bài viết' };
+const KIND_LABELS: Record<ContentKind, string> = { page: 'Trang website', form: 'Web Form', portal: 'Cổng khách hàng', external_app: 'Ứng dụng liên kết', role_workspace: 'Không gian theo vai trò', theme: 'Giao diện', menu: 'Menu', blog_post: 'Bài viết' };
 
 export function WebsiteBuilder() {
   const identity = useIdentity();
@@ -175,6 +177,11 @@ export function WebsiteBuilder() {
       <div className="ovf-site-form-grid"><label className="ovf-site-field">Đường dẫn / mã<input value={key} disabled={version !== null} placeholder="lien-he" pattern="[a-z0-9][a-z0-9_-]*" onChange={(event) => setKey(event.target.value)} /></label><label className="ovf-site-field">Tiêu đề<input value={payload.title} maxLength={200} onChange={(event) => setPayload({ ...payload, title: event.target.value })} /></label></div>
       {!['theme', 'menu'].includes(kind) && <label className="ovf-site-field">Mô tả<textarea value={payload.description || ''} onChange={(event) => setPayload({ ...payload, description: event.target.value })} /></label>}
       <CmsFields kind={kind} payload={payload} onChange={setPayload} />
+      {kind === 'role_workspace' && <>
+        <RoleWorkspaceEditor token={identity.token} doctypes={metadata.data} roles={payload.roles ?? []} shortcuts={payload.shortcuts ?? []}
+          onRoles={roles => setPayload(current => ({ ...current, roles }))} onShortcuts={shortcuts => setPayload(current => ({ ...current, shortcuts }))} />
+        {metadata.error && <Feedback error={metadata.error} />}
+      </>}
       {(kind === 'form' || kind === 'portal') && <><label className="ovf-site-field">Loại dữ liệu<select aria-label="Loại dữ liệu" value={payload.app && payload.doctype ? `${payload.app}/${payload.doctype}` : ''} onChange={(event) => { const [app, doctype] = event.target.value.split('/'); setPayload({ ...payload, app, doctype, ...(kind === 'form' ? { fields: [], fixed_values: {} } : {}) }); if (kind === 'form') setFormFixedJson('{}'); }}><option value="">Chọn loại dữ liệu…</option>{metadata.data?.filter((doc) => !doc.is_child).map((doc) => <option key={`${doc.app}/${doc.name}`} value={`${doc.app}/${doc.name}`}>{doc.label} ({doc.app}.{doc.name})</option>)}</select></label>{metadata.error && <Feedback error={metadata.error} />}</>}
       {kind === 'portal' && <p className="ovf-site-help">Khách hàng chỉ xem được các bản ghi theo phân quyền phía máy chủ. Thiết lập quyền “chỉ bản ghi do mình tạo” hoặc điều kiện dữ liệu cho vai trò khách hàng trước khi cấp quyền.</p>}
       {kind === 'form' && <><fieldset><legend>Các trường cần thu thập</legend><div className="ovf-site-check-grid">{selected?.fields.filter((field) => !field.read_only && !['table', 'attach', 'image'].includes(field.field_type)).map((field) => <label key={field.name}><input type="checkbox" checked={payload.fields?.includes(field.name) || false} onChange={(event) => setPayload({ ...payload, fields: event.target.checked ? [...(payload.fields || []), field.name] : payload.fields?.filter((name) => name !== field.name) })} />{field.label}{field.required ? ' *' : ''}</label>)}</div></fieldset>

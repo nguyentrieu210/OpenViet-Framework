@@ -131,6 +131,24 @@ pub struct ExternalApplication {
     #[serde(default)]
     pub roles: Vec<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleWorkspace {
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub roles: Vec<String>,
+    pub shortcuts: Vec<WorkspaceShortcut>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceShortcut {
+    pub app: String,
+    pub doctype: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PublicContent {
     pub kind: String,

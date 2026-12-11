@@ -3,11 +3,13 @@ use crate::{
     auth::{Principal, Role},
     authz::Action,
     error::{EngineError, Result},
+    platform::valid_key,
+    query::DocumentQuery,
     website::*,
 };
 use ovf_core::FieldType;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 fn content_kind(kind: &str) -> Result<()> {
@@ -17,6 +19,7 @@ fn content_kind(kind: &str) -> Result<()> {
             | "form"
             | "portal"
             | "external_app"
+            | "role_workspace"
             | "print_format"
             | "dashboard"
             | "theme"
@@ -192,6 +195,11 @@ impl DocumentService {
                         "invalid application URL or roles".into(),
                     ));
                 }
+            }
+            "role_workspace" => {
+                let config: RoleWorkspace = decode(input.payload.clone())?;
+                self.validate_role_workspace(actor, &config, input.publish != Some(false))
+                    .await?;
             }
             "dashboard" => {
                 let obj = input
@@ -395,6 +403,9 @@ impl DocumentService {
         actor: &Principal,
         kind: &str,
     ) -> Result<Vec<PublicContent>> {
+        if kind == "role_workspace" {
+            return self.published_role_workspaces(actor).await;
+        }
         if !matches!(
             kind,
             "portal" | "external_app" | "print_format" | "dashboard" | "doctype_view"
@@ -442,6 +453,92 @@ impl DocumentService {
                 version: content.published_version.unwrap_or(1),
                 payload,
             });
+        }
+        Ok(result)
+    }
+
+    async fn validate_role_workspace(
+        &self,
+        actor: &Principal,
+        config: &RoleWorkspace,
+        check_targets: bool,
+    ) -> Result<()> {
+        text(&config.title, 200)?;
+        if config.description.len() > 1000
+            || config.roles.is_empty()
+            || config.roles.len() > 24
+            || config.roles.iter().any(|role| !valid_key(role))
+            || config.roles.iter().collect::<BTreeSet<_>>().len() != config.roles.len()
+            || config.shortcuts.is_empty()
+            || config.shortcuts.len() > 16
+            || config.shortcuts.iter().collect::<BTreeSet<_>>().len() != config.shortcuts.len()
+        {
+            return Err(EngineError::BadRequest("invalid workspace roles or shortcuts".into()));
+        }
+        // An administrator must be able to withdraw a workspace after an app or role is disabled.
+        if check_targets {
+            for role in &config.roles {
+                if !self.role_is_assignable(actor.tenant_id(), role).await? {
+                    return Err(EngineError::BadRequest("workspace role is unavailable".into()));
+                }
+            }
+        }
+        for shortcut in &config.shortcuts {
+            for identifier in [&shortcut.app, &shortcut.doctype] {
+                if identifier.len() > 100
+                    || !identifier.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                    || !identifier.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                {
+                    return Err(EngineError::BadRequest("invalid workspace target".into()));
+                }
+            }
+            if check_targets {
+                self.resolve_standalone_doctype(actor.tenant_id(), &shortcut.app, &shortcut.doctype)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn published_role_workspaces(&self, actor: &Principal) -> Result<Vec<PublicContent>> {
+        if !actor.can_access_workbench() {
+            return Ok(Vec::new());
+        }
+        let roles = actor.role_names();
+        let mut labels = BTreeMap::new();
+        let mut result = Vec::new();
+        for content in self.store.list_site_content(actor.tenant_id(), "role_workspace").await? {
+            let (Some(payload), Some(version)) = (content.published_payload, content.published_version) else {
+                continue;
+            };
+            let config: RoleWorkspace = decode(payload)?;
+            if !config.roles.iter().any(|role| roles.contains(&role.as_str())) {
+                continue;
+            }
+            let mut shortcuts = Vec::new();
+            for shortcut in config.shortcuts {
+                if let Entry::Vacant(entry) = labels.entry(shortcut.clone()) {
+                    let label = match self.prepare_document_list(
+                        actor, &shortcut.app, &shortcut.doctype, DocumentQuery::default(),
+                    ).await {
+                        Ok((registered, _, _)) => Some(registered.metadata.label),
+                        Err(EngineError::Denied | EngineError::DocTypeNotFound { .. } | EngineError::BadRequest(_)) => None,
+                        Err(error) => return Err(error),
+                    };
+                    entry.insert(label);
+                }
+                if let Some(Some(label)) = labels.get(&shortcut) {
+                    shortcuts.push(json!({"app": shortcut.app, "doctype": shortcut.doctype, "label": label}));
+                }
+            }
+            if !shortcuts.is_empty() {
+                result.push(PublicContent {
+                    kind: "role_workspace".into(),
+                    key: content.key,
+                    version,
+                    payload: json!({"title": config.title, "description": config.description, "shortcuts": shortcuts}),
+                });
+            }
         }
         Ok(result)
     }

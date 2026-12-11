@@ -35,9 +35,9 @@ export function safeReturnTo(value?: string | null): string {
       const [doctype, extraDocType] = url.searchParams.getAll('doctype');
       const [record, extraRecord] = url.searchParams.getAll('record');
       if (doctype !== undefined && extraDocType === undefined && METADATA_IDENTIFIER.test(doctype)
-        && record !== undefined && extraRecord === undefined && UUID.test(record)) {
+        && extraRecord === undefined && (record === undefined || UUID.test(record))) {
         query.set('doctype', doctype);
-        query.set('record', record);
+        if (record !== undefined) query.set('record', record);
       }
     }
     return url.pathname + '?' + query.toString();

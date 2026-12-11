@@ -1037,16 +1037,17 @@ export function WorkbenchApp({
       return;
     const app = apps.find((item) => item.id === initialAppId);
     if (!app) return;
+    const target = initialDocType
+      ? metadata.getDocType(app.id, initialDocType)
+      : metadata.getDocTypesByApp(app.id).find((doc) => !doc.is_child);
+    if (initialDocType && (!target || target.is_child)) return;
     entrySelectionRef.current = selection;
     setSidebarQuery(app.label);
     if (initialDocType && initialRecordId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(initialRecordId)) {
       openDocument(app.id, initialDocType, initialRecordId);
       return;
     }
-    const first = metadata
-      .getDocTypesByApp(app.id)
-      .find((doc) => !doc.is_child);
-    if (first) openDocType(first);
+    if (target) openDocType(target);
   }, [active, initialAppId, initialDocType, initialRecordId, dockReady, loading, apps, metadata, openDocType, openDocument]);
 
   const filteredApps = useMemo(() => {

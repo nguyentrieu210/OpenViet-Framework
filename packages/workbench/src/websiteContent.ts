@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-export type ContentKind = "page" | "form" | "portal" | "external_app" | "theme" | "menu" | "blog_post";
+export type ContentKind = "page" | "form" | "portal" | "external_app" | "role_workspace" | "theme" | "menu" | "blog_post";
+export interface WorkspaceShortcut { app: string; doctype: string }
+export interface PublishedRoleWorkspace {
+  key: string;
+  payload: { title: string; description: string; shortcuts: (WorkspaceShortcut & { label: string })[] };
+}
 export interface Block {
   type: "heading" | "paragraph" | "image" | "link" | "form" | "hero" | "section" | "quote" | "divider" | "spacer";
   text?: string; url?: string; alt?: string; label?: string; slug?: string;
@@ -11,6 +16,7 @@ export interface MenuItem { label: string; url: string; children?: MenuItem[] }
 export interface Payload {
   title: string; description?: string; blocks?: Block[]; app?: string; doctype?: string; fields?: string[];
   allow_anonymous?: boolean; fixed_values?: Record<string, unknown>; success_message?: string; url?: string; roles?: string[];
+  shortcuts?: WorkspaceShortcut[];
   brand_name?: string; primary_color?: string; background_color?: string; text_color?: string;
   font?: string; max_width?: string; logo_url?: string; footer_text?: string; home_slug?: string;
   items?: MenuItem[]; author?: string; published_at?: string; tags?: string[]; cover_url?: string;

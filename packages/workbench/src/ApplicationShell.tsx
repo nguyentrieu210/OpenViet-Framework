@@ -12,6 +12,7 @@ import type { AppManifest, NotificationRecord } from './types';
 import './application.css';
 import { OrganizationSwitcher, OrganizationSetup, OrganizationDirectory, InvitationAcceptance, VerifiedIdentityDetails } from './OrganizationExperience';
 import { WebsiteBuilder, PublicPage, PublicWebForm, ExternalApps, PortalDocuments, Marketplace, PublicBlog, PublicMarketplace } from './WebsiteExperience';
+import { useResource, type PublishedRoleWorkspace } from './websiteContent';
 
 export type ApplicationShellProps = WorkbenchAppProps;
 
@@ -344,6 +345,8 @@ function Launcher() {
       <Link href="/account">Xem tài khoản<IconRight aria-hidden="true" /></Link>
     </div>
     </>}
+    {identity.principal?.can_access_workbench !== false && identity.principal &&
+      <SharedWorkspaces key={identity.principal.tenant_id + ':' + identity.principal.user_id} token={identity.token} />}
     <section className="ovf-entry-app-section" aria-labelledby="ovf-apps-title">
       <div className="ovf-entry-section-heading">
         <div><h2 id="ovf-apps-title">Danh mục ứng dụng</h2><p>Ứng dụng được đăng ký trên hệ thống này.</p></div>
@@ -366,6 +369,22 @@ function Launcher() {
         <Link href="/studio"><IconCode aria-hidden="true" /><div><strong>Developer Studio</strong><span>Thiết lập ứng dụng và phân quyền.</span></div><IconRight aria-hidden="true" /></Link>}
     </section>
   </div>;
+}
+
+function SharedWorkspaces({ token }: { token: string }) {
+  const workspaces = useResource<PublishedRoleWorkspace[]>('/api/member-content/role_workspace', token);
+  if (workspaces.error) return <Notice error>{workspaces.error}</Notice>;
+  if (!workspaces.data?.length) return null;
+  return <section className="ovf-entry-app-section" aria-labelledby="ovf-shared-workspaces-title">
+    <h2 id="ovf-shared-workspaces-title">Không gian theo vai trò</h2>
+    <div className="ovf-entry-app-grid">{workspaces.data.map(workspace => <article className="ovf-entry-app-card" key={workspace.key}>
+      <h3>{workspace.payload.title}</h3>
+      {workspace.payload.description && <p>{workspace.payload.description}</p>}
+      <ol>{workspace.payload.shortcuts.map(({ app, doctype, label }) => <li key={`${app}/${doctype}`}>
+        <Link className="ovf-entry-text-link" href={'/app?' + new URLSearchParams({ app, doctype })}>{label}</Link>
+      </li>)}</ol>
+    </article>)}</div>
+  </section>;
 }
 
 const ROLE_LABELS: Record<string, string> = { admin: 'Quản trị viên', editor: 'Biên tập', approver: 'Phê duyệt', viewer: 'Xem dữ liệu' };
@@ -513,8 +532,8 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const brandName = props.brandName || 'OpenViet';
   const identity = useIdentity();
   const { pathname, search } = useLocation();
-  const workbenchQuery = pathname === '/app' ? new URLSearchParams(search) : null;
   const returnTo = safeReturnTo(pathname + search);
+  const workbenchQuery = pathname === '/app' ? new URLSearchParams(returnTo.split('?', 2)[1]) : null;
   const privateRoute = PRIVATE_ROUTES.has(pathname);
   const isAdmin = Boolean(identity.principal?.roles.includes('admin') || identity.principal?.capability_roles?.includes('admin'));
   const canAccessWorkbench = identity.principal?.can_access_workbench !== false;

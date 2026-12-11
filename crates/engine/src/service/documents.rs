@@ -209,6 +209,32 @@ impl DocumentService {
         doctype: &str,
         query: DocumentQuery,
     ) -> Result<ListResult> {
+        let (registered, hidden, prepared) =
+            self.prepare_document_list(actor, app, doctype, query).await?;
+        let mut result = self
+            .store
+            .query_documents(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+                prepared,
+                false,
+            )
+            .await?;
+        for record in &mut result.items {
+            apply_schema_defaults(&registered.metadata, &mut record.data);
+            mask_record_fields(record, &hidden);
+        }
+        Ok(result)
+    }
+
+    pub(super) async fn prepare_document_list(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        query: DocumentQuery,
+    ) -> Result<(RegisteredDocType, BTreeSet<String>, PreparedDocumentQuery)> {
         let (_, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
             .await?;
@@ -233,21 +259,7 @@ impl DocumentService {
             owner_only_for_actor(actor, &rules, Action::List)?.then(|| actor.user_id().to_owned());
         let prepared = PreparedDocumentQuery::prepare(&registered.metadata, &hidden, query, owner)?
             .with_actor_access(&registered.metadata, &registered.app, actor)?;
-        let mut result = self
-            .store
-            .query_documents(
-                actor.tenant_id(),
-                &registered.app,
-                &registered.metadata.name,
-                prepared,
-                false,
-            )
-            .await?;
-        for record in &mut result.items {
-            apply_schema_defaults(&registered.metadata, &mut record.data);
-            mask_record_fields(record, &hidden);
-        }
-        Ok(result)
+        Ok((registered, hidden, prepared))
     }
 
     pub async fn lookup(
