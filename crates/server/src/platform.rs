@@ -15,6 +15,15 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+pub(crate) async fn work_inbox(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<DocumentActivity>>, ApiError> {
+    let rt = require_runtime(&state)?;
+    let actor = authenticate(rt, &headers).await?;
+    Ok(Json(rt.service.list_work_inbox(&actor).await?))
+}
+
 pub(crate) async fn roles(
     State(state): State<AppState>,
     headers: HeaderMap,

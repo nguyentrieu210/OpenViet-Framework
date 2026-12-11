@@ -9,6 +9,27 @@ use chrono::Utc;
 use uuid::Uuid;
 
 impl DocumentService {
+    pub async fn list_work_inbox(&self, actor: &Principal) -> Result<Vec<DocumentActivity>> {
+        let mut inbox = Vec::new();
+        for record in self
+            .store
+            .recent_assignments(actor.tenant_id(), actor.user_id(), 50)
+            .await?
+        {
+            let activity: DocumentActivity = serde_json::from_value(record.payload)
+                .map_err(|error| EngineError::Internal(error.to_string()))?;
+            match self
+                .read(actor, &activity.app, &activity.doctype, activity.document_id)
+                .await
+            {
+                Ok(_) => inbox.push(activity),
+                Err(EngineError::Denied | EngineError::NotFound | EngineError::DocTypeNotFound { .. }) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(inbox)
+    }
+
     pub async fn list_document_activity(
         &self,
         actor: &Principal,

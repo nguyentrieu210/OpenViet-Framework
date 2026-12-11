@@ -100,6 +100,8 @@ export interface WorkbenchAppProps {
   onOpenAccount?: () => void;
   entryMode?: WorkbenchMode;
   initialAppId?: string;
+  initialDocType?: string;
+  initialRecordId?: string;
   active?: boolean;
 }
 
@@ -126,6 +128,8 @@ export function WorkbenchApp({
   onOpenAccount,
   entryMode,
   initialAppId,
+  initialDocType,
+  initialRecordId,
   active = true,
 }: WorkbenchAppProps) {
   installApiBaseUrlInterceptor(apiBaseUrl);
@@ -1017,28 +1021,33 @@ export function WorkbenchApp({
     [knownComponents],
   );
 
-  const entryAppRef = useRef<string | undefined>(undefined);
+  const entrySelectionRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!initialAppId) {
-      entryAppRef.current = undefined;
+      entrySelectionRef.current = undefined;
       return;
     }
+    const selection = JSON.stringify([initialAppId, initialDocType, initialRecordId]);
     if (
       !active ||
       !dockReady ||
       loading ||
-      entryAppRef.current === initialAppId
+      entrySelectionRef.current === selection
     )
       return;
     const app = apps.find((item) => item.id === initialAppId);
     if (!app) return;
-    entryAppRef.current = initialAppId;
+    entrySelectionRef.current = selection;
     setSidebarQuery(app.label);
+    if (initialDocType && initialRecordId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(initialRecordId)) {
+      openDocument(app.id, initialDocType, initialRecordId);
+      return;
+    }
     const first = metadata
       .getDocTypesByApp(app.id)
       .find((doc) => !doc.is_child);
     if (first) openDocType(first);
-  }, [active, initialAppId, dockReady, loading, apps, metadata, openDocType]);
+  }, [active, initialAppId, initialDocType, initialRecordId, dockReady, loading, apps, metadata, openDocType, openDocument]);
 
   const filteredApps = useMemo(() => {
     const needle = normalizeSearchText(sidebarQuery);

@@ -1868,6 +1868,24 @@ impl DocumentStore for PgDocumentStore {
         Ok(OutboxDeliveryRecord::from(row))
     }
 
+    async fn successful_outbox_subscriptions(
+        &self,
+        tenant_id: Uuid,
+        outbox_id: Uuid,
+    ) -> Result<Vec<Uuid>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let subscriptions = sqlx::query_scalar(
+            "SELECT DISTINCT subscription_id FROM ovf.outbox_delivery
+             WHERE tenant_id = $1 AND outbox_id = $2 AND status = 'delivered'",
+        )
+        .bind(tenant_id)
+        .bind(outbox_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(subscriptions)
+    }
+
     async fn list_outbox_deliveries(
         &self,
         tenant_id: Uuid,
@@ -2178,6 +2196,28 @@ impl DocumentStore for PgDocumentStore {
             .bind(tenant_id).bind(kind).bind(key).fetch_optional(&mut *tx).await?;
         tx.commit().await?;
         Ok(record)
+    }
+    async fn recent_assignments(
+        &self,
+        tenant_id: Uuid,
+        assignee_user_id: &str,
+        limit: u32,
+    ) -> Result<Vec<crate::platform::PlatformRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let records = sqlx::query_as::<_, crate::platform::PlatformRecord>(
+            "SELECT tenant_id, kind, key, scope, revision, payload, updated_by, updated_at
+             FROM ovf.platform_record
+             WHERE tenant_id = $1 AND kind = 'activity'
+               AND payload->>'kind' = 'assignment' AND payload->>'assignee_user_id' = $2
+             ORDER BY updated_at DESC, key LIMIT $3",
+        )
+        .bind(tenant_id)
+        .bind(assignee_user_id)
+        .bind(i64::from(limit))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(records)
     }
     async fn save_platform_record(
         &self,

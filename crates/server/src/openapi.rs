@@ -255,6 +255,10 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         json!({ "post": op("Export dynamic report result as RFC-4180 CSV with formula injection protection", true, "200", "text/csv") }),
     );
     paths.insert(
+        "/api/work-inbox".into(),
+        json!({ "get": op("List recent assignments for the current user with live document authorization", true, "200", "OK") }),
+    );
+    paths.insert(
         "/api/notifications".into(),
         json!({
             "get": op("List in-app notifications for the current user", true, "200", "OK"),

@@ -1181,6 +1181,41 @@ mod tests {
         assert_eq!(events_after_ok[0].status, "dispatched");
         assert!(events_after_ok[0].dispatched_at.is_some());
 
+        // A retry with two subscribers sends only to the destination whose first attempt failed.
+        let second_hook = service
+            .create_webhook(
+                &admin,
+                CreateWebhookInput {
+                    name: "Second Hook".into(),
+                    target_url: "https://hooks.example.com/second".into(),
+                    event_types: vec!["document.created".into()],
+                    signing_secret: "second-webhook-secret-123456".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let baseline = mock_sender.calls().await.len();
+        service
+            .create(
+                &admin,
+                "demo",
+                "Category",
+                json!({"category_code": "TWORETRY", "category_name": "Partial Retry"}),
+                None,
+            )
+            .await
+            .unwrap();
+        mock_sender.set_fail_next(1).await;
+        let partial = service.dispatch_outbox(&admin, Some(10)).await.unwrap();
+        assert_eq!((partial.deliveries_succeeded, partial.deliveries_failed), (1, 1));
+        let retry = service.dispatch_outbox(&admin, Some(10)).await.unwrap();
+        assert_eq!((retry.deliveries_succeeded, retry.deliveries_failed), (1, 0));
+        let calls = mock_sender.calls().await;
+        assert_eq!(calls.len() - baseline, 3);
+        assert_eq!(calls[baseline].url, calls[baseline + 2].url);
+        assert_ne!(calls[baseline + 1].url, calls[baseline + 2].url);
+        service.delete_webhook(&admin, second_hook.id).await.unwrap();
+
         // Dead-letter after 5 consecutive failures
         service
             .create(

@@ -1781,6 +1781,24 @@ impl DocumentStore for MemoryDocumentStore {
         Ok(rec)
     }
 
+    async fn successful_outbox_subscriptions(
+        &self,
+        tenant_id: Uuid,
+        outbox_id: Uuid,
+    ) -> Result<Vec<Uuid>> {
+        let guard = self.state.read().await;
+        Ok(guard
+            .deliveries
+            .iter()
+            .filter(|delivery| {
+                delivery.tenant_id == tenant_id
+                    && delivery.outbox_id == outbox_id
+                    && delivery.status == "delivered"
+            })
+            .map(|delivery| delivery.subscription_id)
+            .collect())
+    }
+
     async fn list_outbox_deliveries(
         &self,
         tenant_id: Uuid,
@@ -2020,6 +2038,28 @@ impl DocumentStore for MemoryDocumentStore {
             .platform_records
             .get(&(tenant_id, kind.into(), key.into()))
             .cloned())
+    }
+    async fn recent_assignments(
+        &self,
+        tenant_id: Uuid,
+        assignee_user_id: &str,
+        limit: u32,
+    ) -> Result<Vec<crate::platform::PlatformRecord>> {
+        let guard = self.state.read().await;
+        let mut records: Vec<_> = guard
+            .platform_records
+            .values()
+            .filter(|record| {
+                record.tenant_id == tenant_id
+                    && record.kind == "activity"
+                    && record.payload["kind"].as_str() == Some("assignment")
+                    && record.payload["assignee_user_id"].as_str() == Some(assignee_user_id)
+            })
+            .cloned()
+            .collect();
+        records.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.key.cmp(&b.key)));
+        records.truncate(limit as usize);
+        Ok(records)
     }
     async fn save_platform_record(
         &self,

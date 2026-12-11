@@ -690,6 +690,32 @@ async fn live_postgres_platform_authority_leases_schedules_and_complete_snapshot
             .len(),
         1
     );
+    let inbox = service.list_work_inbox(&resolved).await.unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].document_id, doc.id);
+    assert!(service.list_work_inbox(&admin).await.unwrap().is_empty());
+    let outsider = Principal::from_verified(Uuid::new_v4(), "alice".into(), [Role::Admin]).unwrap();
+    assert!(service.list_work_inbox(&outsider).await.unwrap().is_empty());
+    service
+        .upsert_permission(
+            &admin,
+            ovf_engine::UpsertPermissionInput {
+                app: "demo".into(),
+                doctype: "Category".into(),
+                role: "business_reader".into(),
+                allow_read: true,
+                allow_create: false,
+                allow_update: false,
+                allow_submit: false,
+                allow_cancel: false,
+                hidden_fields: vec![],
+                readonly_fields: vec![],
+                owner_only: true,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(service.list_work_inbox(&resolved).await.unwrap().is_empty());
     service.delete_tenant_user(&admin, "alice").await.unwrap();
     assert!(matches!(
         service.resolve_principal(stale).await,

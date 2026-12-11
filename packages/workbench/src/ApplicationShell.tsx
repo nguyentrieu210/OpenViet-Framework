@@ -399,6 +399,60 @@ function Account() {
   </div>;
 }
 
+type WorkAssignment = {
+  id: string;
+  app: string;
+  doctype: string;
+  document_id: string;
+  body: string;
+};
+
+function WorkInbox() {
+  const identity = useIdentity();
+  const [items, setItems] = useState<WorkAssignment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    setItems([]);
+    setLoading(true);
+    setError(false);
+    void fetch('/api/work-inbox', {
+      signal: controller.signal,
+      headers: { Authorization: 'Bearer ' + identity.token },
+    }).then(async (response) => {
+      if (!response.ok) throw new Error('work inbox request failed');
+      const assignments: WorkAssignment[] = await response.json();
+      if (!controller.signal.aborted) setItems(assignments);
+    }).catch(() => {
+      if (!controller.signal.aborted) setError(true);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [identity.token, reload]);
+
+  return <section className="ovf-entry-notification-section" aria-labelledby="ovf-work-inbox-title">
+    <div className="ovf-entry-section-heading">
+      <h2 id="ovf-work-inbox-title">Hộp việc</h2>
+      <button type="button" className="ovf-entry-text-button" disabled={loading} onClick={() => setReload((value) => value + 1)}>
+        <IconRefresh aria-hidden="true" /> Làm mới hộp việc
+      </button>
+    </div>
+    {loading && <Busy label="Đang tải việc được giao…" />}
+    {error && <Notice error>Chưa tải được việc được giao. Vui lòng thử lại.</Notice>}
+    {!loading && !error && items.length === 0 && <p>Chưa có việc được giao gần đây.</p>}
+    {items.length > 0 && <ul className="ovf-entry-notification-list">{items.map((item) => {
+      const query = new URLSearchParams({ app: item.app, doctype: item.doctype, record: item.document_id });
+      return <li key={item.id}>
+        <div><h3>{item.doctype}</h3><p>{item.body}</p></div>
+        {identity.principal?.can_access_workbench !== false && <Link href={'/app?' + query} className="ovf-entry-text-link">Mở hồ sơ</Link>}
+      </li>;
+    })}</ul>}
+  </section>;
+}
+
 function Portal() {
   const identity = useIdentity();
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
@@ -434,7 +488,8 @@ function Portal() {
   }, [identity.token]);
   const shown = onlyUnread ? notifications.filter((item) => !item.is_read) : notifications;
   return <div className="ovf-entry-dashboard">
-    <section className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">THÔNG TIN DÀNH CHO BẠN</p><h1 tabIndex={-1}>Cổng cá nhân</h1><p>Theo dõi các thông báo trong không gian tổ chức của bạn.</p></div><Link href="/apps" className="ovf-entry-button is-secondary">Mở ứng dụng<IconArrowRight aria-hidden="true" /></Link></section>
+    <section className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">THÔNG TIN DÀNH CHO BẠN</p><h1 tabIndex={-1}>Cổng cá nhân</h1><p>Theo dõi việc được giao và thông báo trong tổ chức của bạn.</p></div><Link href="/apps" className="ovf-entry-button is-secondary">Mở ứng dụng<IconArrowRight aria-hidden="true" /></Link></section>
+    <WorkInbox key={identity.principal?.tenant_id + ':' + identity.principal?.user_id} />
     <PortalDocuments />
     <section className="ovf-entry-notification-section" aria-labelledby="ovf-notification-title">
       <div className="ovf-entry-section-heading"><div><h2 id="ovf-notification-title">Thông báo của tôi</h2><p>Hiển thị tối đa 50 thông báo gần nhất.</p></div>
@@ -458,6 +513,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const brandName = props.brandName || 'OpenViet';
   const identity = useIdentity();
   const { pathname, search } = useLocation();
+  const workbenchQuery = pathname === '/app' ? new URLSearchParams(search) : null;
   const returnTo = safeReturnTo(pathname + search);
   const privateRoute = PRIVATE_ROUTES.has(pathname);
   const isAdmin = Boolean(identity.principal?.roles.includes('admin') || identity.principal?.capability_roles?.includes('admin'));
@@ -543,7 +599,9 @@ function ApplicationExperience(props: WorkbenchAppProps) {
       <WorkbenchApp {...props} key={principalKey!} brandName={brandName}
         managedSession={{ token: identity.token, principal: identity.principal, config: identity.config, health: identity.health }}
         active={showWorkbench} entryMode={pathname === '/studio' || pathname === '/admin' ? 'studio' : pathname === '/app' ? 'business' : undefined}
-        initialAppId={pathname === '/app' ? new URLSearchParams(search).get('app') || undefined : undefined}
+        initialAppId={workbenchQuery?.get('app') || undefined}
+        initialDocType={workbenchQuery?.get('doctype') || undefined}
+        initialRecordId={workbenchQuery?.get('record') || undefined}
         onOpenApps={() => navigate('/apps')} onOpenAccount={() => navigate('/account')} />
     </div>}
     {!showWorkbench && <div className="ovf-entry">

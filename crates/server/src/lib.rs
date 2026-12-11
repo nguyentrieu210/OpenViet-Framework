@@ -1504,6 +1504,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
             "/api/reports/export.csv",
             post(export_report_csv_handler).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
+        .route("/api/work-inbox", get(platform::work_inbox))
         .route(
             "/api/notifications",
             get(list_notifications_handler)

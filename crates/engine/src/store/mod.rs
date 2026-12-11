@@ -289,6 +289,11 @@ pub trait DocumentStore:
         &self,
         params: RecordDeliveryParams,
     ) -> Result<OutboxDeliveryRecord>;
+    async fn successful_outbox_subscriptions(
+        &self,
+        tenant_id: Uuid,
+        outbox_id: Uuid,
+    ) -> Result<Vec<Uuid>>;
     async fn list_outbox_deliveries(
         &self,
         tenant_id: Uuid,
@@ -355,6 +360,12 @@ pub trait DocumentStore:
         tenant_id: Uuid,
         kind: &str,
         scope: &str,
+        limit: u32,
+    ) -> Result<Vec<crate::platform::PlatformRecord>>;
+    async fn recent_assignments(
+        &self,
+        tenant_id: Uuid,
+        assignee_user_id: &str,
         limit: u32,
     ) -> Result<Vec<crate::platform::PlatformRecord>>;
     async fn platform_record(

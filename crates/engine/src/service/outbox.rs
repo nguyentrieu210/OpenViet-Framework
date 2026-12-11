@@ -135,6 +135,12 @@ impl DocumentService {
         let mut failed = 0usize;
 
         for ev in &events {
+            let already_delivered: std::collections::HashSet<_> = self
+                .store
+                .successful_outbox_subscriptions(actor.tenant_id(), ev.id)
+                .await?
+                .into_iter()
+                .collect();
             let body = serde_json::to_vec(ev).map_err(|e| EngineError::Internal(e.to_string()))?;
             let mut event_failed = false;
             let mut last_err: Option<String> = None;
@@ -144,7 +150,7 @@ impl DocumentService {
                     .event_types
                     .iter()
                     .any(|et| et == "*" || et == &ev.event_type);
-                if !matches {
+                if !matches || already_delivered.contains(&sub.id) {
                     continue;
                 }
                 let sig = sign_webhook_payload(&sub.signing_secret, &body);
