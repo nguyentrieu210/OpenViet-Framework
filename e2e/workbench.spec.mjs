@@ -5,6 +5,33 @@ import { waitForQaOutboxIdle } from '../scripts/outbox-quiescence.mjs';
 const ADMIN_TOKEN = process.env.OVF_E2E_TOKEN || "";
 
 test.describe("OpenViet-Framework Workbench E2E", () => {
+  test("survey expense template previews without saving and publishes guarded approval", async ({ page, request }) => {
+    test.skip(!ADMIN_TOKEN, "Requires an isolated development QA identity");
+    const name = "QASurveyWorkflow" + Date.now().toString(36);
+    const headers = { Authorization: "Bearer " + ADMIN_TOKEN };
+    const created = await request.post("/api/custom-doctypes", { headers, data: {
+      name, label: "QA Survey Workflow", version: 1,
+      fields: [{ name: "title", label: "Title", field_type: "text", required: true }],
+    } });
+    expect(created.ok()).toBeTruthy();
+    await loginToWorkbench(page, ADMIN_TOKEN);
+    await page.getByRole("button", { name: "Developer Studio", exact: true }).click();
+    await page.locator("#workbench-nav").getByRole("button", { name: /Workflow Designer/ }).click();
+    await page.getByRole("combobox", { name: "DocType quy trình" }).selectOption("custom." + name);
+    await page.getByRole("button", { name: "Mẫu chi khảo sát", exact: true }).click();
+    await expect(page.getByText(/Đã nạp mẫu để xem trước/)).toBeVisible();
+    const url = "/api/doctypes/custom/" + name;
+    expect((await (await request.get(url, { headers })).json()).workflow ?? null).toBeNull();
+    await page.getByRole("button", { name: "Lưu Workflow", exact: true }).click();
+    await expect(page.getByText(/Đã lưu workflow/)).toBeVisible();
+    const saved = await (await request.get(url, { headers })).json();
+    expect(saved.version).toBe(2);
+    expect(saved.workflow.transitions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: "approve", forbid_creator: true }),
+      expect.objectContaining({ action: "request_changes", forbid_creator: true, require_comment: true, to_state: "draft" }),
+    ]));
+  });
+
   test("authenticates through the entry page, runs CRUD and opens admin panels", async ({
     page,
   }) => {

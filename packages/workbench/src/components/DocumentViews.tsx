@@ -41,7 +41,7 @@ function ViewEditor({ doc, fields, configs, onSaved }: { doc: RegisteredDocType;
       {config.view === "kanban" && picker("status_field", "Trường cột Kanban", fields.filter(f => f.field_type === "select" && f.options?.length))}
       {config.view === "tree" && <>
         {picker("parent_field", "Trường cha (Link đến cùng DocType)", fields.filter(f => f.field_type === "link"))}
-        {picker("identity_field", "Trường khóa cha (để trống dùng UUID)", fields.filter(f => f.unique))}
+        {picker("identity_field", "Khóa cha bổ sung (UUID và số chứng từ luôn được dùng)", fields.filter(f => f.unique))}
       </>}
     </div><div className="panel-actions"><Button type="primary" loading={busy} disabled={!key || !config.title} onClick={() => void save()}>Lưu và xuất bản chế độ xem</Button>{version !== null && <Button status="danger" disabled={busy} onClick={() => void save(false)}>Ngừng chia sẻ chế độ xem</Button>}</div>
   </details>;

@@ -26,7 +26,7 @@ test.describe("Published CMS, configured views and signed applications", () => {
   test.describe.configure({ mode: "serial", timeout: 120000 });
   test.beforeAll(async ({ request }) => {
     test.skip(!TOKEN, "Requires disposable authenticated QA tenant");
-    await api(request, "POST", "/api/custom-doctypes", { name: doctype, label, version: 1, title_field: "title", fields: [
+    await api(request, "POST", "/api/custom-doctypes", { name: doctype, label, version: 1, title_field: "title", naming_series: "VIEW-.####", fields: [
       { name: "code", label: "Code", field_type: "text", required: true, unique: true },
       { name: "title", label: "Title", field_type: "text", required: true, in_list_view: true },
       { name: "start", label: "Start", field_type: "date" }, { name: "end", label: "End", field_type: "date" },
@@ -35,8 +35,9 @@ test.describe("Published CMS, configured views and signed applications", () => {
       { name: "parent", label: "Parent", field_type: "link", target_doctype: doctype },
       { name: "note", label: "Ghi chú", field_type: "textarea" },
     ] });
-    await api(request, "POST", "/api/docs/custom/" + doctype, { data: { code: "ROOT", title: "Root " + suffix, start: month + "-01", end: month + "-02", stage: "Open", progress: 50, note: "Đặng Nguyễn · dữ liệu tiếng Việt\n".repeat(180) } });
-    const rows = Array.from({ length: 102 }, (_, index) => ({ code: "ROW" + index, title: "Seed " + suffix + " " + index, start: month + "-10", end: month + "-12", stage: "Open", parent: "ROOT" }));
+    const root = await api(request, "POST", "/api/docs/custom/" + doctype, { data: { code: "ROOT", title: "Root " + suffix, start: month + "-01", end: month + "-02", stage: "Open", progress: 50, note: "Đặng Nguyễn · dữ liệu tiếng Việt\n".repeat(180) } });
+    expect(root.doc_no).toBeTruthy();
+    const rows = Array.from({ length: 102 }, (_, index) => ({ code: "ROW" + index, title: "Seed " + suffix + " " + index, start: month + "-10", end: month + "-12", stage: "Open", parent: index === 100 ? root.id : index === 101 ? root.doc_no : "ROOT" }));
     rows.push({ code: "SPAN", title: "Prior month span " + suffix, start: before + "-28", end: month + "-03", stage: "Open" });
     rows.push({ code: "UNSCHEDULED", title: "Unscheduled " + suffix, stage: "Open" });
     const imported = await api(request, "POST", "/api/docs/custom/" + doctype + "/import/apply", { batch_id: randomUUID(), rows });
@@ -118,7 +119,9 @@ test.describe("Published CMS, configured views and signed applications", () => {
     await page.getByLabel("Kiểu hiển thị", { exact: true }).selectOption("qa-gantt-" + suffix);
     await expect(page.locator(".wb-gantt-row").getByRole("button", { name: "Root " + suffix, exact: true })).toBeVisible();
     await page.getByLabel("Kiểu hiển thị", { exact: true }).selectOption("qa-tree-" + suffix);
-    await expect(page.locator(".wb-record-tree").getByRole("button", { name: "Seed " + suffix + " 101", exact: true })).toBeVisible();
+    const branches = page.locator(".wb-record-tree details").filter({ has: page.getByRole("button", { name: "Root " + suffix, exact: true }) });
+    await expect(branches.getByRole("button", { name: "Seed " + suffix + " 100", exact: true })).toBeVisible();
+    await expect(branches.getByRole("button", { name: "Seed " + suffix + " 101", exact: true })).toBeVisible();
     await page.locator(".wb-record-tree").getByRole("button", { name: "Root " + suffix, exact: true }).click();
     await page.getByRole("button", { name: "In chứng từ", exact: true }).click();
     const dialog = page.locator("dialog.wb-print-dialog");

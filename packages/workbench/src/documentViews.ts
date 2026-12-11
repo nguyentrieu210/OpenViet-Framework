@@ -58,9 +58,19 @@ export function dateWindowQueries(config: ViewConfig, field: FieldMetadata, from
 export interface TreeNode { record: DocumentRecord; children: TreeNode[]; orphan: boolean; cycle: boolean }
 export function buildRecordTree(records: DocumentRecord[], config: ViewConfig): TreeNode[] {
   const nodes = records.map(record => ({ record, children: [] as TreeNode[], orphan: false, cycle: false }));
-  const key = (record: DocumentRecord) => String(config.identity_field ? record.data[config.identity_field] ?? record.id : record.id);
-  const byKey = new Map(nodes.map(node => [key(node.record), node]));
-  const parentOf = (node: TreeNode) => { const value = node.record.data[config.parent_field]; return value == null || value === "" ? undefined : byKey.get(String(value)); };
+  const byReference = new Map<string, TreeNode>();
+  for (const node of nodes) {
+    const identity = node.record.data[config.identity_field];
+    if (config.identity_field && identity != null && identity !== "") byReference.set(String(identity), node);
+  }
+  for (const node of nodes) {
+    if (node.record.doc_no) byReference.set(node.record.doc_no, node);
+  }
+  for (const node of nodes) byReference.set(node.record.id, node);
+  const parentOf = (node: TreeNode) => {
+    const value = node.record.data[config.parent_field];
+    return value == null || value === "" ? undefined : byReference.get(String(value));
+  };
   const cycleIds = new Set<string>();
   for (const node of nodes) {
     const path: string[] = []; const seen = new Set<string>(); let cursor: TreeNode | undefined = node;

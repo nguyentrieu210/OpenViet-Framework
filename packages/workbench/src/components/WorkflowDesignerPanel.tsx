@@ -77,6 +77,23 @@ const template: WorkflowSpec = {
     },
   ],
 };
+const surveyExpenseTemplate: WorkflowSpec = {
+  ...template,
+  transitions: [
+    ...template.transitions,
+    {
+      action: "request_changes",
+      label: "Yêu cầu bổ sung thông tin khảo sát",
+      from_state: "pending_review",
+      to_state: "draft",
+      allowed_roles: ["approver", "admin"],
+      forbid_creator: true,
+      enforce_required_role: false,
+      require_comment: true,
+    },
+  ],
+};
+
 export function WorkflowDesignerPanel() {
   const { metadata, authToken, principal, health, refreshCustomDocTypes } =
     useWorkbench();
@@ -112,6 +129,13 @@ export function WorkflowDesignerPanel() {
     );
   }, [doc]);
   const enabledRoles = roles.filter((r) => r.enabled);
+  function loadSurveyExpenseTemplate() {
+    if (!editable || !doc) return;
+    if (workflow.states.length && !window.confirm("Thay quy trình đang soạn bằng mẫu chi khảo sát?")) return;
+    setWorkflow(structuredClone(surveyExpenseTemplate));
+    setError("");
+    setNotice("Đã nạp mẫu để xem trước. Kiểm tra vai trò và chọn Lưu Workflow để áp dụng.");
+  }
   function updateState(index: number, patch: Partial<WorkflowStateSpec>) {
     setWorkflow((prev) => {
       const old = prev.states[index].name;
@@ -271,6 +295,9 @@ export function WorkflowDesignerPanel() {
             onClick={() => setWorkflow(structuredClone(template))}
           >
             Nạp mẫu 4 bước
+          </Button>
+          <Button size="small" disabled={!editable || busy} onClick={loadSurveyExpenseTemplate}>
+            Mẫu chi khảo sát
           </Button>
           <Button
             size="small"

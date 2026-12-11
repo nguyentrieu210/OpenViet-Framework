@@ -53,6 +53,10 @@ Trong **Tác vụ dữ liệu**, bật **Chỉ xem tác vụ cần xử lý** đ
 
 Khi nhập XLSX vào trường ngày giờ, điền UTC offset của bảng tính nếu các ô chưa có múi giờ. Ví dụ, điền `+07:00` khi giờ trong tệp được ghi theo giờ Việt Nam. Offset áp dụng khi kiểm tra mẫu, khi ghi dữ liệu và khi chạy tiếp từ checkpoint. Ngày thuần túy và giá trị đã ghi offset được giữ nguyên. Nếu tệp có lẫn nhiều múi giờ, dùng timestamp RFC 3339 với offset riêng trên từng dòng.
 
+Trong **Workflow Designer**, quản trị viên có thể chọn Custom DocType rồi mở **Mẫu chi khảo sát**. Xem lại vai trò lập và duyệt trước khi bấm **Lưu Workflow**. Người duyệt có thể trả hồ sơ về nháp kèm lý do. Người lập hồ sơ phải chuyển bước duyệt cho người khác. Lưu mẫu dùng quy tắc phiên bản của DocType hiện hành. Phiếu kế toán và liên kết dự án vẫn được quản lý ở ERP.
+
+Chế độ cây nhận UUID, số chứng từ và trường khóa cha đã cấu hình. Hồ sơ cha được lấy trong cùng tập kết quả đã áp quyền và bộ lọc. Khi tập kết quả thiếu cha, cây đánh dấu hồ sơ con để người dùng kiểm tra.
+
 ### Hợp đồng mở rộng
 
 Hộp việc đọc việc của người đang đăng nhập. Item mang ID ổn định, nguồn, loại việc, trạng thái, tiêu đề có phạm vi hiển thị và đường dẫn về đúng hồ sơ. App chủ kiểm tra lại quyền trước khi mở hoặc đổi trạng thái. Hộp việc phải phân biệt nguồn đã cập nhật và nguồn tạm thời chưa đồng bộ.
@@ -88,6 +92,7 @@ Pin SHA của từng repo và digest ảnh khi chạy staging. Sử dụng dữ 
 - Tùy biến form trên app đã cài, workspace theo vai trò, nhập cập nhật Excel, mẫu in và phân quyền theo thao tác dùng các hợp đồng Framework đang có.
 - Hộp việc, timeline, bộ mẫu nghiệp vụ và chẩn đoán quyền bổ sung theo các ca nghiệp vụ có thể nghiệm thu, bắt đầu với chi khảo sát.
 - Quản lý app theo version/digest, xem trước patch theo tenant và di chuyển một app mẫu từ Frappe sau khi luồng nâng cấp an toàn được xác nhận.
+- Chạy mẫu di chuyển tuần tự và đối chiếu mã nguồn, Link, bảng con, số tiền và hash tệp. [Quy trình di chuyển mẫu hồ sơ khảo sát](frappe-survey-migration.md)
 
 | Hạng mục | Phạm vi cần nghiệm thu |
 | --- | --- |
