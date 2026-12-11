@@ -380,7 +380,7 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
     );
     paths.insert(
         "/api/events".into(),
-        json!({ "get": op("Tenant-scoped realtime Server-Sent Events (SSE) stream", true, "200", "text/event-stream") }),
+        json!({ "get": op("Realtime document events for an active session with current record Read access", true, "200", "text/event-stream") }),
     );
     paths.insert(
         "/api/mcp".into(),

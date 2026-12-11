@@ -3071,6 +3071,7 @@ dependencies = [
  "base64 0.22.1",
  "calamine",
  "csv",
+ "futures-util",
  "http-body-util",
  "ovf-core",
  "ovf-engine",
@@ -3079,7 +3080,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "tokio-stream",
  "tower",
  "ttf-parser",
  "unicode-normalization",
@@ -5560,7 +5560,6 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
- "tokio-util",
 ]
 
 [[package]]

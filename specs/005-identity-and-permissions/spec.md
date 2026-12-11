@@ -76,6 +76,12 @@ OpenVietFramework separates identity verification from business authorization. A
 - Scope predicates apply before list counts, pagination, lookup and report aggregation; read/audit/attachments/workflow enforce them on records, and create/update enforce them on the final normalized document data. Sharing never bypasses a data scope.
 - Definitions and revocations use optimistic revisions and append immutable security history. Disabled definitions remain auditable; authorization never trusts caller-supplied share IDs or scope values.
 
+## Realtime subscriptions
+
+- `GET /api/events` authenticates the bearer at connection time and binds the stream to the verified tenant and subject. For each candidate event in that tenant, the server re-resolves the same credential against current identity authority and authorizes the exact document with the ordinary Read path.
+- A record outside current app, DocType, ownership, share or user data-scope access is skipped. Authorization failures and missing records emit no event metadata. Authorized events are change hints with no document fields. Clients fetch record data through the usual Read endpoint.
+- A failed session check or a change in resolved tenant or subject closes the stream. An idle stream rechecks at 15-second intervals. Reconnection uses the ordinary API authentication contract.
+
 
 ## Organization authority and identity-only onboarding
 

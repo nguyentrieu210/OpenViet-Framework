@@ -11,16 +11,14 @@ mod organizations;
 mod platform;
 mod print_pdf;
 pub mod rate_limit;
+mod realtime;
 mod website;
 
 use axum::{
     body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
-    response::{
-        sse::{Event as SseEvent, KeepAlive, Sse},
-        IntoResponse, Response,
-    },
+    response::{IntoResponse, Response},
     routing::{delete, get, post, put},
     Json, Router,
 };
@@ -46,8 +44,7 @@ use ovf_plugins::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{convert::Infallible, env, path::PathBuf, sync::Arc, time::Duration};
-use tokio_stream::{wrappers::BroadcastStream, StreamExt};
+use std::{env, path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
 
 pub const WRITE_BODY_LIMIT: usize = 256 * 1024;
@@ -1156,31 +1153,6 @@ async fn import_frappe(
     Ok((status, Json(report)))
 }
 
-// --- Tenant-Scoped Realtime SSE Stream ---
-
-async fn realtime_events(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Result<Sse<impl tokio_stream::Stream<Item = Result<SseEvent, Infallible>>>, ApiError> {
-    let runtime = require_runtime(&state)?;
-    let actor = authenticate(runtime, &headers).await?;
-    let tenant_id = actor.tenant_id();
-    let rx = runtime.service.subscribe_events();
-    let stream = BroadcastStream::new(rx).filter_map(move |msg| match msg {
-        Ok(ev) if ev.tenant_id == tenant_id => SseEvent::default()
-            .event(ev.event_type.clone())
-            .json_data(&ev)
-            .ok()
-            .map(Ok),
-        _ => None,
-    });
-    Ok(Sse::new(stream).keep_alive(
-        KeepAlive::new()
-            .interval(Duration::from_secs(15))
-            .text("keep-alive"),
-    ))
-}
-
 // --- v1.2.0: Identity & User/Role Management, App Installer/Upgrader, Backup & Restore ---
 
 async fn list_tenant_users_handler(
@@ -1719,7 +1691,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
             "/api/import/frappe",
             post(import_frappe).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
         )
-        .route("/api/events", get(realtime_events))
+        .route("/api/events", get(realtime::events))
         .route(
             "/api/mcp",
             post(mcp::handle_mcp).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
