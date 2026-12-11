@@ -16,7 +16,7 @@ use crate::model::{
 use async_trait::async_trait;
 use ovf_core::{AppRegistry, DocType, DocumentState};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 #[derive(Debug, Clone)]
@@ -58,6 +58,40 @@ pub struct UpdateDocumentParams {
     pub data: Value,
     pub actor_id: String,
 }
+
+impl UpdateDocumentParams {
+    fn check_current(&self, document: &DocumentRecord) -> Result<()> {
+        if document.status != DocumentState::Draft {
+            return Err(EngineError::Conflict(
+                "submitted or cancelled documents cannot be edited".into(),
+            ));
+        }
+        if let Some(required) = &self.required_workflow_state {
+            if document.workflow_state.as_ref() != Some(required) {
+                return Err(EngineError::Conflict(format!(
+                    "document in workflow state '{}' cannot be edited directly; must be in '{required}'",
+                    document.workflow_state.as_deref().unwrap_or("none")
+                )));
+            }
+        }
+        if document.version != self.expected_version {
+            return Err(EngineError::Conflict(format!(
+                "version conflict: expected {}, current {}",
+                self.expected_version, document.version
+            )));
+        }
+        for (field, value) in &self.unique_values {
+            if value.is_empty() || value.chars().count() > 200 {
+                return Err(EngineError::BadRequest(format!(
+                    "unique field '{field}' requires 1..200 characters"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub type UpdateUniqueReservations = BTreeMap<(String, String), Uuid>;
 
 pub struct TransitionDocumentParams {
     pub tenant_id: Uuid,
@@ -203,6 +237,11 @@ pub trait DocumentStore:
         params: &CreateDocumentParams,
     ) -> Result<Option<DocumentRecord>>;
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord>;
+    /// Read reservations held by the document and any candidate reservations owned by other documents.
+    async fn preflight_update_uniques(
+        &self,
+        params: &UpdateDocumentParams,
+    ) -> Result<UpdateUniqueReservations>;
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord>;
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord>;
     async fn workflow_transition(&self, params: WorkflowTransitionParams)

@@ -28,4 +28,6 @@ Transfer staging and artifacts are regenerable, expire under a retention policy 
 
 Large files selected in the existing import panel automatically open the shared Data Operations panel. Sync report/export resource refusals offer or start the durable path with the same query. The shared panel exposes upload/resume, mapping, a validated sample, progress, cancellation, row errors and complete authenticated downloads.
 
+Bounded spreadsheet updates require an existing draft ID and its expected document version on each row. Preview evaluates stored unique reservations and models successful updates in row order, including a reservation released by an earlier successful row. Preview performs no writes and reserves no values. Apply enforces the current version, state and uniqueness in each document's update transaction.
+
 The File System Access API streams large downloads directly to a user-selected file. Browsers without that capability may buffer only a documented bounded size and must explain when a larger download needs a supported browser. Admission throttling respects Retry-After and cancellation; uncertain committed writes are not retried blindly.

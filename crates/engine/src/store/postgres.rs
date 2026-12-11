@@ -10,7 +10,8 @@ use super::schema;
 use super::{
     parse_state, state_to_str, CreateAttachmentParams, CreateBackupSnapshotParams,
     CreateDocumentParams, CreateWebhookParams, DocumentStore, RecordDeliveryParams,
-    TransitionDocumentParams, UpdateDocumentParams, WorkflowTransitionParams,
+    TransitionDocumentParams, UpdateDocumentParams, UpdateUniqueReservations,
+    WorkflowTransitionParams,
 };
 use crate::error::{EngineError, Result};
 use crate::model::{
@@ -1005,6 +1006,62 @@ impl DocumentStore for PgDocumentStore {
         Ok(doc)
     }
 
+    async fn preflight_update_uniques(
+        &self,
+        params: &UpdateDocumentParams,
+    ) -> Result<UpdateUniqueReservations> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
+            .bind(params.tenant_id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        Self::current_document_schema(
+            &mut tx,
+            params.tenant_id,
+            &params.app,
+            &params.doctype,
+            params.doctype_version,
+        )
+        .await?;
+        let current = Self::fetch_doc(
+            &mut tx,
+            params.tenant_id,
+            &params.app,
+            &params.doctype,
+            params.id,
+            false,
+        )
+        .await?;
+        params.check_current(&current)?;
+
+        let (fields, values): (Vec<String>, Vec<String>) = params.unique_values.iter().cloned().unzip();
+        let rows: Vec<(String, String, Uuid)> = sqlx::query_as(
+            "SELECT field_name, field_value, document_id FROM ovf.document_unique
+             WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND document_id=$4
+             UNION
+             SELECT u.field_name, u.field_value, u.document_id
+             FROM unnest($5::text[], $6::text[]) AS candidate(field_name, field_value)
+             JOIN ovf.document_unique u USING (field_name, field_value)
+             WHERE u.tenant_id=$1 AND u.app=$2 AND u.doctype=$3",
+        )
+        .bind(params.tenant_id)
+        .bind(&params.app)
+        .bind(&params.doctype)
+        .bind(params.id)
+        .bind(fields)
+        .bind(values)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(|(field, value, owner)| ((field, value), owner))
+            .collect())
+    }
+
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
         Self::current_document_schema(
@@ -1020,25 +1077,7 @@ impl DocumentStore for PgDocumentStore {
         )
         .await?;
 
-        if current.status != DocumentState::Draft {
-            return Err(EngineError::Conflict(
-                "submitted or cancelled documents cannot be edited".into(),
-            ));
-        }
-        if let Some(ref req_wf) = params.required_workflow_state {
-            if current.workflow_state.as_deref() != Some(req_wf.as_str()) {
-                return Err(EngineError::Conflict(format!(
-                    "document in workflow state '{}' cannot be edited directly; must be in '{req_wf}'",
-                    current.workflow_state.as_deref().unwrap_or("none")
-                )));
-            }
-        }
-        if current.version != params.expected_version {
-            return Err(EngineError::Conflict(format!(
-                "version conflict: expected {}, current {}",
-                params.expected_version, current.version
-            )));
-        }
+        params.check_current(&current)?;
 
         let doctype_version = i32::try_from(params.doctype_version)
             .map_err(|_| EngineError::BadRequest("invalid doctype_version".into()))?;

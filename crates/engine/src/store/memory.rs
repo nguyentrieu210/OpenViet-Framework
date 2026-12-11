@@ -8,7 +8,7 @@ use super::schema;
 use super::{
     state_to_str, CreateAttachmentParams, CreateBackupSnapshotParams, CreateDocumentParams,
     CreateWebhookParams, DocumentStore, RecordDeliveryParams, TransitionDocumentParams,
-    UpdateDocumentParams, WorkflowTransitionParams,
+    UpdateDocumentParams, UpdateUniqueReservations, WorkflowTransitionParams,
 };
 use crate::error::{EngineError, Result};
 use crate::model::{
@@ -959,6 +959,51 @@ impl DocumentStore for MemoryDocumentStore {
         Ok(record)
     }
 
+    async fn preflight_update_uniques(
+        &self,
+        params: &UpdateDocumentParams,
+    ) -> Result<UpdateUniqueReservations> {
+        let state = self.state.read().await;
+        check_current_document_schema(
+            &state,
+            params.tenant_id,
+            &params.app,
+            &params.doctype,
+            params.doctype_version,
+        )?;
+        let current = state
+            .docs
+            .get(&(params.tenant_id, params.id))
+            .filter(|doc| doc.app == params.app && doc.doctype == params.doctype)
+            .ok_or(EngineError::NotFound)?;
+        params.check_current(current)?;
+
+        let mut reservations: UpdateUniqueReservations = state
+            .uniques
+            .iter()
+            .filter(|((tenant, app, doctype, _, _), owner)| {
+                *tenant == params.tenant_id
+                    && app == &params.app
+                    && doctype == &params.doctype
+                    && **owner == params.id
+            })
+            .map(|((_, _, _, field, value), owner)| ((field.clone(), value.clone()), *owner))
+            .collect();
+        for (field, value) in &params.unique_values {
+            let key = (
+                params.tenant_id,
+                params.app.clone(),
+                params.doctype.clone(),
+                field.clone(),
+                value.clone(),
+            );
+            if let Some(owner) = state.uniques.get(&key) {
+                reservations.insert((field.clone(), value.clone()), *owner);
+            }
+        }
+        Ok(reservations)
+    }
+
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
         check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
@@ -968,25 +1013,7 @@ impl DocumentStore for MemoryDocumentStore {
         if existing.app != params.app || existing.doctype != params.doctype {
             return Err(EngineError::NotFound);
         }
-        if existing.status != DocumentState::Draft {
-            return Err(EngineError::Conflict(
-                "submitted or cancelled documents cannot be edited".into(),
-            ));
-        }
-        if let Some(ref req_wf) = params.required_workflow_state {
-            if existing.workflow_state.as_deref() != Some(req_wf.as_str()) {
-                return Err(EngineError::Conflict(format!(
-                    "document in workflow state '{}' cannot be edited directly; must be in '{req_wf}'",
-                    existing.workflow_state.as_deref().unwrap_or("none")
-                )));
-            }
-        }
-        if existing.version != params.expected_version {
-            return Err(EngineError::Conflict(format!(
-                "version conflict: expected {}, current {}",
-                params.expected_version, existing.version
-            )));
-        }
+        params.check_current(&existing)?;
 
         for (field_name, field_value) in &params.unique_values {
             let ukey = (

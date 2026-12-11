@@ -1,11 +1,12 @@
-//! Preview and apply use the same metadata, permissions and store constraints as normal creates.
-//! Each row commits independently. The batch UUID plus source row number is its retry key.
+//! Create and update imports use the ordinary document authorization and validation paths.
+//! Rows commit independently. Create uses batch and row as its retry key. Update checks the exported document version.
 use super::documents::extract_unique_values;
 use super::permissions::{enforce_action_and_field_write_rules, mask_value_fields};
 use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
+use crate::store::{UpdateDocumentParams, UpdateUniqueReservations};
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone};
 use ovf_core::{DocType, FieldType};
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,53 @@ pub struct ImportResult {
     pub failed_rows: usize,
     pub rows: Vec<ImportRowResult>,
     pub warnings: Vec<String>,
+}
+
+enum PreviewReservation {
+    Released(Uuid),
+    Reserved(Uuid),
+}
+
+#[derive(Default)]
+struct UpdateImportPreview {
+    reservations: BTreeMap<(String, String), PreviewReservation>,
+}
+
+impl UpdateImportPreview {
+    fn accept(
+        &mut self,
+        params: &UpdateDocumentParams,
+        live: UpdateUniqueReservations,
+    ) -> Result<()> {
+        for key in &params.unique_values {
+            let live_owner = live.get(key).copied();
+            let effective_owner = match self.reservations.get(key) {
+                Some(PreviewReservation::Reserved(owner)) => Some(*owner),
+                Some(PreviewReservation::Released(owner)) if live_owner == Some(*owner) => None,
+                _ => live_owner,
+            };
+            if effective_owner.is_some_and(|owner| owner != params.id) {
+                return Err(EngineError::Conflict(format!(
+                    "duplicate value for unique field '{}'",
+                    key.0
+                )));
+            }
+        }
+
+        // A row that fails any check leaves the simulated reservations untouched.
+        // The store also releases all its previous reservations before claiming new ones.
+        for (key, owner) in live {
+            if owner == params.id {
+                self.reservations
+                    .insert(key, PreviewReservation::Released(owner));
+            }
+        }
+        for key in &params.unique_values {
+            self.reservations
+                .insert(key.clone(), PreviewReservation::Reserved(params.id));
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn import_utc_offset(input: Option<&str>) -> Result<Option<FixedOffset>> {
@@ -284,9 +332,10 @@ impl DocumentService {
             applied_rows: 0,
             failed_rows: 0,
             rows: Vec::with_capacity(input.rows.len()),
-            warnings: vec!["Each row changes an existing draft at its exported version. Already applied and stale rows report a version conflict on retry.".into()],
+            warnings: vec!["Rows are processed in order. Preview does not reserve values. Apply checks current versions and uniqueness again. Already applied and stale rows report a version conflict on retry.".into()],
         };
         let mut seen = BTreeSet::new();
+        let mut preview = UpdateImportPreview::default();
         for (index, source) in input.rows.into_iter().enumerate() {
             let mut row = ImportRowResult {
                 row: index + 1,
@@ -338,6 +387,8 @@ impl DocumentService {
                 let saved = if apply {
                     Some(self.commit_update(actor, params, &rules).await?)
                 } else {
+                    let live = self.store.preflight_update_uniques(&params).await?;
+                    preview.accept(&params, live)?;
                     None
                 };
                 Ok::<_, EngineError>((id, saved))
