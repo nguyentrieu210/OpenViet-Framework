@@ -3,7 +3,7 @@ use ovf_engine::blob::BlobStore;
 use ovf_engine::{
     archives::{ArchiveCreateInput, ArchiveStore},
     CedarAuthorizer, DocumentService, DocumentStore, MemoryDocumentStore, PgDocumentStore,
-    Principal, Role,
+    Principal, Role, UpsertPermissionInput,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -157,6 +157,137 @@ async fn archive_roundtrip_upload_retry_blob_integrity_and_scope() {
             .unwrap()
             .status,
         "restored"
+    );
+}
+
+#[tokio::test]
+async fn failed_archive_restore_compensates_only_new_orphans_and_resumes() {
+    let tenant = Uuid::new_v4();
+    let actor = admin(tenant);
+    let store = Arc::new(MemoryDocumentStore::new());
+    let blobs = Arc::new(ovf_engine::MemoryBlobStore::new());
+    let svc = service(store.clone()).with_blobs(blobs.clone());
+    let doc = svc
+        .create(
+            &actor,
+            "demo",
+            "Note",
+            json!({ "title": "Recovery fixture" }),
+            None,
+        )
+        .await
+        .unwrap();
+    let mut entries = Vec::new();
+    for filename in ["new.txt", "repair.txt", "preexisting.txt"] {
+        entries.push(
+            svc.upload_attachment(
+                &actor,
+                "demo",
+                "Note",
+                doc.id,
+                filename,
+                Some("text/plain"),
+                filename.as_bytes().to_vec(),
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    let [new, repair, preexisting]: [_; 3] = entries.try_into().unwrap();
+    let mut rule = UpsertPermissionInput {
+        app: "demo".into(),
+        doctype: "Note".into(),
+        role: "viewer".into(),
+        allow_read: true,
+        allow_create: false,
+        allow_update: false,
+        allow_submit: false,
+        allow_cancel: false,
+        hidden_fields: Vec::new(),
+        readonly_fields: Vec::new(),
+        owner_only: false,
+    };
+    let permission = svc.upsert_permission(&actor, rule.clone()).await.unwrap();
+    let archive = svc
+        .create_backup_archive(
+            &actor,
+            ArchiveCreateInput {
+                label: None,
+                import_manifest: None,
+            },
+        )
+        .await
+        .unwrap();
+    svc.run_backup_archives(tenant, 1).await.unwrap();
+    assert_eq!(
+        store.archive_read(tenant, archive.id).await.unwrap().status,
+        "ready"
+    );
+
+    // The blob phase will add one missing orphan and repair an existing reference.
+    store.delete_attachment(tenant, new.id).await.unwrap();
+    blobs.delete(tenant, &new.storage_key).await.unwrap();
+    blobs.delete(tenant, &repair.storage_key).await.unwrap();
+    store
+        .delete_attachment(tenant, preexisting.id)
+        .await
+        .unwrap();
+    rule.allow_read = false;
+    let edited = svc.upsert_permission(&actor, rule).await.unwrap();
+    assert_eq!(edited.id, permission.id);
+
+    svc.backup_archive_action(&actor, archive.id, "restore")
+        .await
+        .unwrap();
+    svc.run_backup_archives(tenant, 1).await.unwrap();
+    let failed = store.archive_read(tenant, archive.id).await.unwrap();
+    assert_eq!(failed.status, "failed");
+    assert!(failed
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("doctype_permission"));
+    assert!(matches!(
+        blobs.get(tenant, &new.storage_key).await,
+        Err(ovf_engine::EngineError::NotFound)
+    ));
+    assert_eq!(
+        blobs.get(tenant, &repair.storage_key).await.unwrap(),
+        b"repair.txt"
+    );
+    assert_eq!(
+        blobs.get(tenant, &preexisting.storage_key).await.unwrap(),
+        b"preexisting.txt"
+    );
+
+    svc.delete_permission(&actor, edited.id).await.unwrap();
+    svc.backup_archive_action(&actor, archive.id, "resume")
+        .await
+        .unwrap();
+    svc.run_backup_archives(tenant, 1).await.unwrap();
+    let restored = store.archive_read(tenant, archive.id).await.unwrap();
+    assert_eq!(restored.status, "restored", "{:?}", restored.error);
+    assert_eq!(
+        svc.download_attachment(&actor, new.id).await.unwrap().1,
+        b"new.txt"
+    );
+    assert_eq!(
+        svc.download_attachment(&actor, repair.id).await.unwrap().1,
+        b"repair.txt"
+    );
+    assert_eq!(
+        svc.download_attachment(&actor, preexisting.id)
+            .await
+            .unwrap()
+            .1,
+        b"preexisting.txt"
+    );
+    assert_eq!(
+        svc.reconcile_orphan_blobs(&actor)
+            .await
+            .unwrap()
+            .deleted_orphans,
+        0
     );
 }
 
@@ -454,6 +585,10 @@ async fn attachment_restore_rechecks_cancel_lease_and_admin_after_blocked_lookup
                     .backup_archive_action(&actor, imported.id, "cancel")
                     .await
                     .unwrap();
+                assert!(matches!(
+                    destination.delete_backup_archive(&actor, imported.id).await,
+                    Err(ovf_engine::EngineError::Conflict(_))
+                ));
             }
             "replace_lease" => {
                 let mut record = store.archive_read(tenant, imported.id).await.unwrap();

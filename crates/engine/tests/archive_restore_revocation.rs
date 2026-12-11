@@ -1,7 +1,8 @@
 use ovf_core::{AppManifest, AppRegistry};
 use ovf_engine::{
     archives::{ArchiveCreateInput, ArchiveStore},
-    CedarAuthorizer, DocumentService, DocumentStore, PgDocumentStore, Principal, Role,
+    BlobStore, CedarAuthorizer, DocumentService, DocumentStore, EngineError, MemoryBlobStore,
+    PgDocumentStore, Principal, Role,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -26,13 +27,21 @@ async fn postgres_archive_restore_revocation_before_commit_rolls_back_all_rows()
     let app: AppManifest =
         serde_json::from_str(include_str!("../../../examples/demo-app/app.json")).unwrap();
     registry.register(app).unwrap();
-    let svc = Arc::new(DocumentService::new(
-        Arc::new(registry),
-        Arc::new(CedarAuthorizer::new().unwrap()),
-        store.clone(),
-    ));
+    let blobs = Arc::new(MemoryBlobStore::new());
+    let svc = Arc::new(
+        DocumentService::new(
+            Arc::new(registry),
+            Arc::new(CedarAuthorizer::new().unwrap()),
+            store.clone(),
+        )
+        .with_blobs(blobs.clone()),
+    );
     let kept = Uuid::new_v4();
     let missing = Uuid::new_v4();
+    let attachment = Uuid::new_v4();
+    let bytes = b"archived attachment";
+    let digest = ovf_engine::blob::sha256_hex(bytes);
+    let key = format!("{attachment}_{digest}");
     let mut tx = store.pool().begin().await.unwrap();
     sqlx::query("SELECT set_config('app.tenant_id',$1,true)")
         .bind(tenant.to_string())
@@ -41,7 +50,11 @@ async fn postgres_archive_restore_revocation_before_commit_rolls_back_all_rows()
         .unwrap();
     sqlx::query("INSERT INTO ovf.document(tenant_id,id,app,doctype,doctype_version,data,created_by,updated_by) VALUES($1,$2,'demo','Note',1,'{\"title\":\"kept\"}','archive-admin','archive-admin'),($1,$3,'demo','Note',1,'{\"title\":\"missing\"}','archive-admin','archive-admin')")
         .bind(tenant).bind(kept).bind(missing).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO ovf.attachment(tenant_id,id,app,doctype,document_id,filename,content_type,size_bytes,sha256_hex,storage_key,created_by) VALUES($1,$2,'demo','Note',$3,'fixture.txt','text/plain',$4,$5,$6,'archive-admin')")
+        .bind(tenant).bind(attachment).bind(missing).bind(bytes.len() as i64).bind(&digest).bind(&key)
+        .execute(&mut *tx).await.unwrap();
     tx.commit().await.unwrap();
+    blobs.put(tenant, &key, bytes.to_vec()).await.unwrap();
     let archive = svc
         .create_backup_archive(
             &actor,
@@ -63,6 +76,12 @@ async fn postgres_archive_restore_revocation_before_commit_rolls_back_all_rows()
         .execute(&mut *tx)
         .await
         .unwrap();
+    sqlx::query("DELETE FROM ovf.attachment WHERE tenant_id=$1 AND id=$2")
+        .bind(tenant)
+        .bind(attachment)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM ovf.document WHERE tenant_id=$1 AND id=$2")
         .bind(tenant)
         .bind(missing)
@@ -70,6 +89,7 @@ async fn postgres_archive_restore_revocation_before_commit_rolls_back_all_rows()
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    blobs.delete(tenant, &key).await.unwrap();
     svc.backup_archive_action(&actor, archive.id, "restore")
         .await
         .unwrap();
@@ -104,6 +124,7 @@ async fn postgres_archive_restore_revocation_before_commit_rolls_back_all_rows()
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert!(waiting, "restore did not reach its commit fence");
+    assert_eq!(blobs.get(tenant, &key).await.unwrap(), bytes);
     sqlx::query("UPDATE ovf.tenant_user SET roles=ARRAY['viewer'] WHERE tenant_id=$1 AND user_id='archive-admin'").bind(tenant).execute(&mut *blocker).await.unwrap();
     blocker.commit().await.unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(20), runner)
@@ -113,6 +134,10 @@ async fn postgres_archive_restore_revocation_before_commit_rolls_back_all_rows()
         .unwrap();
     let result = store.archive_read(tenant, archive.id).await.unwrap();
     assert_eq!(result.status, "failed", "{:?}", result.error);
+    assert!(matches!(
+        blobs.get(tenant, &key).await,
+        Err(EngineError::NotFound)
+    ));
     let mut tx = store.pool().begin().await.unwrap();
     sqlx::query("SELECT set_config('app.tenant_id',$1,true)")
         .bind(tenant.to_string())

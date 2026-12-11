@@ -260,6 +260,16 @@ impl DocumentService {
     }
     pub async fn delete_backup_archive(&self, actor: &Principal, id: Uuid) -> Result<()> {
         let record = self.read_backup_archive(actor, id).await?;
+        let Some(_job_guard) = self
+            .store
+            .try_lock_archive_job(actor.tenant_id(), id)
+            .await?
+        else {
+            return Err(EngineError::Conflict(
+                "archive worker is still active; retry deletion after it stops".into(),
+            ));
+        };
+        let record = self.store.archive_read(record.tenant_id, record.id).await?;
         if matches!(
             record.status.as_str(),
             "running" | "queued" | "restore_queued"
@@ -418,6 +428,13 @@ impl DocumentService {
                                 // cancelled the job or lost administrative access.
                                 self.ensure_archive_restore_active(tenant, id, lease)
                                     .await?;
+                                // Record the missing key before writing. A failed or
+                                // interrupted object-store request can still create it.
+                                self.store
+                                    .archive_record_restore_blob(tenant, id, lease, blob.info.index)
+                                    .await?;
+                                self.ensure_archive_restore_active(tenant, id, lease)
+                                    .await?;
                                 self.blobs.put(tenant, key, blob.data).await?
                             }
                             Err(e) => return Err(e),
@@ -431,6 +448,59 @@ impl DocumentService {
             return Err(EngineError::BadRequest(
                 "archive attachment inventory is incomplete or contains extras".into(),
             ));
+        }
+        Ok(())
+    }
+
+    async fn compensate_archive_blob_writes(
+        &self,
+        tenant: Uuid,
+        id: Uuid,
+        lease: Uuid,
+    ) -> Result<()> {
+        let mut offset = 0;
+        let mut failed = 0;
+        loop {
+            let pending = self
+                .store
+                .archive_unreferenced_restore_blobs(tenant, id, lease, offset, 100)
+                .await?;
+            if pending.is_empty() {
+                break;
+            }
+            for (index, key) in pending {
+                match self.blobs.delete(tenant, &key).await {
+                    Ok(()) | Err(EngineError::NotFound) => {}
+                    Err(_) => failed += 1,
+                }
+                offset = index + 1;
+            }
+        }
+        if failed > 0 {
+            return Err(EngineError::Internal(format!(
+                "failed to remove {failed} unreferenced archive blobs"
+            )));
+        }
+        self.store
+            .archive_clear_restore_blobs(tenant, id, lease)
+            .await
+    }
+
+    async fn restore_archive_contents(&self, tenant: Uuid, id: Uuid, lease: Uuid) -> Result<()> {
+        let _blob_guard = self.store.lock_blob_operations(tenant).await?;
+        let result = async {
+            self.verify_archive_blobs(tenant, id, Some(lease)).await?;
+            self.ensure_archive_restore_active(tenant, id, lease)
+                .await?;
+            self.store.archive_restore_tables(tenant, id, lease).await
+        }
+        .await;
+        if let Err(error) = result {
+            if let Err(cleanup_error) = self.compensate_archive_blob_writes(tenant, id, lease).await
+            {
+                eprintln!("archive {id} blob cleanup incomplete in tenant {tenant}: {cleanup_error}; reconcile orphan blobs");
+            }
+            return Err(error);
         }
         Ok(())
     }
@@ -597,12 +667,7 @@ impl DocumentService {
                         {
                             return Err(EngineError::Conflict("archive checksum changed".into()));
                         }
-                        let _guard = self.store.lock_blob_operations(tenant).await?;
-                        self.verify_archive_blobs(tenant, record.id, Some(lease))
-                            .await?;
-                        self.archive_requester(&record).await?;
-                        self.store
-                            .archive_restore_tables(tenant, record.id, lease)
+                        self.restore_archive_contents(tenant, record.id, lease)
                             .await?;
                         Ok(expected.clone())
                     } else {

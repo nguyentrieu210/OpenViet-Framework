@@ -203,6 +203,22 @@ pub trait ArchiveStore: Send + Sync {
     ) -> Result<()>;
     async fn archive_clear_chunks(&self, tenant: Uuid, id: Uuid, lease: Uuid) -> Result<()>;
     async fn archive_capture_tables(&self, tenant: Uuid, id: Uuid, lease: Uuid) -> Result<()>;
+    async fn archive_record_restore_blob(
+        &self,
+        tenant: Uuid,
+        id: Uuid,
+        lease: Uuid,
+        index: u64,
+    ) -> Result<()>;
+    async fn archive_unreferenced_restore_blobs(
+        &self,
+        tenant: Uuid,
+        id: Uuid,
+        lease: Uuid,
+        offset: u64,
+        limit: u32,
+    ) -> Result<Vec<(u64, String)>>;
+    async fn archive_clear_restore_blobs(&self, tenant: Uuid, id: Uuid, lease: Uuid) -> Result<()>;
     async fn archive_restore_tables(&self, tenant: Uuid, id: Uuid, lease: Uuid) -> Result<()>;
 }
 

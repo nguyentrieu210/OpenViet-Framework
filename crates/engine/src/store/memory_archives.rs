@@ -4,7 +4,7 @@ use crate::error::{EngineError, Result};
 use async_trait::async_trait;
 use chrono::Utc;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -12,6 +12,7 @@ pub(super) struct MemoryArchives {
     job_locks: BTreeMap<(Uuid, Uuid), std::sync::Weak<tokio::sync::Mutex<()>>>,
     records: BTreeMap<(Uuid, Uuid), BackupArchive>,
     chunks: BTreeMap<(Uuid, Uuid, u64), ArchiveChunk>,
+    restore_blobs: BTreeSet<(Uuid, Uuid, Uuid, u64)>,
 }
 
 #[async_trait]
@@ -119,6 +120,9 @@ impl ArchiveStore for MemoryDocumentStore {
         state
             .chunks
             .retain(|(tid, aid, _), _| *tid != tenant || *aid != id);
+        state
+            .restore_blobs
+            .retain(|(tid, aid, _, _)| *tid != tenant || *aid != id);
         Ok(())
     }
     async fn archive_chunks(
@@ -234,6 +238,9 @@ impl ArchiveStore for MemoryDocumentStore {
         state
             .chunks
             .retain(|(tid, aid, _), _| *tid != tenant || *aid != id);
+        state
+            .restore_blobs
+            .retain(|(tid, aid, _, _)| *tid != tenant || *aid != id);
         Ok(())
     }
     async fn archive_capture_tables(&self, tenant: Uuid, id: Uuid, lease: Uuid) -> Result<()> {
@@ -311,6 +318,74 @@ impl ArchiveStore for MemoryDocumentStore {
         self.archive_save(record, rev).await?;
         Ok(())
     }
+    async fn archive_record_restore_blob(
+        &self,
+        tenant: Uuid,
+        id: Uuid,
+        lease: Uuid,
+        index: u64,
+    ) -> Result<()> {
+        let mut state = self.archives.write().await;
+        let record = state
+            .records
+            .get(&(tenant, id))
+            .ok_or(EngineError::NotFound)?;
+        if record.status != "running"
+            || record.phase != "restore"
+            || record.lease_token != Some(lease)
+        {
+            return Err(EngineError::Conflict(
+                "archive restore cancelled or lease lost".into(),
+            ));
+        }
+        if state
+            .chunks
+            .get(&(tenant, id, index))
+            .is_none_or(|chunk| chunk.info.kind != "blob")
+        {
+            return Err(EngineError::NotFound);
+        }
+        if !state.restore_blobs.insert((tenant, id, lease, index)) {
+            return Err(EngineError::Conflict(
+                "archive blob write was not journaled".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn archive_unreferenced_restore_blobs(
+        &self,
+        tenant: Uuid,
+        id: Uuid,
+        lease: Uuid,
+        offset: u64,
+        limit: u32,
+    ) -> Result<Vec<(u64, String)>> {
+        let archives = self.archives.read().await;
+        let state = self.state.read().await;
+        Ok(archives
+            .restore_blobs
+            .range((tenant, id, lease, offset)..=(tenant, id, lease, u64::MAX))
+            .filter_map(|(_, _, _, index)| archives.chunks.get(&(tenant, id, *index)))
+            .filter(|chunk| {
+                !state.attachments.values().any(|attachment| {
+                    attachment.tenant_id == tenant && attachment.storage_key == chunk.info.name
+                })
+            })
+            .take(limit.min(100) as usize)
+            .map(|chunk| (chunk.info.index, chunk.info.name.clone()))
+            .collect())
+    }
+
+    async fn archive_clear_restore_blobs(&self, tenant: Uuid, id: Uuid, lease: Uuid) -> Result<()> {
+        self.archives
+            .write()
+            .await
+            .restore_blobs
+            .retain(|(tid, aid, attempt, _)| (*tid, *aid, *attempt) != (tenant, id, lease));
+        Ok(())
+    }
+
     async fn archive_restore_tables(&self, tenant: Uuid, id: Uuid, lease: Uuid) -> Result<()> {
         let mut tables: serde_json::Map<String, Value> = crate::backup::TABLES
             .iter()
@@ -351,6 +426,9 @@ impl ArchiveStore for MemoryDocumentStore {
         record.lease_until = None;
         record.revision += 1;
         record.updated_at = Utc::now();
+        state
+            .restore_blobs
+            .retain(|(tid, aid, _, _)| *tid != tenant || *aid != id);
         Ok(())
     }
 }

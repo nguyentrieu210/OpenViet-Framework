@@ -22,7 +22,9 @@ Upload accepts sequential chunks and persists checkpoints. Retrying an identical
 
 ## Recovery invariants
 
-Attachment UUID, tenant, storage key, declared byte count and SHA-256 must agree with document metadata and archive bytes. Blob operations hold the existing tenant guard through corresponding SQL work. Requester, cancellation and lease state are checked before and after asynchronous blob reads and before writes. Successfully written original-content blobs can remain unreferenced after a failed transaction; reconciliation handles them under the same guard.
+Attachment UUID, tenant, storage key, declared byte count and SHA-256 must agree with document metadata and archive bytes. Blob operations hold the existing tenant guard through corresponding SQL work and failure compensation. Requester, cancellation and lease state are checked before and after asynchronous blob reads and before writes. A restore attempt records keys it observed missing before each write. On failure it checks current attachment references and removes unreferenced keys recorded by that attempt. Existing bytes and repairs to referenced blobs are preserved. Compensation pages through the attempt journal and does not load attachment payloads.
+
+A process exit or unavailable storage can interrupt compensation. Once the worker releases the guard, retry can reuse matching bytes or write missing blobs. Tenant reconciliation can remove residual unreferenced bytes under the same guard. Archive deletion waits for the active worker to release its job guard.
 
 Database restore is one insert-only SERIALIZABLE transaction. Existing identical records are accepted; differing primary keys are conflicts. Posted ledgers and append-only audit history are never overwritten. Duplicate primary keys inside the archive are rejected. Completion state and restored rows commit atomically under a final worker fence. PostgreSQL also locks and checks current directory, membership and consulted role profiles before commit; a concurrent revocation rolls back the entire restore.
 

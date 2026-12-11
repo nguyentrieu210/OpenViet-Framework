@@ -13,6 +13,8 @@ The primary Workbench backup flow uses durable `ovf-tenant-archive/3` archives. 
 
 Cancel is available for queued/running/uploading work. Failed or cancelled attempts can be resumed when their cause has been corrected. Cancel a queued/running archive before deleting it. Archive records can be listed in pages and old archives can be deleted explicitly after export.
 
+If a durable restore fails after writing attachments, the worker removes only unreferenced blobs that were missing before that attempt. Existing blobs and blobs repaired for existing attachment records are preserved. An interrupted worker or storage outage can leave residual unreferenced blobs. After the worker stops, resume the archive or run tenant blob reconciliation through `POST /api/admin/blobs/reconcile`. Reconciliation uses the same tenant guard and preserves referenced files. A cancelled archive can be deleted once its worker releases the job guard.
+
 ## Deployment settings
 
 | Setting | Default / behavior |
@@ -56,4 +58,4 @@ Legacy `/api/admin/backups` format-2 snapshot APIs remain available to existing 
 
 ## Verification
 
-Regression tests cover checksums, tenant/viewer isolation, identical chunk retries, incomplete inventory, empty unknown descriptors, attachment validation, cancellation, worker replacement and permission revocation. Live PostgreSQL tests capture more than 50,000 rows and 64 MiB, restore a missing row, reject an edited row, prove live-worker exclusion across separate store instances, and revoke the requester while restore is waiting at its commit fence to confirm full rollback.
+Regression tests cover checksums, tenant/viewer isolation, identical chunk retries, incomplete inventory, empty unknown descriptors, attachment validation, failure compensation and retry, cancellation, worker replacement and permission revocation. Live PostgreSQL tests capture more than 50,000 rows and 64 MiB, restore a missing row, reject an edited row, prove live-worker exclusion across separate store instances, and revoke the requester while restore is waiting at its commit fence to confirm database rollback and blob compensation.

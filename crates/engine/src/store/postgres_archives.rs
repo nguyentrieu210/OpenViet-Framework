@@ -414,6 +414,94 @@ impl ArchiveStore for PgDocumentStore {
             .await?;
         Ok(())
     }
+    async fn archive_record_restore_blob(
+        &self,
+        tenant: Uuid,
+        id: Uuid,
+        lease: Uuid,
+        index: u64,
+    ) -> Result<()> {
+        let mut tx = self.archive_transaction(tenant).await?;
+        let value: Value = sqlx::query_scalar(
+            "SELECT data FROM ovf.backup_archive WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+        )
+        .bind(tenant)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        let current: BackupArchive = decode(value)?;
+        if current.status != "running"
+            || current.phase != "restore"
+            || current.lease_token != Some(lease)
+        {
+            return Err(EngineError::Conflict(
+                "archive restore cancelled or lease lost".into(),
+            ));
+        }
+        let marked = sqlx::query(
+            "INSERT INTO ovf.backup_archive_restore_blob (tenant_id, archive_id, lease_token, chunk_index)
+             SELECT tenant_id, archive_id, $3, chunk_index FROM ovf.backup_archive_chunk
+             WHERE tenant_id=$1 AND archive_id=$2 AND chunk_index=$4 AND info->>'kind'='blob'
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(tenant)
+        .bind(id)
+        .bind(lease)
+        .bind(index.min(i64::MAX as u64) as i64)
+        .execute(&mut *tx)
+        .await?;
+        if marked.rows_affected() != 1 {
+            return Err(EngineError::Conflict(
+                "archive blob write was not journaled".into(),
+            ));
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn archive_unreferenced_restore_blobs(
+        &self,
+        tenant: Uuid,
+        id: Uuid,
+        lease: Uuid,
+        offset: u64,
+        limit: u32,
+    ) -> Result<Vec<(u64, String)>> {
+        let mut tx = self.archive_transaction(tenant).await?;
+        let rows: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT journal.chunk_index, chunk.info->>'name'
+             FROM ovf.backup_archive_restore_blob journal
+             JOIN ovf.backup_archive_chunk chunk USING (tenant_id, archive_id, chunk_index)
+             WHERE journal.tenant_id=$1 AND journal.archive_id=$2 AND journal.lease_token=$3
+               AND journal.chunk_index >= $4
+               AND NOT EXISTS (
+                   SELECT 1 FROM ovf.attachment attachment
+                   WHERE attachment.tenant_id=journal.tenant_id AND attachment.storage_key=chunk.info->>'name'
+               )
+             ORDER BY journal.chunk_index LIMIT $5",
+        )
+        .bind(tenant)
+        .bind(id)
+        .bind(lease)
+        .bind(offset.min(i64::MAX as u64) as i64)
+        .bind(i64::from(limit.min(100)))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows
+            .into_iter()
+            .map(|(index, key)| (index as u64, key))
+            .collect())
+    }
+
+    async fn archive_clear_restore_blobs(&self, tenant: Uuid, id: Uuid, lease: Uuid) -> Result<()> {
+        let mut tx = self.archive_transaction(tenant).await?;
+        sqlx::query("DELETE FROM ovf.backup_archive_restore_blob WHERE tenant_id=$1 AND archive_id=$2 AND lease_token=$3")
+            .bind(tenant).bind(id).bind(lease).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     async fn archive_restore_tables(&self, tenant: Uuid, id: Uuid, lease: Uuid) -> Result<()> {
         let requester = self.archive_read(tenant, id).await?;
         let mut tx = self.pool.begin().await?;
@@ -543,6 +631,13 @@ impl ArchiveStore for PgDocumentStore {
         .bind(id)
         .bind(encode(&current)?)
         .bind(current.revision)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "DELETE FROM ovf.backup_archive_restore_blob WHERE tenant_id=$1 AND archive_id=$2",
+        )
+        .bind(tenant)
+        .bind(id)
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
