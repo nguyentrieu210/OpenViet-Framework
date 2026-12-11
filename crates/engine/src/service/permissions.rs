@@ -1,8 +1,13 @@
-use super::DocumentService;
+use super::{security::DirectoryAuthority, DocumentService};
 use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
-use crate::model::{DocTypePermissionRule, DocumentRecord, UpsertPermissionInput};
+use crate::model::{
+    DocTypePermissionRule, DocumentRecord, PermissionReadDiagnosis, PermissionReadDiagnosisInput,
+    PermissionReadReason, UpsertPermissionInput,
+};
+use crate::platform::PlatformRecord;
+use chrono::Utc;
 use ovf_core::DocType;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -270,22 +275,117 @@ pub(super) fn enforce_record_access(
     record: &DocumentRecord,
     action: Action,
 ) -> Result<()> {
+    check_record_access(actor, rules, record, action).map_err(|_| EngineError::Denied)
+}
+
+pub(super) fn check_record_access(
+    actor: &Principal,
+    rules: &[DocTypePermissionRule],
+    record: &DocumentRecord,
+    action: Action,
+) -> std::result::Result<(), PermissionReadReason> {
     if record.tenant_id != actor.tenant_id() {
-        return Err(EngineError::Denied);
+        return Err(PermissionReadReason::CedarPolicy);
     }
-    actor.check_record_scopes(&record.app, &record.doctype, &record.data)?;
+    actor
+        .check_record_scopes(&record.app, &record.doctype, &record.data)
+        .map_err(|_| PermissionReadReason::DataScope)?;
     let shared_read = matches!(action, Action::Read | Action::List | Action::Audit)
         && actor.shared_read_document_ids().contains(&record.id);
-    if owner_only_for_actor(actor, rules, action)?
+    if owner_only_for_actor(actor, rules, action)
+        .map_err(|_| PermissionReadReason::DocTypePermission)?
         && record.created_by != actor.user_id()
         && !shared_read
     {
-        return Err(EngineError::Denied);
+        return Err(PermissionReadReason::Ownership);
     }
     Ok(())
 }
 
 impl DocumentService {
+    pub async fn diagnose_document_read(
+        &self,
+        actor: &Principal,
+        input: PermissionReadDiagnosisInput,
+    ) -> Result<PermissionReadDiagnosis> {
+        use PermissionReadReason as Reason;
+
+        let tenant_id = actor.tenant_id();
+        self.authorizer.authorize(
+            actor,
+            tenant_id,
+            "_system",
+            "permissions",
+            None,
+            Action::ManageSchema,
+        )?;
+        let user_id = input.user_id.trim();
+        if user_id.is_empty() || user_id.len() > 200 {
+            return Err(EngineError::BadRequest("invalid directory user ID".into()));
+        }
+
+        // A caller's own row scopes still apply when diagnosing another user.
+        let registered = self
+            .read_authorized_document(actor, &input.app, &input.doctype, input.document_id)
+            .await
+            .map_err(|(_, error)| error)?
+            .registered;
+        let app = &registered.app;
+        let doctype = &registered.metadata.name;
+        let reason = match self.directory_authority(tenant_id, user_id).await? {
+            DirectoryAuthority::Active(subject) => match self
+                .read_authorized_document(&subject, app, doctype, input.document_id)
+                .await
+            {
+                Ok(_) => Reason::Allowed,
+                Err((
+                    reason,
+                    EngineError::Denied
+                    | EngineError::NotFound
+                    | EngineError::DocTypeNotFound { .. },
+                )) => reason,
+                Err((_, error)) => return Err(error),
+            },
+            DirectoryAuthority::Missing { .. } => {
+                return Err(EngineError::BadRequest(
+                    "user is unavailable in the current tenant directory".into(),
+                ));
+            }
+            DirectoryAuthority::Inactive => Reason::DirectoryInactive,
+            DirectoryAuthority::NoActiveGrants => Reason::NoActiveGrants,
+            DirectoryAuthority::RecordSecurity => Reason::RecordSecurity,
+        };
+        let diagnosis = PermissionReadDiagnosis {
+            allowed: reason == Reason::Allowed,
+            reason,
+            audit_id: Uuid::new_v4(),
+        };
+        self.store
+            .save_platform_record(
+                PlatformRecord {
+                    tenant_id,
+                    kind: "security_audit".into(),
+                    key: diagnosis.audit_id.to_string(),
+                    scope: "permission_read_diagnosis".into(),
+                    revision: 1,
+                    payload: serde_json::json!({
+                        "user_id": user_id,
+                        "app": app,
+                        "doctype": doctype,
+                        "document_id": input.document_id,
+                        "allowed": diagnosis.allowed,
+                        "reason": diagnosis.reason,
+                    }),
+                    updated_by: actor.user_id().into(),
+                    updated_at: Utc::now(),
+                },
+                None,
+                None,
+            )
+            .await?;
+        Ok(diagnosis)
+    }
+
     pub async fn list_permissions(&self, actor: &Principal) -> Result<Vec<DocTypePermissionRule>> {
         self.authorizer.authorize(
             actor,
@@ -384,7 +484,6 @@ impl DocumentService {
 mod security_tests {
     use super::*;
     use crate::auth::Role;
-    use chrono::Utc;
 
     fn rule(tenant: Uuid, role: &str) -> DocTypePermissionRule {
         DocTypePermissionRule {

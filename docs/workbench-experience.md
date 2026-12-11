@@ -40,6 +40,8 @@ A saved document has a print-preview dialog with selected visible fields, plain-
 
 Document activity shows server-backed comments and assignments. Notification actions open the exact document. The admin UI edits named roles with capability grants, system/website tenant users, interval schedules and imported backup snapshots. The background archive panel supports chunked authenticated transfer, verification, cancellation/resume and insert-only recovery under current administrative authority. Importing a backup does not automatically restore it.
 
+In Permissions, a tenant administrator can select a directory member and a record they can read to check the current Read decision. Each result explains the blocking stage or confirms access and includes an audit reference.
+
 The realtime stream sends change hints only for records the current session can read. The server checks access before each event and rechecks the session every 15 seconds while the stream is idle. Workbench loads record data through the normal document API. Connections retry with bounded exponential backoff, and authentication denial stops retries. Cleanup aborts the active stream and timers.
 
 ## Verification

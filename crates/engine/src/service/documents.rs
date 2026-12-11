@@ -1,19 +1,30 @@
 use super::permissions::{
-    enforce_action_and_field_write_rules, enforce_readonly_fields, enforce_record_access,
-    hidden_fields_for_actor, mask_record_fields, mask_value_fields, mask_write_response,
-    owner_only_for_actor,
+    check_record_access, enforce_action_and_field_write_rules, enforce_readonly_fields,
+    enforce_record_access, hidden_fields_for_actor, mask_record_fields, mask_value_fields,
+    mask_write_response, owner_only_for_actor,
 };
 use super::schema::apply_schema_defaults;
 use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
-use crate::model::{AuditEntry, DocumentRecord, LinkOption, ListQuery, ListResult};
+use crate::model::{
+    AuditEntry, DocumentRecord, LinkOption, ListQuery, ListResult, PermissionReadReason,
+};
 use crate::query::{DocumentQuery, FilterOp, PreparedDocumentQuery, QueryFilter};
 use crate::store::{CreateDocumentParams, TransitionDocumentParams, UpdateDocumentParams};
-use ovf_core::{AppRegistry, DocType, DocumentState, FieldType, ValidationError};
+use ovf_core::{
+    AppRegistry, DocType, DocumentState, FieldType, RegisteredDocType, ValidationError,
+};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use uuid::Uuid;
+
+pub(super) struct AuthorizedDocument {
+    pub(super) registered: RegisteredDocType,
+    record: DocumentRecord,
+    hidden_fields: BTreeSet<String>,
+}
 
 pub(super) fn extract_unique_values(doc: &DocType, data: &Value) -> Vec<(String, String)> {
     let Some(obj) = data.as_object() else {
@@ -281,17 +292,42 @@ impl DocumentService {
         doctype: &str,
         id: Uuid,
     ) -> Result<DocumentRecord> {
+        let AuthorizedDocument {
+            registered,
+            mut record,
+            hidden_fields,
+        } = self
+            .read_authorized_document(actor, app, doctype, id)
+            .await
+            .map_err(|(_, error)| error)?;
+        apply_schema_defaults(&registered.metadata, &mut record.data);
+        mask_record_fields(&mut record, &hidden_fields);
+        Ok(record)
+    }
+
+    pub(super) async fn read_authorized_document(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+    ) -> std::result::Result<AuthorizedDocument, (PermissionReadReason, EngineError)> {
+        use PermissionReadReason as Reason;
+
         let (_custom_reg, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
-            .await?;
-        self.authorizer.authorize(
-            actor,
-            actor.tenant_id(),
-            &registered.app,
-            &registered.metadata.name,
-            Some(id),
-            Action::Read,
-        )?;
+            .await
+            .map_err(|error| (Reason::DocumentUnavailable, error))?;
+        self.authorizer
+            .authorize(
+                actor,
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+                Some(id),
+                Action::Read,
+            )
+            .map_err(|error| (Reason::CedarPolicy, error))?;
         let perm_rules = self
             .store
             .list_permissions_for_doctype(
@@ -299,9 +335,11 @@ impl DocumentService {
                 &registered.app,
                 &registered.metadata.name,
             )
-            .await?;
-        let hidden = hidden_fields_for_actor(actor, &perm_rules)?;
-        let mut record = self
+            .await
+            .map_err(|error| (Reason::DocTypePermission, error))?;
+        let hidden_fields = hidden_fields_for_actor(actor, &perm_rules)
+            .map_err(|error| (Reason::DocTypePermission, error))?;
+        let record = self
             .store
             .read(
                 actor.tenant_id(),
@@ -309,19 +347,25 @@ impl DocumentService {
                 &registered.metadata.name,
                 id,
             )
-            .await?;
-        self.authorizer.authorize(
-            actor,
-            record.tenant_id,
-            &registered.app,
-            &registered.metadata.name,
-            Some(record.id),
-            Action::Read,
-        )?;
-        enforce_record_access(actor, &perm_rules, &record, Action::Read)?;
-        apply_schema_defaults(&registered.metadata, &mut record.data);
-        mask_record_fields(&mut record, &hidden);
-        Ok(record)
+            .await
+            .map_err(|error| (Reason::DocumentUnavailable, error))?;
+        self.authorizer
+            .authorize(
+                actor,
+                record.tenant_id,
+                &registered.app,
+                &registered.metadata.name,
+                Some(record.id),
+                Action::Read,
+            )
+            .map_err(|error| (Reason::CedarPolicy, error))?;
+        check_record_access(actor, &perm_rules, &record, Action::Read)
+            .map_err(|reason| (reason, EngineError::Denied))?;
+        Ok(AuthorizedDocument {
+            registered,
+            record,
+            hidden_fields,
+        })
     }
 
     pub(super) async fn prepare_create_params(

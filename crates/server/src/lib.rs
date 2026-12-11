@@ -33,7 +33,8 @@ use ovf_engine::{
     DocTypePermissionRule, DocumentQuery, DocumentService, EngineError, EnqueueJobInput,
     Hs256JwtVerifier, InstallAppInput, InstalledAppRecord, JobRunSummary, LocalFsBlobStore,
     MemoryBlobStore, MemoryDocumentStore, NotificationRecord, OidcJwksVerifier,
-    OutboxDeliveryRecord, PgDocumentStore, Principal, ReportQuery, ReportResult,
+    OutboxDeliveryRecord, PermissionReadDiagnosisInput, PgDocumentStore, Principal, ReportQuery,
+    ReportResult,
     RestoreSnapshotReport, S3BlobConfig, S3BlobStore, SavedReport, SchemaVersionEntry,
     SortDirection, TenantUserRecord, TokenVerifier, UpsertPermissionInput, UpsertSavedReportInput,
     UpsertTenantUserInput, WebhookSubscription, DEFAULT_AUDIENCE, DEFAULT_ISSUER,
@@ -453,6 +454,17 @@ async fn delete_permission(
     let actor = authenticate(runtime, &headers).await?;
     runtime.service.delete_permission(&actor, id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn diagnose_document_read(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<PermissionReadDiagnosisInput>,
+) -> Result<impl IntoResponse, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let diagnosis = runtime.service.diagnose_document_read(&actor, input).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(diagnosis)))
 }
 
 async fn auth_me(
@@ -1434,6 +1446,10 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
                 .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/permissions/{id}", delete(delete_permission))
+        .route(
+            "/api/admin/permissions/read-diagnosis",
+            post(diagnose_document_read).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
         .route("/api/auth/config", get(auth_config))
         .route("/api/auth/me", get(auth_me))
         .route("/api/identity", get(organizations::me))

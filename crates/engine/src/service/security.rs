@@ -7,37 +7,57 @@ use chrono::Utc;
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
+pub(super) enum DirectoryAuthority {
+    Active(Principal),
+    Missing { managed: bool },
+    Inactive,
+    NoActiveGrants,
+    RecordSecurity,
+}
+
 impl DocumentService {
     /// A stored directory entry is authoritative on every authenticated request.
     /// A missing entry retains administrator-managed IdP grants for bootstrap.
     pub async fn resolve_principal(&self, verified: Principal) -> Result<Principal> {
+        match self
+            .directory_authority(verified.tenant_id(), verified.user_id())
+            .await?
+        {
+            DirectoryAuthority::Active(actor) => Ok(actor),
+            DirectoryAuthority::Missing { managed: true } => Err(EngineError::Denied),
+            DirectoryAuthority::Missing { managed: false }
+                if verified.capability_role_names().is_empty() =>
+            {
+                Err(EngineError::IdentityAccessPending)
+            }
+            DirectoryAuthority::Missing { managed: false } => Ok(verified),
+            DirectoryAuthority::Inactive
+            | DirectoryAuthority::NoActiveGrants
+            | DirectoryAuthority::RecordSecurity => Err(EngineError::Denied),
+        }
+    }
+
+    pub(super) async fn directory_authority(
+        &self,
+        tenant_id: Uuid,
+        user_id: &str,
+    ) -> Result<DirectoryAuthority> {
         let membership = self
             .store
-            .organization_membership_for_user(verified.tenant_id(), verified.user_id())
+            .organization_membership_for_user(tenant_id, user_id)
             .await?;
-        if membership.as_ref().is_some_and(|m| m.status != "active") {
-            return Err(EngineError::Denied);
-        }
-        let Some(user) = self
-            .store
-            .read_tenant_user(verified.tenant_id(), verified.user_id())
-            .await?
-        else {
+        let Some(user) = self.store.read_tenant_user(tenant_id, user_id).await? else {
             // A directory-managed membership can never fall back to old JWT grants,
             // including after directory deletion or a tenant data restore.
-            if membership.is_some() {
-                return Err(EngineError::Denied);
-            }
-            if verified.capability_role_names().is_empty() {
-                return Err(EngineError::IdentityAccessPending);
-            }
-            return Ok(verified);
+            return Ok(DirectoryAuthority::Missing {
+                managed: membership.is_some(),
+            });
         };
-        if user.status != "active" {
-            return Err(EngineError::Denied);
+        if user.status != "active" || membership.as_ref().is_some_and(|m| m.status != "active") {
+            return Ok(DirectoryAuthority::Inactive);
         }
         if !matches!(user.user_type.as_str(), "system" | "website") {
-            return Err(EngineError::Denied);
+            return Ok(DirectoryAuthority::NoActiveGrants);
         }
         let mut capabilities = BTreeSet::new();
         let mut names = BTreeSet::new();
@@ -45,37 +65,42 @@ impl DocumentService {
             if let Some(role) = Role::parse(&name) {
                 capabilities.insert(role);
             } else {
-                let profile = self
-                    .store
-                    .platform_record(verified.tenant_id(), "role", &name)
-                    .await?
-                    .ok_or(EngineError::Denied)?;
-                let profile: RoleProfile =
-                    serde_json::from_value(profile.payload).map_err(|_| EngineError::Denied)?;
+                let Some(profile) = self.store.platform_record(tenant_id, "role", &name).await?
+                else {
+                    return Ok(DirectoryAuthority::NoActiveGrants);
+                };
+                let Ok(profile) = serde_json::from_value::<RoleProfile>(profile.payload) else {
+                    return Ok(DirectoryAuthority::NoActiveGrants);
+                };
                 if !profile.enabled {
                     continue;
                 }
                 for capability in profile.capability_roles {
-                    capabilities.insert(Role::parse(&capability).ok_or(EngineError::Denied)?);
+                    let Some(role) = Role::parse(&capability) else {
+                        return Ok(DirectoryAuthority::NoActiveGrants);
+                    };
+                    capabilities.insert(role);
                 }
                 names.insert(name);
             }
         }
         if capabilities.is_empty() {
-            return Err(EngineError::Denied);
+            return Ok(DirectoryAuthority::NoActiveGrants);
         }
         if user.user_type == "website" && capabilities.contains(&Role::Admin) {
-            return Err(EngineError::Denied);
+            return Ok(DirectoryAuthority::NoActiveGrants);
         }
-        self.apply_record_security(
-            Principal::from_verified(
-                verified.tenant_id(),
-                verified.user_id().into(),
-                capabilities,
-            )?
-            .with_directory(names, user.user_type),
-        )
-        .await
+        match self
+            .apply_record_security(
+                Principal::from_verified(tenant_id, user_id.into(), capabilities)?
+                    .with_directory(names, user.user_type),
+            )
+            .await
+        {
+            Ok(actor) => Ok(DirectoryAuthority::Active(actor)),
+            Err(EngineError::Denied) => Ok(DirectoryAuthority::RecordSecurity),
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn list_role_profiles(&self, actor: &Principal) -> Result<Vec<RoleProfile>> {

@@ -249,6 +249,36 @@ pub struct UpsertPermissionInput {
     pub owner_only: bool,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PermissionReadDiagnosisInput {
+    pub app: String,
+    pub doctype: String,
+    pub document_id: Uuid,
+    pub user_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionReadReason {
+    Allowed,
+    DirectoryInactive,
+    NoActiveGrants,
+    RecordSecurity,
+    DocumentUnavailable,
+    CedarPolicy,
+    DocTypePermission,
+    DataScope,
+    Ownership,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PermissionReadDiagnosis {
+    pub allowed: bool,
+    pub reason: PermissionReadReason,
+    pub audit_id: Uuid,
+}
+
 // --- v1.1.0: Dynamic Report & Dashboard Builder (SPEC 009) ---
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

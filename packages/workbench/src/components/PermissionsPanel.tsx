@@ -5,6 +5,7 @@ import { Alert, Button, Spin, Tag } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
 import type { DocTypePermissionRule } from "../types";
 import { DataScopesPanel } from "./RecordAccessPanels";
+import { ReadPermissionDiagnosis } from "./ReadPermissionDiagnosis";
 
 export function PermissionsPanel() {
   const {
@@ -483,7 +484,12 @@ export function PermissionsPanel() {
               </table>
             </div>
           )}
-          {isAdmin && <DataScopesPanel />}
+          {isAdmin && (
+            <>
+              <ReadPermissionDiagnosis docTypes={standaloneDocTypes} />
+              <DataScopesPanel />
+            </>
+          )}
         </>
       )}
     </div>

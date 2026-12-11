@@ -38,7 +38,7 @@ interface DocumentShare {
   created_by: string;
   updated_at: string;
 }
-function useTenantDirectory(enabled: boolean) {
+export function useTenantDirectory(enabled: boolean, includeInactive = false) {
   const { authToken } = useWorkbench();
   const [users, setUsers] = useState<TenantUserRecord[]>([]);
   const [error, setError] = useState("");
@@ -56,13 +56,15 @@ function useTenantDirectory(enabled: boolean) {
       .then((res) => responseJson<TenantUserRecord[]>(res))
       .then((rows) => {
         if (!controller.signal.aborted)
-          setUsers(rows.filter((row) => row.status === "active"));
+          setUsers(
+            includeInactive ? rows : rows.filter((row) => row.status === "active"),
+          );
       })
       .catch((e) => {
         if (!controller.signal.aborted) setError(String(e));
       });
     return () => controller.abort();
-  }, [authToken, enabled]);
+  }, [authToken, enabled, includeInactive]);
   return { users, error };
 }
 function UserOptions({ users }: { users: TenantUserRecord[] }) {

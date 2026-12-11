@@ -82,6 +82,12 @@ OpenVietFramework separates identity verification from business authorization. A
 - A record outside current app, DocType, ownership, share or user data-scope access is skipped. Authorization failures and missing records emit no event metadata. Authorized events are change hints with no document fields. Clients fetch record data through the usual Read endpoint.
 - A failed session check or a change in resolved tenant or subject closes the stream. An idle stream rechecks at 15-second intervals. Reconnection uses the ordinary API authentication contract.
 
+## Read permission diagnosis
+
+- `POST /api/admin/permissions/read-diagnosis` accepts one `app`, `doctype`, `document_id` and directory `user_id`. The verified caller supplies the tenant, must have tenant administrator authority, and must be able to Read the requested document under their own row scopes.
+- The target is resolved against current organization membership, the directory, role profiles, scopes and shares with no token-claim fallback. A user absent from the caller's tenant directory receives the same response regardless of membership elsewhere. The result reflects the ordinary Read decision for the given record and identifies the first blocking stage. An allowed result concerns business authorization for an active identity and grants no session or permission.
+- A completed diagnosis appends a tenant security audit entry before returning `allowed`, `reason` and `audit_id`. Audit entries carry the caller, target user, document coordinates, time and decision. Credentials, document fields, and raw scope values are excluded.
+
 
 ## Organization authority and identity-only onboarding
 

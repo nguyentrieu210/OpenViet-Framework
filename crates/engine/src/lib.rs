@@ -36,7 +36,8 @@ pub use model::{
     CreateNotificationInput, CreateWebhookInput, DispatchSummary, DocTypePermissionRule,
     DocumentRecord, EnqueueJobInput, InstallAppInput, InstalledAppRecord, JobRunSummary,
     LinkOption, ListQuery, ListResult, NotificationRecord, OutboxDeliveryRecord, OutboxEvent,
-    RealtimeEvent, ReportAggregate, ReportChartPoint, ReportQuery, ReportResult,
+    PermissionReadDiagnosis, PermissionReadDiagnosisInput, PermissionReadReason, RealtimeEvent,
+    ReportAggregate, ReportChartPoint, ReportQuery, ReportResult,
     RestoreSnapshotReport, SavedReport, SchemaVersionEntry, TenantUserRecord,
     UpsertPermissionInput, UpsertSavedReportInput, UpsertTenantUserInput, WebhookSubscription,
 };

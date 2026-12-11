@@ -196,6 +196,10 @@ fn add_schema_and_rbac_paths(paths: &mut Map<String, Value>) {
         json!({ "delete": op("Delete permission rule (Admin only)", true, "204", "Deleted") }),
     );
     paths.insert(
+        "/api/admin/permissions/read-diagnosis".into(),
+        json!({ "post": op("Diagnose the current Read decision for one tenant member and document (Admin only, audited)", true, "200", "Decision, reason and audit ID") }),
+    );
+    paths.insert(
         "/api/import/frappe".into(),
         json!({ "post": op("SPEC 018 Frappe DocType JSON importer (dry-run default)", true, "200", "Report") }),
     );
