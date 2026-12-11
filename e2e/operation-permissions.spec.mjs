@@ -19,10 +19,11 @@ test('the permission editor keeps independent operation overrides and inherited 
   await page.goto('/studio');
   await page.locator('#workbench-nav').getByRole('button', { name: /Phân quyền RBAC/ }).click();
   const panel = page.locator('.panel').filter({ has: page.getByRole('heading', { name: /Phân quyền DocType/ }) });
-  await panel.getByLabel('DocType', { exact: true }).selectOption('demo.Category');
-  await expect(panel.getByRole('combobox', { name: 'Print', exact: true })).toHaveValue('false');
-  await expect(panel.getByRole('combobox', { name: 'Import', exact: true })).toHaveValue('inherit');
-  await panel.getByRole('combobox', { name: 'Export', exact: true }).selectOption('true');
+  const editor = panel.getByRole('group', { name: 'Thêm / Cập nhật luật phân quyền', exact: true });
+  await editor.getByLabel('DocType', { exact: true }).selectOption('demo.Category');
+  await expect(editor.getByRole('combobox', { name: 'Print', exact: true })).toHaveValue('false');
+  await expect(editor.getByRole('combobox', { name: 'Import', exact: true })).toHaveValue('inherit');
+  await editor.getByRole('combobox', { name: 'Export', exact: true }).selectOption('true');
   const saved = page.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === '/api/permissions');
   await panel.getByRole('button', { name: 'Lưu luật phân quyền', exact: true }).click();
   expect((await saved).ok()).toBe(true);
