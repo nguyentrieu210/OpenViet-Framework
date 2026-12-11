@@ -57,6 +57,8 @@ Khi nhập XLSX vào trường ngày giờ, điền UTC offset của bảng tín
 
 Trong **Workflow Designer**, quản trị viên có thể chọn Custom DocType rồi mở **Mẫu chi khảo sát**. Xem lại vai trò lập và duyệt trước khi bấm **Lưu Workflow**. Người duyệt có thể trả hồ sơ về nháp kèm lý do. Người lập hồ sơ phải chuyển bước duyệt cho người khác. Lưu mẫu dùng quy tắc phiên bản của DocType hiện hành. Phiếu kế toán và liên kết dự án vẫn được quản lý ở ERP.
 
+Trên từng chuyển bước, chọn **Thông báo trong ứng dụng cho người tạo** nếu cần báo người lập hồ sơ. Thông báo được nhìn thấy sau khi giao dịch chuyển bước thành công. API kiểm phiên bản hồ sơ khi nhận lại cùng yêu cầu chuyển bước.
+
 Chế độ cây nhận UUID, số chứng từ và trường khóa cha đã cấu hình. Hồ sơ cha được lấy trong cùng tập kết quả đã áp quyền và bộ lọc. Khi tập kết quả thiếu cha, cây đánh dấu hồ sơ con để người dùng kiểm tra.
 
 Trong **Developer Studio**, mở một DocType rồi vào **Tùy biến biểu mẫu** để đổi nhãn và nhóm trường theo tổ chức. Cấu hình lưu cùng phiên bản schema và ghi lịch sử chỉnh sửa. Khi schema tăng phiên bản, Workbench dùng nhãn chuẩn cho đến khi quản trị viên cập nhật tùy biến. Bấm **Khôi phục cấu hình chuẩn** rồi **Lưu tùy biến** để áp dụng lại cách hiển thị ban đầu.
@@ -107,7 +109,7 @@ Pin SHA của từng repo và digest ảnh khi chạy staging. Sử dụng dữ 
 | Form và không gian theo vai trò | Chỉnh nhãn, nhóm trường theo tenant, giữ phiên bản và audit. Không gian chia sẻ các lối tắt DocType có quyền truy cập, giữ bố cục Dockview cá nhân. | Thêm trường tùy biến vào DocType đã cài, phân phối khối báo cáo theo vai trò và di chuyển cấu hình qua nhiều tenant. |
 | Excel và báo cáo | Số thập phân âm, nhóm `count`, offset XLSX và cập nhật nháp ở đúng phiên bản trong giới hạn nhập nhanh. | Roundtrip XLSX lớn, đối chiếu báo cáo PDF theo nghiệp vụ và cập nhật riêng dòng con theo ID khi cần. |
 | Quyền theo thao tác | Import, Export, Print và Report có cấu hình riêng theo vai trò. Các luật cũ kế thừa quyền hiện có. Cập nhật Excel cần cả Import và quyền sửa hồ sơ. | Đối chiếu quyền vận hành với các vai trò và mẫu hồ sơ dùng thật trên staging. |
-| Tác vụ và quyền | Lọc tác vụ cần xử lý, tiếp tục từ checkpoint; chẩn đoán quyền đọc có audit; webhook thử lại từng đích. | Mở rộng bộ thao tác của chẩn đoán quyền, cấu hình hành động workflow có kiểu và theo dõi tác vụ từ các app ngoài. |
+| Tác vụ và quyền | Lọc tác vụ cần xử lý, tiếp tục từ checkpoint; chẩn đoán quyền đọc có audit; webhook thử lại từng đích; workflow hỗ trợ thông báo nội bộ cho người tạo. | Mở rộng bộ thao tác của chẩn đoán quyền và hành động workflow được cấu hình, rồi theo dõi tác vụ từ các app ngoài. |
 | Hộp việc và dòng thời gian | Hộp việc Framework áp quyền đọc hiện hành. Dòng thời gian Framework hợp nhất lượt giao, bình luận và Audit được phép xem. | Nối sự kiện khảo sát và duyệt chi bằng ID tương quan, nghiệm thu thứ tự, retry và thu hồi quyền ở nguồn. |
 | Mẫu nghiệp vụ | Mẫu quy trình chi khảo sát có xem trước, yêu cầu bổ sung có lý do và duyệt tách người lập. | Phân phối cả mẫu hồ sơ, vai trò, dữ liệu thử và cấu hình ánh xạ dưới cùng phiên bản. |
 | Phiên bản app theo tenant | Marketplace xem trước version/digest, phụ thuộc, quyền và entitlement từ cùng cơ chế kiểm của installer. | Phục vụ nhiều phiên bản runtime song song theo tenant, dry-run fixtures/patches rồi kiểm nâng cấp và quay lui. |
