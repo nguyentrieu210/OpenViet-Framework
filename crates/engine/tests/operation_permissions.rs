@@ -126,6 +126,24 @@ async fn verify(store: Arc<dyn DocumentStore>) {
         .upsert_permission(&admin, permission("editor", Some(restricted.clone())))
         .await
         .unwrap();
+    assert!(matches!(
+        service
+            .check_update_import_access(&editor, "operations", "Item")
+            .await,
+        Err(EngineError::Denied)
+    ));
+    let update_batch = ImportInput {
+        batch_id: Uuid::new_v4(),
+        rows: vec![json!({"id":own.id,"version":own.version,"title":"import denied"})],
+        mapping: None,
+        source_utc_offset: None,
+    };
+    assert!(matches!(
+        service
+            .update_import(&editor, "operations", "Item", update_batch, true)
+            .await,
+        Err(EngineError::Denied)
+    ));
     service
         .upsert_permission(
             &admin,

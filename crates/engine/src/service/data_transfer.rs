@@ -1,12 +1,14 @@
 //! Create and update imports use the ordinary document authorization and validation paths.
 //! Rows commit independently. Create uses batch and row as its retry key. Update checks the exported document version.
-use super::documents::extract_unique_values;
-use super::permissions::{data_action_rules, enforce_action_and_field_write_rules, mask_value_fields};
-use crate::model::DataAction;
+use super::documents::{extract_unique_values, DocumentPatch};
+use super::permissions::{
+    data_action_rules, enforce_action_and_field_write_rules, mask_value_fields,
+};
 use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
+use crate::model::DataAction;
 use crate::store::{UpdateDocumentParams, UpdateUniqueReservations};
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone};
 use ovf_core::{DocType, FieldType};
@@ -297,6 +299,7 @@ impl DocumentService {
             .store
             .list_permissions_for_doctype(actor.tenant_id(), &doc.app, &doc.metadata.name)
             .await?;
+        let rules = data_action_rules(actor, rules, &[DataAction::Import])?;
         enforce_action_and_field_write_rules(actor, &rules, Action::Update, None, None)
     }
 
@@ -383,7 +386,17 @@ impl DocumentService {
                     ));
                 }
                 let (params, rules) = self
-                    .prepare_update(actor, app, doctype, id, version, data)
+                    .prepare_update(
+                        actor,
+                        app,
+                        doctype,
+                        DocumentPatch {
+                            id,
+                            expected_version: version,
+                            data,
+                        },
+                        &[DataAction::Import],
+                    )
                     .await?;
                 let saved = if apply {
                     Some(self.commit_update(actor, params, &rules).await?)
@@ -519,7 +532,14 @@ impl DocumentService {
                 let data = map_row(&registered.metadata, source, input.mapping.as_ref(), offset)?;
                 let key = format!("import:{}:{}", input.batch_id, index + 1);
                 let (params, rules) = self
-                    .prepare_create_with_operations(actor, app, doctype, data, Some(key), &[DataAction::Import])
+                    .prepare_create_with_operations(
+                        actor,
+                        app,
+                        doctype,
+                        data,
+                        Some(key),
+                        &[DataAction::Import],
+                    )
                     .await?;
                 let uniques = extract_unique_values(&registered.metadata, &params.data);
                 for pair in &uniques {

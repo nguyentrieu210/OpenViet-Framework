@@ -26,6 +26,12 @@ pub(super) struct AuthorizedDocument {
     hidden_fields: BTreeSet<String>,
 }
 
+pub(super) struct DocumentPatch {
+    pub(super) id: Uuid,
+    pub(super) expected_version: i64,
+    pub(super) data: Value,
+}
+
 pub(super) fn extract_unique_values(doc: &DocType, data: &Value) -> Vec<(String, String)> {
     let Some(obj) = data.as_object() else {
         return Vec::new();
@@ -566,10 +572,17 @@ impl DocumentService {
         actor: &Principal,
         app: &str,
         doctype: &str,
-        id: Uuid,
-        expected_version: i64,
-        mut data: Value,
-    ) -> Result<(UpdateDocumentParams, Vec<crate::model::DocTypePermissionRule>)> {
+        patch: DocumentPatch,
+        actions: &[DataAction],
+    ) -> Result<(
+        UpdateDocumentParams,
+        Vec<crate::model::DocTypePermissionRule>,
+    )> {
+        let DocumentPatch {
+            id,
+            expected_version,
+            mut data,
+        } = patch;
         let (custom_reg, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
             .await?;
@@ -589,6 +602,7 @@ impl DocumentService {
                 &registered.metadata.name,
             )
             .await?;
+        let perm_rules = data_action_rules(actor, perm_rules, actions)?;
         let mut existing = self
             .store
             .read(
@@ -605,13 +619,20 @@ impl DocumentService {
             .as_ref()
             .and_then(|workflow| workflow.initial_state().map(|state| state.name.clone()));
         if expected_version <= 0 {
-            return Err(EngineError::BadRequest("expected_version must be positive".into()));
+            return Err(EngineError::BadRequest(
+                "expected_version must be positive".into(),
+            ));
         }
         if existing.version != expected_version {
-            return Err(EngineError::Conflict(format!("version conflict: expected {expected_version}, current {}", existing.version)));
+            return Err(EngineError::Conflict(format!(
+                "version conflict: expected {expected_version}, current {}",
+                existing.version
+            )));
         }
         if existing.status != DocumentState::Draft {
-            return Err(EngineError::Conflict("submitted or cancelled documents cannot be edited".into()));
+            return Err(EngineError::Conflict(
+                "submitted or cancelled documents cannot be edited".into(),
+            ));
         }
         if let Some(required) = &required_workflow_state {
             if existing.workflow_state.as_ref() != Some(required) {
@@ -694,7 +715,19 @@ impl DocumentService {
         expected_version: i64,
         data: Value,
     ) -> Result<DocumentRecord> {
-        let (params, perm_rules) = self.prepare_update(actor, app, doctype, id, expected_version, data).await?;
+        let (params, perm_rules) = self
+            .prepare_update(
+                actor,
+                app,
+                doctype,
+                DocumentPatch {
+                    id,
+                    expected_version,
+                    data,
+                },
+                &[],
+            )
+            .await?;
         self.commit_update(actor, params, &perm_rules).await
     }
 
