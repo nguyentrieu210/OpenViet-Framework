@@ -53,6 +53,8 @@ Trong **Tác vụ dữ liệu**, bật **Chỉ xem tác vụ cần xử lý** đ
 
 Khi nhập XLSX vào trường ngày giờ, điền UTC offset của bảng tính nếu các ô chưa có múi giờ. Ví dụ, điền `+07:00` khi giờ trong tệp được ghi theo giờ Việt Nam. Offset áp dụng khi kiểm tra mẫu, khi ghi dữ liệu và khi chạy tiếp từ checkpoint. Ngày thuần túy và giá trị đã ghi offset được giữ nguyên. Nếu tệp có lẫn nhiều múi giờ, dùng timestamp RFC 3339 với offset riêng trên từng dòng.
 
+Để cập nhật bản nháp từ CSV/XLSX, xuất hoặc chuẩn bị cột `id` và `version`, mở tab **Nhập CSV / XLSX**, rồi chọn **Cập nhật bản nháp theo cột id và version** trước khi tải tệp. Ánh xạ cột cần chỉnh và kiểm tra kết quả từng dòng trước khi ghi. Giới hạn của luồng này là 5 MiB và 5.000 dòng. Cột bỏ trống giữ dữ liệu cũ, trừ cột văn bản được ánh xạ đang gửi giá trị rỗng. Ô bảng con có dữ liệu chứa mảng JSON thay toàn bộ bảng con. Dòng đã ghi hoặc bản ghi có phiên bản mới sẽ báo xung đột khi gửi lại. Tải danh sách lỗi và đối chiếu phiên bản hiện tại trước khi sửa tiếp.
+
 Trong **Workflow Designer**, quản trị viên có thể chọn Custom DocType rồi mở **Mẫu chi khảo sát**. Xem lại vai trò lập và duyệt trước khi bấm **Lưu Workflow**. Người duyệt có thể trả hồ sơ về nháp kèm lý do. Người lập hồ sơ phải chuyển bước duyệt cho người khác. Lưu mẫu dùng quy tắc phiên bản của DocType hiện hành. Phiếu kế toán và liên kết dự án vẫn được quản lý ở ERP.
 
 Chế độ cây nhận UUID, số chứng từ và trường khóa cha đã cấu hình. Hồ sơ cha được lấy trong cùng tập kết quả đã áp quyền và bộ lọc. Khi tập kết quả thiếu cha, cây đánh dấu hồ sơ con để người dùng kiểm tra.

@@ -491,7 +491,7 @@ impl DocumentService {
         Ok(record)
     }
 
-    pub async fn update(
+    pub(super) async fn prepare_update(
         &self,
         actor: &Principal,
         app: &str,
@@ -499,7 +499,7 @@ impl DocumentService {
         id: Uuid,
         expected_version: i64,
         mut data: Value,
-    ) -> Result<DocumentRecord> {
+    ) -> Result<(UpdateDocumentParams, Vec<crate::model::DocTypePermissionRule>)> {
         let (custom_reg, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
             .await?;
@@ -529,6 +529,28 @@ impl DocumentService {
             )
             .await?;
         enforce_record_access(actor, &perm_rules, &existing, Action::Update)?;
+        let required_workflow_state = registered
+            .metadata
+            .workflow
+            .as_ref()
+            .and_then(|workflow| workflow.initial_state().map(|state| state.name.clone()));
+        if expected_version <= 0 {
+            return Err(EngineError::BadRequest("expected_version must be positive".into()));
+        }
+        if existing.version != expected_version {
+            return Err(EngineError::Conflict(format!("version conflict: expected {expected_version}, current {}", existing.version)));
+        }
+        if existing.status != DocumentState::Draft {
+            return Err(EngineError::Conflict("submitted or cancelled documents cannot be edited".into()));
+        }
+        if let Some(required) = &required_workflow_state {
+            if existing.workflow_state.as_ref() != Some(required) {
+                return Err(EngineError::Conflict(format!(
+                    "document in workflow state '{}' cannot be edited directly; must be in '{required}'",
+                    existing.workflow_state.as_deref().unwrap_or("none")
+                )));
+            }
+        }
         apply_schema_defaults(&registered.metadata, &mut existing.data);
         // PATCH preserves omitted fields, so a masked form can edit visible fields without
         // deleting values it cannot read. Explicit changes still pass field write checks.
@@ -546,11 +568,6 @@ impl DocumentService {
             Some(&data),
         )?;
         enforce_readonly_fields(actor, &registered.metadata, Some(&existing.data), &data)?;
-        if expected_version <= 0 {
-            return Err(EngineError::BadRequest(
-                "expected_version must be positive".into(),
-            ));
-        }
         self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &data)
             .map_err(EngineError::Validation)?;
@@ -581,15 +598,8 @@ impl DocumentService {
         )
         .await?;
         let unique_values = extract_unique_values(&registered.metadata, &data);
-        let required_workflow_state = registered
-            .metadata
-            .workflow
-            .as_ref()
-            .and_then(|wf| wf.initial_state().map(|s| s.name.clone()));
-
-        let rec = self
-            .store
-            .update(UpdateDocumentParams {
+        Ok((
+            UpdateDocumentParams {
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
                 doctype: registered.metadata.name,
@@ -600,12 +610,34 @@ impl DocumentService {
                 unique_values,
                 data,
                 actor_id: actor.user_id().to_string(),
-            })
-            .await?;
+            },
+            perm_rules,
+        ))
+    }
+
+    pub async fn update(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+        expected_version: i64,
+        data: Value,
+    ) -> Result<DocumentRecord> {
+        let (params, perm_rules) = self.prepare_update(actor, app, doctype, id, expected_version, data).await?;
+        self.commit_update(actor, params, &perm_rules).await
+    }
+
+    pub(super) async fn commit_update(
+        &self,
+        actor: &Principal,
+        params: UpdateDocumentParams,
+        perm_rules: &[crate::model::DocTypePermissionRule],
+    ) -> Result<DocumentRecord> {
+        let mut rec = self.store.update(params).await?;
         self.emit_event(&rec, "document.updated", actor.user_id())
             .await;
-        let mut rec = rec;
-        mask_write_response(actor, &perm_rules, &mut rec);
+        mask_write_response(actor, perm_rules, &mut rec);
         Ok(rec)
     }
 

@@ -227,6 +227,142 @@ pub(super) fn row_errors(error: EngineError) -> Vec<ImportError> {
 }
 
 impl DocumentService {
+    pub async fn check_update_import_access(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+    ) -> Result<()> {
+        let (_, doc) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            &doc.app,
+            &doc.metadata.name,
+            None,
+            Action::Update,
+        )?;
+        let rules = self
+            .store
+            .list_permissions_for_doctype(actor.tenant_id(), &doc.app, &doc.metadata.name)
+            .await?;
+        enforce_action_and_field_write_rules(actor, &rules, Action::Update, None, None)
+    }
+
+    pub async fn update_import(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        input: ImportInput,
+        apply: bool,
+    ) -> Result<ImportResult> {
+        if input.batch_id.is_nil() || input.rows.is_empty() || input.rows.len() > MAX_IMPORT_ROWS {
+            return Err(EngineError::BadRequest(
+                "batch_id must be a non-nil UUID and rows must contain 1..5000 entries".into(),
+            ));
+        }
+        let offset = import_utc_offset(input.source_utc_offset.as_deref())?;
+        let (_, doc) = self
+            .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
+            .await?;
+        self.check_update_import_access(actor, app, doctype).await?;
+        if input.mapping.as_ref().is_some_and(|mapping| {
+            mapping.len() > 100 || mapping.contains_key("id") || mapping.contains_key("version")
+        }) {
+            return Err(EngineError::BadRequest(
+                "id and version are reserved update columns".into(),
+            ));
+        }
+        let mut result = ImportResult {
+            batch_id: input.batch_id,
+            mode: if apply { "apply" } else { "preview" }.into(),
+            total_rows: input.rows.len(),
+            valid_rows: 0,
+            applied_rows: 0,
+            failed_rows: 0,
+            rows: Vec::with_capacity(input.rows.len()),
+            warnings: vec!["Each row changes an existing draft at its exported version. Already applied and stale rows report a version conflict on retry.".into()],
+        };
+        let mut seen = BTreeSet::new();
+        for (index, source) in input.rows.into_iter().enumerate() {
+            let mut row = ImportRowResult {
+                row: index + 1,
+                status: "invalid".into(),
+                data: None,
+                document_id: None,
+                doc_no: None,
+                errors: Vec::new(),
+            };
+            let checked = async {
+                let mut columns = source.as_object().cloned().ok_or_else(|| {
+                    EngineError::BadRequest("an update row must be an object".into())
+                })?;
+                let id = columns
+                    .remove("id")
+                    .and_then(|value| value.as_str().and_then(|id| Uuid::parse_str(id).ok()))
+                    .filter(|id| !id.is_nil())
+                    .ok_or_else(|| {
+                        EngineError::BadRequest("update requires a valid id UUID".into())
+                    })?;
+                if !seen.insert(id) {
+                    return Err(EngineError::BadRequest(
+                        "duplicate document id in update batch".into(),
+                    ));
+                }
+                let version = columns
+                    .remove("version")
+                    .and_then(|value| value.as_i64().or_else(|| value.as_str()?.parse().ok()))
+                    .filter(|version| *version > 0)
+                    .ok_or_else(|| {
+                        EngineError::BadRequest(
+                            "update requires a positive document version".into(),
+                        )
+                    })?;
+                let data = map_row(
+                    &doc.metadata,
+                    &Value::Object(columns),
+                    input.mapping.as_ref(),
+                    offset,
+                )?;
+                if data.as_object().is_none_or(Map::is_empty) {
+                    return Err(EngineError::BadRequest(
+                        "map at least one field to update".into(),
+                    ));
+                }
+                let (params, rules) = self
+                    .prepare_update(actor, app, doctype, id, version, data)
+                    .await?;
+                let saved = if apply {
+                    Some(self.commit_update(actor, params, &rules).await?)
+                } else {
+                    None
+                };
+                Ok::<_, EngineError>((id, saved))
+            }
+            .await;
+            match checked {
+                Ok((id, saved)) => {
+                    row.document_id = Some(id);
+                    row.status = if apply { "applied" } else { "valid" }.into();
+                    result.valid_rows += 1;
+                    if let Some(saved) = saved {
+                        row.doc_no = saved.doc_no;
+                        result.applied_rows += 1;
+                    }
+                }
+                Err(error) => {
+                    row.errors = row_errors(error);
+                    result.failed_rows += 1;
+                }
+            }
+            result.rows.push(row);
+        }
+        Ok(result)
+    }
+
     /// Authorization for file parsing before any untrusted upload is decoded.
     pub async fn check_import_access(
         &self,

@@ -24,6 +24,8 @@ const MAX_CELL_BYTES: usize = 64 * 1024;
 pub(crate) struct ParseOptions {
     format: String,
     sheet: Option<String>,
+    #[serde(default)]
+    update: bool,
 }
 #[derive(Serialize, Debug)]
 pub(crate) struct ParsedFile {
@@ -214,11 +216,17 @@ pub(crate) async fn parse_file(
 ) -> Result<Json<ParsedFile>, ApiError> {
     let runtime = require_runtime(&state)?;
     let actor = authenticate(runtime, &headers).await?;
-    // Authorize creation on the target without reading any existing records.
-    runtime
-        .service
-        .check_import_access(&actor, &app, &doctype)
-        .await?;
+    if options.update {
+        runtime
+            .service
+            .check_update_import_access(&actor, &app, &doctype)
+            .await?;
+    } else {
+        runtime
+            .service
+            .check_import_access(&actor, &app, &doctype)
+            .await?;
+    }
     if body.is_empty() || body.len() > IMPORT_FILE_BYTES {
         return Err(bad("Tệp phải có dữ liệu và tối đa 5 MiB."));
     }

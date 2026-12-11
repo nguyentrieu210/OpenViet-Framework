@@ -203,6 +203,10 @@ fn add_schema_and_rbac_paths(paths: &mut Map<String, Value>) {
         "/api/import/frappe".into(),
         json!({ "post": op("SPEC 018 Frappe DocType JSON importer (dry-run default)", true, "200", "Report") }),
     );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/import/update".into(),
+        json!({ "post": op("Validate spreadsheet updates to existing drafts at explicit id/version; apply=true commits valid rows", true, "200", "Report") }),
+    );
 }
 
 fn add_document_and_workflow_paths(paths: &mut Map<String, Value>) {

@@ -1138,7 +1138,7 @@ async fn list_outbox_deliveries(
 // --- SPEC 018 Frappe DocType Importer ---
 
 #[derive(Debug, Deserialize)]
-struct ImportFrappeQuery {
+struct ImportApplyQuery {
     #[serde(default)]
     apply: bool,
 }
@@ -1146,7 +1146,7 @@ struct ImportFrappeQuery {
 async fn import_frappe(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(q): Query<ImportFrappeQuery>,
+    Query(q): Query<ImportApplyQuery>,
     Json(input): Json<FrappeDocTypeInput>,
 ) -> Result<(StatusCode, Json<FrappeImportReport>), ApiError> {
     let runtime = require_runtime(&state)?;
@@ -1164,6 +1164,18 @@ async fn import_frappe(
         StatusCode::OK
     };
     Ok((status, Json(report)))
+}
+
+async fn update_import(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype)): Path<(String, String)>,
+    Query(query): Query<ImportApplyQuery>,
+    Json(input): Json<ovf_engine::ImportInput>,
+) -> Result<Json<ovf_engine::ImportResult>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    Ok(Json(runtime.service.update_import(&actor, &app, &doctype, input, query.apply).await?))
 }
 
 // --- v1.2.0: Identity & User/Role Management, App Installer/Upgrader, Backup & Restore ---
@@ -1719,6 +1731,10 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
         .route(
             "/api/import/frappe",
             post(import_frappe).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/docs/{app}/{doctype}/import/update",
+            post(update_import).layer(DefaultBodyLimit::max(5 * 1024 * 1024)),
         )
         .route("/api/events", get(realtime::events))
         .route(

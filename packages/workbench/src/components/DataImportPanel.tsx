@@ -50,6 +50,7 @@ export function DataImportPanel({
 }) {
   const { authToken, principal } = useWorkbench();
   const [file, setFile] = useState<File | null>(null);
+  const [updateExisting, setUpdateExisting] = useState(false);
   const [utcOffset, setUtcOffset] = useState("");
   const [parsed, setParsed] = useState<ParsedFile | null>(null);
   const [mapping, setMapping] = useState<Record<string, string>>({});
@@ -60,7 +61,7 @@ export function DataImportPanel({
   const [partial, setPartial] = useState(false);
   const [page, setPage] = useState(0);
   const eligible = fields.filter(
-    (f) => !f.read_only && f.field_type !== "table",
+    (f) => !f.read_only && (updateExisting || f.field_type !== "table"),
   );
   const base =
     "/api/docs/" +
@@ -83,6 +84,7 @@ export function DataImportPanel({
     setFile(next);
     try {
       if (next.size > 5 * 1024 * 1024) {
+        if (updateExisting) throw new Error("Tệp cập nhật tối đa 5 MiB. Chia tệp và giữ nguyên cột id, version.");
         openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, file: next, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
         return;
       }
@@ -94,6 +96,7 @@ export function DataImportPanel({
       if (!format) throw new Error("Chọn tệp CSV hoặc XLSX.");
       const qs = new URLSearchParams({ format });
       if (sheet) qs.set("sheet", sheet);
+      if (updateExisting) qs.set("update", "true");
       const data = await responseJson<ParsedFile>(
         await fetch(base + "parse?" + qs, {
           method: "POST",
@@ -107,9 +110,13 @@ export function DataImportPanel({
           body: next,
         }),
       );
+      if (updateExisting && !["id", "version"].every(column => data.columns.includes(column))) {
+        throw new Error("Tệp cập nhật cần hai cột id và version.");
+      }
       setParsed(data);
       const mapped: Record<string, string> = {};
       for (const col of data.columns) {
+        if (updateExisting && ["id", "version"].includes(col)) continue;
         const field = eligible.find(
           (f) =>
             normalizeSearchText(f.name) === normalizeSearchText(col) ||
@@ -120,7 +127,7 @@ export function DataImportPanel({
       setMapping(mapped);
     } catch (e) {
       const message = String(e);
-      if (/vượt.*5[.,]?000|tối đa 5[.,]?000|5 MiB|5000 (?:rows|entries)|Mỗi lần nhập/i.test(message)) {
+      if (!updateExisting && /vượt.*5[.,]?000|tối đa 5[.,]?000|5 MiB|5000 (?:rows|entries)|Mỗi lần nhập/i.test(message)) {
         openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, file: next, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
       } else setError(message);
     } finally {
@@ -140,7 +147,7 @@ export function DataImportPanel({
       if (new Set(Object.values(chosen)).size !== Object.values(chosen).length)
         throw new Error("Mỗi trường đích chỉ được nhận một cột nguồn.");
       const data = await responseJson<ImportResult>(
-        await fetch(base + (apply ? "apply" : "preview"), {
+        await fetch(base + (updateExisting ? `update?apply=${apply}` : apply ? "apply" : "preview"), {
           method: "POST",
           headers: {
             Authorization: "Bearer " + authToken,
@@ -200,7 +207,9 @@ export function DataImportPanel({
         Nhập nhanh tối đa 5 MiB và 5.000 dòng. Tệp lớn hơn tự chuyển sang tác vụ chạy nền,
         có thể tiếp tục sau gián đoạn và xem lỗi từng dòng.
       </p>
-      <Button onClick={() => openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, ownerKey: principal?.tenant_id + ":" + principal?.user_id })}>Nhập chạy nền / tệp lớn</Button>
+      <label><input type="checkbox" checked={updateExisting} disabled={busy || Boolean(parsed)} onChange={event => setUpdateExisting(event.target.checked)} /> Cập nhật bản nháp theo cột id và version</label>
+      {updateExisting && <p>Ô bảng con có dữ liệu cần chứa một mảng JSON, dùng để thay toàn bộ bảng con của hồ sơ.</p>}
+      {!updateExisting && <Button onClick={() => openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, ownerKey: principal?.tenant_id + ":" + principal?.user_id })}>Nhập chạy nền / tệp lớn</Button>}
       <label className="wb-file-button">
         {busy ? "Đang xử lý..." : "Chọn tệp CSV / XLSX"}
         <input
@@ -253,7 +262,7 @@ export function DataImportPanel({
               invalidate();
             }} />}
             <div className="wb-import-mapping">
-              {parsed.columns.map((col) => (
+              {parsed.columns.filter(column => !updateExisting || !["id", "version"].includes(column)).map((col) => (
                 <label key={col}>
                   {col}
                   <select
@@ -315,7 +324,7 @@ export function DataImportPanel({
             >
               {result?.mode === "apply"
                 ? "Thử lại cùng lô"
-                : "Nhập dữ liệu đã kiểm tra"}
+                : updateExisting ? "Cập nhật bản nháp đã kiểm tra" : "Nhập dữ liệu đã kiểm tra"}
             </Button>
             {result && (
               <Button disabled={busy} onClick={exportResult}>
