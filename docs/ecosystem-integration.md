@@ -53,7 +53,7 @@ Trong **Tác vụ dữ liệu**, bật **Chỉ xem tác vụ cần xử lý** đ
 
 Khi nhập XLSX vào trường ngày giờ, điền UTC offset của bảng tính nếu các ô chưa có múi giờ. Ví dụ, điền `+07:00` khi giờ trong tệp được ghi theo giờ Việt Nam. Offset áp dụng khi kiểm tra mẫu, khi ghi dữ liệu và khi chạy tiếp từ checkpoint. Ngày thuần túy và giá trị đã ghi offset được giữ nguyên. Nếu tệp có lẫn nhiều múi giờ, dùng timestamp RFC 3339 với offset riêng trên từng dòng.
 
-Để cập nhật bản nháp từ CSV/XLSX, xuất hoặc chuẩn bị cột `id` và `version`, mở tab **Nhập CSV / XLSX**, rồi chọn **Cập nhật bản nháp theo cột id và version** trước khi tải tệp. Ánh xạ cột cần chỉnh và kiểm tra kết quả từng dòng trước khi ghi. Giới hạn của luồng này là 5 MiB và 5.000 dòng. Cột bỏ trống giữ dữ liệu cũ, trừ cột văn bản được ánh xạ đang gửi giá trị rỗng. Ô bảng con có dữ liệu chứa mảng JSON thay toàn bộ bảng con. Dòng đã ghi hoặc bản ghi có phiên bản mới sẽ báo xung đột khi gửi lại. Tải danh sách lỗi và đối chiếu phiên bản hiện tại trước khi sửa tiếp.
+Để cập nhật bản nháp từ CSV/XLSX, mở tab **Nhập CSV / XLSX**, chọn **Cập nhật bản nháp theo cột id và version**, rồi bấm **Xuất mã và phiên bản bản nháp**. Tệp xuất chứa hai cột `id` và `version` theo bộ lọc danh sách và quyền hiện hành. Thêm các cột cần đổi, tải tệp lên, ánh xạ và kiểm tra từng dòng trước khi ghi. Giới hạn nhập là 5 MiB và 5.000 dòng. Cột bỏ trống giữ dữ liệu cũ, trừ cột văn bản được ánh xạ đang gửi giá trị rỗng. Ô bảng con có dữ liệu chứa mảng JSON thay toàn bộ bảng con. Dòng đã ghi hoặc bản ghi có phiên bản mới sẽ báo xung đột khi gửi lại. Tải danh sách lỗi và đối chiếu phiên bản hiện tại trước khi sửa tiếp.
 
 Trong **Workflow Designer**, quản trị viên có thể chọn Custom DocType rồi mở **Mẫu chi khảo sát**. Xem lại vai trò lập và duyệt trước khi bấm **Lưu Workflow**. Người duyệt có thể trả hồ sơ về nháp kèm lý do. Người lập hồ sơ phải chuyển bước duyệt cho người khác. Lưu mẫu dùng quy tắc phiên bản của DocType hiện hành. Phiếu kế toán và liên kết dự án vẫn được quản lý ở ERP.
 
@@ -92,25 +92,26 @@ Pin SHA của từng repo và digest ảnh khi chạy staging. Sử dụng dữ 
 4. Dùng tài khoản ERP có quyền trên phiếu để kiểm link hai chiều. Ghi SHA, digest, mã run và kết quả từng ca vào PR.
 5. Khi cần ngừng tích hợp, tắt origin/ánh xạ tương ứng và gỡ card đã xuất bản. Dữ liệu và hồ sơ đã liên kết được giữ phục vụ audit. Khôi phục ảnh đã nghiệm thu nếu phiên bản mới gặp lỗi.
 
-## Trình tự mở rộng
+## Trạng thái ứng viên và bằng chứng kiểm thử
 
-- An toàn khi xuất bản schema/workflow và kiểm tra quyền trên các luồng dữ liệu trước khi đưa người dùng vào pilot.
-- Tùy biến form trên app đã cài, workspace theo vai trò, nhập cập nhật Excel, mẫu in và phân quyền theo thao tác dùng các hợp đồng Framework đang có.
-- Hộp việc, timeline, bộ mẫu nghiệp vụ và chẩn đoán quyền bổ sung theo các ca nghiệp vụ có thể nghiệm thu, bắt đầu với chi khảo sát.
-- Quản lý app theo version/digest, xem trước patch theo tenant và di chuyển một app mẫu từ Frappe sau khi luồng nâng cấp an toàn được xác nhận.
-- Chạy mẫu di chuyển tuần tự và đối chiếu mã nguồn, Link, bảng con, số tiền và hash tệp. [Quy trình di chuyển mẫu hồ sơ khảo sát](frappe-survey-migration.md)
-
-| Hạng mục | Phạm vi cần nghiệm thu |
+| Ứng dụng | Phạm vi kiểm và tài liệu |
 | --- | --- |
-| Tùy biến form và workspace theo vai trò | Overlay trên DocType đã cài giữ version gốc, có lịch sử và hoàn tác. Quản trị viên chia sẻ layout cho vai trò trong tenant rồi kiểm lại lúc người dùng mở. |
-| Quyền theo thao tác | Phân quyền rõ cho nhập, xuất, in và xem báo cáo. Kiểm qua API và UI, gồm người chỉ đọc và tài khoản portal. |
-| Excel và báo cáo | Roundtrip Unicode, số thập phân, timestamp và bảng con. Nhập cập nhật dùng ID và version, có xem trước và kết quả lỗi từng dòng. Aggregate và xuất PDF được đối chiếu với dữ liệu gốc. |
-| Tự động hóa sau commit | Action có kiểu, khoanh quyền chạy job và dùng idempotency key. Khi lỗi, người có quyền thấy trạng thái và thực hiện lại theo hợp đồng nguồn. |
-| Dòng thời gian và Hộp việc liên app | Nguồn GIS phát việc khảo sát và ERP phát việc duyệt phiếu. Hộp việc chỉ nhận ngữ cảnh mà chủ thể được xem. Kiểm thu hồi quyền, sự kiện đến sai thứ tự và retry. |
-| Chẩn đoán quyền | Kiểm tra một chủ thể và một hồ sơ trong cùng tenant, chỉ ra phạm vi quyền, lưu audit và kiểm dữ liệu ẩn. |
-| Mẫu nghiệp vụ | Mẫu khảo sát kèm chi phí có bản xem trước, dữ liệu ví dụ, vai trò và luồng duyệt. Cài lại cùng phiên bản giữ nguyên kết quả. |
-| Phiên bản app theo tenant | Gói ký bằng digest, phân giải phụ thuộc theo phiên bản đã cài, dry-run fixtures/patches và thử nâng cấp, quay lui trên tenant staging. |
-| Di chuyển từ Frappe | Di chuyển một app mẫu gồm schema, document có Link/bảng con, tệp và lịch sử. Đối chiếu số lượng, khóa tham chiếu, hash tệp, quyền và báo cáo. |
+| GIS | Mã nguồn `dc6efbfa1` qua kiểm thử đơn vị, build và Chromium với cấu hình mặc định. Đặt `VITE_OVG_ERP_ORIGIN` khi build để bật nút chi khảo sát. [GitHub E17](https://github.com/nguyentrieu210/OpenVietGis/actions/runs/48742320699), [Cấu hình GIS](https://github.com/nguyentrieu210/OpenVietGis/blob/dc6efbfa1339e6892244d3ead706dbd956db100f/docs/integration/erp-survey-project-link.md) |
+| ERP | Mã nguồn `947f825f` qua CI và staging Docker với PostgreSQL. API ghi sau xác nhận, kiểm quyền hai tenant và bảo toàn liên kết sau khôi phục. Chromium dùng bản dựng GIS đã pin, phản hồi GIS mô phỏng và phiên phát triển tổng hợp. [CI ERP](https://github.com/nguyentrieu210/OpenViet-ERP/actions/runs/48744711970), [Staging ERP](https://github.com/nguyentrieu210/OpenViet-ERP/actions/runs/48744711984/job/149845327139), [Cấu hình ERP và test liên ứng dụng](https://github.com/nguyentrieu210/OpenViet-ERP/pull/2) |
+| Framework | Kiểm tra kết quả GitHub Actions tương ứng đúng commit đầu PR, gồm Rust, build web, PostgreSQL RLS, Chromium và Docker. Khi có commit mới, dùng kết quả của commit mới để quyết định phát hành. [Framework PR #6](https://github.com/nguyentrieu210/OpenViet-Framework/pull/6) |
+
+## Phạm vi triển khai và tiêu chí cần đóng
+
+| Hạng mục | Ứng viên hiện tại | Tiêu chí tiếp theo |
+| --- | --- | --- |
+| Form và không gian theo vai trò | Chỉnh nhãn, nhóm trường theo tenant, giữ phiên bản và audit. Không gian chia sẻ các lối tắt DocType có quyền truy cập, giữ bố cục Dockview cá nhân. | Thêm trường tùy biến vào DocType đã cài, phân phối khối báo cáo theo vai trò và di chuyển cấu hình qua nhiều tenant. |
+| Excel và báo cáo | Số thập phân âm, nhóm `count`, offset XLSX và cập nhật nháp ở đúng phiên bản trong giới hạn nhập nhanh. | Roundtrip XLSX lớn, đối chiếu báo cáo PDF theo nghiệp vụ và cập nhật riêng dòng con theo ID khi cần. |
+| Tác vụ và quyền | Lọc tác vụ cần xử lý, tiếp tục từ checkpoint; chẩn đoán quyền đọc có audit; webhook thử lại từng đích. | Mở rộng bộ thao tác của chẩn đoán quyền, cấu hình hành động workflow có kiểu và theo dõi tác vụ từ các app ngoài. |
+| Hộp việc và dòng thời gian | Hộp việc Framework áp quyền đọc hiện hành. Dòng thời gian Framework hợp nhất lượt giao, bình luận và Audit được phép xem. | Nối sự kiện khảo sát và duyệt chi bằng ID tương quan, nghiệm thu thứ tự, retry và thu hồi quyền ở nguồn. |
+| Mẫu nghiệp vụ | Mẫu quy trình chi khảo sát có xem trước, yêu cầu bổ sung có lý do và duyệt tách người lập. | Phân phối cả mẫu hồ sơ, vai trò, dữ liệu thử và cấu hình ánh xạ dưới cùng phiên bản. |
+| Phiên bản app theo tenant | Marketplace xem trước version/digest, phụ thuộc, quyền và entitlement từ cùng cơ chế kiểm của installer. | Phục vụ nhiều phiên bản runtime song song theo tenant, dry-run fixtures/patches rồi kiểm nâng cấp và quay lui. |
+| Di chuyển từ Frappe | Một ca tổng hợp giữ mã nguồn, Link, bảng con, số tiền và SHA-256 tệp. [Quy trình di chuyển mẫu](frappe-survey-migration.md) | Phân tích một bộ xuất thực tế, chuyển lịch sử, tài liệu đính kèm và hồ sơ đã khóa theo bảng ánh xạ được duyệt. |
+| Xác thực liên ứng dụng | Tham chiếu dự án và liên kết qua phiên của từng app. | Nghiệm thu trên hai host staging với IdP thật, phân quyền GIS thật, URIs đăng nhập đã đăng ký và thu hồi quyền. Sau đó mới mở rộng ra tham chiếu đối tượng và revision. |
 
 ## Tài liệu đối chiếu
 

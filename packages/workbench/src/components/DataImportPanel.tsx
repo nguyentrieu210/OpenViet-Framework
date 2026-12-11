@@ -12,6 +12,7 @@ import {
   displayValue,
   downloadBlob,
   responseJson,
+  type ListQuery,
 } from "../dataQuery";
 import { normalizeSearchText } from "../registries";
 import { useWorkbench } from "../WorkbenchContext";
@@ -42,10 +43,12 @@ interface ImportResult {
 export function DataImportPanel({
   doc,
   fields,
+  listQuery,
   onApplied,
 }: {
   doc: RegisteredDocType;
   fields: FieldMetadata[];
+  listQuery: ListQuery;
   onApplied: () => void;
 }) {
   const { authToken, principal } = useWorkbench();
@@ -170,6 +173,27 @@ export function DataImportPanel({
       setBusy(false);
     }
   }
+  async function exportDraftIdentifiers() {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/reports/export.csv", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + authToken, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          app: doc.app, doctype: doc.name, columns: ["id", "version"],
+          status_filter: "draft", q: listQuery.q, filters: listQuery.filters,
+          sort_by: listQuery.sort_by, sort_dir: listQuery.sort_dir,
+        }),
+      });
+      if (!response.ok) await responseJson(response);
+      downloadBlob(await response.blob(), doc.name + "-draft-versions.csv");
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
   function exportResult() {
     if (!result) return;
     const rows = [
@@ -208,7 +232,10 @@ export function DataImportPanel({
         có thể tiếp tục sau gián đoạn và xem lỗi từng dòng.
       </p>
       <label><input type="checkbox" checked={updateExisting} disabled={busy || Boolean(parsed)} onChange={event => setUpdateExisting(event.target.checked)} /> Cập nhật bản nháp theo cột id và version</label>
-      {updateExisting && <p>Ô bảng con có dữ liệu cần chứa một mảng JSON, dùng để thay toàn bộ bảng con của hồ sơ.</p>}
+      {updateExisting && <>
+        <Button disabled={busy} onClick={() => void exportDraftIdentifiers()}>Xuất mã và phiên bản bản nháp</Button>
+        <p>Thêm các cột cần đổi vào CSV. Ô bảng con có dữ liệu chứa mảng JSON thay toàn bộ bảng con.</p>
+      </>}
       {!updateExisting && <Button onClick={() => openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, ownerKey: principal?.tenant_id + ":" + principal?.user_id })}>Nhập chạy nền / tệp lớn</Button>}
       <label className="wb-file-button">
         {busy ? "Đang xử lý..." : "Chọn tệp CSV / XLSX"}

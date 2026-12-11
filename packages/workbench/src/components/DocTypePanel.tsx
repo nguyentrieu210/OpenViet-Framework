@@ -1383,6 +1383,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
               <DataImportPanel
                 doc={doc}
                 fields={visibleFields}
+                listQuery={listQuery}
                 onApplied={() => void fetchList()}
               />
             </Tabs.TabPane>

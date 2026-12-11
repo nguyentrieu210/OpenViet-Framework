@@ -20,9 +20,18 @@ test('spreadsheet update checks versions and writes to the same existing draft',
   await page.getByRole('tab', { name: 'Nhập CSV / XLSX', exact: true }).click();
   const panel = page.locator('.wb-import-panel');
   await panel.getByRole('checkbox', { name: /Cập nhật bản nháp/ }).check();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    panel.getByRole('button', { name: 'Xuất mã và phiên bản bản nháp', exact: true }).click(),
+  ]);
+  const chunks = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  const [header, row] = Buffer.concat(chunks).toString('utf8').trim().split(/\r?\n/);
+  expect(header).toBe('id,version');
+  expect(row).toBe(draft.id + ',' + draft.version);
   await panel.locator('input[type=file]').setInputFiles({
     name: 'survey-update.csv', mimeType: 'text/csv',
-    buffer: Buffer.from('id,version,category_name\n' + draft.id + ',' + draft.version + ',Khảo sát đã cập nhật\n'),
+    buffer: Buffer.from(header + ',category_name\n' + row + ',Khảo sát đã cập nhật\n'),
   });
   await panel.getByRole('button', { name: 'Kiểm tra dữ liệu', exact: true }).click();
   await expect(panel.getByText(/1 hợp lệ/)).toBeVisible();
