@@ -20,9 +20,10 @@ use uuid::Uuid;
 #[tokio::test]
 async fn realtime_checks_record_read_access_and_closes_when_membership_is_suspended() {
     let tenant = Uuid::new_v4();
-    let admin = Principal::from_verified(tenant, "admin", [Role::Admin]).unwrap();
-    let editor = Principal::from_verified(tenant, "subscriber", [Role::Editor]).unwrap();
-    let foreign_admin = Principal::from_verified(Uuid::new_v4(), "other", [Role::Admin]).unwrap();
+    let admin = Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap();
+    let editor = Principal::from_verified(tenant, "subscriber".into(), [Role::Editor]).unwrap();
+    let foreign_admin =
+        Principal::from_verified(Uuid::new_v4(), "other".into(), [Role::Admin]).unwrap();
     let registry = Arc::new(build_demo_registry().unwrap());
     let service = Arc::new(DocumentService::new(
         registry.clone(),
