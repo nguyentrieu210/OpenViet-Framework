@@ -2,6 +2,7 @@ mod archives;
 pub mod cors;
 mod data_operations;
 mod document_plugins;
+mod form_layout;
 mod identity;
 mod import_files;
 mod marketplace;
@@ -1503,6 +1504,10 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
         .route(
             "/api/reports/export.csv",
             post(export_report_csv_handler).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/form-layouts/{app}/{doctype}",
+            get(form_layout::read).put(form_layout::save).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/work-inbox", get(platform::work_inbox))
         .route(

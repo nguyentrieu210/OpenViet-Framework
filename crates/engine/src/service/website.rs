@@ -328,15 +328,15 @@ impl DocumentService {
             .into_iter()
             .filter(|f| form.fields.contains(&f.name))
             .map(|mut field| {
-                field
-                    .visible_when
-                    .retain(|c| form.fields.contains(&c.field));
-                field
-                    .required_when
-                    .retain(|c| form.fields.contains(&c.field));
-                field
-                    .read_only_when
-                    .retain(|c| form.fields.contains(&c.field));
+                for conditions in [
+                    &mut field.visible_when,
+                    &mut field.required_when,
+                    &mut field.read_only_when,
+                ] {
+                    if conditions.iter().any(|c| !form.fields.contains(&c.field)) {
+                        conditions.clear();
+                    }
+                }
                 field
             })
             .collect();

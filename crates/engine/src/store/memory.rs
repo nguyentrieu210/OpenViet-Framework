@@ -2137,7 +2137,7 @@ impl DocumentStore for MemoryDocumentStore {
         record.updated_at = Utc::now();
         if matches!(
             record.kind.as_str(),
-            "role" | "schedule" | "share" | "data_scope"
+            "role" | "schedule" | "share" | "data_scope" | "form_layout"
         ) {
             let audit = crate::platform::PlatformRecord {
                 tenant_id: record.tenant_id,

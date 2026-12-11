@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { createHash, randomUUID } from 'node:crypto';
+import { isolatedQaAdmin } from './helpers.mjs';
 
 test('reconciles a synthetic Frappe survey expense with link, child row and attachment', async ({ request }) => {
-  const token = process.env.OVF_E2E_TOKEN;
+  const { token } = isolatedQaAdmin('frappe-migration-admin');
   test.skip(!token, 'Requires the isolated Framework QA tenant');
   const headers = { Authorization: 'Bearer ' + token };
   const suffix = randomUUID().slice(0, 8);
@@ -16,7 +17,8 @@ test('reconciles a synthetic Frappe survey expense with link, child row and atta
     const input = { doctype: 'DocType', ...source };
     const dryRun = await (await api('POST', '/api/import/frappe', 200, input)).json();
     expect(dryRun.dry_run_valid, JSON.stringify(dryRun.conflicts)).toBe(true);
-    expect((await request.get('/api/doctypes/custom/' + dryRun.doctype.name, { headers })).status()).toBe(404);
+    const before = await (await api('GET', '/api/custom-doctypes', 200)).json();
+    expect(before.some((doc) => doc.name === dryRun.doctype.name)).toBe(false);
     const published = await (await api('POST', '/api/import/frappe?apply=true', 201, input)).json();
     expect(published.doctype.name).toBe(dryRun.doctype.name);
     return published.doctype.name;

@@ -57,6 +57,10 @@ Trong **Workflow Designer**, quản trị viên có thể chọn Custom DocType 
 
 Chế độ cây nhận UUID, số chứng từ và trường khóa cha đã cấu hình. Hồ sơ cha được lấy trong cùng tập kết quả đã áp quyền và bộ lọc. Khi tập kết quả thiếu cha, cây đánh dấu hồ sơ con để người dùng kiểm tra.
 
+Trong **Developer Studio**, mở một DocType rồi vào **Tùy biến biểu mẫu** để đổi nhãn và nhóm trường theo tổ chức. Cấu hình lưu cùng phiên bản schema và ghi lịch sử chỉnh sửa. Khi schema tăng phiên bản, Workbench dùng nhãn chuẩn cho đến khi quản trị viên cập nhật tùy biến. Bấm **Khôi phục cấu hình chuẩn** rồi **Lưu tùy biến** để áp dụng lại cách hiển thị ban đầu.
+
+Trong **Website & Portal**, mục **Giá trị cố định (JSON)** nhận các trường do máy chủ điền. Dùng tên trường chưa chọn ở phần thu thập và giữ đúng kiểu metadata. Biểu mẫu công khai áp dụng các điều kiện hiển thị, bắt buộc và chỉ đọc khi toàn bộ trường phụ thuộc có trên biểu mẫu. Điều kiện liên quan trường nội bộ vẫn do máy chủ kiểm tra.
+
 ### Hợp đồng mở rộng
 
 Hộp việc đọc việc của người đang đăng nhập. Item mang ID ổn định, nguồn, loại việc, trạng thái, tiêu đề có phạm vi hiển thị và đường dẫn về đúng hồ sơ. App chủ kiểm tra lại quyền trước khi mở hoặc đổi trạng thái. Hộp việc phải phân biệt nguồn đã cập nhật và nguồn tạm thời chưa đồng bộ.

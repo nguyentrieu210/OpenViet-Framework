@@ -294,6 +294,13 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         json!({ "post": op("Export dynamic report result as RFC-4180 CSV with formula injection protection", true, "200", "text/csv") }),
     );
     paths.insert(
+        "/api/form-layouts/{app}/{doctype}".into(),
+        json!({
+            "get": op("Read the current tenant form labels and sections with field masking", true, "200", "OK"),
+            "put": op("Save versioned tenant form display settings (administrators only)", true, "200", "OK")
+        }),
+    );
+    paths.insert(
         "/api/work-inbox".into(),
         json!({ "get": op("List recent assignments for the current user with live document authorization", true, "200", "OK") }),
     );

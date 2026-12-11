@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState, useId } from 'react';
 import { useIdentity } from './identity/IdentityContext';
 import { navigate } from './identity/navigation';
 import type { FieldMetadata, RegisteredDocType, DocumentRecord } from './types';
+import { conditionsMatch, fieldInputValue } from './fieldValues';
 import './website.css';
 
 import { request, useResource, contentUrl, type Block, type ContentKind, type Payload, type SiteContent, type PublicContent } from './websiteContent';
@@ -54,16 +55,16 @@ function formValue(field: FieldMetadata, raw: unknown): unknown {
   if (kind === 'datetime') { const date = new Date(String(raw)); if (Number.isNaN(date.getTime())) throw new Error(field.label + ': ngày giờ chưa hợp lệ.'); return date.toISOString(); }
   return String(raw);
 }
-function FormControl({ field, value, setValue }: { field: FieldMetadata; value: unknown; setValue: (value: unknown) => void }) {
+function FormControl({ field, value, setValue, readOnly }: { field: FieldMetadata; value: unknown; setValue: (value: unknown) => void; readOnly: boolean }) {
   const kind = field.field_type as string;
   const id = useId();
-  if (kind === 'boolean') return <label className="ovf-site-check"><input id={id} type="checkbox" checked={Boolean(value)} onChange={(event) => setValue(event.target.checked)} />{field.label}</label>;
-  const text = value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  if (kind === 'boolean') return <label className="ovf-site-check"><input id={id} type="checkbox" checked={Boolean(value)} disabled={readOnly} onChange={(event) => setValue(event.target.checked)} />{field.label}</label>;
+  const text = kind === 'datetime' ? fieldInputValue(field, value) : value == null ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
   return <label className="ovf-site-field" htmlFor={id}><span>{field.label}{field.required ? ' *' : ''}</span>
     {['textarea', 'rich_text', 'json', 'geolocation'].includes(kind)
-      ? <textarea id={id} rows={kind === 'rich_text' ? 6 : 3} value={text} required={field.required} onChange={(event) => setValue(event.target.value)} />
-      : kind === 'select' ? <select id={id} value={text} required={field.required} onChange={(event) => setValue(event.target.value)}><option value="">Chọn…</option>{field.options?.map((option) => <option key={option} value={option}>{option}</option>)}</select>
-        : <input id={id} type={kind === 'datetime' ? 'datetime-local' : kind === 'phone' ? 'tel' : ['email', 'url', 'date', 'time', 'color'].includes(kind) ? kind : 'text'} inputMode={['integer', 'decimal'].includes(kind) ? 'decimal' : undefined} value={text} required={field.required} onChange={(event) => setValue(event.target.value)} />}
+      ? <textarea id={id} rows={kind === 'rich_text' ? 6 : 3} value={text} required={field.required && !readOnly} readOnly={readOnly} onChange={(event) => setValue(event.target.value)} />
+      : kind === 'select' ? <select id={id} value={text} required={field.required && !readOnly} disabled={readOnly} onChange={(event) => setValue(event.target.value)}><option value="">Chọn…</option>{field.options?.map((option) => <option key={option} value={option}>{option}</option>)}</select>
+        : <input id={id} type={kind === 'datetime' ? 'datetime-local' : kind === 'phone' ? 'tel' : ['email', 'url', 'date', 'time', 'color'].includes(kind) ? kind : 'text'} step={kind === 'datetime' ? '0.001' : undefined} inputMode={['integer', 'decimal'].includes(kind) ? 'decimal' : undefined} value={text} required={field.required && !readOnly} readOnly={readOnly} onChange={(event) => setValue(event.target.value)} />}
     {field.description && <small>{field.description}</small>}
   </label>;
 }
@@ -79,6 +80,14 @@ export function PublicWebForm({ tenant, slug, embedded = false }: { tenant: stri
   const [error, setError] = useState(''); const [result, setResult] = useState(''); const [saving, setSaving] = useState(false);
   const [submissionId, setSubmissionId] = useState(() => crypto.randomUUID());
   const [website, setWebsite] = useState('');
+  const fields = resource.data?.fields ?? [];
+  const typed: Record<string, unknown> = {};
+  for (const field of fields) {
+    try { typed[field.name] = formValue(field, values[field.name]); }
+    catch { typed[field.name] = undefined; }
+  }
+  const visible = fields.filter(field => !field.visible_when?.length || conditionsMatch(field.visible_when, typed, fields));
+  const isReadOnly = (field: FieldMetadata) => conditionsMatch(field.read_only_when, typed, fields);
   useEffect(() => {
     setValues(Object.fromEntries(resource.data?.fields.filter((f) => f.default !== undefined).map((f) => [f.name, f.default]) || []));
     setSubmissionId(crypto.randomUUID()); setResult(''); setError('');
@@ -88,7 +97,11 @@ export function PublicWebForm({ tenant, slug, embedded = false }: { tenant: stri
     setSaving(true); setError('');
     try {
       const data: Record<string, unknown> = {};
-      for (const field of resource.data.fields) { const value = formValue(field, values[field.name]); if (value !== undefined) data[field.name] = value; }
+      for (const field of visible) {
+        if (isReadOnly(field)) continue;
+        const value = formValue(field, values[field.name]);
+        if (value !== undefined) data[field.name] = value;
+      }
       const response = await request<{ message: string }>(path, token, { method: 'POST', body: JSON.stringify({ submission_id: submissionId, data, website }) });
       setResult(response.message);
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
@@ -102,7 +115,10 @@ export function PublicWebForm({ tenant, slug, embedded = false }: { tenant: stri
     {embedded ? <h2>{resource.data.title}</h2> : <h1 tabIndex={-1}>{resource.data.title}</h1>}
     <p>{resource.data.description}</p>{result ? <div className="ovf-site-success" role="status">{result}</div> : <form onSubmit={(event) => void submit(event)}>
       <div className="ovf-site-honeypot" aria-hidden="true"><label>Website<input tabIndex={-1} autoComplete="off" value={website} onChange={(event) => setWebsite(event.target.value)} /></label></div>
-      <div className="ovf-site-form-grid">{resource.data.fields.map((field) => <FormControl key={field.name} field={field} value={values[field.name]} setValue={(value) => { setValues((old) => ({ ...old, [field.name]: value })); }} />)}</div>
+      <div className="ovf-site-form-grid">{visible.map((field) => <FormControl key={field.name}
+        field={{ ...field, required: field.required || conditionsMatch(field.required_when, typed, fields) }}
+        value={isReadOnly(field) ? field.default : values[field.name]} readOnly={isReadOnly(field)}
+        setValue={(value) => setValues((old) => ({ ...old, [field.name]: value }))} />)}</div>
       <button type="submit" className="ovf-entry-button" disabled={saving}>{saving ? 'Đang gửi…' : 'Gửi thông tin'}</button>
     </form>}
   </>}</section>;
@@ -127,14 +143,24 @@ export function WebsiteBuilder() {
   const metadata = { data: [...(baseMetadata.data || []), ...(customMetadata.data || [])], error: baseMetadata.error || customMetadata.error };
   const [key, setKey] = useState(''); const [version, setVersion] = useState<number | null>(null);
   const [payload, setPayload] = useState<Payload>(initialPayload('page'));
+  const [formFixedJson, setFormFixedJson] = useState('{}');
   const [saving, setSaving] = useState(false); const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [preview, setPreview] = useState(false);
-  const reset = useCallback((next: ContentKind) => { setKey(['theme', 'menu'].includes(next) ? 'main' : ''); setVersion(null); setPayload(initialPayload(next)); setError(''); setNotice(''); setPreview(false); }, []);
+  const reset = useCallback((next: ContentKind) => { setKey(['theme', 'menu'].includes(next) ? 'main' : ''); setVersion(null); setPayload(initialPayload(next)); setFormFixedJson('{}'); setError(''); setNotice(''); setPreview(false); }, []);
   useEffect(() => reset(kind), [kind, reset]);
   const selected = metadata.data?.find((doc) => doc.app === payload.app && doc.name === payload.doctype);
   const save = async (publish: boolean | null) => {
     setSaving(true); setError(''); setNotice('');
     try {
-      const result = await request<SiteContent>(`/api/site-content/${kind}/${encodeURIComponent(key)}`, identity.token, { method: 'PUT', body: JSON.stringify({ expected_version: version, payload, publish }) });
+      let content = payload;
+      if (kind === 'form' && publish !== false) {
+        let fixed: unknown;
+        try { fixed = JSON.parse(formFixedJson); }
+        catch { throw new Error('Giá trị cố định cần là JSON hợp lệ.'); }
+        if (!fixed || typeof fixed !== 'object' || Array.isArray(fixed)) throw new Error('Giá trị cố định cần là một đối tượng JSON.');
+        content = { ...payload, fixed_values: fixed as Record<string, unknown> };
+      }
+      const result = await request<SiteContent>(`/api/site-content/${kind}/${encodeURIComponent(key)}`, identity.token, { method: 'PUT', body: JSON.stringify({ expected_version: version, payload: content, publish }) });
+      if (kind === 'form') setPayload(previous => ({ ...previous, fixed_values: result.payload.fixed_values }));
       setVersion(result.version); resource.refresh(); setNotice(publish === true ? 'Đã xuất bản.' : publish === false ? 'Đã ngừng xuất bản.' : 'Đã lưu bản nháp. Nội dung đã xuất bản được giữ nguyên.');
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setSaving(false); }
   };
@@ -144,18 +170,21 @@ export function WebsiteBuilder() {
     <header className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">XUẤT BẢN VÀ TRẢI NGHIỆM KHÁCH HÀNG</p><h1 tabIndex={-1}>Website & Portal</h1><p>Soạn nội dung, kiểm tra bản nháp và xuất bản khi đã sẵn sàng.</p></div><a className="ovf-entry-button is-secondary" href="/apps" onClick={(event) => { event.preventDefault(); navigate('/apps'); }}>Về ứng dụng</a></header>
     <div className="ovf-site-tabs" role="tablist" aria-label="Loại nội dung">{(Object.keys(KIND_LABELS) as ContentKind[]).map((item) => <button key={item} role="tab" aria-selected={kind === item} className={kind === item ? 'is-selected' : ''} onClick={() => setKind(item)}>{KIND_LABELS[item]}</button>)}</div>
     <div className="ovf-site-editor-layout"><aside><button className="ovf-entry-button" onClick={() => reset(kind)}>Tạo mới</button><Feedback {...resource} />
-      <ul className="ovf-site-content-list">{resource.data?.map((row) => <li key={row.key}><button className={row.key === key ? 'is-selected' : ''} onClick={() => { setKey(row.key); setVersion(row.version); setPayload(row.payload); setError(''); setNotice(''); }}><strong>{row.payload.title}</strong><small>{row.key} · {row.published_version ? 'Đã xuất bản v' + row.published_version : 'Bản nháp'}</small></button></li>)}</ul>
+      <ul className="ovf-site-content-list">{resource.data?.map((row) => <li key={row.key}><button className={row.key === key ? 'is-selected' : ''} onClick={() => { setKey(row.key); setVersion(row.version); setPayload(row.payload); setFormFixedJson(JSON.stringify(row.payload.fixed_values ?? {}, null, 2)); setError(''); setNotice(''); }}><strong>{row.payload.title}</strong><small>{row.key} · {row.published_version ? 'Đã xuất bản v' + row.published_version : 'Bản nháp'}</small></button></li>)}</ul>
     </aside><section className="ovf-site-editor"><Feedback error={error} />{notice && <p className="ovf-site-success" role="status">{notice}</p>}
       <div className="ovf-site-form-grid"><label className="ovf-site-field">Đường dẫn / mã<input value={key} disabled={version !== null} placeholder="lien-he" pattern="[a-z0-9][a-z0-9_-]*" onChange={(event) => setKey(event.target.value)} /></label><label className="ovf-site-field">Tiêu đề<input value={payload.title} maxLength={200} onChange={(event) => setPayload({ ...payload, title: event.target.value })} /></label></div>
       {!['theme', 'menu'].includes(kind) && <label className="ovf-site-field">Mô tả<textarea value={payload.description || ''} onChange={(event) => setPayload({ ...payload, description: event.target.value })} /></label>}
       <CmsFields kind={kind} payload={payload} onChange={setPayload} />
-      {(kind === 'form' || kind === 'portal') && <><label className="ovf-site-field">Loại dữ liệu<select aria-label="Loại dữ liệu" value={payload.app && payload.doctype ? `${payload.app}/${payload.doctype}` : ''} onChange={(event) => { const [app, doctype] = event.target.value.split('/'); setPayload({ ...payload, app, doctype, ...(kind === 'form' ? { fields: [], fixed_values: {} } : {}) }); }}><option value="">Chọn loại dữ liệu…</option>{metadata.data?.filter((doc) => !doc.is_child).map((doc) => <option key={`${doc.app}/${doc.name}`} value={`${doc.app}/${doc.name}`}>{doc.label} ({doc.app}.{doc.name})</option>)}</select></label>{metadata.error && <Feedback error={metadata.error} />}</>}
+      {(kind === 'form' || kind === 'portal') && <><label className="ovf-site-field">Loại dữ liệu<select aria-label="Loại dữ liệu" value={payload.app && payload.doctype ? `${payload.app}/${payload.doctype}` : ''} onChange={(event) => { const [app, doctype] = event.target.value.split('/'); setPayload({ ...payload, app, doctype, ...(kind === 'form' ? { fields: [], fixed_values: {} } : {}) }); if (kind === 'form') setFormFixedJson('{}'); }}><option value="">Chọn loại dữ liệu…</option>{metadata.data?.filter((doc) => !doc.is_child).map((doc) => <option key={`${doc.app}/${doc.name}`} value={`${doc.app}/${doc.name}`}>{doc.label} ({doc.app}.{doc.name})</option>)}</select></label>{metadata.error && <Feedback error={metadata.error} />}</>}
       {kind === 'portal' && <p className="ovf-site-help">Khách hàng chỉ xem được các bản ghi theo phân quyền phía máy chủ. Thiết lập quyền “chỉ bản ghi do mình tạo” hoặc điều kiện dữ liệu cho vai trò khách hàng trước khi cấp quyền.</p>}
       {kind === 'form' && <><fieldset><legend>Các trường cần thu thập</legend><div className="ovf-site-check-grid">{selected?.fields.filter((field) => !field.read_only && !['table', 'attach', 'image'].includes(field.field_type)).map((field) => <label key={field.name}><input type="checkbox" checked={payload.fields?.includes(field.name) || false} onChange={(event) => setPayload({ ...payload, fields: event.target.checked ? [...(payload.fields || []), field.name] : payload.fields?.filter((name) => name !== field.name) })} />{field.label}{field.required ? ' *' : ''}</label>)}</div></fieldset>
+        <label className="ovf-site-field">Giá trị cố định (JSON)<textarea rows={4} value={formFixedJson} onChange={event => setFormFixedJson(event.target.value)} />
+          <small>Dùng tên trường chưa chọn ở phần thu thập. Máy chủ áp dụng khi nhận dữ liệu.</small>
+        </label>
         <label className="ovf-site-check"><input type="checkbox" checked={payload.allow_anonymous || false} onChange={(event) => setPayload({ ...payload, allow_anonymous: event.target.checked })} />Cho phép gửi khi chưa đăng nhập</label>
         <p className="ovf-site-help">Gửi biểu mẫu tạo bản nháp. Người gửi chưa đăng nhập không được quyền đọc danh sách dữ liệu.</p>
         <label className="ovf-site-field">Thông báo sau khi gửi<input value={payload.success_message || ''} onChange={(event) => setPayload({ ...payload, success_message: event.target.value })} /></label></>}
-      {kind === 'external_app' && <><label className="ovf-site-field">Đường dẫn ứng dụng<input type="url" placeholder="https://gis.example.com" value={payload.url || ''} onChange={(event) => setPayload({ ...payload, url: event.target.value })} /></label><label className="ovf-site-field">Vai trò được thấy ứng dụng (cách nhau bằng dấu phẩy, để trống cho mọi thành viên)<input value={(payload.roles || []).join(', ')} onChange={(event) => setPayload({ ...payload, roles: event.target.value.split(',').map((item) => item.trim()).filter(Boolean) })} /></label><p className="ovf-site-help">Ứng dụng đích xác thực SSO và kiểm tra quyền riêng. Token đăng nhập không được đưa vào đường dẫn.</p></>}
+      {kind === 'external_app' && <><label className="ovf-site-field">Đường dẫn ứng dụng<input type="url" placeholder="https://gis.example.com" value={payload.url || ''} onChange={(event) => setPayload({ ...payload, url: event.target.value })} /></label><label className="ovf-site-field">Vai trò được thấy ứng dụng (cách nhau bằng dấu phẩy, để trống cho mọi thành viên)<input value={(payload.roles || []).join(', ')} onChange={(event) => setPayload({ ...payload, roles: event.target.value.split(',').map((item) => item.trim()).filter(Boolean) })} /></label><p className="ovf-site-help">Ứng dụng đích xác thực và kiểm quyền riêng. Dùng đường dẫn HTTPS của ứng dụng.</p></>}
       {(kind === 'page' || kind === 'blog_post') && <><div className="ovf-site-section-heading"><h2>Nội dung trang</h2><button type="button" onClick={() => setPreview(!preview)}>{preview ? 'Sửa nội dung' : 'Xem trước'}</button></div>
         <div className={preview ? 'ovf-site-public ovf-site-preview' : 'ovf-visual-builder'}>
           {preview ? <><h1>{payload.title}</h1><PageBlocks blocks={payload.blocks || []} tenant={identity.principal?.tenant_id || ''} preview /></> : <>

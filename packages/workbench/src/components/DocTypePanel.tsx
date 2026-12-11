@@ -23,6 +23,8 @@ import { ChildTableEditor } from "./ChildTableEditor";
 import { AttachmentsSection } from "./AttachmentsSection";
 import { DataImportPanel } from "./DataImportPanel";
 import { DocumentActivityPanel } from "./DocumentActivityPanel";
+import { FormLayoutEditor, formLayoutUrl, type FormLayout } from "./FormLayoutEditor";
+import { responseJson } from "../dataQuery";
 import { DocumentPrintPreview } from "./DocumentPrintPreview";
 import { ScalarFieldControl } from "./ScalarFieldControl";
 import { conditionsMatch, fieldPayload, fieldInputValue } from "../fieldValues";
@@ -129,6 +131,8 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     cached ? buildInitialValues(cached) : {},
   );
   const [busy, setBusy] = useState(false);
+  const [formLayout, setFormLayout] = useState<FormLayout | null>(null);
+  const [formLayoutError, setFormLayoutError] = useState("");
   const [validationErrors, setValidationErrors] = useState<ValidationError[]>(
     [],
   );
@@ -374,6 +378,21 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     [app, name, permissions, principal],
   );
 
+  const allowCustomize = canUseDocs && studioMode && principalHasRole(principal, "admin");
+  useEffect(() => {
+    setFormLayout(null);
+    setFormLayoutError("");
+  }, [app, name, authToken]);
+  useEffect(() => {
+    if (!canUseDocs || !doc?.version || !["form", "form-layout"].includes(activeTab)) return;
+    const controller = new AbortController();
+    void fetch(formLayoutUrl(app, name), { headers: { Authorization: "Bearer " + authToken }, signal: controller.signal })
+      .then(responseJson<FormLayout>)
+      .then(layout => { if (!controller.signal.aborted) { setFormLayout(layout); setFormLayoutError(""); } })
+      .catch(error => { if (!controller.signal.aborted) { setFormLayout(null); setFormLayoutError(String(error)); } });
+    return () => controller.abort();
+  }, [app, name, authToken, canUseDocs, doc?.version, activeTab]);
+
   const visibleFields = useMemo(
     () => (doc ? doc.fields.filter((f) => !hiddenFields.has(f.name)) : []),
     [doc, hiddenFields],
@@ -410,6 +429,8 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         )
         .map((field) => ({
           ...field,
+          label: formLayout?.fields[field.name]?.label ?? field.label,
+          section: formLayout?.fields[field.name]?.section ?? field.section,
           required:
             field.required ||
             conditionsMatch(
@@ -418,7 +439,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
               doc?.fields ?? [],
             ),
         })),
-    [visibleFields, conditionValues, doc],
+    [visibleFields, conditionValues, doc, formLayout],
   );
   const sections = useMemo(
     () => groupFieldsBySection(formFields),
@@ -1393,6 +1414,12 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             title={`Metadata (${doc.fields.length} trường)`}
           >
             <DocTypeSchemaView doc={doc} />
+          </Tabs.TabPane>
+        )}
+        {allowCustomize && (
+          <Tabs.TabPane key="form-layout" title="Tùy biến biểu mẫu">
+            {formLayout ? <FormLayoutEditor doc={doc} layout={formLayout} token={authToken} onSaved={setFormLayout} />
+              : formLayoutError ? <Alert type="error" content={formLayoutError} /> : <Spin />}
           </Tabs.TabPane>
         )}
         {canUseDocs && activeRecord && (
