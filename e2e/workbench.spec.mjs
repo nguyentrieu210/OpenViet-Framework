@@ -40,6 +40,7 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
   test("authenticates through the entry page, runs CRUD and opens admin panels", async ({
     page,
   }) => {
+    const admin = isolatedQaAdmin("alice").token || ADMIN_TOKEN;
     test.setTimeout(90000);
     const tag = Date.now().toString(36);
     const code = "E2E" + tag;
@@ -49,8 +50,8 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     // Authenticate through the shared entry before rendering business data.
-    test.skip(!ADMIN_TOKEN, "OVF_E2E_TOKEN must be provided by CI or caller");
-    await loginToWorkbench(page, ADMIN_TOKEN);
+    test.skip(!admin, "A development QA identity must be provided");
+    await loginToWorkbench(page, admin);
     await expect(
       page.locator("#workbench-nav").getByRole("button", { name: /Danh mục/ }),
     ).toBeVisible();
@@ -101,7 +102,7 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
     expect(copiedResponse.status()).toBe(201);
     const copy = await copiedResponse.json();
     const auditResponse = await page.request.get(`/api/docs/demo/Category/${copy.id}/audit`, {
-      headers: { Authorization: "Bearer " + ADMIN_TOKEN },
+      headers: { Authorization: "Bearer " + admin },
     });
     expect(auditResponse.ok()).toBeTruthy();
     const audit = await auditResponse.json();
@@ -200,7 +201,7 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
 
     await page.getByRole("tab", { name: /Sao lưu & Khôi phục/ }).click();
     await page.getByLabel("Nhãn bản sao lưu").fill(backupLabel);
-    await waitForQaOutboxIdle(new URL(page.url()).origin, ADMIN_TOKEN);
+    await waitForQaOutboxIdle(new URL(page.url()).origin, admin);
     const backupResponse = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname === "/api/admin/backups" &&
