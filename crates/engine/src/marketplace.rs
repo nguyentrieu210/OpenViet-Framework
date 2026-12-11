@@ -314,6 +314,54 @@ pub struct MarketplaceInstall {
     pub digest: String,
     pub accept_capabilities: Vec<String>,
 }
+
+#[derive(Debug, Serialize)]
+pub struct MarketplaceInstallPreview {
+    pub app_id: String,
+    pub installed_version: Option<String>,
+    pub installed_digest: Option<String>,
+    pub target_version: u32,
+    pub target_digest: String,
+    pub verified_chain: Vec<u32>,
+    pub missing_capabilities: Vec<String>,
+    pub entitlement_required: bool,
+    pub entitlement_active: bool,
+    pub dependencies: Vec<MarketplaceDependencyCheck>,
+    pub blockers: Vec<MarketplaceInstallBlocker>,
+    pub ready: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarketplaceInstallBlocker {
+    RuntimeUnavailable,
+    Downgrade,
+    InstalledReleaseUnverified,
+    MissingCapabilities,
+    EntitlementRequired,
+    DependencyUnavailable,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MarketplaceDependencyCheck {
+    pub app_id: String,
+    pub installed_version: Option<String>,
+    pub installed_digest: Option<String>,
+    pub runtime_version: Option<u32>,
+    pub runtime_digest: Option<String>,
+    pub state: MarketplaceDependencyState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MarketplaceDependencyState {
+    Ready,
+    Unavailable,
+    NotInstalled,
+    Disabled,
+    ReleaseMismatch,
+    EntitlementRequired,
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entitlement {
     pub tenant_id: Uuid,

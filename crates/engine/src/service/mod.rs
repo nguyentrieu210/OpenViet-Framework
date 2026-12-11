@@ -183,13 +183,8 @@ impl DocumentService {
         let installed = self.store.list_installed_apps(tenant_id).await?;
         let entry = installed.iter().find(|entry| entry.app_id == app);
         if let Some(package) = self.marketplace.current(app) {
-            let Some(entry) = entry else {
-                return Ok(false);
-            };
-            if !entry.enabled
-                || entry.installed_version != package.payload.app.version.to_string()
-                || entry.settings["marketplace_digest"].as_str() != Some(package.digest.as_str())
-            {
+            use crate::marketplace::MarketplaceDependencyState::Ready;
+            if marketplace::signed_release_state(entry, package, true) != Ready {
                 return Ok(false);
             }
             if package.payload.requires_subscription

@@ -1597,6 +1597,10 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
             post(marketplace::install).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route(
+            "/api/marketplace/install/preview",
+            post(marketplace::preview_install).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
             "/api/marketplace/billing/checkout",
             post(marketplace::checkout).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )

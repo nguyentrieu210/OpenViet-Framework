@@ -27,6 +27,8 @@ Native metadata/WASM packages are signed over exact payload bytes by an operator
 
 Public catalog/download endpoints expose verified releases. Operator provisioning loads code; tenant installation activates a reviewed version/digest. A package application is denied before installation, after disable, on version mismatch or without a required current entitlement. The legacy installer must enforce the same checks. Compatible updates preserve data; release chains, schema compatibility and anti-downgrade checks apply.
 
+Tenant administrators can preview installation for an exact reviewed release without modifying tenant state. Preview and installation share the installed-release verification, accepted capability, entitlement and dependency checks. Direct and transitive dependencies are checked against authoritative tenant installation state and the registered runtime. Disabling a signed installation retains its installed version and digest.
+
 ## Optional commerce
 
 Checkout prices, payment endpoints and return URLs are server configuration. Browser redirects never grant application access. Signed raw-body subscription webhooks update a tenant-scoped entitlement transactionally with an immutable replay identity. Duplicate, older or conflicting events cannot revive revoked access. A new verified subscription can restore access to preserved data.

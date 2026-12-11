@@ -156,7 +156,12 @@ test.describe("Published CMS, configured views and signed applications", () => {
     await expect(card).toBeVisible();
     expect((await request.get("/api/docs/" + appId + "/Note", { headers })).status()).toBe(403);
     const bypass = await request.post("/api/admin/apps", { headers, data: { app_id: appId, enabled: true, settings: {} } }); expect(bypass.ok()).toBe(false);
+    await card.getByRole("button", { name: "Kiểm tra điều kiện cài đặt", exact: true }).click();
+    await expect(card.getByRole("status")).toContainText("Chưa đủ điều kiện cài đặt");
     await card.getByRole("checkbox").check();
+    await card.getByRole("button", { name: "Kiểm tra điều kiện cài đặt", exact: true }).click();
+    await expect(card.getByRole("status")).toContainText("Đủ điều kiện cài đặt");
+    expect((await request.get("/api/docs/" + appId + "/Note", { headers })).status()).toBe(403);
     await card.getByRole("button", { name: /Cài ứng dụng|Bật ứng dụng|Cập nhật phiên bản/ }).click();
     await expect(page.locator(".ovf-site-success")).toContainText("Đã cài phiên bản");
     const record = await api(request, "POST", "/api/docs/" + appId + "/Note", { data: { title: "Signed package data " + suffix } });

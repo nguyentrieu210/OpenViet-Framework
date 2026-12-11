@@ -353,6 +353,10 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         json!({ "delete": op("Uninstall an application from the current tenant (Admin only)", true, "204", "Deleted") }),
     );
     paths.insert(
+        "/api/marketplace/install/preview".into(),
+        json!({ "post": op("Preview tenant Marketplace installation or upgrade for a reviewed version and digest (Admin only)", true, "200", "Readiness, verified release chain and resolved dependencies") }),
+    );
+    paths.insert(
         "/api/admin/backups".into(),
         json!({
             "get": op("List tenant logical backup snapshots (Admin only)", true, "200", "OK"),

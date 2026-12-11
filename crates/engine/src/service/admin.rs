@@ -271,6 +271,9 @@ impl DocumentService {
             ));
         }
         let enabled = input.enabled.unwrap_or(true);
+        if !enabled && self.marketplace.current(app_id).is_some() {
+            return self.disable_installed_app(actor, app_id).await;
+        }
         if enabled {
             self.authorize_package_install(actor, app_id, &input.settings)
                 .await?;
@@ -297,7 +300,15 @@ impl DocumentService {
             None,
             Action::ManageSchema,
         )?;
-        let app_id = app_id.trim();
+        self.disable_installed_app(actor, app_id.trim()).await?;
+        Ok(())
+    }
+
+    async fn disable_installed_app(
+        &self,
+        actor: &Principal,
+        app_id: &str,
+    ) -> Result<InstalledAppRecord> {
         let existing = self
             .store
             .list_installed_apps(actor.tenant_id())
@@ -315,8 +326,7 @@ impl DocumentService {
                 existing.settings,
                 actor.user_id(),
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     // --- Backup & Restore Manager ---

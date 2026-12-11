@@ -124,6 +124,19 @@ async fn verify_install(store: Arc<dyn DocumentStore>) {
         accept_capabilities: vec!["metadata".into()],
     };
     assert!(matches!(
+        svc.preview_marketplace_install(&viewer, input.clone())
+            .await,
+        Err(EngineError::Denied)
+    ));
+    let preview = svc
+        .preview_marketplace_install(&admin, input.clone())
+        .await
+        .unwrap();
+    assert!(preview.ready);
+    assert_eq!(preview.installed_version, None);
+    assert_eq!(preview.verified_chain, vec![1]);
+    assert!(store.list_installed_apps(tenant).await.unwrap().is_empty());
+    assert!(matches!(
         svc.install_marketplace_package(&viewer, input.clone())
             .await,
         Err(EngineError::Denied)
@@ -213,16 +226,46 @@ async fn verify_install(store: Arc<dyn DocumentStore>) {
             .unwrap(),
         "new version requires administrator review"
     );
-    upgraded
-        .install_marketplace_package(
+    let upgrade = MarketplaceInstall {
+        app_id: "market_app".into(),
+        version: 2,
+        digest: two.digest.clone(),
+        accept_capabilities: vec!["metadata".into()],
+    };
+    let mut stale = upgrade.clone();
+    stale.digest = one.digest.clone();
+    assert!(matches!(
+        upgraded.preview_marketplace_install(&admin, stale).await,
+        Err(EngineError::Conflict(_))
+    ));
+    let preview = upgraded
+        .preview_marketplace_install(&admin, upgrade.clone())
+        .await
+        .unwrap();
+    assert!(preview.ready);
+    assert_eq!(preview.installed_version.as_deref(), Some("1"));
+    assert_eq!(
+        preview.installed_digest.as_deref(),
+        Some(one.digest.as_str())
+    );
+    assert_eq!(preview.target_digest, two.digest);
+    assert_eq!(preview.verified_chain, vec![1, 2]);
+    let disabled = upgraded
+        .install_or_upgrade_app(
             &admin,
-            MarketplaceInstall {
+            InstallAppInput {
                 app_id: "market_app".into(),
-                version: 2,
-                digest: two.digest,
-                accept_capabilities: vec!["metadata".into()],
+                enabled: Some(false),
+                settings: json!({}),
             },
         )
+        .await
+        .unwrap();
+    assert!(!disabled.enabled);
+    assert_eq!(disabled.installed_version, "1");
+    assert_eq!(disabled.settings["marketplace_digest"], one.digest);
+    upgraded
+        .install_marketplace_package(&admin, upgrade)
         .await
         .unwrap();
     assert_eq!(
@@ -268,6 +311,89 @@ fn event(tenant: Uuid, id: &str, created: i64, status: &str) -> BillingEvent {
             event_id: id.into(),
         },
     }
+}
+
+#[tokio::test]
+async fn preview_checks_transitive_dependency_entitlement_and_installer_rechecks() {
+    let mut leaf = payload(1, true, None);
+    leaf.app.id = "leaf_package".into();
+    let mut dependency = payload(1, false, None);
+    dependency.app.id = "dependent_package".into();
+    dependency.app.dependencies.push(leaf.app.id.clone());
+    let mut target = payload(1, false, None);
+    target.app.dependencies.push(dependency.app.id.clone());
+    let packages = [&leaf, &dependency, &target].map(package);
+    let [leaf, dependency, target] = packages.clone();
+    let svc = service(
+        Arc::new(MemoryDocumentStore::new()),
+        MarketplaceCatalog::from_packages(packages.to_vec()).unwrap(),
+    );
+    let tenant = Uuid::new_v4();
+    let admin = Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap();
+    let install = |package: &VerifiedPackage| MarketplaceInstall {
+        app_id: package.payload.app.id.clone(),
+        version: package.payload.app.version,
+        digest: package.digest.clone(),
+        accept_capabilities: vec!["metadata".into()],
+    };
+    let mut unaccepted = install(&target);
+    unaccepted.accept_capabilities.clear();
+    let preview = svc
+        .preview_marketplace_install(&admin, unaccepted)
+        .await
+        .unwrap();
+    assert!(!preview.ready);
+    assert_eq!(preview.missing_capabilities, vec!["metadata"]);
+    assert!(preview
+        .blockers
+        .contains(&MarketplaceInstallBlocker::DependencyUnavailable));
+    assert_eq!(preview.dependencies.len(), 2);
+    assert!(preview
+        .dependencies
+        .iter()
+        .all(|row| row.state == MarketplaceDependencyState::NotInstalled));
+
+    let mut active = event(tenant, "leaf_active", 10, "active");
+    active.entitlement.app_id = leaf.payload.app.id.clone();
+    svc.apply_marketplace_event(active).await.unwrap();
+    svc.install_marketplace_package(&admin, install(&leaf))
+        .await
+        .unwrap();
+    svc.install_marketplace_package(&admin, install(&dependency))
+        .await
+        .unwrap();
+    let preview = svc
+        .preview_marketplace_install(&admin, install(&target))
+        .await
+        .unwrap();
+    assert!(preview.ready);
+
+    let mut revoked = event(tenant, "leaf_revoked", 20, "canceled");
+    revoked.entitlement.app_id = leaf.payload.app.id.clone();
+    svc.apply_marketplace_event(revoked).await.unwrap();
+    let preview = svc
+        .preview_marketplace_install(&admin, install(&target))
+        .await
+        .unwrap();
+    assert!(!preview.ready);
+    let leaf_check = preview
+        .dependencies
+        .iter()
+        .find(|row| row.app_id == leaf.payload.app.id)
+        .unwrap();
+    assert_eq!(
+        leaf_check.state,
+        MarketplaceDependencyState::EntitlementRequired
+    );
+    assert_eq!(
+        leaf_check.runtime_digest.as_deref(),
+        Some(leaf.digest.as_str())
+    );
+    assert!(matches!(
+        svc.install_marketplace_package(&admin, install(&target))
+            .await,
+        Err(EngineError::Conflict(_))
+    ));
 }
 async fn verify_billing(store: Arc<dyn DocumentStore>) {
     let package = package(&payload(1, true, None));

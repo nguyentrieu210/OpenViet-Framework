@@ -3,11 +3,41 @@ use crate::{
     auth::Principal,
     authz::Action,
     billing::{CheckoutInput, HostedSession},
-    marketplace::{BillingEvent, Entitlement, MarketplaceInstall},
+    marketplace::{
+        BillingEvent, Entitlement, MarketplaceDependencyCheck, MarketplaceDependencyState,
+        MarketplaceInstall, MarketplaceInstallBlocker, MarketplaceInstallPreview, VerifiedPackage,
+    },
     EngineError, InstallAppInput, InstalledAppRecord, Result,
 };
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
+
+fn digest(entry: &InstalledAppRecord) -> Option<&str> {
+    entry.settings["marketplace_digest"].as_str()
+}
+
+fn same_release(entry: &InstalledAppRecord, package: &VerifiedPackage) -> bool {
+    entry.installed_version == package.payload.app.version.to_string()
+        && digest(entry) == Some(package.digest.as_str())
+}
+
+pub(super) fn signed_release_state(
+    entry: Option<&InstalledAppRecord>,
+    package: &VerifiedPackage,
+    entitled: bool,
+) -> MarketplaceDependencyState {
+    use MarketplaceDependencyState as State;
+
+    match entry {
+        None => State::NotInstalled,
+        Some(entry) if !entry.enabled => State::Disabled,
+        Some(entry) if !same_release(entry, package) => State::ReleaseMismatch,
+        Some(_) if package.payload.requires_subscription && !entitled => State::EntitlementRequired,
+        Some(_) => State::Ready,
+    }
+}
+
 impl DocumentService {
     pub async fn marketplace_status(&self, actor: &Principal) -> Result<Value> {
         self.authorizer.authorize(
@@ -37,6 +67,34 @@ impl DocumentService {
             None,
             Action::ManageSchema,
         )?;
+        self.reviewed_release(&input)?;
+        self.install_or_upgrade_app(actor,InstallAppInput{app_id:input.app_id,enabled:Some(true),settings:json!({"marketplace_digest":input.digest,"accepted_capabilities":input.accept_capabilities})}).await
+    }
+
+    pub async fn preview_marketplace_install(
+        &self,
+        actor: &Principal,
+        input: MarketplaceInstall,
+    ) -> Result<MarketplaceInstallPreview> {
+        self.authorizer.authorize(
+            actor,
+            actor.tenant_id(),
+            "_system",
+            "apps",
+            None,
+            Action::ManageSchema,
+        )?;
+        let package = self.reviewed_release(&input)?;
+        let accepted: BTreeSet<&str> = input
+            .accept_capabilities
+            .iter()
+            .map(String::as_str)
+            .collect();
+        self.assess_package_install(actor.tenant_id(), package, &accepted)
+            .await
+    }
+
+    fn reviewed_release(&self, input: &MarketplaceInstall) -> Result<&VerifiedPackage> {
         let package = self
             .marketplace
             .current(&input.app_id)
@@ -46,8 +104,9 @@ impl DocumentService {
                 "package version or digest changed; review again".into(),
             ));
         }
-        self.install_or_upgrade_app(actor,InstallAppInput{app_id:input.app_id,enabled:Some(true),settings:json!({"marketplace_digest":input.digest,"accepted_capabilities":input.accept_capabilities})}).await
+        Ok(package)
     }
+
     pub(super) async fn authorize_package_install(
         &self,
         actor: &Principal,
@@ -57,53 +116,6 @@ impl DocumentService {
         let Some(package) = self.marketplace.current(app) else {
             return Ok(());
         };
-        if self
-            .store
-            .list_installed_apps(actor.tenant_id())
-            .await?
-            .iter()
-            .any(|entry| {
-                entry.app_id == app
-                    && entry
-                        .installed_version
-                        .parse::<u32>()
-                        .is_ok_and(|version| version > package.payload.app.version)
-            })
-        {
-            return Err(EngineError::Conflict(
-                "installed package cannot be downgraded".into(),
-            ));
-        }
-        if let Some(installed) = self
-            .store
-            .list_installed_apps(actor.tenant_id())
-            .await?
-            .into_iter()
-            .find(|entry| entry.app_id == app)
-        {
-            if installed.installed_version == package.payload.app.version.to_string()
-                && installed.settings["marketplace_digest"].as_str()
-                    != Some(package.digest.as_str())
-            {
-                return Err(EngineError::Conflict(
-                    "an installed package version is immutable; publish a higher compatible version"
-                        .into(),
-                ));
-            }
-            if installed.installed_version != package.payload.app.version.to_string()
-                && !self.marketplace.packages.get(app).is_some_and(|versions| {
-                    versions.iter().any(|previous| {
-                        previous.payload.app.version.to_string() == installed.installed_version
-                            && installed.settings["marketplace_digest"].as_str()
-                                == Some(previous.digest.as_str())
-                    })
-                })
-            {
-                return Err(EngineError::Conflict(
-                    "the installed release must be retained in the verified upgrade chain".into(),
-                ));
-            }
-        }
         if settings["marketplace_digest"].as_str() != Some(package.digest.as_str()) {
             return Err(EngineError::Conflict(
                 "review and accept the signed package before installation".into(),
@@ -114,32 +126,168 @@ impl DocumentService {
             .ok_or_else(|| {
                 EngineError::BadRequest("explicit package capability acceptance required".into())
             })?;
-        if package
+        let accepted = accepted.iter().filter_map(Value::as_str).collect();
+        let report = self
+            .assess_package_install(actor.tenant_id(), package, &accepted)
+            .await?;
+        use MarketplaceInstallBlocker as Blocker;
+        match report.blockers.first() {
+            None => Ok(()),
+            Some(Blocker::RuntimeUnavailable) => Err(EngineError::Conflict(
+                "verified package runtime is unavailable".into(),
+            )),
+            Some(Blocker::Downgrade) => Err(EngineError::Conflict(
+                "installed package cannot be downgraded".into(),
+            )),
+            Some(Blocker::InstalledReleaseUnverified) => Err(EngineError::Conflict(
+                "installed package version and digest must match the verified upgrade chain".into(),
+            )),
+            Some(Blocker::MissingCapabilities | Blocker::EntitlementRequired) => {
+                Err(EngineError::Denied)
+            }
+            Some(Blocker::DependencyUnavailable) => {
+                let blocked: Vec<_> = report
+                    .dependencies
+                    .iter()
+                    .filter(|dependency| dependency.state != MarketplaceDependencyState::Ready)
+                    .map(|dependency| dependency.app_id.as_str())
+                    .collect();
+                Err(EngineError::Conflict(format!(
+                    "required dependencies are unavailable: {}",
+                    blocked.join(", ")
+                )))
+            }
+        }
+    }
+
+    async fn assess_package_install(
+        &self,
+        tenant: Uuid,
+        target: &VerifiedPackage,
+        accepted: &BTreeSet<&str>,
+    ) -> Result<MarketplaceInstallPreview> {
+        use MarketplaceInstallBlocker as Blocker;
+
+        let app_id = &target.payload.app.id;
+        let installed: BTreeMap<_, _> = self
+            .store
+            .list_installed_apps(tenant)
+            .await?
+            .into_iter()
+            .map(|entry| (entry.app_id.clone(), entry))
+            .collect();
+        let entitled: BTreeSet<_> = self
+            .store
+            .marketplace_entitlements(tenant)
+            .await?
+            .into_iter()
+            .filter(Entitlement::active)
+            .map(|row| row.app_id)
+            .collect();
+        let manifests: BTreeMap<_, _> = self
+            .registry
+            .applications()
+            .into_iter()
+            .map(|app| (app.id.clone(), app))
+            .collect();
+        let installed_target = installed.get(app_id);
+        let mut blockers = Vec::new();
+        if manifests
+            .get(app_id)
+            .is_none_or(|app| app.version != target.payload.app.version)
+        {
+            blockers.push(Blocker::RuntimeUnavailable);
+        }
+        let mut verified_chain = vec![target.payload.app.version];
+        if let Some(entry) = installed_target {
+            if entry
+                .installed_version
+                .parse::<u32>()
+                .is_ok_and(|v| v > target.payload.app.version)
+            {
+                blockers.push(Blocker::Downgrade);
+                verified_chain.clear();
+            } else if let Some(chain) = self.marketplace.packages.get(app_id).and_then(|versions| {
+                versions
+                    .iter()
+                    .position(|package| same_release(entry, package))
+                    .map(|start| &versions[start..])
+            }) {
+                verified_chain = chain
+                    .iter()
+                    .map(|package| package.payload.app.version)
+                    .collect();
+            } else {
+                blockers.push(Blocker::InstalledReleaseUnverified);
+                verified_chain.clear();
+            }
+        }
+        let missing_capabilities: Vec<_> = target
             .payload
             .capabilities
             .iter()
-            .any(|cap| !accepted.iter().any(|v| v.as_str() == Some(cap)))
-        {
-            return Err(EngineError::Denied);
+            .filter(|capability| !accepted.contains(capability.as_str()))
+            .cloned()
+            .collect();
+        if !missing_capabilities.is_empty() {
+            blockers.push(Blocker::MissingCapabilities);
         }
-        if package.payload.requires_subscription
-            && !self
-                .package_entitlement_active(actor.tenant_id(), app)
-                .await?
-        {
-            return Err(EngineError::Denied);
+        let entitlement_active = entitled.contains(app_id);
+        if target.payload.requires_subscription && !entitlement_active {
+            blockers.push(Blocker::EntitlementRequired);
         }
-        for dependency in &package.payload.app.dependencies {
-            if !self
-                .application_is_enabled(actor.tenant_id(), dependency)
-                .await?
-            {
-                return Err(EngineError::Conflict(format!(
-                    "install dependency {dependency} first"
-                )));
+
+        let mut pending = VecDeque::from_iter(target.payload.app.dependencies.iter().cloned());
+        let mut visited = BTreeSet::new();
+        let mut dependencies = Vec::new();
+        while let Some(id) = pending.pop_front() {
+            if !visited.insert(id.clone()) {
+                continue;
             }
+            let record = installed.get(&id);
+            let manifest = manifests.get(&id);
+            let package = self.marketplace.current(&id);
+            if let Some(manifest) = manifest {
+                pending.extend(manifest.dependencies.iter().cloned());
+            }
+            use MarketplaceDependencyState as State;
+            let state = match (manifest, package) {
+                (Some(app), Some(package)) if app.version == package.payload.app.version => {
+                    signed_release_state(record, package, entitled.contains(&id))
+                }
+                (Some(_), None) if record.is_none_or(|entry| entry.enabled) => State::Ready,
+                (Some(_), None) => State::Disabled,
+                _ => State::Unavailable,
+            };
+            dependencies.push(MarketplaceDependencyCheck {
+                app_id: id,
+                installed_version: record.map(|entry| entry.installed_version.clone()),
+                installed_digest: record.and_then(digest).map(str::to_owned),
+                runtime_version: manifest.map(|app| app.version),
+                runtime_digest: package.map(|package| package.digest.clone()),
+                state,
+            });
         }
-        Ok(())
+        if dependencies
+            .iter()
+            .any(|dependency| dependency.state != MarketplaceDependencyState::Ready)
+        {
+            blockers.push(Blocker::DependencyUnavailable);
+        }
+        Ok(MarketplaceInstallPreview {
+            app_id: app_id.clone(),
+            installed_version: installed_target.map(|entry| entry.installed_version.clone()),
+            installed_digest: installed_target.and_then(digest).map(str::to_owned),
+            target_version: target.payload.app.version,
+            target_digest: target.digest.clone(),
+            verified_chain,
+            missing_capabilities,
+            entitlement_required: target.payload.requires_subscription,
+            entitlement_active,
+            dependencies,
+            ready: blockers.is_empty(),
+            blockers,
+        })
     }
     pub(super) async fn package_entitlement_active(&self, tenant: Uuid, app: &str) -> Result<bool> {
         Ok(self

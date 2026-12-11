@@ -8,7 +8,10 @@ use axum::{
 };
 use ovf_engine::{
     billing::{CheckoutInput, HostedSession, StripeBilling},
-    marketplace::{CatalogItem, MarketplaceCatalog, MarketplaceInstall, TrustedPublisher},
+    marketplace::{
+        CatalogItem, MarketplaceCatalog, MarketplaceInstall, MarketplaceInstallPreview,
+        TrustedPublisher,
+    },
     InstalledAppRecord,
 };
 use serde::Deserialize;
@@ -126,6 +129,20 @@ pub(crate) async fn install(
             .install_marketplace_package(&actor, input)
             .await?,
     ))
+}
+
+pub(crate) async fn preview_install(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<MarketplaceInstall>,
+) -> Result<impl IntoResponse, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let report: MarketplaceInstallPreview = runtime
+        .service
+        .preview_marketplace_install(&actor, input)
+        .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(report)))
 }
 pub(crate) async fn checkout(
     State(state): State<AppState>,

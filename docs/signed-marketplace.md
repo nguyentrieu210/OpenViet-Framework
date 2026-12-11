@@ -16,9 +16,11 @@ A server restart verifies provisioned signatures, dependency order and plugin co
 
 Signed applications are unavailable to a tenant until an administrator installs the current version/digest and accepts capabilities. The installer uses authoritative tenant-admin checks, validates dependencies and, for paid packages, checks a current entitlement. The older application installer applies the same package checks, so it is not a bypass.
 
+Marketplace administrators can use **Kiểm tra điều kiện cài đặt** to review a tenant's current installation alongside the exact target version and SHA-256. `POST /api/marketplace/install/preview` accepts the same JSON as installation (`app_id`, `version`, `digest`, `accept_capabilities`) and reports the verified upgrade chain, missing capability consent, entitlement and status of each direct or indirect dependency. The preview performs no installation, billing, permission or business-data writes. Installation evaluates these gates again using current server-side state.
+
 Provisioning a new package version does not silently activate it for existing tenants. Their prior version remains recorded and data remains stored; they must review and install the new verified version before application operations become available. A release chain retains preceding package files and references the preceding digest. Changing publisher identity, removing DocTypes/fields, changing field types or key relationships, narrowing select values and introducing required fields without defaults are rejected. Existing workflow contracts remain unchanged in this safe update format. Tenant versions cannot be downgraded. An already-installed version is immutable: replacing its payload/digest under the same version is rejected even if the new bytes carry a trusted signature. Publish a higher compatible version retaining the preceding signed release.
 
-Disabling/uninstalling creates an inactive installation record and preserves documents. Reactivation and compatible upgrades retain stored record identifiers and data. Public package downloads do not carry tenant data, credentials or install authority.
+Disabling/uninstalling retains the installed release pin on an inactive record and preserves documents. Reactivation and compatible upgrades retain stored record identifiers and data. Public package downloads do not carry tenant data, credentials or install authority.
 
 ## Optional Stripe configuration
 
