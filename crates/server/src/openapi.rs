@@ -145,8 +145,39 @@ fn add_schema_and_rbac_paths(paths: &mut Map<String, Value>) {
     paths.insert(
         "/api/custom-doctypes/{name}".into(),
         json!({
-            "put": op("Update custom DocType schema with backward-compatibility checks (Admin only)", true, "200", "Updated"),
-            "delete": op("Delete unused custom DocType (Admin only, 409 if documents exist)", true, "204", "Deleted")
+            "parameters": [
+                { "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }
+            ],
+            "put": {
+                "summary": "Publish a compatible revision of a custom DocType",
+                "security": [{ "bearerAuth": [] }],
+                "requestBody": {
+                    "required": true,
+                    "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["doctype"], "properties": {
+                            "doctype": { "type": "object", "required": ["version"], "description": "Complete DocType. The legacy revision is doctype.version." },
+                            "expected_version": { "type": "integer", "minimum": 1, "description": "Revision originally read by the editor. Defaults to doctype.version for existing clients." },
+                            "change_note": { "type": "string", "maxLength": 500 }
+                        }
+                    } } }
+                },
+                "responses": {
+                    "200": { "description": "Published" },
+                    "409": { "description": "Stale revision or incompatible change" }
+                }
+            },
+            "delete": {
+                "summary": "Delete an unused, unreferenced custom DocType",
+                "security": [{ "bearerAuth": [] }],
+                "parameters": [{
+                    "name": "expected_version", "in": "query", "required": true,
+                    "schema": { "type": "integer", "minimum": 1 }
+                }],
+                "responses": {
+                    "204": { "description": "Deleted" },
+                    "409": { "description": "Stale revision, existing documents or field references" }
+                }
+            }
         }),
     );
     paths.insert(

@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Button, Tag } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
 import type {
+  RegisteredDocType,
   WorkflowSpec,
   WorkflowStateSpec,
   WorkflowTransitionSpec,
@@ -84,6 +85,7 @@ export function WorkflowDesignerPanel() {
     [metadata],
   );
   const [key, setKey] = useState("");
+  const [baseDoc, setBaseDoc] = useState<RegisteredDocType | null>(null);
   const [workflow, setWorkflow] = useState<WorkflowSpec>({
     version: 1,
     states: [],
@@ -102,6 +104,7 @@ export function WorkflowDesignerPanel() {
   );
   useEffect(() => {
     if (!doc) return;
+    setBaseDoc(doc);
     setWorkflow(
       structuredClone(
         doc.workflow ?? { version: 1, states: [], transitions: [] },
@@ -211,14 +214,15 @@ export function WorkflowDesignerPanel() {
       );
   }
   async function save() {
-    if (!editable || !doc) return;
+    if (!editable || !doc || !baseDoc || baseDoc.name !== doc.name || baseDoc.app !== doc.app)
+      return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
       validate();
-      const { app: _app, ...metadataDoc } = doc;
-      const next = { ...workflow, version: (doc.workflow?.version ?? 0) + 1 };
+      const { app: _app, ...metadataDoc } = baseDoc;
+      const next = { ...workflow, version: (baseDoc.workflow?.version ?? 0) + 1 };
       if (next.routing_rules?.length) delete next.routing_rule;
       else delete next.routing_rules;
       const saved = await responseJson<{ version: number }>(
@@ -229,10 +233,11 @@ export function WorkflowDesignerPanel() {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
+            expected_version: baseDoc.version,
             doctype: {
               ...metadataDoc,
               is_submittable:
-                doc.is_submittable ||
+                baseDoc.is_submittable ||
                 next.states.some((s) => s.doc_status === "submitted"),
               workflow: next,
             },

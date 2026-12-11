@@ -8,7 +8,6 @@ use ovf_core::{
     CUSTOM_APP_ID,
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 /// P0-06: Fill missing fields with their schema default so legacy documents remain readable/editable
 /// after non-breaking schema evolutions.
@@ -23,40 +22,6 @@ pub(super) fn apply_schema_defaults(doc: &DocType, data: &mut Value) {
             }
         }
     }
-}
-
-/// P0-06: Prevent breaking schema mutations when documents already exist for a custom DocType.
-pub(super) fn enforce_schema_compatibility(old: &DocType, new: &DocType) -> Result<()> {
-    let old_map: BTreeMap<&str, &ovf_core::Field> =
-        old.fields.iter().map(|f| (f.name.as_str(), f)).collect();
-    let new_map: BTreeMap<&str, &ovf_core::Field> =
-        new.fields.iter().map(|f| (f.name.as_str(), f)).collect();
-
-    for (&name, &old_f) in &old_map {
-        let Some(&new_f) = new_map.get(name) else {
-            return Err(EngineError::Conflict(format!(
-                "cannot remove field '{name}' while documents exist"
-            )));
-        };
-        if new_f.field_type != old_f.field_type {
-            return Err(EngineError::Conflict(format!(
-                "cannot change field_type of '{name}' while documents exist"
-            )));
-        }
-        if !old_f.required && new_f.required && new_f.default.is_none() {
-            return Err(EngineError::Conflict(format!(
-                "making field '{name}' required requires a default value while documents exist"
-            )));
-        }
-    }
-    for (&name, &new_f) in &new_map {
-        if !old_map.contains_key(name) && new_f.required && new_f.default.is_none() {
-            return Err(EngineError::Conflict(format!(
-                "adding required field '{name}' requires a default value while documents exist"
-            )));
-        }
-    }
-    Ok(())
 }
 
 impl DocumentService {
@@ -92,20 +57,9 @@ impl DocumentService {
             None,
             Action::ManageSchema,
         )?;
-        let mut existing = self.store.list_custom_doctypes(actor.tenant_id()).await?;
-        if existing.iter().any(|d| d.name == doc.name) {
-            return Err(EngineError::Conflict(format!(
-                "custom DocType '{}' already exists",
-                doc.name
-            )));
-        }
-        existing.push(doc.clone());
-        self.registry
-            .with_custom_doctypes(existing)
-            .map_err(EngineError::BadRequest)?;
         let saved = self
             .store
-            .create_custom_doctype(actor.tenant_id(), doc, actor.user_id())
+            .create_custom_doctype(actor.tenant_id(), doc, actor.user_id(), &self.registry)
             .await?;
         Ok(RegisteredDocType {
             app: CUSTOM_APP_ID.into(),
@@ -118,6 +72,18 @@ impl DocumentService {
         actor: &Principal,
         name: &str,
         doc: DocType,
+        change_note: Option<String>,
+    ) -> Result<RegisteredDocType> {
+        let expected_version = doc.version;
+        self.update_custom_doctype_at(actor, name, doc, expected_version, change_note).await
+    }
+
+    pub async fn update_custom_doctype_at(
+        &self,
+        actor: &Principal,
+        name: &str,
+        doc: DocType,
+        expected_version: u32,
         change_note: Option<String>,
     ) -> Result<RegisteredDocType> {
         self.authorizer.authorize(
@@ -134,24 +100,9 @@ impl DocumentService {
                 name, doc.name
             )));
         }
-        let existing = self.store.list_custom_doctypes(actor.tenant_id()).await?;
-        let Some(old_doc) = existing.iter().find(|d| d.name == name).cloned() else {
-            return Err(EngineError::NotFound);
-        };
-        if self
-            .store
-            .has_documents(actor.tenant_id(), CUSTOM_APP_ID, name)
-            .await?
-        {
-            enforce_schema_compatibility(&old_doc, &doc)?;
+        if expected_version == 0 {
+            return Err(EngineError::BadRequest("expected_version must be positive".into()));
         }
-        let staged: Vec<DocType> = existing
-            .into_iter()
-            .map(|d| if d.name == name { doc.clone() } else { d })
-            .collect();
-        self.registry
-            .with_custom_doctypes(staged)
-            .map_err(EngineError::BadRequest)?;
         let note = change_note
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
@@ -164,7 +115,14 @@ impl DocumentService {
         }
         let saved = self
             .store
-            .update_custom_doctype(actor.tenant_id(), doc, actor.user_id(), note.as_deref())
+            .update_custom_doctype(
+                actor.tenant_id(),
+                doc,
+                expected_version,
+                actor.user_id(),
+                note.as_deref(),
+                &self.registry,
+            )
             .await?;
         Ok(RegisteredDocType {
             app: CUSTOM_APP_ID.into(),
@@ -172,7 +130,12 @@ impl DocumentService {
         })
     }
 
-    pub async fn delete_custom_doctype(&self, actor: &Principal, name: &str) -> Result<()> {
+    pub async fn delete_custom_doctype(
+        &self,
+        actor: &Principal,
+        name: &str,
+        expected_version: u32,
+    ) -> Result<()> {
         self.authorizer.authorize(
             actor,
             actor.tenant_id(),
@@ -181,8 +144,11 @@ impl DocumentService {
             None,
             Action::ManageSchema,
         )?;
+        if expected_version == 0 {
+            return Err(EngineError::BadRequest("expected_version must be positive".into()));
+        }
         self.store
-            .delete_custom_doctype(actor.tenant_id(), name)
+            .delete_custom_doctype(actor.tenant_id(), name, expected_version)
             .await
     }
 
@@ -227,7 +193,9 @@ impl DocumentService {
         let report = dry_run_frappe_import(&self.registry, &existing, input);
         if apply && report.dry_run_valid {
             self.store
-                .create_custom_doctype(actor.tenant_id(), report.doctype.clone(), actor.user_id())
+                .create_custom_doctype(
+                    actor.tenant_id(), report.doctype.clone(), actor.user_id(), &self.registry,
+                )
                 .await?;
         }
         Ok(report)

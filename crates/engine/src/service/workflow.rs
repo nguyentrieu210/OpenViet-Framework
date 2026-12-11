@@ -372,6 +372,7 @@ impl DocumentService {
                 notification,
                 app: registered.app,
                 doctype: registered.metadata.name,
+                doctype_version: registered.metadata.version,
                 id,
                 expected_version,
                 expected_workflow_state: current_wf,

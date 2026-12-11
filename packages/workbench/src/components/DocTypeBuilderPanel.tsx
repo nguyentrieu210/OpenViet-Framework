@@ -177,6 +177,7 @@ export function DocTypeBuilderPanel() {
             editing
               ? {
                   doctype: payload,
+                  expected_version: draft.version,
                   change_note: changeNote.trim() || undefined,
                 }
               : payload,
@@ -206,8 +207,9 @@ export function DocTypeBuilderPanel() {
     setBusy(true);
     setError("");
     try {
+      const query = new URLSearchParams({ expected_version: String(doc.version) });
       await responseJson(
-        await fetch("/api/custom-doctypes/" + encodeURIComponent(doc.name), {
+        await fetch("/api/custom-doctypes/" + encodeURIComponent(doc.name) + "?" + query, {
           method: "DELETE",
           headers: { Authorization: "Bearer " + authToken },
         }),

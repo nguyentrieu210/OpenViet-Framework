@@ -4,6 +4,7 @@ mod archives;
 mod data_operations;
 #[path = "memory_organizations.rs"]
 mod organizations;
+use super::schema;
 use super::{
     state_to_str, CreateAttachmentParams, CreateBackupSnapshotParams, CreateDocumentParams,
     CreateWebhookParams, DocumentStore, RecordDeliveryParams, TransitionDocumentParams,
@@ -19,7 +20,7 @@ use crate::model::{
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Utc};
-use ovf_core::{render_naming_series, DocType, DocumentState};
+use ovf_core::{render_naming_series, AppRegistry, DocType, DocumentState, CUSTOM_APP_ID};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::RwLock;
@@ -192,6 +193,25 @@ pub struct MemoryDocumentStore {
     state: RwLock<MemoryState>,
     archives: RwLock<archives::MemoryArchives>,
     blob_locks: tokio::sync::Mutex<BTreeMap<Uuid, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+}
+
+fn custom_catalog(state: &MemoryState, tenant_id: Uuid) -> Vec<DocType> {
+    state.custom_doctypes.iter().filter(|((tenant, _), _)| *tenant == tenant_id)
+        .map(|(_, doc)| doc.clone()).collect()
+}
+
+fn check_current_document_schema(
+    state: &MemoryState,
+    tenant_id: Uuid,
+    app: &str,
+    doctype: &str,
+    expected: u32,
+) -> Result<()> {
+    if app != CUSTOM_APP_ID {
+        return Ok(());
+    }
+    let version = state.custom_doctypes.get(&(tenant_id, doctype.into())).map(|doc| doc.version);
+    schema::require_current_schema(expected, version)
 }
 
 impl MemoryDocumentStore {
@@ -775,6 +795,7 @@ impl DocumentStore for MemoryDocumentStore {
 
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
+        check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
 
         if let Some(ref key) = params.idempotency_key {
             let idem_key = (
@@ -940,6 +961,7 @@ impl DocumentStore for MemoryDocumentStore {
 
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
+        check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
         let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
             return Err(EngineError::NotFound);
         };
@@ -1053,6 +1075,7 @@ impl DocumentStore for MemoryDocumentStore {
 
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
+        check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
         let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
             return Err(EngineError::NotFound);
         };
@@ -1146,6 +1169,7 @@ impl DocumentStore for MemoryDocumentStore {
         params: WorkflowTransitionParams,
     ) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
+        check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
         let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
             return Err(EngineError::NotFound);
         };
@@ -1294,12 +1318,7 @@ impl DocumentStore for MemoryDocumentStore {
 
     async fn list_custom_doctypes(&self, tenant_id: Uuid) -> Result<Vec<DocType>> {
         let guard = self.state.read().await;
-        Ok(guard
-            .custom_doctypes
-            .iter()
-            .filter(|((tid, _), _)| *tid == tenant_id)
-            .map(|(_, doc)| doc.clone())
-            .collect())
+        Ok(custom_catalog(&guard, tenant_id))
     }
 
     async fn create_custom_doctype(
@@ -1307,6 +1326,7 @@ impl DocumentStore for MemoryDocumentStore {
         tenant_id: Uuid,
         mut doc: DocType,
         actor_id: &str,
+        registry: &AppRegistry,
     ) -> Result<DocType> {
         let mut guard = self.state.write().await;
         let key = (tenant_id, doc.name.clone());
@@ -1321,7 +1341,11 @@ impl DocumentStore for MemoryDocumentStore {
             .get(&key)
             .and_then(|entries| entries.iter().map(|e| e.version).max())
             .unwrap_or(0);
-        doc.version = max_hist_ver + 1;
+        doc.version = max_hist_ver
+            .checked_add(1).ok_or_else(|| EngineError::Conflict("schema version exhausted".into()))?;
+        let mut definitions = custom_catalog(&guard, tenant_id);
+        definitions.push(doc.clone());
+        schema::validate_catalog(registry, definitions)?;
         guard.custom_doctypes.insert(key.clone(), doc.clone());
         guard
             .custom_doctype_history
@@ -1347,15 +1371,30 @@ impl DocumentStore for MemoryDocumentStore {
         &self,
         tenant_id: Uuid,
         mut doc: DocType,
+        expected_version: u32,
         actor_id: &str,
         change_note: Option<&str>,
+        registry: &AppRegistry,
     ) -> Result<DocType> {
         let mut guard = self.state.write().await;
         let key = (tenant_id, doc.name.clone());
-        let Some(existing) = guard.custom_doctypes.get(&key) else {
-            return Err(EngineError::NotFound);
-        };
-        doc.version = existing.version + 1;
+        let mut definitions = custom_catalog(&guard, tenant_id);
+        let position = definitions.iter().position(|definition| definition.name == doc.name)
+            .ok_or(EngineError::NotFound)?;
+        let current = &definitions[position];
+        schema::require_revision(expected_version, current.version)?;
+        let matching = guard.docs.values().filter(|record| {
+            record.tenant_id == tenant_id && record.app == CUSTOM_APP_ID && record.doctype == doc.name
+        });
+        let has_documents = matching.clone().next().is_some();
+        let active_states = matching.filter(|record| record.status != DocumentState::Cancelled)
+            .map(|record| (record.workflow_state.clone(), state_to_str(record.status).to_string()))
+            .collect();
+        schema::check_schema_update(&definitions, current, &mut doc, has_documents, &active_states)?;
+        doc.version = current.version.checked_add(1)
+            .ok_or_else(|| EngineError::Conflict("schema version exhausted".into()))?;
+        definitions[position] = doc.clone();
+        schema::validate_catalog(registry, definitions)?;
         guard.custom_doctypes.insert(key.clone(), doc.clone());
         guard
             .custom_doctype_history
@@ -1373,8 +1412,17 @@ impl DocumentStore for MemoryDocumentStore {
         Ok(doc)
     }
 
-    async fn delete_custom_doctype(&self, tenant_id: Uuid, name: &str) -> Result<()> {
+    async fn delete_custom_doctype(
+        &self,
+        tenant_id: Uuid,
+        name: &str,
+        expected_version: u32,
+    ) -> Result<()> {
         let mut guard = self.state.write().await;
+        let definitions = custom_catalog(&guard, tenant_id);
+        let current = definitions.iter().find(|doc| doc.name == name).ok_or(EngineError::NotFound)?;
+        schema::require_revision(expected_version, current.version)?;
+        schema::check_schema_delete(&definitions, name)?;
         let has_docs = guard
             .docs
             .values()

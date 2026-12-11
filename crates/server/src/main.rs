@@ -1061,6 +1061,21 @@ mod tests {
         let updated = json_body(res).await;
         assert_eq!(updated["version"], 2);
 
+        let stale = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri("/api/custom-doctypes/TempSchema")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(v2_req.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+
         let res = app
             .clone()
             .oneshot(
@@ -1074,11 +1089,35 @@ mod tests {
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(json_body(res).await.as_array().unwrap().len(), 2);
 
+        let unversioned_delete = app
+            .clone()
+            .oneshot(
+                Request::delete("/api/custom-doctypes/TempSchema")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unversioned_delete.status(), StatusCode::BAD_REQUEST);
+
+        let stale_delete = app
+            .clone()
+            .oneshot(
+                Request::delete("/api/custom-doctypes/TempSchema?expected_version=1")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stale_delete.status(), StatusCode::CONFLICT);
+
         let res = app
             .oneshot(
                 Request::builder()
                     .method(Method::DELETE)
-                    .uri("/api/custom-doctypes/TempSchema")
+                    .uri("/api/custom-doctypes/TempSchema?expected_version=2")
                     .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
                     .body(Body::empty())
                     .unwrap(),

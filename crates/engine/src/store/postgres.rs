@@ -6,6 +6,7 @@ mod data_operations;
 mod organizations;
 #[path = "postgres_queries.rs"]
 mod queries;
+use super::schema;
 use super::{
     parse_state, state_to_str, CreateAttachmentParams, CreateBackupSnapshotParams,
     CreateDocumentParams, CreateWebhookParams, DocumentStore, RecordDeliveryParams,
@@ -21,7 +22,7 @@ use crate::model::{
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, Utc};
-use ovf_core::{render_naming_series, DocType, DocumentState};
+use ovf_core::{render_naming_series, AppRegistry, DocType, DocumentState, CUSTOM_APP_ID};
 use serde_json::{json, Value};
 use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Transaction};
 use std::collections::BTreeSet;
@@ -382,6 +383,59 @@ impl PgDocumentStore {
             .execute(&mut *tx)
             .await?;
         Ok(tx)
+    }
+
+    async fn lock_schema_catalog(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        publishing: bool,
+    ) -> Result<()> {
+        let query = if publishing {
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))"
+        } else {
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))"
+        };
+        sqlx::query(query)
+            .bind(format!("ovf-schema:{tenant_id}"))
+            .execute(&mut **tx)
+            .await?;
+        Ok(())
+    }
+
+    async fn current_document_schema(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        expected: u32,
+    ) -> Result<()> {
+        if app != CUSTOM_APP_ID {
+            return Ok(());
+        }
+        Self::lock_schema_catalog(tx, tenant_id, false).await?;
+        let version: Option<i32> = sqlx::query_scalar(
+            "SELECT version FROM ovf.custom_doctype WHERE tenant_id=$1 AND name=$2",
+        )
+        .bind(tenant_id)
+        .bind(doctype)
+        .fetch_optional(&mut **tx)
+        .await?;
+        schema::require_current_schema(expected, version.and_then(|version| u32::try_from(version).ok()))
+    }
+
+    async fn read_custom_catalog(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+    ) -> Result<Vec<DocType>> {
+        let definitions: Vec<Value> = sqlx::query_scalar(
+            "SELECT definition FROM ovf.custom_doctype WHERE tenant_id=$1 ORDER BY name",
+        )
+        .bind(tenant_id)
+        .fetch_all(&mut **tx)
+        .await?;
+        definitions.into_iter().map(|definition| {
+            serde_json::from_value(definition).map_err(|error| EngineError::Internal(error.to_string()))
+        }).collect()
     }
 
     async fn allocate_doc_no(
@@ -819,6 +873,9 @@ impl DocumentStore for PgDocumentStore {
 
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
+        Self::current_document_schema(
+            &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
+        ).await?;
 
         if let Some(ref key) = params.idempotency_key {
             let sql = format!(
@@ -950,6 +1007,9 @@ impl DocumentStore for PgDocumentStore {
 
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
+        Self::current_document_schema(
+            &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
+        ).await?;
         let current = Self::fetch_doc(
             &mut tx,
             params.tenant_id,
@@ -1033,6 +1093,9 @@ impl DocumentStore for PgDocumentStore {
 
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
+        Self::current_document_schema(
+            &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
+        ).await?;
         let current = Self::fetch_doc(
             &mut tx,
             params.tenant_id,
@@ -1113,6 +1176,9 @@ impl DocumentStore for PgDocumentStore {
         params: WorkflowTransitionParams,
     ) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
+        Self::current_document_schema(
+            &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
+        ).await?;
         let current = Self::fetch_doc(
             &mut tx,
             params.tenant_id,
@@ -1255,22 +1321,8 @@ impl DocumentStore for PgDocumentStore {
 
     async fn list_custom_doctypes(&self, tenant_id: Uuid) -> Result<Vec<DocType>> {
         let mut tx = self.scoped(tenant_id).await?;
-        let raw_defs: Vec<Value> = sqlx::query_scalar(
-            "SELECT definition
-             FROM ovf.custom_doctype
-             WHERE tenant_id=$1
-             ORDER BY name ASC",
-        )
-        .bind(tenant_id)
-        .fetch_all(&mut *tx)
-        .await?;
+        let docs = Self::read_custom_catalog(&mut tx, tenant_id).await?;
         tx.commit().await?;
-        let mut docs = Vec::with_capacity(raw_defs.len());
-        for def in raw_defs {
-            let parsed: DocType =
-                serde_json::from_value(def).map_err(|e| EngineError::Internal(e.to_string()))?;
-            docs.push(parsed);
-        }
         Ok(docs)
     }
 
@@ -1279,8 +1331,14 @@ impl DocumentStore for PgDocumentStore {
         tenant_id: Uuid,
         mut doc: DocType,
         actor_id: &str,
+        registry: &AppRegistry,
     ) -> Result<DocType> {
         let mut tx = self.scoped(tenant_id).await?;
+        Self::lock_schema_catalog(&mut tx, tenant_id, true).await?;
+        let mut definitions = Self::read_custom_catalog(&mut tx, tenant_id).await?;
+        if definitions.iter().any(|definition| definition.name == doc.name) {
+            return Err(EngineError::Conflict(format!("custom DocType '{}' already exists", doc.name)));
+        }
         let max_hist_ver: i32 = sqlx::query_scalar(
             "SELECT COALESCE(MAX(version), 0)
              FROM ovf.custom_doctype_history
@@ -1295,6 +1353,8 @@ impl DocumentStore for PgDocumentStore {
             .ok_or_else(|| EngineError::Internal("schema version overflow".into()))?;
         doc.version = u32::try_from(version)
             .map_err(|_| EngineError::BadRequest("DocType version out of range".into()))?;
+        definitions.push(doc.clone());
+        schema::validate_catalog(registry, definitions)?;
         let definition =
             serde_json::to_value(&doc).map_err(|e| EngineError::Internal(e.to_string()))?;
         let res = sqlx::query(
@@ -1339,25 +1399,38 @@ impl DocumentStore for PgDocumentStore {
         &self,
         tenant_id: Uuid,
         mut doc: DocType,
+        expected_version: u32,
         actor_id: &str,
         change_note: Option<&str>,
+        registry: &AppRegistry,
     ) -> Result<DocType> {
         let mut tx = self.scoped(tenant_id).await?;
-        let current_ver: Option<i32> = sqlx::query_scalar(
-            "SELECT version FROM ovf.custom_doctype WHERE tenant_id=$1 AND name=$2 FOR UPDATE",
+        Self::lock_schema_catalog(&mut tx, tenant_id, true).await?;
+        let mut definitions = Self::read_custom_catalog(&mut tx, tenant_id).await?;
+        let position = definitions.iter().position(|old| old.name == doc.name)
+            .ok_or(EngineError::NotFound)?;
+        let previous = &definitions[position];
+        schema::require_revision(expected_version, previous.version)?;
+        let cur = i32::try_from(previous.version)
+            .map_err(|_| EngineError::Internal("invalid schema version".into()))?;
+        let states: Vec<(Option<String>, String)> = sqlx::query_as(
+            "SELECT DISTINCT workflow_state, status FROM ovf.document
+              WHERE tenant_id=$1 AND app='custom' AND doctype=$2",
         )
         .bind(tenant_id)
         .bind(&doc.name)
-        .fetch_optional(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
-        let Some(cur) = current_ver else {
-            return Err(EngineError::NotFound);
-        };
+        let has_documents = !states.is_empty();
+        let active_states = states.into_iter().filter(|(_, status)| status != "cancelled").collect();
+        schema::check_schema_update(&definitions, previous, &mut doc, has_documents, &active_states)?;
         let next_ver_i32 = cur
             .checked_add(1)
             .ok_or_else(|| EngineError::Internal("schema version overflow".into()))?;
         doc.version = u32::try_from(next_ver_i32)
             .map_err(|_| EngineError::Internal("invalid schema version".into()))?;
+        definitions[position] = doc.clone();
+        schema::validate_catalog(registry, definitions)?;
         let definition =
             serde_json::to_value(&doc).map_err(|e| EngineError::Internal(e.to_string()))?;
 
@@ -1390,8 +1463,18 @@ impl DocumentStore for PgDocumentStore {
         Ok(doc)
     }
 
-    async fn delete_custom_doctype(&self, tenant_id: Uuid, name: &str) -> Result<()> {
+    async fn delete_custom_doctype(
+        &self,
+        tenant_id: Uuid,
+        name: &str,
+        expected_version: u32,
+    ) -> Result<()> {
         let mut tx = self.scoped(tenant_id).await?;
+        Self::lock_schema_catalog(&mut tx, tenant_id, true).await?;
+        let definitions = Self::read_custom_catalog(&mut tx, tenant_id).await?;
+        let current = definitions.iter().find(|doc| doc.name == name).ok_or(EngineError::NotFound)?;
+        schema::require_revision(expected_version, current.version)?;
+        schema::check_schema_delete(&definitions, name)?;
         let has_docs: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM ovf.document WHERE tenant_id=$1 AND app='custom' AND doctype=$2)",
         )

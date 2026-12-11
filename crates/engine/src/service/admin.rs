@@ -489,28 +489,30 @@ impl DocumentService {
             })?
             .unwrap_or_default();
 
-        let existing_custom: BTreeSet<String> = self
+        let existing_custom: BTreeMap<String, u32> = self
             .store
             .list_custom_doctypes(tenant_id)
             .await?
             .into_iter()
-            .map(|d| d.name)
+            .map(|d| (d.name, d.version))
             .collect();
 
         let mut custom_restored = 0usize;
         for doc in custom_doctypes {
-            if existing_custom.contains(&doc.name) {
+            if let Some(&expected_version) = existing_custom.get(&doc.name) {
                 self.store
                     .update_custom_doctype(
                         tenant_id,
                         doc,
+                        expected_version,
                         actor.user_id(),
                         Some("restored from backup snapshot"),
+                        &self.registry,
                     )
                     .await?;
             } else {
                 self.store
-                    .create_custom_doctype(tenant_id, doc, actor.user_id())
+                    .create_custom_doctype(tenant_id, doc, actor.user_id(), &self.registry)
                     .await?;
             }
             custom_restored += 1;

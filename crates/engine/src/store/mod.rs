@@ -1,5 +1,6 @@
 mod memory;
 mod postgres;
+mod schema;
 
 pub use memory::MemoryDocumentStore;
 pub use postgres::PgDocumentStore;
@@ -13,7 +14,7 @@ use crate::model::{
     UpsertSavedReportInput, UpsertTenantUserInput, WebhookSubscription,
 };
 use async_trait::async_trait;
-use ovf_core::{DocType, DocumentState};
+use ovf_core::{AppRegistry, DocType, DocumentState};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use uuid::Uuid;
@@ -62,6 +63,7 @@ pub struct TransitionDocumentParams {
     pub tenant_id: Uuid,
     pub app: String,
     pub doctype: String,
+    pub doctype_version: u32,
     pub id: Uuid,
     pub expected_version: i64,
     pub target_state: DocumentState,
@@ -72,6 +74,7 @@ pub struct WorkflowTransitionParams {
     pub tenant_id: Uuid,
     pub app: String,
     pub doctype: String,
+    pub doctype_version: u32,
     pub id: Uuid,
     pub expected_version: i64,
     pub expected_workflow_state: String,
@@ -218,15 +221,23 @@ pub trait DocumentStore:
         tenant_id: Uuid,
         doc: DocType,
         actor_id: &str,
+        registry: &AppRegistry,
     ) -> Result<DocType>;
     async fn update_custom_doctype(
         &self,
         tenant_id: Uuid,
         doc: DocType,
+        expected_version: u32,
         actor_id: &str,
         change_note: Option<&str>,
+        registry: &AppRegistry,
     ) -> Result<DocType>;
-    async fn delete_custom_doctype(&self, tenant_id: Uuid, name: &str) -> Result<()>;
+    async fn delete_custom_doctype(
+        &self,
+        tenant_id: Uuid,
+        name: &str,
+        expected_version: u32,
+    ) -> Result<()>;
     async fn list_custom_doctype_history(
         &self,
         tenant_id: Uuid,

@@ -1,7 +1,10 @@
 //! Live PostgreSQL Row-Level Security integration test.
 //! Run with: `DATABASE_URL=postgres://ovf_app:...@127.0.0.1:5432/openviet_framework cargo test -p ovf-engine --test postgres_rls -- --ignored`
 use ovf_core::{AppManifest, AppRegistry, DocumentState};
-use ovf_engine::{CedarAuthorizer, DocumentService, EngineError, PgDocumentStore, Principal, Role};
+use ovf_engine::{
+    CedarAuthorizer, DocumentService, DocumentStore, EngineError, MemoryDocumentStore,
+    PgDocumentStore, Principal, Role,
+};
 use serde_json::json;
 use std::{env, sync::Arc};
 use uuid::Uuid;
@@ -45,6 +48,136 @@ fn build_test_registry() -> Arc<AppRegistry> {
     // Pass out-of-order to verify topological dependency resolution
     registry.register_all(vec![secondary, demo]).unwrap();
     Arc::new(registry)
+}
+
+#[tokio::test]
+async fn memory_schema_publication_checks_references_and_active_workflows() {
+    verify_schema_publication(Arc::new(MemoryDocumentStore::new())).await;
+}
+
+#[tokio::test]
+#[ignore = "requires live PostgreSQL DATABASE_URL with a NOBYPASSRLS role"]
+async fn live_postgres_schema_publication_checks_references_and_active_workflows() {
+    let url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+    let store = PgDocumentStore::connect(&url).await.unwrap();
+    store.migrate().await.unwrap();
+    verify_schema_publication(Arc::new(store)).await;
+}
+
+async fn verify_schema_publication(store: Arc<dyn DocumentStore>) {
+    let tenant = Uuid::new_v4();
+    let admin = Principal::from_verified(tenant, "schema-admin".into(), [Role::Admin]).unwrap();
+    let editor = Principal::from_verified(tenant, "document-owner".into(), [Role::Editor]).unwrap();
+    let service = DocumentService::new(
+        build_test_registry(),
+        Arc::new(CedarAuthorizer::new().unwrap()),
+        store,
+    );
+    let child = serde_json::from_value(json!({
+        "name": "SchemaLine", "label": "Line", "version": 1, "is_child": true,
+        "fields": [{"name": "title", "label": "Title", "field_type": "text"}]
+    })).unwrap();
+    let link = serde_json::from_value(json!({
+        "name": "SchemaTarget", "label": "Target", "version": 1,
+        "fields": [{"name": "title", "label": "Title", "field_type": "text"}]
+    })).unwrap();
+    let parent = serde_json::from_value(json!({
+        "name": "SchemaParent", "label": "Parent", "version": 1,
+        "fields": [
+            {"name": "lines", "label": "Lines", "field_type": "table", "child_doctype": "SchemaLine"},
+            {"name": "target", "label": "Target", "field_type": "link", "target_doctype": "custom.SchemaTarget"}
+        ]
+    })).unwrap();
+    service.create_custom_doctype(&admin, child).await.unwrap();
+    service.create_custom_doctype(&admin, link).await.unwrap();
+    service.create_custom_doctype(&admin, parent).await.unwrap();
+    for name in ["SchemaLine", "SchemaTarget"] {
+        assert!(matches!(
+            service.delete_custom_doctype(&admin, name, 1).await,
+            Err(EngineError::Conflict(_))
+        ));
+    }
+    service.delete_custom_doctype(&admin, "SchemaParent", 1).await.unwrap();
+    for name in ["SchemaLine", "SchemaTarget"] {
+        service.delete_custom_doctype(&admin, name, 1).await.unwrap();
+    }
+    let race_target = serde_json::from_value(json!({
+        "name": "SchemaRaceTarget", "label": "Race target", "version": 1,
+        "fields": [{"name": "title", "label": "Title", "field_type": "text"}]
+    })).unwrap();
+    let race_parent = serde_json::from_value(json!({
+        "name": "SchemaRaceParent", "label": "Race parent", "version": 1,
+        "fields": [{"name": "target", "label": "Target", "field_type": "link", "target_doctype": "SchemaRaceTarget"}]
+    })).unwrap();
+    service.create_custom_doctype(&admin, race_target).await.unwrap();
+    let (created, deleted) = tokio::join!(
+        service.create_custom_doctype(&admin, race_parent),
+        service.delete_custom_doctype(&admin, "SchemaRaceTarget", 1)
+    );
+    assert_ne!(created.is_ok(), deleted.is_ok());
+
+    let workflow: ovf_core::DocType = serde_json::from_value(json!({
+        "name": "SchemaReview", "label": "Review", "version": 1, "is_submittable": true,
+        "fields": [{"name": "title", "label": "Title", "field_type": "text", "required": true}],
+        "workflow": {
+            "version": 1,
+            "states": [
+                {"name": "draft", "label": "Draft", "doc_status": "draft", "is_initial": true},
+                {"name": "pending", "label": "Pending", "doc_status": "draft"},
+                {"name": "approved", "label": "Approved", "doc_status": "submitted", "is_terminal": true}
+            ],
+            "transitions": [
+                {"from_state": "draft", "to_state": "pending", "action": "request_review", "label": "Request review", "allowed_roles": ["editor"]},
+                {"from_state": "pending", "to_state": "approved", "action": "approve", "label": "Approve", "allowed_roles": ["admin"], "forbid_creator": true}
+            ]
+        }
+    })).unwrap();
+    let schema = service.create_custom_doctype(&admin, workflow).await.unwrap().metadata;
+    let draft = service.create(&editor, "custom", &schema.name, json!({"title": "Example"}), None)
+        .await.unwrap();
+    let pending = service.execute_workflow(
+        &editor, "custom", &schema.name, draft.id, draft.version, "request_review", None,
+    ).await.unwrap();
+    assert_eq!(pending.workflow_state.as_deref(), Some("pending"));
+
+    let mut blocked = schema.clone();
+    let rules = blocked.workflow.as_mut().unwrap();
+    rules.states[1].name = "new_pending".into();
+    rules.transitions[0].to_state = "new_pending".into();
+    rules.transitions[1].from_state = "new_pending".into();
+    assert!(matches!(
+        service.update_custom_doctype(&admin, &schema.name, blocked, None).await,
+        Err(EngineError::Conflict(_))
+    ));
+    let mut blocked = schema.clone();
+    blocked.workflow.as_mut().unwrap().transitions[1].forbid_creator = false;
+    assert!(matches!(
+        service.update_custom_doctype(&admin, &schema.name, blocked, None).await,
+        Err(EngineError::Conflict(_))
+    ));
+    let mut changed = schema.clone();
+    changed.workflow.as_mut().unwrap().states[1].label = "Awaiting review".into();
+    let mut concurrent = schema.clone();
+    concurrent.label = "Concurrent edit".into();
+    let (first, second) = tokio::join!(
+        service.update_custom_doctype(&admin, &schema.name, changed.clone(), None),
+        service.update_custom_doctype(&admin, &schema.name, concurrent, None)
+    );
+    let (updated, conflict) = match (first, second) {
+        (Ok(updated), Err(conflict)) | (Err(conflict), Ok(updated)) => (updated, conflict),
+        _ => panic!("one schema publication must succeed and the other conflict"),
+    };
+    assert!(matches!(conflict, EngineError::Conflict(_)));
+    assert_eq!(updated.metadata.version, 2);
+    assert!(matches!(
+        service.update_custom_doctype(&admin, &schema.name, changed, None).await,
+        Err(EngineError::Conflict(_))
+    ));
+    assert_eq!(service.list_custom_doctype_history(&admin, &schema.name).await.unwrap().len(), 2);
+    let approved = service.execute_workflow(
+        &admin, "custom", &schema.name, pending.id, pending.version, "approve", None,
+    ).await.unwrap();
+    assert_eq!(approved.status, DocumentState::Submitted);
 }
 
 #[tokio::test]
@@ -346,7 +479,7 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .is_empty());
     assert!(matches!(
         service_with_mock
-            .delete_custom_doctype(&admin_a, "SupportTicket")
+            .delete_custom_doctype(&admin_a, "SupportTicket", 2)
             .await,
         Err(EngineError::Conflict(_))
     ));
@@ -384,7 +517,7 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .await
         .unwrap();
     service_with_mock
-        .delete_custom_doctype(&admin_a, "UnusedSchema")
+        .delete_custom_doctype(&admin_a, "UnusedSchema", 1)
         .await
         .unwrap();
     // Verify viewer_a can still read SupportTicket with field-level policy active

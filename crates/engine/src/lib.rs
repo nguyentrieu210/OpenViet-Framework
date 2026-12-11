@@ -728,7 +728,7 @@ mod tests {
 
         // Delete blocked with 409 Conflict because a record exists
         assert!(matches!(
-            service.delete_custom_doctype(&admin, "AssetItem").await,
+            service.delete_custom_doctype(&admin, "AssetItem", 2).await,
             Err(EngineError::Conflict(_))
         ));
 
@@ -826,7 +826,7 @@ mod tests {
             .await
             .unwrap();
         service
-            .delete_custom_doctype(&admin, "TempNote")
+            .delete_custom_doctype(&admin, "TempNote", 1)
             .await
             .unwrap();
     }
@@ -1105,11 +1105,15 @@ mod tests {
             .unwrap();
         assert_eq!(v1.metadata.version, 1);
         service
-            .delete_custom_doctype(&admin, "Ephemeral")
+            .delete_custom_doctype(&admin, "Ephemeral", v1.metadata.version)
             .await
             .unwrap();
         let v2 = service.create_custom_doctype(&admin, ephem).await.unwrap();
         assert_eq!(v2.metadata.version, 2);
+        assert!(matches!(
+            service.delete_custom_doctype(&admin, "Ephemeral", v1.metadata.version).await,
+            Err(EngineError::Conflict(_))
+        ));
         let hist = service
             .list_custom_doctype_history(&admin, "Ephemeral")
             .await

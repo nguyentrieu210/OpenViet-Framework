@@ -371,6 +371,8 @@ async fn create_custom_doctype(
 #[derive(Debug, Deserialize)]
 struct UpdateCustomDocTypeRequest {
     doctype: DocType,
+    #[serde(default)]
+    expected_version: Option<u32>,
     change_note: Option<String>,
 }
 
@@ -382,21 +384,31 @@ async fn update_custom_doctype(
 ) -> Result<Json<RegisteredDocType>, ApiError> {
     let runtime = require_runtime(&state)?;
     let actor = authenticate(runtime, &headers).await?;
+    let expected_version = body.expected_version.unwrap_or(body.doctype.version);
     let updated = runtime
         .service
-        .update_custom_doctype(&actor, &name, body.doctype, body.change_note)
+        .update_custom_doctype_at(&actor, &name, body.doctype, expected_version, body.change_note)
         .await?;
     Ok(Json(updated))
+}
+
+#[derive(Debug, Deserialize)]
+struct DeleteCustomDocTypeQuery {
+    expected_version: u32,
 }
 
 async fn delete_custom_doctype(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(name): Path<String>,
+    Query(query): Query<DeleteCustomDocTypeQuery>,
 ) -> Result<StatusCode, ApiError> {
     let runtime = require_runtime(&state)?;
     let actor = authenticate(runtime, &headers).await?;
-    runtime.service.delete_custom_doctype(&actor, &name).await?;
+    runtime
+        .service
+        .delete_custom_doctype(&actor, &name, query.expected_version)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

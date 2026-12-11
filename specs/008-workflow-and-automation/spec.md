@@ -14,6 +14,9 @@ OpenVietFramework supports metadata-declared document workflows with server-enfo
 
 ## Runtime execution invariants
 
+- Publishing a custom workflow uses the DocType revision precondition from SPEC 003. An active document's named state must remain valid for its stored lifecycle status, with its initial and terminal flags and existing outgoing action authority preserved. Renaming a state with active documents, removing it, changing an outgoing action's target or weakening its guards requires those affected documents to finish or an explicit migration. Display labels and unrelated transitions can evolve.
+- Adding a workflow to a DocType with active records that have no workflow state requires a separate migration. A schema-only edit retains the workflow version. A publication that changes workflow metadata advances its version server-side.
+
 - Documents whose `DocType` declares a workflow start in the initial workflow state on `create`.
 - Direct `update` is permitted only while `status == draft` and `workflow_state` equals the initial state; documents pending approval cannot be silently mutated while under review.
 - Every transition executes through `POST /api/docs/{app}/{doctype}/{id}/workflow` with `action`, `expected_version`, and optional `comment`:
