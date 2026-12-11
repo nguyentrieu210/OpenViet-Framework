@@ -115,6 +115,7 @@ Pin SHA của từng repo và digest ảnh khi chạy staging. Sử dụng dữ 
 
 ## Tài liệu đối chiếu
 
+- Hợp đồng cho giai đoạn dùng IdP thật, đồng bộ sự kiện và nhiều phiên bản ứng dụng. [Đồng bộ nghiệp vụ và nâng cấp ứng dụng theo tenant](ecosystem-events-and-upgrades.md)
 - Frappe lưu phần tùy biến DocType theo từng site ở lớp metadata và cho phép xuất cấu hình để phân phối cùng app. [Customizing DocTypes](https://docs.frappe.io/framework/user/en/basics/doctypes/customize)
 - Frappe định nghĩa quyền in, báo cáo, nhập và xuất độc lập trên từng DocType, đồng thời lọc khối Workspace theo quyền đọc. [Users and Permissions](https://docs.frappe.io/framework/user/en/basics/users-and-permissions), [Workspaces](https://docs.frappe.io/framework/user/en/desk/navigation/workspace)
 - `bench migrate` cập nhật schema, chạy patches và đồng bộ fixtures, thành phần giao diện và phiên bản app. [Bench migrate](https://docs.frappe.io/framework/user/en/bench/reference/migrate)
