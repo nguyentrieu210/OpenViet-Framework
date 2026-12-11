@@ -78,6 +78,7 @@ export interface WorkflowTransitionSpec {
   enforce_required_role: boolean;
   require_comment: boolean;
   conditions?: FieldCondition[];
+  after_actions?: "notify_creator"[];
 }
 
 export interface WorkflowSpec {

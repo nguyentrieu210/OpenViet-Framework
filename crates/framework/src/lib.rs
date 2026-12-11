@@ -12,7 +12,9 @@ pub use frappe::{
     FrappeImportReport,
 };
 pub use registry::{AppManifest, AppRegistry, RegisteredDocType, CUSTOM_APP_ID};
-pub use workflow::{WorkflowRoutingRule, WorkflowSpec, WorkflowStateSpec, WorkflowTransitionSpec};
+pub use workflow::{
+    WorkflowAfterAction, WorkflowRoutingRule, WorkflowSpec, WorkflowStateSpec, WorkflowTransitionSpec,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

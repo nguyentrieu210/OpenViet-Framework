@@ -266,7 +266,7 @@ export function WorkflowDesignerPanel() {
               workflow: next,
             },
             change_note:
-              "Cập nhật trạng thái, chuyển bước và định tuyến quy trình",
+              "Cập nhật cấu hình quy trình",
           }),
         }),
       );
@@ -564,7 +564,22 @@ export function WorkflowDesignerPanel() {
                   }
                 </label>
               ))}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={tr.after_actions?.includes("notify_creator") ?? false}
+                  onChange={(event) =>
+                    updateTransition(index, {
+                      after_actions: event.target.checked ? ["notify_creator"] : [],
+                    })
+                  }
+                />
+                Thông báo trong ứng dụng cho người tạo
+              </label>
             </div>
+            {tr.after_actions === undefined && (
+              <p>Bật tùy chọn này để chuyển cách gửi hiện tại sang thông báo trong ứng dụng.</p>
+            )}
             <details>
               <summary>
                 Điều kiện thực hiện ({tr.conditions?.length ?? 0})
@@ -612,6 +627,7 @@ export function WorkflowDesignerPanel() {
                   forbid_creator: false,
                   enforce_required_role: false,
                   require_comment: false,
+                  after_actions: [],
                 },
               ],
             })

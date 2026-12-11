@@ -50,6 +50,8 @@ The public shell supports organization setup, addressed invitations, membership 
 
 ## Printing, activity and administration
 
+Workflow Designer can enable **Thông báo trong ứng dụng cho người tạo** on a transition. The notification appears after the transition commits and opens the relevant record. This action sends through the in-app inbox only.
+
 A saved document has a print-preview dialog with selected visible fields, plain-text letterhead/footer, paper size and orientation. Templates are versioned published site content. Both browser print and native server PDF download are available. The server rechecks record access, masks, template scope and expected document version, then embeds a Vietnamese font and paginates approved text layout. Arbitrary HTML/Jinja and remote resource fetching are unavailable. See [CMS/views/server PDF](cms-views-server-pdf.md).
 
 Document activity shows server-backed comments and assignments. Notification actions open the exact document. The admin UI edits named roles with capability grants, system/website tenant users, interval schedules and imported backup snapshots. The background archive panel supports chunked authenticated transfer, verification, cancellation/resume and insert-only recovery under current administrative authority. Importing a backup does not automatically restore it.

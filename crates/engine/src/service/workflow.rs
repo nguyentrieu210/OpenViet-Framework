@@ -10,7 +10,7 @@ use crate::error::{EngineError, Result};
 use crate::model::{AvailableAction, CreateNotificationInput, DocumentRecord};
 use crate::rules::evaluate_routing_rule;
 use crate::store::WorkflowTransitionParams;
-use ovf_core::{DocumentState, WorkflowTransitionSpec};
+use ovf_core::{DocumentState, WorkflowAfterAction, WorkflowTransitionSpec};
 use uuid::Uuid;
 
 fn actor_can_execute_transition(
@@ -329,7 +329,13 @@ impl DocumentService {
                 (record.required_role.clone(), record.workflow_rule_version)
             };
 
-        let notification = if record.created_by != actor.user_id() {
+        let notify_in_app = transition
+            .after_actions
+            .as_ref()
+            .is_some_and(|actions| actions.contains(&WorkflowAfterAction::NotifyCreator));
+        let notify_legacy =
+            transition.after_actions.is_none() && record.created_by != actor.user_id();
+        let notification = if notify_in_app || notify_legacy {
             let severity = match target_state.doc_status {
                 DocumentState::Submitted => "success",
                 DocumentState::Cancelled => "warning",
@@ -337,28 +343,37 @@ impl DocumentService {
             };
             let input = CreateNotificationInput {
                 recipient_user_id: record.created_by.clone(),
-                title: format!(
-                    "{} {} ({})",
-                    record.doc_no.as_deref().unwrap_or(&record.doctype),
-                    transition.label,
-                    target_state.label
-                ),
-                body: format!(
-                    "Người dùng {} đã thực hiện '{}' trên {}.{}",
-                    actor.user_id(),
-                    transition.action,
-                    record.app,
-                    record.doctype
-                ),
+                title: if notify_in_app {
+                    "Hồ sơ của bạn đã chuyển bước".into()
+                } else {
+                    format!(
+                        "{} {} ({})",
+                        record.doc_no.as_deref().unwrap_or(&record.doctype),
+                        transition.label,
+                        target_state.label
+                    )
+                },
+                body: if notify_in_app {
+                    "Mở hồ sơ để xem trạng thái hiện tại của quy trình.".into()
+                } else {
+                    format!(
+                        "Người dùng {} đã thực hiện '{}' trên {}.{}",
+                        actor.user_id(),
+                        transition.action,
+                        record.app,
+                        record.doctype
+                    )
+                },
                 severity: severity.into(),
                 app: Some(record.app.clone()),
                 doctype: Some(record.doctype.clone()),
                 document_id: Some(id),
             };
             Some(crate::platform::NotificationDelivery {
-                send_email: self
-                    .notification_email_enabled(actor.tenant_id(), &input.recipient_user_id)
-                    .await?,
+                send_email: notify_legacy
+                    && self
+                        .notification_email_enabled(actor.tenant_id(), &input.recipient_user_id)
+                        .await?,
                 input,
             })
         } else {

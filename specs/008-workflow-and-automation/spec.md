@@ -10,6 +10,7 @@ OpenVietFramework supports metadata-declared document workflows with server-enfo
   - `version`: positive integer.
   - `states`: non-empty list of unique `WorkflowStateSpec` definitions (`name`, `label`, `doc_status` mapped to `draft | submitted | cancelled`, `is_initial`, `is_terminal`). Exactly one state must be `is_initial == true` and map to `draft`.
   - `transitions`: non-empty list of `WorkflowTransitionSpec` definitions (`action`, `label`, `from_state`, `to_state`, `allowed_roles`, `forbid_creator`, `enforce_required_role`, `require_comment`). Every `from_state` and `to_state` must reference a declared state; `from_state` cannot be terminal; state `doc_status` changes must respect `DocumentState` invariants (no transitioning a `submitted` or `cancelled` document back to `draft`).
+  - Each transition accepts optional typed `after_actions`. `["notify_creator"]` creates one in-app notification for the stored record creator even when the creator performs the transition. An explicit empty list turns the notification off. An omitted list retains legacy behavior, including configured email eligibility when another user acts. Unknown and duplicate actions fail validation.
   - Optional `routing_rule`: identifier of a versioned JDM decision rule evaluated via GoRules ZEN when entering a review state.
 
 ## Runtime execution invariants
@@ -62,6 +63,7 @@ OpenVietFramework supports metadata-declared document workflows with server-enfo
 ## Notification email delivery
 
 - When SMTP is configured, eligible business notifications enqueue an internal typed `notification.email` job atomically with their notification row. Assignment activity and workflow transition notifications are part of their respective write transactions.
+- The typed `notify_creator` action writes the notification alongside the transition, its audit and outbox event. It contains a document reference and a generic notice. The recipient comes from the stored creator, and the action does not enqueue email. Rejections, stale transitions and transaction rollbacks leave no notice.
 - Public job enqueue and interval schedules do not accept the internal email job type. It references a tenant notification UUID, not a client-selected SMTP endpoint, address or message.
 - Delivery checks active directory membership, current email address and current access to any referenced document. SMTP requires certificate-verified TLS or STARTTLS, uses bounded network timeouts and obtains credentials from server configuration only.
 - Failed deliveries use the existing durable retry and lease fencing policy. Stable Message-ID values permit relay-side deduplication when supported; delivery remains at least once. A successful job records SMTP acceptance, not guaranteed inbox delivery.

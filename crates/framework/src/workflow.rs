@@ -13,6 +13,12 @@ pub struct WorkflowStateSpec {
     pub is_terminal: bool,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowAfterAction {
+    NotifyCreator,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorkflowTransitionSpec {
     pub action: String,
@@ -28,6 +34,9 @@ pub struct WorkflowTransitionSpec {
     pub require_comment: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conditions: Vec<FieldCondition>,
+    /// An omitted list retains the notification behavior of existing workflows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_actions: Option<Vec<WorkflowAfterAction>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -125,6 +134,13 @@ impl WorkflowSpec {
             if !valid_ident(&tr.action) || tr.label.trim().is_empty() {
                 return Err(format!("invalid workflow action: {}", tr.action));
             }
+            if tr
+                .after_actions
+                .as_ref()
+                .is_some_and(|actions| actions.len() > 1)
+            {
+                return Err(format!("duplicate workflow after action: {}", tr.action));
+            }
             if tr.from_state == tr.to_state {
                 return Err(format!(
                     "workflow transition {} cannot target its own state",
@@ -210,6 +226,38 @@ impl WorkflowSpec {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn after_actions_are_typed_and_preserve_omission_in_existing_workflows() {
+        let metadata = json!({
+            "version": 1,
+            "states": [
+                { "name": "draft", "label": "Draft", "doc_status": "draft", "is_initial": true },
+                { "name": "review", "label": "Review", "doc_status": "draft", "is_terminal": true }
+            ],
+            "transitions": [
+                { "action": "submit", "label": "Submit", "from_state": "draft", "to_state": "review", "allowed_roles": ["editor"] }
+            ]
+        });
+        let legacy: WorkflowSpec = serde_json::from_value(metadata.clone()).unwrap();
+        assert!(legacy.transitions[0].after_actions.is_none());
+        let round_trip = serde_json::to_value(legacy).unwrap();
+        assert!(round_trip["transitions"][0].get("after_actions").is_none());
+
+        let mut typed = metadata;
+        typed["transitions"][0]["after_actions"] = json!(["notify_creator"]);
+        assert!(serde_json::from_value::<WorkflowSpec>(typed.clone())
+            .unwrap()
+            .validate(false)
+            .is_ok());
+        typed["transitions"][0]["after_actions"] = json!(["notify_creator", "notify_creator"]);
+        assert!(serde_json::from_value::<WorkflowSpec>(typed.clone())
+            .unwrap()
+            .validate(false)
+            .is_err());
+        typed["transitions"][0]["after_actions"] = json!(["mail_recipient"]);
+        assert!(serde_json::from_value::<WorkflowSpec>(typed).is_err());
+    }
 
     #[test]
     fn reject_invalid_workflow_transitions() {
