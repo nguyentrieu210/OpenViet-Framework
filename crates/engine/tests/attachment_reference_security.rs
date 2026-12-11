@@ -166,6 +166,7 @@ async fn verify_references(store: Arc<dyn DocumentStore>) {
                 hidden_fields: vec![],
                 readonly_fields: vec![],
                 owner_only: true,
+                operation_permissions: None,
             },
         )
         .await

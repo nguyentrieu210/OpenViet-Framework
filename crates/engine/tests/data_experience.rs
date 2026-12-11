@@ -249,6 +249,7 @@ async fn verify_large_reports_and_queries(store: Arc<dyn DocumentStore>) {
                 hidden_fields: vec!["private_note".into()],
                 readonly_fields: vec![],
                 owner_only: true,
+                operation_permissions: None,
             },
         )
         .await
@@ -476,6 +477,7 @@ async fn create_only_import_returns_outcomes_without_readable_data() {
                 hidden_fields: vec![],
                 readonly_fields: vec![],
                 owner_only: true,
+                operation_permissions: None,
             },
         )
         .await
@@ -648,6 +650,7 @@ async fn masked_patch_preserves_hidden_fields_and_rejects_explicit_overwrite() {
                 hidden_fields: vec!["private_note".into()],
                 readonly_fields: vec![],
                 owner_only: false,
+                operation_permissions: None,
             },
         )
         .await
@@ -735,6 +738,7 @@ async fn global_search_masks_titles_filters_owners_and_isolates_tenants() {
                 hidden_fields: vec!["private_note".into(), "label".into()],
                 readonly_fields: vec![],
                 owner_only: true,
+                operation_permissions: None,
             },
         )
         .await

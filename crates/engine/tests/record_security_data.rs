@@ -133,6 +133,7 @@ async fn verify_scopes_and_sharing(store: Arc<dyn DocumentStore>) {
                 hidden_fields: vec!["private_note".into()],
                 readonly_fields: vec![],
                 owner_only: true,
+                operation_permissions: None,
             },
         )
         .await
@@ -307,6 +308,7 @@ async fn verify_scopes_and_sharing(store: Arc<dyn DocumentStore>) {
                 hidden_fields: vec!["private_note".into(), "customer".into()],
                 readonly_fields: vec![],
                 owner_only: true,
+                operation_permissions: None,
             },
         )
         .await
@@ -369,6 +371,7 @@ async fn verify_scopes_and_sharing(store: Arc<dyn DocumentStore>) {
                 hidden_fields: vec![],
                 readonly_fields: vec![],
                 owner_only: true,
+                operation_permissions: None,
             },
         )
         .await

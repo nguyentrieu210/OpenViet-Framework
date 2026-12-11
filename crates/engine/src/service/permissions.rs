@@ -3,7 +3,7 @@ use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
 use crate::model::{
-    DocTypePermissionRule, DocumentRecord, PermissionReadDiagnosis, PermissionReadDiagnosisInput,
+    DataAction, DocTypePermissionRule, DocumentRecord, PermissionReadDiagnosis, PermissionReadDiagnosisInput,
     PermissionReadReason, UpsertPermissionInput,
 };
 use crate::platform::PlatformRecord;
@@ -25,6 +25,28 @@ pub(super) fn actor_matching_rules<'a>(
         .iter()
         .filter(|r| roles.contains(&r.role.as_str()))
         .collect()
+}
+
+/// Preserve Cedar's legacy defaults when there is no matching tenant rule. When
+/// rules exist, only the same role can supply all requested operation grants.
+pub(super) fn data_action_rules(
+    actor: &Principal,
+    rules: Vec<DocTypePermissionRule>,
+    actions: &[DataAction],
+) -> Result<Vec<DocTypePermissionRule>> {
+    if actions.is_empty() || actor_matching_rules(actor, &rules).is_empty() {
+        return Ok(rules);
+    }
+    let roles = actor.role_names();
+    let applicable: Vec<_> = rules.into_iter().filter(|rule| {
+        roles.contains(&rule.role.as_str())
+            && actions.iter().all(|action| rule.operation_permissions.permits(*action))
+    }).collect();
+    if applicable.is_empty() {
+        Err(EngineError::Denied)
+    } else {
+        Ok(applicable)
+    }
 }
 
 pub(super) fn hidden_fields_for_actor(
@@ -303,6 +325,22 @@ pub(super) fn check_record_access(
 }
 
 impl DocumentService {
+    /// Check the operation override before the caller's ordinary Read/Create/Update gate.
+    pub async fn authorize_data_action(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        action: DataAction,
+    ) -> Result<()> {
+        let (_, registered) = self.resolve_standalone_doctype(actor.tenant_id(), app, doctype).await?;
+        let rules = self.store.list_permissions_for_doctype(
+            actor.tenant_id(), &registered.app, &registered.metadata.name,
+        ).await?;
+        data_action_rules(actor, rules, &[action])?;
+        Ok(())
+    }
+
     pub async fn diagnose_document_read(
         &self,
         actor: &Principal,
@@ -477,7 +515,7 @@ impl DocumentService {
             Some(id),
             Action::ManageSchema,
         )?;
-        self.store.delete_permission(actor.tenant_id(), id).await
+        self.store.delete_permission(actor.tenant_id(), id, actor.user_id()).await
     }
 }
 #[cfg(test)]
@@ -500,6 +538,7 @@ mod security_tests {
             hidden_fields: vec![],
             readonly_fields: vec![],
             owner_only: false,
+            operation_permissions: Default::default(),
             created_by: "admin".into(),
             updated_at: Utc::now(),
         }

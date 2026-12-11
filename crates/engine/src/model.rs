@@ -211,6 +211,42 @@ pub struct SchemaVersionEntry {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataAction {
+    Import,
+    Export,
+    Print,
+    Report,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct OperationPermissions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub print: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<bool>,
+}
+
+impl OperationPermissions {
+    pub fn is_empty(&self) -> bool {
+        self.import.is_none() && self.export.is_none() && self.print.is_none() && self.report.is_none()
+    }
+
+    pub(crate) fn permits(&self, action: DataAction) -> bool {
+        match action {
+            DataAction::Import => self.import,
+            DataAction::Export => self.export,
+            DataAction::Print => self.print,
+            DataAction::Report => self.report,
+        }.unwrap_or(true)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DocTypePermissionRule {
     pub tenant_id: Uuid,
@@ -227,8 +263,20 @@ pub struct DocTypePermissionRule {
     pub readonly_fields: Vec<String>,
     #[serde(default)]
     pub owner_only: bool,
+    #[serde(default, skip_serializing_if = "OperationPermissions::is_empty")]
+    pub operation_permissions: OperationPermissions,
     pub created_by: String,
     pub updated_at: DateTime<Utc>,
+}
+
+impl DocTypePermissionRule {
+    pub(crate) fn operation_audit_payload(&self, action: &str) -> Value {
+        serde_json::json!({
+            "action": action, "permission_id": self.id, "app": self.app,
+            "doctype": self.doctype, "role": self.role,
+            "operation_permissions": self.operation_permissions,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -247,6 +295,9 @@ pub struct UpsertPermissionInput {
     pub readonly_fields: Vec<String>,
     #[serde(default)]
     pub owner_only: bool,
+    /// Omission preserves stored overrides. An empty object resets all four to inherited policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_permissions: Option<OperationPermissions>,
 }
 
 #[derive(Debug, Deserialize)]

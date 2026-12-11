@@ -366,7 +366,7 @@ impl DocumentService {
         input: PrintRequest,
     ) -> Result<PreparedPrint> {
         // read applies tenant, row, ownership, data scopes and recursive field masks.
-        let record = self.read(actor, app, doctype, id).await?;
+        let record = self.read_print_source(actor, app, doctype, id).await?;
         if input
             .expected_version
             .is_some_and(|version| version != record.version)

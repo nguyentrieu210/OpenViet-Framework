@@ -3,9 +3,11 @@ import { principalHasRole } from "../roles";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Spin, Tag } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
-import type { DocTypePermissionRule } from "../types";
+import type { DocTypePermissionRule, OperationPermissions } from "../types";
 import { DataScopesPanel } from "./RecordAccessPanels";
 import { ReadPermissionDiagnosis } from "./ReadPermissionDiagnosis";
+
+const dataActions = ['import', 'export', 'print', 'report'] as const;
 
 export function PermissionsPanel() {
   const {
@@ -41,6 +43,7 @@ export function PermissionsPanel() {
   const [hiddenFields, setHiddenFields] = useState<string[]>([]);
   const [readonlyFields, setReadonlyFields] = useState<string[]>([]);
   const [ownerOnly, setOwnerOnly] = useState(false);
+  const [operationPermissions, setOperationPermissions] = useState<OperationPermissions>({});
   const { roles: roleCatalog, error: roleError } = useRoleCatalog(authToken);
 
   const isAdmin = Boolean(
@@ -56,6 +59,19 @@ export function PermissionsPanel() {
       standaloneDocTypes[0]
     );
   }, [selectedKey, standaloneDocTypes]);
+
+  useEffect(() => {
+    const rule = selectedDoc ? rules.find(rule => rule.app === selectedDoc.app && rule.doctype === selectedDoc.name && rule.role === role) : undefined;
+    setAllowRead(rule?.allow_read ?? true);
+    setAllowCreate(rule?.allow_create ?? false);
+    setAllowUpdate(rule?.allow_update ?? false);
+    setAllowSubmit(rule?.allow_submit ?? false);
+    setAllowCancel(rule?.allow_cancel ?? false);
+    setOwnerOnly(rule?.owner_only ?? false);
+    setHiddenFields(rule?.hidden_fields ?? []);
+    setReadonlyFields(rule?.readonly_fields ?? []);
+    setOperationPermissions(rule?.operation_permissions ?? {});
+  }, [rules, selectedDoc, role]);
 
   useEffect(() => {
     if (!selectedKey && standaloneDocTypes[0]) {
@@ -122,6 +138,7 @@ export function PermissionsPanel() {
           hidden_fields: hiddenFields,
           readonly_fields: readonlyFields,
           owner_only: ownerOnly,
+          operation_permissions: operationPermissions,
         }),
       });
       const body = await res.json();
@@ -228,11 +245,7 @@ export function PermissionsPanel() {
                       id="perm-doctype"
                       className="control"
                       value={`${selectedDoc.app}.${selectedDoc.name}`}
-                      onChange={(e) => {
-                        setSelectedKey(e.target.value);
-                        setHiddenFields([]);
-                        setReadonlyFields([]);
-                      }}
+                      onChange={(e) => setSelectedKey(e.target.value)}
                     >
                       {standaloneDocTypes.map((d) => (
                         <option
@@ -315,6 +328,26 @@ export function PermissionsPanel() {
                     />
                     <span>Cancel</span>
                   </label>
+                </div>
+
+                <div className="form-grid">
+                  {dataActions.map(action => <label className="field-group" key={action}>
+                    <span className="field-label">{action[0].toUpperCase() + action.slice(1)}</span>
+                    <select className="control" value={operationPermissions[action] === undefined ? 'inherit' : String(operationPermissions[action])}
+                      onChange={event => {
+                        const value = event.target.value;
+                        setOperationPermissions(previous => {
+                          const next = { ...previous };
+                          if (value === 'inherit') delete next[action];
+                          else next[action] = value === 'true';
+                          return next;
+                        });
+                      }}>
+                      <option value="inherit">Kế thừa quyền hiện tại</option>
+                      <option value="true">Cho phép thao tác</option>
+                      <option value="false">Từ chối thao tác</option>
+                    </select>
+                  </label>)}
                 </div>
 
                 <div className="schema-table-wrap" style={{ marginTop: 10 }}>

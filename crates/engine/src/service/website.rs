@@ -4,6 +4,7 @@ use crate::{
     authz::Action,
     error::{EngineError, Result},
     platform::valid_key,
+    model::DataAction,
     query::DocumentQuery,
     website::*,
 };
@@ -434,16 +435,14 @@ impl DocumentService {
             } else if kind != "dashboard" {
                 let app = payload.get("app").and_then(Value::as_str).unwrap_or("");
                 let dt = payload.get("doctype").and_then(Value::as_str).unwrap_or("");
-                if self
-                    .list(
-                        actor,
-                        app,
-                        dt,
-                        crate::ListQuery::bounded(None, Some(1), None),
-                    )
-                    .await
-                    .is_err()
-                {
+                let allowed = if kind == "print_format" {
+                    self.prepare_document_list_with_operations(
+                        actor, app, dt, DocumentQuery::default(), &[DataAction::Print],
+                    ).await.is_ok()
+                } else {
+                    self.list(actor, app, dt, crate::ListQuery::bounded(None, Some(1), None)).await.is_ok()
+                };
+                if !allowed {
                     continue;
                 }
             }

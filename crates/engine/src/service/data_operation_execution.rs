@@ -318,12 +318,13 @@ impl DocumentService {
                 let data = map_row(&context.metadata, &source, op.mapping.as_ref(), offset)?;
                 let key = format!("data-import:{}:{row_number}", op.id);
                 let (params, _) = self
-                    .prepare_create_params(
+                    .prepare_create_with_operations(
                         &context.actor,
                         &op.request.app,
                         &op.request.doctype,
                         data,
                         Some(key),
+                        &[crate::model::DataAction::Import],
                     )
                     .await?;
                 let document = match self.store.preflight_create(&params).await? {

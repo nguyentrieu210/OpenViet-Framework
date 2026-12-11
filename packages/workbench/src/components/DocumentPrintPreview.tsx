@@ -50,11 +50,25 @@ export function DocumentPrintPreview({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [source, setSource] = useState<DocumentRecord | null>(null);
+  const endpoint = `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/${record.id}`;
   const admin = principalHasRole(principal, "admin");
   useEffect(() => {
     dialog.current?.showModal();
     return () => dialog.current?.close();
   }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    setSource(null);
+    void fetch(endpoint + '/print-source', {
+      headers: { Authorization: 'Bearer ' + authToken }, signal: controller.signal,
+    }).then(response => responseJson<DocumentRecord>(response)).then(value => {
+      if (!controller.signal.aborted) setSource(value);
+    }).catch(error => {
+      if (!controller.signal.aborted) setError(String(error));
+    });
+    return () => controller.abort();
+  }, [endpoint, authToken]);
   useEffect(() => {
     const controller = new AbortController();
     void fetch("/api/member-content/print_format", {
@@ -145,18 +159,38 @@ export function DocumentPrintPreview({
   async function downloadServerPdf() {
     setBusy(true); setError(""); setNotice("");
     try {
-      const response = await fetch(`/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/${record.id}/print.pdf`, {
+      const response = await fetch(endpoint + '/print.pdf', {
         method: "POST",
         headers: { Authorization: "Bearer " + authToken, "Content-Type": "application/json" },
-        body: JSON.stringify({ format_key: templateKey || undefined, expected_version: record.version,
-          fields: selected, title, page_size: size, landscape, letterhead: heading, footer }),
+        body: JSON.stringify({ format_key: templateKey || undefined, expected_version: source?.version,
+          fields: visible.map(field => field.name), title, page_size: size, landscape, letterhead: heading, footer }),
       });
       if (!response.ok) { await responseJson(response); return; }
       downloadBlob(await response.blob(), (record.doc_no || doc.name + "-" + record.id) + ".pdf");
       setNotice("Đã tải PDF được tạo trên máy chủ từ bản ghi được phép đọc.");
     } catch (error) { setError(String(error)); } finally { setBusy(false); }
   }
-  const visible = fields.filter((f) => selected.includes(f.name));
+  async function printBrowser() {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const latest = await responseJson<DocumentRecord>(await fetch(endpoint + '/print-source', {
+        headers: { Authorization: 'Bearer ' + authToken },
+      }));
+      if (!source || latest.version !== source.version || JSON.stringify(latest.data) !== JSON.stringify(source.data)) {
+        setSource(latest);
+        setNotice('Dữ liệu hoặc quyền in đã thay đổi. Kiểm tra lại bản xem trước rồi in.');
+        return;
+      }
+      window.print();
+    } catch (error) {
+      setSource(null);
+      setError(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const printable = fields.filter(field => source && Object.hasOwn(source.data, field.name));
+  const visible = printable.filter(field => selected.includes(field.name));
   return createPortal(
     <div className="ovf-print-host">
       <dialog
@@ -174,7 +208,7 @@ export function DocumentPrintPreview({
             <Button onClick={onClose}>Đóng</Button>
           </div>
           <p>
-            In dữ liệu của bản đã lưu · v{record.version}. Trong hộp thoại in có
+            {source && <>In dữ liệu của bản đã lưu · v{source.version}. </>}Trong hộp thoại in có
             thể chọn lưu thành PDF.
           </p>
           {error && <Alert type="error" content={error} />}{" "}
@@ -248,7 +282,7 @@ export function DocumentPrintPreview({
           <details>
             <summary>Trường hiển thị ({visible.length})</summary>
             <div className="wb-role-picker">
-              {fields.map((f) => (
+              {printable.map((f) => (
                 <label key={f.name}>
                   <input
                     type="checkbox"
@@ -288,8 +322,8 @@ export function DocumentPrintPreview({
           <Button type="primary" loading={busy} disabled={!visible.length}
             onClick={() => void downloadServerPdf()}>Tải PDF từ máy chủ</Button>
           <Button
-            disabled={!visible.length}
-            onClick={() => window.print()}
+            disabled={busy || !visible.length}
+            onClick={() => void printBrowser()}
           >
             In / Lưu PDF
           </Button>
@@ -300,15 +334,15 @@ export function DocumentPrintPreview({
             (landscape ? " landscape" : " portrait") +
             "; margin: 12mm; }"}
         </style>
-        <article className="wb-print-page">
+        {source && <article className="wb-print-page">
           <header className="wb-print-letterhead">{heading}</header>
           <h1>{title}</h1>
           <div className="wb-print-meta">
-            {record.doc_no ?? ""} ·{" "}
-            {new Date(record.updated_at).toLocaleDateString("vi-VN")} ·{" "}
-            {record.status === "submitted"
+            {source.doc_no ?? ""} ·{" "}
+            {new Date(source.updated_at).toLocaleDateString("vi-VN")} ·{" "}
+            {source.status === "submitted"
               ? "Đã duyệt"
-              : record.status === "cancelled"
+              : source.status === "cancelled"
                 ? "Đã hủy"
                 : "Bản nháp"}
           </div>
@@ -317,13 +351,13 @@ export function DocumentPrintPreview({
             .map((f) => (
               <div className="wb-print-field" key={f.name}>
                 <strong>{f.label}</strong>
-                <span>{displayValue(record.data[f.name])}</span>
+                <span>{displayValue(source.data[f.name])}</span>
               </div>
             ))}
           {visible
             .filter((f) => f.field_type === "table")
             .map((f) => {
-              const rows = record.data[f.name];
+              const rows = source.data[f.name];
               const child = f.child_doctype
                 ? metadata.resolveLinkTarget(doc.app, f.child_doctype)
                 : undefined;
@@ -365,7 +399,7 @@ export function DocumentPrintPreview({
               );
             })}
           <footer className="wb-print-footer">{footer}</footer>
-        </article>
+        </article>}
       </dialog>
     </div>,
     document.body,

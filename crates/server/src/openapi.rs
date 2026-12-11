@@ -295,7 +295,15 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
     );
     paths.insert(
         "/api/reports/export.csv".into(),
-        json!({ "post": op("Export dynamic report result as RFC-4180 CSV with formula injection protection", true, "200", "text/csv") }),
+        json!({ "post": op("Export CSV under Export permission and Report permission for aggregates", true, "200", "text/csv") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/export/page".into(),
+        json!({ "post": op("Read an Export-authorized page by 1–100 ordered document UUIDs", true, "200", "Document records") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/{id}/print-source".into(),
+        json!({ "get": op("Read a print preview's Print-authorized record", true, "200", "Document record") }),
     );
     paths.insert(
         "/api/form-layouts/{app}/{doctype}".into(),

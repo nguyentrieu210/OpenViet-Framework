@@ -1,16 +1,17 @@
 //! Dynamic Report & Dashboard Builder service (SPEC 009).
 //! Executes permission-aware, exact-decimal aggregations and RFC-4180 CSV exports over any
 //! standalone DocType (built-in or tenant custom).
-use super::permissions::hidden_fields_for_actor;
+use super::permissions::{data_action_rules, hidden_fields_for_actor};
 use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
-use crate::model::{ReportQuery, ReportResult, SavedReport, UpsertSavedReportInput};
+use crate::model::{DataAction, ReportQuery, ReportResult, SavedReport, UpsertSavedReportInput};
+use crate::query::DocumentQuery;
 use bigdecimal::BigDecimal;
 use ovf_core::{DocType, DocumentState};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 pub(super) fn state_label(s: DocumentState) -> &'static str {
@@ -155,7 +156,25 @@ impl DocumentService {
             None,
             Action::List,
         )?;
-        self.store.list_saved_reports(actor.tenant_id()).await
+        let mut result = Vec::new();
+        let mut grants = BTreeMap::new();
+        for report in self.store.list_saved_reports(actor.tenant_id()).await? {
+            let target = (report.app.clone(), report.doctype.clone());
+            if let Entry::Vacant(slot) = grants.entry(target.clone()) {
+                let allowed = match self.prepare_document_list_with_operations(
+                    actor, &target.0, &target.1, DocumentQuery::default(), &[DataAction::Report],
+                ).await {
+                    Ok(_) => true,
+                    Err(EngineError::Denied | EngineError::DocTypeNotFound { .. } | EngineError::BadRequest(_)) => false,
+                    Err(error) => return Err(error),
+                };
+                slot.insert(allowed);
+            }
+            if grants[&target] {
+                result.push(report);
+            }
+        }
+        Ok(result)
     }
 
     pub async fn upsert_saved_report(
@@ -206,6 +225,7 @@ impl DocumentService {
                 &registered.metadata.name,
             )
             .await?;
+        let perm_rules = data_action_rules(actor, perm_rules, &[DataAction::Report])?;
         let hidden = hidden_fields_for_actor(actor, &perm_rules)?;
         let options = input
             .query_options

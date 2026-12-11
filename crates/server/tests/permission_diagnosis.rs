@@ -118,6 +118,7 @@ async fn diagnosis_matches_current_record_read_and_appends_only_safe_tenant_audi
         hidden_fields: vec!["subject".into()],
         readonly_fields: Vec::new(),
         owner_only: true,
+        operation_permissions: None,
     };
     service
         .upsert_permission(&admin, rule.clone())

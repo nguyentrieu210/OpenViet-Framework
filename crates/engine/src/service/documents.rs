@@ -1,5 +1,5 @@
 use super::permissions::{
-    check_record_access, enforce_action_and_field_write_rules, enforce_readonly_fields,
+    check_record_access, data_action_rules, enforce_action_and_field_write_rules, enforce_readonly_fields,
     enforce_record_access, hidden_fields_for_actor, mask_record_fields, mask_value_fields,
     mask_write_response, owner_only_for_actor,
 };
@@ -9,7 +9,7 @@ use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
 use crate::model::{
-    AuditEntry, DocumentRecord, LinkOption, ListQuery, ListResult, PermissionReadReason,
+    AuditEntry, DataAction, DocumentRecord, LinkOption, ListQuery, ListResult, PermissionReadReason,
 };
 use crate::query::{DocumentQuery, FilterOp, PreparedDocumentQuery, QueryFilter};
 use crate::store::{CreateDocumentParams, TransitionDocumentParams, UpdateDocumentParams};
@@ -235,6 +235,17 @@ impl DocumentService {
         doctype: &str,
         query: DocumentQuery,
     ) -> Result<(RegisteredDocType, BTreeSet<String>, PreparedDocumentQuery)> {
+        self.prepare_document_list_with_operations(actor, app, doctype, query, &[]).await
+    }
+
+    pub(super) async fn prepare_document_list_with_operations(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        query: DocumentQuery,
+        actions: &[DataAction],
+    ) -> Result<(RegisteredDocType, BTreeSet<String>, PreparedDocumentQuery)> {
         let (_, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
             .await?;
@@ -254,6 +265,7 @@ impl DocumentService {
                 &registered.metadata.name,
             )
             .await?;
+        let rules = data_action_rules(actor, rules, actions)?;
         let hidden = hidden_fields_for_actor(actor, &rules)?;
         let owner =
             owner_only_for_actor(actor, &rules, Action::List)?.then(|| actor.user_id().to_owned());
@@ -304,12 +316,44 @@ impl DocumentService {
         doctype: &str,
         id: Uuid,
     ) -> Result<DocumentRecord> {
+        self.read_with_operations(actor, app, doctype, id, &[]).await
+    }
+
+    pub async fn read_print_source(&self, actor: &Principal, app: &str, doctype: &str, id: Uuid) -> Result<DocumentRecord> {
+        self.read_with_operations(actor, app, doctype, id, &[DataAction::Print]).await
+    }
+
+    pub async fn read_export_page(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        ids: Vec<Uuid>,
+    ) -> Result<Vec<DocumentRecord>> {
+        if ids.is_empty() || ids.len() > 100 || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+            return Err(EngineError::BadRequest("export page must contain 1..100 distinct documents".into()));
+        }
+        let mut records = Vec::with_capacity(ids.len());
+        for id in ids {
+            records.push(self.read_with_operations(actor, app, doctype, id, &[DataAction::Export]).await?);
+        }
+        Ok(records)
+    }
+
+    pub(super) async fn read_with_operations(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+        actions: &[DataAction],
+    ) -> Result<DocumentRecord> {
         let AuthorizedDocument {
             registered,
             mut record,
             hidden_fields,
         } = self
-            .read_authorized_document(actor, app, doctype, id)
+            .read_authorized_document_with_operations(actor, app, doctype, id, actions)
             .await
             .map_err(|(_, error)| error)?;
         apply_schema_defaults(&registered.metadata, &mut record.data);
@@ -323,6 +367,17 @@ impl DocumentService {
         app: &str,
         doctype: &str,
         id: Uuid,
+    ) -> std::result::Result<AuthorizedDocument, (PermissionReadReason, EngineError)> {
+        self.read_authorized_document_with_operations(actor, app, doctype, id, &[]).await
+    }
+
+    async fn read_authorized_document_with_operations(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+        actions: &[DataAction],
     ) -> std::result::Result<AuthorizedDocument, (PermissionReadReason, EngineError)> {
         use PermissionReadReason as Reason;
 
@@ -348,6 +403,8 @@ impl DocumentService {
                 &registered.metadata.name,
             )
             .await
+            .map_err(|error| (Reason::DocTypePermission, error))?;
+        let perm_rules = data_action_rules(actor, perm_rules, actions)
             .map_err(|error| (Reason::DocTypePermission, error))?;
         let hidden_fields = hidden_fields_for_actor(actor, &perm_rules)
             .map_err(|error| (Reason::DocTypePermission, error))?;
@@ -385,12 +442,24 @@ impl DocumentService {
         actor: &Principal,
         app: &str,
         doctype: &str,
-        mut data: Value,
+        data: Value,
         idempotency_key: Option<String>,
     ) -> Result<(
         CreateDocumentParams,
         Vec<crate::model::DocTypePermissionRule>,
     )> {
+        self.prepare_create_with_operations(actor, app, doctype, data, idempotency_key, &[]).await
+    }
+
+    pub(super) async fn prepare_create_with_operations(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        mut data: Value,
+        idempotency_key: Option<String>,
+        actions: &[DataAction],
+    ) -> Result<(CreateDocumentParams, Vec<crate::model::DocTypePermissionRule>)> {
         let (custom_reg, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
             .await?;
@@ -410,6 +479,7 @@ impl DocumentService {
                 &registered.metadata.name,
             )
             .await?;
+        let rules = data_action_rules(actor, rules, actions)?;
         enforce_action_and_field_write_rules(actor, &rules, Action::Create, None, Some(&data))?;
         apply_schema_defaults(&registered.metadata, &mut data);
         enforce_readonly_fields(actor, &registered.metadata, None, &data)?;

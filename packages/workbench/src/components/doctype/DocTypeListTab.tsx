@@ -143,14 +143,32 @@ export function DocTypeListTab({
         query.sort_by === field && query.sort_dir === "asc" ? "desc" : "asc",
     });
   }
-  function exportPage() {
+  async function exportPage() {
+    setExporting(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/export/page`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + authToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify(rows.map(row => row.id)),
+      });
+      const allowed = await response.json();
+      if (!response.ok) throw new Error(allowed.message || `HTTP ${response.status}`);
+      downloadPage(allowed as DocumentRecord[]);
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setExporting(false);
+    }
+  }
+  function downloadPage(authorizedRows: DocumentRecord[]) {
     const header = [
       ...(showDocNoColumn ? ["Số chứng từ"] : []),
       ...columns.map((f) => f.label),
       "Trạng thái",
       ...(showWorkflowColumn ? ["Quy trình"] : []),
     ].map((v) => csvCell(v));
-    const content = rows.map((row) =>
+    const content = authorizedRows.map((row) =>
       [
         ...(showDocNoColumn ? [csvCell(row.doc_no)] : []),
         ...columns.map((f) => csvCell(row.data[f.name], f.field_type)),
@@ -287,8 +305,8 @@ export function DocTypeListTab({
           <Button
             size="small"
             icon={<IconDownload />}
-            onClick={exportPage}
-            disabled={listLoading || !rows.length}
+            onClick={() => void exportPage()}
+            disabled={listLoading || exporting || !rows.length}
             title="Xuất trang đang xem"
           >
             CSV

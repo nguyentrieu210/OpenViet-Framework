@@ -57,6 +57,7 @@ async fn realtime_checks_record_read_access_and_closes_when_membership_is_suspen
                 hidden_fields: Vec::new(),
                 readonly_fields: Vec::new(),
                 owner_only: true,
+                operation_permissions: None,
             },
         )
         .await

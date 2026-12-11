@@ -280,6 +280,7 @@ async fn exact_aggregate_snapshot_and_current_download_authority() {
                 hidden_fields: vec!["note".into()],
                 readonly_fields: vec![],
                 owner_only: false,
+                operation_permissions: None,
             },
         )
         .await
@@ -630,6 +631,7 @@ async fn source_snapshot_never_bypasses_changed_link_scope_on_processing_or_down
                 hidden_fields: vec![],
                 readonly_fields: vec![],
                 owner_only: false,
+                operation_permissions: None,
             },
         )
         .await

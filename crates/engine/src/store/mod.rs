@@ -295,7 +295,7 @@ pub trait DocumentStore:
         input: UpsertPermissionInput,
         actor_id: &str,
     ) -> Result<DocTypePermissionRule>;
-    async fn delete_permission(&self, tenant_id: Uuid, id: Uuid) -> Result<()>;
+    async fn delete_permission(&self, tenant_id: Uuid, id: Uuid, actor_id: &str) -> Result<()>;
     async fn list_attachments(
         &self,
         tenant_id: Uuid,

@@ -501,6 +501,7 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
                 hidden_fields: vec!["internal_note".into()],
                 readonly_fields: vec![],
                 owner_only: false,
+                operation_permissions: None,
             },
         )
         .await
@@ -858,6 +859,7 @@ async fn live_postgres_platform_authority_leases_schedules_and_complete_snapshot
                 hidden_fields: vec![],
                 readonly_fields: vec![],
                 owner_only: true,
+                operation_permissions: None,
             },
         )
         .await

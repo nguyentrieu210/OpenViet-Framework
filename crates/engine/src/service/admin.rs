@@ -545,6 +545,7 @@ impl DocumentService {
                         hidden_fields: p.hidden_fields,
                         readonly_fields: p.readonly_fields,
                         owner_only: p.owner_only,
+                        operation_permissions: None,
                     },
                     actor.user_id(),
                 )

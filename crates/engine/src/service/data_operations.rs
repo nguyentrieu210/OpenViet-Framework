@@ -1,7 +1,7 @@
 use super::data_transfer::import_utc_offset;
-use super::permissions::{hidden_fields_for_actor, owner_only_for_actor};
+use super::permissions::{data_action_rules, hidden_fields_for_actor, owner_only_for_actor};
 use super::report_execution::{
-    group_count_column, resolve_metrics, validate_report_definition, Metric,
+    export_actions, group_count_column, resolve_metrics, validate_report_definition, Metric,
 };
 use super::reports::default_columns;
 use super::DocumentService;
@@ -10,7 +10,7 @@ use crate::authz::Action;
 use crate::blob::{sanitize_filename, sha256_hex};
 use crate::data_operations::*;
 use crate::error::{EngineError, Result};
-use crate::model::ReportQuery;
+use crate::model::{DataAction, ReportQuery};
 use crate::query::{DocumentQuery, PreparedDocumentQuery, QueryField};
 use chrono::Utc;
 use serde_json::{json, Value};
@@ -27,6 +27,7 @@ pub(super) struct OperationContext {
     pub group: Option<QueryField>,
     pub metrics: Vec<Metric>,
     pub columns: Vec<String>,
+    report_csv_allowed: bool,
 }
 impl OperationContext {
     pub fn aggregated(&self) -> bool {
@@ -81,6 +82,7 @@ impl DocumentService {
                     "doc_no".into(),
                     "errors".into(),
                 ],
+                report_csv_allowed: true,
             });
         }
         self.authorizer.authorize(
@@ -91,9 +93,6 @@ impl DocumentService {
             None,
             Action::List,
         )?;
-        let hidden = hidden_fields_for_actor(&actor, &rules)?;
-        let owner =
-            owner_only_for_actor(&actor, &rules, Action::List)?.then(|| actor.user_id().to_owned());
         let query = request.query.clone().unwrap_or_else(|| ReportQuery {
             app: request.app.clone(),
             doctype: request.doctype.clone(),
@@ -104,6 +103,20 @@ impl DocumentService {
                 "query target differs from operation target".into(),
             ));
         }
+        let actions = if request.kind == DataOperationKind::Report { &[DataAction::Report][..] } else { export_actions(&query) };
+        let report_csv_rules = (request.kind == DataOperationKind::Report).then(|| {
+            data_action_rules(&actor, rules.clone(), &[DataAction::Report, DataAction::Export])
+        });
+        let rules = data_action_rules(&actor, rules, actions)?;
+        let hidden = hidden_fields_for_actor(&actor, &rules)?;
+        let owner_only = owner_only_for_actor(&actor, &rules, Action::List)?;
+        let owner = owner_only.then(|| actor.user_id().to_owned());
+        // A stored report artifact already contains the report's full authorized
+        // projection. Download cannot use a narrower Export grant for those rows.
+        let report_csv_allowed = report_csv_rules.is_none_or(|rules| rules.is_ok_and(|rules| {
+            hidden_fields_for_actor(&actor, &rules).is_ok_and(|fields| fields == hidden)
+                && owner_only_for_actor(&actor, &rules, Action::List).is_ok_and(|limited| limited == owner_only)
+        }));
         if query.columns.len() > 256 {
             return Err(EngineError::BadRequest(
                 "an export may select at most 256 columns".into(),
@@ -172,6 +185,7 @@ impl DocumentService {
             group,
             metrics,
             columns,
+            report_csv_allowed,
         })
     }
     pub(super) async fn owned_data_operation(
@@ -670,6 +684,9 @@ impl DocumentService {
     ) -> Result<DataArtifact> {
         let op = self.owned_data_operation(actor, id).await?;
         let context = self.current_operation_context(&op).await?;
+        if !context.report_csv_allowed {
+            return Err(EngineError::Denied);
+        }
         if !op.status.complete() {
             return Err(EngineError::Conflict("artifact is not complete".into()));
         }
@@ -708,6 +725,9 @@ impl DocumentService {
         }
         let op = self.owned_data_operation(actor, id).await?;
         let context = self.current_operation_context(&op).await?;
+        if !context.report_csv_allowed {
+            return Err(EngineError::Denied);
+        }
         if !op.status.complete() {
             return Err(EngineError::Conflict("artifact is not complete".into()));
         }

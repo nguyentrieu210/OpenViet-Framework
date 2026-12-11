@@ -59,7 +59,7 @@ impl DocumentService {
                 };
                 // Even for a completed replay, ensure the artifact is still authorized now.
                 if operation.status.complete() {
-                    self.data_operation_artifact(&actor, operation.id, "result")
+                    self.data_operation_rows(&actor, operation.id, 0, 1)
                         .await?;
                 }
                 Ok(json!({

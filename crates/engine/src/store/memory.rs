@@ -1522,7 +1522,7 @@ impl DocumentStore for MemoryDocumentStore {
         actor_id: &str,
     ) -> Result<DocTypePermissionRule> {
         let mut guard = self.state.write().await;
-        let existing_id = guard
+        let existing = guard
             .permissions
             .values()
             .find(|p| {
@@ -1530,9 +1530,12 @@ impl DocumentStore for MemoryDocumentStore {
                     && p.app == input.app
                     && p.doctype == input.doctype
                     && p.role == input.role
-            })
-            .map(|p| p.id);
-        let id = existing_id.unwrap_or_else(Uuid::new_v4);
+            });
+        let id = existing.map(|permission| permission.id).unwrap_or_else(Uuid::new_v4);
+        let explicit_operations = input.operation_permissions.is_some();
+        let operation_permissions = input.operation_permissions.unwrap_or_else(|| {
+            existing.map(|permission| permission.operation_permissions.clone()).unwrap_or_default()
+        });
         let rule = DocTypePermissionRule {
             tenant_id,
             id,
@@ -1547,19 +1550,36 @@ impl DocumentStore for MemoryDocumentStore {
             hidden_fields: input.hidden_fields,
             readonly_fields: input.readonly_fields,
             owner_only: input.owner_only,
+            operation_permissions,
             created_by: actor_id.to_string(),
             updated_at: Utc::now(),
         };
+        if explicit_operations {
+            let key = Uuid::new_v4().to_string();
+            let audit = crate::platform::PlatformRecord {
+                tenant_id, kind: "security_audit".into(), key: key.clone(), scope: "doctype_operations".into(), revision: 1,
+                payload: rule.operation_audit_payload("upsert"), updated_by: actor_id.into(), updated_at: Utc::now(),
+            };
+            guard.platform_records.insert((tenant_id, audit.kind.clone(), key), audit);
+        }
         guard.permissions.insert((tenant_id, id), rule.clone());
         Ok(rule)
     }
 
-    async fn delete_permission(&self, tenant_id: Uuid, id: Uuid) -> Result<()> {
+    async fn delete_permission(&self, tenant_id: Uuid, id: Uuid, actor_id: &str) -> Result<()> {
         let mut guard = self.state.write().await;
-        guard
+        let removed = guard
             .permissions
             .remove(&(tenant_id, id))
             .ok_or(EngineError::NotFound)?;
+        if !removed.operation_permissions.is_empty() {
+            let key = Uuid::new_v4().to_string();
+            let audit = crate::platform::PlatformRecord {
+                tenant_id, kind: "security_audit".into(), key: key.clone(), scope: "doctype_operations".into(), revision: 1,
+                payload: removed.operation_audit_payload("delete"), updated_by: actor_id.into(), updated_at: Utc::now(),
+            };
+            guard.platform_records.insert((tenant_id, audit.kind.clone(), key), audit);
+        }
         Ok(())
     }
 

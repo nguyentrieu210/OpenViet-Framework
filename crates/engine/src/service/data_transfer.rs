@@ -1,7 +1,8 @@
 //! Create and update imports use the ordinary document authorization and validation paths.
 //! Rows commit independently. Create uses batch and row as its retry key. Update checks the exported document version.
 use super::documents::extract_unique_values;
-use super::permissions::{enforce_action_and_field_write_rules, mask_value_fields};
+use super::permissions::{data_action_rules, enforce_action_and_field_write_rules, mask_value_fields};
+use crate::model::DataAction;
 use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
@@ -440,6 +441,7 @@ impl DocumentService {
                 &registered.metadata.name,
             )
             .await?;
+        let rules = data_action_rules(actor, rules, &[DataAction::Import])?;
         enforce_action_and_field_write_rules(actor, &rules, Action::Create, None, None)
     }
 
@@ -517,7 +519,7 @@ impl DocumentService {
                 let data = map_row(&registered.metadata, source, input.mapping.as_ref(), offset)?;
                 let key = format!("import:{}:{}", input.batch_id, index + 1);
                 let (params, rules) = self
-                    .prepare_create_params(actor, app, doctype, data, Some(key))
+                    .prepare_create_with_operations(actor, app, doctype, data, Some(key), &[DataAction::Import])
                     .await?;
                 let uniques = extract_unique_values(&registered.metadata, &params.data);
                 for pair in &uniques {

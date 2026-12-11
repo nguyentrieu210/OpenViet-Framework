@@ -32,10 +32,10 @@ pub use blob::{
 pub use error::{EngineError, Result};
 pub use model::{
     AppCatalogStatus, AttachmentRecord, AuditEntry, AvailableAction, BackgroundJobRecord,
-    BackupSnapshotRecord, BackupSnapshotSummary, BlobReconcileReport, CreateBackupInput,
+    BackupSnapshotRecord, BackupSnapshotSummary, BlobReconcileReport, CreateBackupInput, DataAction,
     CreateNotificationInput, CreateWebhookInput, DispatchSummary, DocTypePermissionRule,
     DocumentRecord, EnqueueJobInput, InstallAppInput, InstalledAppRecord, JobRunSummary,
-    LinkOption, ListQuery, ListResult, NotificationRecord, OutboxDeliveryRecord, OutboxEvent,
+    LinkOption, ListQuery, ListResult, NotificationRecord, OperationPermissions, OutboxDeliveryRecord, OutboxEvent,
     PermissionReadDiagnosis, PermissionReadDiagnosisInput, PermissionReadReason, RealtimeEvent,
     ReportAggregate, ReportChartPoint, ReportQuery, ReportResult,
     RestoreSnapshotReport, SavedReport, SchemaVersionEntry, TenantUserRecord,
@@ -749,6 +749,7 @@ mod tests {
                     hidden_fields: vec!["cost".into()],
                     readonly_fields: vec![],
                     owner_only: false,
+                    operation_permissions: None,
                 },
             )
             .await
@@ -768,6 +769,7 @@ mod tests {
                     hidden_fields: vec![],
                     readonly_fields: vec!["cost".into()],
                     owner_only: false,
+                    operation_permissions: None,
                 },
             )
             .await
@@ -887,6 +889,7 @@ mod tests {
                         hidden_fields: vec!["category_name".into()],
                         readonly_fields: vec![],
                         owner_only: false,
+                        operation_permissions: None,
                     },
                 )
                 .await
@@ -927,6 +930,7 @@ mod tests {
                         hidden_fields: vec![],
                         readonly_fields: vec![],
                         owner_only: false,
+                        operation_permissions: None,
                     },
                 )
                 .await
@@ -1457,6 +1461,7 @@ mod tests {
                     hidden_fields: vec!["amount".into()],
                     readonly_fields: vec![],
                     owner_only: false,
+                    operation_permissions: None,
                 },
             )
             .await

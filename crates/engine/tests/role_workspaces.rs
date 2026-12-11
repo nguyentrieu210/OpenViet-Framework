@@ -80,6 +80,7 @@ async fn verify_role_workspaces(store: Arc<dyn DocumentStore>) {
                 hidden_fields: Vec::new(),
                 readonly_fields: Vec::new(),
                 owner_only: false,
+                operation_permissions: None,
             },
         )
         .await

@@ -1,10 +1,10 @@
-use super::permissions::{hidden_fields_for_actor, owner_only_for_actor};
+use super::permissions::{data_action_rules, hidden_fields_for_actor, owner_only_for_actor};
 use super::reports::{default_columns, state_label, value_as_decimal, value_as_group_key};
 use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
-use crate::model::{ReportAggregate, ReportChartPoint, ReportQuery, ReportResult};
+use crate::model::{DataAction, ReportAggregate, ReportChartPoint, ReportQuery, ReportResult};
 use crate::query::{DocumentQuery, FieldKind, PreparedDocumentQuery, QueryField};
 use bigdecimal::BigDecimal;
 use chrono::Utc;
@@ -300,6 +300,18 @@ pub(super) fn validate_report_definition(
     Ok(())
 }
 
+pub(super) fn export_actions(query: &ReportQuery) -> &'static [DataAction] {
+    if query.group_by.as_deref().is_some_and(|value| !value.trim().is_empty())
+        || query.aggregate_op.is_some()
+        || query.aggregate_field.is_some()
+        || !query.aggregates.is_empty()
+    {
+        &[DataAction::Report, DataAction::Export]
+    } else {
+        &[DataAction::Export]
+    }
+}
+
 impl DocumentService {
     pub(super) async fn execute_report(
         &self,
@@ -326,6 +338,8 @@ impl DocumentService {
                 &registered.metadata.name,
             )
             .await?;
+        let actions = if export_all { export_actions(&query) } else { &[DataAction::Report] };
+        let rules = data_action_rules(actor, rules, actions)?;
         let hidden = hidden_fields_for_actor(actor, &rules)?;
         let owner =
             owner_only_for_actor(actor, &rules, Action::List)?.then(|| actor.user_id().to_owned());

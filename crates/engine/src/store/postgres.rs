@@ -17,7 +17,7 @@ use crate::error::{EngineError, Result};
 use crate::model::{
     AttachmentRecord, AuditEntry, BackgroundJobRecord, BackupSnapshotRecord, BackupSnapshotSummary,
     CreateNotificationInput, DocTypePermissionRule, DocumentRecord, EnqueueJobInput,
-    InstalledAppRecord, ListQuery, ListResult, NotificationRecord, OutboxDeliveryRecord,
+    InstalledAppRecord, ListQuery, ListResult, NotificationRecord, OperationPermissions, OutboxDeliveryRecord,
     OutboxEvent, SavedReport, SchemaVersionEntry, TenantUserRecord, UpsertPermissionInput,
     UpsertSavedReportInput, UpsertTenantUserInput, WebhookSubscription,
 };
@@ -305,6 +305,7 @@ struct PgPermissionRow {
     hidden_fields: Vec<String>,
     readonly_fields: Vec<String>,
     owner_only: bool,
+    operation_permissions: Option<sqlx::types::Json<OperationPermissions>>,
     created_by: String,
     updated_at: DateTime<Utc>,
 }
@@ -325,10 +326,28 @@ impl From<PgPermissionRow> for DocTypePermissionRule {
             hidden_fields: row.hidden_fields,
             readonly_fields: row.readonly_fields,
             owner_only: row.owner_only,
+            operation_permissions: row.operation_permissions.map(|permissions| permissions.0).unwrap_or_default(),
             created_by: row.created_by,
             updated_at: row.updated_at,
         }
     }
+}
+
+async fn insert_operation_audit(
+    tx: &mut Transaction<'_, Postgres>,
+    rule: &DocTypePermissionRule,
+    actor_id: &str,
+    action: &str,
+) -> Result<()> {
+    sqlx::query("INSERT INTO ovf.platform_record (tenant_id,kind,key,scope,revision,payload,updated_by)
+                VALUES ($1,'security_audit',$2,'doctype_operations',1,$3,$4)")
+        .bind(rule.tenant_id)
+        .bind(Uuid::new_v4().to_string())
+        .bind(rule.operation_audit_payload(action))
+        .bind(actor_id)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
 }
 
 /// Authoritative PostgreSQL store backed by SQLx and mandatory Row-Level Security (SPEC 004).
@@ -1561,7 +1580,7 @@ impl DocumentStore for PgDocumentStore {
     async fn list_permissions(&self, tenant_id: Uuid) -> Result<Vec<DocTypePermissionRule>> {
         let mut tx = self.scoped(tenant_id).await?;
         let rows: Vec<PgPermissionRow> = sqlx::query_as(
-            "SELECT tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, created_by, updated_at
+            "SELECT tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, operation_permissions, created_by, updated_at
              FROM ovf.doctype_permission
              WHERE tenant_id=$1
              ORDER BY app ASC, doctype ASC, role ASC",
@@ -1581,7 +1600,7 @@ impl DocumentStore for PgDocumentStore {
     ) -> Result<Vec<DocTypePermissionRule>> {
         let mut tx = self.scoped(tenant_id).await?;
         let rows: Vec<PgPermissionRow> = sqlx::query_as(
-            "SELECT tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, created_by, updated_at
+            "SELECT tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, operation_permissions, created_by, updated_at
              FROM ovf.doctype_permission
              WHERE tenant_id=$1 AND app=$2 AND doctype=$3
              ORDER BY role ASC",
@@ -1603,10 +1622,11 @@ impl DocumentStore for PgDocumentStore {
     ) -> Result<DocTypePermissionRule> {
         let mut tx = self.scoped(tenant_id).await?;
         let id = Uuid::new_v4();
+        let explicit_operations = input.operation_permissions.is_some();
         let row: PgPermissionRow = sqlx::query_as(
-            "INSERT INTO ovf.doctype_permission
-                (tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, created_by, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now())
+            "INSERT INTO ovf.doctype_permission AS current_rule
+                (tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, created_by, operation_permissions, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15::jsonb, '{}'::jsonb), now())
              ON CONFLICT (tenant_id, app, doctype, role)
              DO UPDATE SET
                 allow_read = EXCLUDED.allow_read,
@@ -1617,9 +1637,10 @@ impl DocumentStore for PgDocumentStore {
                 hidden_fields = EXCLUDED.hidden_fields,
                 readonly_fields = EXCLUDED.readonly_fields,
                 owner_only = EXCLUDED.owner_only,
+                operation_permissions = CASE WHEN $15::jsonb IS NULL THEN current_rule.operation_permissions ELSE EXCLUDED.operation_permissions END,
                 created_by = EXCLUDED.created_by,
                 updated_at = now()
-             RETURNING tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, created_by, updated_at",
+             RETURNING tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, operation_permissions, created_by, updated_at",
         )
         .bind(tenant_id)
         .bind(id)
@@ -1635,23 +1656,33 @@ impl DocumentStore for PgDocumentStore {
         .bind(&input.readonly_fields)
         .bind(input.owner_only)
         .bind(actor_id)
+        .bind(input.operation_permissions.map(sqlx::types::Json))
         .fetch_one(&mut *tx)
         .await?;
+        let rule = DocTypePermissionRule::from(row);
+        if explicit_operations {
+            insert_operation_audit(&mut tx, &rule, actor_id, "upsert").await?;
+        }
         tx.commit().await?;
-        Ok(DocTypePermissionRule::from(row))
+        Ok(rule)
     }
 
-    async fn delete_permission(&self, tenant_id: Uuid, id: Uuid) -> Result<()> {
+    async fn delete_permission(&self, tenant_id: Uuid, id: Uuid, actor_id: &str) -> Result<()> {
         let mut tx = self.scoped(tenant_id).await?;
-        let res = sqlx::query("DELETE FROM ovf.doctype_permission WHERE tenant_id=$1 AND id=$2")
+        let removed: PgPermissionRow = sqlx::query_as(
+            "DELETE FROM ovf.doctype_permission WHERE tenant_id=$1 AND id=$2
+             RETURNING tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, operation_permissions, created_by, updated_at",
+        )
             .bind(tenant_id)
             .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        if res.rows_affected() == 0 {
-            return Err(EngineError::NotFound);
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(EngineError::NotFound)?;
+        let rule = DocTypePermissionRule::from(removed);
+        if !rule.operation_permissions.is_empty() {
+            insert_operation_audit(&mut tx, &rule, actor_id, "delete").await?;
         }
+        tx.commit().await?;
         Ok(())
     }
 

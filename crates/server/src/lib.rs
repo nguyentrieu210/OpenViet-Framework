@@ -996,6 +996,18 @@ async fn export_report_csv_handler(
     Ok(resp)
 }
 
+async fn export_page_handler(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype)): Path<(String, String)>,
+    Json(ids): Json<Vec<Uuid>>,
+) -> Result<Response, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let rows = runtime.service.read_export_page(&actor, &app, &doctype, ids).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(rows)).into_response())
+}
+
 async fn list_saved_reports_handler(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1660,6 +1672,8 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
             "/api/docs/{app}/{doctype}/{id}/print.pdf",
             post(print_pdf::document_pdf).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
         )
+        .route("/api/docs/{app}/{doctype}/{id}/print-source", get(print_pdf::print_source))
+        .route("/api/docs/{app}/{doctype}/export/page", post(export_page_handler).layer(DefaultBodyLimit::max(8 * 1024)))
         .route(
             "/api/public/{tenant}/forms/{key}",
             get(website::form)

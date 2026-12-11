@@ -298,6 +298,9 @@ export interface SchemaVersionEntry {
   created_at: string;
 }
 
+export type DataAction = 'import' | 'export' | 'print' | 'report';
+export type OperationPermissions = Partial<Record<DataAction, boolean>>;
+
 export interface DocTypePermissionRule {
   tenant_id: string;
   id: string;
@@ -312,6 +315,7 @@ export interface DocTypePermissionRule {
   hidden_fields: string[];
   readonly_fields: string[];
   owner_only?: boolean;
+  operation_permissions?: OperationPermissions;
   created_by: string;
   updated_at: string;
 }

@@ -30,6 +30,17 @@ fn bad(message: impl Into<String>) -> ApiError {
     )
 }
 
+pub(crate) async fn print_source(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+) -> Result<Response, ApiError> {
+    let rt = require_runtime(&state)?;
+    let actor = authenticate(rt, &headers).await?;
+    let record = rt.service.read_print_source(&actor, &app, &doctype, id).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(record)).into_response())
+}
+
 pub(crate) async fn document_pdf(
     State(state): State<AppState>,
     headers: HeaderMap,
