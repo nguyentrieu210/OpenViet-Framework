@@ -40,7 +40,7 @@ test('large import automatically uses durable operations and streams a complete 
   await palette.locator('input').fill('Ghi chú');
   await palette.getByRole('option').filter({ hasText: 'Ghi chú' }).first().click();
   await page.getByRole('tab', { name: 'Nhập CSV / XLSX', exact: true }).click();
-  const payload = 'title,content\n' + Array.from({ length: 6001 }, (_, i) => tag + '-' + i + ',' + 'x'.repeat(1024)).join('\n');
+  const payload = 'title,content\n' + Array.from({ length: 6001 }, (_, i) => tag + '-' + i + ',' + 'x'.repeat(1024)).join('\n') + '\n,missing mandatory title';
   expect(Buffer.byteLength(payload)).toBeGreaterThan(5 * 1024 * 1024);
   await page.locator('.wb-import-panel input[type=file]').setInputFiles({ name: tag + '.csv', mimeType: 'text/csv', buffer: Buffer.from(payload) });
   const panel = page.locator('.wb-data-operations');
@@ -56,10 +56,14 @@ test('large import automatically uses durable operations and streams a complete 
     const value = await response.json();
     expect(value.status, value.error ?? '').not.toMatch(/failed|paused/);
     return value.status;
-  }, { timeout: 360_000, intervals: [1000, 2000, 4000] }).toBe('completed');
+  }, { timeout: 360_000, intervals: [1000, 2000, 4000] }).toBe('completed_with_errors');
   const documents = await request.get('/api/docs/demo/Note?q=' + encodeURIComponent(tag), { headers });
   expect((await documents.json()).total).toBe(6001);
   await expect(panel.getByRole('button', { name: 'Tải toàn bộ kết quả CSV', exact: true })).toBeVisible({ timeout: 10_000 });
+  const attention = panel.getByRole('checkbox', { name: /Chỉ xem tác vụ cần xử lý/ });
+  await attention.check();
+  await expect(panel.getByRole('row').filter({ hasText: tag + '.csv' }).getByText('Hoàn tất, có dòng lỗi')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Tải danh sách lỗi', exact: true })).toBeVisible();
   await panel.getByRole('button', { name: 'Tác vụ mới', exact: true }).click();
   await panel.getByLabel('Loại tác vụ').selectOption('export');
   await panel.getByLabel('Loại bản ghi').selectOption('demo::Note');
@@ -77,6 +81,7 @@ test('large import automatically uses durable operations and streams a complete 
   expect(evidence.used).toBe(true);
   expect(evidence.chunks).toBeGreaterThan(1);
   expect(evidence.bytes).toBe(status.progress.result_bytes);
+  await expect(panel.getByRole('row').filter({ hasText: 'demo · Note' })).toHaveCount(0);
   for (const id of [imported.id, exported.id]) {
     const response = await request.delete('/api/data-operations/' + id, { headers });
     expect(response.status()).toBe(204);

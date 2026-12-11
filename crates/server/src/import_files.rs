@@ -154,7 +154,7 @@ fn parse_xlsx(bytes: &[u8], requested_sheet: Option<&str>) -> Result<ParsedFile,
                 if dt.time().to_string() == "00:00:00" {
                     dt.date().to_string()
                 } else {
-                    dt.format("%Y-%m-%dT%H:%M:%S").to_string()
+                    dt.format("%Y-%m-%dT%H:%M:%S%.f").to_string()
                 }
             }
             _ => {

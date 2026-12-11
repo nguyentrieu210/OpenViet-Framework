@@ -16,7 +16,7 @@ enum XlsxEvent {
 fn invalid(message: impl Into<String>) -> EngineError {
     EngineError::BadRequest(message.into())
 }
-fn cell_text(value: &DataRef<'_>) -> Result<String> {
+fn cell_text(value: &DataRef<'_>, preserve_fraction: bool) -> Result<String> {
     let value = match value {
         DataRef::Empty => String::new(),
         DataRef::String(s) | DataRef::DateTimeIso(s) | DataRef::DurationIso(s) => s.clone(),
@@ -30,6 +30,8 @@ fn cell_text(value: &DataRef<'_>) -> Result<String> {
                 .ok_or_else(|| invalid("invalid Excel date/time"))?;
             if value.time().to_string() == "00:00:00" {
                 value.date().to_string()
+            } else if preserve_fraction {
+                value.format("%Y-%m-%dT%H:%M:%S%.f").to_string()
             } else {
                 value.format("%Y-%m-%dT%H:%M:%S").to_string()
             }
@@ -45,6 +47,7 @@ fn scan_xlsx(
     bytes: Vec<u8>,
     requested: Option<String>,
     limits: DataOperationLimits,
+    preserve_fraction: bool,
     mut emit: impl FnMut(XlsxEvent) -> Result<()>,
 ) -> Result<()> {
     if bytes.len() as u64 > limits.xlsx_compressed_bytes {
@@ -148,7 +151,7 @@ fn scan_xlsx(
             return Err(invalid("worksheet contains duplicate cells"));
         }
         used[c] = true;
-        row[c] = cell_text(cell.get_value())?;
+        row[c] = cell_text(cell.get_value(), preserve_fraction)?;
         width = width.max(c + 1);
         row_seen = true;
     }
@@ -169,13 +172,14 @@ fn row_channel(
     bytes: Vec<u8>,
     sheet: Option<String>,
     limits: DataOperationLimits,
+    preserve_fraction: bool,
 ) -> (
     mpsc::Receiver<Result<XlsxEvent>>,
     tokio::task::JoinHandle<()>,
 ) {
     let (sender, receiver) = mpsc::channel(8);
     let handle = tokio::task::spawn_blocking(move || {
-        let result = scan_xlsx(bytes, sheet, limits, |event| {
+        let result = scan_xlsx(bytes, sheet, limits, preserve_fraction, |event| {
             sender
                 .blocking_send(Ok(event))
                 .map_err(|_| EngineError::Internal("XLSX consumer closed".into()))
@@ -233,11 +237,12 @@ impl DocumentService {
                 .clone()
                 .or_else(|| op.request.sheet.clone()),
             self.data_limits.clone(),
+            true,
         );
         let mut preview=DataOperationPreview{columns:vec![],rows:vec![],sheets:vec![],warnings:vec![
             "Reads stored cell values only; formulas/macros/external links are never executed.".into(),
             "Excel numeric cells retain only the precision stored in the workbook. Use Text for identifiers/exact decimal strings.".into(),
-            "Excel timestamps without a timezone must be made timezone-qualified before importing a datetime field.".into(),
+            "For Excel timestamps without a timezone, set the workbook UTC offset before validating and importing datetime fields.".into(),
         ]};
         while let Some(event) = receiver.recv().await {
             match event? {
@@ -326,6 +331,7 @@ impl DocumentService {
                 .clone()
                 .or_else(|| op.request.sheet.clone()),
             self.data_limits.clone(),
+            op.source_utc_offset.is_some(),
         );
         let mut pending = Vec::new();
         let mut sequence = 0;
@@ -498,6 +504,7 @@ mod tests {
             bytes.clone(),
             Some("LargeData".into()),
             DataOperationLimits::default(),
+            true,
             |event| {
                 match event {
                     XlsxEvent::Headers(columns, sheets) => {
@@ -521,10 +528,10 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            matches!(scan_xlsx(bytes.clone(),None,restricted,|_|Ok(())),Err(EngineError::BadRequest(message)) if message.contains("expanded byte quota"))
+            matches!(scan_xlsx(bytes.clone(),None,restricted,true,|_|Ok(())),Err(EngineError::BadRequest(message)) if message.contains("expanded byte quota"))
         );
         assert!(
-            matches!(scan_xlsx(bytes,Some("Missing".into()),DataOperationLimits::default(),|_|Ok(())),Err(EngineError::BadRequest(message)) if message.contains("does not exist"))
+            matches!(scan_xlsx(bytes,Some("Missing".into()),DataOperationLimits::default(),true,|_|Ok(())),Err(EngineError::BadRequest(message)) if message.contains("does not exist"))
         );
     }
 }

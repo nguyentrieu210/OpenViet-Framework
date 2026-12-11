@@ -49,6 +49,10 @@ Người lập có thể chọn **Nhân bản thành bản nháp**, chỉnh dữ
 
 Trong tab **Trao đổi & Giao việc**, dòng thời gian Framework sắp xếp bình luận, lượt giao và thao tác hồ sơ theo thời điểm. Các thao tác hồ sơ yêu cầu quyền Audit. API chỉ trả thông tin của hoạt động cần hiển thị. Nội dung snapshot chi tiết nằm ở tab Lịch sử Audit với quyền tương ứng.
 
+Trong **Tác vụ dữ liệu**, bật **Chỉ xem tác vụ cần xử lý** để lọc đầu việc tạm dừng, thất bại hoặc đã xong có lỗi theo dòng. Mã tác vụ để đối chiếu log. Tác vụ tạm dừng có thể chạy tiếp từ checkpoint. Khi tệp nhập vẫn có dòng lỗi, tải danh sách lỗi, sửa các dòng tương ứng rồi nhập chúng trong tác vụ mới.
+
+Khi nhập XLSX vào trường ngày giờ, điền UTC offset của bảng tính nếu các ô chưa có múi giờ. Ví dụ, điền `+07:00` khi giờ trong tệp được ghi theo giờ Việt Nam. Offset áp dụng khi kiểm tra mẫu, khi ghi dữ liệu và khi chạy tiếp từ checkpoint. Ngày thuần túy và giá trị đã ghi offset được giữ nguyên. Nếu tệp có lẫn nhiều múi giờ, dùng timestamp RFC 3339 với offset riêng trên từng dòng.
+
 ### Hợp đồng mở rộng
 
 Hộp việc đọc việc của người đang đăng nhập. Item mang ID ổn định, nguồn, loại việc, trạng thái, tiêu đề có phạm vi hiển thị và đường dẫn về đúng hồ sơ. App chủ kiểm tra lại quyền trước khi mở hoặc đổi trạng thái. Hộp việc phải phân biệt nguồn đã cập nhật và nguồn tạm thời chưa đồng bộ.

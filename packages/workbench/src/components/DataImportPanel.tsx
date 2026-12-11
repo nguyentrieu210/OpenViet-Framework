@@ -1,4 +1,5 @@
 import { openDataOperations } from "../dataOperations";
+import { WorkbookUtcOffset } from "./WorkbookUtcOffset";
 import React, { useState } from "react";
 import { Alert, Button, Tag } from "@arco-design/web-react";
 import type {
@@ -49,6 +50,7 @@ export function DataImportPanel({
 }) {
   const { authToken, principal } = useWorkbench();
   const [file, setFile] = useState<File | null>(null);
+  const [utcOffset, setUtcOffset] = useState("");
   const [parsed, setParsed] = useState<ParsedFile | null>(null);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [batch, setBatch] = useState(() => crypto.randomUUID());
@@ -77,6 +79,7 @@ export function DataImportPanel({
     setError("");
     setParsed(null);
     invalidate();
+    if (next !== file) setUtcOffset("");
     setFile(next);
     try {
       if (next.size > 5 * 1024 * 1024) {
@@ -147,6 +150,7 @@ export function DataImportPanel({
             rows: parsed.rows,
             mapping: chosen,
             batch_id: batch,
+            source_utc_offset: file?.name.toLowerCase().endsWith(".xlsx") ? utcOffset.trim() || undefined : undefined,
           }),
         }),
       );
@@ -244,6 +248,10 @@ export function DataImportPanel({
             className="form-fieldset"
           >
             <legend>Ánh xạ cột</legend>
+            {file?.name.toLowerCase().endsWith(".xlsx") && <WorkbookUtcOffset value={utcOffset} onChange={value => {
+              setUtcOffset(value);
+              invalidate();
+            }} />}
             <div className="wb-import-mapping">
               {parsed.columns.map((col) => (
                 <label key={col}>

@@ -6,6 +6,7 @@ use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
+use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone};
 use ovf_core::{DocType, FieldType};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -21,6 +22,8 @@ pub struct ImportInput {
     pub rows: Vec<Value>,
     #[serde(default)]
     pub mapping: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub source_utc_offset: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,10 +59,31 @@ pub struct ImportResult {
     pub warnings: Vec<String>,
 }
 
+pub(super) fn import_utc_offset(input: Option<&str>) -> Result<Option<FixedOffset>> {
+    let Some(input) = input else { return Ok(None) };
+    let (sign, hours, minutes) = match input.as_bytes() {
+        [sign @ (b'+' | b'-'), h1 @ b'0'..=b'9', h2 @ b'0'..=b'9', b':', m1 @ b'0'..=b'9', m2 @ b'0'..=b'9'] => {
+            (
+                if *sign == b'-' { -1 } else { 1 },
+                i32::from((h1 - b'0') * 10 + h2 - b'0'),
+                i32::from((m1 - b'0') * 10 + m2 - b'0'),
+            )
+        }
+        _ => (-1, 99, 99),
+    };
+    if minutes >= 60 || hours * 60 + minutes > 14 * 60 {
+        return Err(EngineError::BadRequest(
+            "source_utc_offset must be a UTC offset from -14:00 to +14:00".into(),
+        ));
+    }
+    Ok(FixedOffset::east_opt(sign * (hours * 3600 + minutes * 60)))
+}
+
 pub(super) fn map_row(
     doc: &DocType,
     row: &Value,
     mapping: Option<&BTreeMap<String, String>>,
+    offset: Option<FixedOffset>,
 ) -> Result<Value> {
     let source = row
         .as_object()
@@ -121,6 +145,33 @@ pub(super) fn map_row(
                         serde_json::from_str(trimmed).map_err(|_| {
                             EngineError::BadRequest(format!("field '{target}' requires valid JSON"))
                         })?
+                    }
+                    _ if type_name.as_deref() == Some("datetime")
+                        && DateTime::parse_from_rfc3339(trimmed).is_err()
+                        && offset.is_some() =>
+                    {
+                        let timestamp =
+                            NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M:%S%.f")
+                                .or_else(|_| {
+                                    NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M:%S%.f")
+                                })
+                                .or_else(|_| {
+                                    NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
+                                        .map(|day| day.and_time(chrono::NaiveTime::MIN))
+                                })
+                                .map_err(|_| {
+                                    EngineError::BadRequest(format!(
+                                        "field '{target}' requires a valid date and time"
+                                    ))
+                                })?;
+                        let timestamp = offset
+                            .and_then(|zone| zone.from_local_datetime(&timestamp).single())
+                            .ok_or_else(|| {
+                                EngineError::BadRequest(format!(
+                                    "field '{target}' is outside the supported date range"
+                                ))
+                            })?;
+                        Value::String(timestamp.to_rfc3339())
                     }
                     _ if text_type => Value::String(text.clone()),
                     _ => Value::String(trimmed.to_owned()),
@@ -234,6 +285,7 @@ impl DocumentService {
         apply: bool,
     ) -> Result<ImportResult> {
         self.check_import_access(actor, app, doctype).await?;
+        let offset = import_utc_offset(input.source_utc_offset.as_deref())?;
         if input.batch_id.is_nil() || input.rows.is_empty() || input.rows.len() > MAX_IMPORT_ROWS {
             return Err(EngineError::BadRequest(
                 "batch_id must be a non-nil UUID and rows must contain 1..5000 entries".into(),
@@ -275,7 +327,7 @@ impl DocumentService {
                 errors: Vec::new(),
             };
             let checked = async {
-                let data = map_row(&registered.metadata, source, input.mapping.as_ref())?;
+                let data = map_row(&registered.metadata, source, input.mapping.as_ref(), offset)?;
                 let key = format!("import:{}:{}", input.batch_id, index + 1);
                 let (params, rules) = self
                     .prepare_create_params(actor, app, doctype, data, Some(key))
@@ -334,5 +386,42 @@ impl DocumentService {
             result.rows.push(row);
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn local_workbook_datetime_uses_explicit_offset_and_preserves_qualified_values() {
+        let doc: DocType = serde_json::from_value(json!({
+            "name":"TimelineImport","label":"Timeline import","version":1,"is_submittable":false,
+            "fields":[
+                {"name":"occurred","label":"Occurred","field_type":"datetime"},
+                {"name":"due","label":"Due","field_type":"date"},
+                {"name":"text","label":"Text","field_type":"text"}
+            ]
+        }))
+        .unwrap();
+        let offset = import_utc_offset(Some("+07:00")).unwrap();
+        let input =
+            json!({"occurred":"2026-12-11T13:25:07.125","due":"2026-12-11","text":"2026-12-11"});
+        let mapped = map_row(&doc, &input, None, offset).unwrap();
+        assert_eq!(mapped["occurred"], "2026-12-11T13:25:07.125+07:00");
+        assert_eq!(mapped["due"], input["due"]);
+        assert_eq!(mapped["text"], input["text"]);
+        let midnight = map_row(&doc, &json!({"occurred":"2026-12-11"}), None, offset).unwrap();
+        assert_eq!(midnight["occurred"], "2026-12-11T00:00:00+07:00");
+        let already_qualified = json!({"occurred":"2026-12-11T02:30:00Z"});
+        assert_eq!(
+            map_row(&doc, &already_qualified, None, offset).unwrap(),
+            already_qualified
+        );
+        assert_eq!(map_row(&doc, &input, None, None).unwrap(), input);
+        for invalid in ["GMT+7", "+00:60", "+14:15", "+7:00"] {
+            assert!(import_utc_offset(Some(invalid)).is_err());
+        }
     }
 }

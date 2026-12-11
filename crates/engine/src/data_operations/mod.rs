@@ -167,6 +167,8 @@ pub struct CreateDataOperation {
 pub struct StartDataOperation {
     #[serde(default)]
     pub mapping: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub source_utc_offset: Option<String>,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OperationProgress {
@@ -218,6 +220,8 @@ pub struct DataOperation {
     pub status: DataOperationStatus,
     pub request: CreateDataOperation,
     pub mapping: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub source_utc_offset: Option<String>,
     #[serde(default)]
     pub selected_sheet: Option<String>,
     pub initiating_roles: Vec<Role>,

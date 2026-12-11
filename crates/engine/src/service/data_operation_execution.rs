@@ -1,4 +1,4 @@
-use super::data_transfer::{map_row, row_errors};
+use super::data_transfer::{import_utc_offset, map_row, row_errors};
 use super::report_execution::{group_count_column, report_numeric_columns, Accumulator};
 use super::reports::{csv_escape_cell, report_csv_cell};
 use super::{data_operations::OperationContext, DocumentService};
@@ -256,6 +256,7 @@ impl DocumentService {
         context: OperationContext,
     ) -> Result<()> {
         let revision = op.revision;
+        let offset = import_utc_offset(op.source_utc_offset.as_deref())?;
         let lease = op.lease_token;
         let (bytes, eof) = self
             .operation_input_window(&op, op.progress.input_offset, op.progress.normalized_upload)
@@ -314,7 +315,7 @@ impl DocumentService {
                         .zip(record.into_iter().map(Value::String))
                         .collect(),
                 );
-                let data = map_row(&context.metadata, &source, op.mapping.as_ref())?;
+                let data = map_row(&context.metadata, &source, op.mapping.as_ref(), offset)?;
                 let key = format!("data-import:{}:{row_number}", op.id);
                 let (params, _) = self
                     .prepare_create_params(

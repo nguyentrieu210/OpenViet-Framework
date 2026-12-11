@@ -393,6 +393,7 @@ async fn verify_scopes_and_sharing(store: Arc<dyn DocumentStore>) {
             ImportInput {
                 batch_id: Uuid::new_v4(),
                 mapping: None,
+                source_utc_offset: None,
                 rows: vec![
                     data("ALLOWED-IMPORT", "ACME", "NORTH"),
                     data("DENIED-IMPORT", "ACME", "SOUTH"),

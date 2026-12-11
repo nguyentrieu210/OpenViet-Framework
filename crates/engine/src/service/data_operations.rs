@@ -1,3 +1,4 @@
+use super::data_transfer::import_utc_offset;
 use super::permissions::{hidden_fields_for_actor, owner_only_for_actor};
 use super::report_execution::{
     group_count_column, resolve_metrics, validate_report_definition, Metric,
@@ -298,6 +299,7 @@ impl DocumentService {
             },
             request,
             mapping: None,
+            source_utc_offset: None,
             selected_sheet: None,
             revision: 1,
             lease_token: None,
@@ -484,6 +486,12 @@ impl DocumentService {
             ));
         }
         let context = self.data_context(actor, &op.request).await?;
+        if input.source_utc_offset.is_some() && op.request.format.as_deref() != Some("xlsx") {
+            return Err(EngineError::BadRequest(
+                "source_utc_offset is available for XLSX imports".into(),
+            ));
+        }
+        import_utc_offset(input.source_utc_offset.as_deref())?;
         if let Some(mapping) = &input.mapping {
             if op.kind != DataOperationKind::Import || mapping.len() > 100 {
                 return Err(EngineError::BadRequest(
@@ -501,6 +509,7 @@ impl DocumentService {
         }
         let revision = op.revision;
         op.mapping = input.mapping;
+        op.source_utc_offset = input.source_utc_offset;
         op.authority_fingerprint = context.fingerprint;
         op.progress.columns = context.columns;
         op.progress.csv_numeric_fields = true;

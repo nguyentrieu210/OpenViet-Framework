@@ -6,6 +6,7 @@ import { normalizeSearchText } from '../registries';
 import { pendingDataOperation, type DataOperationRequest, type DataOperationKind } from '../dataOperations';
 import { beginFileDownload, saveResponseToFile, type WritableFileTarget } from '../downloads';
 import { fetchWithRateLimitRetry } from '../transferRequest';
+import { WorkbookUtcOffset } from './WorkbookUtcOffset';
 import type { ReportQuery } from '../reports';
 import '../dataOperations.css';
 
@@ -45,11 +46,13 @@ export function DataOperationsPanel() {
   const [docKey, setDocKey] = useState(initial ? keyFor(initial.app, initial.doctype) : '');
   const [query, setQuery] = useState<ReportQuery | undefined>(initial?.query);
   const [operations, setOperations] = useState<Operation[]>([]);
+  const [attentionOnly, setAttentionOnly] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [limits, setLimits] = useState<Limits | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [utcOffset, setUtcOffset] = useState('');
   const [sampleValidation, setSampleValidation] = useState<SampleValidation | null>(null);
   const [result, setResult] = useState<RowPage | null>(null);
   const [page, setPage] = useState(0);
@@ -66,6 +69,10 @@ export function DataOperationsPanel() {
   const previewLoading = useRef<string | null>(null);
   const canUse = Boolean(authToken && principal && health?.documents_enabled);
   const selected = operations.find(op => op.id === selectedId) ?? null;
+  const selectedWorkbook = selected?.filename?.toLowerCase().endsWith('.xlsx') === true;
+  const sourceUtcOffset = selectedWorkbook ? utcOffset.trim() || undefined : undefined;
+  const attention = operations.filter(op => ['paused', 'failed', 'completed_with_errors'].includes(op.status));
+  const shownOperations = attentionOnly ? attention : operations;
   const doc = docs.find(d => keyFor(d.app, d.name) === docKey) ?? docs[0];
   const targetDoc = selected ? docs.find(d => d.app === selected.app && d.name === selected.doctype) : doc;
   const eligible = targetDoc?.fields.filter(f => !f.read_only) ?? [];
@@ -113,7 +120,10 @@ export function DataOperationsPanel() {
     identityRef.current = ownerKey;
     abortRef.current?.abort(); setRequest(null); setSelectedId(null); setOperations([]); setPreview(null); setPreviewId(null); setResult(null); setSampleValidation(null);
     setQuery(undefined); setDocKey(''); setMapping({}); setNotice(''); setError(''); setLimits(null);
+    setAttentionOnly(false);
+    setUtcOffset('');
   }, [ownerKey]);
+  useEffect(() => setUtcOffset(''), [selectedId]);
 
   async function loadPreview(op: Operation) {
     if (previewLoading.current === op.id) return;
@@ -207,7 +217,7 @@ export function DataOperationsPanel() {
     if (!selected || !preview) return;
     setBusy(true); setError('');
     try {
-      const body = { batch_id: selected.id, rows: preview.rows, mapping: chosenMapping() };
+      const body = { batch_id: selected.id, rows: preview.rows, mapping: chosenMapping(), source_utc_offset: sourceUtcOffset };
       const sample = await responseJson<SampleValidation>(await fetchWithRateLimitRetry('/api/docs/' + encodeURIComponent(selected.app) + '/' + encodeURIComponent(selected.doctype) + '/import/preview', {
         method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       }, waitNotice));
@@ -218,7 +228,10 @@ export function DataOperationsPanel() {
     if (!selected) return;
     setBusy(true); setError('');
     try {
-      const body = name === 'start' ? { mapping: selected.kind === 'import' ? chosenMapping() : undefined } : undefined;
+      const body = name === 'start' ? {
+        mapping: selected.kind === 'import' ? chosenMapping() : undefined,
+        source_utc_offset: sourceUtcOffset,
+      } : undefined;
       remember(await api<Operation>('/' + selected.id + '/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }));
       setPage(0);
     } catch (e) { setError(String(e)); } finally { setBusy(false); }
@@ -282,6 +295,7 @@ export function DataOperationsPanel() {
       <p>{phases[selected.progress.phase] ?? selected.progress.phase} · {selected.progress.processed_rows.toLocaleString('vi-VN')} bản ghi đã xử lý{selected.progress.total_rows !== null ? ' / ' + selected.progress.total_rows.toLocaleString('vi-VN') : ''}</p>
       {selected.kind === 'import' && <p>{selected.progress.succeeded_rows.toLocaleString('vi-VN')} dòng đã ghi; {selected.progress.failed_rows.toLocaleString('vi-VN')} dòng lỗi. Hủy tác vụ không xóa các dòng đã ghi.</p>}
       <p className="mono-muted">Hết hạn: {new Date(selected.expires_at).toLocaleString('vi-VN')}</p>
+      <p className="mono-muted">Mã tác vụ <code>{selected.id}</code></p>
       {selected.error && <Alert type="error" content={selected.error} />}
       <div className="panel-actions">
         {selected.status === 'uploading' && <label className="wb-file-button">Chọn lại tệp để tiếp tục<input aria-label="Tiếp tục tải tệp" type="file" accept=".csv,.xlsx" disabled={busy} onChange={e => { const file = e.target.files?.[0]; if (file) void stageFile(file, selected); e.target.value = ''; }} /></label>}
@@ -296,6 +310,10 @@ export function DataOperationsPanel() {
       {selected.kind === 'import' && selected.status === 'ready' && previewId === selected.id && preview && <>
         {preview.sheets.length > 0 && <label>Trang tính<select className="control" disabled={busy} value={selected.sheet ?? preview.sheets[0]} onChange={e => void selectSheet(e.target.value)}>{preview.sheets.map(sheet => <option key={sheet} value={sheet}>{sheet}</option>)}</select></label>}
         <h3>Ánh xạ cột</h3><p>Cột để “Bỏ qua” sẽ không được nhập. Mỗi trường đích chỉ nhận một cột nguồn.</p>
+        {selectedWorkbook && <WorkbookUtcOffset value={utcOffset} disabled={busy} onChange={value => {
+          setUtcOffset(value);
+          setSampleValidation(null);
+        }} />}
         <div className="wb-operation-mapping">{preview.columns.map(column => <label key={column}>{column}<select className="control" value={mapping[column] ?? ''} onChange={e => { setMapping(old => ({ ...old, [column]: e.target.value })); setSampleValidation(null); }}>
           <option value="">Bỏ qua</option>{eligible.map(field => <option key={field.name} value={field.name}>{field.label} ({field.name})</option>)}
         </select></label>)}</div>
@@ -310,8 +328,11 @@ export function DataOperationsPanel() {
         <div className="panel-actions"><Button disabled={!page} onClick={() => void loadRows(page-1)}>Trang trước</Button><span>Trang {page+1}</span><Button disabled={(page+1)*50>=result.total} onClick={() => void loadRows(page+1)}>Trang sau</Button></div>
       </>}
     </div>}
-    <h3>Tác vụ của bạn</h3>
-    {!operations.length ? <p>Chưa có tác vụ.</p> : <div className="wb-data-table-wrap"><table><thead><tr><th>Tệp / Loại bản ghi</th><th>Trạng thái</th><th>Đã xử lý</th><th>Cập nhật</th></tr></thead>
-      <tbody>{operations.map(op => <tr key={op.id}><td><button className="wb-operation-link" onClick={() => { setSelectedId(op.id); setKind(op.kind); setDocKey(keyFor(op.app,op.doctype)); setResult(null); setPreview(null); setPreviewId(null); setSampleValidation(null); setPage(0); }}>{op.filename ?? op.app + ' · ' + op.doctype}</button></td><td>{labels[op.status]}</td><td>{op.progress.processed_rows.toLocaleString('vi-VN')}</td><td>{new Date(op.updated_at).toLocaleString('vi-VN')}</td></tr>)}</tbody></table></div>}
+    <div className="panel-actions">
+      <h3>Tác vụ của bạn</h3>
+      <label><input type="checkbox" checked={attentionOnly} onChange={event => setAttentionOnly(event.target.checked)} /> Chỉ xem tác vụ cần xử lý ({attention.length})</label>
+    </div>
+    {!shownOperations.length ? <p>{attentionOnly ? 'Chưa có tác vụ cần xử lý.' : 'Chưa có tác vụ.'}</p> : <div className="wb-data-table-wrap"><table><thead><tr><th>Tệp / Loại bản ghi</th><th>Trạng thái</th><th>Đã xử lý</th><th>Cập nhật</th></tr></thead>
+      <tbody>{shownOperations.map(op => <tr key={op.id}><td><button className="wb-operation-link" onClick={() => { setSelectedId(op.id); setKind(op.kind); setDocKey(keyFor(op.app,op.doctype)); setResult(null); setPreview(null); setPreviewId(null); setSampleValidation(null); setPage(0); }}>{op.filename ?? op.app + ' · ' + op.doctype}</button></td><td>{labels[op.status]}</td><td>{op.progress.processed_rows.toLocaleString('vi-VN')}</td><td>{new Date(op.updated_at).toLocaleString('vi-VN')}</td></tr>)}</tbody></table></div>}
   </section>;
 }

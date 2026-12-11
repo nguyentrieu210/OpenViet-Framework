@@ -381,6 +381,7 @@ async fn import_preview_mapping_partial_failures_and_idempotency() {
     let admin = actor(tenant, "admin", Role::Admin);
     let input = ImportInput {
         batch_id: Uuid::new_v4(),
+        source_utc_offset: None,
         mapping: Some(BTreeMap::from([
             ("Code".into(), "code".into()),
             ("Title".into(), "label".into()),
@@ -487,6 +488,7 @@ async fn create_only_import_returns_outcomes_without_readable_data() {
         batch_id: Uuid::new_v4(),
         rows: vec![row("CREATE-ONLY")],
         mapping: None,
+        source_utc_offset: None,
     };
     let preview = service
         .preview_import(&submitter, "data_test", "Entry", input.clone())
