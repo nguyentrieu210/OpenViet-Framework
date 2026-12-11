@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 
 const NAVIGATION_EVENT = 'ovf:navigation';
 const RETURN_PATHS = new Set(['/invite', '/apps', '/app', '/studio', '/account', '/portal', '/setup', '/website', '/marketplace', '/admin']);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FORM_SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/;
+const METADATA_IDENTIFIER = /^[a-zA-Z][a-zA-Z0-9_]{0,99}$/;
 
 export interface ApplicationLocation {
   pathname: string;
@@ -12,17 +15,32 @@ function currentLocation(): ApplicationLocation {
   return { pathname: window.location.pathname, search: window.location.search };
 }
 
-/** Only private routes within this application may be restored after authentication. */
+/** Restore only approved routes within this application after authentication. */
 export function safeReturnTo(value?: string | null): string {
   if (!value || !value.startsWith('/') || value.startsWith('//') || /[\\\u0000-\u001f]/.test(value)) return '/apps';
   try {
     const url = new URL(value, window.location.origin);
-    if (url.origin !== window.location.origin || !RETURN_PATHS.has(url.pathname)) return '/apps';
+    if (url.origin !== window.location.origin) return '/apps';
+    const form = /^\/forms\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+    if (form && UUID.test(form[1]) && FORM_SLUG.test(form[2]) && value.split(/[?#]/, 1)[0] === url.pathname) {
+      return url.pathname;
+    }
+    if (!RETURN_PATHS.has(url.pathname)) return '/apps';
     // No arbitrary continuation, token, or authorization parameters survive a redirect.
-    const app = url.searchParams.get('app');
-    const query = app && (url.pathname === '/app' || url.pathname === '/studio')
-      ? '?' + new URLSearchParams({ app }).toString() : '';
-    return url.pathname + query;
+    if (url.pathname !== '/app' && url.pathname !== '/studio') return url.pathname;
+    const [app, extraApp] = url.searchParams.getAll('app');
+    if (app === undefined || extraApp !== undefined || !METADATA_IDENTIFIER.test(app)) return url.pathname;
+    const query = new URLSearchParams({ app });
+    if (url.pathname === '/app') {
+      const [doctype, extraDocType] = url.searchParams.getAll('doctype');
+      const [record, extraRecord] = url.searchParams.getAll('record');
+      if (doctype !== undefined && extraDocType === undefined && METADATA_IDENTIFIER.test(doctype)
+        && record !== undefined && extraRecord === undefined && UUID.test(record)) {
+        query.set('doctype', doctype);
+        query.set('record', record);
+      }
+    }
+    return url.pathname + '?' + query.toString();
   } catch {
     return '/apps';
   }

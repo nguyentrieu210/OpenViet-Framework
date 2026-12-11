@@ -70,9 +70,11 @@ function FormControl({ field, value, setValue }: { field: FieldMetadata; value: 
 
 export function PublicWebForm({ tenant, slug, embedded = false }: { tenant: string; slug: string; embedded?: boolean }) {
   const identity = useIdentity();
+  const formPath = `/forms/${encodeURIComponent(tenant)}/${encodeURIComponent(slug)}`;
   const path = `/api/public/${encodeURIComponent(tenant)}/forms/${encodeURIComponent(slug)}`;
   const token = identity.status === 'authenticated' ? identity.token : '';
   const resource = useResource<FormSchema>(path, token);
+  const loginRequired = identity.status === 'anonymous' && resource.errorStatus === 401;
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [error, setError] = useState(''); const [result, setResult] = useState(''); const [saving, setSaving] = useState(false);
   const [submissionId, setSubmissionId] = useState(() => crypto.randomUUID());
@@ -92,7 +94,11 @@ export function PublicWebForm({ tenant, slug, embedded = false }: { tenant: stri
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
     finally { setSaving(false); }
   };
-  return <section className={embedded ? 'ovf-site-form' : 'ovf-site-public ovf-site-form'}><Feedback error={resource.error || error} loading={resource.loading} />{resource.data && <>
+  return <section className={embedded ? 'ovf-site-form' : 'ovf-site-public ovf-site-form'}>
+    {loginRequired
+      ? <a className="ovf-entry-button" href={'/login?next=' + encodeURIComponent(formPath)}>Đăng nhập để điền biểu mẫu</a>
+      : <Feedback error={resource.error || error} loading={resource.loading} />}
+    {resource.data && <>
     {embedded ? <h2>{resource.data.title}</h2> : <h1 tabIndex={-1}>{resource.data.title}</h1>}
     <p>{resource.data.description}</p>{result ? <div className="ovf-site-success" role="status">{result}</div> : <form onSubmit={(event) => void submit(event)}>
       <div className="ovf-site-honeypot" aria-hidden="true"><label>Website<input tabIndex={-1} autoComplete="off" value={website} onChange={(event) => setWebsite(event.target.value)} /></label></div>

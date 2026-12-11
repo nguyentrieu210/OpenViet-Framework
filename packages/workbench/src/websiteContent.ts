@@ -17,30 +17,35 @@ export interface Payload {
 }
 export interface SiteContent { kind: string; key: string; version: number; payload: Payload; published_payload: Payload | null; published_version: number | null }
 export interface PublicContent { kind: string; key: string; version: number; payload: Payload }
+
+class WebsiteRequestError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
 export async function request<T>(path: string, token = "", init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", "Bearer " + token);
   if (init.body) headers.set("Content-Type", "application/json");
   const response = await fetch(path, { ...init, headers, cache: "no-store" });
   const data = await response.json().catch(() => ({})) as { message?: string; errors?: { field?: string; message: string }[] };
-  if (!response.ok) throw new Error(data.errors?.map(e => (e.field || "") + ": " + e.message).join("\n") || data.message || (response.status === 404 ? "Nội dung chưa được xuất bản hoặc không tồn tại." : "Không thể thực hiện yêu cầu."));
+  if (!response.ok) throw new WebsiteRequestError(response.status, data.errors?.map(e => (e.field || "") + ": " + e.message).join("\n") || data.message || (response.status === 404 ? "Nội dung chưa được xuất bản hoặc không tồn tại." : "Không thể thực hiện yêu cầu."));
   return data as T;
 }
 export function useResource<T>(path: string, token = "") {
   const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Error | null>(null);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true); setData(null); setError("");
+    setLoading(true); setData(null); setError(null);
     void request<T>(path, token, { signal: controller.signal })
       .then(value => { if (!controller.signal.aborted) setData(value); })
-      .catch(err => { if (!controller.signal.aborted) setError(err instanceof Error ? err.message : String(err)); })
+      .catch((err: unknown) => { if (!controller.signal.aborted) setError(err instanceof Error ? err : new Error(String(err))); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [path, token, revision]);
-  return { data, error, loading, refresh: () => setRevision(value => value + 1) };
+  return { data, error: error?.message ?? "", errorStatus: error instanceof WebsiteRequestError ? error.status : null, loading, refresh: () => setRevision(value => value + 1) };
 }
 export function contentUrl(raw?: string): string | undefined {
   if (!raw || /[\\\u0000-\u001f]/.test(raw)) return undefined;
