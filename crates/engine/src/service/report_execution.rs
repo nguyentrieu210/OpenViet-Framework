@@ -20,6 +20,36 @@ pub(super) struct Metric {
     pub(super) alias: String,
 }
 
+pub(super) fn group_count_column(group: &QueryField) -> &'static str {
+    if group.name == "count" {
+        "record_count"
+    } else {
+        "count"
+    }
+}
+
+pub(super) fn report_numeric_columns(
+    projected: &[QueryField],
+    group: Option<&QueryField>,
+    metrics: &[Metric],
+) -> BTreeSet<String> {
+    if group.is_none() && metrics.is_empty() {
+        return projected
+            .iter()
+            .filter(|field| field.kind == FieldKind::Number)
+            .map(|field| field.name.clone())
+            .collect();
+    }
+    let mut columns: BTreeSet<_> = metrics.iter().map(|metric| metric.alias.clone()).collect();
+    if let Some(group) = group {
+        columns.insert(group_count_column(group).into());
+        if group.kind == FieldKind::Number {
+            columns.insert(group.name.clone());
+        }
+    }
+    columns
+}
+
 #[derive(Default, Clone)]
 pub(super) struct Accumulator {
     count: u64,
@@ -206,7 +236,7 @@ pub(super) fn resolve_metrics(
             )));
         }
         let alias = input.alias.unwrap_or_else(|| match &field {
-            None => "count".into(),
+            None => group.map_or("count", group_count_column).into(),
             Some(field) => format!("{op}_{}", field.name.replace('.', "_")),
         });
         let mut chars = alias.chars();
@@ -221,10 +251,13 @@ pub(super) fn resolve_metrics(
                 "aggregate aliases must be unique identifiers of at most 64 characters".into(),
             ));
         }
-        if group.is_some() && alias == "count" && !(op == "count" && field.is_none()) {
-            return Err(EngineError::BadRequest(
-                "'count' is reserved for the group record count".into(),
-            ));
+        if let Some(group) = group {
+            let count_column = group_count_column(group);
+            if alias == count_column && !(op == "count" && field.is_none()) {
+                return Err(EngineError::BadRequest(format!(
+                    "'{count_column}' is reserved for the group record count"
+                )));
+            }
         }
         metrics.push(Metric { field, op, alias });
     }
@@ -273,7 +306,7 @@ impl DocumentService {
         actor: &Principal,
         query: ReportQuery,
         export_all: bool,
-    ) -> Result<ReportResult> {
+    ) -> Result<(ReportResult, BTreeSet<String>)> {
         let (_, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), &query.app, &query.doctype)
             .await?;
@@ -319,6 +352,7 @@ impl DocumentService {
             .iter()
             .map(|name| QueryField::resolve(&registered.metadata, &hidden, name))
             .collect::<Result<Vec<_>>>()?;
+        let numeric_columns = report_numeric_columns(&projected, group.as_ref(), &metrics);
         let prepared = PreparedDocumentQuery::prepare(
             &registered.metadata,
             &hidden,
@@ -391,7 +425,7 @@ impl DocumentService {
             let mut aggregate_columns = Vec::new();
             if let Some(group) = &group {
                 aggregate_columns.push(group.name.clone());
-                aggregate_columns.push("count".into());
+                aggregate_columns.push(group_count_column(group).into());
             }
             for metric in &metrics {
                 if !aggregate_columns.contains(&metric.alias) {
@@ -403,7 +437,10 @@ impl DocumentService {
                 let mut row = Map::new();
                 if let Some(group) = &group {
                     row.insert(group.name.clone(), key.clone());
-                    row.insert("count".into(), Value::Number(count.into()));
+                    row.insert(
+                        group_count_column(group).into(),
+                        Value::Number(count.into()),
+                    );
                 }
                 for (metric, acc) in metrics.iter().zip(accumulators) {
                     row.insert(metric.alias.clone(), acc.result(metric)?);
@@ -455,19 +492,98 @@ impl DocumentService {
                 .collect();
         }
         let has_more = !export_all && u64::from(offset) + (rows.len() as u64) < total_rows;
-        Ok(ReportResult {
-            app: registered.app,
-            doctype: registered.metadata.name,
-            columns,
-            rows,
-            total_records,
-            total_rows,
-            offset,
-            limit,
-            has_more,
-            aggregates_complete: true,
-            chart_series,
-            generated_at: Utc::now(),
-        })
+        Ok((
+            ReportResult {
+                app: registered.app,
+                doctype: registered.metadata.name,
+                columns,
+                rows,
+                total_records,
+                total_rows,
+                offset,
+                limit,
+                has_more,
+                aggregates_complete: true,
+                chart_series,
+                generated_at: Utc::now(),
+            },
+            numeric_columns,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{CedarAuthorizer, MemoryDocumentStore, Role};
+    use serde_json::json;
+    use std::sync::Arc;
+    use uuid::Uuid;
+
+    #[tokio::test]
+    async fn report_keeps_count_as_group_key_and_exports_exact_negative_decimal() {
+        let service = DocumentService::new(
+            Arc::new(ovf_core::AppRegistry::default()),
+            Arc::new(CedarAuthorizer::new().unwrap()),
+            Arc::new(MemoryDocumentStore::new()),
+        );
+        let admin =
+            Principal::from_verified(Uuid::new_v4(), "report-admin".into(), [Role::Admin]).unwrap();
+        service
+            .create_custom_doctype(
+                &admin,
+                serde_json::from_value(json!({
+                    "name":"Adjustment","label":"Adjustment","version":1,"is_submittable":false,
+                    "fields":[
+                        {"name":"count","label":"Category code","field_type":"text","required":true},
+                        {"name":"amount","label":"Amount","field_type":"decimal","required":true}
+                    ]
+                })).unwrap(),
+            )
+            .await
+            .unwrap();
+        service
+            .create(
+                &admin,
+                "custom",
+                "Adjustment",
+                json!({"count":"-2","amount":"-12.25"}),
+                None,
+            )
+            .await
+            .unwrap();
+        let base = ReportQuery {
+            app: "custom".into(),
+            doctype: "Adjustment".into(),
+            ..ReportQuery::default()
+        };
+        let grouped = service
+            .run_report(
+                &admin,
+                ReportQuery {
+                    group_by: Some("count".into()),
+                    ..base.clone()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(grouped.columns, ["count", "record_count"]);
+        assert_eq!(grouped.rows[0]["count"], "-2");
+        assert_eq!(grouped.rows[0]["record_count"], 1);
+        let csv = service
+            .export_report_csv(
+                &admin,
+                ReportQuery {
+                    columns: vec!["count".into(), "amount".into()],
+                    ..base
+                },
+            )
+            .await
+            .unwrap();
+        assert!(csv.contains("\r\n'-2,-12.25\r\n"));
+        assert_eq!(
+            super::super::reports::report_csv_cell(Some(&json!("-2+1")), true),
+            "'-2+1"
+        );
     }
 }

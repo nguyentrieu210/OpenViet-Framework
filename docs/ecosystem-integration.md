@@ -43,6 +43,8 @@ Trong Framework, mở **Cổng cá nhân → Hộp việc** để xem việc đ�
 
 Webhook giữ biên nhận thành công theo từng đích. Khi thử lại một sự kiện, worker bỏ qua đích đã có biên nhận. Đích nhận vẫn cần xử lý lặp an toàn theo event ID: nếu kết nối đứt hoặc worker dừng giữa lúc đích xử lý và lúc lưu biên nhận, sự kiện có thể được gửi lại.
 
+CSV xuất từ cột số giữ nguyên số âm và độ chính xác dạng thập phân. Các cột văn bản vẫn được xử lý để trình bảng tính mở nội dung dưới dạng chữ. Báo cáo nhóm theo trường tên `count` giữ giá trị nhóm ở `count` và trả số bản ghi trong `record_count`. Kết quả CSV đã lưu vẫn có thể tải theo định dạng ban đầu. Nếu báo cáo đang chạy báo rằng cột đầu ra đã thay đổi, tạo báo cáo mới với cùng bộ lọc.
+
 ### Hợp đồng mở rộng
 
 Hộp việc đọc việc của người đang đăng nhập. Item mang ID ổn định, nguồn, loại việc, trạng thái, tiêu đề có phạm vi hiển thị và đường dẫn về đúng hồ sơ. App chủ kiểm tra lại quyền trước khi mở hoặc đổi trạng thái. Hộp việc phải phân biệt nguồn đã cập nhật và nguồn tạm thời chưa đồng bộ.
@@ -90,3 +92,9 @@ Pin SHA của từng repo và digest ảnh khi chạy staging. Sử dụng dữ 
 | Mẫu nghiệp vụ | Mẫu khảo sát kèm chi phí có bản xem trước, dữ liệu ví dụ, vai trò và luồng duyệt. Cài lại cùng phiên bản giữ nguyên kết quả. |
 | Phiên bản app theo tenant | Gói ký bằng digest, phân giải phụ thuộc theo phiên bản đã cài, dry-run fixtures/patches và thử nâng cấp, quay lui trên tenant staging. |
 | Di chuyển từ Frappe | Di chuyển một app mẫu gồm schema, document có Link/bảng con, tệp và lịch sử. Đối chiếu số lượng, khóa tham chiếu, hash tệp, quyền và báo cáo. |
+
+## Tài liệu đối chiếu
+
+- Frappe lưu phần tùy biến DocType theo từng site ở lớp metadata và cho phép xuất cấu hình để phân phối cùng app. [Customizing DocTypes](https://docs.frappe.io/framework/user/en/basics/doctypes/customize)
+- Frappe định nghĩa quyền in, báo cáo, nhập và xuất độc lập trên từng DocType, đồng thời lọc khối Workspace theo quyền đọc. [Users and Permissions](https://docs.frappe.io/framework/user/en/basics/users-and-permissions), [Workspaces](https://docs.frappe.io/framework/user/en/desk/navigation/workspace)
+- `bench migrate` cập nhật schema, chạy patches và đồng bộ fixtures, thành phần giao diện và phiên bản app. [Bench migrate](https://docs.frappe.io/framework/user/en/bench/reference/migrate)

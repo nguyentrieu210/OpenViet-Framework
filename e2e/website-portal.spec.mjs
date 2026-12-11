@@ -159,4 +159,37 @@ test.describe('Published website and customer portal', () => {
     await page.goto('/website');
     await expect(page.getByRole('heading', { name: 'Bạn chưa có quyền quản trị', exact: true })).toBeVisible();
   });
+
+  test('assignment opens the authorized record and disappears after read access changes', async ({ page, request }) => {
+    const userId = 'qa_inbox_' + suffix;
+    const token = mintQaToken(tenant, userId, 'viewer');
+    test.skip(!token, 'Requires the development signing secret');
+    await api(request, 'PUT', '/api/admin/users', {
+      user_id: userId, display_name: 'Hộp việc QA', roles: ['viewer'], status: 'active', user_type: 'system',
+    });
+    const permission = {
+      app: 'custom', doctype: leadType, role: 'viewer', allow_read: true, allow_create: false,
+      allow_update: false, allow_submit: false, allow_cancel: false, owner_only: false,
+      hidden_fields: [], readonly_fields: [],
+    };
+    await api(request, 'PUT', '/api/permissions', permission);
+    const record = await api(request, 'POST', '/api/docs/custom/' + leadType, { data: { name: 'Hồ sơ cần xem ' + suffix } });
+    const path = '/api/docs/custom/' + leadType + '/' + record.id;
+    const body = 'Kiểm tra hồ sơ ' + suffix;
+    await api(request, 'POST', path + '/activity', { kind: 'assignment', assignee_user_id: userId, body });
+    await loginToWorkbench(page, token);
+    await page.goto('/portal');
+    const inbox = page.getByRole('region', { name: 'Hộp việc', exact: true });
+    await expect(inbox.getByText(body, { exact: true })).toBeVisible();
+    const [read] = await Promise.all([
+      page.waitForResponse((response) => new URL(response.url()).pathname === path && response.request().method() === 'GET'),
+      inbox.getByRole('link', { name: 'Mở hồ sơ', exact: true }).click(),
+    ]);
+    expect(read.ok()).toBeTruthy();
+    expect(new URL(page.url()).searchParams.get('record')).toBe(record.id);
+    await api(request, 'PUT', '/api/permissions', { ...permission, owner_only: true });
+    await page.goto('/portal');
+    await expect(inbox.getByText('Chưa có việc được giao gần đây.')).toBeVisible();
+    await expect(inbox.getByText(body, { exact: true })).toHaveCount(0);
+  });
 });

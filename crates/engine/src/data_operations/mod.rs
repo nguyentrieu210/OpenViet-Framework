@@ -191,6 +191,8 @@ pub struct OperationProgress {
     pub result_rows: u64,
     pub emit_cursor: u64,
     pub columns: Vec<String>,
+    #[serde(default)]
+    pub csv_numeric_fields: bool,
     pub headers: Vec<String>,
     pub normalized_upload: bool,
     pub normalized_bytes: u64,

@@ -1,5 +1,7 @@
 use super::permissions::{hidden_fields_for_actor, owner_only_for_actor};
-use super::report_execution::{resolve_metrics, validate_report_definition, Metric};
+use super::report_execution::{
+    group_count_column, resolve_metrics, validate_report_definition, Metric,
+};
 use super::reports::default_columns;
 use super::DocumentService;
 use crate::auth::{Principal, Role};
@@ -127,7 +129,7 @@ impl DocumentService {
         let mut columns = Vec::new();
         if let Some(group) = &group {
             columns.push(group.name.clone());
-            columns.push("count".into());
+            columns.push(group_count_column(group).into());
         }
         if group.is_some() || !metrics.is_empty() {
             for metric in &metrics {
@@ -501,6 +503,7 @@ impl DocumentService {
         op.mapping = input.mapping;
         op.authority_fingerprint = context.fingerprint;
         op.progress.columns = context.columns;
+        op.progress.csv_numeric_fields = true;
         op.status = DataOperationStatus::Queued;
         if op.kind == DataOperationKind::Import {
             op.progress.phase = if op.request.format.as_deref() == Some("xlsx") {

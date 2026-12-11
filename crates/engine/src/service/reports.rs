@@ -103,23 +103,26 @@ pub(super) fn csv_escape_cell(raw: &str) -> String {
     }
 }
 
-pub(super) fn value_to_csv_text(val: Option<&Value>) -> String {
+pub(super) fn report_csv_cell(val: Option<&Value>, numeric_column: bool) -> String {
     match val {
         None | Some(Value::Null) => String::new(),
-        Some(Value::String(s)) => s.clone(),
+        Some(Value::String(s)) if numeric_column && val.and_then(value_as_decimal).is_some() => {
+            s.trim().to_owned()
+        }
+        Some(Value::String(s)) => csv_escape_cell(s),
         Some(Value::Bool(b)) => b.to_string(),
-        Some(Value::Number(n)) => n.to_string(),
-        Some(other) => other.to_string(),
+        Some(Value::Number(n)) if numeric_column => n.to_string(),
+        Some(other) => csv_escape_cell(&other.to_string()),
     }
 }
 
 impl DocumentService {
     pub async fn run_report(&self, actor: &Principal, query: ReportQuery) -> Result<ReportResult> {
-        self.execute_report(actor, query, false).await
+        Ok(self.execute_report(actor, query, false).await?.0)
     }
 
     pub async fn export_report_csv(&self, actor: &Principal, query: ReportQuery) -> Result<String> {
-        let report = self.execute_report(actor, query, true).await?;
+        let (report, numeric_columns) = self.execute_report(actor, query, true).await?;
         let mut out = String::from("\u{FEFF}");
         out.push_str(
             &report
@@ -134,7 +137,7 @@ impl DocumentService {
             let line = report
                 .columns
                 .iter()
-                .map(|col| csv_escape_cell(&value_to_csv_text(row.get(col))))
+                .map(|col| report_csv_cell(row.get(col), numeric_columns.contains(col)))
                 .collect::<Vec<_>>()
                 .join(",");
             out.push_str(&line);

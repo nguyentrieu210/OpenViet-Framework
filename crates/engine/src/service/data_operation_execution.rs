@@ -1,15 +1,20 @@
 use super::data_transfer::{map_row, row_errors};
-use super::report_execution::Accumulator;
-use super::reports::{csv_escape_cell, value_to_csv_text};
+use super::report_execution::{group_count_column, report_numeric_columns, Accumulator};
+use super::reports::{csv_escape_cell, report_csv_cell};
 use super::{data_operations::OperationContext, DocumentService};
 use crate::data_operations::*;
 use crate::error::{EngineError, Result};
 use crate::query::FieldKind;
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-fn csv_rows(columns: &[String], rows: &[Value], header: bool) -> Vec<u8> {
+fn csv_rows(
+    columns: &[String],
+    rows: &[Value],
+    header: bool,
+    numeric: &BTreeSet<String>,
+) -> Vec<u8> {
     let mut output = String::new();
     if header {
         output.push('\u{feff}');
@@ -26,7 +31,7 @@ fn csv_rows(columns: &[String], rows: &[Value], header: bool) -> Vec<u8> {
         output.push_str(
             &columns
                 .iter()
-                .map(|column| csv_escape_cell(&value_to_csv_text(row.get(column))))
+                .map(|column| report_csv_cell(row.get(column), numeric.contains(column)))
                 .collect::<Vec<_>>()
                 .join(","),
         );
@@ -38,12 +43,18 @@ fn output_chunks(
     op: &mut DataOperation,
     rows: Vec<Value>,
     errors: Vec<Value>,
+    numeric: &BTreeSet<String>,
 ) -> Result<Vec<OperationChunk>> {
     let mut chunks = Vec::new();
     let first = op.progress.result_rows;
     let last = first + rows.len() as u64;
     if !rows.is_empty() || op.progress.result_chunks == 0 {
-        let bytes = csv_rows(&op.progress.columns, &rows, op.progress.result_chunks == 0);
+        let bytes = csv_rows(
+            &op.progress.columns,
+            &rows,
+            op.progress.result_chunks == 0,
+            numeric,
+        );
         op.progress.result_bytes += bytes.len() as u64;
         chunks.push(OperationChunk {
             stream: "result".into(),
@@ -73,7 +84,12 @@ fn output_chunks(
             "field".into(),
             "message".into(),
         ];
-        let bytes = csv_rows(&columns, &errors, op.progress.error_chunks == 0);
+        let bytes = csv_rows(
+            &columns,
+            &errors,
+            op.progress.error_chunks == 0,
+            &BTreeSet::new(),
+        );
         op.progress.error_bytes += bytes.len() as u64;
         chunks.push(OperationChunk {
             stream: "errors".into(),
@@ -200,6 +216,11 @@ impl DocumentService {
     }
     async fn advance_data_operation(&self, op: DataOperation) -> Result<()> {
         let context = self.current_operation_context(&op).await?;
+        if op.kind != DataOperationKind::Import && op.progress.columns != context.columns {
+            return Err(EngineError::BadRequest(
+                "report output columns changed; start a new report".into(),
+            ));
+        }
         match op.progress.phase.as_str() {
             "normalize" => {
                 self.normalize_operation_xlsx(op).await?;
@@ -335,7 +356,7 @@ impl DocumentService {
             outcomes.push(outcome);
         }
         op.progress.input_offset += parsed.consumed as u64;
-        let chunks = output_chunks(&mut op, outcomes, errors)?;
+        let chunks = output_chunks(&mut op, outcomes, errors, &BTreeSet::new())?;
         if parsed.ended {
             op.progress.total_rows = Some(op.progress.processed_rows);
             completed(&mut op);
@@ -475,7 +496,12 @@ impl DocumentService {
                     )
                 })
                 .collect();
-            chunks = output_chunks(&mut op, rows, vec![])?;
+            let numeric = if op.progress.csv_numeric_fields {
+                report_numeric_columns(&context.projected, None, &[])
+            } else {
+                BTreeSet::new()
+            };
+            chunks = output_chunks(&mut op, rows, vec![], &numeric)?;
         }
         if let Some((sequence, _)) = records.last() {
             op.progress.processed_rows = *sequence;
@@ -528,7 +554,7 @@ impl DocumentService {
             let mut row = Map::new();
             if let Some(field) = &context.group {
                 row.insert(field.name.clone(), group.value.clone());
-                row.insert("count".into(), Value::from(group.count));
+                row.insert(group_count_column(field).into(), Value::from(group.count));
             }
             for (metric, checkpoint) in context.metrics.iter().zip(&group.metrics) {
                 row.insert(
@@ -538,7 +564,12 @@ impl DocumentService {
             }
             rows.push(Value::Object(row));
         }
-        let chunks = output_chunks(&mut op, rows, vec![])?;
+        let numeric = if op.progress.csv_numeric_fields {
+            report_numeric_columns(&context.projected, context.group.as_ref(), &context.metrics)
+        } else {
+            BTreeSet::new()
+        };
+        let chunks = output_chunks(&mut op, rows, vec![], &numeric)?;
         if let Some(group) = groups.last() {
             op.progress.emit_cursor = group.ordinal;
         }

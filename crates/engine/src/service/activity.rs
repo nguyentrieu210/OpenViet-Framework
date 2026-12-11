@@ -19,11 +19,20 @@ impl DocumentService {
             let activity: DocumentActivity = serde_json::from_value(record.payload)
                 .map_err(|error| EngineError::Internal(error.to_string()))?;
             match self
-                .read(actor, &activity.app, &activity.doctype, activity.document_id)
+                .read(
+                    actor,
+                    &activity.app,
+                    &activity.doctype,
+                    activity.document_id,
+                )
                 .await
             {
                 Ok(_) => inbox.push(activity),
-                Err(EngineError::Denied | EngineError::NotFound | EngineError::DocTypeNotFound { .. }) => {}
+                Err(
+                    EngineError::Denied
+                    | EngineError::NotFound
+                    | EngineError::DocTypeNotFound { .. },
+                ) => {}
                 Err(error) => return Err(error),
             }
         }
