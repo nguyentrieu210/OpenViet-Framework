@@ -38,7 +38,11 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
     await page.getByRole("button", { name: "+ Tạo mới" }).first().click();
     await page.locator('input[name="category_code"]').fill(code);
     await page.locator('input[name="category_name"]').fill(categoryTitle);
+    const originalResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/api/docs/demo/Category" &&
+      response.request().method() === "POST");
     await page.getByRole("button", { name: "Lưu bản nháp" }).click();
+    const original = await (await originalResponse).json();
 
     await expect(page.getByText("Đã tạo chứng từ mới")).toBeVisible();
     await page
@@ -51,6 +55,27 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
     await expect(
       page.getByRole("cell", { name: categoryTitle, exact: true }),
     ).toBeVisible();
+    await page.getByRole("row").filter({ has: page.getByRole("cell", { name: code, exact: true }) })
+      .getByRole("button", { name: "Mở", exact: true }).click();
+    await page.getByRole("button", { name: "Nhân bản thành bản nháp", exact: true }).click();
+    await expect(page.locator('input[name="category_code"]')).toHaveValue("");
+    await page.locator('input[name="category_code"]').fill(code + "COPY");
+    await page.locator('input[name="category_name"]').fill("Bản sao QA " + tag);
+    const copyResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === `/api/docs/demo/Category/${original.id}/copy` &&
+      response.request().method() === "POST");
+    await page.getByRole("button", { name: "Lưu bản nháp" }).click();
+    const copiedResponse = await copyResponse;
+    expect(copiedResponse.status()).toBe(201);
+    const copy = await copiedResponse.json();
+    const auditResponse = await page.request.get(`/api/docs/demo/Category/${copy.id}/audit`, {
+      headers: { Authorization: "Bearer " + ADMIN_TOKEN },
+    });
+    expect(auditResponse.ok()).toBeTruthy();
+    const audit = await auditResponse.json();
+    expect(JSON.parse(audit[0].comment)).toMatchObject({
+      operation: "copy", source_document_id: original.id, source_version: original.version,
+    });
 
     // Studio tools are deliberately separate from business navigation.
     await page

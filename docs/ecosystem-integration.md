@@ -45,6 +45,8 @@ Webhook giữ biên nhận thành công theo từng đích. Khi thử lại mộ
 
 CSV xuất từ cột số giữ nguyên số âm và độ chính xác dạng thập phân. Các cột văn bản vẫn được xử lý để trình bảng tính mở nội dung dưới dạng chữ. Báo cáo nhóm theo trường tên `count` giữ giá trị nhóm ở `count` và trả số bản ghi trong `record_count`. Kết quả CSV đã lưu vẫn có thể tải theo định dạng ban đầu. Nếu báo cáo đang chạy báo rằng cột đầu ra đã thay đổi, tạo báo cáo mới với cùng bộ lọc.
 
+Người lập có thể chọn **Nhân bản thành bản nháp**, chỉnh dữ liệu và lưu. Nhật ký tạo bản nháp ghi ID và phiên bản hồ sơ nguồn. Nếu nguồn thay đổi trong lúc soạn, mở lại nguồn và thực hiện nhân bản từ phiên bản hiện hành.
+
 ### Hợp đồng mở rộng
 
 Hộp việc đọc việc của người đang đăng nhập. Item mang ID ổn định, nguồn, loại việc, trạng thái, tiêu đề có phạm vi hiển thị và đường dẫn về đúng hồ sơ. App chủ kiểm tra lại quyền trước khi mở hoặc đổi trạng thái. Hộp việc phải phân biệt nguồn đã cập nhật và nguồn tạm thời chưa đồng bộ.

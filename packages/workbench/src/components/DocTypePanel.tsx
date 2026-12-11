@@ -120,6 +120,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
   // Selected document & form state
   const [activeRecord, setActiveRecord] = useState<DocumentRecord | null>(null);
+  const [copySource, setCopySource] = useState<DocumentRecord | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
     newIdempotencyKey(),
@@ -228,6 +229,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       .then((record) => {
         loadedRecordRef.current = key;
         setActiveRecord(record);
+        setCopySource(null);
         setValues(recordToFormValues(doc, record, metadata));
         setActiveTab("form");
         setValidationErrors([]);
@@ -468,6 +470,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   function startNewDraft() {
     if (!doc) return;
     setActiveRecord(null);
+    setCopySource(null);
     setIdempotencyKey(newIdempotencyKey());
     setValues(buildInitialValues(doc));
     setValidationErrors([]);
@@ -482,6 +485,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   function openExistingRecord(record: DocumentRecord) {
     if (!doc) return;
     setActiveRecord(record);
+    setCopySource(null);
     setValues(recordToFormValues(doc, record, metadata));
     setValidationErrors([]);
     setFeedback(null);
@@ -541,7 +545,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       values,
       metadata,
       hiddenFields,
-      activeRecord,
+      activeRecord ?? copySource,
     );
     setLastPayload(payload);
     setBusy(true);
@@ -551,12 +555,14 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     try {
       let res: Response;
       if (!activeRecord) {
+        const documents = `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}`;
+        const target = copySource ? `${documents}/${encodeURIComponent(copySource.id)}/copy` : documents;
         res = await fetch(
-          `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}`,
+          target,
           {
             method: "POST",
             headers: { ...authHeaders(), "Idempotency-Key": idempotencyKey },
-            body: JSON.stringify({ data: payload }),
+            body: JSON.stringify({ data: payload, expected_source_version: copySource?.version }),
           },
         );
       } else {
@@ -585,11 +591,12 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
       const saved = body as DocumentRecord;
       setActiveRecord(saved);
+      setCopySource(null);
       setValues(recordToFormValues(doc, saved, metadata));
       setIdempotencyKey(newIdempotencyKey());
       setFeedback({
         type: "success",
-        title: activeRecord ? "Đã cập nhật bản nháp" : "Đã tạo chứng từ mới",
+        title: activeRecord ? "Đã cập nhật bản nháp" : copySource ? "Đã nhân bản chứng từ" : "Đã tạo chứng từ mới",
         text: `${saved.doc_no ? `${saved.doc_no} · ` : ""}ID ${saved.id} · trạng thái ${saved.status} · v${saved.version}.`,
       });
       void fetchList();
@@ -876,13 +883,14 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                       Object.entries(activeRecord.data).filter(
                         ([key]) =>
                           !doc.fields.some(
-                            (field) => field.name === key && field.unique,
+                            (field) => field.name === key && (field.unique || field.read_only),
                           ),
                       ),
                     ),
                   };
                   setValues(recordToFormValues(doc, copied, metadata));
                   setActiveRecord(null);
+                  setCopySource(copied);
                   setIdempotencyKey(newIdempotencyKey());
                   setValidationErrors([]);
                   setFeedback({
