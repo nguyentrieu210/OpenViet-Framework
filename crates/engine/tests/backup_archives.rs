@@ -206,6 +206,7 @@ async fn failed_archive_restore_compensates_only_new_orphans_and_resumes() {
         hidden_fields: Vec::new(),
         readonly_fields: Vec::new(),
         owner_only: false,
+        operation_permissions: None,
     };
     let permission = svc.upsert_permission(&actor, rule.clone()).await.unwrap();
     let archive = svc
