@@ -826,6 +826,20 @@ async fn live_postgres_platform_authority_leases_schedules_and_complete_snapshot
     let inbox = service.list_work_inbox(&resolved).await.unwrap();
     assert_eq!(inbox.len(), 1);
     assert_eq!(inbox[0].document_id, doc.id);
+    let viewer_history = service
+        .document_timeline(&resolved, "demo", "Category", doc.id)
+        .await
+        .unwrap();
+    assert_eq!(viewer_history.len(), 1);
+    assert_eq!(viewer_history[0].kind, "assignment");
+    let admin_history = service
+        .document_timeline(&admin, "demo", "Category", doc.id)
+        .await
+        .unwrap();
+    assert_eq!(admin_history.len(), 2);
+    assert_eq!(admin_history[0].kind, "assignment");
+    assert_eq!(admin_history[1].kind, "audit:create");
+    assert!(admin_history[1].body.is_none());
     assert!(service.list_work_inbox(&admin).await.unwrap().is_empty());
     let outsider = Principal::from_verified(Uuid::new_v4(), "alice".into(), [Role::Admin]).unwrap();
     assert!(service.list_work_inbox(&outsider).await.unwrap().is_empty());

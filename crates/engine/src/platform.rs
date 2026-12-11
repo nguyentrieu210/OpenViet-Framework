@@ -89,6 +89,16 @@ pub struct DocumentActivity {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct DocumentTimelineEntry {
+    pub id: String,
+    pub kind: String,
+    pub body: Option<String>,
+    pub assignee_user_id: Option<String>,
+    pub created_by: String,
+    pub created_at: DateTime<Utc>,
+}
+
 fn yes() -> bool {
     true
 }

@@ -1369,6 +1369,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         {canUseDocs && activeRecord && (
           <Tabs.TabPane key="activity" title="Trao đổi & Giao việc">
             <DocumentActivityPanel
+              key={activeRecord.id}
               app={doc.app}
               doctype={doc.name}
               id={activeRecord.id}

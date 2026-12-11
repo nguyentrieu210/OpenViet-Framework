@@ -47,6 +47,8 @@ CSV xuất từ cột số giữ nguyên số âm và độ chính xác dạng t
 
 Người lập có thể chọn **Nhân bản thành bản nháp**, chỉnh dữ liệu và lưu. Nhật ký tạo bản nháp ghi ID và phiên bản hồ sơ nguồn. Nếu nguồn thay đổi trong lúc soạn, mở lại nguồn và thực hiện nhân bản từ phiên bản hiện hành.
 
+Trong tab **Trao đổi & Giao việc**, dòng thời gian Framework sắp xếp bình luận, lượt giao và thao tác hồ sơ theo thời điểm. Các thao tác hồ sơ yêu cầu quyền Audit. API chỉ trả thông tin của hoạt động cần hiển thị. Nội dung snapshot chi tiết nằm ở tab Lịch sử Audit với quyền tương ứng.
+
 ### Hợp đồng mở rộng
 
 Hộp việc đọc việc của người đang đăng nhập. Item mang ID ổn định, nguồn, loại việc, trạng thái, tiêu đề có phạm vi hiển thị và đường dẫn về đúng hồ sơ. App chủ kiểm tra lại quyền trước khi mở hoặc đổi trạng thái. Hộp việc phải phân biệt nguồn đã cập nhật và nguồn tạm thời chưa đồng bộ.

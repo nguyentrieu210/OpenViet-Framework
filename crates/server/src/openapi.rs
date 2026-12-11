@@ -237,6 +237,10 @@ fn add_document_and_workflow_paths(paths: &mut Map<String, Value>) {
         json!({ "post": op("Execute workflow transition", true, "200", "OK") }),
     );
     paths.insert(
+        "/api/docs/{app}/{doctype}/{id}/timeline".into(),
+        json!({ "get": op("List document activity and permitted audit actions in time order", true, "200", "OK") }),
+    );
+    paths.insert(
         "/api/docs/{app}/{doctype}/{id}/audit".into(),
         json!({ "get": op("Read immutable document audit trail", true, "200", "OK") }),
     );

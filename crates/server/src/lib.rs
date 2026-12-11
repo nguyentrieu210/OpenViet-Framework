@@ -1545,6 +1545,10 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) 
                 .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route(
+            "/api/docs/{app}/{doctype}/{id}/timeline",
+            get(platform::document_timeline),
+        )
+        .route(
             "/api/docs/{app}/{doctype}/{id}/activity",
             get(platform::activity)
                 .post(platform::add_activity)

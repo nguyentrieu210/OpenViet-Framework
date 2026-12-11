@@ -4,11 +4,50 @@ use crate::auth::{Principal, Role};
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
 use crate::model::CreateNotificationInput;
-use crate::platform::{ActivityInput, DocumentActivity, PlatformRecord};
+use crate::platform::{ActivityInput, DocumentActivity, DocumentTimelineEntry, PlatformRecord};
 use chrono::Utc;
 use uuid::Uuid;
 
 impl DocumentService {
+    pub async fn document_timeline(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+    ) -> Result<Vec<DocumentTimelineEntry>> {
+        let mut timeline: Vec<_> = self
+            .list_document_activity(actor, app, doctype, id)
+            .await?
+            .into_iter()
+            .map(|entry| DocumentTimelineEntry {
+                id: entry.id.to_string(),
+                kind: entry.kind,
+                body: Some(entry.body),
+                assignee_user_id: entry.assignee_user_id,
+                created_by: entry.created_by,
+                created_at: entry.created_at,
+            })
+            .collect();
+        match self.audit(actor, app, doctype, id).await {
+            Ok(entries) => {
+                timeline.extend(entries.into_iter().map(|entry| DocumentTimelineEntry {
+                    id: format!("audit:{}", entry.version),
+                    kind: format!("audit:{}", entry.action),
+                    body: None,
+                    assignee_user_id: None,
+                    created_by: entry.actor_id,
+                    created_at: entry.created_at,
+                }))
+            }
+            Err(EngineError::Denied) => {}
+            Err(error) => return Err(error),
+        }
+        timeline.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.id.cmp(&b.id)));
+        timeline.truncate(200);
+        Ok(timeline)
+    }
+
     pub async fn list_work_inbox(&self, actor: &Principal) -> Result<Vec<DocumentActivity>> {
         let mut inbox = Vec::new();
         for record in self

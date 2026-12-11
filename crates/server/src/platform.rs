@@ -6,8 +6,8 @@ use axum::{
 };
 use ovf_engine::{
     platform::{
-        ActivityInput, DocumentActivity, JobSchedule, JobScheduleInput, RoleProfile,
-        RoleProfileInput,
+        ActivityInput, DocumentActivity, DocumentTimelineEntry, JobSchedule, JobScheduleInput,
+        RoleProfile, RoleProfileInput,
     },
     BackupSnapshotSummary,
 };
@@ -22,6 +22,20 @@ pub(crate) async fn work_inbox(
     let rt = require_runtime(&state)?;
     let actor = authenticate(rt, &headers).await?;
     Ok(Json(rt.service.list_work_inbox(&actor).await?))
+}
+
+pub(crate) async fn document_timeline(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+) -> Result<Json<Vec<DocumentTimelineEntry>>, ApiError> {
+    let rt = require_runtime(&state)?;
+    let actor = authenticate(rt, &headers).await?;
+    Ok(Json(
+        rt.service
+            .document_timeline(&actor, &app, &doctype, id)
+            .await?,
+    ))
 }
 
 pub(crate) async fn roles(

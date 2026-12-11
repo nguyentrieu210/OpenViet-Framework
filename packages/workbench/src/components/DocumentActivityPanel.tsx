@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Alert, Button, Tag } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
 import { principalHasRole } from "../roles";
@@ -8,11 +8,17 @@ import { DocumentSharesPanel } from "./RecordAccessPanels";
 interface Activity {
   id: string;
   kind: string;
-  body: string;
-  assignee_user_id?: string;
+  body: string | null;
+  assignee_user_id?: string | null;
   created_by: string;
   created_at: string;
 }
+const timelineLabels: Record<string, string> = {
+  "audit:create": "Tạo hồ sơ",
+  "audit:update": "Cập nhật hồ sơ",
+  "audit:submit": "Nộp hồ sơ",
+  "audit:cancel": "Hủy hồ sơ",
+};
 export function DocumentActivityPanel({
   app,
   doctype,
@@ -31,6 +37,7 @@ export function DocumentActivityPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const loadRequest = useRef(0);
   const datalist = useId();
   const endpoint =
     "/api/docs/" +
@@ -38,22 +45,23 @@ export function DocumentActivityPanel({
     "/" +
     encodeURIComponent(doctype) +
     "/" +
-    encodeURIComponent(id) +
-    "/activity";
+    encodeURIComponent(id);
   const canAssign =
     principalHasRole(principal, "editor") ||
     principalHasRole(principal, "admin");
   const load = useCallback(async () => {
+    const requestId = ++loadRequest.current;
+    setItems([]);
+    setError("");
     try {
-      setItems(
-        await responseJson<Activity[]>(
-          await fetch(endpoint, {
-            headers: { Authorization: "Bearer " + authToken },
-          }),
-        ),
+      const entries = await responseJson<Activity[]>(
+        await fetch(endpoint + "/timeline", {
+          headers: { Authorization: "Bearer " + authToken },
+        }),
       );
+      if (requestId === loadRequest.current) setItems(entries);
     } catch (e) {
-      setError(String(e));
+      if (requestId === loadRequest.current) setError(String(e));
     }
   }, [endpoint, authToken]);
   useEffect(() => {
@@ -86,7 +94,7 @@ export function DocumentActivityPanel({
     setNotice("");
     try {
       await responseJson(
-        await fetch(endpoint, {
+        await fetch(endpoint + "/activity", {
           method: "POST",
           headers: {
             Authorization: "Bearer " + authToken,
@@ -179,6 +187,7 @@ export function DocumentActivityPanel({
           {kind === "assignment" ? "Giao việc" : "Gửi bình luận"}
         </Button>
       </form>
+      <h3>Dòng thời gian</h3>
       <ol className="wb-activity-feed">
         {items.map((item) => (
           <li key={item.id}>
@@ -187,7 +196,8 @@ export function DocumentActivityPanel({
                 {users.find((u) => u.user_id === item.created_by)
                   ?.display_name ?? item.created_by}
               </strong>
-              <time>{new Date(item.created_at).toLocaleString("vi-VN")}</time>
+              <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString("vi-VN")}</time>
+              {item.kind.startsWith("audit:") && <Tag>{timelineLabels[item.kind] || item.kind.slice(6)}</Tag>}
               {item.kind === "assignment" && (
                 <Tag>
                   Giao cho{" "}
@@ -196,13 +206,13 @@ export function DocumentActivityPanel({
                 </Tag>
               )}
             </header>
-            <p>{item.body}</p>
+            {item.body && <p>{item.body}</p>}
           </li>
         ))}
       </ol>
       <DocumentSharesPanel app={app} doctype={doctype} id={id} />
       {!items.length && (
-        <p className="mono-muted">Chưa có trao đổi trên chứng từ này.</p>
+        <p className="mono-muted">Chưa có hoạt động trên chứng từ này.</p>
       )}
       {items.length === 200 && (
         <p className="field-hint">
