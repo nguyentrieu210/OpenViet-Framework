@@ -2,7 +2,7 @@ use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
-use crate::model::SchemaVersionEntry;
+use crate::model::{OperationPermissions, SchemaVersionEntry, UpsertPermissionInput};
 use ovf_core::{
     dry_run_frappe_import, DocType, FrappeDocTypeInput, FrappeImportReport, RegisteredDocType,
     CUSTOM_APP_ID,
@@ -192,9 +192,36 @@ impl DocumentService {
         let existing = self.store.list_custom_doctypes(actor.tenant_id()).await?;
         let report = dry_run_frappe_import(&self.registry, &existing, input);
         if apply && report.dry_run_valid {
+            if !report.permission_plan.is_empty() {
+                self.authorizer.authorize(
+                    actor, actor.tenant_id(), "_system", "permissions", None, Action::ManageSchema,
+                )?;
+            }
+            let rules = report.permission_plan.iter().map(|rule| UpsertPermissionInput {
+                app: CUSTOM_APP_ID.into(),
+                doctype: report.doctype.name.clone(),
+                role: rule.role.clone(),
+                allow_read: rule.allow_read,
+                allow_create: rule.allow_create,
+                allow_update: rule.allow_update,
+                allow_submit: rule.allow_submit,
+                allow_cancel: rule.allow_cancel,
+                owner_only: rule.owner_only,
+                hidden_fields: rule.hidden_fields.clone(),
+                readonly_fields: rule.readonly_fields.clone(),
+                operation_permissions: Some(OperationPermissions {
+                    import: Some(rule.import),
+                    export: Some(rule.export),
+                    print: Some(rule.print),
+                    report: Some(rule.report),
+                    copy: Some(false),
+                    amend: Some(false),
+                    share: Some(false),
+                }),
+            }).collect();
             self.store
-                .create_custom_doctype(
-                    actor.tenant_id(), report.doctype.clone(), actor.user_id(), &self.registry,
+                .create_custom_doctype_with_rules(
+                    actor.tenant_id(), report.doctype.clone(), actor.user_id(), &self.registry, rules,
                 )
                 .await?;
         }

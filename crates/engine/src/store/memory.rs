@@ -787,6 +787,56 @@ impl MemoryDocumentStore {
     }
 }
 
+fn write_permission(
+    guard: &mut MemoryState,
+    tenant_id: Uuid,
+    input: UpsertPermissionInput,
+    actor_id: &str,
+) -> DocTypePermissionRule {
+    let existing = guard
+        .permissions
+        .values()
+        .find(|p| {
+            p.tenant_id == tenant_id
+                && p.app == input.app
+                && p.doctype == input.doctype
+                && p.role == input.role
+        });
+    let id = existing.map(|permission| permission.id).unwrap_or_else(Uuid::new_v4);
+    let explicit_operations = input.operation_permissions.is_some();
+    let operation_permissions = input.operation_permissions.unwrap_or_else(|| {
+        existing.map(|permission| permission.operation_permissions.clone()).unwrap_or_default()
+    });
+    let rule = DocTypePermissionRule {
+        tenant_id,
+        id,
+        app: input.app,
+        doctype: input.doctype,
+        role: input.role,
+        allow_read: input.allow_read,
+        allow_create: input.allow_create,
+        allow_update: input.allow_update,
+        allow_submit: input.allow_submit,
+        allow_cancel: input.allow_cancel,
+        hidden_fields: input.hidden_fields,
+        readonly_fields: input.readonly_fields,
+        owner_only: input.owner_only,
+        operation_permissions,
+        created_by: actor_id.to_string(),
+        updated_at: Utc::now(),
+    };
+    if explicit_operations {
+        let key = Uuid::new_v4().to_string();
+        let audit = crate::platform::PlatformRecord {
+            tenant_id, kind: "security_audit".into(), key: key.clone(), scope: "doctype_operations".into(), revision: 1,
+            payload: rule.operation_audit_payload("upsert"), updated_by: actor_id.into(), updated_at: Utc::now(),
+        };
+        guard.platform_records.insert((tenant_id, audit.kind.clone(), key), audit);
+    }
+    guard.permissions.insert((tenant_id, id), rule.clone());
+    rule
+}
+
 #[async_trait]
 impl DocumentStore for MemoryDocumentStore {
     async fn marketplace_entitlements(
@@ -1509,9 +1559,20 @@ impl DocumentStore for MemoryDocumentStore {
     async fn create_custom_doctype(
         &self,
         tenant_id: Uuid,
+        doc: DocType,
+        actor_id: &str,
+        registry: &AppRegistry,
+    ) -> Result<DocType> {
+        self.create_custom_doctype_with_rules(tenant_id, doc, actor_id, registry, Vec::new()).await
+    }
+
+    async fn create_custom_doctype_with_rules(
+        &self,
+        tenant_id: Uuid,
         mut doc: DocType,
         actor_id: &str,
         registry: &AppRegistry,
+        rules: Vec<UpsertPermissionInput>,
     ) -> Result<DocType> {
         let mut guard = self.state.write().await;
         let key = (tenant_id, doc.name.clone());
@@ -1531,6 +1592,14 @@ impl DocumentStore for MemoryDocumentStore {
         let mut definitions = custom_catalog(&guard, tenant_id);
         definitions.push(doc.clone());
         schema::validate_catalog(registry, definitions)?;
+        if !rules.is_empty() && guard.permissions.values().any(|p| {
+            p.tenant_id == tenant_id && p.app == ovf_core::CUSTOM_APP_ID && p.doctype == doc.name
+        }) {
+            return Err(EngineError::Conflict("review existing rules before recreating this DocType".into()));
+        }
+        for input in rules {
+            write_permission(&mut guard, tenant_id, input, actor_id);
+        }
         guard.custom_doctypes.insert(key.clone(), doc.clone());
         guard
             .custom_doctype_history
@@ -1680,47 +1749,7 @@ impl DocumentStore for MemoryDocumentStore {
         actor_id: &str,
     ) -> Result<DocTypePermissionRule> {
         let mut guard = self.state.write().await;
-        let existing = guard
-            .permissions
-            .values()
-            .find(|p| {
-                p.tenant_id == tenant_id
-                    && p.app == input.app
-                    && p.doctype == input.doctype
-                    && p.role == input.role
-            });
-        let id = existing.map(|permission| permission.id).unwrap_or_else(Uuid::new_v4);
-        let explicit_operations = input.operation_permissions.is_some();
-        let operation_permissions = input.operation_permissions.unwrap_or_else(|| {
-            existing.map(|permission| permission.operation_permissions.clone()).unwrap_or_default()
-        });
-        let rule = DocTypePermissionRule {
-            tenant_id,
-            id,
-            app: input.app,
-            doctype: input.doctype,
-            role: input.role,
-            allow_read: input.allow_read,
-            allow_create: input.allow_create,
-            allow_update: input.allow_update,
-            allow_submit: input.allow_submit,
-            allow_cancel: input.allow_cancel,
-            hidden_fields: input.hidden_fields,
-            readonly_fields: input.readonly_fields,
-            owner_only: input.owner_only,
-            operation_permissions,
-            created_by: actor_id.to_string(),
-            updated_at: Utc::now(),
-        };
-        if explicit_operations {
-            let key = Uuid::new_v4().to_string();
-            let audit = crate::platform::PlatformRecord {
-                tenant_id, kind: "security_audit".into(), key: key.clone(), scope: "doctype_operations".into(), revision: 1,
-                payload: rule.operation_audit_payload("upsert"), updated_by: actor_id.into(), updated_at: Utc::now(),
-            };
-            guard.platform_records.insert((tenant_id, audit.kind.clone(), key), audit);
-        }
-        guard.permissions.insert((tenant_id, id), rule.clone());
+        let rule = write_permission(&mut guard, tenant_id, input, actor_id);
         Ok(rule)
     }
 

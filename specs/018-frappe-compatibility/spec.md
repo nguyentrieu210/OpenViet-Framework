@@ -11,7 +11,7 @@ OpenViet-Framework provides explicit, deterministic, dry-run-first compatibility
   - Data, Small Text, Read Only, Code, Barcode and Rating map to text. Phone, Email, Color and JSON map to their typed native counterparts.
   - Text and Long Text map to textarea. Markdown Editor maps to rich_text. Text Editor, HTML Editor and HTML map to rich_text with a warning requiring explicit HTML-to-Markdown/plain-text conversion.
   - Attach and Attach Image map to attach/image with a warning: migrate bytes and replace Frappe URLs with authorized tenant attachment UUIDs.
-  - A field with a nonzero permlevel, enabled mask, or malformed protection flags blocks import and is excluded from preview metadata. Native role and field policies require separate review. Unsupported unique constraints also block apply.
+  - Outside the reviewed DocPerm conversion below, a field with a nonzero permlevel, enabled mask, or malformed protection flags blocks import and is excluded from preview metadata. Native role and field policies require separate review. Unsupported unique constraints also block apply.
   - Password is a blocking conflict; it is never converted to plaintext.
   - Int maps to integer. Currency, Float and Percent map to exact decimal with the explicit integer precision (0–18), accepting JSON numbers and integer strings. Missing or blank precision defaults to scale 2 with a warning. Invalid or excessive precision blocks application. Review source units and rounding. Check maps to boolean.
   - Date maps to date, Datetime to timezone-qualified datetime with a data-conversion warning, and Time to time.
@@ -34,3 +34,30 @@ The separate signed Marketplace distributes native AppManifest metadata and boun
 An optional OpenViet input property openviet_workflow contains a deliberately reviewed subset of a Frappe Workflow. The document_type must match the original DocType name. Provide initial_state, a role_map from each Frappe transition role to an existing OpenViet role name, states (state and doc_status 0, 1 or 2) and transitions (state, next_state, action, allowed and explicit allow_self_approval 0 or 1). See e2e/metadata-workflow.spec.mjs for the request and the two-user contract.
 
 The importer validates the graph, maps status to draft/submitted/cancelled and maps disallowed self approval to the native creator restriction. Unknown workflow attributes, nonempty conditions, state update expressions, missing role mappings and unreachable states block apply. No role, user assignment, DocPerm rule, per-state field edit policy or notification is created implicitly. Administrators must verify the role map, target directory and edit policies before activation. This extension is separate from the standard DocType export.
+
+## Reviewed DocPerm conversion
+
+An administrator can opt into a bounded import of the DocType's permissions array by supplying openviet_role_map. Each source role maps to a distinct native viewer, editor or approver. The importer cannot assign users, create directory roles or target admin. The mapping covers every source role exactly once. For each mapped role, provide one level 0 row for document access and at most one row at each applicable higher field level. The level model follows the [Frappe role permission reference](https://docs.frappe.io/erpnext/role-based-permissions). OpenViet continues to enforce Cedar, tenant boundaries and record policies.
+
+```json
+{
+  "doctype": "DocType",
+  "name": "Survey Review",
+  "openviet_role_map": {"Inspector": "editor", "Reader": "viewer"},
+  "permissions": [
+    {"role": "Inspector", "read": 1, "write": 1, "create": 1, "if_owner": 1, "print": 1},
+    {"role": "Inspector", "permlevel": 1, "read": 1},
+    {"role": "Reader", "read": 1}
+  ],
+  "fields": [
+    {"fieldname": "title", "fieldtype": "Data", "reqd": 1},
+    {"fieldname": "private_note", "fieldtype": "Data", "permlevel": 1}
+  ]
+}
+```
+
+- Level 0 handles read, write, create, submit, cancel, if_owner, print, report, export and import within native capabilities. Missing flags are false. Copy, amend and share are disabled for imported non-admin rules. Enabled select-only, delete, email, share and amend grants, duplicate rows and unknown attributes block apply. Each grant requires read at that level.
+- Levels 1–9 support read and write for optional, non-unique scalar fields without defaults or a title binding. Supported types are Data, Small Text, Int, Float, Currency, Percent and Date. Missing level read hides the field. Read without write makes it read-only. Masking, child/single DocTypes and complex policies require a separate review. A field protected by both mask and permlevel is always blocked.
+- The optional permission_plan in the dry-run report specifies three native roles. Unmapped roles receive explicit deny rules to prevent legacy fallback access. Administrators retain native administrative access. The plan uses current native role composition and cannot account for individual assignments, shares or future policy changes. Deleting a rule later can restore legacy defaults.
+- The server recomputes the plan on apply. It creates the DocType, schema history, three permission rows and operation audits in one PostgreSQL transaction or under one memory write lock. Existing role rules for a removed schema block recreation with a plan. A store without atomic support must reject this operation. No other installed DocType is changed. The workflow role map is a separate review.
+- Without openviet_role_map the metadata-only importer retains its previous behavior. It warns about source permissions, creates no permission rules and rejects protected fields. Review the effective native access policy before entering data.

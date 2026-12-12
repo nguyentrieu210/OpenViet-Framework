@@ -397,6 +397,19 @@ pub trait DocumentStore:
         actor_id: &str,
         registry: &AppRegistry,
     ) -> Result<DocType>;
+    async fn create_custom_doctype_with_rules(
+        &self,
+        tenant_id: Uuid,
+        doc: DocType,
+        actor_id: &str,
+        registry: &AppRegistry,
+        rules: Vec<UpsertPermissionInput>,
+    ) -> Result<DocType> {
+        if !rules.is_empty() {
+            return Err(EngineError::BadRequest("atomic permission import is unsupported by this store".into()));
+        }
+        self.create_custom_doctype(tenant_id, doc, actor_id, registry).await
+    }
     async fn update_custom_doctype(
         &self,
         tenant_id: Uuid,

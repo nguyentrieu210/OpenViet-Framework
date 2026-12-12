@@ -6,6 +6,9 @@ use std::collections::BTreeSet;
 
 #[path = "frappe_workflow.rs"]
 mod reviewed_workflow;
+#[path = "frappe_permissions.rs"]
+mod reviewed_permissions;
+pub use reviewed_permissions::ImportedPermission;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct FrappeDocTypeInput {
@@ -59,6 +62,8 @@ pub struct FrappeImportReport {
     pub doctype: DocType,
     pub warnings: Vec<String>,
     pub conflicts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permission_plan: Vec<ImportedPermission>,
     pub dry_run_valid: bool,
 }
 
@@ -185,7 +190,9 @@ pub fn dry_run_frappe_import(
         }
     }
 
+    let reviewed = input.unmapped.contains_key("openviet_role_map");
     for key in input.unmapped.keys() {
+        if reviewed && matches!(key.as_str(), "openviet_role_map" | "permissions") { continue; }
         if key == "openviet_workflow" { continue; }
         warnings.push(format!("DocType property '{key}' is not imported; review separately"));
     }
@@ -246,6 +253,7 @@ pub fn dry_run_frappe_import(
 
     for raw_field in &input.fields {
         for key in raw_field.unmapped.keys() {
+            if reviewed && key == "permlevel" { continue; }
             if key == "precision" && matches!(raw_field.fieldtype.trim(), "Float" | "Currency" | "Percent") {
                 continue;
             }
@@ -261,7 +269,14 @@ pub fn dry_run_frappe_import(
                 _ => true,
             })
         });
-        if protected {
+        let reviewed_scalar = reviewed
+            && matches!(reviewed_permissions::level(raw_field.unmapped.get("permlevel")), Some(1..=9))
+            && reviewed_permissions::level(raw_field.unmapped.get("mask")) == Some(0)
+            && matches!(raw_field.fieldtype.trim(), "Data" | "Small Text" | "Int" | "Float" | "Currency" | "Percent" | "Date")
+            && raw_field.default.is_none()
+            && !frappe_bool(&raw_field.reqd)
+            && !frappe_bool(&raw_field.unique);
+        if protected && !reviewed_scalar {
             conflicts.push(format!("field '{}': map permlevel or mask to a reviewed native field policy first", raw_field.fieldname));
             continue;
         }
@@ -517,11 +532,24 @@ pub fn dry_run_frappe_import(
         }
     }
 
+    let permission_plan = match reviewed_permissions::plan(input, &doctype) {
+        Ok(plan) => {
+            if !plan.is_empty() {
+                warnings.push("Review all role and field rules before applying. Unmapped non-admin roles are denied. Copy, amend and share are disabled.".into());
+            }
+            plan
+        }
+        Err(message) => {
+            conflicts.push(format!("DocPerm: {message}"));
+            Vec::new()
+        }
+    };
     let dry_run_valid = conflicts.is_empty();
     FrappeImportReport {
         doctype,
         warnings,
         conflicts,
+        permission_plan,
         dry_run_valid,
     }
 }
@@ -538,6 +566,61 @@ mod tests {
             serde_json::from_str(include_str!("../../../examples/demo-app/app.json")).unwrap();
         reg.register(demo).unwrap();
         reg
+    }
+
+    #[test]
+    fn reviewed_docperm_requires_complete_unambiguous_rules() {
+        let raw = json!({
+            "name":"Inspection",
+            "openviet_role_map":{"Inspector":"editor"},
+            "permissions":[
+                {"role":"Inspector","read":1,"write":1,"if_owner":1,"print":true},
+                {"role":"Inspector","permlevel":"1","read":1}
+            ],
+            "fields":[
+                {"fieldname":"title","fieldtype":"Data"},
+                {"fieldname":"price","fieldtype":"Currency","permlevel":1}
+            ]
+        });
+        let check = |source: Value| dry_run_frappe_import(
+            &sample_registry(), &[], &serde_json::from_value(source).unwrap(),
+        );
+        let report = check(raw.clone());
+        assert!(report.dry_run_valid, "{:?}", report.conflicts);
+        let editor = &report.permission_plan[1];
+        assert!(editor.allow_read && editor.allow_update && editor.owner_only && editor.print);
+        assert_eq!(editor.readonly_fields, ["price"]);
+        for rule in [&report.permission_plan[0], &report.permission_plan[2]] {
+            assert!(!rule.allow_read && !rule.print && !rule.export);
+            assert_eq!(rule.hidden_fields, ["price"]);
+        }
+        for bad in [
+            json!({"openviet_role_map":{"Inspector":"admin"}}),
+            json!({"openviet_role_map":{"Inspector":"viewer"}}),
+            json!({"openviet_role_map":{"Inspector":"editor","Other":"editor"}}),
+            json!({"permissions":[{"role":"Other","read":1}]}),
+            json!({"permissions":[{"role":"Inspector","read":"yes"}]}),
+            json!({"permissions":[{"role":"Inspector","read":1,"delete":1}]}),
+            json!({"permissions":[{"role":"Inspector","read":1,"script":"private-value"}]}),
+            json!({"permissions":[{"role":"Inspector","read":1},{"role":"Inspector","read":0}]}),
+            json!({"permissions":[{"role":"Inspector","read":1,"permlevel":1}]}),
+            json!({"title_field":"price"}), json!({"istable":1}),
+        ] {
+            let mut source = raw.clone();
+            source.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            let report = check(source);
+            assert!(!report.dry_run_valid, "{bad}");
+            assert!(!serde_json::to_string(&report).unwrap().contains("private-value"));
+        }
+        for bad in [json!({"mask":1}),json!({"default":"private-value"}),json!({"permlevel":10}),
+            json!({"unique":1}),json!({"reqd":1}),json!({"fieldtype":"Password"})] {
+            let mut source = raw.clone();
+            source["fields"][1].as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            let report = check(source);
+            assert!(!report.dry_run_valid, "{bad}");
+            assert_eq!(report.doctype.fields.len(),1);
+            assert!(!serde_json::to_string(&report).unwrap().contains("private-value"));
+        }
     }
 
     #[test]
