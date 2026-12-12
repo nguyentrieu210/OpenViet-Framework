@@ -193,10 +193,7 @@ fn test(dir: &Path, app: &str, registry: &AppRegistry) -> Result<usize> {
                 (Some(want), Err(errors))
                     if errors
                         .iter()
-                        .any(|e| e.code == want.code && e.field == want.field) =>
-                {
-                    ()
-                }
+                        .any(|e| e.code == want.code && e.field == want.field) => {}
                 (Some(want), Ok(())) => {
                     return Err(
                         format!("{location}: expected {}, got valid data", want.code).into(),
@@ -279,7 +276,7 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
             return publish(modules.ok_or(USAGE)?, &app, &files);
         }
         "test" => summary["tests"] = json!(test(dir, &app.id, &registry)?),
-        "dev" => return release::dev(&registry, &opts),
+        "dev" => return release::dev(&registry, &opts).await,
         "package" => return release::package(app, &opts, reports.len()),
         _ => (),
     }

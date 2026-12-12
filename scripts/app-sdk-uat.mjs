@@ -1,6 +1,8 @@
 // Run generate in a fresh SDK workspace, then verify against the server loading its modules.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -107,7 +109,36 @@ async function generate() {
   console.log('PASS: independent apps, linked schemas, fixtures, deterministic builds and signed package preflight');
 }
 
-async function verify() {
+async function verifyDev() {
+  const temp = join(workspace, 'dev-temp');
+  await mkdir(temp);
+  const devOrigin = 'http://127.0.0.1:18191';
+  const child = spawn(cli, ['app', 'dev', orders, '--modules-dir', join(workspace, 'dev-deps'), '--port', '18191'], {
+    stdio: 'inherit',
+    env: { ...process.env, TMPDIR: temp, DATABASE_URL: 'invalid', OVF_SDK_SECRET: process.env.OVF_AUTH_SECRET },
+  });
+  const exited = once(child, 'exit');
+  try {
+    for (let i = 0; i < 80; i++) {
+      assert.equal(child.exitCode, null, 'dev server exited early');
+      const response = await fetch(devOrigin + '/api/health').catch(() => null);
+      if (response?.ok) {
+        assert.equal((await response.json()).storage_backend, 'memory');
+        break;
+      }
+      await delay(150);
+    }
+    await verify(devOrigin);
+  } finally {
+    child.kill('SIGINT');
+    const [code] = await exited;
+    assert.equal(code, 0);
+  }
+  assert.deepEqual(await readdir(temp), []);
+  console.log('PASS: isolated dev server and temporary module cleanup');
+}
+
+async function verify(origin) {
   const tenant = randomUUID();
   const token = id => command(['mint-token', id, 'sdk-test', 'admin', '600']);
   const admin = token(tenant);
@@ -131,5 +162,12 @@ async function verify() {
   console.log('PASS: generated app clients, cross-app links, idempotency, stale writes and tenant isolation');
 }
 
-if (origin) await verify();
-else await generate();
+if (origin) await verify(origin);
+else {
+  await generate();
+  if (process.platform === 'linux') {
+    app('build', inventory, '--modules-dir', join(workspace, 'dev-deps'));
+    process.env.OVF_AUTH_SECRET = randomUUID();
+    await verifyDev();
+  }
+}

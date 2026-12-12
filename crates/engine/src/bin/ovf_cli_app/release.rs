@@ -69,7 +69,7 @@ pub(super) fn package(app: AppManifest, opts: &Flags<'_>, reports: usize) -> Res
     Ok(())
 }
 
-pub(super) fn dev(registry: &AppRegistry, opts: &Flags<'_>) -> Result<()> {
+pub(super) async fn dev(registry: &AppRegistry, opts: &Flags<'_>) -> Result<()> {
     let port = opts
         .get("--port")
         .copied()
@@ -80,9 +80,16 @@ pub(super) fn dev(registry: &AppRegistry, opts: &Flags<'_>) -> Result<()> {
     if !server.is_file() {
         return Err("install ovf-server beside ovf-cli to run app dev".into());
     }
-    let root = env::temp_dir().join(format!("ovf-sdk-{}", Uuid::new_v4()));
-    fs::create_dir(&root)?;
-    let result = (|| -> Result<()> {
+    let root = env::temp_dir()
+        .canonicalize()?
+        .join(format!("ovf-sdk-{}", Uuid::new_v4()));
+    let builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    let mut builder = builder;
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&root)?;
+    let result: Result<()> = async {
         for (i, manifest) in registry.applications().iter().enumerate() {
             let module = root.join(i.to_string());
             fs::create_dir(&module)?;
@@ -98,18 +105,35 @@ pub(super) fn dev(registry: &AppRegistry, opts: &Flags<'_>) -> Result<()> {
         }
         let secret =
             env::var("OVF_SDK_SECRET").unwrap_or_else(|_| Uuid::new_v4().simple().to_string());
-        let status = command
+        let mut child = command
             .env("OVF_ENV", "development")
             .env("OVF_BIND_ADDR", format!("127.0.0.1:{port}"))
             .env("OVF_DEV_MEMORY_STORE", "1")
             .env("OVF_AUTH_SECRET", secret)
             .env("OVF_MODULES_DIR", &root)
-            .status()?;
+            .spawn()?;
+        // Keep the CLI alive on Ctrl+C so the temporary manifests are removed.
+        let interrupt = tokio::signal::ctrl_c();
+        tokio::pin!(interrupt);
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            tokio::select! {
+                _ = &mut interrupt => {
+                    let _ = child.kill();
+                    child.wait()?;
+                    return Ok(());
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(150)) => {}
+            }
+        };
         if !status.success() {
             return Err(format!("development server exited: {status}").into());
         }
         Ok(())
-    })();
+    }
+    .await;
     fs::remove_dir_all(root)?;
     result
 }
