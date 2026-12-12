@@ -1,12 +1,13 @@
 use ovf_server::{
-    bind_addr_from_env, build_demo_registry, build_plugin_runtime, build_router,
+    bind_addr_from_env, build_demo_registry, build_plugin_runtime, build_router_with_ecosystem,
     init_document_runtime, maybe_spawn_data_operation_worker, maybe_spawn_outbox_worker,
-    runtime_mode_from_env, shutdown_signal, AppState,
+    runtime_mode_from_env, shutdown_signal, AppState, EcosystemBindings,
 };
 use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let ecosystem = EcosystemBindings::from_env()?;
     let registry = Arc::new(build_demo_registry()?);
     let plugins = Arc::new(build_plugin_runtime()?);
     let documents = init_document_runtime(registry.clone()).await?;
@@ -33,12 +34,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_ref()
         .and_then(|d| maybe_spawn_data_operation_worker(d.service.clone(), shutdown_rx));
 
-    let app = build_router(AppState {
+    let app = build_router_with_ecosystem(AppState {
         platform: "OpenVietFramework",
         registry,
         plugins,
         documents,
-    });
+    }, ecosystem);
     let bind_addr = bind_addr_from_env();
     let mode = runtime_mode_from_env();
     let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
@@ -77,7 +78,7 @@ mod tests {
         CedarAuthorizer, DocumentService, Hs256JwtVerifier, MemoryDocumentStore, Principal, Role,
         DEFAULT_AUDIENCE, DEFAULT_ISSUER,
     };
-    use ovf_server::DocumentRuntime;
+    use ovf_server::{build_router, DocumentRuntime};
     use serde_json::{json, Value};
     use tower::ServiceExt;
     use uuid::Uuid;

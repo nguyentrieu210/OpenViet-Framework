@@ -43,6 +43,12 @@ OpenVietFramework supports metadata-declared document workflows with server-enfo
 
 ## Durable jobs and interval scheduling
 
+### Cross-application intake
+
+- Each source binding pairs one source application and organization with one Framework tenant and a distinct HMAC credential. Verify the original request bytes before parsing an event. A publisher cannot choose the receiving tenant.
+- Record only typed event metadata. The same event ID with the same normalized payload is a successful replay. Reusing an event ID or a resource revision for different data is a conflict. A late older revision is retained without changing newer history.
+- Receipt diagnostics require current tenant outbox authority and expose event IDs and receipt timestamps. A receipt does not grant access to source records.
+
 - Only registered typed jobs are accepted: `outbox.dispatch`, `blobs.reconcile`, `report.snapshot` and `backup.snapshot`. Jobs never execute arbitrary SQL, shell commands or user scripts.
 - Workers claim one ready job at a time with a unique fenced lease (300 seconds). Each execution is bounded to 240 seconds. Failure from payload parsing or an awaited service operation is recorded on that job and does not bypass completion bookkeeping.
 - Failed attempts requeue with bounded exponential delay until `max_attempts`; exhausted jobs become failed. Expired running leases can be reclaimed after a worker crash, and a stale lease cannot finish a newer attempt. Delivery is at least once, so durable side effects require idempotency.

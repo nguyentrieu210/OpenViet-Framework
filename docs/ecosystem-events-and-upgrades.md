@@ -2,6 +2,16 @@
 
 Bản tham chiếu hiện tại lưu UUID tổ chức và dự án GIS trong ERP. Hộp việc và dòng thời gian hiện đọc hồ sơ do Framework quản lý. Hợp đồng dưới đây dùng cho giai đoạn nối các dịch vụ nguồn của pilot chi khảo sát.
 
+## Nhận sự kiện và xem biên nhận
+
+Framework có endpoint `POST /api/ecosystem/sources/{id}/events`. Cấu hình biến `OVF_ECOSYSTEM_SOURCES` thành danh sách các nguồn đã được duyệt. Mỗi mục có `id`, UUID `tenant_id` ở Framework, `source` là `erp` hoặc `gis`, UUID `source_tenant_id` và `signing_secret` riêng. Dùng ID khác khi thiết lập một ánh xạ mới. Khi xoay khóa cho cùng ánh xạ, giữ nguyên ID và cập nhật đồng thời hai phía.
+
+Ký đúng byte của JSON bằng HMAC SHA-256 trong header `X-OVF-Signature: sha256=<64 ký tự hex>`. Payload v1 chứa `version`, `source_tenant_id`, `id`, `resource_id`, `resource_version`, `kind` và `occurred_at`. GIS dùng `survey_assigned` và `survey_completed`. ERP dùng nhóm `expense_*` theo trạng thái quy trình phiếu chi. Bên nhận ghi một biên nhận bền vững cho mỗi event, trả 201 khi ghi mới, 200 khi nhận lại cùng nội dung và 409 khi xung đột ID hoặc phiên bản. Khi sự kiện cũ đến muộn, lịch sử đã ghi ở phiên bản mới vẫn được giữ.
+
+Để thử với ERP đã có webhook, cấu hình `accept_erp_outbox: true` cho nguồn ERP rồi đăng ký đích HTTPS với loại `document.workflow_transitioned`. Adapter nhận phiếu `erp_core.ExpenseClaim` và lưu bản sự kiện đã rút gọn. Payload webhook cũ có cả người thực hiện và ghi chú đi qua kết nối TLS. Dùng payload v1 nếu vận hành yêu cầu chỉ chuyển metadata. GIS có hợp đồng v1 để tích hợp bộ phát sự kiện từ quy trình khảo sát.
+
+Quản trị viên gọi `GET /api/admin/ecosystem/sources` rồi xem `/api/admin/ecosystem/sources/{id}/receipts?limit=50`. Biên nhận hiển thị mã và giờ nhận, với phân quyền theo tenant. Hộp việc của người dùng tiếp tục lấy quyền đọc từ nguồn khi bổ sung tích hợp truy cập hồ sơ.
+
 ## Danh tính và quyền giữa các ứng dụng
 
 - Xác nhận từng bộ ánh xạ tổ chức giữa Framework, GIS và ERP trước khi bật chức năng. Mỗi hệ dùng ID nội bộ và lịch sử riêng. Khóa liên kết danh tính là issuer và subject đã xác minh. Khi chuyển issuer, lập bản đối chiếu rồi kiểm lại từng quyền theo tổ chức, vai trò và hồ sơ.

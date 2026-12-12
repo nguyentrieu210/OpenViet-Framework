@@ -2174,11 +2174,22 @@ impl DocumentStore for MemoryDocumentStore {
         let key = (record.tenant_id, record.kind.clone(), record.key.clone());
         let existing = guard.platform_records.get(&key);
         if existing.map(|r| r.revision) != expected_revision
-            || (existing.is_some() && matches!(record.kind.as_str(), "activity" | "security_audit"))
+            || (existing.is_some()
+                && matches!(record.kind.as_str(), "activity" | "security_audit" | "ecosystem_event"))
         {
             return Err(EngineError::Conflict(
                 "platform record revision changed".into(),
             ));
+        }
+        if record.kind == "ecosystem_event" && guard.platform_records.values().any(|existing| {
+            existing.tenant_id == record.tenant_id
+                && existing.kind == record.kind
+                && existing.scope == record.scope
+                && existing.payload["source_tenant_id"] == record.payload["source_tenant_id"]
+                && existing.payload["resource_id"] == record.payload["resource_id"]
+                && existing.payload["resource_version"] == record.payload["resource_version"]
+        }) {
+            return Err(EngineError::Conflict("ecosystem resource revision already recorded".into()));
         }
         record.revision = expected_revision.unwrap_or(0) + 1;
         record.updated_at = Utc::now();

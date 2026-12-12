@@ -2,6 +2,8 @@ mod archives;
 pub mod cors;
 mod data_operations;
 mod document_plugins;
+mod ecosystem;
+pub use ecosystem::EcosystemBindings;
 mod form_layout;
 mod identity;
 mod import_files;
@@ -1428,17 +1430,22 @@ pub fn build_plugin_runtime() -> Result<PluginRuntime, Box<dyn std::error::Error
 }
 
 pub fn build_router(state: AppState) -> Router {
-    build_router_with_limiter(state, rate_limit::RateLimiter::from_env())
+    build_router_with_ecosystem(state, EcosystemBindings::default())
+}
+
+pub fn build_router_with_ecosystem(state: AppState, bindings: EcosystemBindings) -> Router {
+    build_router_with_limiter(state, rate_limit::RateLimiter::from_env(), bindings)
 }
 
 pub fn build_router_with_rate_limit(state: AppState, max_per_minute: u32) -> Router {
-    build_router_with_limiter(state, rate_limit::RateLimiter::new(max_per_minute))
+    build_router_with_limiter(state, rate_limit::RateLimiter::new(max_per_minute), EcosystemBindings::default())
 }
 
-fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter) -> Router {
+fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, bindings: EcosystemBindings) -> Router {
     Router::new()
         .merge(archives::routes())
         .merge(data_operations::routes())
+        .merge(ecosystem::routes(bindings))
         .route("/api/health", get(health))
         .route("/api/openapi.json", get(openapi_spec))
         .route("/api/apps", get(apps))

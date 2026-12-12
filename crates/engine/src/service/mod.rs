@@ -11,6 +11,7 @@ mod data_operations;
 mod data_scheduled_report;
 mod document_derivation;
 mod documents;
+mod ecosystem;
 pub mod form_layout;
 mod job_authority;
 mod mail_delivery;

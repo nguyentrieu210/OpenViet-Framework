@@ -16,6 +16,7 @@ pub mod platform;
 pub mod query;
 pub mod rules;
 pub mod service;
+pub mod ecosystem;
 pub mod store;
 pub mod webhooks;
 pub mod website;

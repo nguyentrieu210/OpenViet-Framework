@@ -313,6 +313,18 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         }),
     );
     paths.insert(
+        "/api/ecosystem/sources/{source}/events".into(),
+        json!({ "post": op("Receive an HMAC-signed ERP outbox or typed GIS delivery for a configured binding", false, "201", "Recorded") }),
+    );
+    paths.insert(
+        "/api/admin/ecosystem/sources".into(),
+        json!({ "get": op("List the source IDs and app types assigned to the current administrator tenant", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/admin/ecosystem/sources/{source}/receipts".into(),
+        json!({ "get": op("List opaque delivery receipts for a binding in the current administrator tenant", true, "200", "OK") }),
+    );
+    paths.insert(
         "/api/work-inbox".into(),
         json!({ "get": op("List recent assignments for the current user with live document authorization", true, "200", "OK") }),
     );

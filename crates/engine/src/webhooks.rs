@@ -168,6 +168,27 @@ pub fn sign_webhook_payload(secret: &str, body: &[u8]) -> String {
     out
 }
 
+pub fn verify_webhook_signature(secret: &str, body: &[u8], signature: &str) -> bool {
+    let Some(hex) = signature.strip_prefix("sha256=") else {
+        return false;
+    };
+    if hex.len() != 64 || !hex.as_bytes().iter().all(u8::is_ascii_hexdigit) {
+        return false;
+    }
+    let mut tag = [0; 32];
+    for (index, byte) in tag.iter_mut().enumerate() {
+        let offset = index * 2;
+        let Ok(decoded) = u8::from_str_radix(&hex[offset..offset + 2], 16) else {
+            return false;
+        };
+        *byte = decoded;
+    }
+    let mut mac =
+        HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts arbitrary key length");
+    mac.update(body);
+    mac.verify_slice(&tag).is_ok()
+}
+
 #[async_trait]
 pub trait WebhookSender: Send + Sync {
     async fn send(

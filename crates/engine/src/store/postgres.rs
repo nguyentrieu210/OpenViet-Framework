@@ -2398,7 +2398,8 @@ impl DocumentStore for PgDocumentStore {
         let previous = sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record WHERE tenant_id=$1 AND kind=$2 AND key=$3 FOR UPDATE")
             .bind(record.tenant_id).bind(&record.kind).bind(&record.key).fetch_optional(&mut *tx).await?;
         if previous.as_ref().map(|r| r.revision) != expected_revision
-            || (previous.is_some() && matches!(record.kind.as_str(), "activity" | "security_audit"))
+            || (previous.is_some()
+                && matches!(record.kind.as_str(), "activity" | "security_audit" | "ecosystem_event"))
         {
             return Err(EngineError::Conflict(
                 "platform record revision changed".into(),
@@ -2408,7 +2409,15 @@ impl DocumentStore for PgDocumentStore {
             ON CONFLICT (tenant_id,kind,key) DO UPDATE SET scope=EXCLUDED.scope,revision=ovf.platform_record.revision+1,payload=EXCLUDED.payload,updated_by=EXCLUDED.updated_by,updated_at=now()
             WHERE ovf.platform_record.revision=$7 RETURNING tenant_id,kind,key,scope,revision,payload,updated_by,updated_at")
             .bind(record.tenant_id).bind(&record.kind).bind(&record.key).bind(&record.scope).bind(&record.payload).bind(&record.updated_by).bind(expected_revision)
-            .fetch_optional(&mut *tx).await?.ok_or_else(||EngineError::Conflict("platform record revision changed".into()))?;
+            .fetch_optional(&mut *tx).await.map_err(|error| {
+                if error.as_database_error().and_then(|error| error.constraint())
+                    == Some("ovf_ecosystem_event_resource_revision")
+                {
+                    EngineError::Conflict("ecosystem resource revision already recorded".into())
+                } else {
+                    EngineError::Db(error)
+                }
+            })?.ok_or_else(||EngineError::Conflict("platform record revision changed".into()))?;
         if matches!(
             record.kind.as_str(),
             "role" | "schedule" | "share" | "data_scope" | "form_layout"
