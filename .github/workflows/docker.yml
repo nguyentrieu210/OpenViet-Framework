@@ -1,16 +1,12 @@
-name: Docker Build & Smoke Test
+name: Framework 1.3 Combined QA
 
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
+    branches: [qa/framework-v1-3-combined-20261212]
 
 permissions:
   contents: read
-  packages: write
+  packages: read
 
 jobs:
   docker:
@@ -103,37 +99,40 @@ jobs:
         timeout-minutes: 10
         run: bash scripts/rehearse-release-upgrade.sh
 
-      - name: Publish the tested API and Web pair
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      - name: Archive the verified candidate image pair
         run: |
           set -euo pipefail
-          tag="sha-$GITHUB_SHA"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            tag="$GITHUB_REF_NAME"
-          fi
-          registry=ghcr.io/nguyentrieu210/openviet-framework
-          api_image="$registry-api:$tag"
-          web_image="$registry-web:$tag"
-          docker tag ovf-api:ci "$api_image"
-          docker tag ovf-web:ci "$web_image"
-          docker push "$api_image"
-          docker push "$web_image"
-          api_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$api_image")"
-          web_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$web_image")"
-          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
-          ## Tested OpenViet Framework image pair
+          stage_dir="$RUNNER_TEMP/ovf-staging-pair"
+          mkdir -p "$stage_dir"
+          test -z "$(git ls-files -- .env deploy/prod/.env)"
+          for image in ovf-api:ci ovf-web:ci; do
+            docker image inspect "$image" | jq -e --arg revision "$GITHUB_SHA" '
+              .[0].Config as $config |
+              $config.Labels["org.opencontainers.image.revision"] == $revision and
+              ($config.Env | all(.[]; split("=")[0] as $key |
+                ["PATH", "OVF_ENV", "OVF_BIND_ADDR", "OVF_BLOB_DIR", "OVF_MODULES_DIR",
+                  "CADDY_VERSION", "XDG_CONFIG_HOME", "XDG_DATA_HOME"] | index($key) != null))
+            '
+          done
+          api="openviet-framework-api:sha-$GITHUB_SHA"
+          web="openviet-framework-web:sha-$GITHUB_SHA"
+          docker tag ovf-api:ci "$api"
+          docker tag ovf-web:ci "$web"
+          archive="openviet-framework-$GITHUB_SHA-images.tar.gz"
+          cd "$stage_dir"
+          docker save "$api" "$web" | gzip -n > "$archive"
+          sha256sum "$archive" | tee SHA256SUMS | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -n --arg git_revision "$GITHUB_SHA" \
+            --arg api "$api" --arg api_id "$(docker image inspect --format '{{.Id}}' "$api")" \
+            --arg web "$web" --arg web_id "$(docker image inspect --format '{{.Id}}' "$web")" \
+            '{source_revision:$git_revision, api:{tag:$api,image_id:$api_id}, web:{tag:$web,image_id:$web_id}}' \
+            | tee images.json
 
-          Source revision: $GITHUB_SHA
-          Publication tag: $tag
-
-          - $api_digest
-          - $web_digest
-          EOF
-
-          # Promote convenience aliases only after both versioned pushes succeeded.
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            docker tag "$api_image" "$registry-api:latest"
-            docker tag "$web_image" "$registry-web:latest"
-            docker push "$registry-api:latest"
-            docker push "$registry-web:latest"
-          fi
+      - name: Upload verified Docker images for disposable staging
+        uses: actions/upload-artifact@v4
+        with:
+          name: framework-verified-images-${{ github.sha }}
+          path: ${{ runner.temp }}/ovf-staging-pair
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

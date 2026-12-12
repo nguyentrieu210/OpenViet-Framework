@@ -123,6 +123,16 @@ check_old_data
 new_doc_id="$(request "$origin/api/docs/demo/Task" -H 'Content-Type: application/json' \
   --data '{"data":{"subject":"Post-upgrade fixture"}}' | jq -er .id)"
 test "$new_doc_id" != "$doc_id"
+
+uat_tenant=18a00000-0000-4000-8000-000000000003
+OVF_TENANT_A_TOKEN="$(docker exec ovf-upgrade-api ovf-cli mint-token "$uat_tenant" uat_admin admin 600)"
+OVF_TENANT_B_TOKEN="$(docker exec ovf-upgrade-api ovf-cli mint-token "$other_tenant" uat_other_admin admin 600)"
+OVF_VIEWER_TOKEN="$(docker exec ovf-upgrade-api ovf-cli mint-token "$uat_tenant" uat_viewer viewer 600)"
+for uat_token in "$OVF_TENANT_A_TOKEN" "$OVF_TENANT_B_TOKEN" "$OVF_VIEWER_TOKEN"; do
+  echo "::add-mask::$uat_token"
+done
+export OVF_TENANT_A_TOKEN OVF_TENANT_B_TOKEN OVF_VIEWER_TOKEN
+OVF_STAGING_URL="$origin" node scripts/staging-uat.mjs
 stop_pair
 
 docker exec -e PGPASSWORD="$db_password" ovf-upgrade-db \
