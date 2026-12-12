@@ -282,7 +282,7 @@ impl DocumentService {
             &record.data,
         )
         .await?;
-        self.validate_extensions(
+        let marketplace_pin = self.validate_extensions(
             actor,
             &registered.app,
             &registered.metadata.name,
@@ -383,6 +383,7 @@ impl DocumentService {
         let mut rec = self
             .store
             .workflow_transition(WorkflowTransitionParams {
+                marketplace_pin,
                 tenant_id: actor.tenant_id(),
                 notification,
                 app: registered.app,

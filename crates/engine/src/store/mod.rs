@@ -19,6 +19,27 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+fn check_marketplace_install_update(
+    current_version: &str,
+    current_settings: &Value,
+    version: &str,
+    settings: &Value,
+) -> Result<()> {
+    let Some(current_digest) = current_settings["marketplace_digest"].as_str() else {
+        return Ok(());
+    };
+    let current = current_version.parse::<u32>().ok();
+    let target = version.parse::<u32>().ok();
+    let next_digest = settings["marketplace_digest"].as_str();
+    if target.zip(current).is_some_and(|(target, current)| target >= current)
+        && next_digest.is_some()
+        && (target != current || next_digest == Some(current_digest))
+    {
+        return Ok(());
+    }
+    Err(EngineError::Conflict("signed application installation changed; review the current release".into()))
+}
+
 #[derive(Debug, Clone)]
 pub struct CreationSource {
     pub document_id: Uuid,
@@ -34,6 +55,7 @@ impl CreationSource {
 
 pub struct CreateDocumentParams {
     pub source: Option<CreationSource>,
+    pub marketplace_pin: Option<crate::marketplace::MarketplaceWritePin>,
     pub tenant_id: Uuid,
     pub app: String,
     pub doctype: String,
@@ -47,6 +69,7 @@ pub struct CreateDocumentParams {
 }
 
 pub struct UpdateDocumentParams {
+    pub marketplace_pin: Option<crate::marketplace::MarketplaceWritePin>,
     pub tenant_id: Uuid,
     pub app: String,
     pub doctype: String,
@@ -94,6 +117,7 @@ impl UpdateDocumentParams {
 pub type UpdateUniqueReservations = BTreeMap<(String, String), Uuid>;
 
 pub struct TransitionDocumentParams {
+    pub marketplace_pin: Option<crate::marketplace::MarketplaceWritePin>,
     pub tenant_id: Uuid,
     pub app: String,
     pub doctype: String,
@@ -105,6 +129,7 @@ pub struct TransitionDocumentParams {
 }
 
 pub struct WorkflowTransitionParams {
+    pub marketplace_pin: Option<crate::marketplace::MarketplaceWritePin>,
     pub tenant_id: Uuid,
     pub app: String,
     pub doctype: String,

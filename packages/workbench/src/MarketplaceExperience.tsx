@@ -25,6 +25,7 @@ const dependencyState = {
   not_installed: "Chưa cài",
   disabled: "Đã tắt",
   release_mismatch: "Phiên bản hoặc mã SHA-256 không khớp",
+  consent_required: "Chưa có đủ quyền đã chấp nhận cho phiên bản cài đặt",
   entitlement_required: "Thiếu thuê bao còn hiệu lực",
 };
 interface InstallPreview {
@@ -78,13 +79,14 @@ function PreviewSummary({ report }: { report: InstallPreview }) {
   </section>;
 }
 
-function CatalogCards({ items, status, onInstall, onPreview, preview, onDisable, onCheckout, onPortal, busy }: { items: CatalogItem[]; status?: Status; onInstall?: (app: CatalogItem, accepted: string[]) => void; onPreview?: (app: CatalogItem, accepted: string[]) => void; preview?: ReviewedPreview; onDisable?: (app: string) => void; onCheckout?: (app: string) => void; onPortal?: (app: string) => void; busy?: string }) {
+function CatalogCards({ items, status, appAvailability, onInstall, onPreview, preview, onDisable, onCheckout, onPortal, busy }: { items: CatalogItem[]; status?: Status; appAvailability?: NativeApp[]; onInstall?: (app: CatalogItem, accepted: string[]) => void; onPreview?: (app: CatalogItem, accepted: string[]) => void; preview?: ReviewedPreview; onDisable?: (app: string) => void; onCheckout?: (app: string) => void; onPortal?: (app: string) => void; busy?: string }) {
   const [accepted, setAccepted] = useState<Record<string, string[]>>({});
   return <div className="ovf-entry-app-grid">{items.map(app => {
     const installed = status?.installed.find(row => row.app_id === app.app_id);
     const entitlement = status?.entitlements.find(row => row.app_id === app.app_id);
     const entitled = !app.requires_subscription || Boolean(entitlement && ["active", "trialing"].includes(entitlement.status) && new Date(entitlement.expires_at).getTime() > Date.now());
     const current = installed?.installed_version === String(app.version) && installed.settings.marketplace_digest === app.digest;
+    const availability = appAvailability?.find((candidate) => candidate.app_id === app.app_id);
     const consent = accepted[app.app_id] || [];
     const matchingPreview = preview?.report.app_id === app.app_id &&
       preview.report.target_digest === app.digest &&
@@ -93,7 +95,7 @@ function CatalogCards({ items, status, onInstall, onPreview, preview, onDisable,
     return <article className="ovf-entry-app-card ovf-package-card" key={app.app_id}><p className="ovf-entry-eyebrow">GÓI ĐÃ XÁC MINH CHỮ KÝ</p><h2>{app.title}</h2><p>{app.description}</p><dl><div><dt>Nhà phát hành</dt><dd>{app.publisher_id}</dd></div><div><dt>Phiên bản</dt><dd>{app.version} · {app.doctype_count} loại dữ liệu</dd></div><div><dt>Giấy phép</dt><dd>{app.license}</dd></div><div><dt>Gói sử dụng</dt><dd>{app.requires_subscription ? "Đăng ký qua nhà cung cấp thanh toán" : "Không yêu cầu thuê bao"}</dd></div></dl>
       <details><summary>Định danh và phiên bản phân phối</summary><p className="ovf-package-digest">SHA-256: {app.digest}</p><p>Phụ thuộc: {app.dependencies.join(", ") || "Không có"}</p>{app.versions.map(version => <a key={version} className="ovf-package-download" href={"/api/marketplace/packages/" + encodeURIComponent(app.app_id) + "/" + version}>Tải gói đã ký v{version}</a>)}</details>
       <fieldset><legend>Quyền ứng dụng yêu cầu</legend>{app.capabilities.map(capability => <label className="ovf-site-check" key={capability}>{onInstall && <input type="checkbox" checked={consent.includes(capability)} onChange={event => setAccepted(old => ({ ...old, [app.app_id]: event.target.checked ? [...consent, capability] : consent.filter(value => value !== capability) }))} />}{CAPABILITIES[capability] || capability}</label>)}</fieldset>
-      {status && <p>{installed ? "Đã cài v" + installed.installed_version + (installed.enabled && current && entitled ? " · Đang bật" : " · Chưa khả dụng") : "Chưa cài cho doanh nghiệp"}{installed && !current && " · Có phiên bản mới cần duyệt"}</p>}
+      {status && <p>{installed ? "Đã cài v" + installed.installed_version + (availability?.enabled && availability.installed_version === installed.installed_version ? " · Đang bật" : " · Chưa khả dụng") : "Chưa cài cho doanh nghiệp"}{installed && !current && " · Có phiên bản mới cần duyệt"}</p>}
       {entitlement && <p>Thuê bao: {entitlement.status} · đến {new Date(entitlement.expires_at).toLocaleString("vi-VN")}</p>}
       {onInstall ? <div className="ovf-site-actions">
         {onPreview && <button disabled={Boolean(busy)} onClick={() => onPreview(app, consent)}>Kiểm tra điều kiện cài đặt</button>}
@@ -158,7 +160,7 @@ export function MarketplaceExperience() {
   const signedIds = new Set(catalog.data?.map(app => app.app_id));
   return <div className="ovf-entry-dashboard"><header className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">OPENVIET MARKETPLACE</p><h1>Kho ứng dụng</h1><p>Xem nhà phát hành, phiên bản và quyền trước khi cài cho doanh nghiệp.</p></div><div className="ovf-site-actions"><a href="/catalog">Danh mục công khai</a><button onClick={refresh}>Kiểm tra trạng thái</button><a href="/website">Liên kết ứng dụng khác</a></div></header>
     {(error || catalog.error || status.error || native.error) && <p role="alert" className="ovf-site-error">{error || catalog.error || status.error || native.error}</p>}{notice && <p role="status" className="ovf-site-success">{notice}</p>}
-    <h2>Gói phân phối có chữ ký</h2><CatalogCards items={catalog.data || []} status={status.data || undefined} busy={busy}
+    <h2>Gói phân phối có chữ ký</h2><CatalogCards items={catalog.data || []} status={status.data || undefined} appAvailability={native.data || undefined} busy={busy}
       preview={preview} onPreview={(app, accepted) => void previewInstall(app, accepted)}
       onInstall={(app, accepted) => void perform(app.app_id, () => request("/api/marketplace/install", identity.token, marketplaceRequest(app, accepted)), "Đã cài phiên bản được xác minh. Mở lại Workbench để tải danh mục loại dữ liệu.")}
       onDisable={app => void perform(app, () => request("/api/admin/apps/" + encodeURIComponent(app), identity.token, { method: "DELETE" }), "Đã tắt ứng dụng. Dữ liệu được giữ nguyên.")}

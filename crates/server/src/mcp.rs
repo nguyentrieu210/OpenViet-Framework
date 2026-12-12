@@ -159,7 +159,10 @@ async fn execute_tool(state: &AppState, actor: &Principal, name: &str, args: &Va
     };
     match name {
         "list_doctypes" => {
-            let mut all = state.registry.doctypes();
+            let mut all = match runtime.service.enabled_doctypes(actor.tenant_id()).await {
+                Ok(doctypes) => doctypes,
+                Err(err) => return tool_err(err.to_string()),
+            };
             if let Ok(custom) = runtime.service.list_custom_doctypes(actor).await {
                 all.extend(custom);
             }

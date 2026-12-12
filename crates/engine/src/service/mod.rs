@@ -181,21 +181,12 @@ impl DocumentService {
     /// Registry apps without a tenant override remain available for backwards compatibility.
     /// An explicit disabled entry is authoritative for every document operation.
     pub async fn application_is_enabled(&self, tenant_id: Uuid, app: &str) -> Result<bool> {
+        if self.marketplace.current(app).is_some() {
+            return Ok(self.active_marketplace_release(tenant_id, app).await?.is_some());
+        }
         let installed = self.store.list_installed_apps(tenant_id).await?;
         let entry = installed.iter().find(|entry| entry.app_id == app);
-        if let Some(package) = self.marketplace.current(app) {
-            use crate::marketplace::MarketplaceDependencyState::Ready;
-            if marketplace::signed_release_state(entry, package, true) != Ready {
-                return Ok(false);
-            }
-            if package.payload.requires_subscription
-                && !self.package_entitlement_active(tenant_id, app).await?
-            {
-                return Ok(false);
-            }
-            return Ok(true);
-        }
-        Ok(entry.is_none_or(|entry| entry.enabled))
+        Ok(entry.is_none_or(|entry| entry.enabled && entry.settings["marketplace_digest"].is_null()))
     }
 
     pub(super) async fn resolve_standalone_doctype(

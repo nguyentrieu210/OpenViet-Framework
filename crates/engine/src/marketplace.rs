@@ -60,6 +60,31 @@ pub struct VerifiedPackage {
     pub payload: PackagePayload,
     pub envelope: Vec<u8>,
 }
+
+#[derive(Debug, Clone)]
+pub struct MarketplaceWritePin {
+    pub version: u32,
+    pub digest: String,
+    pub requires_subscription: bool,
+}
+
+impl MarketplaceWritePin {
+    pub(crate) fn matches(&self, version: &str, enabled: bool, settings: &Value) -> bool {
+        enabled
+            && version == self.version.to_string()
+            && settings["marketplace_digest"].as_str() == Some(self.digest.as_str())
+    }
+}
+
+impl VerifiedPackage {
+    pub fn write_pin(&self) -> MarketplaceWritePin {
+        MarketplaceWritePin {
+            version: self.payload.app.version,
+            digest: self.digest.clone(),
+            requires_subscription: self.payload.requires_subscription,
+        }
+    }
+}
 #[derive(Debug, Clone, Default)]
 pub struct MarketplaceCatalog {
     pub packages: BTreeMap<String, Vec<VerifiedPackage>>,
@@ -283,6 +308,18 @@ impl MarketplaceCatalog {
     pub fn current(&self, app: &str) -> Option<&VerifiedPackage> {
         self.packages.get(app).and_then(|v| v.last())
     }
+
+    /// Only one DocType and dependency graph is currently registered in each server process.
+    /// A retained release can share that graph while its own signed hooks remain distinct.
+    pub fn shares_runtime_schema(&self, package: &VerifiedPackage) -> bool {
+        self.current(&package.payload.app.id)
+            .is_some_and(|current| {
+                package.payload.app.doctypes == current.payload.app.doctypes
+                    && package.payload.app.dependencies == current.payload.app.dependencies
+                    && package.payload.requires_subscription
+                        == current.payload.requires_subscription
+            })
+    }
     pub fn listing(&self) -> Vec<CatalogItem> {
         self.packages
             .values()
@@ -360,6 +397,7 @@ pub enum MarketplaceDependencyState {
     NotInstalled,
     Disabled,
     ReleaseMismatch,
+    ConsentRequired,
     EntitlementRequired,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]

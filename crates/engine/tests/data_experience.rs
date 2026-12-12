@@ -61,6 +61,7 @@ async fn verify_large_reports_and_queries(store: Arc<dyn DocumentStore>) {
     let mut bob_id = Uuid::nil();
     for index in 0..1205 {
         let record = store.create(CreateDocumentParams {
+            marketplace_pin: None,
             source: None, tenant_id: tenant, app: "data_test".into(), doctype: "Entry".into(), doctype_version: 1,
             naming_series: None, initial_workflow_state: None,
             unique_values: vec![("code".into(), format!("ROW-{index}"))],

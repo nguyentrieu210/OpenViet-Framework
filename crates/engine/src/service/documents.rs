@@ -517,7 +517,7 @@ impl DocumentService {
         )
         .await?;
         actor.check_record_scopes(&registered.app, &registered.metadata.name, &data)?;
-        self.validate_extensions(
+        let marketplace_pin = self.validate_extensions(
             actor,
             &registered.app,
             &registered.metadata.name,
@@ -534,6 +534,7 @@ impl DocumentService {
         Ok((
             CreateDocumentParams {
                 source: None,
+                marketplace_pin,
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
                 doctype: registered.metadata.name,
@@ -680,7 +681,7 @@ impl DocumentService {
         )
         .await?;
         actor.check_record_scopes(&registered.app, &registered.metadata.name, &data)?;
-        self.validate_extensions(
+        let marketplace_pin = self.validate_extensions(
             actor,
             &registered.app,
             &registered.metadata.name,
@@ -691,6 +692,7 @@ impl DocumentService {
         let unique_values = extract_unique_values(&registered.metadata, &data);
         Ok((
             UpdateDocumentParams {
+                marketplace_pin,
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
                 doctype: registered.metadata.name,
@@ -807,7 +809,7 @@ impl DocumentService {
         )
         .await?;
 
-        self.validate_extensions(
+        let marketplace_pin = self.validate_extensions(
             actor,
             &registered.app,
             &registered.metadata.name,
@@ -818,6 +820,7 @@ impl DocumentService {
         let rec = self
             .store
             .transition(TransitionDocumentParams {
+                marketplace_pin,
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
                 doctype: registered.metadata.name,
@@ -885,10 +888,12 @@ impl DocumentService {
             )
             .await?;
         enforce_record_access(actor, &perm_rules, &existing, Action::Cancel)?;
+        let marketplace_pin = self.marketplace_write_pin(actor.tenant_id(), &registered.app).await?;
 
         let rec = self
             .store
             .transition(TransitionDocumentParams {
+                marketplace_pin,
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
                 doctype: registered.metadata.name,

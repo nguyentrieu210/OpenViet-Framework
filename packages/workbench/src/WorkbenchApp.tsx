@@ -139,6 +139,7 @@ export function WorkbenchApp({
   const isManaged = Boolean(managedSession);
   const [baseApps, setBaseApps] = useState<AppManifest[]>([]);
   const [baseDoctypes, setBaseDoctypes] = useState<RegisteredDocType[]>([]);
+  const [tenantApps, setTenantApps] = useState<{ owner: string; apps: AppManifest[] } | null>(null);
   const [customDoctypes, setCustomDoctypes] = useState<RegisteredDocType[]>([]);
   const [loadedHealth, setHealth] = useState<HealthInfo | null>(null);
   const health = managedSession?.health ?? loadedHealth;
@@ -629,10 +630,36 @@ export function WorkbenchApp({
     return () => controller.abort();
   }, [applyToken, currentApiBase, isManaged]);
 
+  const catalogOwner = `${currentApiBase}/${layoutUserId}`;
+  const canLoadTenantApps = Boolean(authToken && principal && health?.documents_enabled);
+  useEffect(() => {
+    if (!canLoadTenantApps) {
+      setTenantApps(null);
+      return;
+    }
+    const controller = new AbortController();
+    void fetch("/api/apps", {
+      headers: { Authorization: "Bearer " + authToken },
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return (await response.json()) as AppManifest[];
+      })
+      .then((apps) => {
+        if (!controller.signal.aborted) setTenantApps({ owner: catalogOwner, apps });
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [authToken, canLoadTenantApps, catalogOwner]);
+
+  const scopedApps = canLoadTenantApps && tenantApps?.owner === catalogOwner ? tenantApps.apps : null;
+
   const apps = useMemo<AppManifest[]>(() => {
-    if (customDoctypes.length === 0) return baseApps;
+    const catalog = scopedApps ?? baseApps;
+    if (customDoctypes.length === 0) return catalog;
     return [
-      ...baseApps,
+      ...catalog,
       {
         id: "custom",
         label: "Custom DocTypes",
@@ -642,11 +669,11 @@ export function WorkbenchApp({
         doctypes: customDoctypes,
       },
     ];
-  }, [baseApps, customDoctypes]);
+  }, [baseApps, customDoctypes, scopedApps]);
 
   const doctypes = useMemo<RegisteredDocType[]>(
-    () => [...baseDoctypes, ...customDoctypes],
-    [baseDoctypes, customDoctypes],
+    () => [...(scopedApps?.flatMap((app) => app.doctypes.map((doc) => ({ ...doc, app: app.id }))) ?? baseDoctypes), ...customDoctypes],
+    [baseDoctypes, customDoctypes, scopedApps],
   );
 
   const metadata = useMemo(

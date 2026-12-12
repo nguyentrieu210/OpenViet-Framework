@@ -1,8 +1,11 @@
+use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use chrono::{Duration, Utc};
 use ovf_core::{AppManifest, AppRegistry};
 use ovf_engine::{
-    marketplace::*, CedarAuthorizer, DocumentService, DocumentStore, EngineError, InstallAppInput,
+    hooks::{DocumentHookContext, DocumentValidationHooks},
+    marketplace::*,
+    CedarAuthorizer, DocumentService, DocumentStore, EngineError, InstallAppInput,
     MemoryDocumentStore, PgDocumentStore, Principal, Role,
 };
 use rsa::{
@@ -12,6 +15,7 @@ use rsa::{
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, LazyLock};
+use tokio::sync::Notify;
 use uuid::Uuid;
 static KEY: LazyLock<RsaPrivateKey> =
     LazyLock::new(|| RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap());
@@ -294,6 +298,135 @@ async fn verify_install(store: Arc<dyn DocumentStore>) {
         .is_err(),
         "cannot downgrade a tenant"
     );
+}
+
+struct PauseRetainedValidation {
+    retained_digest: String,
+    entered: Notify,
+    resume: Notify,
+}
+
+#[async_trait]
+impl DocumentValidationHooks for PauseRetainedValidation {
+    async fn validate(&self, context: DocumentHookContext) -> ovf_engine::Result<()> {
+        if context.marketplace_digest.as_deref() == Some(self.retained_digest.as_str()) {
+            self.entered.notify_one();
+            self.resume.notified().await;
+        }
+        Ok(())
+    }
+}
+
+async fn verify_upgrade_fences_in_flight_validation(store: Arc<dyn DocumentStore>) {
+    let first = package(&payload(1, false, None));
+    let mut second = payload(2, false, Some(first.digest.clone()));
+    second.app.doctypes = first.payload.app.doctypes.clone();
+    second.app.label = "Same DocType definitions".into();
+    let second = package(&second);
+    let input = |release: &VerifiedPackage| MarketplaceInstall {
+        app_id: release.payload.app.id.clone(),
+        version: release.payload.app.version,
+        digest: release.digest.clone(),
+        accept_capabilities: release.payload.capabilities.clone(),
+    };
+    let tenant = Uuid::new_v4();
+    let admin = Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap();
+    let first_runtime = service(
+        store.clone(),
+        MarketplaceCatalog::from_packages(vec![first.clone()]).unwrap(),
+    );
+    first_runtime
+        .install_marketplace_package(&admin, input(&first))
+        .await
+        .unwrap();
+    let hooks = Arc::new(PauseRetainedValidation {
+        retained_digest: first.digest.clone(),
+        entered: Notify::new(),
+        resume: Notify::new(),
+    });
+    let current_runtime = Arc::new(
+        service(
+            store.clone(),
+            MarketplaceCatalog::from_packages(vec![first.clone(), second.clone()]).unwrap(),
+        )
+        .with_validation_hooks(hooks.clone()),
+    );
+    assert_eq!(
+        current_runtime
+            .active_marketplace_release(tenant, "market_app")
+            .await
+            .unwrap()
+            .unwrap()
+            .digest,
+        first.digest
+    );
+    let pending = {
+        let runtime = current_runtime.clone();
+        let actor = admin.clone();
+        tokio::spawn(async move {
+            runtime
+                .create(
+                    &actor,
+                    "market_app",
+                    "Note",
+                    json!({"title":"In flight under v1"}),
+                    None,
+                )
+                .await
+        })
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), hooks.entered.notified())
+        .await
+        .unwrap();
+    current_runtime
+        .install_marketplace_package(&admin, input(&second))
+        .await
+        .unwrap();
+    hooks.resume.notify_one();
+    assert!(matches!(
+        pending.await.unwrap(),
+        Err(EngineError::Conflict(_))
+    ));
+    assert!(store.list_outbox(tenant, 10).await.unwrap().is_empty());
+    assert!(store
+        .upsert_installed_app(
+            tenant,
+            "market_app",
+            "1",
+            true,
+            json!({
+                "marketplace_digest":first.digest, "accepted_capabilities":["metadata"],
+            }),
+            admin.user_id()
+        )
+        .await
+        .is_err());
+
+    let saved = current_runtime
+        .create(
+            &admin,
+            "market_app",
+            "Note",
+            json!({"title":"Committed under v2"}),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved.data["title"], "Committed under v2");
+}
+
+#[tokio::test]
+async fn retained_runtime_write_is_fenced_when_installation_changes_in_memory() {
+    verify_upgrade_fences_in_flight_validation(Arc::new(MemoryDocumentStore::new())).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable NOBYPASSRLS PostgreSQL"]
+async fn retained_runtime_write_is_fenced_when_installation_changes_in_postgres() {
+    let database = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+    let store = Arc::new(PgDocumentStore::connect(&database).await.unwrap());
+    store.migrate().await.unwrap();
+    verify_upgrade_fences_in_flight_validation(store).await;
 }
 fn event(tenant: Uuid, id: &str, created: i64, status: &str) -> BillingEvent {
     BillingEvent {

@@ -6,7 +6,7 @@ mod data_operations;
 mod organizations;
 use super::schema;
 use super::{
-    state_to_str, CreateAttachmentParams, CreateBackupSnapshotParams, CreateDocumentParams,
+    check_marketplace_install_update, state_to_str, CreateAttachmentParams, CreateBackupSnapshotParams, CreateDocumentParams,
     CreateWebhookParams, DocumentStore, RecordDeliveryParams, TransitionDocumentParams,
     UpdateDocumentParams, UpdateUniqueReservations, WorkflowTransitionParams,
 };
@@ -212,6 +212,25 @@ fn check_current_document_schema(
     }
     let version = state.custom_doctypes.get(&(tenant_id, doctype.into())).map(|doc| doc.version);
     schema::require_current_schema(expected, version)
+}
+
+fn check_marketplace_pin(
+    state: &MemoryState,
+    tenant: Uuid,
+    app: &str,
+    pin: Option<&crate::marketplace::MarketplaceWritePin>,
+) -> Result<()> {
+    let Some(pin) = pin else { return Ok(()); };
+    let key = (tenant, app.to_owned());
+    if state.installed_apps.get(&key).is_none_or(|entry| {
+        !pin.matches(&entry.installed_version, entry.enabled, &entry.settings)
+    }) {
+        return Err(EngineError::Conflict("signed application installation changed during the operation".into()));
+    }
+    if pin.requires_subscription && state.marketplace_entitlements.get(&key).is_none_or(|entry| !entry.active()) {
+        return Err(EngineError::Denied);
+    }
+    Ok(())
 }
 
 impl MemoryDocumentStore {
@@ -760,6 +779,7 @@ impl DocumentStore for MemoryDocumentStore {
         params: &CreateDocumentParams,
     ) -> Result<Option<DocumentRecord>> {
         let guard = self.state.read().await;
+        check_marketplace_pin(&guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
         if let Some(key) = &params.idempotency_key {
             if let Some(id) = guard.idempotency.get(&(
                 params.tenant_id,
@@ -795,6 +815,7 @@ impl DocumentStore for MemoryDocumentStore {
 
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
+        check_marketplace_pin(&guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
         check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
 
         if let Some(ref key) = params.idempotency_key {
@@ -964,6 +985,7 @@ impl DocumentStore for MemoryDocumentStore {
         params: &UpdateDocumentParams,
     ) -> Result<UpdateUniqueReservations> {
         let state = self.state.read().await;
+        check_marketplace_pin(&state, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
         check_current_document_schema(
             &state,
             params.tenant_id,
@@ -1006,6 +1028,7 @@ impl DocumentStore for MemoryDocumentStore {
 
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
+        check_marketplace_pin(&guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
         check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
         let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
             return Err(EngineError::NotFound);
@@ -1102,6 +1125,7 @@ impl DocumentStore for MemoryDocumentStore {
 
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
+        check_marketplace_pin(&guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
         check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
         let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
             return Err(EngineError::NotFound);
@@ -1196,6 +1220,7 @@ impl DocumentStore for MemoryDocumentStore {
         params: WorkflowTransitionParams,
     ) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
+        check_marketplace_pin(&guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
         check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
         let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
             return Err(EngineError::NotFound);
@@ -2561,11 +2586,11 @@ impl DocumentStore for MemoryDocumentStore {
     ) -> Result<InstalledAppRecord> {
         let mut guard = self.state.write().await;
         let now = Utc::now();
-        let installed_at = guard
-            .installed_apps
-            .get(&(tenant_id, app_id.to_string()))
-            .map(|a| a.installed_at)
-            .unwrap_or(now);
+        let current = guard.installed_apps.get(&(tenant_id, app_id.to_string()));
+        if let Some(current) = current {
+            check_marketplace_install_update(&current.installed_version, &current.settings, version, &settings)?;
+        }
+        let installed_at = current.map(|entry| entry.installed_at).unwrap_or(now);
         let rec = InstalledAppRecord {
             tenant_id,
             app_id: app_id.to_string(),
