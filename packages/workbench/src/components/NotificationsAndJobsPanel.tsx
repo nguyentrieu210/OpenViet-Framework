@@ -2,6 +2,7 @@ import { principalHasRole } from "../roles";
 import React, { useCallback, useEffect, useState } from "react";
 import { Alert, Button, Spin, Tabs, Tag } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
+import { EcosystemReceiptsPanel } from "./EcosystemReceiptsPanel";
 import type {
   BackgroundJobRecord,
   JobRunSummary,
@@ -32,8 +33,10 @@ export function NotificationsAndJobsPanel() {
 
   const [activeTab, setActiveTab] = useState("notifications");
   useEffect(() => {
-    if (!studioMode && activeTab === "jobs") setActiveTab("notifications");
-  }, [studioMode, activeTab]);
+    if ((!studioMode && activeTab === "jobs") || (!isAdmin && activeTab === "event-receipts")) {
+      setActiveTab("notifications");
+    }
+  }, [studioMode, isAdmin, activeTab]);
   const [jobType, setJobType] = useState("blobs.reconcile");
   const [jobPayload, setJobPayload] = useState("{}");
 
@@ -150,7 +153,7 @@ export function NotificationsAndJobsPanel() {
               : "Theo dõi các thông báo và yêu cầu phê duyệt của bạn."}
           </p>
         </div>
-        <div className="panel-actions">
+        {activeTab !== "event-receipts" && <div className="panel-actions">
           <Button
             size="small"
             disabled={!canUse}
@@ -159,7 +162,7 @@ export function NotificationsAndJobsPanel() {
           >
             Làm mới
           </Button>
-        </div>
+        </div>}
       </div>
 
       {!health?.documents_enabled ? (
@@ -419,6 +422,13 @@ export function NotificationsAndJobsPanel() {
                       </table>
                     </div>
                   </>
+                )}
+              </Tabs.TabPane>
+            )}
+            {isAdmin && (
+              <Tabs.TabPane key="event-receipts" title="Biên nhận sự kiện">
+                {activeTab === "event-receipts" && (
+                  <EcosystemReceiptsPanel key={`${principal.tenant_id}:${principal.user_id}`} token={authToken} />
                 )}
               </Tabs.TabPane>
             )}
