@@ -22,6 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let auth_mode = documents.as_ref().map_or("disabled", |d| d.auth_mode);
 
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let relay_handle = ecosystem.spawn_forwarder(documents.as_ref(), shutdown_rx.clone())?;
     let worker_handle = documents
         .as_ref()
         .and_then(|d| maybe_spawn_outbox_worker(d.service.clone(), shutdown_rx.clone()));
@@ -59,6 +60,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = shutdown_tx.send(true);
         })
         .await?;
+    if let Some(handle) = relay_handle {
+        let _ = handle.await;
+    }
     if let Some(handle) = archive_handle {
         let _ = handle.await;
     }

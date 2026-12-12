@@ -455,6 +455,78 @@ pub trait DocumentStore:
         expected_revision: Option<i64>,
         notification: Option<crate::platform::NotificationDelivery>,
     ) -> Result<crate::platform::PlatformRecord>;
+
+    async fn create_forwarded_ecosystem_receipt(
+        &self,
+        _record: crate::platform::PlatformRecord,
+        _destination: &crate::ecosystem::DeliveryDestination,
+        _event_id: Uuid,
+    ) -> Result<()> {
+        Err(EngineError::BadRequest("ecosystem forwarding requires PostgreSQL".into()))
+    }
+    async fn claim_ecosystem_delivery(
+        &self,
+        _destination: &crate::ecosystem::DeliveryDestination,
+    ) -> Result<Option<crate::ecosystem::DeliveryClaim>> {
+        Ok(None)
+    }
+    async fn finish_ecosystem_delivery(
+        &self,
+        _tenant: Uuid,
+        _binding: &str,
+        _claim: &crate::ecosystem::DeliveryClaim,
+        _result: crate::ecosystem::DeliveryResult,
+    ) -> Result<()> {
+        Err(EngineError::NotFound)
+    }
+    async fn ecosystem_deliveries(
+        &self,
+        _tenant: Uuid,
+        _binding: &str,
+        _source_tenant: Uuid,
+        _limit: u32,
+    ) -> Result<Vec<crate::ecosystem::DeliveryStatus>> {
+        Ok(Vec::new())
+    }
+    async fn retry_ecosystem_delivery(
+        &self,
+        _destination: &crate::ecosystem::DeliveryDestination,
+        _event_id: Uuid,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+    async fn save_ecosystem_workspace_link(
+        &self,
+        _tenant: Uuid,
+        _binding: &str,
+        _source_tenant: Uuid,
+        _resource_id: Uuid,
+        _actor: &str,
+        _input: crate::ecosystem::WorkspaceLinkInput,
+    ) -> Result<crate::ecosystem::WorkspaceLink> {
+        Err(EngineError::BadRequest("ecosystem workspace requires PostgreSQL".into()))
+    }
+    async fn ecosystem_workspace_inbox(
+        &self,
+        _tenant: Uuid,
+        _assignee: &str,
+        _bindings: &[String],
+        _limit: u32,
+    ) -> Result<Vec<crate::ecosystem::WorkspaceEventRow>> {
+        Ok(Vec::new())
+    }
+    async fn ecosystem_workspace_timeline(
+        &self,
+        _tenant: Uuid,
+        _binding: &str,
+        _source_tenant: Uuid,
+        _assignee: &str,
+        _resource_id: Uuid,
+        _limit: u32,
+    ) -> Result<Vec<crate::ecosystem::WorkspaceEventRow>> {
+        Err(EngineError::NotFound)
+    }
+
     async fn enqueue_due_schedules(&self, tenant_id: Uuid, limit: u32) -> Result<usize>;
     async fn list_jobs(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<BackgroundJobRecord>>;
     async fn enqueue_job(
