@@ -173,8 +173,9 @@ jobs:
           export OVF_E2E_BASE_URL="http://127.0.0.1:4173"
           pw=/tmp/pw-runner/node_modules/.bin/playwright
           # Give the two high-request Workbench suites separate administrator quotas.
-          "$pw" test --config=e2e/playwright.config.mjs --retries=0 --reporter=list \
-            --grep-invert 'workbench-(experience|shell)\.spec\.mjs'
+          mapfile -t core_specs < <(git ls-files -- 'e2e/*.spec.mjs' \
+            ':(exclude)e2e/workbench-experience.spec.mjs' ':(exclude)e2e/workbench-shell.spec.mjs')
+          "$pw" test "${core_specs[@]}" --config=e2e/playwright.config.mjs --retries=0 --reporter=list
           for suite in experience shell; do
             suite_token="$(./target/debug/ovf-cli mint-token 11111111-1111-4111-8111-111111111111 "qa_$suite" admin)"
             OVF_E2E_TOKEN="$suite_token" "$pw" test "workbench-$suite.spec.mjs" \
