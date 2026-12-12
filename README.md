@@ -1,6 +1,6 @@
 # OpenViet-Framework
 
-[Frontend OpenViet và ERP](docs/frontend.md) · [Workbench](specs/006-universal-workbench/spec.md)
+[Frontend OpenViet và ERP](docs/frontend.md) · [Workbench](specs/006-universal-workbench/spec.md) · [Nghiệm thu metadata](docs/nghiem-thu-metadata.md) · [App mẫu Kho dụng cụ](examples/toolroom/README.md)
 
 A domain-neutral, metadata-driven application framework in Rust and React, inspired by Frappe Framework.
 
