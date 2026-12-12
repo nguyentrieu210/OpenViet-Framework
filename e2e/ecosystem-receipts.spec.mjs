@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { createHmac, randomUUID } from 'node:crypto';
 import { isolatedQaAdmin, loginToWorkbench } from './helpers.mjs';
 
 const path = '/api/admin/ecosystem/sources';
@@ -64,4 +65,41 @@ test('Studio admin inspects event receipts without stale rows or business-mode r
   await page.getByRole('button', { name: 'Business Workbench', exact: true }).click();
   await expect(tab).toHaveCount(0);
   await expect(panel).toHaveCount(0);
+});
+
+test('a signed ERP workflow event reaches the Studio receipt list after a retry', async ({ page, request }) => {
+  const key = process.env.OVF_E2E_ECOSYSTEM_KEY;
+  const token = process.env.OVF_E2E_TOKEN;
+  test.skip(!key || !token, 'Requires the disposable ERP source configured in GitHub CI');
+  const eventId = randomUUID();
+  const documentId = randomUUID();
+  const body = JSON.stringify({
+    tenant_id: 'e2000000-0000-4000-8000-000000000001',
+    id: eventId,
+    document_id: documentId,
+    app: 'erp_core',
+    doctype: 'ExpenseClaim',
+    version: 2,
+    event_type: 'document.workflow_transitioned',
+    created_at: new Date().toISOString(),
+    payload: { action: 'workflow:request_approval', workflow_state: 'pending_approval', comment: 'PRIVATE_FIXTURE_NOTE' },
+  });
+  const signature = createHmac('sha256', key).update(body).digest('hex');
+  const send = data => request.post('/api/ecosystem/sources/erp-ci/events', {
+    data,
+    headers: { 'content-type': 'application/json', 'x-ovf-signature': `sha256=${signature}` },
+  });
+  expect((await send(body + ' ')).status()).toBe(401);
+  expect((await send(body)).status()).toBe(201);
+  expect((await send(body)).status()).toBe(200);
+
+  await loginToWorkbench(page, token);
+  await page.getByRole('button', { name: 'Developer Studio', exact: true }).click();
+  await page.locator('#workbench-nav').getByRole('button', { name: 'Thông báo & Jobs', exact: true }).click();
+  await page.getByRole('tab', { name: 'Biên nhận sự kiện', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Biên nhận sự kiện', exact: true });
+  await panel.getByRole('combobox', { name: /Nguồn sự kiện/ }).selectOption('erp-ci');
+  await expect(panel.getByRole('cell', { name: eventId, exact: true })).toHaveCount(1);
+  await expect(panel.getByText(documentId, { exact: true })).toHaveCount(0);
+  await expect(panel.getByText('PRIVATE_FIXTURE_NOTE', { exact: true })).toHaveCount(0);
 });

@@ -112,6 +112,7 @@ services:
       OVF_SMTP_USERNAME: ${OVF_SMTP_USERNAME:-}
       OVF_SMTP_PASSWORD: ${OVF_SMTP_PASSWORD:-}
       OVF_OUTBOX_WORKER: ${OVF_OUTBOX_WORKER:-1}
+      OVF_ECOSYSTEM_SOURCES: "${OVF_ECOSYSTEM_SOURCES:-}"
       OVF_OUTBOX_POLL_SECS: ${OVF_OUTBOX_POLL_SECS:-5}
       # Durable data/archive limits: decimal integers; empty inputs use runtime defaults.
       OVF_DATA_MAX_ROWS: "${OVF_DATA_MAX_ROWS:-5000000}"

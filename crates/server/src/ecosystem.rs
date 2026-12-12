@@ -37,6 +37,7 @@ impl EcosystemBindings {
         match env::var("OVF_ECOSYSTEM_SOURCES") {
             Err(env::VarError::NotPresent) => Ok(Self::default()),
             Err(env::VarError::NotUnicode(_)) => Err(bad_config()),
+            Ok(raw) if raw.trim().is_empty() => Ok(Self::default()),
             Ok(raw) => Self::from_json(&raw),
         }
     }
