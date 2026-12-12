@@ -133,9 +133,11 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
       dock.getPanel("work-detail")?.api.close();
       dock.getPanel("work-recent")?.api.close();
       // A side-by-side assistant is too narrow on phones. Share the document tab strip.
-      const media = window.matchMedia('(max-width: 768px)');
+      const media = window.matchMedia('screen and (max-width: 768px)');
       let moved = false;
       const arrangeAssistant = () => {
+        // Paper dimensions are not a resize of the user's editing surface.
+        if (window.matchMedia('print').matches) return;
         const assistant = dock.getPanel('assistant');
         const main = dock.panels.find(p => p.id !== 'assistant');
         if (!assistant || !main) return;
@@ -156,7 +158,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
       return () => media.removeEventListener('change', arrangeAssistant);
     }
     const sync = () => {
-      if (!dock.width) return;
+      if (!dock.width || window.matchMedia('print').matches) return;
       const wide = split(dock);
       if (wide === previous) return;
       if (wide && previous === false) dock.getPanel('work-detail')?.api.close();
