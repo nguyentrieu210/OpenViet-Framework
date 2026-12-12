@@ -4,8 +4,9 @@ import { digitalOffice } from './digital-office';
 import { expenses } from './expenses';
 import { gisExpenses } from './gis-expenses';
 import { people } from './people';
+import { operations } from './operations';
 
-export const ERP_WORKSPACES = [accounting, people, attendance, expenses, gisExpenses, digitalOffice];
+export const ERP_WORKSPACES = [accounting, people, attendance, expenses, gisExpenses, digitalOffice, ...operations];
 
 export function appUrl(id?: string) {
   const url = new URL(window.location.href);

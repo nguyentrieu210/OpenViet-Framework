@@ -863,6 +863,9 @@ impl DocumentService {
         let (custom_reg, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
             .await?;
+        if self.workflow_only.contains(&registered.app) && registered.metadata.workflow.is_some() {
+            return Err(EngineError::Conflict("workflow_required".into()));
+        }
         if !registered.metadata.is_submittable {
             return Err(EngineError::Conflict(format!(
                 "{}.{} is not submittable",
@@ -963,6 +966,9 @@ impl DocumentService {
         let (_custom_reg, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
             .await?;
+        if self.workflow_only.contains(&registered.app) && registered.metadata.workflow.is_some() {
+            return Err(EngineError::Conflict("workflow_required".into()));
+        }
         if !registered.metadata.is_submittable {
             return Err(EngineError::Conflict(format!(
                 "{}.{} is not submittable",

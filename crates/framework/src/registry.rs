@@ -301,13 +301,17 @@ impl AppRegistry {
             }
             let mut outputs = BTreeSet::new();
             for formula in &doc.formulas {
-                if !outputs.insert(&formula.target) || !fields.get(formula.target.as_str()).is_some_and(|f|
+                // A computed input must have been assigned earlier in the same pass.
+                // Reject forward references and cycles, even if a client supplied a value.
+                if outputs.contains(&formula.target) || !fields.get(formula.target.as_str()).is_some_and(|f|
                     f.field_type == FieldType::Decimal && f.read_only && f.default.is_none())
-                    || [&formula.left,&formula.right].iter().any(|k| !fields.get(k.as_str()).is_some_and(|f|
-                        f.required && matches!(f.field_type, FieldType::Integer | FieldType::Decimal))
-                        || doc.formulas.iter().any(|other|other.target == **k)) {
+                    || [&formula.left,&formula.right].iter().any(|k| !outputs.contains(k) &&
+                        (!fields.get(k.as_str()).is_some_and(|f|
+                            f.required && matches!(f.field_type, FieldType::Integer | FieldType::Decimal))
+                        || doc.formulas.iter().any(|other|other.target == **k))) {
                     return Err("formulas need required numeric inputs and a separate read-only decimal output".into());
                 }
+                outputs.insert(&formula.target);
             }
             if let Some(title_field) = &doc.title_field {
                 match fields.get(title_field.as_str()) {
@@ -556,6 +560,27 @@ mod tests {
             }]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn formulas_read_only_prior_outputs() {
+        let mut manifest = demo("pay");
+        let doc = &mut manifest.doctypes[0];
+        for name in ["units", "rate", "gross", "net"] {
+            let computed = matches!(name, "gross" | "net");
+            doc.fields.push(serde_json::from_value(json!({
+                "name":name,"label":name,"field_type":"decimal","required":!computed,"read_only":computed
+            })).unwrap());
+        }
+        doc.formulas = serde_json::from_value(json!([
+            {"target":"gross","left":"units","operator":"multiply","right":"rate"},
+            {"target":"net","left":"gross","operator":"subtract","right":"rate"}
+        ])).unwrap();
+        AppRegistry::default().register(manifest.clone()).unwrap();
+        manifest.doctypes[0].formulas.reverse();
+        assert!(AppRegistry::default().register(manifest.clone()).is_err());
+        manifest.doctypes[0].formulas[0].left = "net".into();
+        assert!(AppRegistry::default().register(manifest).is_err());
     }
 
     #[test]
