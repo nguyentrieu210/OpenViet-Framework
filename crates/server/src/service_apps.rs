@@ -18,7 +18,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub(crate) const IDS: [&str; 4] = ["openviet_erp", "openviet_gis", "openviet_cad", "openviet_3d"];
+pub(crate) const IDS: [&str; 5] = ["openviet_erp", "openviet_gis", "openviet_cad", "openviet_3d", "openviet_gis_server"];
 
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -45,7 +45,7 @@ impl Config {
         let mut keys = HashSet::new();
         let mut hosts = HashSet::new();
         if bindings.is_empty() || bindings.len() > 128 * IDS.len() {
-            return Err("expected 1 to 512 service app bindings".into());
+            return Err("expected 1 to 640 service app bindings".into());
         }
         for b in &bindings {
             let u = url::Url::parse(&b.origin).map_err(|_| "invalid service origin")?;
@@ -119,7 +119,7 @@ fn status(dir: &Path, b: &Binding, revision: Option<i64>, at: u64) -> &'static s
     }
     match report.status.as_str() {
         "ready" => "ready",
-        "setup" if b.app == "openviet_gis" => "setup",
+        "setup" if matches!(b.app.as_str(), "openviet_gis" | "openviet_gis_server") => "setup",
         "starting" => "starting",
         "failed" => "failed",
         "stopped" => "stopped",
@@ -198,11 +198,17 @@ pub(crate) fn require_binding(tenant: Uuid, app: &str, digest: &str) -> Result<(
     Ok(())
 }
 
+#[derive(Deserialize)]
+pub(crate) struct SetupQuery {
+    app: Option<String>,
+}
+
 // Only a current tenant administrator may authorize the first GIS owner.
 // A short lived grant is scoped to the configured installation. The GIS bootstrap
 // secret stays inside its own deployment and never passes through the browser.
 pub(crate) async fn setup(
     State(state): State<AppState>,
+    axum::extract::Query(query): axum::extract::Query<SetupQuery>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
     let rt = require_runtime(&state)?;
@@ -215,8 +221,12 @@ pub(crate) async fn setup(
         )
     };
     let config = CONFIG.get().ok_or_else(refused)?;
+    let app = query.app.as_deref().unwrap_or("openviet_gis");
+    if !matches!(app, "openviet_gis" | "openviet_gis_server") {
+        return Err(refused());
+    }
     let b = config
-        .find(actor.tenant_id(), "openviet_gis")
+        .find(actor.tenant_id(), app)
         .ok_or_else(refused)?;
     let revision = rt
         .service

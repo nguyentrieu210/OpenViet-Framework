@@ -408,8 +408,7 @@ impl DocumentService {
                     validate_chunk(tenant, &blob)?;
                     if row["sha256_hex"].as_str() != Some(blob.info.sha256.as_str())
                         || row["size_bytes"].as_u64() != Some(blob.info.bytes)
-                        || key
-                            != format!("{}_{}", row["id"].as_str().unwrap_or(""), blob.info.sha256)
+                        || !crate::providers::matches_key(key, &format!("{}_{}", row["id"].as_str().unwrap_or(""), blob.info.sha256))
                     {
                         return Err(EngineError::Conflict(
                             "archive attachment metadata mismatch".into(),

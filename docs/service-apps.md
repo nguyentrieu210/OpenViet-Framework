@@ -82,3 +82,7 @@ Kiểm tra mẫu `Caddyfile.apps` được tạo trong thư mục site. Gộp c�
 Framework kiểm tra gói có chữ ký, quyền quản trị, tổ chức và phiên bản. API phát trạng thái mong muốn định kỳ 4 giây. Trình điều phối chỉ chạy ảnh khai báo sẵn. Khi API ngừng gia hạn quá 40 giây, trình điều phối đang chạy sẽ dừng dịch vụ trong vòng kiểm tra tiếp theo. Nếu trình điều phối bị dừng, container có thể vẫn chạy. Giám sát cả hai tiến trình và chặn truy cập trực tiếp ở proxy khi cần thu hồi ngay. Khi kết quả kiểm tra quá 45 giây hoặc sai lần kích hoạt, Framework ẩn liên kết mở ứng dụng. Trạng thái sẵn sàng dựa trên web và API nội bộ, không xác nhận DNS, TLS hay đăng nhập bên ngoài.
 
 Trước khi phát hành, thử riêng ERP, riêng GIS, cả hai và một tổ chức khác. Kiểm tra đăng nhập, chủ sở hữu GIS, quyền từ chối, tạo dữ liệu thử, tắt từng app, bật lại và đối chiếu dữ liệu. Khi cần ngừng triển khai, tắt ứng dụng trong App Manager, chờ báo đã dừng rồi mới tắt trình điều phối. Giữ nguyên ổ dữ liệu.
+
+## Kho lưu trữ và máy chủ phát ảnh
+
+Xem [cấu hình nhiều kho và cài riêng OpenViet GIS Server](cloud-gis-server.md) để dùng máy chủ phát ảnh độc lập với OpenViet GIS Workbench.

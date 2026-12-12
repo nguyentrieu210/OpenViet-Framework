@@ -458,7 +458,7 @@ impl DocumentService {
         let tenant = actor.tenant_id();
         self.authorizer.authorize(actor, tenant, "_system", "apps", None, Action::ManageSchema)?;
         let app = &request.app_id;
-        if matches!(app.as_str(), "openviet_erp" | "openviet_gis" | "openviet_cad" | "openviet_3d") {
+        if matches!(app.as_str(), "openviet_erp" | "openviet_gis" | "openviet_cad" | "openviet_3d" | "openviet_gis_server") {
             return Err(EngineError::BadRequest("service images require their own deployment and recovery".into()));
         }
         let target = self.marketplace.current(app).ok_or(EngineError::NotFound)?;

@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { request, useResource } from "./websiteContent";
 
+export const gisServerId = "openviet_gis_server";
 export const serviceApps = [
   { id: "openviet_erp", title: "OpenViet ERP", description: "Kế toán, nhân sự và duyệt chi", badge: "ERP" },
   { id: "openviet_gis", title: "OpenViet GIS", description: "Bản đồ, dự án và khảo sát", badge: "GIS" },
   { id: "openviet_cad", title: "OpenViet CAD", description: "Bản vẽ kỹ thuật và thiết kế CAD", badge: "CAD" },
   { id: "openviet_3d", title: "OpenViet 3D", description: "Mô hình và đám mây điểm từ khảo sát, flycam", badge: "3D" },
+  { id: gisServerId, title: "OpenViet GIS Server", description: "Xuất bản ảnh flycam, quản lý lớp bản đồ và đường dẫn XYZ", badge: "GIS Server" },
 ];
 export const isServiceApp = (id: string) => serviceApps.some(app => app.id === id);
 type Release = {app_id: string; version: number; digest: string; capabilities: string[]};
@@ -103,9 +105,9 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh}: 
     } catch (e) { setError(String(e)); }
     finally { setBusy(""); }
   }
-  async function setup() {
+  async function setup(id: string) {
     try {
-      const grant = await request<{url:string}>("/api/marketplace/service-apps/gis-setup",token,{method:"POST"});
+      const grant = await request<{url:string}>("/api/marketplace/service-apps/gis-setup" + (id === gisServerId ? "?app=" + id : ""),token,{method:"POST"});
       window.location.assign(grant.url);
     } catch(e) { setError(String(e)); }
   }
@@ -131,7 +133,7 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh}: 
           <p>Cho phép đăng ký ứng dụng và khởi động dịch vụ đã duyệt trên máy chủ.</p>
           <p className="ovf-package-digest">SHA-256: {release.digest}</p></details>}
         <div className="ovf-site-actions">
-          {admin && app.id === "openviet_gis" && row?.enabled && row.status === "setup" && <button className="ovf-entry-button" onClick={() => void setup()}>Khởi tạo GIS</button>}
+          {admin && (app.id === "openviet_gis" || app.id === gisServerId) && row?.enabled && row.status === "setup" && <button className="ovf-entry-button" onClick={() => void setup(app.id)}>Khởi tạo GIS</button>}
           {origin &&
             <a className="ovf-entry-button" href={origin} rel="noopener noreferrer" target="_blank">Mở {app.badge}</a>}
           {admin && available && release && <button className={row.enabled ? "" : "ovf-entry-button"}

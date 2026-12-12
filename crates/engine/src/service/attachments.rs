@@ -64,6 +64,25 @@ impl DocumentService {
         content_type: Option<&str>,
         bytes: Vec<u8>,
     ) -> Result<AttachmentRecord> {
+        self.upload_to_provider(actor,app,doctype,document_id,filename,content_type,bytes,None).await
+    }
+
+    pub fn cloud_providers(&self, actor: &Principal) -> Vec<crate::providers::Provider> {
+        self.blobs.providers(actor.tenant_id())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upload_to_provider(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        document_id: Uuid,
+        filename: &str,
+        content_type: Option<&str>,
+        bytes: Vec<u8>,
+        provider: Option<&str>,
+    ) -> Result<AttachmentRecord> {
         let (_custom_reg, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
             .await?;
@@ -95,7 +114,7 @@ impl DocumentService {
             .map_err(|_| EngineError::BadRequest("attachment too large".into()))?;
         let digest = sha256_hex(&bytes);
         let id = Uuid::new_v4();
-        let storage_key = format!("{id}_{digest}");
+        let storage_key = self.blobs.upload_key(actor.tenant_id(), app, provider, &format!("{id}_{digest}"))?;
 
         // Authorize the target row before persisting blob bytes.
         let document = self

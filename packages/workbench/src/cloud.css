@@ -71,3 +71,9 @@
   .ovf-news-row > svg:first-child { font-size: 17px; padding: 6px; }
   .ovf-news-tabs { gap: 14px; }
 }
+
+.ovf-provider { display: flex; align-items: center; gap: 12px; margin: 12px 0; flex-wrap: wrap; }
+.ovf-provider select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border-subtle); border-radius: 5px; padding: 8px; max-width: 100%; }
+.ovf-provider-list { margin-bottom: 16px; }
+.ovf-provider-list summary { cursor: pointer; color: var(--brand-accent); }
+.ovf-cloud-row > button:first-child span { overflow-wrap: anywhere; }

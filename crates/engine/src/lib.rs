@@ -4,6 +4,7 @@ pub mod authz;
 pub mod backup;
 pub mod billing;
 pub mod blob;
+pub mod providers;
 pub mod data_operations;
 pub mod error;
 pub mod experience;

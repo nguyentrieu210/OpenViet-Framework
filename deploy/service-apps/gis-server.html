@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenViet GIS Server</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:4vh 5vw;max-width:850px;background:#f4f7f9;color:#162f37;font:16px/1.5 system-ui}
+header{border-bottom:1px solid #cddadc;margin-bottom:24px}h1{font-size:26px}h2{font-size:19px;margin-top:0}
+section{background:white;border:1px solid #dbe5e6;padding:20px;border-radius:10px;margin:16px 0}
+input,select,button{font:inherit;border:1px solid #bacccd;border-radius:6px;background:white;padding:9px;max-width:100%;margin:6px 0}
+button{color:white;background:#086556;border:0;padding:10px 16px;cursor:pointer}button:disabled{opacity:.55}
+label{display:block;margin-top:10px}input,select{width:100%}summary{cursor:pointer}a{color:#075f54}
+#status{color:#075f54}article{border-top:1px solid #dee8eb;padding:10px 0;overflow-wrap:anywhere}small{display:block;color:#476272}
+</style>
+<header><h1>OpenViet GIS Server</h1><p id="account"></p></header>
+<p role="status" id="status">Đang kiểm tra phiên đăng nhập…</p>
+<main hidden>
+<section>
+<h2>Dự án bản đồ</h2>
+<select id="project" aria-label="Dự án"></select>
+<details id="create"><summary>Tạo dự án</summary>
+<form id="newProject"><label>Tên dự án<input id="projectName" maxlength="160" required></label>
+<button>Tạo dự án</button></form></details>
+</section>
+<section>
+<h2>Xuất bản ảnh</h2>
+<form id="publish">
+<p id="source"></p>
+<label id="local">Chọn ảnh GeoTIFF (tối đa 64 MiB)<input type="file" accept=".tif,.tiff" id="image"></label>
+<label>Tên lớp bản đồ<input id="layer" required maxlength="160"></label>
+<label>Kiểu hiển thị<select id="method"><option value="rgb">Ảnh màu RGB</option><option value="band">Một kênh</option></select></label>
+<small>Người có quyền đọc dự án GIS sẽ xem được lớp đã xuất bản. Thay đổi quyền trên phiếu Cloud không thu hồi bản sao này.</small>
+<button id="submit" disabled>Xuất bản vào dự án</button>
+</form>
+</section>
+<section><h2>Lớp đã xuất bản</h2>
+<small>Đường dẫn XYZ yêu cầu phiên GIS có quyền đọc dự án.</small>
+<div id="layers"></div>
+</section>
+</main>
+<script>
+const byId=id=>document.getElementById(id);
+const note=text=>byId("status").textContent=text;
+const project=byId("project");
+let file, projects, busy=false;
+const buttons=()=>{byId("submit").disabled=busy||!file||!project.value;project.disabled=busy;byId("image").disabled=busy;byId("newProject").querySelector("button").disabled=busy};
+async function api(path,body){
+  const options={cache:"no-store",redirect:"error"};
+  if(body){
+    const csrf=await api("/auth/csrf");
+    options.method="POST";
+    options.headers={"x-openvietgis-csrf":csrf.token};
+    if(body instanceof FormData)options.body=body;
+    else{options.body=JSON.stringify(body);options.headers["Content-Type"]="application/json"}
+  }
+  const res=await fetch("/api/v1"+path,options);
+  if(res.status===401 && !body && !sessionStorage.getItem("gis-login")){
+    sessionStorage.setItem("gis-login","1");
+    location.replace("/api/v1/auth/login/rauthy?return_to="+encodeURIComponent(location.pathname));
+  }
+  if(!res.ok)throw Error("GIS trả mã "+res.status+". Kiểm tra phiên đăng nhập, quyền dự án và dữ liệu.");
+  return res.json();
+}
+const base=()=>projects+"/"+encodeURIComponent(project.value)+"/raster/layers";
+async function layers(){
+  const output=byId("layers");
+  output.replaceChildren();
+  buttons();
+  if(!project.value)return;
+  const path=base();
+  const data=await api(path);
+  if(path!==base())return;
+  if(!data.items.length)output.textContent="Dự án chưa có lớp ảnh.";
+  for(const item of data.items){
+    const row=document.createElement("article"),url=document.createElement("input");
+    row.textContent=item.name;
+    url.readOnly=true;
+    url.setAttribute("aria-label","XYZ "+item.name);
+    url.value=location.origin+"/api/v1"+path+"/"+encodeURIComponent(item.id)+"/tiles/{z}/{x}/{y}.png";
+    url.onclick=()=>url.select();
+    row.append(url);output.append(row);
+  }
+}
+async function refresh(id){
+  const list=await api(projects);
+  project.replaceChildren(...list.map(p=>new Option(p.name,p.id)));
+  if(id)project.value=id;
+  byId("create").open=!list.length;
+  await layers();
+}
+function choose(f){
+  file=undefined;
+  if(f && /\.tiff?$/i.test(f.name) && f.size>0 && f.size<=64*1024*1024){
+    file=f;
+    byId("layer").value=f.name.replace(/\.tiff?$/i,"").slice(0,160);
+    byId("source").textContent=f.name;
+    note("Chọn dự án và xác nhận xuất bản.");
+  }else note("Cần ảnh GeoTIFF hợp lệ, tối đa 64 MiB.");
+  buttons();
+}
+function fail(e){note(e.message || "Không thể kết nối GIS.");}
+project.onchange=()=>layers().catch(fail);
+byId("image").onchange=e=>choose(e.target.files[0]);
+byId("newProject").onsubmit=async e=>{
+  e.preventDefault();if(busy)return;
+  busy=true;buttons();
+  try{
+    const p=await api(projects,{name:byId("projectName").value.trim(),slug:"map-"+crypto.randomUUID()});
+    await refresh(p.id);note("Đã tạo dự án.");
+  }catch(e){fail(e)}finally{busy=false;buttons()}
+};
+byId("publish").onsubmit=async e=>{
+  e.preventDefault();if(!file||busy||!project.value)return;
+  const form=new FormData();
+  form.append("file",file,"image.tif");
+  form.append("name",byId("layer").value.trim());
+  form.append("method",byId("method").value);
+  busy=true;buttons();note("Đang xử lý ảnh và tạo các mức thu phóng…");
+  try{
+    await api(base(),form);
+    file=undefined;byId("image").value="";byId("source").textContent="";
+    note("Đã xuất bản lớp bản đồ.");
+    await layers();
+  }catch(e){fail(e)}finally{busy=false;buttons()}
+};
+(async()=>{
+  const me=await api("/me");
+  sessionStorage.removeItem("gis-login");
+  const org=(await api("/me/organizations")).find(o=>o.slug==="ovf-__TENANT__");
+  if(!org)throw Error("Tài khoản chưa được cấp quyền trong tổ chức GIS này.");
+  byId("account").textContent=org.name+" · "+me.display_name;
+  projects="/organizations/"+encodeURIComponent(org.id)+"/projects";
+  await refresh();
+  document.querySelector("main").hidden=false;
+  if(location.pathname==="/__ovf/publish"){
+    if(!window.opener)throw Error("Mở lại ảnh từ OpenVietCloud sau khi đăng nhập.");
+    const origin="__FRAMEWORK__";
+    byId("local").hidden=true;
+    note("Đang nhận ảnh từ OpenVietCloud…");
+    function receive(e){
+      if(e.origin!==origin||e.source!==window.opener||e.data?.type!=="ovf:gis-file"||!(e.data.file instanceof File))return;
+      window.removeEventListener("message",receive);
+      choose(e.data.file);
+    }
+    window.addEventListener("message",receive);
+    window.opener.postMessage("ovf:gis-ready",origin);
+  }else note("Chọn dự án để quản lý các lớp ảnh.");
+})().catch(fail);
+</script>
+</html>

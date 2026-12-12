@@ -80,6 +80,15 @@ fn validate_storage_key(key: &str) -> Result<()> {
 
 #[async_trait]
 pub trait BlobStore: Send + Sync {
+    fn providers(&self, _tenant: Uuid) -> Vec<crate::providers::Provider> {
+        vec![crate::providers::Provider::primary("default")]
+    }
+    fn upload_key(&self, _tenant: Uuid, _app: &str, requested: Option<&str>, base: &str) -> Result<String> {
+        if requested.is_some_and(|id| id != "primary") {
+            return Err(EngineError::BadRequest("unknown Cloud provider".into()));
+        }
+        Ok(base.to_owned())
+    }
     async fn put(&self, tenant_id: Uuid, key: &str, bytes: Vec<u8>) -> Result<()>;
     async fn get(&self, tenant_id: Uuid, key: &str) -> Result<Vec<u8>>;
     async fn delete(&self, tenant_id: Uuid, key: &str) -> Result<()>;

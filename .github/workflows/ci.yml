@@ -137,7 +137,7 @@ jobs:
         run: node e2e/provision-marketplace-fixture.mjs "$RUNNER_TEMP/ovf-marketplace" >> "$GITHUB_ENV"
       - name: Provision isolated ERP and GIS application bindings
         run: |
-          node --test scripts/service-apps.test.mjs scripts/spatial-apps.test.mjs
+          node --test scripts/service-apps.test.mjs scripts/spatial-apps.test.mjs scripts/gis-server.test.mjs
           node e2e/provision-service-apps.mjs "$RUNNER_TEMP/service-apps" >> "$GITHUB_ENV"
           node scripts/service-apps.mjs check "$RUNNER_TEMP/service-apps"
           printf 'services:\n  api:\n    image: ovf-api:ci\n' > "$RUNNER_TEMP/compose.yaml"
