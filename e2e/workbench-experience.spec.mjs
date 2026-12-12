@@ -526,6 +526,9 @@ test.describe("Workbench complete data experience", () => {
     expect((await page.pdf()).length).toBeGreaterThan(1000);
     await page.emulateMedia({ media: "screen" });
     await print.getByRole("button", { name: "Đóng", exact: true }).click();
+    if (!await page.locator("input[name=contact]").isVisible()){
+      console.log('post-print state', await page.locator('.dv-tab').allTextContents(), await page.locator('input[name]').evaluateAll(es=>es.map(e=>e.name)), errors.map(s=>s.slice(0,95)),page.viewportSize(),await page.locator('.dv-tab.dv-active-tab').allTextContents(),await page.locator('.arco-tabs-header-title-active').allTextContents(),await page.locator('.dv-content-container').evaluateAll(es=>es.map(e=>e.innerText.slice(0,175))));
+    }
     await expect(page.locator("input[name=contact]")).toBeVisible({ timeout: 10000 });
     await page.locator("input[name=contact]").fill("");
     await page.locator("textarea[name=payload]").fill("");
