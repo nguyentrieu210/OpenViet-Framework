@@ -107,6 +107,14 @@ impl DocumentService {
         self
     }
 
+    /// A generic HTTP runtime must honor tenant-published and SDK workflows.
+    /// Embedders can still choose explicit application scopes via with_required_workflows.
+    pub fn with_all_declared_workflows(mut self) -> Self {
+        self.workflow_only.insert(CUSTOM_APP_ID.into());
+        self.workflow_only.extend(self.registry.applications().into_iter().map(|app| app.id));
+        self
+    }
+
     pub fn with_data_operation_limits(
         mut self,
         limits: crate::data_operations::DataOperationLimits,

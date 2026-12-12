@@ -2124,6 +2124,7 @@ pub async fn init_document_runtime(
         return Ok(Some(DocumentRuntime {
             service: Arc::new(
                 DocumentService::new(registry, doc_authz, doc_store)
+                    .with_all_declared_workflows()
                     .with_data_operation_limits(
                         ovf_engine::data_operations::DataOperationLimits::from_env()?,
                     )
@@ -2150,6 +2151,7 @@ pub async fn init_document_runtime(
         return Ok(Some(DocumentRuntime {
             service: Arc::new(
                 DocumentService::new(registry, doc_authz, Arc::new(MemoryDocumentStore::new()))
+                    .with_all_declared_workflows()
                     .with_data_operation_limits(
                         ovf_engine::data_operations::DataOperationLimits::from_env()?,
                     )
