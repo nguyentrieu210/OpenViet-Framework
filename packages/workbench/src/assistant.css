@@ -1,0 +1,45 @@
+.wh-utilities { display: flex; flex-direction: column; align-items: center; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
+.wh-utilities button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  border: 0; padding: 5px; border-radius: 6px; background: transparent; cursor: pointer;
+  color: var(--text-muted); font: 600 11px/1.25 'Segoe UI', sans-serif; min-width: 42px; min-height: 48px;
+}
+.wh-utilities svg { font-size: 21px; }
+.wh-utilities button:first-child { color: var(--brand-accent); }
+.wh-utilities button:hover, .wh-utilities button[aria-pressed=true] { background: var(--surface-selected); color: var(--brand-accent); }
+[data-home] .wb-activity { overflow-y: auto; scrollbar-width: thin; }
+.sidebar .wh-utilities { flex-direction: row; padding: 0 10px 10px; border: 0; }
+.sidebar .wh-utilities button { flex: 1; flex-direction: row; gap: 8px; font-size: 14px; background: var(--wb-rail); }
+.sidebar .wh-utilities button:last-child span::after { content: ' ứng dụng'; }
+.ovf-ai {
+  height: 100%; display: flex; flex-direction: column; min-height: 0; box-sizing: border-box;
+  background: var(--surface-card); color: var(--text-primary); font-size: 15px; line-height: 1.5;
+}
+.ovf-ai header, .ovf-ai footer, .ovf-ai header span { display: flex; align-items: center; gap: 8px; }
+.ovf-ai header, .ovf-ai footer { justify-content: space-between; }
+.ovf-ai header { padding: 10px 18px; min-height: 54px; border-bottom: 1px solid var(--border-subtle); }
+.ovf-ai header span { color: var(--brand-accent); font-weight: 600; font-size: 14px; }
+.ovf-ai header span svg { font-size: 21px; }
+.ovf-ai-history { flex: 1; overflow-y: auto; min-height: 0; padding: 18px 5%; overflow-wrap: anywhere; }
+.ovf-ai-history h2 { color: inherit; font-size: 22px; font-weight: 650; margin: 5px 0; letter-spacing: -.4px; }
+.ovf-ai-history p { margin: 0 0 18px; color: var(--text-muted); }
+.ovf-ai-options { display: grid; gap: 8px; }
+.ovf-ai-option { display: flex; align-items: center; gap: 12px; cursor: pointer; font: inherit;
+  text-align: left; color: inherit; background: var(--surface-card); border: 1px solid var(--border-subtle);
+  border-radius: 7px; padding: 10px 12px; width: 100%; min-width: 0;
+}
+.ovf-ai-option span { flex: 1; min-width: 0; font-weight: 600; }
+.ovf-ai-option svg { color: var(--brand-accent); font-size: 18px; flex: none; }
+.ovf-ai-option svg:last-child { color: var(--text-muted); font-size: 15px; }
+.ovf-ai-option:hover { background: var(--surface-hover); border-color: var(--brand-accent); }
+.ovf-ai-turn > div:first-child { width: fit-content; max-width: 92%; margin: 0 0 12px auto; border-radius: 10px 10px 2px 10px; padding: 10px 14px; background: var(--surface-selected); white-space: pre-wrap; }
+.ovf-ai-turn p { color: inherit; }
+.ovf-ai small { color: var(--text-muted); display: block; font-size: 12px; font-weight: 400; }
+.ovf-ai form { padding: 12px; margin: 12px 5% 18px; border: 1px solid var(--border-control); border-radius: 10px; }
+.ovf-ai form:focus-within { border-color: var(--brand-accent); box-shadow: 0 0 0 2px var(--surface-selected); }
+.ovf-ai textarea { width: 100%; display: block; padding: 0; border: 0; resize: none; background: transparent; color: inherit; font: inherit; outline: none; }
+.ovf-ai textarea::placeholder { color: var(--text-muted); }
+@media (max-height: 540px) {
+  [data-home] .wb-activity { gap: 4px; padding-block: 5px; }
+  .ovf-ai header { display: none; }
+}

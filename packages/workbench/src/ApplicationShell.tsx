@@ -639,6 +639,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
         initialAppId={workbenchQuery?.get('app') || undefined}
         initialDocType={workbenchQuery?.get('doctype') || undefined}
         initialRecordId={workbenchQuery?.get('record') || undefined}
+        onOpenMarket={() => navigate(isAdmin ? '/marketplace' : '/catalog')}
         onOpenApps={() => navigate('/apps')} onOpenAccount={() => navigate('/account')} />
     </div>}
     {!showWorkbench && <div className="ovf-entry">

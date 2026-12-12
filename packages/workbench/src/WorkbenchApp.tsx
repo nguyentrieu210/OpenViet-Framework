@@ -1,5 +1,8 @@
 import { DataOperationsPanel } from "./components/DataOperationsPanel";
 import "./advanced.css";
+import { AssistantPanel } from "./components/AssistantPanel";
+import { appExamples } from "./navigationModel";
+import { isServiceApp, serviceApps, serviceOrigin, useServiceApps } from "./ServiceApps";
 import { principalHasRole } from "./roles";
 import React, {
   useCallback,
@@ -99,6 +102,7 @@ export interface WorkbenchAppProps {
   /** Supplied by ApplicationShell after server-side identity verification. */
   managedSession?: ManagedWorkbenchSession;
   onOpenApps?: () => void;
+  onOpenMarket?: () => void;
   onOpenAccount?: () => void;
   entryMode?: WorkbenchMode;
   initialAppId?: string;
@@ -120,7 +124,7 @@ function readStoredToken(): string {
 }
 
 function primaryGroup(dock: DockviewApi) {
-  return dock.getPanel("work-detail") && dock.getPanel("overview")
+  return (dock.getPanel("work-detail") || dock.getPanel("assistant")) && dock.getPanel("overview")
     ? { referencePanel: "overview", direction: "within" as const } : undefined;
 }
 
@@ -135,6 +139,7 @@ export function WorkbenchApp({
   displayName,
   managedSession,
   onOpenApps,
+  onOpenMarket,
   onOpenAccount,
   entryMode,
   initialAppId,
@@ -211,6 +216,7 @@ export function WorkbenchApp({
   const mode: WorkbenchMode =
     preferences.mode === "studio" && canUseStudio ? "studio" : "business";
   const home = isManaged && mode === "business";
+  const { rows: services } = useServiceApps(isManaged && active ? authToken : "");
   const setMode = useCallback(
     (next: WorkbenchMode) =>
       setPreferences((prev) => ({ ...prev, mode: next })),
@@ -261,6 +267,7 @@ export function WorkbenchApp({
     const ids = new Set([
       "overview",
       "work-detail",
+      "assistant",
       "work-recent",
       "doctype",
       "outbox",
@@ -287,6 +294,7 @@ export function WorkbenchApp({
     > = {
       overview: HomePanel,
       "work-detail": DetailPanel,
+      assistant: AssistantPanel,
       "work-recent": RecentWork,
       doctype: DocTypePanel,
       outbox: OutboxPanel,
@@ -730,22 +738,72 @@ export function WorkbenchApp({
     [metadata],
   );
 
+  const openAssistant = useCallback(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    if (dock.hasMaximizedGroup()) dock.exitMaximizedGroup();
+    const existing = dock.getPanel("assistant");
+    if (existing) existing.api.setActive();
+    else {
+      const anchor = dock.getPanel("work-detail") ?? dock.getPanel("overview") ?? dock.activePanel;
+      const split = anchor?.id !== "work-detail" && dock.width >= 645 && window.innerWidth > 768;
+      dock.addPanel({
+        id: "assistant", title: "OpenViet AI", component: "assistant",
+        position: anchor ? { referencePanel: anchor, direction: split ? "right" : "within" } : undefined,
+        initialWidth: split ? Math.min(420, Math.round(dock.width * .4)) : undefined,
+      });
+    }
+    setMobileNavOpen(false);
+    requestAnimationFrame(() => document.getElementById("ovf-ai-command")?.focus());
+  }, []);
+
   const commands = useMemo(() => {
     const reg = new CommandRegistry();
     reg.register({
       id: "nav:overview",
       title: "Tổng quan Workbench",
+      navigation: { label: "Tổng quan", examples: ["trang chủ", "việc của tôi", "công việc", "home"] },
       subtitle: "Trang chủ hệ thống và danh mục phân hệ",
       group: "Điều hướng",
       keywords: ["overview", "home", "tong quan", "dashboard"],
       run: openOverview,
     });
+    if (isManaged) {
+      reg.register({ id: "nav:assistant", title: "OpenViet AI", group: "Điều hướng",
+        keywords: ["trợ lý", "copilot", "AI"], run: openAssistant });
+      if (onOpenMarket) reg.register({
+        id: "nav:market", title: "Chợ ứng dụng", group: "Điều hướng",
+        keywords: ["marketplace", "kho ứng dụng"], run: onOpenMarket,
+        navigation: { label: "Chợ ứng dụng", examples: ["marketplace", "kho ứng dụng", "app store", "quản lý ứng dụng"] },
+      });
+      for (const service of serviceApps) {
+        const row = services.find(item => item.app_id === service.id);
+        const origin = row && serviceOrigin(row);
+        if (!origin) continue;
+        reg.register({
+          id: "app:" + service.id, title: service.title, group: "Ứng dụng", keywords: [service.badge],
+          navigation: { label: service.title, external: true, examples: appExamples(service.title, service.id) },
+          run: () => window.open(origin, "_blank", "noopener,noreferrer"),
+        });
+      }
+      for (const app of apps) {
+        if (isServiceApp(app.id)) continue;
+        const first = doctypes.find(doc => doc.app === app.id && !doc.is_child);
+        if (!first || serviceApps.some(service => service.title === app.label && services.some(row => row.app_id === service.id))) continue;
+        reg.register({
+          id: "app:" + app.id, title: app.label, group: "Ứng dụng", keywords: [app.id],
+          navigation: { label: app.label, examples: appExamples(app.label, app.id) },
+          run: () => { setSidebarQuery(app.label); openDocType(first); },
+        });
+      }
+    }
     for (const doc of doctypes) {
       if (doc.is_child) continue;
       const appInfo = apps.find((a) => a.id === doc.app);
       reg.register({
         id: panelIdForDocType(doc.app, doc.name),
         title: doc.label,
+        navigation: { label: doc.label, examples: [doc.name] },
         subtitle: `${doc.app}.${doc.name}${doc.description ? ` — ${doc.description}` : ""}`,
         group: appInfo?.label ?? doc.app,
         keywords: [
@@ -811,6 +869,7 @@ export function WorkbenchApp({
     });
     reg.register({
       id: "workbench:reports",
+      navigation: { label: "Báo cáo", examples: ["dashboard", "thống kê", "biểu đồ"] },
       title: "Report & Dashboard Builder (SPEC 009)",
       subtitle:
         "Truy vấn động, nhóm/tổng hợp Decimal, biểu đồ và xuất CSV theo DocType",
@@ -836,6 +895,7 @@ export function WorkbenchApp({
     });
     reg.register({
       id: "workbench:notifications-jobs",
+      navigation: { label: "Thông báo", examples: ["thông báo mới", "tin nhắn", "notification"] },
       title: "Notification Center & Background Jobs",
       subtitle:
         "Xem thông báo cá nhân và quản lý hàng đợi tác vụ nền của tenant",
@@ -888,6 +948,7 @@ export function WorkbenchApp({
     });
     reg.register({
       id: "workbench:session",
+      navigation: { label: "Tài khoản", examples: ["hồ sơ cá nhân", "profile"] },
       title: isManaged ? "Tài khoản của tôi" : "Phiên xác thực (Bearer JWT)",
       subtitle: isManaged
         ? "Thông tin tài khoản và không gian làm việc"
@@ -932,7 +993,7 @@ export function WorkbenchApp({
     resetLayout,
     isManaged,
     openSession,
-    onOpenApps,
+    onOpenApps, openAssistant, onOpenMarket, services,
   ]);
 
   // A retained, hidden Workbench must not intercept the public/account page keyboard.
@@ -959,6 +1020,7 @@ export function WorkbenchApp({
       document.title = `Tổng quan | ${brandName}`;
       return;
     }
+    if (activePanelId === "assistant") { document.title = "OpenViet AI | " + brandName; return; }
     if (activePanelId === "outbox") {
       document.title = `Outbox Events | ${brandName}`;
       return;
@@ -1220,6 +1282,7 @@ export function WorkbenchApp({
             onCloseMobile={closeMobile}
             activePanelId={activePanelId}
             commands={commands}
+            services={services}
             extensions={extensions}
             filteredApps={filteredApps}
             sidebarQuery={sidebarQuery}

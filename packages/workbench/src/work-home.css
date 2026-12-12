@@ -11,7 +11,7 @@
   --surface-selected: #1b355f; --border-subtle: #38383b; --surface-hover: #303035;
   --wb-header: #232324; --wb-rail: #1d1d20; --wb-tabbar: #152332;
 }
-.ovf-workbench[data-home] { font: 15px/1.45 'Segoe UI', system-ui, sans-serif; }
+.ovf-workbench[data-home] { max-width: 100%; overflow: clip; font: 15px/1.45 'Segoe UI', system-ui, sans-serif; }
 [data-home] .wh-org, .wh-layout, .wh-row, .wh-recents button, .wh-file, .wh-tabs > button {
   display: flex; align-items: center; gap: 10px; background: transparent; border: 0; color: inherit;
   font: inherit; text-align: left; cursor: pointer; min-width: 0;

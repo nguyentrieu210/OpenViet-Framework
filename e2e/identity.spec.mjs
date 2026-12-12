@@ -85,7 +85,10 @@ async function installIdentityFixture(page, options = {}) {
   // from the live backend, which correctly rejects its unsigned synthetic token.
   await page.route("**/api/work-queue**", route => json(route, []));
   await page.route("**/api/notifications**", route => json(route, []));
-  await page.route("**/api/marketplace/service-apps", route => json(route, []));
+  await page.route("**/api/events", route => route.fulfill({ status: 204 }));
+  for (const path of ["doctypes", "custom-doctypes", "permissions**"]) {
+    await page.route("**/api/" + path, route => json(route, []));
+  }
   await page.route("**/api/member-content/**", (route) => json(route, []));
   await page.route("**/api/marketplace/service-apps", (route) => json(route, []));
   await page.route("**/api/auth/me", (route) => {
@@ -569,6 +572,9 @@ test.describe("Identity live API", () => {
     await page
       .getByRole("button", { name: "Xác minh và đăng nhập", exact: true })
       .click();
+    await expect(page).toHaveURL(/\/app$/);
+    await expect(page.getByRole("heading", { name: "Việc của tôi" })).toBeVisible();
+    await page.getByRole("button", { name: "Ứng dụng của tôi", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "Ứng dụng của bạn", exact: true }),
     ).toBeVisible();
@@ -720,6 +726,92 @@ test("My work opens the selected document, filters assignments and restores the 
   await expect(button("Mở phiếu")).toBeVisible();
   await button("Về danh sách").click();
   await expect(page.locator(".wh-row")).toHaveCount(2);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(errors).toEqual([]);
+});
+
+test("AI navigation switches by intent, uses ready tenant services and keeps a single Dockview tab", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await installIdentityFixture(page);
+  const respond = json => route => route.fulfill({ json });
+  const doc = { app: "erp_core", name: "Ledger", label: "Sổ cái", version: 1,
+    fields: [{ name: "title", label: "Tiêu đề", field_type: "text", in_list_view: true }] };
+  await page.route("**/api/apps", respond([{ id: "erp_core", label: "OpenViet ERP", version: 1, dependencies: [], doctypes: [doc] }]));
+  await page.route("**/api/doctypes", respond([doc]));
+  await page.route("**/api/doctypes/erp_core/Ledger", respond(doc));
+  await page.route("**/api/docs/erp_core/Ledger**", respond({ total: 0, items: [], offset: 0, limit: 20 }));
+  await page.route("**/api/form-layouts/**", respond({ fields: {} }));
+  for (const path of ["custom-doctypes", "permissions**", "saved-views**", "marketplace/catalog"]) {
+    await page.route("**/api/" + path, respond([]));
+  }
+  await page.route("**/api/events", route => route.fulfill({ status: 204 }));
+  await page.route("**/api/marketplace/service-apps", respond([
+    { app_id: "openviet_gis", enabled: true, status: "ready", origin: "https://gis.example.test" },
+  ]));
+  await page.context().route("https://gis.example.test/**", route => route.fulfill({ body: "GIS" }));
+  await startLogin(page, "/app");
+  const button = name => page.getByRole("button", { name, exact: true });
+  await button("OpenViet AI").click();
+  const input = page.getByRole("textbox", { name: "Nhập lệnh AI" });
+  await expect(input).toBeFocused();
+  const send = async text => { await input.fill(text); await input.press("Enter"); };
+  await send("cho tôi xem bảng lương nhân viên");
+  const ledger = page.locator(".dv-tab").filter({ hasText: "Sổ cái" });
+  await expect(ledger).toBeVisible();
+  await page.getByText("Cột", { exact: true }).click();
+  const column = page.locator(".wb-column-picker-content input[type=checkbox]").first();
+  await column.uncheck();
+  await expect(column).not.toBeChecked();
+  await page.getByText("Cột", { exact: true }).click();
+  await send("mo so cai");
+  await expect(ledger).toHaveCount(1);
+  await button("OpenViet AI").click();
+  await expect(page.locator(".dv-tab").filter({ hasText: "OpenViet AI" })).toHaveCount(1);
+  await send("mở ERP hoặc GIS");
+  await expect(page.getByText("Bạn muốn mở mục nào?")).toBeVisible();
+  await send("xóa hóa đơn ERP");
+  await expect(page.getByText(/Không có dữ liệu nào được thay đổi/)).toBeVisible();
+  await send("mở https://other.example.test");
+  await send("xyzabc");
+  await expect(page.getByText(/Chưa tìm thấy đích/)).toBeVisible();
+  expect(page.context().pages()).toHaveLength(1);
+  await input.fill("chuyển sang OpenVietGIS");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".wh-detail")).toHaveCount(0);
+  await expect(input).toHaveValue("chuyển sang OpenVietGIS");
+  await page.setViewportSize({ width: 1360, height: 860 });
+  await expect(input).toHaveValue("chuyển sang OpenVietGIS");
+  const popup = page.waitForEvent("popup");
+  await send("tôi muốn xem bản đồ địa chính");
+  const gis = await popup;
+  await expect(gis).toHaveURL("https://gis.example.test/");
+  await gis.close();
+  await button("Chợ ứng dụng").click();
+  await expect(page).toHaveURL(/\/catalog$/);
+  expect(errors).toEqual([]);
+});
+
+test("AI navigation on mobile excludes stopped services and arbitrary links", async ({ page }) => {
+  await installIdentityFixture(page);
+  for (const path of ["custom-doctypes", "permissions**", "doctypes"]) {
+    await page.route("**/api/" + path, route => route.fulfill({ json: [] }));
+  }
+  await page.route("**/api/events", route => route.fulfill({ status: 204 }));
+  await page.route("**/api/marketplace/service-apps", route => route.fulfill({ json: [
+    { app_id: "openviet_erp", enabled: false, status: "stopped", origin: "https://erp.example.test" },
+    { app_id: "openviet_gis", enabled: true, status: "ready", origin: "javascript:void(0)" },
+  ] }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await startLogin(page, "/app");
+  await page.getByRole("button", { name: "Menu điều hướng" }).click();
+  await page.getByRole("button", { name: "OpenViet AI" }).click();
+  const input = page.getByRole("textbox", { name: "Nhập lệnh AI" });
+  await input.fill("chuyển sang GIS");
+  await input.press("Enter");
+  await expect(page.getByText(/Chưa tìm thấy đích/)).toBeVisible();
+  expect(page.context().pages()).toHaveLength(1);
+  await input.fill("mở thông báo");
+  await input.press("Enter");
+  await expect(page.locator(".dv-tab").filter({ hasText: "Thông báo" })).toBeVisible();
 });

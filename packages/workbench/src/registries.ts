@@ -61,6 +61,8 @@ export interface WorkbenchCommand {
   group: string;
   keywords: string[];
   shortcut?: string;
+  /** Only explicitly registered navigation targets can be executed from AI. */
+  navigation?: { label: string; examples: string[]; external?: boolean };
   run: () => void;
 }
 

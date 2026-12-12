@@ -1,3 +1,4 @@
+@import './assistant.css';
 @import './work-home.css';
 :root {
   --brand-navy: #173249;
@@ -1061,7 +1062,7 @@ dialog.command-dialog::backdrop {
 .wb-column-picker { position: relative; }
 .wb-column-picker summary { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 5px 9px; border: 1px solid var(--border-subtle); border-radius: 5px; cursor: pointer; background: var(--surface-card); }
 .wb-column-picker summary::-webkit-details-marker { display: none; }
-.wb-column-picker-content { position: absolute; top: 34px; right: 0; z-index: 5; width: 200px; max-height: 260px; overflow: auto; padding: 10px; border: 1px solid var(--border-subtle); border-radius: 6px; box-shadow: 0 8px 22px #10203026; background: var(--surface-card); }
+.wb-column-picker-content { position: absolute; top: 34px; left: 0; z-index: 5; width: 200px; max-height: 260px; overflow: auto; padding: 10px; border: 1px solid var(--border-subtle); border-radius: 6px; box-shadow: 0 8px 22px #10203026; background: var(--surface-card); }
 .wb-column-picker-content label { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 12px; }
 .wb-column-picker-content input { accent-color: var(--brand-accent); }
 .wb-sort-header { display: inline-flex; align-items: center; gap: 5px; padding: 0; background: transparent; border: 0; color: inherit; font: inherit; font-weight: 600; cursor: pointer; text-align: left; }

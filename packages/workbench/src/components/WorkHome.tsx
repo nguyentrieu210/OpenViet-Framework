@@ -96,10 +96,19 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
   function arrange(next: Layout, activate: boolean) {
     if (!dock) return;
     const overview = dock.getPanel('overview') || dock.addPanel({ id: 'overview', title: 'Tổng quan', component: 'overview' });
+    const assistant = dock.getPanel('assistant');
+    const keepAssistant = assistant?.api.isVisible && !activate;
     const existing = dock.getPanel('work-detail');
     if (activate && existing && existing.group === overview.group && split(dock)) existing.api.close();
     if (next === 'apps' || !split(dock)) dock.getPanel('work-detail')?.api.close();
     else detail();
+    // On a phone AI shares the main tab strip. Move it, keeping its draft mounted.
+    const side = dock.getPanel('work-detail');
+    const group = !split(dock) ? overview.group : side?.group;
+    if (assistant && group && assistant.group !== group && (!split(dock) || assistant.group === overview.group)) {
+      assistant.api.moveTo({ group, position: 'center', skipSetActive: !keepAssistant });
+    }
+    if (keepAssistant && !assistant.api.isVisible) assistant.api.setActive();
     if (next !== 'multi' || !split(dock)) dock.getPanel('work-recent')?.api.close();
     else if (!dock.getPanel('work-recent')) dock.addPanel({
       id: 'work-recent', component: 'work-recent', title: 'Mở gần đây', initialHeight: 200,
