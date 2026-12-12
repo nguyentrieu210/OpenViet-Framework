@@ -46,8 +46,8 @@
 .ovf-ai-turn p { color: inherit; }
 .ovf-ai-compose { padding: 10px 12px; margin: 8px var(--ai-pad) 16px; border: 1px solid var(--border-control); border-radius: 9px; }
 .ovf-ai-compose:focus-within { border-color: var(--brand-accent); box-shadow: 0 0 0 2px var(--surface-selected); }
-.ovf-ai-compose :is(textarea,input) { width: 100%; display: block; padding: 0; border: 0; resize: none; background: transparent; color: inherit; font: inherit; outline: none; }
-.ovf-ai-compose :is(textarea,input)::placeholder { color: var(--text-muted); }
+.ovf-ai-compose :is(textarea,input:not([type=file])) { width: 100%; display: block; padding: 0; border: 0; resize: none; background: transparent; color: inherit; font: inherit; outline: none; }
+.ovf-ai-compose :is(textarea,input:not([type=file]))::placeholder { color: var(--text-muted); }
 .ovf-ai-compose footer { margin-top: 6px; }
 .ovf-ai-table > section { display: flex; flex-direction: column; min-height: 0; height: 100%; }
 .ovf-ai-title { margin-bottom: 12px; }
@@ -59,7 +59,7 @@
 .ovf-ai-bounds { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .ovf-ai-range [role=alert] { color: var(--danger); }
 .ovf-ai-range .ovf-ai-selected { color: var(--brand-accent); font-weight: 500; }
-.ovf-ai-modes { display: flex; margin: 16px 0 8px; border-bottom: 1px solid var(--border-subtle); gap: 16px; flex-wrap: wrap; }
+.ovf-ai-modes { display: flex; margin: 16px 0 8px; border-bottom: 1px solid var(--border-subtle); gap: 4px 12px; flex-wrap: wrap; }
 .ovf-ai-modes button:not(.arco-btn) { padding: 6px 0 8px; margin-bottom: -1px; border-bottom: 2px solid transparent; font-weight: 500; font-size: 13px; }
 .ovf-ai-modes button[aria-pressed=true] { border-color: var(--brand-accent); color: var(--brand-accent); }
 .ovf-ai-suggestions { display: flex; gap: 6px; flex-wrap: wrap; margin-block: 12px; }
@@ -81,7 +81,7 @@
 .child-table td[data-ai-selected] .control { border-color: var(--brand-accent); }
 @container assistant (width < 305px) {
   .ovf-ai-head small { display: none; }
-  .ovf-ai-modes { gap: 6px 11px; }
+  .ovf-ai-modes { column-gap: 8px; }
   .ovf-ai-range { padding: 8px; }
 }
 @container assistant (height < 435px) {
@@ -115,6 +115,7 @@
 .ovf-ai-review ol { padding-left: 3em; margin: 0; max-height: 170px; overflow: auto; }
 .ovf-ai-review > div, .ovf-ai-crop footer { justify-content: flex-end; }
 .ovf-ai [role=alert] { color: var(--danger); }
+.ovf-ai-media [hidden] { display: none; }
 .ovf-ai-media { gap: 4px; margin-block: 4px; }
 .ovf-ai-media > span { position: relative; display: inline-flex; }
 .ovf-ai-media span button:not(.arco-btn) { padding: 0; display: grid; place-items: center; }
@@ -137,5 +138,4 @@
 .ovf-ai-formats button[aria-pressed=true] { color: var(--brand-accent); background: var(--surface-selected); border-color: var(--brand-accent); }
 .ovf-ai-artifact iframe { border: 1px solid var(--border-subtle); width: 100%; height: 38cqh; }
 .ovf-ai-file, .ovf-ai-artifact a { color: var(--brand-accent); }
-.ovf-ai-modes { gap: 4px 12px; }
 .ovf-ai-modes button { white-space: nowrap; }

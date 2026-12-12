@@ -14,7 +14,7 @@ function useSession() {
   const [notice, report] = useState('');
   const [loaded, setLoaded] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => () => { pending.current?.abort(); pending.current = null; }, []);
   async function run(action: Action, field?: HTMLInputElement | null, target?: Source) {
     if (pending.current) return;
     const controller = new AbortController();
@@ -46,9 +46,11 @@ function useSession() {
         action === 'DELETE' ? 'Chưa xác nhận được việc ngắt kết nối. Hãy tải lại trạng thái.' :
         'Không xác minh được kết nối. Hãy kiểm tra quyền, khóa và cấu hình máy chủ.');
     } finally {
-      pending.current = null;
-      setBusy(undefined);
-      setLoaded(true);
+      if (pending.current === controller) {
+        pending.current = null;
+        setBusy(undefined);
+        if (!controller.signal.aborted) setLoaded(true);
+      }
     }
   }
   return { source, choose, status, run, loaded, busy, notice };

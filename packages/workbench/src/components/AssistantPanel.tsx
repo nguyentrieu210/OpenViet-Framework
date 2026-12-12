@@ -84,12 +84,13 @@ export function AssistantPanel() {
   ].slice(0, 5);
   const scope = workspace?.title || metadata.getApps().find(app => app.id === workspaceApp)?.label;
   const example = suggestions[0]?.label ?? 'báo cáo';
+  const ambiguous = (label: string) => targets.filter(t => t.label === label).length > 1;
 
   function option(item: Destination) {
     const Glyph = item.id === 'nav:cloud' ? IconCloud : item.id.startsWith('app:') ? IconApps
       : item.id.startsWith('workspace:') ? IconFolder : IconFile;
     return <button type="button" className="ovf-ai-option" key={item.id} onClick={() => open('Mở ' + item.label, item)}>
-      <Glyph /><span>{item.label}</span>
+      <Glyph /><span>{item.label}{ambiguous(item.label) && <small>{item.group}</small>}</span>
       {item.external ? <IconLaunch aria-label="Tab mới" /> : <IconArrowRight />}
     </button>;
   }
