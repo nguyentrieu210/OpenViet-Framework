@@ -1,5 +1,7 @@
 # Nghiệm thu ứng dụng metadata trên OpenViet Framework
 
+> Báo cáo này lưu kết quả tại mốc 4ecbb66. Xem [kết quả bổ sung theo Frappe v16](nghiem-thu-metadata-v16.md) về phục hồi, workflow, migration nhiều lô, in, thư và đo đồng thời.
+
 Ngày 13/12/2026 · Nhánh cục bộ `codex/framework-frappe-parity-20261213` · Gốc `main` tại `406d0a06ba62593300eb0af30c6a1c9bf73b8588`.
 
 **Kết luận trong phạm vi thử nghiệm.** Quản trị viên tạo được DocType, người lập và người duyệt làm việc trên hai phiên Workbench, app SDK giữ dữ liệu qua lần nâng cấp. Số lệnh SQL giảm 8 mỗi yêu cầu đo. Tìm kiếm nhanh hơn khoảng 42% ở p50. Chưa có bằng chứng tương đương toàn bộ Frappe, khả năng chịu tải production hay tốc độ so với Frappe.
