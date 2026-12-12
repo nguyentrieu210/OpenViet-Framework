@@ -71,3 +71,24 @@ test('named DocPerm profiles, masked suffixes, child protection and typed busine
   await expect(await patch(admin,3,{refcode:'abc'})).toBeOK();
   expect((await (await get(url+'/masked-values',clerk)).json()).values).toEqual({refcode:'••••'});
 });
+
+test('Single DocType maps reviewed permissions and retains one record per tenant',async({request})=>{
+  const admin=isolatedQaAdmin('single');
+  test.skip(!admin.token,'Requires a disposable development API');
+  const headers={Authorization:'Bearer '+admin.token};
+  const reader={Authorization:'Bearer '+isolatedQaUser('reader',admin.tenant,'viewer').token};
+  const path='/api/docs/custom/OfficeDefaults';
+  const schema={
+    name:'Office Defaults',issingle:1,fields:[{fieldname:'office',fieldtype:'Data',reqd:1}],
+    permissions:[{role:'Reader',read:1}],openviet_role_map:{Reader:'viewer'}
+  };
+  const apply=await request.post('/api/import/frappe?apply=true',{headers,data:schema});
+  expect(apply.status(),await apply.text()).toBe(201);
+  expect((await apply.json()).doctype.is_single).toBe(true);
+  const data={data:{office:'Đà Nẵng'}};
+  expect((await request.post(path,{headers,data})).status()).toBe(201);
+  expect((await request.post(path,{headers,data})).status()).toBe(409);
+  const found=await request.get(path,{headers:reader});
+  expect((await found.json()).total).toBe(1);
+  expect((await request.post(path,{headers:reader,data})).status()).toBe(403);
+});

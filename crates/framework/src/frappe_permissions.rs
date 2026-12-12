@@ -79,8 +79,8 @@ pub(super) fn plan(
     {
         return Err("map distinct source roles to viewer, editor or approver".into());
     }
-    if doc.is_child || doc.is_single {
-        return Err("permission mapping requires a standalone regular DocType".into());
+    if doc.is_child {
+        return Err("child access must be mapped on its parent Table field".into());
     }
     let mut protected = BTreeMap::new();
     for f in &input.fields {

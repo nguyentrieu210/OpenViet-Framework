@@ -279,7 +279,7 @@ impl AppRegistry {
             }
             for field in &doc.fields {
                 if let Some(mask) = &field.mask_preview {
-                    if doc.is_child || doc.is_single || field.field_type != FieldType::Text
+                    if doc.is_child || field.field_type != FieldType::Text
                         || field.required || field.unique || field.default.is_some()
                         || doc.title_field.as_ref() == Some(&field.name)
                         || !(1..=4).contains(&mask.suffix) || mask.roles.is_empty() || mask.roles.len()>32
