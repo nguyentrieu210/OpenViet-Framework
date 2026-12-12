@@ -8,7 +8,7 @@ license.workspace = true
 ovf-core = { path = "../framework" }
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["sync", "time", "fs", "net"] }
+tokio = { workspace = true, features = ["sync", "time", "fs", "net", "signal"] }
 sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "json", "macros", "migrate"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
