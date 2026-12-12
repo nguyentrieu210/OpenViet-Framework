@@ -7,7 +7,7 @@ import {readFile, writeFile, mkdtemp} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
-import {migrateV2,planV2} from './migrate-v2.mjs';
+import {migrateV2,migrateV2Staged,planV2} from './migrate-v2.mjs';
 
 assert.equal(process.env.OVF_DISPOSABLE_DB,'yes');
 assert.equal(new URL(process.env.DATABASE_URL).hostname,'127.0.0.1');
@@ -15,7 +15,7 @@ const [cli,server,dir] = process.argv.slice(2).map(p=>resolve(p));
 const root = await mkdtemp(join(dir,'toolroom-'));
 const origin = new URL(process.env.OVF_API_PROXY);
 assert.equal(origin.hostname,'127.0.0.1');
-const env = {...process.env, OVF_BIND_ADDR:origin.host, OVF_OUTBOX_WORKER:'1',
+const env = {...process.env, OVF_BIND_ADDR:origin.host, OVF_OUTBOX_WORKER:'1', OVF_RATE_LIMIT_PER_MIN:'1000',
   OVF_AUTH_SECRET:randomUUID()+randomUUID(), OVF_BLOB_DIR:join(root,'blobs')};
 const cmd = (...args) => execFileSync(cli,args,{env,cwd:root,encoding:'utf8'}).trim();
 const app = (...args) => JSON.parse(cmd('app',...args));
@@ -88,9 +88,13 @@ async function release(version,verify){
     await stopped;
   }
 }
+const batchAdmin=token('batch','admin',randomUUID());
+const staged=sdk(batchAdmin);
 let original, simultaneous;
 await release(1,async()=>{
   assert.equal((await install()).installed_version,'1');
+  await call(batchAdmin,'POST','/api/admin/apps',{app_id:'toolroom'});
+  for(let i=0;i<101;i++) await staged.create({title:'Lô '+i,qty:1});
   original=await sdk(admin).create({title:'Kìm',qty:2,internal:'test-only'});
   assert.equal(original.doctype_version,1);
   simultaneous=await sdk(admin).create({title:'Kiểm tra đồng thời',qty:1});
@@ -100,6 +104,25 @@ doc.fields.push(field('origin','select',{options:['legacy','new'],default:'legac
 await release(2,async()=>{
   const entry=(await get(admin,'/api/admin/apps')).find(a=>a.app_id==='toolroom');
   assert.equal(entry.upgrade_available,true);
+  await assert.rejects(migrateV2(staged),/staged upgrade/);
+  let committed;
+  // Drop the first response after the real PostgreSQL transaction commits.
+  await assert.rejects(migrateV2Staged({
+    list: query=>staged.list(query),
+    async migrateDrafts(from,to,rows) {
+      const result=await staged.migrateDrafts(from,to,rows);
+      assert.equal(result.migrated,100);
+      committed=rows[0].id;
+      throw new Error('Simulated lost response');
+    }
+  }),/Simulated lost response/);
+  assert.equal((await planV2(staged)).length,1);
+  assert.equal(await migrateV2Staged(staged),1);
+  assert.equal(await migrateV2Staged(staged),0);
+  assert.equal((await staged.get(committed)).version,2);
+  assert.equal((await get(batchAdmin,base+'/'+committed+'/audit')).filter(e=>e.action==='migrate').length,1);
+  assert.equal((await call(batchAdmin,'POST','/api/admin/apps',{app_id:'toolroom'})).installed_version,'2');
+  console.log('PASS 101 drafts in isolated tenant, first 100 committed, lost response, resume 1, replay 0');
   const drafts=sdk(admin);
   const plan=await planV2(drafts);
   assert.equal(plan.length,2);
