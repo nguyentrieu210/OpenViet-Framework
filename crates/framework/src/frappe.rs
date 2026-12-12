@@ -242,6 +242,9 @@ pub fn dry_run_frappe_import(
 
     for raw_field in &input.fields {
         for key in raw_field.unmapped.keys() {
+            if key == "precision" && matches!(raw_field.fieldtype.trim(), "Float" | "Currency" | "Percent") {
+                continue;
+            }
             warnings.push(format!("field '{}': property '{key}' is not imported; review separately", raw_field.fieldname));
         }
         match raw_field.fieldtype.trim() {
@@ -311,8 +314,19 @@ pub fn dry_run_frappe_import(
             "Text" | "Long Text" => FieldType::Textarea,
             "Int" => FieldType::Integer,
             "Currency" | "Float" | "Percent" => {
-                warnings.push(format!("field '{field_name}': exact decimal scale 2; verify source precision, units and rounding"));
-                scale = Some(2);
+                let precision = match raw_field.unmapped.get("precision") {
+                    None | Some(Value::Null) => Some(2),
+                    Some(Value::String(s)) if s.trim().is_empty() => Some(2),
+                    Some(Value::String(s)) => s.trim().parse::<u64>().ok(),
+                    Some(Value::Number(n)) => n.as_u64(),
+                    _ => None,
+                };
+                let Some(digits) = precision.filter(|n| *n <= 18) else {
+                    conflicts.push(format!("field '{field_name}': precision must be an integer from 0 to 18"));
+                    continue;
+                };
+                warnings.push(format!("field '{field_name}': exact decimal scale {digits}; verify source precision, units and rounding"));
+                scale = Some(digits as u8);
                 FieldType::Decimal
             }
             "Check" => FieldType::Boolean,
@@ -507,10 +521,32 @@ mod tests {
         assert!(report.conflicts.iter().any(|c| c.contains("duplicate field")));
         assert!(report.conflicts.iter().any(|c| c.contains("constraint")));
         let notes = report.warnings.join(" ");
-        for key in ["permissions", "precision", "depends_on", "scale 2", "Unmapped"] {
+        for key in ["permissions", "precision", "depends_on", "scale 5", "Unmapped"] {
             assert!(notes.contains(key));
         }
         assert!(!notes.contains("secret-"));
+    }
+
+    #[test]
+    fn imports_explicit_decimal_precision_and_blocks_unrepresentable_values() {
+        for (value, expected) in [
+            (json!("0"), Some(0)), (json!(4), Some(4)), (json!("18"), Some(18)),
+            (json!(""), Some(2)), (json!(null), Some(2)), (json!(19), None),
+            (json!(-1), None), (json!(1.1), None), (json!("not-a-number"), None),
+        ] {
+            for kind in ["Float", "Percent", "Currency"] {
+                let input = serde_json::from_value(json!({"name":"Rates","fields":[
+                    {"fieldname":"rate","fieldtype":kind,"precision":value}
+                ]})).unwrap();
+                let report = dry_run_frappe_import(&sample_registry(), &[], &input);
+                assert_eq!(report.dry_run_valid, expected.is_some(), "{report:?}");
+                if expected.is_some() {
+                    assert_eq!(report.doctype.fields[0].scale, expected);
+                } else {
+                    assert!(report.conflicts.iter().any(|msg| msg.contains("precision")));
+                }
+            }
+        }
     }
 
     #[test]

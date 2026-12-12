@@ -16,6 +16,7 @@ test('Frappe preview preserves the catalog and conflicts block application',asyn
   const report=await preview.json();
   expect(report.dry_run_valid).toBe(true);
   expect(report.doctype.name).toBe('SampleNote');
+  expect(report.doctype.fields.find(f=>f.name==='amount').scale).toBe(4);
   expect(report.warnings.join(' ')).toMatch(/Unsupported Type/);
   expect(report.warnings.join(' ')).toMatch(/precision/);
   expect(report.warnings.join(' ')).toMatch(/permissions/);
@@ -24,7 +25,7 @@ test('Frappe preview preserves the catalog and conflicts block application',asyn
   const apply=path+'?apply=true';
   expect((await request.post(apply,{headers:{Authorization:'Bearer '+viewer.token},data})).status()).toBe(403);
   for (const bad of [
-    {fieldtype:'Password'}, {fieldtype:'Link',options:'Unknown Target'},
+    {fieldtype:'Float',precision:19}, {fieldtype:'Password'}, {fieldtype:'Link',options:'Unknown Target'},
     {fieldtype:'Table',options:'Unknown Child'}, {fieldtype:'Unknown',reqd:1}
   ]) {
     const denied=await request.post(apply,{headers,data:{...data,fields:[...data.fields,{fieldname:'bad',...bad}]}});
@@ -35,6 +36,9 @@ test('Frappe preview preserves the catalog and conflicts block application',asyn
   expect((await request.post(apply,{headers,data})).status()).toBe(201);
   expect((await request.post(apply,{headers,data})).status()).toBe(422);
   expect(await catalog()).toHaveLength(1);
+  const create = amount => request.post('/api/docs/custom/SampleNote',{headers,data:{data:{title:'Test',amount}}});
+  expect((await create('1.2345')).status()).toBe(201);
+  expect((await create('1.23456')).status()).toBe(422);
 });
 
 test('two workbenches send, return, resubmit, approve, cancel and amend the same request',async({page,browser,request,baseURL})=>{
