@@ -43,6 +43,7 @@ impl Action {
 
 pub struct CedarAuthorizer {
     policies: PolicySet,
+    app_roles: std::collections::BTreeMap<String, String>,
 }
 
 impl CedarAuthorizer {
@@ -50,7 +51,14 @@ impl CedarAuthorizer {
         let policies: PolicySet = POLICY_SOURCE
             .parse()
             .map_err(|e: cedar_policy::ParseErrors| EngineError::Internal(e.to_string()))?;
-        Ok(Self { policies })
+        Ok(Self { policies, app_roles: Default::default() })
+    }
+
+    /// Native suites can require an additional business role for sensitive modules.
+    /// This guard can only narrow grants. Cedar still checks the requested action.
+    pub fn require_app_role(mut self, app: &str, role: &str) -> Self {
+        self.app_roles.insert(app.to_owned(), role.to_owned());
+        self
     }
 
     pub fn authorize(
@@ -62,6 +70,13 @@ impl CedarAuthorizer {
         doc_id: Option<Uuid>,
         action: Action,
     ) -> Result<()> {
+        if let Some(role) = self.app_roles.get(app) {
+            if !actor.capability_role_names().contains(&"admin")
+                && !actor.role_names().contains(&role.as_str())
+            {
+                return Err(EngineError::Denied);
+            }
+        }
         let uid = |kind: &str, id: &str| -> Result<EntityUid> {
             let ty =
                 EntityTypeName::from_str(kind).map_err(|e| EngineError::Internal(e.to_string()))?;
@@ -112,6 +127,19 @@ impl CedarAuthorizer {
 mod tests {
     use super::*;
     use crate::auth::Role;
+
+    #[test]
+    fn restricted_module_requires_membership_and_tenant() {
+        let authz = CedarAuthorizer::new().unwrap().require_app_role("vault", "custodian");
+        let t = Uuid::new_v4();
+        let editor = Principal::from_verified(t, "staff".into(), [Role::Editor]).unwrap();
+        let admin = Principal::from_verified(t, "admin".into(), [Role::Admin]).unwrap();
+        for action in [Action::List, Action::Read, Action::Create, Action::Audit] {
+            assert!(authz.authorize(&editor, t, "vault", "Entry", None, action).is_err());
+            assert!(authz.authorize(&admin, t, "vault", "Entry", None, action).is_ok());
+            assert!(authz.authorize(&admin, Uuid::new_v4(), "vault", "Entry", None, action).is_err());
+        }
+    }
 
     #[test]
     fn enforce_roles_and_tenant_isolation() {

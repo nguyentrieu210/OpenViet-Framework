@@ -64,6 +64,7 @@ pub struct DocumentService {
     mail_sender: Arc<dyn crate::mail::MailSender>,
     events_tx: broadcast::Sender<RealtimeEvent>,
     active_tenants: RwLock<BTreeSet<Uuid>>,
+    workflow_only: BTreeSet<String>,
     outbox_retry_delay_secs: i32,
     archive_jobs_lock: tokio::sync::Mutex<()>,
 }
@@ -94,9 +95,16 @@ impl DocumentService {
             mail_sender: Arc::new(crate::mail::DisabledMailSender),
             events_tx,
             active_tenants: RwLock::new(BTreeSet::new()),
+            workflow_only: BTreeSet::new(),
             outbox_retry_delay_secs: 15,
             archive_jobs_lock: tokio::sync::Mutex::new(()),
         }
+    }
+
+    /// Require declared transitions even for internal, import and MCP callers.
+    pub fn with_required_workflows(mut self, apps: &[&str]) -> Self {
+        self.workflow_only.extend(apps.iter().map(|app| app.to_string()));
+        self
     }
 
     pub fn with_data_operation_limits(

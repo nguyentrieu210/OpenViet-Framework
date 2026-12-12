@@ -8,6 +8,7 @@ use ovf_engine::{
 use serde::Deserialize;
 use std::{env, path::PathBuf, sync::Arc};
 use uuid::Uuid;
+mod drive;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +28,14 @@ struct Connection {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Storage {
+    GoogleDrive {
+        config: PathBuf,
+        remote: String,
+    },
+    OneDrive {
+        config: PathBuf,
+        remote: String,
+    },
     Local {
         root: PathBuf,
     },
@@ -54,6 +63,14 @@ pub(super) fn configure(
     let mut stores = Providers::new(base, kind);
     for c in config.providers {
         let (driver, backend): (&str, Arc<dyn BlobStore>) = match c.storage {
+            Storage::GoogleDrive { config, remote } => (
+                "google_drive",
+                Arc::new(drive::Drive::connect(config, remote, "drive", &c.id)?),
+            ),
+            Storage::OneDrive { config, remote } => (
+                "one_drive",
+                Arc::new(drive::Drive::connect(config, remote, "onedrive", &c.id)?),
+            ),
             Storage::Local { root } => {
                 // A missing mount must never turn into a new directory on the system disk.
                 if !root.is_absolute() || !root.is_dir() {
