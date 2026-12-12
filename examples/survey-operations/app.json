@@ -1,0 +1,211 @@
+{
+  "id": "survey_operations",
+  "label": "Nghiệm thu khảo sát",
+  "version": 1,
+  "description": "Biểu mẫu khảo sát nội bộ và quy trình duyệt độc lập theo dự án.",
+  "dependencies": [],
+  "doctypes": [
+    {
+      "name": "SurveyProject",
+      "label": "Dự án khảo sát",
+      "version": 1,
+      "title_field": "project_name",
+      "fields": [
+        {
+          "name": "project_code",
+          "label": "Mã dự án",
+          "field_type": "text",
+          "required": true,
+          "unique": true,
+          "in_list_view": true
+        },
+        {
+          "name": "project_name",
+          "label": "Tên dự án",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true
+        },
+        {
+          "name": "gis_project_ref",
+          "label": "Mã tham chiếu dự án GIS",
+          "field_type": "text",
+          "description": "Mã đối chiếu do người dùng nhập."
+        }
+      ]
+    },
+    {
+      "name": "SurveyEvidence",
+      "label": "Bằng chứng khảo sát",
+      "version": 1,
+      "is_child": true,
+      "fields": [
+        {
+          "name": "evidence_type",
+          "label": "Loại bằng chứng",
+          "field_type": "select",
+          "required": true,
+          "options": [
+            "measurement",
+            "photo_reference",
+            "field_note"
+          ]
+        },
+        {
+          "name": "reference",
+          "label": "Mã hoặc ghi nhận",
+          "field_type": "text",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "SurveyReview",
+      "label": "Phiếu nghiệm thu khảo sát",
+      "version": 1,
+      "is_submittable": true,
+      "title_field": "subject",
+      "naming_series": "SUR-.####",
+      "fields": [
+        {
+          "name": "subject",
+          "label": "Nội dung khảo sát",
+          "field_type": "text",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thông tin khảo sát"
+        },
+        {
+          "name": "project",
+          "label": "Dự án",
+          "field_type": "link",
+          "required": true,
+          "in_list_view": true,
+          "target_doctype": "SurveyProject",
+          "section": "Thông tin khảo sát"
+        },
+        {
+          "name": "survey_date",
+          "label": "Ngày khảo sát",
+          "field_type": "date",
+          "required": true,
+          "in_list_view": true,
+          "section": "Thông tin khảo sát"
+        },
+        {
+          "name": "assignment_ref",
+          "label": "Mã điều phối GIS",
+          "field_type": "text",
+          "required": true,
+          "unique": true,
+          "section": "Thông tin khảo sát",
+          "description": "Dùng để đối chiếu với phân công khảo sát đã được xác minh."
+        },
+        {
+          "name": "outcome",
+          "label": "Kết quả hiện trường",
+          "field_type": "select",
+          "required": true,
+          "default": "needs_revisit",
+          "options": [
+            "needs_revisit",
+            "ready"
+          ],
+          "section": "Kết quả"
+        },
+        {
+          "name": "inspected_points",
+          "label": "Số điểm đã kiểm tra",
+          "field_type": "integer",
+          "required": true,
+          "section": "Kết quả"
+        },
+        {
+          "name": "evidence",
+          "label": "Bằng chứng",
+          "field_type": "table",
+          "required": true,
+          "child_doctype": "SurveyEvidence",
+          "section": "Kết quả"
+        }
+      ],
+      "workflow": {
+        "version": 1,
+        "states": [
+          {
+            "name": "draft",
+            "label": "Bản nháp",
+            "doc_status": "draft",
+            "is_initial": true
+          },
+          {
+            "name": "in_review",
+            "label": "Đang kiểm tra",
+            "doc_status": "draft"
+          },
+          {
+            "name": "accepted",
+            "label": "Đã nghiệm thu",
+            "doc_status": "submitted",
+            "is_terminal": true
+          }
+        ],
+        "transitions": [
+          {
+            "action": "send_for_review",
+            "label": "Gửi kiểm tra",
+            "from_state": "draft",
+            "to_state": "in_review",
+            "allowed_roles": [
+              "editor",
+              "admin"
+            ],
+            "after_actions": []
+          },
+          {
+            "action": "return_for_correction",
+            "label": "Trả về bổ sung",
+            "from_state": "in_review",
+            "to_state": "draft",
+            "allowed_roles": [
+              "approver",
+              "admin"
+            ],
+            "forbid_creator": true,
+            "require_comment": true,
+            "after_actions": [
+              "notify_creator"
+            ]
+          },
+          {
+            "action": "accept",
+            "label": "Xác nhận nghiệm thu",
+            "from_state": "in_review",
+            "to_state": "accepted",
+            "allowed_roles": [
+              "approver",
+              "admin"
+            ],
+            "forbid_creator": true,
+            "require_comment": true,
+            "conditions": [
+              {
+                "field": "outcome",
+                "op": "eq",
+                "value": "ready"
+              },
+              {
+                "field": "inspected_points",
+                "op": "gt",
+                "value": 0
+              }
+            ],
+            "after_actions": [
+              "notify_creator"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

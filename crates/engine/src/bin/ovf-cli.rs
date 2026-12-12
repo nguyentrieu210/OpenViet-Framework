@@ -1,3 +1,5 @@
+mod ovf_cli_app;
+
 use ovf_engine::{
     Hs256JwtVerifier, PgDocumentStore, Principal, Role, DEFAULT_AUDIENCE, DEFAULT_ISSUER,
 };
@@ -8,6 +10,7 @@ use uuid::Uuid;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("app") => ovf_cli_app::run(&args[1..]).await?,
         Some("migrate") => {
             let db_url = env::var("DATABASE_URL")
                 .map_err(|_| "DATABASE_URL must be set to a non-superuser NOBYPASSRLS role")?;
@@ -45,6 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => {
             eprintln!("Usage:");
             eprintln!("  ovf-cli migrate");
+            eprintln!("{}", ovf_cli_app::USAGE);
             eprintln!("  ovf-cli mint-token <tenant_uuid> <user_id> <roles_csv> [ttl_secs]");
             std::process::exit(2);
         }
