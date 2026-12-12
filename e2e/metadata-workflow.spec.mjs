@@ -138,9 +138,13 @@ test('reviewed Frappe workflow requires a complete role map and enforces maker/c
       {state:'In Review',action:'Approve',next_state:'Approved',allowed:'Manager',allow_self_approval:0}
     ]
   };
-  const convert=(mapping,apply=true)=>request.post('/api/import/frappe?apply='+apply,{
+  const permissions=[
+    {role:'Requester',read:1,create:1,write:1},
+    {role:'Manager',read:1,submit:1}
+  ];
+  const convert=(mapping,apply=true,policy={})=>request.post('/api/import/frappe?apply='+apply,{
     headers:headers(token),data:{name:'Equipment Loan',is_submittable:1,
-      fields:[{fieldtype:'Data',fieldname:'title',reqd:1}],openviet_workflow:mapping}
+      fields:[{fieldtype:'Data',fieldname:'title',reqd:1}],openviet_workflow:mapping,...policy}
   });
   for(const invalid of [
     {...workflow,role_map:{Requester:'editor'}},
@@ -152,7 +156,10 @@ test('reviewed Frappe workflow requires a complete role map and enforces maker/c
   const dry=await (await convert(workflow,false)).json();
   expect(dry.dry_run_valid).toBe(true);
   expect(dry.doctype.workflow.transitions[1]).toMatchObject({forbid_creator:true,allowed_roles:['approver']});
-  expect((await convert(workflow)).status()).toBe(201);
+  const reviewed={permissions,openviet_role_map:workflow.role_map};
+  expect((await convert(workflow,true,{...reviewed,permissions:[permissions[0],{role:'Manager',read:1}]})).status()).toBe(422);
+  expect((await convert({...workflow,role_map:{Requester:'editor',Manager:'editor'}},true,reviewed)).status()).toBe(422);
+  expect((await convert(workflow,true,reviewed)).status()).toBe(201);
   const maker=isolatedQaUser('maker',tenant,'editor').token;
   const self=isolatedQaUser('maker',tenant,'approver').token;
   const manager=isolatedQaUser('manager',tenant,'approver').token;

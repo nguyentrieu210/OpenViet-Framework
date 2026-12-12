@@ -169,5 +169,39 @@ pub(super) fn plan(
         }
         plan.push(rule);
     }
+    // A source role must keep the same identity through review and transition.
+    if let Some(workflow) = &doc.workflow {
+        use crate::DocumentState;
+        let source_roles = input.unmapped["openviet_workflow"]["role_map"]
+            .as_object()
+            .ok_or("missing workflow role map")?;
+        for (source, target) in source_roles {
+            if roles.get(source).map(String::as_str) != target.as_str() {
+                return Err("workflow roles must match the reviewed permission map".into());
+            }
+        }
+        for step in &workflow.transitions {
+            let rule = plan
+                .iter()
+                .find(|r| step.allowed_roles.contains(&r.role))
+                .ok_or("missing transition role rule")?;
+            let state = workflow
+                .states
+                .iter()
+                .find(|state| state.name == step.to_state)
+                .ok_or("missing workflow destination")?;
+            let allowed = match state.doc_status {
+                DocumentState::Submitted => rule.allow_submit,
+                DocumentState::Cancelled => rule.allow_cancel,
+                DocumentState::Draft => rule.allow_update || rule.allow_submit || rule.allow_cancel,
+            };
+            if !rule.allow_read || !allowed {
+                return Err(format!(
+                    "insufficient document permissions for transition '{}'",
+                    step.action
+                ));
+            }
+        }
+    }
     Ok(plan)
 }
