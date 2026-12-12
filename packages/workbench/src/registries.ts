@@ -1,5 +1,7 @@
 import type { AppManifest, RegisteredDocType } from './types';
 
+export const panelKey = (workspace: string, panel: string) => 'domain:' + workspace + ':' + panel;
+
 export function panelIdForDocType(app: string, name: string): string {
   return `doctype:${app}:${name}`;
 }

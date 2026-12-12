@@ -556,7 +556,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const organization = profile?.organizations.find(org => org.tenant_id === identity.principal?.tenant_id);
   const principalKey = identity.status === 'authenticated' && identity.principal ? identity.principal.tenant_id + ':' + identity.principal.user_id : null;
   const workspace = workbenchQuery?.get('app') || '';
-  const [visited, setVisited] = useState<{ owner: string | null; ids: string[] }>({ owner: null, ids: [] });
+  const [openedWorkbench, setOpenedWorkbench] = useState<string | null>(null);
   const [assistantTarget, setAssistantTarget] = useState<string>();
   function switchWorkspace(app = '', doc?: string, record?: string, assistant?: boolean) {
     const params = new URLSearchParams();
@@ -566,23 +566,15 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     setAssistantTarget(assistant && window.innerWidth > 768 ? app : undefined);
     navigate('/app' + (app ? '?' + params : ''));
   }
-  // Keep unsaved forms mounted while switching between installed apps.
-  const saved = visited.owner === principalKey ? visited.ids : [];
-  const workspaces = showWorkbench && !saved.includes(workspace) ? [...saved, workspace] : saved;
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => { if (pathname === '/invite') rememberInvitation(); }, [pathname]);
 
   useEffect(() => {
-    if (!principalKey) setVisited({ owner: null, ids: [] });
-    else if (showWorkbench) {
-      setVisited(prev => {
-        const ids = prev.owner === principalKey ? prev.ids : [];
-        return ids.includes(workspace) ? prev : { owner: principalKey, ids: [...ids, workspace] };
-      });
-      setAssistantTarget(undefined);
-    }
-  }, [showWorkbench, principalKey, workspace]);
+    if (!principalKey) setOpenedWorkbench(null);
+    else if (showWorkbench) setOpenedWorkbench(principalKey);
+    setAssistantTarget(undefined);
+  }, [showWorkbench, principalKey, workspace, search]);
 
   useEffect(() => {
     if (requestedWorkbench && identity.status === 'authenticated' && !canAccessWorkbench) {
@@ -650,22 +642,20 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   }
 
   return <>
-    {principalKey && identity.principal && identity.config && identity.health && <AssistantSession key={principalKey}>
-      {workspaces.map(id => {
-        const visible = showWorkbench && workspace === id;
-        return <div key={id} className="ovf-entry-workbench-host" hidden={!visible} inert={!visible}>
+    {principalKey && (showWorkbench || openedWorkbench === principalKey) && identity.principal && identity.config && identity.health &&
+      <AssistantSession key={principalKey}>
+        <div className="ovf-entry-workbench-host" hidden={!showWorkbench} inert={!showWorkbench}>
           <WorkbenchApp {...props} brandName={brandName}
             organizationName={organization?.name} displayName={organization ? profile?.display_name || undefined : undefined}
-            managedSession={{ token: identity.token, principal: identity.principal!, config: identity.config, health: identity.health }}
-            active={visible} entryMode={!visible ? undefined : pathname === '/studio' || pathname === '/admin' ? 'studio' : 'business'}
-            initialAppId={id || undefined} onWorkspace={switchWorkspace} showAssistant={visible && assistantTarget === id}
-            initialDocType={visible ? workbenchQuery?.get('doctype') || undefined : undefined}
-            initialRecordId={visible ? workbenchQuery?.get('record') || undefined : undefined}
+            managedSession={{ token: identity.token, principal: identity.principal, config: identity.config, health: identity.health }}
+            active={showWorkbench} entryMode={!showWorkbench ? undefined : pathname === '/studio' || pathname === '/admin' ? 'studio' : 'business'}
+            initialAppId={workspace || undefined} onWorkspace={switchWorkspace} showAssistant={showWorkbench && assistantTarget === workspace}
+            initialDocType={workbenchQuery?.get('doctype') || undefined}
+            initialRecordId={workbenchQuery?.get('record') || undefined}
             onOpenMarket={() => navigate(isAdmin ? '/marketplace' : '/catalog')}
             onOpenApps={() => navigate('/apps')} onOpenAccount={() => navigate('/account')} />
-        </div>;
-      })}
-    </AssistantSession>}
+        </div>
+      </AssistantSession>}
     {!showWorkbench && <div className="ovf-entry">
       <a href="#ovf-entry-main" className="ovf-entry-skip">Chuyển đến nội dung</a>
       <PublicHeader brandName={brandName} pathname={pathname} />

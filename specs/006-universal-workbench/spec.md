@@ -10,6 +10,14 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 - One module/metadata registry stores the loaded `AppManifest` and `RegisteredDocType` catalog fetched from `/api/apps` and `/api/doctypes`.
 - One command registry owns all executable workbench actions (focus Overview, open any registered DocType panel, toggle command palette, reset layout). Navigation items and the command palette dispatch through the same command registry.
 
+## Business workspaces
+
+- The shell owns the shared navigation rail and Dockview host. Each installed application can declare independent business workspaces with its own panels, document types, initial split positions, toolbar, navigation and state provider.
+- Only trusted application bundles register components. Server metadata identifies documents and available applications.
+- Each visited workspace keeps its Dockview instance and draft state for the current signed-in session. Switching applications or business areas restores the active tab and split layout. Changing tenant or account discards the mounted workspaces.
+- A document opens as a tab in its owning workspace. Rail actions, the command palette and assistant use the same registered destinations.
+- Layout persistence is scoped by tenant, user, application and workspace. Draft values stay in memory and are excluded from layout storage.
+
 ## Panel and tab invariants
 
 - Panel IDs are deterministic: `overview` for the workbench overview and `doctype:<app>:<name>` for DocType panels.

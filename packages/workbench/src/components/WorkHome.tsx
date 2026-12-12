@@ -195,6 +195,10 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
 
 const HomeContext = createContext<ReturnType<typeof useHome> | null>(null);
 export const useWorkHome = () => useContext(HomeContext)!;
+export function SurfaceVisibility({ visible, children }: React.PropsWithChildren<{ visible: boolean }>) {
+  const home = useWorkHome();
+  return <HomeContext.Provider value={{ ...home, active: home.active && visible }}>{children}</HomeContext.Provider>;
+}
 export function HomeProvider({ children, chooseLayout, enabled, dock, user, active, reset }: React.PropsWithChildren<{
   chooseLayout: React.Ref<((layout: "home" | "work") => void)>;
   enabled: boolean; dock: DockviewApi | null; user: string; active: boolean; reset: number;

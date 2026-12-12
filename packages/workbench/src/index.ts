@@ -25,3 +25,6 @@ export {
   type WorkbenchCommand,
 } from './registries';
 export * from './types';
+
+export type { BusinessWorkspace, WorkspacePanel } from './WorkspaceDock';
+export { panelKey } from './registries';

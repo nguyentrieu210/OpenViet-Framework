@@ -10,6 +10,9 @@ import type {
 
 export interface WorkbenchContextValue {
   workspaceApp?: string;
+  workspace?: import('./WorkspaceDock').BusinessWorkspace;
+  workspaces?: readonly import('./WorkspaceDock').BusinessWorkspace[];
+  workspaceActive?: boolean;
   organizationName?: string;
   displayName?: string;
   metadata: MetadataRegistry;

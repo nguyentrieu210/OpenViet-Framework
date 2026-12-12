@@ -774,7 +774,7 @@ test("AI navigation switches by intent, uses ready tenant services and keeps a s
   await send("mo so cai");
   await expect(ledger).toHaveCount(1);
   await button("OpenViet AI").click();
-  await expect(page.locator(".ovf-entry-workbench-host:not([hidden]) .dv-tab").filter({ hasText: "OpenViet AI" })).toHaveCount(1);
+  await expect(page.locator(".ovf-surface:not([hidden]) .dv-tab").filter({ hasText: "OpenViet AI" })).toHaveCount(1);
   await send("mở ERP hoặc GIS");
   await expect(page.getByText("Bạn muốn mở mục nào?")).toBeVisible();
   await send("xóa hóa đơn ERP");
@@ -868,4 +868,54 @@ test("AI navigation opens one shared Cloud tab and supports scoped search, previ
   await page.getByRole("button", { name: /HT-01/ }).click();
   await page.getByLabel("Chọn tệp tải lên").setInputFiles({ name: "Đề nghị.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
   await expect(page.getByRole("button", { name: /^Đề nghị\.txt/ })).toBeVisible();
+});
+
+test("Business workspaces share one shell and retain separate drafts during app and scope changes", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await installIdentityFixture(page);
+  const respond = json => route => route.fulfill({ json });
+  const docs = ["Ledger", "Personnel"].map((name, i) => ({
+    app: "erp_core", name, label: i ? "Hồ sơ nhân viên" : "Sổ cái", version: 1,
+    fields: [{ name: "title", label: "Tiêu đề", field_type: "text", in_list_view: true }],
+  }));
+  await page.route("**/api/apps", respond([{ id: "erp_core", label: "OpenViet ERP", version: 1, dependencies: [], doctypes: docs }]));
+  await page.route("**/api/doctypes", respond(docs));
+  for (const doc of docs) {
+    await page.route("**/api/doctypes/erp_core/" + doc.name, respond(doc));
+    await page.route("**/api/docs/erp_core/" + doc.name + "**", respond({ total: 0, items: [], offset: 0, limit: 20 }));
+  }
+  for (const path of ["custom-doctypes", "permissions**", "saved-views**", "marketplace/service-apps", "notifications**"]) {
+    await page.route("**/api/" + path, respond([]));
+  }
+  await page.route("**/api/form-layouts/**", respond({ fields: {} }));
+  await page.route("**/api/events", route => route.fulfill({ status: 204 }));
+  await startLogin(page, "/app");
+  const button = name => page.getByRole("button", { name, exact: true });
+  const dock = page.locator(".ovf-surface:visible");
+  const field = dock.locator('input[name="title"]:visible');
+  const nav = label => page.locator("#workbench-nav").getByRole("button", { name: label, exact: true });
+  await button("Mở OpenViet ERP").click();
+  await nav("Sổ cái").click();
+  await expect(dock).toHaveAttribute("data-workspace", "doctype:erp_core:Ledger");
+  await button("+ Tạo mới").first().click();
+  await field.fill("Nháp kế toán");
+  await nav("Hồ sơ nhân viên").click();
+  await expect(dock).toHaveAttribute("data-workspace", "doctype:erp_core:Personnel");
+  await expect(dock.getByRole("tab", { name: "Sổ cái" })).toHaveCount(0);
+  await button("+ Tạo mới").first().click();
+  await field.fill("Nháp nhân sự");
+  await button("Về Framework").click();
+  await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
+  await button("Mở OpenViet ERP").click();
+  await expect(field).toHaveValue("Nháp nhân sự");
+  await nav("Sổ cái").click();
+  await expect(field).toHaveValue("Nháp kế toán");
+  await expect(page.locator(".ovf-workbench")).toHaveCount(1);
+  await expect(page.locator(".wb-activity")).toHaveCount(1);
+  await expect(page.locator("#workbench-main")).toHaveCount(1);
+  await expect(dock).toHaveCount(1);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  expect(errors).toEqual([]);
 });

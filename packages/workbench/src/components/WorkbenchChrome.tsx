@@ -1,4 +1,6 @@
 import { serviceApps, serviceOrigin, type Runtime } from '../ServiceApps';
+import type { BusinessWorkspace } from '../WorkspaceDock';
+import { useWorkbench } from '../WorkbenchContext';
 import { useWorkHome } from './WorkHome';
 import { ProductMark } from './ProductMark';
 import React, { useEffect, useRef, useState } from 'react';
@@ -11,7 +13,7 @@ import {
 import { DockviewDefaultTab, type IDockviewPanelHeaderProps } from 'dockview-react';
 import type { WorkbenchModuleExtension } from '../WorkbenchApp';
 import type { CommandRegistry } from '../registries';
-import { panelIdForDocType } from '../registries';
+import { panelKey, panelIdForDocType } from '../registries';
 import type { AppManifest, RegisteredDocType } from '../types';
 import {
   clampSidebarWidth, SIDEBAR_MIN, SIDEBAR_MAX,
@@ -163,6 +165,8 @@ interface NavigationProps {
   commands: CommandRegistry;
 
   extensions: WorkbenchModuleExtension[];
+  workspaces: readonly BusinessWorkspace[];
+  currentWorkspace?: BusinessWorkspace;
   services: Runtime[];
   filteredApps: { app: AppManifest; docs: RegisteredDocType[] }[];
   sidebarQuery: string;
@@ -174,9 +178,11 @@ interface NavigationProps {
 export function WorkbenchNavigation({
   mode, canUseStudio, preferences, onModeChange, onToggleSidebar, onSidebarWidth,
   mobileNavOpen, onCloseMobile, activePanelId, commands, services, extensions,
-  filteredApps, sidebarQuery, onSidebarQuery, loading, bootError,
+  workspaces, currentWorkspace, filteredApps, sidebarQuery, onSidebarQuery, loading, bootError,
 }: NavigationProps) {
   const { enabled, choose, unread, layout } = useWorkHome();
+  const Navigation = currentWorkspace?.navigation;
+  const { workspaceApp } = useWorkbench();
   const installed = commands.list().filter(command => command.id.startsWith('app:'));
   const inApp = commands.list().some(command => command.id === 'nav:framework');
   const utilities = commands.list().some(command => command.id === 'nav:assistant') && <div className="wh-utilities" role="group" aria-label="Tiện ích">
@@ -236,11 +242,12 @@ export function WorkbenchNavigation({
           <div className="ovf-installed" role="group" aria-label="Ứng dụng đã cài">
             {installed.map(item => {
               const gis = /gis/i.test(item.title), erp = /erp/i.test(item.title);
-              const Glyph = gis ? IconCompass : erp ? IconBook : IconApps;
+              const short = item.title.match(/\(([A-Z]{2,5})\)/)?.[1];
+              const Glyph = gis ? IconCompass : erp ? IconBook : short === 'HRM' ? IconUserGroup : IconApps;
               return <button type="button" key={item.id} className={gis ? 'is-gis' : erp ? 'is-erp' : ''}
-                title={item.title} aria-label={'Mở ' + item.title} aria-pressed={inApp && filteredApps.some(row => 'app:' + row.app.id === item.id)}
+                title={item.title} aria-label={'Mở ' + item.title} aria-pressed={'app:' + workspaceApp === item.id}
                 onClick={() => commands.execute(item.id)}>
-                <Glyph /><span>{gis ? 'GIS' : erp ? 'ERP' : item.title.replace(/^OpenViet */i,'')}</span>
+                <Glyph /><span>{gis ? 'GIS' : erp ? 'ERP' : short || item.title.replace(/^OpenViet */i,'')}</span>
               </button>;
             })}
             {services.filter(row => row.enabled && !serviceOrigin(row)).map(row => {
@@ -299,6 +306,20 @@ export function WorkbenchNavigation({
 
             </> : items.map((item) => navButton(item.id, item.command, item.label, item.icon))}
           </div>
+          {workspaces.length > 0 && mode === 'business' && <div className="nav-section ovf-business-list">
+            <div className="caption">Nghiệp vụ</div>
+            {workspaces.filter(item => !sidebarQuery || (item.title + ' ' + item.keywords?.join(' ')).toLowerCase().includes(sidebarQuery.trim().toLowerCase())).map(item => <button key={item.id} type="button" className={'nav-btn' + (item === currentWorkspace ? ' is-active' : '')}
+              aria-current={item === currentWorkspace ? 'page' : undefined} onClick={() => commands.execute('workspace:' + item.id)}>
+              {React.createElement(item.icon ?? IconApps, { className: "wb-nav-icon" })}<span className="nav-btn-label">{item.title}</span>
+            </button>)}
+          </div>}
+          {currentWorkspace && (Navigation ? <Navigation /> : !!currentWorkspace.panels?.length && <div className="nav-section">
+            <div className="caption">{currentWorkspace.title}</div>
+            {currentWorkspace.panels?.map(panel => {
+              const id = panelKey(currentWorkspace.id, panel.id);
+              return navButton(id, id, panel.title, IconFile);
+            })}
+          </div>)}
           {extensions.length > 0 && (
             <div className="nav-section">
               <div className="caption">Phân hệ</div>
@@ -332,7 +353,7 @@ export function WorkbenchNavigation({
             );
           })}
           {enabled && canUseStudio && navButton('platform-admin', 'workbench:platform-admin', 'Quản lý ứng dụng', IconSettings)}
-          {!loading && sidebarQuery.trim() && filteredApps.length === 0 && (
+          {!loading && !workspaces.length && sidebarQuery.trim() && filteredApps.length === 0 && (
             <div className="sidebar-status">Không tìm thấy phân hệ phù hợp.</div>
           )}
         </div>
