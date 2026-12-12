@@ -87,6 +87,7 @@ function CatalogCards({ items, status, appAvailability, onInstall, onPreview, pr
     const entitled = !app.requires_subscription || Boolean(entitlement && ["active", "trialing"].includes(entitlement.status) && new Date(entitlement.expires_at).getTime() > Date.now());
     const current = installed?.installed_version === String(app.version) && installed.settings.marketplace_digest === app.digest;
     const availability = appAvailability?.find((candidate) => candidate.app_id === app.app_id);
+    const active = Boolean(availability?.enabled && availability.installed_version === installed?.installed_version);
     const consent = accepted[app.app_id] || [];
     const matchingPreview = preview?.report.app_id === app.app_id &&
       preview.report.target_digest === app.digest &&
@@ -95,11 +96,15 @@ function CatalogCards({ items, status, appAvailability, onInstall, onPreview, pr
     return <article className="ovf-entry-app-card ovf-package-card" key={app.app_id}><p className="ovf-entry-eyebrow">GÓI ĐÃ XÁC MINH CHỮ KÝ</p><h2>{app.title}</h2><p>{app.description}</p><dl><div><dt>Nhà phát hành</dt><dd>{app.publisher_id}</dd></div><div><dt>Phiên bản</dt><dd>{app.version} · {app.doctype_count} loại dữ liệu</dd></div><div><dt>Giấy phép</dt><dd>{app.license}</dd></div><div><dt>Gói sử dụng</dt><dd>{app.requires_subscription ? "Đăng ký qua nhà cung cấp thanh toán" : "Không yêu cầu thuê bao"}</dd></div></dl>
       <details><summary>Định danh và phiên bản phân phối</summary><p className="ovf-package-digest">SHA-256: {app.digest}</p><p>Phụ thuộc: {app.dependencies.join(", ") || "Không có"}</p>{app.versions.map(version => <a key={version} className="ovf-package-download" href={"/api/marketplace/packages/" + encodeURIComponent(app.app_id) + "/" + version}>Tải gói đã ký v{version}</a>)}</details>
       <fieldset><legend>Quyền ứng dụng yêu cầu</legend>{app.capabilities.map(capability => <label className="ovf-site-check" key={capability}>{onInstall && <input type="checkbox" checked={consent.includes(capability)} onChange={event => setAccepted(old => ({ ...old, [app.app_id]: event.target.checked ? [...consent, capability] : consent.filter(value => value !== capability) }))} />}{CAPABILITIES[capability] || capability}</label>)}</fieldset>
-      {status && <p>{installed ? "Đã cài v" + installed.installed_version + (availability?.enabled && availability.installed_version === installed.installed_version ? " · Đang bật" : " · Chưa khả dụng") : "Chưa cài cho doanh nghiệp"}{installed && !current && " · Có phiên bản mới cần duyệt"}</p>}
+      {status && <p>{installed ? "Đã cài v" + installed.installed_version + (active ? " · Đang bật" : " · Chưa khả dụng") : "Chưa cài cho doanh nghiệp"}{installed && !current && " · Có phiên bản mới cần duyệt"}</p>}
       {entitlement && <p>Thuê bao: {entitlement.status} · đến {new Date(entitlement.expires_at).toLocaleString("vi-VN")}</p>}
       {onInstall ? <div className="ovf-site-actions">
         {onPreview && <button disabled={Boolean(busy)} onClick={() => onPreview(app, consent)}>Kiểm tra điều kiện cài đặt</button>}
-        <button className="ovf-entry-button" disabled={Boolean(busy) || !entitled || app.capabilities.some(cap => !consent.includes(cap))} onClick={() => onInstall(app, consent)}>{busy === app.app_id ? "Đang xử lý…" : installed ? current ? "Bật ứng dụng" : "Cập nhật phiên bản" : "Cài ứng dụng"}</button>
+        {(!current || !active) && <button className="ovf-entry-button"
+          disabled={Boolean(busy) || !entitled || app.capabilities.some(cap => !consent.includes(cap)) || Boolean(matchingPreview && !preview?.report.ready)}
+          onClick={() => onInstall(app, consent)}>
+          {busy === app.app_id ? "Đang xử lý…" : installed ? current ? "Bật ứng dụng" : "Cập nhật phiên bản" : "Cài ứng dụng"}
+        </button>}
         {installed?.enabled && <button disabled={Boolean(busy)} onClick={() => onDisable?.(app.app_id)}>Tắt ứng dụng</button>}
         {app.requires_subscription && !entitled && <button disabled={Boolean(busy) || !status?.billing_configured} onClick={() => onCheckout?.(app.app_id)}>Xem giá và đăng ký</button>}
         {entitlement && <button disabled={Boolean(busy) || !status?.billing_configured} onClick={() => onPortal?.(app.app_id)}>Quản lý thuê bao</button>}
@@ -127,7 +132,7 @@ export function MarketplaceExperience() {
     setPreview(undefined);
     return () => previewRequest.current?.abort();
   }, [identity.token]);
-  const refresh = () => { setPreview(undefined); status.refresh(); native.refresh(); };
+  const refresh = () => { setPreview(undefined); catalog.refresh(); status.refresh(); native.refresh(); };
   async function perform(app: string, action: () => Promise<unknown>, text: string) {
     setBusy(app); setError(""); setNotice("");
     try { await action(); refresh(); setNotice(text); } catch (error) { setError(String(error)); } finally { setBusy(""); }

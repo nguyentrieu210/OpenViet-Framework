@@ -166,6 +166,8 @@ test.describe("Published CMS, configured views and signed applications", () => {
     await expect(page.locator(".ovf-site-success")).toContainText("Đã cài phiên bản");
     const tenantApps = await api(request, "GET", "/api/apps");
     expect(tenantApps.find(candidate => candidate.id === appId)?.version).toBe(app.version);
+    await expect(card.getByText(/Đã cài .*Đang bật/)).toBeVisible();
+    await expect(card.getByRole("button", { name: /^(Cài ứng dụng|Bật ứng dụng|Cập nhật phiên bản)$/ })).toHaveCount(0);
     const record = await api(request, "POST", "/api/docs/" + appId + "/Note", { data: { title: "Signed package data " + suffix } });
     await card.getByRole("button", { name: "Tắt ứng dụng", exact: true }).click();
     await expect(page.locator(".ovf-site-success")).toContainText("Đã tắt ứng dụng");

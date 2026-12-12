@@ -31,6 +31,8 @@ Each supported signed release has its own validation plugin runtime selected fro
 
 Tenant administrators can preview installation for an exact reviewed release without modifying tenant state. Preview and installation share the installed-release verification, accepted capability, entitlement and dependency checks. Direct and transitive dependencies are checked against authoritative tenant installation state and the registered runtime. Disabling a signed installation retains its installed version and digest.
 
+Operators can preflight a proposed package directory and publisher trust file using the same signature, registration and supported Wasm checks as server startup. This reports the verified identity and digest of each release and whether its runtime schema is supported. Preflight does not open an HTTP listener, connect to a database or activate an installation.
+
 ## Optional commerce
 
 Checkout prices, payment endpoints and return URLs are server configuration. Browser redirects never grant application access. Signed raw-body subscription webhooks update a tenant-scoped entitlement transactionally with an immutable replay identity. Duplicate, older or conflicting events cannot revive revoked access. A new verified subscription can restore access to preserved data.
