@@ -159,10 +159,10 @@ test.describe("Enterprise workbench shell", () => {
     await page.locator('input[name="category_name"]').fill("Grid QA Category");
     await page.getByRole("button", { name: "Lưu bản nháp" }).click();
     await expect(page.getByText("Đã tạo chứng từ mới")).toBeVisible();
-    await page
-      .getByText(/Danh sách \(\d+\)/)
-      .first()
-      .click();
+    // Saving invalidates the hidden list. The count becomes authoritative on activation.
+    const listTab = page.getByRole("tab", { name: /^Danh sách/ }).first();
+    await listTab.click();
+    await expect(listTab).toHaveText(/Danh sách \(\d+\)/);
     await expect(
       page.getByRole("cell", { name: GRID_CODE, exact: true }),
     ).toBeVisible();
