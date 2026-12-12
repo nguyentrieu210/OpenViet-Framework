@@ -357,14 +357,14 @@
 .ovf-launcher .ovf-entry-app-section > h2 { font-size: 18px; margin-bottom: 8px; }
 .ovf-launcher .ovf-entry-app-section > p { font-size: 13px; color: var(--entry-muted); }
 .ovf-launcher .ovf-entry-section-heading { margin-bottom: 14px; }
-.ovf-launcher .ovf-entry-app-grid:has([data-ovf-service]) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr)); }
+.ovf-entry .ovf-entry-app-grid:has([data-ovf-service]) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr)); }
 .ovf-launcher[data-display="grid"] [data-ovf-service] {
   display: grid; align-items: center; min-height: 0; grid-template-columns: auto minmax(0,1fr); gap: 4px 16px;
 }
 .ovf-launcher[data-display="grid"] [data-ovf-service] > * { grid-column: 2; margin: 0; }
 .ovf-launcher[data-display="grid"] [data-ovf-service] > .ovf-entry-app-icon { grid-column: 1; grid-row: 1 / span 2; }
 .ovf-launcher[data-display="grid"] [data-ovf-service] > .ovf-site-actions { margin-top: 8px; }
-.ovf-launcher .ovf-entry-app-section:has([data-ovf-service]) .ovf-entry-button { min-height: 38px; padding: 8px 16px; }
+.ovf-entry [data-ovf-service] .ovf-entry-button { min-height: 38px; padding: 8px 16px; }
 .ovf-launcher-tools { display: flex; gap: 10px; max-width: 100%; align-items: center; }
 .ovf-launcher-tools .ovf-entry-search { min-width: 0; color: var(--entry-muted); }
 .ovf-display-options { display: flex; flex: none; padding: 2px; border: 1px solid var(--entry-line); border-radius: 8px; background: white; }
@@ -372,9 +372,9 @@
 .ovf-display-options button:is(:hover,[aria-pressed=true]) { color: var(--entry-accent); background: var(--entry-soft); }
 .ovf-launcher .ovf-entry-app-card { min-width: 0; overflow-wrap: anywhere; }
 .ovf-launcher .ovf-entry-app-card:hover { border-color: var(--entry-accent); }
-.ovf-launcher [data-ovf-service] .ovf-entry-app-icon { font: 700 15px/1 system-ui; width: 52px; color: var(--entry-accent); background: var(--entry-soft); }
-.ovf-launcher [data-ovf-service="openviet_gis"] .ovf-entry-app-icon { background: #ddf6f5; color: #07645f; }
-.ovf-launcher [data-ovf-service] .ovf-site-actions { gap: 8px; flex-wrap: wrap; }
+.ovf-entry [data-ovf-service] .ovf-entry-app-icon { font: 700 15px/1 system-ui; width: 52px; color: var(--entry-accent); background: var(--entry-soft); }
+.ovf-entry [data-ovf-service="openviet_gis"] .ovf-entry-app-icon { background: #ddf6f5; color: #07645f; }
+.ovf-entry [data-ovf-service] .ovf-site-actions { gap: 8px; flex-wrap: wrap; }
 .ovf-launcher[data-display="list"] .ovf-entry-app-section .ovf-entry-app-grid { grid-template-columns: minmax(0,1fr); gap: 8px; }
 .ovf-launcher[data-display="list"] .ovf-entry-app-section .ovf-entry-app-card {
   display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center;
@@ -391,4 +391,36 @@
   .ovf-launcher .ovf-entry-section-heading { flex-wrap: wrap; gap: 12px; }
   .ovf-launcher-tools { width: 100%; }
   .ovf-launcher-tools .ovf-entry-search { flex: 1; }
+}
+
+/* The dock can be narrower than the viewport, even on a desktop. */
+.ovf-workbench .panel-body {
+  height: 100%; overflow: auto; padding: 16px 20px; container-type: inline-size;
+  color: var(--text-primary); background: var(--surface-card);
+}
+.ovf-workbench .panel-body > .panel-header > div:first-child { flex: 1 1 350px; min-width: 0; }
+.ovf-workbench .panel-body > .panel-header h2 { font-size: 18px; margin: 0 0 6px; }
+.ovf-workbench .panel-body > .panel-header p { margin: 0; line-height: 1.6; color: var(--text-muted); }
+.ovf-workbench .panel-body .ovf-entry {
+  --entry-ink: var(--text-primary); --entry-muted: var(--text-muted);
+  --entry-page: var(--surface-card); --entry-line: var(--border-subtle);
+  min-width: 0; color-scheme: inherit; font-size: 13px;
+}
+.ovf-entry .ovf-entry-app-section:has([data-ovf-service]) > .ovf-entry-section-heading {
+  flex-wrap: wrap; gap: 10px; margin-bottom: 10px; align-items: center;
+}
+.ovf-entry .ovf-entry-app-section:has([data-ovf-service]) > p { color: var(--entry-muted); margin-bottom: 14px; }
+.ovf-entry .ovf-entry-app-section:has([data-ovf-service]) button:not(.ovf-entry-button) {
+  border: 1px solid var(--entry-line); padding: 7px 12px; border-radius: 6px;
+  color: var(--entry-ink); background: var(--entry-page); font-size: 13px;
+}
+.ovf-entry .ovf-entry-app-section:has([data-ovf-service]) button:not(.ovf-entry-button):hover { border-color: currentColor; }
+.ovf-entry [data-ovf-service] { min-width: 0; overflow-wrap: anywhere; }
+.ovf-workbench .panel-body [data-ovf-service] { background: var(--surface-raised); }
+.ovf-entry [data-ovf-service] summary { cursor: pointer; font-size: 13px; padding: 6px 0; }
+.ovf-entry [data-ovf-service] details { max-width: 100%; }
+.ovf-entry [data-ovf-service] .ovf-package-digest { overflow-wrap: anywhere; }
+@container (max-width: 520px) {
+  .ovf-workbench .panel-body [data-ovf-service] { padding: 16px; }
+  .ovf-workbench .panel-body [data-ovf-service] button { min-height: 44px; }
 }
