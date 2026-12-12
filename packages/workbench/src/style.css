@@ -1,71 +1,7 @@
 @import './assistant.css';
 @import './cloud.css';
 @import './work-home.css';
-:root {
-  --brand-navy: #173249;
-  --brand-navy-dark: #102a40;
-  --brand-accent: #1257ca;
-  --surface-page: #f4f6f9;
-  --surface-sidebar: #f6f8fb;
-  --surface-card: #ffffff;
-  --surface-raised: #f8fafc;
-  --surface-hover: #edf2f7;
-  --surface-selected: #e5effc;
-  --border-subtle: #dde4ec;
-  --border-control: #b6c3d1;
-  --text-primary: #1b2b3b;
-  --text-muted: #63758a;
-  --danger: #bd2424;
-  --danger-bg: #fff5f5;
-}
-
-.ovf-workbench {
-  --wb-header: #102b3b;
-  --wb-header-text: #f4f7fa;
-  --wb-header-muted: #bdcddd;
-  --wb-rail: #edf1f6;
-  --wb-tabbar: #edf1f6;
-  --wb-active: #175fb8;
-  --wb-row-height: 32px;
-  --wb-radius: 5px;
-  color: var(--text-primary);
-  color-scheme: light;
-  font-size: 13px;
-}
-
-.ovf-workbench[data-theme='light'] {
-  --wb-header: #ffffff;
-  --wb-header-text: #233449;
-  --wb-header-muted: #66788c;
-  --wb-rail: #f6f8fa;
-  --wb-tabbar: #f2f4f7;
-  --surface-sidebar: #fafbfc;
-}
-
-.ovf-workbench[data-theme='dark'] {
-  color-scheme: dark;
-  --brand-navy: #dce8f6;
-  --brand-navy-dark: #0c1724;
-  --brand-accent: #70aaff;
-  --surface-page: #111c29;
-  --surface-sidebar: #172332;
-  --surface-card: #1c2938;
-  --surface-raised: #223244;
-  --surface-hover: #293c51;
-  --surface-selected: #254468;
-  --border-subtle: #35465a;
-  --border-control: #52657b;
-  --text-primary: #e0e9f3;
-  --text-muted: #a7b8cb;
-  --danger: #ff9b9b;
-  --danger-bg: #3d232d;
-  --wb-header: #0f1c2a;
-  --wb-header-text: #edf4fc;
-  --wb-header-muted: #a7b8cb;
-  --wb-rail: #111e2c;
-  --wb-tabbar: #152332;
-  --wb-active: #8ab8ff;
-}
+@import './brand/theme.css';
 
 .ovf-workbench {
   --color-text-1: var(--text-primary);
@@ -93,7 +29,7 @@ body,
 #root {
   margin: 0;
   height: 100%;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family: var(--ov-font);
   color: var(--text-primary);
   background: var(--surface-page);
 }

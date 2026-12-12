@@ -1,0 +1,70 @@
+:root {
+  --ov-font: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --ov-blue: #155ad7;
+  --ov-blue-hover: #1048ab;
+  --ov-teal: #087e83;
+  --ov-ink: #102b3b;
+  --brand-navy: #173249;
+  --brand-navy-dark: #102a40;
+  --brand-accent: var(--ov-blue);
+  --surface-page: #f4f6f9;
+  --surface-sidebar: #f6f8fb;
+  --surface-card: #ffffff;
+  --surface-raised: #f8fafc;
+  --surface-hover: #edf2f7;
+  --surface-selected: #e5effc;
+  --border-subtle: #dde4ec;
+  --border-control: #b6c3d1;
+  --text-primary: #1b2b3b;
+  --text-muted: #526781;
+  --danger: #bd2424;
+  --danger-bg: #fff5f5;
+}
+
+.ovf-workbench {
+  --wb-header: var(--ov-ink);
+  --wb-header-text: #f4f7fa;
+  --wb-header-muted: #bdcddd;
+  --wb-rail: #edf1f6;
+  --wb-tabbar: #edf1f6;
+  --wb-active: var(--ov-blue);
+  --wb-row-height: 32px;
+  --wb-radius: 5px;
+  color: var(--text-primary);
+  color-scheme: light;
+  font-size: 13px;
+}
+
+.ovf-workbench[data-theme='light'] {
+  --wb-header: #ffffff;
+  --wb-header-text: #233449;
+  --wb-header-muted: #66788c;
+  --wb-rail: #f6f8fa;
+  --wb-tabbar: #f2f4f7;
+  --surface-sidebar: #fafbfc;
+}
+
+.ovf-workbench[data-theme='dark'] {
+  color-scheme: dark;
+  --brand-navy: #dce8f6;
+  --brand-navy-dark: #0c1724;
+  --brand-accent: #70aaff;
+  --surface-page: #111c29;
+  --surface-sidebar: #172332;
+  --surface-card: #1c2938;
+  --surface-raised: #223244;
+  --surface-hover: #293c51;
+  --surface-selected: #254468;
+  --border-subtle: #35465a;
+  --border-control: #52657b;
+  --text-primary: #e0e9f3;
+  --text-muted: #a7b8cb;
+  --danger: #ff9b9b;
+  --danger-bg: #3d232d;
+  --wb-header: #0f1c2a;
+  --wb-header-text: #edf4fc;
+  --wb-header-muted: #a7b8cb;
+  --wb-rail: #111e2c;
+  --wb-tabbar: #152332;
+  --wb-active: #8ab8ff;
+}

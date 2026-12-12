@@ -2,6 +2,7 @@
 /node_modules/
 **/node_modules/
 **/dist/
+/apps/web/dist-erp/
 .env
 .env.*
 !.env.example

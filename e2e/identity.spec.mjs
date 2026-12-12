@@ -513,7 +513,14 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
     const app = page.getByRole("link", { name: "Mở Ứng dụng mẫu" });
     await expect(app).toBeVisible();
     await page.getByRole("button", { name: "Dạng danh sách" }).click();
-    await page.getByLabel("Tìm ứng dụng").fill("ung dung");
+    await expect(app).toHaveAttribute("href", "/app?app=demo");
+    await expect(page.locator(".ov-directory")).toHaveAttribute("data-list", "true");
+    const search = page.getByLabel("Tìm ứng dụng");
+    await search.fill("khong khop");
+    await expect(app).toHaveCount(0);
+    await search.press("Escape");
+    await expect(search).toHaveValue("");
+    await search.fill("ung dung");
     await expect(app).toBeVisible();
     await page.setViewportSize({ width: 360, height: 780 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

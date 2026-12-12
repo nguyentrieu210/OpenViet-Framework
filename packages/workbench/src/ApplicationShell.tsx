@@ -1,9 +1,11 @@
+import { Landscape } from './brand/Landscape';
+import { AppTile, DirectoryTools } from './components/AppDirectory';
 import { ProductMark } from './components/ProductMark';
 import { EcosystemWorkItems } from './EcosystemWorkItems';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ServiceApps } from './ServiceApps';
 import {
-  IconApps, IconList, IconHome, IconUser, IconSafe, IconCode, IconRight, IconSearch,
+  IconApps, IconHome, IconUser, IconSafe, IconCode, IconRight,
   IconRefresh, IconNotification, IconArrowRight, IconArrowLeft,
 } from '@arco-design/web-react/icon';
 import { AssistantSession } from './components/AssistantPanel';
@@ -103,7 +105,7 @@ function PublicHeader({ brandName, pathname }: { brandName: string; pathname: st
   </header>;
 }
 
-function Landing({ brandName }: { brandName: string }) {
+function Landing() {
   const { status } = useIdentity();
   const next = status === 'authenticated' ? '/app' : status === 'pending' ? '/setup' : '/login';
   return <div className="ovf-entry-landing">
@@ -121,25 +123,7 @@ function Landing({ brandName }: { brandName: string }) {
         </div>
         <p className="ovf-entry-caption"><IconSafe aria-hidden="true" /> Tài khoản chung, quyền truy cập theo tổ chức.</p>
       </div>
-      <div className="ovf-entry-illustration" role="img" aria-label="Minh họa không gian ứng dụng OpenViet">
-        <div className="ovf-entry-preview-top"><span className="ovf-entry-mark"><ProductMark /></span><strong>{brandName}</strong><span className="ovf-entry-preview-user"><IconUser /></span></div>
-        <div className="ovf-entry-preview-body">
-          <div className="ovf-entry-preview-rail"><IconHome /><IconApps /><IconNotification /></div>
-          <div className="ovf-entry-preview-content">
-            <span className="ovf-entry-preview-kicker">KHÔNG GIAN CỦA BẠN</span>
-            <strong>Công việc bắt đầu từ đây.</strong>
-            <div className="ovf-entry-preview-grid">
-              <div><IconApps /><span>Ứng dụng</span></div>
-              <div><IconNotification /><span>Thông báo</span></div>
-              <div><IconUser /><span>Tài khoản</span></div>
-            </div>
-            <div className="ovf-entry-preview-row"><span /><i /><i /></div>
-            <div className="ovf-entry-preview-row"><span /><i /><i /></div>
-            <div className="ovf-entry-preview-row"><span /><i /><i /></div>
-          </div>
-        </div>
-        <div className="ovf-entry-preview-note"><IconSafe /> Một nơi để bắt đầu, kết nối toàn bộ công việc.</div>
-      </div>
+      <div className="ovf-entry-landscape"><Landscape /></div>
     </section>
     <section className="ovf-entry-principles" aria-label="Cách sử dụng OpenViet">
       <div><span>01</span><h2>Đăng nhập một lần</h2><p>Dùng tài khoản tổ chức để bắt đầu phiên làm việc.</p></div>
@@ -224,6 +208,7 @@ function AuthPage({ pathname, search }: { pathname: string; search: string }) {
 
   return <div className="ovf-entry-auth-layout">
     <aside className="ovf-entry-auth-aside">
+        <Landscape />
       <p className="ovf-entry-eyebrow">CHÀO MỪNG ĐẾN OPENVIET</p>
       <h2>Không gian làm việc<br />của cả tổ chức.</h2>
       <p>Một tài khoản để kết nối với những ứng dụng và công việc bạn được giao.</p>
@@ -337,7 +322,7 @@ function Launcher() {
     return () => controller.abort();
   }, [identity.token, reload]);
   const needle = normalizeSearchText(query);
-  const filtered = identity.principal?.can_access_workbench === false ? [] : apps.map((app, index) => ({ app, index })).filter(({ app }) => normalizeSearchText(app.label + ' ' + app.id).includes(needle));
+  const filtered = identity.principal?.can_access_workbench === false ? [] : apps.filter(app => normalizeSearchText(app.label + ' ' + app.id).includes(needle));
   return <div className="ovf-entry-dashboard ovf-launcher" data-display={listView ? 'list' : 'grid'}>
     <section className="ovf-entry-page-heading">
       <div><p className="ovf-entry-eyebrow">KHÔNG GIAN LÀM VIỆC</p><h1 tabIndex={-1}>Ứng dụng của bạn</h1><p>Chọn ứng dụng để tiếp tục công việc trong tổ chức.</p></div>
@@ -355,21 +340,16 @@ function Launcher() {
     <section className="ovf-entry-app-section" aria-labelledby="ovf-apps-title">
       <div className="ovf-entry-section-heading">
         <div><h2 id="ovf-apps-title">Danh mục ứng dụng</h2><p>Ứng dụng được đăng ký trên hệ thống này.</p></div>
-        <div className="ovf-launcher-tools">
-          <div className="ovf-entry-search"><IconSearch aria-hidden="true" /><input type="search" aria-label="Tìm ứng dụng" placeholder="Tìm ứng dụng…" value={query} onChange={(event) => setQuery(event.target.value)} /></div>
-          <div role="group" aria-label="Cách hiển thị ứng dụng" className="ovf-display-options">
-            <button type="button" title="Dạng lưới" aria-label="Dạng lưới" aria-pressed={!listView} onClick={() => setListView(false)}><IconApps /></button>
-            <button type="button" title="Dạng danh sách" aria-label="Dạng danh sách" aria-pressed={listView} onClick={() => setListView(true)}><IconList /></button>
-          </div>
-        </div>
+        <DirectoryTools query={query} onQuery={setQuery} list={listView} onList={setListView} />
       </div>
       {loading ? <Busy label="Đang tải ứng dụng…" /> : error ? <Notice error><p>{error}</p><button type="button" className="ovf-entry-text-button" onClick={() => setReload((value) => value + 1)}>Thử lại</button></Notice> :
-        filtered.length ? <div className="ovf-entry-app-grid">{filtered.map(({ app, index }) =>
-          <Link key={app.id} href={'/app?app=' + encodeURIComponent(app.id)} className="ovf-entry-app-card" aria-label={'Mở ' + app.label}>
-            <span className={'ovf-entry-app-icon tone-' + index % 4}><IconApps aria-hidden="true" /></span>
-            <h3>{app.label}</h3><p>{app.description || 'Mở danh mục và dữ liệu của ứng dụng.'}</p>
-            <div><span>{app.doctypes.filter((doc) => !doc.is_child).length} danh mục</span><IconArrowRight aria-hidden="true" /></div>
-          </Link>)}</div> :
+        filtered.length ? <div className="ov-directory" data-list={listView}>{filtered.map(app => {
+          const href = '/app?app=' + encodeURIComponent(app.id);
+          return <AppTile key={app.id} id={app.id} href={href} title={app.label}
+            label={'Mở ' + app.label} icon={<IconApps />} onOpen={() => navigate(href)}
+            summary={app.description || 'Mở danh mục và dữ liệu của ứng dụng.'}
+            detail={app.doctypes.filter(doc => !doc.is_child).length + ' danh mục'} />;
+        })}</div> :
           <div className="ovf-entry-empty"><IconApps aria-hidden="true" /><h3>{query ? 'Không có kết quả trong danh mục này' : 'Chưa có ứng dụng'}</h3><p>{query ? 'Thử tìm bằng tên khác hoặc xóa nội dung tìm kiếm.' : 'Quản trị viên cần đăng ký ứng dụng để bắt đầu.'}</p>{query && <button className="ovf-entry-text-button" type="button" onClick={() => setQuery('')}>Xóa tìm kiếm</button>}</div>}
     </section>
     {identity.principal?.can_access_workbench !== false && <ServiceApps key={identity.principal?.tenant_id} token={identity.token} query={needle} />}
@@ -623,7 +603,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   } else if (requestedWorkbench && !canAccessWorkbench) {
     page = <Busy label="Đang mở cổng khách hàng…" />;
   } else if (pathname === '/') {
-    page = <Landing brandName={brandName} />;
+    page = <Landing />;
   } else if (['/login', '/signup', '/forgot-password', '/verify-email'].includes(pathname)) {
     page = <AuthPage pathname={pathname} search={search} />;
   } else if (pathname === '/auth/callback') {

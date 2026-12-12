@@ -116,6 +116,8 @@ jobs:
         run: corepack pnpm typecheck
       - name: Production build
         run: corepack pnpm build
+      - name: ERP frontend profile
+        run: corepack pnpm build:erp
       - name: Validate production Compose stacks and optional Marketplace mounts
         run: node scripts/check-production-compose.mjs
 

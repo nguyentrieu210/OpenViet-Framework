@@ -1,0 +1,34 @@
+.erp-directory {
+  height: 100%;
+  overflow: auto;
+  color: var(--text-primary);
+  background: var(--surface-page);
+  container-type: inline-size;
+}
+.erp-catalog { margin: auto; max-width: 1096px; padding: clamp(14px, 4cqw, 52px); }
+.erp-catalog header {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface-selected) 78%, var(--surface-card));
+  margin-bottom: 22px;
+}
+.erp-catalog header > svg { position: absolute; right: 0; bottom: 0; height: 100%; max-width: 58%; mask-image: linear-gradient(90deg, transparent, black 30%); }
+.erp-catalog header > div { position: relative; width: min(465px, 56%); padding: 28px; }
+.erp-catalog h1 { margin: 0 0 18px; font-size: 27px; letter-spacing: -.6px; line-height: 1.25; }
+.erp-catalog h2 { margin: 26px 0 12px; font-size: 17px; }
+.erp-catalog > button, .erp-catalog section button {
+  cursor: pointer;
+  color: var(--brand-accent);
+  font: inherit;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  padding: 9px 12px;
+  border-radius: 6px;
+  margin: 0 8px 12px 0;
+}
+@container (max-width: 740px) {
+  .erp-catalog header > div { width: 100%; padding: 18px; }
+  .erp-catalog header > svg { height: auto; top: 0; max-width: 38%; mask-image: linear-gradient(90deg, transparent, black 35%); }
+  .erp-catalog h1 { font-size: 21px; margin-bottom: 32px; }
+}
