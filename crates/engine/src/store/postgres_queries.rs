@@ -115,6 +115,8 @@ pub(super) fn predicates(
         }
         builder.push(")");
     }
+    // PostgreSQL 17+ UTF8: a database initialized with LC_CTYPE=C only
+    // lowercases ASCII. Apply Unicode casing to both operands explicitly.
     if let Some(q) = &query.q {
         builder.push(" AND (");
         if query.search_fields.is_empty() {
@@ -127,9 +129,9 @@ pub(super) fn predicates(
             builder.push("strpos(lower(COALESCE(");
             field_expr(builder, field);
             builder
-                .push(", '')), lower(")
+                .push(", '') COLLATE pg_catalog.pg_c_utf8), lower(")
                 .push_bind(q.clone())
-                .push(")) > 0");
+                .push("::text COLLATE pg_catalog.pg_c_utf8)) > 0");
         }
         builder.push(")");
     }
@@ -140,19 +142,17 @@ pub(super) fn predicates(
                 builder.push("strpos(lower(");
                 field_expr(builder, &filter.field);
                 builder
-                    .push("), lower(")
+                    .push(" COLLATE pg_catalog.pg_c_utf8), lower(")
                     .push_bind(filter.values[0].clone())
-                    .push(")) > 0");
+                    .push("::text COLLATE pg_catalog.pg_c_utf8)) > 0");
             }
             FilterOp::StartsWith => {
-                builder.push("left(lower(");
+                builder.push("starts_with(lower(");
                 field_expr(builder, &filter.field);
                 builder
-                    .push("), length(lower(")
+                    .push(" COLLATE pg_catalog.pg_c_utf8), lower(")
                     .push_bind(filter.values[0].clone())
-                    .push("))) = lower(")
-                    .push_bind(filter.values[0].clone())
-                    .push(")");
+                    .push("::text COLLATE pg_catalog.pg_c_utf8))");
             }
             FilterOp::IsNull | FilterOp::IsNotNull => {
                 field_expr(builder, &filter.field);
