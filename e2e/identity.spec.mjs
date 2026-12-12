@@ -831,8 +831,98 @@ test("AI navigation on mobile excludes stopped services and arbitrary links", as
   await expect(page.locator(".dv-tab").filter({ hasText: "Thông báo" })).toBeVisible();
 });
 
+test("Cloud hands a file to GIS and resumes an interrupted WebP publication",async({page,context})=>{
+  test.setTimeout(90000);
+  await installIdentityFixture(page);
+  const origin="https://maps.example.test",store="https://objects.example.test";
+  for(const path of ["custom-doctypes","permissions**","doctypes","cloud/providers"]){
+    await page.route("**/api/"+path,r=>r.fulfill({json:[]}));
+  }
+  await page.route("**/api/cloud/files**",r=>r.fulfill({json:{items:[]}}));
+  await page.route("**/api/marketplace/service-apps",r=>r.fulfill({json:[{
+    app_id:"openviet_gis_server",enabled:true,digest:"gis-qa",status:"ready",origin
+  }]}));
+  const {readFile}=await import("node:fs/promises");
+  const load=name=>readFile(new URL("../deploy/service-apps/"+name,import.meta.url),"utf8");
+  const html=(await load("gis-server.html")).replace("__STORAGE__",store)
+    .replace("__FRAMEWORK__",new URL(BASE_URL).origin).replace("__TENANT__","qa");
+  const script=await load("multipart.mjs");
+  const uploads=[],layers=[],sent=[];
+  let parts;
+  await context.route(origin+"/**",async route=>{
+    const req=route.request(),path=new URL(req.url()).pathname;
+    expect(req.headers().authorization).toBeUndefined();
+    const ok=json=>route.fulfill({json});
+    if(path==="/__ovf/publish")return route.fulfill({contentType:"text/html",body:html,
+      headers:{"content-security-policy":"default-src 'none'; connect-src 'self' "+store+"; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"}});
+    if(path==="/__ovf/multipart.mjs")return route.fulfill({contentType:"text/javascript",body:script});
+    if(path.endsWith("/me"))return ok({id:"alice",display_name:"Alice"});
+    if(path.endsWith("/me/organizations"))return ok([{id:"org",slug:"ovf-qa",name:"QA"}]);
+    if(path.endsWith("/projects"))return ok([{id:"map",name:"Map"}]);
+    if(path.endsWith("/auth/csrf"))return ok({token:"qa"});
+    if(path.endsWith("/cloud-storage/quota"))return ok({uploads_enabled:true,available_bytes:64*1024**3,reserved_bytes:0});
+    if(path.endsWith("/raster/layers"))return ok({items:layers});
+    if(req.method()==="POST")expect(req.headers()["x-openvietgis-csrf"]).toBe("qa");
+    if(path.endsWith("/cloud-uploads")){
+      if(req.method()==="GET")return ok({items:uploads});
+      expect(uploads).toHaveLength(0);
+      const data=req.postDataJSON();parts=data.parts;
+      expect(parts).toHaveLength(2);
+      uploads.push({id:"one",filename:data.filename,part_count:2,total_bytes:17*1024**2,revision:2,state:"uploading",
+        expires_at:new Date(Date.now()+3600000).toISOString(),created_at:new Date().toISOString()});
+      return ok(uploads[0]);
+    }
+    if(path.endsWith("/one"))return ok(uploads[0]);
+    if(path.endsWith("/resume")){expect(req.postDataJSON().parts).toEqual(parts);return ok(uploads[0]);}
+    if(path.endsWith("/presign")){
+      const p=parts[Number(path.split("/").at(-2))-1];
+      return ok({url:store+"/part/"+p.number,method:"PUT",expires_in_seconds:120,
+        headers:{"content-length":String(p.size),"x-amz-checksum-sha256":p.checksum_sha256}});
+    }
+    if(path.endsWith("/complete")){
+      expect(sent).toEqual([1,2,2]);uploads[0].state="committed";return ok(uploads[0]);
+    }
+    if(path.endsWith("/from-cloud-upload")){
+      expect(req.postDataJSON()).toMatchObject({upload_id:"one",render:"rgb"});
+      layers.push({id:"xyz",name:"Field",webp:{format:"pmtiles",tile_format:"webp",tiles:82}});
+      return ok(layers[0]);
+    }
+    return route.abort();
+  });
+  await context.route(store+"/**",async route=>{
+    const req=route.request(),i=Number(req.url().split("/").pop());
+    const headers={"access-control-allow-origin":origin,"access-control-allow-methods":"PUT",
+      "access-control-allow-headers":"x-amz-checksum-sha256,content-type"};
+    if(req.method()==="OPTIONS")return route.fulfill({status:204,headers});
+    expect(req.headers().authorization).toBeUndefined();
+    expect(req.headers().cookie).toBeUndefined();
+    expect(req.headers()["x-amz-checksum-sha256"]).toBe(parts[i-1].checksum_sha256);
+    sent.push(i);
+    return route.fulfill({status:sent.length===2?503:200,headers,body:""});
+  });
+  await startLogin(page,"/app");
+  await page.getByRole("button",{name:"OpenVietCloud",exact:true}).click();
+  const opened=page.waitForEvent("popup");
+  page.once("dialog",dialog=>dialog.accept());
+  await page.getByLabel("Chọn ảnh flycam").setInputFiles({name:"Field.tif",mimeType:"image/tiff",buffer:Buffer.alloc(17*1024**2,5)});
+  const popup=await opened;
+  await expect(popup.locator("#layer")).toHaveValue("Field");
+  await popup.locator("#submit").click();
+  await expect(popup.locator("#status")).toContainText("từ chối phần 2",{timeout:25000});
+  await expect(popup.locator("#sessions")).toContainText("Tiếp tục");
+  await popup.locator("#submit").click();
+  await expect(popup.locator("#sessions")).toContainText("Đã lưu",{timeout:25000});
+  expect(layers).toEqual([]);
+  popup.on("dialog",d=>d.accept(d.type()==="prompt"?"Field":undefined));
+  await popup.locator("#sessions").getByText("Xuất bản",{exact:true}).click();
+  await expect(popup.getByLabel("XYZ Field")).toHaveValue(/\.webp$/);
+  await expect(popup.getByText("TileJSON")).toHaveAttribute("href",/xyz\/tilejson$/);
+  await expect(popup.locator("#layers")).toContainText("82 ô ảnh");
+});
+
 test("AI navigation opens one shared Cloud tab and supports scoped search, preview and upload", async ({ page }) => {
   await installIdentityFixture(page);
+  await page.route("**/api/cloud/providers",route=>route.fulfill({json:[]}));
   for (const path of ["custom-doctypes", "permissions**", "doctypes", "marketplace/service-apps"]) {
     await page.route("**/api/" + path, route => route.fulfill({ json: [] }));
   }

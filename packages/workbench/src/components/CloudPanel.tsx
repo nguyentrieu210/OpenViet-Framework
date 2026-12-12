@@ -81,9 +81,14 @@ function Library({ token }: { token: string }) {
   const [publishError,setPublishError] = useState('');
   const cleanup = React.useRef<() => void>(() => {});
   useEffect(() => () => cleanup.current(), [origin, token]);
-  function publish(file: AttachmentRecord) {
+  const aerial = React.useRef<HTMLInputElement>(null);
+  function publish(file: AttachmentRecord | File) {
     if (!origin) return;
-    if (!window.confirm('Gửi bản sao ' + file.filename + ' đến ' + origin + '? Sau khi xuất bản, người có quyền xem dự án GIS có thể xem lớp này độc lập với quyền trên phiếu.')) return;
+    if (file instanceof File) {
+      if (!/\.tiff?$/i.test(file.name) || !file.size || file.size > 64 * 1024 ** 3)
+        return setPublishError('Chọn GeoTIFF hoặc BigTIFF tối đa 64 GiB.');
+      if (!window.confirm('Mở ' + file.name + ' trong ' + origin + ' để chọn dự án và tải ảnh vào kho GIS?')) return;
+    } else if (!window.confirm('Gửi bản sao ' + file.filename + ' đến ' + origin + '? Sau khi xuất bản, người có quyền xem dự án GIS có thể xem lớp này độc lập với quyền trên phiếu.')) return;
     cleanup.current();
     setPublishError('');
     const popup = window.open(origin + '/__ovf/publish', '_blank');
@@ -100,6 +105,11 @@ function Library({ token }: { token: string }) {
         const headers = { Authorization: 'Bearer ' + token };
         const services = await request<typeof rows>('/api/marketplace/service-apps',token,controller.signal);
         if (!services.some(r => r.app_id === gisServerId && r.digest === server?.digest && serviceOrigin(r) === origin)) throw Error();
+        // File is a browser-backed handle. Never buffer the entire raster.
+        if (file instanceof File) {
+          if (!controller.signal.aborted && !popup.closed) popup.postMessage({type:'ovf:gis-file',file},origin);
+          return;
+        }
         const result = await fetch('/api/attachments/' + encodeURIComponent(file.id) + '/download',
           {headers,signal:controller.signal,redirect:'error',cache:'no-store'});
         if (!result.ok) throw Error();
@@ -156,6 +166,13 @@ function Library({ token }: { token: string }) {
       <div className="ovf-cloud-tools">
         <Input allowClear prefix={<IconSearch />} placeholder="Tìm theo tên tệp" maxLength={200} value={query} onChange={refresh}/>
         <Button icon={<IconRefresh />} aria-label="Làm mới kho tệp" onClick={() => refresh(query)} />
+        {origin && <>
+          <input hidden type="file" accept=".tif,.tiff" ref={aerial} aria-label="Chọn ảnh flycam" onChange={e => {
+            const f=e.target.files?.[0]; e.target.value=''; if (f) publish(f);
+          }} />
+          <Button icon={<IconUpload />} onClick={() => aerial.current?.click()}>Tải ảnh flycam</Button>
+          <Button type="text" onClick={() => window.open(origin,'_blank','noopener,noreferrer')}>Kho ảnh GIS</Button>
+        </>}
         <Button type="primary" icon={<IconUpload />} onClick={() => setUpload(!upload)}>{upload ? 'Đóng' : 'Tải lên'}</Button>
       </div>
       {providerError && <Alert type="warning" content="Chưa tải được danh sách kho. Tệp mới sẽ lưu theo cấu hình máy chủ." />}

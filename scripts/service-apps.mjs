@@ -58,7 +58,7 @@ export async function prepare(site, root) {
       const secrets = webOnly(id) ? {} : Object.fromEntries(["app","db","session","csrf","bootstrap"].map(k => [k,randomBytes(36).toString("hex")]));
       await write(join(root,"private",key+".json"),secrets);
       bindings.push({tenant:tenant.id,app:id,digest:signed.digest,origin:tenant[id].origin});
-      if(id==="openviet_gis"||id===gisServer)setup.push({app:id,frameworkOrigin:site.frameworkOrigin,tenant:tenant.id,name:tenant.name,port:tenant[id].port,setupPort:tenant[id].setupPort,
+      if(id==="openviet_gis"||id===gisServer)setup.push({app:id,frameworkOrigin:site.frameworkOrigin,storageOrigin:tenant[id].multipart?.endpoint,tenant:tenant.id,name:tenant.name,port:tenant[id].port,setupPort:tenant[id].setupPort,
         origin:tenant[id].origin,digest:signed.digest,bootstrap:secrets.bootstrap});
     }
   }
@@ -70,7 +70,7 @@ export async function prepare(site, root) {
     const target=t[id];
     const routes=[];
     if(id==="openviet_gis"||id===gisServer){
-      const paths=id===gisServer?"/__ovf/setup /__ovf/publish /":"/__ovf/setup";
+      const paths=id===gisServer?"/__ovf/setup /__ovf/publish /__ovf/multipart.mjs /":"/__ovf/setup";
       routes.push("    @console path "+paths,"    handle @console {",
         "        reverse_proxy 127.0.0.1:"+target.setupPort,"    }");
     }

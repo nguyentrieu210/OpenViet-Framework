@@ -8,7 +8,7 @@ import {createServer} from "node:http";
 import {writeFile} from "node:fs/promises";
 import {server} from "../deploy/service-apps/gis-setup.mjs";
 import {prepare,load,probe} from "./service-apps.mjs";
-import {validate} from "../deploy/service-apps/compose.mjs";
+import {validate,compose} from "../deploy/service-apps/compose.mjs";
 const issuer="https://id.example.org", id="openviet_gis_server";
 const tenant={id:"11111111-1111-4111-8111-111111111111",name:"Test",
  [id]:{origin:"https://maps.example.org",client:"gis-server",secret:"example-only-placeholder",port:29501,setupPort:29502}};
@@ -69,4 +69,35 @@ test("GIS Server console is bound to one tenant and an active lease",async t=>{
   assert.equal(page.status,200);
   const html=await page.text();
   assert.ok(html.includes(site.frameworkOrigin)&&html.includes(tenant.id)&&!html.includes(tenant[id].secret));
+});
+
+test("multipart is opt-in and exposes only the storage origin to the console",async t=>{
+  const config=structuredClone(site);
+  const target=config.tenants[0][id];
+  const store={endpoint:"https://objects.example.org",region:"asia",bucket:"private-qa",
+    accessKeyId:"test-key",secretAccessKey:"sample-only-test-secret"};
+  target.multipart=store;
+  assert.throws(()=>validate(config));
+  config.environment="production";
+  assert.throws(()=>validate(config));
+  config.environment="qa";
+  validate(config);
+  const cfg=compose(config,config.tenants[0],id,{db:"x",app:"x",bootstrap:"x",session:"x",csrf:"x"},"/tmp");
+  assert.equal(cfg.services.api.environment.OPENVIETGIS_CLOUD_UPLOADS_WRITE_CANDIDATE,"1");
+  assert.equal(cfg.services.api.environment.OPENVIETGIS_ENVIRONMENT,"qa");
+  const tmp=await mkdtemp(join(tmpdir(),"gis-multipart-")),root=join(tmp,"site");
+  t.after(()=>rm(tmp,{recursive:true,force:true}));
+  await prepare(config,root);
+  const setup=await readFile(join(root,"setup/sites.json"),"utf8");
+  assert.ok(!setup.includes(store.secretAccessKey)&&!setup.includes(store.accessKeyId));
+  const [item]=JSON.parse(setup);
+  const prefix=join(tmp,"lease");
+  await writeFile(prefix,JSON.stringify({digest:item.digest,revision:1,enabled:true,issued_at:Math.floor(Date.now()/1000)}));
+  const port=await listen(t,server({...item,prefix}));
+  const page=await fetch("http://127.0.0.1:"+port+"/");
+  assert.ok(page.headers.get("Content-Security-Policy").includes(store.endpoint));
+  const html=await page.text();
+  assert.ok(html.includes(store.endpoint)&&!html.includes(store.secretAccessKey));
+  const script=await fetch("http://127.0.0.1:"+port+"/__ovf/multipart.mjs");
+  assert.equal(script.headers.get("content-type"),"text/javascript; charset=utf-8");
 });

@@ -18,6 +18,21 @@ function origin(value) {
   const u = new URL(value);
   assert(u.protocol === "https:" && u.origin === value, "Expected an HTTPS origin without path");
 }
+// SPEC 103 permits writes only on an explicitly isolated QA deployment.
+// Never change an existing production binding to enable multipart.
+function validateMultipart(site,id,target) {
+  const store=target.multipart;
+  if (store===undefined) return;
+  assert(site.environment==="qa" && id===gisServer,"Multipart requires a dedicated QA GIS Server");
+  assert(store && typeof store==="object");
+  origin(store.endpoint);
+  assert(store.endpoint!==target.origin && store.endpoint!==site.frameworkOrigin);
+  assert(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(store.bucket||""));
+  assert(/^[a-zA-Z0-9-]+$/.test(store.region||""));
+  for(const value of [store.accessKeyId,store.secretAccessKey]){
+    assert(typeof value==="string" && value.trim().length>0);
+  }
+}
 export function validate(site) {
   const hosts = new Set(), ports = new Set(), ids = new Set();
   assert(site.tenants.length > 0 && site.tenants.length <= 128);
@@ -36,6 +51,7 @@ export function validate(site) {
       const target = t[id];
       if (!target) continue;
       assert(apps.includes(id));
+      validateMultipart(site,id,target);
       if (id === "openviet_gis" || id === gisServer) {
         const setup = target.setupPort;
         assert(Number.isInteger(setup) && setup >= 1024 && setup <= 65535 && !ports.has(setup));
@@ -122,6 +138,20 @@ export function compose(site, tenant, id, secrets, root) {
     OPENVIETGIS_OIDC_PROVIDERS:JSON.stringify({rauthy:{issuer:oidc.issuer,
       display_name:"OpenViet ID", client_id:target.client, client_secret:target.secret}}),
   };
+  validateMultipart(site,id,target);
+  if(target.multipart){
+    const s=target.multipart;
+    Object.assign(environment,{
+      OPENVIETGIS_ENVIRONMENT:"qa",
+      OPENVIETGIS_CLOUD_UPLOADS_CANDIDATE:"1",
+      OPENVIETGIS_CLOUD_UPLOADS_WRITE_CANDIDATE:"1",
+      OPENVIETGIS_OBJECT_STORE_ENDPOINT:s.endpoint,
+      OPENVIETGIS_OBJECT_STORE_REGION:s.region,
+      OPENVIETGIS_OBJECT_STORE_BUCKET:s.bucket,
+      OPENVIETGIS_OBJECT_STORE_ACCESS_KEY_ID:s.accessKeyId,
+      OPENVIETGIS_OBJECT_STORE_SECRET_ACCESS_KEY:s.secretAccessKey,
+    });
+  }
   // Compose interpolates dollar signs even when the configuration is JSON.
   for (const key of Object.keys(environment)) environment[key] = environment[key].replaceAll("$", () => "$$");
   services.api = {
