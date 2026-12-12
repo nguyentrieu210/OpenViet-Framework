@@ -1,4 +1,5 @@
 @import './assistant.css';
+@import './cloud.css';
 @import './work-home.css';
 :root {
   --brand-navy: #173249;

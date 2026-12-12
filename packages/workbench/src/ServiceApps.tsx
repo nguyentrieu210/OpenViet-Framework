@@ -77,20 +77,6 @@ export function useServiceApps(token: string, revision = 0) {
   return { rows, offline };
 }
 
-export function ServiceLinks({rows, query}: { rows: Runtime[]; query: string }) {
-  const visible = serviceApps.filter(a => (a.title + " " + a.id).toLowerCase().includes(query));
-  return <>{visible.map(app => {
-    const row = rows.find(r => r.app_id === app.id);
-    if (!row?.enabled) return null;
-    const origin = serviceOrigin(row);
-    if (!origin)
-      return <div className="sidebar-status" title={phases[row.status]} key={app.id}>{app.title} · {phases[row.status]}</div>;
-    return <a key={app.id} className="wb-app-heading wh-service" href={origin} target="_blank" rel="noopener noreferrer">
-      <small>{app.badge}</small><span className="nav-btn-label">{app.title}</span>↗
-    </a>;
-  })}</>;
-}
-
 export function ServiceApps({token, catalog, admin, installed, query, refresh}: Props) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");

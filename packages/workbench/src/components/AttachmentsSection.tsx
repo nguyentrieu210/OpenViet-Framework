@@ -10,7 +10,7 @@ interface AttachmentsSectionProps {
   authToken: string;
 }
 
-function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
@@ -63,7 +63,7 @@ export function AttachmentsSection({
           method: "POST",
           headers: {
             Authorization: `Bearer ${authToken}`,
-            "x-filename": file.name,
+            "x-filename-utf8": encodeURIComponent(file.name),
             "content-type": file.type || "application/octet-stream",
           },
           body: file,

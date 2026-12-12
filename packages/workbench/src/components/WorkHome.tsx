@@ -9,11 +9,12 @@ import { useWorkbench } from '../WorkbenchContext';
 import type { NotificationRecord, RegisteredDocType } from '../types';
 import { normalizeSearchText, panelIdForDocType } from '../registries';
 import { principalHasRole } from '../roles';
+import { Welcome } from './AppHome';
 import { OverviewPanel } from './OverviewPanel';
 import { WorkDetails } from './WorkDetails';
 
 import { request, workStatus, type WorkItem } from '../workItems';
-const layouts = { work: 'Việc của tôi', apps: 'Ứng dụng', multi: 'Đa nhiệm' };
+const layouts = { home: 'Trang chủ', work: 'Việc của tôi', multi: 'Đa nhiệm' };
 type Layout = keyof typeof layouts;
 type Recent = { id: string; title: string; time: Date };
 const tabs = ['Cần xử lý', 'Đã gửi', 'Đã hoàn thành'];
@@ -24,19 +25,21 @@ function split(dock: DockviewApi) {
 
 function useHome(enabled: boolean, dock: DockviewApi | null, user: string, active: boolean, reset: number) {
   const { authToken, lastRealtimeEvent, metadata, commands, activePanelId, openDocument } = useWorkbench();
-  const key = 'ovf:workbench:home:v1:' + user;
+  const key = 'ovf:workbench:home:v2:' + user;
   const [layout, setLayout] = useState<Layout>(() => {
     try {
       const value = localStorage.getItem(key);
-      if (value === 'apps' || value === 'multi') return value;
+      if (value === 'work' || value === 'multi') return value;
     } catch { /* Storage is optional. */ }
-    return 'work';
+    return 'home';
   });
   const [narrow, setNarrow] = useState(() => window.innerWidth <= 768);
   const [tab, setTab] = useState(0);
   const [selected, setSelected] = useState('');
   const [revision, setRevision] = useState(0);
-  const [unread, setUnread] = useState(0);
+  const [notifications, setNotifications] = useState<NotificationRecord[]>();
+  const [notificationError, setNotificationError] = useState(false);
+  const unread = notifications?.filter(row => !row.is_read).length ?? 0;
   const [recent, setRecent] = useState<Recent[]>([]);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('');
@@ -52,13 +55,16 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
     if (!enabled || !active || !authToken) return;
     const controller = new AbortController();
     request<NotificationRecord[]>('/api/notifications?limit=50', authToken, controller.signal)
-      .then(rows => { if (!controller.signal.aborted) setUnread(rows.filter(row => !row.is_read).length); })
-      .catch(() => { if (!controller.signal.aborted) setUnread(0); });
+      .then(rows => {
+        if (!Array.isArray(rows)) throw new Error();
+        if (!controller.signal.aborted) { setNotifications(rows); setNotificationError(false); }
+      })
+      .catch(() => { if (!controller.signal.aborted) { setNotifications([]); setNotificationError(true); } });
     return () => controller.abort();
   }, [active, enabled, authToken, revision, activePanelId === 'notifications-jobs']);
 
   useEffect(() => {
-    if (!enabled || !active || layout === 'apps' || !authToken) return;
+    if (!enabled || !active || layout === 'home' || !authToken) return;
     const controller = new AbortController();
     request<WorkItem[]>('/api/work-queue?sent=' + sent, authToken, controller.signal)
       .then(items => {
@@ -96,11 +102,12 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
   function arrange(next: Layout, activate: boolean) {
     if (!dock) return;
     const overview = dock.getPanel('overview') || dock.addPanel({ id: 'overview', title: 'Tổng quan', component: 'overview' });
+    overview.api.setTitle(layouts[next]);
     const assistant = dock.getPanel('assistant');
     const keepAssistant = assistant?.api.isVisible && !activate;
     const existing = dock.getPanel('work-detail');
     if (activate && existing && existing.group === overview.group && split(dock)) existing.api.close();
-    if (next === 'apps' || !split(dock)) dock.getPanel('work-detail')?.api.close();
+    if (next === 'home' || !split(dock)) dock.getPanel('work-detail')?.api.close();
     else detail();
     // On a phone AI shares the main tab strip. Move it, keeping its draft mounted.
     const side = dock.getPanel('work-detail');
@@ -180,7 +187,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
     if (existing?.api.isVisible) existing.api.close();
     else detail();
   }
-  return { enabled, active, layout, choose, backToList, toggleDetail, narrow, tab, setTab, query, setQuery, filter, setFilter, unread, recent, reopen,
+  return { notifications, notificationError, enabled, active, layout, choose, backToList, toggleDetail, narrow, tab, setTab, query, setQuery, filter, setFilter, unread, recent, reopen,
     refresh: () => setRevision(v => v + 1), revision, create, rows, appName,
     loading: result?.sent !== sent, error: result?.error, current: rows.find(row => row.id === selected) || rows[0],
     select: (id: string) => { setSelected(id); if (dock?.hasMaximizedGroup()) dock.exitMaximizedGroup(); detail(); } };
@@ -188,10 +195,12 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
 
 const HomeContext = createContext<ReturnType<typeof useHome> | null>(null);
 export const useWorkHome = () => useContext(HomeContext)!;
-export function HomeProvider({ children, enabled, dock, user, active, reset }: React.PropsWithChildren<{
+export function HomeProvider({ children, chooseLayout, enabled, dock, user, active, reset }: React.PropsWithChildren<{
+  chooseLayout: React.Ref<((layout: "home" | "work") => void)>;
   enabled: boolean; dock: DockviewApi | null; user: string; active: boolean; reset: number;
 }>) {
   const value = useHome(enabled, dock, user, active, reset);
+  React.useImperativeHandle(chooseLayout, () => value.choose, [value.choose]);
   return <HomeContext.Provider value={value}>{children}</HomeContext.Provider>;
 }
 
@@ -208,9 +217,9 @@ export function LayoutPicker() {
 export function GroupTools({ api, group }: IDockviewHeaderActionsProps) {
   const { refresh, layout, toggleDetail, narrow } = useWorkHome();
   return <div className="wh-tools">
-    {group.activePanel?.id === 'overview' && layout !== 'apps' && !narrow &&
+    {group.activePanel?.id === 'overview' && layout !== 'home' && !narrow &&
       <Button type="text" aria-label="Ẩn hoặc hiện chi tiết" onClick={toggleDetail} icon={<IconLayout />} />}
-    {group.activePanel?.id === 'overview' && layout !== 'apps' && <Button type="text" aria-label="Làm mới" onClick={refresh} icon={<IconRefresh />} />}
+    {group.activePanel?.id === 'overview' && layout !== 'home' && <Button type="text" aria-label="Làm mới" onClick={refresh} icon={<IconRefresh />} />}
     <Button type="text" aria-label="Phóng to hoặc khôi phục" icon={<IconFullscreen />}
       onClick={() => api.isMaximized() ? api.exitMaximized() : api.maximize()} />
   </div>;
@@ -306,7 +315,7 @@ function WorkList() {
 
 export function HomePanel() {
   const { enabled, layout } = useWorkHome();
-  return enabled && layout !== 'apps' ? <WorkList /> : <OverviewPanel />;
+  return !enabled ? <OverviewPanel /> : layout === 'home' ? <Welcome /> : <WorkList />;
 }
 
 export function DetailPanel() {

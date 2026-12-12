@@ -27,14 +27,14 @@ function preferenceKey(brand: string): string {
   return 'ovf:workbench:preferences:v1:' + brand;
 }
 
-export function readPreferences(brand: string, managed = false): WorkbenchPreferences {
+export function readPreferences(brand: string, managed = false, collapsed = false): WorkbenchPreferences {
   try {
     const raw = JSON.parse(window.localStorage.getItem(preferenceKey(brand)) ?? '{}');
     return {
       mode: raw.mode === 'studio' ? 'studio' : 'business',
       theme: raw.theme === 'dark' || raw.theme === 'light' || raw.theme === 'enterprise' ? raw.theme : managed ? 'light' : 'enterprise',
       sidebarWidth: clampSidebarWidth(typeof raw.sidebarWidth === 'number' ? raw.sidebarWidth : managed ? 252 : DEFAULT_PREFERENCES.sidebarWidth),
-      sidebarCollapsed: raw.sidebarCollapsed === true,
+      sidebarCollapsed: raw.sidebarCollapsed === undefined ? collapsed : raw.sidebarCollapsed === true,
     };
   } catch {
     return { ...DEFAULT_PREFERENCES };

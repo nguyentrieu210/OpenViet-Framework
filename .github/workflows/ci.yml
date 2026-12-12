@@ -147,6 +147,8 @@ jobs:
         env:
           OVF_ENV: development
           OVF_DEV_MEMORY_STORE: "1"
+          # Chromium runs the full suite from a single loopback address.
+          OVF_RATE_LIMIT_PER_MIN: "1800"
           OVF_OUTBOX_WORKER: "1"
           OVF_AUTH_SECRET: "e2e-test-secret-0123456789abcdef0123456789"
           OVF_E2E_ECOSYSTEM_KEY: "e2e-only-erp-1234567890abcdef1234567890"

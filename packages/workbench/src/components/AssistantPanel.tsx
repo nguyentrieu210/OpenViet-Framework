@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@arco-design/web-react';
-import { IconApps, IconArrowRight, IconArrowUp, IconDelete, IconLaunch, IconRobot } from '@arco-design/web-react/icon';
+import { IconApps, IconCloud, IconArrowRight, IconArrowUp, IconDelete, IconLaunch, IconRobot } from '@arco-design/web-react/icon';
 import { useWorkbench } from '../WorkbenchContext';
 import { trainNavigator, type Destination } from '../navigationModel';
 import { useWorkHome } from './WorkHome';
@@ -11,12 +11,23 @@ interface Turn {
   options?: string[];
 }
 
+const Conversation = React.createContext<ReturnType<typeof useConversation> | null>(null);
+function useConversation() {
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [draft, setDraft] = useState('');
+  return { turns, setTurns, draft, setDraft };
+}
+
+export function AssistantSession({ children }: React.PropsWithChildren) {
+  return <Conversation.Provider value={useConversation()}>{children}</Conversation.Provider>;
+}
+
 export function AssistantPanel() {
   const { commands, activePanelId } = useWorkbench();
   const { active } = useWorkHome();
   const model = useMemo(() => trainNavigator(commands.list()), [commands]);
-  const [draft, setDraft] = useState('');
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const local = useConversation();
+  const { turns, setTurns, draft, setDraft } = React.useContext(Conversation) ?? local;
   const input = useRef<HTMLTextAreaElement>(null);
   const history = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -56,13 +67,14 @@ export function AssistantPanel() {
   }
   const suggestions = [
     ...model.targets.filter(t => t.id.startsWith('app:')).slice(0, 3),
+    ...model.targets.filter(t => t.id === 'nav:cloud'),
     ...model.targets.filter(t => t.id.startsWith('doctype:')).slice(0, 1),
     ...model.targets.filter(t => ['workbench:reports', 'workbench:notifications-jobs', 'nav:market'].includes(t.id)),
   ].slice(0, 5);
 
   function option(item: Destination) {
     return <button type="button" className="ovf-ai-option" key={item.id} onClick={() => open('Mở ' + item.label, item)}>
-      <IconApps /><span>{item.label}<small>{item.external ? 'Ứng dụng · Tab mới' : item.group}</small></span>
+      {item.id === 'nav:cloud' ? <IconCloud /> : <IconApps />}<span>{item.label}<small>{item.external ? 'Ứng dụng · Tab mới' : item.group}</small></span>
       {item.external ? <IconLaunch /> : <IconArrowRight />}
     </button>;
   }

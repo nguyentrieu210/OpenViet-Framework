@@ -515,9 +515,9 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
     await page.setViewportSize({ width: 360, height: 780 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByRole("link", { name: "Mở không gian làm việc" }).click();
-    await page.getByRole("button", { name: "Bố cục", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Ứng dụng", exact: true }).click();
-    const home = page.locator(".wb-business-home");
+    await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
+    await page.getByRole("button", { name: "Menu điều hướng" }).click();
+    const home = page.locator("#workbench-nav");
     const filter = home.getByRole("searchbox");
     await filter.fill("de nghi");
     await expect(home.getByText(doc.label)).toBeVisible();
@@ -573,7 +573,7 @@ test.describe("Identity live API", () => {
       .getByRole("button", { name: "Xác minh và đăng nhập", exact: true })
       .click();
     await expect(page).toHaveURL(/\/app$/);
-    await expect(page.getByRole("heading", { name: "Việc của tôi" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
     await page.getByRole("button", { name: "Ứng dụng của tôi", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "Ứng dụng của bạn", exact: true }),
@@ -660,7 +660,7 @@ test("configured Google entry preserves PKCE and uses only the configured provid
   await page.goto("/login");
   await page.getByRole("button", { name: "Tiếp tục với Google", exact: true }).click();
   await expect(page).toHaveURL(/\/app$/);
-  await expect(page.getByRole("heading", { name: "Việc của tôi" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
   expect(state.authorizations).toHaveLength(1);
   expect(state.authorizations[0].idp_hint).toBe("google-upstream-id");
   expect(state.authorizations[0].code_challenge_method).toBe("S256");
@@ -698,6 +698,8 @@ test("My work opens the selected document, filters assignments and restores the 
     await button("Bố cục").click();
     await page.getByRole("menuitem", { name, exact: true }).click();
   };
+  await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
+  await layout("Việc của tôi");
   await expect(page.locator(".wh-row")).toHaveCount(2);
   await expect(page.locator(".wh-detail")).toContainText("12.450.000");
   await button(/Đo đạc/).click();
@@ -713,10 +715,10 @@ test("My work opens the selected document, filters assignments and restores the 
   await expect(page.locator(".wh-detail")).toContainText("Phiếu Hoàn tất");
   await layout("Đa nhiệm");
   await expect(page.locator(".wh-recents")).toBeVisible();
-  await layout("Ứng dụng");
-  await expect(page.locator(".wb-business-home")).toBeVisible();
+  await layout("Trang chủ");
+  await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
   await page.reload();
-  await expect(page.locator(".wb-business-home")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
   await layout("Việc của tôi");
   await expect(page.locator(".wh-detail")).toBeVisible();
   await page.setViewportSize({ width: 360, height: 780 });
@@ -757,7 +759,12 @@ test("AI navigation switches by intent, uses ready tenant services and keeps a s
   await expect(input).toBeFocused();
   const send = async text => { await input.fill(text); await input.press("Enter"); };
   await send("cho tôi xem bảng lương nhân viên");
+  await expect(page).toHaveURL(/\/app\?app=erp_core$/);
+  await expect(page.getByRole("region", { name: "Không gian nghiệp vụ" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Trang chủ Framework" })).not.toBeVisible();
   const ledger = page.locator(".dv-tab").filter({ hasText: "Sổ cái" });
+  await expect(ledger).toHaveCount(0);
+  await send("mo so cai");
   await expect(ledger).toBeVisible();
   await page.getByText("Cột", { exact: true }).click();
   const column = page.locator(".wb-column-picker-content input[type=checkbox]").first();
@@ -767,7 +774,7 @@ test("AI navigation switches by intent, uses ready tenant services and keeps a s
   await send("mo so cai");
   await expect(ledger).toHaveCount(1);
   await button("OpenViet AI").click();
-  await expect(page.locator(".dv-tab").filter({ hasText: "OpenViet AI" })).toHaveCount(1);
+  await expect(page.locator(".ovf-entry-workbench-host:not([hidden]) .dv-tab").filter({ hasText: "OpenViet AI" })).toHaveCount(1);
   await send("mở ERP hoặc GIS");
   await expect(page.getByText("Bạn muốn mở mục nào?")).toBeVisible();
   await send("xóa hóa đơn ERP");
@@ -787,6 +794,11 @@ test("AI navigation switches by intent, uses ready tenant services and keeps a s
   const gis = await popup;
   await expect(gis).toHaveURL("https://gis.example.test/");
   await gis.close();
+  await button("Về Framework").first().click();
+  await expect(page).toHaveURL(/\/app$/);
+  await button("Mở OpenViet ERP").click();
+  await expect(ledger).toBeVisible();
+  await expect(column).not.toBeVisible();
   await button("Chợ ứng dụng").click();
   await expect(page).toHaveURL(/\/catalog$/);
   expect(errors).toEqual([]);
@@ -814,4 +826,46 @@ test("AI navigation on mobile excludes stopped services and arbitrary links", as
   await input.fill("mở thông báo");
   await input.press("Enter");
   await expect(page.locator(".dv-tab").filter({ hasText: "Thông báo" })).toBeVisible();
+});
+
+test("AI navigation opens one shared Cloud tab and supports scoped search, preview and upload", async ({ page }) => {
+  await installIdentityFixture(page);
+  for (const path of ["custom-doctypes", "permissions**", "doctypes", "marketplace/service-apps"]) {
+    await page.route("**/api/" + path, route => route.fulfill({ json: [] }));
+  }
+  await page.route("**/api/events", route => route.fulfill({ status: 204 }));
+  const id = "12345678-1234-1234-1234-123456789abc";
+  const doc = { app: "demo", doctype: "Note", id, title: "Đề nghị", doc_no: "HT-01" };
+  const files = [{ ...doc, document_id: id, filename: "Report.txt", size_bytes: 3, content_type: "text/plain", created_at: new Date().toISOString(), created_by: "alice" }];
+  await page.route("**/api/cloud/files**", route => {
+    const q = new URL(route.request().url()).searchParams.get("q");
+    return route.fulfill({ json: { items: files.filter(row => row.filename.includes(q)) } });
+  });
+  await page.route("**/api/attachments/*/download", route => route.fulfill({ contentType: "text/plain", body: "abc" }));
+  await page.route("**/api/search?**", route => route.fulfill({ json: { items: [doc] } }));
+  await page.route("**/api/docs/demo/Note/*/attachments", route => {
+    const filename = decodeURIComponent(route.request().headers()["x-filename-utf8"]);
+    files.push({ ...files[0], id: "another", filename });
+    return route.fulfill({ status: 201, json: files[1] });
+  });
+  await startLogin(page, "/app");
+  const button = name => page.getByRole("button", { name, exact: true });
+  await button("OpenViet AI").click();
+  const command = page.getByRole("textbox", { name: "Nhập lệnh AI" });
+  await command.fill("mở kho tệp dùng chung");
+  await command.press("Enter");
+  await expect(page.getByRole("button", { name: /^Report\.txt/ })).toBeVisible();
+  await button("OpenVietCloud").click();
+  await expect(page.locator(".dv-tab").filter({ hasText: "OpenVietCloud" })).toHaveCount(1);
+  await page.getByPlaceholder("Tìm theo tên tệp").fill("no-such-file");
+  await expect(page.getByText("Không tìm thấy tệp phù hợp.")).toBeVisible();
+  await page.getByPlaceholder("Tìm theo tên tệp").fill("Report");
+  await page.getByRole("button", { name: /^Report\.txt/ }).click();
+  await expect(button("Tải xuống")).toBeVisible();
+  await button("Đóng xem trước").click();
+  await button("Tải lên").click();
+  await page.getByPlaceholder(/Tìm tên hoặc mã phiếu/).fill("HT-01");
+  await page.getByRole("button", { name: /HT-01/ }).click();
+  await page.getByLabel("Chọn tệp tải lên").setInputFiles({ name: "Đề nghị.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
+  await expect(page.getByRole("button", { name: /^Đề nghị\.txt/ })).toBeVisible();
 });

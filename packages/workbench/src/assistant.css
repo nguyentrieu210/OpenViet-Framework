@@ -5,12 +5,12 @@
   color: var(--text-muted); font: 600 11px/1.25 'Segoe UI', sans-serif; min-width: 42px; min-height: 48px;
 }
 .wh-utilities svg { font-size: 21px; }
-.wh-utilities button:first-child { color: var(--brand-accent); }
+.wh-utilities button[aria-label="OpenViet AI"] { color: var(--brand-accent); }
 .wh-utilities button:hover, .wh-utilities button[aria-pressed=true] { background: var(--surface-selected); color: var(--brand-accent); }
 [data-home] .wb-activity { overflow-y: auto; scrollbar-width: thin; }
 .sidebar .wh-utilities { flex-direction: row; padding: 0 10px 10px; border: 0; }
 .sidebar .wh-utilities button { flex: 1; flex-direction: row; gap: 8px; font-size: 14px; background: var(--wb-rail); }
-.sidebar .wh-utilities button:last-child span::after { content: ' ứng dụng'; }
+.sidebar .wh-utilities button[aria-label="Chợ ứng dụng"] span::after { content: ' ứng dụng'; }
 .ovf-ai {
   height: 100%; display: flex; flex-direction: column; min-height: 0; box-sizing: border-box;
   background: var(--surface-card); color: var(--text-primary); font-size: 15px; line-height: 1.5;

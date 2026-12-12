@@ -1718,6 +1718,32 @@ impl DocumentStore for PgDocumentStore {
         Ok(())
     }
 
+    async fn cloud_candidates(
+        &self,
+        tenant_id: Uuid,
+        needle: &str,
+        before: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+        limit: usize,
+    ) -> Result<Vec<AttachmentRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgAttachmentRow> = sqlx::query_as(
+            "SELECT tenant_id, id, app, doctype, document_id, filename, content_type, size_bytes, sha256_hex, storage_key, created_by, created_at
+             FROM ovf.attachment
+             WHERE tenant_id=$1 AND strpos(lower(filename), $2)>0
+               AND ($3::timestamptz IS NULL OR (created_at,id)<($3,$4))
+             ORDER BY created_at DESC, id DESC LIMIT $5",
+        )
+        .bind(tenant_id)
+        .bind(needle)
+        .bind(before.map(|v| v.0))
+        .bind(before.map(|v| v.1))
+        .bind(limit as i64)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(AttachmentRecord::from).collect())
+    }
+
     async fn list_attachments(
         &self,
         tenant_id: Uuid,

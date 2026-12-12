@@ -9,6 +9,9 @@ import type {
 } from "./types";
 
 export interface WorkbenchContextValue {
+  workspaceApp?: string;
+  organizationName?: string;
+  displayName?: string;
   metadata: MetadataRegistry;
   commands: CommandRegistry;
   health: HealthInfo | null;
