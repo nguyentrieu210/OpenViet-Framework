@@ -117,6 +117,17 @@ jobs:
         run: node e2e/provision-marketplace-fixture.mjs "$RUNNER_TEMP/ovf-marketplace" >> "$GITHUB_ENV"
       - name: Build ovf-server and ovf-cli
         run: cargo build -p ovf-server --bin ovf-server && cargo build -p ovf-engine --bin ovf-cli
+      - name: Verify publisher catalog with the server SDK check
+        run: |
+          ./target/debug/ovf-server --check-marketplace > "$RUNNER_TEMP/ovf-marketplace-check.json"
+          jq -e 'any(.[]; .app_id == "qa_market_notes" and .version == 1 and .publisher_id == "qa_publisher" and .runtime_supported and (.digest | test("^[0-9a-f]{64}$")))' "$RUNNER_TEMP/ovf-marketplace-check.json"
+          printf '[]' > "$RUNNER_TEMP/ovf-marketplace-empty-trust.json"
+          if OVF_MARKETPLACE_TRUST_FILE="$RUNNER_TEMP/ovf-marketplace-empty-trust.json" \
+            ./target/debug/ovf-server --check-marketplace > "$RUNNER_TEMP/ovf-marketplace-rejected.log" 2>&1; then
+            echo "Marketplace preflight accepted an empty trust list" >&2
+            exit 1
+          fi
+          grep -F 'invalid publisher trust list' "$RUNNER_TEMP/ovf-marketplace-rejected.log"
       - name: Install Playwright Chromium
         run: |
           mkdir -p /tmp/pw-runner

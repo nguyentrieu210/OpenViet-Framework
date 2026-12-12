@@ -1,12 +1,18 @@
 use ovf_server::{
     bind_addr_from_env, build_demo_registry, build_plugin_runtime, build_router_with_ecosystem,
-    init_document_runtime, maybe_spawn_data_operation_worker, maybe_spawn_outbox_worker,
-    runtime_mode_from_env, shutdown_signal, AppState, EcosystemBindings,
+    check_marketplace_configuration, init_document_runtime, maybe_spawn_data_operation_worker,
+    maybe_spawn_outbox_worker, runtime_mode_from_env, shutdown_signal, AppState, EcosystemBindings,
 };
 use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("--check-marketplace") {
+        let report = check_marketplace_configuration()?;
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+
     let ecosystem = EcosystemBindings::from_env()?;
     let registry = Arc::new(build_demo_registry()?);
     let plugins = Arc::new(build_plugin_runtime()?);
