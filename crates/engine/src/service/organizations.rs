@@ -44,16 +44,7 @@ impl DocumentService {
         {
             return self.resolve_organization_member(&member).await;
         }
-        if let Some(bound) = self
-            .store
-            .organization_membership_for_user(legacy.tenant_id(), legacy.user_id())
-            .await?
-        {
-            if bound.identity_key != identity.identity_key() || bound.status != "active" {
-                return Err(EngineError::Denied);
-            }
-        }
-        self.resolve_principal(legacy.clone()).await
+        self.resolve_bound_principal(legacy.clone(), Some(identity.identity_key())).await
     }
     async fn resolve_organization_member(
         &self,

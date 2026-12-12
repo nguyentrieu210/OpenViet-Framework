@@ -628,6 +628,18 @@ pub trait DocumentStore:
     async fn commit_rollout(&self, _change: VerifiedRollout) -> Result<InstalledAppRecord> {
         Err(EngineError::Conflict("store does not support atomic rollouts".into()))
     }
+    /// Resolve both parts of a subject's directory authority without caching across requests.
+    async fn directory_entry(
+        &self,
+        tenant: Uuid,
+        user: &str,
+    ) -> Result<(Option<crate::organizations::OrganizationMembership>, Option<TenantUserRecord>)> {
+        Ok((
+            self.organization_membership_for_user(tenant, user).await?,
+            self.read_tenant_user(tenant, user).await?,
+        ))
+    }
+
     async fn list_installed_apps(&self, tenant_id: Uuid) -> Result<Vec<InstalledAppRecord>>;
     async fn upsert_installed_app(
         &self,

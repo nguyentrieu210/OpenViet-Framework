@@ -231,12 +231,26 @@ impl PgDocumentStore {
         let mut select = QueryBuilder::new(format!("SELECT {DOC_COLS} FROM ovf.document"));
         predicates(&mut select, tenant_id, app, doctype, &query);
         select.push(" ORDER BY ");
-        field_expr(&mut select, &query.sort);
-        if matches!(
-            query.sort.kind,
-            FieldKind::Text | FieldKind::Timestamp | FieldKind::Time
-        ) {
-            select.push(" COLLATE \"C\"");
+        // Compare native instants. Formatting every candidate as UTC text before
+        // sorting prevents PostgreSQL from using timestamp indexes.
+        let instant = if query.sort.system {
+            match query.sort.name.as_str() {
+                "updated_at" => Some("updated_at"),
+                "created_at" => Some("created_at"),
+                "submitted_at" => Some("submitted_at"),
+                "cancelled_at" => Some("cancelled_at"),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(column) = instant {
+            select.push(column);
+        } else {
+            field_expr(&mut select, &query.sort);
+            if matches!(query.sort.kind, FieldKind::Text | FieldKind::Timestamp | FieldKind::Time) {
+                select.push(" COLLATE \"C\"");
+            }
         }
         select.push(if query.direction == SortDirection::Asc {
             " ASC NULLS LAST"

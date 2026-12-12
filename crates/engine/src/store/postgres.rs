@@ -2889,6 +2889,32 @@ impl DocumentStore for PgDocumentStore {
         Ok(())
     }
 
+    async fn directory_entry(
+        &self,
+        tenant: Uuid,
+        user: &str,
+    ) -> Result<(Option<crate::organizations::OrganizationMembership>, Option<TenantUserRecord>)> {
+        // Independent subqueries preserve a managed binding even if its directory row
+        // disappeared. Both decisions see exactly the same tenant-scoped snapshot.
+        use sqlx::types::Json;
+        let mut tx = self.scoped(tenant).await?;
+        let (membership, entry) = sqlx::query_as::<_, (
+            Option<Json<crate::organizations::OrganizationMembership>>,
+            Option<Json<TenantUserRecord>>,
+        )>(
+            "SELECT (SELECT to_jsonb(m) FROM ovf.identity_membership m
+                     WHERE m.tenant_id=$1 AND m.user_id=$2),
+                    (SELECT to_jsonb(u) FROM ovf.tenant_user u
+                     WHERE u.tenant_id=$1 AND u.user_id=$2)",
+        )
+        .bind(tenant)
+        .bind(user)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok((membership.map(|m| m.0), entry.map(|u| u.0)))
+    }
+
     async fn read_tenant_user(
         &self,
         tenant_id: Uuid,
