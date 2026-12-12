@@ -2569,6 +2569,7 @@ impl DocumentStore for PgDocumentStore {
         &self,
         destination: &DeliveryDestination,
         event_id: Uuid,
+        actor: &str,
     ) -> Result<bool> {
         let mut tx = self.scoped(destination.tenant_id).await?;
         let result = sqlx::query(
@@ -2577,6 +2578,14 @@ impl DocumentStore for PgDocumentStore {
                AND destination_digest=$4 AND event_id=$5 AND status='failed'",
         ).bind(destination.tenant_id).bind(&destination.binding).bind(destination.source_tenant_id)
          .bind(&destination.digest).bind(event_id).execute(&mut *tx).await?;
+        if result.rows_affected() == 1 {
+            sqlx::query(
+                "INSERT INTO ovf.platform_record (tenant_id,kind,key,scope,revision,payload,updated_by)
+                 VALUES ($1,'security_audit',$2,'ecosystem_delivery_retry',1,$3,$4)",
+            ).bind(destination.tenant_id).bind(Uuid::new_v4().to_string())
+             .bind(json!({"binding":destination.binding,"event_id":event_id}))
+             .bind(actor).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
         Ok(result.rows_affected() == 1)
     }

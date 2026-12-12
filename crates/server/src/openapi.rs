@@ -324,6 +324,28 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         "/api/admin/ecosystem/sources/{source}/receipts".into(),
         json!({ "get": op("List opaque delivery receipts for a binding in the current administrator tenant", true, "200", "OK") }),
     );
+
+    paths.insert(
+        "/api/admin/ecosystem/sources/{source}/deliveries".into(),
+        json!({ "get": op("Inspect tenant-scoped survey completion delivery attempts", true, "200", "Delivery states") }),
+    );
+    paths.insert(
+        "/api/admin/ecosystem/sources/{source}/deliveries/{event_id}/retry".into(),
+        json!({ "post": op("Requeue a failed survey completion on its configured route", true, "202", "Queued") }),
+    );
+    paths.insert(
+        "/api/admin/ecosystem/sources/{source}/workspace/{resource_id}".into(),
+        json!({ "put": op("Assign or remove a GIS workspace task for one active tenant user with revision checking", true, "200", "Workspace link") }),
+    );
+    paths.insert(
+        "/api/work/ecosystem".into(),
+        json!({ "get": op("List the most recent receipt for each GIS task assigned to the current tenant user", true, "200", "Personal tasks") }),
+    );
+    paths.insert(
+        "/api/work/ecosystem/{source}/{resource_id}/timeline".into(),
+        json!({ "get": op("List immutable GIS receipts by revision for the current assignee", true, "200", "Task timeline") }),
+    );
+
     paths.insert(
         "/api/work-inbox".into(),
         json!({ "get": op("List recent assignments for the current user with live document authorization", true, "200", "OK") }),

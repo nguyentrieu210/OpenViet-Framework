@@ -492,6 +492,7 @@ pub trait DocumentStore:
         &self,
         _destination: &crate::ecosystem::DeliveryDestination,
         _event_id: Uuid,
+        _actor: &str,
     ) -> Result<bool> {
         Ok(false)
     }

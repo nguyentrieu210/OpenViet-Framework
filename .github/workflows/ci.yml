@@ -57,6 +57,16 @@ jobs:
         env:
           DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/openviet_framework
         run: cargo test -p ovf-engine -- --ignored --test-threads=1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify persistent ecosystem delivery and personal survey timeline
+        timeout-minutes: 7
+        env:
+          DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/openviet_framework
+        run: |
+          cargo build -p ovf-server --bin ovf-server && cargo build -p ovf-engine --bin ovf-cli
+          node scripts/ecosystem-delivery-uat.mjs
       - name: Verify Backup & Restore round-trip (PostgreSQL 17 pg_dump / pg_restore)
         run: |
           chmod +x deploy/prod/backup.sh deploy/prod/restore.sh

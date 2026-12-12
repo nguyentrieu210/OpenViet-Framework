@@ -92,8 +92,16 @@ pub struct DeliveryResult {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceLinkInput {
+    #[serde(deserialize_with = "required_assignee")]
     pub assignee_user_id: Option<String>,
     pub expected_revision: Option<i64>,
+}
+
+fn required_assignee<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer)
 }
 
 #[derive(Debug, Deserialize, Serialize, sqlx::FromRow)]

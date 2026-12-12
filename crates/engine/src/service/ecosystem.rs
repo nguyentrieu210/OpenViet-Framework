@@ -154,7 +154,7 @@ impl DocumentService {
         if actor.tenant_id() != destination.tenant_id {
             return Err(EngineError::NotFound);
         }
-        if !self.store.retry_ecosystem_delivery(destination, event_id).await? {
+        if !self.store.retry_ecosystem_delivery(destination, event_id, actor.user_id()).await? {
             return Err(EngineError::Conflict("delivery is not retryable on the configured route".into()));
         }
         Ok(())
