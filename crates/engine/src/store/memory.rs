@@ -2575,6 +2575,21 @@ impl DocumentStore for MemoryDocumentStore {
         Ok(list)
     }
 
+    async fn commit_rollout(&self, change: super::VerifiedRollout) -> Result<InstalledAppRecord> {
+        let mut guard = self.state.write().await;
+        for app in change.expected.keys() {
+            change.validate(app, guard.installed_apps.get(&(change.tenant, app.clone())))?;
+            check_marketplace_pin(&guard, change.tenant, app, change.pins.get(app))?;
+        }
+        let entry = guard.installed_apps.get_mut(&(change.tenant, change.app_id))
+            .ok_or(EngineError::NotFound)?;
+        entry.installed_version = change.version;
+        entry.settings = change.settings;
+        entry.installed_by = change.actor;
+        entry.upgraded_at = Utc::now();
+        Ok(entry.clone())
+    }
+
     async fn upsert_installed_app(
         &self,
         tenant_id: Uuid,

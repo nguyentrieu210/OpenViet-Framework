@@ -628,3 +628,116 @@ async fn postgres_signed_packages_and_entitlement_ledger() {
     verify_install(store.clone()).await;
     verify_billing(store).await;
 }
+
+async fn verify_tenant_rollout(store: Arc<dyn DocumentStore>) {
+    let mut dep = payload(1, false, None);
+    dep.app.id = "base_notes".into();
+    let dep = package(&dep);
+    let mut initial = payload(1, false, None);
+    initial.app.dependencies.push(dep.payload.app.id.clone());
+    let first = package(&initial);
+    let mut update = initial.clone();
+    update.app.version = 2;
+    update.app.label = "Updated notes".into();
+    update.previous_digest = Some(first.digest.clone());
+    let second = package(&update);
+    let mut recovery = initial;
+    recovery.app.version = 3;
+    recovery.previous_digest = Some(second.digest.clone());
+    let third = package(&recovery);
+    let runtime = |versions: Vec<VerifiedPackage>| {
+        service(store.clone(), MarketplaceCatalog::from_packages(versions).unwrap())
+    };
+    let install = |source: &VerifiedPackage| MarketplaceInstall {
+        app_id: source.payload.app.id.clone(),
+        version: source.payload.app.version,
+        digest: source.digest.clone(),
+        accept_capabilities: vec!["metadata".into()],
+    };
+    let before = runtime(vec![dep.clone(), first.clone()]);
+    let [a, b] = [Uuid::new_v4(), Uuid::new_v4()]
+        .map(|id| Principal::from_verified(id, "admin".into(), [Role::Admin]).unwrap());
+    let viewer = Principal::from_verified(a.tenant_id(), "reader".into(), [Role::Viewer]).unwrap();
+    for admin in [&a, &b] {
+        before.install_marketplace_package(admin, install(&dep)).await.unwrap();
+        before.install_or_upgrade_app(admin, InstallAppInput {
+            app_id: "market_app".into(), enabled: Some(true),
+            settings: json!({"marketplace_digest":first.digest, "accepted_capabilities":["metadata"], "locale":"vi"}),
+        }).await.unwrap();
+    }
+    let note = before.create(&a, "market_app", "Note", json!({"title":"before rollout"}), None).await.unwrap();
+    let other = before.create(&b, "market_app", "Note", json!({"title":"tenant B"}), None).await.unwrap();
+    let current = runtime(vec![dep.clone(), first.clone(), second.clone()]);
+    let request = RolloutRequest { app_id: "market_app".into(), recover_from_digest: None };
+    assert!(current.plan_rollout(&viewer, request.clone()).await.is_err());
+    let plan = current.plan_rollout(&a, request.clone()).await.unwrap();
+    assert_eq!(plan.release.verified_chain, [1, 2]);
+    assert_eq!(plan.release.dependencies.len(), 1);
+    assert_eq!(plan.affected_documents, 0);
+    let approve = |plan| ApplyRollout { plan, accept_capabilities: vec!["metadata".into()] };
+    let input = approve(plan);
+    assert!(current.apply_rollout(&b, input.clone()).await.is_err());
+    assert!(current.apply_rollout(&viewer, input.clone()).await.is_err());
+    let mut forged = input.clone();
+    forged.plan.release.target_digest = first.digest.clone();
+    assert!(current.apply_rollout(&a, forged).await.is_err());
+    let mut forged = input.clone();
+    forged.plan.release.installed_version = Some("0".into());
+    assert!(current.apply_rollout(&a, forged).await.is_err());
+    let mut missing = input.clone();
+    missing.accept_capabilities.clear();
+    assert!(current.apply_rollout(&a, missing).await.is_err());
+    current.uninstall_app(&a, "base_notes").await.unwrap();
+    assert!(current.apply_rollout(&a, input.clone()).await.is_err());
+    current.install_marketplace_package(&a, install(&dep)).await.unwrap();
+    assert!(current.apply_rollout(&a, input).await.is_err());
+    let input = approve(current.plan_rollout(&a, request.clone()).await.unwrap());
+    let (x, y) = tokio::join!(
+        current.apply_rollout(&a, input.clone()),
+        current.apply_rollout(&a, input.clone()),
+    );
+    assert_ne!(x.is_ok(), y.is_ok());
+    let updated = x.or(y).unwrap();
+    assert_eq!(updated.settings["locale"], "vi");
+    assert_eq!(updated.settings["marketplace_digest"], second.digest);
+    assert!(current.apply_rollout(&a, input).await.is_err());
+    assert_eq!(current.read(&a, "market_app", "Note", note.id).await.unwrap().data, note.data);
+    let middle = current.create(&a, "market_app", "Note", json!({"title":"during v2"}), None).await.unwrap();
+    assert_eq!(current.active_marketplace_release(b.tenant_id(), "market_app").await.unwrap().unwrap().digest, first.digest);
+
+    let recover = RolloutRequest { recover_from_digest: Some(first.digest.clone()), ..request };
+    let mut invalid = recovery.clone();
+    invalid.homepage = "https://other.example".into();
+    let altered = runtime(vec![dep.clone(), first.clone(), second.clone(), package(&invalid)]);
+    assert!(altered.plan_rollout(&a, recover.clone()).await.is_err());
+    let after = runtime(vec![dep, first.clone(), second, third.clone()]);
+    assert!(after.plan_rollout(&b, recover.clone()).await.is_err());
+    let rollback = after.plan_rollout(&a, recover).await.unwrap();
+    let restored = after.apply_rollout(&a, approve(rollback)).await.unwrap();
+    assert!(restored.enabled);
+    assert_eq!(restored.settings["marketplace_digest"], third.digest);
+    assert_eq!(restored.installed_version, "3");
+    assert_eq!(restored.installed_at, updated.installed_at);
+    let active = after.active_marketplace_release(a.tenant_id(), "market_app").await.unwrap().unwrap();
+    assert_eq!(active.payload.app.label, first.payload.app.label);
+    for doc in [note, middle] {
+        assert_eq!(after.read(&a, "market_app", "Note", doc.id).await.unwrap().data, doc.data);
+        assert!(after.read(&b, "market_app", "Note", doc.id).await.is_err());
+    }
+    assert_eq!(after.read(&b, "market_app", "Note", other.id).await.unwrap().data, other.data);
+    assert_eq!(after.active_marketplace_release(b.tenant_id(), "market_app").await.unwrap().unwrap().digest, first.digest);
+    after.create(&b, "market_app", "Note", json!({"title":"still v1"}), None).await.unwrap();
+    after.create(&a, "market_app", "Note", json!({"title":"restored"}), None).await.unwrap();
+}
+
+#[tokio::test]
+async fn memory_two_tenant_rollout_and_forward_signed_recovery() {
+    verify_tenant_rollout(Arc::new(MemoryDocumentStore::new())).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL DATABASE_URL with NOBYPASSRLS"]
+async fn postgres_two_tenant_rollout_and_forward_signed_recovery() {
+    let store = PgDocumentStore::connect(&std::env::var("DATABASE_URL").unwrap()).await.unwrap();
+    verify_tenant_rollout(Arc::new(store)).await;
+}

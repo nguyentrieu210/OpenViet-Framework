@@ -2714,6 +2714,34 @@ impl DocumentStore for PgDocumentStore {
         Ok(rows.into_iter().map(InstalledAppRecord::from).collect())
     }
 
+    async fn commit_rollout(&self, change: super::VerifiedRollout) -> Result<InstalledAppRecord> {
+        let tenant = change.tenant;
+        let mut tx = self.scoped(tenant).await?;
+        // Stable order across overlapping graphs. The same advisory lock as the
+        // normal installer also covers a dependency without a tenant override.
+        for app in change.expected.keys() {
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+                .bind(format!("marketplace-install:{tenant}:{app}")).execute(&mut *tx).await?;
+            let row: Option<PgInstalledAppRow> = sqlx::query_as(
+                "SELECT tenant_id, app_id, installed_version, enabled, settings, installed_by,
+                        installed_at, upgraded_at FROM ovf.installed_app
+                 WHERE tenant_id=$1 AND app_id=$2 FOR UPDATE",
+            ).bind(tenant).bind(app).fetch_optional(&mut *tx).await?;
+            change.validate(app, row.map(InstalledAppRecord::from).as_ref())?;
+            Self::check_marketplace_pin(&mut tx, tenant, app, change.pins.get(app), true).await?;
+        }
+        let row: PgInstalledAppRow = sqlx::query_as(
+            "UPDATE ovf.installed_app SET installed_version=$3, settings=$4, installed_by=$5,
+                    upgraded_at=clock_timestamp()
+             WHERE tenant_id=$1 AND app_id=$2
+             RETURNING tenant_id, app_id, installed_version, enabled, settings, installed_by,
+                       installed_at, upgraded_at",
+        ).bind(tenant).bind(change.app_id).bind(change.version).bind(change.settings)
+            .bind(change.actor).fetch_one(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(row.into())
+    }
+
     async fn upsert_installed_app(
         &self,
         tenant_id: Uuid,
