@@ -104,7 +104,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
     const overview = dock.getPanel('overview') || dock.addPanel({ id: 'overview', title: 'Tổng quan', component: 'overview' });
     overview.api.setTitle(layouts[next]);
     const assistant = dock.getPanel('assistant');
-    const keepAssistant = assistant?.api.isVisible && !activate;
+    const keepAssistant = assistant?.api.isActive && !activate;
     const existing = dock.getPanel('work-detail');
     if (activate && existing && existing.group === overview.group && split(dock)) existing.api.close();
     if (next === 'home' || !split(dock)) dock.getPanel('work-detail')?.api.close();
@@ -129,6 +129,8 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
 
   useEffect(() => {
     if (!dock || !active) return;
+    const printing = () => window.matchMedia('print').matches ||
+      !!document.querySelector('dialog.wb-print-dialog[open]');
     if (!enabled) {
       dock.getPanel("work-detail")?.api.close();
       dock.getPanel("work-recent")?.api.close();
@@ -137,7 +139,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
       let moved = false;
       const arrangeAssistant = () => {
         // Paper dimensions are not a resize of the user's editing surface.
-        if (window.matchMedia('print').matches) return;
+        if (printing()) return;
         const assistant = dock.getPanel('assistant');
         const main = dock.panels.find(p => p.id !== 'assistant');
         if (!assistant || !main) return;
@@ -158,7 +160,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
       return () => media.removeEventListener('change', arrangeAssistant);
     }
     const sync = () => {
-      if (!dock.width || window.matchMedia('print').matches) return;
+      if (!dock.width || printing()) return;
       const wide = split(dock);
       if (wide === previous) return;
       if (wide && previous === false) dock.getPanel('work-detail')?.api.close();
