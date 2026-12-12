@@ -855,6 +855,16 @@ async fn list_outbox(
     Ok(Json(events))
 }
 
+async fn masked_values(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    Ok(Json(runtime.service.masked_values(&actor,&app,&doctype,id).await?))
+}
+
 async fn audit_doc(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1894,6 +1904,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
             "/api/docs/{app}/{doctype}/{id}/workflow",
             post(execute_workflow).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
+        .route("/api/docs/{app}/{doctype}/{id}/masked-values", get(masked_values))
         .route("/api/docs/{app}/{doctype}/{id}/audit", get(audit_doc))
         .route(
             "/api/docs/{app}/{doctype}/{id}/copy",

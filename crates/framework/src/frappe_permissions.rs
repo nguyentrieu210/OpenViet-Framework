@@ -9,6 +9,8 @@ const ROLES: [&str; 3] = ["viewer", "editor", "approver"];
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct ImportedPermission {
     pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_capability: Option<String>,
     pub allow_read: bool,
     pub allow_create: bool,
     pub allow_update: bool,
@@ -50,16 +52,30 @@ pub(super) fn plan(
     doc: &DocType,
 ) -> Result<Vec<ImportedPermission>, String> {
     let Some(raw) = input.unmapped.get("openviet_role_map") else {
+        if input.unmapped.contains_key("openviet_role_profiles") {
+            return Err("role profiles require openviet_role_map".into());
+        }
         return Ok(vec![]);
     };
     let roles: BTreeMap<String, String> = serde_json::from_value(raw.clone())
         .map_err(|_| "expected a source role to native role map")?;
     let targets: BTreeSet<_> = roles.values().collect();
+    let profiles: BTreeMap<String,String> = input.unmapped.get("openviet_role_profiles")
+        .map(|value| serde_json::from_value(value.clone())).transpose()
+        .map_err(|_| "expected a named role to capability map")?.unwrap_or_default();
+    if profiles.len()>32 || profiles.iter().any(|(name,cap)| {
+        !targets.contains(name) || !ROLES.contains(&cap.as_str()) || targets.contains(cap)
+        || ROLES.contains(&name.as_str()) || name=="admin" || name.starts_with("system")
+        || name.len()>64 || !name.starts_with(|c:char|c.is_ascii_lowercase())
+        || !name.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'_'||b==b'-')
+    }) {
+        return Err("require distinct, non-admin named roles without a mapped built-in fallback".into());
+    }
     if roles.is_empty()
         || targets.len() != roles.len()
         || roles
             .iter()
-            .any(|(k, v)| k.trim().is_empty() || k.trim() != k || !ROLES.contains(&v.as_str()))
+            .any(|(k, v)| k.trim().is_empty() || k.trim() != k || (!ROLES.contains(&v.as_str()) && !profiles.contains_key(v)))
     {
         return Err("map distinct source roles to viewer, editor or approver".into());
     }
@@ -85,8 +101,8 @@ pub(super) fn plan(
         .get("permissions")
         .and_then(Value::as_array)
         .ok_or("missing permissions array")?;
-    if rows.is_empty() || rows.len() > 30 {
-        return Err("expected 1 to 30 permission rows".into());
+    if rows.is_empty() || rows.len() > 10 * roles.len() {
+        return Err("expected at most ten permission rows per mapped role".into());
     }
     let mut grants = BTreeMap::new();
     for row in rows {
@@ -135,16 +151,18 @@ pub(super) fn plan(
         }
     }
     let mut plan = Vec::new();
-    for role in ROLES {
+    for role in ROLES.into_iter().chain(profiles.keys().map(String::as_str)) {
+        let capability = profiles.get(role).map(String::as_str).unwrap_or(role);
         let base = grants.get(&(role, 0));
         let has = |op: &str| base.is_some_and(|ops| ops.contains(op));
-        if (role != "editor" && (has("write") || has("create") || has("import")))
-            || ((role != "approver" || !doc.is_submittable) && (has("submit") || has("cancel")))
+        if (capability != "editor" && (has("write") || has("create") || has("import")))
+            || ((capability != "approver" || !doc.is_submittable) && (has("submit") || has("cancel")))
         {
             return Err(format!("operations exceed the native '{role}' capability"));
         }
         let mut rule = ImportedPermission {
             role: role.into(),
+            required_capability: profiles.get(role).cloned(),
             allow_read: has("read"),
             allow_update: has("write"),
             allow_create: has("create"),
@@ -165,6 +183,17 @@ pub(super) fn plan(
                 rule.readonly_fields.push(name.clone());
             } else if !rule.allow_update {
                 return Err("field write requires document write".into());
+            }
+        }
+        for field in &doc.fields {
+            if let Some(mask) = &field.mask_preview {
+                if mask.roles.iter().any(|r| !roles.values().any(|t| t == r)) {
+                    return Err("mask preview roles must be explicit native targets".into());
+                }
+                if mask.roles.contains(&rule.role) && !rule.allow_read {
+                    return Err("mask preview requires read permission".into());
+                }
+                rule.hidden_fields.push(field.name.clone());
             }
         }
         plan.push(rule);

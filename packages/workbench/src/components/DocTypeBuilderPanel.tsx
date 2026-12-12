@@ -812,7 +812,7 @@ export function DocTypeBuilderPanel() {
                     <tbody>
                       {report.permission_plan.map((rule) => (
                         <tr key={rule.role}>
-                          <th scope="row">{rule.role}</th>
+                          <th scope="row">{rule.role}{rule.required_capability && <small> ({rule.required_capability})</small>}</th>
                           <td>{[
                             rule.allow_read && "Đọc", rule.allow_create && "Tạo",
                             rule.allow_update && "Sửa", rule.allow_submit && "Gửi",
@@ -826,7 +826,7 @@ export function DocTypeBuilderPanel() {
                       ))}
                     </tbody>
                   </table>
-                  <p>Quản trị viên giữ toàn quyền. Sao chép, sửa đổi sau hủy và chia sẻ đều tắt cho ba vai trò trên. Không tự gán vai trò cho người dùng.</p>
+                  <p>Quản trị viên giữ toàn quyền. Sao chép, sửa đổi sau hủy và chia sẻ đều tắt cho các vai trò trên. Không tự gán vai trò cho người dùng.</p>
                 </div>
               ) : null}
               <pre className="wb-json-preview">

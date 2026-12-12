@@ -56,6 +56,7 @@ export interface FieldMetadata {
   dynamic_link?: boolean;
   child_doctype?: string;
   scale?: number;
+  mask_preview?: { suffix: number; roles: string[] };
   visible_when?: FieldCondition[];
   required_when?: FieldCondition[];
   read_only_when?: FieldCondition[];
@@ -289,6 +290,7 @@ export interface RealtimeEvent {
 
 export interface FrappeImportReport {
   permission_plan?: {
+    required_capability?: string;
     role: string;
     allow_read: boolean;
     allow_create: boolean;

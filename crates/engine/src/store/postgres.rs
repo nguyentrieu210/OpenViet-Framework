@@ -1586,7 +1586,7 @@ impl DocumentStore for PgDocumentStore {
         actor_id: &str,
         registry: &AppRegistry,
     ) -> Result<DocType> {
-        self.create_custom_doctype_with_rules(tenant_id, doc, actor_id, registry, Vec::new()).await
+        self.create_custom_doctype_with_rules(tenant_id, doc, actor_id, registry, Vec::new(), Vec::new()).await
     }
 
     async fn create_custom_doctype_with_rules(
@@ -1596,6 +1596,7 @@ impl DocumentStore for PgDocumentStore {
         actor_id: &str,
         registry: &AppRegistry,
         rules: Vec<UpsertPermissionInput>,
+        profile_revisions: Vec<(String, i64)>,
     ) -> Result<DocType> {
         let mut tx = self.scoped(tenant_id).await?;
         Self::lock_schema_catalog(&mut tx, tenant_id, true).await?;
@@ -1623,6 +1624,14 @@ impl DocumentStore for PgDocumentStore {
             "SELECT EXISTS(SELECT 1 FROM ovf.doctype_permission WHERE tenant_id=$1 AND app=$2 AND doctype=$3)"
         ).bind(tenant_id).bind(ovf_core::CUSTOM_APP_ID).bind(&doc.name).fetch_one(&mut *tx).await? {
             return Err(EngineError::Conflict("review existing rules before recreating this DocType".into()));
+        }
+        for (name, expected) in profile_revisions {
+            let current = sqlx::query_scalar::<_,i64>(
+                "SELECT revision FROM ovf.platform_record WHERE tenant_id=$1 AND kind='role' AND key=$2 FOR SHARE"
+            ).bind(tenant_id).bind(name).fetch_optional(&mut *tx).await?;
+            if current != Some(expected) {
+                return Err(EngineError::Conflict("role profile changed during import".into()));
+            }
         }
         for input in rules {
             write_permission(&mut tx, tenant_id, input, actor_id).await?;

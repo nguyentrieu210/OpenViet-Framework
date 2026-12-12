@@ -12,6 +12,7 @@ pub use reviewed_permissions::ImportedPermission;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct FrappeDocTypeInput {
+    // Extensions are parsed only during dry-run so errors remain reviewable.
     #[serde(default)]
     pub doctype: Option<String>,
     pub name: String,
@@ -65,6 +66,15 @@ pub struct FrappeImportReport {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub permission_plan: Vec<ImportedPermission>,
     pub dry_run_valid: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct ReviewedLogic {
+    #[serde(default)]
+    formulas: Vec<crate::Formula>,
+    #[serde(default)]
+    business_rules: Vec<crate::BusinessRule>,
 }
 
 fn frappe_bool(val: &Option<Value>) -> bool {
@@ -191,9 +201,14 @@ pub fn dry_run_frappe_import(
     }
 
     let reviewed = input.unmapped.contains_key("openviet_role_map");
+    let mut masks: std::collections::BTreeMap<String, crate::MaskPreview> = input.unmapped.get("openviet_masks")
+        .map(|v|serde_json::from_value(v.clone())).transpose().unwrap_or_else(|_|{
+            conflicts.push("invalid openviet_masks specification".into());
+            None
+        }).unwrap_or_default();
     for key in input.unmapped.keys() {
-        if reviewed && matches!(key.as_str(), "openviet_role_map" | "permissions") { continue; }
-        if key == "openviet_workflow" { continue; }
+        if reviewed && matches!(key.as_str(), "openviet_role_map" | "openviet_role_profiles" | "permissions") { continue; }
+        if matches!(key.as_str(), "openviet_workflow" | "openviet_masks" | "openviet_logic") { continue; }
         warnings.push(format!("DocType property '{key}' is not imported; review separately"));
     }
 
@@ -253,6 +268,7 @@ pub fn dry_run_frappe_import(
 
     for raw_field in &input.fields {
         for key in raw_field.unmapped.keys() {
+            if reviewed && key=="mask" && masks.contains_key(&raw_field.fieldname) { continue; }
             if reviewed && key == "permlevel" { continue; }
             if key == "precision" && matches!(raw_field.fieldtype.trim(), "Float" | "Currency" | "Percent") {
                 continue;
@@ -272,11 +288,20 @@ pub fn dry_run_frappe_import(
         let reviewed_scalar = reviewed
             && matches!(reviewed_permissions::level(raw_field.unmapped.get("permlevel")), Some(1..=9))
             && reviewed_permissions::level(raw_field.unmapped.get("mask")) == Some(0)
-            && matches!(raw_field.fieldtype.trim(), "Data" | "Small Text" | "Int" | "Float" | "Currency" | "Percent" | "Date")
+            && matches!(raw_field.fieldtype.trim(), "Data" | "Small Text" | "Int" | "Float" | "Currency" | "Percent" | "Date" | "Table")
             && raw_field.default.is_none()
             && !frappe_bool(&raw_field.reqd)
             && !frappe_bool(&raw_field.unique);
-        if protected && !reviewed_scalar {
+        let mask_preview = masks.remove(&raw_field.fieldname);
+        let reviewed_mask = mask_preview.is_some() && reviewed && raw_field.fieldtype.trim()=="Data"
+            && matches!(raw_field.unmapped.get("mask"),Some(v) if v==true || v==1 || v=="1")
+            && reviewed_permissions::level(raw_field.unmapped.get("permlevel")) == Some(0)
+            && raw_field.default.is_none() && !frappe_bool(&raw_field.reqd) && !frappe_bool(&raw_field.unique);
+        if mask_preview.is_some() && !reviewed_mask {
+            conflicts.push("mask previews require an explicitly masked optional Data field at level 0 with a role map".into());
+            continue;
+        }
+        if protected && !reviewed_scalar && !reviewed_mask {
             conflicts.push(format!("field '{}': map permlevel or mask to a reviewed native field policy first", raw_field.fieldname));
             continue;
         }
@@ -446,6 +471,7 @@ pub fn dry_run_frappe_import(
         }
 
         mapped_fields.push(Field {
+            mask_preview,
             name: field_name,
             label,
             field_type,
@@ -472,6 +498,7 @@ pub fn dry_run_frappe_import(
         });
     }
 
+    if !masks.is_empty() { conflicts.push("unknown field in openviet_masks".into()); }
     let title_field = input
         .title_field
         .as_deref()
@@ -501,8 +528,22 @@ pub fn dry_run_frappe_import(
             }
         }
     });
+    let logic: ReviewedLogic = input.unmapped.get("openviet_logic")
+        .map(|v|serde_json::from_value(v.clone())).transpose().unwrap_or_else(|_|{
+            conflicts.push("openviet_logic accepts only typed formulas and business rules".into());
+            None
+        }).unwrap_or_default();
+    let restricted = |key:&str| input.fields.iter().any(|field| {
+        normalize_field_name(&field.fieldname)==key && (
+            reviewed_permissions::level(field.unmapped.get("permlevel"))!=Some(0)
+            || reviewed_permissions::level(field.unmapped.get("mask"))!=Some(0))
+    });
+    if logic.formulas.len()>32 || logic.formulas.iter().any(|f|restricted(&f.left)||restricted(&f.right)||restricted(&f.target))
+        || logic.business_rules.iter().any(|r|r.when.len()>16 || r.when.iter().any(|c|restricted(&c.field))) {
+        conflicts.push("business logic exceeds limits or references protected fields".into());
+    }
     let doctype = DocType {
-        business_rules: vec![], is_single: frappe_bool(&input.issingle), unique_together: vec![], formulas: vec![],
+        business_rules: logic.business_rules, is_single: frappe_bool(&input.issingle), unique_together: vec![], formulas: logic.formulas,
         name: normalized_name,
         label: if orig_name.is_empty() {
             "Imported DocType".into()

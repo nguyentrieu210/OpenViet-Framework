@@ -404,8 +404,9 @@ pub trait DocumentStore:
         actor_id: &str,
         registry: &AppRegistry,
         rules: Vec<UpsertPermissionInput>,
+        profile_revisions: Vec<(String, i64)>,
     ) -> Result<DocType> {
-        if !rules.is_empty() {
+        if !rules.is_empty() || !profile_revisions.is_empty() {
             return Err(EngineError::BadRequest("atomic permission import is unsupported by this store".into()));
         }
         self.create_custom_doctype(tenant_id, doc, actor_id, registry).await

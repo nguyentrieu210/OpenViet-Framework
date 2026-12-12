@@ -1563,7 +1563,7 @@ impl DocumentStore for MemoryDocumentStore {
         actor_id: &str,
         registry: &AppRegistry,
     ) -> Result<DocType> {
-        self.create_custom_doctype_with_rules(tenant_id, doc, actor_id, registry, Vec::new()).await
+        self.create_custom_doctype_with_rules(tenant_id, doc, actor_id, registry, Vec::new(), Vec::new()).await
     }
 
     async fn create_custom_doctype_with_rules(
@@ -1573,6 +1573,7 @@ impl DocumentStore for MemoryDocumentStore {
         actor_id: &str,
         registry: &AppRegistry,
         rules: Vec<UpsertPermissionInput>,
+        profile_revisions: Vec<(String, i64)>,
     ) -> Result<DocType> {
         let mut guard = self.state.write().await;
         let key = (tenant_id, doc.name.clone());
@@ -1596,6 +1597,12 @@ impl DocumentStore for MemoryDocumentStore {
             p.tenant_id == tenant_id && p.app == ovf_core::CUSTOM_APP_ID && p.doctype == doc.name
         }) {
             return Err(EngineError::Conflict("review existing rules before recreating this DocType".into()));
+        }
+        for (name, expected) in profile_revisions {
+            let current = guard.platform_records.get(&(tenant_id, "role".into(), name)).map(|row|row.revision);
+            if current != Some(expected) {
+                return Err(EngineError::Conflict("role profile changed during import".into()));
+            }
         }
         for input in rules {
             write_permission(&mut guard, tenant_id, input, actor_id);

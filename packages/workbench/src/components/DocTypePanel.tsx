@@ -404,6 +404,32 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     [app, name, permissions, principal],
   );
 
+  const [masked, setMasked] = useState<{
+    record: DocumentRecord;
+    identity: typeof principal;
+    token: typeof authToken;
+    values: Record<string, string>;
+  } | null>(null);
+  useEffect(() => {
+    setMasked(null);
+    if (!activeRecord || !canUseDocs || activeTab !== "form" ||
+        !doc?.fields.some(f => f.mask_preview && hiddenFields.has(f.name))) return;
+    const controller = new AbortController();
+    const path = [doc.app, doc.name, activeRecord.id].map(encodeURIComponent).join("/");
+    void fetch("/api/docs/" + path + "/masked-values", {
+      headers: { Authorization: "Bearer " + authToken },
+      cache: "no-store",
+      signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok) return;
+      const body = await response.json();
+      if (!controller.signal.aborted && body.version === activeRecord.version) {
+        setMasked({ record: activeRecord, identity: principal, token: authToken, values: body.values });
+      }
+    }).catch(() => { /* Missing permission or an interrupted read leaves the field hidden. */ });
+    return () => controller.abort();
+  }, [doc, activeRecord, activeTab, canUseDocs, authToken, hiddenFields, principal]);
+
   const allowCustomize = canUseDocs && studioMode && principalHasRole(principal, "admin");
   useEffect(() => {
     setFormLayout(null);
@@ -1183,6 +1209,13 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             noValidate
             onSubmit={handleSaveDocument}
           >
+            {masked && masked.record === activeRecord && masked.identity === principal && masked.token === authToken &&
+              doc.fields.filter(f => f.mask_preview && hiddenFields.has(f.name) && masked.values[f.name]).map(f => (
+                <div className="form-fieldset" key={f.name}>
+                  <span>{f.label} · Đã che</span>{" "}
+                  <output aria-label={f.label + " đã che"}>{masked.values[f.name]}</output>
+                </div>
+              ))}
             {sections.map((section) => (
               <fieldset key={section.title} className="form-fieldset">
                 <legend className="form-legend">{section.title}</legend>

@@ -412,6 +412,31 @@ impl DocumentService {
         self.read_with_operations(actor, app, doctype, id, &[]).await
     }
 
+    /// Only return bounded display hints, never a value suitable for PATCH.
+    pub async fn masked_values(&self, actor: &Principal, app: &str, doctype: &str, id: Uuid) -> Result<Value> {
+        let AuthorizedDocument { registered, record, hidden_fields } =
+            self.read_authorized_document(actor,app,doctype,id).await.map_err(|(_,e)|e)?;
+        let rules = self.store.list_permissions_for_doctype(actor.tenant_id(),&registered.app,&registered.metadata.name).await?;
+        let roles = actor.role_names();
+        let mut values = serde_json::Map::new();
+        for field in &registered.metadata.fields {
+            let Some(mask) = &field.mask_preview else { continue };
+            if !hidden_fields.contains(&field.name) || !rules.iter().any(|r|
+                roles.contains(&r.role.as_str()) && mask.roles.contains(&r.role)
+                && r.allow_read && r.hidden_fields.contains(&field.name)
+                && (!r.owner_only || record.created_by == actor.user_id())
+            ) { continue; }
+            let Some(value) = record.data[&field.name].as_str() else { continue };
+            let length = value.chars().count();
+            let suffix = usize::from(mask.suffix);
+            let tail = if length >= suffix+4 && (1..=4).contains(&suffix) {
+                value.chars().skip(length-suffix).collect::<String>()
+            } else { String::new() };
+            values.insert(field.name.clone(), Value::String(format!("••••{tail}")));
+        }
+        Ok(serde_json::json!({"version":record.version, "values":values}))
+    }
+
     pub async fn read_print_source(&self, actor: &Principal, app: &str, doctype: &str, id: Uuid) -> Result<DocumentRecord> {
         self.read_with_operations(actor, app, doctype, id, &[DataAction::Print]).await
     }

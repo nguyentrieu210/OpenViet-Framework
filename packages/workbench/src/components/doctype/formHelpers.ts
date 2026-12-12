@@ -268,9 +268,17 @@ export function computeFieldPermissions(
       principalRoles(principal).includes(p.role),
   );
   if (matched.length === 0) return empty;
-  const hidden = new Set(matched[0].hidden_fields);
-  const readonly = new Set(matched[0].readonly_fields);
-  for (const rule of matched.slice(1)) {
+  const readable = matched.filter(rule => rule.allow_read);
+  const relevant = readable.length ? readable : matched;
+  const hidden = new Set(relevant[0].hidden_fields);
+  const readonly = new Set(relevant[0].readonly_fields);
+  if (relevant.some(rule => rule.owner_only) && relevant.some(rule => !rule.owner_only)) {
+    return {
+      hiddenFields: new Set(relevant.flatMap(rule => rule.hidden_fields)),
+      readonlyFields: new Set(relevant.flatMap(rule => rule.readonly_fields)),
+    };
+  }
+  for (const rule of relevant.slice(1)) {
     const nextHidden = new Set(rule.hidden_fields);
     for (const f of [...hidden]) {
       if (!nextHidden.has(f)) hidden.delete(f);
