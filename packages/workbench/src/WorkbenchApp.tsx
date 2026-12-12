@@ -1,5 +1,11 @@
 import { DataOperationsPanel } from "./components/DataOperationsPanel";
 import "./advanced.css";
+import { CloudPanel } from "./components/CloudPanel";
+import { WorkspaceStack, initializeSurface, type Surface, type BusinessWorkspace, type WorkspacePanel } from "./WorkspaceDock";
+import { AIConnectionProvider } from "./components/AIConnection";
+import { AssistantPanel } from "./components/AssistantPanel";
+import { appExamples } from "./navigationModel";
+import { isServiceApp, serviceApps, serviceOrigin, useServiceApps } from "./ServiceApps";
 import { principalHasRole } from "./roles";
 import React, {
   useCallback,
@@ -9,11 +15,7 @@ import React, {
   useState,
 } from "react";
 import {
-  DockviewReact,
-  themeDark,
-  themeLight,
   type DockviewApi,
-  type DockviewReadyEvent,
   type IDockviewPanelProps,
 } from "dockview-react";
 import {
@@ -29,7 +31,7 @@ import { DocTypeBuilderPanel } from "./components/DocTypeBuilderPanel";
 import { DocTypePanel } from "./components/DocTypePanel";
 import { NotificationsAndJobsPanel } from "./components/NotificationsAndJobsPanel";
 import { OutboxPanel } from "./components/OutboxPanel";
-import { OverviewPanel } from "./components/OverviewPanel";
+import { HomeProvider, HomePanel, DetailPanel, LayoutPicker, RecentWork } from "./components/WorkHome";
 import { PermissionsPanel } from "./components/PermissionsPanel";
 import { PlatformAdminPanel } from "./components/PlatformAdminPanel";
 import { PluginManagerPanel } from "./components/PluginManagerPanel";
@@ -39,7 +41,6 @@ import { WorkflowDesignerPanel } from "./components/WorkflowDesignerPanel";
 import {
   WorkbenchHeader,
   WorkbenchNavigation,
-  WorkbenchTab,
 } from "./components/WorkbenchChrome";
 import {
   readPreferences,
@@ -47,16 +48,13 @@ import {
   type WorkbenchMode,
   type WorkbenchTheme,
 } from "./preferences";
-import {
-  clearPersistedLayout,
-  loadPersistedLayout,
-  savePersistedLayout,
-} from "./layout";
+import { clearPersistedLayout } from "./layout";
 import {
   CommandRegistry,
   MetadataRegistry,
   normalizeSearchText,
   panelIdForDocType,
+  panelKey,
 } from "./registries";
 import type {
   AppManifest,
@@ -89,14 +87,22 @@ export interface ManagedWorkbenchSession {
 
 export interface WorkbenchAppProps {
   brandName?: string;
+  organizationName?: string;
+  displayName?: string;
   brandSubtitle?: string;
   overviewTitle?: string;
   overviewSubtitle?: string;
   apiBaseUrl?: string;
   extensions?: WorkbenchModuleExtension[];
+  /** Domain UI provided by a standalone product, or by app id in a managed shell. */
+  workspaces?: readonly BusinessWorkspace[];
+  applicationWorkspaces?: Readonly<Record<string, readonly BusinessWorkspace[]>>;
   /** Supplied by ApplicationShell after server-side identity verification. */
   managedSession?: ManagedWorkbenchSession;
+  onWorkspace?: (app?: string, doc?: string, record?: string, assistant?: boolean) => void;
+  showAssistant?: boolean;
   onOpenApps?: () => void;
+  onOpenMarket?: () => void;
   onOpenAccount?: () => void;
   entryMode?: WorkbenchMode;
   initialAppId?: string;
@@ -105,7 +111,10 @@ export interface WorkbenchAppProps {
   active?: boolean;
 }
 
-const WORKSPACE_ID = "default";
+type Selection = { id: string; panel?: string; doc?: string; app?: string; record?: string };
+const NO_WORKSPACES: BusinessWorkspace[] = [];
+const NO_EXTENSIONS: WorkbenchModuleExtension[] = [];
+
 const SESSION_TOKEN_KEY = "ovf:session:token";
 
 function readStoredToken(): string {
@@ -116,15 +125,27 @@ function readStoredToken(): string {
   }
 }
 
+function primaryGroup(dock: DockviewApi) {
+  return (dock.getPanel("work-detail") || dock.getPanel("assistant")) && dock.getPanel("overview")
+    ? { referencePanel: "overview", direction: "within" as const } : undefined;
+}
+
 export function WorkbenchApp({
   brandName = "OpenVietFramework",
   brandSubtitle = "Universal Workbench",
   overviewTitle = "Không gian làm việc",
   overviewSubtitle = "Nền tảng ứng dụng điều khiển bằng metadata (Rust / Axum + Cedar + PostgreSQL RLS + React / Dockview). Mọi phân hệ, DocType, danh sách và biểu mẫu được nạp động từ máy chủ.",
   apiBaseUrl,
-  extensions = [],
+  extensions = NO_EXTENSIONS,
+  workspaces: productWorkspaces = NO_WORKSPACES,
+  applicationWorkspaces,
+  organizationName,
+  displayName,
   managedSession,
+  onWorkspace,
+  showAssistant,
   onOpenApps,
+  onOpenMarket,
   onOpenAccount,
   entryMode,
   initialAppId,
@@ -135,8 +156,14 @@ export function WorkbenchApp({
   installApiBaseUrlInterceptor(apiBaseUrl);
 
   const dockRef = useRef<DockviewApi | null>(null);
-  const [dockReady, setDockReady] = useState(false);
+  const chooseLayout = useRef<((layout: "home" | "work") => void) | null>(null);
+  const [focused, setFocused] = useState<{ key: string; api: DockviewApi }>();
+  const [selections, setSelections] = useState<Record<string, Selection | undefined>>({});
+  const [lastDocument, setLastDocument] = useState<Record<string, string>>({});
+  const [layoutRevision, setLayoutRevision] = useState(0);
   const isManaged = Boolean(managedSession);
+  const scope = isManaged && onWorkspace ? initialAppId : undefined;
+
   const [baseApps, setBaseApps] = useState<AppManifest[]>([]);
   const [baseDoctypes, setBaseDoctypes] = useState<RegisteredDocType[]>([]);
   const [tenantApps, setTenantApps] = useState<{ owner: string; apps: AppManifest[] } | null>(null);
@@ -185,10 +212,33 @@ export function WorkbenchApp({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sessionOpen, setSessionOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [preferences, setPreferences] = useState(() => ({
-    ...readPreferences(brandName),
+  const namespace = scope || '';
+  const catalog = tenantApps?.owner === currentApiBase + '/' + layoutUserId ? tenantApps.apps : baseApps;
+  const workspaces = !isManaged ? productWorkspaces : scope && catalog.some(app => app.id === scope)
+    ? applicationWorkspaces?.[scope] ?? NO_WORKSPACES : NO_WORKSPACES;
+  const business = selections[namespace];
+  const requestAssistant = useRef(false);
+  const handled = useRef(new WeakSet<Selection>());
+  const selectBusiness = useCallback((item?: Selection) => {
+    requestAssistant.current = window.innerWidth > 768 && !!dockRef.current?.getPanel("assistant")?.api.isVisible;
+    setSelections(prev => ({ ...prev, [namespace]: item }));
+    setMobileNavOpen(false);
+    if (scope && initialDocType && onWorkspace) onWorkspace(scope);
+  }, [namespace, scope, initialDocType, onWorkspace]);
+  const definition = initialDocType ? undefined : workspaces.find(item => item.id === business?.id);
+  const inBusiness = Boolean(definition || scope);
+  const preferenceScope = isManaged ? brandName + ":" + layoutUserId : brandName;
+  const [businessNav, setBusinessNav] = useState<Record<string, { sidebarWidth: number; sidebarCollapsed: boolean }>>({});
+  const navKey = definition ? namespace + ':business:' + definition.id : scope;
+  const [shellPreferences, setPreferences] = useState(() => ({
+    ...readPreferences(preferenceScope, isManaged || productWorkspaces.length > 0, isManaged),
     ...(entryMode ? { mode: entryMode } : {}),
   }));
+  const preferences = useMemo(() => {
+    if (!navKey) return shellPreferences;
+    const overrides = businessNav[navKey] ?? readPreferences(preferenceScope + ':' + navKey, isManaged);
+    return { ...shellPreferences, sidebarWidth: overrides.sidebarWidth, sidebarCollapsed: overrides.sidebarCollapsed };
+  }, [navKey, businessNav, shellPreferences, preferenceScope, isManaged]);
   const openSession = useCallback(() => {
     if (isManaged && onOpenAccount) onOpenAccount();
     else setSessionOpen(true);
@@ -198,6 +248,8 @@ export function WorkbenchApp({
   );
   const mode: WorkbenchMode =
     preferences.mode === "studio" && canUseStudio ? "studio" : "business";
+  const home = isManaged && !inBusiness && mode === "business";
+  const { rows: services } = useServiceApps(isManaged && active ? authToken : "");
   const setMode = useCallback(
     (next: WorkbenchMode) =>
       setPreferences((prev) => ({ ...prev, mode: next })),
@@ -207,28 +259,25 @@ export function WorkbenchApp({
     (theme: WorkbenchTheme) => setPreferences((prev) => ({ ...prev, theme })),
     [],
   );
-  const toggleSidebar = useCallback(
-    () =>
-      setPreferences((prev) => ({
-        ...prev,
-        sidebarCollapsed: !prev.sidebarCollapsed,
-      })),
-    [],
-  );
-  const setSidebarWidth = useCallback(
-    (sidebarWidth: number) =>
-      setPreferences((prev) => ({ ...prev, sidebarWidth })),
-    [],
-  );
+  const changeNav = (sidebarWidth: number, sidebarCollapsed: boolean) => {
+    if (!navKey) setPreferences(prev => ({ ...prev, sidebarWidth, sidebarCollapsed }));
+    else {
+      setBusinessNav(prev => ({ ...prev, [navKey]: { sidebarWidth, sidebarCollapsed } }));
+      savePreferences(preferenceScope + ':' + navKey, { ...preferences, sidebarWidth, sidebarCollapsed });
+    }
+  };
+  const toggleSidebar = () => changeNav(preferences.sidebarWidth, !preferences.sidebarCollapsed);
+  const setSidebarWidth = (width: number) => changeNav(width, preferences.sidebarCollapsed);
   const closeMobile = useCallback(() => setMobileNavOpen(false), []);
 
   useEffect(() => {
     if (entryMode) setMode(entryMode);
+    if (entryMode === "studio") setPreferences(prev => ({ ...prev, sidebarCollapsed: false }));
   }, [entryMode, setMode]);
 
   useEffect(() => {
-    savePreferences(brandName, preferences);
-  }, [brandName, preferences]);
+    savePreferences(preferenceScope, shellPreferences);
+  }, [preferenceScope, shellPreferences]);
 
   useEffect(() => {
     if (!active) return;
@@ -244,33 +293,17 @@ export function WorkbenchApp({
     };
   }, [preferences.theme, active]);
 
-  const knownComponents = useMemo(() => {
-    const ids = new Set([
-      "overview",
-      "doctype",
-      "outbox",
-      "doctype-builder",
-      "permissions",
-      "reports",
-      "data-operations",
-      "workflow-designer",
-      "notifications-jobs",
-      "plugins",
-      "platform-admin",
-    ]);
-    for (const ext of extensions) {
-      ids.add(ext.id);
-    }
-    return ids;
-  }, [extensions]);
-
   const panelComponents = useMemo(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const map: Record<
       string,
       React.FunctionComponent<IDockviewPanelProps<any>>
     > = {
-      overview: OverviewPanel,
+      overview: HomePanel,
+      cloud: CloudPanel,
+      "work-detail": DetailPanel,
+      assistant: AssistantPanel,
+      "work-recent": RecentWork,
       doctype: DocTypePanel,
       outbox: OutboxPanel,
       "doctype-builder": DocTypeBuilderPanel,
@@ -402,7 +435,7 @@ export function WorkbenchApp({
   ]);
 
   useEffect(() => {
-    if (!health?.documents_enabled || !authToken || !principal) {
+    if (!active || !health?.documents_enabled || !authToken || !principal) {
       setRealtimeConnected(false);
       return;
     }
@@ -468,7 +501,7 @@ export function WorkbenchApp({
       window.clearTimeout(timer);
       setRealtimeConnected(false);
     };
-  }, [health?.documents_enabled, authToken, principal]);
+  }, [active, health?.documents_enabled, authToken, principal]);
 
   const openPanel = useCallback(
     (id: string, title: string, component: string) => {
@@ -478,7 +511,7 @@ export function WorkbenchApp({
       if (existing) {
         existing.api.setActive();
       } else {
-        dock.addPanel({ id, title, component });
+        dock.addPanel({ id, title, component, position: primaryGroup(dock) });
       }
       setActivePanelId(id);
       setMobileNavOpen(false);
@@ -491,9 +524,10 @@ export function WorkbenchApp({
     [openPanel],
   );
   useEffect(() => {
+    if (!active) return;
     window.addEventListener("ovf:open-data-operations", openDataOperationsPanel);
     return () => window.removeEventListener("ovf:open-data-operations", openDataOperationsPanel);
-  }, [openDataOperationsPanel]);
+  }, [active, openDataOperationsPanel]);
 
   const openOverview = useCallback(
     () => openPanel("overview", "Tổng quan", "overview"),
@@ -538,8 +572,11 @@ export function WorkbenchApp({
   );
 
   const openPlatformAdmin = useCallback(
-    () => openPanel("platform-admin", "Quản trị nền tảng", "platform-admin"),
-    [openPanel],
+    () => {
+      openPanel("platform-admin", "Quản trị nền tảng", "platform-admin");
+      if (home) dockRef.current?.getPanel("platform-admin")?.api.updateParameters({ appsRequest: Date.now() });
+    },
+    [openPanel, home],
   );
 
   const openDocType = useCallback((doc: RegisteredDocType) => {
@@ -553,25 +590,11 @@ export function WorkbenchApp({
       dock.addPanel({
         id,
         title: doc.label,
-        component: "doctype",
+        component: "doctype", position: primaryGroup(dock),
         params: { app: doc.app, name: doc.name },
       });
     }
     setActivePanelId(id);
-    setMobileNavOpen(false);
-  }, []);
-
-  const resetLayout = useCallback(() => {
-    clearPersistedLayout(WORKSPACE_ID, layoutUserIdRef.current);
-    const dock = dockRef.current;
-    if (!dock) return;
-    dock.clear();
-    dock.addPanel({
-      id: "overview",
-      title: "Tổng quan",
-      component: "overview",
-    });
-    setActivePanelId("overview");
     setMobileNavOpen(false);
   }, []);
 
@@ -680,8 +703,63 @@ export function WorkbenchApp({
     () => new MetadataRegistry(apps, doctypes),
     [apps, doctypes],
   );
+  const surface = useMemo<Surface>(() => {
+    if (definition) {
+      const doc = definition.documents?.map(row => metadata.getDocType(row.app, row.name)).find(row => row && !row.is_child);
+      return { key: (scope ? 'app:' + scope + ':' : '') + 'business:' + definition.id, app: scope, definition, document: doc };
+    }
+    if (!scope) return { key: 'default' };
+    const doc = initialDocType && metadata.getDocType(scope, initialDocType);
+    if (doc && !doc.is_child) return { key: panelIdForDocType(scope, doc.name), app: scope, document: doc };
+    return { key: 'app:' + scope, app: scope };
+  }, [definition, scope, initialDocType, metadata]);
+  const workspaceId = surface.key;
+  const dockReady = focused?.key === workspaceId ? focused.api : null;
+  const focusDock = useCallback((key: string, api: DockviewApi) => {
+    dockRef.current = api;
+    setFocused(old => old?.api === api ? old : { key, api });
+    setActivePanelId(api.activePanel?.id ?? null);
+  }, []);
+  useEffect(() => {
+    setSidebarQuery('');
+    setMobileNavOpen(false);
+    if (scope && surface.document && !definition) {
+      const name = surface.document.name;
+      setLastDocument(prev => prev[scope] === name ? prev : { ...prev, [scope]: name });
+    }
+  }, [workspaceId, scope, surface.document, definition]);
+
+  const resetLayout = useCallback(() => {
+    if (!dockReady) return;
+    clearPersistedLayout(workspaceId, layoutUserIdRef.current);
+    if (home) {
+      dockReady.getPanel("work-recent")?.api.close();
+      dockReady.getPanel("work-detail")?.api.close();
+      openOverview();
+    } else {
+      dockReady.clear();
+      initializeSurface(dockReady, surface);
+    }
+    setLayoutRevision(value => value + 1);
+    setMobileNavOpen(false);
+  }, [home, dockReady, openOverview, surface, workspaceId]);
+
+  const ownerOf = useCallback((app: string, name: string) => workspaces.find(item =>
+    item.documents?.some(doc => doc.app === app && doc.name === name)), [workspaces]);
   const openDocument = useCallback(
     (app: string, name: string, recordId: string) => {
+      const owner = initialDocType === name && scope === app ? undefined : ownerOf(app, name);
+      if (owner && owner !== definition) {
+        selectBusiness({ id: owner.id, app, doc: name, record: recordId });
+        return;
+      }
+      // A list opened from the global palette already owns this record's tab.
+      // Keep its unsaved draft in place instead of creating a second list in a new dock.
+      const hasList = dockRef.current?.getPanel(panelIdForDocType(app, name));
+      if (!owner && !hasList && (scope !== app || initialDocType !== name) && onWorkspace) {
+        onWorkspace(app, name, recordId);
+        return;
+      }
       const doc = metadata.getDocType(app, name);
       const dock = dockRef.current;
       if (!doc || !dock) return;
@@ -692,31 +770,152 @@ export function WorkbenchApp({
         dock.addPanel({
           id,
           title: doc.label,
-          component: "doctype",
+          component: "doctype", position: primaryGroup(dock),
           params: { app, name, recordId },
         });
       setActivePanelId(id);
       setMobileNavOpen(false);
     },
-    [metadata],
+    [scope, initialDocType, ownerOf, definition, onWorkspace, metadata, selectBusiness],
   );
+
+  const openAssistant = useCallback(() => {
+    const dock = dockRef.current;
+    if (!dock) return;
+    if (dock.hasMaximizedGroup()) dock.exitMaximizedGroup();
+    const existing = dock.getPanel("assistant");
+    if (existing) existing.api.setActive();
+    else {
+      const anchor = dock.getPanel("work-detail") ?? dock.getPanel("overview") ?? dock.activePanel;
+      const split = anchor?.id !== "work-detail" && dock.width >= 645 && window.innerWidth > 768;
+      dock.addPanel({
+        id: "assistant", title: "OpenViet AI", component: "assistant",
+        position: anchor ? { referencePanel: anchor, direction: split ? "right" : "within" } : undefined,
+        initialWidth: split ? Math.min(420, Math.round(dock.width * .4)) : undefined,
+      });
+    }
+    setMobileNavOpen(false);
+    requestAnimationFrame(() => document.getElementById("ovf-ai-command")?.focus());
+  }, []);
+
+  useEffect(() => {
+    if (active && showAssistant) requestAssistant.current = true;
+    if (active && requestAssistant.current && dockReady) {
+      requestAssistant.current = false;
+      openAssistant();
+    }
+  }, [active, showAssistant, dockReady, openAssistant]);
+
+  const showWorkspace = useCallback((item: BusinessWorkspace, panel?: WorkspacePanel) => {
+    if (item === definition && dockReady) {
+      if (panel) openPanel(panelKey(item.id, panel.id), panel.title, panelKey(item.id, panel.id));
+      else if (!dockReady.panels.length) initializeSurface(dockReady, surface);
+    } else {
+      selectBusiness({ id: item.id, panel: panel?.id });
+    }
+    setMobileNavOpen(false);
+  }, [definition, dockReady, openPanel, surface, selectBusiness]);
+  useEffect(() => {
+    // Returning to a mounted dock must preserve its active tab after a previously targeted command.
+    if (!dockReady || !definition || !business || handled.current.has(business)) return;
+    if (business.app && business.doc && !metadata.getDocType(business.app, business.doc)) return;
+    handled.current.add(business);
+    const panel = definition.panels?.find(row => row.id === business.panel);
+    if (panel) openPanel(panelKey(definition.id, panel.id), panel.title, panelKey(definition.id, panel.id));
+    if (business.app && business.doc) {
+      const doc = metadata.getDocType(business.app, business.doc);
+      if (doc && !doc.is_child) {
+        if (business.record) openDocument(doc.app, doc.name, business.record);
+        else openDocType(doc);
+      }
+    }
+  }, [business, dockReady, definition, metadata, openDocument, openDocType, openPanel]);
 
   const commands = useMemo(() => {
     const reg = new CommandRegistry();
     reg.register({
       id: "nav:overview",
       title: "Tổng quan Workbench",
+      navigation: { label: "Tổng quan", examples: scope ? ["tổng quan ứng dụng"] : ["trang chủ", "home", "framework"] },
       subtitle: "Trang chủ hệ thống và danh mục phân hệ",
       group: "Điều hướng",
       keywords: ["overview", "home", "tong quan", "dashboard"],
-      run: openOverview,
+      run: () => {
+        if (definition) selectBusiness(undefined);
+        else if (scope && initialDocType && onWorkspace) onWorkspace(scope);
+        else if (home && chooseLayout.current) chooseLayout.current("home");
+        else openOverview();
+      },
     });
+    if (home) reg.register({
+      id: "nav:work", title: "Việc của tôi", group: "Điều hướng",
+      keywords: ["công việc", "phân công"], navigation: { label: "Việc của tôi", examples: ["công việc", "việc cần làm", "phân công"] },
+      run: () => chooseLayout.current?.("work"),
+    });
+    if (isManaged || workspaces.length) {
+      reg.register({ id: "nav:assistant", title: "OpenViet AI", group: "Điều hướng",
+        keywords: ["trợ lý", "copilot", "AI"], run: openAssistant });
+    }
+    if (isManaged) {
+      if (scope && onWorkspace) reg.register({
+        id: "nav:framework", title: "Về Framework", group: "Điều hướng",
+        keywords: ["trang chủ"], navigation: { label: "OpenViet Framework", examples: ["framework", "về framework", "trang chủ", "home"] },
+        run: () => onWorkspace(),
+      });
+      reg.register({
+        id: "nav:cloud", title: "OpenVietCloud", group: "Điều hướng", keywords: ["cloud", "kho tệp", "drive"],
+        navigation: { label: "OpenVietCloud", examples: ["openviet cloud", "cloud", "cloud drive", "kho tệp", "kho tệp dùng chung", "tệp của tôi", "tài liệu", "kho tài liệu", "tệp chung", "kho file", "ổ đĩa đám mây"] },
+        run: () => openPanel("cloud", "OpenVietCloud", "cloud"),
+      });
+      if (onOpenMarket) reg.register({
+        id: "nav:market", title: "Chợ ứng dụng", group: "Điều hướng",
+        keywords: ["marketplace", "kho ứng dụng"], run: onOpenMarket,
+        navigation: { label: "Chợ ứng dụng", examples: ["marketplace", "kho ứng dụng", "app store", "quản lý ứng dụng"] },
+      });
+      for (const service of serviceApps) {
+        const row = services.find(item => item.app_id === service.id);
+        const origin = row && serviceOrigin(row);
+        if (!origin) continue;
+        reg.register({
+          id: "app:" + service.id, title: service.title, group: "Ứng dụng", keywords: [service.badge],
+          navigation: { label: service.title, external: true, examples: appExamples(service.title, service.id) },
+          run: () => window.open(origin, "_blank", "noopener,noreferrer"),
+        });
+      }
+      for (const app of apps) {
+        if (isServiceApp(app.id)) continue;
+        const first = doctypes.find(doc => doc.app === app.id && !doc.is_child);
+        if (!first || serviceApps.some(service => service.title === app.label && services.some(row => row.app_id === service.id))) continue;
+        reg.register({
+          id: "app:" + app.id, title: app.label, group: "Ứng dụng", keywords: [app.id],
+          navigation: { label: app.label, examples: appExamples(app.label, app.id) },
+          run: () => {
+            if (scope === app.id && definition) { selectBusiness(undefined); return; }
+            if (onWorkspace) onWorkspace(app.id, scope === app.id || selections[app.id] ? undefined : lastDocument[app.id],
+              undefined, !!dockRef.current?.getPanel("assistant")?.api.isVisible);
+            else if (scope === app.id) openOverview();
+            else openDocType(first);
+          },
+        });
+      }
+    }
+    for (const item of workspaces) {
+      reg.register({ id: 'workspace:' + item.id, title: item.title, keywords: item.keywords ?? [],
+        group: 'Nghiệp vụ', navigation: { label: item.title, examples: item.keywords ?? [] },
+        run: () => showWorkspace(item) });
+      for (const panel of item.panels ?? []) {
+        reg.register({ id: panelKey(item.id, panel.id), title: panel.title, group: item.title,
+          keywords: panel.keywords ?? [], navigation: { label: panel.title, examples: panel.keywords ?? [] },
+          run: () => showWorkspace(item, panel) });
+      }
+    }
     for (const doc of doctypes) {
       if (doc.is_child) continue;
       const appInfo = apps.find((a) => a.id === doc.app);
       reg.register({
         id: panelIdForDocType(doc.app, doc.name),
         title: doc.label,
+        navigation: { label: doc.label, examples: [doc.name] },
         subtitle: `${doc.app}.${doc.name}${doc.description ? ` — ${doc.description}` : ""}`,
         group: appInfo?.label ?? doc.app,
         keywords: [
@@ -726,7 +925,13 @@ export function WorkbenchApp({
           appInfo?.label ?? "",
           doc.is_submittable ? "submittable" : "standard",
         ],
-        run: () => openDocType(doc),
+        run: () => {
+          const owner = ownerOf(doc.app, doc.name);
+          if (owner && owner !== definition) selectBusiness({ id: owner.id, app: doc.app, doc: doc.name });
+          else if (!owner && scope && (scope !== doc.app || initialDocType !== doc.name) && onWorkspace)
+            onWorkspace(doc.app, doc.name, undefined, !!dockRef.current?.getPanel("assistant")?.api.isVisible);
+          else openDocType(doc);
+        },
       });
     }
     for (const ext of extensions) {
@@ -782,6 +987,7 @@ export function WorkbenchApp({
     });
     reg.register({
       id: "workbench:reports",
+      navigation: { label: "Báo cáo", examples: ["dashboard", "thống kê", "biểu đồ"] },
       title: "Report & Dashboard Builder (SPEC 009)",
       subtitle:
         "Truy vấn động, nhóm/tổng hợp Decimal, biểu đồ và xuất CSV theo DocType",
@@ -807,6 +1013,7 @@ export function WorkbenchApp({
     });
     reg.register({
       id: "workbench:notifications-jobs",
+      navigation: { label: "Thông báo", examples: ["thông báo mới", "tin nhắn", "notification"] },
       title: "Notification Center & Background Jobs",
       subtitle:
         "Xem thông báo cá nhân và quản lý hàng đợi tác vụ nền của tenant",
@@ -859,6 +1066,7 @@ export function WorkbenchApp({
     });
     reg.register({
       id: "workbench:session",
+      navigation: { label: "Tài khoản", examples: ["hồ sơ cá nhân", "profile"] },
       title: isManaged ? "Tài khoản của tôi" : "Phiên xác thực (Bearer JWT)",
       subtitle: isManaged
         ? "Thông tin tài khoản và không gian làm việc"
@@ -903,7 +1111,8 @@ export function WorkbenchApp({
     resetLayout,
     isManaged,
     openSession,
-    onOpenApps,
+    workspaces, showWorkspace, definition, ownerOf, lastDocument, initialDocType, selectBusiness, selections,
+    home, scope, onWorkspace, onOpenApps, openAssistant, onOpenMarket, services,
   ]);
 
   // A retained, hidden Workbench must not intercept the public/account page keyboard.
@@ -911,6 +1120,7 @@ export function WorkbenchApp({
     if (!active) {
       setPaletteOpen(false);
       setSessionOpen(false);
+      setMobileNavOpen(false);
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -926,10 +1136,17 @@ export function WorkbenchApp({
   // Keep page <title> synchronized with active tab
   useEffect(() => {
     if (!active) return;
-    if (!activePanelId || activePanelId === "overview") {
-      document.title = `Tổng quan | ${brandName}`;
+    if (definition && activePanelId?.startsWith('domain:')) {
+      const panel = definition.panels?.find(item => panelKey(definition.id, item.id) === activePanelId);
+      document.title = (panel?.title ?? definition.title) + " | " + brandName;
       return;
     }
+    if (!activePanelId || activePanelId === "overview") {
+      document.title = (scope ? metadata.getApps().find(item => item.id === scope)?.label ?? "Nghiệp vụ" : "Trang chủ") + " | " + brandName;
+      return;
+    }
+    if (activePanelId === "cloud") { document.title = "OpenVietCloud | " + brandName; return; }
+    if (activePanelId === "assistant") { document.title = "OpenViet AI | " + brandName; return; }
     if (activePanelId === "outbox") {
       document.title = `Outbox Events | ${brandName}`;
       return;
@@ -976,81 +1193,11 @@ export function WorkbenchApp({
       const found = metadata.getDocType(parts[1], parts[2]);
       document.title = `${found?.label ?? parts[2]} | ${brandName}`;
     }
-  }, [active, activePanelId, brandName, extensions, metadata]);
-
-  const disposablesRef = useRef<Array<{ dispose: () => void }>>([]);
-
-  useEffect(() => {
-    return () => {
-      for (const d of disposablesRef.current) {
-        d.dispose();
-      }
-      disposablesRef.current = [];
-    };
-  }, []);
-
-  const handleDockReady = useCallback(
-    (event: DockviewReadyEvent) => {
-      const dock = event.api;
-      dockRef.current = dock;
-      setDockReady(true);
-
-      let restored = false;
-      const saved = loadPersistedLayout(
-        WORKSPACE_ID,
-        layoutUserIdRef.current,
-        knownComponents,
-      );
-      if (saved) {
-        try {
-          dock.fromJSON(saved);
-          restored = dock.panels.length > 0;
-        } catch {
-          clearPersistedLayout(WORKSPACE_ID, layoutUserIdRef.current);
-          dock.clear();
-        }
-      }
-
-      if (!restored) {
-        dock.addPanel({
-          id: "overview",
-          title: "Tổng quan",
-          component: "overview",
-        });
-      }
-
-      setActivePanelId(dock.activePanel?.id ?? "overview");
-
-      let timer: number | undefined;
-      const layoutDisposable = dock.onDidLayoutChange(() => {
-        window.clearTimeout(timer);
-        timer = window.setTimeout(() => {
-          if (dock.panels.length > 0) {
-            savePersistedLayout(
-              WORKSPACE_ID,
-              layoutUserIdRef.current,
-              dock.toJSON(),
-            );
-          }
-        }, 150);
-      });
-
-      const activeDisposable = dock.onDidActivePanelChange(() => {
-        setActivePanelId(dock.activePanel?.id ?? null);
-      });
-
-      disposablesRef.current = [
-        layoutDisposable,
-        activeDisposable,
-        { dispose: () => window.clearTimeout(timer) },
-      ];
-    },
-    [knownComponents],
-  );
+  }, [active, activePanelId, brandName, extensions, metadata, scope, definition]);
 
   const entrySelectionRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!initialAppId) {
+    if (!initialAppId || definition || (scope && !initialDocType)) {
       entrySelectionRef.current = undefined;
       return;
     }
@@ -1069,17 +1216,17 @@ export function WorkbenchApp({
       : metadata.getDocTypesByApp(app.id).find((doc) => !doc.is_child);
     if (initialDocType && (!target || target.is_child)) return;
     entrySelectionRef.current = selection;
-    setSidebarQuery(app.label);
+    if (!scope) setSidebarQuery(app.label);
     if (initialDocType && initialRecordId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(initialRecordId)) {
       openDocument(app.id, initialDocType, initialRecordId);
       return;
     }
     if (target) openDocType(target);
-  }, [active, initialAppId, initialDocType, initialRecordId, dockReady, loading, apps, metadata, openDocType, openDocument]);
+  }, [active, scope, definition, initialAppId, initialDocType, initialRecordId, dockReady, loading, apps, metadata, openDocType, openDocument]);
 
   const filteredApps = useMemo(() => {
     const needle = normalizeSearchText(sidebarQuery);
-    return apps
+    return apps.filter(app => !scope || !!definition || scope === app.id)
       .map((app) => {
         const docs = metadata
           .getDocTypesByApp(app.id)
@@ -1093,11 +1240,15 @@ export function WorkbenchApp({
           });
         return { app, docs };
       })
-      .filter((entry) => entry.docs.length > 0 || !needle);
-  }, [apps, metadata, sidebarQuery]);
+      .map(entry => workspaces.length && mode === 'business'
+        ? { ...entry, docs: entry.docs.filter(doc => ownerOf(doc.app, doc.name) === definition) } : entry)
+      .filter(entry => entry.docs.length > 0 || (!needle && !workspaces.length));
+  }, [scope, definition, ownerOf, workspaces, mode, apps, metadata, sidebarQuery]);
 
+  const workspaceTitle = scope ? metadata.getApps().find(app => app.id === scope)?.label : undefined;
   const contextValue = useMemo(
     () => ({
+      workspaceApp: scope, workspace: definition, workspaces, workspaceActive: active, organizationName, displayName,
       metadata,
       commands,
       health,
@@ -1119,6 +1270,7 @@ export function WorkbenchApp({
       refreshPermissions,
     }),
     [
+      active, definition, scope, workspaces, organizationName, displayName,
       metadata,
       commands,
       health,
@@ -1142,8 +1294,10 @@ export function WorkbenchApp({
 
   return (
     <WorkbenchContext.Provider value={contextValue}>
+      <HomeProvider chooseLayout={chooseLayout} enabled={home} active={active} user={layoutUserId} dock={dockReady} reset={layoutRevision}>
       <div
         className="shell ovf-workbench"
+        data-home={home || !!scope || !!workspaces.length || undefined} data-app-scope={scope}
         data-theme={preferences.theme}
         data-mode={mode}
       >
@@ -1151,8 +1305,11 @@ export function WorkbenchApp({
           Chuyển tới không gian làm việc
         </a>
 
-        <WorkbenchHeader
-          brandName={brandName}
+        {active && <WorkbenchHeader
+          brandName={workspaceTitle || brandName}
+          organizationName={organizationName}
+          displayName={displayName || principal?.user_id}
+          onNotifications={() => commands.execute("workbench:notifications-jobs")}
           brandSubtitle={brandSubtitle}
           mode={mode}
           preferences={preferences}
@@ -1172,12 +1329,14 @@ export function WorkbenchApp({
           onOverview={() => commands.execute("nav:overview")}
           onPalette={() => setPaletteOpen(true)}
           onReset={() => commands.execute("workbench:reset-layout")}
-        />
+        />}
 
         <div className="body">
-          <WorkbenchNavigation
+          {active && <WorkbenchNavigation
             mode={mode}
-            canUseStudio={canUseStudio}
+            canUseStudio={canUseStudio && !inBusiness}
+            workspaces={workspaces}
+            currentWorkspace={definition}
             preferences={preferences}
             onModeChange={setMode}
             onToggleSidebar={toggleSidebar}
@@ -1186,30 +1345,19 @@ export function WorkbenchApp({
             onCloseMobile={closeMobile}
             activePanelId={activePanelId}
             commands={commands}
+            services={services}
             extensions={extensions}
             filteredApps={filteredApps}
             sidebarQuery={sidebarQuery}
             onSidebarQuery={setSidebarQuery}
             loading={loading}
             bootError={bootError}
-          />
-          <main id="workbench-main" className="workspace" tabIndex={-1}>
-            <DockviewReact
-              className="ovf-dockview"
-              theme={preferences.theme === "dark" ? themeDark : themeLight}
-              components={panelComponents}
-              defaultTabComponent={WorkbenchTab}
-              keyboardNavigation
-              getTabContextMenuItems={() => [
-                "maximize",
-                "separator",
-                "close",
-                "closeOthers",
-                "closeRight",
-                "closeAll",
-              ]}
-              onReady={handleDockReady}
-            />
+          />}
+          <main id={active ? "workbench-main" : undefined} className="workspace" tabIndex={-1}>
+            <AIConnectionProvider key={currentApiBase + '/' + layoutUserId}>
+              <WorkspaceStack user={layoutUserId} surface={surface} visible={active}
+                home={home} dark={preferences.theme === "dark"} components={panelComponents} onFocus={focusDock} />
+            </AIConnectionProvider>
           </main>
         </div>
 
@@ -1228,11 +1376,13 @@ export function WorkbenchApp({
                 : health?.status === "ok"
                   ? "Đã kết nối"
                   : "Chưa sẵn sàng"}
-            <span className="wb-status-separator" />
-            {apps.length} ứng dụng ·{" "}
-            {doctypes.filter((doc) => !doc.is_child).length} danh mục
+            {!home && <><span className="wb-status-separator" />
+            {definition ? definition.title : <>
+              {!scope && apps.length + " ứng dụng · "}
+              {doctypes.filter((doc) => !doc.is_child && (!scope || doc.app === scope)).length} danh mục
+            </>}</>}
           </span>
-          <span className="wb-status-detail">
+          {home ? <LayoutPicker /> : <span className="wb-status-detail">
             {mode === "studio" && health
               ? "Engine: " + health.storage_backend + " · "
               : ""}
@@ -1241,11 +1391,11 @@ export function WorkbenchApp({
               : principal
                 ? "Đã đăng nhập"
                 : "Chưa đăng nhập"}
-          </span>
+          </span>}
         </footer>
 
         <CommandPalette
-          open={paletteOpen}
+          open={active && paletteOpen}
           onClose={() => setPaletteOpen(false)}
           commands={commands}
           studioMode={mode === "studio"}
@@ -1279,6 +1429,7 @@ export function WorkbenchApp({
           />
         )}
       </div>
+      </HomeProvider>
     </WorkbenchContext.Provider>
   );
 }

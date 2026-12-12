@@ -1,5 +1,7 @@
 import type { AppManifest, RegisteredDocType } from './types';
 
+export const panelKey = (workspace: string, panel: string) => 'domain:' + workspace + ':' + panel;
+
 export function panelIdForDocType(app: string, name: string): string {
   return `doctype:${app}:${name}`;
 }
@@ -61,6 +63,8 @@ export interface WorkbenchCommand {
   group: string;
   keywords: string[];
   shortcut?: string;
+  /** Only explicitly registered navigation targets can be executed from AI. */
+  navigation?: { label: string; examples: string[]; external?: boolean };
   run: () => void;
 }
 

@@ -1,0 +1,28 @@
+<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="OpenViet">
+<a:themeElements>
+<a:clrScheme name="OpenViet">
+<a:dk1><a:srgbClr val="153151"/></a:dk1>
+<a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+<a:dk2><a:srgbClr val="395F84"/></a:dk2>
+<a:lt2><a:srgbClr val="EAF2FC"/></a:lt2>
+<a:accent1><a:srgbClr val="15579C"/></a:accent1>
+<a:accent2><a:srgbClr val="0E8179"/></a:accent2>
+<a:accent3><a:srgbClr val="AB4C2E"/></a:accent3>
+<a:accent4><a:srgbClr val="734582"/></a:accent4>
+<a:accent5><a:srgbClr val="508637"/></a:accent5>
+<a:accent6><a:srgbClr val="D99720"/></a:accent6>
+<a:hlink><a:srgbClr val="006BC8"/></a:hlink>
+<a:folHlink><a:srgbClr val="6D4480"/></a:folHlink>
+</a:clrScheme>
+<a:fontScheme name="OpenViet">
+<a:majorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont>
+<a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont>
+</a:fontScheme>
+<a:fmtScheme name="OpenViet">
+<a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>
+<a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:prstDash val="solid"/></a:ln><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:prstDash val="solid"/></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:prstDash val="solid"/></a:ln></a:lnStyleLst>
+<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>
+<a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst>
+</a:fmtScheme>
+</a:themeElements>
+</a:theme>

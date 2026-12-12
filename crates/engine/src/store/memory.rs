@@ -1608,6 +1608,23 @@ impl DocumentStore for MemoryDocumentStore {
         Ok(())
     }
 
+    async fn cloud_candidates(
+        &self,
+        tenant_id: Uuid,
+        needle: &str,
+        before: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+        limit: usize,
+    ) -> Result<Vec<AttachmentRecord>> {
+        let guard = self.state.read().await;
+        let mut rows: Vec<_> = guard.attachments.values().filter(|a| {
+            a.tenant_id == tenant_id
+                && before.is_none_or(|cursor| (a.created_at, a.id) < cursor)
+                && a.filename.to_lowercase().contains(needle)
+        }).collect();
+        rows.sort_unstable_by_key(|a| std::cmp::Reverse((a.created_at, a.id)));
+        Ok(rows.into_iter().take(limit).cloned().collect())
+    }
+
     async fn list_attachments(
         &self,
         tenant_id: Uuid,
@@ -2162,7 +2179,8 @@ impl DocumentStore for MemoryDocumentStore {
     async fn recent_assignments(
         &self,
         tenant_id: Uuid,
-        assignee_user_id: &str,
+        user_id: &str,
+        sent: bool,
         limit: u32,
     ) -> Result<Vec<crate::platform::PlatformRecord>> {
         let guard = self.state.read().await;
@@ -2173,7 +2191,13 @@ impl DocumentStore for MemoryDocumentStore {
                 record.tenant_id == tenant_id
                     && record.kind == "activity"
                     && record.payload["kind"].as_str() == Some("assignment")
-                    && record.payload["assignee_user_id"].as_str() == Some(assignee_user_id)
+                    && record.payload[if sent {
+                        "created_by"
+                    } else {
+                        "assignee_user_id"
+                    }]
+                    .as_str()
+                        == Some(user_id)
             })
             .cloned()
             .collect();

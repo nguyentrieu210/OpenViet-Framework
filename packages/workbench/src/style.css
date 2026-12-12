@@ -1,3 +1,6 @@
+@import './assistant.css';
+@import './cloud.css';
+@import './work-home.css';
 :root {
   --brand-navy: #173249;
   --brand-navy-dark: #102a40;
@@ -223,7 +226,11 @@ body,
 .wb-sidebar-resizer:hover, .wb-sidebar-resizer:focus-visible { background: var(--brand-accent); }
 .wb-mobile-scrim { display: none; }
 .workspace { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
-.workspace > .ovf-dockview { height: 100%; }
+.ovf-surface { display: flex; flex-direction: column; height: 100%; min-width: 0; }
+.ovf-surface[hidden] { display: none !important; }
+.ovf-surface > .ovf-dockview { flex: 1; min-height: 0; }
+.ovf-workspace-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--border-subtle); background: var(--surface-card); }
+.ovf-workspace-tools strong { margin-right: auto; }
 .ovf-workbench .workspace .dockview-theme-light,
 .ovf-workbench .workspace .dockview-theme-dark {
   --dv-tabs-and-actions-container-height: 32px;
@@ -255,6 +262,8 @@ body,
   --dv-scrollbar-background-color: var(--surface-hover);
 }
 .ovf-dockview .dv-tab { max-width: 220px; border-top: 2px solid transparent; }
+[data-home] .ovf-surface .dv-tab { max-width: 285px; }
+.ovf-business-list .nav-btn .nav-btn-label { white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .ovf-dockview .dv-tab.dv-active-tab { border-top-color: var(--wb-active); font-weight: 600; }
 .ovf-dock-tab { display: flex; align-items: center; width: 100%; min-width: 0; height: 100%; gap: 7px; }
 .ovf-dock-tab > .dv-default-tab { flex: 1; min-width: 0; }
@@ -1060,7 +1069,7 @@ dialog.command-dialog::backdrop {
 .wb-column-picker { position: relative; }
 .wb-column-picker summary { display: flex; align-items: center; gap: 6px; min-height: 30px; padding: 5px 9px; border: 1px solid var(--border-subtle); border-radius: 5px; cursor: pointer; background: var(--surface-card); }
 .wb-column-picker summary::-webkit-details-marker { display: none; }
-.wb-column-picker-content { position: absolute; top: 34px; right: 0; z-index: 5; width: 200px; max-height: 260px; overflow: auto; padding: 10px; border: 1px solid var(--border-subtle); border-radius: 6px; box-shadow: 0 8px 22px #10203026; background: var(--surface-card); }
+.wb-column-picker-content { position: absolute; top: 34px; left: 0; z-index: 5; width: 200px; max-height: 260px; overflow: auto; padding: 10px; border: 1px solid var(--border-subtle); border-radius: 6px; box-shadow: 0 8px 22px #10203026; background: var(--surface-card); }
 .wb-column-picker-content label { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 12px; }
 .wb-column-picker-content input { accent-color: var(--brand-accent); }
 .wb-sort-header { display: inline-flex; align-items: center; gap: 5px; padding: 0; background: transparent; border: 0; color: inherit; font: inherit; font-weight: 600; cursor: pointer; text-align: left; }

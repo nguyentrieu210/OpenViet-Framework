@@ -15,6 +15,22 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+#[derive(Deserialize)]
+pub(crate) struct WorkQueueQuery {
+    #[serde(default)]
+    sent: bool,
+}
+
+pub(crate) async fn work_queue(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<WorkQueueQuery>,
+) -> Result<Json<Vec<ovf_engine::platform::WorkItem>>, ApiError> {
+    let rt = require_runtime(&state)?;
+    let actor = authenticate(rt, &headers).await?;
+    Ok(Json(rt.service.list_work_queue(&actor, query.sent).await?))
+}
+
 pub(crate) async fn work_inbox(
     State(state): State<AppState>,
     headers: HeaderMap,
