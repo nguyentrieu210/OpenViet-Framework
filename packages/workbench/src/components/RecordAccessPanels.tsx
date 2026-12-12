@@ -402,16 +402,21 @@ export function DataScopesPanel() {
 }
 
 export function DocumentSharesPanel({
+  owner,
   app,
   doctype,
   id,
 }: {
+  owner: string;
   app: string;
   doctype: string;
   id: string;
 }) {
-  const { authToken, principal } = useWorkbench();
+  const { authToken, principal, permissions } = useWorkbench();
   const admin = principalHasRole(principal, "admin");
+  const canShare = admin || (principal?.user_id === owner && principal.user_type !== "website" &&
+    permissions.some(rule => rule.app === app && rule.doctype === doctype && rule.allow_read &&
+      principal.roles.includes(rule.role) && rule.operation_permissions?.share === true));
   const { users, error: directoryError } = useTenantDirectory(admin);
   const [rows, setRows] = useState<DocumentShare[]>([]);
   const [user, setUser] = useState("");
@@ -430,7 +435,7 @@ export function DocumentSharesPanel({
     "/shares";
   const prior = rows.find((row) => row.user_id === user);
   const load = useCallback(async () => {
-    if (!admin) return;
+    if (!canShare) return;
     try {
       setRows(
         await responseJson<DocumentShare[]>(
@@ -442,7 +447,7 @@ export function DocumentSharesPanel({
     } catch (e) {
       setError(String(e));
     }
-  }, [admin, endpoint, authToken]);
+  }, [canShare, endpoint, authToken]);
   useEffect(() => {
     setRows([]);
     setError("");
@@ -469,7 +474,7 @@ export function DocumentSharesPanel({
     setEnabled(prior?.enabled ?? true);
   }, [prior]);
   async function save(revoke?: DocumentShare) {
-    if (!admin || (!user && !revoke)) return;
+    if (!canShare || (!user && !revoke)) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -513,7 +518,7 @@ export function DocumentSharesPanel({
       setBusy(false);
     }
   }
-  if (!admin) return null;
+  if (!canShare) return null;
   return (
     <details className="wb-access-panel">
       <summary>Chia sẻ quyền xem chứng từ</summary>
@@ -535,7 +540,7 @@ export function DocumentSharesPanel({
         <div className="form-grid">
           <label>
             Người nhận
-            <select
+            {admin ? <select
               className="control"
               aria-label="Người nhận chia sẻ"
               value={user}
@@ -545,7 +550,8 @@ export function DocumentSharesPanel({
             >
               <option value="">Chọn thành viên</option>
               <UserOptions users={users} />
-            </select>
+            </select> : <input className="control" aria-label="Người nhận chia sẻ" placeholder="Mã người dùng nội bộ"
+              value={user} required disabled={busy} onChange={e => setUser(e.target.value)} />}
           </label>
           <label>
             Hết hạn (giờ địa phương)

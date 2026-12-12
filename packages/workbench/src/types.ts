@@ -90,6 +90,9 @@ export interface WorkflowSpec {
 }
 
 export interface DocTypeMetadata {
+  is_single?: boolean;
+  unique_together?: string[][];
+  formulas?: { target: string; left: string; operator: 'add' | 'subtract' | 'multiply'; right: string }[];
   name: string;
   label: string;
   version: number;
@@ -299,7 +302,7 @@ export interface SchemaVersionEntry {
   created_at: string;
 }
 
-export type DataAction = 'import' | 'export' | 'print' | 'report';
+export type DataAction = 'import' | 'export' | 'print' | 'report' | 'amend' | 'copy' | 'share';
 export type OperationPermissions = Partial<Record<DataAction, boolean>>;
 
 export interface DocTypePermissionRule {

@@ -24,6 +24,8 @@ test('the permission editor keeps independent operation overrides and inherited 
   await expect(editor.getByRole('combobox', { name: 'Print', exact: true })).toHaveValue('false');
   await expect(editor.getByRole('combobox', { name: 'Import', exact: true })).toHaveValue('inherit');
   await editor.getByRole('combobox', { name: 'Export', exact: true }).selectOption('true');
+  await editor.getByRole('combobox', { name: 'Amend', exact: true }).selectOption('false');
+  await editor.getByRole('combobox', { name: 'Share', exact: true }).selectOption('true');
   const saved = page.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === '/api/permissions');
   await panel.getByRole('button', { name: 'Lưu luật phân quyền', exact: true }).click();
   expect((await saved).ok()).toBe(true);
@@ -31,7 +33,14 @@ test('the permission editor keeps independent operation overrides and inherited 
   const permission = (await (await request.get('/api/permissions', { headers })).json()).find(
     rule => rule.app === 'demo' && rule.doctype === 'Category' && rule.role === 'viewer',
   );
-  expect(permission.operation_permissions).toEqual({ print: false, export: true });
+  expect(permission.operation_permissions).toEqual({ print: false, export: true, amend: false, share: true });
   expect(permission.owner_only).toBe(true);
   expect(permission.allow_read).toBe(true);
+  await panel.getByText('Cơ cấu tổ chức và phạm vi phòng ban', { exact: true }).click();
+  await panel.getByLabel('Mã đơn vị', { exact: true }).fill('finance');
+  await panel.getByLabel('Tên đơn vị', { exact: true }).fill('Tài chính');
+  await panel.getByRole('button', { name: 'Thêm đơn vị', exact: true }).click();
+  await expect(panel.getByRole('button', { name: 'Tài chính · finance' })).toBeVisible();
+  const structure = await (await request.get('/api/organization/structure', { headers })).json();
+  expect(structure.units[0]).toMatchObject({ code: 'finance', kind: 'department' });
 });

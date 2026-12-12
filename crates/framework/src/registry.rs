@@ -449,6 +449,17 @@ impl AppRegistry {
             .collect()
     }
 
+    /// Build an isolated registry and recheck the entire defining manifest.
+    pub fn with_additional_fields(&self, app: &str, name: &str, fields: Vec<crate::Field>) -> Result<Self, String> {
+        let mut registry = self.clone();
+        let mut manifest = registry.apps.remove(app).ok_or("unknown application")?;
+        let doc = manifest.doctypes.iter_mut().find(|d| d.name == name && !d.is_child)
+            .ok_or("expected a standalone DocType")?;
+        doc.fields.extend(fields);
+        registry.register(manifest)?;
+        Ok(registry)
+    }
+
     pub fn doctype_ref(&self, app: &str, name: &str) -> Option<&DocType> {
         self.apps.get(app)?.doctypes.iter().find(|d| d.name == name)
     }

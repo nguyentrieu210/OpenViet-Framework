@@ -215,13 +215,14 @@ impl DocumentService {
                 })?;
             (Some(reg), found)
         } else {
-            let found = self.registry.doctype(app, doctype).ok_or_else(|| {
+            let extended = self.registry_for_layout(tenant_id,app,doctype).await?;
+            let found = self.active_registry(&extended).doctype(app, doctype).ok_or_else(|| {
                 EngineError::DocTypeNotFound {
                     app: app.into(),
                     doctype: doctype.into(),
                 }
             })?;
-            (None, found)
+            (extended, found)
         };
         if registered.metadata.is_child {
             return Err(EngineError::BadRequest(format!(

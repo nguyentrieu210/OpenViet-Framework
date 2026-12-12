@@ -211,8 +211,11 @@ impl DocumentService {
         let (custom_reg, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
             .await?;
+        let mut data = data.clone();
+        apply_schema_defaults(&registered.metadata, &mut data);
+        super::documents::calculate(&registered.metadata, &mut data)?;
         self.active_registry(&custom_reg)
-            .validate_document(&registered.app, &registered.metadata.name, data)
+            .validate_document(&registered.app, &registered.metadata.name, &data)
             .map_err(EngineError::Validation)?;
         Ok(registered)
     }

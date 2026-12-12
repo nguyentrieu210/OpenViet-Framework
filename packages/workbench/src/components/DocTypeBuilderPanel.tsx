@@ -1,4 +1,5 @@
 import { principalHasRole } from "../roles";
+import { DocTypeRules } from "./DocTypeRules";
 import React, { useState } from "react";
 import { Alert, Button, Tabs, Tag } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
@@ -326,7 +327,7 @@ export function DocTypeBuilderPanel() {
                   Chuỗi đánh số
                   <input
                     className="control"
-                    value={draft.naming_series ?? ""}
+                    value={draft.naming_series ?? ""} disabled={draft.is_single}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
@@ -372,7 +373,7 @@ export function DocTypeBuilderPanel() {
                   <input
                     type="checkbox"
                     checked={draft.is_child}
-                    disabled={Boolean(draft.workflow)}
+                    disabled={Boolean(draft.workflow || draft.is_single || draft.formulas?.length || draft.unique_together?.length)}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
@@ -389,7 +390,7 @@ export function DocTypeBuilderPanel() {
                   <input
                     type="checkbox"
                     checked={draft.is_submittable}
-                    disabled={draft.is_child}
+                    disabled={draft.is_child || draft.is_single}
                     onChange={(e) =>
                       setDraft({ ...draft, is_submittable: e.target.checked })
                     }
@@ -726,6 +727,7 @@ export function DocTypeBuilderPanel() {
               >
                 + Thêm trường
               </Button>
+              <DocTypeRules doc={draft} set={setDraft} />
               {editing && (
                 <label>
                   Ghi chú thay đổi

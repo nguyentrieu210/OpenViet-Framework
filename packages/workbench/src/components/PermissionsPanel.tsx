@@ -4,10 +4,11 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Spin, Tag } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
 import type { DocTypePermissionRule, OperationPermissions } from "../types";
+import { OrganizationTree } from "./OrganizationTree";
 import { DataScopesPanel } from "./RecordAccessPanels";
 import { ReadPermissionDiagnosis } from "./ReadPermissionDiagnosis";
 
-const dataActions = ['import', 'export', 'print', 'report'] as const;
+const dataActions = ['import', 'export', 'print', 'report', 'copy', 'amend', 'share'] as const;
 
 export function PermissionsPanel() {
   const {
@@ -226,6 +227,7 @@ export function PermissionsPanel() {
             <Alert type="success" className="panel-alert" content={notice} />
           )}
 
+          {isAdmin && <OrganizationTree key={principal.tenant_id} docs={standaloneDocTypes} roles={roleCatalog.filter(r => r.enabled && r.name !== "admin")} />}
           {isAdmin && selectedDoc && (
             <form
               className="doc-form"
@@ -279,6 +281,20 @@ export function PermissionsPanel() {
                   </div>
                 </div>
 
+                <div className="schema-table-wrap">
+                  <table className="schema-table">
+                    <caption>Quyền theo vai trò · {selectedDoc.label}</caption>
+                    <thead><tr>{["Vai trò", "Đọc", "Tạo", "Sửa", "Duyệt", "Hủy", "Chỉ chủ", ...dataActions].map(label => <th key={label}>{label}</th>)}</tr></thead>
+                    <tbody>{roleCatalog.filter(r => r.enabled).map(r => {
+                      const rule = rules.find(item => item.role === r.name && item.app === selectedDoc.app && item.doctype === selectedDoc.name);
+                      return <tr key={r.name}><th><Button size="mini" type={role === r.name ? "primary" : "text"} onClick={() => setRole(r.name)}>{r.label}</Button></th>
+                        {[rule?.allow_read, rule?.allow_create, rule?.allow_update, rule?.allow_submit, rule?.allow_cancel, rule?.owner_only,
+                          ...dataActions.map(action => rule?.operation_permissions?.[action])].map((v, i) =>
+                          <td key={i}>{v === undefined ? "—" : v ? "Có" : "Không"}</td>)}</tr>;
+                    })}</tbody>
+                  </table>
+                  <p className="field-hint">Chọn vai trò để sửa. Dấu — là mặc định. Ngoài quản trị viên, chỉ chủ chứng từ được cấp Share mới có thể chia sẻ. Các giới hạn dữ liệu vẫn áp dụng.</p>
+                </div>
                 <div className="inline-create-bar" style={{ marginTop: 12 }}>
                   <label className="checkbox-row">
                     <input
@@ -343,7 +359,7 @@ export function PermissionsPanel() {
                           return next;
                         });
                       }}>
-                      <option value="inherit">Kế thừa quyền hiện tại</option>
+                      <option value="inherit">{action === "share" ? "Mặc định chỉ quản trị viên" : "Kế thừa quyền hiện tại"}</option>
                       <option value="true">Cho phép thao tác</option>
                       <option value="false">Từ chối thao tác</option>
                     </select>
@@ -496,6 +512,7 @@ export function PermissionsPanel() {
                                   setHiddenFields(r.hidden_fields);
                                   setReadonlyFields(r.readonly_fields);
                                   setOwnerOnly(Boolean(r.owner_only));
+                                  setOperationPermissions(r.operation_permissions ?? {});
                                 }}
                               >
                                 Sửa

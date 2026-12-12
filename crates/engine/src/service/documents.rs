@@ -64,7 +64,7 @@ pub(super) fn extract_unique_values(doc: &DocType, data: &Value) -> Vec<(String,
     pairs
 }
 
-fn calculate(doc: &DocType, data: &mut Value) -> Result<()> {
+pub(super) fn calculate(doc: &DocType, data: &mut Value) -> Result<()> {
     use bigdecimal::BigDecimal;
     use ovf_core::Arithmetic;
     for formula in &doc.formulas {

@@ -20,10 +20,12 @@ const timelineLabels: Record<string, string> = {
   "audit:cancel": "Hủy hồ sơ",
 };
 export function DocumentActivityPanel({
+  owner,
   app,
   doctype,
   id,
 }: {
+  owner: string;
   app: string;
   doctype: string;
   id: string;
@@ -210,7 +212,7 @@ export function DocumentActivityPanel({
           </li>
         ))}
       </ol>
-      <DocumentSharesPanel app={app} doctype={doctype} id={id} />
+      <DocumentSharesPanel owner={owner} app={app} doctype={doctype} id={id} />
       {!items.length && (
         <p className="mono-muted">Chưa có hoạt động trên chứng từ này.</p>
       )}
