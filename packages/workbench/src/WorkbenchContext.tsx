@@ -1,3 +1,4 @@
+import type { WorkbenchModuleExtension } from "./WorkbenchApp";
 import React, { createContext, useContext } from "react";
 import type { CommandRegistry, MetadataRegistry } from "./registries";
 import type {
@@ -16,6 +17,7 @@ export interface WorkbenchContextValue {
   principal: PrincipalInfo | null;
   authError: string;
   permissions: DocTypePermissionRule[];
+  extensions?: readonly WorkbenchModuleExtension[];
   overviewTitle: string;
   overviewSubtitle: string;
   studioMode?: boolean;

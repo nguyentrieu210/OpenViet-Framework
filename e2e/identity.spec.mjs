@@ -488,6 +488,39 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
     await expect(page.locator(".ovf-workbench")).toHaveCount(0);
   });
 
+  test("the launcher and business overview stay usable at narrow widths", async ({ page }) => {
+    await installIdentityFixture(page);
+    const doc = { app: "demo", label: "Đề nghị thanh toán", name: "Claim", version: 1, fields: [] };
+    const doctypes = [doc, { ...doc, is_child: true, name: "Row", label: "Dòng con" }];
+    await page.route("**/api/apps", route => route.fulfill({
+      json: [{ id: "demo", label: "Ứng dụng mẫu", version: 1, dependencies: [], doctypes }],
+    }));
+    await page.route("**/api/doctypes", route => route.fulfill({ json: doctypes }));
+    await page.route("**/api/events", route => route.fulfill({ status: 204 }));
+    await page.route("**/api/custom-doctypes", route => route.fulfill({ json: [] }));
+    await page.route("**/api/permissions**", route => route.fulfill({ json: [] }));
+    await startLogin(page);
+    const app = page.getByRole("link", { name: "Mở Ứng dụng mẫu" });
+    await expect(app).toBeVisible();
+    await page.getByRole("button", { name: "Dạng danh sách" }).click();
+    await page.getByLabel("Tìm ứng dụng").fill("ung dung");
+    await expect(app).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 780 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole("link", { name: "Mở không gian làm việc" }).click();
+    const home = page.locator(".wb-business-home");
+    const filter = home.getByRole("searchbox");
+    await filter.fill("de nghi");
+    await expect(home.getByText(doc.label)).toBeVisible();
+    await expect(home.getByText("Dòng con")).toHaveCount(0);
+    await filter.fill("không khớp");
+    await expect(home.getByText(doc.label)).toHaveCount(0);
+    await filter.press("Escape");
+    await expect(filter).toBeFocused();
+    await expect(home.getByText(doc.label)).toBeVisible();
+    expect(await home.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
+
   test("mobile login offers keyboard-accessible real sign-in without horizontal overflow", async ({
     page,
   }) => {

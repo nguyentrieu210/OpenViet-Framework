@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Button, Tag, Typography } from '@arco-design/web-react';
 import { IconApps, IconFile, IconRight, IconSearch, IconDashboard, IconNotification } from '@arco-design/web-react/icon';
 import { useWorkbench } from '../WorkbenchContext';
-import { panelIdForDocType } from '../registries';
+import { normalizeSearchText, panelIdForDocType } from '../registries';
 import type { PluginManifestInfo } from '../types';
 
 export function OverviewPanel() {
@@ -11,6 +11,7 @@ export function OverviewPanel() {
     commands,
     health,
     principal,
+    extensions = [],
     overviewTitle,
     overviewSubtitle,
     studioMode,
@@ -18,6 +19,7 @@ export function OverviewPanel() {
     openSessionDialog,
   } = useWorkbench();
   const [plugins, setPlugins] = useState<PluginManifestInfo[]>([]);
+  const [query, setQuery] = useState('');
   const apps = metadata.getApps();
   const doctypes = metadata.getDocTypes();
   const standaloneDocTypes = doctypes.filter((d) => !d.is_child);
@@ -33,6 +35,17 @@ export function OverviewPanel() {
   }, [studioMode]);
 
   if (!studioMode) {
+    const needle = normalizeSearchText(query);
+    const matches = (value: string) => normalizeSearchText(value).includes(needle);
+    const modules = extensions.filter(ext => matches([ext.title, ...(ext.keywords ?? [])].join(' ')));
+    const groups = apps.map(app => {
+      const matchApp = matches(app.label + ' ' + app.id);
+      const docs = metadata.getDocTypesByApp(app.id).filter(doc =>
+        !doc.is_child && (matchApp || matches(doc.label + ' ' + doc.name))
+      );
+      return { app, docs, matchApp };
+    }).filter(group => group.matchApp || group.docs.length);
+
     return (
       <div className="panel wb-business-home">
         <section className="wb-business-intro">
@@ -51,11 +64,29 @@ export function OverviewPanel() {
             <Button icon={<IconNotification />} onClick={() => commands.execute('workbench:notifications-jobs')}>Thông báo</Button>
           </div>
         </section>
-        <h2 className="wb-home-heading">Ứng dụng của bạn</h2>
+        <div className="wb-directory">
+          <h2 className="wb-home-heading">Ứng dụng của bạn</h2>
+          <label className="wb-directory-search">
+            <IconSearch aria-hidden="true" />
+            <input type="search" aria-label="Lọc ứng dụng và danh mục" placeholder="Lọc ứng dụng và danh mục"
+              value={query} onChange={event => setQuery(event.target.value)}
+              onKeyDown={event => { if (event.key === 'Escape' && query) { event.preventDefault(); setQuery(''); } }} />
+          </label>
+        </div>
+        {modules.length > 0 && (
+          <div className="wb-modules">
+            {modules.map(ext => (
+              <button key={ext.id} type="button" className="wb-module" aria-label={'Mở ' + ext.title}
+                onClick={() => commands.execute('ext:' + ext.id)}>
+                <span className="wb-module-badge" aria-hidden="true">{ext.badge || <IconApps />}</span>
+                <span><strong>{ext.title}</strong>{ext.commandSubtitle && <small>{ext.commandSubtitle}</small>}</span>
+                <IconRight aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        )}
         <div className="wb-home-sections">
-          {apps.map((app) => {
-            const docs = metadata.getDocTypesByApp(app.id).filter((d) => !d.is_child);
-            return (
+          {groups.map(({ app, docs }) => (
               <section key={app.id} className="wb-home-app">
                 <header className="wb-home-app-header">
                   <IconApps aria-hidden="true" /><h2>{app.label}</h2><span>{docs.length} danh mục</span>
@@ -69,9 +100,12 @@ export function OverviewPanel() {
                   {!docs.length && <div className="wb-home-empty">Chưa có danh mục.</div>}
                 </div>
               </section>
-            );
-          })}
-          {!apps.length && <div className="wb-home-empty">Chưa có ứng dụng khả dụng.</div>}
+          ))}
+          {!groups.length && !modules.length && (
+            <div className="wb-home-empty" role="status">
+              {needle ? <>Không có kết quả phù hợp. <Button type="text" onClick={() => setQuery('')}>Xóa bộ lọc</Button></> : 'Chưa có ứng dụng khả dụng.'}
+            </div>
+          )}
         </div>
       </div>
     );

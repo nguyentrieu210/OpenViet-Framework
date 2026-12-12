@@ -119,7 +119,7 @@ function readStoredToken(): string {
 export function WorkbenchApp({
   brandName = "OpenVietFramework",
   brandSubtitle = "Universal Workbench",
-  overviewTitle = "OpenVietFramework Workbench",
+  overviewTitle = "Không gian làm việc",
   overviewSubtitle = "Nền tảng ứng dụng điều khiển bằng metadata (Rust / Axum + Cedar + PostgreSQL RLS + React / Dockview). Mọi phân hệ, DocType, danh sách và biểu mẫu được nạp động từ máy chủ.",
   apiBaseUrl,
   extensions = [],
@@ -1106,6 +1106,7 @@ export function WorkbenchApp({
       principal,
       authError,
       permissions,
+      extensions,
       overviewTitle,
       overviewSubtitle,
       studioMode: mode === "studio",
@@ -1126,6 +1127,7 @@ export function WorkbenchApp({
       principal,
       authError,
       permissions,
+      extensions,
       overviewTitle,
       overviewSubtitle,
       mode,
@@ -1167,6 +1169,7 @@ export function WorkbenchApp({
           authenticated={Boolean(principal)}
           onSession={openSession}
           onOpenApps={onOpenApps}
+          onOverview={() => commands.execute("nav:overview")}
           onPalette={() => setPaletteOpen(true)}
           onReset={() => commands.execute("workbench:reset-layout")}
         />
