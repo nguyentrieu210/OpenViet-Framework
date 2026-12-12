@@ -65,7 +65,10 @@ test('Studio publishes and evolves a computed DocType, then Workbench manages it
   await button(list,'Sau').click();
   await expect(list.locator('tbody tr')).toHaveCount(1);
   await expect(list.locator('tbody tr')).toContainText('B11');
-  await list.getByLabel('Tìm tất cả bản ghi').fill('B03');
+  const search = list.getByLabel('Tìm tất cả bản ghi');
+  await search.fill('B09');
+  await search.fill('B03');
+  await search.press('Enter');
   await expect(list.locator('tbody tr')).toContainText('B03');
   await list.getByLabel('Trạng thái',{exact:true}).selectOption('submitted');
   await expect(list.locator('.wb-pagination')).toContainText('/ 0 bản ghi');

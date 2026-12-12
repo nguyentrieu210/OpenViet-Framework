@@ -103,6 +103,11 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     readListQuery(listPreferenceKey),
   );
   const listRequestRef = useRef(0);
+  const listController = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    listRequestRef.current++;
+    listController.current?.abort();
+  }, [app, name, authToken]);
   const [loadedPreferenceKey, setLoadedPreferenceKey] =
     useState(listPreferenceKey);
   useEffect(() => {
@@ -266,13 +271,16 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   const fetchList = useCallback(async () => {
     if (!canUseDocs) return;
     const requestId = ++listRequestRef.current;
+    listController.current?.abort();
+    const controller = new AbortController();
+    listController.current = controller;
     setListLoading(true);
     setListError("");
     try {
       const qs = queryParams(listQuery);
       const res = await fetch(
         `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(name)}?${qs.toString()}`,
-        { headers: { Authorization: `Bearer ${authToken}` } },
+        { headers: { Authorization: `Bearer ${authToken}` }, signal: controller.signal },
       );
       const body = await res.json();
       if (!res.ok) {
