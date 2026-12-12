@@ -35,9 +35,13 @@ Ví dụ khai báo phiếu nhập trong một manifest
 }
 ```
 
-Công thức dùng add, subtract hoặc multiply trên hai trường số bắt buộc. Kết quả là Decimal chỉ đọc, không cho nối tiếp nhiều công thức. Kiểm tra chính xác số thập phân và giới hạn scale sau tính. Khi cấu hình quyền, cân nhắc ẩn cả trường kết quả nếu kết quả có thể tiết lộ đầu vào nhạy cảm. Quy tắc reject chặn ghi khi toàn bộ điều kiện khớp. Mẫu cấp số khớp đầu tiên được áp dụng lúc tạo.
+Công thức dùng add, subtract hoặc multiply trên hai trường số bắt buộc. Kết quả là Decimal chỉ đọc, không cho nối tiếp nhiều công thức. Kiểm tra chính xác số thập phân và giới hạn scale sau tính. Khi lưu quyền, máy chủ tự ẩn kết quả nếu vai trò bị ẩn một trong hai đầu vào. Kiểm tra lại các vai trò có sẵn khi thêm công thức. Quy tắc reject chặn ghi khi toàn bộ điều kiện khớp. Mẫu cấp số khớp đầu tiên được áp dụng lúc tạo.
 
 Để tạo Dynamic Link, tạo Select bắt buộc tên kind với các lựa chọn là DocType hợp lệ, ví dụ demo.Category và demo.Task. Tạo Link có target_doctype bằng @kind. Chọn bản ghi qua tìm kiếm để lưu UUID. Máy chủ kiểm tra quyền đọc, tổ chức và trạng thái đích khi ghi hoặc duyệt. Dynamic Link chỉ hỗ trợ trường ở cấp chứng từ và không dùng làm bộ lọc phòng ban.
+
+## Lịch sử cấu trúc
+
+Chọn Lịch sử cạnh DocType, mở một phiên bản và đối chiếu với cấu trúc hiện tại. Có thể tải JSON hoặc nạp phiên bản cũ làm bản nháp. Sau khi chọn Cập nhật cấu trúc, hệ thống dùng phiên bản hiện tại làm điều kiện ghi và tạo mục lịch sử mới. Các thay đổi không tương thích với dữ liệu đang có bị từ chối. Chức năng này không viết lại dữ liệu lịch sử.
 
 ## Controller và giao dịch
 
