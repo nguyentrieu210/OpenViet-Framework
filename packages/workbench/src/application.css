@@ -1,11 +1,11 @@
 .ovf-entry {
-  --entry-ink: #183638;
-  --entry-muted: #657778;
-  --entry-accent: #14695f;
-  --entry-accent-hover: #0e554d;
-  --entry-line: #dce7e3;
-  --entry-page: #f8faf8;
-  --entry-soft: #edf4f0;
+  --entry-ink: #122f40;
+  --entry-muted: #53697c;
+  --entry-accent: #1257bc;
+  --entry-accent-hover: #0e4491;
+  --entry-line: #d9e3ef;
+  --entry-page: #f5f8fc;
+  --entry-soft: #eaf1fc;
   --entry-white: #ffffff;
   min-height: 100%;
   color: var(--entry-ink);
@@ -41,7 +41,7 @@
 }
 .ovf-entry-brand { display: inline-flex; align-items: center; gap: 11px; font-size: 22px; font-weight: 750; letter-spacing: -.7px; min-width: 0; }
 .ovf-entry-brand > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 38vw; color: var(--entry-ink); }
-.ovf-entry-mark { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 12px; background: var(--entry-accent); color: white; flex: none; font-size: 25px; }
+.ovf-entry-mark { display: inline-flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 12px; flex: none; }
 .ovf-entry-nav { display: flex; align-items: center; gap: 28px; white-space: nowrap; font-size: 14px; font-weight: 600; }
 .ovf-entry-nav > a { color: var(--entry-muted); }
 .ovf-entry-nav > a[aria-current="page"], .ovf-entry-nav > a:hover { color: var(--entry-accent); }
@@ -186,11 +186,11 @@
 .ovf-entry-page-heading h1 { font-size: 32px; font-weight: 680; letter-spacing: -.9px; line-height: 1.3; margin-top: 9px; }
 .ovf-entry-page-heading p:not(.ovf-entry-eyebrow) { color: var(--entry-muted); font-size: 14px; margin-top: 12px; }
 .ovf-entry-page-heading > .ovf-entry-button { flex: none; margin-bottom: 4px; }
-.ovf-entry-tenant { display: flex; align-items: center; gap: 13px; padding: 18px 21px; border: 1px solid var(--entry-line); background: #f1f6f2; border-radius: 10px; margin-bottom: 38px; }
+.ovf-entry-tenant { display: flex; align-items: center; gap: 13px; padding: 18px 21px; border: 1px solid var(--entry-line); background: var(--entry-soft); border-radius: 10px; margin-bottom: 28px; }
 .ovf-entry-tenant-icon { width: 38px; height: 38px; border: 1px solid #d7e5da; background: white; display: grid; place-items: center; border-radius: 9px; font-size: 20px; color: var(--entry-accent); flex: none; }
 .ovf-entry-tenant > div { min-width: 0; }
 .ovf-entry-tenant > div > span { display: block; color: var(--entry-muted); font-size: 11px; }
-.ovf-entry-tenant code { display: block; margin-top: 3px; font-size: 12px; color: #3e5c4f; overflow-wrap: anywhere; }
+.ovf-entry-tenant code { display: block; margin-top: 3px; font-size: 12px; color: var(--entry-ink); overflow-wrap: anywhere; }
 .ovf-entry-tenant > a { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-left: auto; font-size: 12px; font-weight: 600; }
 .ovf-entry-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 22px; }
 .ovf-entry-section-heading h2 { font-size: 18px; font-weight: 650; letter-spacing: -.2px; }
@@ -351,4 +351,76 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .ovf-entry *, .ovf-entry *::before, .ovf-entry *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+.ovf-launcher .ovf-entry-app-section + .ovf-entry-app-section { margin-top: 30px; }
+.ovf-launcher .ovf-entry-app-section > h2 { font-size: 18px; margin-bottom: 8px; }
+.ovf-launcher .ovf-entry-app-section > p { font-size: 13px; color: var(--entry-muted); }
+.ovf-launcher .ovf-entry-section-heading { margin-bottom: 14px; }
+.ovf-entry .ovf-entry-app-grid:has([data-ovf-service]) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr)); }
+.ovf-launcher[data-display="grid"] [data-ovf-service] {
+  display: grid; align-items: center; min-height: 0; grid-template-columns: auto minmax(0,1fr); gap: 4px 16px;
+}
+.ovf-launcher[data-display="grid"] [data-ovf-service] > * { grid-column: 2; margin: 0; }
+.ovf-launcher[data-display="grid"] [data-ovf-service] > .ovf-entry-app-icon { grid-column: 1; grid-row: 1 / span 2; }
+.ovf-launcher[data-display="grid"] [data-ovf-service] > .ovf-site-actions { margin-top: 8px; }
+.ovf-entry [data-ovf-service] .ovf-entry-button { min-height: 38px; padding: 8px 16px; }
+.ovf-launcher-tools { display: flex; gap: 10px; max-width: 100%; align-items: center; }
+.ovf-launcher-tools .ovf-entry-search { min-width: 0; color: var(--entry-muted); }
+.ovf-display-options { display: flex; flex: none; padding: 2px; border: 1px solid var(--entry-line); border-radius: 8px; background: white; }
+.ovf-display-options button { display: grid; place-items: center; width: 36px; height: 34px; font-size: 18px; border: 0; border-radius: 5px; background: transparent; color: var(--entry-muted); }
+.ovf-display-options button:is(:hover,[aria-pressed=true]) { color: var(--entry-accent); background: var(--entry-soft); }
+.ovf-launcher .ovf-entry-app-card { min-width: 0; overflow-wrap: anywhere; }
+.ovf-launcher .ovf-entry-app-card:hover { border-color: var(--entry-accent); }
+.ovf-entry [data-ovf-service] .ovf-entry-app-icon { font: 700 15px/1 system-ui; width: 52px; color: var(--entry-accent); background: var(--entry-soft); }
+.ovf-entry [data-ovf-service="openviet_gis"] .ovf-entry-app-icon { background: #ddf6f5; color: #07645f; }
+.ovf-entry [data-ovf-service] .ovf-site-actions { gap: 8px; flex-wrap: wrap; }
+.ovf-launcher[data-display="list"] .ovf-entry-app-section .ovf-entry-app-grid { grid-template-columns: minmax(0,1fr); gap: 8px; }
+.ovf-launcher[data-display="list"] .ovf-entry-app-section .ovf-entry-app-card {
+  display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center;
+  padding: 14px 18px; gap: 4px 16px; min-height: 0;
+}
+.ovf-launcher[data-display="list"] .ovf-entry-app-section .ovf-entry-app-card > * { grid-column: 2; margin: 0; min-width: 0; }
+.ovf-launcher[data-display="list"] .ovf-entry-app-section .ovf-entry-app-card > .ovf-entry-app-icon { grid-column: 1; grid-row: 1 / span 2; }
+.ovf-launcher[data-display="list"] .ovf-entry-app-card > h3 { font-size: 15px; }
+@media (min-width: 850px) {
+  .ovf-launcher[data-display="list"] .ovf-entry-app-section a.ovf-entry-app-card { grid-template-columns: auto minmax(0,1fr) 125px; }
+  .ovf-launcher[data-display="list"] .ovf-entry-app-section a.ovf-entry-app-card > div { grid-column: 3; grid-row: 1 / span 2; }
+}
+@media (max-width: 760px) {
+  .ovf-launcher .ovf-entry-section-heading { flex-wrap: wrap; gap: 12px; }
+  .ovf-launcher-tools { width: 100%; }
+  .ovf-launcher-tools .ovf-entry-search { flex: 1; }
+}
+
+/* The dock can be narrower than the viewport, even on a desktop. */
+.ovf-workbench .panel-body {
+  height: 100%; overflow: auto; padding: 16px 20px; container-type: inline-size;
+  color: var(--text-primary); background: var(--surface-card);
+}
+.ovf-workbench .panel-body > .panel-header > div:first-child { flex: 1 1 350px; min-width: 0; }
+.ovf-workbench .panel-body > .panel-header h2 { font-size: 18px; margin: 0 0 6px; }
+.ovf-workbench .panel-body > .panel-header p { margin: 0; line-height: 1.6; color: var(--text-muted); }
+.ovf-workbench .panel-body .ovf-entry {
+  --entry-ink: var(--text-primary); --entry-muted: var(--text-muted);
+  --entry-page: var(--surface-card); --entry-line: var(--border-subtle);
+  min-width: 0; color-scheme: inherit; font-size: 13px;
+}
+.ovf-entry .ovf-entry-app-section:has([data-ovf-service]) > .ovf-entry-section-heading {
+  flex-wrap: wrap; gap: 10px; margin-bottom: 10px; align-items: center;
+}
+.ovf-entry .ovf-entry-app-section:has([data-ovf-service]) > p { color: var(--entry-muted); margin-bottom: 14px; }
+.ovf-entry .ovf-entry-app-section:has([data-ovf-service]) button:not(.ovf-entry-button) {
+  border: 1px solid var(--entry-line); padding: 7px 12px; border-radius: 6px;
+  color: var(--entry-ink); background: var(--entry-page); font-size: 13px;
+}
+.ovf-entry .ovf-entry-app-section:has([data-ovf-service]) button:not(.ovf-entry-button):hover { border-color: currentColor; }
+.ovf-entry [data-ovf-service] { min-width: 0; overflow-wrap: anywhere; }
+.ovf-workbench .panel-body [data-ovf-service] { background: var(--surface-raised); }
+.ovf-entry [data-ovf-service] summary { cursor: pointer; font-size: 13px; padding: 6px 0; }
+.ovf-entry [data-ovf-service] details { max-width: 100%; }
+.ovf-entry [data-ovf-service] .ovf-package-digest { overflow-wrap: anywhere; }
+@container (max-width: 520px) {
+  .ovf-workbench .panel-body [data-ovf-service] { padding: 16px; }
+  .ovf-workbench .panel-body [data-ovf-service] button { min-height: 44px; }
 }

@@ -1,7 +1,8 @@
+import { ProductMark } from './components/ProductMark';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ServiceApps } from './ServiceApps';
 import {
-  IconApps, IconHome, IconUser, IconSafe, IconCode, IconRight, IconSearch,
+  IconApps, IconList, IconHome, IconUser, IconSafe, IconCode, IconRight, IconSearch,
   IconRefresh, IconNotification, IconArrowRight, IconArrowLeft,
 } from '@arco-design/web-react/icon';
 import { WorkbenchApp, type WorkbenchAppProps } from './WorkbenchApp';
@@ -47,7 +48,7 @@ function Link({ href, children, onClick, ...props }: React.AnchorHTMLAttributes<
 
 function Brand({ name }: { name: string }) {
   return <Link href="/" className="ovf-entry-brand" aria-label={name + ' — Trang chủ'}>
-    <span className="ovf-entry-mark" aria-hidden="true"><IconApps /></span>
+    <span className="ovf-entry-mark" aria-hidden="true"><ProductMark /></span>
     <span>{name}</span>
   </Link>;
 }
@@ -119,7 +120,7 @@ function Landing({ brandName }: { brandName: string }) {
         <p className="ovf-entry-caption"><IconSafe aria-hidden="true" /> Tài khoản chung, quyền truy cập theo tổ chức.</p>
       </div>
       <div className="ovf-entry-illustration" role="img" aria-label="Minh họa không gian ứng dụng OpenViet">
-        <div className="ovf-entry-preview-top"><span className="ovf-entry-mark"><IconApps /></span><strong>{brandName}</strong><span className="ovf-entry-preview-user"><IconUser /></span></div>
+        <div className="ovf-entry-preview-top"><span className="ovf-entry-mark"><ProductMark /></span><strong>{brandName}</strong><span className="ovf-entry-preview-user"><IconUser /></span></div>
         <div className="ovf-entry-preview-body">
           <div className="ovf-entry-preview-rail"><IconHome /><IconApps /><IconNotification /></div>
           <div className="ovf-entry-preview-content">
@@ -309,6 +310,7 @@ function PendingAccess() {
 }
 
 function Launcher() {
+  const [listView, setListView] = useState(false);
   const identity = useIdentity();
   const [apps, setApps] = useState<AppManifest[]>([]);
   const [loading, setLoading] = useState(true);
@@ -333,8 +335,8 @@ function Launcher() {
     return () => controller.abort();
   }, [identity.token, reload]);
   const needle = normalizeSearchText(query);
-  const filtered = identity.principal?.can_access_workbench === false ? [] : apps.filter((app) => normalizeSearchText(app.label + ' ' + app.id).includes(needle));
-  return <div className="ovf-entry-dashboard">
+  const filtered = identity.principal?.can_access_workbench === false ? [] : apps.map((app, index) => ({ app, index })).filter(({ app }) => normalizeSearchText(app.label + ' ' + app.id).includes(needle));
+  return <div className="ovf-entry-dashboard ovf-launcher" data-display={listView ? 'list' : 'grid'}>
     <section className="ovf-entry-page-heading">
       <div><p className="ovf-entry-eyebrow">KHÔNG GIAN LÀM VIỆC</p><h1 tabIndex={-1}>Ứng dụng của bạn</h1><p>Chọn ứng dụng để tiếp tục công việc trong tổ chức.</p></div>
       {identity.principal?.can_access_workbench !== false && <Link href="/app" className="ovf-entry-button">Mở không gian làm việc<IconArrowRight aria-hidden="true" /></Link>}
@@ -351,16 +353,22 @@ function Launcher() {
     <section className="ovf-entry-app-section" aria-labelledby="ovf-apps-title">
       <div className="ovf-entry-section-heading">
         <div><h2 id="ovf-apps-title">Danh mục ứng dụng</h2><p>Ứng dụng được đăng ký trên hệ thống này.</p></div>
-        <div className="ovf-entry-search"><IconSearch aria-hidden="true" /><input type="search" aria-label="Tìm ứng dụng" placeholder="Tìm ứng dụng…" value={query} onChange={(event) => setQuery(event.target.value)} /></div>
+        <div className="ovf-launcher-tools">
+          <div className="ovf-entry-search"><IconSearch aria-hidden="true" /><input type="search" aria-label="Tìm ứng dụng" placeholder="Tìm ứng dụng…" value={query} onChange={(event) => setQuery(event.target.value)} /></div>
+          <div role="group" aria-label="Cách hiển thị ứng dụng" className="ovf-display-options">
+            <button type="button" title="Dạng lưới" aria-label="Dạng lưới" aria-pressed={!listView} onClick={() => setListView(false)}><IconApps /></button>
+            <button type="button" title="Dạng danh sách" aria-label="Dạng danh sách" aria-pressed={listView} onClick={() => setListView(true)}><IconList /></button>
+          </div>
+        </div>
       </div>
       {loading ? <Busy label="Đang tải ứng dụng…" /> : error ? <Notice error><p>{error}</p><button type="button" className="ovf-entry-text-button" onClick={() => setReload((value) => value + 1)}>Thử lại</button></Notice> :
-        filtered.length ? <div className="ovf-entry-app-grid">{filtered.map((app, index) =>
+        filtered.length ? <div className="ovf-entry-app-grid">{filtered.map(({ app, index }) =>
           <Link key={app.id} href={'/app?app=' + encodeURIComponent(app.id)} className="ovf-entry-app-card" aria-label={'Mở ' + app.label}>
             <span className={'ovf-entry-app-icon tone-' + index % 4}><IconApps aria-hidden="true" /></span>
             <h3>{app.label}</h3><p>{app.description || 'Mở danh mục và dữ liệu của ứng dụng.'}</p>
             <div><span>{app.doctypes.filter((doc) => !doc.is_child).length} danh mục</span><IconArrowRight aria-hidden="true" /></div>
           </Link>)}</div> :
-          <div className="ovf-entry-empty"><IconApps aria-hidden="true" /><h3>{query ? 'Không tìm thấy ứng dụng' : 'Chưa có ứng dụng'}</h3><p>{query ? 'Thử tìm bằng tên khác hoặc xóa nội dung tìm kiếm.' : 'Quản trị viên cần đăng ký ứng dụng để bắt đầu.'}</p>{query && <button className="ovf-entry-text-button" type="button" onClick={() => setQuery('')}>Xóa tìm kiếm</button>}</div>}
+          <div className="ovf-entry-empty"><IconApps aria-hidden="true" /><h3>{query ? 'Không có kết quả trong danh mục này' : 'Chưa có ứng dụng'}</h3><p>{query ? 'Thử tìm bằng tên khác hoặc xóa nội dung tìm kiếm.' : 'Quản trị viên cần đăng ký ứng dụng để bắt đầu.'}</p>{query && <button className="ovf-entry-text-button" type="button" onClick={() => setQuery('')}>Xóa tìm kiếm</button>}</div>}
     </section>
     {identity.principal?.can_access_workbench !== false && <ServiceApps key={identity.principal?.tenant_id} token={identity.token} query={needle} />}
     <ExternalApps />

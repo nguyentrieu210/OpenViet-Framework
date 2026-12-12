@@ -1,7 +1,7 @@
 :root {
   --brand-navy: #173249;
   --brand-navy-dark: #102a40;
-  --brand-accent: #1761bf;
+  --brand-accent: #1257ca;
   --surface-page: #f4f6f9;
   --surface-sidebar: #f6f8fb;
   --surface-card: #ffffff;
@@ -17,7 +17,7 @@
 }
 
 .ovf-workbench {
-  --wb-header: #183249;
+  --wb-header: #102b3b;
   --wb-header-text: #f4f7fa;
   --wb-header-muted: #bdcddd;
   --wb-rail: #edf1f6;
@@ -135,11 +135,8 @@ body,
 }
 .topbar-left, .topbar-actions { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .topbar-actions { flex: none; }
-.wb-brand-mark {
-  width: 24px; height: 24px; display: grid; place-items: center; border-radius: 5px; flex: none;
-  background: #2870c9; color: #ffffff; font-size: 15px;
-}
-.brand { font-size: 13px; font-weight: 650; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-icon-btn.wb-launch { padding: 0; }
+.brand { font-size: 15px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand-meta { font-size: 11px; color: var(--wb-header-muted); white-space: nowrap; border-left: 1px solid color-mix(in srgb, var(--wb-header-text) 20%, transparent); padding-left: 9px; }
 .wb-icon-btn, .wb-rail-btn {
   display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent;
@@ -1020,9 +1017,29 @@ dialog.command-dialog::backdrop {
 .ovf-workbench .schema-table tbody tr:hover td { background: var(--surface-hover); }
 .ovf-workbench .schema-table tbody tr:nth-child(even) { background: var(--surface-raised); }
 .ovf-workbench .schema-table caption { text-align: left; padding: 9px 10px; margin: 0; caption-side: top; border-bottom: 1px solid var(--border-subtle); }
-.wb-business-intro { margin-bottom: 20px; }
+.ovf-workbench .wb-business-home { background: var(--surface-page); padding: clamp(14px, 3%, 36px); overflow-wrap: anywhere; }
+.wb-business-intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding-bottom: 22px; border-bottom: 1px solid var(--border-subtle); }
+.ovf-workbench .wb-business-intro .panel-header { margin: 0; }
+.ovf-workbench .wb-business-intro .panel-h1 { font-size: 23px; }
+.wb-directory { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 22px 0 14px; }
+.wb-directory-search { display: flex; align-items: center; gap: 8px; padding: 0 10px; width: min(100%, 284px); min-height: 36px; border: 1px solid var(--border-control); border-radius: 6px; background: var(--surface-card); color: var(--text-muted); }
+.wb-directory-search input { min-width: 0; flex: 1; font: inherit; background: transparent; border: 0; color: var(--text-primary); outline: none; }
+.wb-directory-search input::placeholder { color: var(--text-muted); }
+.wb-directory-search:focus-within, .wb-business-home button:focus-visible { outline: 2px solid var(--brand-accent); outline-offset: 1px; }
+.wb-modules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 315px), 1fr)); gap: 14px; margin-bottom: 14px; }
+.wb-module { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 14px; padding: 18px; border: 1px solid var(--border-subtle); background: var(--surface-card); color: var(--text-primary); border-radius: 8px; text-align: left; font: inherit; cursor: pointer; }
+.wb-module:hover { border-color: var(--brand-accent); }
+.wb-module-badge { display: grid; place-items: center; width: 44px; min-height: 44px; border-radius: 9px; background: var(--surface-selected); color: var(--brand-accent); font-weight: 700; }
+.wb-module strong { font-size: 15px; }
+.wb-module small { display: block; font-size: 12px; line-height: 1.5; margin-top: 4px; color: var(--text-muted); }
+@container wb-panel (max-width: 500px) {
+  .wb-directory-search { width: 100%; }
+  .wb-module { padding: 12px; gap: 9px; }
+  .wb-business-home .wb-home-link { min-height: 44px; }
+  .wb-business-home .wb-quick-links .arco-btn { max-width: 100%; min-height: 38px; }
+}
 .wb-business-intro .panel-subtitle { max-width: none; }
-.wb-quick-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.wb-quick-links { display: flex; flex-wrap: wrap; gap: 8px; }
 .wb-quick-links .arco-btn { height: 32px; }
 .wb-home-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px; margin-bottom: 22px; }
 .wb-home-app { border: 1px solid var(--border-subtle); border-radius: 7px; background: var(--surface-card); overflow: hidden; min-width: 0; }
@@ -1036,7 +1053,7 @@ dialog.command-dialog::backdrop {
 .wb-home-link > span { flex: 1; min-width: 0; }
 .wb-home-link .arco-icon { color: var(--text-muted); }
 .wb-home-empty { font-size: 12px; color: var(--text-muted); padding: 10px; }
-.wb-home-heading { font-size: 14px; font-weight: 650; margin: 0 0 10px; }
+.wb-home-heading { font-size: 16px; font-weight: 650; margin: 0; }
 .wb-grid-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .wb-grid-search { width: min(100%, 240px); }
 .wb-grid-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
@@ -1066,7 +1083,6 @@ dialog.command-dialog::backdrop {
   .ovf-workbench .topbar-left { flex: 1; gap: 6px; }
   .ovf-workbench .topbar-actions { gap: 4px; }
   .ovf-workbench .mobile-nav-toggle { display: inline-flex; }
-  .ovf-workbench .wb-brand-mark { display: none; }
   .ovf-workbench .palette-trigger { width: 32px; height: 32px; justify-content: center; padding: 0; }
   .ovf-workbench .palette-trigger > span, .ovf-workbench .palette-trigger .kbd { display: none; }
   .ovf-workbench .wb-session-label, .ovf-workbench .wb-session-chevron { display: none; }
