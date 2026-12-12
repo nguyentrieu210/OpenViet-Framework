@@ -9,7 +9,7 @@ permissions:
   packages: read
 
 env:
-  FRAMEWORK_SHA: bc7206fc003ff5427fb86266091159027a72464a
+  FRAMEWORK_SHA: afc471ea4a0fadf99d2cacacaa9b3b518c26e105
   OVF_STAGING_URL: http://127.0.0.1:18081
 
 jobs:
