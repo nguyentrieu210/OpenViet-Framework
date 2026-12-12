@@ -6,8 +6,44 @@ import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { server } from "../deploy/service-apps/gis-setup.mjs";
+import { activation, coreChecks } from "../deploy/service-apps/gis-copilot.mjs";
 import { decision, reconcile } from "./service-apps.mjs";
 const digest = "e".repeat(64), now = () => Math.floor(Date.now()/1000);
+
+test("GIS Copilot requires a current, ready controller revision", () => {
+  const status = {status:"ready",at:100,revision:3,digest};
+  assert.equal(activation(status,digest,145),3);
+  for (const diff of [{status:"setup"},{status:"stopped"},{revision:null},{at:54},{at:106},{digest:"other"}])
+    assert.equal(activation({...status,...diff},digest,100),null);
+});
+
+test("GIS Copilot only relays current browser identity and membership checks", async t => {
+  let active = true;
+  const calls = [];
+  const core = createServer((req,res) => {
+    calls.push([req.url,req.headers.cookie,req.headers.authorization]);
+    if (req.url.endsWith("identity-links")) active = false;
+    res.end("{}");
+  });
+  async function listen(app) {
+    app.listen(0,"127.0.0.1");
+    await once(app,"listening");
+    t.after(() => app.close());
+    return app.address().port;
+  }
+  const port = await listen(coreChecks(await listen(core),() => active));
+  const get = (path,method="GET",cookie="ovg_session=test") =>
+    fetch("http://127.0.0.1:"+port+"/api/v1/"+path,{method,headers:{cookie,authorization:"discard"}});
+  assert.equal((await get("me")).status,200);
+  assert.equal((await get("me","POST")).status,403);
+  assert.equal((await get("me","GET","ovg_session=test; extra=secret")).status,403);
+  assert.equal((await get("me?query")).status,403);
+  assert.equal((await get("admin")).status,403);
+  assert.deepEqual(calls,[["/api/v1/me","ovg_session=test",undefined]]);
+  assert.equal((await get("me/identity-links")).status,403);
+  assert.equal((await get("me")).status,403);
+  assert.equal(calls.length,2);
+});
 const temp = async t => {
   const dir=await mkdtemp(join(tmpdir(),"service-app-"));
   t.after(()=>rm(dir,{recursive:true,force:true}));
