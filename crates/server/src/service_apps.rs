@@ -18,7 +18,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub(crate) const IDS: [&str; 2] = ["openviet_erp", "openviet_gis"];
+pub(crate) const IDS: [&str; 4] = ["openviet_erp", "openviet_gis", "openviet_cad", "openviet_3d"];
 
 #[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -44,8 +44,8 @@ impl Config {
     fn new(dir: PathBuf, bindings: Vec<Binding>) -> Result<Self, String> {
         let mut keys = HashSet::new();
         let mut hosts = HashSet::new();
-        if bindings.is_empty() || bindings.len() > 256 {
-            return Err("expected 1 to 256 service app bindings".into());
+        if bindings.is_empty() || bindings.len() > 128 * IDS.len() {
+            return Err("expected 1 to 512 service app bindings".into());
         }
         for b in &bindings {
             let u = url::Url::parse(&b.origin).map_err(|_| "invalid service origin")?;
@@ -318,7 +318,11 @@ mod tests {
             )
             .is_err());
         }
-        assert!(require_binding(b.tenant, &b.app, &b.digest).is_err());
+        for app in IDS {
+            assert!(require_binding(b.tenant, app, &b.digest).is_err());
+            let binding = Binding { app: app.into(), ..b.clone() };
+            assert!(Config::new(".".into(), vec![binding]).is_ok());
+        }
         assert!(require_binding(b.tenant, "notes", "unrelated").is_ok());
     }
 

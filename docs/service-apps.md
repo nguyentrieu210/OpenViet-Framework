@@ -1,10 +1,32 @@
-# Cài ERP và GIS trong App Manager
+# Cài ERP, GIS, CAD và 3D trong App Manager
 
 Trong Workbench, vào khu quản trị (`/admin`), mở **Quản trị nền tảng → Ứng dụng & Nâng cấp** để cài trực tiếp tại App Manager. Màn hình Quản lý ứng dụng dùng cùng thao tác và trạng thái.
 
 Quản trị viên vào **Quản lý ứng dụng** (`/marketplace`), chọn tổ chức, kiểm tra thông tin gói và nhấn **Cài ứng dụng**. Khi thấy **Mở ERP** hoặc **Mở GIS**, người dùng có thể mở ứng dụng tại `/apps`. Với GIS mới, quản trị viên chọn **Khởi tạo GIS**, đăng nhập OpenViet ID và xác nhận đúng tài khoản sở hữu tổ chức trước. Yêu cầu hết hạn sau 180 giây. Nếu sai tài khoản, quay lại và cấp yêu cầu mới.
 
-**Tắt ứng dụng** dừng các dịch vụ của bản cài đó và giữ ổ dữ liệu. **Bật ứng dụng** dùng lại dữ liệu. Mỗi cặp tổ chức và ứng dụng có riêng một dự án Compose, cơ sở dữ liệu và ổ tệp. Quyền trong từng sản phẩm vẫn do sản phẩm và OpenViet ID kiểm tra. Việc cài ứng dụng không tự đồng bộ người dùng hay cấp quyền nghiệp vụ.
+**Tắt ứng dụng** dừng các dịch vụ của bản cài đó và giữ ổ dữ liệu. **Bật ứng dụng** dùng lại dữ liệu. Mỗi cặp tổ chức và ứng dụng có riêng một dự án Compose. ERP và GIS có cơ sở dữ liệu và ổ tệp riêng. Quyền trong từng sản phẩm vẫn do sản phẩm và OpenViet ID kiểm tra. Việc cài ứng dụng không tự đồng bộ người dùng hay cấp quyền nghiệp vụ.
+
+## CAD, GIS và 3D
+
+GIS quản lý lớp bản đồ, hệ tọa độ và dự án. CAD mở trình thiết kế OpenVietCAD. 3D cho phép xoay, thu phóng, xem từ trên và xem lưới tam giác của mô hình cục bộ. Tệp PLY có thể là đám mây điểm. STL và OBJ dùng hình học, không tải vật liệu ngoài. Dung lượng tối đa 64 MiB mỗi tệp. Trình xem giả định trục Z hướng lên, không tự chuyển đổi hệ tọa độ. Ảnh trực giao từ flycam thuộc GIS. Có thể mở kết quả dựng hình PLY trong 3D. Hai ứng dụng này không xử lý bộ ảnh gốc hoặc tự đồng bộ dự án.
+
+CAD và 3D là hai dịch vụ web tùy chọn. Với mỗi ứng dụng cần dùng, thêm thông tin phiên bản và digest ảnh web vào releases, rồi thêm địa chỉ và cổng riêng vào mục của từng tổ chức cần sử dụng. Có thể bỏ một hoặc cả hai ứng dụng. Giữ nguyên các mục ERP và GIS hiện có.
+
+    "openviet_cad": {"version":1, "web":"<cad-web-digest>"},
+    "openviet_3d": {"version":1, "web":"<3d-web-digest>"}
+
+    "openviet_cad": {"origin":"https://cad.example.org", "port":29404},
+    "openviet_3d": {"origin":"https://3d.example.org", "port":29405}
+
+Tạo ảnh trên Linux amd64. CAD được biên dịch riêng từ [OpenVietCAD](https://github.com/nguyentrieu210/OpenVietCAD/tree/3e738a2447d0cccf196f3b0f81823cd6a3e1d62d), dùng giao diện WebAssembly tại đường dẫn gốc, đổi tiêu đề và bỏ trình tải phân tích lưu lượng ngoài. Giữ tệp giấy phép, thông báo bên thứ ba, mã nguồn tương ứng và hướng dẫn dựng khi phân phối. 3D dùng Three.js với giấy phép MIT.
+
+    git clone https://github.com/nguyentrieu210/OpenVietCAD.git ../OpenVietCAD
+    git -C ../OpenVietCAD checkout --detach 3e738a2447d0cccf196f3b0f81823cd6a3e1d62d
+    docker build -f deploy/service-apps/Dockerfile.cad -t openviet-cad:local ../OpenVietCAD
+    docker build -t openviet-3d:local deploy/service-apps/viewer
+    docker image inspect --format '{{.Id}}' openviet-cad:local openviet-3d:local
+
+Cả hai dịch vụ chỉ cung cấp tệp tĩnh. Bảo vệ tên miền riêng bằng proxy xác thực OpenViet ID theo tổ chức trước khi mở cổng. Chúng không nhận token của Framework. Việc dừng dịch vụ không xóa bản sao đã lưu trong trình duyệt. GIS vẫn cần ảnh Web tương thích với API. Bản backend GIS sau PR #248 không cung cấp giao diện đó.
 
 ## Chuẩn bị máy chủ một lần
 

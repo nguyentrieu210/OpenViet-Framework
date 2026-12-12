@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { readFile, writeFile, mkdir, rename, chmod, chown } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { products, compose, validate } from "../deploy/service-apps/compose.mjs";
+import { products, productsFor, webOnly, compose, validate } from "../deploy/service-apps/compose.mjs";
 import { signPackage, verifyPackage } from "./marketplace-package.mjs";
 
 const read = async file => JSON.parse(await readFile(file, "utf8"));
@@ -20,7 +20,6 @@ const write = async (path, obj, mode=0o600) => {
 };
 const publisher = "openviet_site";
 const seconds = () => Math.floor(Date.now()/1000);
-const ids = Object.keys(products);
 const docker = promisify(execFile);
 const keyFor = (tenant,id) => tenant.id + "-" + id;
 const project = key => "ovsvc" + key.replaceAll("-","");
@@ -29,7 +28,7 @@ const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 function payload(id, release) {
   // Bind the executable inventory to the locally approved signed descriptor.
   const fingerprint = sha(JSON.stringify([release.api,release.web,release.postgres]));
-  return {publisher_id:publisher,format_version:1,license:"Upstream ERP/GIS licenses",
+  return {publisher_id:publisher,format_version:1,license:webOnly(id) ? (id === "openviet_cad" ? "GPL-3.0" : "Apache-2.0 / MIT") : "Upstream ERP/GIS licenses",
     app:{id,label:products[id][0],description:products[id][1] + " · " + fingerprint,
       version:release.version,dependencies:[],doctypes:[]},capabilities:["metadata"],plugins:[]};
 }
@@ -50,12 +49,13 @@ export async function prepare(site, root) {
   await writeFile(join(root,"private","publisher.pem"),keys.privateKey,{mode:0o600,flag:"wx"});
   await write(join(pub,"publishers.json"),[{id:publisher,public_key_pem:keys.publicKey,capabilities:["metadata"]}],0o644);
   const bindings = [], setup = [];
-  for (const id of ids) {
+  for (const id of productsFor(site)) {
     const signed = signPackage(payload(id,site.releases[id]),keys.privateKey);
     await write(join(pub,"packages",id+".json"),signed.envelope,0o644);
     for(const tenant of site.tenants) {
+      if (!tenant[id]) continue;
       const key = keyFor(tenant,id);
-      const secrets = Object.fromEntries(["app","db","session","csrf","bootstrap"].map(k => [k,randomBytes(36).toString("hex")]));
+      const secrets = webOnly(id) ? {} : Object.fromEntries(["app","db","session","csrf","bootstrap"].map(k => [k,randomBytes(36).toString("hex")]));
       await write(join(root,"private",key+".json"),secrets);
       bindings.push({tenant:tenant.id,app:id,digest:signed.digest,origin:tenant[id].origin});
       if(id==="openviet_gis")setup.push({tenant:tenant.id,name:tenant.name,port:tenant[id].port,setupPort:tenant[id].setupPort,
@@ -75,7 +75,10 @@ export async function prepare(site, root) {
     "    }",
     "    handle {",
     "        reverse_proxy 127.0.0.1:"+t.openviet_gis.port,
-    "    }","}","",
+    "    }","}",
+    ...productsFor(site).filter(id => webOnly(id) && t[id]).flatMap(id => [
+      t[id].origin + " {", "    reverse_proxy 127.0.0.1:" + t[id].port, "}",
+    ]), "",
   ].join("\n")).join("\n");
   await writeFile(join(root,"Caddyfile.apps"),ingress,{flag:"wx"});
   await write(join(root,"setup","sites.json"),setup);
@@ -102,10 +105,11 @@ export async function load(root) {
   const bindings = await read(join(pub,"bindings.json"));
   const [authority] = await read(join(pub,"publishers.json"));
   const entries=[];
-  for(const id of ids) {
+  for(const id of productsFor(site)) {
     const pkg = verifyPackage(await read(join(pub,"packages",id+".json")),authority.public_key_pem,publisher);
     assert.deepEqual(pkg.payload,payload(id,site.releases[id]),"Service release mismatch");
     for(const tenant of site.tenants) {
+      if (!tenant[id]) continue;
       const key = keyFor(tenant,id);
       const binding = bindings.find(b => b.tenant===tenant.id && b.app===id);
       assert(binding?.digest === pkg.digest && binding.origin === tenant[id].origin);
@@ -129,7 +133,13 @@ export async function probe(entry) {
   const base = "http://127.0.0.1:" + entry.port;
   const get = path => fetch(base+path,{signal:AbortSignal.timeout(3500),redirect:"error"});
   const html = await get("/");
-  if (!html.ok || !/script[^>]+src=/.test(await html.text())) throw Error("web");
+  if (!html.ok) throw Error("web");
+  const body = await html.text();
+  if (webOnly(entry.id)) {
+    if (!body.includes('name="openviet-app" content="' + entry.id + '"')) throw Error("Wrong web app");
+    return "ready";
+  }
+  if (!/script[^>]+src=/.test(body)) throw Error("web");
   const erp = entry.id === "openviet_erp";
   const res = await get(erp ? "/api/health" : "/api/v1/bootstrap/status");
   if (!res.ok) throw Error("api");
