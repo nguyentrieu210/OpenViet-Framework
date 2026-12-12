@@ -4,6 +4,7 @@ import { CloudPanel } from "./components/CloudPanel";
 import { WorkspaceStack, initializeSurface, type Surface, type BusinessWorkspace, type WorkspacePanel } from "./WorkspaceDock";
 import { AIConnectionProvider } from "./components/AIConnection";
 import { AssistantPanel } from "./components/AssistantPanel";
+import { registerPanelCommands } from "./panelCommands";
 import { appExamples } from "./navigationModel";
 import { isServiceApp, serviceApps, serviceOrigin, useServiceApps } from "./ServiceApps";
 import { principalHasRole } from "./roles";
@@ -529,64 +530,9 @@ export function WorkbenchApp({
     [],
   );
 
-  const openDataOperationsPanel = useCallback(
-    () => openPanel("data-operations", "Tác vụ dữ liệu", "data-operations"),
-    [openPanel],
-  );
-  useEffect(() => {
-    if (!active) return;
-    window.addEventListener("ovf:open-data-operations", openDataOperationsPanel);
-    return () => window.removeEventListener("ovf:open-data-operations", openDataOperationsPanel);
-  }, [active, openDataOperationsPanel]);
-
   const openOverview = useCallback(
     () => openPanel("overview", "Tổng quan", "overview"),
     [openPanel],
-  );
-
-  const openOutbox = useCallback(
-    () => openPanel("outbox", "Outbox Events", "outbox"),
-    [openPanel],
-  );
-
-  const openDocTypeBuilder = useCallback(
-    () => openPanel("doctype-builder", "DocType Builder", "doctype-builder"),
-    [openPanel],
-  );
-
-  const openPermissions = useCallback(
-    () => openPanel("permissions", "Phân quyền RBAC", "permissions"),
-    [openPanel],
-  );
-
-  const openReports = useCallback(
-    () => openPanel("reports", "Báo cáo & Dashboard", "reports"),
-    [openPanel],
-  );
-
-  const openWorkflowDesigner = useCallback(
-    () =>
-      openPanel("workflow-designer", "Workflow Designer", "workflow-designer"),
-    [openPanel],
-  );
-
-  const openNotificationsJobs = useCallback(
-    () =>
-      openPanel("notifications-jobs", "Thông báo & Jobs", "notifications-jobs"),
-    [openPanel],
-  );
-
-  const openPlugins = useCallback(
-    () => openPanel("plugins", "Plugin Manager", "plugins"),
-    [openPanel],
-  );
-
-  const openPlatformAdmin = useCallback(
-    () => {
-      openPanel("platform-admin", "Quản trị nền tảng", "platform-admin");
-      if (home) dockRef.current?.getPanel("platform-admin")?.api.updateParameters({ appsRequest: Date.now() });
-    },
-    [openPanel, home],
   );
 
   const openDocType = useCallback((doc: RegisteredDocType) => {
@@ -954,125 +900,11 @@ export function WorkbenchApp({
         run: () => openPanel(ext.id, ext.title, ext.id),
       });
     }
-    reg.register({
-      id: "workbench:doctype-builder",
-      title: "DocType Builder (Runtime Schema)",
-      subtitle:
-        "Tạo/Sửa DocType tùy chỉnh theo tenant (Admin) và import Frappe JSON",
-      group: "Workbench",
-      keywords: [
-        "builder",
-        "schema",
-        "doctype",
-        "custom",
-        "openapi",
-        "studio",
-        "frappe",
-      ],
-      run: openDocTypeBuilder,
-    });
-    reg.register({
-      id: "workbench:permissions",
-      title: "Phân quyền RBAC & Field-Level",
-      subtitle:
-        "Quản trị quyền theo DocType, ẩn trường và chỉ đọc theo vai trò",
-      group: "Workbench",
-      keywords: [
-        "rbac",
-        "permission",
-        "phan quyen",
-        "field",
-        "security",
-        "cedar",
-      ],
-      run: openPermissions,
-    });
-    reg.register({
-      id: "workbench:data-operations",
-      title: "Tác vụ dữ liệu lớn",
-      subtitle: "Nhập, xuất và báo cáo chạy nền; tiếp tục sau gián đoạn, xem tiến độ và lỗi từng dòng",
-      group: "Workbench",
-      keywords: ["import", "export", "background", "nhap", "xuat", "du lieu", "csv", "xlsx"],
-      run: openDataOperationsPanel,
-    });
-    reg.register({
-      id: "workbench:reports",
-      navigation: { label: "Báo cáo", examples: ["dashboard", "thống kê", "biểu đồ"] },
-      title: "Report & Dashboard Builder (SPEC 009)",
-      subtitle:
-        "Truy vấn động, nhóm/tổng hợp Decimal, biểu đồ và xuất CSV theo DocType",
-      group: "Workbench",
-      keywords: ["report", "dashboard", "bao cao", "csv", "chart", "analytics"],
-      run: openReports,
-    });
-    reg.register({
-      id: "workbench:workflow-designer",
-      title: "Visual Workflow Designer (SPEC 008)",
-      subtitle:
-        "Thiết kế trực quan trạng thái, chuyển bước và vai trò phê duyệt",
-      group: "Workbench",
-      keywords: [
-        "workflow",
-        "designer",
-        "quy trinh",
-        "state",
-        "transition",
-        "approval",
-      ],
-      run: openWorkflowDesigner,
-    });
-    reg.register({
-      id: "workbench:notifications-jobs",
-      navigation: { label: "Thông báo", examples: ["thông báo mới", "tin nhắn", "notification"] },
-      title: "Notification Center & Background Jobs",
-      subtitle:
-        "Xem thông báo cá nhân và quản lý hàng đợi tác vụ nền của tenant",
-      group: "Workbench",
-      keywords: [
-        "notification",
-        "thong bao",
-        "job",
-        "queue",
-        "worker",
-        "background",
-      ],
-      run: openNotificationsJobs,
-    });
-    reg.register({
-      id: "workbench:plugins",
-      title: "Wasmtime Plugin Manager (SPEC 019)",
-      subtitle:
-        "Xem capability và chạy thử hook plugin WebAssembly trong sandbox",
-      group: "Workbench",
-      keywords: ["plugin", "wasm", "wasmtime", "sandbox", "extension"],
-      run: openPlugins,
-    });
-    reg.register({
-      id: "workbench:platform-admin",
-      title: "Quản trị nền tảng (Identity, Apps & Backup)",
-      subtitle:
-        "Quản lý người dùng & vai trò, cài đặt/nâng cấp ứng dụng và sao lưu/khôi phục SHA-256",
-      group: "Workbench",
-      keywords: [
-        "admin",
-        "user",
-        "identity",
-        "app",
-        "install",
-        "upgrade",
-        "backup",
-        "restore",
-      ],
-      run: openPlatformAdmin,
-    });
-    reg.register({
-      id: "workbench:outbox",
-      title: "Outbox Events Inspector",
-      subtitle:
-        "Xem các sự kiện transactional outbox của tenant (yêu cầu admin)",
-      group: "Workbench",
-      keywords: ["outbox", "events", "su kien", "queue", "audit"],
-      run: openOutbox,
+    registerPanelCommands(reg, (id, title, component) => {
+      openPanel(id, title, component);
+      if (home && id === "platform-admin") {
+        dockRef.current?.getPanel(id)?.api.updateParameters({ appsRequest: Date.now() });
+      }
     });
     reg.register({
       id: "workbench:session",
@@ -1107,23 +939,21 @@ export function WorkbenchApp({
     doctypes,
     extensions,
     openDocType,
-    openDocTypeBuilder,
-    openNotificationsJobs,
-    openOutbox,
     openOverview,
     openPanel,
-    openPermissions,
-    openPlatformAdmin,
-    openPlugins,
-    openReports,
-    openDataOperationsPanel,
-    openWorkflowDesigner,
     resetLayout,
     isManaged,
     openSession,
     workspaces, showWorkspace, definition, ownerOf, lastDocument, initialDocType, selectBusiness, selections,
     home, scope, onWorkspace, onOpenApps, openAssistant, onOpenMarket, services,
   ]);
+
+  useEffect(() => {
+    if (!active) return;
+    const openDataOperations = () => commands.execute("workbench:data-operations");
+    window.addEventListener("ovf:open-data-operations", openDataOperations);
+    return () => window.removeEventListener("ovf:open-data-operations", openDataOperations);
+  }, [active, commands]);
 
   // A retained, hidden Workbench must not intercept the public/account page keyboard.
   useEffect(() => {

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { TableAssistant, type TableRange } from "./TableAssistant";
 import { Alert, Button } from "@arco-design/web-react";
 import type {

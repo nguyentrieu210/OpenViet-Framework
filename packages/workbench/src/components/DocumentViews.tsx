@@ -5,7 +5,7 @@ import { principalHasRole } from "../roles";
 import { displayValue, queryParams, type ListQuery } from "../dataQuery";
 import { request } from "../websiteContent";
 import type { DocumentRecord, FieldMetadata, ListResult, RegisteredDocType } from "../types";
-import { buildRecordTree, calendarDate, dateWindowQueries, dayKey, dayNumber, monthWindow, VIEW_LABELS, VIEW_TIMEZONES, type PublishedView, type SpecialView, type TreeNode, type ViewConfig } from "../documentViews";
+import { buildRecordTree, calendarDate, dateWindowQueries, dayNumber, monthWindow, VIEW_LABELS, VIEW_TIMEZONES, type PublishedView, type SpecialView, type TreeNode, type ViewConfig } from "../documentViews";
 import "../documentViews.css";
 const MAX_VIEW_RECORDS = 2000;
 function emptyConfig(doc: RegisteredDocType): ViewConfig {

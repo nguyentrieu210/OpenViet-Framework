@@ -1,4 +1,3 @@
-import React from 'react';
 import { useRoleCatalog } from './roles';
 import type { RegisteredDocType } from './types';
 import type { WorkspaceShortcut } from './websiteContent';

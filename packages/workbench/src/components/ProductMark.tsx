@@ -1,4 +1,3 @@
-import React from 'react';
 import markUrl from '../brand/openviet.svg?url';
 
 export { markUrl };

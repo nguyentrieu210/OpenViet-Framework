@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Image, Tag } from '@arco-design/web-react';
 import { IconArrowRight, IconDownload, IconFile, IconLaunch } from '@arco-design/web-react/icon';
 import { useWorkbench } from '../WorkbenchContext';

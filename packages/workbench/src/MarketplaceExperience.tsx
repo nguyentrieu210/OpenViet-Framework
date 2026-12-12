@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useIdentity } from "./identity/IdentityContext";
 import { request, useResource } from "./websiteContent";
 import { ServiceApps, isServiceApp } from "./ServiceApps";

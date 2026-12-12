@@ -1,5 +1,5 @@
 import { principalHasRole } from "../roles";
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Alert, Button } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";

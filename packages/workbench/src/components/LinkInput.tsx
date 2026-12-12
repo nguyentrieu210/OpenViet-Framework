@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useWorkbench } from "../WorkbenchContext";
 import { panelIdForDocType } from "../registries";
 import type { LinkOption, RegisteredDocType } from "../types";

@@ -160,3 +160,22 @@ test("typed conditions mirror backend missing values, string identity, timestamp
   assert.equal(matches("time", "eq", "08:30", "08:30:00"), true);
   assert.equal(matches("time", "gt", "08:30:01", "08:30"), true);
 });
+
+test("Workbench uses the current Rust decimal source and native precision limits", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { createHash } = await import("node:crypto");
+  const { sourceHash } = await import("../src/decimal.generated.js");
+  const hash = createHash("sha256");
+  for (const path of ["crates/framework/src/decimal.rs", "scripts/decimal-wasm.rs"]) {
+    hash.update(readFileSync(new URL("../../../" + path, import.meta.url), "utf8").replaceAll("\r\n", "\n"));
+  }
+  assert.equal(sourceHash, hash.digest("hex"), "Run node scripts/build-decimal.mjs");
+  const matches = (amount, op, value) => conditionsMatch([{ field: "amount", op, value }], { amount });
+  assert.equal(matches("9".repeat(38), "gt", "0"), true);
+  assert.equal(matches("9".repeat(39), "gt", "0"), false);
+  assert.equal(matches("-0.00", "eq", "+000"), true);
+  assert.equal(matches("1.2000001", "gt", "1.2"), true);
+  for (const bad of ["", " 1", "1.", "1e3", "９", "9".repeat(100)]) {
+    assert.equal(matches(bad, "gt", "0"), false);
+  }
+});

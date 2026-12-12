@@ -1,5 +1,5 @@
 import type { WorkbenchModuleExtension } from "./WorkbenchApp";
-import React, { createContext, useContext } from "react";
+import { createContext, useContext } from "react";
 import type { CommandRegistry, MetadataRegistry } from "./registries";
 import type {
   DocTypePermissionRule,
