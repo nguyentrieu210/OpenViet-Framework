@@ -60,6 +60,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check release versions
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            node scripts/check-release-version.mjs "$GITHUB_REF_NAME"
+          else
+            node scripts/check-release-version.mjs
+          fi
       - name: Enable Corepack
         run: corepack enable
       - name: Install web dependencies & build dist
@@ -97,9 +105,9 @@ jobs:
           path: release-assets/*
 
   publish-desktop-release:
-    name: Attach 3-OS Desktop Installers to GitHub Release
+    name: Attach 3-OS Desktop Installers to Draft GitHub Release
     needs: [tauri-release-matrix]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - name: Download built installer artifacts
@@ -115,6 +123,6 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           if ! gh release view "$TAG" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release create "$TAG" -R "${GITHUB_REPOSITORY}" --title "OpenViet-Framework $TAG" --generate-notes
+            gh release create "$TAG" -R "${GITHUB_REPOSITORY}" --verify-tag --draft --title "OpenViet-Framework $TAG" --generate-notes
           fi
           gh release upload "$TAG" all-installers/* -R "${GITHUB_REPOSITORY}" --clobber

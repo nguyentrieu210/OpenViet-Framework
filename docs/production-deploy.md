@@ -40,12 +40,12 @@ For production deployments, remove `OVF_AUTH_SECRET` and configure `OVF_OIDC_JWK
 
 ## 4. Prebuilt GHCR images
 
-Tagged releases (`v*`) publish multi-stage images to GitHub Container Registry:
+A stable release tag must match the Rust workspace, Workbench and desktop versions and point to a commit on `main`. The release workflow smoke-tests the API and web pair and rehearses PostgreSQL upgrade and recovery before publishing both images to GitHub Container Registry:
 
 - `ghcr.io/nguyentrieu210/openviet-framework-api:<tag>`
 - `ghcr.io/nguyentrieu210/openviet-framework-web:<tag>`
 
-Pushes to `main` also publish `sha-<full-commit-SHA>` tags for both images, after both local builds and the API/Web smoke tests succeed. These pushes reuse the exact tested images and do not update `latest`. Pull requests and manual workflow dispatches build and smoke-test only; they never publish images, including a manual dispatch at a release tag.
+Pushes to `main` also publish `sha-<full-commit-SHA>` tags for both images, after both local builds and the API/Web smoke tests succeed. These pushes reuse the exact tested images and do not update `latest`. A stable tag updates `latest` only after both versioned image pushes succeed. Pull requests and manual dispatches build and test without publishing images. The separate native desktop workflow attaches installers to a draft GitHub release on a tag push. Review the matching Docker digests and desktop artifacts before publishing the draft. Manual native builds upload workflow artifacts.
 
 The Docker workflow summary records immutable `repository@sha256:...` references. Pin both API and Web deployments to those digests and verify their `org.opencontainers.image.revision` and `org.opencontainers.image.source` labels against the approved commit and repository. Main image publication does not deploy a running environment.
 

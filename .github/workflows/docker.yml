@@ -18,11 +18,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check release versions and tag ancestry
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            git merge-base --is-ancestor HEAD origin/main
+            node scripts/check-release-version.mjs "$GITHUB_REF_NAME"
+          else
+            node scripts/check-release-version.mjs
+          fi
 
       - uses: docker/setup-buildx-action@v3
 
       - name: Build API image (local smoke)
-        if: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v') }}
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -37,7 +48,6 @@ jobs:
           cache-to: type=gha,scope=ovf-api,mode=max
 
       - name: Build Web + Caddy image (local)
-        if: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v') }}
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -52,7 +62,6 @@ jobs:
           cache-to: type=gha,scope=ovf-web,mode=max
 
       - name: Smoke test API and Web/Caddy containers
-        if: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v') }}
         timeout-minutes: 2
         run: |
           set -euo pipefail
@@ -83,20 +92,28 @@ jobs:
             grep -q 'id="root"' "$RUNNER_TEMP/ovf-web-page.html"
           done
 
-      - name: Log in to GHCR for main or release pushes
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      - name: Log in to GHCR for the retained release images
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Publish tested commit images (main push only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - name: Rehearse v1.2.1 PostgreSQL upgrade and recovery
+        timeout-minutes: 10
+        run: bash scripts/rehearse-release-upgrade.sh
+
+      - name: Publish the tested API and Web pair
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         run: |
           set -euo pipefail
-          api_image="ghcr.io/nguyentrieu210/openviet-framework-api:sha-$GITHUB_SHA"
-          web_image="ghcr.io/nguyentrieu210/openviet-framework-web:sha-$GITHUB_SHA"
+          tag="sha-$GITHUB_SHA"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$GITHUB_REF_NAME"
+          fi
+          registry=ghcr.io/nguyentrieu210/openviet-framework
+          api_image="$registry-api:$tag"
+          web_image="$registry-web:$tag"
           docker tag ovf-api:ci "$api_image"
           docker tag ovf-web:ci "$web_image"
           docker push "$api_image"
@@ -104,46 +121,19 @@ jobs:
           api_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$api_image")"
           web_digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$web_image")"
           cat >> "$GITHUB_STEP_SUMMARY" <<EOF
-          ## Tested main commit images
+          ## Tested OpenViet Framework image pair
 
           Source revision: $GITHUB_SHA
-
-          Deploy using the immutable digest references:
+          Publication tag: $tag
 
           - $api_digest
           - $web_digest
-
-          Main publishes only sha-$GITHUB_SHA; it does not move latest.
           EOF
 
-      - name: Build & Push API image to GHCR (release tag)
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          push: true
-          tags: |
-            ghcr.io/nguyentrieu210/openviet-framework-api:${{ github.ref_name }}
-            ghcr.io/nguyentrieu210/openviet-framework-api:latest
-          labels: |
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=ovf-api
-          cache-to: type=gha,scope=ovf-api,mode=max
-
-      - name: Build & Push Web image to GHCR (release tag)
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile.web
-          push: true
-          tags: |
-            ghcr.io/nguyentrieu210/openviet-framework-web:${{ github.ref_name }}
-            ghcr.io/nguyentrieu210/openviet-framework-web:latest
-          labels: |
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=ovf-web
-          cache-to: type=gha,scope=ovf-web,mode=max
+          # Promote convenience aliases only after both versioned pushes succeeded.
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            docker tag "$api_image" "$registry-api:latest"
+            docker tag "$web_image" "$registry-web:latest"
+            docker push "$registry-api:latest"
+            docker push "$registry-web:latest"
+          fi

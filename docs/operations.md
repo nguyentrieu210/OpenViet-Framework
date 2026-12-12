@@ -31,11 +31,11 @@ This creates a compressed custom-format dump (`ovf-<timestamp>.dump`) alongside 
 ### Restore and verify RLS + immutable audit trigger
 
 ```sh
-DATABASE_URL="postgres://postgres:${POSTGRES_ADMIN_PASSWORD}@127.0.0.1:5432/openviet_framework" \
+OVF_RESTORE_PRESERVE_OWNERSHIP=1 DATABASE_URL="postgres://postgres:${POSTGRES_ADMIN_PASSWORD}@127.0.0.1:5432/openviet_framework" \
   ./deploy/prod/restore.sh ./backups/ovf-20261208T000000Z.dump
 ```
 
-The CI `Live PostgreSQL 17 RLS Integration` workflow executes an automated `pg_dump` -> `pg_restore` round-trip into a fresh database on every push to `main`.
+The PostgreSQL 17 CI job checks a fresh-database dump and restore. The Docker workflow also rehearses restoration with ownership preserved and starts the prior API as the original app role.
 
 ## 4. Transactional Outbox & Dead-Letter Recovery
 
@@ -69,7 +69,7 @@ cd deploy/prod
 cp -n .env.example .env
 chmod 600 .env
 # Replace placeholder secrets, choose an existing reviewed OVF_IMAGE_TAG and set OVF_SITE_ADDRESS.
-# The GHCR stack requires a tag explicitly; this PR does not publish v1.3.0.
+# The GHCR stack requires a published tag explicitly.
 docker compose -f compose.ghcr.yaml --profile backup up -d
 ```
 
@@ -115,3 +115,14 @@ Use exact stored Link values returned by lookup, not the visible display label. 
 Framework attachment upload/deletion, snapshot capture/restore and orphan reconciliation serialize per tenant. PostgreSQL uses a transaction-level advisory guard on a separate lazy connection pool (at most two additional connections per server), so retaining the guard does not exhaust ordinary business-query connections. Concurrent same-tenant blob work receives `409 Conflict` and can be retried after the active operation finishes. Cancellation releases the guard.
 
 This protects Framework-controlled object operations. External bucket lifecycle policies, manual object deletion and infrastructure restores remain outside that guard; coordinate those through a maintenance recovery procedure. Application snapshots do not replace a full infrastructure recovery rehearsal.
+
+## Framework v1.2.1 to v1.3 upgrade and rollback
+
+The previously published v1.2.1 uses PostgreSQL migration 0009. Framework 1.3 applies 0010–0024 through the same NOSUPERUSER NOBYPASSRLS application role. Existing migration files 0001–0009 retain their checksums. The Docker workflow starts both v1.2.1 images by their published digests, writes a synthetic document and attachment, captures PostgreSQL plus the blob bytes, upgrades the same database, then recovers the preupgrade state on v1.2.1 in a separate database. Its checks cover migration level, object ownership, FORCE RLS, audit history, attachment bytes and tenant isolation.
+
+1. Record the deployed API and web digests and the planned matching replacements. Record the database role, migration level, object store and the outage/recovery owner. Verify the upgrade rehearsal for the candidate revision.
+2. Stop ingress and all workers that can write tenant data. Take and verify a physical PostgreSQL dump and an independent copy of attachment/object storage from that same write-free window. Retain the provider and deployment configuration needed for recovery.
+3. Start the new API with migration enabled and confirm migration 0024. Verify the API and web revision, role and isolation, read representative existing records and download attachments, then resume workers and ingress.
+4. If recovery is required, leave ingress stopped. Restore the preupgrade dump to a separate PostgreSQL database as a database administrator. Provision the original application roles and database/schema grants before restoring and use `OVF_RESTORE_PRESERVE_OWNERSHIP=1` to retain object ownership. Restore the matching blob copy. Start the previous API and web digests against the recovered services, verify migration 0009, application login, representative records and attachment bytes, then switch ingress. Writes made after the preupgrade backup need an explicit reconciliation decision.
+
+The restore helper runs `pg_restore` in one transaction. Set `OVF_RESTORE_PRESERVE_OWNERSHIP=1` for a runtime-ready recovery with the original roles present. Its default preserves the historical restore-as-caller behavior for disposable inspection restores. A tenant logical archive has a separate storage-format contract and does not replace the PostgreSQL and blob recovery point.

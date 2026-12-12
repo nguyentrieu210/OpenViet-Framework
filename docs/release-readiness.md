@@ -8,9 +8,10 @@ Use this checklist for the exact commit/image being considered for release. The 
 | --- | --- |
 | Source | Full commit SHA and clean proposed tree. |
 | API/web artifacts | Matching source revision and immutable image/build digest. |
-| Database | PostgreSQL version, applied migrations through 0018, application NOSUPERUSER/NOBYPASSRLS verification. |
+| Database | PostgreSQL version, applied migrations through 0024, application NOSUPERUSER/NOBYPASSRLS verification. |
 | Automated results | Commands, date, result artifacts, failed/retried/skipped counts and any unresolved case. |
 | Deployment | Target environment, configured services, rollout result and recovery owner. |
+| Upgrade and recovery | Prior published API/web digests, preupgrade SQL and blob copies, migration/restore proof with the runtime database role, and cutover window. |
 | External integrations | Provider/environment used, accepted test outcome, or explicit not-activated status. |
 
 ## Required code acceptance
@@ -49,6 +50,7 @@ Read-only configuration observations are documented in [identity.md](identity.md
 ## Deployment review
 
 - [ ] Keep API and web on the same source revision and retain the previous deployable artifact.
+- [ ] Verify the version check, paired Docker smoke and v1.2.1 PostgreSQL upgrade/recovery on GitHub Actions before creating the release tag. Check each native desktop artifact before promoting the GitHub draft release.
 - [ ] Size PostgreSQL/blob storage and background staging/archive quotas for the target environment; define retention and monitoring.
 - [ ] Verify tenant roles/scopes, website-member classification and schema-reviewed published forms with representative accounts.
 - [ ] Confirm package signing keys, provider credentials and global identity/commerce authority are kept outside tenant backup artifacts and public web configuration.
