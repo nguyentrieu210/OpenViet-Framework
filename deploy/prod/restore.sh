@@ -26,14 +26,13 @@ if [ -f "$SHA_FILE" ]; then
 fi
 
 echo "[restore] Restoring ${DUMP_FILE} into target database..."
-pg_restore \
-  --clean \
-  --if-exists \
-  --no-owner \
-  --no-privileges \
-  --exit-on-error \
-  --dbname="$DATABASE_URL" \
-  "$DUMP_FILE"
+set -- --clean --if-exists --no-privileges --exit-on-error --single-transaction
+case "${OVF_RESTORE_PRESERVE_OWNERSHIP:-0}" in
+  1) ;; # Recovery roles must already exist in the replacement cluster.
+  0) set -- "$@" --no-owner ;;
+  *) echo "ERROR: OVF_RESTORE_PRESERVE_OWNERSHIP must be 0 or 1" >&2; exit 1 ;;
+esac
+pg_restore "$@" --dbname="$DATABASE_URL" "$DUMP_FILE"
 
 echo "[restore] Verifying RLS policies and immutable audit trigger..."
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "

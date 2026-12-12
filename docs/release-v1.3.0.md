@@ -70,8 +70,8 @@ Gantt is a start/end/progress visualization, without dependency-based schedule c
 
 ## Build and activation handoff
 
-1. Build API and web from the same reviewed revision. Apply migrations with the NOSUPERUSER NOBYPASSRLS application role. New migrations through 0018 include data staging, archives, organizations, CMS kinds and commerce ledgers.
-2. Configure and verify PostgreSQL and object storage. Keep infrastructure backups independently of logical tenant archives. Follow the maintained [operations procedures](operations.md).
+1. Build API and web from the same reviewed revision. Apply migrations with the NOSUPERUSER NOBYPASSRLS application role. Migrations 0010–0024 add data operations, archives, organizations, CMS, commerce, role workspaces, form layout, restore journaling, operation permissions and ecosystem event intake.
+2. Rehearse moving the running v1.2.1 service to the 1.3 image pair and recovering to v1.2.1. Use the [upgrade and rollback procedure](operations.md#framework-v121-to-v13-upgrade-and-rollback). Configure and verify PostgreSQL and object storage. Keep infrastructure backups independently of logical tenant archives. Follow the maintained [operations procedures](operations.md).
 3. Set OVF_OUTBOX_WORKER=1 for schedules, notification delivery, data operations and archive workers. Check queue progress and operator quotas; a visible job screen does not prove a worker is enabled.
 4. Follow [identity.md](identity.md) and [organizations.md](organizations.md) for issuer/audience/JWKS, exact callbacks, optional same-origin userinfo, organization authority and legacy account adoption. Google requires a provider-side OAuth client and configured upstream provider ID.
 5. Verify identity registration/recovery/verification mail at the identity provider. Business OVF_SMTP_* settings configure a separate notification channel. Never use a frontend success page as evidence of delivery.
