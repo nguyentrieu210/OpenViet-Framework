@@ -44,13 +44,19 @@ test('measure Workbench against a restored metadata benchmark fixture',async({pa
       expect(await subject.inputValue()).toContain('Fixture 1000');
     });
     await subject.fill('Fixture 1000 revision '+(i+5));
+    let reads=0;
+    const countReads=req=>{ if(req.method()==='GET' && req.url().includes('/api/docs/demo/Task?')) reads++; };
+    page.on('request',countReads);
     await measure('save',i,async()=>{
-      const patch=response('PATCH'), refreshed=response('GET');
+      const patch=response('PATCH');
       await btn(page,'Cập nhật bản nháp').click();
       const record=await (await patch).json();
       expect(record.version).toBe(i+6);
-      expect((await refreshed).ok()).toBe(true);
+      await page.getByText('Đã cập nhật bản nháp',{exact:true}).waitFor();
+      await page.getByText('v'+record.version+'.',{exact:false}).last().waitFor();
     });
+    page.off('request',countReads);
+    if(i>=0) results.listReadsDuringSave=(results.listReadsDuringSave??0)+reads;
     const filtered=response('GET');
     await page.getByRole('tab',{name:/Danh sách/}).click();
     await filtered;

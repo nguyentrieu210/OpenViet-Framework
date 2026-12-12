@@ -299,9 +299,23 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     } catch (err) {
       if (requestId === listRequestRef.current) setListError(String(err));
     } finally {
-      if (requestId === listRequestRef.current) setListLoading(false);
+      if (requestId === listRequestRef.current) {
+        listController.current = null;
+        setListLoading(false);
+      }
     }
   }, [app, name, authToken, canUseDocs, listQuery]);
+
+  // Refresh only while the list is visible. An in-flight save can finish
+  // after the user switches tabs, so use the current effect's query and tab.
+  const [listRevision, setListRevision] = useState(0);
+  const invalidateList = useCallback(() => {
+    listRequestRef.current++;
+    listController.current?.abort();
+    setListLoading(false);
+    setListResult(null);
+    setListRevision(previous => previous + 1);
+  }, []);
 
   useEffect(() => {
     if (
@@ -310,9 +324,9 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       lastRealtimeEvent.app === app &&
       lastRealtimeEvent.doctype === name
     ) {
-      void fetchList();
+      invalidateList();
     }
-  }, [app, name, canUseDocs, lastRealtimeEvent, fetchList]);
+  }, [app, name, canUseDocs, lastRealtimeEvent, invalidateList]);
 
   const fetchAudit = useCallback(
     async (recordId: string) => {
@@ -368,7 +382,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     if (canUseDocs && activeTab === "list") {
       void fetchList();
     }
-  }, [canUseDocs, activeTab, fetchList]);
+  }, [canUseDocs, activeTab, fetchList, listRevision]);
 
   useEffect(() => {
     if (canUseDocs && activeTab === "audit" && activeRecord) {
@@ -642,7 +656,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         title: activeRecord ? "Đã cập nhật bản nháp" : copySource?.operation === "amend" ? "Đã tạo bản sửa đổi" : copySource ? "Đã nhân bản chứng từ" : "Đã tạo chứng từ mới",
         text: `${saved.doc_no ? `${saved.doc_no} · ` : ""}ID ${saved.id} · trạng thái ${saved.status} · v${saved.version}.`,
       });
-      void fetchList();
+      invalidateList();
     } catch (err) {
       setFeedback({
         type: "error",
@@ -687,7 +701,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       }
       startNewDraft();
       setActiveTab("list");
-      void fetchList();
+      invalidateList();
     } catch (err) {
       setFeedback({ type: "error", title: "Không thể xóa bản nháp", text: String(err) });
     } finally {
@@ -731,7 +745,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             : "Đã hủy (Cancel) chứng từ",
         text: `${updated.doc_no ? `${updated.doc_no} · ` : ""}ID ${updated.id} · trạng thái ${updated.status} · v${updated.version}.`,
       });
-      void fetchList();
+      invalidateList();
     } catch (err) {
       setFeedback({
         type: "error",
@@ -790,7 +804,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         title: `Đã thực hiện: ${action.label}`,
         text: `${updated.doc_no ? `${updated.doc_no} · ` : ""}quy trình: ${updated.workflow_state ?? updated.status}${updated.required_role ? ` (cần duyệt: ${updated.required_role})` : ""} · v${updated.version}.`,
       });
-      void fetchList();
+      invalidateList();
       void fetchAvailableActions(updated.id);
     } catch (err) {
       setFeedback({

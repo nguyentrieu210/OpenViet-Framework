@@ -69,11 +69,11 @@ test('Studio publishes and evolves a computed DocType, then Workbench manages it
   await search.fill('B09');
   await search.fill('B03');
   await search.press('Enter');
-  await expect(list.locator('tbody tr')).toContainText('B03');
+  await expect(list.getByRole('cell',{name:'B03',exact:true})).toBeVisible();
   await list.getByLabel('Trạng thái',{exact:true}).selectOption('submitted');
   await expect(list.locator('.wb-pagination')).toContainText('/ 0 bản ghi');
   await list.getByLabel('Trạng thái',{exact:true}).selectOption('draft');
-  await expect(list.locator('tbody tr')).toContainText('B03');
+  await expect(list.getByRole('cell',{name:'B03',exact:true})).toBeVisible();
   await button(list,'+ Tạo mới').last().click();
   const form = page.locator('form.metadata-form:visible').last();
   const input = key => form.locator('[id$="-field-'+key+'"]');
@@ -93,13 +93,21 @@ test('Studio publishes and evolves a computed DocType, then Workbench manages it
   expect(doc.data).toMatchObject({amount:'36.75',lines:[{item:'Kìm'}]});
   expect(doc.doctype_version).toBe(2);
   await expect(input('amount')).toHaveValue('36.75');
+  let hiddenListReads=0;
+  const countReads=req=>{
+    if(req.method()==='GET' && req.url().includes(api+'?')) hiddenListReads++;
+  };
+  page.on('request',countReads);
   await input('qty').fill('4');
   await button(form,'Cập nhật bản nháp').click();
   await expect(input('amount')).toHaveValue('49');
+  page.off('request',countReads);
+  expect(hiddenListReads).toBe(0);
   page.once('dialog',d=>d.accept());
   const deleted = page.waitForResponse(r=>r.request().method()==='DELETE' && r.url().includes(doc.id));
   await button(page,'Xóa bản nháp').click();
   expect((await deleted).status()).toBe(204);
+  await expect(list.getByRole('cell',{name:'B03',exact:true})).toBeVisible();
   expect((await request.get(api+'/'+doc.id,{headers})).status()).toBe(404);
   expect((await (await request.get(api,{headers})).json()).total).toBe(11);
 });
