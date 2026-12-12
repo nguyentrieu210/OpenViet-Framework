@@ -1,5 +1,7 @@
 # Nhập quyền DocPerm vào OpenViet Framework
 
+> Mốc tiếp theo đã mở rộng vai trò, che dữ liệu, quyền trên trường bảng, Single và nâng cấp. Xem [kiểm chứng mở rộng v16](nghiem-thu-mo-rong-v16.md).
+
 Ngày 13/12/2026 · Nhánh cục bộ `codex/framework-frappe-parity-20261213` · Tiếp nối `b189ebe`.
 
 Đợt này xử lý phần chuyển quyền còn thiếu trong báo cáo nghiệm thu v16. OpenViet có thể nhập **một tập con DocPerm được quản trị viên rà soát** cùng với DocType. Phạm vi dựa trên cách [Frappe phân nhóm trường theo cấp quyền](https://docs.frappe.io/erpnext/role-based-permissions), dùng Frappe v16 làm mốc chức năng. Hệ thống tiếp tục dùng quy tắc Cedar, phân quyền bản ghi, vai trò và tenant của OpenViet.
