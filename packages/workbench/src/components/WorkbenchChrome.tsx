@@ -186,10 +186,10 @@ export function WorkbenchNavigation({
   const installed = commands.list().filter(command => command.id.startsWith('app:'));
   const inApp = commands.list().some(command => command.id === 'nav:framework');
   const utilities = commands.list().some(command => command.id === 'nav:assistant') && <div className="wh-utilities" role="group" aria-label="Tiện ích">
-    <button type="button" aria-label="OpenVietCloud" title="OpenVietCloud · Kho tệp dùng chung"
+    {commands.list().some(command => command.id === 'nav:cloud') && <button type="button" aria-label="OpenVietCloud" title="OpenVietCloud · Kho tệp dùng chung"
       aria-pressed={activePanelId === 'cloud'} onClick={() => commands.execute('nav:cloud')}>
       <IconCloud /><span>Cloud</span>
-    </button>
+    </button>}
     <button type="button" aria-label="OpenViet AI" title="OpenViet AI · Gõ lệnh chuyển ứng dụng"
       aria-pressed={activePanelId === 'assistant'} onClick={() => commands.execute('nav:assistant')}>
       <IconRobot /><span>AI</span>

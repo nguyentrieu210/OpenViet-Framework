@@ -2,6 +2,7 @@ import { DataOperationsPanel } from "./components/DataOperationsPanel";
 import "./advanced.css";
 import { CloudPanel } from "./components/CloudPanel";
 import { WorkspaceStack, initializeSurface, type Surface, type BusinessWorkspace, type WorkspacePanel } from "./WorkspaceDock";
+import { AIConnectionProvider } from "./components/AIConnection";
 import { AssistantPanel } from "./components/AssistantPanel";
 import { appExamples } from "./navigationModel";
 import { isServiceApp, serviceApps, serviceOrigin, useServiceApps } from "./ServiceApps";
@@ -851,6 +852,10 @@ export function WorkbenchApp({
       keywords: ["công việc", "phân công"], navigation: { label: "Việc của tôi", examples: ["công việc", "việc cần làm", "phân công"] },
       run: () => chooseLayout.current?.("work"),
     });
+    if (isManaged || workspaces.length) {
+      reg.register({ id: "nav:assistant", title: "OpenViet AI", group: "Điều hướng",
+        keywords: ["trợ lý", "copilot", "AI"], run: openAssistant });
+    }
     if (isManaged) {
       if (scope && onWorkspace) reg.register({
         id: "nav:framework", title: "Về Framework", group: "Điều hướng",
@@ -862,8 +867,6 @@ export function WorkbenchApp({
         navigation: { label: "OpenVietCloud", examples: ["openviet cloud", "cloud", "cloud drive", "kho tệp", "kho tệp dùng chung", "tệp của tôi", "tài liệu", "kho tài liệu", "tệp chung", "kho file", "ổ đĩa đám mây"] },
         run: () => openPanel("cloud", "OpenVietCloud", "cloud"),
       });
-      reg.register({ id: "nav:assistant", title: "OpenViet AI", group: "Điều hướng",
-        keywords: ["trợ lý", "copilot", "AI"], run: openAssistant });
       if (onOpenMarket) reg.register({
         id: "nav:market", title: "Chợ ứng dụng", group: "Điều hướng",
         keywords: ["marketplace", "kho ứng dụng"], run: onOpenMarket,
@@ -1351,8 +1354,10 @@ export function WorkbenchApp({
             bootError={bootError}
           />}
           <main id={active ? "workbench-main" : undefined} className="workspace" tabIndex={-1}>
-            <WorkspaceStack key={layoutUserId} user={layoutUserId} surface={surface} visible={active}
-              home={home} dark={preferences.theme === "dark"} components={panelComponents} onFocus={focusDock} />
+            <AIConnectionProvider key={currentApiBase + '/' + layoutUserId}>
+              <WorkspaceStack user={layoutUserId} surface={surface} visible={active}
+                home={home} dark={preferences.theme === "dark"} components={panelComponents} onFocus={focusDock} />
+            </AIConnectionProvider>
           </main>
         </div>
 
