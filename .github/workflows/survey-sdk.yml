@@ -10,6 +10,8 @@ on:
       - 'crates/server/**'
       - 'examples/survey-operations/**'
       - 'scripts/survey-sdk-uat.mjs'
+      - 'scripts/app-sdk-uat.mjs'
+      - 'scripts/marketplace-package.mjs'
   workflow_dispatch:
 
 permissions:
@@ -17,7 +19,7 @@ permissions:
 
 jobs:
   survey-sdk:
-    name: Scaffold, lint and run survey module with PostgreSQL
+    name: Independent apps and survey SDK with PostgreSQL
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -62,6 +64,7 @@ jobs:
           sdk_workspace="$(mktemp -d "$RUNNER_TEMP/survey-sdk.XXXXXX")"
           export OVF_MODULES_DIR="$sdk_workspace/modules"
           export OVF_AUTH_SECRET="$(openssl rand -hex 32)"
+          node scripts/app-sdk-uat.mjs "$PWD/target/debug/ovf-cli" "$sdk_workspace"
           node scripts/survey-sdk-uat.mjs http://127.0.0.1:18190 "$PWD/target/debug/ovf-cli" "$sdk_workspace" generate
 
           target/debug/ovf-server > "$sdk_workspace/server.log" 2>&1 &
@@ -80,4 +83,5 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:18190/api/health >/dev/null
+          node scripts/app-sdk-uat.mjs "$PWD/target/debug/ovf-cli" "$sdk_workspace" http://127.0.0.1:18190
           node scripts/survey-sdk-uat.mjs http://127.0.0.1:18190 "$PWD/target/debug/ovf-cli" "$sdk_workspace" verify

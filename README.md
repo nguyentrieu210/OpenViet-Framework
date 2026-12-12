@@ -4,6 +4,10 @@ A domain-neutral, metadata-driven application framework in Rust and React, inspi
 
 Downstream business suites (such as `OpenViet-ERP` for Accounting, HRM, and enterprise modules) build on top of `OpenViet-Framework` without modifying framework core.
 
+## Independent app SDK
+
+Use `ovf-cli app new inventory --doctype Product` outside this repository. Run `ovf-cli app test inventory` and `ovf-cli app dev inventory` with the matching server installed beside the CLI. See the [Vietnamese app SDK guide](docs/app-sdk.md) for separate repositories, generated JavaScript clients, dependency validation, native modules and signed Marketplace releases.
+
 ## Crates & Packages
 
 - `crates/framework` (`ovf-core`): `AppRegistry` with topological multi-app loading (`modules/`), `with_custom_doctypes` runtime overlay, SPEC 018 Frappe DocType JSON importer (`dry_run_frappe_import`), typed `DocType` metadata (20 field types including exact `decimal` strings, child `table`, `unique`, `naming_series`, `link`, and `WorkflowSpec`).
