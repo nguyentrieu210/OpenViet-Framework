@@ -43,3 +43,7 @@
   [data-home] .wb-activity { gap: 4px; padding-block: 5px; }
   .ovf-ai header { display: none; }
 }
+.ovf-ai.ovf-ai-table { overflow: auto; padding: 14px; overflow-wrap: anywhere; }
+.ovf-ai-table .panel-actions { margin-block: 12px; flex-wrap: wrap; }
+.ovf-ai-table .panel-actions label { flex: 1; min-width: 85px; }
+.ovf-ai-table del, .ovf-ai-table ins { white-space: pre-wrap; }

@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { SelectionProvider } from './components/TableAssistant';
 import { DockviewReact, themeDark, themeLight, type DockviewApi, type IDockviewPanelProps } from 'dockview-react';
 import { clearPersistedLayout, loadPersistedLayout, savePersistedLayout } from './layout';
 import { WorkbenchContext, useWorkbench } from './WorkbenchContext';
@@ -108,7 +109,7 @@ function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus
 
   return <div hidden={!visible} inert={!visible} className="ovf-surface" data-workspace={key}>
     <WorkbenchContext.Provider value={{ ...context, workspaceApp: app, workspace: definition, workspaceActive: visible }}>
-      <SurfaceVisibility visible={visible}><Provider>
+      <SurfaceVisibility visible={visible}><Provider><SelectionProvider>
         {Toolbar && <div role="toolbar" aria-label={definition.title} className="ovf-workspace-tools"><Toolbar /></div>}
         <DockviewReact className="ovf-dockview" theme={dark ? themeDark : themeLight}
           components={registry} defaultTabComponent={WorkbenchTab}
@@ -124,7 +125,7 @@ function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus
             if (!dock.panels.length) initializeSurface(dock, surface);
             setApi(dock);
           }} />
-      </Provider></SurfaceVisibility>
+      </SelectionProvider></Provider></SurfaceVisibility>
     </WorkbenchContext.Provider>
   </div>;
 }

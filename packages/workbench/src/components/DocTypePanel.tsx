@@ -1167,6 +1167,8 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                           )}
                           {childDoc ? (
                             <ChildTableEditor
+                              key={activeRecord?.id ?? "new"}
+                              panel={props.api.id}
                               baseId={baseId}
                               parentApp={doc.app}
                               field={field}

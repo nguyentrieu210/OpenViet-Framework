@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { TableAssistant } from "./TableAssistant";
 import { Alert, Button } from "@arco-design/web-react";
 import type {
   FieldMetadata,
@@ -61,6 +62,7 @@ export function childRowsToPayload(
   });
 }
 interface Props {
+  panel: string;
   baseId: string;
   parentApp: string;
   field: FieldMetadata;
@@ -72,6 +74,7 @@ interface Props {
   onChange: (rows: ChildRowValues[], clearedPath?: string) => void;
 }
 export function ChildTableEditor({
+  panel,
   baseId,
   parentApp,
   field,
@@ -295,6 +298,16 @@ export function ChildTableEditor({
       </div>
       {!locked && (
         <div className="child-table-footer">
+          {rows.length > 0 && (
+            <TableAssistant
+              panel={panel}
+              id={baseId + "-" + field.name}
+              label={field.label}
+              columns={editable}
+              rows={rows}
+              change={(next) => onChange(next, field.name)}
+            />
+          )}
           <Button
             size="small"
             onClick={() =>

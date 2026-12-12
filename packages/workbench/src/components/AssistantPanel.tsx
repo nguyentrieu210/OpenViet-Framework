@@ -4,6 +4,7 @@ import { IconApps, IconCloud, IconArrowRight, IconArrowUp, IconDelete, IconLaunc
 import { useWorkbench } from '../WorkbenchContext';
 import { trainNavigator, type Destination } from '../navigationModel';
 import { useWorkHome } from './WorkHome';
+import { useTableSlot } from './TableAssistant';
 
 interface Turn {
   text: string;
@@ -25,6 +26,7 @@ export function AssistantSession({ children }: React.PropsWithChildren) {
 export function AssistantPanel() {
   const { commands, activePanelId } = useWorkbench();
   const { active } = useWorkHome();
+  const table = useTableSlot();
   const model = useMemo(() => trainNavigator(commands.list()), [commands]);
   const local = useConversation();
   const { turns, setTurns, draft, setDraft } = React.useContext(Conversation) ?? local;
@@ -80,6 +82,7 @@ export function AssistantPanel() {
   }
 
   if (!active) return null;
+  if (table) return table;
   return <section className="ovf-ai" aria-label="Trợ lý điều hướng">
     <header><span><IconRobot /> Điều hướng ứng dụng</span>
       {turns.length > 0 && <Button type="text" icon={<IconDelete />} aria-label="Xóa lịch sử lệnh"

@@ -448,6 +448,31 @@ test.describe("Workbench complete data experience", () => {
     await page
       .getByRole("button", { name: "Thêm các dòng đã dán", exact: true })
       .click();
+    await page.getByRole("button", { name: "Trợ lý bảng", exact: true }).click();
+    const assistant = page.getByRole("region", { name: "Trợ lý bảng" });
+    await assistant.getByLabel("Cột dữ liệu").selectOption("quantity");
+    await assistant.getByRole("button", { name: "Tính tổng" }).click();
+    await expect(assistant.getByRole("status")).toHaveText("Tổng bằng 3,75");
+    await assistant.getByLabel("Cột dữ liệu").selectOption("description");
+    await assistant.getByLabel("Từ dòng").fill("2");
+    await assistant.getByRole("button", { name: "Lập kế hoạch" }).click();
+    await assistant.getByLabel("Lệnh trên vùng chọn").fill("Viết hoa");
+    await assistant.getByLabel("Lệnh trên vùng chọn").press("Enter");
+    await expect(assistant.locator("ins")).toHaveText("SECOND");
+    const descriptions = page.locator(".child-table input[name=description]");
+    await expect(descriptions.last()).toHaveValue("Second");
+    await assistant.getByRole("button", { name: "Chuyển sang chỉnh sửa" }).click();
+    await assistant.getByRole("button", { name: "Áp dụng vào bản nháp" }).click();
+    await expect(descriptions.first()).toHaveValue("First");
+    await expect(descriptions.last()).toHaveValue("SECOND");
+    await assistant.getByRole("button", { name: "Hoàn tác" }).click();
+    await expect(descriptions.last()).toHaveValue("Second");
+    await assistant.getByRole("button", { name: "Viết hoa" }).click();
+    await descriptions.first().fill("Changed");
+    await expect(assistant.getByRole("status")).toContainText("Bảng đã đổi");
+    await expect(assistant.getByRole("button", { name: "Áp dụng vào bản nháp" })).toHaveCount(0);
+    await descriptions.first().fill("First");
+    await assistant.getByRole("button", { name: /Điều hướng ứng dụng/ }).click();
     await page
       .getByRole("button", { name: "Đưa dòng 2 lên", exact: true })
       .click();
