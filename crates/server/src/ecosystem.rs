@@ -88,7 +88,7 @@ fn bad_config() -> EngineError {
 #[serde(untagged)]
 enum Delivery {
     Typed(SourceEvent),
-    Erp(OutboxEvent),
+    Erp(Box<OutboxEvent>),
 }
 
 fn normalize(
