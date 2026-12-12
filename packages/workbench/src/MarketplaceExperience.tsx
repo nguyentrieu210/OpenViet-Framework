@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useIdentity } from "./identity/IdentityContext";
 import { request, useResource } from "./websiteContent";
+import { ServiceApps, isServiceApp } from "./ServiceApps";
 interface CatalogItem {
   app_id: string; title: string; description?: string; version: number; publisher_id: string; digest: string;
   license: string; homepage: string; capabilities: string[]; dependencies: string[]; doctype_count: number;
@@ -160,7 +161,8 @@ export function MarketplaceExperience() {
   const signedIds = new Set(catalog.data?.map(app => app.app_id));
   return <div className="ovf-entry-dashboard"><header className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">OPENVIET MARKETPLACE</p><h1>Kho ứng dụng</h1><p>Xem nhà phát hành, phiên bản và quyền trước khi cài cho doanh nghiệp.</p></div><div className="ovf-site-actions"><a href="/catalog">Danh mục công khai</a><button onClick={refresh}>Kiểm tra trạng thái</button><a href="/website">Liên kết ứng dụng khác</a></div></header>
     {(error || catalog.error || status.error || native.error) && <p role="alert" className="ovf-site-error">{error || catalog.error || status.error || native.error}</p>}{notice && <p role="status" className="ovf-site-success">{notice}</p>}
-    <h2>Gói phân phối có chữ ký</h2><CatalogCards items={catalog.data || []} status={status.data || undefined} appAvailability={native.data || undefined} busy={busy}
+    <ServiceApps key={identity.principal?.tenant_id} admin catalog={catalog.data || []} installed={status.data?.installed.map(a=>a.app_id)} refresh={refresh} />
+    <h2>Gói phân phối có chữ ký</h2><CatalogCards items={(catalog.data || []).filter(app => !isServiceApp(app.app_id))} status={status.data || undefined} appAvailability={native.data || undefined} busy={busy}
       preview={preview} onPreview={(app, accepted) => void previewInstall(app, accepted)}
       onInstall={(app, accepted) => void perform(app.app_id, () => request("/api/marketplace/install", identity.token, marketplaceRequest(app, accepted)), "Đã cài phiên bản được xác minh. Mở lại Workbench để tải danh mục loại dữ liệu.")}
       onDisable={app => void perform(app, () => request("/api/admin/apps/" + encodeURIComponent(app), identity.token, { method: "DELETE" }), "Đã tắt ứng dụng. Dữ liệu được giữ nguyên.")}

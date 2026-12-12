@@ -11,6 +11,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let registry = Arc::new(build_demo_registry()?);
     let plugins = Arc::new(build_plugin_runtime()?);
     let documents = init_document_runtime(registry.clone()).await?;
+    ovf_server::start_service_apps(documents.as_ref().map(|d| d.service.clone()))?;
     let backend = documents.as_ref().map_or("disabled", |d| d.backend);
     let auth_mode = documents.as_ref().map_or("disabled", |d| d.auth_mode);
 

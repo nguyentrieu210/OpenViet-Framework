@@ -15,6 +15,8 @@ mod platform;
 mod print_pdf;
 pub mod rate_limit;
 mod realtime;
+mod service_apps;
+pub use service_apps::start_service_apps;
 mod website;
 
 use axum::{
@@ -225,13 +227,15 @@ async fn apps(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<impl IntoResponse, ApiError> {
-    let applications = if headers.contains_key(header::AUTHORIZATION) {
+    let mut applications = if headers.contains_key(header::AUTHORIZATION) {
         let runtime = require_runtime(&state)?;
         let actor = authenticate(runtime, &headers).await?;
         runtime.service.enabled_app_manifests(actor.tenant_id()).await?
     } else {
         state.registry.applications()
     };
+    // Service workspaces have their own readiness gate. Never open them as DocTypes.
+    applications.retain(|app| !service_apps::IDS.contains(&app.id.as_str()));
     Ok(([(header::CACHE_CONTROL, "no-store"), (header::VARY, "Authorization")], Json(applications)))
 }
 
@@ -1239,6 +1243,10 @@ async fn install_or_upgrade_app_handler(
 ) -> Result<Json<InstalledAppRecord>, ApiError> {
     let runtime = require_runtime(&state)?;
     let actor = authenticate(runtime, &headers).await?;
+    if input.enabled.unwrap_or(true) {
+        service_apps::require_binding(actor.tenant_id(), &input.app_id,
+            input.settings["marketplace_digest"].as_str().unwrap_or_default())?;
+    }
     let rec = runtime
         .service
         .install_or_upgrade_app(&actor, input)
@@ -1623,6 +1631,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
         )
         .route("/api/admin/apps/{app_id}", delete(uninstall_app_handler))
         .route("/api/marketplace/catalog", get(marketplace::catalog))
+        .route("/api/marketplace/service-apps", get(service_apps::list))
         .route(
             "/api/marketplace/packages/{app}/{version}",
             get(marketplace::package_download),

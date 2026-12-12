@@ -124,6 +124,7 @@ pub(crate) async fn install(
 ) -> Result<Json<InstalledAppRecord>, ApiError> {
     let rt = require_runtime(&state)?;
     let actor = authenticate(rt, &headers).await?;
+    crate::service_apps::require_binding(actor.tenant_id(), &input.app_id, &input.digest)?;
     Ok(Json(
         rt.service
             .install_marketplace_package(&actor, input)
@@ -138,6 +139,7 @@ pub(crate) async fn preview_install(
 ) -> Result<impl IntoResponse, ApiError> {
     let runtime = require_runtime(&state)?;
     let actor = authenticate(runtime, &headers).await?;
+    crate::service_apps::require_binding(actor.tenant_id(), &input.app_id, &input.digest)?;
     let report: MarketplaceInstallPreview = runtime
         .service
         .preview_marketplace_install(&actor, input)
