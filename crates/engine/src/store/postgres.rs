@@ -359,6 +359,77 @@ pub struct PgDocumentStore {
 }
 
 impl PgDocumentStore {
+    async fn write_draft(&self, params: UpdateDocumentParams, restore: bool) -> Result<DocumentRecord> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+        Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
+        Self::current_document_schema(
+            &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
+        ).await?;
+        let current = if restore {
+            let sql = format!("SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2
+                AND doctype=$3 AND id=$4 AND deleted_at IS NOT NULL FOR UPDATE");
+            let row: PgDocumentRow = sqlx::query_as(&sql)
+                .bind(params.tenant_id).bind(&params.app).bind(&params.doctype).bind(params.id)
+                .fetch_optional(&mut *tx).await?.ok_or(EngineError::NotFound)?;
+            DocumentRecord::try_from(row)?
+        } else {
+            Self::fetch_doc(&mut tx, params.tenant_id, &params.app, &params.doctype, params.id, true).await?
+        };
+
+        params.check_current(&current)?;
+
+        let doctype_version = i32::try_from(params.doctype_version)
+            .map_err(|_| EngineError::BadRequest("invalid doctype_version".into()))?;
+
+        sqlx::query("DELETE FROM ovf.document_unique WHERE tenant_id=$1 AND document_id=$2")
+            .bind(params.tenant_id)
+            .bind(params.id)
+            .execute(&mut *tx)
+            .await?;
+
+        Self::reserve_uniques(
+            &mut tx,
+            params.tenant_id,
+            &params.app,
+            &params.doctype,
+            params.id,
+            &params.unique_values,
+        )
+        .await?;
+
+        let sql = format!(
+            "UPDATE ovf.document
+             SET deleted_at=NULL, data=$5, doctype_version=$6, version=version+1, updated_by=$7, updated_at=now()
+             WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
+             RETURNING {DOC_COLS}"
+        );
+        let updated: PgDocumentRow = sqlx::query_as(&sql)
+            .bind(params.tenant_id)
+            .bind(&params.app)
+            .bind(&params.doctype)
+            .bind(params.id)
+            .bind(&params.data)
+            .bind(doctype_version)
+            .bind(&params.actor_id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+        let doc = DocumentRecord::try_from(updated)?;
+        Self::append_audit_and_outbox(
+            &mut tx,
+            &doc,
+            &params.actor_id,
+            if restore { "restore" } else { "update" },
+            None,
+            if restore { "document.restored" } else { "document.updated" },
+        )
+        .await?;
+
+        tx.commit().await?;
+        Ok(doc)
+    }
+
+
     async fn insert_draft(tx: &mut Transaction<'_, Postgres>, params: CreateDocumentParams) -> Result<DocumentRecord> {
         Self::check_marketplace_pin(tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
         Self::current_document_schema(
@@ -1169,73 +1240,27 @@ impl DocumentStore for PgDocumentStore {
         Ok(())
     }
 
-    async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
-        let mut tx = self.scoped(params.tenant_id).await?;
-        Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
-        Self::current_document_schema(
-            &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
-        ).await?;
-        let current = Self::fetch_doc(
-            &mut tx,
-            params.tenant_id,
-            &params.app,
-            &params.doctype,
-            params.id,
-            true,
-        )
-        .await?;
-
-        params.check_current(&current)?;
-
-        let doctype_version = i32::try_from(params.doctype_version)
-            .map_err(|_| EngineError::BadRequest("invalid doctype_version".into()))?;
-
-        sqlx::query("DELETE FROM ovf.document_unique WHERE tenant_id=$1 AND document_id=$2")
-            .bind(params.tenant_id)
-            .bind(params.id)
-            .execute(&mut *tx)
-            .await?;
-
-        Self::reserve_uniques(
-            &mut tx,
-            params.tenant_id,
-            &params.app,
-            &params.doctype,
-            params.id,
-            &params.unique_values,
-        )
-        .await?;
-
-        let sql = format!(
-            "UPDATE ovf.document
-             SET data=$5, doctype_version=$6, version=version+1, updated_by=$7, updated_at=now()
-             WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
-             RETURNING {DOC_COLS}"
-        );
-        let updated: PgDocumentRow = sqlx::query_as(&sql)
-            .bind(params.tenant_id)
-            .bind(&params.app)
-            .bind(&params.doctype)
-            .bind(params.id)
-            .bind(&params.data)
-            .bind(doctype_version)
-            .bind(&params.actor_id)
-            .fetch_one(&mut *tx)
-            .await?;
-
-        let doc = DocumentRecord::try_from(updated)?;
-        Self::append_audit_and_outbox(
-            &mut tx,
-            &doc,
-            &params.actor_id,
-            "update",
-            None,
-            "document.updated",
-        )
-        .await?;
-
+    async fn deleted_drafts(
+        &self, tenant: Uuid, app: &str, doctype: &str, id: Option<Uuid>, after: Option<Uuid>,
+    ) -> Result<Vec<DocumentRecord>> {
+        let mut tx = self.scoped(tenant).await?;
+        let sql = format!("SELECT {DOC_COLS} FROM ovf.document
+            WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND deleted_at IS NOT NULL
+              AND ($4::uuid IS NULL OR id=$4) AND ($5::uuid IS NULL OR id>$5)
+            ORDER BY id LIMIT 32");
+        let rows: Vec<PgDocumentRow> = sqlx::query_as(&sql)
+            .bind(tenant).bind(app).bind(doctype).bind(id).bind(after)
+            .fetch_all(&mut *tx).await?;
         tx.commit().await?;
-        Ok(doc)
+        rows.into_iter().map(DocumentRecord::try_from).collect()
+    }
+
+    async fn restore_draft(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
+        self.write_draft(params, true).await
+    }
+
+    async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
+        self.write_draft(params, false).await
     }
 
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord> {

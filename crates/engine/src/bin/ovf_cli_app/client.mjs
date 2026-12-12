@@ -35,6 +35,8 @@ export function connect(origin, token) {
       get: id => request('GET', record(id)),
       create: (data, key = crypto.randomUUID()) => request('POST', '', { data }, key),
       update: (id, expected_version, data) => request('PATCH', record(id), { expected_version, data }),
+      trash: after => request('GET', '/trash' + (after ? '?' + new URLSearchParams({after}) : '')),
+      restoreDraft: (id, expected_version) => request('POST', record(id) + '/restore', { expected_version }),
       deleteDraft: (id, expected_version) =>
         request('DELETE', record(id) + '?' + new URLSearchParams({ expected_version })),
       amend: (id, expected_source_version, data = {}, key = crypto.randomUUID()) =>

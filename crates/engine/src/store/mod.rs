@@ -364,6 +364,14 @@ pub trait DocumentStore:
     async fn delete_draft(&self, _request: DeleteDraft<'_>) -> Result<()> {
         Err(EngineError::Denied)
     }
+    async fn deleted_drafts(
+        &self, _tenant: Uuid, _app: &str, _doctype: &str, _id: Option<Uuid>, _after: Option<Uuid>,
+    ) -> Result<Vec<DocumentRecord>> {
+        Err(EngineError::Denied)
+    }
+    async fn restore_draft(&self, _params: UpdateDocumentParams) -> Result<DocumentRecord> {
+        Err(EngineError::Denied)
+    }
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord>;
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord>;
     async fn workflow_transition(&self, params: WorkflowTransitionParams)

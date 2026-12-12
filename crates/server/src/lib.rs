@@ -694,6 +694,33 @@ struct UpdateDocRequest {
     data: Value,
 }
 
+#[derive(Deserialize)]
+struct TrashQuery {
+    after: Option<Uuid>,
+}
+
+async fn list_deleted_drafts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype)): Path<(String, String)>,
+    Query(request): Query<TrashQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    Ok(Json(runtime.service.list_deleted_drafts(&actor, &app, &doctype, request.after).await?))
+}
+
+async fn restore_draft(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+    Json(request): Json<TransitionRequest>,
+) -> Result<Json<ovf_engine::DocumentRecord>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    Ok(Json(runtime.service.restore_draft(&actor, &app, &doctype, id, request.expected_version).await?))
+}
+
 async fn delete_draft(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1829,6 +1856,11 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
                 .patch(update_doc)
                 .delete(delete_draft)
                 .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
+        .route("/api/docs/{app}/{doctype}/trash", get(list_deleted_drafts))
+        .route(
+            "/api/docs/{app}/{doctype}/{id}/restore",
+            post(restore_draft).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route(
             "/api/docs/{app}/{doctype}/{id}/submit",

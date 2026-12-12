@@ -241,6 +241,108 @@ fn check_marketplace_pin(
 }
 
 impl MemoryDocumentStore {
+    async fn write_draft(&self, params: UpdateDocumentParams, restore: bool) -> Result<DocumentRecord> {
+        let mut guard = self.state.write().await;
+        check_marketplace_pin(&guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
+        check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
+        let records = if restore { &guard.deleted_drafts } else { &guard.docs };
+        let Some(existing) = records.get(&(params.tenant_id, params.id)).cloned() else {
+            return Err(EngineError::NotFound);
+        };
+        if existing.app != params.app || existing.doctype != params.doctype {
+            return Err(EngineError::NotFound);
+        }
+        params.check_current(&existing)?;
+
+        for (field_name, field_value) in &params.unique_values {
+            let ukey = (
+                params.tenant_id,
+                params.app.clone(),
+                params.doctype.clone(),
+                field_name.clone(),
+                field_value.clone(),
+            );
+            if let Some(&owner) = guard.uniques.get(&ukey) {
+                if owner != params.id {
+                    return Err(EngineError::Conflict(format!(
+                        "duplicate value '{field_value}' for unique field '{field_name}'"
+                    )));
+                }
+            }
+        }
+
+        if restore {
+            guard.deleted_drafts.remove(&(params.tenant_id, params.id));
+        }
+        guard.uniques.retain(|(tid, _, _, _, _), doc_id| {
+            !(*tid == params.tenant_id && *doc_id == params.id)
+        });
+        for (field_name, field_value) in params.unique_values {
+            guard.uniques.insert(
+                (
+                    params.tenant_id,
+                    params.app.clone(),
+                    params.doctype.clone(),
+                    field_name,
+                    field_value,
+                ),
+                params.id,
+            );
+        }
+
+        let now = Utc::now();
+        let mut updated = existing;
+        updated.data = params.data.clone();
+        updated.doctype_version = params.doctype_version;
+        updated.version += 1;
+        updated.updated_by = params.actor_id.clone();
+        updated.updated_at = now;
+
+        guard
+            .docs
+            .insert((params.tenant_id, params.id), updated.clone());
+        guard
+            .audits
+            .entry((params.tenant_id, params.id))
+            .or_default()
+            .push(AuditEntry {
+                tenant_id: params.tenant_id,
+                document_id: params.id,
+                version: updated.version,
+                actor_id: params.actor_id.clone(),
+                action: if restore { "restore" } else { "update" }.into(),
+                comment: None,
+                data_snapshot: params.data,
+                created_at: now,
+            });
+        guard.outbox.push(OutboxEvent {
+            tenant_id: params.tenant_id,
+            id: Uuid::new_v4(),
+            document_id: params.id,
+            app: updated.app.clone(),
+            doctype: updated.doctype.clone(),
+            version: updated.version,
+            event_type: if restore { "document.restored" } else { "document.updated" }.into(),
+            payload: json!({
+                "tenant_id": updated.tenant_id,
+                "document_id": updated.id,
+                "doc_no": updated.doc_no,
+                "version": updated.version,
+                "status": "draft",
+                "actor_id": params.actor_id,
+            }),
+            created_at: now,
+            dispatched_at: None,
+            status: "pending".into(),
+            attempt_count: 0,
+            next_retry_at: None,
+            last_error: None,
+        });
+
+        Ok(updated)
+    }
+
+
     fn insert_draft(guard: &mut MemoryState, params: CreateDocumentParams) -> Result<DocumentRecord> {
         check_marketplace_pin(guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
         check_current_document_schema(guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
@@ -1109,101 +1211,23 @@ impl DocumentStore for MemoryDocumentStore {
         Ok(())
     }
 
+    async fn deleted_drafts(
+        &self, tenant: Uuid, app: &str, doctype: &str, id: Option<Uuid>, after: Option<Uuid>,
+    ) -> Result<Vec<DocumentRecord>> {
+        let state = self.state.read().await;
+        Ok(state.deleted_drafts.values().filter(|r| {
+            r.tenant_id == tenant && r.app == app && r.doctype == doctype
+                && id.is_none_or(|wanted| r.id == wanted)
+                && after.is_none_or(|cursor| r.id > cursor)
+        }).take(32).cloned().collect())
+    }
+
+    async fn restore_draft(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
+        self.write_draft(params, true).await
+    }
+
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
-        let mut guard = self.state.write().await;
-        check_marketplace_pin(&guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
-        check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
-        let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
-            return Err(EngineError::NotFound);
-        };
-        if existing.app != params.app || existing.doctype != params.doctype {
-            return Err(EngineError::NotFound);
-        }
-        params.check_current(&existing)?;
-
-        for (field_name, field_value) in &params.unique_values {
-            let ukey = (
-                params.tenant_id,
-                params.app.clone(),
-                params.doctype.clone(),
-                field_name.clone(),
-                field_value.clone(),
-            );
-            if let Some(&owner) = guard.uniques.get(&ukey) {
-                if owner != params.id {
-                    return Err(EngineError::Conflict(format!(
-                        "duplicate value '{field_value}' for unique field '{field_name}'"
-                    )));
-                }
-            }
-        }
-
-        guard.uniques.retain(|(tid, _, _, _, _), doc_id| {
-            !(*tid == params.tenant_id && *doc_id == params.id)
-        });
-        for (field_name, field_value) in params.unique_values {
-            guard.uniques.insert(
-                (
-                    params.tenant_id,
-                    params.app.clone(),
-                    params.doctype.clone(),
-                    field_name,
-                    field_value,
-                ),
-                params.id,
-            );
-        }
-
-        let now = Utc::now();
-        let mut updated = existing;
-        updated.data = params.data.clone();
-        updated.doctype_version = params.doctype_version;
-        updated.version += 1;
-        updated.updated_by = params.actor_id.clone();
-        updated.updated_at = now;
-
-        guard
-            .docs
-            .insert((params.tenant_id, params.id), updated.clone());
-        guard
-            .audits
-            .entry((params.tenant_id, params.id))
-            .or_default()
-            .push(AuditEntry {
-                tenant_id: params.tenant_id,
-                document_id: params.id,
-                version: updated.version,
-                actor_id: params.actor_id.clone(),
-                action: "update".into(),
-                comment: None,
-                data_snapshot: params.data,
-                created_at: now,
-            });
-        guard.outbox.push(OutboxEvent {
-            tenant_id: params.tenant_id,
-            id: Uuid::new_v4(),
-            document_id: params.id,
-            app: updated.app.clone(),
-            doctype: updated.doctype.clone(),
-            version: updated.version,
-            event_type: "document.updated".into(),
-            payload: json!({
-                "tenant_id": updated.tenant_id,
-                "document_id": updated.id,
-                "doc_no": updated.doc_no,
-                "version": updated.version,
-                "status": "draft",
-                "actor_id": params.actor_id,
-            }),
-            created_at: now,
-            dispatched_at: None,
-            status: "pending".into(),
-            attempt_count: 0,
-            next_retry_at: None,
-            last_error: None,
-        });
-
-        Ok(updated)
+        self.write_draft(params, false).await
     }
 
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord> {

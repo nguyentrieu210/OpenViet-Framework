@@ -235,6 +235,14 @@ fn add_document_and_workflow_paths(paths: &mut Map<String, Value>) {
         }),
     );
     paths.insert(
+        "/api/docs/{app}/{doctype}/trash".into(),
+        json!({ "get": op("List deleted drafts (admin, optional after UUID cursor)", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/{id}/restore".into(),
+        json!({ "post": op("Restore an authorized deleted draft with expected_version", true, "200", "OK") }),
+    );
+    paths.insert(
         "/api/docs/{app}/{doctype}/{id}/submit".into(),
         json!({ "post": op("Submit submittable document", true, "200", "OK") }),
     );

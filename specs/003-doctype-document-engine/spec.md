@@ -55,3 +55,7 @@ Each stored document carries:
 ## Draft deletion
 
 DELETE /api/docs/{app}/{doctype}/{id}?expected_version=N is an administrator-only logical deletion for an authorized readable native draft at its initial workflow state. A stale version, attachments or any declared incoming Link (including self-links, dynamic and child links) prevent deletion. Signed marketplace apps remain excluded. The transaction releases unique reservations, retains the original idempotency key and records a delete audit and document.deleted outbox event. Ordinary reads, queries, link resolution and new operational snapshots exclude removed drafts. Backup retains tombstones. A retry must not recreate a deleted draft or duplicate its event.
+
+## Restore a deleted draft
+
+GET /api/docs/{app}/{doctype}/trash lists authorized tombstone identifiers, deletion time and versions, in pages of 25 with an optional after UUID cursor. It excludes business fields. POST /api/docs/{app}/{doctype}/{id}/restore requires the deleted expected_version, schema administration plus current read and update access, and the original schema version. The server validates the stored draft with current rules. The write restores the original ID and number, reacquires unique values, increments the version and records one restore audit entry and document.restored event atomically. Conflicts leave the tombstone intact. A second restoration must not write again.

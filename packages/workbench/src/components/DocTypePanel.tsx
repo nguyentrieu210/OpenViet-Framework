@@ -32,6 +32,7 @@ import {
   DocTypeAuditView,
   DocTypeSchemaView,
 } from "./doctype/DocTypeAuditAndSchemaTabs";
+import { DraftTrash } from "./doctype/DraftTrash";
 import { DocTypeListTab } from "./doctype/DocTypeListTab";
 import { queryParams, readListQuery, type ListQuery } from "../dataQuery";
 import {
@@ -959,6 +960,22 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
               onCreateNew={startNewDraft}
               onOpenRecord={openExistingRecord}
             />
+          </Tabs.TabPane>
+        )}
+
+        {canUseDocs && principalHasRole(principal, "admin") && (
+          <Tabs.TabPane key="trash" title="Thùng rác">
+            {activeTab === "trash" && (
+              <DraftTrash
+                key={listPreferenceKey}
+                path={"/api/docs/" + encodeURIComponent(app) + "/" + encodeURIComponent(name)}
+                token={authToken}
+                onRestored={record => {
+                  invalidateList();
+                  openExistingRecord(record);
+                }}
+              />
+            )}
           </Tabs.TabPane>
         )}
 

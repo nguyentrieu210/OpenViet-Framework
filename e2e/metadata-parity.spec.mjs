@@ -120,4 +120,14 @@ test('Studio publishes and evolves a computed DocType, then Workbench manages it
   await expect(list.getByRole('cell',{name:'B03',exact:true})).toBeVisible();
   expect((await request.get(api+'/'+doc.id,{headers})).status()).toBe(404);
   expect((await (await request.get(api,{headers})).json()).total).toBe(11);
+  await page.getByRole('tab',{name:'Thùng rác'}).click();
+  const trash=page.getByRole('region',{name:'Bản nháp đã xóa'});
+  await expect(trash).toContainText(doc.id);
+  const restored=page.waitForResponse(r=>r.url().endsWith(doc.id+'/restore'));
+  await button(trash,'Khôi phục bản nháp').click();
+  expect((await restored).status()).toBe(200);
+  await expect(input('amount')).toHaveValue('49');
+  expect((await (await request.get(api+'/'+doc.id,{headers})).json()).version).toBe(4);
+  await page.getByRole('tab',{name:'Thùng rác'}).click();
+  await expect(trash).toContainText('Không có bản nháp đã xóa.');
 });

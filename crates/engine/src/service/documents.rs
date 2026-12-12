@@ -679,6 +679,21 @@ impl DocumentService {
         UpdateDocumentParams,
         Vec<crate::model::DocTypePermissionRule>,
     )> {
+        self.prepare_draft_write(actor, app, doctype, patch, actions, false).await
+    }
+
+    async fn prepare_draft_write(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        patch: DocumentPatch,
+        actions: &[DataAction],
+        restore: bool,
+    ) -> Result<(
+        UpdateDocumentParams,
+        Vec<crate::model::DocTypePermissionRule>,
+    )> {
         let DocumentPatch {
             id,
             expected_version,
@@ -704,15 +719,19 @@ impl DocumentService {
             )
             .await?;
         let perm_rules = data_action_rules(actor, perm_rules, actions)?;
-        let mut existing = self
-            .store
-            .read(
-                actor.tenant_id(),
-                &registered.app,
-                &registered.metadata.name,
-                id,
-            )
-            .await?;
+        let mut existing = if restore {
+            self.store.deleted_drafts(actor.tenant_id(), &registered.app, &registered.metadata.name, Some(id), None)
+                .await?.pop().ok_or(EngineError::NotFound)?
+        } else {
+            self.store.read(actor.tenant_id(), &registered.app, &registered.metadata.name, id).await?
+        };
+        if restore {
+            hidden_fields_for_actor(actor, &perm_rules)?;
+            enforce_record_access(actor, &perm_rules, &existing, Action::Read)?;
+            if existing.doctype_version != registered.metadata.version {
+                return Err(EngineError::Conflict("restore requires the original schema version".into()));
+            }
+        }
         enforce_record_access(actor, &perm_rules, &existing, Action::Update)?;
         let required_workflow_state = registered
             .metadata
@@ -812,6 +831,61 @@ impl DocumentService {
             },
             perm_rules,
         ))
+    }
+
+    fn authorize_trash(&self, actor: &Principal, app: &str, doctype: &str, id: Option<Uuid>) -> Result<()> {
+        for action in [Action::ManageSchema, Action::Read, Action::Update] {
+            self.authorizer.authorize(actor, actor.tenant_id(), app, doctype, id, action)?;
+        }
+        if self.marketplace.current(app).is_some() {
+            return Err(EngineError::Denied);
+        }
+        Ok(())
+    }
+
+    /// Return only identifiers and deletion metadata. Never return raw tombstones.
+    pub async fn list_deleted_drafts(
+        &self, actor: &Principal, app: &str, doctype: &str, mut after: Option<Uuid>,
+    ) -> Result<Value> {
+        self.authorize_trash(actor, app, doctype, None)?;
+        self.resolve_standalone_doctype(actor.tenant_id(), app, doctype).await?;
+        let rules = self.store.list_permissions_for_doctype(actor.tenant_id(), app, doctype).await?;
+        hidden_fields_for_actor(actor, &rules)?;
+        enforce_action_and_field_write_rules(actor, &rules, Action::Update, None, None)?;
+        let mut items = Vec::new();
+        let mut last_visible = None;
+        loop {
+            let rows = self.store.deleted_drafts(actor.tenant_id(), app, doctype, None, after).await?;
+            if rows.is_empty() {
+                return Ok(serde_json::json!({"items":items, "next":null}));
+            }
+            for row in rows {
+                after = Some(row.id);
+                if self.authorize_trash(actor, app, doctype, Some(row.id)).is_err()
+                    || enforce_record_access(actor, &rules, &row, Action::Read).is_err()
+                    || enforce_record_access(actor, &rules, &row, Action::Update).is_err() {
+                    continue;
+                }
+                if items.len() == 25 {
+                    return Ok(serde_json::json!({"items":items, "next":last_visible}));
+                }
+                last_visible = Some(row.id);
+                items.push(serde_json::json!({"id":row.id, "version":row.version,
+                    "deleted_at":row.updated_at, "doctype_version":row.doctype_version}));
+            }
+        }
+    }
+
+    pub async fn restore_draft(
+        &self, actor: &Principal, app: &str, doctype: &str, id: Uuid, expected_version: i64,
+    ) -> Result<DocumentRecord> {
+        self.authorize_trash(actor, app, doctype, Some(id))?;
+        let patch = DocumentPatch { id, expected_version, data: serde_json::json!({}) };
+        let (params, rules) = self.prepare_draft_write(actor, app, doctype, patch, &[], true).await?;
+        let mut record = self.store.restore_draft(params).await?;
+        self.emit_event(&record, "document.restored", actor.user_id()).await;
+        mask_write_response(actor, &rules, &mut record);
+        Ok(record)
     }
 
     /// Logical removal is reserved for schema administrators on native apps.
