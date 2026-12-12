@@ -752,7 +752,10 @@ export function WorkbenchApp({
         selectBusiness({ id: owner.id, app, doc: name, record: recordId });
         return;
       }
-      if (!owner && (scope !== app || initialDocType !== name) && onWorkspace) {
+      // A list opened from the global palette already owns this record's tab.
+      // Keep its unsaved draft in place instead of creating a second list in a new dock.
+      const hasList = dockRef.current?.getPanel(panelIdForDocType(app, name));
+      if (!owner && !hasList && (scope !== app || initialDocType !== name) && onWorkspace) {
         onWorkspace(app, name, recordId);
         return;
       }
