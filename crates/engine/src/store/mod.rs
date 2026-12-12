@@ -321,6 +321,14 @@ pub trait DocumentStore:
         actor_id: &str,
     ) -> Result<DocTypePermissionRule>;
     async fn delete_permission(&self, tenant_id: Uuid, id: Uuid, actor_id: &str) -> Result<()>;
+    async fn cloud_candidates(
+        &self,
+        tenant_id: Uuid,
+        needle: &str,
+        before: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+        limit: usize,
+    ) -> Result<Vec<AttachmentRecord>>;
+
     async fn list_attachments(
         &self,
         tenant_id: Uuid,
@@ -440,7 +448,8 @@ pub trait DocumentStore:
     async fn recent_assignments(
         &self,
         tenant_id: Uuid,
-        assignee_user_id: &str,
+        user_id: &str,
+        sent: bool,
         limit: u32,
     ) -> Result<Vec<crate::platform::PlatformRecord>>;
     async fn platform_record(

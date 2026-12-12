@@ -9,6 +9,8 @@ mod identity;
 mod import_files;
 mod marketplace;
 pub mod mcp;
+mod ai_artifacts;
+mod table_ai;
 pub mod openapi;
 mod organizations;
 mod platform;
@@ -799,6 +801,24 @@ async fn audit_doc(
 
 // --- Attachments (SPEC 003) ---
 
+#[derive(Deserialize)]
+struct CloudQuery {
+    #[serde(default)]
+    q: String,
+    before: Option<Uuid>,
+}
+
+async fn cloud_files(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(params): Query<CloudQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let (items, next) = runtime.service.cloud_files(&actor, &params.q, params.before).await?;
+    Ok(Json(json!({ "items": items, "next": next })))
+}
+
 async fn list_attachments(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -821,9 +841,16 @@ async fn upload_attachment(
 ) -> Result<(StatusCode, Json<AttachmentRecord>), ApiError> {
     let runtime = require_runtime(&state)?;
     let actor = authenticate(runtime, &headers).await?;
-    let filename = headers
-        .get("x-filename")
-        .and_then(|v| v.to_str().ok())
+    // Header values are ASCII. Decode a single percent-encoded UTF-8 component
+    // before applying the same filename validation used for legacy clients.
+    let encoded = headers.get("x-filename-utf8").and_then(|v| v.to_str().ok());
+    let decoded = encoded.and_then(|raw| {
+        url::form_urlencoded::parse(format!("name={raw}").as_bytes())
+            .next()
+            .map(|(_, value)| value.into_owned())
+    });
+    let filename = decoded.as_deref()
+        .or_else(|| headers.get("x-filename").and_then(|v| v.to_str().ok()))
         .ok_or_else(|| {
             ApiError(
                 StatusCode::BAD_REQUEST,
@@ -1482,6 +1509,8 @@ pub fn build_router_with_rate_limit(state: AppState, max_per_minute: u32) -> Rou
 fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, bindings: EcosystemBindings) -> Router {
     Router::new()
         .merge(archives::routes())
+        .merge(table_ai::routes())
+        .merge(ai_artifacts::routes())
         .merge(data_operations::routes())
         .merge(ecosystem::routes(bindings))
         .route("/api/health", get(health))
@@ -1578,6 +1607,8 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
             "/api/form-layouts/{app}/{doctype}",
             get(form_layout::read).put(form_layout::save).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
+        .route("/api/cloud/files", get(cloud_files))
+        .route("/api/work-queue", get(platform::work_queue))
         .route("/api/work-inbox", get(platform::work_inbox))
         .route(
             "/api/notifications",

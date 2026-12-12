@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { TableAssistant, type TableRange } from "./TableAssistant";
 import { Alert, Button } from "@arco-design/web-react";
 import type {
   FieldMetadata,
@@ -61,6 +62,7 @@ export function childRowsToPayload(
   });
 }
 interface Props {
+  panel: string;
   baseId: string;
   parentApp: string;
   field: FieldMetadata;
@@ -72,6 +74,7 @@ interface Props {
   onChange: (rows: ChildRowValues[], clearedPath?: string) => void;
 }
 export function ChildTableEditor({
+  panel,
   baseId,
   parentApp,
   field,
@@ -82,6 +85,7 @@ export function ChildTableEditor({
   attachment,
   onChange,
 }: Props) {
+  const [range, setRange] = useState<TableRange>();
   const [paste, setPaste] = useState("");
   const [pasteError, setPasteError] = useState("");
   const columns = childDoc.fields.filter((f) => f.field_type !== "table");
@@ -143,7 +147,7 @@ export function ChildTableEditor({
             <tr>
               <th>#</th>
               {columns.map((col) => (
-                <th key={col.name}>
+                <th key={col.name} data-ai-column={range?.name === col.name || undefined}>
                   {col.label}
                   {col.required ? " *" : ""}
                 </th>
@@ -197,8 +201,9 @@ export function ChildTableEditor({
                           current,
                           childDoc.fields,
                         );
+                      const highlighted = range?.name === col.name && index + 1 >= range.first && index + 1 <= range.last;
                       return (
-                        <td key={col.name}>
+                        <td key={col.name} data-ai-selected={highlighted || undefined}>
                           {!visible ? (
                             <span>—</span>
                           ) : col.field_type === "boolean" ? (
@@ -295,6 +300,19 @@ export function ChildTableEditor({
       </div>
       {!locked && (
         <div className="child-table-footer">
+          {rows.length > 0 && (
+            <TableAssistant
+              document={attachment}
+              table={field.name}
+              highlight={setRange}
+              panel={panel}
+              id={baseId + "-" + field.name}
+              label={field.label}
+              columns={editable}
+              rows={rows}
+              change={(next) => onChange(next, field.name)}
+            />
+          )}
           <Button
             size="small"
             onClick={() =>

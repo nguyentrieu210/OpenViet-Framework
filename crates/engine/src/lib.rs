@@ -621,6 +621,16 @@ mod tests {
         assert_eq!(dl_rec.filename, "report.txt");
         assert_eq!(dl_bytes, b"hello attachment");
 
+        let (files, next) = service.cloud_files(&admin_a, "REPORT.", None).await.unwrap();
+        assert_eq!(files, vec![att.clone()]);
+        assert!(next.is_none());
+        assert!(service.cloud_files(&admin_a, "%", None).await.unwrap().0.is_empty());
+        assert!(service.cloud_files(&admin_b, "", None).await.unwrap().0.is_empty());
+        assert!(matches!(
+            service.cloud_files(&admin_b, "", Some(att.id)).await,
+            Err(EngineError::NotFound)
+        ));
+
         // Tenant B cannot download Tenant A's attachment
         assert!(matches!(
             service.download_attachment(&admin_b, att.id).await,
@@ -836,6 +846,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cloud_files_paginate_newest_first_without_duplicates() {
+        let service = DocumentService::new(
+            demo_registry(),
+            Arc::new(CedarAuthorizer::new().unwrap()),
+            Arc::new(MemoryDocumentStore::new()),
+        );
+        let admin = Principal::from_verified(Uuid::new_v4(), "admin".into(), [Role::Admin]).unwrap();
+        let doc = service
+            .create(&admin, "demo", "Note", json!({"title":"Cloud", "content":"Test"}), None)
+            .await
+            .unwrap();
+        let mut ids = std::collections::HashSet::new();
+        for n in 0..43 {
+            let file = service.upload_attachment(
+                &admin, "demo", "Note", doc.id, &format!("item-{n}.txt"), None, vec![n],
+            ).await.unwrap();
+            ids.insert(file.id);
+        }
+        let (mut page, next) = service.cloud_files(&admin, "item-", None).await.unwrap();
+        assert_eq!(page.len(), 40);
+        assert_eq!(next, Some(page[39].id));
+        let (tail, next) = service.cloud_files(&admin, "item-", next).await.unwrap();
+        assert_eq!(tail.len(), 3);
+        assert!(next.is_none());
+        page.extend(tail);
+        assert!(page.windows(2).all(|p| p[0].created_at >= p[1].created_at));
+        assert!(page.iter().all(|file| ids.remove(&file.id)));
+    }
+
+    #[tokio::test]
     async fn unified_authz_masks_lookup_audit_and_guards_attachments() {
         let service = DocumentService::new(
             demo_registry(),
@@ -914,6 +954,7 @@ mod tests {
             .get("category_name")
             .is_none());
 
+        assert_eq!(service.cloud_files(&viewer, "", None).await.unwrap().0.len(), 1);
         // Now revoke read permission entirely for viewer & approver
         for role_name in ["viewer", "approver"] {
             service
@@ -953,6 +994,11 @@ mod tests {
                 .await,
             Err(EngineError::Denied)
         ));
+        assert!(matches!(
+            service.cloud_files(&viewer, "", Some(att.id)).await,
+            Err(EngineError::NotFound)
+        ));
+        assert!(service.cloud_files(&viewer, "", None).await.unwrap().0.is_empty());
         assert!(matches!(
             service.download_attachment(&viewer, att.id).await,
             Err(EngineError::Denied)

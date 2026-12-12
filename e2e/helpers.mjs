@@ -24,4 +24,6 @@ export async function loginToWorkbench(page, token) {
   await page.getByRole('button', { name: 'Xác minh và đăng nhập', exact: true }).click();
   await expect(page.locator('.ovf-workbench')).toBeVisible();
   await expect(page.locator('.session-pill')).toHaveClass(/is-authenticated/);
+  const expand = page.getByRole('button', { name: 'Mở thanh điều hướng', exact: true });
+  if (await expand.isVisible()) await expand.click();
 }

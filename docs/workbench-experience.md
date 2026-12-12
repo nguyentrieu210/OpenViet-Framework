@@ -68,3 +68,11 @@ The realtime stream sends change hints only for records the current session can 
 - `node --test packages/workbench/tests/*.test.mjs`
 
 The tests cover exact decimal comparisons, structured/datetime round trips, safe integer handling, record/data column collisions, query pagination, CSV formula neutralization, date/DST windows, tree cycles, signed-package tampering and bounded download behavior. End-to-end coverage must run against the integrated backend; a successful typecheck alone does not validate API behavior.
+
+### OpenViet AI và Chợ ứng dụng
+
+Mở **AI** ở cuối thanh bên trái. Trên điện thoại, mở **Menu điều hướng** rồi chọn **AI**. Gõ một câu như “chuyển sang GIS”, “mở sổ cái” hoặc “xem bảng lương nhân viên” rồi nhấn Enter. Shift+Enter xuống dòng. Nút **Chợ** mở trang quản lý ứng dụng cho quản trị viên và danh mục công khai cho người dùng khác.
+
+Trợ lý điều hướng phân loại câu lệnh ngay trong trình duyệt bằng TF-IDF và tìm mẫu gần nhất theo độ tương đồng cosine. Các mẫu gồm tên màn hình trong danh mục của phiên hiện tại và một số câu ví dụ tiếng Việt cho ERP và GIS. Khi kết quả chưa rõ, chọn một gợi ý. Lịch sử lệnh chỉ nằm trong bộ nhớ của bảng AI.
+
+Trợ lý chỉ gọi lệnh điều hướng đã đăng ký. Ứng dụng nội bộ mở phân hệ đầu tiên, giống khi chọn ứng dụng trong danh mục. ERP và GIS do App Manager quản lý chỉ mở trong tab mới nếu dịch vụ được bật, sẵn sàng và có địa chỉ hợp lệ. Từng dịch vụ kiểm tra đăng nhập và quyền truy cập. Trợ lý không tự tạo, sửa hay phê duyệt phiếu.

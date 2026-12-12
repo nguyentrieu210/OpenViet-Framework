@@ -96,6 +96,52 @@ fn to_link_option(doc: &DocType, record: DocumentRecord) -> LinkOption {
 }
 
 impl DocumentService {
+    /// Only authorize the declared draft column. No stored values leave the engine.
+    pub async fn authorize_table_selection(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        document: Option<Uuid>,
+        table: &str,
+        column: &str,
+    ) -> Result<FieldType> {
+        let (custom, doc) = self.resolve_standalone_doctype(actor.tenant_id(), app, doctype).await?;
+        let action = if document.is_some() { Action::Update } else { Action::Create };
+        self.authorizer.authorize(actor, actor.tenant_id(), app, doctype, document, action)?;
+        let rules = data_action_rules(actor, self.store.list_permissions_for_doctype(
+            actor.tenant_id(), app, doctype,
+        ).await?, &[DataAction::Export])?;
+        if hidden_fields_for_actor(actor, &rules)?.contains(table) {
+            return Err(EngineError::Denied);
+        }
+        if let Some(id) = document {
+            let authorized = self.read_authorized_document_with_operations(
+                actor, app, doctype, id, &[DataAction::Export],
+            ).await.map_err(|(_, err)| err)?;
+            if authorized.hidden_fields.contains(table) || authorized.record.status != DocumentState::Draft {
+                return Err(EngineError::Denied);
+            }
+            enforce_record_access(actor, &rules, &authorized.record, action)?;
+        }
+        // Force the write mask to check this field, independent of the actual cell values.
+        enforce_action_and_field_write_rules(
+            actor, &rules, action, None, Some(&serde_json::json!({(table): []})),
+        )?;
+        let field = doc.metadata.fields.iter().find(|f| f.name == table && f.field_type == FieldType::Table)
+            .ok_or(EngineError::Denied)?;
+        let child = self.active_registry(&custom)
+            .resolve_target_ref(app, field.child_doctype.as_deref().ok_or(EngineError::Denied)?)
+            .ok_or(EngineError::Denied)?;
+        let cell = child.fields.iter().find(|f| f.name == column).ok_or(EngineError::Denied)?;
+        if !child.is_child || cell.unique || [field, cell].iter().any(|f|
+            f.read_only || !f.visible_when.is_empty() || !f.read_only_when.is_empty()
+        ) || !matches!(cell.field_type, FieldType::Text | FieldType::Textarea | FieldType::Decimal | FieldType::Integer) {
+            return Err(EngineError::Denied);
+        }
+        Ok(cell.field_type)
+    }
+
     /// P1-02: Verify that every non-empty `FieldType::Link` reference (top-level and child table
     /// rows) points to an existing, non-cancelled record inside the actor's tenant.
     pub(super) async fn verify_link_references(

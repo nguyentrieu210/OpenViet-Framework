@@ -451,7 +451,13 @@
 }
 @media print {
   body:has(.ovf-print-host) > :not(.ovf-print-host) {
-    display: none !important;
+    /* Keep dock dimensions measurable while Chromium paginates the preview.
+       A zero-width dock can switch the user away from an unsaved form. */
+    position: fixed !important;
+    inset: 0 !important;
+    visibility: hidden !important;
+    overflow: hidden !important;
+    clip-path: inset(100%) !important;
   }
   .ovf-print-host {
     display: block !important;
