@@ -1776,8 +1776,8 @@ impl DocumentStore for MemoryDocumentStore {
         if direct_match {
             return Ok(true);
         }
-        let unique_match = guard.uniques.iter().any(|((tid, a, dt, _, fv), doc_id)| {
-            *tid == tenant_id
+        let unique_match = guard.uniques.iter().any(|((tid, a, dt, key, fv), doc_id)| {
+            !key.starts_with('@') && *tid == tenant_id
                 && a == app
                 && dt == doctype
                 && fv == value

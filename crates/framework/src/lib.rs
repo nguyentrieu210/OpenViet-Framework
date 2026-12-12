@@ -52,6 +52,18 @@ pub enum FieldType {
 pub enum Arithmetic { Add, Subtract, Multiply }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleAction { Reject, NamingSeries }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BusinessRule {
+    pub when: Vec<FieldCondition>,
+    pub action: RuleAction,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Formula {
     pub target: String,
@@ -113,6 +125,8 @@ pub struct Field {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DocType {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub business_rules: Vec<BusinessRule>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_single: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -551,6 +565,11 @@ impl DocType {
                 }
             }
         }
+        for rule in &self.business_rules {
+            if rule.action == RuleAction::Reject && conditions_match(&rule.when, &self.fields, value) {
+                errors.push(ValidationError::root("business_rule", rule.value.clone()));
+            }
+        }
         if errors.is_empty() {
             Ok(())
         } else {
@@ -578,7 +597,7 @@ impl DocumentState {
 
 pub fn sample_record_metadata() -> DocType {
     DocType {
-        is_single: false, unique_together: vec![], formulas: vec![],
+        business_rules: vec![], is_single: false, unique_together: vec![], formulas: vec![],
         name: "CatalogItem".into(),
         label: "Mục danh mục".into(),
         version: 1,

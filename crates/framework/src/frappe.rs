@@ -421,7 +421,7 @@ pub fn dry_run_frappe_import(
         });
 
     let doctype = DocType {
-        is_single: frappe_bool(&input.issingle), unique_together: vec![], formulas: vec![],
+        business_rules: vec![], is_single: frappe_bool(&input.issingle), unique_together: vec![], formulas: vec![],
         name: normalized_name,
         label: if orig_name.is_empty() {
             "Imported DocType".into()

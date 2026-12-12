@@ -373,7 +373,7 @@ export function DocTypeBuilderPanel() {
                   <input
                     type="checkbox"
                     checked={draft.is_child}
-                    disabled={Boolean(draft.workflow || draft.is_single || draft.formulas?.length || draft.unique_together?.length)}
+                    disabled={Boolean(draft.workflow || draft.is_single || draft.business_rules?.length || draft.formulas?.length || draft.unique_together?.length)}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
@@ -535,6 +535,8 @@ export function DocTypeBuilderPanel() {
                             }
                           >
                             <option value="">Chọn DocType</option>
+                            {!draft.is_child && draft.fields.filter(f => f.field_type === "select" && f.required && f.name).map(f =>
+                              <option key={"@" + f.name} value={"@" + f.name}>Dynamic Link · {f.label} (các lựa chọn phải là tên DocType)</option>)}
                             {metadata
                               .getDocTypes()
                               .filter((d) => !d.is_child)
@@ -546,7 +548,7 @@ export function DocTypeBuilderPanel() {
                                   {d.label} ({d.app}.{d.name})
                                 </option>
                               ))}
-                            {field.target_doctype &&
+                            {field.target_doctype && !field.target_doctype.startsWith("@") &&
                               !metadata
                                 .getDocTypes()
                                 .some(

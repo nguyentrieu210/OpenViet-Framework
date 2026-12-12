@@ -217,6 +217,7 @@ fn compatible(old: &AppManifest, new: &AppManifest) -> Result<()> {
             || next.is_single != previous.is_single
             || next.unique_together != previous.unique_together
             || next.formulas != previous.formulas
+            || next.business_rules != previous.business_rules
             || next.naming_series != previous.naming_series
             || next.workflow != previous.workflow
         {

@@ -90,7 +90,7 @@ export function DataScopesPanel() {
         .filter(
           (doc) =>
             !doc.is_child &&
-            doc.fields.some((field) => field.field_type === "link"),
+            doc.fields.some((field) => field.field_type === "link" && !field.target_doctype?.startsWith("@")),
         ),
     [metadata],
   );
@@ -109,7 +109,7 @@ export function DataScopesPanel() {
   const doc =
     docs.find((item) => item.app + "." + item.name === docKey) ?? docs[0];
   const fields =
-    doc?.fields.filter((field) => field.field_type === "link") ?? [];
+    doc?.fields.filter((field) => field.field_type === "link" && !field.target_doctype?.startsWith("@")) ?? [];
   const field = fields.find((item) => item.name === fieldName) ?? fields[0];
   const target =
     doc && field?.target_doctype

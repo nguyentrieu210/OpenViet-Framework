@@ -24,7 +24,7 @@ export function OrganizationTree({ docs, roles }: { docs: RegisteredDocType[]; r
   const [below, setBelow] = useState(false);
   const {users, error: directoryError} = useTenantDirectory(!!data);
   const people = users.filter(u => u.user_type !== "website");
-  const links = docs.flatMap(d => d.fields.filter(f => f.field_type === "link").map(f =>
+  const links = docs.flatMap(d => d.fields.filter(f => f.field_type === "link" && !f.target_doctype?.startsWith("@")).map(f =>
     ({ app: d.app, doctype: d.name, field: f.name, label: d.label + " · " + f.label })));
   function select(row?: Unit) {
     setEditing(!!row);

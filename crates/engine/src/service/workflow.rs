@@ -280,6 +280,9 @@ impl DocumentService {
                 .map_err(EngineError::Validation)?;
         }
 
+        if target_state.doc_status != DocumentState::Cancelled {
+            self.verify_link_references(actor, self.active_registry(&custom_reg), &registered.app, &registered.metadata, &record.data).await?;
+        }
         self.verify_attachment_references(
             actor,
             self.active_registry(&custom_reg),

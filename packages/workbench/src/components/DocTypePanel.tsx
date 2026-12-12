@@ -430,6 +430,9 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         )
         .map((field) => ({
           ...field,
+          target_doctype: field.target_doctype?.startsWith("@")
+            ? String(conditionValues[field.target_doctype.slice(1)] ?? "") : field.target_doctype,
+          dynamic_link: field.target_doctype?.startsWith("@"),
           label: formLayout?.fields[field.name]?.label ?? field.label,
           section: formLayout?.fields[field.name]?.section ?? field.section,
           required:
@@ -482,7 +485,15 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     nextValue: FormFieldValue,
     clearPath?: string,
   ) {
-    setValues((prev) => ({ ...prev, [fieldName]: nextValue }));
+    setValues(prev => {
+      const next = {...prev, [fieldName]: nextValue};
+      if (nextValue !== prev[fieldName]) {
+        for (const field of doc?.fields ?? []) {
+          if (field.target_doctype === "@" + fieldName) next[field.name] = "";
+        }
+      }
+      return next;
+    });
     const targetPath = clearPath ?? fieldName;
     setValidationErrors((prev) =>
       prev.filter((e) => e.field !== targetPath && e.field !== fieldName),

@@ -170,19 +170,20 @@ impl AppRegistry {
                                 field.name
                             ));
                         };
-                        let resolved = self
-                            .resolve_target_for_registration(
-                                &app.id,
-                                &dependencies,
-                                &same_app_docs,
-                                target,
-                            )
-                            .map_err(|reason| format!("field {}: {reason}", field.name))?;
-                        if resolved.is_child {
-                            return Err(format!(
-                                "field {}: link cannot target child DocType {target}",
-                                field.name
-                            ));
+                        let targets = if let Some(selector) = target.strip_prefix('@') {
+                            if doc.is_child || field.unique || field.default.is_some() {
+                                return Err("dynamic links must be standalone, non-unique and without defaults".into());
+                            }
+                            let select = doc.fields.iter().find(|f| f.name == selector && f.required && f.field_type == FieldType::Select)
+                                .ok_or("dynamic link requires a mandatory Select of DocTypes")?;
+                            select.options.as_slice()
+                        } else { std::slice::from_ref(target) };
+                        for target in targets {
+                            let resolved = self.resolve_target_for_registration(&app.id, &dependencies, &same_app_docs, target)
+                                .map_err(|reason| format!("field {}: {reason}", field.name))?;
+                            if resolved.is_child {
+                                return Err(format!("field {}: link cannot target child DocType {target}", field.name));
+                            }
                         }
                     }
                     _ => {
@@ -275,6 +276,20 @@ impl AppRegistry {
                 || (doc.is_child && (!doc.formulas.is_empty() || !doc.unique_together.is_empty()))
                 || doc.formulas.len() > 32 || doc.unique_together.len() > 16 {
                 return Err(format!("unsupported document options for {}", doc.name));
+            }
+            if doc.business_rules.len() > 32 || (doc.is_child && !doc.business_rules.is_empty()) {
+                return Err("expected at most 32 rules on a standalone DocType".into());
+            }
+            for rule in &doc.business_rules {
+                if rule.when.is_empty() || rule.value.trim().is_empty() || rule.value.len() > 500
+                    || rule.value.chars().any(char::is_control) {
+                    return Err("rule needs a condition and non-empty value of at most 500 bytes".into());
+                }
+                crate::validate_conditions(&rule.when, &doc.fields)?;
+                if rule.action == crate::RuleAction::NamingSeries {
+                    if doc.is_single {return Err("single documents have no naming series".into());}
+                    parse_naming_series(&rule.value)?;
+                }
             }
             let mut groups = BTreeSet::new();
             for group in &doc.unique_together {

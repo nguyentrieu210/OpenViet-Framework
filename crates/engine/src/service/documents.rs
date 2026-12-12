@@ -175,7 +175,7 @@ impl DocumentService {
     /// rows) points to an existing, non-cancelled record inside the actor's tenant.
     pub(super) async fn verify_link_references(
         &self,
-        tenant_id: Uuid,
+        actor: &Principal,
         registry: &AppRegistry,
         app: &str,
         doc: &DocType,
@@ -184,6 +184,7 @@ impl DocumentService {
         let Some(obj) = data.as_object() else {
             return Ok(());
         };
+        let tenant_id = actor.tenant_id();
         let mut errors = Vec::new();
         for field in &doc.fields {
             match field.field_type {
@@ -199,6 +200,17 @@ impl DocumentService {
                     else {
                         continue;
                     };
+                    if let Some(selector) = target.strip_prefix('@') {
+                        let selected = obj.get(selector).and_then(Value::as_str).ok_or(EngineError::Denied)?;
+                        if !doc.fields.iter().any(|f| f.name == selector && f.options.iter().any(|option|option == selected)) {
+                            return Err(EngineError::Denied);
+                        }
+                        let (target_app,target_dt) = selected.split_once('.').unwrap_or((app,selected));
+                        let id = Uuid::parse_str(val).map_err(|_| EngineError::BadRequest("dynamic link requires a document UUID".into()))?;
+                        let target_doc = self.read(actor,target_app,target_dt,id).await.map_err(|_| EngineError::Denied)?;
+                        if target_doc.status == DocumentState::Cancelled { return Err(EngineError::Denied); }
+                        continue;
+                    }
                     let (target_app, target_dt) = target.split_once('.').unwrap_or((app, target));
                     if !self
                         .store
@@ -583,7 +595,7 @@ impl DocumentService {
             .validate_document(&registered.app, &registered.metadata.name, &data)
             .map_err(EngineError::Validation)?;
         self.verify_link_references(
-            actor.tenant_id(),
+            actor,
             self.active_registry(&custom_reg),
             &registered.app,
             &registered.metadata,
@@ -610,6 +622,10 @@ impl DocumentService {
         self.before_change(Before::Validated, &change)?;
         self.before_change(Before::Save, &change)?;
         let unique_values = extract_unique_values(&registered.metadata, &data);
+        let naming_series = registered.metadata.business_rules.iter()
+            .find(|rule|rule.action == ovf_core::RuleAction::NamingSeries
+                && ovf_core::conditions_match(&rule.when, &registered.metadata.fields, &data))
+            .map(|rule|rule.value.clone()).or(registered.metadata.naming_series);
         let initial_workflow_state = registered
             .metadata
             .workflow
@@ -623,7 +639,7 @@ impl DocumentService {
                 app: registered.app,
                 doctype: registered.metadata.name,
                 doctype_version: registered.metadata.version,
-                naming_series: registered.metadata.naming_series,
+                naming_series,
                 initial_workflow_state,
                 unique_values,
                 data,
@@ -752,7 +768,7 @@ impl DocumentService {
             .validate_document(&registered.app, &registered.metadata.name, &data)
             .map_err(EngineError::Validation)?;
         self.verify_link_references(
-            actor.tenant_id(),
+            actor,
             self.active_registry(&custom_reg),
             &registered.app,
             &registered.metadata,
@@ -895,6 +911,7 @@ impl DocumentService {
             .validate_document(&registered.app, &registered.metadata.name, &existing.data)
             .map_err(EngineError::Validation)?;
 
+        self.verify_link_references(actor, self.active_registry(&custom_reg), &registered.app, &registered.metadata, &existing.data).await?;
         self.verify_attachment_references(
             actor,
             self.active_registry(&custom_reg),

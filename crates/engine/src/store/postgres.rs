@@ -1924,6 +1924,7 @@ impl DocumentStore for PgDocumentStore {
                 WHERE u.tenant_id = $1
                   AND u.app = $2
                   AND u.doctype = $3
+                  AND u.field_name NOT LIKE '@%'
                   AND u.field_value = $4
                   AND d.status <> 'cancelled'
              )",

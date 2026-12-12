@@ -9,6 +9,7 @@ interface LinkInputProps {
   value: string;
   targetDoc?: RegisteredDocType;
   targetName?: string;
+  idOnly?: boolean;
   required: boolean;
   readOnly: boolean;
   hasError: boolean;
@@ -23,6 +24,7 @@ export function LinkInput({
   value,
   targetDoc,
   targetName,
+  idOnly,
   required,
   readOnly,
   hasError,
@@ -47,7 +49,7 @@ export function LinkInput({
     setOpenError("");
     try {
       let option = options.find(
-        (item) => item.value === value || item.id === value,
+        (item) => (!idOnly && item.value === value) || item.id === value,
       );
       if (!option) {
         const params = new URLSearchParams({ q: value, limit: "20" });
@@ -63,7 +65,7 @@ export function LinkInput({
         if (!res.ok) throw new Error("Không tra cứu được bản ghi liên kết.");
         const result = (await res.json()) as LinkOption[];
         option = result.find(
-          (item) => item.value === value || item.id === value,
+          (item) => (!idOnly && item.value === value) || item.id === value,
         );
       }
       if (!option || !openDocument)
@@ -146,7 +148,7 @@ export function LinkInput({
       {canLookup && (
         <datalist id={listId}>
           {options.map((opt) => (
-            <option key={opt.id} value={opt.value}>
+            <option key={opt.id} value={idOnly ? opt.id : opt.value}>
               {opt.label}
             </option>
           ))}

@@ -42,7 +42,7 @@ impl DocumentService {
             .metadata
             .fields
             .iter()
-            .any(|f| f.name == scope.field && f.field_type == FieldType::Link)
+            .any(|f| f.name == scope.field && f.field_type == FieldType::Link && !f.target_doctype.as_deref().is_some_and(|t|t.starts_with('@')))
         {
             return Err(EngineError::BadRequest(
                 "data scope must reference a current Link field".into(),

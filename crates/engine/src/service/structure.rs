@@ -191,12 +191,14 @@ impl DocumentService {
             let (_, registered) = self
                 .resolve_standalone_doctype(actor.tenant_id(), &f.app, &f.doctype)
                 .await?;
-            if !registered
-                .metadata
-                .fields
-                .iter()
-                .any(|field| field.name == f.field && field.field_type == ovf_core::FieldType::Link)
-            {
+            if !registered.metadata.fields.iter().any(|field| {
+                field.name == f.field
+                    && field.field_type == ovf_core::FieldType::Link
+                    && !field
+                        .target_doctype
+                        .as_deref()
+                        .is_some_and(|t| t.starts_with('@'))
+            }) {
                 return Err(EngineError::BadRequest("expected a Link field".into()));
             }
         }
