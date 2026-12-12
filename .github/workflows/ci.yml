@@ -115,6 +115,15 @@ jobs:
         run: corepack pnpm install --frozen-lockfile && corepack pnpm build
       - name: Provision signed Marketplace QA package
         run: node e2e/provision-marketplace-fixture.mjs "$RUNNER_TEMP/ovf-marketplace" >> "$GITHUB_ENV"
+      - name: Provision isolated ERP and GIS application bindings
+        run: |
+          node --test scripts/service-apps.test.mjs
+          node e2e/provision-service-apps.mjs "$RUNNER_TEMP/service-apps" >> "$GITHUB_ENV"
+          node scripts/service-apps.mjs check "$RUNNER_TEMP/service-apps"
+          printf 'services:\n  api:\n    image: ovf-api:ci\n' > "$RUNNER_TEMP/compose.yaml"
+          docker compose -f "$RUNNER_TEMP/compose.yaml" -f deploy/service-apps/compose.service-apps.yaml config --quiet
+        env:
+          OVF_SERVICE_ROOT: ${{ runner.temp }}/service-apps
       - name: Build ovf-server and ovf-cli
         run: cargo build -p ovf-server --bin ovf-server && cargo build -p ovf-engine --bin ovf-cli
       - name: Verify publisher catalog with the server SDK check

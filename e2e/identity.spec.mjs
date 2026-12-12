@@ -84,6 +84,7 @@ async function installIdentityFixture(page, options = {}) {
   // The launcher now loads tenant app links. Keep this protocol fixture fully isolated
   // from the live backend, which correctly rejects its unsigned synthetic token.
   await page.route("**/api/member-content/**", (route) => json(route, []));
+  await page.route("**/api/marketplace/service-apps", (route) => json(route, []));
   await page.route("**/api/auth/me", (route) => {
     state.meCalls += 1;
     if (options.invalid)

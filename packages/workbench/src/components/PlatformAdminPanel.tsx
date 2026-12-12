@@ -16,6 +16,7 @@ import {
 } from "@arco-design/web-react";
 import type { IDockviewPanelProps } from "dockview-react";
 import { useWorkbench } from "../WorkbenchContext";
+import { ServiceAppManager, isServiceApp } from "../ServiceApps";
 import type {
   AppCatalogStatus,
   BackupSnapshotSummary,
@@ -548,7 +549,10 @@ export function PlatformAdminPanel(_props: IDockviewPanelProps) {
 
         <Tabs.TabPane key="apps" title={`Ứng dụng & Nâng cấp (${apps.length})`}>
           <div style={{ display: "grid", gap: 12 }}>
-            {apps.map((app) => (
+            {activeTab === "apps" && isAdmin && authToken && (
+              <ServiceAppManager key={principal?.tenant_id} token={authToken} onChange={refreshAll} />
+            )}
+            {apps.filter(app => !isServiceApp(app.app_id)).map((app) => (
               <Card
                 key={app.app_id}
                 title={

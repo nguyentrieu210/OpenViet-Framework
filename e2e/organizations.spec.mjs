@@ -35,6 +35,7 @@ async function fixture(page, options = {}) {
     return { token, expires_at: EXPIRY(), organization, principal: principal(organization) };
   };
   await page.route('**/api/**', async route => {
+    if (new URL(route.request().url()).pathname === '/api/marketplace/service-apps') return route.fulfill({json: []});
     const request = route.request();
     const path = new URL(request.url()).pathname;
     const method = request.method();

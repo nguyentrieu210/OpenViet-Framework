@@ -1,0 +1,11 @@
+# Overlay on the Framework Compose stack. The API only writes desired state.
+services:
+  api:
+    environment:
+      OVF_MARKETPLACE_DIR: /opt/ovf-services/packages
+      OVF_MARKETPLACE_TRUST_FILE: /opt/ovf-services/publishers.json
+      OVF_SERVICE_APPS_DIR: /opt/ovf-services
+    volumes:
+      - ${OVF_SERVICE_ROOT:?set to prepared site}/public:/opt/ovf-services:ro
+      - ${OVF_SERVICE_ROOT:?set to prepared site}/desired:/opt/ovf-services/desired:rw
+      - ${OVF_SERVICE_ROOT:?set to prepared site}/status:/opt/ovf-services/status:ro
