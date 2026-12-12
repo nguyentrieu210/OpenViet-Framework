@@ -67,7 +67,8 @@ export function server(cfg) {
       if(!user||me.id!==user||me.identity_provider!=="rauthy")return send(403);
       const csrf=await call("auth/csrf");
       const lease=await json(cfg.prefix);
-      if(!valid(lease)||Date.now()/1000-lease.issued_at>15||lease.enabled!==true)return send(403);
+      if(!valid(lease)||Date.now()/1000-lease.issued_at>15||lease.enabled!==true||
+        !Number.isSafeInteger(lease.revision)||lease.revision!==grant.revision)return send(403);
       // One listener per origin. GIS also serializes initialization in its database.
       const claimed=await json(grantPath);
       if(claimed.ticket!==ticket||!valid(claimed)||last===ticket)return send(403);

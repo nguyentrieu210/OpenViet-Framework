@@ -1,5 +1,5 @@
 // Only these operator-supplied image digests are executable. No hooks from the catalog.
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 
 export const products = {
@@ -45,7 +45,7 @@ export function validate(site) {
   }
 }
 
-export function compose(site, tenant, id, secrets) {
+export function compose(site, tenant, id, secrets, root) {
   const erp = id === "openviet_erp";
   const target = tenant[id], images = site.releases[id], oidc = site.oidc;
   const db = erp ? "openviet_erp" : "openvietgis";
@@ -57,7 +57,7 @@ export function compose(site, tenant, id, secrets) {
     volumes:["db:" + (erp ? "/var/lib/postgresql/data" : "/var/lib/postgresql")],
     healthcheck:{test:["CMD","pg_isready","-h","127.0.0.1","-U",user,"-d",db],interval:"3s",timeout:"4s",retries:40},
   };
-  if (erp) postgres.volumes.push(fileURLToPath(new URL("./init-erp.sh",import.meta.url)) +
+  if (erp) postgres.volumes.push(join(root,"public","init-erp.sh") +
     ":/docker-entrypoint-initdb.d/001-erp.sh:ro");
   const pg = {postgres:{condition:"service_healthy"}};
   const services = {postgres};

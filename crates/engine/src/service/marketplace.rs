@@ -140,6 +140,17 @@ impl DocumentService {
         Ok(self.enabled_release(app, &installed, &entitled))
     }
 
+    /// Read the activation time from the very same installation snapshot used
+    /// to check the digest, consent, entitlement and transitive dependencies.
+    pub async fn activation_revision(&self, tenant: Uuid, app: &str, expected_digest: &str) -> Result<Option<i64>> {
+        let installed = self.installed_apps_by_id(tenant).await?;
+        let entitled = self.entitled_apps(tenant).await?;
+        Ok(self.enabled_release(app, &installed, &entitled)
+            .filter(|release| release.digest == expected_digest)
+            .and_then(|_| installed.get(app))
+            .map(|record| record.upgraded_at.timestamp_micros()))
+    }
+
     pub async fn enabled_app_manifests(&self, tenant: Uuid) -> Result<Vec<ovf_core::AppManifest>> {
         let installed = self.installed_apps_by_id(tenant).await?;
         let entitled = self.entitled_apps(tenant).await?;

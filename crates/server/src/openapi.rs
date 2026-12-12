@@ -377,6 +377,14 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         json!({ "delete": op("Uninstall an application from the current tenant (Admin only)", true, "204", "Deleted") }),
     );
     paths.insert(
+        "/api/marketplace/service-apps".into(),
+        json!({ "get": op("List provisioned workspaces in the current organization", true, "200", "Activation state, readiness and available launch destinations") }),
+    );
+    paths.insert(
+        "/api/marketplace/service-apps/gis-setup".into(),
+        json!({ "post": op("Authorize the initial GIS organization owner confirmation (Admin only)", true, "200", "Short-lived setup URL for this installation") }),
+    );
+    paths.insert(
         "/api/marketplace/install/preview".into(),
         json!({ "post": op("Preview tenant Marketplace installation or upgrade for a reviewed version and digest (Admin only)", true, "200", "Readiness, verified release chain and resolved dependencies") }),
     );

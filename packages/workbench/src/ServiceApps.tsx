@@ -42,7 +42,7 @@ export function ServiceApps({catalog, admin, installed, query, refresh}: Props) 
         const data = await request<Runtime[]>("/api/marketplace/service-apps", token, {signal: controller.signal});
         if (controller.signal.aborted) return;
         setRows(data); setOffline(false);
-        if (data.some(r => r.status !== "ready" && r.status !== "stopped")) interval = 3000;
+        if (data.some(r => r.status !== "ready" && r.status !== "stopped")) interval = 4000;
         if (!data.length) return;
       } catch {
         if (!controller.signal.aborted) { setRows([]); setOffline(true); }

@@ -15,6 +15,7 @@ const read = async file => JSON.parse(await readFile(file, "utf8"));
 const write = async (path, obj, mode=0o600) => {
   const tmp = path + "." + randomBytes(8).toString("hex");
   await writeFile(tmp, JSON.stringify(obj) + "\n", {mode,flag:"wx"});
+  await chmod(tmp,mode);
   await rename(tmp, path);
 };
 const publisher = "openviet_site";
@@ -40,6 +41,9 @@ export async function prepare(site, root) {
   for(const folder of ["private","setup","desired","status","public","public/packages","public/desired","public/status"]) {
     await mkdir(join(root,folder),{mode:folder==="private"?0o700:0o755});
   }
+  for (const folder of ["public","public/packages","status"]) await chmod(join(root,folder),0o755);
+  // API uid 10001 writes leases. Only the dedicated setup helper group may read them.
+  await chmod(join(root,"desired"),0o750);
   if (process.getuid?.() === 0) await chown(join(root,"desired"),10001,10001);
   const keys = generateKeyPairSync("rsa",{modulusLength:3072,publicKeyEncoding:{type:"spki",format:"pem"},
     privateKeyEncoding:{type:"pkcs8",format:"pem"}});
@@ -59,7 +63,29 @@ export async function prepare(site, root) {
     }
   }
   await write(join(pub,"bindings.json"),bindings,0o644);
+  const erpInit = join(pub,"init-erp.sh");
+  await writeFile(erpInit,await readFile(new URL("../deploy/service-apps/init-erp.sh",import.meta.url)),{flag:"wx"});
+  await chmod(erpInit,0o644);
+  const ingress = site.tenants.map(t => [
+    t.openviet_erp.origin+" {",
+    "    reverse_proxy 127.0.0.1:"+t.openviet_erp.port,
+    "}",t.openviet_gis.origin+" {",
+    "    handle /__ovf/setup {",
+    "        reverse_proxy 127.0.0.1:"+t.openviet_gis.setupPort,
+    "    }",
+    "    handle {",
+    "        reverse_proxy 127.0.0.1:"+t.openviet_gis.port,
+    "    }","}","",
+  ].join("\n")).join("\n");
+  await writeFile(join(root,"Caddyfile.apps"),ingress,{flag:"wx"});
   await write(join(root,"setup","sites.json"),setup);
+  if (process.getuid?.() === 0) {
+    await chown(join(root,"setup","sites.json"),0,10001);
+    await chmod(join(root,"setup","sites.json"),0o640);
+  }
+  await chmod(join(root,"setup"),0o750);
+  if (process.getuid?.() === 0) await chown(join(root,"setup"),0,10001);
+  await chmod(root,0o751);
   await write(join(root,"private","site.json"),site);
   await chmod(join(root,"private"),0o700);
 }
@@ -83,17 +109,18 @@ export async function load(root) {
       const key = keyFor(tenant,id);
       const binding = bindings.find(b => b.tenant===tenant.id && b.app===id);
       assert(binding?.digest === pkg.digest && binding.origin === tenant[id].origin);
-      const config = compose(site,tenant,id,await read(join(priv,key+".json")));
+      const config = compose(site,tenant,id,await read(join(priv,key+".json")),root);
       const file = join(priv,key+".compose.json");
       await write(file,config);
-      entries.push({id,key,file,port:tenant[id].port,root,digest:pkg.digest});
+      entries.push({id,key,file,port:tenant[id].port,root,digest:pkg.digest,
+        scope:sha(authority.public_key_pem).slice(0,10)});
     }
   }
   return entries;
 }
 
 async function command(entry, args) {
-  const {stdout} = await docker("docker",["compose","--env-file","/dev/null","-p",project(entry.key),"-f",entry.file,...args],
+  const {stdout} = await docker("docker",["compose","--env-file","/dev/null","-p",project(entry.scope+entry.key),"-f",entry.file,...args],
     {timeout:240000, maxBuffer:4*1024*1024});
   return stdout.trim();
 }
@@ -117,15 +144,16 @@ export async function probe(entry) {
 
 async function desired(entry) {
   const path = join(entry.root,"desired",entry.key);
-  return decision(await read(path).catch(()=>null),entry.digest,seconds());
+  const lease = await read(path).catch(()=>null);
+  return decision(lease,entry.digest,seconds()) && Number.isSafeInteger(lease.revision) ? lease.revision : null;
 }
 const report = (entry,status) => write(join(entry.root,"status",entry.key),
-  {digest:entry.digest,at:seconds(),status},0o644);
+  {digest:entry.digest,revision:entry.revision,at:seconds(),status},0o644);
 
 export async function reconcile(entry, run=command, check=probe) {
-  const enabled = await desired(entry);
+  entry.revision = await desired(entry);
   try {
-    if (!enabled) {
+    if (entry.revision === null) {
       if(entry.running !== false || seconds() >= entry.auditAt) {
         if ((await run(entry,["ps","-q"])).length) await run(entry,["stop","--timeout","12"]);
         entry.running = false; entry.auditAt = seconds()+20;
@@ -142,7 +170,7 @@ export async function reconcile(entry, run=command, check=probe) {
       } finally { clearInterval(progress); }
     }
     const health = await check(entry);
-    if (!(await desired(entry))) {
+    if (await desired(entry) !== entry.revision) {
       await run(entry,["stop","--timeout","12"]);
       entry.running = false;
       await report(entry,"stopped");
