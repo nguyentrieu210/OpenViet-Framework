@@ -11,7 +11,7 @@ export interface WorkItem extends Pick<DocumentRecord, 'app' | 'doctype' | 'crea
 }
 
 export function workStatus(item: WorkItem) {
-  return item.status === 'submitted' ? 'Đã ghi sổ' : item.status === 'cancelled' ? 'Đã hủy' :
+  return item.status === 'submitted' ? 'Đã duyệt' : item.status === 'cancelled' ? 'Đã hủy' :
     item.workflow_state || 'Bản nháp';
 }
 

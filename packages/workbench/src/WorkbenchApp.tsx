@@ -196,8 +196,9 @@ export function WorkbenchApp({
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sessionOpen, setSessionOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const preferenceScope = isManaged ? brandName + ':' + layoutUserId : brandName;
   const [preferences, setPreferences] = useState(() => ({
-    ...readPreferences(brandName),
+    ...readPreferences(preferenceScope, isManaged),
     ...(entryMode ? { mode: entryMode } : {}),
   }));
   const openSession = useCallback(() => {
@@ -239,8 +240,8 @@ export function WorkbenchApp({
   }, [entryMode, setMode]);
 
   useEffect(() => {
-    savePreferences(brandName, preferences);
-  }, [brandName, preferences]);
+    savePreferences(preferenceScope, preferences);
+  }, [preferenceScope, preferences]);
 
   useEffect(() => {
     if (!active) return;
@@ -554,8 +555,11 @@ export function WorkbenchApp({
   );
 
   const openPlatformAdmin = useCallback(
-    () => openPanel("platform-admin", "Quản trị nền tảng", "platform-admin"),
-    [openPanel],
+    () => {
+      openPanel("platform-admin", "Quản trị nền tảng", "platform-admin");
+      if (home) dockRef.current?.getPanel("platform-admin")?.api.updateParameters({ appsRequest: Date.now() });
+    },
+    [openPanel, home],
   );
 
   const openDocType = useCallback((doc: RegisteredDocType) => {
@@ -581,6 +585,14 @@ export function WorkbenchApp({
     clearPersistedLayout(WORKSPACE_ID, layoutUserIdRef.current);
     const dock = dockRef.current;
     if (!dock) return;
+    if (home) {
+      // Keep document panels mounted so resetting the home layout preserves drafts.
+      dock.getPanel("work-recent")?.api.close();
+      dock.getPanel("work-detail")?.api.close();
+      openOverview();
+      setLayoutRevision(value => value + 1);
+      return;
+    }
     dock.clear();
     setLayoutRevision(value => value + 1);
     dock.addPanel({
@@ -590,7 +602,7 @@ export function WorkbenchApp({
     });
     setActivePanelId("overview");
     setMobileNavOpen(false);
-  }, []);
+  }, [home, openOverview]);
 
   // Load metadata catalog, health & auth config from server (and complete OIDC PKCE callback if present)
   useEffect(() => {

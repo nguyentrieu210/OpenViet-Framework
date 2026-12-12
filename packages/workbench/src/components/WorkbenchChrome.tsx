@@ -1,3 +1,5 @@
+import { ServiceApps } from '../ServiceApps';
+import { useWorkbench } from '../WorkbenchContext';
 import { useWorkHome } from './WorkHome';
 import { ProductMark } from './ProductMark';
 import React, { useEffect, useRef, useState } from 'react';
@@ -173,7 +175,8 @@ export function WorkbenchNavigation({
   mobileNavOpen, onCloseMobile, activePanelId, commands, extensions,
   filteredApps, sidebarQuery, onSidebarQuery, loading, bootError,
 }: NavigationProps) {
-  const { enabled, choose, unread } = useWorkHome();
+  const { enabled, active, choose, unread, layout } = useWorkHome();
+  const { authToken } = useWorkbench();
   const [filterOpen, setFilterOpen] = useState(false);
   const [collapsedApps, setCollapsedApps] = useState<Set<string>>(() => new Set());
   const searchRef = useRef<HTMLInputElement>(null);
@@ -210,10 +213,10 @@ export function WorkbenchNavigation({
   return (
     <>
       <aside className="wb-activity" aria-label="Thanh công cụ không gian">
-        <button type="button" className={'wb-rail-btn' + (enabled && activePanelId === 'overview' ? ' is-active' : '')} title="Tổng quan" aria-label="Mở tổng quan"
+        <button type="button" className={'wb-rail-btn' + (enabled && layout !== 'apps' && activePanelId === 'overview' ? ' is-active' : '')} title="Tổng quan" aria-label="Mở tổng quan"
           onClick={() => enabled ? choose('work') : commands.execute('nav:overview')}><IconHome aria-hidden="true" /></button>
-        <button type="button" className={'wb-rail-btn' + (!enabled && mode === 'business' ? ' is-active' : '')}
-          title="Business Workbench" aria-label="Business Workbench" aria-pressed={mode === 'business'}
+        <button type="button" className={'wb-rail-btn' + ((enabled ? layout === 'apps' : mode === 'business') ? ' is-active' : '')}
+          title={enabled ? 'Ứng dụng' : 'Business Workbench'} aria-label="Business Workbench" aria-pressed={enabled ? layout === 'apps' : mode === 'business'}
           onClick={() => enabled ? choose('apps') : openMode('business')}><IconApps aria-hidden="true" /></button>
         {enabled && <button type="button" aria-label="Mở báo cáo" className="wb-rail-btn" onClick={() => commands.execute('workbench:reports')}><IconDashboard /></button>}
         {canUseStudio && (
@@ -244,7 +247,7 @@ export function WorkbenchNavigation({
             <button type="button" aria-pressed={mode === 'studio'} onClick={() => openMode('studio')}>Studio</button>
           </div>
         )}
-        {(!enabled || filterOpen || mobileNavOpen) && <search className="sidebar-search">
+        {(!enabled || filterOpen || mobileNavOpen || sidebarQuery) && <search className="sidebar-search">
           <IconSearch aria-hidden="true" className="wb-search-icon" />
           <label htmlFor="sidebar-filter" className="visually-hidden">Lọc DocType trong thanh điều hướng</label>
           <input ref={searchRef} id="sidebar-filter" type="search" className="sidebar-filter-input"
@@ -270,6 +273,7 @@ export function WorkbenchNavigation({
           {loading && <div className="sidebar-status" role="status">Đang nạp ứng dụng...</div>}
           {bootError && <div className="sidebar-status wb-error" role="alert">{bootError}</div>}
           {enabled && <div className="caption wh-caption">Ứng dụng</div>}
+          {enabled && active && authToken && <ServiceApps token={authToken} compact query={sidebarQuery.trim().toLowerCase()} />}
           {filteredApps.map(({ app, docs }) => {
             const expanded = Boolean(sidebarQuery.trim()) || !collapsedApps.has(app.id);
             return (

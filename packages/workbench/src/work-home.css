@@ -1,5 +1,5 @@
 /* The managed business workspace shares its document controls with Studio. */
-.ovf-workbench[data-home][data-theme]:not([data-theme='dark']) {
+.ovf-workbench[data-home][data-theme='light'] {
   --brand-accent: #165dff; --text-primary: #101828; --text-muted: #475875;
   --surface-page: #f7f8fa; --surface-sidebar: white; --surface-hover: #f2f5fb;
   --surface-selected: #e8f1ff; --border-subtle: #e0e6ef; --border-control: #cdd5e1;
@@ -9,7 +9,7 @@
 .ovf-workbench[data-home][data-theme='dark'] {
   --surface-page: #17171a; --surface-sidebar: #232324; --surface-card: #232324;
   --surface-selected: #1b355f; --border-subtle: #38383b; --surface-hover: #303035;
-  --wb-header: #232324; --wb-rail: #1d1d20; --wb-tabbar: #1d1d20;
+  --wb-header: #232324; --wb-rail: #1d1d20; --wb-tabbar: #152332;
 }
 .ovf-workbench[data-home] { font: 15px/1.45 'Segoe UI', system-ui, sans-serif; }
 [data-home] .wh-org, .wh-layout, .wh-row, .wh-recents button, .wh-file, .wh-tabs > button {
@@ -134,4 +134,71 @@
 }
 @media (max-width: 400px) {
   [data-home] .wh-bell { display: none; }
+}
+
+.wh-service { text-decoration: none; }
+.wh-service small { color: var(--brand-accent); font-size: 11px; }
+.wh-container, .wh-detail, .wh-recents { scrollbar-width: thin; scrollbar-color: var(--border-control) transparent; }
+@media (min-width: 769px) and (max-width: 1040px) {
+  [data-home] .wb-activity { width: 48px; }
+  [data-home] .wb-rail-btn { width: 36px; height: 36px; }
+  [data-home] .wb-nav-scroll { padding-inline: 7px; }
+  [data-home] .wb-doc-list { margin-left: 9px; }
+}
+@media (max-height: 805px) and (min-width: 769px) {
+  [data-home] .wh-work, [data-home] .wh-detail { padding-top: 16px; padding-bottom: 10px; }
+  [data-home] .wh-tabs { margin-top: 10px; }
+  [data-home] .wh-work h2 { margin: 14px 0 6px; }
+  [data-home] .wh-row { min-height: 56px; padding-block: 7px; }
+  [data-home] .wh-detail h1 { margin: 9px 0 3px; }
+  [data-home] .wh-detail .arco-image { margin-top: 12px; }
+  [data-home] .wh-detail .arco-image-img { max-height: 22vh; }
+  [data-home] .wh-detail dl { margin-top: 6px; }
+  [data-home] .wh-detail dl div { padding: 6px 0; }
+  [data-home] .wh-detail .wh-file { padding-block: 8px; }
+  [data-home] .wh-detail > .arco-btn { margin-top: 12px; height: 36px; }
+  [data-home] .wh-detail a { margin: 8px 0; }
+}
+@container (max-width: 300px) {
+  .wh-detail dl div { flex-wrap: wrap; }
+  .wh-detail dt { width: auto; }
+  .wh-detail dd { min-width: 110px; }
+  .wh-detail .wb-avatar { display: none; }
+  .wh-detail h1 { font-size: 19px; }
+}
+
+.wh-inspector { display: flex; flex-direction: column; height: 100%; }
+.wh-inspector > .arco-btn { align-self: flex-start; flex-shrink: 0; margin: 6px 6px 0; }
+.wh-inspector > .arco-empty { margin: auto; }
+.wh-inspector .wh-detail { min-height: 0; flex: 1; }
+[data-theme='dark'] .wh-symbol.arco-icon-calendar { color: #bda6ff; }
+[data-theme='dark'] .wh-symbol.arco-icon-location { color: #50d5a3; }
+@media (min-width: 1400px) and (min-height: 900px) {
+  .ovf-workbench[data-home] { font-size: 17px; }
+  .ovf-workbench[data-home] .topbar { height: 62px; padding-inline: 24px; }
+  [data-home] .brand { font-size: 25px; }
+  [data-home] .brand-meta, [data-home] .session-pill, [data-home] .palette-trigger { font-size: 17px; }
+  [data-home] .palette-trigger { height: 40px; }
+  [data-home] .wb-activity { width: 66px; padding-top: 22px; }
+  [data-home] .wb-rail-btn { width: 46px; height: 46px; font-size: 23px; }
+  [data-home] .wb-sidebar-heading { font-size: 20px; padding-block: 20px; }
+  [data-home] .nav-btn, [data-home] .wb-app-heading { font-size: 17px; min-height: 43px; }
+  [data-home] .wb-doc-list .nav-btn { font-size: 16px; min-height: 40px; }
+  [data-home] .wh-caption { font-size: 14px; }
+  [data-home] .workspace { padding-top: 10px; }
+  .ovf-workbench[data-home] .workspace .ovf-dockview { --dv-tabs-and-actions-container-height: 49px; --dv-tab-font-size: 17px; }
+  [data-home] .ovf-dock-tab { font-size: 17px; }
+  .wh-work, .wh-detail { padding-top: 30px; }
+  .wh-work h1, .wh-detail h1 { font-size: 29px; }
+  .wh-work h2 { font-size: 18px; margin: 24px 0 14px; }
+  .wh-work header .arco-btn, .wh-detail > .arco-btn { height: 40px; font-size: 17px; }
+  .wh-tabs { margin-top: 26px; }
+  .wh-tabs > button { min-height: 55px; }
+  .wh-row { min-height: 74px; }
+  .wh-row strong { font-size: 18px; }
+  .wh-row small, .wh-row .arco-tag, .wh-detail .arco-tag { font-size: 15px; }
+  .wh-row time, .wh-recents time, .wh-detail dt { font-size: 16px; }
+  .wh-money { font-size: 36px; }
+  .wh-detail > .arco-btn { height: 46px; }
+  .ovf-workbench[data-home] .statusbar { height: 46px; font-size: 16px; }
 }

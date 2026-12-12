@@ -38,7 +38,7 @@ function Evidence({ files, token }: { files: AttachmentRecord[]; token: string }
 }
 
 export function WorkDetails({ item }: { item: WorkItem }) {
-  const { metadata, authToken, openDocument, lastRealtimeEvent } = useWorkbench();
+  const { metadata, authToken, openDocument, principal } = useWorkbench();
   const [doc, setDoc] = useState<DocumentRecord>();
   const [files, setFiles] = useState<AttachmentRecord[]>([]);
   const [link, setLink] = useState<string>();
@@ -67,7 +67,7 @@ export function WorkDetails({ item }: { item: WorkItem }) {
       if (!signal.aborted) { setDoc(undefined); setError('Không mở được phiếu hoặc bạn không còn quyền đọc.'); }
     });
     return () => controller.abort();
-  }, [authToken, item.app, item.doctype, item.document_id, lastRealtimeEvent, retry]);
+  }, [authToken, item.app, item.doctype, item.document_id, retry]);
 
   async function download(file: AttachmentRecord) {
     try {
@@ -89,11 +89,12 @@ export function WorkDetails({ item }: { item: WorkItem }) {
     <header><Tag color={doc.status === 'submitted' ? 'green' : doc.status === 'cancelled' ? 'gray' : 'orange'}>
       {workStatus({ ...item, status: doc.status, workflow_state: doc.workflow_state || null })}
     </Tag>{doc.doc_no}</header>
-    <h1>{typeof title === 'string' && title.trim() || item.body}</h1>
+    <h1>{typeof title === 'string' && title.trim() || item.body || type?.label || item.doctype}</h1>
     {/^-?\d+$/.test(amount) && <strong className="wh-money">{BigInt(amount).toLocaleString('vi-VN')} ₫</strong>}
     <Evidence files={files} token={authToken} />
     <dl>
       <div><dt>Người gửi</dt><dd><span className="wb-avatar">{item.created_by.slice(0, 1).toUpperCase()}</span>{item.created_by}</dd></div>
+      {item.assignee_user_id && item.created_by !== item.assignee_user_id && item.created_by === principal?.user_id && <div><dt>Người nhận</dt><dd>{item.assignee_user_id}</dd></div>}
       {typeof department === 'string' && <div><dt>Phòng ban</dt><dd>{department}</dd></div>}
       <div><dt>Ngày gửi</dt><dd>{new Date(item.created_at).toLocaleDateString('vi-VN')}</dd></div>
       {item.due_date && <div><dt>Hạn xử lý</dt><dd>{item.due_date.split('-').reverse().join('/')}</dd></div>}

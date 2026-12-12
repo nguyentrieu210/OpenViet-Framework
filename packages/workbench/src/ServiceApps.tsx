@@ -23,7 +23,7 @@ const phases = {
 type Props = {
   token: string;
   catalog?: Release[]; admin?: boolean; installed?: string[];
-  query?: string; refresh?: () => void;
+  compact?: boolean; query?: string; refresh?: () => void;
 };
 
 // The docked App Manager can be hosted outside ApplicationShell. Use the active
@@ -39,7 +39,7 @@ export function ServiceAppManager({token, onChange}: {token:string; onChange:()=
   </div>;
 }
 
-export function ServiceApps({token, catalog, admin, installed, query, refresh}: Props) {
+export function ServiceApps({token, catalog, admin, installed, query, refresh, compact}: Props) {
   const [rows, setRows] = useState<Runtime[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -92,6 +92,15 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh}: 
   const visible = apps.filter(a => admin || (rows.some(r => r.app_id === a.id && r.enabled)
     && (!query || (a.title + " " + a.id).toLowerCase().includes(query))));
   if (!visible.length) return null;
+  if (compact) return <>{visible.map(app => {
+    const row = rows.find(r => r.app_id === app.id);
+    if (!row?.enabled) return null;
+    if (row.status !== 'ready' || !row.origin || !/^https?:\/\//i.test(row.origin))
+      return <div className="sidebar-status" title={phases[row.status]} key={app.id}>{app.title} · {phases[row.status]}</div>;
+    return <a key={app.id} className="wb-app-heading wh-service" href={row.origin} target="_blank" rel="noopener noreferrer">
+      <small>{app.badge}</small><span className="nav-btn-label">{app.title}</span>↗
+    </a>;
+  })}</>;
   return <section className="ovf-entry-app-section" aria-label="Ứng dụng OpenViet">
     <div className="ovf-entry-section-heading"><h2>Ứng dụng OpenViet</h2>
       {admin && <button onClick={() => setRevision(n => n + 1)}>Kiểm tra dịch vụ</button>}</div>

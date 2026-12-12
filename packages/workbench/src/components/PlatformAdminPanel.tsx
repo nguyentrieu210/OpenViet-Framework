@@ -28,6 +28,8 @@ export function PlatformAdminPanel(_props: IDockviewPanelProps) {
   const { authToken, principal, openSessionDialog } = useWorkbench();
 
   const [activeTab, setActiveTab] = useState("users");
+  const appsRequest = _props.params?.appsRequest;
+  useEffect(() => { if (appsRequest) setActiveTab("apps"); }, [appsRequest]);
   const [users, setUsers] = useState<TenantUserRecord[]>([]);
   const [apps, setApps] = useState<AppCatalogStatus[]>([]);
   const [backups, setBackups] = useState<BackupSnapshotSummary[]>([]);

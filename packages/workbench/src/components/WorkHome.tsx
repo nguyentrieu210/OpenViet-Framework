@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { Button, Dropdown, Empty, Input, Menu, Select, Tag, Tooltip } from '@arco-design/web-react';
 import {
-  IconApps, IconCalendar, IconDown, IconFile, IconFilter, IconFullscreen, IconLayout,
+  IconApps, IconArrowLeft, IconCalendar, IconDown, IconFile, IconFilter, IconFullscreen, IconLayout,
   IconLocation, IconPlus, IconRefresh, IconRight, IconSearch, IconStorage, IconSafe,
 } from '@arco-design/web-react/icon';
 import type { DockviewApi, IDockviewHeaderActionsProps } from 'dockview-react';
@@ -18,6 +18,10 @@ type Layout = keyof typeof layouts;
 type Recent = { id: string; title: string; time: Date };
 const tabs = ['Cần xử lý', 'Đã gửi', 'Đã hoàn thành'];
 
+function split(dock: DockviewApi) {
+  return window.innerWidth > 768 && dock.width >= 645;
+}
+
 function useHome(enabled: boolean, dock: DockviewApi | null, user: string, active: boolean, reset: number) {
   const { authToken, lastRealtimeEvent, metadata, commands, activePanelId, openDocument } = useWorkbench();
   const key = 'ovf:workbench:home:v1:' + user;
@@ -28,6 +32,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
     } catch { /* Storage is optional. */ }
     return 'work';
   });
+  const [narrow, setNarrow] = useState(() => window.innerWidth <= 768);
   const [tab, setTab] = useState(0);
   const [selected, setSelected] = useState('');
   const [revision, setRevision] = useState(0);
@@ -37,6 +42,12 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
   const [filter, setFilter] = useState('');
   const [result, setResult] = useState<{ sent: boolean; items: WorkItem[]; error?: boolean }>();
   const sent = tab === 1;
+  // A burst of document changes should only trigger one inbox refresh.
+  useEffect(() => {
+    if (!enabled || !active || !lastRealtimeEvent) return;
+    const timer = window.setTimeout(() => setRevision(v => v + 1), 450);
+    return () => window.clearTimeout(timer);
+  }, [enabled, active, lastRealtimeEvent]);
   useEffect(() => {
     if (!enabled || !active || !authToken) return;
     const controller = new AbortController();
@@ -44,7 +55,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
       .then(rows => { if (!controller.signal.aborted) setUnread(rows.filter(row => !row.is_read).length); })
       .catch(() => { if (!controller.signal.aborted) setUnread(0); });
     return () => controller.abort();
-  }, [active, enabled, authToken, revision, lastRealtimeEvent, activePanelId === 'notifications-jobs']);
+  }, [active, enabled, authToken, revision, activePanelId === 'notifications-jobs']);
 
   useEffect(() => {
     if (!enabled || !active || layout === 'apps' || !authToken) return;
@@ -57,7 +68,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
         if (!controller.signal.aborted) setResult({ sent, items: [], error: true });
       });
     return () => controller.abort();
-  }, [enabled, active, layout, sent, revision, authToken, lastRealtimeEvent, activePanelId === 'overview']);
+  }, [enabled, active, layout, sent, revision, authToken, activePanelId === 'overview']);
 
   useEffect(() => {
     if (!dock || !enabled) return;
@@ -72,7 +83,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
 
   function detail() {
     if (!dock) return;
-    const wide = dock.width >= 735;
+    const wide = split(dock);
     const panel = dock.getPanel('work-detail') || dock.addPanel({
       id: 'work-detail', title: 'Chi tiết', component: 'work-detail',
       position: { referencePanel: 'overview', direction: wide ? 'right' : 'within' },
@@ -85,18 +96,23 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
   function arrange(next: Layout, activate: boolean) {
     if (!dock) return;
     const overview = dock.getPanel('overview') || dock.addPanel({ id: 'overview', title: 'Tổng quan', component: 'overview' });
-    if (next === 'apps' || dock.width < 735) dock.getPanel('work-detail')?.api.close();
+    const existing = dock.getPanel('work-detail');
+    if (activate && existing && existing.group === overview.group && split(dock)) existing.api.close();
+    if (next === 'apps' || !split(dock)) dock.getPanel('work-detail')?.api.close();
     else detail();
-    if (next !== 'multi' || dock.width < 735) dock.getPanel('work-recent')?.api.close();
+    if (next !== 'multi' || !split(dock)) dock.getPanel('work-recent')?.api.close();
     else if (!dock.getPanel('work-recent')) dock.addPanel({
       id: 'work-recent', component: 'work-recent', title: 'Mở gần đây', initialHeight: 200,
       position: { referencePanel: overview, direction: 'below' }, inactive: true,
     });
-    if (activate) overview.api.setActive();
+    if (activate) {
+      if (dock.hasMaximizedGroup()) dock.exitMaximizedGroup();
+      overview.api.setActive();
+    }
   }
 
   useEffect(() => {
-    if (!dock) return;
+    if (!dock || !active) return;
     if (!enabled) {
       dock.getPanel("work-detail")?.api.close();
       dock.getPanel("work-recent")?.api.close();
@@ -104,16 +120,20 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
     }
     const sync = () => {
       if (!dock.width) return;
-      const wide = dock.width >= 735;
+      const wide = split(dock);
       if (wide === previous) return;
+      if (wide && previous === false) dock.getPanel('work-detail')?.api.close();
       previous = wide;
+      setNarrow(!wide);
       arrange(layout, false);
     };
     let previous: boolean | undefined;
     sync();
-    const sub = dock.onDidLayoutChange(sync);
-    return () => sub.dispose();
-  }, [dock, enabled, layout, reset]);
+    const workspace = document.getElementById('workbench-main');
+    const observer = new ResizeObserver(sync);
+    if (workspace) observer.observe(workspace);
+    return () => observer.disconnect();
+  }, [dock, enabled, active, layout, reset]);
 
   function choose(next: Layout) {
     setLayout(next);
@@ -134,15 +154,27 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
     if (kind === 'record') openDocument?.(app, name, record);
     else commands.execute(panelIdForDocType(app, name));
   }
+  const today = dayKey(new Date());
+  const rank = (item: WorkItem) => rowDay(item) === today ? 0 : rowDay(item) > today ? 1 : 2;
   const items = result?.sent === sent ? result.items : [];
   const appName = (item: WorkItem) => metadata.getApps().find(app => app.id === item.app)?.label || item.app;
   const rows = items.filter(item => (sent || item.status === (tab === 0 ? 'draft' : 'submitted'))
     && (!filter || filter === item.app)
-    && normalizeSearchText([item.body, item.doc_no, item.created_by, appName(item)].join(' ')).includes(normalizeSearchText(query)));
-  return { enabled, layout, choose, tab, setTab, query, setQuery, filter, setFilter, unread, recent, reopen,
+    && normalizeSearchText([item.body, metadata.getDocType(item.app, item.doctype)?.label, item.doc_no, item.created_by, appName(item)].join(' ')).includes(normalizeSearchText(query))).sort((a, b) => rank(a) - rank(b));
+  function backToList() {
+    dock?.getPanel('overview')?.api.setActive();
+    if (dock && !split(dock)) dock.getPanel('work-detail')?.api.close();
+  }
+  function toggleDetail() {
+    if (!dock) return;
+    const existing = dock.getPanel('work-detail');
+    if (existing?.api.isVisible) existing.api.close();
+    else detail();
+  }
+  return { enabled, active, layout, choose, backToList, toggleDetail, narrow, tab, setTab, query, setQuery, filter, setFilter, unread, recent, reopen,
     refresh: () => setRevision(v => v + 1), revision, create, rows, appName,
     loading: result?.sent !== sent, error: result?.error, current: rows.find(row => row.id === selected) || rows[0],
-    select: (id: string) => { setSelected(id); detail(); } };
+    select: (id: string) => { setSelected(id); if (dock?.hasMaximizedGroup()) dock.exitMaximizedGroup(); detail(); } };
 }
 
 const HomeContext = createContext<ReturnType<typeof useHome> | null>(null);
@@ -165,9 +197,11 @@ export function LayoutPicker() {
 }
 
 export function GroupTools({ api, group }: IDockviewHeaderActionsProps) {
-  const { refresh } = useWorkHome();
+  const { refresh, layout, toggleDetail, narrow } = useWorkHome();
   return <div className="wh-tools">
-    {group.activePanel?.id === 'overview' && <Button type="text" aria-label="Làm mới" onClick={refresh} icon={<IconRefresh />} />}
+    {group.activePanel?.id === 'overview' && layout !== 'apps' && !narrow &&
+      <Button type="text" aria-label="Ẩn hoặc hiện chi tiết" onClick={toggleDetail} icon={<IconLayout />} />}
+    {group.activePanel?.id === 'overview' && layout !== 'apps' && <Button type="text" aria-label="Làm mới" onClick={refresh} icon={<IconRefresh />} />}
     <Button type="text" aria-label="Phóng to hoặc khôi phục" icon={<IconFullscreen />}
       onClick={() => api.isMaximized() ? api.exitMaximized() : api.maximize()} />
   </div>;
@@ -222,7 +256,7 @@ function WorkList() {
   return <div className="wh-container"><section className="wh-work">
     <header><h1>Việc của tôi</h1><CreateMenu /></header>
     <div className="wh-tabs">
-      {tabs.map((label, i) => <Tooltip key={label} content={['Việc nhận trên phiếu nháp', 'Việc bạn đã giao', 'Việc nhận trên phiếu đã ghi sổ'][i]}>
+      {tabs.map((label, i) => <Tooltip key={label} content={['Việc nhận trên phiếu nháp', 'Việc bạn đã giao', 'Việc nhận trên phiếu đã duyệt'][i]}>
         <button type="button" aria-pressed={home.tab === i} onClick={() => home.setTab(i)}>
           {label}{i === 0 && home.tab === 0 && <b>{home.rows.length}</b>}
         </button>
@@ -250,7 +284,7 @@ function WorkList() {
             name.includes('parcel') ? IconLocation : name.includes('ledger') ? IconStorage : IconApps;
           return <button type="button" className="wh-row" key={row.id} aria-pressed={selected} onClick={() => home.select(row.id)}>
             <Icon className="wh-symbol" />
-            <span><strong>{row.body}</strong><small>{home.appName(row)}{row.doc_no && '   ·   ' + row.doc_no}</small></span>
+            <span><strong>{row.body || metadata.getDocType(row.app, row.doctype)?.label || row.doctype}</strong><small>{home.appName(row)}{row.doc_no && '   ·   ' + row.doc_no}</small></span>
             {selected && <Tag color={row.status === 'submitted' ? 'green' : 'orange'}>{workStatus(row)}</Tag>}
             <time title={row.due_date ? 'Hạn xử lý' : 'Ngày gửi'}>{rowDay(row).split('-').reverse().join('/')}</time><IconRight />
           </button>;
@@ -267,7 +301,11 @@ export function HomePanel() {
 }
 
 export function DetailPanel() {
-  const { current, enabled, revision } = useWorkHome();
-  return enabled && current ? <WorkDetails key={current.id + ':' + revision} item={current} /> :
-    <Empty description="Chọn một việc để xem chi tiết" />;
+  const { current, enabled, active, revision, narrow, backToList, loading } = useWorkHome();
+  if (!enabled || !active) return null;
+  return <div className="wh-inspector">
+    {narrow && <Button type="text" icon={<IconArrowLeft />} onClick={backToList}>Về danh sách</Button>}
+    {current ? <WorkDetails key={current.id + ':' + revision} item={current} /> :
+      <Empty description={loading ? 'Đang tải…' : 'Chọn một việc để xem chi tiết'} />}
+  </div>;
 }

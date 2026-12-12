@@ -83,6 +83,9 @@ async function installIdentityFixture(page, options = {}) {
   );
   // The launcher now loads tenant app links. Keep this protocol fixture fully isolated
   // from the live backend, which correctly rejects its unsigned synthetic token.
+  await page.route("**/api/work-queue**", route => json(route, []));
+  await page.route("**/api/notifications**", route => json(route, []));
+  await page.route("**/api/marketplace/service-apps", route => json(route, []));
   await page.route("**/api/member-content/**", (route) => json(route, []));
   await page.route("**/api/marketplace/service-apps", (route) => json(route, []));
   await page.route("**/api/auth/me", (route) => {
@@ -510,7 +513,7 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByRole("link", { name: "Mở không gian làm việc" }).click();
     await page.getByRole("button", { name: "Bố cục", exact: true }).click();
-    await page.locator(".arco-menu-item").getByText("Ứng dụng", { exact: true }).click();
+    await page.getByRole("menuitem", { name: "Ứng dụng", exact: true }).click();
     const home = page.locator(".wb-business-home");
     const filter = home.getByRole("searchbox");
     await filter.fill("de nghi");
@@ -656,4 +659,67 @@ test("configured Google entry preserves PKCE and uses only the configured provid
   expect(state.authorizations[0].idp_hint).toBe("google-upstream-id");
   expect(state.authorizations[0].code_challenge_method).toBe("S256");
   expect(new URL(state.authorizations[0].redirect_uri).pathname).toBe("/auth/callback");
+});
+
+test("My work opens the selected document, filters assignments and restores the personal layout", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await installIdentityFixture(page);
+  const doc = { app: "demo", name: "Claim", label: "Đề nghị thanh toán", fields: [], version: 1 };
+  const rows = ["Khảo sát", "Đo đạc", "Hoàn tất", "Đã giao"].map((body, i) => ({
+    id: "assignment" + i, document_id: "22222222-2222-4222-8222-22222222222" + i,
+    app: doc.app, doctype: doc.name, body, doc_no: "KS-0" + i,
+    status: i === 2 ? "submitted" : "draft", created_at: new Date().toISOString(),
+    created_by: i === 3 ? PRINCIPAL.user_id : "Sender", assignee_user_id: "User",
+  }));
+  const respond = json => route => route.fulfill({ json });
+  await page.route("**/api/apps", respond([{ id: "demo", label: "Demo", version: 1, dependencies: [], doctypes: [doc] }]));
+  await page.route("**/api/doctypes", respond([doc]));
+  for (const path of ["custom-doctypes", "permissions**", "docs/**/attachments"]) {
+    await page.route("**/api/" + path, respond([]));
+  }
+  await page.route("**/api/events", route => route.fulfill({ status: 204 }));
+  await page.route("**/api/work-queue?sent=false", respond(rows.slice(0, 3)));
+  await page.route("**/api/work-queue?sent=true", respond(rows.slice(3)));
+  for (const row of rows) {
+    await page.route("**/api/docs/demo/Claim/" + row.document_id, respond({
+      ...row, id: row.document_id, version: 1, data: { title: "Phiếu " + row.body, amount_vnd: "12450000" },
+    }));
+  }
+  await startLogin(page, "/app");
+  const button = name => page.getByRole("button", { name });
+  const layout = async name => {
+    await button("Bố cục").click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  await expect(page.locator(".wh-row")).toHaveCount(2);
+  await expect(page.locator(".wh-detail")).toContainText("12.450.000");
+  await button(/Đo đạc/).click();
+  await expect(page.locator(".wh-detail")).toContainText("Phiếu Đo đạc");
+  await button("Tìm việc").click();
+  await page.getByPlaceholder("Tìm việc, mã phiếu, người gửi…").fill("khao sat");
+  await expect(page.locator(".wh-row")).toHaveCount(1);
+  await expect(page.locator(".wh-detail")).toContainText("Phiếu Khảo sát");
+  await button("Tìm việc").click();
+  await button("Đã gửi").click();
+  await expect(page.locator(".wh-detail")).toContainText("Phiếu Đã giao");
+  await button("Đã hoàn thành").click();
+  await expect(page.locator(".wh-detail")).toContainText("Phiếu Hoàn tất");
+  await layout("Đa nhiệm");
+  await expect(page.locator(".wh-recents")).toBeVisible();
+  await layout("Ứng dụng");
+  await expect(page.locator(".wb-business-home")).toBeVisible();
+  await page.reload();
+  await expect(page.locator(".wb-business-home")).toBeVisible();
+  await layout("Việc của tôi");
+  await expect(page.locator(".wh-detail")).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 780 });
+  await expect(page.locator(".wh-detail")).toHaveCount(0);
+  await button(/Đo đạc/).click();
+  await expect(page.locator(".wh-detail")).toContainText("Phiếu Đo đạc");
+  await expect(button("Mở phiếu")).toBeVisible();
+  await button("Về danh sách").click();
+  await expect(page.locator(".wh-row")).toHaveCount(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(errors).toEqual([]);
 });
