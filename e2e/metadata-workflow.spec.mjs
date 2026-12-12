@@ -123,3 +123,47 @@ test('two workbenches send, return, resubmit, approve, cancel and amend the same
     expect(original.data.title).toBe('Mẫu A');
   } finally {await review.close()}
 });
+
+test('reviewed Frappe workflow requires a complete role map and enforces maker/checker separation',async({request})=>{
+  const {token,tenant}=isolatedQaAdmin('workflow-import');
+  test.skip(!token,'Requires a disposable dev API');
+  const headers=t=>({Authorization:'Bearer '+t});
+  const workflow={
+    document_type:'Equipment Loan',initial_state:'Draft',
+    role_map:{Requester:'editor',Manager:'approver'},
+    states:[{state:'Draft',doc_status:'0'},{state:'In Review',doc_status:0},{state:'Approved',doc_status:1}],
+    transitions:[
+      {state:'Draft',action:'Send',next_state:'In Review',allowed:'Requester',allow_self_approval:1},
+      {state:'In Review',action:'Approve',next_state:'Approved',allowed:'Manager',allow_self_approval:0}
+    ]
+  };
+  const convert=(mapping,apply=true)=>request.post('/api/import/frappe?apply='+apply,{
+    headers:headers(token),data:{name:'Equipment Loan',is_submittable:1,
+      fields:[{fieldtype:'Data',fieldname:'title',reqd:1}],openviet_workflow:mapping}
+  });
+  for(const invalid of [
+    {...workflow,role_map:{Requester:'editor'}},
+    {...workflow,states:[...workflow.states,{state:'Lost',doc_status:0}]},
+    {...workflow,transitions:workflow.transitions.map(t=>({...t,condition:'doc.qty > 0'}))},
+    {...workflow,states:workflow.states.map(s=>({...s,update_field:'amount'}))},
+    {...workflow,initial_state:'Missing'}
+  ]) expect((await convert(invalid)).status()).toBe(422);
+  const dry=await (await convert(workflow,false)).json();
+  expect(dry.dry_run_valid).toBe(true);
+  expect(dry.doctype.workflow.transitions[1]).toMatchObject({forbid_creator:true,allowed_roles:['approver']});
+  expect((await convert(workflow)).status()).toBe(201);
+  const maker=isolatedQaUser('maker',tenant,'editor').token;
+  const self=isolatedQaUser('maker',tenant,'approver').token;
+  const manager=isolatedQaUser('manager',tenant,'approver').token;
+  const path='/api/docs/custom/EquipmentLoan';
+  const draft=await request.post(path,{headers:headers(maker),data:{data:{title:'QA'}}});
+  expect(draft.status()).toBe(201);
+  const id=(await draft.json()).id;
+  const step=(who,action,expected_version)=>request.post(path+'/'+id+'/workflow',{
+    headers:headers(who),data:{action,expected_version}
+  });
+  expect((await step(maker,'send',1)).status()).toBe(200);
+  expect((await step(self,'approve',2)).status()).toBe(403);
+  const doc=await (await step(manager,'approve',2)).json();
+  expect(doc).toMatchObject({status:'submitted',workflow_state:'approved',version:3});
+});

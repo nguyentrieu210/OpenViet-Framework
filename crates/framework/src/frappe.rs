@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+#[path = "frappe_workflow.rs"]
+mod reviewed_workflow;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct FrappeDocTypeInput {
     #[serde(default)]
@@ -183,6 +186,7 @@ pub fn dry_run_frappe_import(
     }
 
     for key in input.unmapped.keys() {
+        if key == "openviet_workflow" { continue; }
         warnings.push(format!("DocType property '{key}' is not imported; review separately"));
     }
 
@@ -452,6 +456,22 @@ pub fn dry_run_frappe_import(
     if input.title_field.as_deref().is_some_and(|s| !s.trim().is_empty()) && title_field.is_none() {
         warnings.push("title_field was not migrated; choose a supported scalar field".into());
     }
+    let workflow = input.unmapped.get("openviet_workflow").and_then(|raw| {
+        if is_child {
+            conflicts.push("child workflows cannot be imported".into());
+            return None;
+        }
+        match reviewed_workflow::convert(raw, &input.name, is_submittable) {
+            Ok(spec) => {
+                warnings.push("review workflow role assignments, document permissions, edit rights and notifications separately".into());
+                Some(spec)
+            }
+            Err(message) => {
+                conflicts.push(message);
+                None
+            }
+        }
+    });
     let doctype = DocType {
         business_rules: vec![], is_single: frappe_bool(&input.issingle), unique_together: vec![], formulas: vec![],
         name: normalized_name,
@@ -471,7 +491,7 @@ pub fn dry_run_frappe_import(
         is_child,
         naming_series,
         title_field,
-        workflow: None,
+        workflow,
         fields: mapped_fields,
     };
 

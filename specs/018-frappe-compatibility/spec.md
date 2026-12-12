@@ -27,3 +27,9 @@ OpenViet-Framework provides explicit, deterministic, dry-run-first compatibility
 The importer converts reviewed DocType metadata into native OpenViet definitions. It does not execute Frappe Python applications, controllers, JavaScript customizations, Jinja templates or Bench migrations, and it does not import a Frappe database backup. Permissions, workflow behavior, server hooks, unsupported field properties, file contents and domain business rules require explicit migration design and tests. A structurally valid import report is not evidence of full application compatibility.
 
 The separate signed Marketplace distributes native AppManifest metadata and bounded WASM modules under operator publisher trust. It is not a Frappe app-package installer. See [capability map](../../docs/frappe-feature-matrix.md) and [release readiness](../../docs/release-readiness.md).
+
+## Reviewed workflow extension
+
+An optional OpenViet input property openviet_workflow contains a deliberately reviewed subset of a Frappe Workflow. The document_type must match the original DocType name. Provide initial_state, a role_map from each Frappe transition role to an existing OpenViet role name, states (state and doc_status 0, 1 or 2) and transitions (state, next_state, action, allowed and explicit allow_self_approval 0 or 1). See e2e/metadata-workflow.spec.mjs for the request and the two-user contract.
+
+The importer validates the graph, maps status to draft/submitted/cancelled and maps disallowed self approval to the native creator restriction. Unknown workflow attributes, nonempty conditions, state update expressions, missing role mappings and unreachable states block apply. No role, user assignment, DocPerm rule, per-state field edit policy or notification is created implicitly. Administrators must verify the role map, target directory and edit policies before activation. This extension is separate from the standard DocType export.
