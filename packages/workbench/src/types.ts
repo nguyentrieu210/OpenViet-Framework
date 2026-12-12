@@ -288,6 +288,21 @@ export interface RealtimeEvent {
 }
 
 export interface FrappeImportReport {
+  permission_plan?: {
+    role: string;
+    allow_read: boolean;
+    allow_create: boolean;
+    allow_update: boolean;
+    allow_submit: boolean;
+    allow_cancel: boolean;
+    owner_only: boolean;
+    hidden_fields: string[];
+    readonly_fields: string[];
+    print: boolean;
+    report: boolean;
+    export: boolean;
+    import: boolean;
+  }[];
   doctype: DocTypeMetadata;
   warnings: string[];
   conflicts: string[];
