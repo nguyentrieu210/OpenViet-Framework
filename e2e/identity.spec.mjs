@@ -919,3 +919,122 @@ test("Business workspaces share one shell and retain separate drafts during app 
   await expect(page.getByRole("dialog")).toHaveCount(1);
   expect(errors).toEqual([]);
 });
+
+test("AI connection and image review only send confirmed inputs and clear the key field", async ({ page }) => {
+  await installIdentityFixture(page);
+  const button = name => page.getByRole("button", { name, exact: true });
+  const state = { provider: "openai", model: "test-vision", vision: true, organization: true, personal: false, can_connect: true };
+  const calls = [];
+  const credential = "dummy-value-for-browser-test";
+  await page.route("**/api/ai/connection", route => {
+    const req = route.request();
+    if (req.method() === "PUT") {
+      expect(req.postDataJSON()).toEqual({ api_key: credential });
+      state.personal = true;
+    }
+    if (req.method() === "DELETE") state.personal = false;
+    return route.fulfill({ json: state });
+  });
+  await page.route("**/api/ai/check", route => {
+    expect(route.request().postDataJSON()).toEqual({ source: "personal" });
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route("**/api/ai/table", route => {
+    calls.push(route.request().postDataJSON());
+    return route.fulfill({ json: { answer: "Đã kiểm tra ảnh", proposal: [],
+      events: [{ tool: "images.validate", status: "completed", extra: credential }] } });
+  });
+  await startLogin(page, "/app");
+  await button("OpenViet AI").click();
+  await button("Kết nối AI").click();
+  const key = page.getByLabel("API key OpenAI cá nhân");
+  await expect(key).toHaveAttribute("type", "password");
+  await key.fill(credential);
+  await button("Kiểm tra và kết nối").click();
+  await expect(key).toHaveCount(0);
+  await page.locator(".ovf-ai-account").filter({ hasText: "Khóa cá nhân" }).getByText("Kiểm tra", { exact: true }).click();
+  await expect(page.getByText(/Kiểm tra thành công/)).toBeVisible();
+  await button("Kết nối AI").click();
+  const input = page.getByLabel("Nhập lệnh AI");
+  await input.fill("Mở kho tệp");
+  const png = await button("OpenViet AI").screenshot();
+  const photo = { name: "test.png", mimeType: "image/png", buffer: png };
+  const pick = page.getByLabel("Chọn ảnh", { exact: true });
+  await pick.setInputFiles([photo, photo]);
+  await button("Gỡ ảnh 2").click();
+  await button("Gỡ ảnh 1").click();
+  await expect(input).toHaveValue("Mở kho tệp");
+  expect(calls).toHaveLength(0);
+  await pick.setInputFiles(photo);
+  await page.getByLabel("Nguồn xử lý").selectOption("personal");
+  await page.getByLabel("Yêu cầu OpenAI").fill("Đọc ảnh");
+  await button("Xem dữ liệu gửi").click();
+  expect(calls).toHaveLength(0);
+  await button("Gửi OpenAI").click();
+  await expect(page.getByText("Đã kiểm tra ảnh")).toBeVisible();
+  expect(calls).toEqual([{ source: "personal", mode: "ask", prompt: "Đọc ảnh",
+    images: [{ mime: "image/png", data: png.toString("base64") }] }]);
+  await page.getByText(/Hoạt động ·/).click();
+  await expect(page.getByText(/Kiểm tra tệp ảnh/)).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(credential);
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(credential);
+  await button("Kết nối AI").click();
+  await button("Ngắt kết nối").click();
+  await expect(page.getByText("Đã ngắt kết nối cá nhân.")).toBeVisible();
+  await expect(key).toHaveValue("");
+});
+
+test("AI artifacts require confirmation, export only selected cells and revoke downloads", async ({ page }) => {
+  await installIdentityFixture(page);
+  const docs = [
+    { app: "erp_core", name: "ExpenseClaim", label: "Phiếu chi", version: 1, fields: [
+      { name: "title", label: "Tiêu đề", field_type: "text", in_list_view: true },
+      { name: "items", label: "Khoản chi", field_type: "table", child_doctype: "ExpenseItem" },
+    ] },
+    { app: "erp_core", name: "ExpenseItem", label: "Chi tiết", is_child: true, version: 1,
+      fields: [{ name: "description", label: "Nội dung", field_type: "text" }] },
+  ];
+  const respond = json => route => route.fulfill({ json });
+  await page.route("**/api/apps", respond([{ id: "erp_core", label: "OpenViet ERP", version: 1, dependencies: [], doctypes: docs }]));
+  await page.route("**/api/doctypes", respond(docs));
+  await page.route("**/api/doctypes/erp_core/ExpenseClaim", respond(docs[0]));
+  await page.route("**/api/docs/erp_core/ExpenseClaim**", respond({ total: 0, items: [], offset: 0, limit: 20 }));
+  await page.route("**/api/form-layouts/**", respond({ fields: {} }));
+  await page.route("**/api/saved-views**", respond([]));
+  await page.route("**/api/ai/connection", route => route.fulfill({ status: 404 }));
+  const calls = [];
+  await page.route("**/api/ai/artifacts", route => {
+    calls.push(route.request().postDataJSON());
+    return route.fulfill({ contentType: "text/csv; charset=utf-8", body: "Nội dung\nMục hai\n" });
+  });
+  const b = name => page.getByRole("button", { name, exact: true });
+  await startLogin(page, "/app");
+  await b("Mở OpenViet ERP").click();
+  await page.locator("#workbench-nav").getByRole("button", { name: "Phiếu chi" }).click();
+  await b("+ Tạo mới").first().click();
+  await page.getByText("Dán bảng từ Excel", {exact:true}).click();
+  await page.getByLabel("Dữ liệu bảng cần dán").fill("Mục một\nMục hai");
+  await b("Thêm các dòng đã dán").click();
+  await b("Trợ lý bảng").click();
+  await page.getByLabel("Từ dòng").fill("2");
+  const prompt = page.getByLabel("Lệnh trên vùng chọn");
+  for (const format of ["Excel", "Word", "PDF", "PowerPoint", "ZIP", "CSV"]) {
+    await prompt.fill("tạo file " + format);
+    await prompt.press("Enter");
+    await expect(b("Tạo " + format)).toBeVisible();
+    if (format !== "CSV") await b("Hủy").click();
+  }
+  expect(calls).toHaveLength(0);
+  await b("Tạo CSV").click();
+  const link = page.getByRole("link", {name: "Tải xuống", exact: true});
+  await expect(link).toHaveAttribute("download", "openviet.csv");
+  expect(calls).toEqual([{ format: "csv", app: "erp_core", doctype: "ExpenseClaim", table: "items",
+    column: "description", first_row: 2, cells: ["Mục hai"], column_label: "Nội dung" }]);
+  const url = await link.getAttribute("href");
+  const downloading = page.waitForEvent("download");
+  await link.click();
+  expect((await downloading).suggestedFilename()).toBe("openviet.csv");
+  await page.getByLabel("Từ dòng").fill("1");
+  await expect(link).toHaveCount(0);
+  expect(await page.evaluate(async blob => fetch(blob).then(() => true, () => false), url)).toBe(false);
+});

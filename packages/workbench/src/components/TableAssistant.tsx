@@ -6,6 +6,8 @@ import type { ChildRowValues } from './ChildTableEditor';
 import type { FieldMetadata } from '../types';
 import { normalizeSearchText } from '../registries';
 import { ConnectionBar, useAIConnection } from './AIConnection';
+import { ArtifactViewer, fileCommand, type Format } from './ArtifactViewer';
+import { IconDownload } from '@arco-design/web-react/icon';
 import { Images, useImages } from './AssistantImages';
 import { RemoteTable } from './RemoteTable';
 import { useWorkbench } from '../WorkbenchContext';
@@ -124,6 +126,7 @@ function TableTools({ document, table, highlight, columns, rows, label, change, 
   const { source } = useAIConnection();
   const images = useImages();
   const local = source === 'local';
+  const [format, selectFormat] = useState<Format>();
   const [name, choose] = useState(columns[0].name);
   const [start, from] = useState('1');
   const [end, to] = useState(String(Math.min(rows.length, 500)));
@@ -161,10 +164,13 @@ function TableTools({ document, table, highlight, columns, rows, label, change, 
   }
   function run(text: string) {
     type(text);
+    const file = fileCommand(text);
+    if (file && document) { selectFormat(file); setRequest(undefined); return; }
+    selectFormat(undefined);
     setRequest({ rows, op: interpret(text) });
   }
   const reset = () => setRequest(undefined);
-  useLayoutEffect(reset, [source]);
+  useLayoutEffect(() => { reset(); selectFormat(undefined); }, [source]);
   const result = React.useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (request) result.current?.scrollIntoView({ block: 'nearest' });
@@ -191,16 +197,20 @@ function TableTools({ document, table, highlight, columns, rows, label, change, 
         {valid ? <small className="ovf-ai-selected">Đã chọn {cells.length} ô · {field.label}</small>
           : <small role="alert">Chọn từ 1 đến 500 dòng liên tiếp trong bảng.</small>}
       </div>
+      {document && format && <ArtifactViewer format={format} choose={selectFormat} origin={document}
+        name={name} label={field?.label || name} table={table} first={first} cells={cells} rows={rows} />}
       <div className="ovf-ai-modes" role="group" aria-label="Chế độ trợ lý">
         {['Hỏi', 'Lập kế hoạch', 'Chỉnh sửa'].map(m =>
-          <button type="button" key={m} aria-pressed={m === mode} disabled={numeric && m !== 'Hỏi'}
-            onClick={() => { setMode(m); reset(); type(''); prompt.current?.focus(); }}>{m}</button>)}
+          <button type="button" key={m} aria-pressed={!format && m === mode} disabled={numeric && m !== 'Hỏi'}
+            onClick={() => { selectFormat(undefined); setMode(m); reset(); type(''); prompt.current?.focus(); }}>{m}</button>)}
+        {document && <button type="button" aria-pressed={!!format} onClick={() => { reset(); selectFormat(format ? undefined : 'xlsx'); }}><IconDownload /> Tạo tệp</button>}
       </div>
+      {!format && <>
       <small className="ovf-ai-help">{numeric ? 'Cột số chỉ hỗ trợ hỏi để giữ nguyên giá trị.' :
         mode === 'Hỏi' ? 'Kiểm tra vùng đã chọn mà không sửa dữ liệu.' :
         mode === 'Lập kế hoạch' ? 'Xem trước từng thay đổi trên các dòng đã chọn.' :
         'Chỉ cập nhật bản nháp sau khi bạn áp dụng.'}</small>
-      {!local && document && <RemoteTable
+      {!local && document && <RemoteTable onFile={selectFormat}
         key={JSON.stringify([source, document.documentId, name, mode, first, last])}
         images={images} table={{document, table, column: name, first, cells, rows,
           mode: numeric || mode === 'Hỏi' ? 'ask' : mode === 'Lập kế hoạch' ? 'plan' : 'edit',
@@ -225,10 +235,11 @@ function TableTools({ document, table, highlight, columns, rows, label, change, 
               : <Button long type="primary" onClick={apply}>Áp dụng vào bản nháp</Button>}
           </>}
         </>}</div>}
+      </>}
       {undo?.after === rows && <div className="ovf-ai-undo" role="status"><IconCheckCircle />Đã sửa trên phiếu, chưa lưu.
         <Button size="small" type="text" icon={<IconUndo />} onClick={() => { change(undo.before); setUndo(undefined); reset(); }}>Hoàn tác</Button></div>}
     </div>
-    {local && <form className="ovf-ai-compose" onSubmit={e => {
+    {local && !format && <form className="ovf-ai-compose" onSubmit={e => {
       e.preventDefault();
       e.stopPropagation();
       if (valid && input.trim()) run(input);
