@@ -2385,7 +2385,8 @@ impl DocumentStore for PgDocumentStore {
     async fn recent_assignments(
         &self,
         tenant_id: Uuid,
-        assignee_user_id: &str,
+        user_id: &str,
+        sent: bool,
         limit: u32,
     ) -> Result<Vec<crate::platform::PlatformRecord>> {
         let mut tx = self.scoped(tenant_id).await?;
@@ -2393,12 +2394,17 @@ impl DocumentStore for PgDocumentStore {
             "SELECT tenant_id, kind, key, scope, revision, payload, updated_by, updated_at
              FROM ovf.platform_record
              WHERE tenant_id = $1 AND kind = 'activity'
-               AND payload->>'kind' = 'assignment' AND payload->>'assignee_user_id' = $2
+               AND payload->>'kind' = 'assignment' AND payload->>($4::text) = $2
              ORDER BY updated_at DESC, key LIMIT $3",
         )
         .bind(tenant_id)
-        .bind(assignee_user_id)
+        .bind(user_id)
         .bind(i64::from(limit))
+        .bind(if sent {
+            "created_by"
+        } else {
+            "assignee_user_id"
+        })
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;

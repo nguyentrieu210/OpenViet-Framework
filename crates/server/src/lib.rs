@@ -1578,6 +1578,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
             "/api/form-layouts/{app}/{doctype}",
             get(form_layout::read).put(form_layout::save).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
+        .route("/api/work-queue", get(platform::work_queue))
         .route("/api/work-inbox", get(platform::work_inbox))
         .route(
             "/api/notifications",

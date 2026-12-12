@@ -509,6 +509,8 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
     await page.setViewportSize({ width: 360, height: 780 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByRole("link", { name: "Mở không gian làm việc" }).click();
+    await page.getByRole("button", { name: "Bố cục", exact: true }).click();
+    await page.locator(".arco-menu-item").getByText("Ứng dụng", { exact: true }).click();
     const home = page.locator(".wb-business-home");
     const filter = home.getByRole("searchbox");
     await filter.fill("de nghi");
@@ -648,7 +650,8 @@ test("configured Google entry preserves PKCE and uses only the configured provid
   const { state } = await installIdentityFixture(page, { googleProvider: "google-upstream-id" });
   await page.goto("/login");
   await page.getByRole("button", { name: "Tiếp tục với Google", exact: true }).click();
-  await expect(page).toHaveURL(/\/apps$/);
+  await expect(page).toHaveURL(/\/app$/);
+  await expect(page.getByRole("heading", { name: "Việc của tôi" })).toBeVisible();
   expect(state.authorizations).toHaveLength(1);
   expect(state.authorizations[0].idp_hint).toBe("google-upstream-id");
   expect(state.authorizations[0].code_challenge_method).toBe("S256");

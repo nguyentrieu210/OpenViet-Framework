@@ -4,7 +4,9 @@ use crate::auth::{Principal, Role};
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
 use crate::model::CreateNotificationInput;
-use crate::platform::{ActivityInput, DocumentActivity, DocumentTimelineEntry, PlatformRecord};
+use crate::platform::{
+    ActivityInput, DocumentActivity, DocumentTimelineEntry, PlatformRecord, WorkItem,
+};
 use chrono::Utc;
 use uuid::Uuid;
 
@@ -49,10 +51,20 @@ impl DocumentService {
     }
 
     pub async fn list_work_inbox(&self, actor: &Principal) -> Result<Vec<DocumentActivity>> {
+        Ok(self
+            .list_work_queue(actor, false)
+            .await?
+            .into_iter()
+            .map(|item| item.activity)
+            .collect())
+    }
+
+    // Never trust an assignment as a grant. Recheck the underlying document on every read.
+    pub async fn list_work_queue(&self, actor: &Principal, sent: bool) -> Result<Vec<WorkItem>> {
         let mut inbox = Vec::new();
         for record in self
             .store
-            .recent_assignments(actor.tenant_id(), actor.user_id(), 50)
+            .recent_assignments(actor.tenant_id(), actor.user_id(), sent, 50)
             .await?
         {
             let activity: DocumentActivity = serde_json::from_value(record.payload)
@@ -66,7 +78,17 @@ impl DocumentService {
                 )
                 .await
             {
-                Ok(_) => inbox.push(activity),
+                Ok(doc) => inbox.push(WorkItem {
+                    activity,
+                    doc_no: doc.doc_no,
+                    status: doc.status,
+                    workflow_state: doc.workflow_state,
+                    due_date: doc
+                        .data
+                        .get("due_date")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned),
+                }),
                 Err(
                     EngineError::Denied
                     | EngineError::NotFound

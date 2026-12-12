@@ -12,7 +12,7 @@ import { rememberInvitation } from './identity/organizations';
 import { normalizeSearchText } from './registries';
 import type { AppManifest, NotificationRecord } from './types';
 import './application.css';
-import { OrganizationSwitcher, OrganizationSetup, OrganizationDirectory, InvitationAcceptance, VerifiedIdentityDetails } from './OrganizationExperience';
+import { useOrganizations, OrganizationSwitcher, OrganizationSetup, OrganizationDirectory, InvitationAcceptance, VerifiedIdentityDetails } from './OrganizationExperience';
 import { WebsiteBuilder, PublicPage, PublicWebForm, ExternalApps, PortalDocuments, Marketplace, PublicBlog, PublicMarketplace } from './WebsiteExperience';
 import { useResource, type PublishedRoleWorkspace } from './websiteContent';
 
@@ -103,7 +103,7 @@ function PublicHeader({ brandName, pathname }: { brandName: string; pathname: st
 
 function Landing({ brandName }: { brandName: string }) {
   const { status } = useIdentity();
-  const next = status === 'authenticated' ? '/apps' : status === 'pending' ? '/setup' : '/login';
+  const next = status === 'authenticated' ? '/app' : status === 'pending' ? '/setup' : '/login';
   return <div className="ovf-entry-landing">
     <section className="ovf-entry-hero">
       <div className="ovf-entry-hero-copy">
@@ -199,7 +199,7 @@ function ServerSettings({ showError = false }: { showError?: boolean }) {
 function AuthPage({ pathname, search }: { pathname: string; search: string }) {
   const identity = useIdentity();
   const [email, setEmail] = useState('');
-  const returnTo = safeReturnTo(new URLSearchParams(search).get('next'));
+  const returnTo = safeReturnTo(new URLSearchParams(search).get('next') ?? '/app');
   const withNext = (path: string) => path + '?next=' + encodeURIComponent(returnTo);
   const provider = identity.config?.provider_name?.trim() || 'OpenViet ID';
   const ready = identity.config?.oidc_pkce_enabled === true;
@@ -551,6 +551,8 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const blogMatch = pathname.match(/^\/blog\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/([a-z0-9][a-z0-9_-]{0,79}))?$/i);
   const requestedWorkbench = pathname === '/app' || pathname === '/studio' || pathname === '/admin';
   const showWorkbench = requestedWorkbench && canAccessWorkbench && identity.status === 'authenticated' && (pathname === '/app' || isAdmin);
+  const { profile } = useOrganizations(showWorkbench);
+  const organization = profile?.organizations.find(org => org.tenant_id === identity.principal?.tenant_id);
   const principalKey = identity.status === 'authenticated' && identity.principal ? identity.principal.tenant_id + ':' + identity.principal.user_id : null;
   const [openedWorkbench, setOpenedWorkbench] = useState<string | null>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -571,7 +573,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
       navigate('/setup', { replace: true });
 
     } else if (pathname === '/login' && identity.status === 'authenticated') {
-      navigate(safeReturnTo(new URLSearchParams(search).get('next')), { replace: true });
+      navigate(safeReturnTo(new URLSearchParams(search).get('next') ?? '/app'), { replace: true });
     }
   }, [identity.status, pathname, privateRoute, returnTo, search, requestedWorkbench, canAccessWorkbench]);
 
@@ -626,6 +628,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   return <>
     {mountWorkbench && identity.principal && identity.config && identity.health && <div className="ovf-entry-workbench-host" hidden={!showWorkbench} inert={!showWorkbench}>
       <WorkbenchApp {...props} key={principalKey!} brandName={brandName}
+        organizationName={organization?.name} displayName={organization ? profile?.display_name || undefined : undefined}
         managedSession={{ token: identity.token, principal: identity.principal, config: identity.config, health: identity.health }}
         active={showWorkbench} entryMode={pathname === '/studio' || pathname === '/admin' ? 'studio' : pathname === '/app' ? 'business' : undefined}
         initialAppId={workbenchQuery?.get('app') || undefined}

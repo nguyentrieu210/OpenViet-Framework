@@ -324,6 +324,14 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         "/api/admin/ecosystem/sources/{source}/receipts".into(),
         json!({ "get": op("List opaque delivery receipts for a binding in the current administrator tenant", true, "200", "OK") }),
     );
+    let mut queue = op(
+        "List up to 50 recent assignments with current document state",
+        true,
+        "200",
+        "OK",
+    );
+    queue["parameters"] = json!([{"name":"sent","in":"query","description":"Show assignments created by the current user","schema":{"type":"boolean","default":false}}]);
+    paths.insert("/api/work-queue".into(), json!({"get": queue}));
     paths.insert(
         "/api/work-inbox".into(),
         json!({ "get": op("List recent assignments for the current user with live document authorization", true, "200", "OK") }),

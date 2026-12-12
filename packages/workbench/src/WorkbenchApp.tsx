@@ -29,7 +29,7 @@ import { DocTypeBuilderPanel } from "./components/DocTypeBuilderPanel";
 import { DocTypePanel } from "./components/DocTypePanel";
 import { NotificationsAndJobsPanel } from "./components/NotificationsAndJobsPanel";
 import { OutboxPanel } from "./components/OutboxPanel";
-import { OverviewPanel } from "./components/OverviewPanel";
+import { HomeProvider, HomePanel, DetailPanel, GroupTools, LayoutPicker, RecentWork } from "./components/WorkHome";
 import { PermissionsPanel } from "./components/PermissionsPanel";
 import { PlatformAdminPanel } from "./components/PlatformAdminPanel";
 import { PluginManagerPanel } from "./components/PluginManagerPanel";
@@ -89,6 +89,8 @@ export interface ManagedWorkbenchSession {
 
 export interface WorkbenchAppProps {
   brandName?: string;
+  organizationName?: string;
+  displayName?: string;
   brandSubtitle?: string;
   overviewTitle?: string;
   overviewSubtitle?: string;
@@ -105,6 +107,7 @@ export interface WorkbenchAppProps {
   active?: boolean;
 }
 
+const NO_EXTENSIONS: WorkbenchModuleExtension[] = [];
 const WORKSPACE_ID = "default";
 const SESSION_TOKEN_KEY = "ovf:session:token";
 
@@ -116,13 +119,20 @@ function readStoredToken(): string {
   }
 }
 
+function primaryGroup(dock: DockviewApi) {
+  return dock.getPanel("work-detail") && dock.getPanel("overview")
+    ? { referencePanel: "overview", direction: "within" as const } : undefined;
+}
+
 export function WorkbenchApp({
   brandName = "OpenVietFramework",
   brandSubtitle = "Universal Workbench",
   overviewTitle = "Không gian làm việc",
   overviewSubtitle = "Nền tảng ứng dụng điều khiển bằng metadata (Rust / Axum + Cedar + PostgreSQL RLS + React / Dockview). Mọi phân hệ, DocType, danh sách và biểu mẫu được nạp động từ máy chủ.",
   apiBaseUrl,
-  extensions = [],
+  extensions = NO_EXTENSIONS,
+  organizationName,
+  displayName,
   managedSession,
   onOpenApps,
   onOpenAccount,
@@ -135,7 +145,8 @@ export function WorkbenchApp({
   installApiBaseUrlInterceptor(apiBaseUrl);
 
   const dockRef = useRef<DockviewApi | null>(null);
-  const [dockReady, setDockReady] = useState(false);
+  const [dockReady, setDockReady] = useState<DockviewApi | null>(null);
+  const [layoutRevision, setLayoutRevision] = useState(0);
   const isManaged = Boolean(managedSession);
   const [baseApps, setBaseApps] = useState<AppManifest[]>([]);
   const [baseDoctypes, setBaseDoctypes] = useState<RegisteredDocType[]>([]);
@@ -198,6 +209,7 @@ export function WorkbenchApp({
   );
   const mode: WorkbenchMode =
     preferences.mode === "studio" && canUseStudio ? "studio" : "business";
+  const home = isManaged && mode === "business";
   const setMode = useCallback(
     (next: WorkbenchMode) =>
       setPreferences((prev) => ({ ...prev, mode: next })),
@@ -247,6 +259,8 @@ export function WorkbenchApp({
   const knownComponents = useMemo(() => {
     const ids = new Set([
       "overview",
+      "work-detail",
+      "work-recent",
       "doctype",
       "outbox",
       "doctype-builder",
@@ -270,7 +284,9 @@ export function WorkbenchApp({
       string,
       React.FunctionComponent<IDockviewPanelProps<any>>
     > = {
-      overview: OverviewPanel,
+      overview: HomePanel,
+      "work-detail": DetailPanel,
+      "work-recent": RecentWork,
       doctype: DocTypePanel,
       outbox: OutboxPanel,
       "doctype-builder": DocTypeBuilderPanel,
@@ -478,7 +494,7 @@ export function WorkbenchApp({
       if (existing) {
         existing.api.setActive();
       } else {
-        dock.addPanel({ id, title, component });
+        dock.addPanel({ id, title, component, position: primaryGroup(dock) });
       }
       setActivePanelId(id);
       setMobileNavOpen(false);
@@ -553,7 +569,7 @@ export function WorkbenchApp({
       dock.addPanel({
         id,
         title: doc.label,
-        component: "doctype",
+        component: "doctype", position: primaryGroup(dock),
         params: { app: doc.app, name: doc.name },
       });
     }
@@ -566,6 +582,7 @@ export function WorkbenchApp({
     const dock = dockRef.current;
     if (!dock) return;
     dock.clear();
+    setLayoutRevision(value => value + 1);
     dock.addPanel({
       id: "overview",
       title: "Tổng quan",
@@ -692,7 +709,7 @@ export function WorkbenchApp({
         dock.addPanel({
           id,
           title: doc.label,
-          component: "doctype",
+          component: "doctype", position: primaryGroup(dock),
           params: { app, name, recordId },
         });
       setActivePanelId(id);
@@ -993,7 +1010,7 @@ export function WorkbenchApp({
     (event: DockviewReadyEvent) => {
       const dock = event.api;
       dockRef.current = dock;
-      setDockReady(true);
+      setDockReady(dock);
 
       let restored = false;
       const saved = loadPersistedLayout(
@@ -1142,8 +1159,10 @@ export function WorkbenchApp({
 
   return (
     <WorkbenchContext.Provider value={contextValue}>
+      <HomeProvider enabled={home} active={active} user={layoutUserId} dock={dockReady} reset={layoutRevision}>
       <div
         className="shell ovf-workbench"
+        data-home={home || undefined}
         data-theme={preferences.theme}
         data-mode={mode}
       >
@@ -1153,6 +1172,9 @@ export function WorkbenchApp({
 
         <WorkbenchHeader
           brandName={brandName}
+          organizationName={organizationName}
+          displayName={displayName || principal?.user_id}
+          onNotifications={() => commands.execute("workbench:notifications-jobs")}
           brandSubtitle={brandSubtitle}
           mode={mode}
           preferences={preferences}
@@ -1199,6 +1221,7 @@ export function WorkbenchApp({
               theme={preferences.theme === "dark" ? themeDark : themeLight}
               components={panelComponents}
               defaultTabComponent={WorkbenchTab}
+              rightHeaderActionsComponent={home ? GroupTools : undefined}
               keyboardNavigation
               getTabContextMenuItems={() => [
                 "maximize",
@@ -1228,11 +1251,11 @@ export function WorkbenchApp({
                 : health?.status === "ok"
                   ? "Đã kết nối"
                   : "Chưa sẵn sàng"}
-            <span className="wb-status-separator" />
+            {!home && <><span className="wb-status-separator" />
             {apps.length} ứng dụng ·{" "}
-            {doctypes.filter((doc) => !doc.is_child).length} danh mục
+            {doctypes.filter((doc) => !doc.is_child).length} danh mục</>}
           </span>
-          <span className="wb-status-detail">
+          {home ? <LayoutPicker /> : <span className="wb-status-detail">
             {mode === "studio" && health
               ? "Engine: " + health.storage_backend + " · "
               : ""}
@@ -1241,7 +1264,7 @@ export function WorkbenchApp({
               : principal
                 ? "Đã đăng nhập"
                 : "Chưa đăng nhập"}
-          </span>
+          </span>}
         </footer>
 
         <CommandPalette
@@ -1279,6 +1302,7 @@ export function WorkbenchApp({
           />
         )}
       </div>
+      </HomeProvider>
     </WorkbenchContext.Provider>
   );
 }

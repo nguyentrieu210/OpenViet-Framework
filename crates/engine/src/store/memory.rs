@@ -2162,7 +2162,8 @@ impl DocumentStore for MemoryDocumentStore {
     async fn recent_assignments(
         &self,
         tenant_id: Uuid,
-        assignee_user_id: &str,
+        user_id: &str,
+        sent: bool,
         limit: u32,
     ) -> Result<Vec<crate::platform::PlatformRecord>> {
         let guard = self.state.read().await;
@@ -2173,7 +2174,13 @@ impl DocumentStore for MemoryDocumentStore {
                 record.tenant_id == tenant_id
                     && record.kind == "activity"
                     && record.payload["kind"].as_str() == Some("assignment")
-                    && record.payload["assignee_user_id"].as_str() == Some(assignee_user_id)
+                    && record.payload[if sent {
+                        "created_by"
+                    } else {
+                        "assignee_user_id"
+                    }]
+                    .as_str()
+                        == Some(user_id)
             })
             .cloned()
             .collect();

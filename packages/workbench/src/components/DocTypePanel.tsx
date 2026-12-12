@@ -51,6 +51,7 @@ export interface DocTypePanelParams {
   app: string;
   name: string;
   recordId?: string;
+  newRecord?: boolean;
 }
 
 export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
@@ -79,7 +80,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   const [loadError, setLoadError] = useState("");
 
   const [activeTab, setActiveTab] = useState<string>(
-    recordId ? "form" : canUseDocs ? "list" : "form",
+    recordId || props.params.newRecord ? "form" : canUseDocs ? "list" : "form",
   );
   useEffect(() => {
     if (!studioMode && activeTab === "schema")
