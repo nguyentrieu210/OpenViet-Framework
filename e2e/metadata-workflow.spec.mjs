@@ -25,6 +25,7 @@ test('Frappe preview preserves the catalog and conflicts block application',asyn
   const apply=path+'?apply=true';
   expect((await request.post(apply,{headers:{Authorization:'Bearer '+viewer.token},data})).status()).toBe(403);
   for (const bad of [
+    {fieldtype:'Data',permlevel:1}, {fieldtype:'Data',mask:1},
     {fieldtype:'Float',precision:19}, {fieldtype:'Password'}, {fieldtype:'Link',options:'Unknown Target'},
     {fieldtype:'Table',options:'Unknown Child'}, {fieldtype:'Unknown',reqd:1}
   ]) {

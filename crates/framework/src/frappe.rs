@@ -251,6 +251,20 @@ pub fn dry_run_frappe_import(
             }
             warnings.push(format!("field '{}': property '{key}' is not imported; review separately", raw_field.fieldname));
         }
+        // A protected field must not become an ordinary field during conversion.
+        // Exclude it even from the proposed schema (a default could be sensitive).
+        let protected = ["permlevel", "mask"].iter().any(|key| {
+            raw_field.unmapped.get(*key).is_some_and(|v| match v {
+                Value::Null | Value::Bool(false) => false,
+                Value::Number(n) => n.as_u64() != Some(0),
+                Value::String(s) => !matches!(s.trim(), "" | "0" | "false"),
+                _ => true,
+            })
+        });
+        if protected {
+            conflicts.push(format!("field '{}': map permlevel or mask to a reviewed native field policy first", raw_field.fieldname));
+            continue;
+        }
         match raw_field.fieldtype.trim() {
             "Section Break" => {
                 current_section = raw_field
@@ -401,8 +415,8 @@ pub fn dry_run_frappe_import(
 
         let mut unique = frappe_bool(&raw_field.unique);
         if unique && (is_child || !field_type.supports_unique()) {
-            warnings.push(format!(
-                "unique flag dropped on field '{field_name}' (unsupported for {field_type:?} or child table)"
+            conflicts.push(format!(
+                "cannot preserve unique constraint on field '{field_name}' (unsupported for {field_type:?} or child table)"
             ));
             unique = false;
         }
@@ -545,6 +559,24 @@ mod tests {
             assert!(notes.contains(key));
         }
         assert!(!notes.contains("secret-"));
+    }
+
+    #[test]
+    fn protected_fields_and_unrepresentable_uniqueness_block_apply() {
+        let input = serde_json::from_value(json!({
+            "name":"Personal", "istable":1,
+            "fields":[
+                {"fieldname":"name_text","fieldtype":"Data","permlevel":"0","mask":false},
+                {"fieldname":"id_number","fieldtype":"Data","mask":1,"default":"secret-value"},
+                {"fieldname":"salary","fieldtype":"Currency","permlevel":"1"},
+                {"fieldname":"code","fieldtype":"Data","unique":1}
+            ]
+        })).unwrap();
+        let report = dry_run_frappe_import(&sample_registry(), &[], &input);
+        assert!(!report.dry_run_valid);
+        assert_eq!(report.conflicts.len(), 3);
+        assert_eq!(report.doctype.fields.len(), 2);
+        assert!(!serde_json::to_string(&report).unwrap().contains("secret-value"));
     }
 
     #[test]

@@ -11,6 +11,7 @@ OpenViet-Framework provides explicit, deterministic, dry-run-first compatibility
   - Data, Small Text, Read Only, Code, Barcode and Rating map to text. Phone, Email, Color and JSON map to their typed native counterparts.
   - Text and Long Text map to textarea. Markdown Editor maps to rich_text. Text Editor, HTML Editor and HTML map to rich_text with a warning requiring explicit HTML-to-Markdown/plain-text conversion.
   - Attach and Attach Image map to attach/image with a warning: migrate bytes and replace Frappe URLs with authorized tenant attachment UUIDs.
+  - A field with a nonzero permlevel, enabled mask, or malformed protection flags blocks import and is excluded from preview metadata. Native role and field policies require separate review. Unsupported unique constraints also block apply.
   - Password is a blocking conflict; it is never converted to plaintext.
   - Int maps to integer. Currency, Float and Percent map to exact decimal with the explicit integer precision (0–18), accepting JSON numbers and integer strings. Missing or blank precision defaults to scale 2 with a warning. Invalid or excessive precision blocks application. Review source units and rounding. Check maps to boolean.
   - Date maps to date, Datetime to timezone-qualified datetime with a data-conversion warning, and Time to time.
