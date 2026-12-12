@@ -17,7 +17,7 @@ OpenViet-Framework provides explicit, deterministic, dry-run-first compatibility
   - Select splits newline-delimited options into deduplicated values.
   - Link and Table resolve normalized target DocTypes and report missing targets as conflicts.
   - Section Break becomes a section hint; Column Break and Tab Break are layout-only skips.
-  - Unsupported field kinds are reported as warnings and skipped; the dry-run report must be reviewed. No unsupported runtime behavior is silently assumed.
+  - Unmapped property names are reported without values. Colliding normalized field names and unsupported fields carrying required or unique constraints block apply. Other unsupported field kinds are reported as warnings and skipped; the dry-run report must be reviewed. No unsupported runtime behavior is silently assumed.
 - **Dry-run by default**: `POST /api/import/frappe` defaults to `apply=false`, returning a `FrappeImportReport` (`doctype`, `warnings`, `conflicts`, `dry_run_valid`) with zero side effects.
 - **Authorized apply**: `POST /api/import/frappe?apply=true` requires an authenticated `Admin` (`Cedar Action::ManageSchema`), rejects any report with conflicts (`422 Unprocessable Entity`), and registers the normalized DocType inside the caller's tenant-scoped `ovf.custom_doctype` (`FORCE ROW LEVEL SECURITY`).
 

@@ -23,6 +23,8 @@ pub struct FrappeDocTypeInput {
     pub title_field: Option<String>,
     #[serde(default)]
     pub fields: Vec<FrappeFieldInput>,
+    #[serde(flatten)]
+    pub unmapped: std::collections::BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -43,6 +45,8 @@ pub struct FrappeFieldInput {
     pub options: Option<String>,
     #[serde(default)]
     pub default: Option<Value>,
+    #[serde(flatten)]
+    pub unmapped: std::collections::BTreeMap<String, Value>,
     #[serde(default)]
     pub description: Option<String>,
 }
@@ -178,6 +182,10 @@ pub fn dry_run_frappe_import(
         }
     }
 
+    for key in input.unmapped.keys() {
+        warnings.push(format!("DocType property '{key}' is not imported; review separately"));
+    }
+
     let orig_name = input.name.trim();
     let normalized_name = normalize_doctype_name(orig_name);
     if normalized_name != orig_name {
@@ -233,6 +241,9 @@ pub fn dry_run_frappe_import(
     let mut mapped_fields = Vec::new();
 
     for raw_field in &input.fields {
+        for key in raw_field.unmapped.keys() {
+            warnings.push(format!("field '{}': property '{key}' is not imported; review separately", raw_field.fieldname));
+        }
         match raw_field.fieldtype.trim() {
             "Section Break" => {
                 current_section = raw_field
@@ -257,7 +268,7 @@ pub fn dry_run_frappe_import(
             ));
         }
         if !seen_fields.insert(field_name.clone()) {
-            warnings.push(format!("duplicate field '{field_name}' skipped"));
+            conflicts.push(format!("duplicate field '{field_name}' after normalization; rename the source field"));
             continue;
         }
 
@@ -300,6 +311,7 @@ pub fn dry_run_frappe_import(
             "Text" | "Long Text" => FieldType::Textarea,
             "Int" => FieldType::Integer,
             "Currency" | "Float" | "Percent" => {
+                warnings.push(format!("field '{field_name}': exact decimal scale 2; verify source precision, units and rounding"));
                 scale = Some(2);
                 FieldType::Decimal
             }
@@ -359,6 +371,9 @@ pub fn dry_run_frappe_import(
                 FieldType::Table
             }
             other => {
+                if frappe_bool(&raw_field.reqd) || frappe_bool(&raw_field.unique) {
+                    conflicts.push(format!("field '{field_name}': cannot preserve required or unique constraint on unsupported type '{other}'"));
+                }
                 warnings.push(format!(
                     "unsupported Frappe fieldtype '{other}' on field '{field_name}' skipped"
                 ));
@@ -420,6 +435,9 @@ pub fn dry_run_frappe_import(
                 .any(|f| f.name == *tf && f.field_type != FieldType::Table)
         });
 
+    if input.title_field.as_deref().is_some_and(|s| !s.trim().is_empty()) && title_field.is_none() {
+        warnings.push("title_field was not migrated; choose a supported scalar field".into());
+    }
     let doctype = DocType {
         business_rules: vec![], is_single: frappe_bool(&input.issingle), unique_together: vec![], formulas: vec![],
         name: normalized_name,
@@ -472,6 +490,27 @@ mod tests {
             serde_json::from_str(include_str!("../../../examples/demo-app/app.json")).unwrap();
         reg.register(demo).unwrap();
         reg
+    }
+
+    #[test]
+    fn rejects_lossy_constraints_and_reports_properties_without_their_values() {
+        let input = serde_json::from_value(json!({
+            "name":"Inspection", "permissions":[{"role":"secret-role"}],
+            "fields":[
+                {"fieldname":"total","fieldtype":"Currency","precision":"5","depends_on":"secret-code"},
+                {"fieldname":"extra","fieldtype":"Unmapped","reqd":1},
+                {"fieldname":"total","fieldtype":"Data"}
+            ]
+        })).unwrap();
+        let report = dry_run_frappe_import(&sample_registry(), &[], &input);
+        assert!(!report.dry_run_valid);
+        assert!(report.conflicts.iter().any(|c| c.contains("duplicate field")));
+        assert!(report.conflicts.iter().any(|c| c.contains("constraint")));
+        let notes = report.warnings.join(" ");
+        for key in ["permissions", "precision", "depends_on", "scale 2", "Unmapped"] {
+            assert!(notes.contains(key));
+        }
+        assert!(!notes.contains("secret-"));
     }
 
     #[test]
