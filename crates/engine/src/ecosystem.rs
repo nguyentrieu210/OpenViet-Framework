@@ -134,6 +134,26 @@ pub fn destination_digest(url: &str) -> String {
     format!("{:x}", Sha256::digest(url.as_bytes()))
 }
 
+#[derive(Deserialize)]
+struct DeliveryAck {
+    event_id: Uuid,
+}
+
+async fn confirms_delivery(mut response: reqwest::Response, event_id: Uuid) -> bool {
+    const MAX_ACK_BYTES: usize = 8 * 1024;
+    if response.content_length().is_some_and(|length| length > MAX_ACK_BYTES as u64) {
+        return false;
+    }
+    let mut body = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(bytes)) if bytes.len() <= MAX_ACK_BYTES - body.len() => body.extend_from_slice(&bytes),
+            Ok(None) => break,
+            _ => return false,
+        }
+    }
+    serde_json::from_slice::<DeliveryAck>(&body).is_ok_and(|ack| ack.event_id == event_id)
+}
 pub struct EcosystemHttpSender(reqwest::Client);
 
 impl EcosystemHttpSender {
@@ -186,12 +206,15 @@ impl EcosystemHttpSender {
             .send()
             .await;
         let (status, error_code, retryable, retry_after) = match response {
-            Ok(response) if response.status().is_success() => return DeliveryResult {
-                status: "delivered",
-                http_status: Some(i32::from(response.status().as_u16())),
-                error_code: None,
-                retry_seconds: 0,
-            },
+            Ok(response) if response.status().is_success() => {
+                let code = Some(i32::from(response.status().as_u16()));
+                if confirms_delivery(response, event.id).await {
+                    return DeliveryResult {
+                        status: "delivered", http_status: code, error_code: None, retry_seconds: 0,
+                    };
+                }
+                (code, "receiver_ack_invalid", false, 0)
+            }
             Ok(response) => {
                 let code = response.status().as_u16();
                 let retryable = response.status().is_server_error()

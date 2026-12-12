@@ -46,6 +46,7 @@ const event = (kind, resourceId, revision) => ({
 const completed = event('survey_completed', assignmentId, 2);
 const assigned = event('survey_assigned', assignmentId, 1);
 const conflict = event('survey_completed', failedAssignmentId, 1);
+const invalidAck = event('survey_completed', randomUUID(), 1);
 const attempts = new Map();
 const sinkErrors = [];
 let repaired = false;
@@ -64,10 +65,13 @@ const sink = createServer(async (request, response) => {
     assert(actual.length === expected.length && timingSafeEqual(actual, expected));
     const received = JSON.parse(body);
     assert.equal(request.headers['x-ovf-delivery'], received.id);
-    assert.deepEqual({ ...received, occurred_at: new Date(received.occurred_at).toISOString() }, received.id === conflict.id ? conflict : completed);
+    assert.deepEqual({ ...received, occurred_at: new Date(received.occurred_at).toISOString() }, [completed, conflict, invalidAck].find(item => item.id === received.id));
     const count = (attempts.get(received.id) || 0) + 1;
     attempts.set(received.id, count);
     if (received.id === conflict.id && !repaired) return response.writeHead(409).end();
+    if (received.id === invalidAck.id) {
+      return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ event_id: randomUUID() }));
+    }
     if (received.id === completed.id && count === 1) return response.writeHead(503).end();
     response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ event_id: received.id }));
   } catch (error) {
@@ -186,6 +190,10 @@ try {
   await call('POST', prefix + '/deliveries/' + conflict.id + '/retry', 202, bearer(admin));
   await deliveryIn(conflict.id, 'delivered');
   assert.equal(attempts.get(conflict.id), 2);
+  await intake(invalidAck, 201);
+  const unconfirmed = await deliveryIn(invalidAck.id, 'failed');
+  assert.equal(unconfirmed.http_status, 200);
+  assert.equal(unconfirmed.error_code, 'receiver_ack_invalid');
 
   await call('PUT', link, 200, bearer(admin), { assignee_user_id: null, expected_revision: 1 });
   assert.deepEqual(await inbox(assignee), []);
