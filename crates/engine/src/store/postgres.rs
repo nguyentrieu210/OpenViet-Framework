@@ -1,3 +1,4 @@
+use crate::ecosystem::{DeliveryClaim, DeliveryDestination, DeliveryResult, DeliveryStatus, WorkspaceEventRow, WorkspaceLink, WorkspaceLinkInput};
 #[path = "postgres_archives.rs"]
 mod archives;
 #[path = "data_postgres.rs"]
@@ -2502,6 +2503,232 @@ impl DocumentStore for PgDocumentStore {
         tx.commit().await?;
         Ok(saved)
     }
+
+    async fn create_forwarded_ecosystem_receipt(
+        &self,
+        record: crate::platform::PlatformRecord,
+        destination: &DeliveryDestination,
+        event_id: Uuid,
+    ) -> Result<()> {
+        let mut tx = self.scoped(record.tenant_id).await?;
+        let inserted = sqlx::query(
+            "INSERT INTO ovf.platform_record (tenant_id,kind,key,scope,revision,payload,updated_by)
+             VALUES ($1,'ecosystem_event',$2,$3,1,$4,$5) ON CONFLICT DO NOTHING",
+        )
+        .bind(record.tenant_id).bind(record.key).bind(record.scope)
+        .bind(record.payload).bind(record.updated_by)
+        .execute(&mut *tx).await?;
+        if inserted.rows_affected() == 0 {
+            return Err(EngineError::Conflict("ecosystem event already recorded".into()));
+        }
+        sqlx::query(
+            "INSERT INTO ovf.ecosystem_delivery (tenant_id,binding,source_tenant_id,event_id,destination_digest)
+             VALUES ($1,$2,$3,$4,$5)",
+        )
+        .bind(destination.tenant_id).bind(&destination.binding).bind(destination.source_tenant_id)
+        .bind(event_id).bind(&destination.digest).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn claim_ecosystem_delivery(
+        &self,
+        destination: &DeliveryDestination,
+    ) -> Result<Option<DeliveryClaim>> {
+        let mut tx = self.scoped(destination.tenant_id).await?;
+        let claim = sqlx::query_as::<_, DeliveryClaim>(
+            "WITH due AS (
+               SELECT d.event_id, p.payload
+               FROM ovf.ecosystem_delivery d JOIN ovf.platform_record p
+                 ON p.tenant_id=d.tenant_id AND p.kind='ecosystem_event'
+                 AND p.key=d.binding || ':' || d.event_id::text
+               WHERE d.tenant_id=$1 AND d.binding=$2 AND d.source_tenant_id=$3 AND d.destination_digest=$4
+                 AND ((d.status='pending' AND d.next_attempt_at<=now())
+                   OR (d.status='sending' AND d.lease_until<=now()))
+               ORDER BY d.next_attempt_at,d.event_id LIMIT 1 FOR UPDATE OF d SKIP LOCKED
+             ) UPDATE ovf.ecosystem_delivery d
+               SET status='sending', attempts=d.attempts+1, lease_token=$5,
+                   lease_until=now()+interval '30 seconds',updated_at=now()
+               FROM due WHERE d.tenant_id=$1 AND d.binding=$2 AND d.event_id=due.event_id
+               RETURNING d.event_id,d.attempts,d.lease_token,due.payload",
+        )
+        .bind(destination.tenant_id).bind(&destination.binding).bind(destination.source_tenant_id)
+        .bind(&destination.digest).bind(Uuid::new_v4()).fetch_optional(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(claim)
+    }
+
+    async fn finish_ecosystem_delivery(
+        &self,
+        tenant: Uuid,
+        binding: &str,
+        claim: &DeliveryClaim,
+        result: DeliveryResult,
+    ) -> Result<()> {
+        let mut tx = self.scoped(tenant).await?;
+        sqlx::query(
+            "UPDATE ovf.ecosystem_delivery SET status=$5,http_status=$6,error_code=$7,
+               next_attempt_at=now()+($8::bigint * interval '1 second'),updated_at=now(),
+               lease_token=NULL,lease_until=NULL
+             WHERE tenant_id=$1 AND binding=$2 AND event_id=$3 AND lease_token=$4 AND status='sending'",
+        )
+        .bind(tenant).bind(binding).bind(claim.event_id).bind(claim.lease_token)
+        .bind(result.status).bind(result.http_status).bind(result.error_code)
+        .bind(result.retry_seconds).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn ecosystem_deliveries(
+        &self,
+        tenant: Uuid,
+        binding: &str,
+        source_tenant: Uuid,
+        limit: u32,
+    ) -> Result<Vec<DeliveryStatus>> {
+        let mut tx = self.scoped(tenant).await?;
+        let rows = sqlx::query_as::<_, DeliveryStatus>(
+            "SELECT event_id,status,attempts,http_status,error_code,next_attempt_at,updated_at
+             FROM ovf.ecosystem_delivery WHERE tenant_id=$1 AND binding=$2 AND source_tenant_id=$3
+             ORDER BY updated_at DESC,event_id LIMIT $4",
+        ).bind(tenant).bind(binding).bind(source_tenant).bind(i64::from(limit))
+         .fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    async fn retry_ecosystem_delivery(
+        &self,
+        destination: &DeliveryDestination,
+        event_id: Uuid,
+        actor: &str,
+    ) -> Result<bool> {
+        let mut tx = self.scoped(destination.tenant_id).await?;
+        let result = sqlx::query(
+            "UPDATE ovf.ecosystem_delivery SET status='pending',attempts=0,next_attempt_at=now(),
+               updated_at=now() WHERE tenant_id=$1 AND binding=$2 AND source_tenant_id=$3
+               AND destination_digest=$4 AND event_id=$5 AND status='failed'",
+        ).bind(destination.tenant_id).bind(&destination.binding).bind(destination.source_tenant_id)
+         .bind(&destination.digest).bind(event_id).execute(&mut *tx).await?;
+        if result.rows_affected() == 1 {
+            sqlx::query(
+                "INSERT INTO ovf.platform_record (tenant_id,kind,key,scope,revision,payload,updated_by)
+                 VALUES ($1,'security_audit',$2,'ecosystem_delivery_retry',1,$3,$4)",
+            ).bind(destination.tenant_id).bind(Uuid::new_v4().to_string())
+             .bind(json!({"binding":destination.binding,"event_id":event_id}))
+             .bind(actor).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    async fn save_ecosystem_workspace_link(
+        &self,
+        tenant: Uuid,
+        binding: &str,
+        source_tenant: Uuid,
+        resource_id: Uuid,
+        actor: &str,
+        input: WorkspaceLinkInput,
+    ) -> Result<WorkspaceLink> {
+        let mut tx = self.scoped(tenant).await?;
+        organizations::lock_tenant(&mut tx, tenant).await?;
+        let known: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM ovf.tenant_user WHERE tenant_id=$1 AND user_id=$2)",
+        ).bind(tenant).bind(actor).fetch_one(&mut *tx).await?;
+        if known && !organizations::directory_admin(&mut tx, tenant, actor).await? {
+            return Err(EngineError::Denied);
+        }
+        if let Some(assignee) = input.assignee_user_id.as_deref() {
+            let eligible: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM ovf.tenant_user u WHERE u.tenant_id=$1 AND u.user_id=$2
+                  AND u.status='active' AND u.user_type='system'
+                  AND NOT EXISTS(SELECT 1 FROM ovf.identity_membership m
+                    WHERE m.tenant_id=u.tenant_id AND m.user_id=u.user_id AND m.status<>'active'))",
+            ).bind(tenant).bind(assignee).fetch_one(&mut *tx).await?;
+            if !eligible {
+                return Err(EngineError::NotFound);
+            }
+        }
+
+        let link = sqlx::query_as::<_, WorkspaceLink>(
+            "INSERT INTO ovf.ecosystem_workspace (tenant_id,binding,source_tenant_id,resource_id,assignee_user_id,updated_by)
+             SELECT $1,$2,$3,$4,$5,$6 WHERE $7::bigint IS NULL OR EXISTS(
+                 SELECT 1 FROM ovf.ecosystem_workspace WHERE tenant_id=$1 AND binding=$2 AND source_tenant_id=$3 AND resource_id=$4
+             ) ON CONFLICT (tenant_id,binding,source_tenant_id,resource_id) DO UPDATE
+               SET assignee_user_id=EXCLUDED.assignee_user_id,updated_by=EXCLUDED.updated_by,
+                 updated_at=now(),revision=ovf.ecosystem_workspace.revision+1
+               WHERE ovf.ecosystem_workspace.revision=$7
+             RETURNING binding,resource_id,assignee_user_id,revision",
+        ).bind(tenant).bind(binding).bind(source_tenant).bind(resource_id)
+         .bind(&input.assignee_user_id).bind(actor).bind(input.expected_revision)
+         .fetch_optional(&mut *tx).await?
+         .ok_or_else(|| EngineError::Conflict("ecosystem assignment revision changed".into()))?;
+        sqlx::query(
+            "INSERT INTO ovf.platform_record (tenant_id,kind,key,scope,revision,payload,updated_by)
+             VALUES ($1,'security_audit',$2,'ecosystem_workspace',1,$3,$4)",
+        ).bind(tenant).bind(Uuid::new_v4().to_string())
+         .bind(json!({"binding":binding,"resource_id":resource_id,"assignee_user_id":link.assignee_user_id,"revision":link.revision}))
+         .bind(actor).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(link)
+    }
+
+    async fn ecosystem_workspace_inbox(
+        &self,
+        tenant: Uuid,
+        assignee: &str,
+        bindings: &[String],
+        limit: u32,
+    ) -> Result<Vec<WorkspaceEventRow>> {
+        let mut tx = self.scoped(tenant).await?;
+        let rows = sqlx::query_as::<_, WorkspaceEventRow>(
+            "SELECT w.binding, p.payload, p.updated_at AS received_at
+             FROM ovf.ecosystem_workspace w
+             CROSS JOIN LATERAL (
+               SELECT p.payload,p.updated_at FROM ovf.platform_record p
+               WHERE p.tenant_id=w.tenant_id AND p.kind='ecosystem_event' AND p.scope=w.binding
+                 AND p.payload->>'source_tenant_id'=w.source_tenant_id::text AND p.payload->>'resource_id'=w.resource_id::text
+               ORDER BY ((p.payload->>'resource_version')::bigint) DESC LIMIT 1
+             ) p
+             WHERE w.tenant_id=$1 AND w.assignee_user_id=$2 AND w.binding=ANY($3)
+               AND EXISTS(SELECT 1 FROM ovf.tenant_user u WHERE u.tenant_id=w.tenant_id AND u.user_id=w.assignee_user_id AND u.status='active' AND u.user_type='system')
+               AND NOT EXISTS(SELECT 1 FROM ovf.identity_membership m WHERE m.tenant_id=w.tenant_id AND m.user_id=w.assignee_user_id AND m.status<>'active')
+             ORDER BY p.updated_at DESC,w.binding,w.resource_id LIMIT $4",
+        ).bind(tenant).bind(assignee).bind(bindings).bind(i64::from(limit))
+         .fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    async fn ecosystem_workspace_timeline(
+        &self,
+        tenant: Uuid,
+        binding: &str,
+        source_tenant: Uuid,
+        assignee: &str,
+        resource_id: Uuid,
+        limit: u32,
+    ) -> Result<Vec<WorkspaceEventRow>> {
+        let mut tx = self.scoped(tenant).await?;
+        let rows = sqlx::query_as::<_, WorkspaceEventRow>(
+            "SELECT w.binding, p.payload, p.updated_at AS received_at
+             FROM ovf.ecosystem_workspace w JOIN ovf.platform_record p
+               ON p.tenant_id=w.tenant_id AND p.kind='ecosystem_event' AND p.scope=w.binding
+               AND p.payload->>'source_tenant_id'=w.source_tenant_id::text AND p.payload->>'resource_id'=w.resource_id::text
+             WHERE w.tenant_id=$1 AND w.binding=$2 AND w.source_tenant_id=$3 AND w.assignee_user_id=$4 AND w.resource_id=$5
+               AND EXISTS(SELECT 1 FROM ovf.tenant_user u WHERE u.tenant_id=w.tenant_id AND u.user_id=w.assignee_user_id AND u.status='active' AND u.user_type='system')
+               AND NOT EXISTS(SELECT 1 FROM ovf.identity_membership m WHERE m.tenant_id=w.tenant_id AND m.user_id=w.assignee_user_id AND m.status<>'active')
+             ORDER BY ((p.payload->>'resource_version')::bigint) DESC LIMIT $6",
+        ).bind(tenant).bind(binding).bind(source_tenant).bind(assignee).bind(resource_id)
+         .bind(i64::from(limit)).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        if rows.is_empty() {
+            return Err(EngineError::NotFound);
+        }
+        Ok(rows)
+    }
+
     async fn enqueue_due_schedules(&self, tenant_id: Uuid, limit: u32) -> Result<usize> {
         let mut tx = self.scoped(tenant_id).await?;
         organizations::lock_tenant(&mut tx, tenant_id).await?;

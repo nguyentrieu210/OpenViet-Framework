@@ -1,4 +1,5 @@
 import { ProductMark } from './components/ProductMark';
+import { EcosystemWorkItems } from './EcosystemWorkItems';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ServiceApps } from './ServiceApps';
 import {
@@ -520,6 +521,8 @@ function Portal() {
   return <div className="ovf-entry-dashboard">
     <section className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">THÔNG TIN DÀNH CHO BẠN</p><h1 tabIndex={-1}>Cổng cá nhân</h1><p>Theo dõi việc được giao và thông báo trong tổ chức của bạn.</p></div><Link href="/apps" className="ovf-entry-button is-secondary">Mở ứng dụng<IconArrowRight aria-hidden="true" /></Link></section>
     <WorkInbox key={identity.principal?.tenant_id + ':' + identity.principal?.user_id} />
+    {identity.principal?.can_access_workbench !== false && <EcosystemWorkItems
+      key={'gis:' + identity.principal?.tenant_id + ':' + identity.principal?.user_id} token={identity.token} />}
     <PortalDocuments />
     <section className="ovf-entry-notification-section" aria-labelledby="ovf-notification-title">
       <div className="ovf-entry-section-heading"><div><h2 id="ovf-notification-title">Thông báo của tôi</h2><p>Hiển thị tối đa 50 thông báo gần nhất.</p></div>

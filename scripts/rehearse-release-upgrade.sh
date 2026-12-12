@@ -6,6 +6,8 @@ old_api=ghcr.io/nguyentrieu210/openviet-framework-api@sha256:27ebdd5d526682fadaf
 old_web=ghcr.io/nguyentrieu210/openviet-framework-web@sha256:ffdec8999c91dce7d712d2e18ea7526fcb86ffead4bc662f970846759140ed96
 candidate_api=ovf-api:ci
 candidate_web=ovf-web:ci
+migration_file="$(find crates/engine/migrations -maxdepth 1 -name '[0-9]*_*.sql' -printf '%f\n' | sort | tail -n 1)"
+candidate_migration=$((10#${migration_file%%_*}))
 origin=http://127.0.0.1:18082
 tenant=18a00000-0000-4000-8000-000000000001
 other_tenant=18a00000-0000-4000-8000-000000000002
@@ -118,7 +120,7 @@ dump="$(docker exec ovf-upgrade-db sh -c 'find /tmp/ovf-upgrade-backup -name "*.
 test -n "$dump"
 
 start_pair "$candidate_api" "$candidate_web" ovf_upgrade ovf-upgrade-live-blobs
-assert_database ovf_upgrade 24
+assert_database ovf_upgrade "$candidate_migration"
 check_old_data
 new_doc_id="$(request "$origin/api/docs/demo/Task" -H 'Content-Type: application/json' \
   --data '{"data":{"subject":"Post-upgrade fixture"}}' | jq -er .id)"
@@ -140,6 +142,6 @@ test_missing "$token" "$origin/api/docs/demo/Task/$new_doc_id"
 
 printf '%s\n' \
   'v1.2.1 PostgreSQL 17 upgrade and rollback passed.' \
-  'Migration 0009 -> 0024 retained document, audit, attachment bytes and cross-tenant isolation.' \
+  "Migration 0009 -> $(printf '%04d' "$candidate_migration") retained document, audit, attachment bytes and cross-tenant isolation." \
   'Preupgrade PostgreSQL dump and separate blob copy restored to v1.2.1 with the non-bypass app role.' \
   | tee -a "$GITHUB_STEP_SUMMARY"

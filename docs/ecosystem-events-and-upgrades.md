@@ -10,7 +10,41 @@ Ký đúng byte của JSON bằng HMAC SHA-256 trong header `X-OVF-Signature: sh
 
 Để thử với ERP đã có webhook, cấu hình `accept_erp_outbox: true` cho nguồn ERP rồi đăng ký đích HTTPS với loại `document.workflow_transitioned`. Adapter nhận phiếu `erp_core.ExpenseClaim` và đối chiếu `payload.action` có tiền tố `workflow:` với `payload.workflow_state`, theo định dạng outbox của Framework v1.2.1 mà ERP đang ghim. Payload webhook cũ chuyển cả người thực hiện và ghi chú qua TLS. Bên nhận loại bỏ các trường này trước khi ghi. Dùng payload v1 nếu vận hành yêu cầu chỉ chuyển metadata. GIS có hợp đồng v1 để tích hợp bộ phát sự kiện từ quy trình khảo sát.
 
-Quản trị viên gọi `GET /api/admin/ecosystem/sources` rồi xem `/api/admin/ecosystem/sources/{id}/receipts?limit=50`. Biên nhận hiển thị mã và giờ nhận, với phân quyền theo tenant. Hộp việc của người dùng tiếp tục lấy quyền đọc từ nguồn khi bổ sung tích hợp truy cập hồ sơ.
+Quản trị viên gọi `GET /api/admin/ecosystem/sources` rồi xem `/api/admin/ecosystem/sources/{id}/receipts?limit=50`. Biên nhận hiển thị mã và giờ nhận, với phân quyền theo tenant. Hộp việc khảo sát dùng quyền theo người được gán như phần dưới.
+
+
+## Hộp việc khảo sát và chuyển tiếp ERP
+
+Source binding xác định doanh nghiệp GIS và tenant Framework. Quản trị viên tenant có quyền outbox gán một công việc cho người dùng hệ thống đang hoạt động trong danh bạ tenant đó. Payload GIS chỉ mang metadata sự kiện đã quy định.
+
+- Gán qua `PUT /api/admin/ecosystem/sources/gis-ci/workspace/{assignment_id}` với `{"assignee_user_id":"<framework user id>","expected_revision":null}` khi tạo. Kết quả gồm `binding`, `resource_id`, `assignee_user_id` và `revision`. Gửi revision hiện tại khi đổi người xử lý. Gửi `assignee_user_id:null` cùng revision để thu hồi. Thay đổi được ghi audit.
+- Hộp việc trên Portal dùng `GET /api/work/ecosystem`. Mỗi mục gồm `binding`, `event` v1 và `received_at`. Inbox lấy revision mới nhất. `GET /api/work/ecosystem/gis-ci/{assignment_id}/timeline` trả cùng định dạng theo revision giảm dần. Revision cũ đến muộn chỉ bổ sung lịch sử. Người chưa được gán nhận 404 nếu truy cập timeline trực tiếp.
+- Mọi lần đọc kiểm tra quyền thành viên, danh bạ, người được gán và source binding hiện tại. Mở dữ liệu khảo sát tại GIS bằng phiên và quyền GIS riêng.
+
+### Cấu hình staging
+
+Giữ `OVF_ECOSYSTEM_SOURCES` với source GIS đã đăng ký, ví dụ `gis-ci`. Khóa Framework gửi ERP phải trùng `ERP_SURVEY_COMPLETION_HMAC_KEY` của ERP và tách khỏi khóa GIS gửi Framework.
+
+```sh
+OVF_ECOSYSTEM_FORWARDING='[{"source_binding_id":"gis-ci","endpoint":"http://127.0.0.1:18092/api/erp/integrations/survey-events","signing_secret":"<directional fixture secret, 32-128 bytes>"}]'
+OVF_AUTO_MIGRATE=1
+OVF_OUTBOX_WORKER=1
+```
+
+Dùng `DATABASE_URL` của PostgreSQL với role NOSUPERUSER NOBYPASSRLS. Migration 0025 thêm hàng đợi và liên kết hộp việc với FORCE RLS. Đích từ xa dùng HTTPS và đường dẫn cố định `/api/erp/integrations/survey-events`. HTTP IPv4 loopback dùng để diễn tập trên cùng runner. Mỗi nguồn GIS có một đích đã cấu hình. Khi xoay khóa, giữ nguyên binding và URL rồi cập nhật hai đầu. Khóa không nằm trong payload, hàng đợi hay API theo dõi.
+
+Đăng ký public client Rauthy RS256 S256 riêng với callback `https://<framework-origin>/auth/callback`, allowed origin chính xác và scope `ovf_tenant` nếu sử dụng tenant claim legacy. Cấu hình issuer, audience và client ID theo [hướng dẫn OIDC](identity.md). Dùng access token hoặc phiên tổ chức từ người dùng thử. `GET /api/organizations` thực hiện liên kết danh bạ khi dùng claim legacy. Giữ token và khóa ngoài log và chứng cứ.
+
+### Vòng đời chuyển tiếp và theo dõi
+
+1. `survey_assigned` chỉ ghi biên nhận. `survey_completed` từ source có đích ERP ghi biên nhận và xếp hàng trong cùng giao dịch. Trả 201 cho sự kiện mới và 200 khi GIS gửi lại cùng nội dung. Bật chuyển tiếp không gửi lại những biên nhận đã có trước đó.
+2. Worker tự chạy với `OVF_OUTBOX_WORKER=1`. Mỗi lần thử gửi JSON v1 đã lưu với ID và revision giữ nguyên. `X-OVF-Timestamp` là giây Unix tại lần gửi. `X-OVF-Signature` là `sha256=<hex HMAC-SHA256>` của byte timestamp, dấu chấm và body. `X-OVF-Delivery` là ID sự kiện để đối chiếu log. ERP kiểm tra thời điểm, HMAC và idempotency trước khi ghi dữ liệu.
+3. Chỉ ghi nhận ERP đã nhận khi phản hồi 2xx chứa JSON tối đa 8 KiB với event_id khớp ID đã gửi. Lỗi kết nối, HTTP 404/408/425/429 và 5xx được thử lại tối đa tám lần, với backoff từ năm giây và `Retry-After` dạng số trong giới hạn. Các lỗi còn lại chuyển trạng thái thất bại. Khi lease hết hạn, worker khác có thể nhận lại. ERP phải giải quyết gửi lặp nếu worker dừng sau lúc ERP đã ghi thành công.
+4. Quản trị viên xem `GET /api/admin/ecosystem/sources/gis-ci/deliveries?limit=50` để đọc ID, trạng thái `pending`/`sending`/`delivered`/`failed`, số lần thử, mã HTTP và lỗi đã chuẩn hóa. Sau khi xử lý lỗi, `POST /api/admin/ecosystem/sources/gis-ci/deliveries/{event_id}/retry` trả 202 cho bản gửi thất bại trên cùng tuyến. Nếu đổi URL, hàng cũ giữ đích ban đầu và cần được xử lý trước khi chuyển tuyến.
+5. Archive logic tenant không đưa hàng vận chuyển hay quyền gán việc trở lại hệ thống. Dùng quy trình phục hồi PostgreSQL vật lý cho trạng thái hệ thống. Duy trì idempotency ở ERP xuyên qua lần phục hồi.
+
+Ca GitHub `scripts/ecosystem-delivery-uat.mjs` kiểm chứng PostgreSQL 17, HMAC, khởi động lại worker, retry sau 503, lỗi cuối 409 rồi thử lại, replay, quyền người xử lý và chặn tenant khác. Nghiệm thu liên ứng dụng thay receiver fixture bằng ERP thật và dùng token Rauthy ở các API theo dõi.
+
 
 ## Danh tính và quyền giữa các ứng dụng
 
