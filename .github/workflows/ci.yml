@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [qa/ai-table-0bbdf80]
   pull_request:
     branches: [main]
 
