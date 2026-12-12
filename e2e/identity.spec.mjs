@@ -83,6 +83,9 @@ async function installIdentityFixture(page, options = {}) {
   );
   // The launcher now loads tenant app links. Keep this protocol fixture fully isolated
   // from the live backend, which correctly rejects its unsigned synthetic token.
+  await page.route("**/api/ai/connection", route => json(route, {
+    provider: "openai", model: "fixture", vision: false, can_connect: false, organization: false, personal: false,
+  }));
   await page.route("**/api/work-queue**", route => json(route, []));
   await page.route("**/api/notifications**", route => json(route, []));
   await page.route("**/api/events", route => route.fulfill({ status: 204 }));
