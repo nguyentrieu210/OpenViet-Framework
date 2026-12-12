@@ -1,0 +1,147 @@
+name: Framework PostgreSQL Runner Staging
+
+on:
+  push:
+    branches: [qa/framework-pg-staging-20261212]
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  FRAMEWORK_SHA: bc7206fc003ff5427fb86266091159027a72464a
+  OVF_STAGING_URL: http://127.0.0.1:18081
+
+jobs:
+  staging:
+    name: Published API and Web + PostgreSQL 17 UAT
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.FRAMEWORK_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pin the two images published by final main
+        timeout-minutes: 18
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$FRAMEWORK_SHA"
+          resolve_image() {
+            local repo="$1" tagged="$1:sha-$FRAMEWORK_SHA" pinned
+            for attempt in $(seq 1 45); do
+              if docker pull "$tagged" >&2; then
+                pinned="$(docker image inspect --format '{{index .RepoDigests 0}}' "$tagged")"
+                if [[ "${pinned%@*}" != "$repo" || "${pinned##*@}" != sha256:* ]] ||
+                   [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$pinned")" != "$FRAMEWORK_SHA" ]] ||
+                   [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' "$pinned")" != "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" ]]; then
+                  echo "Unexpected digest or source labels for $tagged" >&2
+                  return 1
+                fi
+                printf '%s\n' "$pinned"
+                return
+              fi
+              sleep 20
+            done
+            echo "Timed out waiting for $tagged" >&2
+            return 1
+          }
+          api_image="$(resolve_image ghcr.io/nguyentrieu210/openviet-framework-api)"
+          web_image="$(resolve_image ghcr.io/nguyentrieu210/openviet-framework-web)"
+          printf 'OVF_QA_API_IMAGE=%s\nOVF_QA_WEB_IMAGE=%s\n' "$api_image" "$web_image" >> "$GITHUB_ENV"
+          printf 'Framework revision: %s\n\n- API: %s\n- Web: %s\n' \
+            "$FRAMEWORK_SHA" "$api_image" "$web_image" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Start exact API and Web digests against disposable PostgreSQL
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          db_password="$(openssl rand -hex 32)"
+          app_password="$(openssl rand -hex 32)"
+          auth_secret="$(openssl rand -hex 32)"
+          for credential in "$db_password" "$app_password" "$auth_secret"; do
+            echo "::add-mask::$credential"
+          done
+
+          docker network create ovf-pg-stage
+          docker run -d --name ovf-qa-db --network ovf-pg-stage --network-alias db \
+            -e POSTGRES_DB=openviet_stage -e POSTGRES_PASSWORD="$db_password" \
+            -e POSTGRES_APP_PASSWORD="$app_password" \
+            -v "$PWD/deploy/prod/init-rls-role.sh:/docker-entrypoint-initdb.d/010-rls-role.sh:ro" \
+            postgres:17
+
+          pg_app() {
+            docker exec -e PGPASSWORD="$app_password" ovf-qa-db \
+              psql -h 127.0.0.1 -U ovf_app -d openviet_stage -v ON_ERROR_STOP=1 -Atc "$1"
+          }
+          for attempt in $(seq 1 45); do
+            if pg_app 'SELECT 1' >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          role="$(pg_app "SELECT current_user || ':' || rolsuper::text || ':' || rolbypassrls::text FROM pg_roles WHERE rolname = current_user")"
+          test "$role" = 'ovf_app:false:false'
+
+          docker run -d --name ovf-qa-api --network ovf-pg-stage --network-alias api \
+            -e OVF_ENV=production -e OVF_ALLOW_HS256_IN_PROD=1 -e OVF_AUTH_SECRET="$auth_secret" \
+            -e OVF_AUTO_MIGRATE=1 -e OVF_OUTBOX_WORKER=1 \
+            -e DATABASE_URL="postgres://ovf_app:$app_password@db:5432/openviet_stage" \
+            "$OVF_QA_API_IMAGE"
+          docker run -d --name ovf-qa-web --network ovf-pg-stage -p 127.0.0.1:18081:80 \
+            -e OVF_SITE_ADDRESS=:80 "$OVF_QA_WEB_IMAGE"
+
+          for attempt in $(seq 1 45); do
+            if curl --max-time 2 -fsS "$OVF_STAGING_URL/api/health" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          curl --max-time 5 -fsS "$OVF_STAGING_URL/api/health" | tee "$RUNNER_TEMP/ovf-qa-health.json"
+          jq -e '.status == "ok" and .mode == "production" and .storage_backend == "postgres" and .documents_enabled == true and .auth_mode == "hs256_dev"' \
+            "$RUNNER_TEMP/ovf-qa-health.json"
+          curl --max-time 5 -fsS "$OVF_STAGING_URL/" -o "$RUNNER_TEMP/ovf-qa-web.html"
+          grep -q 'id="root"' "$RUNNER_TEMP/ovf-qa-web.html"
+          test "$(pg_app 'SELECT max(version) FROM _sqlx_migrations WHERE success')" = '24'
+          test "$(pg_app "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = 'ovf.document'::regclass")" = 't'
+          printf '\nPostgreSQL 17: migration 0024 applied, document FORCE RLS active, API role NOSUPERUSER NOBYPASSRLS.\n' \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Run repository staging UAT on the synthetic stack
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          tenant_a=11111111-1111-4111-8111-111111111111
+          tenant_b=22222222-2222-4222-8222-222222222222
+          OVF_TENANT_A_TOKEN="$(docker exec ovf-qa-api ovf-cli mint-token "$tenant_a" stage_admin admin 600)"
+          OVF_TENANT_B_TOKEN="$(docker exec ovf-qa-api ovf-cli mint-token "$tenant_b" stage_other_admin admin 600)"
+          OVF_VIEWER_TOKEN="$(docker exec ovf-qa-api ovf-cli mint-token "$tenant_a" stage_viewer viewer 600)"
+          for token in "$OVF_TENANT_A_TOKEN" "$OVF_TENANT_B_TOKEN" "$OVF_VIEWER_TOKEN"; do
+            test -n "$token"
+            echo "::add-mask::$token"
+          done
+          export OVF_TENANT_A_TOKEN OVF_TENANT_B_TOKEN OVF_VIEWER_TOKEN
+          node scripts/staging-uat.mjs | tee "$RUNNER_TEMP/ovf-qa-uat.log"
+          grep '^=== Result:' "$RUNNER_TEMP/ovf-qa-uat.log" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show disposable stack logs on failure
+        if: failure()
+        run: |
+          docker logs ovf-qa-api 2>&1 || true
+          docker logs ovf-qa-web 2>&1 || true
+          docker logs ovf-qa-db 2>&1 || true
+
+      - name: Remove temporary containers and network
+        if: always()
+        run: |
+          docker rm -fv ovf-qa-web ovf-qa-api ovf-qa-db 2>/dev/null || true
+          docker network rm ovf-pg-stage 2>/dev/null || true
