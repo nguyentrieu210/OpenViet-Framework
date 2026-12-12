@@ -4,6 +4,7 @@ import { IconArrowRight, IconCheckCircle } from '@arco-design/web-react/icon';
 import { useWorkbench } from '../WorkbenchContext';
 import { aiRequest, queryLimit, tableAnswer, tools, type TableAnswer, type TableQuery, type ImageQuery } from '../aiClient';
 import { useAIConnection } from './AIConnection';
+import { fileCommand, type Format } from './ArtifactViewer';
 import { Images, useImages } from './AssistantImages';
 import type { ChildRowValues } from './ChildTableEditor';
 import type { AttachmentContext } from './ScalarFieldControl';
@@ -19,7 +20,7 @@ const messages: Record<string, string> = {
   vision_unavailable: 'Mô hình chưa hỗ trợ đọc ảnh. Chọn mô hình hỗ trợ ảnh hoặc gỡ ảnh.',
 };
 
-export function RemoteTable({ table, images }: { table?: Table; images: ReturnType<typeof useImages> }) {
+export function RemoteTable({ table, images, onFile }: { onFile?: (format: Format) => void; table?: Table; images: ReturnType<typeof useImages> }) {
   const { authToken } = useWorkbench();
   const { source, status, busy } = useAIConnection();
   const [text, type] = useState('');
@@ -31,6 +32,7 @@ export function RemoteTable({ table, images }: { table?: Table; images: ReturnTy
   const view = useRef<HTMLDivElement>(null);
   const prompt = text.trim();
   const hasImages = images.items.length > 0;
+  const file = onFile && fileCommand(prompt);
   const limit = queryLimit(table?.cells ?? [''], prompt);
   const unavailable = source === 'local' || !status?.[source] ? 'Chọn nguồn OpenAI đã kết nối để gửi.' :
     hasImages && !status.vision ? messages.vision_unavailable : limit;
@@ -88,7 +90,8 @@ export function RemoteTable({ table, images }: { table?: Table; images: ReturnTy
       onChange={e => { type(e.target.value); set('draft'); receive(undefined); approve(false); }} />
     {!waiting && <Images state={images} />}
     <small>{unavailable ?? ('OpenAI · ' + status?.model + (hasImages ? ' · ' + images.items.length + ' ảnh' : ''))}</small>
-    {!waiting && state !== 'review' && <Button disabled={disabled} onClick={() => { set('review'); receive(undefined); approve(false); }}>Xem dữ liệu gửi</Button>}
+    {file && onFile ? <Button onClick={() => onFile(file)}>Xem trước tệp {file.toUpperCase()}</Button> :
+    !waiting && state !== 'review' && <Button disabled={disabled} onClick={() => { set('review'); receive(undefined); approve(false); }}>Xem dữ liệu gửi</Button>}
     <div ref={view} aria-live="polite">
       {state === 'review' && <div className="ovf-ai-review">
         <strong>Gửi tới OpenAI · {status?.model}</strong>

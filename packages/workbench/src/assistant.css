@@ -130,3 +130,12 @@
   .ovf-ai-compose { max-height: 38%; overflow: auto; }
   .ovf-ai-connection { max-height: 35%; }
 }
+
+.ovf-ai-artifact { margin-top: 10px; }
+.ovf-ai-artifact .ovf-ai-formats { justify-content: flex-start; gap: 5px; }
+.ovf-ai-formats button:not(.arco-btn) { border: 1px solid var(--border-control); border-radius: 4px; padding: 3px 8px; }
+.ovf-ai-formats button[aria-pressed=true] { color: var(--brand-accent); background: var(--surface-selected); border-color: var(--brand-accent); }
+.ovf-ai-artifact iframe { border: 1px solid var(--border-subtle); width: 100%; height: 38cqh; }
+.ovf-ai-file, .ovf-ai-artifact a { color: var(--brand-accent); }
+.ovf-ai-modes { gap: 4px 12px; }
+.ovf-ai-modes button { white-space: nowrap; }
