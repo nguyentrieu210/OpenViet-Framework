@@ -6,12 +6,15 @@ import type { AttachmentRecord } from '../types';
 import { request } from '../workItems';
 import { useWorkHome } from './WorkHome';
 import { AttachmentPreview } from './AttachmentPreview';
+import { gisServerId, serviceOrigin, useServiceApps } from '../ServiceApps';
 import { formatBytes } from './AttachmentsSection';
 
-type Page = { items: AttachmentRecord[]; next?: string };
+type Provider = {id:string; label:string; kind:string; default:boolean};
+type Page = { items: (AttachmentRecord & {provider?:string})[]; next?: string };
 type Target = { app: string; doctype: string; id: string; title: string; doc_no?: string };
 
-function Upload({ token, done }: { token: string; done: () => void }) {
+function Upload({ token, done, providers }: { token: string; done: () => void; providers: Provider[] }) {
+  const [provider, setProvider] = useState('');
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<Target[]>();
   const [doc, setDoc] = useState<Target>();
@@ -39,6 +42,7 @@ function Upload({ token, done }: { token: string; done: () => void }) {
       const url = '/api/docs/' + [doc.app, doc.doctype, doc.id].map(encodeURIComponent).join('/') + '/attachments';
       const res = await fetch(url, {
         method: 'POST', headers: { Authorization: 'Bearer ' + token, 'x-filename-utf8': encodeURIComponent(file.name),
+          ...(provider ? {'x-cloud-provider': provider} : {}),
           'content-type': file.type || 'application/octet-stream' }, body: file,
       });
       if (!res.ok) throw new Error();
@@ -50,6 +54,12 @@ function Upload({ token, done }: { token: string; done: () => void }) {
     <strong>Chọn phiếu để đính kèm tệp</strong>
     <p>Người có quyền đọc phiếu sẽ xem được tệp. Tối đa 5 MiB mỗi tệp.</p>
     {doc ? <div><Button type="text" disabled={busy} onClick={() => setDoc(undefined)}>{doc.doc_no} {doc.title} · Đổi phiếu</Button>
+      <label className="ovf-provider">Lưu vào
+        <select value={provider} disabled={busy} onChange={e => setProvider(e.target.value)}>
+          <option value="">Tự động theo cấu hình ứng dụng</option>
+          {providers.map(p => <option key={p.id} value={p.id}>{p.label}{p.default ? ' · Mặc định tổ chức' : ''}</option>)}
+        </select>
+      </label>
       <input type="file" aria-label="Chọn tệp tải lên" disabled={busy} onChange={e => { void upload(e.target.files?.[0]); e.target.value = ''; }} />
       {busy && <Spin />}</div> : <>
       <Input allowClear maxLength={200} value={query} onChange={setQuery} placeholder="Tìm tên hoặc mã phiếu (ít nhất 2 ký tự)" />
@@ -63,11 +73,68 @@ function Upload({ token, done }: { token: string; done: () => void }) {
 function Library({ token }: { token: string }) {
   const { metadata, openDocument, activePanelId } = useWorkbench();
   const [query, setQuery] = useState('');
+  const [providers,setProviders] = useState<Provider[]>([]);
+  const [providerError,setProviderError] = useState(false);
+  const {rows} = useServiceApps(token);
+  const server = rows.find(row => row.app_id === gisServerId);
+  const origin = server && serviceOrigin(server);
+  const [publishError,setPublishError] = useState('');
+  const cleanup = React.useRef<() => void>(() => {});
+  useEffect(() => () => cleanup.current(), [origin, token]);
+  const aerial = React.useRef<HTMLInputElement>(null);
+  function publish(file: AttachmentRecord | File) {
+    if (!origin) return;
+    if (file instanceof File) {
+      if (!/\.tiff?$/i.test(file.name) || !file.size || file.size > 64 * 1024 ** 3)
+        return setPublishError('Chọn GeoTIFF hoặc BigTIFF tối đa 64 GiB.');
+      if (!window.confirm('Mở ' + file.name + ' trong ' + origin + ' để chọn dự án và tải ảnh vào kho GIS?')) return;
+    } else if (!window.confirm('Gửi bản sao ' + file.filename + ' đến ' + origin + '? Sau khi xuất bản, người có quyền xem dự án GIS có thể xem lớp này độc lập với quyền trên phiếu.')) return;
+    cleanup.current();
+    setPublishError('');
+    const popup = window.open(origin + '/__ovf/publish', '_blank');
+    if (!popup) return setPublishError('Cho phép mở cửa sổ GIS Server rồi thử lại.');
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      cleanup.current();
+      setPublishError('Quá thời gian kết nối GIS Server. Hãy đăng nhập rồi thử lại.');
+    }, 180000);
+    const ready = async (event: MessageEvent) => {
+      if (event.origin !== origin || event.source !== popup || event.data !== 'ovf:gis-ready') return;
+      window.removeEventListener('message', ready);
+      try {
+        const headers = { Authorization: 'Bearer ' + token };
+        const services = await request<typeof rows>('/api/marketplace/service-apps',token,controller.signal);
+        if (!services.some(r => r.app_id === gisServerId && r.digest === server?.digest && serviceOrigin(r) === origin)) throw Error();
+        // File is a browser-backed handle. Never buffer the entire raster.
+        if (file instanceof File) {
+          if (!controller.signal.aborted && !popup.closed) popup.postMessage({type:'ovf:gis-file',file},origin);
+          return;
+        }
+        const result = await fetch('/api/attachments/' + encodeURIComponent(file.id) + '/download',
+          {headers,signal:controller.signal,redirect:'error',cache:'no-store'});
+        if (!result.ok) throw Error();
+        const blob = await result.blob();
+        if (controller.signal.aborted || popup.closed || blob.size !== file.size_bytes) throw Error();
+        popup.postMessage({type:'ovf:gis-file',file:new File([blob],file.filename,{type:'image/tiff'})},origin);
+      } catch { if (!controller.signal.aborted) setPublishError('Không gửi được ảnh. Kiểm tra quyền đọc phiếu và trạng thái GIS Server.'); }
+      finally { if (!controller.signal.aborted) cleanup.current(); }
+    };
+    cleanup.current = () => { window.clearTimeout(timer); controller.abort(); window.removeEventListener('message',ready); };
+    window.addEventListener('message',ready);
+  }
   const [page, setPage] = useState<Page>();
   const [before, setBefore] = useState('');
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(true);
   const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    request<Provider[]>('/api/cloud/providers',token,controller.signal).then(data => {
+      if (!Array.isArray(data)) throw Error();
+      if (!controller.signal.aborted) { setProviders(data); setProviderError(false); }
+    }).catch(() => { if (!controller.signal.aborted) setProviderError(true); });
+    return () => controller.abort();
+  },[token,revision]);
   const [upload, setUpload] = useState(false);
   const [preview, setPreview] = useState<AttachmentRecord>();
   const refresh = (text: string) => {
@@ -99,9 +166,22 @@ function Library({ token }: { token: string }) {
       <div className="ovf-cloud-tools">
         <Input allowClear prefix={<IconSearch />} placeholder="Tìm theo tên tệp" maxLength={200} value={query} onChange={refresh}/>
         <Button icon={<IconRefresh />} aria-label="Làm mới kho tệp" onClick={() => refresh(query)} />
+        {origin && <>
+          <input hidden type="file" accept=".tif,.tiff" ref={aerial} aria-label="Chọn ảnh flycam" onChange={e => {
+            const f=e.target.files?.[0]; e.target.value=''; if (f) publish(f);
+          }} />
+          <Button icon={<IconUpload />} onClick={() => aerial.current?.click()}>Tải ảnh flycam</Button>
+          <Button type="text" onClick={() => window.open(origin,'_blank','noopener,noreferrer')}>Kho ảnh GIS</Button>
+        </>}
         <Button type="primary" icon={<IconUpload />} onClick={() => setUpload(!upload)}>{upload ? 'Đóng' : 'Tải lên'}</Button>
       </div>
-      {upload && <Upload token={token} done={() => { setUpload(false); refresh(''); }}/>}
+      {providerError && <Alert type="warning" content="Chưa tải được danh sách kho. Tệp mới sẽ lưu theo cấu hình máy chủ." />}
+      {providers.length > 1 && <details className="ovf-provider-list">
+        <summary>{providers.length} kho lưu trữ</summary>
+        {providers.map(p => <p key={p.id}>{p.label} · {p.kind === 's3' ? 'S3' : 'Hệ thống tệp'}{p.default ? ' · Mặc định tổ chức' : ''}</p>)}
+      </details>}
+      {publishError && <Alert type="error" content={publishError} />}
+      {upload && <Upload providers={providers} token={token} done={() => { setUpload(false); refresh(''); }}/>}
       {preview && <AttachmentPreview key={preview.id} token={token} id={preview.id} filename={preview.filename} onClose={() => setPreview(undefined)} />}
       <h2>{query ? 'Kết quả tìm kiếm' : 'Tệp gần đây'}</h2>
       {page?.items.map(file => {
@@ -109,8 +189,9 @@ function Library({ token }: { token: string }) {
         const source = metadata.getDocType(file.app, file.doctype)?.label || file.doctype;
         return <div className="ovf-cloud-row" key={file.id}>
           <button type="button" onClick={() => setPreview(file)}><Icon /><span>{file.filename}
-            <small>{formatBytes(file.size_bytes)} · {file.created_by} · {new Date(file.created_at).toLocaleDateString('vi-VN')}</small>
+            <small>{providers.find(p => p.id === file.provider)?.label || file.provider || 'Kho chính'} · {formatBytes(file.size_bytes)} · {file.created_by} · {new Date(file.created_at).toLocaleDateString('vi-VN')}</small>
           </span></button>
+          {origin && /\.tiff?$/i.test(file.filename) && <Button onClick={() => publish(file)}>Xuất bản bản đồ</Button>}
           <Button type="text" title={'Mở phiếu ' + source} disabled={!metadata.getDocType(file.app, file.doctype)}
             onClick={() => openDocument?.(file.app, file.doctype, file.document_id)}>{source} <IconLaunch /></Button>
         </div>;

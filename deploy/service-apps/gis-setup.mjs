@@ -39,13 +39,31 @@ try {
 export function server(cfg) {
   let last;
   return createServer(async (req,res) => {
-    const send=(code,body="")=>{
-      res.writeHead(code,{"Cache-Control":"no-store","Content-Type":"text/html; charset=utf-8",
-        "Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"});
+    const send=(code,body="",mime="text/html; charset=utf-8")=>{
+      const storage=cfg.storageOrigin && new URL(cfg.storageOrigin).protocol==="https:" ?
+        " "+new URL(cfg.storageOrigin).origin : "";
+      res.writeHead(code,{"Cache-Control":"no-store","Content-Type":mime,"X-Content-Type-Options":"nosniff",
+        "Referrer-Policy":"no-referrer","Content-Security-Policy":"default-src 'none'; connect-src 'self'"+storage+"; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'"});
       res.end(body);
     };
+    if(cfg.app==="openviet_gis_server" && (req.url==="/" || req.url==="/__ovf/publish" || req.url==="/__ovf/multipart.mjs")){
+      if(req.method!=="GET")return send(405);
+      try {
+        const lease=await json(cfg.prefix);
+        const age=Date.now()/1000-lease.issued_at;
+        if(lease.enabled!==true || lease.digest!==cfg.digest || !Number.isSafeInteger(lease.revision) ||
+          !Number.isSafeInteger(lease.issued_at) || age < -5 || age > 40)return send(403);
+        if(req.url==="/__ovf/multipart.mjs"){
+          if(!cfg.storageOrigin)return send(404);
+          return send(200,await readFile(new URL("./multipart.mjs",import.meta.url),"utf8"),"text/javascript; charset=utf-8");
+        }
+        const html=await readFile(new URL("./gis-server.html",import.meta.url),"utf8");
+        return send(200,html.replace("__TENANT__",cfg.tenant).replace("__FRAMEWORK__",cfg.frameworkOrigin)
+          .replace("__STORAGE__",cfg.storageOrigin ? new URL(cfg.storageOrigin).origin : ""));
+      } catch {return send(503)}
+    }
     if(req.url!=="/__ovf/setup") return send(404);
-    if(req.method==="GET")return send(200,page);
+    if(req.method==="GET")return send(200,cfg.app==="openviet_gis_server"?page.replace('location.replace("/app")','location.replace("/")'):page);
     if(req.method!=="POST" || req.headers.origin!==cfg.origin || req.headers["content-type"]!=="application/json") return send(403);
     const cookie=req.headers.cookie?.split(";").map(s=>s.trim()).find(s=>s.startsWith("ovg_session="));
     if(!cookie)return send(401);
@@ -83,6 +101,6 @@ export function server(cfg) {
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
   const root=process.argv[2];
   for(const item of await json(join(root,"setup","sites.json"))){
-    server({...item,prefix:join(root,"desired",item.tenant+"-openviet_gis")}).listen(item.setupPort,"127.0.0.1");
+    server({...item,prefix:join(root,"desired",item.tenant+"-"+(item.app || "openviet_gis"))}).listen(item.setupPort,"127.0.0.1");
   }
 }

@@ -2,45 +2,76 @@
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
+export const gisServer = "openviet_gis_server";
 export const products = {
   openviet_erp: ["OpenViet ERP", "Kế toán, nhân sự và duyệt chi"],
   openviet_gis: ["OpenViet GIS", "Dự án, bản đồ và khảo sát"],
   openviet_cad: ["OpenViet CAD", "Bản vẽ kỹ thuật và thiết kế CAD"],
   openviet_3d: ["OpenViet 3D", "Mô hình và đám mây điểm"],
+  [gisServer]: ["OpenViet GIS Server", "Xuất bản ảnh bay, bản đồ và dịch vụ dữ liệu không gian"],
 };
 
 export const webOnly = id => id === "openviet_cad" || id === "openviet_3d";
-export const productsFor = site => Object.keys(products).filter(id => !webOnly(id) || Object.hasOwn(site.releases, id));
+export const productsFor = site => Object.keys(products).filter(id => Object.hasOwn(site.releases, id));
 
 function origin(value) {
   const u = new URL(value);
   assert(u.protocol === "https:" && u.origin === value, "Expected an HTTPS origin without path");
 }
+// SPEC 103 permits writes only on an explicitly isolated QA deployment.
+// Never change an existing production binding to enable multipart.
+function validateMultipart(site,id,target) {
+  const store=target.multipart;
+  if (store===undefined) return;
+  assert(site.environment==="qa" && id===gisServer,"Multipart requires a dedicated QA GIS Server");
+  assert(store && typeof store==="object");
+  origin(store.endpoint);
+  assert(store.endpoint!==target.origin && store.endpoint!==site.frameworkOrigin);
+  assert(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(store.bucket||""));
+  assert(/^[a-zA-Z0-9-]+$/.test(store.region||""));
+  for(const value of [store.accessKeyId,store.secretAccessKey]){
+    assert(typeof value==="string" && value.trim().length>0);
+  }
+}
 export function validate(site) {
   const hosts = new Set(), ports = new Set(), ids = new Set();
   assert(site.tenants.length > 0 && site.tenants.length <= 128);
+  const apps = Object.keys(site.releases);
+  assert(apps.length && apps.every(id=>Object.hasOwn(products,id)));
+  if (apps.includes(gisServer)) {
+    origin(site.frameworkOrigin);
+    hosts.add(site.frameworkOrigin);
+  }
   for (const t of site.tenants) {
     assert(/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(t.id) && !ids.has(t.id));
     ids.add(t.id);
     assert(typeof t.name === "string" && t.name.trim() && t.name.length <= 200);
-    for (const id of Object.keys(products).filter(webOnly)) {
-      if (Object.hasOwn(t, id)) assert(site.releases[id], "Missing release for " + id);
-    }
-    const setup = t.openviet_gis.setupPort;
-    assert(Number.isInteger(setup) && setup >= 1024 && setup <= 65535 && !ports.has(setup));
-    ports.add(setup);
-    for (const id of productsFor(site)) {
+    assert(apps.some(id=>t[id]));
+    for (const id of Object.keys(products)) {
       const target = t[id];
-      if (webOnly(id) && !Object.hasOwn(t, id)) continue;
+      if (!target) continue;
+      assert(apps.includes(id));
+      validateMultipart(site,id,target);
+      if (id === "openviet_gis" || id === gisServer) {
+        const setup = target.setupPort;
+        assert(Number.isInteger(setup) && setup >= 1024 && setup <= 65535 && !ports.has(setup));
+        ports.add(setup);
+        assert(typeof target.secret === "string" && target.secret.length >= 20);
+      }
       origin(target.origin);
       assert(!hosts.has(target.origin) && !ports.has(target.port));
       hosts.add(target.origin); ports.add(target.port);
       assert(Number.isInteger(target.port) && target.port >= 1024 && target.port <= 65535);
       if (!webOnly(id)) assert(/^[a-zA-Z0-9_.-]{2,128}$/.test(target.client));
     }
-    assert(typeof t.openviet_gis.secret === "string" && t.openviet_gis.secret.length >= 20);
+
   }
-  for (const id of productsFor(site)) {
+  let bindings=0;
+  for (const id of apps) {
+    const count=site.tenants.filter(t=>t[id]).length;
+    assert(count>0);
+    bindings+=count;
+    assert(bindings<=128*Object.keys(products).length);
     const release = site.releases[id];
     assert(Number.isSafeInteger(release.version) && release.version > 0);
     if (webOnly(id)) {
@@ -107,6 +138,20 @@ export function compose(site, tenant, id, secrets, root) {
     OPENVIETGIS_OIDC_PROVIDERS:JSON.stringify({rauthy:{issuer:oidc.issuer,
       display_name:"OpenViet ID", client_id:target.client, client_secret:target.secret}}),
   };
+  validateMultipart(site,id,target);
+  if(target.multipart){
+    const s=target.multipart;
+    Object.assign(environment,{
+      OPENVIETGIS_ENVIRONMENT:"qa",
+      OPENVIETGIS_CLOUD_UPLOADS_CANDIDATE:"1",
+      OPENVIETGIS_CLOUD_UPLOADS_WRITE_CANDIDATE:"1",
+      OPENVIETGIS_OBJECT_STORE_ENDPOINT:s.endpoint,
+      OPENVIETGIS_OBJECT_STORE_REGION:s.region,
+      OPENVIETGIS_OBJECT_STORE_BUCKET:s.bucket,
+      OPENVIETGIS_OBJECT_STORE_ACCESS_KEY_ID:s.accessKeyId,
+      OPENVIETGIS_OBJECT_STORE_SECRET_ACCESS_KEY:s.secretAccessKey,
+    });
+  }
   // Compose interpolates dollar signs even when the configuration is JSON.
   for (const key of Object.keys(environment)) environment[key] = environment[key].replaceAll("$", () => "$$");
   services.api = {

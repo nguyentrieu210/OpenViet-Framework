@@ -23,6 +23,9 @@
 
 ## Signed marketplace distribution
 
+OpenViet GIS Server is an optional signed service application with its own installation, data, readiness, activation and owner confirmation. It requires neither ERP nor the GIS Workbench. A Cloud export requires permission to download the source and explicit consent to copy it to a ready GIS Server. The destination independently authenticates the user and checks project permissions before publishing.
+
+
 Native metadata/WASM packages are signed over exact payload bytes by an operator-trusted publisher. Publisher identity is covered by the signature. Packages declare bounded capabilities, which must be allowed by operator trust and accepted by a tenant administrator. WASM hooks may target only the package's own declared DocTypes. No package changes the global trust policy.
 
 Public catalog/download endpoints expose verified releases. Operator provisioning loads code, and tenant installation activates a reviewed version and digest. A retained installation can continue running if its entire DocType definitions, dependency declarations and subscription requirement match the latest verified runtime schema. Tenant metadata advertises the installed release. A change to those runtime schema contracts requires the tenant to review the newer release before its data routes can resume. Missing pins, revoked consent or paid access, disabled applications and unavailable dependencies deny access.

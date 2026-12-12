@@ -67,7 +67,7 @@ fn attach_cors_headers(headers: &mut axum::http::HeaderMap, origin: &HeaderValue
     );
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_HEADERS,
-        HeaderValue::from_static("Authorization, Content-Type, Idempotency-Key, x-filename, x-filename-utf8"),
+        HeaderValue::from_static("Authorization, Content-Type, Idempotency-Key, x-filename, x-filename-utf8, x-cloud-provider"),
     );
     headers.insert(
         header::ACCESS_CONTROL_EXPOSE_HEADERS,

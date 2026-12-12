@@ -18,6 +18,7 @@ mod print_pdf;
 pub mod rate_limit;
 mod realtime;
 mod service_apps;
+mod cloud;
 pub use service_apps::start_service_apps;
 mod website;
 
@@ -831,6 +832,11 @@ async fn cloud_files(
     let runtime = require_runtime(&state)?;
     let actor = authenticate(runtime, &headers).await?;
     let (items, next) = runtime.service.cloud_files(&actor, &params.q, params.before).await?;
+    let items: Vec<_> = items.into_iter().map(|item| {
+        let mut row = json!(item);
+        row["provider"] = json!(ovf_engine::providers::provider_id(&item.storage_key));
+        row
+    }).collect();
     Ok(Json(json!({ "items": items, "next": next })))
 }
 
@@ -875,9 +881,11 @@ async fn upload_attachment(
     let content_type = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok());
+    let provider = headers.get("x-cloud-provider").map(|h|h.to_str()).transpose()
+        .map_err(|_|ApiError(StatusCode::BAD_REQUEST,json!({"message":"Invalid provider"})))?;
     let rec = runtime
         .service
-        .upload_attachment(
+        .upload_to_provider(
             &actor,
             &app,
             &doctype,
@@ -885,6 +893,7 @@ async fn upload_attachment(
             filename,
             content_type,
             body.to_vec(),
+            provider,
         )
         .await?;
     Ok((StatusCode::CREATED, Json(rec)))
@@ -1629,6 +1638,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
             get(form_layout::read).put(form_layout::save).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route("/api/cloud/files", get(cloud_files))
+        .route("/api/cloud/providers", get(cloud::list))
         .route("/api/work-queue", get(platform::work_queue))
         .route("/api/work-inbox", get(platform::work_inbox))
         .route(
@@ -1965,6 +1975,14 @@ pub fn validate_production_config(
 pub type ConfiguredBlobStore = (Arc<dyn BlobStore>, &'static str);
 
 pub fn init_blob_store() -> Result<ConfiguredBlobStore, Box<dyn std::error::Error>> {
+    let primary = init_primary_blob_store()?;
+    match env::var_os("OVF_CLOUD_PROVIDERS_FILE") {
+        Some(file) => cloud::configure(primary, &std::fs::read(file)?),
+        None => Ok(primary),
+    }
+}
+
+fn init_primary_blob_store() -> Result<ConfiguredBlobStore, Box<dyn std::error::Error>> {
     if let Ok(endpoint) = env::var("OVF_S3_ENDPOINT") {
         if !endpoint.trim().is_empty() {
             let bucket = env::var("OVF_S3_BUCKET")

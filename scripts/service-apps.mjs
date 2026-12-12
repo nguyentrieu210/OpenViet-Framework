@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { readFile, writeFile, mkdir, rename, chmod, chown } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { products, productsFor, webOnly, compose, validate } from "../deploy/service-apps/compose.mjs";
+import { products, productsFor, webOnly, compose, validate, gisServer } from "../deploy/service-apps/compose.mjs";
 import { signPackage, verifyPackage } from "./marketplace-package.mjs";
 
 const read = async file => JSON.parse(await readFile(file, "utf8"));
@@ -58,7 +58,7 @@ export async function prepare(site, root) {
       const secrets = webOnly(id) ? {} : Object.fromEntries(["app","db","session","csrf","bootstrap"].map(k => [k,randomBytes(36).toString("hex")]));
       await write(join(root,"private",key+".json"),secrets);
       bindings.push({tenant:tenant.id,app:id,digest:signed.digest,origin:tenant[id].origin});
-      if(id==="openviet_gis")setup.push({tenant:tenant.id,name:tenant.name,port:tenant[id].port,setupPort:tenant[id].setupPort,
+      if(id==="openviet_gis"||id===gisServer)setup.push({app:id,frameworkOrigin:site.frameworkOrigin,storageOrigin:tenant[id].multipart?.endpoint,tenant:tenant.id,name:tenant.name,port:tenant[id].port,setupPort:tenant[id].setupPort,
         origin:tenant[id].origin,digest:signed.digest,bootstrap:secrets.bootstrap});
     }
   }
@@ -66,20 +66,17 @@ export async function prepare(site, root) {
   const erpInit = join(pub,"init-erp.sh");
   await writeFile(erpInit,await readFile(new URL("../deploy/service-apps/init-erp.sh",import.meta.url)),{flag:"wx"});
   await chmod(erpInit,0o644);
-  const ingress = site.tenants.map(t => [
-    t.openviet_erp.origin+" {",
-    "    reverse_proxy 127.0.0.1:"+t.openviet_erp.port,
-    "}",t.openviet_gis.origin+" {",
-    "    handle /__ovf/setup {",
-    "        reverse_proxy 127.0.0.1:"+t.openviet_gis.setupPort,
-    "    }",
-    "    handle {",
-    "        reverse_proxy 127.0.0.1:"+t.openviet_gis.port,
-    "    }","}",
-    ...productsFor(site).filter(id => webOnly(id) && t[id]).flatMap(id => [
-      t[id].origin + " {", "    reverse_proxy 127.0.0.1:" + t[id].port, "}",
-    ]), "",
-  ].join("\n")).join("\n");
+  const ingress = site.tenants.flatMap(t=>productsFor(site).filter(id=>t[id]).map(id=>{
+    const target=t[id];
+    const routes=[];
+    if(id==="openviet_gis"||id===gisServer){
+      const paths=id===gisServer?"/__ovf/setup /__ovf/publish /__ovf/multipart.mjs /":"/__ovf/setup";
+      routes.push("    @console path "+paths,"    handle @console {",
+        "        reverse_proxy 127.0.0.1:"+target.setupPort,"    }");
+    }
+    return [target.origin+" {",...routes,"    handle {",
+      "        reverse_proxy 127.0.0.1:"+target.port,"    }","}",""].join("\n");
+  })).join("\n");
   await writeFile(join(root,"Caddyfile.apps"),ingress,{flag:"wx"});
   await write(join(root,"setup","sites.json"),setup);
   if (process.getuid?.() === 0) {
@@ -132,6 +129,15 @@ async function command(entry, args) {
 export async function probe(entry) {
   const base = "http://127.0.0.1:" + entry.port;
   const get = path => fetch(base+path,{signal:AbortSignal.timeout(3500),redirect:"error"});
+  if(entry.id===gisServer){
+    const health=await get("/api/v1/ops/health/ready");
+    if(!health.ok)throw Error("GIS Server unavailable");
+    const bootstrap=await get("/api/v1/bootstrap/status");
+    if(!bootstrap.ok)throw Error("GIS Server bootstrap");
+    const {initialized}=await bootstrap.json();
+    if(typeof initialized!=="boolean")throw Error("GIS Server runtime");
+    return initialized?"ready":"setup";
+  }
   const html = await get("/");
   if (!html.ok) throw Error("web");
   const body = await html.text();

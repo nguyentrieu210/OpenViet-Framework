@@ -51,7 +51,7 @@ fn validated_blobs(tenant_id: Uuid, payload: &Value) -> Result<Vec<(String, Vec<
         let key = attachment["storage_key"]
             .as_str()
             .ok_or_else(|| EngineError::BadRequest("missing attachment key".into()))?;
-        if key != format!("{id}_{hash}") {
+        if !crate::providers::matches_key(key, &format!("{id}_{hash}")) {
             return Err(EngineError::BadRequest(
                 "attachment storage identity mismatch".into(),
             ));

@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenViet GIS Server</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:4vh 5vw;max-width:850px;background:#f4f7f9;color:#162f37;font:16px/1.5 system-ui}
+header{border-bottom:1px solid #cddadc;margin-bottom:24px}h1{font-size:26px}h2{font-size:19px;margin-top:0}
+section{background:white;border:1px solid #dbe5e6;padding:20px;border-radius:10px;margin:16px 0}
+input,select,button{font:inherit;border:1px solid #bacccd;border-radius:6px;background:white;padding:9px;max-width:100%;margin:6px 0}
+button{color:white;background:#086556;border:0;padding:10px 16px;cursor:pointer}button:disabled{opacity:.55}
+label{display:block;margin-top:10px}input,select{width:100%}summary{cursor:pointer}a{color:#075f54}
+#status{color:#075f54}article{border-top:1px solid #dee8eb;padding:10px 0;overflow-wrap:anywhere}small{display:block;color:#476272}
+progress{width:100%;height:16px;accent-color:#086556}
+#sessions article{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#sessions span{flex:1;min-width:160px}
+#sessions button,#pause,#more,#reload{background:#e7f3f2;color:#075f54}
+#sessions button:disabled{cursor:default}
+</style>
+<header><h1>OpenViet GIS Server</h1><p id="account"></p></header>
+<p role="status" id="status">Đang kiểm tra phiên đăng nhập…</p>
+<main hidden>
+<section>
+<h2>Dự án bản đồ</h2>
+<select id="project" aria-label="Dự án"></select>
+<details id="create"><summary>Tạo dự án</summary>
+<form id="newProject"><label>Tên dự án<input id="projectName" maxlength="160" required></label>
+<button>Tạo dự án</button></form></details>
+</section>
+<section>
+<h2>Xuất bản ảnh</h2>
+<form id="publish">
+<p id="source"></p>
+<label id="local"><span id="maximum">Chọn ảnh GeoTIFF (tối đa 64 MiB)</span><input type="file" accept=".tif,.tiff" id="image"></label>
+<label>Tên lớp bản đồ<input id="layer" required maxlength="160"></label>
+<label>Kiểu hiển thị<select id="method"><option value="rgb">Ảnh màu RGB</option><option value="band">Một kênh</option></select></label>
+<small>Người có quyền đọc dự án GIS sẽ xem được lớp đã xuất bản. Thay đổi quyền trên phiếu Cloud không thu hồi bản sao này.</small>
+<div id="large" hidden>
+<p>Giữ nguyên ảnh gốc. GIS lưu ô ảnh WebP không mất dữ liệu trong PMTiles. Tệp được tải từng phần 16 MiB. Ảnh lớn cần mức thu nhỏ nội bộ. Giữ cửa sổ mở khi tải.</p>
+<progress id="progress" value="0" max="100"></progress>
+<small id="stage" aria-live="polite"></small>
+<button id="pause" type="button" hidden>Tạm dừng</button>
+<button type="button" id="unselect" hidden>Bỏ chọn phiên</button>
+</div>
+<button id="submit" disabled>Xuất bản vào dự án</button>
+</form>
+</section>
+<section id="cloud" hidden>
+<h2>Kho ảnh GIS</h2>
+<small id="quota"></small>
+<button id="reload" type="button">Làm mới kho ảnh</button>
+<div id="sessions"></div>
+<button id="more" hidden>Xem thêm phiên</button>
+</section>
+<section><h2>Lớp đã xuất bản</h2>
+<small>Đường dẫn XYZ yêu cầu phiên GIS có quyền đọc dự án.</small>
+<div id="layers"></div>
+</section>
+</main>
+<script>
+const byId=id=>document.getElementById(id);
+const note=text=>byId("status").textContent=text;
+const project=byId("project");
+const endpoint="__STORAGE__";
+const storageOrigin=endpoint.startsWith("https://")?endpoint:null;
+const threshold=64*1024**2;
+let file, projects, busy=false, actor, quota, continuation, controller, selected, generation=0;
+const format=n=>n>=1024**3?(n/1024**3).toFixed(2)+" GiB":(n/1024**2).toFixed(1)+" MiB";
+const projectPath=()=>projects+"/"+encodeURIComponent(project.value);
+const uploads=()=>projectPath()+"/cloud-uploads";
+const useCloud=()=>Boolean(storageOrigin && file);
+function buttons(){
+  byId("large").hidden=!useCloud()&&!selected;
+  byId("unselect").hidden=busy||!selected;
+  byId("submit").disabled=busy||!file||!project.value||!!(useCloud()&&(!quota?.uploads_enabled||(!selected&&quota.available_bytes<file.size)));
+  byId("submit").textContent=useCloud()?(selected?"Tiếp tục tải ảnh":"Tải vào kho ảnh GIS"):"Xuất bản vào dự án";
+  project.disabled=busy;
+  for(const el of document.querySelectorAll("#image,#newProject button,#method,#layer,#cloud button"))el.disabled=busy;
+}
+async function api(path,body){
+  const options={cache:"no-store",redirect:"error"};
+  if(body){
+    const csrf=await api("/auth/csrf");
+    options.method="POST";
+    options.headers={"x-openvietgis-csrf":csrf.token};
+    if(body instanceof FormData)options.body=body;
+    else{options.body=JSON.stringify(body);options.headers["Content-Type"]="application/json"}
+  }
+  const res=await fetch("/api/v1"+path,options);
+  if(res.status===401 && !body && !sessionStorage.getItem("gis-login")){
+    sessionStorage.setItem("gis-login","1");
+    location.replace("/api/v1/auth/login/rauthy?return_to="+encodeURIComponent(location.pathname));
+  }
+  if(!res.ok){
+    const reason=await res.json().catch(()=>({}));
+    const code=reason?.code||reason?.error?.code;
+    const detail=typeof code==="string" && /^[A-Z_]{1,80}$/.test(code)? " · "+code:"";
+    throw Error("GIS trả mã "+res.status+detail+". Kiểm tra quyền, hạn mức, mức thu nhỏ và trạng thái phiên.");
+  }
+  return res.json();
+}
+const base=()=>projectPath()+"/raster/layers";
+function action(row,label,fn){
+  const button=document.createElement("button");
+  button.textContent=label;button.disabled=busy;
+  button.onclick=async()=>{if(busy)return;try{await fn()}catch(e){fail(e)}};
+  row.append(button);
+}
+async function transact(fn){
+  if(busy)return;
+  busy=true;buttons();
+  try{await fn()}
+  finally{busy=false;buttons();await listUploads().catch(()=>{byId("quota").textContent="Chưa đồng bộ được kho ảnh. Chọn làm mới.";});}
+}
+function showSession(s){
+  const row=document.createElement("article"),text=document.createElement("span");
+  const states={uploading:"Đang tải",pending:"Đang tạo",committed:"Đã lưu",aborting:"Đang hủy",completing:"Đang xác minh",released:"Đã hủy"};
+  const expired=Date.parse(s.expires_at)<=Date.now();
+  text.textContent=s.filename+" · "+format(s.total_bytes)+" · "+(s.provider_outcome_unknown?"Chờ xác minh":states[s.state]||s.state);
+  const when=document.createElement("small");
+  when.textContent=new Date(s.created_at).toLocaleString("vi-VN")+(s.state==="uploading"?(expired?" · Hết hạn":" · Hạn "+new Date(s.expires_at).toLocaleString("vi-VN")):"");
+  text.append(when);row.append(text);
+  const url=uploads()+"/"+encodeURIComponent(s.id);
+  if(!s.provider_outcome_unknown&&quota?.uploads_enabled){
+    if(s.state==="uploading"&&!expired){
+      action(row,"Tiếp tục",()=>{
+        selected=s.id;
+        byId("local").hidden=false;
+        if(file?.size===s.total_bytes&&file.name===s.filename){buttons();note("Chọn Tiếp tục tải ảnh để kiểm tra lại và gửi những phần còn thiếu.");}
+        else{file=undefined;byId("source").textContent="Chọn lại "+s.filename;byId("image").value="";buttons();byId("image").click();}
+      });
+    }
+    if(["pending","uploading","aborting"].includes(s.state)){
+      action(row,"Hủy phiên",async()=>{
+        if(!confirm("Hủy các phần đã tải của "+s.filename+"?"))return;
+        await transact(async()=>{
+          await api(url+"/abort",{revision:s.revision});
+          if(selected===s.id)selected=null;
+          note("Đã hủy phiên tải.");
+        });
+      });
+    }
+    if(s.state==="committed"){
+      action(row,"Xuất bản",async()=>{
+        const name=prompt("Tên lớp bản đồ",s.filename.replace(/\.tiff?$/i,""))?.trim();
+        if(!name)return;
+        const render=byId("method").value;
+        if(!confirm("Xuất bản "+name+" ("+render+") cho người có quyền đọc dự án "+project.selectedOptions[0].text+"?"))return;
+        await transact(async()=>{
+          note("Đang tạo lớp từ ảnh lưu trên Cloud…");
+          let output;
+          try{output=await api(base()+"/from-cloud-upload",{upload_id:s.id,name,render})}
+          finally{await layers()}
+          const info=output.webp;
+          note(info?.tile_format==="webp"&&info?.tiles>0?"Đã xuất bản lớp WebP trong PMTiles.":"Đã tạo lớp. Kiểm tra trạng thái WebP bên dưới.");
+        });
+      });
+    }
+  }
+  byId("sessions").append(row);
+}
+async function listUploads(more=false){
+  if(!storageOrigin)return;
+  const ticket=++generation;
+  byId("cloud").hidden=!project.value;
+  if(!more){byId("sessions").replaceChildren();quota=null;continuation=null;buttons()}
+  byId("more").hidden=true;
+  if(!project.value)return;
+  const [info,list]=await Promise.all([api(projectPath()+"/cloud-storage/quota"),
+    api(uploads()+"?limit=25"+(more&&continuation?"&cursor="+encodeURIComponent(continuation):""))]);
+  if(generation!==ticket)return;
+  quota=info;
+  if(list.items.some(s=>s.id===selected && s.state!=="uploading"))selected=null;
+  byId("quota").textContent=info.uploads_enabled?"Trống "+format(info.available_bytes)+" · Đã giữ "+format(info.reserved_bytes)+" · Tối đa 64 GiB/ảnh":"Dự án chưa được cấp hạn mức hoặc quyền tải ảnh.";
+  list.items.forEach(showSession);
+  continuation=list.next_cursor;byId("more").hidden=!continuation;
+  buttons();
+}
+async function switchProject(){
+  selected=null;
+  await Promise.all([layers(),listUploads().catch(()=>{
+    byId("quota").textContent="Chưa tải được thông tin kho. Kiểm tra quyền và cấu hình máy chủ.";
+  })]);
+}
+byId("reload").onclick=()=>listUploads().catch(fail);
+byId("more").onclick=()=>listUploads(true).catch(fail);
+byId("pause").onclick=()=>controller?.abort();
+byId("unselect").onclick=()=>{
+  selected=null;
+  byId("stage").textContent="";byId("progress").value=0;
+  buttons();note("Phiên cũ vẫn được giữ. Chọn Tiếp tục trong danh sách để quay lại.");
+};
+function meter(stage,count,size){
+  const percentage=100*count/size;
+  const label=stage==="hash"?"Kiểm tra SHA-256":stage==="send"?"Đã gửi":"Đang xác minh tại kho";
+  byId("progress").value=percentage;
+  byId("stage").textContent=label+" · "+percentage.toFixed(1)+"% · "+format(count)+" / "+format(size);
+  byId("pause").hidden=stage==="commit";
+}
+async function uploadImage(){
+  await transact(async()=>{
+    controller=new AbortController();
+    try{
+      const {transfer}=await import("/__ovf/multipart.mjs");
+      let storage;
+      try{storage=window.localStorage}catch{}
+      note("Đang tải vào kho ảnh GIS. Sau khi lưu, chọn Xuất bản trong danh sách.");
+      await transfer({api,actor,storage,origin:storageOrigin,root:uploads(),file,resume:selected,
+        progress:meter,signal:controller.signal,onSession:s=>{selected=s.id}});
+      file=undefined;selected=null;byId("image").value="";byId("source").textContent="";
+      note("Đã xác minh và lưu ảnh. Chọn Xuất bản trong kho ảnh GIS để tạo lớp.");
+    }catch(e){
+      if(e.name==="AbortError")note("Đã tạm dừng. Có thể tiếp tục với cùng ảnh.");
+      else throw e;
+    }finally{controller=null;byId("pause").hidden=true;}
+  });
+}
+async function layers(){
+  const output=byId("layers");
+  output.replaceChildren();
+  buttons();
+  if(!project.value)return;
+  const path=base();
+  const data=await api(path);
+  if(path!==base())return;
+  if(!data.items.length)output.textContent="Dự án chưa có lớp ảnh.";
+  for(const item of data.items){
+    const row=document.createElement("article"),url=document.createElement("input");
+    const webp=item.webp?.format==="pmtiles"&&item.webp.tile_format==="webp"&&item.webp.tiles>0;
+    row.textContent=item.name;
+    const formatLabel=document.createElement("small");
+    formatLabel.textContent=webp?"WebP · PMTiles · "+item.webp.tiles+" ô ảnh":"PNG · Chưa có bản WebP được xác nhận";
+    row.append(formatLabel);
+    url.readOnly=true;
+    url.setAttribute("aria-label","XYZ "+item.name);
+    const layerUrl=location.origin+"/api/v1"+path+"/"+encodeURIComponent(item.id);
+    url.value=layerUrl+"/tiles/{z}/{x}/{y}."+(webp?"webp":"png");
+    if(webp){
+      const tileJson=document.createElement("a");
+      tileJson.href=layerUrl+"/tilejson";
+      tileJson.target="_blank";tileJson.rel="noopener noreferrer";tileJson.textContent="TileJSON";
+      row.append(tileJson);
+    }
+    url.onclick=()=>url.select();
+    row.append(url);output.append(row);
+  }
+}
+async function refresh(id){
+  const list=await api(projects);
+  project.replaceChildren(...list.map(p=>new Option(p.name,p.id)));
+  if(id)project.value=id;
+  byId("create").open=!list.length;
+  await switchProject();
+}
+function choose(f){
+  file=undefined;
+  if(f && /\.tiff?$/i.test(f.name) && f.size>0 && f.size<=(storageOrigin?64*1024**3:threshold)){
+    file=f;
+    byId("layer").value=f.name.replace(/\.tiff?$/i,"").slice(0,160);
+    byId("source").textContent=f.name;
+    byId("progress").value=0;
+    byId("stage").textContent="";
+    note(useCloud()?(!selected&&quota?.available_bytes<file.size?"Hạn mức còn lại không đủ. Nếu đã tải một phần, chọn Tiếp tục ở phiên cũ.":"Chọn dự án để lưu ảnh. Có thể tiếp tục phiên cũ trong kho ảnh GIS."):"Chọn dự án và xác nhận xuất bản.");
+  }else note(storageOrigin?"Cần ảnh GeoTIFF hợp lệ, tối đa 64 GiB.":"Máy chủ chưa bật tải phân đoạn. Chỉ có thể nhận GeoTIFF tối đa 64 MiB.");
+  buttons();
+}
+function fail(e){note(e.message || "Không thể kết nối GIS.");}
+project.onchange=()=>switchProject().catch(fail);
+byId("image").onchange=e=>choose(e.target.files[0]);
+byId("newProject").onsubmit=async e=>{
+  e.preventDefault();if(busy)return;
+  busy=true;buttons();
+  try{
+    const p=await api(projects,{name:byId("projectName").value.trim(),slug:"map-"+crypto.randomUUID()});
+    await refresh(p.id);note("Đã tạo dự án.");
+  }catch(e){fail(e)}finally{busy=false;buttons()}
+};
+byId("publish").onsubmit=async e=>{
+  e.preventDefault();if(!file||busy||!project.value)return;
+  if(useCloud()){await uploadImage().catch(fail);return;}
+  const form=new FormData();
+  form.append("file",file,"image.tif");
+  form.append("name",byId("layer").value.trim());
+  form.append("method",byId("method").value);
+  busy=true;buttons();note("Đang xử lý ảnh và tạo các mức thu phóng…");
+  try{
+    await api(base(),form);
+    file=undefined;byId("image").value="";byId("source").textContent="";
+    note("Đã xuất bản lớp bản đồ.");
+    await layers();
+  }catch(e){fail(e)}finally{busy=false;buttons()}
+};
+(async()=>{
+  const me=await api("/me");
+  actor=me.id;
+  if(storageOrigin){
+    byId("maximum").textContent="Chọn GeoTIFF hoặc BigTIFF (tối đa 64 GiB)";
+    byId("layer").parentElement.hidden=true;
+    byId("layer").required=false;
+  }
+  sessionStorage.removeItem("gis-login");
+  const org=(await api("/me/organizations")).find(o=>o.slug==="ovf-__TENANT__");
+  if(!org)throw Error("Tài khoản chưa được cấp quyền trong tổ chức GIS này.");
+  byId("account").textContent=org.name+" · "+me.display_name;
+  projects="/organizations/"+encodeURIComponent(org.id)+"/projects";
+  await refresh();
+  document.querySelector("main").hidden=false;
+  if(location.pathname==="/__ovf/publish"){
+    if(!window.opener)throw Error("Mở lại ảnh từ OpenVietCloud sau khi đăng nhập.");
+    const origin="__FRAMEWORK__";
+    byId("local").hidden=true;
+    note("Đang nhận ảnh từ OpenVietCloud…");
+    function receive(e){
+      if(e.origin!==origin||e.source!==window.opener||e.data?.type!=="ovf:gis-file"||!(e.data.file instanceof File))return;
+      window.removeEventListener("message",receive);
+      choose(e.data.file);
+    }
+    window.addEventListener("message",receive);
+    window.opener.postMessage("ovf:gis-ready",origin);
+  }else note("Chọn dự án để quản lý các lớp ảnh.");
+})().catch(fail);
+</script>
+</html>

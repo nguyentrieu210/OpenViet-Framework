@@ -42,6 +42,10 @@ Each stored document carries:
 
 ## Tenant-scoped document attachments
 
+- A tenant may use multiple operator-provisioned storage connections. The authenticated actor selects an authorized destination at upload, otherwise the server resolves the app default, tenant default, then the original store. An unknown or unauthorized selection fails closed. No caller supplies credentials, server paths or endpoints.
+- The attachment identity pins the destination across changes to defaults. Legacy identities resolve to the original store. Downloads, deletes, reconciliation, backup and restore preserve both the provider and the tenant boundary.
+
+
 - OpenVietCloud is a shared view of the organization’s document attachments. File search applies the download permission to every result before pagination. Files remain attached to their source documents. Upload requires update on that document, and disabling its application or revoking read access also removes the file from search.
 
 - Files attached to a document are recorded in `ovf.attachment` with `FORCE ROW LEVEL SECURITY` and a composite foreign key `(tenant_id, document_id)` to `ovf.document`, while binary bytes live in a pluggable `BlobStore` (`MemoryBlobStore`, `LocalFsBlobStore`, or S3-compatible adapter) partitioned by `tenant_id`.

@@ -324,6 +324,9 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         "/api/admin/ecosystem/sources/{source}/receipts".into(),
         json!({ "get": op("List opaque delivery receipts for a binding in the current administrator tenant", true, "200", "OK") }),
     );
+    paths.insert("/api/cloud/providers".into(), json!({"get":op("List storage destinations enabled for this tenant",true,"200","OK")}));
+    paths["/api/docs/{app}/{doctype}/{id}/attachments"]["post"]["parameters"] =
+        json!([{"name":"x-cloud-provider","in":"header","schema":{"type":"string","maxLength":32}}]);
     let mut cloud = op("Search up to 40 readable document files, newest first", true, "200", "OK");
     cloud["parameters"] = json!([
         {"name":"q","in":"query","schema":{"type":"string","maxLength":200}},
