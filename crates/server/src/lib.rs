@@ -41,9 +41,7 @@ use ovf_engine::{
     UpsertTenantUserInput, WebhookSubscription, DEFAULT_AUDIENCE, DEFAULT_ISSUER,
     MAX_ATTACHMENT_BYTES,
 };
-use ovf_plugins::{
-    sample_plugin_manifest, PluginError, PluginManifest, PluginRuntime, SAMPLE_AUDIT_TAGGER_WAT,
-};
+use ovf_plugins::{sample_plugin_manifest, PluginError, PluginRuntime, SAMPLE_AUDIT_TAGGER_WAT};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{env, path::PathBuf, sync::Arc, time::Duration};
@@ -224,28 +222,26 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
 async fn apps(
     State(state): State<AppState>,
     headers: HeaderMap,
-) -> Result<Json<Vec<AppManifest>>, ApiError> {
-    let mut applications = state.registry.applications();
-    if headers.contains_key(axum::http::header::AUTHORIZATION) {
+) -> Result<impl IntoResponse, ApiError> {
+    let applications = if headers.contains_key(header::AUTHORIZATION) {
         let runtime = require_runtime(&state)?;
         let actor = authenticate(runtime, &headers).await?;
-        let mut enabled = Vec::new();
-        for app in applications {
-            if runtime
-                .service
-                .application_is_enabled(actor.tenant_id(), &app.id)
-                .await?
-            {
-                enabled.push(app);
-            }
-        }
-        applications = enabled;
-    }
-    Ok(Json(applications))
+        runtime.service.enabled_app_manifests(actor.tenant_id()).await?
+    } else {
+        state.registry.applications()
+    };
+    Ok(([(header::CACHE_CONTROL, "no-store"), (header::VARY, "Authorization")], Json(applications)))
 }
 
-async fn metadata(State(state): State<AppState>) -> Json<Vec<RegisteredDocType>> {
-    Json(state.registry.doctypes())
+async fn metadata(State(state): State<AppState>, headers: HeaderMap) -> Result<impl IntoResponse, ApiError> {
+    let doctypes = if headers.contains_key(header::AUTHORIZATION) {
+        let runtime = require_runtime(&state)?;
+        let actor = authenticate(runtime, &headers).await?;
+        runtime.service.enabled_doctypes(actor.tenant_id()).await?
+    } else {
+        state.registry.doctypes()
+    };
+    Ok(([(header::CACHE_CONTROL, "no-store"), (header::VARY, "Authorization")], Json(doctypes)))
 }
 
 async fn doctype(
@@ -1327,8 +1323,27 @@ async fn delete_backup_handler(
 
 // --- SPEC 019 Wasmtime Plugin SDK ---
 
-async fn list_plugins(State(state): State<AppState>) -> Json<Vec<PluginManifest>> {
-    Json(state.plugins.list_plugins())
+async fn list_plugins(State(state): State<AppState>, headers: HeaderMap) -> Result<impl IntoResponse, ApiError> {
+    let mut plugins = state.plugins.list_plugins();
+    if headers.contains_key(header::AUTHORIZATION) {
+        let runtime = require_runtime(&state)?;
+        let actor = authenticate(runtime, &headers).await?;
+        let signed = signed_plugin_runtimes()?;
+        for app in runtime.service.marketplace.packages.keys() {
+            if let Some(package) = runtime.service.active_marketplace_release(actor.tenant_id(), app).await? {
+                if let Some(package_plugins) = signed.get(&package.digest)? {
+                    plugins.extend(package_plugins.list_plugins());
+                }
+            }
+        }
+    }
+    Ok(([(header::CACHE_CONTROL, "no-store"), (header::VARY, "Authorization")], Json(plugins)))
+}
+
+fn signed_plugin_runtimes() -> Result<Arc<document_plugins::SignedPluginRuntimes>, ApiError> {
+    document_plugins::configured_signed_runtimes().map_err(|_| {
+        ApiError(StatusCode::SERVICE_UNAVAILABLE, json!({"error": "signed_plugin_runtime_unavailable"}))
+    })
 }
 
 async fn run_plugin_validate(
@@ -1339,27 +1354,28 @@ async fn run_plugin_validate(
 ) -> Result<Json<ovf_plugins::PluginExecutionReport>, ApiError> {
     let runtime = require_runtime(&state)?;
     let actor = authenticate(runtime, &headers).await?;
-    for package in runtime
-        .service
-        .marketplace
-        .packages
-        .values()
-        .filter_map(|versions| versions.last())
-    {
-        if package
-            .payload
-            .plugins
-            .iter()
-            .any(|plugin| plugin.manifest["id"].as_str() == Some(id.as_str()))
-            && !runtime
-                .service
-                .application_is_enabled(actor.tenant_id(), &package.payload.app.id)
-                .await?
-        {
-            return Err(ovf_engine::EngineError::Denied.into());
+    let has_id = |package: &ovf_engine::marketplace::VerifiedPackage| {
+        package.payload.plugins.iter().any(|plugin| plugin.manifest["id"].as_str() == Some(id.as_str()))
+    };
+    let mut known = false;
+    let mut selected = None;
+    for (app, versions) in &runtime.service.marketplace.packages {
+        if !versions.iter().any(&has_id) {
+            continue;
+        }
+        known = true;
+        let Some(package) = runtime.service.active_marketplace_release(actor.tenant_id(), app).await? else {
+            continue;
+        };
+        if has_id(package) && selected.replace(&package.digest).is_some() {
+            return Err(EngineError::Conflict("multiple active packages declare this plugin ID".into()).into());
         }
     }
-    let plugins = state.plugins.clone();
+    let plugins = match selected {
+        Some(digest) => signed_plugin_runtimes()?.get(digest)?.ok_or(EngineError::NotFound)?,
+        None if known => return Err(EngineError::Denied.into()),
+        None => state.plugins.clone(),
+    };
     let report = tokio::task::spawn_blocking(move || plugins.run_validate_hook(&id, &payload))
         .await
         .map_err(|_| {
@@ -1412,18 +1428,7 @@ pub fn build_plugin_runtime() -> Result<PluginRuntime, Box<dyn std::error::Error
     if let Some(dir) = env_non_empty("OVF_PLUGINS_DIR") {
         document_plugins::load_packages(&mut rt, std::path::Path::new(&dir))?;
     }
-    use base64::Engine as _;
-    for package in marketplace::configured_catalog()?
-        .packages
-        .values()
-        .filter_map(|versions| versions.last())
-    {
-        for plugin in &package.payload.plugins {
-            let manifest: PluginManifest = serde_json::from_value(plugin.manifest.clone())?;
-            let wasm = base64::engine::general_purpose::STANDARD.decode(&plugin.wasm_base64)?;
-            rt.register(manifest, &wasm)?;
-        }
-    }
+    document_plugins::configured_signed_runtimes()?;
     Ok(rt)
 }
 
@@ -1970,9 +1975,10 @@ pub async fn init_document_runtime(
     let doc_authz = Arc::new(CedarAuthorizer::new()?);
     let (blobs, blob_backend) = init_blob_store()?;
     let mail_sender = ovf_engine::mail::mailer_from_env()?;
-    let validation_hooks = Arc::new(document_plugins::WasmDocumentHooks(Arc::new(
-        build_plugin_runtime()?,
-    )));
+    let validation_hooks = Arc::new(document_plugins::WasmDocumentHooks {
+        operator: Arc::new(build_plugin_runtime()?),
+        signed: document_plugins::configured_signed_runtimes()?,
+    });
 
     if let Some(db_url) = env_non_empty("DATABASE_URL") {
         validate_production_config(&mode, auth_mode, "postgres", blob_backend, allow_hs256)

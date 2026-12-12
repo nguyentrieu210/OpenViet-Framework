@@ -8,7 +8,7 @@ mod organizations;
 mod queries;
 use super::schema;
 use super::{
-    parse_state, state_to_str, CreateAttachmentParams, CreateBackupSnapshotParams,
+    check_marketplace_install_update, parse_state, state_to_str, CreateAttachmentParams, CreateBackupSnapshotParams,
     CreateDocumentParams, CreateWebhookParams, DocumentStore, RecordDeliveryParams,
     TransitionDocumentParams, UpdateDocumentParams, UpdateUniqueReservations,
     WorkflowTransitionParams,
@@ -443,6 +443,32 @@ impl PgDocumentStore {
         schema::require_current_schema(expected, version.and_then(|version| u32::try_from(version).ok()))
     }
 
+    async fn check_marketplace_pin(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant: Uuid,
+        app: &str,
+        pin: Option<&crate::marketplace::MarketplaceWritePin>,
+        lock: bool,
+    ) -> Result<()> {
+        let Some(pin) = pin else { return Ok(()); };
+        let lock = if lock { " FOR SHARE" } else { "" };
+        let current: Option<(String, bool, Value)> = sqlx::query_as(&format!(
+            "SELECT installed_version, enabled, settings FROM ovf.installed_app WHERE tenant_id=$1 AND app_id=$2{lock}",
+        )).bind(tenant).bind(app).fetch_optional(&mut **tx).await?;
+        if current.is_none_or(|(version, enabled, settings)| !pin.matches(&version, enabled, &settings)) {
+            return Err(EngineError::Conflict("signed application installation changed during the operation".into()));
+        }
+        if pin.requires_subscription {
+            let entitled: Option<Value> = sqlx::query_scalar(&format!(
+                "SELECT payload FROM ovf.marketplace_entitlement WHERE tenant_id=$1 AND app_id=$2{lock}",
+            )).bind(tenant).bind(app).fetch_optional(&mut **tx).await?;
+            let active = entitled.and_then(|payload| serde_json::from_value::<crate::marketplace::Entitlement>(payload).ok())
+                .is_some_and(|entry| entry.active());
+            if !active { return Err(EngineError::Denied); }
+        }
+        Ok(())
+    }
+
     async fn read_custom_catalog(
         tx: &mut Transaction<'_, Postgres>,
         tenant_id: Uuid,
@@ -858,6 +884,7 @@ impl DocumentStore for PgDocumentStore {
         params: &CreateDocumentParams,
     ) -> Result<Option<DocumentRecord>> {
         let mut tx = self.scoped(params.tenant_id).await?;
+        Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), false).await?;
         if let Some(key) = &params.idempotency_key {
             let sql = format!("SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4");
             let existing: Option<PgDocumentRow> = sqlx::query_as(&sql)
@@ -893,6 +920,7 @@ impl DocumentStore for PgDocumentStore {
 
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
+        Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
         Self::current_document_schema(
             &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
         ).await?;
@@ -1037,6 +1065,7 @@ impl DocumentStore for PgDocumentStore {
             .bind(params.tenant_id.to_string())
             .execute(&mut *tx)
             .await?;
+        Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), false).await?;
         Self::current_document_schema(
             &mut tx,
             params.tenant_id,
@@ -1083,6 +1112,7 @@ impl DocumentStore for PgDocumentStore {
 
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
+        Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
         Self::current_document_schema(
             &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
         ).await?;
@@ -1151,6 +1181,7 @@ impl DocumentStore for PgDocumentStore {
 
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
+        Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
         Self::current_document_schema(
             &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
         ).await?;
@@ -1234,6 +1265,7 @@ impl DocumentStore for PgDocumentStore {
         params: WorkflowTransitionParams,
     ) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
+        Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
         Self::current_document_schema(
             &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
         ).await?;
@@ -2683,6 +2715,14 @@ impl DocumentStore for PgDocumentStore {
         actor_id: &str,
     ) -> Result<InstalledAppRecord> {
         let mut tx = self.scoped(tenant_id).await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+            .bind(format!("marketplace-install:{tenant_id}:{app_id}")).execute(&mut *tx).await?;
+        let current: Option<(String, Value)> = sqlx::query_as(
+            "SELECT installed_version, settings FROM ovf.installed_app WHERE tenant_id=$1 AND app_id=$2 FOR UPDATE",
+        ).bind(tenant_id).bind(app_id).fetch_optional(&mut *tx).await?;
+        if let Some((current_version, current_settings)) = current {
+            check_marketplace_install_update(&current_version, &current_settings, version, &settings)?;
+        }
         let row: PgInstalledAppRow = sqlx::query_as(
             "INSERT INTO ovf.installed_app
                 (tenant_id, app_id, installed_version, enabled, settings, installed_by, installed_at, upgraded_at)

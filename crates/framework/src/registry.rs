@@ -410,6 +410,10 @@ impl AppRegistry {
         self.apps.values().cloned().collect()
     }
 
+    pub fn application(&self, id: &str) -> Option<&AppManifest> {
+        self.apps.get(id)
+    }
+
     pub fn doctypes(&self) -> Vec<RegisteredDocType> {
         self.apps
             .values()

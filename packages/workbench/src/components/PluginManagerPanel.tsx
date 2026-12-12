@@ -19,7 +19,9 @@ export function PluginManagerPanel() {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/plugins');
+      const res = await fetch('/api/plugins', {
+        headers: canRun ? { Authorization: `Bearer ${authToken}` } : undefined,
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const list = (await res.json()) as PluginManifestInfo[];
       setPlugins(list);
@@ -31,7 +33,7 @@ export function PluginManagerPanel() {
     } finally {
       setLoading(false);
     }
-  }, [selectedId]);
+  }, [authToken, canRun, selectedId]);
 
   useEffect(() => {
     void loadPlugins();
