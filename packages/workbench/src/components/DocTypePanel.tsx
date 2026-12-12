@@ -849,7 +849,13 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
           doc={doc}
           record={activeRecord}
           fields={visibleFields}
-          onClose={() => setPrintOpen(false)}
+          onClose={() => {
+            // Closing the portalled print dialog must return to its source
+            // record even if Dockview activated the assistant during relayout.
+            setPrintOpen(false);
+            setActiveTab("form");
+            props.api.setActive();
+          }}
         />
       )}
       <Tabs activeTab={activeTab} onChange={setActiveTab} type="line">
