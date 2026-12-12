@@ -114,7 +114,8 @@ fn normalize(
                 event
                     .payload
                     .get("action")
-                    .and_then(serde_json::Value::as_str),
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|action| action.strip_prefix("workflow:")),
                 event
                     .payload
                     .get("workflow_state")

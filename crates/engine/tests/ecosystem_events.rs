@@ -34,10 +34,10 @@ async fn postgres_ecosystem_replay_and_revision_reservation_are_atomic() {
         service.record_ecosystem_event(tenant, "gis", event.clone()),
     );
     let (first, second) = (first.unwrap(), second.unwrap());
-    assert_ne!(first, second);
     assert!(matches!(
-        first,
-        IntakeStatus::Recorded | IntakeStatus::Replay
+        (first, second),
+        (IntakeStatus::Recorded, IntakeStatus::Replay)
+            | (IntakeStatus::Replay, IntakeStatus::Recorded)
     ));
     let conflicting = SourceEvent {
         id: Uuid::new_v4(),

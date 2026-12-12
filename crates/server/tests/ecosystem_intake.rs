@@ -73,8 +73,9 @@ async fn records_authenticated_erp_and_gis_history_without_leaking_business_fiel
         "tenant_id":erp_tenant,"id":id,"document_id":Uuid::new_v4(),
         "app":"erp_core","doctype":"ExpenseClaim","version":3,"event_type":"document.workflow_transitioned",
         "created_at":"2026-12-12T06:01:00Z","payload":{
-            "action":"approve","workflow_state":"approved",
-            "comment":"fixture comment that stays at source"
+            "tenant_id":erp_tenant,"app":"erp_core","doctype":"ExpenseClaim","version":3,
+            "action":"workflow:approve","workflow_state":"approved",
+            "actor_id":"fixture-approver","comment":"fixture comment that stays at source"
         }
     });
     assert_eq!(
@@ -96,6 +97,12 @@ async fn records_authenticated_erp_and_gis_history_without_leaking_business_fiel
     assert_eq!(
         send(&router, "erp-pilot", ERP_KEY, &ignored).await,
         StatusCode::NO_CONTENT
+    );
+    let mut wrong_action = erp.clone();
+    wrong_action["payload"]["action"] = json!("approve");
+    assert_eq!(
+        send(&router, "erp-pilot", ERP_KEY, &wrong_action).await,
+        StatusCode::BAD_REQUEST
     );
 
     assert_eq!(
@@ -123,7 +130,8 @@ async fn records_authenticated_erp_and_gis_history_without_leaking_business_fiel
     let mut older = erp.clone();
     older["id"] = json!(old_id);
     older["version"] = json!(2);
-    older["payload"] = json!({"action":"request_approval","workflow_state":"pending_approval"});
+    older["payload"] =
+        json!({"action":"workflow:request_approval","workflow_state":"pending_approval"});
     assert_eq!(
         send(&router, "erp-pilot", ERP_KEY, &older).await,
         StatusCode::CREATED
