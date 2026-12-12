@@ -646,6 +646,17 @@ struct CreateDocRequest {
     data: Value,
 }
 
+async fn create_drafts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(drafts): Json<Vec<ovf_engine::service::batch::DraftInput>>,
+) -> Result<Json<ovf_engine::service::batch::BatchReceipt>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let key = headers.get("idempotency-key").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    Ok(Json(runtime.service.create_drafts(&actor, key, drafts).await?))
+}
+
 async fn create_doc(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1753,6 +1764,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
                 .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
         )
         .route("/api/search", get(global_search_handler))
+        .route("/api/document-batches", post(create_drafts).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)))
         .route("/api/docs/{app}/{doctype}/lookup", get(lookup_docs))
         .route("/api/site-content/{kind}", get(website::list_content))
         .route(

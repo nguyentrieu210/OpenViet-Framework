@@ -359,6 +359,139 @@ pub struct PgDocumentStore {
 }
 
 impl PgDocumentStore {
+    async fn insert_draft(tx: &mut Transaction<'_, Postgres>, params: CreateDocumentParams) -> Result<DocumentRecord> {
+        Self::check_marketplace_pin(tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
+        Self::current_document_schema(
+            tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
+        ).await?;
+
+        if let Some(ref key) = params.idempotency_key {
+            let sql = format!(
+                "SELECT {DOC_COLS} FROM ovf.document
+                 WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4
+                 FOR UPDATE"
+            );
+            let existing: Option<PgDocumentRow> = sqlx::query_as(&sql)
+                .bind(params.tenant_id)
+                .bind(&params.app)
+                .bind(&params.doctype)
+                .bind(key)
+                .fetch_optional(&mut **tx)
+                .await?;
+            if let Some(row) = existing {
+                let doc = DocumentRecord::try_from(row)?;
+                if doc.created_by == params.actor_id && doc.data == params.data {
+                    return Ok(doc);
+                }
+                return Err(EngineError::Conflict(
+                    "idempotency key already used with different payload or actor".into(),
+                ));
+            }
+        }
+
+        let source_comment = if let Some(source) = &params.source {
+            let record = Self::fetch_doc(
+                tx,
+                params.tenant_id,
+                &params.app,
+                &params.doctype,
+                source.document_id,
+                true,
+            )
+            .await?;
+            if record.version != source.expected_version
+                || (source.amend && record.status != DocumentState::Cancelled)
+            {
+                return Err(EngineError::Conflict(
+                    "source document state or version changed".into(),
+                ));
+            }
+            Some(source.comment())
+        } else {
+            None
+        };
+
+        let doc_no = match &params.naming_series {
+            Some(pattern) => Some(Self::allocate_doc_no(tx, params.tenant_id, pattern).await?),
+            None => None,
+        };
+
+        let new_id = Uuid::new_v4();
+        let doctype_version = i32::try_from(params.doctype_version)
+            .map_err(|_| EngineError::BadRequest("invalid doctype_version".into()))?;
+
+        let insert_sql = format!(
+            "INSERT INTO ovf.document (tenant_id, id, doc_no, app, doctype, doctype_version, data, status, workflow_state, version, idempotency_key, created_by, updated_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft', $8, 1, $9, $10, $10)
+             ON CONFLICT DO NOTHING
+             RETURNING {DOC_COLS}"
+        );
+        let inserted: Option<PgDocumentRow> = sqlx::query_as(&insert_sql)
+            .bind(params.tenant_id)
+            .bind(new_id)
+            .bind(&doc_no)
+            .bind(&params.app)
+            .bind(&params.doctype)
+            .bind(doctype_version)
+            .bind(&params.data)
+            .bind(&params.initial_workflow_state)
+            .bind(&params.idempotency_key)
+            .bind(&params.actor_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+
+        let doc = match inserted {
+            Some(row) => {
+                let doc = DocumentRecord::try_from(row)?;
+                Self::reserve_uniques(
+                    tx,
+                    params.tenant_id,
+                    &params.app,
+                    &params.doctype,
+                    doc.id,
+                    &params.unique_values,
+                )
+                .await?;
+                Self::append_audit_and_outbox(
+                    tx,
+                    &doc,
+                    &params.actor_id,
+                    "create",
+                    source_comment.as_deref(),
+                    "document.created",
+                )
+                .await?;
+                doc
+            }
+            None => {
+                let Some(ref key) = params.idempotency_key else {
+                    return Err(EngineError::Conflict("document insert conflict".into()));
+                };
+                let existing_sql = format!(
+                    "SELECT {DOC_COLS} FROM ovf.document
+                     WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4"
+                );
+                let existing: PgDocumentRow = sqlx::query_as(&existing_sql)
+                    .bind(params.tenant_id)
+                    .bind(&params.app)
+                    .bind(&params.doctype)
+                    .bind(key)
+                    .fetch_one(&mut **tx)
+                    .await?;
+                let doc = DocumentRecord::try_from(existing)?;
+                if doc.created_by != params.actor_id || doc.data != params.data {
+                    return Err(EngineError::Conflict(
+                        "idempotency key already used with different payload or actor".into(),
+                    ));
+                }
+                doc
+            }
+        };
+
+        Ok(doc)
+    }
+
+
     pub async fn connect(url: &str) -> Result<Self> {
         let pool = PgPoolOptions::new()
             .max_connections(10)
@@ -921,137 +1054,36 @@ impl DocumentStore for PgDocumentStore {
 
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
-        Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
-        Self::current_document_schema(
-            &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
-        ).await?;
-
-        if let Some(ref key) = params.idempotency_key {
-            let sql = format!(
-                "SELECT {DOC_COLS} FROM ovf.document
-                 WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4
-                 FOR UPDATE"
-            );
-            let existing: Option<PgDocumentRow> = sqlx::query_as(&sql)
-                .bind(params.tenant_id)
-                .bind(&params.app)
-                .bind(&params.doctype)
-                .bind(key)
-                .fetch_optional(&mut *tx)
-                .await?;
-            if let Some(row) = existing {
-                let doc = DocumentRecord::try_from(row)?;
-                if doc.created_by == params.actor_id && doc.data == params.data {
-                    tx.commit().await?;
-                    return Ok(doc);
-                }
-                return Err(EngineError::Conflict(
-                    "idempotency key already used with different payload or actor".into(),
-                ));
-            }
-        }
-
-        let source_comment = if let Some(source) = &params.source {
-            let record = Self::fetch_doc(
-                &mut tx,
-                params.tenant_id,
-                &params.app,
-                &params.doctype,
-                source.document_id,
-                true,
-            )
-            .await?;
-            if record.version != source.expected_version
-                || (source.amend && record.status != DocumentState::Cancelled)
-            {
-                return Err(EngineError::Conflict(
-                    "source document state or version changed".into(),
-                ));
-            }
-            Some(source.comment())
-        } else {
-            None
-        };
-
-        let doc_no = match &params.naming_series {
-            Some(pattern) => Some(Self::allocate_doc_no(&mut tx, params.tenant_id, pattern).await?),
-            None => None,
-        };
-
-        let new_id = Uuid::new_v4();
-        let doctype_version = i32::try_from(params.doctype_version)
-            .map_err(|_| EngineError::BadRequest("invalid doctype_version".into()))?;
-
-        let insert_sql = format!(
-            "INSERT INTO ovf.document (tenant_id, id, doc_no, app, doctype, doctype_version, data, status, workflow_state, version, idempotency_key, created_by, updated_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft', $8, 1, $9, $10, $10)
-             ON CONFLICT DO NOTHING
-             RETURNING {DOC_COLS}"
-        );
-        let inserted: Option<PgDocumentRow> = sqlx::query_as(&insert_sql)
-            .bind(params.tenant_id)
-            .bind(new_id)
-            .bind(&doc_no)
-            .bind(&params.app)
-            .bind(&params.doctype)
-            .bind(doctype_version)
-            .bind(&params.data)
-            .bind(&params.initial_workflow_state)
-            .bind(&params.idempotency_key)
-            .bind(&params.actor_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-
-        let doc = match inserted {
-            Some(row) => {
-                let doc = DocumentRecord::try_from(row)?;
-                Self::reserve_uniques(
-                    &mut tx,
-                    params.tenant_id,
-                    &params.app,
-                    &params.doctype,
-                    doc.id,
-                    &params.unique_values,
-                )
-                .await?;
-                Self::append_audit_and_outbox(
-                    &mut tx,
-                    &doc,
-                    &params.actor_id,
-                    "create",
-                    source_comment.as_deref(),
-                    "document.created",
-                )
-                .await?;
-                doc
-            }
-            None => {
-                let Some(ref key) = params.idempotency_key else {
-                    return Err(EngineError::Conflict("document insert conflict".into()));
-                };
-                let existing_sql = format!(
-                    "SELECT {DOC_COLS} FROM ovf.document
-                     WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4"
-                );
-                let existing: PgDocumentRow = sqlx::query_as(&existing_sql)
-                    .bind(params.tenant_id)
-                    .bind(&params.app)
-                    .bind(&params.doctype)
-                    .bind(key)
-                    .fetch_one(&mut *tx)
-                    .await?;
-                let doc = DocumentRecord::try_from(existing)?;
-                if doc.created_by != params.actor_id || doc.data != params.data {
-                    return Err(EngineError::Conflict(
-                        "idempotency key already used with different payload or actor".into(),
-                    ));
-                }
-                doc
-            }
-        };
-
+        let doc = Self::insert_draft(&mut tx, params).await?;
         tx.commit().await?;
         Ok(doc)
+    }
+
+    async fn create_batch(&self, mut batch: super::PreparedBatch) -> Result<super::BatchOutcome> {
+        let mut tx = self.scoped(batch.tenant).await?;
+        // The unique receipt serializes concurrent retries. Failed batches roll back the claim too.
+        let inserted = sqlx::query("INSERT INTO ovf.platform_record (tenant_id,kind,key,revision,payload,updated_by)
+            VALUES ($1,'document_batch',$2,1,'{}'::jsonb,$3) ON CONFLICT DO NOTHING")
+            .bind(batch.tenant).bind(&batch.key).bind(&batch.actor)
+            .execute(&mut *tx).await?.rows_affected();
+        if inserted == 0 {
+            let receipt: Value = sqlx::query_scalar("SELECT payload FROM ovf.platform_record
+                WHERE tenant_id=$1 AND kind='document_batch' AND key=$2")
+                .bind(batch.tenant).bind(&batch.key).fetch_one(&mut *tx).await?;
+            let result = batch.replay(&receipt)?;
+            tx.commit().await?;
+            return Ok(result);
+        }
+        let mut docs = Vec::with_capacity(batch.entries.len());
+        for entry in std::mem::take(&mut batch.entries) {
+            docs.push(Self::insert_draft(&mut tx, entry).await?);
+        }
+        sqlx::query("UPDATE ovf.platform_record SET payload=$3
+            WHERE tenant_id=$1 AND kind='document_batch' AND key=$2")
+            .bind(batch.tenant).bind(&batch.key).bind(batch.receipt(&docs))
+            .execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(super::BatchOutcome::Created(docs))
     }
 
     async fn preflight_update_uniques(

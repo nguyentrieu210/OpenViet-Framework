@@ -5,6 +5,7 @@ mod archives;
 mod attachment_references;
 mod attachments;
 mod backup;
+pub mod batch;
 mod data_operation_execution;
 mod data_operation_xlsx;
 mod data_operations;

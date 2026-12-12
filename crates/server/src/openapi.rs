@@ -505,6 +505,7 @@ fn add_organization_paths(paths: &mut Map<String, Value>) {
         ("/api/organization/invitations","post","Create an email-verified or subject-bound invitation; credential returned once (admin)","201"),
         ("/api/organization/invitations/{id}","delete","Revoke an unused invitation (admin)","204"),
         ("/api/invitations/accept","post","Accept an addressed one-use invitation transactionally","200"),
+        ("/api/document-batches","post","Atomically create 1–32 drafts with required Idempotency-Key","200"),
         ("/api/organization/structure","get","Get the current unit tree and role scopes (admin)","200"),
         ("/api/organization/structure","put","Replace the versioned tree and role scopes (admin)","200"),
         ("/api/organization/members","get","List authoritative tenant members (admin)","200"),
