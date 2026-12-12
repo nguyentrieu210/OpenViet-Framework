@@ -49,7 +49,7 @@ export function useImages() {
   }
   const handlers = {
     onPaste: (e: React.ClipboardEvent) => {
-      if (!e.clipboardData.files.length) return;
+      if (!e.clipboardData.files.length || (e.target instanceof HTMLInputElement && e.target.type === "password")) return;
       if (!e.clipboardData.getData('text/plain')) e.preventDefault();
       void add(Array.from(e.clipboardData.files));
     },

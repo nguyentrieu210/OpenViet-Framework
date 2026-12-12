@@ -960,6 +960,7 @@ test("AI connection and image review only send confirmed inputs and clear the ke
   const png = await button("OpenViet AI").screenshot();
   const photo = { name: "test.png", mimeType: "image/png", buffer: png };
   const pick = page.getByLabel("Chọn ảnh", { exact: true });
+  await expect(pick).toBeHidden();
   await pick.setInputFiles([photo, photo]);
   await button("Gỡ ảnh 2").click();
   await button("Gỡ ảnh 1").click();
