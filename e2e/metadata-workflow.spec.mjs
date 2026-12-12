@@ -1,0 +1,121 @@
+import {test,expect} from '@playwright/test';
+import {isolatedQaAdmin,isolatedQaUser,loginToWorkbench} from './helpers.mjs';
+
+test('Frappe preview preserves the catalog and conflicts block application',async({request})=>{
+  const {token,tenant}=isolatedQaAdmin('importer');
+  test.skip(!token,'Needs a disposable development server');
+  const headers={Authorization:'Bearer '+token};
+  const catalog=async()=> (await request.get('/api/custom-doctypes',{headers})).json();
+  const data={doctype:'DocType',name:'Sample Note',fields:[
+    {fieldname:'title',fieldtype:'Data',reqd:1},
+    {fieldname:'amount',fieldtype:'Currency',precision:4},
+    {fieldname:'skipped',fieldtype:'Unsupported Type'}
+  ],permissions:[{role:'Sample Reader'}]};
+  const path='/api/import/frappe';
+  const preview=await request.post(path,{headers,data});
+  const report=await preview.json();
+  expect(report.dry_run_valid).toBe(true);
+  expect(report.doctype.name).toBe('SampleNote');
+  expect(report.warnings.join(' ')).toMatch(/Unsupported Type/);
+  expect(report.warnings.join(' ')).toMatch(/precision/);
+  expect(report.warnings.join(' ')).toMatch(/permissions/);
+  expect(await catalog()).toHaveLength(0);
+  const viewer=isolatedQaUser('reader',tenant,'viewer');
+  const apply=path+'?apply=true';
+  expect((await request.post(apply,{headers:{Authorization:'Bearer '+viewer.token},data})).status()).toBe(403);
+  for (const bad of [
+    {fieldtype:'Password'}, {fieldtype:'Link',options:'Unknown Target'},
+    {fieldtype:'Table',options:'Unknown Child'}, {fieldtype:'Unknown',reqd:1}
+  ]) {
+    const denied=await request.post(apply,{headers,data:{...data,fields:[...data.fields,{fieldname:'bad',...bad}]}});
+    expect(denied.status()).toBe(422);
+    expect((await denied.json()).conflicts.length).toBeGreaterThan(0);
+  }
+  expect(await catalog()).toHaveLength(0);
+  expect((await request.post(apply,{headers,data})).status()).toBe(201);
+  expect((await request.post(apply,{headers,data})).status()).toBe(422);
+  expect(await catalog()).toHaveLength(1);
+});
+
+test('two workbenches send, return, resubmit, approve, cancel and amend the same request',async({page,browser,request,baseURL})=>{
+  test.setTimeout(90000);
+  const {token,tenant}=isolatedQaAdmin('admin');
+  test.skip(!token,'Needs a disposable development server');
+  const maker=isolatedQaUser('maker',tenant,'editor');
+  const checker=isolatedQaUser('checker',tenant,'approver');
+  const auth=t=>({Authorization:'Bearer '+t});
+  const path='/api/docs/custom/IssueSlip';
+  const name='Phiếu xuất thử';
+  const meta={name:'IssueSlip',label:name,version:1,is_submittable:true,
+    fields:[{name:'title',label:'Diễn giải',field_type:'text',required:true,in_list_view:true}],
+    workflow:{version:1,states:[
+      {name:'draft',label:'Nháp',doc_status:'draft',is_initial:true},
+      {name:'review',label:'Chờ xử lý',doc_status:'draft'},
+      {name:'accepted',label:'Đã duyệt',doc_status:'submitted'},
+      {name:'void',label:'Đã hủy',doc_status:'cancelled',is_terminal:true}
+    ],transitions:[
+      ['send','Gửi phiếu','draft','review','editor'],
+      ['reject','Trả phiếu','review','draft','approver'],
+      ['approve','Duyệt phiếu','review','accepted','approver'],
+      ['cancel','Hủy phiếu','accepted','void','approver']
+    ].map(([action,label,from_state,to_state,role])=>({action,label,from_state,to_state,
+      allowed_roles:[role],forbid_creator:role==='approver',require_comment:role==='approver',
+      after_actions:['notify_creator']}))}};
+  await expect(await request.post('/api/custom-doctypes',{headers:auth(token),data:meta})).toBeOK();
+  const created=await request.post(path,{headers:auth(maker.token),data:{data:{title:'Mẫu A'}}});
+  await expect(created).toBeOK();
+  const {id}=await created.json();
+  const item=path+'/'+id;
+  const review=await browser.newPage({baseURL,viewport:{width:1360,height:860}});
+  const button=(p,label)=>p.getByRole('button',{name:label,exact:true});
+  async function open(p,t){
+    p.setDefaultTimeout(10000);
+    if (p.url()==='about:blank') {
+      await loginToWorkbench(p,t);
+      await p.keyboard.press('Control+k');
+      const palette=p.locator('dialog.command-dialog:not(.session-dialog)');
+      await palette.locator('input').fill(name);
+      await palette.getByRole('option').filter({hasText:name}).first().click();
+    } else {
+      const refreshed=p.waitForResponse(r=>r.url().includes(path+'?') && r.request().method()==='GET');
+      await p.getByRole('tab',{name:/Danh sách/}).click();
+      await refreshed;
+    }
+    await button(p.getByRole('row').filter({hasText:'Mẫu A'}),'Mở').click();
+  }
+  async function act(p,label,comment){
+    const response=p.waitForResponse(r=>r.url().endsWith(item+'/workflow'));
+    await button(p,label).click();
+    if(comment){
+      await p.locator('.workflow-comment-input').fill(comment);
+      await button(p,'Xác nhận '+label).click();
+    }
+    expect((await response).status()).toBe(200);
+  }
+  try {
+    await open(page,maker.token);
+    await act(page,'Gửi phiếu');
+    await expect(button(page,'Duyệt phiếu')).toHaveCount(0);
+    await open(review,checker.token);
+    await act(review,'Trả phiếu','Cần kiểm lại');
+    await open(page,maker.token);
+    await act(page,'Gửi phiếu');
+    await open(review,checker.token);
+    await act(review,'Duyệt phiếu','Đã kiểm');
+    await act(review,'Hủy phiếu','Thay bản');
+    await open(page,maker.token);
+    await button(page,'Tạo bản sửa đổi').click();
+    await page.locator('form.metadata-form:visible [id$="-field-title"]').fill('Mẫu B');
+    const saved=page.waitForResponse(r=>r.url().endsWith(item+'/amend'));
+    await button(page,'Lưu bản nháp').click();
+    const next=await saved;
+    expect(next.status(),await next.text()).toBe(201);
+    const revised=await next.json();
+    expect(revised.data.title).toBe('Mẫu B');
+    expect(revised.id).not.toBe(id);
+    expect(revised.status).toBe('draft');
+    const original=await (await request.get(item,{headers:auth(maker.token)})).json();
+    expect(original.status).toBe('cancelled');
+    expect(original.data.title).toBe('Mẫu A');
+  } finally {await review.close()}
+});
