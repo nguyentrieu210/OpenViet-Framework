@@ -132,7 +132,17 @@ function useHome(enabled: boolean, dock: DockviewApi | null, user: string, activ
     if (!enabled) {
       dock.getPanel("work-detail")?.api.close();
       dock.getPanel("work-recent")?.api.close();
-      return;
+      // A side-by-side assistant is too narrow on phones. Share the document tab strip.
+      const media = window.matchMedia('(max-width: 768px)');
+      const arrangeAssistant = () => {
+        const assistant = dock.getPanel('assistant');
+        const main = dock.panels.find(p => p.id !== 'assistant');
+        if (!assistant || !main || !media.matches || assistant.group === main.group) return;
+        assistant.api.moveTo({ group: main.group, position: 'center', skipSetActive: !assistant.api.isActive });
+      };
+      arrangeAssistant();
+      media.addEventListener('change', arrangeAssistant);
+      return () => media.removeEventListener('change', arrangeAssistant);
     }
     const sync = () => {
       if (!dock.width) return;

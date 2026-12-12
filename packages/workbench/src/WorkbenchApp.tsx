@@ -851,6 +851,10 @@ export function WorkbenchApp({
       keywords: ["công việc", "phân công"], navigation: { label: "Việc của tôi", examples: ["công việc", "việc cần làm", "phân công"] },
       run: () => chooseLayout.current?.("work"),
     });
+    if (isManaged || workspaces.length) {
+      reg.register({ id: "nav:assistant", title: "OpenViet AI", group: "Điều hướng",
+        keywords: ["trợ lý", "copilot", "AI"], run: openAssistant });
+    }
     if (isManaged) {
       if (scope && onWorkspace) reg.register({
         id: "nav:framework", title: "Về Framework", group: "Điều hướng",
@@ -862,8 +866,6 @@ export function WorkbenchApp({
         navigation: { label: "OpenVietCloud", examples: ["openviet cloud", "cloud", "cloud drive", "kho tệp", "kho tệp dùng chung", "tệp của tôi", "tài liệu", "kho tài liệu", "tệp chung", "kho file", "ổ đĩa đám mây"] },
         run: () => openPanel("cloud", "OpenVietCloud", "cloud"),
       });
-      reg.register({ id: "nav:assistant", title: "OpenViet AI", group: "Điều hướng",
-        keywords: ["trợ lý", "copilot", "AI"], run: openAssistant });
       if (onOpenMarket) reg.register({
         id: "nav:market", title: "Chợ ứng dụng", group: "Điều hướng",
         keywords: ["marketplace", "kho ứng dụng"], run: onOpenMarket,

@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@arco-design/web-react';
-import { IconApps, IconCloud, IconArrowRight, IconArrowUp, IconDelete, IconLaunch, IconRobot } from '@arco-design/web-react/icon';
+import { IconApps, IconCloud, IconFolder, IconFile, IconArrowRight, IconArrowUp, IconDelete, IconLaunch, IconRobot } from '@arco-design/web-react/icon';
 import { useWorkbench } from '../WorkbenchContext';
 import { trainNavigator, type Destination } from '../navigationModel';
 import { useWorkHome } from './WorkHome';
-import { useTableSlot } from './TableAssistant';
+import { TableShortcuts, useTableSlot } from './TableAssistant';
 
 interface Turn {
   text: string;
@@ -24,7 +24,7 @@ export function AssistantSession({ children }: React.PropsWithChildren) {
 }
 
 export function AssistantPanel() {
-  const { commands, activePanelId } = useWorkbench();
+  const { commands, activePanelId, workspace, workspaceApp, metadata } = useWorkbench();
   const { active } = useWorkHome();
   const table = useTableSlot();
   const model = useMemo(() => trainNavigator(commands.list()), [commands]);
@@ -34,7 +34,7 @@ export function AssistantPanel() {
   const history = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (active && activePanelId === 'assistant') input.current?.focus();
-  }, [activePanelId, active]);
+  }, [activePanelId, active, !!table]);
   useEffect(() => {
     if (history.current) history.current.scrollTop = history.current.scrollHeight;
   }, [turns]);
@@ -67,31 +67,40 @@ export function AssistantPanel() {
     });
     input.current?.focus();
   }
+  const targets = model.targets;
+  const inWorkspace = (item: Destination) => item.id.startsWith('domain:' + workspace?.id + ':');
+  const nearby = targets.filter(t => inWorkspace(t) || (t.id.startsWith('workspace:') && t.id !== 'workspace:' + workspace?.id));
   const suggestions = [
-    ...model.targets.filter(t => t.id.startsWith('app:')).slice(0, 3),
-    ...model.targets.filter(t => t.id === 'nav:cloud'),
-    ...model.targets.filter(t => t.id.startsWith('doctype:')).slice(0, 1),
-    ...model.targets.filter(t => ['workbench:reports', 'workbench:notifications-jobs', 'nav:market'].includes(t.id)),
+    ...nearby.filter(inWorkspace),
+    ...nearby.filter(t => !inWorkspace(t)).slice(0, workspace ? 1 : 3),
+    ...targets.filter(t => t.id.startsWith('app:') && t.id !== 'app:' + workspaceApp),
+    ...targets.filter(t => t.id === 'nav:cloud' || t.id === 'workbench:reports' || t.id === 'workbench:notifications-jobs'),
+    ...targets.filter(t => t.id.startsWith('doctype:')),
   ].slice(0, 5);
+  const scope = workspace?.title || metadata.getApps().find(app => app.id === workspaceApp)?.label;
+  const example = suggestions[0]?.label ?? 'báo cáo';
 
   function option(item: Destination) {
+    const Glyph = item.id === 'nav:cloud' ? IconCloud : item.id.startsWith('app:') ? IconApps
+      : item.id.startsWith('workspace:') ? IconFolder : IconFile;
     return <button type="button" className="ovf-ai-option" key={item.id} onClick={() => open('Mở ' + item.label, item)}>
-      {item.id === 'nav:cloud' ? <IconCloud /> : <IconApps />}<span>{item.label}<small>{item.external ? 'Ứng dụng · Tab mới' : item.group}</small></span>
-      {item.external ? <IconLaunch /> : <IconArrowRight />}
+      <Glyph /><span>{item.label}</span>
+      {item.external ? <IconLaunch aria-label="Tab mới" /> : <IconArrowRight />}
     </button>;
   }
 
   if (!active) return null;
   if (table) return table;
   return <section className="ovf-ai" aria-label="Trợ lý điều hướng">
-    <header><span><IconRobot /> Điều hướng ứng dụng</span>
+    <header className="ovf-ai-head"><span><IconRobot /> {scope || "Điều hướng ứng dụng"}</span>
       {turns.length > 0 && <Button type="text" icon={<IconDelete />} aria-label="Xóa lịch sử lệnh"
         onClick={() => { setTurns([]); input.current?.focus(); }} />}
     </header>
-    <div className="ovf-ai-history" ref={history} role="log" aria-live="polite">
+    <TableShortcuts />
+    <div className="ovf-ai-history ovf-ai-scroll" ref={history} role="log" aria-live="polite">
       {!turns.length && <>
         <h2>Bạn muốn mở gì?</h2>
-        <p>Nhập tên ứng dụng hoặc mô tả việc bạn cần làm.</p>
+        <p>Gõ “Mở {example}” hoặc chọn bên dưới.</p>
         <div className="ovf-ai-options">{suggestions.map(option)}</div>
       </>}
       {turns.map((turn, index) => <div key={index} className="ovf-ai-turn">
@@ -101,9 +110,9 @@ export function AssistantPanel() {
         </div> : null}
       </div>)}
     </div>
-    <form onSubmit={e => { e.preventDefault(); submit(); }}>
+    <form className="ovf-ai-compose" onSubmit={e => { e.preventDefault(); submit(); }}>
       <textarea id="ovf-ai-command" aria-label="Nhập lệnh AI" value={draft} ref={input} rows={2}
-        maxLength={300} placeholder="Ví dụ: Mở báo cáo" autoComplete="off"
+        maxLength={300} placeholder="Nhập lệnh để chuyển màn hình…" autoComplete="off"
         onChange={event => setDraft(event.target.value)}
         onKeyDown={event => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {

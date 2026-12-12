@@ -456,6 +456,9 @@ test.describe("Workbench complete data experience", () => {
     await assistant.getByLabel("Cột dữ liệu").selectOption("description");
     await assistant.getByLabel("Từ dòng").fill("2");
     await assistant.getByRole("button", { name: "Lập kế hoạch" }).click();
+    const range = page.locator(".child-table td[data-ai-selected]");
+    await expect(range).toHaveCount(1);
+    await expect(range.locator("input[name=description]")).toHaveValue("Second");
     await assistant.getByLabel("Lệnh trên vùng chọn").fill("Viết hoa");
     await assistant.getByLabel("Lệnh trên vùng chọn").press("Enter");
     await expect(assistant.locator("ins")).toHaveText("SECOND");
@@ -473,6 +476,9 @@ test.describe("Workbench complete data experience", () => {
     await expect(assistant.getByRole("button", { name: "Áp dụng vào bản nháp" })).toHaveCount(0);
     await descriptions.first().fill("First");
     await assistant.getByRole("button", { name: /Điều hướng ứng dụng/ }).click();
+    await expect(range).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Trợ lý điều hướng" })
+      .getByRole("button", { name: /Trợ lý bảng/ })).toBeVisible();
     await page
       .getByRole("button", { name: "Đưa dòng 2 lên", exact: true })
       .click();
