@@ -526,6 +526,7 @@ test.describe("Workbench complete data experience", () => {
     expect((await page.pdf()).length).toBeGreaterThan(1000);
     await page.emulateMedia({ media: "screen" });
     await print.getByRole("button", { name: "Đóng", exact: true }).click();
+    await expect(page.locator("input[name=contact]")).toBeVisible({ timeout: 10000 });
     await page.locator("input[name=contact]").fill("");
     await page.locator("textarea[name=payload]").fill("");
     await page.getByRole("button", { name: "Xóa dòng 2", exact: true }).click();
