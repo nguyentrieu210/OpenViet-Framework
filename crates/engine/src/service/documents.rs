@@ -1,3 +1,4 @@
+use crate::controller::{Before, Change};
 use super::permissions::{
     check_record_access, data_action_rules, enforce_action_and_field_write_rules, enforce_readonly_fields,
     enforce_record_access, hidden_fields_for_actor, mask_record_fields, mask_value_fields,
@@ -54,7 +55,35 @@ pub(super) fn extract_unique_values(doc: &DocType, data: &Value) -> Vec<(String,
             pairs.push((field.name.clone(), normalized));
         }
     }
+    if doc.is_single { pairs.push(("@single".into(),"1".into())); }
+    for (index,group) in doc.unique_together.iter().enumerate() {
+        let values: Vec<_> = group.iter().map(|key| value_as_display(obj.get(key)).unwrap_or_default()).collect();
+        let bytes = serde_json::to_vec(&values).expect("string keys serialize");
+        pairs.push((format!("@group_{index}"), crate::blob::sha256_hex(&bytes)));
+    }
     pairs
+}
+
+fn calculate(doc: &DocType, data: &mut Value) -> Result<()> {
+    use bigdecimal::BigDecimal;
+    use ovf_core::Arithmetic;
+    for formula in &doc.formulas {
+        let number = |field:&str| -> Result<BigDecimal> {
+            let value = value_as_display(data.get(field)).unwrap_or_default();
+            if value.len()>64 || !value.bytes().all(|c| c.is_ascii_digit() || c==b'.' || c==b'-') {
+                return Err(EngineError::BadRequest("invalid formula input".into()));
+            }
+            value.parse().map_err(|_|EngineError::BadRequest(format!("numeric value required for {field}")))
+        };
+        let left=number(&formula.left)?;
+        let right=number(&formula.right)?;
+        let value=match formula.operator {
+            Arithmetic::Add => left + right, Arithmetic::Subtract => left - right,
+            Arithmetic::Multiply => left * right,
+        };
+        data[&formula.target]=Value::String(value.normalized().to_plain_string());
+    }
+    Ok(())
 }
 
 fn value_as_display(val: Option<&Value>) -> Option<String> {
@@ -535,6 +564,13 @@ impl DocumentService {
         enforce_action_and_field_write_rules(actor, &rules, Action::Create, None, Some(&data))?;
         apply_schema_defaults(&registered.metadata, &mut data);
         enforce_readonly_fields(actor, &registered.metadata, None, &data)?;
+        actor.check_record_scopes(&registered.app, &registered.metadata.name, &data)?;
+        calculate(&registered.metadata, &mut data)?;
+        let change = Change { actor, app: &registered.app, doctype: &registered.metadata.name, data: &data, previous: None };
+        if actions.contains(&DataAction::Copy) { self.before_change(Before::Copy, &change)?; }
+        if actions.contains(&DataAction::Amend) { self.before_change(Before::Amend, &change)?; }
+        self.before_change(Before::Insert, &change)?;
+        self.before_change(Before::Validate, &change)?;
         if idempotency_key
             .as_ref()
             .is_some_and(|key| key.trim().is_empty() || key.trim().chars().count() > 200)
@@ -571,6 +607,8 @@ impl DocumentService {
             &data,
         )
         .await?;
+        self.before_change(Before::Validated, &change)?;
+        self.before_change(Before::Save, &change)?;
         let unique_values = extract_unique_values(&registered.metadata, &data);
         let initial_workflow_state = registered
             .metadata
@@ -706,6 +744,10 @@ impl DocumentService {
             Some(&data),
         )?;
         enforce_readonly_fields(actor, &registered.metadata, Some(&existing.data), &data)?;
+        actor.check_record_scopes(&registered.app, &registered.metadata.name, &data)?;
+        calculate(&registered.metadata, &mut data)?;
+        let change = Change { actor, app: &registered.app, doctype: &registered.metadata.name, data: &data, previous: Some(&existing) };
+        self.before_change(Before::Validate, &change)?;
         self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &data)
             .map_err(EngineError::Validation)?;
@@ -735,6 +777,8 @@ impl DocumentService {
             &data,
         )
         .await?;
+        self.before_change(Before::Validated, &change)?;
+        self.before_change(Before::Save, &change)?;
         let unique_values = extract_unique_values(&registered.metadata, &data);
         Ok((
             UpdateDocumentParams {
@@ -841,7 +885,12 @@ impl DocumentService {
             )
             .await?;
         enforce_record_access(actor, &perm_rules, &existing, Action::Submit)?;
+        if existing.status != DocumentState::Draft || existing.version != expected_version {
+            return Err(EngineError::Conflict("submit requires the current draft version".into()));
+        }
         apply_schema_defaults(&registered.metadata, &mut existing.data);
+        let change = Change { actor, app: &registered.app, doctype: &registered.metadata.name, data: &existing.data, previous: Some(&existing) };
+        self.before_change(Before::Validate, &change)?;
         self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &existing.data)
             .map_err(EngineError::Validation)?;
@@ -863,6 +912,8 @@ impl DocumentService {
             &existing.data,
         )
         .await?;
+        self.before_change(Before::Validated, &change)?;
+        self.before_change(Before::Submit, &change)?;
         let rec = self
             .store
             .transition(TransitionDocumentParams {
@@ -934,6 +985,10 @@ impl DocumentService {
             )
             .await?;
         enforce_record_access(actor, &perm_rules, &existing, Action::Cancel)?;
+        if existing.status != DocumentState::Submitted || existing.version != expected_version {
+            return Err(EngineError::Conflict("cancel requires the current submitted version".into()));
+        }
+        self.before_change(Before::Cancel, &Change { actor, app: &registered.app, doctype: &registered.metadata.name, data: &existing.data, previous: Some(&existing) })?;
         let marketplace_pin = self.marketplace_write_pin(actor.tenant_id(), &registered.app).await?;
 
         let rec = self

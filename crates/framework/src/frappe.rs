@@ -16,6 +16,8 @@ pub struct FrappeDocTypeInput {
     #[serde(default)]
     pub istable: Option<Value>,
     #[serde(default)]
+    pub issingle: Option<Value>,
+    #[serde(default)]
     pub autoname: Option<String>,
     #[serde(default)]
     pub title_field: Option<String>,
@@ -419,6 +421,7 @@ pub fn dry_run_frappe_import(
         });
 
     let doctype = DocType {
+        is_single: frappe_bool(&input.issingle), unique_together: vec![], formulas: vec![],
         name: normalized_name,
         label: if orig_name.is_empty() {
             "Imported DocType".into()

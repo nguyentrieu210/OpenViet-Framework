@@ -30,7 +30,11 @@ impl DocumentService {
             {
                 Err(EngineError::IdentityAccessPending)
             }
-            DirectoryAuthority::Missing { managed: false } => Ok(verified),
+            DirectoryAuthority::Missing { managed: false } => {
+                let scopes = self.organization_scopes(&verified).await?;
+                if scopes.is_empty() { return Ok(verified); }
+                Ok(verified.with_record_security(scopes, BTreeSet::new()))
+            }
             DirectoryAuthority::Inactive
             | DirectoryAuthority::NoActiveGrants
             | DirectoryAuthority::RecordSecurity => Err(EngineError::Denied),

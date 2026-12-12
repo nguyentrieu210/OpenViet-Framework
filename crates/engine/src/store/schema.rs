@@ -69,6 +69,9 @@ pub(super) fn check_schema_update(
             })
         });
     if has_documents || embedded {
+        if old.is_single != new.is_single || old.unique_together != new.unique_together || old.formulas != new.formulas {
+            return Err(EngineError::Conflict("changing cardinality, composite keys or formulas requires migration".into()));
+        }
         enforce_field_compatibility(old, new)?;
     }
     enforce_workflow_compatibility(old, new, active_states)?;

@@ -34,6 +34,10 @@ pub(super) fn data_action_rules(
     rules: Vec<DocTypePermissionRule>,
     actions: &[DataAction],
 ) -> Result<Vec<DocTypePermissionRule>> {
+    if actions.contains(&DataAction::Share) && !actor.capability_role_names().contains(&"admin")
+        && actor_matching_rules(actor, &rules).is_empty() {
+        return Err(EngineError::Denied);
+    }
     if actions.is_empty() || actor_matching_rules(actor, &rules).is_empty() {
         return Ok(rules);
     }

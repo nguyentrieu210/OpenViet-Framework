@@ -2212,7 +2212,7 @@ impl DocumentStore for MemoryDocumentStore {
         notification: Option<crate::platform::NotificationDelivery>,
     ) -> Result<crate::platform::PlatformRecord> {
         let mut guard = self.state.write().await;
-        if record.kind == "role"
+        if matches!(record.kind.as_str(), "role" | "org_structure")
             && guard
                 .tenant_users
                 .contains_key(&(record.tenant_id, record.updated_by.clone()))
@@ -2244,7 +2244,7 @@ impl DocumentStore for MemoryDocumentStore {
         record.updated_at = Utc::now();
         if matches!(
             record.kind.as_str(),
-            "role" | "schedule" | "share" | "data_scope" | "form_layout"
+            "role" | "schedule" | "share" | "data_scope" | "form_layout" | "org_structure"
         ) {
             let audit = crate::platform::PlatformRecord {
                 tenant_id: record.tenant_id,

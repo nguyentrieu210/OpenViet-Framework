@@ -47,6 +47,19 @@ pub enum FieldType {
     Table,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Arithmetic { Add, Subtract, Multiply }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Formula {
+    pub target: String,
+    pub left: String,
+    pub operator: Arithmetic,
+    pub right: String,
+}
+
 impl FieldType {
     pub fn supports_unique(self) -> bool {
         matches!(
@@ -100,6 +113,12 @@ pub struct Field {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DocType {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_single: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unique_together: Vec<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formulas: Vec<Formula>,
     pub name: String,
     pub label: String,
     pub version: u32,
@@ -559,6 +578,7 @@ impl DocumentState {
 
 pub fn sample_record_metadata() -> DocType {
     DocType {
+        is_single: false, unique_together: vec![], formulas: vec![],
         name: "CatalogItem".into(),
         label: "Mục danh mục".into(),
         version: 1,

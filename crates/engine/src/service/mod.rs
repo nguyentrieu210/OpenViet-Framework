@@ -16,6 +16,7 @@ pub mod form_layout;
 mod job_authority;
 mod mail_delivery;
 mod organizations;
+pub mod structure;
 mod schedules;
 mod security;
 pub use document_derivation::DeriveDocumentInput;
@@ -52,6 +53,7 @@ pub struct DocumentService {
     pub billing: Option<Arc<crate::billing::StripeBilling>>,
     data_limits: crate::data_operations::DataOperationLimits,
     data_worker_lock: tokio::sync::Mutex<()>,
+    pub(crate) controllers: std::collections::BTreeMap<(String, String), Arc<dyn crate::controller::DocTypeController>>,
     pub(crate) validation_hooks: Option<Arc<dyn crate::hooks::DocumentValidationHooks>>,
     registry: Arc<AppRegistry>,
     authorizer: Arc<CedarAuthorizer>,
@@ -81,6 +83,7 @@ impl DocumentService {
             billing: None,
             data_limits: crate::data_operations::DataOperationLimits::default(),
             data_worker_lock: tokio::sync::Mutex::new(()),
+            controllers: Default::default(),
             validation_hooks: None,
             registry,
             authorizer,

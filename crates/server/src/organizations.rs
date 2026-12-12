@@ -189,6 +189,23 @@ pub(crate) async fn accept(
         StatusCode::OK,
     ))
 }
+pub(crate) async fn structure(
+    State(state): State<AppState>, headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let rt = require_runtime(&state)?;
+    let actor = authenticate(rt, &headers).await?;
+    Ok(private_json(json!(rt.service.organization_structure(&actor).await?), StatusCode::OK))
+}
+
+pub(crate) async fn save_structure(
+    State(state): State<AppState>, headers: HeaderMap,
+    Json(input): Json<ovf_engine::service::structure::Structure>,
+) -> Result<Response, ApiError> {
+    let rt = require_runtime(&state)?;
+    let actor = authenticate(rt, &headers).await?;
+    Ok(private_json(json!(rt.service.save_organization_structure(&actor, input).await?), StatusCode::OK))
+}
+
 pub(crate) async fn members(
     State(state): State<AppState>,
     headers: HeaderMap,

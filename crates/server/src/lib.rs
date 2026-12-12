@@ -1577,6 +1577,12 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
             post(organizations::accept).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route(
+            "/api/organization/structure",
+            get(organizations::structure)
+                .put(organizations::save_structure)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
             "/api/organization/members",
             get(organizations::members)
                 .put(organizations::update_member)

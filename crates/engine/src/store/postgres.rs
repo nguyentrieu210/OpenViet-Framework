@@ -2444,7 +2444,7 @@ impl DocumentStore for PgDocumentStore {
         notification: Option<crate::platform::NotificationDelivery>,
     ) -> Result<crate::platform::PlatformRecord> {
         let mut tx = self.scoped(record.tenant_id).await?;
-        if record.kind == "role" {
+        if matches!(record.kind.as_str(), "role" | "org_structure") {
             organizations::lock_tenant(&mut tx, record.tenant_id).await?;
             let known: bool = sqlx::query_scalar(
                 "SELECT EXISTS(SELECT 1 FROM ovf.tenant_user WHERE tenant_id=$1 AND user_id=$2)",
@@ -2485,7 +2485,7 @@ impl DocumentStore for PgDocumentStore {
             })?.ok_or_else(||EngineError::Conflict("platform record revision changed".into()))?;
         if matches!(
             record.kind.as_str(),
-            "role" | "schedule" | "share" | "data_scope" | "form_layout"
+            "role" | "schedule" | "share" | "data_scope" | "form_layout" | "org_structure"
         ) {
             sqlx::query("INSERT INTO ovf.platform_record (tenant_id,kind,key,scope,revision,payload,updated_by) VALUES ($1,'security_audit',$2,$3,1,$4,$5)")
                 .bind(record.tenant_id).bind(Uuid::new_v4().to_string()).bind(&record.kind)

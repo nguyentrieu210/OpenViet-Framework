@@ -271,6 +271,29 @@ impl AppRegistry {
                 }
             }
 
+            if (doc.is_single && (doc.is_child || doc.is_submittable || doc.workflow.is_some() || doc.naming_series.is_some()))
+                || (doc.is_child && (!doc.formulas.is_empty() || !doc.unique_together.is_empty()))
+                || doc.formulas.len() > 32 || doc.unique_together.len() > 16 {
+                return Err(format!("unsupported document options for {}", doc.name));
+            }
+            let mut groups = BTreeSet::new();
+            for group in &doc.unique_together {
+                let keys: BTreeSet<_> = group.iter().collect();
+                if !(2..=8).contains(&group.len()) || keys.len() != group.len() || !groups.insert(keys)
+                    || group.iter().any(|key| !fields.get(key.as_str()).is_some_and(|f|f.required && f.field_type.supports_unique())) {
+                    return Err("composite keys need 2..8 distinct required indexable fields".into());
+                }
+            }
+            let mut outputs = BTreeSet::new();
+            for formula in &doc.formulas {
+                if !outputs.insert(&formula.target) || !fields.get(formula.target.as_str()).is_some_and(|f|
+                    f.field_type == FieldType::Decimal && f.read_only && f.default.is_none())
+                    || [&formula.left,&formula.right].iter().any(|k| !fields.get(k.as_str()).is_some_and(|f|
+                        f.required && matches!(f.field_type, FieldType::Integer | FieldType::Decimal))
+                        || doc.formulas.iter().any(|other|other.target == **k)) {
+                    return Err("formulas need required numeric inputs and a separate read-only decimal output".into());
+                }
+            }
             if let Some(title_field) = &doc.title_field {
                 match fields.get(title_field.as_str()) {
                     Some(f) if f.field_type != FieldType::Table => {}
