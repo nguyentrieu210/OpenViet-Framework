@@ -4,6 +4,8 @@ import { request, useResource } from "./websiteContent";
 export const serviceApps = [
   { id: "openviet_erp", title: "OpenViet ERP", description: "Kế toán, nhân sự và duyệt chi", badge: "ERP" },
   { id: "openviet_gis", title: "OpenViet GIS", description: "Bản đồ, dự án và khảo sát", badge: "GIS" },
+  { id: "openviet_cad", title: "OpenViet CAD", description: "Bản vẽ kỹ thuật và thiết kế CAD", badge: "CAD" },
+  { id: "openviet_3d", title: "OpenViet 3D", description: "Mô hình và đám mây điểm từ khảo sát, flycam", badge: "3D" },
 ];
 export const isServiceApp = (id: string) => serviceApps.some(app => app.id === id);
 type Release = {app_id: string; version: number; digest: string; capabilities: string[]};
@@ -113,7 +115,7 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh}: 
   return <section className="ovf-entry-app-section" aria-label="Ứng dụng OpenViet">
     <div className="ovf-entry-section-heading"><h2>Ứng dụng OpenViet</h2>
       {admin && <button onClick={() => setRevision(n => n + 1)}>Kiểm tra dịch vụ</button>}</div>
-    {admin && <p>Cài cho tổ chức hiện tại. Mỗi ứng dụng sử dụng dịch vụ và vùng dữ liệu riêng.</p>}
+    {admin && <p>Cài cho tổ chức hiện tại. Bật hoặc tắt từng ứng dụng độc lập. CAD và 3D mở tệp cục bộ trong trình duyệt.</p>}
     {(error || offline) && <p role="alert" className="ovf-site-error">{error || "Không đọc được trạng thái dịch vụ."}</p>}
     <div className="ovf-entry-app-grid">{visible.map((app,index) => {
       const release = catalog?.find(r => r.app_id === app.id);
@@ -129,7 +131,7 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh}: 
           <p>Cho phép đăng ký ứng dụng và khởi động dịch vụ đã duyệt trên máy chủ.</p>
           <p className="ovf-package-digest">SHA-256: {release.digest}</p></details>}
         <div className="ovf-site-actions">
-          {admin && row?.enabled && row.status === "setup" && <button className="ovf-entry-button" onClick={() => void setup()}>Khởi tạo GIS</button>}
+          {admin && app.id === "openviet_gis" && row?.enabled && row.status === "setup" && <button className="ovf-entry-button" onClick={() => void setup()}>Khởi tạo GIS</button>}
           {origin &&
             <a className="ovf-entry-button" href={origin} rel="noopener noreferrer" target="_blank">Mở {app.badge}</a>}
           {admin && available && release && <button className={row.enabled ? "" : "ovf-entry-button"}

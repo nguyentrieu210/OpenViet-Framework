@@ -5,7 +5,12 @@ import assert from "node:assert/strict";
 export const products = {
   openviet_erp: ["OpenViet ERP", "Kế toán, nhân sự và duyệt chi"],
   openviet_gis: ["OpenViet GIS", "Dự án, bản đồ và khảo sát"],
+  openviet_cad: ["OpenViet CAD", "Bản vẽ kỹ thuật và thiết kế CAD"],
+  openviet_3d: ["OpenViet 3D", "Mô hình và đám mây điểm"],
 };
+
+export const webOnly = id => id === "openviet_cad" || id === "openviet_3d";
+export const productsFor = site => Object.keys(products).filter(id => !webOnly(id) || Object.hasOwn(site.releases, id));
 
 function origin(value) {
   const u = new URL(value);
@@ -18,23 +23,31 @@ export function validate(site) {
     assert(/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(t.id) && !ids.has(t.id));
     ids.add(t.id);
     assert(typeof t.name === "string" && t.name.trim() && t.name.length <= 200);
+    for (const id of Object.keys(products).filter(webOnly)) {
+      if (Object.hasOwn(t, id)) assert(site.releases[id], "Missing release for " + id);
+    }
     const setup = t.openviet_gis.setupPort;
     assert(Number.isInteger(setup) && setup >= 1024 && setup <= 65535 && !ports.has(setup));
     ports.add(setup);
-    for (const id of Object.keys(products)) {
+    for (const id of productsFor(site)) {
       const target = t[id];
+      if (webOnly(id) && !Object.hasOwn(t, id)) continue;
       origin(target.origin);
       assert(!hosts.has(target.origin) && !ports.has(target.port));
       hosts.add(target.origin); ports.add(target.port);
       assert(Number.isInteger(target.port) && target.port >= 1024 && target.port <= 65535);
-      assert(/^[a-zA-Z0-9_.-]{2,128}$/.test(target.client));
+      if (!webOnly(id)) assert(/^[a-zA-Z0-9_.-]{2,128}$/.test(target.client));
     }
     assert(typeof t.openviet_gis.secret === "string" && t.openviet_gis.secret.length >= 20);
   }
-  for (const id of Object.keys(products)) {
+  for (const id of productsFor(site)) {
     const release = site.releases[id];
     assert(Number.isSafeInteger(release.version) && release.version > 0);
-    for (const key of ["api","web","postgres"]) {
+    if (webOnly(id)) {
+      assert(site.tenants.some(t => t[id]), "No tenant configured for " + id);
+      assert.deepEqual(Object.keys(release).sort(), ["version", "web"]);
+    }
+    for (const key of webOnly(id) ? ["web"] : ["api","web","postgres"]) {
       assert(/^(?:[a-z0-9][a-z0-9./_-]*@)?sha256:[0-9a-f]{64}$/.test(release[key]),
         "Use immutable registry digests or preloaded Docker image IDs");
     }
@@ -48,6 +61,15 @@ export function validate(site) {
 export function compose(site, tenant, id, secrets, root) {
   const erp = id === "openviet_erp";
   const target = tenant[id], images = site.releases[id], oidc = site.oidc;
+  assert(Object.hasOwn(products, id), "Unknown service");
+  if (webOnly(id)) {
+    return { services: { web: {
+      image: images.web, restart: "unless-stopped", read_only: true,
+      ports: ["127.0.0.1:" + target.port + ":8080"],
+      security_opt: ["no-new-privileges:true"], cap_drop: ["ALL"],
+      tmpfs: ["/tmp", "/config", "/data"],
+    } } };
+  }
   const db = erp ? "openviet_erp" : "openvietgis";
   const user = erp ? "postgres" : "openvietgis";
   const postgres = {

@@ -97,6 +97,8 @@ export interface WorkbenchAppProps {
   extensions?: WorkbenchModuleExtension[];
   /** Domain UI provided by a standalone product, or by app id in a managed shell. */
   workspaces?: readonly BusinessWorkspace[];
+  productHome?: React.FunctionComponent;
+  productRoute?: { id?: string; navigate: (id?: string) => void };
   applicationWorkspaces?: Readonly<Record<string, readonly BusinessWorkspace[]>>;
   /** Supplied by ApplicationShell after server-side identity verification. */
   managedSession?: ManagedWorkbenchSession;
@@ -139,6 +141,8 @@ export function WorkbenchApp({
   apiBaseUrl,
   extensions = NO_EXTENSIONS,
   workspaces: productWorkspaces = NO_WORKSPACES,
+  productHome,
+  productRoute,
   applicationWorkspaces,
   organizationName,
   displayName,
@@ -223,9 +227,15 @@ export function WorkbenchApp({
   const selectBusiness = useCallback((item?: Selection) => {
     requestAssistant.current = window.innerWidth > 768 && !!dockRef.current?.getPanel("assistant")?.api.isVisible;
     setSelections(prev => ({ ...prev, [namespace]: item }));
+    if (!isManaged) productRoute?.navigate(item?.id);
     setMobileNavOpen(false);
     if (scope && initialDocType && onWorkspace) onWorkspace(scope);
-  }, [namespace, scope, initialDocType, onWorkspace]);
+  }, [namespace, scope, initialDocType, onWorkspace, isManaged, productRoute]);
+  useEffect(() => {
+    if (isManaged || !productRoute || loading) return;
+    const id = productRoute.id;
+    setSelections(prev => prev['']?.id === id ? prev : { ...prev, '': id ? { id } : undefined });
+  }, [isManaged, productRoute, loading]);
   const definition = initialDocType ? undefined : workspaces.find(item => item.id === business?.id);
   const inBusiness = Boolean(definition || scope);
   const preferenceScope = isManaged ? brandName + ":" + layoutUserId : brandName;
@@ -300,7 +310,7 @@ export function WorkbenchApp({
       string,
       React.FunctionComponent<IDockviewPanelProps<any>>
     > = {
-      overview: HomePanel,
+      overview: !isManaged && mode === 'business' && productHome ? productHome : HomePanel,
       cloud: CloudPanel,
       "work-detail": DetailPanel,
       assistant: AssistantPanel,
@@ -320,7 +330,7 @@ export function WorkbenchApp({
       map[ext.id] = ext.component;
     }
     return map;
-  }, [extensions]);
+  }, [extensions, isManaged, mode, productHome]);
 
   const applyToken = useCallback((token: string) => {
     setAuthToken(token);
@@ -1208,7 +1218,7 @@ export function WorkbenchApp({
                   : "Chưa sẵn sàng"}
             {!home && <><span className="wb-status-separator" />
             {definition ? definition.title : <>
-              {!scope && apps.length + " ứng dụng · "}
+              {!scope && (!isManaged && productHome ? workspaces.length : apps.length) + " ứng dụng · "}
               {doctypes.filter((doc) => !doc.is_child && (!scope || doc.app === scope)).length} danh mục
             </>}</>}
           </span>

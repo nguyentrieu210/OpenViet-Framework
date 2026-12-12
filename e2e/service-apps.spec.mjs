@@ -5,8 +5,8 @@ import {join} from "node:path";
 import {load,reconcile} from "../scripts/service-apps.mjs";
 
 const root=process.env.OVF_SERVICE_APPS_DIR;
-test("install ERP and GIS, isolate another organization and stop independently", async ({page,request})=>{
-  test.setTimeout(90000);
+test("install ERP, GIS, CAD and 3D, isolate another organization and stop independently", async ({page,request})=>{
+  test.setTimeout(150000);
   const entries=await load(root);
   const actions=[];
   const run=async(e,args)=>{actions.push([e.id,args[0]]);return args[0]==="ps" ? "container" : "";};
@@ -15,7 +15,8 @@ test("install ERP and GIS, isolate another organization and stop independently",
     await expect.poll(async()=>JSON.parse(await readFile(path,"utf8")).enabled,{timeout:13000}).toBe(on);
     await reconcile(entry,run,async()=>phase);
   }
-  const [erp,gis]=entries;
+  const [erp,gis,cad,viewer]=entries;
+  expect(entries.map(e=>e.id)).toEqual(["openviet_erp","openviet_gis","openviet_cad","openviet_3d"]);
   const auth=token=>({Authorization:"Bearer "+token});
   const admin=auth(process.env.OVF_E2E_TOKEN);
   const other=auth(process.env.OVF_E2E_GRID_TOKEN);
@@ -51,13 +52,13 @@ test("install ERP and GIS, isolate another organization and stop independently",
       await state(gis,true);
       await page.getByRole("button",{name:"Kiểm tra dịch vụ"}).click();
     }
-    await expect(card(entry).getByRole("link")).toHaveAttribute("href",entry===gis?"https://gis.example.test":"https://erp.example.test");
+    await expect(card(entry).getByRole("link")).toHaveAttribute("href","https://"+entry.id.slice(9)+".example.test");
     await state(entry,true);
     expect(actions.filter(([id,action])=>id===entry.id && action==="up")).toHaveLength(1);
   }
   await page.goto("/apps");
   await expect(card(gis).getByRole("link")).toBeVisible();
-  await expect(card(erp).getByRole("link")).toBeVisible();
+  for (const entry of [erp,cad,viewer]) await expect(card(entry).getByRole("link")).toBeVisible();
   await page.goto("/marketplace");
   page.once("dialog",d=>d.accept());
   await card(gis).getByRole("button",{name:"Tắt ứng dụng"}).click();
@@ -67,5 +68,10 @@ test("install ERP and GIS, isolate another organization and stop independently",
   expect(status.find(x=>x.app_id===gis.id)).toMatchObject({enabled:false,origin:null});
   expect(status.find(x=>x.app_id===erp.id)).toMatchObject({enabled:true,status:"ready"});
   expect(await items(other)).toEqual([]);
-  expect((await request.delete("/api/admin/apps/"+erp.id,{headers:admin})).ok()).toBeTruthy();
+  for (const entry of [cad,viewer,erp]) {
+    await state(entry,true);
+    expect((await items(admin)).find(x=>x.app_id===entry.id)).toMatchObject({enabled:true,status:"ready"});
+    expect((await request.delete("/api/admin/apps/"+entry.id,{headers:admin})).ok()).toBeTruthy();
+    await state(entry,false);
+  }
 });

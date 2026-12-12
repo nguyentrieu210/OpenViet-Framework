@@ -26,6 +26,7 @@ export interface BusinessWorkspace {
   provider?: React.ComponentType<React.PropsWithChildren>;
   toolbar?: React.ComponentType;
   navigation?: React.ComponentType;
+  recordActions?: React.ComponentType<{ record: import('./types').DocumentRecord }>;
 }
 
 export type Surface = {
@@ -81,7 +82,7 @@ function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus
   const Toolbar = definition?.toolbar;
   const Provider = definition?.provider ?? React.Fragment;
   const registry = useMemo(() => {
-    const map: Props['components'] = { ...components, overview: app || definition ? AppHome : HomePanel };
+    const map: Props['components'] = { ...components, overview: app || definition ? AppHome : components.overview ?? HomePanel };
     if (definition) for (const panel of definition.panels ?? []) map[panelKey(definition.id, panel.id)] = panel.component;
     return map;
   }, [components, definition, app]);

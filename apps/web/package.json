@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:erp": "tsc --noEmit && vite build --mode erp --outDir dist-erp",
+    "dev:erp": "vite --host 127.0.0.1 --mode erp"
   },
   "dependencies": {
     "@arco-design/web-react": "2.66.19",
@@ -14,7 +16,10 @@
     "dockview": "8.11.0",
     "dockview-react": "8.11.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "interactjs": "1.10.29",
+    "pdfjs-dist": "6.5.438",
+    "signature_pad": "5.1.9"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

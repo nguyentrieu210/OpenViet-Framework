@@ -12,7 +12,7 @@ Quản trị viên tổ chức có quyền `ManageSchema` trên `_system/apps` c
 | Mọi phụ thuộc trực tiếp và gián tiếp hoạt động, đủ quyền thuê bao, quyền của gói hiện tại còn hiệu lực | Xử lý quyền và phụ thuộc trước khi lập lại kế hoạch. |
 | Quản trị viên chấp nhận đúng danh sách capability đích | Không chuyển nếu thiếu, thừa hoặc sai thứ tự. |
 
-ERP và GIS chạy dưới dạng dịch vụ độc lập. API này từ chối `openviet_erp` và `openviet_gis`. Xem [vận hành ứng dụng dịch vụ](service-apps.md). Tắt app chỉ chặn sử dụng. Việc khôi phục image, cơ sở dữ liệu, tệp hay sự kiện đã gửi ra ngoài cần quy trình riêng.
+ERP, GIS, CAD và 3D chạy dưới dạng dịch vụ độc lập. API này từ chối `openviet_erp`, `openviet_gis`, `openviet_cad` và `openviet_3d`. Xem [vận hành ứng dụng dịch vụ](service-apps.md). Tắt app chỉ chặn sử dụng. Việc khôi phục image, cơ sở dữ liệu, tệp hay sự kiện đã gửi ra ngoài cần quy trình riêng.
 
 ## Chuẩn bị trên staging
 

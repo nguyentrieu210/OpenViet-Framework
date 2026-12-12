@@ -57,6 +57,7 @@ export interface DocTypePanelParams {
 export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   const { app, name, recordId } = props.params;
   const {
+    workspace,
     metadata,
     health,
     authToken,
@@ -66,6 +67,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     openSessionDialog,
     studioMode,
   } = useWorkbench();
+  const RecordActions = workspace?.recordActions;
   const baseId = useId();
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
   const loadedRecordRef = useRef("");
@@ -898,6 +900,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         >
           {activeRecord && (
             <div className="record-banner">
+              {RecordActions && <RecordActions key={activeRecord.id + ':' + activeRecord.version} record={activeRecord} />}
               <Button size="small" onClick={() => setPrintOpen(true)}>
                 In chứng từ
               </Button>

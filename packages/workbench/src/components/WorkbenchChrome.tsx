@@ -243,7 +243,8 @@ export function WorkbenchNavigation({
             {installed.map(item => {
               const gis = /gis/i.test(item.title), erp = /erp/i.test(item.title);
               const short = item.title.match(/\(([A-Z]{2,5})\)/)?.[1];
-              const Glyph = gis ? IconCompass : erp ? IconBook : short === 'HRM' ? IconUserGroup : IconApps;
+              const Glyph = item.id === 'app:openviet_cad' ? IconTool : item.id === 'app:openviet_3d' ? IconStorage :
+                gis ? IconCompass : erp ? IconBook : short === 'HRM' ? IconUserGroup : IconApps;
               return <button type="button" key={item.id} className={gis ? 'is-gis' : erp ? 'is-erp' : ''}
                 title={item.title} aria-label={'Mở ' + item.title} aria-pressed={'app:' + workspaceApp === item.id}
                 onClick={() => commands.execute(item.id)}>
