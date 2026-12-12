@@ -36,8 +36,10 @@ jobs:
           else
             docker build -t spatial-check deploy/service-apps/viewer
           fi
-          docker run -d --read-only --tmpfs /tmp --tmpfs /config --tmpfs /data --cap-drop=ALL --security-opt=no-new-privileges:true -p 127.0.0.1:28131:8080 spatial-check
-          curl --retry 6 --retry-connrefused -fsS http://127.0.0.1:28131/ | grep -F "content=\"openviet_$APP\"" > /dev/null
+          docker run --name probe -d --read-only --tmpfs /tmp --tmpfs /config --tmpfs /data --cap-drop=ALL --security-opt=no-new-privileges:true -p 127.0.0.1:28131:8080 spatial-check
+          trap 'docker logs probe' EXIT
+          curl --retry 8 --retry-all-errors --retry-delay 1 -fsS http://127.0.0.1:28131/ -o /tmp/entry.html
+          grep -F "content=\"openviet_$APP\"" /tmp/entry.html > /dev/null
           if [ "$APP" = 3d ]; then
             curl -fsS http://127.0.0.1:28131/three/build/three.module.js -o /dev/null
           else
