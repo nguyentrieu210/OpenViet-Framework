@@ -1,5 +1,6 @@
 mod memory;
 mod postgres;
+mod schema;
 
 pub use memory::MemoryDocumentStore;
 pub use postgres::PgDocumentStore;
@@ -13,12 +14,26 @@ use crate::model::{
     UpsertSavedReportInput, UpsertTenantUserInput, WebhookSubscription,
 };
 use async_trait::async_trait;
-use ovf_core::{DocType, DocumentState};
+use ovf_core::{AppRegistry, DocType, DocumentState};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
+#[derive(Debug, Clone)]
+pub struct CreationSource {
+    pub document_id: Uuid,
+    pub expected_version: i64,
+    pub amend: bool,
+}
+
+impl CreationSource {
+    pub(crate) fn comment(&self) -> String {
+        serde_json::json!({"operation": if self.amend { "amend" } else { "copy" }, "source_document_id": self.document_id, "source_version": self.expected_version}).to_string()
+    }
+}
+
 pub struct CreateDocumentParams {
+    pub source: Option<CreationSource>,
     pub tenant_id: Uuid,
     pub app: String,
     pub doctype: String,
@@ -44,10 +59,45 @@ pub struct UpdateDocumentParams {
     pub actor_id: String,
 }
 
+impl UpdateDocumentParams {
+    fn check_current(&self, document: &DocumentRecord) -> Result<()> {
+        if document.status != DocumentState::Draft {
+            return Err(EngineError::Conflict(
+                "submitted or cancelled documents cannot be edited".into(),
+            ));
+        }
+        if let Some(required) = &self.required_workflow_state {
+            if document.workflow_state.as_ref() != Some(required) {
+                return Err(EngineError::Conflict(format!(
+                    "document in workflow state '{}' cannot be edited directly; must be in '{required}'",
+                    document.workflow_state.as_deref().unwrap_or("none")
+                )));
+            }
+        }
+        if document.version != self.expected_version {
+            return Err(EngineError::Conflict(format!(
+                "version conflict: expected {}, current {}",
+                self.expected_version, document.version
+            )));
+        }
+        for (field, value) in &self.unique_values {
+            if value.is_empty() || value.chars().count() > 200 {
+                return Err(EngineError::BadRequest(format!(
+                    "unique field '{field}' requires 1..200 characters"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub type UpdateUniqueReservations = BTreeMap<(String, String), Uuid>;
+
 pub struct TransitionDocumentParams {
     pub tenant_id: Uuid,
     pub app: String,
     pub doctype: String,
+    pub doctype_version: u32,
     pub id: Uuid,
     pub expected_version: i64,
     pub target_state: DocumentState,
@@ -58,6 +108,7 @@ pub struct WorkflowTransitionParams {
     pub tenant_id: Uuid,
     pub app: String,
     pub doctype: String,
+    pub doctype_version: u32,
     pub id: Uuid,
     pub expected_version: i64,
     pub expected_workflow_state: String,
@@ -68,6 +119,7 @@ pub struct WorkflowTransitionParams {
     pub action: String,
     pub comment: Option<String>,
     pub actor_id: String,
+    pub notification: Option<crate::platform::NotificationDelivery>,
 }
 
 pub struct CreateAttachmentParams {
@@ -113,7 +165,51 @@ pub struct CreateBackupSnapshotParams {
 }
 
 #[async_trait]
-pub trait DocumentStore: Send + Sync {
+pub trait DocumentStore:
+    Send
+    + Sync
+    + crate::archives::ArchiveStore
+    + crate::organizations::OrganizationStore
+    + crate::data_operations::DataOperationStore
+{
+    async fn marketplace_entitlements(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<crate::marketplace::Entitlement>>;
+    async fn apply_marketplace_billing_event(
+        &self,
+        event: crate::marketplace::BillingEvent,
+    ) -> Result<bool>;
+
+    async fn list_site_content(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+    ) -> Result<Vec<crate::website::SiteContent>>;
+    async fn read_site_content(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        key: &str,
+    ) -> Result<crate::website::SiteContent>;
+    async fn save_site_content(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        key: &str,
+        input: crate::website::SiteContentInput,
+        actor: &str,
+    ) -> Result<crate::website::SiteContent>;
+    async fn query_documents(
+        &self,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        query: crate::query::PreparedDocumentQuery,
+        all: bool,
+    ) -> Result<ListResult>;
+    /// Hold across all blob I/O and corresponding attachment metadata writes.
+    async fn lock_blob_operations(&self, tenant_id: Uuid) -> Result<Box<dyn Send>>;
     async fn list(
         &self,
         tenant_id: Uuid,
@@ -136,7 +232,16 @@ pub trait DocumentStore: Send + Sync {
         doctype: &str,
         id: Uuid,
     ) -> Result<DocumentRecord>;
+    async fn preflight_create(
+        &self,
+        params: &CreateDocumentParams,
+    ) -> Result<Option<DocumentRecord>>;
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord>;
+    /// Read reservations held by the document and any candidate reservations owned by other documents.
+    async fn preflight_update_uniques(
+        &self,
+        params: &UpdateDocumentParams,
+    ) -> Result<UpdateUniqueReservations>;
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord>;
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord>;
     async fn workflow_transition(&self, params: WorkflowTransitionParams)
@@ -155,15 +260,23 @@ pub trait DocumentStore: Send + Sync {
         tenant_id: Uuid,
         doc: DocType,
         actor_id: &str,
+        registry: &AppRegistry,
     ) -> Result<DocType>;
     async fn update_custom_doctype(
         &self,
         tenant_id: Uuid,
         doc: DocType,
+        expected_version: u32,
         actor_id: &str,
         change_note: Option<&str>,
+        registry: &AppRegistry,
     ) -> Result<DocType>;
-    async fn delete_custom_doctype(&self, tenant_id: Uuid, name: &str) -> Result<()>;
+    async fn delete_custom_doctype(
+        &self,
+        tenant_id: Uuid,
+        name: &str,
+        expected_version: u32,
+    ) -> Result<()>;
     async fn list_custom_doctype_history(
         &self,
         tenant_id: Uuid,
@@ -182,7 +295,7 @@ pub trait DocumentStore: Send + Sync {
         input: UpsertPermissionInput,
         actor_id: &str,
     ) -> Result<DocTypePermissionRule>;
-    async fn delete_permission(&self, tenant_id: Uuid, id: Uuid) -> Result<()>;
+    async fn delete_permission(&self, tenant_id: Uuid, id: Uuid, actor_id: &str) -> Result<()>;
     async fn list_attachments(
         &self,
         tenant_id: Uuid,
@@ -226,6 +339,11 @@ pub trait DocumentStore: Send + Sync {
         &self,
         params: RecordDeliveryParams,
     ) -> Result<OutboxDeliveryRecord>;
+    async fn successful_outbox_subscriptions(
+        &self,
+        tenant_id: Uuid,
+        outbox_id: Uuid,
+    ) -> Result<Vec<Uuid>>;
     async fn list_outbox_deliveries(
         &self,
         tenant_id: Uuid,
@@ -246,6 +364,17 @@ pub trait DocumentStore: Send + Sync {
         unread_only: bool,
         limit: u32,
     ) -> Result<Vec<NotificationRecord>>;
+    async fn read_notification(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<NotificationRecord>>;
+    async fn create_notification_with_email(
+        &self,
+        tenant_id: Uuid,
+        input: CreateNotificationInput,
+        send_email: bool,
+    ) -> Result<NotificationRecord>;
     async fn create_notification(
         &self,
         tenant_id: Uuid,
@@ -262,6 +391,46 @@ pub trait DocumentStore: Send + Sync {
         tenant_id: Uuid,
         recipient_user_id: &str,
     ) -> Result<u64>;
+    async fn export_tenant_backup(&self, tenant_id: Uuid) -> Result<Value>;
+    async fn restore_tenant_backup(
+        &self,
+        tenant_id: Uuid,
+        rows: &Value,
+        validate_only: bool,
+    ) -> Result<()>;
+    async fn platform_records_by_subject(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        user_id: &str,
+        limit: u32,
+    ) -> Result<Vec<crate::platform::PlatformRecord>>;
+    async fn platform_records(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        scope: &str,
+        limit: u32,
+    ) -> Result<Vec<crate::platform::PlatformRecord>>;
+    async fn recent_assignments(
+        &self,
+        tenant_id: Uuid,
+        assignee_user_id: &str,
+        limit: u32,
+    ) -> Result<Vec<crate::platform::PlatformRecord>>;
+    async fn platform_record(
+        &self,
+        tenant_id: Uuid,
+        kind: &str,
+        key: &str,
+    ) -> Result<Option<crate::platform::PlatformRecord>>;
+    async fn save_platform_record(
+        &self,
+        record: crate::platform::PlatformRecord,
+        expected_revision: Option<i64>,
+        notification: Option<crate::platform::NotificationDelivery>,
+    ) -> Result<crate::platform::PlatformRecord>;
+    async fn enqueue_due_schedules(&self, tenant_id: Uuid, limit: u32) -> Result<usize>;
     async fn list_jobs(&self, tenant_id: Uuid, limit: u32) -> Result<Vec<BackgroundJobRecord>>;
     async fn enqueue_job(
         &self,
@@ -278,9 +447,15 @@ pub trait DocumentStore: Send + Sync {
         &self,
         tenant_id: Uuid,
         job_id: Uuid,
+        lease_token: Uuid,
         result: Option<Value>,
         error: Option<&str>,
     ) -> Result<()>;
+    async fn read_tenant_user(
+        &self,
+        tenant_id: Uuid,
+        user_id: &str,
+    ) -> Result<Option<TenantUserRecord>>;
     async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>>;
     async fn upsert_tenant_user(
         &self,
@@ -309,11 +484,8 @@ pub trait DocumentStore: Send + Sync {
         &self,
         params: CreateBackupSnapshotParams,
     ) -> Result<BackupSnapshotSummary>;
-    async fn read_backup_snapshot(
-        &self,
-        tenant_id: Uuid,
-        id: Uuid,
-    ) -> Result<BackupSnapshotRecord>;
+    async fn read_backup_snapshot(&self, tenant_id: Uuid, id: Uuid)
+        -> Result<BackupSnapshotRecord>;
     async fn mark_backup_snapshot_status(
         &self,
         tenant_id: Uuid,

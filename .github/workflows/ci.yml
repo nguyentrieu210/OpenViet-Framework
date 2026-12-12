@@ -21,6 +21,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Install independent PDF validation tool
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
       - name: Workspace tests (incl. multi-tenant concurrency & load)
         run: cargo test --workspace -- --nocapture
 
@@ -54,7 +56,7 @@ jobs:
       - name: Run PostgreSQL RLS integration tests
         env:
           DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/openviet_framework
-        run: cargo test -p ovf-engine --test postgres_rls -- --ignored
+        run: cargo test -p ovf-engine -- --ignored --test-threads=1
       - name: Verify Backup & Restore round-trip (PostgreSQL 17 pg_dump / pg_restore)
         run: |
           chmod +x deploy/prod/backup.sh deploy/prod/restore.sh
@@ -94,17 +96,8 @@ jobs:
         run: corepack pnpm typecheck
       - name: Production build
         run: corepack pnpm build
-      - name: Validate production Compose stacks
-        env:
-          POSTGRES_ADMIN_PASSWORD: ci_admin_password
-          POSTGRES_APP_PASSWORD: ci_app_password
-          MINIO_ROOT_USER: ci_minio_root
-          MINIO_ROOT_PASSWORD: ci_minio_password
-          OVF_S3_ACCESS_KEY_ID: ci_s3_app
-          OVF_S3_SECRET_ACCESS_KEY: ci_s3_secret
-        run: |
-          docker compose -f deploy/prod/compose.yaml config --quiet
-          docker compose -f deploy/prod/compose.ghcr.yaml --profile backup --profile oidc config --quiet
+      - name: Validate production Compose stacks and optional Marketplace mounts
+        run: node scripts/check-production-compose.mjs
 
   e2e:
     name: Workbench E2E (Playwright Chromium)
@@ -120,6 +113,8 @@ jobs:
         run: corepack enable
       - name: Install web dependencies & build
         run: corepack pnpm install --frozen-lockfile && corepack pnpm build
+      - name: Provision signed Marketplace QA package
+        run: node e2e/provision-marketplace-fixture.mjs "$RUNNER_TEMP/ovf-marketplace" >> "$GITHUB_ENV"
       - name: Build ovf-server and ovf-cli
         run: cargo build -p ovf-server --bin ovf-server && cargo build -p ovf-engine --bin ovf-cli
       - name: Install Playwright Chromium
@@ -132,7 +127,9 @@ jobs:
         env:
           OVF_ENV: development
           OVF_DEV_MEMORY_STORE: "1"
+          OVF_OUTBOX_WORKER: "1"
           OVF_AUTH_SECRET: "e2e-test-secret-0123456789abcdef0123456789"
+          OVF_E2E_ECOSYSTEM_KEY: "e2e-only-erp-1234567890abcdef1234567890"
           OVF_BIND_ADDR: "127.0.0.1:8080"
           NODE_PATH: "/tmp/pw-runner/node_modules"
         run: |
@@ -141,6 +138,7 @@ jobs:
           OVF_E2E_GRID_TOKEN="$(./target/debug/ovf-cli mint-token 33333333-3333-4333-8333-333333333333 grid_admin admin)"
           OVF_E2E_VIEWER_TOKEN="$(./target/debug/ovf-cli mint-token 33333333-3333-4333-8333-333333333333 grid_viewer viewer)"
           export OVF_E2E_GRID_TOKEN OVF_E2E_VIEWER_TOKEN
+          export OVF_ECOSYSTEM_SOURCES="[{\"id\":\"erp-ci\",\"tenant_id\":\"11111111-1111-4111-8111-111111111111\",\"source\":\"erp\",\"source_tenant_id\":\"e2000000-0000-4000-8000-000000000001\",\"signing_secret\":\"${OVF_E2E_ECOSYSTEM_KEY}\",\"accept_erp_outbox\":true}]"
           ./target/debug/ovf-server > /tmp/ovf-server.log 2>&1 &
           API_PID=$!
           corepack pnpm --filter @openviet-framework/web exec vite preview --host 127.0.0.1 --port 4173 > /tmp/vite.log 2>&1 &

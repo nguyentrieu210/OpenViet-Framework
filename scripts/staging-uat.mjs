@@ -13,6 +13,8 @@
  *   node scripts/staging-uat.mjs
  */
 
+import { waitForQaOutboxIdle } from './outbox-quiescence.mjs';
+
 const BASE = (process.env.OVF_STAGING_URL || 'http://127.0.0.1:8088').replace(/\/+$/, '');
 const TOKEN_A = process.env.OVF_TENANT_A_TOKEN || '';
 const TOKEN_B = process.env.OVF_TENANT_B_TOKEN || '';
@@ -101,6 +103,7 @@ if (TOKEN_A) {
   assert(me.status === 200 && Boolean(me.body?.tenant_id), 'Authenticated /api/auth/me verified', `status=${me.status}`);
 
   // Backup Snapshot -> SHA-256 Restore -> Delete
+  await waitForQaOutboxIdle(BASE, TOKEN_A);
   const snap = await req('/api/admin/backups', {
     method: 'POST',
     headers: authA,

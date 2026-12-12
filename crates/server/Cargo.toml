@@ -10,10 +10,19 @@ ovf-engine = { path = "../engine" }
 ovf-plugins = { path = "../plugins" }
 axum.workspace = true
 tokio = { workspace = true, features = ["signal", "sync", "time"] }
-tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-stream = "0.1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
 url = "2"
+csv = "1.4"
+printpdf = { version = "0.7", default-features = false }
+ttf-parser = "0.19"
+unicode-normalization = "0.1"
+base64 = "0.22"
+calamine = { version = "0.40", features = ["chrono"] }
+zip = { version = "9.1", default-features = false, features = ["deflate"] }
+async-trait = "0.1"
 uuid = { version = "1", features = ["serde"] }
 
 [dev-dependencies]

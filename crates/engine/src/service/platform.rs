@@ -4,10 +4,9 @@ use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
 use crate::model::{
-    BackgroundJobRecord, CreateBackupInput, CreateNotificationInput, EnqueueJobInput,
-    JobRunSummary, NotificationRecord, ReportQuery,
+    BackgroundJobRecord, CreateNotificationInput, EnqueueJobInput, JobRunSummary,
+    NotificationRecord, ReportQuery,
 };
-use serde_json::json;
 use uuid::Uuid;
 
 impl DocumentService {
@@ -44,7 +43,7 @@ impl DocumentService {
             "_system",
             "notifications",
             None,
-            Action::Create,
+            Action::Outbox,
         )?;
         input.recipient_user_id = input.recipient_user_id.trim().to_string();
         input.title = input.title.trim().to_string();
@@ -72,9 +71,15 @@ impl DocumentService {
                 "severity must be info, success, warning, or error".into(),
             ));
         }
-        self.store
-            .create_notification(actor.tenant_id(), input)
-            .await
+        let send_email = self
+            .notification_email_enabled(actor.tenant_id(), &input.recipient_user_id)
+            .await?;
+        let created = self
+            .store
+            .create_notification_with_email(actor.tenant_id(), input, send_email)
+            .await?;
+        self.track_tenant(actor.tenant_id()).await;
+        Ok(created)
     }
 
     pub async fn mark_notification_read(&self, actor: &Principal, id: Uuid) -> Result<()> {
@@ -147,6 +152,7 @@ impl DocumentService {
                 input.job_type
             )));
         }
+        let actor = self.ensure_background_creator(actor).await?;
         let job = self
             .store
             .enqueue_job(actor.tenant_id(), input, actor.user_id())
@@ -168,82 +174,122 @@ impl DocumentService {
             None,
             Action::Outbox,
         )?;
-        let bounded = limit.unwrap_or(20).clamp(1, 50);
-        let jobs = self
-            .store
-            .claim_queued_jobs(actor.tenant_id(), bounded)
-            .await?;
-        let mut completed = 0usize;
-        let mut failed = 0usize;
-
-        for job in &jobs {
-            let outcome: Result<serde_json::Value> = match job.job_type.as_str() {
-                "outbox.dispatch" => {
-                    let lim = job
-                        .payload
-                        .get("limit")
-                        .and_then(serde_json::Value::as_u64)
-                        .and_then(|v| u32::try_from(v).ok());
-                    let summary = self.dispatch_outbox(actor, lim).await?;
-                    serde_json::to_value(summary)
-                        .map_err(|e| EngineError::Internal(e.to_string()))
-                }
-                "blobs.reconcile" => {
-                    let report = self.reconcile_orphan_blobs(actor).await?;
-                    serde_json::to_value(report)
-                        .map_err(|e| EngineError::Internal(e.to_string()))
-                }
-                "report.snapshot" => {
-                    let query: ReportQuery = serde_json::from_value(job.payload.clone())
-                        .map_err(|e| EngineError::BadRequest(format!("invalid report payload: {e}")))?;
-                    let report = self.run_report(actor, query).await?;
-                    Ok(json!({
-                        "app": report.app,
-                        "doctype": report.doctype,
-                        "total_records": report.total_records,
-                        "row_count": report.rows.len(),
-                        "chart_series": report.chart_series,
-                        "generated_at": report.generated_at,
-                    }))
-                }
-                "backup.snapshot" => {
-                    let label = job
-                        .payload
-                        .get("label")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_string);
-                    let summary = self
-                        .create_backup_snapshot(actor, CreateBackupInput { label })
-                        .await?;
-                    serde_json::to_value(summary)
-                        .map_err(|e| EngineError::Internal(e.to_string()))
-                }
-                other => Err(EngineError::BadRequest(format!(
-                    "unsupported job_type '{other}'"
-                ))),
+        let mut summary = JobRunSummary {
+            jobs_claimed: 0,
+            jobs_completed: 0,
+            jobs_failed: 0,
+        };
+        for _ in 0..limit.unwrap_or(20).clamp(1, 50) {
+            let Some(job) = self
+                .store
+                .claim_queued_jobs(actor.tenant_id(), 1)
+                .await?
+                .into_iter()
+                .next()
+            else {
+                break;
             };
-
-            match outcome {
-                Ok(val) => {
-                    completed += 1;
+            summary.jobs_claimed += 1;
+            let lease = job
+                .lease_token
+                .ok_or_else(|| EngineError::Internal("claimed job has no lease".into()))?;
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(240),
+                self.execute_background_job(actor, &job),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                Err(EngineError::Internal(
+                    "job exceeded 240 second execution deadline".into(),
+                ))
+            });
+            match result {
+                Ok(result) => {
                     self.store
-                        .finish_job(actor.tenant_id(), job.id, Some(val), None)
+                        .finish_job(actor.tenant_id(), job.id, lease, Some(result), None)
                         .await?;
+                    summary.jobs_completed += 1;
                 }
-                Err(err) => {
-                    failed += 1;
-                    let msg: String = err.to_string().chars().take(500).collect();
+                Err(error) => {
+                    let message: String = error.to_string().chars().take(500).collect();
                     self.store
-                        .finish_job(actor.tenant_id(), job.id, None, Some(&msg))
+                        .finish_job(actor.tenant_id(), job.id, lease, None, Some(&message))
                         .await?;
+                    summary.jobs_failed += 1;
                 }
             }
         }
+        Ok(summary)
+    }
 
-        Ok(JobRunSummary {
-            jobs_claimed: jobs.len(),
-            jobs_completed: completed,
-            jobs_failed: failed,
-        })
+    async fn execute_background_job(
+        &self,
+        actor: &Principal,
+        job: &BackgroundJobRecord,
+    ) -> Result<serde_json::Value> {
+        if job.tenant_id != actor.tenant_id() {
+            return Err(EngineError::Denied);
+        }
+        // Internal notification delivery is transactionally generated and is not an
+        // accepted public/scheduled job type. All business jobs use their creator.
+        let creator = if job.job_type == "notification.email" {
+            None
+        } else {
+            Some(
+                self.authoritative_background_creator(job.tenant_id, &job.created_by)
+                    .await?,
+            )
+        };
+        let actor = creator.as_ref().unwrap_or(actor);
+        match job.job_type.as_str() {
+            "notification.email" => {
+                let id = job
+                    .payload
+                    .get("notification_id")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    .ok_or_else(|| {
+                        EngineError::BadRequest("invalid notification email job".into())
+                    })?;
+                self.deliver_notification_email(actor.tenant_id(), id).await
+            }
+            "outbox.dispatch" => {
+                let limit = job
+                    .payload
+                    .get("limit")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok());
+                serde_json::to_value(self.dispatch_outbox(actor, limit).await?)
+                    .map_err(|e| EngineError::Internal(e.to_string()))
+            }
+            "blobs.reconcile" => serde_json::to_value(self.reconcile_orphan_blobs(actor).await?)
+                .map_err(|e| EngineError::Internal(e.to_string())),
+            "report.snapshot" => {
+                let query: ReportQuery = serde_json::from_value(job.payload.clone())
+                    .map_err(|e| EngineError::BadRequest(format!("invalid report payload: {e}")))?;
+                self.run_scheduled_report(actor, query, job.id).await
+            }
+            "backup.snapshot" => {
+                let label = job
+                    .payload
+                    .get("label")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string);
+                serde_json::to_value(
+                    self.create_backup_archive(
+                        actor,
+                        crate::archives::ArchiveCreateInput {
+                            label,
+                            import_manifest: None,
+                        },
+                    )
+                    .await?,
+                )
+                .map_err(|e| EngineError::Internal(e.to_string()))
+            }
+            other => Err(EngineError::BadRequest(format!(
+                "unsupported job_type '{other}'"
+            ))),
+        }
     }
 }

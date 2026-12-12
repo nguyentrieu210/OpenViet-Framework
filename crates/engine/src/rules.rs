@@ -109,9 +109,11 @@ mod tests {
                 .unwrap();
         assert_eq!(alias.required_role, "admin");
 
-        assert!(evaluate_routing_rule("threshold-approval-v1", &json!({"amount": "0"}))
-            .await
-            .is_err());
+        assert!(
+            evaluate_routing_rule("threshold-approval-v1", &json!({"amount": "0"}))
+                .await
+                .is_err()
+        );
         assert!(evaluate_routing_rule("unknown-rule", &json!({}))
             .await
             .is_err());

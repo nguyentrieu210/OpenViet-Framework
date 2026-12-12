@@ -9,6 +9,30 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
+pub fn spawn_archive_worker(
+    service: Arc<DocumentService>,
+    poll_interval: Duration,
+    mut shutdown: watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(poll_interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                _=shutdown.changed()=>{if *shutdown.borrow(){return;}},
+                _=ticker.tick()=>{
+                    for tenant in service.discover_all_tenants().await {
+                        tokio::select! {
+                            _=shutdown.changed()=>{if *shutdown.borrow(){return;}},
+                            result=service.run_backup_archives(tenant,1)=>{if let Err(error)=result{eprintln!("archive-worker {tenant}: {error}");}}
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
 pub fn spawn_outbox_worker(
     service: Arc<DocumentService>,
     poll_interval: Duration,
@@ -42,8 +66,42 @@ pub fn spawn_outbox_worker(
                         if let Err(err) = service.dispatch_outbox(&worker_actor, Some(50)).await {
                             eprintln!("outbox-worker error for tenant {tenant_id}: {err}");
                         }
+                        if let Err(err) = service.enqueue_due_schedules(&worker_actor).await {
+                            eprintln!("schedule-worker error for tenant {tenant_id}: {err}");
+                        }
                         if let Err(err) = service.run_pending_jobs(&worker_actor, Some(20)).await {
                             eprintln!("job-worker error for tenant {tenant_id}: {err}");
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// Large-data steps have a separate executor so a snapshot does not stall notification/outbox delivery.
+pub fn spawn_data_operation_worker(
+    service: Arc<DocumentService>,
+    poll_interval: Duration,
+    seed_tenants: Vec<Uuid>,
+    mut shutdown: watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        for tenant in seed_tenants {
+            service.track_tenant(tenant).await;
+        }
+        let mut ticker = tokio::time::interval(poll_interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                _=shutdown.changed()=>{if *shutdown.borrow(){break;}}
+                _=ticker.tick()=>{
+                    for tenant in service.discover_all_tenants().await {
+                        tokio::select! {
+                            _=shutdown.changed()=>{return;}
+                            result=service.run_data_operations(tenant,Some(4))=>{
+                                if let Err(error)=result {eprintln!("data-operation worker {tenant}: {error}");}
+                            }
                         }
                     }
                 }
@@ -90,7 +148,13 @@ mod tests {
             .await
             .unwrap();
         service
-            .create(&admin, "demo", "Note", json!({"title": "Async dispatch"}), None)
+            .create(
+                &admin,
+                "demo",
+                "Note",
+                json!({"title": "Async dispatch"}),
+                None,
+            )
             .await
             .unwrap();
 

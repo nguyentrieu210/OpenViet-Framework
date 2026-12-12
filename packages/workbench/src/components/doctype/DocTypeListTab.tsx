@@ -1,124 +1,271 @@
-import React, { useMemo, useState } from 'react';
-import { Alert, Button, Spin, Tag } from '@arco-design/web-react';
-import { IconDown, IconUp, IconList, IconDownload, IconRefresh } from '@arco-design/web-react/icon';
-import type { DocumentRecord, FieldMetadata, ListResult, RegisteredDocType } from '../../types';
-import { normalizeSearchText } from '../../registries';
-import { statusTagColor } from './formHelpers';
+import React, { useEffect, useMemo, useState } from "react";
+import { Alert, Button, Spin, Tag } from "@arco-design/web-react";
+import {
+  IconDown,
+  IconUp,
+  IconList,
+  IconDownload,
+  IconRefresh,
+} from "@arco-design/web-react/icon";
+import type {
+  DocumentRecord,
+  FieldMetadata,
+  ListResult,
+  RegisteredDocType,
+} from "../../types";
+import {
+  csvCell,
+  queryFieldName,
+  displayValue,
+  downloadBlob,
+  normalizeListQuery,
+  type ListQuery,
+} from "../../dataQuery";
+import { useWorkbench } from "../../WorkbenchContext";
+import { DocumentViews } from "../DocumentViews";
+import { FilterEditor } from "../FilterEditor";
+import { statusTagColor } from "./formHelpers";
 
-interface DocTypeListTabProps {
+interface Props {
   baseId: string;
   doc: RegisteredDocType;
   tenantId?: string;
   studioMode?: boolean;
-  statusFilter: string;
-  onStatusFilterChange: (next: string) => void;
+  query: ListQuery;
+  onQueryChange: (query: ListQuery) => void;
+  preferenceKey: string;
   listLoading: boolean;
   listError: string;
   listResult: ListResult | null;
   listColumns: FieldMetadata[];
   showDocNoColumn: boolean;
   showWorkflowColumn: boolean;
-  workflowStateLabel: (stateName?: string) => string;
+  workflowStateLabel: (state?: string) => string;
   onRefresh: () => void;
   onCreateNew: () => void;
   onOpenRecord: (record: DocumentRecord) => void;
 }
-
-const collator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
-const statusLabels: Record<string, string> = { draft: 'Nháp', submitted: 'Đã duyệt', cancelled: 'Đã hủy' };
-const decimalPattern = /^[-+]?\d+(?:\.\d+)?$/;
-
-function formatted(value: unknown): string {
-  return value == null ? '—' : typeof value === 'boolean' ? (value ? 'Có' : 'Không') : String(value);
+interface SavedView {
+  name: string;
+  query: ListQuery;
+  columns: string[];
 }
-
-function compareValues(left: unknown, right: unknown, type: string): number {
-  if (left == null || right == null) return left == null ? (right == null ? 0 : 1) : -1;
-  if (type === 'integer' && typeof left === 'number' && typeof right === 'number') return left - right;
-  if (type === 'decimal' && typeof left === 'string' && typeof right === 'string' &&
-      left.length <= 42 && right.length <= 42 && decimalPattern.test(left) && decimalPattern.test(right)) {
-    const scale = Math.max(left.split('.')[1]?.length ?? 0, right.split('.')[1]?.length ?? 0);
-    const exact = (raw: string) => {
-      const [whole, fraction = ''] = raw.replace(/^[-+]/, '').split('.');
-      return BigInt(whole + fraction.padEnd(scale, '0')) * (raw.startsWith('-') ? -1n : 1n);
-    };
-    const a = exact(left), b = exact(right);
-    return a < b ? -1 : a > b ? 1 : 0;
+const statusLabels: Record<string, string> = {
+  draft: "Nháp",
+  submitted: "Đã duyệt",
+  cancelled: "Đã hủy",
+};
+function readStorage<T>(key: string, fallback: T): T {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback;
+  } catch {
+    return fallback;
   }
-  return collator.compare(formatted(left), formatted(right));
 }
-
-function csvCell(raw: unknown, type = 'text'): string {
-  let value = raw == null ? '' : formatted(raw);
-  const safeNumeric = (type === 'integer' || type === 'decimal') && decimalPattern.test(value);
-  if (!safeNumeric && /^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(value)) value = "'" + value;
-  return '"' + value.replace(/"/g, '""') + '"';
-}
-
 export function DocTypeListTab({
-  baseId, doc, tenantId, studioMode, statusFilter, onStatusFilterChange,
-  listLoading, listError, listResult, listColumns, showDocNoColumn, showWorkflowColumn,
-  workflowStateLabel, onRefresh, onCreateNew, onOpenRecord,
-}: DocTypeListTabProps) {
-  const [query, setQuery] = useState('');
-  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
-  const [sort, setSort] = useState<{ field: string; descending: boolean } | null>(null);
-  const columns = listColumns.filter((col) => !hidden.has(col.name));
-  const visibleRows = useMemo(() => {
-    const needle = normalizeSearchText(query);
-    const rows = (listResult?.items ?? []).filter((row) => {
-      if (!needle) return true;
-      // Search only fields already returned and displayed by the authorized API.
-      const values = [row.doc_no, statusLabels[row.status], ...listColumns.filter(c => !hidden.has(c.name)).map(c => formatted(row.data[c.name]))];
-      return normalizeSearchText(values.join(' ')).includes(needle);
-    });
-    const col = sort && listColumns.find((c) => c.name === sort.field && !hidden.has(c.name));
-    if (col && sort) {
-      rows.sort((a, b) => (sort.descending ? -1 : 1) * compareValues(a.data[col.name], b.data[col.name], col.field_type));
+  baseId,
+  doc,
+  tenantId,
+  studioMode,
+  query,
+  onQueryChange,
+  preferenceKey,
+  listLoading,
+  listError,
+  listResult,
+  listColumns,
+  showDocNoColumn,
+  showWorkflowColumn,
+  workflowStateLabel,
+  onRefresh,
+  onCreateNew,
+  onOpenRecord,
+}: Props) {
+  const { authToken } = useWorkbench();
+  const defaultColumns = listColumns.some((f) => f.in_list_view)
+    ? listColumns.filter((f) => f.in_list_view).map((f) => f.name)
+    : listColumns.slice(0, 3).map((f) => f.name);
+  const [selectedColumns, setSelectedColumns] = useState<string[]>(() => {
+    const raw = readStorage<unknown>(
+      preferenceKey + ":columns",
+      defaultColumns,
+    );
+    return Array.isArray(raw)
+      ? raw.filter((v): v is string => typeof v === "string")
+      : defaultColumns;
+  });
+  const [search, setSearch] = useState(query.q);
+  const [viewName, setViewName] = useState("");
+  const [saved, setSaved] = useState<SavedView[]>(() => {
+    const raw = readStorage<unknown>(preferenceKey + ":views", []);
+    return Array.isArray(raw)
+      ? raw
+          .filter(
+            (v) => v && typeof v.name === "string" && Array.isArray(v.columns),
+          )
+          .slice(0, 20)
+      : [];
+  });
+  const [exporting, setExporting] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => setSearch(query.q), [query.q]);
+  useEffect(() => {
+    if (search === query.q) return;
+    const timer = window.setTimeout(
+      () => onQueryChange({ ...query, q: search, offset: 0 }),
+      350,
+    );
+    return () => window.clearTimeout(timer);
+  }, [search, query, onQueryChange]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        preferenceKey + ":columns",
+        JSON.stringify(selectedColumns),
+      );
+    } catch {
+      /* Storage can be unavailable. */
     }
-    return rows;
-  }, [listResult, query, sort, listColumns, hidden]);
-
-  function toggleColumn(name: string) {
-    setHidden((prev) => {
-      const next = new Set(prev);
-      if (next.has(name)) next.delete(name); else next.add(name);
-      return next;
+  }, [preferenceKey, selectedColumns]);
+  const columns = useMemo(
+    () => listColumns.filter((f) => selectedColumns.includes(f.name)),
+    [listColumns, selectedColumns],
+  );
+  const rows = listResult?.items ?? [];
+  function update(patch: Partial<ListQuery>) {
+    onQueryChange({ ...query, ...patch, offset: 0 });
+  }
+  function sort(field: string) {
+    update({
+      sort_by: field,
+      sort_dir:
+        query.sort_by === field && query.sort_dir === "asc" ? "desc" : "asc",
     });
   }
-  function toggleSort(name: string) {
-    setSort((prev) => ({ field: name, descending: prev?.field === name ? !prev.descending : false }));
+  async function exportPage() {
+    setExporting(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/export/page`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + authToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify(rows.map(row => row.id)),
+      });
+      const allowed = await response.json();
+      if (!response.ok) throw new Error(allowed.message || `HTTP ${response.status}`);
+      downloadPage(allowed as DocumentRecord[]);
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setExporting(false);
+    }
   }
-  function exportCsv() {
+  function downloadPage(authorizedRows: DocumentRecord[]) {
     const header = [
-      ...(showDocNoColumn ? ['Số chứng từ'] : []), ...columns.map(c => c.label),
-      'Trạng thái', ...(showWorkflowColumn ? ['Quy trình'] : []),
-    ].map(v => csvCell(v)).join(',');
-    const lines = visibleRows.map(row => [
-      ...(showDocNoColumn ? [csvCell(row.doc_no)] : []),
-      ...columns.map(c => csvCell(row.data[c.name], c.field_type)),
-      csvCell(statusLabels[row.status] ?? row.status),
-      ...(showWorkflowColumn ? [csvCell(workflowStateLabel(row.workflow_state))] : []),
-    ].join(','));
-    const url = URL.createObjectURL(new Blob(['\uFEFF' + [header, ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = doc.name + '-page.csv';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      ...(showDocNoColumn ? ["Số chứng từ"] : []),
+      ...columns.map((f) => f.label),
+      "Trạng thái",
+      ...(showWorkflowColumn ? ["Quy trình"] : []),
+    ].map((v) => csvCell(v));
+    const content = authorizedRows.map((row) =>
+      [
+        ...(showDocNoColumn ? [csvCell(row.doc_no)] : []),
+        ...columns.map((f) => csvCell(row.data[f.name], f.field_type)),
+        csvCell(statusLabels[row.status]),
+        ...(showWorkflowColumn
+          ? [csvCell(workflowStateLabel(row.workflow_state))]
+          : []),
+      ].join(","),
+    );
+    downloadBlob(
+      new Blob(["\uFEFF" + [header.join(","), ...content].join("\r\n")], {
+        type: "text/csv;charset=utf-8",
+      }),
+      doc.name + "-page.csv",
+    );
   }
-
-  const fixedColumnCount = 3 + (studioMode ? 1 : 0) + (showDocNoColumn ? 1 : 0) + (showWorkflowColumn ? 1 : 0);
+  async function exportAll() {
+    setExporting(true);
+    setError("");
+    try {
+      const res = await fetch("/api/reports/export.csv", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + authToken,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          app: doc.app,
+          doctype: doc.name,
+          columns: [
+            ...(showDocNoColumn ? ["doc_no"] : []),
+            ...columns.map((f) => queryFieldName(f.name)),
+            "status",
+            ...(showWorkflowColumn ? ["workflow_state"] : []),
+            "updated_at",
+          ],
+          q: query.q,
+          filters: query.filters,
+          status_filter: query.status === "all" ? null : query.status,
+          sort_by: query.sort_by,
+          sort_dir: query.sort_dir,
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.json();
+        throw new Error(body.message || "HTTP " + res.status);
+      }
+      downloadBlob(await res.blob(), doc.name + "-all.csv");
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setExporting(false);
+    }
+  }
+  function storeViews(next: SavedView[]) {
+    try {
+      localStorage.setItem(preferenceKey + ":views", JSON.stringify(next));
+      setSaved(next);
+      setError("");
+    } catch {
+      setError("Trình duyệt không cho lưu chế độ xem.");
+    }
+  }
+  function saveView() {
+    const name = viewName.trim();
+    if (!name) return;
+    storeViews(
+      [
+        ...saved.filter((v) => v.name !== name),
+        { name, query: { ...query, offset: 0 }, columns: selectedColumns },
+      ].slice(-20),
+    );
+    setNotice("Đã lưu chế độ xem trên trình duyệt này.");
+    setViewName("");
+  }
+  const total = listResult?.total ?? 0;
+  const page = Math.floor(query.offset / query.limit) + 1;
+  const pages = Math.max(1, Math.ceil(total / query.limit));
   return (
     <>
       <div className="wb-grid-toolbar">
-        <input type="search" className="control control-inline wb-grid-search"
-          aria-label="Tìm trong trang dữ liệu" placeholder="Tìm trong trang dữ liệu..." value={query}
-          onChange={(e) => setQuery(e.target.value)} />
-        <select id={baseId + '-status'} className="control control-inline" aria-label="Trạng thái"
-          value={statusFilter} onChange={(e) => onStatusFilterChange(e.target.value)}>
+        <input
+          type="search"
+          className="control control-inline wb-grid-search"
+          aria-label="Tìm tất cả bản ghi"
+          placeholder="Tìm tất cả bản ghi..."
+          maxLength={200}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <select
+          id={baseId + "-status"}
+          className="control control-inline"
+          aria-label="Trạng thái"
+          value={query.status}
+          onChange={(e) => update({ status: e.target.value })}
+        >
           <option value="all">Tất cả trạng thái</option>
           <option value="draft">Nháp</option>
           <option value="submitted">Đã duyệt</option>
@@ -126,76 +273,327 @@ export function DocTypeListTab({
         </select>
         <div className="wb-grid-tools">
           <details className="wb-column-picker">
-            <summary><IconList aria-hidden="true" /> Cột</summary>
+            <summary>
+              <IconList aria-hidden="true" /> Cột
+            </summary>
             <div className="wb-column-picker-content">
               <strong>Hiển thị cột</strong>
-              {listColumns.map(col => (
+              {listColumns.map((col) => (
                 <label key={col.name}>
-                  <input type="checkbox" checked={!hidden.has(col.name)}
-                    onChange={() => toggleColumn(col.name)} /> {col.label}
+                  <input
+                    type="checkbox"
+                    checked={selectedColumns.includes(col.name)}
+                    onChange={(e) =>
+                      setSelectedColumns((prev) =>
+                        e.target.checked
+                          ? [...prev, col.name]
+                          : prev.filter((n) => n !== col.name),
+                      )
+                    }
+                  />
+                  {col.label}
                 </label>
               ))}
-              <Button size="mini" onClick={() => setHidden(new Set())}>Mặc định</Button>
+              <Button
+                size="mini"
+                onClick={() => setSelectedColumns(defaultColumns)}
+              >
+                Mặc định
+              </Button>
             </div>
           </details>
-          <Button size="small" icon={<IconDownload />} onClick={exportCsv}
-            disabled={visibleRows.length === 0} title="Chỉ xuất dữ liệu đang hiển thị trong trang">CSV</Button>
-          <Button size="small" icon={<IconRefresh />} onClick={onRefresh} loading={listLoading}>Làm mới</Button>
-          <Button size="small" type="primary" onClick={onCreateNew}>+ Tạo mới</Button>
+          <Button
+            size="small"
+            icon={<IconDownload />}
+            onClick={() => void exportPage()}
+            disabled={listLoading || exporting || !rows.length}
+            title="Xuất trang đang xem"
+          >
+            CSV
+          </Button>
+          <Button
+            size="small"
+            onClick={() => void exportAll()}
+            loading={exporting}
+            disabled={!columns.length}
+          >
+            Xuất tất cả
+          </Button>
+          <Button
+            size="small"
+            icon={<IconRefresh />}
+            onClick={onRefresh}
+            loading={listLoading}
+          >
+            Làm mới
+          </Button>
+          <Button size="small" type="primary" onClick={onCreateNew}>
+            + Tạo mới
+          </Button>
         </div>
       </div>
-      {listError && <Alert type="error" className="panel-alert" content={listError} />}
-      {listLoading && !listResult ? (
-        <div className="panel-center"><Spin tip="Đang tải danh sách bản ghi..." /></div>
-      ) : (
-        <>
-          <div className="schema-table-wrap">
-            <table className="schema-table wb-data-grid">
-              <caption className="visually-hidden">
-                {studioMode ? doc.app + '.' + doc.name + ' (Tenant: ' + tenantId + ')' : 'Danh sách ' + doc.label}
-              </caption>
-              <thead>
-                <tr>
-                  {showDocNoColumn && <th scope="col">Số chứng từ</th>}
-                  {columns.map(col => (
-                    <th key={col.name} scope="col" aria-sort={sort?.field === col.name ? (sort.descending ? 'descending' : 'ascending') : 'none'}>
-                      <button type="button" className="wb-sort-header" onClick={() => toggleSort(col.name)}>
-                        {col.label}{sort?.field === col.name ? (sort.descending ? <IconDown /> : <IconUp />) : <span className="wb-sort-indicator">↕</span>}
-                      </button>
-                    </th>
-                  ))}
-                  <th scope="col">Trạng thái</th>
-                  {showWorkflowColumn && <th scope="col">Quy trình</th>}
-                  {studioMode && <th scope="col">Phiên bản</th>}
-                  <th scope="col">Cập nhật</th>
-                  <th scope="col">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {visibleRows.length === 0 ? (
-                  <tr><td colSpan={columns.length + fixedColumnCount} className="table-empty-cell">
-                    {query ? 'Không có bản ghi phù hợp trong trang.' : 'Chưa có bản ghi nào. Tạo bản nháp để bắt đầu.'}
-                  </td></tr>
-                ) : visibleRows.map(row => (
-                  <tr key={row.id}>
-                    {showDocNoColumn && <td><code>{row.doc_no ?? '—'}</code></td>}
-                    {columns.map(col => <td key={col.name} className={col.field_type === 'decimal' || col.field_type === 'integer' ? 'wb-numeric-cell' : undefined}>{formatted(row.data[col.name])}</td>)}
-                    <td><Tag color={statusTagColor(row.status)} size="small">{studioMode ? row.status : statusLabels[row.status] ?? row.status}</Tag></td>
-                    {showWorkflowColumn && <td><Tag color="arcoblue" size="small">{workflowStateLabel(row.workflow_state)}</Tag></td>}
-                    {studioMode && <td><code>v{row.version}</code></td>}
-                    <td className="mono-muted">{new Date(row.updated_at).toLocaleString('vi-VN')}</td>
-                    <td><Button size="mini" onClick={() => onOpenRecord(row)}>Mở</Button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      <div className="wb-query-controls">
+        <FilterEditor
+          fields={listColumns}
+          value={query.filters}
+          onApply={(filters) => update({ filters })}
+        />
+        <details className="wb-filter-editor">
+          <summary>Chế độ xem đã lưu</summary>
+          <div className="wb-filter-body">
+            <div className="panel-actions">
+              <input
+                className="control"
+                aria-label="Tên chế độ xem"
+                placeholder="Tên chế độ xem"
+                maxLength={80}
+                value={viewName}
+                onChange={(e) => setViewName(e.target.value)}
+              />
+              <Button
+                size="small"
+                disabled={!viewName.trim()}
+                onClick={saveView}
+              >
+                Lưu chế độ xem
+              </Button>
+            </div>
+            {saved.map((view) => (
+              <div className="wb-saved-view" key={view.name}>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    onQueryChange(normalizeListQuery(view.query));
+                    setSelectedColumns(
+                      view.columns.filter((n) =>
+                        listColumns.some((f) => f.name === n),
+                      ),
+                    );
+                  }}
+                >
+                  {view.name}
+                </Button>
+                <Button
+                  size="mini"
+                  status="danger"
+                  aria-label={"Xóa chế độ xem " + view.name}
+                  onClick={() =>
+                    storeViews(saved.filter((v) => v.name !== view.name))
+                  }
+                >
+                  Xóa
+                </Button>
+              </div>
+            ))}
+            {!saved.length && (
+              <p className="mono-muted">
+                Lưu bộ lọc, sắp xếp và cột cho lần làm việc sau trên trình duyệt
+                này.
+              </p>
+            )}
           </div>
-          <div className="wb-grid-count" aria-live="polite">
-            Hiển thị {visibleRows.length}/{listResult?.items.length ?? 0} bản ghi trong trang · Tổng {listResult?.total ?? 0}
-            {(listResult?.total ?? 0) > (listResult?.items.length ?? 0) ? ' · Tìm kiếm, sắp xếp và CSV chỉ áp dụng cho trang đã tải.' : ''}
-          </div>
-        </>
+        </details>
+      </div>
+      {(listError || error) && (
+        <Alert
+          type="error"
+          className="panel-alert"
+          content={listError || error}
+        />
       )}
+      {notice && (
+        <Alert
+          type="success"
+          content={notice}
+          closable
+          onClose={() => setNotice("")}
+        />
+      )}
+      <DocumentViews doc={doc} fields={listColumns} query={query} onOpenRecord={onOpenRecord}>
+      {listLoading && !listResult ? (
+        <div className="panel-center">
+          <Spin tip="Đang tải dữ liệu..." />
+        </div>
+      ) : (
+        <div className="schema-table-wrap" aria-busy={listLoading}>
+          <table className="schema-table wb-data-grid">
+            <caption className="visually-hidden">
+              {doc.label}
+              {studioMode ? " · " + tenantId : ""}
+            </caption>
+            <thead>
+              <tr>
+                {showDocNoColumn && (
+                  <th scope="col">
+                    <button
+                      className="wb-sort-header"
+                      onClick={() => sort("doc_no")}
+                    >
+                      Số chứng từ
+                    </button>
+                  </th>
+                )}
+                {columns.map((col) => (
+                  <th
+                    scope="col"
+                    key={col.name}
+                    aria-sort={
+                      query.sort_by === queryFieldName(col.name)
+                        ? query.sort_dir === "desc"
+                          ? "descending"
+                          : "ascending"
+                        : "none"
+                    }
+                  >
+                    <button
+                      className="wb-sort-header"
+                      disabled={["json", "geolocation"].includes(
+                        col.field_type,
+                      )}
+                      onClick={() => sort(queryFieldName(col.name))}
+                    >
+                      {col.label}
+                      {query.sort_by === queryFieldName(col.name) ? (
+                        query.sort_dir === "desc" ? (
+                          <IconDown />
+                        ) : (
+                          <IconUp />
+                        )
+                      ) : (
+                        " ↕"
+                      )}
+                    </button>
+                  </th>
+                ))}
+                <th scope="col">Trạng thái</th>
+                {showWorkflowColumn && <th scope="col">Quy trình</th>}
+                {studioMode && <th scope="col">Phiên bản</th>}
+                <th scope="col">
+                  <button
+                    className="wb-sort-header"
+                    onClick={() => sort("updated_at")}
+                  >
+                    Cập nhật ↕
+                  </button>
+                </th>
+                <th scope="col">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              {!rows.length ? (
+                <tr>
+                  <td colSpan={columns.length + 6} className="table-empty-cell">
+                    Không có bản ghi phù hợp.
+                  </td>
+                </tr>
+              ) : (
+                rows.map((row) => (
+                  <tr key={row.id}>
+                    {showDocNoColumn && (
+                      <td>
+                        <code>{row.doc_no ?? "—"}</code>
+                      </td>
+                    )}
+                    {columns.map((col) => (
+                      <td
+                        key={col.name}
+                        className={
+                          ["integer", "decimal"].includes(col.field_type)
+                            ? "wb-numeric-cell"
+                            : undefined
+                        }
+                      >
+                        {displayValue(row.data[col.name])}
+                      </td>
+                    ))}
+                    <td>
+                      <Tag color={statusTagColor(row.status)} size="small">
+                        {statusLabels[row.status]}
+                      </Tag>
+                    </td>
+                    {showWorkflowColumn && (
+                      <td>{workflowStateLabel(row.workflow_state)}</td>
+                    )}
+                    {studioMode && <td>v{row.version}</td>}
+                    <td>{new Date(row.updated_at).toLocaleString("vi-VN")}</td>
+                    <td>
+                      <Button
+                        size="mini"
+                        disabled={listLoading}
+                        onClick={() => onOpenRecord(row)}
+                      >
+                        Mở
+                      </Button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="wb-pagination" aria-label="Phân trang">
+        <span aria-live="polite">
+          {total ? query.offset + 1 : 0}–
+          {Math.min(query.offset + rows.length, total)} / {total} bản ghi
+        </span>
+        <label>
+          Số dòng{" "}
+          <select
+            className="control control-inline"
+            aria-label="Số dòng mỗi trang"
+            value={query.limit}
+            onChange={(e) => update({ limit: Number(e.target.value) })}
+          >
+            {[10, 25, 50, 100].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button
+          size="small"
+          disabled={listLoading || query.offset === 0}
+          onClick={() => onQueryChange({ ...query, offset: 0 })}
+        >
+          Đầu
+        </Button>
+        <Button
+          size="small"
+          disabled={listLoading || query.offset === 0}
+          onClick={() =>
+            onQueryChange({
+              ...query,
+              offset: Math.max(0, query.offset - query.limit),
+            })
+          }
+        >
+          Trước
+        </Button>
+        <span>
+          Trang {page}/{pages}
+        </span>
+        <Button
+          size="small"
+          disabled={listLoading || query.offset + query.limit >= total}
+          onClick={() =>
+            onQueryChange({ ...query, offset: query.offset + query.limit })
+          }
+        >
+          Sau
+        </Button>
+        <Button
+          size="small"
+          disabled={listLoading || query.offset + query.limit >= total}
+          onClick={() =>
+            onQueryChange({ ...query, offset: (pages - 1) * query.limit })
+          }
+        >
+          Cuối
+        </Button>
+      </div>
+      </DocumentViews>
     </>
   );
 }

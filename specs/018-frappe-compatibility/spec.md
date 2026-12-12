@@ -7,15 +7,23 @@ OpenViet-Framework provides explicit, deterministic, dry-run-first compatibility
 ## Mapping and safety invariants
 
 - **Explicit normalization**: Frappe DocType names (which may contain spaces, e.g. `"Support Ticket"`) are deterministically normalized to ASCII identifiers (`SupportTicket`) with a recorded warning in the import report.
-- **Deterministic field-type mapping**:
-  - `Data`, `Small Text`, `Phone`, `Email`, `Read Only`, `Code`, `Attach`, `Attach Image` map to `text`.
-  - `Text`, `Long Text`, `Text Editor`, `Markdown Editor`, `HTML` map to `textarea`.
-  - `Int` maps to `integer`.
-  - `Currency`, `Float`, `Percent` map to exact `decimal` (`scale: 2`) — binary floats are never accepted.
-  - `Check` maps to `boolean`.
-  - `Date` maps to `date`; `Datetime` maps to `date` with an explicit narrowing warning.
-  - `Select` splits newline-delimited Frappe `options` into deduplicated enum values.
-  - `Link` and `Table` resolve normalized target DocTypes against registered applications in `AppRegistry`, reporting missing targets as explicit conflicts.
-  - `Section Break` assigns subsequent fields' `section` label; `Column Break` and `Tab Break` are skipped as layout-only hints.
+- **Explicit field-type mapping**:
+  - Data, Small Text, Read Only, Code, Barcode and Rating map to text. Phone, Email, Color and JSON map to their typed native counterparts.
+  - Text and Long Text map to textarea. Markdown Editor maps to rich_text. Text Editor, HTML Editor and HTML map to rich_text with a warning requiring explicit HTML-to-Markdown/plain-text conversion.
+  - Attach and Attach Image map to attach/image with a warning: migrate bytes and replace Frappe URLs with authorized tenant attachment UUIDs.
+  - Password is a blocking conflict; it is never converted to plaintext.
+  - Int maps to integer. Currency, Float and Percent map to exact decimal with scale 2; review source precision and business semantics. Check maps to boolean.
+  - Date maps to date, Datetime to timezone-qualified datetime with a data-conversion warning, and Time to time.
+  - Select splits newline-delimited options into deduplicated values.
+  - Link and Table resolve normalized target DocTypes and report missing targets as conflicts.
+  - Section Break becomes a section hint; Column Break and Tab Break are layout-only skips.
+  - Unsupported field kinds are reported as warnings and skipped; the dry-run report must be reviewed. No unsupported runtime behavior is silently assumed.
 - **Dry-run by default**: `POST /api/import/frappe` defaults to `apply=false`, returning a `FrappeImportReport` (`doctype`, `warnings`, `conflicts`, `dry_run_valid`) with zero side effects.
 - **Authorized apply**: `POST /api/import/frappe?apply=true` requires an authenticated `Admin` (`Cedar Action::ManageSchema`), rejects any report with conflicts (`422 Unprocessable Entity`), and registers the normalized DocType inside the caller's tenant-scoped `ovf.custom_doctype` (`FORCE ROW LEVEL SECURITY`).
+
+
+## Compatibility scope
+
+The importer converts reviewed DocType metadata into native OpenViet definitions. It does not execute Frappe Python applications, controllers, JavaScript customizations, Jinja templates or Bench migrations, and it does not import a Frappe database backup. Permissions, workflow behavior, server hooks, unsupported field properties, file contents and domain business rules require explicit migration design and tests. A structurally valid import report is not evidence of full application compatibility.
+
+The separate signed Marketplace distributes native AppManifest metadata and bounded WASM modules under operator publisher trust. It is not a Frappe app-package installer. See [capability map](../../docs/frappe-feature-matrix.md) and [release readiness](../../docs/release-readiness.md).

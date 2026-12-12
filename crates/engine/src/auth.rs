@@ -66,6 +66,13 @@ pub struct Principal {
     tenant_id: Uuid,
     user_id: String,
     roles: BTreeSet<Role>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    business_roles: BTreeSet<String>,
+    user_type: String,
+    #[serde(skip)]
+    record_scopes: Vec<crate::platform::RecordScope>,
+    #[serde(skip)]
+    shared_read_document_ids: BTreeSet<Uuid>,
 }
 
 impl Principal {
@@ -88,6 +95,10 @@ impl Principal {
             tenant_id,
             user_id: trimmed.to_string(),
             roles,
+            business_roles: BTreeSet::new(),
+            user_type: "system".into(),
+            record_scopes: Vec::new(),
+            shared_read_document_ids: BTreeSet::new(),
         })
     }
 
@@ -99,14 +110,101 @@ impl Principal {
         &self.user_id
     }
 
-    pub fn role_names(&self) -> Vec<&'static str> {
+    pub fn role_names(&self) -> Vec<&str> {
+        self.roles
+            .iter()
+            .map(|r| r.as_str())
+            .chain(self.business_roles.iter().map(String::as_str))
+            .collect()
+    }
+
+    pub fn capability_role_names(&self) -> Vec<&'static str> {
         self.roles.iter().map(|r| r.as_str()).collect()
+    }
+
+    pub fn record_scopes(&self) -> &[crate::platform::RecordScope] {
+        &self.record_scopes
+    }
+    pub fn shared_read_document_ids(&self) -> &BTreeSet<Uuid> {
+        &self.shared_read_document_ids
+    }
+    pub fn check_record_scopes(
+        &self,
+        app: &str,
+        doctype: &str,
+        data: &serde_json::Value,
+    ) -> Result<()> {
+        for scope in self
+            .record_scopes
+            .iter()
+            .filter(|s| s.app == app && s.doctype == doctype)
+        {
+            let value = data
+                .get(&scope.field)
+                .and_then(serde_json::Value::as_str)
+                .ok_or(EngineError::Denied)?;
+            if !scope.allowed_values.iter().any(|allowed| allowed == value) {
+                return Err(EngineError::Denied);
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn with_record_security(
+        mut self,
+        scopes: Vec<crate::platform::RecordScope>,
+        shares: BTreeSet<Uuid>,
+    ) -> Self {
+        self.record_scopes = scopes;
+        self.shared_read_document_ids = shares;
+        self
+    }
+
+    pub fn can_access_workbench(&self) -> bool {
+        self.user_type == "system"
+    }
+    pub fn user_type(&self) -> &str {
+        &self.user_type
+    }
+
+    pub(crate) fn with_directory(mut self, names: BTreeSet<String>, user_type: String) -> Self {
+        self.business_roles = names;
+        self.user_type = user_type;
+        self
+    }
+
+    fn identity_candidate(tenant_id: Uuid, user_id: String) -> Self {
+        Self {
+            tenant_id,
+            user_id,
+            roles: BTreeSet::new(),
+            business_roles: BTreeSet::new(),
+            user_type: "system".into(),
+            record_scopes: Vec::new(),
+            shared_read_document_ids: BTreeSet::new(),
+        }
     }
 }
 
+include!("auth_identity.rs");
+include!("auth_userinfo.rs");
+#[cfg(test)]
+#[path = "auth_userinfo_tests.rs"]
+mod userinfo_tests;
+
 #[async_trait]
 pub trait TokenVerifier: Send + Sync {
+    /// Production verifiers bind existing organization sessions to the configured issuer.
+    fn expected_issuer(&self) -> Option<&str> {
+        None
+    }
     async fn verify_bearer(&self, token: &str) -> Result<Principal>;
+    /// Verifies the same access-token signature/issuer/audience/time constraints,
+    /// while permitting a verified identity that has not joined a tenant yet.
+    async fn verify_identity(&self, token: &str) -> Result<VerifiedIdentity>;
+    /// Profile enrichment is opt-in for identity UI/invitations, never the data path.
+    async fn verify_identity_profile(&self, token: &str) -> Result<VerifiedIdentity> {
+        self.verify_identity(token).await
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -118,7 +216,7 @@ struct JwtHeader {
     kid: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 enum AudienceClaim {
     Single(String),
@@ -134,11 +232,17 @@ impl AudienceClaim {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct JwtClaims {
     iss: String,
     aud: AudienceClaim,
     sub: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    email_verified: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tenant_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -158,7 +262,7 @@ struct JwtClaims {
 }
 
 /// Rauthy maps administrator-managed custom attributes under `custom`.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct CustomIdentityClaims {
     #[serde(default)]
     tenant_id: Option<String>,
@@ -197,9 +301,14 @@ fn validate_claims(
     // Rauthy labels ID tokens as `Id`. They are never API bearer credentials.
     // Other OIDC providers may omit this nonstandard payload claim.
     if mode == ClaimMode::Oidc
-        && claims.token_type.as_deref().is_some_and(|kind| kind != "Bearer")
+        && claims
+            .token_type
+            .as_deref()
+            .is_some_and(|kind| kind != "Bearer")
     {
-        return Err(EngineError::Unauthorized("OIDC access token required".into()));
+        return Err(EngineError::Unauthorized(
+            "OIDC access token required".into(),
+        ));
     }
 
     let nested_tenant = if mode == ClaimMode::Oidc {
@@ -215,7 +324,9 @@ fn validate_claims(
     let nested_tenant = nested_tenant.as_deref().map(parse_tenant).transpose()?;
     if let (Some(root), Some(nested)) = (root_tenant, nested_tenant) {
         if root != nested {
-            return Err(EngineError::Unauthorized("ambiguous tenant_id claims".into()));
+            return Err(EngineError::Unauthorized(
+                "ambiguous tenant_id claims".into(),
+            ));
         }
     }
     let tenant_id = root_tenant.or(nested_tenant).ok_or_else(|| {
@@ -227,7 +338,11 @@ fn validate_claims(
     })?;
 
     let using_explicit_roles = !claims.roles.is_empty();
-    let raw_roles = if using_explicit_roles { claims.roles } else { claims.groups };
+    let raw_roles = if using_explicit_roles {
+        claims.roles
+    } else {
+        claims.groups
+    };
     let mut parsed_roles = Vec::with_capacity(raw_roles.len());
     for raw_role in &raw_roles {
         if let Some(role) = Role::parse(raw_role) {
@@ -235,11 +350,16 @@ fn validate_claims(
         } else if mode == ClaimMode::Development && using_explicit_roles {
             // Preserve strict dev tokens. OIDC roles may include unrelated IdP roles;
             // none of those grant OpenViet capabilities (including `rauthy_admin`).
-            return Err(EngineError::Unauthorized(format!("unknown role: {raw_role}")));
+            return Err(EngineError::Unauthorized(format!(
+                "unknown role: {raw_role}"
+            )));
         }
     }
     if mode == ClaimMode::Oidc && parsed_roles.is_empty() {
-        return Err(EngineError::IdentityAccessPending);
+        return Ok(Principal::identity_candidate(
+            tenant_id,
+            subject.to_string(),
+        ));
     }
     Principal::from_verified(tenant_id, claims.sub, parsed_roles)
 }
@@ -289,6 +409,9 @@ impl Hs256JwtVerifier {
             iss: self.issuer.clone(),
             aud: AudienceClaim::Single(self.audience.clone()),
             sub: principal.user_id().to_string(),
+            email: None,
+            email_verified: None,
+            name: None,
             tenant_id: Some(principal.tenant_id().to_string()),
             custom: None,
             token_type: None,
@@ -323,9 +446,8 @@ impl Hs256JwtVerifier {
     }
 }
 
-#[async_trait]
-impl TokenVerifier for Hs256JwtVerifier {
-    async fn verify_bearer(&self, token: &str) -> Result<Principal> {
+impl Hs256JwtVerifier {
+    async fn verified_claims(&self, token: &str) -> Result<JwtClaims> {
         let mut parts = token.split('.');
         let (Some(header_b64), Some(claims_b64), Some(sig_b64), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -339,7 +461,9 @@ impl TokenVerifier for Hs256JwtVerifier {
         let header: JwtHeader = serde_json::from_slice(&header_bytes)
             .map_err(|_| EngineError::Unauthorized("invalid JWT header".into()))?;
         if header.alg != "HS256" {
-            return Err(EngineError::Unauthorized("unsupported JWT algorithm".into()));
+            return Err(EngineError::Unauthorized(
+                "unsupported JWT algorithm".into(),
+            ));
         }
 
         let provided_sig = URL_SAFE_NO_PAD
@@ -359,7 +483,30 @@ impl TokenVerifier for Hs256JwtVerifier {
         let claims: JwtClaims = serde_json::from_slice(&claims_bytes)
             .map_err(|_| EngineError::Unauthorized("invalid JWT claims".into()))?;
 
-        validate_claims(claims, &self.issuer, &self.audience, ClaimMode::Development)
+        Ok(claims)
+    }
+}
+
+#[async_trait]
+impl TokenVerifier for Hs256JwtVerifier {
+    fn expected_issuer(&self) -> Option<&str> {
+        Some(&self.issuer)
+    }
+    async fn verify_bearer(&self, token: &str) -> Result<Principal> {
+        validate_claims(
+            self.verified_claims(token).await?,
+            &self.issuer,
+            &self.audience,
+            ClaimMode::Development,
+        )
+    }
+    async fn verify_identity(&self, token: &str) -> Result<VerifiedIdentity> {
+        validate_identity_claims(
+            self.verified_claims(token).await?,
+            &self.issuer,
+            &self.audience,
+            ClaimMode::Development,
+        )
     }
 }
 
@@ -438,6 +585,7 @@ fn parse_jwks(raw_json: &str) -> Result<CachedJwks> {
 #[derive(Clone)]
 pub struct OidcJwksVerifier {
     jwks_url: Option<String>,
+    userinfo_url: Option<String>,
     issuer: String,
     audience: String,
     client: reqwest::Client,
@@ -451,7 +599,10 @@ impl OidcJwksVerifier {
         audience: impl Into<String>,
     ) -> Result<Self> {
         let jwks_url = jwks_url.into();
-        if !jwks_url.starts_with("https://") && !jwks_url.starts_with("http://127.0.0.1") && !jwks_url.starts_with("http://localhost") {
+        if !jwks_url.starts_with("https://")
+            && !jwks_url.starts_with("http://127.0.0.1")
+            && !jwks_url.starts_with("http://localhost")
+        {
             return Err(EngineError::Internal(
                 "OVF_OIDC_JWKS_URL must use https:// (or loopback http:// for local dev)".into(),
             ));
@@ -462,6 +613,7 @@ impl OidcJwksVerifier {
             .map_err(|e| EngineError::Internal(e.to_string()))?;
         Ok(Self {
             jwks_url: Some(jwks_url),
+            userinfo_url: None,
             issuer: issuer.into(),
             audience: audience.into(),
             client,
@@ -486,6 +638,7 @@ impl OidcJwksVerifier {
             .map_err(|e| EngineError::Internal(e.to_string()))?;
         Ok(Self {
             jwks_url: None,
+            userinfo_url: None,
             issuer: issuer.into(),
             audience: audience.into(),
             client,
@@ -563,9 +716,8 @@ impl OidcJwksVerifier {
     }
 }
 
-#[async_trait]
-impl TokenVerifier for OidcJwksVerifier {
-    async fn verify_bearer(&self, token: &str) -> Result<Principal> {
+impl OidcJwksVerifier {
+    async fn verified_claims(&self, token: &str) -> Result<JwtClaims> {
         let mut parts = token.split('.');
         let (Some(header_b64), Some(claims_b64), Some(sig_b64), None) =
             (parts.next(), parts.next(), parts.next(), parts.next())
@@ -593,7 +745,9 @@ impl TokenVerifier for OidcJwksVerifier {
 
         let keys = self.resolve_keys(header.kid.as_deref()).await?;
         if keys.is_empty() {
-            return Err(EngineError::Unauthorized("unknown signing key (kid)".into()));
+            return Err(EngineError::Unauthorized(
+                "unknown signing key (kid)".into(),
+            ));
         }
         let verified = keys
             .iter()
@@ -608,7 +762,34 @@ impl TokenVerifier for OidcJwksVerifier {
         let claims: JwtClaims = serde_json::from_slice(&claims_bytes)
             .map_err(|_| EngineError::Unauthorized("invalid JWT claims".into()))?;
 
-        validate_claims(claims, &self.issuer, &self.audience, ClaimMode::Oidc)
+        Ok(claims)
+    }
+}
+
+#[async_trait]
+impl TokenVerifier for OidcJwksVerifier {
+    fn expected_issuer(&self) -> Option<&str> {
+        Some(&self.issuer)
+    }
+    async fn verify_bearer(&self, token: &str) -> Result<Principal> {
+        validate_claims(
+            self.verified_claims(token).await?,
+            &self.issuer,
+            &self.audience,
+            ClaimMode::Oidc,
+        )
+    }
+    async fn verify_identity(&self, token: &str) -> Result<VerifiedIdentity> {
+        validate_identity_claims(
+            self.verified_claims(token).await?,
+            &self.issuer,
+            &self.audience,
+            ClaimMode::Oidc,
+        )
+    }
+    async fn verify_identity_profile(&self, token: &str) -> Result<VerifiedIdentity> {
+        let identity = self.verify_identity(token).await?;
+        self.load_userinfo(identity, token).await
     }
 }
 
@@ -710,8 +891,8 @@ mod tests {
         assert_eq!(principal.role_names(), vec!["approver"]);
 
         // Reject algorithm confusion (HS256 token presented to OIDC verifier)
-        let hs = Hs256JwtVerifier::new(TEST_SECRET, "https://auth.example.test", "ovf-api")
-            .unwrap();
+        let hs =
+            Hs256JwtVerifier::new(TEST_SECRET, "https://auth.example.test", "ovf-api").unwrap();
         let hs_token = hs.issue_token(&principal, 300).unwrap();
         assert!(verifier.verify_bearer(&hs_token).await.is_err());
 
@@ -740,14 +921,14 @@ mod tests {
             "kty": "RSA", "kid": "identity-test", "use": "sig", "alg": "RS256",
             "n": URL_SAFE_NO_PAD.encode(public_key.n().to_bytes_be()),
             "e": URL_SAFE_NO_PAD.encode(public_key.e().to_bytes_be())
-        }]}).to_string();
-        let verifier = OidcJwksVerifier::from_jwks_json(
-            &jwks, "https://id.example.test/auth/v1", "ovf-api",
-        ).unwrap();
+        }]})
+        .to_string();
+        let verifier =
+            OidcJwksVerifier::from_jwks_json(&jwks, "https://id.example.test/auth/v1", "ovf-api")
+                .unwrap();
         let key = SigningKey::<Sha256>::new(private_key);
-        let header = URL_SAFE_NO_PAD.encode(
-            serde_json::to_vec(&json!({"alg": "RS256", "kid": "identity-test"})).unwrap(),
-        );
+        let header = URL_SAFE_NO_PAD
+            .encode(serde_json::to_vec(&json!({"alg": "RS256", "kid": "identity-test"})).unwrap());
         let sign = |claims: &serde_json::Value| {
             let body = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap());
             let input = format!("{header}.{body}");
@@ -768,27 +949,75 @@ mod tests {
 
         let mut identical = claims.clone();
         identical["tenant_id"] = json!(tenant.to_string());
-        assert_eq!(verifier.verify_bearer(&sign(&identical)).await.unwrap(), principal);
+        assert_eq!(
+            verifier.verify_bearer(&sign(&identical)).await.unwrap(),
+            principal
+        );
 
         let mut no_tenant = claims.clone();
         no_tenant.as_object_mut().unwrap().remove("custom");
+        let mut verified_email = no_tenant.clone();
+        verified_email["email"] = json!("verified@example.test");
+        verified_email["email_verified"] = json!(true);
+        let identity = verifier
+            .verify_identity(&sign(&verified_email))
+            .await
+            .unwrap();
+        assert!(identity.legacy_principal().is_none());
+        assert!(identity.email_verified());
+        assert_eq!(identity.subject(), "new-user");
+        assert_eq!(identity.email(), Some("verified@example.test"));
+        verified_email["email_verified"] = json!("true");
+        assert!(verifier
+            .verify_identity(&sign(&verified_email))
+            .await
+            .is_err());
+        verified_email["email_verified"] = json!(false);
+        assert!(!verifier
+            .verify_identity(&sign(&verified_email))
+            .await
+            .unwrap()
+            .email_verified());
+        verified_email["typ"] = json!("Id");
+        assert!(verifier
+            .verify_identity(&sign(&verified_email))
+            .await
+            .is_err());
+        verified_email["typ"] = json!("Bearer");
+        verified_email["aud"] = json!("another-client");
+        assert!(verifier
+            .verify_identity(&sign(&verified_email))
+            .await
+            .is_err());
         let mut no_roles = claims.clone();
         no_roles["roles"] = json!(["rauthy_admin"]);
         // An explicit unrelated role must not fall back to a more privileged group.
         no_roles["groups"] = json!(["admin"]);
         let mut empty_roles = claims.clone();
         empty_roles["roles"] = json!([]);
-        for pending in [&no_tenant, &no_roles, &empty_roles] {
+        for pending in [&no_tenant] {
             assert!(matches!(
                 verifier.verify_bearer(&sign(pending)).await,
                 Err(EngineError::IdentityAccessPending)
             ));
         }
 
+        for candidate in [&no_roles, &empty_roles] {
+            let candidate = verifier.verify_bearer(&sign(candidate)).await.unwrap();
+            assert!(candidate.capability_role_names().is_empty());
+            assert!(!candidate.role_names().contains(&"admin"));
+        }
         let mut groups_only = claims.clone();
         groups_only.as_object_mut().unwrap().remove("roles");
         groups_only["groups"] = json!(["viewer", "rauthy_admin"]);
-        assert_eq!(verifier.verify_bearer(&sign(&groups_only)).await.unwrap().role_names(), vec!["viewer"]);
+        assert_eq!(
+            verifier
+                .verify_bearer(&sign(&groups_only))
+                .await
+                .unwrap()
+                .role_names(),
+            vec!["viewer"]
+        );
 
         let mut invalids = Vec::new();
         for (field, value) in [
@@ -817,17 +1046,23 @@ mod tests {
             invalids.push(invalid);
         }
         for invalid in invalids {
-            assert!(matches!(
-                verifier.verify_bearer(&sign(&invalid)).await,
-                Err(EngineError::Unauthorized(_))
-            ), "{invalid}");
+            assert!(
+                matches!(
+                    verifier.verify_bearer(&sign(&invalid)).await,
+                    Err(EngineError::Unauthorized(_))
+                ),
+                "{invalid}"
+            );
         }
         // No verified signature => no access-pending response.
         let signed = sign(&claims);
         let mut parts: Vec<_> = signed.split('.').collect();
         let forged = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&no_tenant).unwrap());
         parts[1] = &forged;
-        assert!(matches!(verifier.verify_bearer(&parts.join(".")).await, Err(EngineError::Unauthorized(_))));
+        assert!(matches!(
+            verifier.verify_bearer(&parts.join(".")).await,
+            Err(EngineError::Unauthorized(_))
+        ));
     }
 
     #[test]
@@ -837,16 +1072,22 @@ mod tests {
             "exp": Utc::now().timestamp() + 300,
             "tenant_id": Uuid::new_v4().to_string(), "roles": ["editor", "typo"]
         });
-        let verify = |value| validate_claims(
-            serde_json::from_value(value).unwrap(), DEFAULT_ISSUER, DEFAULT_AUDIENCE,
-            ClaimMode::Development,
-        );
-        assert!(matches!(verify(base.clone()), Err(EngineError::Unauthorized(_))));
+        let verify = |value| {
+            validate_claims(
+                serde_json::from_value(value).unwrap(),
+                DEFAULT_ISSUER,
+                DEFAULT_AUDIENCE,
+                ClaimMode::Development,
+            )
+        };
+        assert!(matches!(
+            verify(base.clone()),
+            Err(EngineError::Unauthorized(_))
+        ));
         let mut nested = base;
         nested["custom"] = json!({"tenant_id": nested["tenant_id"]});
         nested["roles"] = json!(["admin"]);
         nested.as_object_mut().unwrap().remove("tenant_id");
         assert!(matches!(verify(nested), Err(EngineError::Unauthorized(_))));
     }
-
 }

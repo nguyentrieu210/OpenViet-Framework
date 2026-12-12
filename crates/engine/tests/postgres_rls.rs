@@ -1,7 +1,10 @@
 //! Live PostgreSQL Row-Level Security integration test.
 //! Run with: `DATABASE_URL=postgres://ovf_app:...@127.0.0.1:5432/openviet_framework cargo test -p ovf-engine --test postgres_rls -- --ignored`
 use ovf_core::{AppManifest, AppRegistry, DocumentState};
-use ovf_engine::{CedarAuthorizer, DocumentService, EngineError, PgDocumentStore, Principal, Role};
+use ovf_engine::{
+    CedarAuthorizer, DocumentService, DocumentStore, EngineError, MemoryDocumentStore,
+    PgDocumentStore, Principal, Role,
+};
 use serde_json::json;
 use std::{env, sync::Arc};
 use uuid::Uuid;
@@ -45,6 +48,136 @@ fn build_test_registry() -> Arc<AppRegistry> {
     // Pass out-of-order to verify topological dependency resolution
     registry.register_all(vec![secondary, demo]).unwrap();
     Arc::new(registry)
+}
+
+#[tokio::test]
+async fn memory_schema_publication_checks_references_and_active_workflows() {
+    verify_schema_publication(Arc::new(MemoryDocumentStore::new())).await;
+}
+
+#[tokio::test]
+#[ignore = "requires live PostgreSQL DATABASE_URL with a NOBYPASSRLS role"]
+async fn live_postgres_schema_publication_checks_references_and_active_workflows() {
+    let url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
+    let store = PgDocumentStore::connect(&url).await.unwrap();
+    store.migrate().await.unwrap();
+    verify_schema_publication(Arc::new(store)).await;
+}
+
+async fn verify_schema_publication(store: Arc<dyn DocumentStore>) {
+    let tenant = Uuid::new_v4();
+    let admin = Principal::from_verified(tenant, "schema-admin".into(), [Role::Admin]).unwrap();
+    let editor = Principal::from_verified(tenant, "document-owner".into(), [Role::Editor]).unwrap();
+    let service = DocumentService::new(
+        build_test_registry(),
+        Arc::new(CedarAuthorizer::new().unwrap()),
+        store,
+    );
+    let child = serde_json::from_value(json!({
+        "name": "SchemaLine", "label": "Line", "version": 1, "is_child": true,
+        "fields": [{"name": "title", "label": "Title", "field_type": "text"}]
+    })).unwrap();
+    let link = serde_json::from_value(json!({
+        "name": "SchemaTarget", "label": "Target", "version": 1,
+        "fields": [{"name": "title", "label": "Title", "field_type": "text"}]
+    })).unwrap();
+    let parent = serde_json::from_value(json!({
+        "name": "SchemaParent", "label": "Parent", "version": 1,
+        "fields": [
+            {"name": "lines", "label": "Lines", "field_type": "table", "child_doctype": "SchemaLine"},
+            {"name": "target", "label": "Target", "field_type": "link", "target_doctype": "custom.SchemaTarget"}
+        ]
+    })).unwrap();
+    service.create_custom_doctype(&admin, child).await.unwrap();
+    service.create_custom_doctype(&admin, link).await.unwrap();
+    service.create_custom_doctype(&admin, parent).await.unwrap();
+    for name in ["SchemaLine", "SchemaTarget"] {
+        assert!(matches!(
+            service.delete_custom_doctype(&admin, name, 1).await,
+            Err(EngineError::Conflict(_))
+        ));
+    }
+    service.delete_custom_doctype(&admin, "SchemaParent", 1).await.unwrap();
+    for name in ["SchemaLine", "SchemaTarget"] {
+        service.delete_custom_doctype(&admin, name, 1).await.unwrap();
+    }
+    let race_target = serde_json::from_value(json!({
+        "name": "SchemaRaceTarget", "label": "Race target", "version": 1,
+        "fields": [{"name": "title", "label": "Title", "field_type": "text"}]
+    })).unwrap();
+    let race_parent = serde_json::from_value(json!({
+        "name": "SchemaRaceParent", "label": "Race parent", "version": 1,
+        "fields": [{"name": "target", "label": "Target", "field_type": "link", "target_doctype": "SchemaRaceTarget"}]
+    })).unwrap();
+    service.create_custom_doctype(&admin, race_target).await.unwrap();
+    let (created, deleted) = tokio::join!(
+        service.create_custom_doctype(&admin, race_parent),
+        service.delete_custom_doctype(&admin, "SchemaRaceTarget", 1)
+    );
+    assert_ne!(created.is_ok(), deleted.is_ok());
+
+    let workflow: ovf_core::DocType = serde_json::from_value(json!({
+        "name": "SchemaReview", "label": "Review", "version": 1, "is_submittable": true,
+        "fields": [{"name": "title", "label": "Title", "field_type": "text", "required": true}],
+        "workflow": {
+            "version": 1,
+            "states": [
+                {"name": "draft", "label": "Draft", "doc_status": "draft", "is_initial": true},
+                {"name": "pending", "label": "Pending", "doc_status": "draft"},
+                {"name": "approved", "label": "Approved", "doc_status": "submitted", "is_terminal": true}
+            ],
+            "transitions": [
+                {"from_state": "draft", "to_state": "pending", "action": "request_review", "label": "Request review", "allowed_roles": ["editor"]},
+                {"from_state": "pending", "to_state": "approved", "action": "approve", "label": "Approve", "allowed_roles": ["admin"], "forbid_creator": true}
+            ]
+        }
+    })).unwrap();
+    let schema = service.create_custom_doctype(&admin, workflow).await.unwrap().metadata;
+    let draft = service.create(&editor, "custom", &schema.name, json!({"title": "Example"}), None)
+        .await.unwrap();
+    let pending = service.execute_workflow(
+        &editor, "custom", &schema.name, draft.id, draft.version, "request_review", None,
+    ).await.unwrap();
+    assert_eq!(pending.workflow_state.as_deref(), Some("pending"));
+
+    let mut blocked = schema.clone();
+    let rules = blocked.workflow.as_mut().unwrap();
+    rules.states[1].name = "new_pending".into();
+    rules.transitions[0].to_state = "new_pending".into();
+    rules.transitions[1].from_state = "new_pending".into();
+    assert!(matches!(
+        service.update_custom_doctype(&admin, &schema.name, blocked, None).await,
+        Err(EngineError::Conflict(_))
+    ));
+    let mut blocked = schema.clone();
+    blocked.workflow.as_mut().unwrap().transitions[1].forbid_creator = false;
+    assert!(matches!(
+        service.update_custom_doctype(&admin, &schema.name, blocked, None).await,
+        Err(EngineError::Conflict(_))
+    ));
+    let mut changed = schema.clone();
+    changed.workflow.as_mut().unwrap().states[1].label = "Awaiting review".into();
+    let mut concurrent = schema.clone();
+    concurrent.label = "Concurrent edit".into();
+    let (first, second) = tokio::join!(
+        service.update_custom_doctype(&admin, &schema.name, changed.clone(), None),
+        service.update_custom_doctype(&admin, &schema.name, concurrent, None)
+    );
+    let (updated, conflict) = match (first, second) {
+        (Ok(updated), Err(conflict)) | (Err(conflict), Ok(updated)) => (updated, conflict),
+        _ => panic!("one schema publication must succeed and the other conflict"),
+    };
+    assert!(matches!(conflict, EngineError::Conflict(_)));
+    assert_eq!(updated.metadata.version, 2);
+    assert!(matches!(
+        service.update_custom_doctype(&admin, &schema.name, changed, None).await,
+        Err(EngineError::Conflict(_))
+    ));
+    assert_eq!(service.list_custom_doctype_history(&admin, &schema.name).await.unwrap().len(), 2);
+    let approved = service.execute_workflow(
+        &admin, "custom", &schema.name, pending.id, pending.version, "approve", None,
+    ).await.unwrap();
+    assert_eq!(approved.status, DocumentState::Submitted);
 }
 
 #[tokio::test]
@@ -225,10 +358,19 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .await
         .unwrap();
     assert_eq!(tkt.doc_no.as_deref(), Some("TKT-0001"));
-    assert!(service.list_custom_doctypes(&admin_b).await.unwrap().is_empty());
+    assert!(service
+        .list_custom_doctypes(&admin_b)
+        .await
+        .unwrap()
+        .is_empty());
     assert!(matches!(
         service
-            .list(&admin_b, "custom", "SupportTicket", ovf_engine::ListQuery::bounded(None, None, None))
+            .list(
+                &admin_b,
+                "custom",
+                "SupportTicket",
+                ovf_engine::ListQuery::bounded(None, None, None)
+            )
             .await,
         Err(EngineError::DocTypeNotFound { .. })
     ));
@@ -261,7 +403,9 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
     assert_eq!(att.filename, "quote.pdf");
     // Tenant B blocked from reading Tenant A's attachment via PostgreSQL RLS
     assert!(matches!(
-        service_with_mock.download_attachment(&admin_b, att.id).await,
+        service_with_mock
+            .download_attachment(&admin_b, att.id)
+            .await,
         Err(EngineError::NotFound)
     ));
 
@@ -335,7 +479,7 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .is_empty());
     assert!(matches!(
         service_with_mock
-            .delete_custom_doctype(&admin_a, "SupportTicket")
+            .delete_custom_doctype(&admin_a, "SupportTicket", 2)
             .await,
         Err(EngineError::Conflict(_))
     ));
@@ -356,6 +500,8 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
                 allow_cancel: false,
                 hidden_fields: vec!["internal_note".into()],
                 readonly_fields: vec![],
+                owner_only: false,
+                operation_permissions: None,
             },
         )
         .await
@@ -372,7 +518,7 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .await
         .unwrap();
     service_with_mock
-        .delete_custom_doctype(&admin_a, "UnusedSchema")
+        .delete_custom_doctype(&admin_a, "UnusedSchema", 1)
         .await
         .unwrap();
     // Verify viewer_a can still read SupportTicket with field-level policy active
@@ -424,7 +570,10 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
     .bind(cat_a.id)
     .execute(&mut *tx)
     .await;
-    assert!(update_err.is_err(), "audit UPDATE must be blocked by DB trigger");
+    assert!(
+        update_err.is_err(),
+        "audit UPDATE must be blocked by DB trigger"
+    );
     tx.rollback().await.unwrap();
 
     let mut tx2 = pg_store.pool().begin().await.unwrap();
@@ -433,14 +582,16 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .execute(&mut *tx2)
         .await
         .unwrap();
-    let delete_err = sqlx::query(
-        "DELETE FROM ovf.document_audit WHERE tenant_id = $1 AND document_id = $2",
-    )
-    .bind(tenant_a)
-    .bind(cat_a.id)
-    .execute(&mut *tx2)
-    .await;
-    assert!(delete_err.is_err(), "audit DELETE must be blocked by DB trigger");
+    let delete_err =
+        sqlx::query("DELETE FROM ovf.document_audit WHERE tenant_id = $1 AND document_id = $2")
+            .bind(tenant_a)
+            .bind(cat_a.id)
+            .execute(&mut *tx2)
+            .await;
+    assert!(
+        delete_err.is_err(),
+        "audit DELETE must be blocked by DB trigger"
+    );
     tx2.rollback().await.unwrap();
 
     // 11. v1.1.0 Platform tables (0008_platform_v11.sql) RLS isolation: saved_report, notification, background_job
@@ -458,6 +609,7 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
                 aggregate_op: None,
                 status_filter: None,
                 chart_type: "table".into(),
+                query_options: serde_json::json!({}),
             },
         )
         .await
@@ -527,17 +679,24 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
                 email: Some("ua@example.com".into()),
                 roles: vec!["editor".into()],
                 status: "active".into(),
+                user_type: "system".into(),
             },
         )
         .await
         .unwrap();
+    // Enqueuing the report above persists its authoritative creator. The
+    // explicit user and that creator must both be tenant A records; tenant B
+    // remains empty below, preserving the RLS isolation assertion.
+    let users_a: std::collections::BTreeSet<_> = service_with_mock
+        .list_tenant_users(&admin_a)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|user| user.user_id)
+        .collect();
     assert_eq!(
-        service_with_mock
-            .list_tenant_users(&admin_a)
-            .await
-            .unwrap()
-            .len(),
-        1
+        users_a,
+        std::collections::BTreeSet::from([admin_a.user_id().to_owned(), "u_a".to_owned(),])
     );
     assert!(service_with_mock
         .list_tenant_users(&admin_b)
@@ -556,16 +715,8 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         )
         .await
         .unwrap();
-    assert!(service_with_mock
-        .list_app_catalog(&admin_a)
-        .await
-        .unwrap()[0]
-        .installed);
-    assert!(!service_with_mock
-        .list_app_catalog(&admin_b)
-        .await
-        .unwrap()[0]
-        .installed);
+    assert!(service_with_mock.list_app_catalog(&admin_a).await.unwrap()[0].installed);
+    assert!(!service_with_mock.list_app_catalog(&admin_b).await.unwrap()[0].installed);
 
     let snap_a = service_with_mock
         .create_backup_snapshot(
@@ -582,7 +733,9 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .unwrap()
         .is_empty());
     assert!(matches!(
-        service_with_mock.read_backup_snapshot(&admin_b, snap_a.id).await,
+        service_with_mock
+            .read_backup_snapshot(&admin_b, snap_a.id)
+            .await,
         Err(EngineError::NotFound)
     ));
     let restore_a = service_with_mock
@@ -590,4 +743,357 @@ async fn live_postgres_rls_migrations_workflow_and_tenant_isolation() {
         .await
         .unwrap();
     assert!(restore_a.checksum_verified);
+}
+
+#[tokio::test]
+#[ignore = "requires live PostgreSQL DATABASE_URL with a NOBYPASSRLS role"]
+async fn live_postgres_platform_authority_leases_schedules_and_complete_snapshot() {
+    use chrono::{Duration, Utc};
+    use ovf_engine::platform::{ActivityInput, JobScheduleInput, RoleProfileInput};
+    use ovf_engine::{DocumentStore, EnqueueJobInput, UpsertTenantUserInput};
+    let db_url = env::var("DATABASE_URL").unwrap();
+    let store = Arc::new(PgDocumentStore::connect(&db_url).await.unwrap());
+    store.migrate().await.unwrap();
+    let service = DocumentService::new(
+        build_test_registry(),
+        Arc::new(CedarAuthorizer::new().unwrap()),
+        store.clone(),
+    );
+    let tenant = Uuid::new_v4();
+    let admin = Principal::from_verified(tenant, "root".into(), [Role::Admin]).unwrap();
+    service
+        .upsert_role_profile(
+            &admin,
+            RoleProfileInput {
+                name: "business_reader".into(),
+                label: "Business reader".into(),
+                capability_roles: vec!["viewer".into()],
+                enabled: true,
+                expected_revision: None,
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .upsert_tenant_user(
+            &admin,
+            UpsertTenantUserInput {
+                user_id: "alice".into(),
+                display_name: "Alice".into(),
+                email: None,
+                roles: vec!["business_reader".into()],
+                status: "active".into(),
+                user_type: "system".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let stale = Principal::from_verified(tenant, "alice".into(), [Role::Admin]).unwrap();
+    let resolved = service.resolve_principal(stale.clone()).await.unwrap();
+    assert_eq!(resolved.capability_role_names(), vec!["viewer"]);
+    assert!(resolved.role_names().contains(&"business_reader"));
+    let doc = service
+        .create(
+            &admin,
+            "demo",
+            "Category",
+            json!({"category_code":"PGRECOVERY","category_name":"QA","active":true}),
+            None,
+        )
+        .await
+        .unwrap();
+    service
+        .add_document_activity(
+            &admin,
+            "demo",
+            "Category",
+            doc.id,
+            ActivityInput {
+                kind: "assignment".into(),
+                body: "Inspect".into(),
+                assignee_user_id: Some("alice".into()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .list_notifications(&resolved, false, Some(10))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let inbox = service.list_work_inbox(&resolved).await.unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].document_id, doc.id);
+    let viewer_history = service
+        .document_timeline(&resolved, "demo", "Category", doc.id)
+        .await
+        .unwrap();
+    assert_eq!(viewer_history.len(), 1);
+    assert_eq!(viewer_history[0].kind, "assignment");
+    let admin_history = service
+        .document_timeline(&admin, "demo", "Category", doc.id)
+        .await
+        .unwrap();
+    assert_eq!(admin_history.len(), 2);
+    assert_eq!(admin_history[0].kind, "assignment");
+    assert_eq!(admin_history[1].kind, "audit:create");
+    assert!(admin_history[1].body.is_none());
+    assert!(service.list_work_inbox(&admin).await.unwrap().is_empty());
+    let outsider = Principal::from_verified(Uuid::new_v4(), "alice".into(), [Role::Admin]).unwrap();
+    assert!(service.list_work_inbox(&outsider).await.unwrap().is_empty());
+    service
+        .upsert_permission(
+            &admin,
+            ovf_engine::UpsertPermissionInput {
+                app: "demo".into(),
+                doctype: "Category".into(),
+                role: "business_reader".into(),
+                allow_read: true,
+                allow_create: false,
+                allow_update: false,
+                allow_submit: false,
+                allow_cancel: false,
+                hidden_fields: vec![],
+                readonly_fields: vec![],
+                owner_only: true,
+                operation_permissions: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(service.list_work_inbox(&resolved).await.unwrap().is_empty());
+    service.delete_tenant_user(&admin, "alice").await.unwrap();
+    assert!(matches!(
+        service.resolve_principal(stale).await,
+        Err(EngineError::Denied)
+    ));
+
+    service
+        .upsert_schedule(
+            &admin,
+            JobScheduleInput {
+                id: None,
+                name: "QA reconcile".into(),
+                job_type: "blobs.reconcile".into(),
+                payload: json!({}),
+                interval_seconds: 60,
+                enabled: true,
+                next_run_at: Some(Utc::now() - Duration::seconds(1)),
+                expected_revision: None,
+            },
+        )
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(
+        service.enqueue_due_schedules(&admin),
+        service.enqueue_due_schedules(&admin)
+    );
+    assert_eq!(a.unwrap() + b.unwrap(), 1);
+    assert_eq!(service.list_schedules(&admin).await.unwrap()[0].revision, 2);
+
+    let failed = service
+        .enqueue_job(
+            &admin,
+            EnqueueJobInput {
+                job_type: "report.snapshot".into(),
+                payload: json!({}),
+                max_attempts: 1,
+            },
+        )
+        .await
+        .unwrap();
+    let summary = service.run_pending_jobs(&admin, Some(10)).await.unwrap();
+    assert_eq!(
+        (
+            summary.jobs_claimed,
+            summary.jobs_completed,
+            summary.jobs_failed
+        ),
+        (2, 1, 1)
+    );
+    assert_eq!(
+        store
+            .list_jobs(tenant, 10)
+            .await
+            .unwrap()
+            .iter()
+            .find(|j| j.id == failed.id)
+            .unwrap()
+            .status,
+        "failed"
+    );
+    let retry = store
+        .enqueue_job(
+            tenant,
+            EnqueueJobInput {
+                job_type: "blobs.reconcile".into(),
+                payload: json!({}),
+                max_attempts: 3,
+            },
+            "root",
+        )
+        .await
+        .unwrap();
+    let first = store.claim_queued_jobs(tenant, 1).await.unwrap().remove(0);
+    let pool = sqlx::PgPool::connect(&db_url).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.tenant_id',$1,true)")
+        .bind(tenant.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE ovf.background_job SET lease_until=now()-interval '1 second' WHERE tenant_id=$1 AND id=$2").bind(tenant).bind(retry.id).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let second = store.claim_queued_jobs(tenant, 1).await.unwrap().remove(0);
+    assert_eq!(second.attempt_count, 2);
+    assert_ne!(first.lease_token, second.lease_token);
+    assert!(matches!(
+        store
+            .finish_job(
+                tenant,
+                retry.id,
+                first.lease_token.unwrap(),
+                Some(json!({})),
+                None
+            )
+            .await,
+        Err(EngineError::Conflict(_))
+    ));
+    store
+        .finish_job(
+            tenant,
+            retry.id,
+            second.lease_token.unwrap(),
+            Some(json!({"ok":true})),
+            None,
+        )
+        .await
+        .unwrap();
+    let attachment = service
+        .upload_attachment(
+            &admin,
+            "demo",
+            "Category",
+            doc.id,
+            "qa.txt",
+            Some("text/plain"),
+            b"QA recovery bytes".to_vec(),
+        )
+        .await
+        .unwrap();
+    let snapshot = service
+        .create_backup_snapshot(
+            &admin,
+            ovf_engine::CreateBackupInput {
+                label: Some("SQL complete".into()),
+            },
+        )
+        .await
+        .unwrap();
+    let payload = service
+        .read_backup_snapshot(&admin, snapshot.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        payload.payload["tables"]["document"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(payload.payload["blobs"].as_array().unwrap().len(), 1);
+    let restored = service
+        .restore_backup_snapshot(&admin, snapshot.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            restored.documents_restored,
+            restored.audits_restored,
+            restored.attachments_restored
+        ),
+        (1, 1, 1)
+    );
+    assert_eq!(
+        service
+            .download_attachment(&admin, attachment.id)
+            .await
+            .unwrap()
+            .1,
+        b"QA recovery bytes"
+    );
+    service
+        .update(
+            &admin,
+            "demo",
+            "Category",
+            doc.id,
+            1,
+            json!({"category_code":"PGRECOVERY","category_name":"Newer","active":true}),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.restore_backup_snapshot(&admin, snapshot.id).await,
+        Err(EngineError::Conflict(_))
+    ));
+
+    let other = Principal::from_verified(Uuid::new_v4(), "root".into(), [Role::Admin]).unwrap();
+    assert!(service.list_role_profiles(&other).await.unwrap().is_empty());
+    assert!(service.list_schedules(&other).await.unwrap().is_empty());
+    assert!(service
+        .list_document_activity(&other, "demo", "Category", doc.id)
+        .await
+        .is_err());
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.tenant_id',$1,true)")
+        .bind(tenant.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert!(sqlx::query(
+        "DELETE FROM ovf.platform_record WHERE tenant_id=$1 AND kind='security_audit'"
+    )
+    .bind(tenant)
+    .execute(&mut *tx)
+    .await
+    .is_err());
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires live PostgreSQL DATABASE_URL with a NOBYPASSRLS role"]
+async fn live_postgres_blob_guard_serializes_across_store_instances_and_releases_on_drop() {
+    use ovf_engine::DocumentStore;
+    let url = env::var("DATABASE_URL").unwrap();
+    let first = PgDocumentStore::connect(&url).await.unwrap();
+    let second = PgDocumentStore::connect(&url).await.unwrap();
+    let tenant = Uuid::new_v4();
+    let guard = first.lock_blob_operations(tenant).await.unwrap();
+    assert!(matches!(
+        second.lock_blob_operations(tenant).await,
+        Err(EngineError::Conflict(_))
+    ));
+    let other = second.lock_blob_operations(Uuid::new_v4()).await.unwrap();
+    drop(other);
+    drop(guard);
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            match second.lock_blob_operations(tenant).await {
+                Ok(guard) => {
+                    drop(guard);
+                    break;
+                }
+                Err(EngineError::Conflict(_)) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await
+                }
+                Err(error) => panic!("unexpected blob lock error: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
 }

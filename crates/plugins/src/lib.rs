@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use wasmtime::{Caller, Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, Trap};
+use wasmtime::{
+    Caller, Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, Trap,
+};
 
 pub const DEFAULT_FUEL_LIMIT: u64 = 200_000;
 pub const MAX_FUEL_LIMIT: u64 = 2_000_000;
@@ -53,6 +55,15 @@ pub struct PluginManifest {
     pub fuel_limit: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_limit_bytes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub document_hooks: Vec<DocumentHookBinding>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DocumentHookBinding {
+    pub app: String,
+    pub doctype: String,
+    pub phases: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -118,7 +129,9 @@ impl PluginRuntime {
     }
 
     pub fn register(&mut self, manifest: PluginManifest, wasm_or_wat: &[u8]) -> Result<()> {
-        if !valid_plugin_id(&manifest.id) || manifest.version == 0 || manifest.label.trim().is_empty()
+        if !valid_plugin_id(&manifest.id)
+            || manifest.version == 0
+            || manifest.label.trim().is_empty()
         {
             return Err(PluginError::InvalidManifest(
                 "invalid plugin id, label, or version".into(),
@@ -129,6 +142,31 @@ impl PluginRuntime {
                 "duplicate plugin id: {}",
                 manifest.id
             )));
+        }
+        if manifest.document_hooks.len() > 100 {
+            return Err(PluginError::InvalidManifest(
+                "at most 100 document hook bindings".into(),
+            ));
+        }
+        for binding in &manifest.document_hooks {
+            if !valid_plugin_id(&binding.app)
+                || !valid_plugin_id(&binding.doctype)
+                || binding.phases.is_empty()
+                || binding.phases.iter().any(|phase| {
+                    !matches!(phase.as_str(), "create" | "update" | "submit" | "workflow")
+                })
+            {
+                return Err(PluginError::InvalidManifest(
+                    "invalid document hook binding".into(),
+                ));
+            }
+            if !manifest.capabilities.contains(&Capability::ValidateHook)
+                || !manifest.hooks.iter().any(|hook| hook == "ovf_validate")
+            {
+                return Err(PluginError::InvalidManifest(
+                    "document hooks require validate_hook and ovf_validate".into(),
+                ));
+            }
         }
         let fuel_limit = manifest.fuel_limit.unwrap_or(DEFAULT_FUEL_LIMIT);
         if fuel_limit == 0 || fuel_limit > MAX_FUEL_LIMIT {
@@ -268,11 +306,11 @@ impl PluginRuntime {
             .map_err(|e| PluginError::Execution(format!("missing ovf_validate: {e}")))?;
 
         let in_len = i32::try_from(input_bytes.len()).map_err(|_| PluginError::PayloadTooLarge)?;
-        let in_ptr = alloc
-            .call(&mut store, in_len)
-            .map_err(map_wasm_trap)?;
+        let in_ptr = alloc.call(&mut store, in_len).map_err(map_wasm_trap)?;
         if in_ptr < 0 {
-            return Err(PluginError::Execution("ovf_alloc returned negative pointer".into()));
+            return Err(PluginError::Execution(
+                "ovf_alloc returned negative pointer".into(),
+            ));
         }
         memory
             .write(&mut store, in_ptr as usize, &input_bytes)
@@ -355,6 +393,7 @@ pub fn sample_plugin_manifest() -> PluginManifest {
         hooks: vec!["ovf_validate".into()],
         fuel_limit: Some(100_000),
         memory_limit_bytes: Some(2 * 1024 * 1024),
+        document_hooks: vec![],
     }
 }
 
@@ -401,6 +440,7 @@ mod tests {
             hooks: vec!["ovf_validate".into()],
             fuel_limit: Some(5_000),
             memory_limit_bytes: None,
+            document_hooks: vec![],
         };
         rt.register(manifest, loop_wat.as_bytes()).unwrap();
         assert!(matches!(
@@ -423,6 +463,7 @@ mod tests {
             hooks: vec!["ovf_validate".into()],
             fuel_limit: None,
             memory_limit_bytes: None,
+            document_hooks: vec![],
         };
         assert!(matches!(
             rt.register(no_log_manifest, SAMPLE_AUDIT_TAGGER_WAT.as_bytes()),
@@ -446,6 +487,7 @@ mod tests {
             hooks: vec![],
             fuel_limit: None,
             memory_limit_bytes: None,
+            document_hooks: vec![],
         };
         assert!(matches!(
             rt.register(manifest, wasi_wat.as_bytes()),

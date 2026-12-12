@@ -1,17 +1,30 @@
+pub mod archives;
 pub mod auth;
 pub mod authz;
+pub mod backup;
+pub mod billing;
 pub mod blob;
+pub mod data_operations;
 pub mod error;
+pub mod experience;
+pub mod hooks;
+pub mod mail;
+pub mod marketplace;
 pub mod model;
+pub mod organizations;
+pub mod platform;
+pub mod query;
 pub mod rules;
 pub mod service;
+pub mod ecosystem;
 pub mod store;
 pub mod webhooks;
+pub mod website;
 pub mod worker;
 
 pub use auth::{
-    Hs256JwtVerifier, OidcJwksVerifier, Principal, Role, TokenVerifier, DEFAULT_AUDIENCE,
-    DEFAULT_ISSUER, MIN_SECRET_BYTES,
+    Hs256JwtVerifier, OidcJwksVerifier, Principal, Role, TokenVerifier, VerifiedIdentity,
+    DEFAULT_AUDIENCE, DEFAULT_ISSUER, MIN_SECRET_BYTES,
 };
 pub use authz::{Action, CedarAuthorizer};
 pub use blob::{
@@ -20,19 +33,24 @@ pub use blob::{
 pub use error::{EngineError, Result};
 pub use model::{
     AppCatalogStatus, AttachmentRecord, AuditEntry, AvailableAction, BackgroundJobRecord,
-    BackupSnapshotRecord, BackupSnapshotSummary, BlobReconcileReport, CreateBackupInput,
+    BackupSnapshotRecord, BackupSnapshotSummary, BlobReconcileReport, CreateBackupInput, DataAction,
     CreateNotificationInput, CreateWebhookInput, DispatchSummary, DocTypePermissionRule,
     DocumentRecord, EnqueueJobInput, InstallAppInput, InstalledAppRecord, JobRunSummary,
-    LinkOption, ListQuery, ListResult, NotificationRecord, OutboxDeliveryRecord, OutboxEvent,
-    RealtimeEvent, ReportChartPoint, ReportQuery, ReportResult, RestoreSnapshotReport, SavedReport,
-    SchemaVersionEntry, TenantUserRecord, UpsertPermissionInput, UpsertSavedReportInput,
-    UpsertTenantUserInput, WebhookSubscription,
+    LinkOption, ListQuery, ListResult, NotificationRecord, OperationPermissions, OutboxDeliveryRecord, OutboxEvent,
+    PermissionReadDiagnosis, PermissionReadDiagnosisInput, PermissionReadReason, RealtimeEvent,
+    ReportAggregate, ReportChartPoint, ReportQuery, ReportResult,
+    RestoreSnapshotReport, SavedReport, SchemaVersionEntry, TenantUserRecord,
+    UpsertPermissionInput, UpsertSavedReportInput, UpsertTenantUserInput, WebhookSubscription,
 };
+pub use query::{DocumentQuery, FilterOp, QueryFilter, SortDirection};
 pub use rules::{evaluate_routing_rule, RoutingDecision};
-pub use service::DocumentService;
+pub use service::{
+    DeriveDocumentInput, DocumentService, GlobalSearchInput, GlobalSearchItem, GlobalSearchResult,
+    ImportError, ImportInput, ImportResult, ImportRowResult,
+};
 pub use store::{DocumentStore, MemoryDocumentStore, PgDocumentStore};
 pub use webhooks::{HttpWebhookSender, MockWebhookSender, WebhookSender};
-pub use worker::spawn_outbox_worker;
+pub use worker::{spawn_archive_worker, spawn_outbox_worker};
 
 #[cfg(test)]
 mod tests {
@@ -67,8 +85,7 @@ mod tests {
         let tenant_b = Uuid::new_v4();
 
         let editor = Principal::from_verified(tenant_a, "alice".into(), [Role::Editor]).unwrap();
-        let approver =
-            Principal::from_verified(tenant_a, "bob".into(), [Role::Approver]).unwrap();
+        let approver = Principal::from_verified(tenant_a, "bob".into(), [Role::Approver]).unwrap();
         let other_tenant_admin =
             Principal::from_verified(tenant_b, "mallory".into(), [Role::Admin]).unwrap();
 
@@ -368,7 +385,10 @@ mod tests {
         assert_eq!(approved.status, DocumentState::Submitted);
 
         // Outbox visible to admin, denied to approver
-        let outbox = service.list_outbox(&director_admin, Some(20)).await.unwrap();
+        let outbox = service
+            .list_outbox(&director_admin, Some(20))
+            .await
+            .unwrap();
         assert!(outbox.len() >= 6);
         assert!(matches!(
             service.list_outbox(&approver, Some(20)).await,
@@ -490,7 +510,9 @@ mod tests {
 
         // Editor cannot create schema (Cedar denies ManageSchema)
         assert!(matches!(
-            service.create_custom_doctype(&editor_a, ticket_def.clone()).await,
+            service
+                .create_custom_doctype(&editor_a, ticket_def.clone())
+                .await,
             Err(EngineError::Denied)
         ));
 
@@ -525,7 +547,11 @@ mod tests {
             .is_some_and(|no| no.starts_with("TKT-") && no.ends_with("-0001")));
 
         // Tenant B cannot see or use tenant A's custom DocType
-        assert!(service.list_custom_doctypes(&admin_b).await.unwrap().is_empty());
+        assert!(service
+            .list_custom_doctypes(&admin_b)
+            .await
+            .unwrap()
+            .is_empty());
         assert!(matches!(
             service
                 .create(
@@ -588,7 +614,10 @@ mod tests {
         assert_eq!(att.size_bytes, 16);
         assert_eq!(att.sha256_hex.len(), 64);
 
-        let (dl_rec, dl_bytes) = service.download_attachment(&editor_a, att.id).await.unwrap();
+        let (dl_rec, dl_bytes) = service
+            .download_attachment(&editor_a, att.id)
+            .await
+            .unwrap();
         assert_eq!(dl_rec.filename, "report.txt");
         assert_eq!(dl_bytes, b"hello attachment");
 
@@ -701,7 +730,7 @@ mod tests {
 
         // Delete blocked with 409 Conflict because a record exists
         assert!(matches!(
-            service.delete_custom_doctype(&admin, "AssetItem").await,
+            service.delete_custom_doctype(&admin, "AssetItem", 2).await,
             Err(EngineError::Conflict(_))
         ));
 
@@ -720,6 +749,8 @@ mod tests {
                     allow_cancel: false,
                     hidden_fields: vec!["cost".into()],
                     readonly_fields: vec![],
+                    owner_only: false,
+                    operation_permissions: None,
                 },
             )
             .await
@@ -738,6 +769,8 @@ mod tests {
                     allow_cancel: false,
                     hidden_fields: vec![],
                     readonly_fields: vec!["cost".into()],
+                    owner_only: false,
+                    operation_permissions: None,
                 },
             )
             .await
@@ -797,7 +830,7 @@ mod tests {
             .await
             .unwrap();
         service
-            .delete_custom_doctype(&admin, "TempNote")
+            .delete_custom_doctype(&admin, "TempNote", 1)
             .await
             .unwrap();
     }
@@ -856,6 +889,8 @@ mod tests {
                         allow_cancel: false,
                         hidden_fields: vec!["category_name".into()],
                         readonly_fields: vec![],
+                        owner_only: false,
+                        operation_permissions: None,
                     },
                 )
                 .await
@@ -874,7 +909,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(audit_entries.len(), 1);
-        assert!(audit_entries[0].data_snapshot.get("category_name").is_none());
+        assert!(audit_entries[0]
+            .data_snapshot
+            .get("category_name")
+            .is_none());
 
         // Now revoke read permission entirely for viewer & approver
         for role_name in ["viewer", "approver"] {
@@ -892,13 +930,17 @@ mod tests {
                         allow_cancel: false,
                         hidden_fields: vec![],
                         readonly_fields: vec![],
+                        owner_only: false,
+                        operation_permissions: None,
                     },
                 )
                 .await
                 .unwrap();
         }
         assert!(matches!(
-            service.lookup(&viewer, "demo", "Category", None, Some(10)).await,
+            service
+                .lookup(&viewer, "demo", "Category", None, Some(10))
+                .await,
             Err(EngineError::Denied)
         ));
         assert!(matches!(
@@ -906,7 +948,9 @@ mod tests {
             Err(EngineError::Denied)
         ));
         assert!(matches!(
-            service.list_attachments(&viewer, "demo", "Category", cat.id).await,
+            service
+                .list_attachments(&viewer, "demo", "Category", cat.id)
+                .await,
             Err(EngineError::Denied)
         ));
         assert!(matches!(
@@ -1024,7 +1068,12 @@ mod tests {
         }))
         .unwrap();
         let updated_schema = service
-            .update_custom_doctype(&admin, "Device", compat_v2, Some("Add tier with default".into()))
+            .update_custom_doctype(
+                &admin,
+                "Device",
+                compat_v2,
+                Some("Add tier with default".into()),
+            )
             .await
             .unwrap();
         assert_eq!(updated_schema.metadata.version, 2);
@@ -1056,12 +1105,25 @@ mod tests {
             "fields": [{"name": "body", "label": "Body", "field_type": "text", "required": true}]
         }))
         .unwrap();
-        let v1 = service.create_custom_doctype(&admin, ephem.clone()).await.unwrap();
+        let v1 = service
+            .create_custom_doctype(&admin, ephem.clone())
+            .await
+            .unwrap();
         assert_eq!(v1.metadata.version, 1);
-        service.delete_custom_doctype(&admin, "Ephemeral").await.unwrap();
+        service
+            .delete_custom_doctype(&admin, "Ephemeral", v1.metadata.version)
+            .await
+            .unwrap();
         let v2 = service.create_custom_doctype(&admin, ephem).await.unwrap();
         assert_eq!(v2.metadata.version, 2);
-        let hist = service.list_custom_doctype_history(&admin, "Ephemeral").await.unwrap();
+        assert!(matches!(
+            service.delete_custom_doctype(&admin, "Ephemeral", v1.metadata.version).await,
+            Err(EngineError::Conflict(_))
+        ));
+        let hist = service
+            .list_custom_doctype_history(&admin, "Ephemeral")
+            .await
+            .unwrap();
         assert_eq!(hist.len(), 2);
     }
 
@@ -1129,6 +1191,41 @@ mod tests {
         assert_eq!(events_after_ok[0].status, "dispatched");
         assert!(events_after_ok[0].dispatched_at.is_some());
 
+        // A retry with two subscribers sends only to the destination whose first attempt failed.
+        let second_hook = service
+            .create_webhook(
+                &admin,
+                CreateWebhookInput {
+                    name: "Second Hook".into(),
+                    target_url: "https://hooks.example.com/second".into(),
+                    event_types: vec!["document.created".into()],
+                    signing_secret: "second-webhook-secret-123456".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let baseline = mock_sender.calls().await.len();
+        service
+            .create(
+                &admin,
+                "demo",
+                "Category",
+                json!({"category_code": "TWORETRY", "category_name": "Partial Retry"}),
+                None,
+            )
+            .await
+            .unwrap();
+        mock_sender.set_fail_next(1).await;
+        let partial = service.dispatch_outbox(&admin, Some(10)).await.unwrap();
+        assert_eq!((partial.deliveries_succeeded, partial.deliveries_failed), (1, 1));
+        let retry = service.dispatch_outbox(&admin, Some(10)).await.unwrap();
+        assert_eq!((retry.deliveries_succeeded, retry.deliveries_failed), (1, 0));
+        let calls = mock_sender.calls().await;
+        assert_eq!(calls.len() - baseline, 3);
+        assert_eq!(calls[baseline].url, calls[baseline + 2].url);
+        assert_ne!(calls[baseline + 1].url, calls[baseline + 2].url);
+        service.delete_webhook(&admin, second_hook.id).await.unwrap();
+
         // Dead-letter after 5 consecutive failures
         service
             .create(
@@ -1147,7 +1244,10 @@ mod tests {
             assert_eq!(s.deliveries_failed, 1);
         }
         let all_events = service.list_outbox(&admin, Some(10)).await.unwrap();
-        let dlq = all_events.iter().find(|e| e.status == "dead_letter").unwrap();
+        let dlq = all_events
+            .iter()
+            .find(|e| e.status == "dead_letter")
+            .unwrap();
         assert_eq!(dlq.attempt_count, 5);
         assert!(dlq.dispatched_at.is_none());
 
@@ -1317,6 +1417,7 @@ mod tests {
                     aggregate_op: Some("sum".into()),
                     status_filter: None,
                     limit: Some(100),
+                    ..ReportQuery::default()
                 },
             )
             .await
@@ -1338,6 +1439,7 @@ mod tests {
                     aggregate_op: None,
                     status_filter: None,
                     limit: Some(100),
+                    ..ReportQuery::default()
                 },
             )
             .await
@@ -1359,6 +1461,8 @@ mod tests {
                     allow_cancel: false,
                     hidden_fields: vec!["amount".into()],
                     readonly_fields: vec![],
+                    owner_only: false,
+                    operation_permissions: None,
                 },
             )
             .await
@@ -1376,6 +1480,7 @@ mod tests {
                         aggregate_op: Some("sum".into()),
                         status_filter: None,
                         limit: None,
+                        ..ReportQuery::default()
                     },
                 )
                 .await,
@@ -1397,6 +1502,7 @@ mod tests {
                     aggregate_op: Some("sum".into()),
                     status_filter: None,
                     chart_type: "bar".into(),
+                    query_options: serde_json::json!({}),
                 },
             )
             .await
@@ -1421,7 +1527,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            service.list_notifications(&editor, true, Some(20)).await.unwrap().len(),
+            service
+                .list_notifications(&editor, true, Some(20))
+                .await
+                .unwrap()
+                .len(),
             1
         );
         // Other user cannot see editor's notifications
@@ -1430,7 +1540,10 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
-        service.mark_notification_read(&editor, notif.id).await.unwrap();
+        service
+            .mark_notification_read(&editor, notif.id)
+            .await
+            .unwrap();
         assert!(service
             .list_notifications(&editor, true, Some(20))
             .await
@@ -1486,6 +1599,7 @@ mod tests {
                     email: Some("alice@example.com".into()),
                     roles: vec!["editor".into(), "approver".into()],
                     status: "active".into(),
+                    user_type: "system".into(),
                 },
             )
             .await
@@ -1531,19 +1645,45 @@ mod tests {
             .unwrap();
         assert_eq!(snap.checksum_sha256.len(), 64);
 
-        // Delete alice & uninstall demo, then restore snapshot and verify recovery!
+        // Revocation is retained rather than erased; restoring a stale snapshot
+        // must not silently reactivate a suspended user.
         service.delete_tenant_user(&admin, "alice").await.unwrap();
-        service.uninstall_app(&admin, "demo").await.unwrap();
-        assert!(service.list_tenant_users(&admin).await.unwrap().is_empty());
-
-        let report = service.restore_backup_snapshot(&admin, snap.id).await.unwrap();
+        assert_eq!(
+            service.list_tenant_users(&admin).await.unwrap()[0].status,
+            "suspended"
+        );
+        assert!(matches!(
+            service.restore_backup_snapshot(&admin, snap.id).await,
+            Err(EngineError::Conflict(_))
+        ));
+        let complete = service.read_backup_snapshot(&admin, snap.id).await.unwrap();
+        let (recovered, _) = test_service();
+        let imported = recovered
+            .import_backup_snapshot(
+                &admin,
+                Some("Recovery copy".into()),
+                &complete.summary.checksum_sha256,
+                complete.payload,
+            )
+            .await
+            .unwrap();
+        let report = recovered
+            .restore_backup_snapshot(&admin, imported.id)
+            .await
+            .unwrap();
         assert!(report.checksum_verified);
         assert_eq!(report.tenant_users_restored, 1);
         assert_eq!(report.installed_apps_restored, 1);
-        assert_eq!(service.list_tenant_users(&admin).await.unwrap().len(), 1);
-        assert!(service.list_app_catalog(&admin).await.unwrap()[0].installed);
+        assert_eq!(
+            recovered.list_tenant_users(&admin).await.unwrap()[0].status,
+            "active"
+        );
+        assert!(recovered.list_app_catalog(&admin).await.unwrap()[0].installed);
 
-        service.delete_backup_snapshot(&admin, snap.id).await.unwrap();
+        service
+            .delete_backup_snapshot(&admin, snap.id)
+            .await
+            .unwrap();
         assert!(service
             .list_backup_snapshots(&admin, Some(10))
             .await
@@ -1551,3 +1691,6 @@ mod tests {
             .is_empty());
     }
 }
+
+#[cfg(test)]
+mod platform_tests;

@@ -1,7 +1,15 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Spin, Tabs, Tag } from '@arco-design/web-react';
-import type { IDockviewPanelProps } from 'dockview-react';
-import { useWorkbench } from '../WorkbenchContext';
+import { principalHasRole } from "../roles";
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Alert, Button, Spin, Tabs, Tag } from "@arco-design/web-react";
+import type { IDockviewPanelProps } from "dockview-react";
+import { useWorkbench } from "../WorkbenchContext";
 import type {
   AuditEntry,
   AvailableAction,
@@ -10,12 +18,22 @@ import type {
   RegisteredDocType,
   ValidationError,
   ValidationResponse,
-} from '../types';
-import { ChildTableEditor } from './ChildTableEditor';
-import { AttachmentsSection } from './AttachmentsSection';
-import { LinkInput } from './LinkInput';
-import { DocTypeAuditView, DocTypeSchemaView } from './doctype/DocTypeAuditAndSchemaTabs';
-import { DocTypeListTab } from './doctype/DocTypeListTab';
+} from "../types";
+import { ChildTableEditor } from "./ChildTableEditor";
+import { AttachmentsSection } from "./AttachmentsSection";
+import { DataImportPanel } from "./DataImportPanel";
+import { DocumentActivityPanel } from "./DocumentActivityPanel";
+import { FormLayoutEditor, formLayoutUrl, type FormLayout } from "./FormLayoutEditor";
+import { responseJson } from "../dataQuery";
+import { DocumentPrintPreview } from "./DocumentPrintPreview";
+import { ScalarFieldControl } from "./ScalarFieldControl";
+import { conditionsMatch, fieldPayload, fieldInputValue } from "../fieldValues";
+import {
+  DocTypeAuditView,
+  DocTypeSchemaView,
+} from "./doctype/DocTypeAuditAndSchemaTabs";
+import { DocTypeListTab } from "./doctype/DocTypeListTab";
+import { queryParams, readListQuery, type ListQuery } from "../dataQuery";
 import {
   buildInitialValues,
   buildSampleValues,
@@ -27,15 +45,16 @@ import {
   toPayload,
   type FormFieldValue,
   type FormValues,
-} from './doctype/formHelpers';
+} from "./doctype/formHelpers";
 
 export interface DocTypePanelParams {
   app: string;
   name: string;
+  recordId?: string;
 }
 
 export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
-  const { app, name } = props.params;
+  const { app, name, recordId } = props.params;
   const {
     metadata,
     health,
@@ -48,79 +67,193 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   } = useWorkbench();
   const baseId = useId();
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
+  const loadedRecordRef = useRef("");
 
-  const canUseDocs = Boolean(health?.documents_enabled && authToken && principal);
+  const canUseDocs = Boolean(
+    health?.documents_enabled && authToken && principal,
+  );
 
   const cached = metadata.getDocType(app, name);
   const [doc, setDoc] = useState<RegisteredDocType | undefined>(cached);
   const [loading, setLoading] = useState(!cached);
-  const [loadError, setLoadError] = useState('');
+  const [loadError, setLoadError] = useState("");
 
-  const [activeTab, setActiveTab] = useState<string>(canUseDocs ? 'list' : 'form');
+  const [activeTab, setActiveTab] = useState<string>(
+    recordId ? "form" : canUseDocs ? "list" : "form",
+  );
   useEffect(() => {
-    if (!studioMode && activeTab === 'schema') setActiveTab(canUseDocs ? 'list' : 'form');
+    if (!studioMode && activeTab === "schema")
+      setActiveTab(canUseDocs ? "list" : "form");
   }, [studioMode, activeTab, canUseDocs]);
 
   // List view state
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const listPreferenceKey =
+    "ovf:list:v2:" +
+    (principal?.tenant_id ?? "anonymous") +
+    ":" +
+    (principal?.user_id ?? "") +
+    ":" +
+    app +
+    ":" +
+    name;
+  const [listQuery, setListQuery] = useState<ListQuery>(() =>
+    readListQuery(listPreferenceKey),
+  );
+  const listRequestRef = useRef(0);
+  const [loadedPreferenceKey, setLoadedPreferenceKey] =
+    useState(listPreferenceKey);
+  useEffect(() => {
+    if (loadedPreferenceKey !== listPreferenceKey) {
+      setListQuery(readListQuery(listPreferenceKey));
+      setLoadedPreferenceKey(listPreferenceKey);
+    }
+  }, [listPreferenceKey, loadedPreferenceKey]);
+  useEffect(() => {
+    if (loadedPreferenceKey !== listPreferenceKey) return;
+    try {
+      localStorage.setItem(listPreferenceKey, JSON.stringify(listQuery));
+    } catch {
+      /* Storage is optional. */
+    }
+  }, [listPreferenceKey, loadedPreferenceKey, listQuery]);
   const [listLoading, setListLoading] = useState(false);
-  const [listError, setListError] = useState('');
+  const [listError, setListError] = useState("");
   const [listResult, setListResult] = useState<ListResult | null>(null);
 
   // Selected document & form state
   const [activeRecord, setActiveRecord] = useState<DocumentRecord | null>(null);
-  const [idempotencyKey, setIdempotencyKey] = useState<string>(() => newIdempotencyKey());
+  const [copySource, setCopySource] = useState<DocumentRecord | null>(null);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
+    newIdempotencyKey(),
+  );
   const [values, setValues] = useState<FormValues>(() =>
-    cached ? buildInitialValues(cached) : {}
+    cached ? buildInitialValues(cached) : {},
   );
   const [busy, setBusy] = useState(false);
-  const [validationErrors, setValidationErrors] = useState<ValidationError[]>([]);
+  const [formLayout, setFormLayout] = useState<FormLayout | null>(null);
+  const [formLayoutError, setFormLayoutError] = useState("");
+  const [validationErrors, setValidationErrors] = useState<ValidationError[]>(
+    [],
+  );
   const [feedback, setFeedback] = useState<{
-    type: 'success' | 'error';
+    type: "success" | "error";
     title: string;
     text: string;
   } | null>(null);
-  const [lastPayload, setLastPayload] = useState<Record<string, unknown> | null>(null);
+  const [lastPayload, setLastPayload] = useState<Record<
+    string,
+    unknown
+  > | null>(null);
 
   // Audit trail & workflow actions state
   const [audits, setAudits] = useState<AuditEntry[]>([]);
   const [auditLoading, setAuditLoading] = useState(false);
-  const [auditError, setAuditError] = useState('');
-  const [availableActions, setAvailableActions] = useState<AvailableAction[]>([]);
-  const [pendingCommentAction, setPendingCommentAction] = useState<AvailableAction | null>(null);
-  const [workflowComment, setWorkflowComment] = useState('');
+  const [auditError, setAuditError] = useState("");
+  const [availableActions, setAvailableActions] = useState<AvailableAction[]>(
+    [],
+  );
+  const [pendingCommentAction, setPendingCommentAction] =
+    useState<AvailableAction | null>(null);
+  const [workflowComment, setWorkflowComment] = useState("");
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoadError('');
-    fetch(`/api/doctypes/${encodeURIComponent(app)}/${encodeURIComponent(name)}`, {
+    setLoadError("");
+    if (app === "custom" && cached) {
+      setDoc(cached);
+      setLoading(false);
+      setValues((prev) => ({ ...buildInitialValues(cached), ...prev }));
+      return;
+    }
+    if (app === "custom" && !authToken) return;
+    const path =
+      app === "custom"
+        ? "/api/custom-doctypes"
+        : `/api/doctypes/${encodeURIComponent(app)}/${encodeURIComponent(name)}`;
+    void fetch(path, {
       signal: controller.signal,
+      ...(app === "custom"
+        ? { headers: { Authorization: "Bearer " + authToken } }
+        : {}),
     })
-      .then((res) => {
-        if (!res.ok) {
-          throw new Error(`Không tải được metadata ${app}.${name} (HTTP ${res.status})`);
-        }
-        return res.json() as Promise<RegisteredDocType>;
+      .then(async (res) => {
+        if (!res.ok)
+          throw new Error(
+            `Không tải được metadata ${app}.${name} (HTTP ${res.status})`,
+          );
+        const body = await res.json();
+        const fresh: RegisteredDocType | undefined =
+          app === "custom"
+            ? (body as RegisteredDocType[]).find((item) => item.name === name)
+            : body;
+        if (!fresh)
+          throw new Error(`DocType ${app}.${name} không còn khả dụng.`);
+        return fresh;
       })
       .then((fresh) => {
+        if (controller.signal.aborted) return;
         setDoc(fresh);
-        setValues((prev) => {
-          if (Object.keys(prev).length > 0) return prev;
-          return buildInitialValues(fresh);
-        });
+        setValues((prev) => ({ ...buildInitialValues(fresh), ...prev }));
         setLoading(false);
       })
-      .catch((err) => {
+      .catch((error) => {
         if (!controller.signal.aborted) {
-          setLoadError(String(err));
+          setLoadError(String(error));
           setLoading(false);
+          if (app === "custom") setDoc(undefined);
         }
       });
     return () => controller.abort();
-  }, [app, name]);
+  }, [app, name, authToken, cached]);
+
+  useEffect(() => {
+    if (!recordId || !doc || !canUseDocs) return;
+    const key = app + ":" + name + ":" + recordId + ":" + authToken;
+    if (loadedRecordRef.current === key) return;
+    const controller = new AbortController();
+    setBusy(true);
+    void fetch(
+      "/api/docs/" +
+        encodeURIComponent(app) +
+        "/" +
+        encodeURIComponent(name) +
+        "/" +
+        encodeURIComponent(recordId),
+      {
+        signal: controller.signal,
+        headers: { Authorization: "Bearer " + authToken },
+      },
+    )
+      .then(async (res) => {
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.message || "Không mở được bản ghi.");
+        return body as DocumentRecord;
+      })
+      .then((record) => {
+        loadedRecordRef.current = key;
+        setActiveRecord(record);
+        setCopySource(null);
+        setValues(recordToFormValues(doc, record, metadata));
+        setActiveTab("form");
+        setValidationErrors([]);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted)
+          setFeedback({
+            type: "error",
+            title: "Không mở được bản ghi",
+            text: String(e),
+          });
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBusy(false);
+      });
+    return () => controller.abort();
+  }, [recordId, doc, canUseDocs, app, name, authToken, metadata]);
 
   const authHeaders = useCallback((): Record<string, string> => {
-    const h: Record<string, string> = { 'Content-Type': 'application/json' };
+    const h: Record<string, string> = { "Content-Type": "application/json" };
     if (authToken) {
       h.Authorization = `Bearer ${authToken}`;
     }
@@ -129,28 +262,35 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
   const fetchList = useCallback(async () => {
     if (!canUseDocs) return;
+    const requestId = ++listRequestRef.current;
     setListLoading(true);
-    setListError('');
+    setListError("");
     try {
-      const qs = new URLSearchParams({ limit: '50', offset: '0' });
-      if (statusFilter !== 'all') {
-        qs.set('status', statusFilter);
-      }
+      const qs = queryParams(listQuery);
       const res = await fetch(
         `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(name)}?${qs.toString()}`,
-        { headers: { Authorization: `Bearer ${authToken}` } }
+        { headers: { Authorization: `Bearer ${authToken}` } },
       );
       const body = await res.json();
       if (!res.ok) {
-        throw new Error(body.message || `Lỗi tải danh sách (HTTP ${res.status})`);
+        throw new Error(
+          body.message || `Lỗi tải danh sách (HTTP ${res.status})`,
+        );
       }
-      setListResult(body as ListResult);
+      if (requestId !== listRequestRef.current) return;
+      const result = body as ListResult;
+      setListResult(result);
+      if (result.total > 0 && listQuery.offset >= result.total)
+        setListQuery((prev) => ({
+          ...prev,
+          offset: Math.floor((result.total - 1) / prev.limit) * prev.limit,
+        }));
     } catch (err) {
-      setListError(String(err));
+      if (requestId === listRequestRef.current) setListError(String(err));
     } finally {
-      setListLoading(false);
+      if (requestId === listRequestRef.current) setListLoading(false);
     }
-  }, [app, name, authToken, canUseDocs, statusFilter]);
+  }, [app, name, authToken, canUseDocs, listQuery]);
 
   useEffect(() => {
     if (
@@ -167,15 +307,17 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     async (recordId: string) => {
       if (!canUseDocs) return;
       setAuditLoading(true);
-      setAuditError('');
+      setAuditError("");
       try {
         const res = await fetch(
           `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(name)}/${encodeURIComponent(recordId)}/audit`,
-          { headers: { Authorization: `Bearer ${authToken}` } }
+          { headers: { Authorization: `Bearer ${authToken}` } },
         );
         const body = await res.json();
         if (!res.ok) {
-          throw new Error(body.message || `Không tải được lịch sử audit (HTTP ${res.status})`);
+          throw new Error(
+            body.message || `Không tải được lịch sử audit (HTTP ${res.status})`,
+          );
         }
         setAudits(body as AuditEntry[]);
       } catch (err) {
@@ -184,7 +326,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         setAuditLoading(false);
       }
     },
-    [app, name, authToken, canUseDocs]
+    [app, name, authToken, canUseDocs],
   );
 
   const fetchAvailableActions = useCallback(
@@ -196,7 +338,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       try {
         const res = await fetch(
           `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(name)}/${encodeURIComponent(recordId)}/actions`,
-          { headers: { Authorization: `Bearer ${authToken}` } }
+          { headers: { Authorization: `Bearer ${authToken}` } },
         );
         if (!res.ok) {
           setAvailableActions([]);
@@ -208,17 +350,17 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         setAvailableActions([]);
       }
     },
-    [app, name, authToken, canUseDocs, doc?.workflow]
+    [app, name, authToken, canUseDocs, doc?.workflow],
   );
 
   useEffect(() => {
-    if (canUseDocs && activeTab === 'list') {
+    if (canUseDocs && activeTab === "list") {
       void fetchList();
     }
   }, [canUseDocs, activeTab, fetchList]);
 
   useEffect(() => {
-    if (canUseDocs && activeTab === 'audit' && activeRecord) {
+    if (canUseDocs && activeTab === "audit" && activeRecord) {
       void fetchAudit(activeRecord.id);
     }
   }, [canUseDocs, activeTab, activeRecord, fetchAudit]);
@@ -233,22 +375,80 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
   const { hiddenFields, readonlyFields } = useMemo(
     () => computeFieldPermissions(app, name, permissions, principal),
-    [app, name, permissions, principal]
+    [app, name, permissions, principal],
   );
+
+  const allowCustomize = canUseDocs && studioMode && principalHasRole(principal, "admin");
+  useEffect(() => {
+    setFormLayout(null);
+    setFormLayoutError("");
+  }, [app, name, authToken]);
+  useEffect(() => {
+    if (!canUseDocs || !doc?.version || !["form", "form-layout"].includes(activeTab)) return;
+    const controller = new AbortController();
+    void fetch(formLayoutUrl(app, name), { headers: { Authorization: "Bearer " + authToken }, signal: controller.signal })
+      .then(responseJson<FormLayout>)
+      .then(layout => { if (!controller.signal.aborted) { setFormLayout(layout); setFormLayoutError(""); } })
+      .catch(error => { if (!controller.signal.aborted) { setFormLayout(null); setFormLayoutError(String(error)); } });
+    return () => controller.abort();
+  }, [app, name, authToken, canUseDocs, doc?.version, activeTab]);
 
   const visibleFields = useMemo(
     () => (doc ? doc.fields.filter((f) => !hiddenFields.has(f.name)) : []),
-    [doc, hiddenFields]
+    [doc, hiddenFields],
   );
 
-  const sections = useMemo(() => groupFieldsBySection(visibleFields), [visibleFields]);
+  const conditionValues = useMemo(
+    () =>
+      Object.fromEntries(
+        (doc?.fields ?? []).map((field) => {
+          const raw = values[field.name];
+          if (typeof raw !== "string") return [field.name, raw];
+          const original = activeRecord?.data[field.name];
+          return [
+            field.name,
+            original !== undefined && raw === fieldInputValue(field, original)
+              ? original
+              : fieldPayload(field, raw),
+          ];
+        }),
+      ),
+    [doc, values, activeRecord],
+  );
+  const formFields = useMemo(
+    () =>
+      visibleFields
+        .filter(
+          (field) =>
+            !field.visible_when?.length ||
+            conditionsMatch(
+              field.visible_when,
+              conditionValues,
+              doc?.fields ?? [],
+            ),
+        )
+        .map((field) => ({
+          ...field,
+          label: formLayout?.fields[field.name]?.label ?? field.label,
+          section: formLayout?.fields[field.name]?.section ?? field.section,
+          required:
+            field.required ||
+            conditionsMatch(
+              field.required_when,
+              conditionValues,
+              doc?.fields ?? [],
+            ),
+        })),
+    [visibleFields, conditionValues, doc, formLayout],
+  );
+  const sections = useMemo(
+    () => groupFieldsBySection(formFields),
+    [formFields],
+  );
 
   const listColumns = useMemo(() => {
     if (!doc) return [];
-    const marked = visibleFields.filter((f) => f.in_list_view && f.field_type !== 'table');
-    return marked.length > 0
-      ? marked
-      : visibleFields.filter((f) => f.field_type !== 'table').slice(0, 3);
+    return visibleFields.filter((f) => f.field_type !== "table");
   }, [doc, visibleFields]);
 
   const fieldErrorMap = useMemo(() => {
@@ -276,17 +476,22 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     });
   }
 
-  function updateField(fieldName: string, nextValue: FormFieldValue, clearPath?: string) {
+  function updateField(
+    fieldName: string,
+    nextValue: FormFieldValue,
+    clearPath?: string,
+  ) {
     setValues((prev) => ({ ...prev, [fieldName]: nextValue }));
     const targetPath = clearPath ?? fieldName;
     setValidationErrors((prev) =>
-      prev.filter((e) => e.field !== targetPath && e.field !== fieldName)
+      prev.filter((e) => e.field !== targetPath && e.field !== fieldName),
     );
   }
 
   function startNewDraft() {
     if (!doc) return;
     setActiveRecord(null);
+    setCopySource(null);
     setIdempotencyKey(newIdempotencyKey());
     setValues(buildInitialValues(doc));
     setValidationErrors([]);
@@ -294,19 +499,20 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     setAudits([]);
     setAvailableActions([]);
     setPendingCommentAction(null);
-    setWorkflowComment('');
-    setActiveTab('form');
+    setWorkflowComment("");
+    setActiveTab("form");
   }
 
   function openExistingRecord(record: DocumentRecord) {
     if (!doc) return;
     setActiveRecord(record);
+    setCopySource(null);
     setValues(recordToFormValues(doc, record, metadata));
     setValidationErrors([]);
     setFeedback(null);
     setPendingCommentAction(null);
-    setWorkflowComment('');
-    setActiveTab('form');
+    setWorkflowComment("");
+    setActiveTab("form");
   }
 
   async function handleStatelessValidate() {
@@ -321,10 +527,10 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       const res = await fetch(
         `/api/doctypes/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/validate`,
         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          method: "POST",
+          headers: authHeaders(),
           body: JSON.stringify(payload),
-        }
+        },
       );
       if (!res.ok && res.status !== 422) {
         throw new Error(`Lỗi máy chủ kiểm định (HTTP ${res.status})`);
@@ -332,8 +538,8 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       const data = (await res.json()) as ValidationResponse;
       if (data.valid) {
         setFeedback({
-          type: 'success',
-          title: 'Hợp lệ theo kiểm định máy chủ',
+          type: "success",
+          title: "Hợp lệ theo kiểm định máy chủ",
           text: `Payload thỏa mãn toàn bộ ràng buộc của ${data.app}.${data.doctype} (v${data.version}).`,
         });
       } else {
@@ -341,7 +547,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         focusFirstValidationError(data.errors);
       }
     } catch (err) {
-      setFeedback({ type: 'error', title: 'Lỗi kiểm định', text: String(err) });
+      setFeedback({ type: "error", title: "Lỗi kiểm định", text: String(err) });
     } finally {
       setBusy(false);
     }
@@ -355,7 +561,13 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       return;
     }
 
-    const payload = toPayload(doc, values, metadata, hiddenFields);
+    const payload = toPayload(
+      doc,
+      values,
+      metadata,
+      hiddenFields,
+      activeRecord ?? copySource,
+    );
     setLastPayload(payload);
     setBusy(true);
     setFeedback(null);
@@ -364,22 +576,27 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     try {
       let res: Response;
       if (!activeRecord) {
+        const documents = `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}`;
+        const target = copySource ? `${documents}/${encodeURIComponent(copySource.id)}/copy` : documents;
         res = await fetch(
-          `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}`,
+          target,
           {
-            method: 'POST',
-            headers: { ...authHeaders(), 'Idempotency-Key': idempotencyKey },
-            body: JSON.stringify({ data: payload }),
-          }
+            method: "POST",
+            headers: { ...authHeaders(), "Idempotency-Key": idempotencyKey },
+            body: JSON.stringify({ data: payload, expected_source_version: copySource?.version }),
+          },
         );
       } else {
         res = await fetch(
           `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/${encodeURIComponent(activeRecord.id)}`,
           {
-            method: 'PATCH',
+            method: "PATCH",
             headers: authHeaders(),
-            body: JSON.stringify({ expected_version: activeRecord.version, data: payload }),
-          }
+            body: JSON.stringify({
+              expected_version: activeRecord.version,
+              data: payload,
+            }),
+          },
         );
       }
 
@@ -395,22 +612,27 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
       const saved = body as DocumentRecord;
       setActiveRecord(saved);
+      setCopySource(null);
       setValues(recordToFormValues(doc, saved, metadata));
       setIdempotencyKey(newIdempotencyKey());
       setFeedback({
-        type: 'success',
-        title: activeRecord ? 'Đã cập nhật bản nháp' : 'Đã tạo chứng từ mới',
-        text: `${saved.doc_no ? `${saved.doc_no} · ` : ''}ID ${saved.id} · trạng thái ${saved.status} · v${saved.version}.`,
+        type: "success",
+        title: activeRecord ? "Đã cập nhật bản nháp" : copySource ? "Đã nhân bản chứng từ" : "Đã tạo chứng từ mới",
+        text: `${saved.doc_no ? `${saved.doc_no} · ` : ""}ID ${saved.id} · trạng thái ${saved.status} · v${saved.version}.`,
       });
       void fetchList();
     } catch (err) {
-      setFeedback({ type: 'error', title: 'Không thể lưu bản ghi', text: String(err) });
+      setFeedback({
+        type: "error",
+        title: "Không thể lưu bản ghi",
+        text: String(err),
+      });
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleLifecycle(action: 'submit' | 'cancel') {
+  async function handleLifecycle(action: "submit" | "cancel") {
     if (!doc || !activeRecord || !canUseDocs || busy) return;
     setBusy(true);
     setFeedback(null);
@@ -419,10 +641,10 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       const res = await fetch(
         `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/${encodeURIComponent(activeRecord.id)}/${action}`,
         {
-          method: 'POST',
+          method: "POST",
           headers: authHeaders(),
           body: JSON.stringify({ expected_version: activeRecord.version }),
-        }
+        },
       );
       const body = await res.json();
       if (res.status === 422 && Array.isArray(body.errors)) {
@@ -431,29 +653,41 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         return;
       }
       if (!res.ok) {
-        throw new Error(body.message || `Thao tác ${action} bị từ chối (HTTP ${res.status})`);
+        throw new Error(
+          body.message || `Thao tác ${action} bị từ chối (HTTP ${res.status})`,
+        );
       }
       const updated = body as DocumentRecord;
       setActiveRecord(updated);
       setValues(recordToFormValues(doc, updated, metadata));
       setFeedback({
-        type: 'success',
-        title: action === 'submit' ? 'Đã Submit chứng từ' : 'Đã hủy (Cancel) chứng từ',
-        text: `${updated.doc_no ? `${updated.doc_no} · ` : ''}ID ${updated.id} · trạng thái ${updated.status} · v${updated.version}.`,
+        type: "success",
+        title:
+          action === "submit"
+            ? "Đã Submit chứng từ"
+            : "Đã hủy (Cancel) chứng từ",
+        text: `${updated.doc_no ? `${updated.doc_no} · ` : ""}ID ${updated.id} · trạng thái ${updated.status} · v${updated.version}.`,
       });
       void fetchList();
     } catch (err) {
-      setFeedback({ type: 'error', title: 'Chuyển trạng thái thất bại', text: String(err) });
+      setFeedback({
+        type: "error",
+        title: "Chuyển trạng thái thất bại",
+        text: String(err),
+      });
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleWorkflowAction(action: AvailableAction, commentText?: string) {
+  async function handleWorkflowAction(
+    action: AvailableAction,
+    commentText?: string,
+  ) {
     if (!doc || !activeRecord || !canUseDocs || busy) return;
     if (action.require_comment && (!commentText || !commentText.trim())) {
       setPendingCommentAction(action);
-      setWorkflowComment('');
+      setWorkflowComment("");
       return;
     }
     setBusy(true);
@@ -463,14 +697,14 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       const res = await fetch(
         `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/${encodeURIComponent(activeRecord.id)}/workflow`,
         {
-          method: 'POST',
+          method: "POST",
           headers: authHeaders(),
           body: JSON.stringify({
             expected_version: activeRecord.version,
             action: action.action,
             comment: commentText?.trim() || undefined,
           }),
-        }
+        },
       );
       const body = await res.json();
       if (res.status === 422 && Array.isArray(body.errors)) {
@@ -479,22 +713,28 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         return;
       }
       if (!res.ok) {
-        throw new Error(body.message || `Thao tác quy trình thất bại (HTTP ${res.status})`);
+        throw new Error(
+          body.message || `Thao tác quy trình thất bại (HTTP ${res.status})`,
+        );
       }
       const updated = body as DocumentRecord;
       setActiveRecord(updated);
       setValues(recordToFormValues(doc, updated, metadata));
       setPendingCommentAction(null);
-      setWorkflowComment('');
+      setWorkflowComment("");
       setFeedback({
-        type: 'success',
+        type: "success",
         title: `Đã thực hiện: ${action.label}`,
-        text: `${updated.doc_no ? `${updated.doc_no} · ` : ''}quy trình: ${updated.workflow_state ?? updated.status}${updated.required_role ? ` (cần duyệt: ${updated.required_role})` : ''} · v${updated.version}.`,
+        text: `${updated.doc_no ? `${updated.doc_no} · ` : ""}quy trình: ${updated.workflow_state ?? updated.status}${updated.required_role ? ` (cần duyệt: ${updated.required_role})` : ""} · v${updated.version}.`,
       });
       void fetchList();
       void fetchAvailableActions(updated.id);
     } catch (err) {
-      setFeedback({ type: 'error', title: 'Chuyển quy trình thất bại', text: String(err) });
+      setFeedback({
+        type: "error",
+        title: "Chuyển quy trình thất bại",
+        text: String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -511,23 +751,31 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   if (!doc) {
     return (
       <div className="panel">
-        <Alert type="error" content={loadError || `Không tìm thấy DocType ${app}.${name}.`} />
+        <Alert
+          type="error"
+          content={loadError || `Không tìm thấy DocType ${app}.${name}.`}
+        />
       </div>
     );
   }
 
   const headingId = `${baseId}-heading`;
-  const initialWorkflowState = doc.workflow?.states.find((s) => s.is_initial)?.name;
+  const initialWorkflowState = doc.workflow?.states.find(
+    (s) => s.is_initial,
+  )?.name;
   const isFormLocked = Boolean(
     activeRecord &&
-      (activeRecord.status !== 'draft' ||
-        (initialWorkflowState && activeRecord.workflow_state !== initialWorkflowState))
+      (activeRecord.status !== "draft" ||
+        (initialWorkflowState &&
+          activeRecord.workflow_state !== initialWorkflowState)),
   );
   const showDocNoColumn = Boolean(doc.naming_series);
   const showWorkflowColumn = Boolean(doc.workflow);
   const workflowStateLabel = (stateName?: string) => {
-    if (!stateName) return '—';
-    return doc.workflow?.states.find((s) => s.name === stateName)?.label ?? stateName;
+    if (!stateName) return "—";
+    return (
+      doc.workflow?.states.find((s) => s.name === stateName)?.label ?? stateName
+    );
   };
 
   return (
@@ -538,21 +786,32 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             <h2 id={headingId} className="panel-h1">
               {doc.label}
             </h2>
-            {studioMode && <><Tag color="gray" size="small">
-              {doc.app}.{doc.name} · v{doc.version}
-            </Tag>
-            <Tag color={doc.is_submittable ? 'arcoblue' : 'green'} size="small">
-              {doc.is_submittable ? 'Submittable (Draft → Submitted → Cancelled)' : 'Standard'}
-            </Tag>
-            {doc.naming_series && (
-              <Tag color="purple" size="small">
-                Series: {doc.naming_series}
-              </Tag>
-            )}</>}
+            {studioMode && (
+              <>
+                <Tag color="gray" size="small">
+                  {doc.app}.{doc.name} · v{doc.version}
+                </Tag>
+                <Tag
+                  color={doc.is_submittable ? "arcoblue" : "green"}
+                  size="small"
+                >
+                  {doc.is_submittable
+                    ? "Submittable (Draft → Submitted → Cancelled)"
+                    : "Standard"}
+                </Tag>
+                {doc.naming_series && (
+                  <Tag color="purple" size="small">
+                    Series: {doc.naming_series}
+                  </Tag>
+                )}
+              </>
+            )}
           </div>
-          {doc.description && <p className="panel-subtitle">{doc.description}</p>}
+          {doc.description && (
+            <p className="panel-subtitle">{doc.description}</p>
+          )}
         </div>
-        {canUseDocs && activeTab !== 'list' && (
+        {canUseDocs && activeTab !== "list" && (
           <div className="panel-actions">
             <Button type="primary" size="small" onClick={startNewDraft}>
               + Tạo mới
@@ -561,7 +820,9 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         )}
       </div>
 
-      {loadError && <Alert type="warning" className="panel-alert" content={loadError} />}
+      {loadError && (
+        <Alert type="warning" className="panel-alert" content={loadError} />
+      )}
 
       {!canUseDocs && (
         <Alert
@@ -569,8 +830,8 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
           className="panel-alert"
           content={
             health?.documents_enabled
-              ? 'Document Engine đã sẵn sàng trên máy chủ. Đăng nhập bằng Bearer JWT để xem danh sách và lưu dữ liệu thật.'
-              : 'Đang chạy ở chế độ xem metadata & kiểm định (chưa cấu hình OVF_AUTH_SECRET / DATABASE_URL trên máy chủ).'
+              ? "Document Engine đã sẵn sàng trên máy chủ. Đăng nhập bằng Bearer JWT để xem danh sách và lưu dữ liệu thật."
+              : "Đang chạy ở chế độ xem metadata & kiểm định (chưa cấu hình OVF_AUTH_SECRET / DATABASE_URL trên máy chủ)."
           }
           action={
             health?.documents_enabled ? (
@@ -582,19 +843,28 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         />
       )}
 
+      {printOpen && activeRecord && (
+        <DocumentPrintPreview
+          doc={doc}
+          record={activeRecord}
+          fields={visibleFields}
+          onClose={() => setPrintOpen(false)}
+        />
+      )}
       <Tabs activeTab={activeTab} onChange={setActiveTab} type="line">
         {canUseDocs && (
           <Tabs.TabPane
             key="list"
-            title={`Danh sách${listResult ? ` (${listResult.total})` : ''}`}
+            title={`Danh sách${listResult ? ` (${listResult.total})` : ""}`}
           >
             <DocTypeListTab
               baseId={baseId}
               doc={doc}
               tenantId={principal?.tenant_id}
               studioMode={studioMode}
-              statusFilter={statusFilter}
-              onStatusFilterChange={setStatusFilter}
+              query={listQuery}
+              onQueryChange={setListQuery}
+              preferenceKey={listPreferenceKey}
               listLoading={listLoading}
               listError={listError}
               listResult={listResult}
@@ -613,19 +883,55 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
           key="form"
           title={
             activeRecord
-              ? `${activeRecord.doc_no ?? 'Bản ghi'} · v${activeRecord.version}`
-              : studioMode ? 'Biểu mẫu & Kiểm định' : 'Biểu mẫu'
+              ? `${activeRecord.doc_no ?? "Bản ghi"} · v${activeRecord.version}`
+              : studioMode
+                ? "Biểu mẫu & Kiểm định"
+                : "Biểu mẫu"
           }
         >
           {activeRecord && (
             <div className="record-banner">
+              <Button size="small" onClick={() => setPrintOpen(true)}>
+                In chứng từ
+              </Button>
+              <Button
+                size="small"
+                disabled={busy}
+                onClick={() => {
+                  const copied = {
+                    ...activeRecord,
+                    data: Object.fromEntries(
+                      Object.entries(activeRecord.data).filter(
+                        ([key]) =>
+                          !doc.fields.some(
+                            (field) => field.name === key && (field.unique || field.read_only),
+                          ),
+                      ),
+                    ),
+                  };
+                  setValues(recordToFormValues(doc, copied, metadata));
+                  setActiveRecord(null);
+                  setCopySource(copied);
+                  setIdempotencyKey(newIdempotencyKey());
+                  setValidationErrors([]);
+                  setFeedback({
+                    type: "success",
+                    title: "Bản nháp mới",
+                    text: "Đã sao chép dữ liệu. Điền mã riêng và kiểm tra trước khi lưu.",
+                  });
+                }}
+              >
+                Nhân bản thành bản nháp
+              </Button>
               <div className="record-banner-meta">
                 {activeRecord.doc_no && (
                   <Tag color="purple">
                     <strong>{activeRecord.doc_no}</strong>
                   </Tag>
                 )}
-                <Tag color={statusTagColor(activeRecord.status)}>{activeRecord.status}</Tag>
+                <Tag color={statusTagColor(activeRecord.status)}>
+                  {activeRecord.status}
+                </Tag>
                 {activeRecord.workflow_state && (
                   <Tag color="arcoblue">
                     Quy trình: {workflowStateLabel(activeRecord.workflow_state)}
@@ -636,12 +942,13 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                     Cấp duyệt: {activeRecord.required_role}
                     {activeRecord.workflow_rule_version
                       ? ` (rule v${activeRecord.workflow_rule_version})`
-                      : ''}
+                      : ""}
                   </Tag>
                 )}
                 {studioMode && <code>{activeRecord.id}</code>}
                 <span className="mono-muted">
-                  {studioMode && ('v' + activeRecord.version + ' · ')}tạo bởi {activeRecord.created_by} · cập nhật bởi{' '}
+                  {studioMode && "v" + activeRecord.version + " · "}tạo bởi{" "}
+                  {activeRecord.created_by} · cập nhật bởi{" "}
                   {activeRecord.updated_by}
                 </span>
               </div>
@@ -651,12 +958,17 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                     <Button
                       key={act.action}
                       size="small"
-                      type={act.target_doc_status === 'submitted' ? 'primary' : 'secondary'}
+                      type={
+                        act.target_doc_status === "submitted"
+                          ? "primary"
+                          : "secondary"
+                      }
                       status={
-                        act.target_doc_status === 'cancelled' || act.action === 'reject'
-                          ? 'danger'
-                          : act.target_doc_status === 'submitted'
-                            ? 'success'
+                        act.target_doc_status === "cancelled" ||
+                        act.action === "reject"
+                          ? "danger"
+                          : act.target_doc_status === "submitted"
+                            ? "success"
                             : undefined
                       }
                       loading={busy}
@@ -667,27 +979,28 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                   ))
                 ) : (
                   <>
-                    {doc.is_submittable && activeRecord.status === 'draft' && (
+                    {doc.is_submittable && activeRecord.status === "draft" && (
                       <Button
                         size="small"
                         type="primary"
                         status="success"
                         loading={busy}
-                        onClick={() => void handleLifecycle('submit')}
+                        onClick={() => void handleLifecycle("submit")}
                       >
                         Submit chứng từ
                       </Button>
                     )}
-                    {doc.is_submittable && activeRecord.status === 'submitted' && (
-                      <Button
-                        size="small"
-                        status="danger"
-                        loading={busy}
-                        onClick={() => void handleLifecycle('cancel')}
-                      >
-                        Hủy (Cancel)
-                      </Button>
-                    )}
+                    {doc.is_submittable &&
+                      activeRecord.status === "submitted" && (
+                        <Button
+                          size="small"
+                          status="danger"
+                          loading={busy}
+                          onClick={() => void handleLifecycle("cancel")}
+                        >
+                          Hủy (Cancel)
+                        </Button>
+                      )}
                   </>
                 )}
                 <Button size="small" onClick={startNewDraft}>
@@ -696,8 +1009,12 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
               </div>
               {pendingCommentAction && (
                 <div className="workflow-comment-bar">
-                  <label htmlFor={`${baseId}-wf-comment`} className="field-label">
-                    Ghi chú bắt buộc cho &ldquo;{pendingCommentAction.label}&rdquo;:
+                  <label
+                    htmlFor={`${baseId}-wf-comment`}
+                    className="field-label"
+                  >
+                    Ghi chú bắt buộc cho &ldquo;{pendingCommentAction.label}
+                    &rdquo;:
                   </label>
                   <input
                     id={`${baseId}-wf-comment`}
@@ -711,7 +1028,12 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                     size="small"
                     type="primary"
                     loading={busy}
-                    onClick={() => void handleWorkflowAction(pendingCommentAction, workflowComment)}
+                    onClick={() =>
+                      void handleWorkflowAction(
+                        pendingCommentAction,
+                        workflowComment,
+                      )
+                    }
                   >
                     Xác nhận {pendingCommentAction.label}
                   </Button>
@@ -719,7 +1041,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                     size="small"
                     onClick={() => {
                       setPendingCommentAction(null);
-                      setWorkflowComment('');
+                      setWorkflowComment("");
                     }}
                   >
                     Đóng
@@ -748,12 +1070,20 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             )}
 
             {validationErrors.length > 0 && (
-              <div ref={errorSummaryRef} tabIndex={-1} role="alert" className="error-summary">
-                <strong>Máy chủ phát hiện {validationErrors.length} lỗi kiểm định:</strong>
+              <div
+                ref={errorSummaryRef}
+                tabIndex={-1}
+                role="alert"
+                className="error-summary"
+              >
+                <strong>
+                  Máy chủ phát hiện {validationErrors.length} lỗi kiểm định:
+                </strong>
                 <ul>
                   {validationErrors.map((err, idx) => (
-                    <li key={`${err.field ?? 'root'}-${err.code}-${idx}`}>
-                      {err.field ? <code>{err.field}</code> : 'payload'}: {err.message}{' '}
+                    <li key={`${err.field ?? "root"}-${err.code}-${idx}`}>
+                      {err.field ? <code>{err.field}</code> : "payload"}:{" "}
+                      {err.message}{" "}
                       <span className="mono-muted">({err.code})</span>
                     </li>
                   ))}
@@ -774,29 +1104,53 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                 <div className="form-grid">
                   {section.fields.map((field) => {
                     const inputId = `${baseId}-field-${field.name}`;
-                    const descId = field.description ? `${inputId}-desc` : undefined;
+                    const descId = field.description
+                      ? `${inputId}-desc`
+                      : undefined;
                     const errors = fieldErrorMap.get(field.name) ?? [];
-                    const errorId = errors.length > 0 ? `${inputId}-err` : undefined;
+                    const errorId =
+                      errors.length > 0 ? `${inputId}-err` : undefined;
                     const describedBy =
-                      [descId, errorId].filter(Boolean).join(' ') || undefined;
+                      [descId, errorId].filter(Boolean).join(" ") || undefined;
                     const hasError = errors.length > 0;
                     const value = values[field.name];
                     const locked =
-                      isFormLocked || field.read_only || readonlyFields.has(field.name);
+                      isFormLocked ||
+                      field.read_only ||
+                      readonlyFields.has(field.name) ||
+                      conditionsMatch(
+                        field.read_only_when,
+                        conditionValues,
+                        doc.fields,
+                      ) ||
+                      conditionsMatch(
+                        field.read_only_when,
+                        activeRecord?.data ?? {},
+                        doc.fields,
+                      );
 
-                    if (field.field_type === 'table') {
+                    if (field.field_type === "table") {
                       const childDoc = field.child_doctype
-                        ? metadata.resolveLinkTarget(doc.app, field.child_doctype)
+                        ? metadata.resolveLinkTarget(
+                            doc.app,
+                            field.child_doctype,
+                          )
                         : undefined;
                       const rows = Array.isArray(value) ? value : [];
                       return (
-                        <div key={field.name} className="field-group field-group-wide">
+                        <div
+                          key={field.name}
+                          className="field-group field-group-wide"
+                        >
                           <div className="field-label-row">
                             <span className="field-label">
                               {field.label}
                               {field.required && (
-                                <span className="required-mark" aria-hidden="true">
-                                  {' '}
+                                <span
+                                  className="required-mark"
+                                  aria-hidden="true"
+                                >
+                                  {" "}
                                   *
                                 </span>
                               )}
@@ -816,6 +1170,11 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                               parentApp={doc.app}
                               field={field}
                               childDoc={childDoc}
+                              attachment={{
+                                app: doc.app,
+                                doctype: doc.name,
+                                documentId: activeRecord?.id,
+                              }}
                               rows={rows}
                               locked={locked}
                               fieldErrorMap={fieldErrorMap}
@@ -831,16 +1190,19 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                           )}
                           {hasError && (
                             <p id={errorId} className="field-error">
-                              {errors.map((err) => err.message).join('; ')}
+                              {errors.map((err) => err.message).join("; ")}
                             </p>
                           )}
                         </div>
                       );
                     }
 
-                    if (field.field_type === 'boolean') {
+                    if (field.field_type === "boolean") {
                       return (
-                        <div key={field.name} className="field-group field-group-checkbox">
+                        <div
+                          key={field.name}
+                          className="field-group field-group-checkbox"
+                        >
                           <div className="checkbox-row">
                             <input
                               id={inputId}
@@ -850,13 +1212,18 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                               disabled={locked}
                               aria-invalid={hasError || undefined}
                               aria-describedby={describedBy}
-                              onChange={(ev) => updateField(field.name, ev.target.checked)}
+                              onChange={(ev) =>
+                                updateField(field.name, ev.target.checked)
+                              }
                             />
                             <label htmlFor={inputId} className="checkbox-label">
                               {field.label}
                               {field.required && (
-                                <span className="required-mark" aria-hidden="true">
-                                  {' '}
+                                <span
+                                  className="required-mark"
+                                  aria-hidden="true"
+                                >
+                                  {" "}
                                   *
                                 </span>
                               )}
@@ -869,35 +1236,47 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                           )}
                           {hasError && (
                             <p id={errorId} className="field-error">
-                              {errors.map((err) => err.message).join('; ')}
+                              {errors.map((err) => err.message).join("; ")}
                             </p>
                           )}
                         </div>
                       );
                     }
 
-                    const linkedTarget =
-                      field.field_type === 'link' && field.target_doctype
-                        ? metadata.resolveLinkTarget(doc.app, field.target_doctype)
-                        : undefined;
-
                     return (
-                      <div key={field.name} className={field.field_type === 'textarea' ? 'field-group field-group-wide' : 'field-group'}>
+                      <div
+                        key={field.name}
+                        className={
+                          [
+                            "textarea",
+                            "rich_text",
+                            "json",
+                            "geolocation",
+                          ].includes(field.field_type)
+                            ? "field-group field-group-wide"
+                            : "field-group"
+                        }
+                      >
                         <div className="field-label-row">
                           <label htmlFor={inputId} className="field-label">
                             {field.label}
                             {field.required && (
-                              <span className="required-mark" aria-hidden="true">
-                                {' '}
+                              <span
+                                className="required-mark"
+                                aria-hidden="true"
+                              >
+                                {" "}
                                 *
                               </span>
                             )}
                           </label>
                           <span className="field-type-badge">
                             {field.field_type}
-                            {field.scale !== undefined ? `(${field.scale})` : ''}
-                            {field.unique ? ' · unique' : ''}
-                            {field.read_only ? ' · chỉ đọc' : ''}
+                            {field.scale !== undefined
+                              ? `(${field.scale})`
+                              : ""}
+                            {field.unique ? " · unique" : ""}
+                            {field.read_only ? " · chỉ đọc" : ""}
                           </span>
                         </div>
 
@@ -907,124 +1286,25 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                           </p>
                         )}
 
-                        {field.field_type === 'textarea' ? (
-                          <textarea
-                            id={inputId}
-                            name={field.name}
-                            className={hasError ? 'control is-invalid' : 'control'}
-                            rows={3}
-                            required={field.required}
-                            readOnly={locked}
-                            aria-invalid={hasError || undefined}
-                            aria-describedby={describedBy}
-                            value={typeof value === 'string' ? value : ''}
-                            onChange={(ev) => updateField(field.name, ev.target.value)}
-                          />
-                        ) : field.field_type === 'select' ? (
-                          <select
-                            id={inputId}
-                            name={field.name}
-                            className={hasError ? 'control is-invalid' : 'control'}
-                            required={field.required}
-                            disabled={locked}
-                            aria-invalid={hasError || undefined}
-                            aria-describedby={describedBy}
-                            value={typeof value === 'string' ? value : ''}
-                            onChange={(ev) => updateField(field.name, ev.target.value)}
-                          >
-                            <option value="">-- Chọn {field.label.toLowerCase()} --</option>
-                            {(field.options ?? []).map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
-                        ) : field.field_type === 'link' ? (
-                          <LinkInput
-                            id={inputId}
-                            name={field.name}
-                            value={typeof value === 'string' ? value : ''}
-                            targetDoc={linkedTarget}
-                            targetName={field.target_doctype}
-                            required={field.required}
-                            readOnly={locked}
-                            hasError={hasError}
-                            describedBy={describedBy}
-                            onChange={(next) => updateField(field.name, next)}
-                          />
-                        ) : field.field_type === 'date' ? (
-                          <input
-                            id={inputId}
-                            name={field.name}
-                            type="date"
-                            className={hasError ? 'control is-invalid' : 'control'}
-                            required={field.required}
-                            readOnly={locked}
-                            aria-invalid={hasError || undefined}
-                            aria-describedby={describedBy}
-                            value={typeof value === 'string' ? value : ''}
-                            onChange={(ev) => updateField(field.name, ev.target.value)}
-                          />
-                        ) : field.field_type === 'decimal' ? (
-                          <input
-                            id={inputId}
-                            name={field.name}
-                            type="text"
-                            inputMode="decimal"
-                            className={
-                              hasError ? 'control control-mono is-invalid' : 'control control-mono'
-                            }
-                            required={field.required}
-                            readOnly={locked}
-                            autoCorrect="off"
-                            autoCapitalize="none"
-                            spellCheck={false}
-                            aria-invalid={hasError || undefined}
-                            aria-describedby={describedBy}
-                            placeholder={field.scale === 0 ? 'Ví dụ: 10000000' : 'Ví dụ: 125000.50'}
-                            value={typeof value === 'string' ? value : ''}
-                            onChange={(ev) => updateField(field.name, ev.target.value)}
-                          />
-                        ) : field.field_type === 'integer' ? (
-                          <input
-                            id={inputId}
-                            name={field.name}
-                            type="text"
-                            inputMode="numeric"
-                            className={
-                              hasError ? 'control control-mono is-invalid' : 'control control-mono'
-                            }
-                            required={field.required}
-                            readOnly={locked}
-                            autoCorrect="off"
-                            autoCapitalize="none"
-                            spellCheck={false}
-                            aria-invalid={hasError || undefined}
-                            aria-describedby={describedBy}
-                            value={typeof value === 'string' ? value : ''}
-                            onChange={(ev) => updateField(field.name, ev.target.value)}
-                          />
-                        ) : (
-                          <input
-                            id={inputId}
-                            name={field.name}
-                            type="text"
-                            className={hasError ? 'control is-invalid' : 'control'}
-                            required={field.required}
-                            readOnly={locked}
-                            autoCorrect={field.name.includes('code') ? 'off' : undefined}
-                            autoCapitalize={field.name.includes('code') ? 'none' : undefined}
-                            spellCheck={field.name.includes('code') ? false : undefined}
-                            aria-invalid={hasError || undefined}
-                            aria-describedby={describedBy}
-                            value={typeof value === 'string' ? value : ''}
-                            onChange={(ev) => updateField(field.name, ev.target.value)}
-                          />
-                        )}
+                        <ScalarFieldControl
+                          field={field}
+                          id={inputId}
+                          value={typeof value === "string" ? value : ""}
+                          locked={locked}
+                          hasError={hasError}
+                          describedBy={describedBy}
+                          parentApp={doc.app}
+                          attachment={{
+                            app: doc.app,
+                            doctype: doc.name,
+                            documentId: activeRecord?.id,
+                          }}
+                          onChange={(next) => updateField(field.name, next)}
+                        />
 
                         {hasError && (
                           <p id={errorId} className="field-error">
-                            {errors.map((err) => err.message).join('; ')}
+                            {errors.map((err) => err.message).join("; ")}
                           </p>
                         )}
                       </div>
@@ -1037,36 +1317,44 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             <div className="form-actions">
               {canUseDocs && !isFormLocked && (
                 <Button htmlType="submit" type="primary" loading={busy}>
-                  {activeRecord ? 'Cập nhật bản nháp' : 'Lưu bản nháp'}
+                  {activeRecord ? "Cập nhật bản nháp" : "Lưu bản nháp"}
                 </Button>
               )}
-              {(studioMode || !canUseDocs) && <Button
-                htmlType={canUseDocs ? 'button' : 'submit'}
-                type={canUseDocs ? 'secondary' : 'primary'}
-                loading={busy}
-                onClick={canUseDocs ? () => void handleStatelessValidate() : undefined}
-              >
-                Kiểm định phía máy chủ
-              </Button>}
+              {(studioMode || !canUseDocs) && (
+                <Button
+                  htmlType={canUseDocs ? "button" : "submit"}
+                  type={canUseDocs ? "secondary" : "primary"}
+                  loading={busy}
+                  onClick={
+                    canUseDocs
+                      ? () => void handleStatelessValidate()
+                      : undefined
+                  }
+                >
+                  Kiểm định phía máy chủ
+                </Button>
+              )}
               {!isFormLocked && (
                 <>
-                  {(studioMode || !canUseDocs) && <Button
-                    htmlType="button"
-                    onClick={() => {
-                      setValues(buildSampleValues(doc, metadata));
-                      setValidationErrors([]);
-                      setFeedback(null);
-                    }}
-                  >
-                    Điền dữ liệu mẫu
-                  </Button>}
+                  {(studioMode || !canUseDocs) && (
+                    <Button
+                      htmlType="button"
+                      onClick={() => {
+                        setValues(buildSampleValues(doc, metadata));
+                        setValidationErrors([]);
+                        setFeedback(null);
+                      }}
+                    >
+                      Điền dữ liệu mẫu
+                    </Button>
+                  )}
                   <Button
                     htmlType="button"
                     onClick={() => {
                       setValues(
                         activeRecord
                           ? recordToFormValues(doc, activeRecord, metadata)
-                          : buildInitialValues(doc)
+                          : buildInitialValues(doc),
                       );
                       setValidationErrors([]);
                       setFeedback(null);
@@ -1088,6 +1376,28 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
           )}
         </Tabs.TabPane>
 
+        {canUseDocs &&
+          (principalHasRole(principal, "admin") ||
+            principalHasRole(principal, "editor")) && (
+            <Tabs.TabPane key="import" title="Nhập CSV / XLSX">
+              <DataImportPanel
+                doc={doc}
+                fields={visibleFields}
+                listQuery={listQuery}
+                onApplied={() => void fetchList()}
+              />
+            </Tabs.TabPane>
+          )}
+        {canUseDocs && activeRecord && (
+          <Tabs.TabPane key="activity" title="Trao đổi & Giao việc">
+            <DocumentActivityPanel
+              key={activeRecord.id}
+              app={doc.app}
+              doctype={doc.name}
+              id={activeRecord.id}
+            />
+          </Tabs.TabPane>
+        )}
         {canUseDocs && activeRecord && (
           <Tabs.TabPane key="audit" title="Lịch sử Audit">
             <DocTypeAuditView
@@ -1099,9 +1409,20 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
           </Tabs.TabPane>
         )}
 
-        {studioMode && <Tabs.TabPane key="schema" title={`Metadata (${doc.fields.length} trường)`}>
-          <DocTypeSchemaView doc={doc} />
-        </Tabs.TabPane>}
+        {studioMode && (
+          <Tabs.TabPane
+            key="schema"
+            title={`Metadata (${doc.fields.length} trường)`}
+          >
+            <DocTypeSchemaView doc={doc} />
+          </Tabs.TabPane>
+        )}
+        {allowCustomize && (
+          <Tabs.TabPane key="form-layout" title="Tùy biến biểu mẫu">
+            {formLayout ? <FormLayoutEditor doc={doc} layout={formLayout} token={authToken} onSaved={setFormLayout} />
+              : formLayoutError ? <Alert type="error" content={formLayoutError} /> : <Spin />}
+          </Tabs.TabPane>
+        )}
         {canUseDocs && activeRecord && (
           <Tabs.TabPane key="attachments" title="Tệp đính kèm">
             <AttachmentsSection

@@ -1,0 +1,646 @@
+use ovf_core::{AppManifest, AppRegistry};
+use ovf_engine::blob::BlobStore;
+use ovf_engine::{
+    archives::{ArchiveCreateInput, ArchiveStore},
+    CedarAuthorizer, DocumentService, DocumentStore, MemoryDocumentStore, PgDocumentStore,
+    Principal, Role, UpsertPermissionInput,
+};
+use serde_json::json;
+use std::sync::Arc;
+use uuid::Uuid;
+
+fn service(store: Arc<dyn DocumentStore>) -> DocumentService {
+    let mut registry = AppRegistry::default();
+    let app: AppManifest =
+        serde_json::from_str(include_str!("../../../examples/demo-app/app.json")).unwrap();
+    registry.register(app).unwrap();
+    DocumentService::new(
+        Arc::new(registry),
+        Arc::new(CedarAuthorizer::new().unwrap()),
+        store,
+    )
+}
+fn admin(tenant: Uuid) -> Principal {
+    Principal::from_verified(tenant, "archive-admin".into(), [Role::Admin]).unwrap()
+}
+
+#[tokio::test]
+async fn archive_roundtrip_upload_retry_blob_integrity_and_scope() {
+    let tenant = Uuid::new_v4();
+    let actor = admin(tenant);
+    let source = service(Arc::new(MemoryDocumentStore::new()));
+    let document = source
+        .create(
+            &actor,
+            "demo",
+            "Note",
+            json!({"title":"Nội dung có dấu"}),
+            None,
+        )
+        .await
+        .unwrap();
+    let attachment = source
+        .upload_attachment(
+            &actor,
+            "demo",
+            "Note",
+            document.id,
+            "dinh-kem.txt",
+            Some("text/plain"),
+            "Tài liệu đầy đủ".as_bytes().to_vec(),
+        )
+        .await
+        .unwrap();
+    let created = source
+        .create_backup_archive(
+            &actor,
+            ArchiveCreateInput {
+                label: Some("Complete".into()),
+                import_manifest: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(source.run_backup_archives(tenant, 1).await.unwrap(), 1);
+    let ready = source
+        .read_backup_archive(&actor, created.id)
+        .await
+        .unwrap();
+    assert_eq!(ready.status, "ready");
+    assert!(source
+        .read_backup_archive(&admin(Uuid::new_v4()), created.id)
+        .await
+        .is_err());
+    let viewer = Principal::from_verified(tenant, "viewer".into(), [Role::Viewer]).unwrap();
+    assert!(source
+        .backup_archive_chunk(&viewer, created.id, 0)
+        .await
+        .is_err());
+    let destination = service(Arc::new(MemoryDocumentStore::new()));
+    let imported = destination
+        .create_backup_archive(
+            &actor,
+            ArchiveCreateInput {
+                label: None,
+                import_manifest: ready.manifest.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    for index in 0..ready.chunks {
+        let chunk = source
+            .backup_archive_chunk(&actor, created.id, index)
+            .await
+            .unwrap();
+        if index == 0 {
+            let mut corrupt = chunk.clone();
+            corrupt.info.sha256 = "0".repeat(64);
+            assert!(destination
+                .upload_backup_archive_chunk(&actor, imported.id, corrupt)
+                .await
+                .is_err());
+        }
+        destination
+            .upload_backup_archive_chunk(&actor, imported.id, chunk.clone())
+            .await
+            .unwrap();
+        destination
+            .upload_backup_archive_chunk(&actor, imported.id, chunk)
+            .await
+            .unwrap();
+    }
+    destination
+        .backup_archive_action(&actor, imported.id, "finalize")
+        .await
+        .unwrap();
+    destination.run_backup_archives(tenant, 1).await.unwrap();
+    assert_eq!(
+        destination
+            .read_backup_archive(&actor, imported.id)
+            .await
+            .unwrap()
+            .status,
+        "ready"
+    );
+    destination
+        .backup_archive_action(&actor, imported.id, "restore")
+        .await
+        .unwrap();
+    destination.run_backup_archives(tenant, 1).await.unwrap();
+    assert_eq!(
+        destination
+            .read_backup_archive(&actor, imported.id)
+            .await
+            .unwrap()
+            .status,
+        "restored"
+    );
+    let restored = destination
+        .read(&actor, "demo", "Note", document.id)
+        .await
+        .unwrap();
+    assert_eq!(restored.data["title"], "Nội dung có dấu");
+    let files = destination
+        .list_attachments(&actor, "demo", "Note", document.id)
+        .await
+        .unwrap();
+    assert_eq!(files[0].sha256_hex, attachment.sha256_hex);
+    destination
+        .backup_archive_action(&actor, imported.id, "restore")
+        .await
+        .unwrap();
+    destination.run_backup_archives(tenant, 1).await.unwrap();
+    assert_eq!(
+        destination
+            .read_backup_archive(&actor, imported.id)
+            .await
+            .unwrap()
+            .status,
+        "restored"
+    );
+}
+
+#[tokio::test]
+async fn failed_archive_restore_compensates_only_new_orphans_and_resumes() {
+    let tenant = Uuid::new_v4();
+    let actor = admin(tenant);
+    let store = Arc::new(MemoryDocumentStore::new());
+    let blobs = Arc::new(ovf_engine::MemoryBlobStore::new());
+    let svc = service(store.clone()).with_blobs(blobs.clone());
+    let doc = svc
+        .create(
+            &actor,
+            "demo",
+            "Note",
+            json!({ "title": "Recovery fixture" }),
+            None,
+        )
+        .await
+        .unwrap();
+    let mut entries = Vec::new();
+    for filename in ["new.txt", "repair.txt", "preexisting.txt"] {
+        entries.push(
+            svc.upload_attachment(
+                &actor,
+                "demo",
+                "Note",
+                doc.id,
+                filename,
+                Some("text/plain"),
+                filename.as_bytes().to_vec(),
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    let [new, repair, preexisting]: [_; 3] = entries.try_into().unwrap();
+    let mut rule = UpsertPermissionInput {
+        app: "demo".into(),
+        doctype: "Note".into(),
+        role: "viewer".into(),
+        allow_read: true,
+        allow_create: false,
+        allow_update: false,
+        allow_submit: false,
+        allow_cancel: false,
+        hidden_fields: Vec::new(),
+        readonly_fields: Vec::new(),
+        owner_only: false,
+        operation_permissions: None,
+    };
+    let permission = svc.upsert_permission(&actor, rule.clone()).await.unwrap();
+    let archive = svc
+        .create_backup_archive(
+            &actor,
+            ArchiveCreateInput {
+                label: None,
+                import_manifest: None,
+            },
+        )
+        .await
+        .unwrap();
+    svc.run_backup_archives(tenant, 1).await.unwrap();
+    assert_eq!(
+        store.archive_read(tenant, archive.id).await.unwrap().status,
+        "ready"
+    );
+
+    // The blob phase will add one missing orphan and repair an existing reference.
+    store.delete_attachment(tenant, new.id).await.unwrap();
+    blobs.delete(tenant, &new.storage_key).await.unwrap();
+    blobs.delete(tenant, &repair.storage_key).await.unwrap();
+    store
+        .delete_attachment(tenant, preexisting.id)
+        .await
+        .unwrap();
+    rule.allow_read = false;
+    let edited = svc.upsert_permission(&actor, rule).await.unwrap();
+    assert_eq!(edited.id, permission.id);
+
+    svc.backup_archive_action(&actor, archive.id, "restore")
+        .await
+        .unwrap();
+    svc.run_backup_archives(tenant, 1).await.unwrap();
+    let failed = store.archive_read(tenant, archive.id).await.unwrap();
+    assert_eq!(failed.status, "failed");
+    assert!(failed
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("doctype_permission"));
+    assert!(matches!(
+        blobs.get(tenant, &new.storage_key).await,
+        Err(ovf_engine::EngineError::NotFound)
+    ));
+    assert_eq!(
+        blobs.get(tenant, &repair.storage_key).await.unwrap(),
+        b"repair.txt"
+    );
+    assert_eq!(
+        blobs.get(tenant, &preexisting.storage_key).await.unwrap(),
+        b"preexisting.txt"
+    );
+
+    svc.delete_permission(&actor, edited.id).await.unwrap();
+    svc.backup_archive_action(&actor, archive.id, "resume")
+        .await
+        .unwrap();
+    svc.run_backup_archives(tenant, 1).await.unwrap();
+    let restored = store.archive_read(tenant, archive.id).await.unwrap();
+    assert_eq!(restored.status, "restored", "{:?}", restored.error);
+    assert_eq!(
+        svc.download_attachment(&actor, new.id).await.unwrap().1,
+        b"new.txt"
+    );
+    assert_eq!(
+        svc.download_attachment(&actor, repair.id).await.unwrap().1,
+        b"repair.txt"
+    );
+    assert_eq!(
+        svc.download_attachment(&actor, preexisting.id)
+            .await
+            .unwrap()
+            .1,
+        b"preexisting.txt"
+    );
+    assert_eq!(
+        svc.reconcile_orphan_blobs(&actor)
+            .await
+            .unwrap()
+            .deleted_orphans,
+        0
+    );
+}
+
+#[tokio::test]
+async fn archive_cancellation_resume_missing_parts_and_revoked_requester() {
+    let tenant = Uuid::new_v4();
+    let actor = admin(tenant);
+    let store = Arc::new(MemoryDocumentStore::new());
+    let svc = service(store.clone());
+    store.upsert_tenant_user(tenant,serde_json::from_value(json!({"user_id":actor.user_id(),"display_name":"Admin","roles":["admin"],"status":"active","user_type":"system"})).unwrap(),"fixture").await.unwrap();
+    let archive = svc
+        .create_backup_archive(
+            &actor,
+            ArchiveCreateInput {
+                label: None,
+                import_manifest: None,
+            },
+        )
+        .await
+        .unwrap();
+    svc.backup_archive_action(&actor, archive.id, "cancel")
+        .await
+        .unwrap();
+    assert_eq!(svc.run_backup_archives(tenant, 1).await.unwrap(), 0);
+    svc.backup_archive_action(&actor, archive.id, "resume")
+        .await
+        .unwrap();
+    store.upsert_tenant_user(tenant,serde_json::from_value(json!({"user_id":actor.user_id(),"display_name":"Revoked","roles":["viewer"],"status":"active","user_type":"system"})).unwrap(),"fixture").await.unwrap();
+    svc.run_backup_archives(tenant, 1).await.unwrap();
+    assert_eq!(
+        store.archive_read(tenant, archive.id).await.unwrap().status,
+        "failed"
+    );
+    assert!(svc.read_backup_archive(&actor, archive.id).await.is_err());
+    let other = service(Arc::new(MemoryDocumentStore::new()));
+    let created = other
+        .create_backup_archive(
+            &actor,
+            ArchiveCreateInput {
+                label: None,
+                import_manifest: None,
+            },
+        )
+        .await
+        .unwrap();
+    other.run_backup_archives(tenant, 1).await.unwrap();
+    let ready = other.read_backup_archive(&actor, created.id).await.unwrap();
+    let imported = other
+        .create_backup_archive(
+            &actor,
+            ArchiveCreateInput {
+                label: None,
+                import_manifest: ready.manifest,
+            },
+        )
+        .await
+        .unwrap();
+    other
+        .backup_archive_action(&actor, imported.id, "finalize")
+        .await
+        .unwrap();
+    other.run_backup_archives(tenant, 1).await.unwrap();
+    assert_eq!(
+        other
+            .read_backup_archive(&actor, imported.id)
+            .await
+            .unwrap()
+            .status,
+        "failed"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires disposable NOBYPASSRLS PostgreSQL; verifies above the former row and byte caps"]
+async fn postgres_archive_over_50000_rows_and_64_mib_restores_atomically() {
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+    let store = Arc::new(PgDocumentStore::connect(&url).await.unwrap());
+    store.migrate().await.unwrap();
+    let svc = service(store.clone());
+    let tenant = Uuid::new_v4();
+    let actor = admin(tenant);
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.tenant_id',$1,true)")
+        .bind(tenant.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO ovf.document(tenant_id,id,app,doctype,doctype_version,data,created_by,updated_by) SELECT $1,md5($1::text||':'||i::text)::uuid,'demo','Note',1,jsonb_build_object('title','large '||i::text,'body',repeat('x',1400)),'archive-admin','archive-admin' FROM generate_series(1,50001) i")
+        .bind(tenant).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    let archive = svc
+        .create_backup_archive(
+            &actor,
+            ArchiveCreateInput {
+                label: Some("Large verified capture".into()),
+                import_manifest: None,
+            },
+        )
+        .await
+        .unwrap();
+    svc.run_backup_archives(tenant, 1).await.unwrap();
+    let ready = svc.read_backup_archive(&actor, archive.id).await.unwrap();
+    assert_eq!(ready.status, "ready", "{:?}", ready.error);
+    assert!(ready.rows > 50_000);
+    assert!(ready.bytes > 64 * 1024 * 1024);
+    assert!(ready.chunks > 100);
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.tenant_id',$1,true)")
+        .bind(tenant.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM ovf.document WHERE tenant_id=$1 AND id=md5($1::text||':50001')::uuid")
+        .bind(tenant)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    svc.backup_archive_action(&actor, archive.id, "restore")
+        .await
+        .unwrap();
+    svc.run_backup_archives(tenant, 1).await.unwrap();
+    let restored = svc.read_backup_archive(&actor, archive.id).await.unwrap();
+    assert_eq!(restored.status, "restored", "{:?}", restored.error);
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT set_config('app.tenant_id',$1,true)")
+        .bind(tenant.to_string())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM ovf.document WHERE tenant_id=$1")
+        .bind(tenant)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(count, 50001);
+    sqlx::query("UPDATE ovf.document SET data=jsonb_build_object('title','changed') WHERE tenant_id=$1 AND id=md5($1::text||':50001')::uuid").bind(tenant).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    svc.backup_archive_action(&actor, archive.id, "restore")
+        .await
+        .unwrap();
+    svc.run_backup_archives(tenant, 1).await.unwrap();
+    assert_eq!(
+        svc.read_backup_archive(&actor, archive.id)
+            .await
+            .unwrap()
+            .status,
+        "failed"
+    );
+    assert!(store
+        .archive_read(Uuid::new_v4(), archive.id)
+        .await
+        .is_err());
+    pool.close().await;
+}
+
+#[derive(Default)]
+struct PausedLookupBlobStore {
+    inner: ovf_engine::blob::MemoryBlobStore,
+    pause_next_get: std::sync::atomic::AtomicBool,
+    lookup_started: tokio::sync::Notify,
+    continue_lookup: tokio::sync::Notify,
+    writes: std::sync::atomic::AtomicUsize,
+}
+#[async_trait::async_trait]
+impl ovf_engine::blob::BlobStore for PausedLookupBlobStore {
+    async fn put(&self, tenant: Uuid, key: &str, data: Vec<u8>) -> ovf_engine::Result<()> {
+        self.writes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.put(tenant, key, data).await
+    }
+    async fn get(&self, tenant: Uuid, key: &str) -> ovf_engine::Result<Vec<u8>> {
+        if self
+            .pause_next_get
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            self.lookup_started.notify_one();
+            self.continue_lookup.notified().await;
+        }
+        self.inner.get(tenant, key).await
+    }
+    async fn delete(&self, tenant: Uuid, key: &str) -> ovf_engine::Result<()> {
+        self.inner.delete(tenant, key).await
+    }
+    async fn list_keys(&self, tenant: Uuid) -> ovf_engine::Result<Vec<String>> {
+        self.inner.list_keys(tenant).await
+    }
+}
+
+#[tokio::test]
+async fn attachment_restore_rechecks_cancel_lease_and_admin_after_blocked_lookup() {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    for change in ["cancel", "replace_lease", "revoke_admin"] {
+        let tenant = Uuid::new_v4();
+        let actor = admin(tenant);
+        let source = service(Arc::new(MemoryDocumentStore::new()));
+        let doc = source
+            .create(
+                &actor,
+                "demo",
+                "Note",
+                json!({"title":"Restore guard"}),
+                None,
+            )
+            .await
+            .unwrap();
+        for index in 0..3 {
+            source
+                .upload_attachment(
+                    &actor,
+                    "demo",
+                    "Note",
+                    doc.id,
+                    &format!("guard-{index}.txt"),
+                    Some("text/plain"),
+                    vec![b'a' + index; 32],
+                )
+                .await
+                .unwrap();
+        }
+        let archive = source
+            .create_backup_archive(
+                &actor,
+                ArchiveCreateInput {
+                    label: None,
+                    import_manifest: None,
+                },
+            )
+            .await
+            .unwrap();
+        source.run_backup_archives(tenant, 1).await.unwrap();
+        let ready = source
+            .read_backup_archive(&actor, archive.id)
+            .await
+            .unwrap();
+        assert_eq!(ready.status, "ready");
+
+        let store = Arc::new(MemoryDocumentStore::new());
+        store
+            .upsert_tenant_user(
+                tenant,
+                serde_json::from_value(json!({
+                    "user_id":actor.user_id(),"display_name":"Admin","roles":["admin"],
+                    "status":"active","user_type":"system"
+                }))
+                .unwrap(),
+                "fixture",
+            )
+            .await
+            .unwrap();
+        let blobs = Arc::new(PausedLookupBlobStore::default());
+        let destination = Arc::new(service(store.clone()).with_blobs(blobs.clone()));
+        let imported = destination
+            .create_backup_archive(
+                &actor,
+                ArchiveCreateInput {
+                    label: None,
+                    import_manifest: ready.manifest,
+                },
+            )
+            .await
+            .unwrap();
+        for index in 0..ready.chunks {
+            let chunk = source
+                .backup_archive_chunk(&actor, archive.id, index)
+                .await
+                .unwrap();
+            destination
+                .upload_backup_archive_chunk(&actor, imported.id, chunk)
+                .await
+                .unwrap();
+        }
+        destination
+            .backup_archive_action(&actor, imported.id, "finalize")
+            .await
+            .unwrap();
+        destination.run_backup_archives(tenant, 1).await.unwrap();
+        destination
+            .backup_archive_action(&actor, imported.id, "restore")
+            .await
+            .unwrap();
+        blobs.pause_next_get.store(true, Ordering::SeqCst);
+        let worker = {
+            let destination = destination.clone();
+            tokio::spawn(async move { destination.run_backup_archives(tenant, 1).await })
+        };
+        tokio::time::timeout(Duration::from_secs(10), blobs.lookup_started.notified())
+            .await
+            .expect("restore reached the blocked blob lookup");
+        match change {
+            "cancel" => {
+                destination
+                    .backup_archive_action(&actor, imported.id, "cancel")
+                    .await
+                    .unwrap();
+                assert!(matches!(
+                    destination.delete_backup_archive(&actor, imported.id).await,
+                    Err(ovf_engine::EngineError::Conflict(_))
+                ));
+            }
+            "replace_lease" => {
+                let mut record = store.archive_read(tenant, imported.id).await.unwrap();
+                let revision = record.revision;
+                record.lease_token = Some(Uuid::new_v4());
+                store.archive_save(record, revision).await.unwrap();
+            }
+            "revoke_admin" => {
+                store
+                    .upsert_tenant_user(
+                        tenant,
+                        serde_json::from_value(json!({
+                            "user_id":actor.user_id(),"display_name":"Revoked","roles":["viewer"],
+                            "status":"active","user_type":"system"
+                        }))
+                        .unwrap(),
+                        "fixture",
+                    )
+                    .await
+                    .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        blobs.continue_lookup.notify_one();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(10), worker)
+                .await
+                .expect("worker stops after access change")
+                .unwrap()
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            blobs.writes.load(Ordering::SeqCst),
+            0,
+            "{change}: no write after blocked lookup"
+        );
+        assert!(blobs.list_keys(tenant).await.unwrap().is_empty());
+        assert!(matches!(
+            store.read(tenant, "demo", "Note", doc.id).await,
+            Err(ovf_engine::EngineError::NotFound)
+        ));
+        let record = store.archive_read(tenant, imported.id).await.unwrap();
+        assert_eq!(
+            record.status,
+            match change {
+                "cancel" => "cancelled",
+                "replace_lease" => "running",
+                _ => "failed",
+            },
+            "{change}"
+        );
+    }
+}

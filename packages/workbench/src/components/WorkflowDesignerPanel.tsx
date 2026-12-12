@@ -1,489 +1,760 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Tag } from '@arco-design/web-react';
-import { useWorkbench } from '../WorkbenchContext';
-import type { DocumentState, WorkflowSpec, WorkflowStateSpec, WorkflowTransitionSpec } from '../types';
+import { principalHasRole } from "../roles";
+import React, { useEffect, useMemo, useState } from "react";
+import { Alert, Button, Tag } from "@arco-design/web-react";
+import { useWorkbench } from "../WorkbenchContext";
+import type {
+  RegisteredDocType,
+  WorkflowSpec,
+  WorkflowStateSpec,
+  WorkflowTransitionSpec,
+} from "../types";
+import { ConditionEditor } from "./ConditionEditor";
+import { useRoleCatalog } from "../roles";
+import { responseJson } from "../dataQuery";
 
-const DEFAULT_STATES: WorkflowStateSpec[] = [
-  { name: 'draft', label: 'Bản nháp', doc_status: 'draft', is_initial: true, is_terminal: false },
-  { name: 'pending_review', label: 'Chờ duyệt', doc_status: 'draft', is_initial: false, is_terminal: false },
-  { name: 'approved', label: 'Đã phê duyệt', doc_status: 'submitted', is_initial: false, is_terminal: false },
-  { name: 'cancelled', label: 'Đã hủy', doc_status: 'cancelled', is_initial: false, is_terminal: true },
-];
-
-const DEFAULT_TRANSITIONS: WorkflowTransitionSpec[] = [
-  {
-    action: 'submit_review',
-    label: 'Gửi duyệt',
-    from_state: 'draft',
-    to_state: 'pending_review',
-    allowed_roles: ['editor', 'admin'],
-    forbid_creator: false,
-    enforce_required_role: false,
-    require_comment: false,
-  },
-  {
-    action: 'approve',
-    label: 'Phê duyệt',
-    from_state: 'pending_review',
-    to_state: 'approved',
-    allowed_roles: ['approver', 'admin'],
-    forbid_creator: true,
-    enforce_required_role: false,
-    require_comment: false,
-  },
-];
+const template: WorkflowSpec = {
+  version: 1,
+  states: [
+    {
+      name: "draft",
+      label: "Bản nháp",
+      doc_status: "draft",
+      is_initial: true,
+      is_terminal: false,
+    },
+    {
+      name: "pending_review",
+      label: "Chờ duyệt",
+      doc_status: "draft",
+      is_initial: false,
+      is_terminal: false,
+    },
+    {
+      name: "approved",
+      label: "Đã phê duyệt",
+      doc_status: "submitted",
+      is_initial: false,
+      is_terminal: false,
+    },
+    {
+      name: "cancelled",
+      label: "Đã hủy",
+      doc_status: "cancelled",
+      is_initial: false,
+      is_terminal: true,
+    },
+  ],
+  transitions: [
+    {
+      action: "submit_review",
+      label: "Gửi duyệt",
+      from_state: "draft",
+      to_state: "pending_review",
+      allowed_roles: ["editor", "admin"],
+      forbid_creator: false,
+      enforce_required_role: false,
+      require_comment: false,
+    },
+    {
+      action: "approve",
+      label: "Phê duyệt",
+      from_state: "pending_review",
+      to_state: "approved",
+      allowed_roles: ["approver", "admin"],
+      forbid_creator: true,
+      enforce_required_role: false,
+      require_comment: false,
+    },
+    {
+      action: "cancel",
+      label: "Hủy",
+      from_state: "approved",
+      to_state: "cancelled",
+      allowed_roles: ["approver", "admin"],
+      forbid_creator: false,
+      enforce_required_role: false,
+      require_comment: true,
+    },
+  ],
+};
+const surveyExpenseTemplate: WorkflowSpec = {
+  ...template,
+  transitions: [
+    ...template.transitions,
+    {
+      action: "request_changes",
+      label: "Yêu cầu bổ sung thông tin khảo sát",
+      from_state: "pending_review",
+      to_state: "draft",
+      allowed_roles: ["approver", "admin"],
+      forbid_creator: true,
+      enforce_required_role: false,
+      require_comment: true,
+    },
+  ],
+};
 
 export function WorkflowDesignerPanel() {
-  const { metadata, health, authToken, principal, openSessionDialog, refreshCustomDocTypes } =
+  const { metadata, authToken, principal, health, refreshCustomDocTypes } =
     useWorkbench();
-  const standaloneDocTypes = useMemo(
+  const docs = useMemo(
     () => metadata.getDocTypes().filter((d) => !d.is_child),
-    [metadata]
+    [metadata],
   );
-
-  const [selectedKey, setSelectedKey] = useState<string>(() => {
-    const withWf = standaloneDocTypes.find((d) => d.workflow);
-    const first = withWf ?? standaloneDocTypes[0];
-    return first ? `${first.app}.${first.name}` : '';
+  const [key, setKey] = useState("");
+  const [baseDoc, setBaseDoc] = useState<RegisteredDocType | null>(null);
+  const [workflow, setWorkflow] = useState<WorkflowSpec>({
+    version: 1,
+    states: [],
+    transitions: [],
   });
-  const [routingRule, setRoutingRule] = useState('');
-  const [states, setStates] = useState<WorkflowStateSpec[]>([]);
-  const [transitions, setTransitions] = useState<WorkflowTransitionSpec[]>([]);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-
-  const selectedDoc = useMemo(() => {
-    const [app, name] = selectedKey.split('.');
-    return standaloneDocTypes.find((d) => d.app === app && d.name === name) ?? standaloneDocTypes[0];
-  }, [selectedKey, standaloneDocTypes]);
-
-  useEffect(() => {
-    if (!selectedDoc) return;
-    setError('');
-    setNotice('');
-    if (selectedDoc.workflow) {
-      setRoutingRule(selectedDoc.workflow.routing_rule ?? '');
-      setStates(selectedDoc.workflow.states);
-      setTransitions(selectedDoc.workflow.transitions);
-    } else {
-      setRoutingRule('');
-      setStates([]);
-      setTransitions([]);
-    }
-  }, [selectedDoc]);
-
-  const isCustomEditable = Boolean(
-    selectedDoc?.app === 'custom' &&
-      health?.documents_enabled &&
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const { roles, error: rolesError } = useRoleCatalog(authToken);
+  const doc = docs.find((d) => d.app + "." + d.name === key) ?? docs[0];
+  const editable = Boolean(
+    doc?.app === "custom" &&
       authToken &&
-      principal?.roles.includes('admin')
+      health?.documents_enabled &&
+      principalHasRole(principal, "admin"),
   );
-
-  const handleLoadTemplate = () => {
-    setStates(DEFAULT_STATES);
-    setTransitions(DEFAULT_TRANSITIONS);
-  };
-
-  const addState = () => {
-    setStates((prev) => [
+  useEffect(() => {
+    if (!doc) return;
+    setBaseDoc(doc);
+    setWorkflow(
+      structuredClone(
+        doc.workflow ?? { version: 1, states: [], transitions: [] },
+      ),
+    );
+  }, [doc]);
+  const enabledRoles = roles.filter((r) => r.enabled);
+  function loadSurveyExpenseTemplate() {
+    if (!editable || !doc) return;
+    if (workflow.states.length && !window.confirm("Thay quy trình đang soạn bằng mẫu chi khảo sát?")) return;
+    setWorkflow(structuredClone(surveyExpenseTemplate));
+    setError("");
+    setNotice("Đã nạp mẫu để xem trước. Kiểm tra vai trò và chọn Lưu Workflow để áp dụng.");
+  }
+  function updateState(index: number, patch: Partial<WorkflowStateSpec>) {
+    setWorkflow((prev) => {
+      const old = prev.states[index].name;
+      const states = prev.states.map((state, i) =>
+        i === index
+          ? { ...state, ...patch }
+          : patch.is_initial
+            ? { ...state, is_initial: false }
+            : state,
+      );
+      const transitions = patch.name
+        ? prev.transitions.map((tr) => ({
+            ...tr,
+            from_state: tr.from_state === old ? patch.name! : tr.from_state,
+            to_state: tr.to_state === old ? patch.name! : tr.to_state,
+          }))
+        : prev.transitions;
+      return { ...prev, states, transitions };
+    });
+  }
+  function updateTransition(
+    index: number,
+    patch: Partial<WorkflowTransitionSpec>,
+  ) {
+    setWorkflow((prev) => ({
       ...prev,
-      {
-        name: `state_${prev.length + 1}`,
-        label: `Trạng thái ${prev.length + 1}`,
-        doc_status: 'draft',
-        is_initial: prev.length === 0,
-        is_terminal: false,
-      },
-    ]);
-  };
-
-  const addTransition = () => {
-    const from = states[0]?.name ?? 'draft';
-    const to = states[1]?.name ?? from;
-    setTransitions((prev) => [
-      ...prev,
-      {
-        action: `action_${prev.length + 1}`,
-        label: `Thao tác ${prev.length + 1}`,
-        from_state: from,
-        to_state: to,
-        allowed_roles: ['editor', 'admin'],
-        forbid_creator: false,
-        enforce_required_role: false,
-        require_comment: false,
-      },
-    ]);
-  };
-
-  const handleSaveWorkflow = async () => {
-    if (!selectedDoc || !isCustomEditable) return;
-    setSaving(true);
-    setError('');
-    setNotice('');
-    try {
-      const nextWorkflow: WorkflowSpec | undefined =
-        states.length > 0
-          ? {
-              version: (selectedDoc.workflow?.version ?? 0) + 1,
-              routing_rule: routingRule.trim() || undefined,
-              states,
-              transitions,
-            }
-          : undefined;
-
-      const updatedDoc = {
-        ...selectedDoc,
-        is_submittable: selectedDoc.is_submittable || states.some((s) => s.doc_status === 'submitted'),
-        workflow: nextWorkflow,
-      };
-      // Strip `app` wrapper field before PUT /api/custom-doctypes/{name}
-      const { app: _ignored, ...docPayload } = updatedDoc;
-      void _ignored;
-
-      const res = await fetch(`/api/custom-doctypes/${encodeURIComponent(selectedDoc.name)}`, {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${authToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          doctype: docPayload,
-          change_note: 'Updated workflow via Visual Workflow Designer',
-        }),
-      });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
-      await refreshCustomDocTypes();
-      setNotice(`Đã lưu Workflow cho custom.${selectedDoc.name} (schema v${body.version}).`);
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setSaving(false);
+      transitions: prev.transitions.map((t, i) =>
+        i === index ? { ...t, ...patch } : t,
+      ),
+    }));
+  }
+  function deleteState(index: number) {
+    const name = workflow.states[index].name;
+    if (
+      workflow.transitions.some(
+        (t) => t.from_state === name || t.to_state === name,
+      ) &&
+      !window.confirm("Xóa trạng thái này và các chuyển bước liên quan?")
+    )
+      return;
+    setWorkflow({
+      ...workflow,
+      states: workflow.states.filter((_, i) => i !== index),
+      transitions: workflow.transitions.filter(
+        (t) => t.from_state !== name && t.to_state !== name,
+      ),
+    });
+  }
+  function validate() {
+    if (!workflow.states.length || !workflow.transitions.length)
+      throw new Error("Quy trình cần trạng thái và ít nhất một chuyển bước.");
+    if (workflow.states.filter((s) => s.is_initial).length !== 1)
+      throw new Error("Chọn đúng một trạng thái bắt đầu.");
+    const stateNames = new Set<string>();
+    for (const state of workflow.states) {
+      if (
+        !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(state.name) ||
+        !state.label.trim() ||
+        stateNames.has(state.name)
+      )
+        throw new Error("Tên trạng thái không hợp lệ hoặc bị trùng.");
+      if (
+        state.is_initial &&
+        (state.doc_status !== "draft" || state.is_terminal)
+      )
+        throw new Error(
+          "Trạng thái bắt đầu phải là bản nháp và chưa kết thúc.",
+        );
+      stateNames.add(state.name);
     }
-  };
-
+    const actions = new Set<string>();
+    for (const tr of workflow.transitions) {
+      if (
+        !tr.action.trim() ||
+        !tr.label.trim() ||
+        !stateNames.has(tr.from_state) ||
+        !stateNames.has(tr.to_state) ||
+        !tr.allowed_roles.length
+      )
+        throw new Error(
+          "Hoàn thiện thao tác, trạng thái và vai trò cho mọi chuyển bước.",
+        );
+      const identity = tr.from_state + ":" + tr.action;
+      if (actions.has(identity))
+        throw new Error("Trùng thao tác tại một trạng thái.");
+      actions.add(identity);
+      if (workflow.states.find((s) => s.name === tr.from_state)?.is_terminal)
+        throw new Error("Không tạo chuyển bước đi ra từ trạng thái kết thúc.");
+    }
+    const routing = workflow.routing_rules ?? [];
+    if (
+      routing.some(
+        (r, i) =>
+          !r.required_role ||
+          (!r.conditions.length && i !== routing.length - 1),
+      )
+    )
+      throw new Error(
+        "Quy tắc định tuyến cần vai trò; điều kiện mặc định chỉ đặt cuối.",
+      );
+  }
+  async function save() {
+    if (!editable || !doc || !baseDoc || baseDoc.name !== doc.name || baseDoc.app !== doc.app)
+      return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      validate();
+      const { app: _app, ...metadataDoc } = baseDoc;
+      const next = { ...workflow, version: (baseDoc.workflow?.version ?? 0) + 1 };
+      if (next.routing_rules?.length) delete next.routing_rule;
+      else delete next.routing_rules;
+      const saved = await responseJson<{ version: number }>(
+        await fetch("/api/custom-doctypes/" + encodeURIComponent(doc.name), {
+          method: "PUT",
+          headers: {
+            Authorization: "Bearer " + authToken,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            expected_version: baseDoc.version,
+            doctype: {
+              ...metadataDoc,
+              is_submittable:
+                baseDoc.is_submittable ||
+                next.states.some((s) => s.doc_status === "submitted"),
+              workflow: next,
+            },
+            change_note:
+              "Cập nhật cấu hình quy trình",
+          }),
+        }),
+      );
+      await refreshCustomDocTypes();
+      setNotice("Đã lưu workflow · schema v" + saved.version);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const routes = workflow.routing_rules ?? [];
   return (
-    <div className="panel">
-      <div className="panel-header">
+    <section className="panel">
+      <div className="panel-title-row">
         <div>
-          <h1 className="panel-h1">Visual Workflow Designer (SPEC 008)</h1>
+          <h1 className="panel-h1">Workflow Designer</h1>
           <p className="panel-subtitle">
-            Trực quan hóa máy trạng thái phê duyệt cho mọi DocType và thiết kế trực tiếp trạng thái,
-            chuyển bước, vai trò và quy tắc GoRules ZEN cho Custom DocType.
+            Trạng thái, vai trò, điều kiện chuyển bước và cấp phê duyệt.
           </p>
         </div>
-        {isCustomEditable && (
-          <div className="panel-actions">
-            <Button size="small" onClick={handleLoadTemplate}>
-              Nạp mẫu 4 bước
-            </Button>
-            <Button size="small" type="primary" loading={saving} onClick={() => void handleSaveWorkflow()}>
-              Lưu Workflow
-            </Button>
-          </div>
-        )}
+        <div className="panel-actions">
+          <Button
+            size="small"
+            disabled={!editable}
+            onClick={() => setWorkflow(structuredClone(template))}
+          >
+            Nạp mẫu 4 bước
+          </Button>
+          <Button size="small" disabled={!editable || busy} onClick={loadSurveyExpenseTemplate}>
+            Mẫu chi khảo sát
+          </Button>
+          <Button
+            size="small"
+            type="primary"
+            disabled={!editable}
+            loading={busy}
+            onClick={() => void save()}
+          >
+            Lưu Workflow
+          </Button>
+        </div>
       </div>
-
-      {error && <Alert type="error" className="panel-alert" content={error} />}
-      {notice && <Alert type="success" className="panel-alert" content={notice} />}
-
-      <div className="field-group" style={{ maxWidth: 420, marginBottom: 16 }}>
-        <label className="field-label" htmlFor="wf-doctype-select">
-          Chọn DocType
-        </label>
+      <label>
+        DocType
         <select
-          id="wf-doctype-select"
           className="control"
-          value={selectedDoc ? `${selectedDoc.app}.${selectedDoc.name}` : ''}
-          onChange={(e) => setSelectedKey(e.target.value)}
+          aria-label="DocType quy trình"
+          value={doc ? doc.app + "." + doc.name : ""}
+          onChange={(e) => {
+            setKey(e.target.value);
+            setNotice("");
+            setError("");
+          }}
         >
-          {standaloneDocTypes.map((d) => (
-            <option key={`${d.app}.${d.name}`} value={`${d.app}.${d.name}`}>
-              {d.label} ({d.app}.{d.name}){d.workflow ? ' · có Workflow' : ''}
+          {docs.map((d) => (
+            <option key={d.app + "." + d.name} value={d.app + "." + d.name}>
+              {d.label} ({d.app}.{d.name})
             </option>
           ))}
         </select>
-      </div>
-
-      {selectedDoc && selectedDoc.app !== 'custom' && (
+      </label>
+      {!editable && (
         <Alert
           type="info"
           className="panel-alert"
-          content={`DocType tích hợp ${selectedDoc.app}.${selectedDoc.name} hiển thị ở chế độ chỉ đọc. Tạo Custom DocType trong DocType Builder để chỉnh sửa trực tiếp trên Designer.`}
+          content="Quy trình tích hợp được xem ở chế độ chỉ đọc. Quản trị viên có thể chỉnh sửa quy trình của Custom DocType."
         />
       )}
-
-      {selectedDoc?.app === 'custom' && !isCustomEditable && (
+      {(error || rolesError) && (
         <Alert
-          type="warning"
+          type="error"
           className="panel-alert"
-          content="Cần đăng nhập tài khoản admin để lưu chỉnh sửa Workflow."
-          action={
-            <Button size="mini" type="primary" onClick={openSessionDialog}>
-              Đăng nhập
-            </Button>
-          }
+          content={error || rolesError}
         />
       )}
-
-      {/* Visual State Diagram */}
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: 12,
-          padding: 16,
-          background: '#f8fafc',
-          border: '1px solid #e2e8f0',
-          borderRadius: 8,
-          marginBottom: 16,
-        }}
-      >
-        {states.length === 0 ? (
-          <span className="mono-muted">DocType này chưa khai báo Workflow.</span>
-        ) : (
-          states.map((st, idx) => (
-            <div
-              key={`${st.name}-${idx}`}
-              style={{
-                border: '1px solid #cbd5e1',
-                borderRadius: 8,
-                padding: '10px 14px',
-                background: '#fff',
-                minWidth: 160,
-              }}
+      {notice && (
+        <Alert type="success" className="panel-alert" content={notice} />
+      )}
+      <div className="wb-workflow-overview">
+        {workflow.states.map((s) => (
+          <div className="wb-workflow-state" key={s.name}>
+            <strong>{s.label}</strong>
+            <code>{s.name}</code>
+            <Tag
+              color={
+                s.doc_status === "submitted"
+                  ? "green"
+                  : s.doc_status === "cancelled"
+                    ? "red"
+                    : "orange"
+              }
             >
-              <div style={{ fontWeight: 600 }}>{st.label}</div>
-              <code style={{ fontSize: 12 }}>{st.name}</code>
-              <div style={{ marginTop: 6, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                <Tag
-                  size="small"
-                  color={
-                    st.doc_status === 'submitted'
-                      ? 'green'
-                      : st.doc_status === 'cancelled'
-                        ? 'red'
-                        : 'orange'
+              {s.doc_status}
+            </Tag>
+            {s.is_initial && <Tag>Bắt đầu</Tag>}
+            {s.is_terminal && <Tag>Kết thúc</Tag>}
+          </div>
+        ))}
+      </div>
+      <fieldset className="form-fieldset" disabled={!editable || busy}>
+        <legend>Trạng thái</legend>
+        {workflow.states.map((state, index) => (
+          <div className="wb-state-row" key={index}>
+            <input
+              className="control"
+              aria-label={"Mã trạng thái " + (index + 1)}
+              value={state.name}
+              onChange={(e) => updateState(index, { name: e.target.value })}
+            />
+            <input
+              className="control"
+              aria-label={"Nhãn trạng thái " + (index + 1)}
+              value={state.label}
+              onChange={(e) => updateState(index, { label: e.target.value })}
+            />
+            <select
+              className="control"
+              aria-label={"Trạng thái chứng từ " + (index + 1)}
+              value={state.doc_status}
+              onChange={(e) =>
+                updateState(index, {
+                  doc_status: e.target.value as WorkflowStateSpec["doc_status"],
+                })
+              }
+            >
+              <option value="draft">Bản nháp</option>
+              <option value="submitted">Đã duyệt</option>
+              <option value="cancelled">Đã hủy</option>
+            </select>
+            <label>
+              <input
+                type="checkbox"
+                checked={state.is_initial}
+                onChange={(e) =>
+                  updateState(index, { is_initial: e.target.checked })
+                }
+              />
+              Bắt đầu
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={state.is_terminal}
+                onChange={(e) =>
+                  updateState(index, { is_terminal: e.target.checked })
+                }
+              />
+              Kết thúc
+            </label>
+            <Button
+              size="mini"
+              status="danger"
+              onClick={() => deleteState(index)}
+            >
+              Xóa
+            </Button>
+          </div>
+        ))}
+        <Button
+          size="small"
+          onClick={() =>
+            setWorkflow({
+              ...workflow,
+              states: [
+                ...workflow.states,
+                {
+                  name: "state_" + crypto.randomUUID().slice(0, 8),
+                  label: "Trạng thái mới",
+                  doc_status: "draft",
+                  is_initial: !workflow.states.length,
+                  is_terminal: false,
+                },
+              ],
+            })
+          }
+        >
+          + Thêm trạng thái
+        </Button>
+      </fieldset>
+      <fieldset className="form-fieldset" disabled={!editable || busy}>
+        <legend>Chuyển bước</legend>
+        {workflow.transitions.map((tr, index) => (
+          <section className="wb-schema-field" key={index}>
+            <div className="form-grid">
+              <label>
+                Mã thao tác
+                <input
+                  className="control"
+                  aria-label={"Mã thao tác " + (index + 1)}
+                  value={tr.action}
+                  onChange={(e) =>
+                    updateTransition(index, { action: e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                Nhãn thao tác
+                <input
+                  className="control"
+                  value={tr.label}
+                  onChange={(e) =>
+                    updateTransition(index, { label: e.target.value })
+                  }
+                />
+              </label>
+              <label>
+                Từ trạng thái
+                <select
+                  className="control"
+                  aria-label={"Từ trạng thái " + (index + 1)}
+                  value={tr.from_state}
+                  onChange={(e) =>
+                    updateTransition(index, { from_state: e.target.value })
                   }
                 >
-                  {st.doc_status}
-                </Tag>
-                {st.is_initial && (
-                  <Tag size="small" color="arcoblue">
-                    Initial
-                  </Tag>
-                )}
-                {st.is_terminal && (
-                  <Tag size="small" color="gray">
-                    Terminal
-                  </Tag>
-                )}
-              </div>
+                  {workflow.states.map((s) => (
+                    <option
+                      key={s.name}
+                      value={s.name}
+                      disabled={s.is_terminal}
+                    >
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Đến trạng thái
+                <select
+                  className="control"
+                  aria-label={"Đến trạng thái " + (index + 1)}
+                  value={tr.to_state}
+                  onChange={(e) =>
+                    updateTransition(index, { to_state: e.target.value })
+                  }
+                >
+                  {workflow.states.map((s) => (
+                    <option key={s.name} value={s.name}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
-          ))
-        )}
-      </div>
-
-      {/* States table */}
-      <div className="panel-header" style={{ marginBottom: 8 }}>
-        <h2 className="panel-h2">Trạng thái ({states.length})</h2>
-        {isCustomEditable && (
-          <Button size="mini" onClick={addState}>
-            + Thêm trạng thái
-          </Button>
-        )}
-      </div>
-      <div className="schema-table-wrap" style={{ marginBottom: 18 }}>
-        <table className="schema-table">
-          <thead>
-            <tr>
-              <th scope="col">Mã</th>
-              <th scope="col">Nhãn</th>
-              <th scope="col">DocStatus</th>
-              <th scope="col">Khởi đầu</th>
-              <th scope="col">Kết thúc</th>
-              {isCustomEditable && <th scope="col">Xóa</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {states.map((st, idx) => (
-              <tr key={idx}>
-                <td>
-                  {isCustomEditable ? (
-                    <input
-                      className="control"
-                      value={st.name}
-                      onChange={(e) =>
-                        setStates((prev) =>
-                          prev.map((s, i) => (i === idx ? { ...s, name: e.target.value } : s))
-                        )
-                      }
-                    />
-                  ) : (
-                    <code>{st.name}</code>
-                  )}
-                </td>
-                <td>
-                  {isCustomEditable ? (
-                    <input
-                      className="control"
-                      value={st.label}
-                      onChange={(e) =>
-                        setStates((prev) =>
-                          prev.map((s, i) => (i === idx ? { ...s, label: e.target.value } : s))
-                        )
-                      }
-                    />
-                  ) : (
-                    st.label
-                  )}
-                </td>
-                <td>
-                  {isCustomEditable ? (
-                    <select
-                      className="control"
-                      value={st.doc_status}
-                      onChange={(e) =>
-                        setStates((prev) =>
-                          prev.map((s, i) =>
-                            i === idx ? { ...s, doc_status: e.target.value as DocumentState } : s
-                          )
-                        )
-                      }
-                    >
-                      <option value="draft">draft</option>
-                      <option value="submitted">submitted</option>
-                      <option value="cancelled">cancelled</option>
-                    </select>
-                  ) : (
-                    <code>{st.doc_status}</code>
-                  )}
-                </td>
-                <td>
+            <div className="wb-role-picker">
+              {enabledRoles.map((role) => (
+                <label key={role.name}>
                   <input
                     type="checkbox"
-                    disabled={!isCustomEditable}
-                    checked={st.is_initial}
+                    checked={tr.allowed_roles.includes(role.name)}
                     onChange={(e) =>
-                      setStates((prev) =>
-                        prev.map((s, i) => ({ ...s, is_initial: i === idx ? e.target.checked : false }))
-                      )
+                      updateTransition(index, {
+                        allowed_roles: e.target.checked
+                          ? [...tr.allowed_roles, role.name]
+                          : tr.allowed_roles.filter((r) => r !== role.name),
+                      })
                     }
                   />
-                </td>
-                <td>
+                  {role.label}
+                </label>
+              ))}
+            </div>
+            {tr.allowed_roles
+              .filter(
+                (name) => !enabledRoles.some((role) => role.name === name),
+              )
+              .map((name) => (
+                <Tag key={name} color="orange">
+                  {name} (không còn trong danh mục)
+                </Tag>
+              ))}
+            <div className="panel-actions">
+              {(
+                [
+                  "forbid_creator",
+                  "enforce_required_role",
+                  "require_comment",
+                ] as const
+              ).map((key, i) => (
+                <label key={key}>
                   <input
                     type="checkbox"
-                    disabled={!isCustomEditable}
-                    checked={st.is_terminal}
+                    checked={tr[key]}
                     onChange={(e) =>
-                      setStates((prev) =>
-                        prev.map((s, i) => (i === idx ? { ...s, is_terminal: e.target.checked } : s))
-                      )
+                      updateTransition(index, { [key]: e.target.checked })
                     }
                   />
-                </td>
-                {isCustomEditable && (
-                  <td>
-                    <Button
-                      size="mini"
-                      status="danger"
-                      onClick={() => setStates((prev) => prev.filter((_, i) => i !== idx))}
-                    >
-                      Xóa
-                    </Button>
-                  </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Transitions table */}
-      <div className="panel-header" style={{ marginBottom: 8 }}>
-        <h2 className="panel-h2">Chuyển bước ({transitions.length})</h2>
-        {isCustomEditable && (
-          <Button size="mini" onClick={addTransition} disabled={states.length === 0}>
-            + Thêm chuyển bước
-          </Button>
+                  {
+                    [
+                      "Không tự duyệt",
+                      "Theo cấp được định tuyến",
+                      "Bắt buộc ghi chú",
+                    ][i]
+                  }
+                </label>
+              ))}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={tr.after_actions?.includes("notify_creator") ?? false}
+                  onChange={(event) =>
+                    updateTransition(index, {
+                      after_actions: event.target.checked ? ["notify_creator"] : [],
+                    })
+                  }
+                />
+                Thông báo trong ứng dụng cho người tạo
+              </label>
+            </div>
+            {tr.after_actions === undefined && (
+              <p>Bật tùy chọn này để chuyển cách gửi hiện tại sang thông báo trong ứng dụng.</p>
+            )}
+            <details>
+              <summary>
+                Điều kiện thực hiện ({tr.conditions?.length ?? 0})
+              </summary>
+              <ConditionEditor
+                fields={doc?.fields ?? []}
+                value={tr.conditions}
+                disabled={!editable}
+                onChange={(conditions) =>
+                  updateTransition(index, { conditions })
+                }
+              />
+            </details>
+            <Button
+              size="mini"
+              status="danger"
+              onClick={() =>
+                setWorkflow({
+                  ...workflow,
+                  transitions: workflow.transitions.filter(
+                    (_, i) => i !== index,
+                  ),
+                })
+              }
+            >
+              Xóa chuyển bước
+            </Button>
+          </section>
+        ))}
+        <Button
+          size="small"
+          disabled={workflow.states.length < 2}
+          onClick={() =>
+            setWorkflow({
+              ...workflow,
+              transitions: [
+                ...workflow.transitions,
+                {
+                  action: "action_" + crypto.randomUUID().slice(0, 8),
+                  label: "Thao tác mới",
+                  from_state:
+                    workflow.states.find((s) => !s.is_terminal)?.name ?? "",
+                  to_state: workflow.states[1]?.name ?? "",
+                  allowed_roles: ["editor", "admin"],
+                  forbid_creator: false,
+                  enforce_required_role: false,
+                  require_comment: false,
+                  after_actions: [],
+                },
+              ],
+            })
+          }
+        >
+          + Thêm chuyển bước
+        </Button>
+      </fieldset>
+      <fieldset className="form-fieldset" disabled={!editable || busy}>
+        <legend>Định tuyến cấp phê duyệt</legend>
+        <p className="field-hint">
+          Xét theo thứ tự từ trên xuống. Dòng đầu khớp điều kiện quyết định vai
+          trò được duyệt. Đặt dòng không điều kiện ở cuối để làm mặc định.
+        </p>
+        {routes.map((route, index) => (
+          <section className="wb-schema-field" key={index}>
+            <label>
+              Vai trò cần duyệt
+              <select
+                className="control"
+                value={route.required_role}
+                onChange={(e) =>
+                  setWorkflow({
+                    ...workflow,
+                    routing_rules: routes.map((r, i) =>
+                      i === index ? { ...r, required_role: e.target.value } : r,
+                    ),
+                  })
+                }
+              >
+                <option value="">Chọn vai trò</option>
+                {enabledRoles.map((r) => (
+                  <option key={r.name} value={r.name}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <ConditionEditor
+              fields={doc?.fields ?? []}
+              value={route.conditions}
+              disabled={!editable}
+              onChange={(conditions) =>
+                setWorkflow({
+                  ...workflow,
+                  routing_rules: routes.map((r, i) =>
+                    i === index ? { ...r, conditions } : r,
+                  ),
+                })
+              }
+            />
+            <div className="panel-actions">
+              <Button
+                size="mini"
+                disabled={!index}
+                onClick={() => {
+                  const next = [...routes];
+                  [next[index - 1], next[index]] = [
+                    next[index],
+                    next[index - 1],
+                  ];
+                  setWorkflow({ ...workflow, routing_rules: next });
+                }}
+              >
+                ↑
+              </Button>
+              <Button
+                size="mini"
+                disabled={index === routes.length - 1}
+                onClick={() => {
+                  const next = [...routes];
+                  [next[index + 1], next[index]] = [
+                    next[index],
+                    next[index + 1],
+                  ];
+                  setWorkflow({ ...workflow, routing_rules: next });
+                }}
+              >
+                ↓
+              </Button>
+              <Button
+                size="mini"
+                status="danger"
+                onClick={() =>
+                  setWorkflow({
+                    ...workflow,
+                    routing_rules: routes.filter((_, i) => i !== index),
+                  })
+                }
+              >
+                Xóa quy tắc
+              </Button>
+            </div>
+          </section>
+        ))}
+        <Button
+          size="small"
+          onClick={() =>
+            setWorkflow({
+              ...workflow,
+              routing_rule: undefined,
+              routing_rules: [
+                ...routes,
+                { conditions: [], required_role: "approver" },
+              ],
+            })
+          }
+        >
+          + Quy tắc định tuyến
+        </Button>
+        {!routes.length && (
+          <details>
+            <summary>Quy tắc ZEN đã cấu hình trên máy chủ</summary>
+            <input
+              className="control"
+              aria-label="Quy tắc ZEN"
+              value={workflow.routing_rule ?? ""}
+              onChange={(e) =>
+                setWorkflow({
+                  ...workflow,
+                  routing_rule: e.target.value || undefined,
+                })
+              }
+            />
+          </details>
         )}
-      </div>
-      <div className="schema-table-wrap">
-        <table className="schema-table">
-          <thead>
-            <tr>
-              <th scope="col">Action</th>
-              <th scope="col">Nhãn</th>
-              <th scope="col">Từ</th>
-              <th scope="col">Tới</th>
-              <th scope="col">Vai trò</th>
-              <th scope="col">Cấm tự duyệt / Ghi chú</th>
-              {isCustomEditable && <th scope="col">Xóa</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {transitions.map((tr, idx) => (
-              <tr key={idx}>
-                <td>
-                  {isCustomEditable ? (
-                    <input
-                      className="control"
-                      value={tr.action}
-                      onChange={(e) =>
-                        setTransitions((prev) =>
-                          prev.map((t, i) => (i === idx ? { ...t, action: e.target.value } : t))
-                        )
-                      }
-                    />
-                  ) : (
-                    <code>{tr.action}</code>
-                  )}
-                </td>
-                <td>
-                  {isCustomEditable ? (
-                    <input
-                      className="control"
-                      value={tr.label}
-                      onChange={(e) =>
-                        setTransitions((prev) =>
-                          prev.map((t, i) => (i === idx ? { ...t, label: e.target.value } : t))
-                        )
-                      }
-                    />
-                  ) : (
-                    tr.label
-                  )}
-                </td>
-                <td>
-                  <code>{tr.from_state}</code>
-                </td>
-                <td>
-                  <code>{tr.to_state}</code>
-                </td>
-                <td>{tr.allowed_roles.join(', ')}</td>
-                <td>
-                  {tr.forbid_creator ? 'SoD ' : ''}
-                  {tr.require_comment ? 'Bắt buộc ghi chú' : ''}
-                  {!tr.forbid_creator && !tr.require_comment ? '—' : ''}
-                </td>
-                {isCustomEditable && (
-                  <td>
-                    <Button
-                      size="mini"
-                      status="danger"
-                      onClick={() => setTransitions((prev) => prev.filter((_, i) => i !== idx))}
-                    >
-                      Xóa
-                    </Button>
-                  </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+      </fieldset>
+    </section>
   );
 }

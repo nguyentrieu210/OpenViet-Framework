@@ -30,9 +30,8 @@ pub(crate) fn public_auth_config(
     env: impl Fn(&str) -> Option<String>,
 ) -> Value {
     let development = runtime_mode.eq_ignore_ascii_case("development");
-    let client_id = env("OVF_OIDC_CLIENT_ID").filter(|id| {
-        !id.is_empty() && id.len() <= 200 && !id.chars().any(char::is_control)
-    });
+    let client_id = env("OVF_OIDC_CLIENT_ID")
+        .filter(|id| !id.is_empty() && id.len() <= 200 && !id.chars().any(char::is_control));
     let issuer = public_url(env("OVF_OIDC_ISSUER"), development);
     let authorize_url = public_url(env("OVF_OIDC_AUTHORIZE_URL"), development);
     let token_url = public_url(env("OVF_OIDC_TOKEN_URL"), development);
@@ -52,15 +51,39 @@ pub(crate) fn public_auth_config(
         .filter(|name| !name.is_empty() && name.chars().count() <= 80)
         .unwrap_or_else(|| "OpenViet ID".into());
     let scopes = env("OVF_OIDC_SCOPES").unwrap_or_else(|| "openid profile email".into());
+    let google_provider_id = if oidc_pkce_enabled {
+        env("OVF_OIDC_GOOGLE_PROVIDER_ID").filter(|id| {
+            !id.is_empty()
+                && id.len() <= 128
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        })
+    } else {
+        None
+    };
+    let profile_lookup_configured =
+        oidc_pkce_enabled && public_url(env("OVF_OIDC_USERINFO_URL"), development).is_some();
+    let diagnostics = json!([
+        {"code":"oidc_access_verifier","ready":auth_mode=="oidc_jwks","message":"API verifies RS256 access tokens with configured issuer and audience."},
+        {"code":"browser_pkce","ready":oidc_pkce_enabled,"message":"Public browser client and authorization/token endpoints are configured."},
+        {"code":"verified_profile","ready":profile_lookup_configured,"message":"Optional server userinfo lookup is configured; otherwise verified profile claims must be present in the access token."},
+        {"code":"registration_link","ready":service_url("OVF_OIDC_REGISTRATION_URL").is_some(),"message":"Registration URL is configured. Email delivery must be verified separately at the identity provider."},
+        {"code":"google_button","ready":google_provider_id.is_some(),"message":"An upstream provider ID is configured for the Google button. Provider credentials and callback must be configured in Rauthy."}
+    ]);
 
     json!({
         "auth_mode": auth_mode,
         "oidc_pkce_enabled": oidc_pkce_enabled,
+        "organizations_enabled": matches!(auth_mode, "oidc_jwks" | "hs256_dev"),
         "issuer": issuer,
         "client_id": client_id,
         "authorize_url": authorize_url,
         "token_url": token_url,
         "scopes": scopes,
+        "google_provider_id": google_provider_id,
+        "profile_lookup_configured": profile_lookup_configured,
+        "diagnostics": diagnostics,
         "provider_name": provider_name,
         "registration_url": service_url("OVF_OIDC_REGISTRATION_URL"),
         "password_reset_url": service_url("OVF_OIDC_PASSWORD_RESET_URL"),
@@ -78,17 +101,22 @@ mod tests {
     use ovf_engine::EngineError;
 
     fn configured(key: &str) -> Option<String> {
-        Some(match key {
-            "OVF_OIDC_CLIENT_ID" => "ovf-web",
-            "OVF_OIDC_ISSUER" => "https://id.example.test/auth/v1",
-            "OVF_OIDC_AUTHORIZE_URL" => "https://id.example.test/auth/v1/oidc/authorize",
-            "OVF_OIDC_TOKEN_URL" => "https://id.example.test/auth/v1/oidc/token",
-            "OVF_OIDC_REGISTRATION_URL" => "https://id.example.test/auth/v1/users/register",
-            "OVF_OIDC_PASSWORD_RESET_URL" => "https://id.example.test/auth/v1/users/password_reset",
-            "OVF_OIDC_ACCOUNT_URL" => "https://id.example.test/auth/v1/account",
-            "OVF_OIDC_END_SESSION_URL" => "https://id.example.test/auth/v1/oidc/logout",
-            _ => return None,
-        }.to_string())
+        Some(
+            match key {
+                "OVF_OIDC_CLIENT_ID" => "ovf-web",
+                "OVF_OIDC_ISSUER" => "https://id.example.test/auth/v1",
+                "OVF_OIDC_AUTHORIZE_URL" => "https://id.example.test/auth/v1/oidc/authorize",
+                "OVF_OIDC_TOKEN_URL" => "https://id.example.test/auth/v1/oidc/token",
+                "OVF_OIDC_REGISTRATION_URL" => "https://id.example.test/auth/v1/users/register",
+                "OVF_OIDC_PASSWORD_RESET_URL" => {
+                    "https://id.example.test/auth/v1/users/password_reset"
+                }
+                "OVF_OIDC_ACCOUNT_URL" => "https://id.example.test/auth/v1/account",
+                "OVF_OIDC_END_SESSION_URL" => "https://id.example.test/auth/v1/oidc/logout",
+                _ => return None,
+            }
+            .to_string(),
+        )
     }
 
     #[test]
@@ -106,7 +134,11 @@ mod tests {
         ] {
             assert!(public_url(Some(value.into()), true).is_none(), "{value}");
         }
-        for value in ["http://127.0.0.1:8081/auth", "http://localhost:8081/auth", "http://[::1]:8081/auth"] {
+        for value in [
+            "http://127.0.0.1:8081/auth",
+            "http://localhost:8081/auth",
+            "http://[::1]:8081/auth",
+        ] {
             assert!(public_url(Some(value.into()), true).is_some(), "{value}");
             assert!(public_url(Some(value.into()), false).is_none(), "{value}");
         }
@@ -129,15 +161,35 @@ mod tests {
             assert!(config["registration_url"].is_null());
         }
         let missing_token = |key: &str| {
-            if key == "OVF_OIDC_TOKEN_URL" { None } else { configured(key) }
+            if key == "OVF_OIDC_TOKEN_URL" {
+                None
+            } else {
+                configured(key)
+            }
         };
-        assert_eq!(public_auth_config("oidc_jwks", "production", missing_token)["oidc_pkce_enabled"], false);
+        assert_eq!(
+            public_auth_config("oidc_jwks", "production", missing_token)["oidc_pkce_enabled"],
+            false
+        );
         let unsafe_token = |key: &str| {
-            if key == "OVF_OIDC_TOKEN_URL" { Some("http://id.example.test/token".into()) } else { configured(key) }
+            if key == "OVF_OIDC_TOKEN_URL" {
+                Some("http://id.example.test/token".into())
+            } else {
+                configured(key)
+            }
         };
-        assert_eq!(public_auth_config("oidc_jwks", "production", unsafe_token)["oidc_pkce_enabled"], false);
-        assert_eq!(public_auth_config("hs256_dev", "development", configured)["allow_developer_login"], true);
-        assert_eq!(public_auth_config("hs256_dev", "staging", configured)["allow_developer_login"], false);
+        assert_eq!(
+            public_auth_config("oidc_jwks", "production", unsafe_token)["oidc_pkce_enabled"],
+            false
+        );
+        assert_eq!(
+            public_auth_config("hs256_dev", "development", configured)["allow_developer_login"],
+            true
+        );
+        assert_eq!(
+            public_auth_config("hs256_dev", "staging", configured)["allow_developer_login"],
+            false
+        );
     }
 
     #[test]
@@ -146,7 +198,8 @@ mod tests {
         assert_eq!(error.0, StatusCode::FORBIDDEN);
         assert_eq!(error.1["error"], "identity_access_pending");
         assert!(error.1.get("roles").is_none());
-        let unauthenticated = ApiError::from(EngineError::Unauthorized("invalid JWT signature".into()));
+        let unauthenticated =
+            ApiError::from(EngineError::Unauthorized("invalid JWT signature".into()));
         assert_eq!(unauthenticated.0, StatusCode::UNAUTHORIZED);
     }
 }

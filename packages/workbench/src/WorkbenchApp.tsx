@@ -1,4 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DataOperationsPanel } from "./components/DataOperationsPanel";
+import "./advanced.css";
+import { principalHasRole } from "./roles";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   DockviewReact,
   themeDark,
@@ -6,36 +15,49 @@ import {
   type DockviewApi,
   type DockviewReadyEvent,
   type IDockviewPanelProps,
-} from 'dockview-react';
+} from "dockview-react";
 import {
   detectTauriDefaultApiUrl,
   getApiBaseUrl,
   installApiBaseUrlInterceptor,
   setApiBaseUrl,
-} from './api';
-import { completeOidcPkceCallback, startOidcPkceLogin } from './oidc';
-import { WorkbenchContext } from './WorkbenchContext';
-import { CommandPalette } from './components/CommandPalette';
-import { DocTypeBuilderPanel } from './components/DocTypeBuilderPanel';
-import { DocTypePanel } from './components/DocTypePanel';
-import { NotificationsAndJobsPanel } from './components/NotificationsAndJobsPanel';
-import { OutboxPanel } from './components/OutboxPanel';
-import { OverviewPanel } from './components/OverviewPanel';
-import { PermissionsPanel } from './components/PermissionsPanel';
-import { PlatformAdminPanel } from './components/PlatformAdminPanel';
-import { PluginManagerPanel } from './components/PluginManagerPanel';
-import { ReportBuilderPanel } from './components/ReportBuilderPanel';
-import { SessionDialog } from './components/SessionDialog';
-import { WorkflowDesignerPanel } from './components/WorkflowDesignerPanel';
-import { WorkbenchHeader, WorkbenchNavigation, WorkbenchTab } from './components/WorkbenchChrome';
-import { readPreferences, savePreferences, type WorkbenchMode, type WorkbenchTheme } from './preferences';
-import { clearPersistedLayout, loadPersistedLayout, savePersistedLayout } from './layout';
+} from "./api";
+import { completeOidcPkceCallback, startOidcPkceLogin } from "./oidc";
+import { WorkbenchContext } from "./WorkbenchContext";
+import { CommandPalette } from "./components/CommandPalette";
+import { DocTypeBuilderPanel } from "./components/DocTypeBuilderPanel";
+import { DocTypePanel } from "./components/DocTypePanel";
+import { NotificationsAndJobsPanel } from "./components/NotificationsAndJobsPanel";
+import { OutboxPanel } from "./components/OutboxPanel";
+import { OverviewPanel } from "./components/OverviewPanel";
+import { PermissionsPanel } from "./components/PermissionsPanel";
+import { PlatformAdminPanel } from "./components/PlatformAdminPanel";
+import { PluginManagerPanel } from "./components/PluginManagerPanel";
+import { ReportBuilderPanel } from "./components/ReportBuilderPanel";
+import { SessionDialog } from "./components/SessionDialog";
+import { WorkflowDesignerPanel } from "./components/WorkflowDesignerPanel";
+import {
+  WorkbenchHeader,
+  WorkbenchNavigation,
+  WorkbenchTab,
+} from "./components/WorkbenchChrome";
+import {
+  readPreferences,
+  savePreferences,
+  type WorkbenchMode,
+  type WorkbenchTheme,
+} from "./preferences";
+import {
+  clearPersistedLayout,
+  loadPersistedLayout,
+  savePersistedLayout,
+} from "./layout";
 import {
   CommandRegistry,
   MetadataRegistry,
   normalizeSearchText,
   panelIdForDocType,
-} from './registries';
+} from "./registries";
 import type {
   AppManifest,
   AuthConfig,
@@ -44,7 +66,7 @@ import type {
   PrincipalInfo,
   RealtimeEvent,
   RegisteredDocType,
-} from './types';
+} from "./types";
 
 export interface WorkbenchModuleExtension {
   id: string;
@@ -78,25 +100,27 @@ export interface WorkbenchAppProps {
   onOpenAccount?: () => void;
   entryMode?: WorkbenchMode;
   initialAppId?: string;
+  initialDocType?: string;
+  initialRecordId?: string;
   active?: boolean;
 }
 
-const WORKSPACE_ID = 'default';
-const SESSION_TOKEN_KEY = 'ovf:session:token';
+const WORKSPACE_ID = "default";
+const SESSION_TOKEN_KEY = "ovf:session:token";
 
 function readStoredToken(): string {
   try {
-    return window.sessionStorage.getItem(SESSION_TOKEN_KEY) ?? '';
+    return window.sessionStorage.getItem(SESSION_TOKEN_KEY) ?? "";
   } catch {
-    return '';
+    return "";
   }
 }
 
 export function WorkbenchApp({
-  brandName = 'OpenVietFramework',
-  brandSubtitle = 'Universal Workbench',
-  overviewTitle = 'OpenVietFramework Workbench',
-  overviewSubtitle = 'Nền tảng ứng dụng điều khiển bằng metadata (Rust / Axum + Cedar + PostgreSQL RLS + React / Dockview). Mọi phân hệ, DocType, danh sách và biểu mẫu được nạp động từ máy chủ.',
+  brandName = "OpenVietFramework",
+  brandSubtitle = "Universal Workbench",
+  overviewTitle = "OpenVietFramework Workbench",
+  overviewSubtitle = "Nền tảng ứng dụng điều khiển bằng metadata (Rust / Axum + Cedar + PostgreSQL RLS + React / Dockview). Mọi phân hệ, DocType, danh sách và biểu mẫu được nạp động từ máy chủ.",
   apiBaseUrl,
   extensions = [],
   managedSession,
@@ -104,6 +128,8 @@ export function WorkbenchApp({
   onOpenAccount,
   entryMode,
   initialAppId,
+  initialDocType,
+  initialRecordId,
   active = true,
 }: WorkbenchAppProps) {
   installApiBaseUrlInterceptor(apiBaseUrl);
@@ -118,8 +144,10 @@ export function WorkbenchApp({
   const health = managedSession?.health ?? loadedHealth;
   const [loadedAuthConfig, setAuthConfig] = useState<AuthConfig | null>(null);
   const authConfig = managedSession?.config ?? loadedAuthConfig;
-  const [currentApiBase, setCurrentApiBase] = useState<string>(() => getApiBaseUrl());
-  const [bootError, setBootError] = useState('');
+  const [currentApiBase, setCurrentApiBase] = useState<string>(() =>
+    getApiBaseUrl(),
+  );
+  const [bootError, setBootError] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -130,34 +158,67 @@ export function WorkbenchApp({
     });
   }, []);
 
-  const [standaloneToken, setAuthToken] = useState<string>(() => readStoredToken());
+  const [standaloneToken, setAuthToken] = useState<string>(() =>
+    readStoredToken(),
+  );
   const authToken = managedSession ? managedSession.token : standaloneToken;
-  const [standalonePrincipal, setPrincipal] = useState<PrincipalInfo | null>(null);
-  const principal = managedSession ? managedSession.principal : standalonePrincipal;
+  const [standalonePrincipal, setPrincipal] = useState<PrincipalInfo | null>(
+    null,
+  );
+  const principal = managedSession
+    ? managedSession.principal
+    : standalonePrincipal;
   const [permissions, setPermissions] = useState<DocTypePermissionRule[]>([]);
-  const [authError, setAuthError] = useState('');
-  const layoutUserId = principal ? `${principal.tenant_id}:${principal.user_id}` : 'anonymous';
+  const [authError, setAuthError] = useState("");
+  const layoutUserId = principal
+    ? `${principal.tenant_id}:${principal.user_id}`
+    : "anonymous";
   const layoutUserIdRef = useRef<string>(layoutUserId);
   layoutUserIdRef.current = layoutUserId;
   const [realtimeConnected, setRealtimeConnected] = useState(false);
-  const [lastRealtimeEvent, setLastRealtimeEvent] = useState<RealtimeEvent | null>(null);
+  const [lastRealtimeEvent, setLastRealtimeEvent] =
+    useState<RealtimeEvent | null>(null);
 
-  const [activePanelId, setActivePanelId] = useState<string | null>('overview');
-  const [sidebarQuery, setSidebarQuery] = useState('');
+  const [activePanelId, setActivePanelId] = useState<string | null>("overview");
+  const [sidebarQuery, setSidebarQuery] = useState("");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sessionOpen, setSessionOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [preferences, setPreferences] = useState(() => ({ ...readPreferences(brandName), ...(entryMode ? { mode: entryMode } : {}) }));
+  const [preferences, setPreferences] = useState(() => ({
+    ...readPreferences(brandName),
+    ...(entryMode ? { mode: entryMode } : {}),
+  }));
   const openSession = useCallback(() => {
     if (isManaged && onOpenAccount) onOpenAccount();
     else setSessionOpen(true);
   }, [isManaged, onOpenAccount]);
-  const canUseStudio = Boolean(principal?.roles.includes('admin') || health?.documents_enabled === false);
-  const mode: WorkbenchMode = preferences.mode === 'studio' && canUseStudio ? 'studio' : 'business';
-  const setMode = useCallback((next: WorkbenchMode) => setPreferences((prev) => ({ ...prev, mode: next })), []);
-  const setTheme = useCallback((theme: WorkbenchTheme) => setPreferences((prev) => ({ ...prev, theme })), []);
-  const toggleSidebar = useCallback(() => setPreferences((prev) => ({ ...prev, sidebarCollapsed: !prev.sidebarCollapsed })), []);
-  const setSidebarWidth = useCallback((sidebarWidth: number) => setPreferences((prev) => ({ ...prev, sidebarWidth })), []);
+  const canUseStudio = Boolean(
+    principalHasRole(principal, "admin") || health?.documents_enabled === false,
+  );
+  const mode: WorkbenchMode =
+    preferences.mode === "studio" && canUseStudio ? "studio" : "business";
+  const setMode = useCallback(
+    (next: WorkbenchMode) =>
+      setPreferences((prev) => ({ ...prev, mode: next })),
+    [],
+  );
+  const setTheme = useCallback(
+    (theme: WorkbenchTheme) => setPreferences((prev) => ({ ...prev, theme })),
+    [],
+  );
+  const toggleSidebar = useCallback(
+    () =>
+      setPreferences((prev) => ({
+        ...prev,
+        sidebarCollapsed: !prev.sidebarCollapsed,
+      })),
+    [],
+  );
+  const setSidebarWidth = useCallback(
+    (sidebarWidth: number) =>
+      setPreferences((prev) => ({ ...prev, sidebarWidth })),
+    [],
+  );
   const closeMobile = useCallback(() => setMobileNavOpen(false), []);
 
   useEffect(() => {
@@ -171,26 +232,30 @@ export function WorkbenchApp({
   useEffect(() => {
     if (!active) return;
     const body = document.body;
-    const previous = body.getAttribute('arco-theme');
-    body.setAttribute('arco-theme', preferences.theme === 'dark' ? 'dark' : 'light');
+    const previous = body.getAttribute("arco-theme");
+    body.setAttribute(
+      "arco-theme",
+      preferences.theme === "dark" ? "dark" : "light",
+    );
     return () => {
-      if (previous === null) body.removeAttribute('arco-theme');
-      else body.setAttribute('arco-theme', previous);
+      if (previous === null) body.removeAttribute("arco-theme");
+      else body.setAttribute("arco-theme", previous);
     };
   }, [preferences.theme, active]);
 
   const knownComponents = useMemo(() => {
     const ids = new Set([
-      'overview',
-      'doctype',
-      'outbox',
-      'doctype-builder',
-      'permissions',
-      'reports',
-      'workflow-designer',
-      'notifications-jobs',
-      'plugins',
-      'platform-admin',
+      "overview",
+      "doctype",
+      "outbox",
+      "doctype-builder",
+      "permissions",
+      "reports",
+      "data-operations",
+      "workflow-designer",
+      "notifications-jobs",
+      "plugins",
+      "platform-admin",
     ]);
     for (const ext of extensions) {
       ids.add(ext.id);
@@ -200,17 +265,21 @@ export function WorkbenchApp({
 
   const panelComponents = useMemo(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const map: Record<string, React.FunctionComponent<IDockviewPanelProps<any>>> = {
+    const map: Record<
+      string,
+      React.FunctionComponent<IDockviewPanelProps<any>>
+    > = {
       overview: OverviewPanel,
       doctype: DocTypePanel,
       outbox: OutboxPanel,
-      'doctype-builder': DocTypeBuilderPanel,
+      "doctype-builder": DocTypeBuilderPanel,
       permissions: PermissionsPanel,
       reports: ReportBuilderPanel,
-      'workflow-designer': WorkflowDesignerPanel,
-      'notifications-jobs': NotificationsAndJobsPanel,
+      "data-operations": DataOperationsPanel,
+      "workflow-designer": WorkflowDesignerPanel,
+      "notifications-jobs": NotificationsAndJobsPanel,
       plugins: PluginManagerPanel,
-      'platform-admin': PlatformAdminPanel,
+      "platform-admin": PlatformAdminPanel,
     };
     for (const ext of extensions) {
       map[ext.id] = ext.component;
@@ -220,7 +289,7 @@ export function WorkbenchApp({
 
   const applyToken = useCallback((token: string) => {
     setAuthToken(token);
-    setAuthError('');
+    setAuthError("");
     try {
       if (token) {
         window.sessionStorage.setItem(SESSION_TOKEN_KEY, token);
@@ -233,11 +302,11 @@ export function WorkbenchApp({
   }, []);
 
   const clearToken = useCallback(() => {
-    applyToken('');
+    applyToken("");
     setPrincipal(null);
     setCustomDoctypes([]);
     setPermissions([]);
-    setAuthError('');
+    setAuthError("");
   }, [applyToken]);
 
   const refreshPermissions = useCallback(async () => {
@@ -246,7 +315,7 @@ export function WorkbenchApp({
       return;
     }
     try {
-      const res = await fetch('/api/permissions', {
+      const res = await fetch("/api/permissions", {
         headers: { Authorization: `Bearer ${authToken}` },
       });
       if (res.ok) {
@@ -266,7 +335,7 @@ export function WorkbenchApp({
       return;
     }
     try {
-      const res = await fetch('/api/custom-doctypes', {
+      const res = await fetch("/api/custom-doctypes", {
         headers: { Authorization: `Bearer ${authToken}` },
       });
       if (res.ok) {
@@ -286,7 +355,7 @@ export function WorkbenchApp({
       setPrincipal(null);
       setCustomDoctypes([]);
       setPermissions([]);
-      setAuthError('');
+      setAuthError("");
       return;
     }
     if (isManaged) {
@@ -295,20 +364,22 @@ export function WorkbenchApp({
       return;
     }
     const controller = new AbortController();
-    fetch('/api/auth/me', {
+    fetch("/api/auth/me", {
       signal: controller.signal,
       headers: { Authorization: `Bearer ${authToken}` },
     })
       .then(async (res) => {
         const body = await res.json();
         if (!res.ok) {
-          throw new Error(body.message || `Xác thực token thất bại (HTTP ${res.status})`);
+          throw new Error(
+            body.message || `Xác thực token thất bại (HTTP ${res.status})`,
+          );
         }
         return body as PrincipalInfo;
       })
       .then((info) => {
         setPrincipal(info);
-        setAuthError('');
+        setAuthError("");
         void refreshCustomDocTypes();
         void refreshPermissions();
       })
@@ -321,128 +392,153 @@ export function WorkbenchApp({
         }
       });
     return () => controller.abort();
-  }, [health?.documents_enabled, authToken, isManaged, refreshCustomDocTypes, refreshPermissions]);
+  }, [
+    health?.documents_enabled,
+    authToken,
+    isManaged,
+    refreshCustomDocTypes,
+    refreshPermissions,
+  ]);
 
-  // Authenticated tenant-scoped SSE realtime stream (Bearer token in header, never in URL)
   useEffect(() => {
     if (!health?.documents_enabled || !authToken || !principal) {
       setRealtimeConnected(false);
       return;
     }
     const controller = new AbortController();
-    let cancelled = false;
-
+    let stopped = false;
+    let retry = 0;
+    let timer: number | undefined;
     const connect = async () => {
       try {
-        const res = await fetch('/api/events', {
+        const res = await fetch("/api/events", {
           signal: controller.signal,
           headers: {
-            Authorization: `Bearer ${authToken}`,
-            Accept: 'text/event-stream',
+            Authorization: "Bearer " + authToken,
+            Accept: "text/event-stream",
           },
         });
-        if (!res.ok || !res.body) {
-          setRealtimeConnected(false);
+        if (res.status === 401 || res.status === 403) {
+          stopped = true;
           return;
         }
+        if (!res.ok || !res.body) throw new Error("Realtime unavailable");
         setRealtimeConnected(true);
+        retry = 0;
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
-        let buffer = '';
-        while (!cancelled) {
+        let buffer = "";
+        while (!stopped) {
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() ?? '';
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (line.startsWith('data:')) {
-              const jsonText = line.slice(5).trim();
-              if (jsonText) {
-                try {
-                  const ev = JSON.parse(jsonText) as RealtimeEvent;
-                  setLastRealtimeEvent(ev);
-                } catch {
-                  // Ignore non-JSON keep-alive frames
-                }
-              }
+          if (buffer.length > 1048576)
+            throw new Error("Realtime frame too large");
+          const frames = buffer.replace(/\r\n/g, "\n").split("\n\n");
+          buffer = frames.pop() ?? "";
+          for (const frame of frames) {
+            const data = frame
+              .split("\n")
+              .filter((line) => line.startsWith("data:"))
+              .map((line) => line.slice(5).trimStart())
+              .join("\n");
+            if (!data) continue;
+            try {
+              setLastRealtimeEvent(JSON.parse(data) as RealtimeEvent);
+            } catch {
+              /* Keepalive or unsupported event. */
             }
           }
         }
       } catch {
-        // Ignore abort/network drops
+        /* Reconnect transient network failures with a bounded delay. */
       } finally {
-        if (!cancelled) {
-          setRealtimeConnected(false);
+        if (!controller.signal.aborted) setRealtimeConnected(false);
+        if (!stopped && !controller.signal.aborted) {
+          const delay = Math.min(30000, 1000 * 2 ** Math.min(retry++, 5));
+          timer = window.setTimeout(() => void connect(), delay);
         }
       }
     };
-
     void connect();
     return () => {
-      cancelled = true;
+      stopped = true;
       controller.abort();
+      window.clearTimeout(timer);
       setRealtimeConnected(false);
     };
   }, [health?.documents_enabled, authToken, principal]);
 
-  const openPanel = useCallback((id: string, title: string, component: string) => {
-    const dock = dockRef.current;
-    if (!dock) return;
-    const existing = dock.getPanel(id);
-    if (existing) {
-      existing.api.setActive();
-    } else {
-      dock.addPanel({ id, title, component });
-    }
-    setActivePanelId(id);
-    setMobileNavOpen(false);
-  }, []);
+  const openPanel = useCallback(
+    (id: string, title: string, component: string) => {
+      const dock = dockRef.current;
+      if (!dock) return;
+      const existing = dock.getPanel(id);
+      if (existing) {
+        existing.api.setActive();
+      } else {
+        dock.addPanel({ id, title, component });
+      }
+      setActivePanelId(id);
+      setMobileNavOpen(false);
+    },
+    [],
+  );
+
+  const openDataOperationsPanel = useCallback(
+    () => openPanel("data-operations", "Tác vụ dữ liệu", "data-operations"),
+    [openPanel],
+  );
+  useEffect(() => {
+    window.addEventListener("ovf:open-data-operations", openDataOperationsPanel);
+    return () => window.removeEventListener("ovf:open-data-operations", openDataOperationsPanel);
+  }, [openDataOperationsPanel]);
 
   const openOverview = useCallback(
-    () => openPanel('overview', 'Tổng quan', 'overview'),
-    [openPanel]
+    () => openPanel("overview", "Tổng quan", "overview"),
+    [openPanel],
   );
 
   const openOutbox = useCallback(
-    () => openPanel('outbox', 'Outbox Events', 'outbox'),
-    [openPanel]
+    () => openPanel("outbox", "Outbox Events", "outbox"),
+    [openPanel],
   );
 
   const openDocTypeBuilder = useCallback(
-    () => openPanel('doctype-builder', 'DocType Builder', 'doctype-builder'),
-    [openPanel]
+    () => openPanel("doctype-builder", "DocType Builder", "doctype-builder"),
+    [openPanel],
   );
 
   const openPermissions = useCallback(
-    () => openPanel('permissions', 'Phân quyền RBAC', 'permissions'),
-    [openPanel]
+    () => openPanel("permissions", "Phân quyền RBAC", "permissions"),
+    [openPanel],
   );
 
   const openReports = useCallback(
-    () => openPanel('reports', 'Báo cáo & Dashboard', 'reports'),
-    [openPanel]
+    () => openPanel("reports", "Báo cáo & Dashboard", "reports"),
+    [openPanel],
   );
 
   const openWorkflowDesigner = useCallback(
-    () => openPanel('workflow-designer', 'Workflow Designer', 'workflow-designer'),
-    [openPanel]
+    () =>
+      openPanel("workflow-designer", "Workflow Designer", "workflow-designer"),
+    [openPanel],
   );
 
   const openNotificationsJobs = useCallback(
-    () => openPanel('notifications-jobs', 'Thông báo & Jobs', 'notifications-jobs'),
-    [openPanel]
+    () =>
+      openPanel("notifications-jobs", "Thông báo & Jobs", "notifications-jobs"),
+    [openPanel],
   );
 
   const openPlugins = useCallback(
-    () => openPanel('plugins', 'Plugin Manager', 'plugins'),
-    [openPanel]
+    () => openPanel("plugins", "Plugin Manager", "plugins"),
+    [openPanel],
   );
 
   const openPlatformAdmin = useCallback(
-    () => openPanel('platform-admin', 'Quản trị nền tảng', 'platform-admin'),
-    [openPanel]
+    () => openPanel("platform-admin", "Quản trị nền tảng", "platform-admin"),
+    [openPanel],
   );
 
   const openDocType = useCallback((doc: RegisteredDocType) => {
@@ -456,7 +552,7 @@ export function WorkbenchApp({
       dock.addPanel({
         id,
         title: doc.label,
-        component: 'doctype',
+        component: "doctype",
         params: { app: doc.app, name: doc.name },
       });
     }
@@ -470,11 +566,11 @@ export function WorkbenchApp({
     if (!dock) return;
     dock.clear();
     dock.addPanel({
-      id: 'overview',
-      title: 'Tổng quan',
-      component: 'overview',
+      id: "overview",
+      title: "Tổng quan",
+      component: "overview",
     });
-    setActivePanelId('overview');
+    setActivePanelId("overview");
     setMobileNavOpen(false);
   }, []);
 
@@ -482,19 +578,25 @@ export function WorkbenchApp({
   useEffect(() => {
     const controller = new AbortController();
     Promise.all([
-      fetch('/api/health', { signal: controller.signal }).then((r) => {
+      fetch("/api/health", { signal: controller.signal }).then((r) => {
         if (!r.ok) throw new Error(`API health lỗi (HTTP ${r.status})`);
         return r.json() as Promise<HealthInfo>;
       }),
-      fetch('/api/apps', { signal: controller.signal }).then((r) => {
-        if (!r.ok) throw new Error(`Không tải được danh sách ứng dụng (HTTP ${r.status})`);
+      fetch("/api/apps", { signal: controller.signal }).then((r) => {
+        if (!r.ok)
+          throw new Error(
+            `Không tải được danh sách ứng dụng (HTTP ${r.status})`,
+          );
         return r.json() as Promise<AppManifest[]>;
       }),
-      fetch('/api/doctypes', { signal: controller.signal }).then((r) => {
-        if (!r.ok) throw new Error(`Không tải được danh sách DocType (HTTP ${r.status})`);
+      fetch("/api/doctypes", { signal: controller.signal }).then((r) => {
+        if (!r.ok)
+          throw new Error(
+            `Không tải được danh sách DocType (HTTP ${r.status})`,
+          );
         return r.json() as Promise<RegisteredDocType[]>;
       }),
-      fetch('/api/auth/config', { signal: controller.signal })
+      fetch("/api/auth/config", { signal: controller.signal })
         .then((r) => (r.ok ? (r.json() as Promise<AuthConfig>) : null))
         .catch(() => null),
     ])
@@ -532,10 +634,10 @@ export function WorkbenchApp({
     return [
       ...baseApps,
       {
-        id: 'custom',
-        label: 'Custom DocTypes',
+        id: "custom",
+        label: "Custom DocTypes",
         version: 1,
-        description: 'Các DocType tùy chỉnh tạo động thuộc tenant hiện tại.',
+        description: "Các DocType tùy chỉnh tạo động thuộc tenant hiện tại.",
         dependencies: [],
         doctypes: customDoctypes,
       },
@@ -544,19 +646,42 @@ export function WorkbenchApp({
 
   const doctypes = useMemo<RegisteredDocType[]>(
     () => [...baseDoctypes, ...customDoctypes],
-    [baseDoctypes, customDoctypes]
+    [baseDoctypes, customDoctypes],
   );
 
-  const metadata = useMemo(() => new MetadataRegistry(apps, doctypes), [apps, doctypes]);
+  const metadata = useMemo(
+    () => new MetadataRegistry(apps, doctypes),
+    [apps, doctypes],
+  );
+  const openDocument = useCallback(
+    (app: string, name: string, recordId: string) => {
+      const doc = metadata.getDocType(app, name);
+      const dock = dockRef.current;
+      if (!doc || !dock) return;
+      const id = "record:" + app + ":" + name + ":" + recordId;
+      const existing = dock.getPanel(id);
+      if (existing) existing.api.setActive();
+      else
+        dock.addPanel({
+          id,
+          title: doc.label,
+          component: "doctype",
+          params: { app, name, recordId },
+        });
+      setActivePanelId(id);
+      setMobileNavOpen(false);
+    },
+    [metadata],
+  );
 
   const commands = useMemo(() => {
     const reg = new CommandRegistry();
     reg.register({
-      id: 'nav:overview',
-      title: 'Tổng quan Workbench',
-      subtitle: 'Trang chủ hệ thống và danh mục phân hệ',
-      group: 'Điều hướng',
-      keywords: ['overview', 'home', 'tong quan', 'dashboard'],
+      id: "nav:overview",
+      title: "Tổng quan Workbench",
+      subtitle: "Trang chủ hệ thống và danh mục phân hệ",
+      group: "Điều hướng",
+      keywords: ["overview", "home", "tong quan", "dashboard"],
       run: openOverview,
     });
     for (const doc of doctypes) {
@@ -565,14 +690,14 @@ export function WorkbenchApp({
       reg.register({
         id: panelIdForDocType(doc.app, doc.name),
         title: doc.label,
-        subtitle: `${doc.app}.${doc.name}${doc.description ? ` — ${doc.description}` : ''}`,
+        subtitle: `${doc.app}.${doc.name}${doc.description ? ` — ${doc.description}` : ""}`,
         group: appInfo?.label ?? doc.app,
         keywords: [
           doc.app,
           doc.name,
           doc.label,
-          appInfo?.label ?? '',
-          doc.is_submittable ? 'submittable' : 'standard',
+          appInfo?.label ?? "",
+          doc.is_submittable ? "submittable" : "standard",
         ],
         run: () => openDocType(doc),
       });
@@ -582,96 +707,153 @@ export function WorkbenchApp({
         id: `ext:${ext.id}`,
         title: ext.commandTitle ?? ext.title,
         subtitle: ext.commandSubtitle,
-        group: ext.commandGroup ?? 'Phân hệ chuyên sâu',
+        group: ext.commandGroup ?? "Phân hệ chuyên sâu",
         keywords: ext.keywords ?? [ext.id, ext.title],
         run: () => openPanel(ext.id, ext.title, ext.id),
       });
     }
     reg.register({
-      id: 'workbench:doctype-builder',
-      title: 'DocType Builder (Runtime Schema)',
-      subtitle: 'Tạo/Sửa DocType tùy chỉnh theo tenant (Admin) và import Frappe JSON',
-      group: 'Workbench',
-      keywords: ['builder', 'schema', 'doctype', 'custom', 'openapi', 'studio', 'frappe'],
+      id: "workbench:doctype-builder",
+      title: "DocType Builder (Runtime Schema)",
+      subtitle:
+        "Tạo/Sửa DocType tùy chỉnh theo tenant (Admin) và import Frappe JSON",
+      group: "Workbench",
+      keywords: [
+        "builder",
+        "schema",
+        "doctype",
+        "custom",
+        "openapi",
+        "studio",
+        "frappe",
+      ],
       run: openDocTypeBuilder,
     });
     reg.register({
-      id: 'workbench:permissions',
-      title: 'Phân quyền RBAC & Field-Level',
-      subtitle: 'Quản trị quyền theo DocType, ẩn trường và chỉ đọc theo vai trò',
-      group: 'Workbench',
-      keywords: ['rbac', 'permission', 'phan quyen', 'field', 'security', 'cedar'],
+      id: "workbench:permissions",
+      title: "Phân quyền RBAC & Field-Level",
+      subtitle:
+        "Quản trị quyền theo DocType, ẩn trường và chỉ đọc theo vai trò",
+      group: "Workbench",
+      keywords: [
+        "rbac",
+        "permission",
+        "phan quyen",
+        "field",
+        "security",
+        "cedar",
+      ],
       run: openPermissions,
     });
     reg.register({
-      id: 'workbench:reports',
-      title: 'Report & Dashboard Builder (SPEC 009)',
-      subtitle: 'Truy vấn động, nhóm/tổng hợp Decimal, biểu đồ và xuất CSV theo DocType',
-      group: 'Workbench',
-      keywords: ['report', 'dashboard', 'bao cao', 'csv', 'chart', 'analytics'],
+      id: "workbench:data-operations",
+      title: "Tác vụ dữ liệu lớn",
+      subtitle: "Nhập, xuất và báo cáo chạy nền; tiếp tục sau gián đoạn, xem tiến độ và lỗi từng dòng",
+      group: "Workbench",
+      keywords: ["import", "export", "background", "nhap", "xuat", "du lieu", "csv", "xlsx"],
+      run: openDataOperationsPanel,
+    });
+    reg.register({
+      id: "workbench:reports",
+      title: "Report & Dashboard Builder (SPEC 009)",
+      subtitle:
+        "Truy vấn động, nhóm/tổng hợp Decimal, biểu đồ và xuất CSV theo DocType",
+      group: "Workbench",
+      keywords: ["report", "dashboard", "bao cao", "csv", "chart", "analytics"],
       run: openReports,
     });
     reg.register({
-      id: 'workbench:workflow-designer',
-      title: 'Visual Workflow Designer (SPEC 008)',
-      subtitle: 'Thiết kế trực quan trạng thái, chuyển bước và vai trò phê duyệt',
-      group: 'Workbench',
-      keywords: ['workflow', 'designer', 'quy trinh', 'state', 'transition', 'approval'],
+      id: "workbench:workflow-designer",
+      title: "Visual Workflow Designer (SPEC 008)",
+      subtitle:
+        "Thiết kế trực quan trạng thái, chuyển bước và vai trò phê duyệt",
+      group: "Workbench",
+      keywords: [
+        "workflow",
+        "designer",
+        "quy trinh",
+        "state",
+        "transition",
+        "approval",
+      ],
       run: openWorkflowDesigner,
     });
     reg.register({
-      id: 'workbench:notifications-jobs',
-      title: 'Notification Center & Background Jobs',
-      subtitle: 'Xem thông báo cá nhân và quản lý hàng đợi tác vụ nền của tenant',
-      group: 'Workbench',
-      keywords: ['notification', 'thong bao', 'job', 'queue', 'worker', 'background'],
+      id: "workbench:notifications-jobs",
+      title: "Notification Center & Background Jobs",
+      subtitle:
+        "Xem thông báo cá nhân và quản lý hàng đợi tác vụ nền của tenant",
+      group: "Workbench",
+      keywords: [
+        "notification",
+        "thong bao",
+        "job",
+        "queue",
+        "worker",
+        "background",
+      ],
       run: openNotificationsJobs,
     });
     reg.register({
-      id: 'workbench:plugins',
-      title: 'Wasmtime Plugin Manager (SPEC 019)',
-      subtitle: 'Xem capability và chạy thử hook plugin WebAssembly trong sandbox',
-      group: 'Workbench',
-      keywords: ['plugin', 'wasm', 'wasmtime', 'sandbox', 'extension'],
+      id: "workbench:plugins",
+      title: "Wasmtime Plugin Manager (SPEC 019)",
+      subtitle:
+        "Xem capability và chạy thử hook plugin WebAssembly trong sandbox",
+      group: "Workbench",
+      keywords: ["plugin", "wasm", "wasmtime", "sandbox", "extension"],
       run: openPlugins,
     });
     reg.register({
-      id: 'workbench:platform-admin',
-      title: 'Quản trị nền tảng (Identity, Apps & Backup)',
-      subtitle: 'Quản lý người dùng & vai trò, cài đặt/nâng cấp ứng dụng và sao lưu/khôi phục SHA-256',
-      group: 'Workbench',
-      keywords: ['admin', 'user', 'identity', 'app', 'install', 'upgrade', 'backup', 'restore'],
+      id: "workbench:platform-admin",
+      title: "Quản trị nền tảng (Identity, Apps & Backup)",
+      subtitle:
+        "Quản lý người dùng & vai trò, cài đặt/nâng cấp ứng dụng và sao lưu/khôi phục SHA-256",
+      group: "Workbench",
+      keywords: [
+        "admin",
+        "user",
+        "identity",
+        "app",
+        "install",
+        "upgrade",
+        "backup",
+        "restore",
+      ],
       run: openPlatformAdmin,
     });
     reg.register({
-      id: 'workbench:outbox',
-      title: 'Outbox Events Inspector',
-      subtitle: 'Xem các sự kiện transactional outbox của tenant (yêu cầu admin)',
-      group: 'Workbench',
-      keywords: ['outbox', 'events', 'su kien', 'queue', 'audit'],
+      id: "workbench:outbox",
+      title: "Outbox Events Inspector",
+      subtitle:
+        "Xem các sự kiện transactional outbox của tenant (yêu cầu admin)",
+      group: "Workbench",
+      keywords: ["outbox", "events", "su kien", "queue", "audit"],
       run: openOutbox,
     });
     reg.register({
-      id: 'workbench:session',
-      title: isManaged ? 'Tài khoản của tôi' : 'Phiên xác thực (Bearer JWT)',
-      subtitle: isManaged ? 'Thông tin tài khoản và không gian làm việc' : 'Đăng nhập hoặc thay đổi token để dùng Document Engine',
-      group: 'Workbench',
-      keywords: ['auth', 'jwt', 'token', 'login', 'session', 'dang nhap'],
+      id: "workbench:session",
+      title: isManaged ? "Tài khoản của tôi" : "Phiên xác thực (Bearer JWT)",
+      subtitle: isManaged
+        ? "Thông tin tài khoản và không gian làm việc"
+        : "Đăng nhập hoặc thay đổi token để dùng Document Engine",
+      group: "Workbench",
+      keywords: ["auth", "jwt", "token", "login", "session", "dang nhap"],
       run: openSession,
     });
-    if (onOpenApps) reg.register({
-      id: 'application:apps',
-      title: 'Ứng dụng của tôi',
-      group: 'Điều hướng',
-      keywords: ['apps', 'launcher', 'home', 'ung dung'],
-      run: onOpenApps,
-    });
+    if (onOpenApps)
+      reg.register({
+        id: "application:apps",
+        title: "Ứng dụng của tôi",
+        group: "Điều hướng",
+        keywords: ["apps", "launcher", "home", "ung dung"],
+        run: onOpenApps,
+      });
     reg.register({
-      id: 'workbench:reset-layout',
-      title: 'Đặt lại bố cục Workbench',
-      subtitle: 'Xóa trạng thái tab đã lưu và quay về bố cục mặc định',
-      group: 'Workbench',
-      keywords: ['reset', 'layout', 'bo cuc', 'mac dinh'],
+      id: "workbench:reset-layout",
+      title: "Đặt lại bố cục Workbench",
+      subtitle: "Xóa trạng thái tab đã lưu và quay về bố cục mặc định",
+      group: "Workbench",
+      keywords: ["reset", "layout", "bo cuc", "mac dinh"],
       run: resetLayout,
     });
     return reg;
@@ -689,6 +871,7 @@ export function WorkbenchApp({
     openPlatformAdmin,
     openPlugins,
     openReports,
+    openDataOperationsPanel,
     openWorkflowDesigner,
     resetLayout,
     isManaged,
@@ -698,53 +881,61 @@ export function WorkbenchApp({
 
   // A retained, hidden Workbench must not intercept the public/account page keyboard.
   useEffect(() => {
-    if (!active) { setPaletteOpen(false); setSessionOpen(false); return; }
+    if (!active) {
+      setPaletteOpen(false);
+      setSessionOpen(false);
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((prev) => !prev);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [active]);
 
   // Keep page <title> synchronized with active tab
   useEffect(() => {
     if (!active) return;
-    if (!activePanelId || activePanelId === 'overview') {
+    if (!activePanelId || activePanelId === "overview") {
       document.title = `Tổng quan | ${brandName}`;
       return;
     }
-    if (activePanelId === 'outbox') {
+    if (activePanelId === "outbox") {
       document.title = `Outbox Events | ${brandName}`;
       return;
     }
-    if (activePanelId === 'doctype-builder') {
+    if (activePanelId === "doctype-builder") {
       document.title = `DocType Builder | ${brandName}`;
       return;
     }
-    if (activePanelId === 'permissions') {
+    if (activePanelId === "permissions") {
       document.title = `Phân quyền RBAC | ${brandName}`;
       return;
     }
-    if (activePanelId === 'reports') {
+    if (activePanelId === "data-operations") {
+      document.title = "Tác vụ dữ liệu | " + brandName;
+      return;
+    }
+    if (activePanelId === "reports") {
       document.title = `Báo cáo & Dashboard | ${brandName}`;
       return;
     }
-    if (activePanelId === 'workflow-designer') {
+    if (activePanelId === "workflow-designer") {
       document.title = `Workflow Designer | ${brandName}`;
       return;
     }
-    if (activePanelId === 'notifications-jobs') {
+    if (activePanelId === "notifications-jobs") {
       document.title = `Thông báo & Jobs | ${brandName}`;
       return;
     }
-    if (activePanelId === 'plugins') {
+    if (activePanelId === "plugins") {
       document.title = `Plugin Manager | ${brandName}`;
       return;
     }
-    if (activePanelId === 'platform-admin') {
+    if (activePanelId === "platform-admin") {
       document.title = `Quản trị nền tảng | ${brandName}`;
       return;
     }
@@ -753,8 +944,8 @@ export function WorkbenchApp({
       document.title = `${ext.title} | ${brandName}`;
       return;
     }
-    const parts = activePanelId.split(':');
-    if (parts[0] === 'doctype' && parts.length === 3) {
+    const parts = activePanelId.split(":");
+    if (parts[0] === "doctype" && parts.length === 3) {
       const found = metadata.getDocType(parts[1], parts[2]);
       document.title = `${found?.label ?? parts[2]} | ${brandName}`;
     }
@@ -778,7 +969,11 @@ export function WorkbenchApp({
       setDockReady(true);
 
       let restored = false;
-      const saved = loadPersistedLayout(WORKSPACE_ID, layoutUserIdRef.current, knownComponents);
+      const saved = loadPersistedLayout(
+        WORKSPACE_ID,
+        layoutUserIdRef.current,
+        knownComponents,
+      );
       if (saved) {
         try {
           dock.fromJSON(saved);
@@ -791,20 +986,24 @@ export function WorkbenchApp({
 
       if (!restored) {
         dock.addPanel({
-          id: 'overview',
-          title: 'Tổng quan',
-          component: 'overview',
+          id: "overview",
+          title: "Tổng quan",
+          component: "overview",
         });
       }
 
-      setActivePanelId(dock.activePanel?.id ?? 'overview');
+      setActivePanelId(dock.activePanel?.id ?? "overview");
 
       let timer: number | undefined;
       const layoutDisposable = dock.onDidLayoutChange(() => {
         window.clearTimeout(timer);
         timer = window.setTimeout(() => {
           if (dock.panels.length > 0) {
-            savePersistedLayout(WORKSPACE_ID, layoutUserIdRef.current, dock.toJSON());
+            savePersistedLayout(
+              WORKSPACE_ID,
+              layoutUserIdRef.current,
+              dock.toJSON(),
+            );
           }
         }, 150);
       });
@@ -819,20 +1018,37 @@ export function WorkbenchApp({
         { dispose: () => window.clearTimeout(timer) },
       ];
     },
-    [knownComponents]
+    [knownComponents],
   );
 
-  const entryAppRef = useRef<string | undefined>(undefined);
+  const entrySelectionRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!initialAppId) { entryAppRef.current = undefined; return; }
-    if (!active || !dockReady || loading || entryAppRef.current === initialAppId) return;
+    if (!initialAppId) {
+      entrySelectionRef.current = undefined;
+      return;
+    }
+    const selection = JSON.stringify([initialAppId, initialDocType, initialRecordId]);
+    if (
+      !active ||
+      !dockReady ||
+      loading ||
+      entrySelectionRef.current === selection
+    )
+      return;
     const app = apps.find((item) => item.id === initialAppId);
     if (!app) return;
-    entryAppRef.current = initialAppId;
+    const target = initialDocType
+      ? metadata.getDocType(app.id, initialDocType)
+      : metadata.getDocTypesByApp(app.id).find((doc) => !doc.is_child);
+    if (initialDocType && (!target || target.is_child)) return;
+    entrySelectionRef.current = selection;
     setSidebarQuery(app.label);
-    const first = metadata.getDocTypesByApp(app.id).find((doc) => !doc.is_child);
-    if (first) openDocType(first);
-  }, [active, initialAppId, dockReady, loading, apps, metadata, openDocType]);
+    if (initialDocType && initialRecordId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(initialRecordId)) {
+      openDocument(app.id, initialDocType, initialRecordId);
+      return;
+    }
+    if (target) openDocType(target);
+  }, [active, initialAppId, initialDocType, initialRecordId, dockReady, loading, apps, metadata, openDocType, openDocument]);
 
   const filteredApps = useMemo(() => {
     const needle = normalizeSearchText(sidebarQuery);
@@ -843,7 +1059,9 @@ export function WorkbenchApp({
           .filter((doc) => !doc.is_child)
           .filter((doc) => {
             if (!needle) return true;
-            const hay = normalizeSearchText(`${app.label} ${app.id} ${doc.label} ${doc.name}`);
+            const hay = normalizeSearchText(
+              `${app.label} ${app.id} ${doc.label} ${doc.name}`,
+            );
             return hay.includes(needle);
           });
         return { app, docs };
@@ -863,9 +1081,10 @@ export function WorkbenchApp({
       permissions,
       overviewTitle,
       overviewSubtitle,
-      studioMode: mode === 'studio',
+      studioMode: mode === "studio",
       realtimeConnected,
       lastRealtimeEvent,
+      openDocument,
       openPalette: () => setPaletteOpen(true),
       openSessionDialog: openSession,
       refreshCustomDocTypes,
@@ -887,13 +1106,18 @@ export function WorkbenchApp({
       lastRealtimeEvent,
       refreshCustomDocTypes,
       refreshPermissions,
+      openDocument,
       openSession,
-    ]
+    ],
   );
 
   return (
     <WorkbenchContext.Provider value={contextValue}>
-      <div className="shell ovf-workbench" data-theme={preferences.theme} data-mode={mode}>
+      <div
+        className="shell ovf-workbench"
+        data-theme={preferences.theme}
+        data-mode={mode}
+      >
         <a href="#workbench-main" className="skip-link visually-hidden">
           Chuyển tới không gian làm việc
         </a>
@@ -906,12 +1130,18 @@ export function WorkbenchApp({
           onThemeChange={setTheme}
           mobileNavOpen={mobileNavOpen}
           onToggleMobile={() => setMobileNavOpen((prev) => !prev)}
-          sessionLabel={principal ? principal.user_id + ' (' + principal.roles[0] + ')' : health?.documents_enabled ? 'Đăng nhập' : 'Phiên làm việc'}
+          sessionLabel={
+            principal
+              ? principal.user_id + " (" + principal.roles[0] + ")"
+              : health?.documents_enabled
+                ? "Đăng nhập"
+                : "Phiên làm việc"
+          }
           authenticated={Boolean(principal)}
           onSession={openSession}
           onOpenApps={onOpenApps}
           onPalette={() => setPaletteOpen(true)}
-          onReset={() => commands.execute('workbench:reset-layout')}
+          onReset={() => commands.execute("workbench:reset-layout")}
         />
 
         <div className="body">
@@ -936,11 +1166,18 @@ export function WorkbenchApp({
           <main id="workbench-main" className="workspace" tabIndex={-1}>
             <DockviewReact
               className="ovf-dockview"
-              theme={preferences.theme === 'dark' ? themeDark : themeLight}
+              theme={preferences.theme === "dark" ? themeDark : themeLight}
               components={panelComponents}
               defaultTabComponent={WorkbenchTab}
               keyboardNavigation
-              getTabContextMenuItems={() => ['maximize', 'separator', 'close', 'closeOthers', 'closeRight', 'closeAll']}
+              getTabContextMenuItems={() => [
+                "maximize",
+                "separator",
+                "close",
+                "closeOthers",
+                "closeRight",
+                "closeAll",
+              ]}
               onReady={handleDockReady}
             />
           </main>
@@ -948,14 +1185,32 @@ export function WorkbenchApp({
 
         <footer className="statusbar">
           <span className="wb-status-main">
-            <span className={'wb-status-dot' + (health?.status === 'ok' ? ' is-online' : '')} aria-hidden="true" />
-            {bootError ? 'Mất kết nối' : loading ? 'Đang kết nối' : health?.status === 'ok' ? 'Đã kết nối' : 'Chưa sẵn sàng'}
+            <span
+              className={
+                "wb-status-dot" + (health?.status === "ok" ? " is-online" : "")
+              }
+              aria-hidden="true"
+            />
+            {bootError
+              ? "Mất kết nối"
+              : loading
+                ? "Đang kết nối"
+                : health?.status === "ok"
+                  ? "Đã kết nối"
+                  : "Chưa sẵn sàng"}
             <span className="wb-status-separator" />
-            {apps.length} ứng dụng · {doctypes.filter((doc) => !doc.is_child).length} danh mục
+            {apps.length} ứng dụng ·{" "}
+            {doctypes.filter((doc) => !doc.is_child).length} danh mục
           </span>
           <span className="wb-status-detail">
-            {mode === 'studio' && health ? 'Engine: ' + health.storage_backend + ' · ' : ''}
-            {realtimeConnected ? 'Đồng bộ trực tiếp' : principal ? 'Đã đăng nhập' : 'Chưa đăng nhập'}
+            {mode === "studio" && health
+              ? "Engine: " + health.storage_backend + " · "
+              : ""}
+            {realtimeConnected
+              ? "Đồng bộ trực tiếp"
+              : principal
+                ? "Đã đăng nhập"
+                : "Chưa đăng nhập"}
           </span>
         </footer>
 
@@ -963,32 +1218,36 @@ export function WorkbenchApp({
           open={paletteOpen}
           onClose={() => setPaletteOpen(false)}
           commands={commands}
-          studioMode={mode === 'studio'}
+          studioMode={mode === "studio"}
         />
 
-        {!isManaged && <SessionDialog
-          open={sessionOpen}
-          onClose={() => setSessionOpen(false)}
-          documentsEnabled={Boolean(health?.documents_enabled)}
-          storageBackend={health?.storage_backend ?? 'disabled'}
-          authConfig={authConfig}
-          apiBaseUrl={currentApiBase}
-          currentToken={authToken}
-          principal={principal}
-          authError={authError}
-          onApplyToken={applyToken}
-          onClearToken={clearToken}
-          onStartOidcLogin={() => {
-            if (!authConfig) return;
-            void startOidcPkceLogin(authConfig).catch((err) => setAuthError(String(err)));
-          }}
-          onChangeApiBaseUrl={(nextUrl) => {
-            const normalized = setApiBaseUrl(nextUrl);
-            setCurrentApiBase(normalized);
-            setBootError('');
-            setLoading(true);
-          }}
-        />}
+        {!isManaged && (
+          <SessionDialog
+            open={sessionOpen}
+            onClose={() => setSessionOpen(false)}
+            documentsEnabled={Boolean(health?.documents_enabled)}
+            storageBackend={health?.storage_backend ?? "disabled"}
+            authConfig={authConfig}
+            apiBaseUrl={currentApiBase}
+            currentToken={authToken}
+            principal={principal}
+            authError={authError}
+            onApplyToken={applyToken}
+            onClearToken={clearToken}
+            onStartOidcLogin={() => {
+              if (!authConfig) return;
+              void startOidcPkceLogin(authConfig).catch((err) =>
+                setAuthError(String(err)),
+              );
+            }}
+            onChangeApiBaseUrl={(nextUrl) => {
+              const normalized = setApiBaseUrl(nextUrl);
+              setCurrentApiBase(normalized);
+              setBootError("");
+              setLoading(true);
+            }}
+          />
+        )}
       </div>
     </WorkbenchContext.Provider>
   );

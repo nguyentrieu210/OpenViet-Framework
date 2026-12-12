@@ -35,7 +35,9 @@ fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 100
         && value.as_bytes()[0].is_ascii_alphabetic()
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 impl AppRegistry {
@@ -68,10 +70,7 @@ impl AppRegistry {
                 return Err(format!("invalid or duplicate DocType: {}", doc.name));
             }
             if doc.is_child && doc.is_submittable {
-                return Err(format!(
-                    "child DocType cannot be submittable: {}",
-                    doc.name
-                ));
+                return Err(format!("child DocType cannot be submittable: {}", doc.name));
             }
             if doc.is_child && doc.naming_series.is_some() {
                 return Err(format!(
@@ -80,7 +79,10 @@ impl AppRegistry {
                 ));
             }
             if doc.is_child && doc.workflow.is_some() {
-                return Err(format!("child DocType cannot declare workflow: {}", doc.name));
+                return Err(format!(
+                    "child DocType cannot declare workflow: {}",
+                    doc.name
+                ));
             }
             if let Some(series) = &doc.naming_series {
                 parse_naming_series(series)
@@ -89,6 +91,13 @@ impl AppRegistry {
             if let Some(wf) = &doc.workflow {
                 wf.validate(doc.is_submittable)
                     .map_err(|e| format!("DocType {} workflow: {e}", doc.name))?;
+                for transition in &wf.transitions {
+                    crate::validate_conditions(&transition.conditions, &doc.fields)
+                        .map_err(|e| format!("workflow {}: {e}", transition.action))?;
+                }
+                for routing in &wf.routing_rules {
+                    crate::validate_conditions(&routing.conditions, &doc.fields)?;
+                }
             }
         }
 
@@ -96,6 +105,13 @@ impl AppRegistry {
         for doc in &app.doctypes {
             let mut fields = BTreeMap::new();
             for field in &doc.fields {
+                for conditions in [
+                    &field.visible_when,
+                    &field.required_when,
+                    &field.read_only_when,
+                ] {
+                    crate::validate_conditions(conditions, &doc.fields)?;
+                }
                 if !identifier(&field.name)
                     || field.label.trim().is_empty()
                     || fields.insert(field.name.as_str(), field).is_some()
@@ -241,16 +257,17 @@ impl AppRegistry {
 
                 if let Some(default_val) = &field.default {
                     if field.field_type == FieldType::Table {
-                        return Err(format!("table field cannot declare default: {}", field.name));
+                        return Err(format!(
+                            "table field cannot declare default: {}",
+                            field.name
+                        ));
                     }
                     if matches!(default_val, Value::Null) {
                         return Err(format!("null default on field: {}", field.name));
                     }
-                    field
-                        .validate_value(default_val)
-                        .map_err(|e| {
-                            format!("invalid default on field {}: {}", field.name, e.message)
-                        })?;
+                    field.validate_value(default_val).map_err(|e| {
+                        format!("invalid default on field {}: {}", field.name, e.message)
+                    })?;
                 }
             }
 
@@ -406,11 +423,7 @@ impl AppRegistry {
     }
 
     pub fn doctype_ref(&self, app: &str, name: &str) -> Option<&DocType> {
-        self.apps
-            .get(app)?
-            .doctypes
-            .iter()
-            .find(|d| d.name == name)
+        self.apps.get(app)?.doctypes.iter().find(|d| d.name == name)
     }
 
     pub fn doctype(&self, app: &str, name: &str) -> Option<RegisteredDocType> {
@@ -659,7 +672,11 @@ mod tests {
         assert!(overlaid.doctype(CUSTOM_APP_ID, "SupportTicket").is_some());
         assert!(base.doctype(CUSTOM_APP_ID, "SupportTicket").is_none());
         assert!(overlaid
-            .validate_document(CUSTOM_APP_ID, "SupportTicket", &json!({"subject": "Login issue"}))
+            .validate_document(
+                CUSTOM_APP_ID,
+                "SupportTicket",
+                &json!({"subject": "Login issue"})
+            )
             .is_ok());
 
         let broken_link: DocType = serde_json::from_value(json!({

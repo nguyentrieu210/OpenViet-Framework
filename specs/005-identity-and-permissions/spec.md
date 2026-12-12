@@ -15,7 +15,7 @@ OpenVietFramework separates identity verification from business authorization. A
 - Missing, malformed, expired, not-yet-valid, or invalid tokens return `401 Unauthorized`.
 - OIDC business membership may be represented by a root `tenant_id` or Rauthy's administrator-managed `custom.tenant_id`. Both must be valid UUIDs; when both exist, they must identify the same tenant. An invalid or conflicting value is unauthorized.
 - OIDC role mapping accepts only `viewer`, `editor`, `approver`, and `admin`. Unrelated provider roles never grant capabilities; in particular `rauthy_admin` does not imply framework `admin`. Nonempty explicit `roles` take precedence over `groups`, including when all explicit roles are unrelated. Development HS256 claims remain strict.
-- A cryptographically verified OIDC identity with valid issuer, audience, lifetime and subject but without a tenant or recognized role receives `403` with stable code `identity_access_pending`. It does not produce a `Principal` or gain access to documents. Invalid signatures, identity claims and ID tokens must not be reported as pending membership.
+- A cryptographically verified OIDC identity without a tenant receives `403` with stable code `identity_access_pending`. With a verified tenant but no built-in capabilities, the verifier may construct an internal zero-capability candidate; the API must immediately resolve it against the authoritative tenant directory before any endpoint executes. An unprovisioned candidate receives `identity_access_pending`. Invalid signatures, identity claims and ID tokens are unauthorized, never pending membership.
 - API credentials are access tokens. A Rauthy payload `typ=Id` is rejected; an ID token may be retained by the browser only for provider logout, never sent as an API bearer token.
 
 ## Browser identity experience
@@ -50,3 +50,55 @@ OpenVietFramework separates identity verification from business authorization. A
 
 - No secrets or demo signing keys are stored in source control.
 - When `OVF_AUTH_SECRET` or storage is not configured, persistent document routes fail closed (`503 Service Unavailable`) while metadata inspection and stateless validation remain available in development mode.
+
+
+## Authoritative directory and business roles
+
+- Authentication resolves the verified subject against its tenant directory on every request. An existing directory row overrides token capabilities; suspension, account type and role/profile changes apply to already-issued JWTs on the next request. Removing access retains a suspended row so that an old token cannot fall back to its original grants.
+- When no directory row exists, only built-in capabilities already asserted by the configured trusted identity provider are accepted for bootstrap. Unrecognized role names never become capabilities.
+- Tenant administrators manage versioned business role profiles with identifier, label, enabled status and an explicit set of built-in capability roles. Business role names participate in document/workflow rules; Cedar receives only their server-expanded capabilities. Profile writes use optimistic revisions and append immutable security history.
+- Directory changes append security history in the same transaction. A current administrator cannot suspend, remove or demote their own administrator membership through the directory API.
+- A directory member is either `system` or `website`. Website members cannot obtain Workbench access or administrator capabilities, require explicit document permission grants, and are restricted to their own records. Identity registration does not create a system membership.
+
+## Row scope and capability composition
+
+- A permission rule may set `owner_only`; ownership is the server-stamped `created_by`. Every record access, workflow, attachment and audit path must enforce row scope. Lists, lookup and report stores filter authorized rows before counts, aggregation, ordering or pagination.
+- Only rules granting the requested action contribute field permissions. A role denied read must not unhide another role's fields, and a role denied update must not relax another role's write restrictions.
+- When a principal has both owner-only and unrestricted grants, field projection and writable fields use conservative restrictions across those scopes, preventing an owner-only role from revealing fields on unowned records.
+- Write responses obey read projection. If an actor may create/update but may not read, a successful mutation returns empty document data instead of leaking fields or throwing an authorization error after commit.
+
+
+## Explicit read sharing and user data scopes
+
+- Administrators may create a versioned, revocable read-only share for a specific document and active tenant member with an existing explicit DocType read grant. Shares may expire. A share relaxes only `created_by` ownership for Read/List/Audit; ordinary Cedar, field masking, data scopes and all mutation checks remain in effect.
+- Per-user data scopes reference current metadata Link fields and a nonempty set of at most 100 allowed stored string values. Multiple field scopes are combined with AND, including for an administrator who has an assigned scope. Missing or non-string stored values deny access; schema defaults do not fill access-control fields implicitly.
+- The server loads and validates current scopes and shares on every authenticated request. Unknown/deleted/non-Link scoped fields and malformed persisted definitions fail closed.
+- Scope predicates apply before list counts, pagination, lookup and report aggregation; read/audit/attachments/workflow enforce them on records, and create/update enforce them on the final normalized document data. Sharing never bypasses a data scope.
+- Definitions and revocations use optimistic revisions and append immutable security history. Disabled definitions remain auditable; authorization never trusts caller-supplied share IDs or scope values.
+
+## Realtime subscriptions
+
+- `GET /api/events` authenticates the bearer at connection time and binds the stream to the verified tenant and subject. For each candidate event in that tenant, the server re-resolves the same credential against current identity authority and authorizes the exact document with the ordinary Read path.
+- A record outside current app, DocType, ownership, share or user data-scope access is skipped. Authorization failures and missing records emit no event metadata. Authorized events are change hints with no document fields. Clients fetch record data through the usual Read endpoint.
+- A failed session check or a change in resolved tenant or subject closes the stream. An idle stream rechecks at 15-second intervals. Reconnection uses the ordinary API authentication contract.
+
+## Read permission diagnosis
+
+- `POST /api/admin/permissions/read-diagnosis` accepts one `app`, `doctype`, `document_id` and directory `user_id`. The verified caller supplies the tenant, must have tenant administrator authority, and must be able to Read the requested document under their own row scopes.
+- The target is resolved against current organization membership, the directory, role profiles, scopes and shares with no token-claim fallback. A user absent from the caller's tenant directory receives the same response regardless of membership elsewhere. The result reflects the ordinary Read decision for the given record and identifies the first blocking stage. An allowed result concerns business authorization for an active identity and grants no session or permission.
+- A completed diagnosis appends a tenant security audit entry before returning `allowed`, `reason` and `audit_id`. Audit entries carry the caller, target user, document coordinates, time and decision. Credentials, document fields, and raw scope values are excluded.
+
+
+## Organization authority and identity-only onboarding
+
+- `VerifiedIdentity` is a server-created result of the same RS256 issuer/audience/signature/time checks. It is never deserialized from an HTTP request. An identity without tenant grants may use setup/list/invitation endpoints while tenant data APIs still require a resolved Principal.
+- The issuer and subject pair defines a stable identity digest. Existing trusted tenant claims can adopt their legacy directory user ID once; a different issuer cannot take over the same subject. Fresh members use a stable internal identity-derived user ID.
+- Organization creation always generates a new tenant server-side and atomically records its owner, directory, display profile and identity-scoped idempotency ledger. The request cannot choose a tenant, roles or owner ID. Concurrent identical requests return the same tenant; changed payloads with the same key conflict.
+- Invitations require the same issuer and an exact subject and/or a provider-verified email, carry explicit validated roles/type and expiry, persist only a credential hash, and are single-use. Concurrent acceptance is idempotent for the accepted identity. A second invitation does not overwrite an existing membership's roles. Suspended/revoked members need explicit administrator reactivation.
+- Switching issues a random opaque bearer whose stored authority is a membership reference, not client role claims. Its expiry is no later than the source OIDC expiry and at most one hour. Every request resolves current membership, directory, profiles, scopes and shares. A missing directory for a managed membership denies access, including worker re-resolution.
+- Membership/directory mutations serialize at the tenant boundary and recheck managed administrator authority. Revocation invalidates sessions and suspends directory access. Administrators cannot revoke or demote themselves.
+- Organization security tables use FORCE RLS with server-derived verified identity, tenant or credential-hash contexts. They are excluded from tenant logical recovery; business restore cannot revive identity grants or session credentials.
+- An optional same-origin HTTPS userinfo lookup enriches identity-only/profile operations. It follows no redirects, has a five-second timeout and 64 KiB cap, checks exact sub and strict boolean email_verified, and never accepts an ID token or browser email as business authority. Development loopback is explicit.
+- The optional Google entry uses only a configured Rauthy upstream ID via idp_hint in the existing S256 PKCE flow. Real upstream OAuth secrets and IdP email delivery remain provider configuration, never frontend capabilities inferred from a route's existence.
+
+The complete API/storage/recovery contract is maintained in [organizations.md](../../docs/organizations.md).

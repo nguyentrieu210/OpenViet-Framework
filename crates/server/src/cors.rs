@@ -79,11 +79,7 @@ fn attach_cors_headers(headers: &mut axum::http::HeaderMap, origin: &HeaderValue
     );
 }
 
-pub async fn cors_middleware(
-    State(cors): State<CorsConfig>,
-    req: Request,
-    next: Next,
-) -> Response {
+pub async fn cors_middleware(State(cors): State<CorsConfig>, req: Request, next: Next) -> Response {
     let origin_header = req.headers().get(header::ORIGIN).cloned();
     let allowed_origin = origin_header
         .as_ref()

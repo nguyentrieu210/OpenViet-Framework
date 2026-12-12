@@ -1,11 +1,37 @@
+mod access;
+mod activity;
 mod admin;
+mod archives;
+mod attachment_references;
 mod attachments;
+mod backup;
+mod data_operation_execution;
+mod data_operation_xlsx;
+mod data_operations;
+mod data_scheduled_report;
+mod document_derivation;
 mod documents;
+mod ecosystem;
+pub mod form_layout;
+mod job_authority;
+mod mail_delivery;
+mod organizations;
+mod schedules;
+mod security;
+pub use document_derivation::DeriveDocumentInput;
+mod data_transfer;
+mod global_search;
+pub use data_transfer::{ImportError, ImportInput, ImportResult, ImportRowResult};
+pub use global_search::{GlobalSearchInput, GlobalSearchItem, GlobalSearchResult};
+mod experience;
+mod marketplace;
 mod outbox;
 mod permissions;
 mod platform;
+mod report_execution;
 mod reports;
 mod schema;
+mod website;
 mod workflow;
 
 use crate::authz::CedarAuthorizer;
@@ -22,14 +48,21 @@ use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
 
 pub struct DocumentService {
+    pub marketplace: Arc<crate::marketplace::MarketplaceCatalog>,
+    pub billing: Option<Arc<crate::billing::StripeBilling>>,
+    data_limits: crate::data_operations::DataOperationLimits,
+    data_worker_lock: tokio::sync::Mutex<()>,
+    pub(crate) validation_hooks: Option<Arc<dyn crate::hooks::DocumentValidationHooks>>,
     registry: Arc<AppRegistry>,
     authorizer: Arc<CedarAuthorizer>,
     store: Arc<dyn DocumentStore>,
     blobs: Arc<dyn BlobStore>,
     webhook_sender: Arc<dyn WebhookSender>,
+    mail_sender: Arc<dyn crate::mail::MailSender>,
     events_tx: broadcast::Sender<RealtimeEvent>,
     active_tenants: RwLock<BTreeSet<Uuid>>,
     outbox_retry_delay_secs: i32,
+    archive_jobs_lock: tokio::sync::Mutex<()>,
 }
 
 impl DocumentService {
@@ -44,19 +77,41 @@ impl DocumentService {
         };
         let (events_tx, _) = broadcast::channel(256);
         Self {
+            marketplace: Arc::new(crate::marketplace::MarketplaceCatalog::default()),
+            billing: None,
+            data_limits: crate::data_operations::DataOperationLimits::default(),
+            data_worker_lock: tokio::sync::Mutex::new(()),
+            validation_hooks: None,
             registry,
             authorizer,
             store,
             blobs: Arc::new(MemoryBlobStore::new()),
             webhook_sender: sender,
+            mail_sender: Arc::new(crate::mail::DisabledMailSender),
             events_tx,
             active_tenants: RwLock::new(BTreeSet::new()),
             outbox_retry_delay_secs: 15,
+            archive_jobs_lock: tokio::sync::Mutex::new(()),
         }
+    }
+
+    pub fn with_data_operation_limits(
+        mut self,
+        limits: crate::data_operations::DataOperationLimits,
+    ) -> Self {
+        self.data_limits = limits;
+        self
     }
 
     pub fn with_outbox_retry_delay_secs(mut self, secs: i32) -> Self {
         self.outbox_retry_delay_secs = secs.max(0);
+        self
+    }
+    pub fn with_validation_hooks(
+        mut self,
+        hooks: Arc<dyn crate::hooks::DocumentValidationHooks>,
+    ) -> Self {
+        self.validation_hooks = Some(hooks);
         self
     }
 
@@ -98,6 +153,21 @@ impl DocumentService {
         });
     }
 
+    pub fn with_mail_sender(mut self, sender: Arc<dyn crate::mail::MailSender>) -> Self {
+        self.mail_sender = sender;
+        self
+    }
+
+    pub fn with_marketplace(
+        mut self,
+        catalog: Arc<crate::marketplace::MarketplaceCatalog>,
+        billing: Option<Arc<crate::billing::StripeBilling>>,
+    ) -> Self {
+        self.marketplace = catalog;
+        self.billing = billing;
+        self
+    }
+
     pub fn with_blobs(mut self, blobs: Arc<dyn BlobStore>) -> Self {
         self.blobs = blobs;
         self
@@ -108,12 +178,35 @@ impl DocumentService {
         self
     }
 
+    /// Registry apps without a tenant override remain available for backwards compatibility.
+    /// An explicit disabled entry is authoritative for every document operation.
+    pub async fn application_is_enabled(&self, tenant_id: Uuid, app: &str) -> Result<bool> {
+        let installed = self.store.list_installed_apps(tenant_id).await?;
+        let entry = installed.iter().find(|entry| entry.app_id == app);
+        if let Some(package) = self.marketplace.current(app) {
+            use crate::marketplace::MarketplaceDependencyState::Ready;
+            if marketplace::signed_release_state(entry, package, true) != Ready {
+                return Ok(false);
+            }
+            if package.payload.requires_subscription
+                && !self.package_entitlement_active(tenant_id, app).await?
+            {
+                return Ok(false);
+            }
+            return Ok(true);
+        }
+        Ok(entry.is_none_or(|entry| entry.enabled))
+    }
+
     pub(super) async fn resolve_standalone_doctype(
         &self,
         tenant_id: Uuid,
         app: &str,
         doctype: &str,
     ) -> Result<(Option<AppRegistry>, RegisteredDocType)> {
+        if !self.application_is_enabled(tenant_id, app).await? {
+            return Err(EngineError::Denied);
+        }
         let (custom_registry, registered) = if app == CUSTOM_APP_ID {
             let custom_docs = self.store.list_custom_doctypes(tenant_id).await?;
             let reg = self
@@ -128,13 +221,12 @@ impl DocumentService {
                 })?;
             (Some(reg), found)
         } else {
-            let found = self
-                .registry
-                .doctype(app, doctype)
-                .ok_or_else(|| EngineError::DocTypeNotFound {
+            let found = self.registry.doctype(app, doctype).ok_or_else(|| {
+                EngineError::DocTypeNotFound {
                     app: app.into(),
                     doctype: doctype.into(),
-                })?;
+                }
+            })?;
             (None, found)
         };
         if registered.metadata.is_child {
@@ -146,7 +238,10 @@ impl DocumentService {
         Ok((custom_registry, registered))
     }
 
-    pub(super) fn active_registry<'a>(&'a self, custom: &'a Option<AppRegistry>) -> &'a AppRegistry {
+    pub(super) fn active_registry<'a>(
+        &'a self,
+        custom: &'a Option<AppRegistry>,
+    ) -> &'a AppRegistry {
         custom.as_ref().unwrap_or(&self.registry)
     }
 }

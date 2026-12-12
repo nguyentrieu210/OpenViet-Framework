@@ -211,6 +211,42 @@ pub struct SchemaVersionEntry {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataAction {
+    Import,
+    Export,
+    Print,
+    Report,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct OperationPermissions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub print: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<bool>,
+}
+
+impl OperationPermissions {
+    pub fn is_empty(&self) -> bool {
+        self.import.is_none() && self.export.is_none() && self.print.is_none() && self.report.is_none()
+    }
+
+    pub(crate) fn permits(&self, action: DataAction) -> bool {
+        match action {
+            DataAction::Import => self.import,
+            DataAction::Export => self.export,
+            DataAction::Print => self.print,
+            DataAction::Report => self.report,
+        }.unwrap_or(true)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DocTypePermissionRule {
     pub tenant_id: Uuid,
@@ -225,8 +261,22 @@ pub struct DocTypePermissionRule {
     pub allow_cancel: bool,
     pub hidden_fields: Vec<String>,
     pub readonly_fields: Vec<String>,
+    #[serde(default)]
+    pub owner_only: bool,
+    #[serde(default, skip_serializing_if = "OperationPermissions::is_empty")]
+    pub operation_permissions: OperationPermissions,
     pub created_by: String,
     pub updated_at: DateTime<Utc>,
+}
+
+impl DocTypePermissionRule {
+    pub(crate) fn operation_audit_payload(&self, action: &str) -> Value {
+        serde_json::json!({
+            "action": action, "permission_id": self.id, "app": self.app,
+            "doctype": self.doctype, "role": self.role,
+            "operation_permissions": self.operation_permissions,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -243,6 +293,41 @@ pub struct UpsertPermissionInput {
     pub hidden_fields: Vec<String>,
     #[serde(default)]
     pub readonly_fields: Vec<String>,
+    #[serde(default)]
+    pub owner_only: bool,
+    /// Omission preserves stored overrides. An empty object resets all four to inherited policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_permissions: Option<OperationPermissions>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PermissionReadDiagnosisInput {
+    pub app: String,
+    pub doctype: String,
+    pub document_id: Uuid,
+    pub user_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionReadReason {
+    Allowed,
+    DirectoryInactive,
+    NoActiveGrants,
+    RecordSecurity,
+    DocumentUnavailable,
+    CedarPolicy,
+    DocTypePermission,
+    DataScope,
+    Ownership,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PermissionReadDiagnosis {
+    pub allowed: bool,
+    pub reason: PermissionReadReason,
+    pub audit_id: Uuid,
 }
 
 // --- v1.1.0: Dynamic Report & Dashboard Builder (SPEC 009) ---
@@ -267,6 +352,8 @@ pub struct SavedReport {
     pub chart_type: String,
     pub created_by: String,
     pub updated_at: DateTime<Utc>,
+    #[serde(default = "default_empty_obj")]
+    pub query_options: Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -287,13 +374,15 @@ pub struct UpsertSavedReportInput {
     pub status_filter: Option<String>,
     #[serde(default = "default_chart_type")]
     pub chart_type: String,
+    #[serde(default = "default_empty_obj")]
+    pub query_options: Value,
 }
 
 fn default_chart_type() -> String {
     "table".into()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ReportQuery {
     pub app: String,
     pub doctype: String,
@@ -309,6 +398,28 @@ pub struct ReportQuery {
     pub status_filter: Option<DocumentState>,
     #[serde(default)]
     pub limit: Option<u32>,
+    #[serde(default)]
+    pub q: Option<String>,
+    #[serde(default)]
+    pub filters: Vec<crate::query::QueryFilter>,
+    #[serde(default)]
+    pub sort_by: Option<String>,
+    #[serde(default)]
+    pub sort_dir: Option<crate::query::SortDirection>,
+    #[serde(default)]
+    pub offset: Option<u32>,
+    #[serde(default)]
+    pub aggregates: Vec<ReportAggregate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ReportAggregate {
+    #[serde(default)]
+    pub field: Option<String>,
+    pub op: String,
+    #[serde(default)]
+    pub alias: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -325,6 +436,11 @@ pub struct ReportResult {
     pub columns: Vec<String>,
     pub rows: Vec<serde_json::Map<String, Value>>,
     pub total_records: u64,
+    pub total_rows: u64,
+    pub offset: u32,
+    pub limit: u32,
+    pub has_more: bool,
+    pub aggregates_complete: bool,
     pub chart_series: Vec<ReportChartPoint>,
     pub generated_at: DateTime<Utc>,
 }
@@ -379,6 +495,9 @@ pub struct BackgroundJobRecord {
     pub status: String,
     pub attempt_count: i32,
     pub max_attempts: i32,
+    pub lease_token: Option<Uuid>,
+    pub lease_until: Option<DateTime<Utc>>,
+    pub next_attempt_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -426,6 +545,8 @@ pub struct TenantUserRecord {
     pub email: Option<String>,
     pub roles: Vec<String>,
     pub status: String,
+    #[serde(default = "default_system_user")]
+    pub user_type: String,
     pub updated_by: String,
     pub updated_at: DateTime<Utc>,
 }
@@ -440,6 +561,12 @@ pub struct UpsertTenantUserInput {
     pub roles: Vec<String>,
     #[serde(default = "default_user_status")]
     pub status: String,
+    #[serde(default = "default_system_user")]
+    pub user_type: String,
+}
+
+fn default_system_user() -> String {
+    "system".into()
 }
 
 fn default_user_status() -> String {
@@ -517,6 +644,9 @@ pub struct CreateBackupInput {
 pub struct RestoreSnapshotReport {
     pub snapshot_id: Uuid,
     pub checksum_verified: bool,
+    pub documents_restored: usize,
+    pub audits_restored: usize,
+    pub attachments_restored: usize,
     pub custom_doctypes_restored: usize,
     pub saved_reports_restored: usize,
     pub permissions_restored: usize,

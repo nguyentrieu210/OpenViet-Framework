@@ -21,3 +21,20 @@ PostgreSQL is the authoritative transactional datastore for OpenVietFramework do
 - Tenant policies require `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid` for both `USING` and `WITH CHECK`.
 - Every repository transaction sets `SELECT set_config('app.tenant_id', $1, true)` before reading or writing any row.
 - `PgDocumentStore::connect` checks `SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user` and rejects connections from roles that can bypass RLS.
+
+
+## Platform security records and logical recovery
+
+- Tenant role profiles, interval schedules, document activity and security history use versioned `ovf.platform_record` rows with FORCE RLS. Activity and security history reject database UPDATE/DELETE as well as service-level replacement.
+- Legacy synchronous tenant snapshots use format `2.0.0`, an exact allowlist of tenant tables and attachment bytes. Snapshot capture uses a consistent database transaction; a missing or changed blob aborts capture. A snapshot includes document history, naming/unique reservations, permissions, users, installed apps, jobs, schedules and platform records, not just document counts.
+- Each attachment's tenant, document metadata, storage key, byte count and SHA-256 digest must agree with its encoded bytes before restore. Every table row must belong to the target tenant.
+- Legacy synchronous restore is bounded to 64 MiB and 50,000 rows, verifies the snapshot checksum, and preflights conflicting primary keys before writing blobs. Database restore is an insert-only serializable transaction and refuses differing existing records; it never overwrites posted documents or audit history. Identical records can be restored repeatedly.
+- Blob writes precede restored database metadata. Failure can leave unreferenced original-content blobs for reconciliation, but no committed restored attachment can reference bytes that were not written successfully.
+- Logical snapshots are tenant recovery artifacts for the matching storage schema. They do not contain identity-provider accounts, environment secrets or the host deployment. Infrastructure backups must separately preserve PostgreSQL and object storage.
+
+
+- Attachment upload/deletion, blob reconciliation and snapshot capture/restore hold a tenant-scoped blob-operation guard across file I/O and corresponding metadata transactions. PostgreSQL guards use transaction-level advisory locks from a separate bounded pool; same-tenant contention fails with Conflict and cancellation/drop releases the lock. This prevents reconciliation from deleting restore/upload bytes before their metadata commits.
+
+## Durable tenant archive extension
+
+SPEC 026 defines the primary complete-backup flow using `ovf-tenant-archive/3`. It supports PostgreSQL archives beyond the synchronous envelope through bounded chunks, consistent cursor capture, durable checkpoints, an exclusive live-worker guard and a configurable deployment quota. Restore preserves the insert-only SERIALIZABLE contract and commits completion together with rows. Directory, organization membership and role-profile revocation are fenced at commit. Global identity sessions/invitations/membership and marketplace billing authority remain outside tenant logical restore.

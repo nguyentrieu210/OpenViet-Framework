@@ -17,3 +17,8 @@ OpenViet-Framework owns the **domain-neutral application platform** specificatio
 | 019 | [Plugin SDK and marketplace](019-plugin-sdk-and-marketplace/spec.md) |
 | 020 | [AI and MCP](020-ai-and-mcp/spec.md) |
 | 022 | [App registry and dynamic modules](022-app-registry/spec.md) |
+| 023 | [Website, Portal and Web Forms](023-website-portal/spec.md) |
+| 024 | [Typed data experience](024-data-experience/spec.md) |
+| 025 | [Durable large data operations](025-data-operations/spec.md) |
+| 026 | [Tenant archives](026-tenant-archives/spec.md) | Durable capture, streamed transfer and atomic insert-only recovery |
+| 027 | [Organizations and identity experience](027-organizations-and-identity/spec.md) |

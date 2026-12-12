@@ -36,7 +36,9 @@ Each stored document carries:
 
 - Tenant administrators (`Role::Admin`, authorized by Cedar `manage_schema`) may register dynamic custom DocTypes at runtime (`POST /api/custom-doctypes`) persisted in `ovf.custom_doctype` with `FORCE ROW LEVEL SECURITY` scoped to `(tenant_id, name)`.
 - Custom DocTypes live under the `custom` app namespace, pass full `AppRegistry::with_custom_doctypes` schema validation prior to storage, and are immediately usable for document CRUD, validation, naming series, unique constraints, and audit within the owning tenant only. Cross-tenant discovery or usage is unconditionally forbidden.
-- Updating a custom DocType (`PUT /api/custom-doctypes/{name}`) atomically increments `version` and appends an immutable schema snapshot to `ovf.custom_doctype_history` (`FORCE ROW LEVEL SECURITY`). Deleting a custom DocType (`DELETE /api/custom-doctypes/{name}`) fails with `409 Conflict` whenever any document of that DocType exists in the tenant.
+- Updating a custom DocType (`PUT /api/custom-doctypes/{name}`) requires a positive `expected_version` matching the editor's original revision. Legacy clients may supply that revision in `doctype.version` instead. A stale request or replay returns `409 Conflict` without altering the catalog or creating another history row. A successful write increments the schema version and appends an immutable snapshot to `ovf.custom_doctype_history` under the same transaction.
+- Deleting a custom DocType (`DELETE /api/custom-doctypes/{name}?expected_version=N`) requires that exact revision and returns `409 Conflict` if documents exist or another custom DocType still refers to it in a Link or child-table field. Recreating a deleted name uses a higher version, so a prior delete cannot remove the replacement.
+- Catalog mutation serializes within a tenant and validates the resulting live catalog. A document evaluated against an outdated custom DocType revision cannot commit after a competing publication. The version check makes retries safe and leaves the unsent edit for review against current metadata.
 
 ## Tenant-scoped document attachments
 

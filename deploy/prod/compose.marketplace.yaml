@@ -1,0 +1,20 @@
+# Optional overlay for either compose.yaml or compose.ghcr.yaml.
+# Provision the host directory before use; no private signing keys belong in it.
+services:
+  api:
+    environment:
+      OVF_MARKETPLACE_DIR: /opt/ovf-marketplace/packages
+      OVF_MARKETPLACE_TRUST_FILE: /opt/ovf-marketplace/publishers.json
+    volumes:
+      - type: bind
+        source: ${OVF_MARKETPLACE_HOST_DIR:?set OVF_MARKETPLACE_HOST_DIR to an existing operator bundle directory}/packages
+        target: /opt/ovf-marketplace/packages
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OVF_MARKETPLACE_HOST_DIR:?set OVF_MARKETPLACE_HOST_DIR to an existing operator bundle directory}/publishers.json
+        target: /opt/ovf-marketplace/publishers.json
+        read_only: true
+        bind:
+          create_host_path: false

@@ -3,8 +3,7 @@
 //! Cedar RBAC, PostgreSQL RLS, and immutable Audit Trail.
 use crate::{authenticate, require_runtime, ApiError, AppState};
 use axum::{extract::State, http::HeaderMap, Json};
-use ovf_core::DocumentState;
-use ovf_engine::{ListQuery, Principal};
+use ovf_engine::{DocumentQuery, GlobalSearchInput, Principal};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -75,10 +74,33 @@ fn tool_catalog() -> Value {
                         "doctype": { "type": "string" },
                         "status": { "type": "string", "enum": ["draft", "submitted", "cancelled"] },
                         "limit": { "type": "integer", "minimum": 1, "maximum": 100 },
-                        "offset": { "type": "integer", "minimum": 0 }
+                        "offset": { "type": "integer", "minimum": 0 },
+                        "q": { "type": "string", "maxLength": 200 },
+                        "sort_by": { "type": "string" },
+                        "sort_dir": { "type": "string", "enum": ["asc", "desc"] },
+                        "filters": { "type": "array", "maxItems": 20, "items": {
+                            "type": "object", "required": ["field", "op"], "additionalProperties": false,
+                            "properties": {
+                                "field": {"type":"string"},
+                                "op": {"type":"string", "enum":["eq","ne","gt","gte","lt","lte","contains","starts_with","in","is_null","is_not_null"]},
+                                "value": {}
+                            }
+                        }}
                     },
                     "required": ["app", "doctype"],
                     "additionalProperties": false
+                }
+            },
+            {
+                "name": "search_documents",
+                "description": "Search permitted tenant records across registered standalone DocTypes. Returns a bounded recent-match list and explicit completeness flags.",
+                "inputSchema": {
+                    "type": "object", "required": ["q"], "additionalProperties": false,
+                    "properties": {
+                        "q": { "type": "string", "minLength": 2, "maxLength": 200 },
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 50 },
+                        "app": { "type": "string" }, "doctype": { "type": "string" }
+                    }
                 }
             },
             {
@@ -131,12 +153,7 @@ fn tool_catalog() -> Value {
     })
 }
 
-async fn execute_tool(
-    state: &AppState,
-    actor: &Principal,
-    name: &str,
-    args: &Value,
-) -> Value {
+async fn execute_tool(state: &AppState, actor: &Principal, name: &str, args: &Value) -> Value {
     let Some(runtime) = &state.documents else {
         return tool_err("document engine unavailable");
     };
@@ -155,25 +172,32 @@ async fn execute_tool(
             let Some(doctype) = args.get("doctype").and_then(|v| v.as_str()) else {
                 return tool_err("missing required string parameter: doctype");
             };
-            let status = match args.get("status").and_then(|v| v.as_str()) {
-                None => None,
-                Some("draft") => Some(DocumentState::Draft),
-                Some("submitted") => Some(DocumentState::Submitted),
-                Some("cancelled") => Some(DocumentState::Cancelled),
-                Some(other) => return tool_err(format!("invalid status: {other}")),
+            let Some(mut fields) = args.as_object().cloned() else {
+                return tool_err("parameters must be an object");
             };
-            let limit = args
-                .get("limit")
-                .and_then(|v| v.as_u64())
-                .and_then(|n| u32::try_from(n).ok());
-            let offset = args
-                .get("offset")
-                .and_then(|v| v.as_u64())
-                .and_then(|n| u32::try_from(n).ok());
-            let query = ListQuery::bounded(status, limit, offset);
-            match runtime.service.list(actor, app, doctype, query).await {
+            fields.remove("app");
+            fields.remove("doctype");
+            let query: DocumentQuery = match serde_json::from_value(Value::Object(fields)) {
+                Ok(query) => query,
+                Err(error) => return tool_err(format!("invalid list query: {error}")),
+            };
+            match runtime
+                .service
+                .query_documents(actor, app, doctype, query)
+                .await
+            {
                 Ok(res) => tool_ok(serde_json::to_value(res).unwrap_or(Value::Null)),
                 Err(err) => tool_err(err.to_string()),
+            }
+        }
+        "search_documents" => {
+            let input: GlobalSearchInput = match serde_json::from_value(args.clone()) {
+                Ok(input) => input,
+                Err(error) => return tool_err(format!("invalid search query: {error}")),
+            };
+            match runtime.service.global_search(actor, input).await {
+                Ok(result) => tool_ok(serde_json::to_value(result).unwrap_or(Value::Null)),
+                Err(error) => tool_err(error.to_string()),
             }
         }
         "get_document" => {

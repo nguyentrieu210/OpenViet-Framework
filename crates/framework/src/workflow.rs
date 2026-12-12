@@ -1,8 +1,6 @@
-use crate::DocumentState;
+use crate::{DocumentState, FieldCondition};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-
-const KNOWN_ROLES: &[&str] = &["viewer", "editor", "approver", "admin"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorkflowStateSpec {
@@ -13,6 +11,12 @@ pub struct WorkflowStateSpec {
     pub is_initial: bool,
     #[serde(default)]
     pub is_terminal: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowAfterAction {
+    NotifyCreator,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -28,6 +32,11 @@ pub struct WorkflowTransitionSpec {
     pub enforce_required_role: bool,
     #[serde(default)]
     pub require_comment: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<FieldCondition>,
+    /// An omitted list retains the notification behavior of existing workflows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_actions: Option<Vec<WorkflowAfterAction>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -37,6 +46,15 @@ pub struct WorkflowSpec {
     pub routing_rule: Option<String>,
     pub states: Vec<WorkflowStateSpec>,
     pub transitions: Vec<WorkflowTransitionSpec>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routing_rules: Vec<WorkflowRoutingRule>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkflowRoutingRule {
+    #[serde(default)]
+    pub conditions: Vec<FieldCondition>,
+    pub required_role: String,
 }
 
 fn valid_ident(value: &str) -> bool {
@@ -59,6 +77,26 @@ impl WorkflowSpec {
         if let Some(rule) = &self.routing_rule {
             if rule.trim().is_empty() || rule.len() > 100 {
                 return Err("invalid workflow routing_rule".into());
+            }
+        }
+        if self.routing_rule.is_some() && !self.routing_rules.is_empty() {
+            return Err("choose either a registered routing_rule or typed routing_rules".into());
+        }
+        if self.routing_rules.len() > 50 {
+            return Err("at most 50 routing rules are allowed".into());
+        }
+        for (index, rule) in self.routing_rules.iter().enumerate() {
+            if rule.required_role.is_empty()
+                || rule.required_role.len() > 64
+                || !rule
+                    .required_role
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+            {
+                return Err("invalid routing required_role".into());
+            }
+            if rule.conditions.is_empty() && index + 1 != self.routing_rules.len() {
+                return Err("unconditional routing fallback must be the last rule".into());
             }
         }
 
@@ -95,6 +133,13 @@ impl WorkflowSpec {
         for tr in &self.transitions {
             if !valid_ident(&tr.action) || tr.label.trim().is_empty() {
                 return Err(format!("invalid workflow action: {}", tr.action));
+            }
+            if tr
+                .after_actions
+                .as_ref()
+                .is_some_and(|actions| actions.len() > 1)
+            {
+                return Err(format!("duplicate workflow after action: {}", tr.action));
             }
             if tr.from_state == tr.to_state {
                 return Err(format!(
@@ -134,7 +179,12 @@ impl WorkflowSpec {
                 ));
             }
             for role in &tr.allowed_roles {
-                if !KNOWN_ROLES.contains(&role.as_str()) {
+                if role.is_empty()
+                    || role.len() > 64
+                    || !role.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'
+                    })
+                {
                     return Err(format!(
                         "unknown role '{role}' in workflow transition {}",
                         tr.action
@@ -154,7 +204,11 @@ impl WorkflowSpec {
         self.states.iter().find(|s| s.name == name)
     }
 
-    pub fn find_transition(&self, from_state: &str, action: &str) -> Option<&WorkflowTransitionSpec> {
+    pub fn find_transition(
+        &self,
+        from_state: &str,
+        action: &str,
+    ) -> Option<&WorkflowTransitionSpec> {
         self.transitions
             .iter()
             .find(|t| t.from_state == from_state && t.action == action)
@@ -172,6 +226,38 @@ impl WorkflowSpec {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn after_actions_are_typed_and_preserve_omission_in_existing_workflows() {
+        let metadata = json!({
+            "version": 1,
+            "states": [
+                { "name": "draft", "label": "Draft", "doc_status": "draft", "is_initial": true },
+                { "name": "review", "label": "Review", "doc_status": "draft", "is_terminal": true }
+            ],
+            "transitions": [
+                { "action": "submit", "label": "Submit", "from_state": "draft", "to_state": "review", "allowed_roles": ["editor"] }
+            ]
+        });
+        let legacy: WorkflowSpec = serde_json::from_value(metadata.clone()).unwrap();
+        assert!(legacy.transitions[0].after_actions.is_none());
+        let round_trip = serde_json::to_value(legacy).unwrap();
+        assert!(round_trip["transitions"][0].get("after_actions").is_none());
+
+        let mut typed = metadata;
+        typed["transitions"][0]["after_actions"] = json!(["notify_creator"]);
+        assert!(serde_json::from_value::<WorkflowSpec>(typed.clone())
+            .unwrap()
+            .validate(false)
+            .is_ok());
+        typed["transitions"][0]["after_actions"] = json!(["notify_creator", "notify_creator"]);
+        assert!(serde_json::from_value::<WorkflowSpec>(typed.clone())
+            .unwrap()
+            .validate(false)
+            .is_err());
+        typed["transitions"][0]["after_actions"] = json!(["mail_recipient"]);
+        assert!(serde_json::from_value::<WorkflowSpec>(typed).is_err());
+    }
 
     #[test]
     fn reject_invalid_workflow_transitions() {

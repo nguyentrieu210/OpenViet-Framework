@@ -31,8 +31,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let user_id = args[2].clone();
             let mut roles = Vec::new();
             for raw in args[3].split(',') {
-                let role = Role::parse(raw)
-                    .ok_or_else(|| format!("unknown role: {raw} (expected viewer,editor,approver,admin)"))?;
+                let role = Role::parse(raw).ok_or_else(|| {
+                    format!("unknown role: {raw} (expected viewer,editor,approver,admin)")
+                })?;
                 roles.push(role);
             }
             let ttl_secs: i64 = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(3600);

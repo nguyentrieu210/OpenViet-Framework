@@ -1,19 +1,38 @@
 use super::permissions::{
-    actor_matching_rules, enforce_action_and_field_write_rules, enforce_readonly_fields,
-    hidden_fields_for_actor, mask_record_fields, mask_value_fields,
+    check_record_access, data_action_rules, enforce_action_and_field_write_rules, enforce_readonly_fields,
+    enforce_record_access, hidden_fields_for_actor, mask_record_fields, mask_value_fields,
+    mask_write_response, owner_only_for_actor,
 };
 use super::schema::apply_schema_defaults;
 use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
-use crate::model::{AuditEntry, DocumentRecord, LinkOption, ListQuery, ListResult};
+use crate::model::{
+    AuditEntry, DataAction, DocumentRecord, LinkOption, ListQuery, ListResult, PermissionReadReason,
+};
+use crate::query::{DocumentQuery, FilterOp, PreparedDocumentQuery, QueryFilter};
 use crate::store::{CreateDocumentParams, TransitionDocumentParams, UpdateDocumentParams};
-use ovf_core::{AppRegistry, DocType, DocumentState, FieldType, ValidationError};
+use ovf_core::{
+    AppRegistry, DocType, DocumentState, FieldType, RegisteredDocType, ValidationError,
+};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
-fn extract_unique_values(doc: &DocType, data: &Value) -> Vec<(String, String)> {
+pub(super) struct AuthorizedDocument {
+    pub(super) registered: RegisteredDocType,
+    record: DocumentRecord,
+    hidden_fields: BTreeSet<String>,
+}
+
+pub(super) struct DocumentPatch {
+    pub(super) id: Uuid,
+    pub(super) expected_version: i64,
+    pub(super) data: Value,
+}
+
+pub(super) fn extract_unique_values(doc: &DocType, data: &Value) -> Vec<(String, String)> {
     let Some(obj) = data.as_object() else {
         return Vec::new();
     };
@@ -79,7 +98,7 @@ fn to_link_option(doc: &DocType, record: DocumentRecord) -> LinkOption {
 impl DocumentService {
     /// P1-02: Verify that every non-empty `FieldType::Link` reference (top-level and child table
     /// rows) points to an existing, non-cancelled record inside the actor's tenant.
-    async fn verify_link_references(
+    pub(super) async fn verify_link_references(
         &self,
         tenant_id: Uuid,
         registry: &AppRegistry,
@@ -185,7 +204,55 @@ impl DocumentService {
         doctype: &str,
         query: ListQuery,
     ) -> Result<ListResult> {
-        let (_custom_reg, registered) = self
+        self.query_documents(actor, app, doctype, query.into())
+            .await
+    }
+
+    pub async fn query_documents(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        query: DocumentQuery,
+    ) -> Result<ListResult> {
+        let (registered, hidden, prepared) =
+            self.prepare_document_list(actor, app, doctype, query).await?;
+        let mut result = self
+            .store
+            .query_documents(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+                prepared,
+                false,
+            )
+            .await?;
+        for record in &mut result.items {
+            apply_schema_defaults(&registered.metadata, &mut record.data);
+            mask_record_fields(record, &hidden);
+        }
+        Ok(result)
+    }
+
+    pub(super) async fn prepare_document_list(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        query: DocumentQuery,
+    ) -> Result<(RegisteredDocType, BTreeSet<String>, PreparedDocumentQuery)> {
+        self.prepare_document_list_with_operations(actor, app, doctype, query, &[]).await
+    }
+
+    pub(super) async fn prepare_document_list_with_operations(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        query: DocumentQuery,
+        actions: &[DataAction],
+    ) -> Result<(RegisteredDocType, BTreeSet<String>, PreparedDocumentQuery)> {
+        let (_, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
             .await?;
         self.authorizer.authorize(
@@ -196,7 +263,7 @@ impl DocumentService {
             None,
             Action::List,
         )?;
-        let perm_rules = self
+        let rules = self
             .store
             .list_permissions_for_doctype(
                 actor.tenant_id(),
@@ -204,21 +271,13 @@ impl DocumentService {
                 &registered.metadata.name,
             )
             .await?;
-        let hidden = hidden_fields_for_actor(actor, &perm_rules)?;
-        let mut result = self
-            .store
-            .list(
-                actor.tenant_id(),
-                &registered.app,
-                &registered.metadata.name,
-                query,
-            )
-            .await?;
-        for item in &mut result.items {
-            apply_schema_defaults(&registered.metadata, &mut item.data);
-            mask_record_fields(item, &hidden);
-        }
-        Ok(result)
+        let rules = data_action_rules(actor, rules, actions)?;
+        let hidden = hidden_fields_for_actor(actor, &rules)?;
+        let owner =
+            owner_only_for_actor(actor, &rules, Action::List)?.then(|| actor.user_id().to_owned());
+        let prepared = PreparedDocumentQuery::prepare(&registered.metadata, &hidden, query, owner)?
+            .with_actor_access(&registered.metadata, &registered.app, actor)?;
+        Ok((registered, hidden, prepared))
     }
 
     pub async fn lookup(
@@ -229,44 +288,30 @@ impl DocumentService {
         query_text: Option<&str>,
         limit: Option<u32>,
     ) -> Result<Vec<LinkOption>> {
-        let (_custom_reg, registered) = self
+        let (_, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
             .await?;
-        self.authorizer.authorize(
-            actor,
-            actor.tenant_id(),
-            &registered.app,
-            &registered.metadata.name,
-            None,
-            Action::List,
-        )?;
-        let perm_rules = self
-            .store
-            .list_permissions_for_doctype(
-                actor.tenant_id(),
-                &registered.app,
-                &registered.metadata.name,
+        let result = self
+            .query_documents(
+                actor,
+                app,
+                doctype,
+                DocumentQuery {
+                    q: query_text.map(str::to_owned),
+                    limit: Some(limit.unwrap_or(20).clamp(1, 20)),
+                    filters: vec![QueryFilter {
+                        field: "status".into(),
+                        op: FilterOp::Ne,
+                        value: Value::String("cancelled".into()),
+                    }],
+                    ..DocumentQuery::default()
+                },
             )
             .await?;
-        let hidden = hidden_fields_for_actor(actor, &perm_rules)?;
-        let bounded = limit.unwrap_or(20).clamp(1, 20);
-        let rows = self
-            .store
-            .search(
-                actor.tenant_id(),
-                &registered.app,
-                &registered.metadata.name,
-                query_text,
-                bounded,
-            )
-            .await?;
-        Ok(rows
+        Ok(result
+            .items
             .into_iter()
-            .map(|mut r| {
-                apply_schema_defaults(&registered.metadata, &mut r.data);
-                mask_record_fields(&mut r, &hidden);
-                to_link_option(&registered.metadata, r)
-            })
+            .map(|r| to_link_option(&registered.metadata, r))
             .collect())
     }
 
@@ -277,17 +322,85 @@ impl DocumentService {
         doctype: &str,
         id: Uuid,
     ) -> Result<DocumentRecord> {
+        self.read_with_operations(actor, app, doctype, id, &[]).await
+    }
+
+    pub async fn read_print_source(&self, actor: &Principal, app: &str, doctype: &str, id: Uuid) -> Result<DocumentRecord> {
+        self.read_with_operations(actor, app, doctype, id, &[DataAction::Print]).await
+    }
+
+    pub async fn read_export_page(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        ids: Vec<Uuid>,
+    ) -> Result<Vec<DocumentRecord>> {
+        if ids.is_empty() || ids.len() > 100 || ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+            return Err(EngineError::BadRequest("export page must contain 1..100 distinct documents".into()));
+        }
+        let mut records = Vec::with_capacity(ids.len());
+        for id in ids {
+            records.push(self.read_with_operations(actor, app, doctype, id, &[DataAction::Export]).await?);
+        }
+        Ok(records)
+    }
+
+    pub(super) async fn read_with_operations(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+        actions: &[DataAction],
+    ) -> Result<DocumentRecord> {
+        let AuthorizedDocument {
+            registered,
+            mut record,
+            hidden_fields,
+        } = self
+            .read_authorized_document_with_operations(actor, app, doctype, id, actions)
+            .await
+            .map_err(|(_, error)| error)?;
+        apply_schema_defaults(&registered.metadata, &mut record.data);
+        mask_record_fields(&mut record, &hidden_fields);
+        Ok(record)
+    }
+
+    pub(super) async fn read_authorized_document(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+    ) -> std::result::Result<AuthorizedDocument, (PermissionReadReason, EngineError)> {
+        self.read_authorized_document_with_operations(actor, app, doctype, id, &[]).await
+    }
+
+    async fn read_authorized_document_with_operations(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+        actions: &[DataAction],
+    ) -> std::result::Result<AuthorizedDocument, (PermissionReadReason, EngineError)> {
+        use PermissionReadReason as Reason;
+
         let (_custom_reg, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
-            .await?;
-        self.authorizer.authorize(
-            actor,
-            actor.tenant_id(),
-            &registered.app,
-            &registered.metadata.name,
-            Some(id),
-            Action::Read,
-        )?;
+            .await
+            .map_err(|error| (Reason::DocumentUnavailable, error))?;
+        self.authorizer
+            .authorize(
+                actor,
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+                Some(id),
+                Action::Read,
+            )
+            .map_err(|error| (Reason::CedarPolicy, error))?;
         let perm_rules = self
             .store
             .list_permissions_for_doctype(
@@ -295,9 +408,13 @@ impl DocumentService {
                 &registered.app,
                 &registered.metadata.name,
             )
-            .await?;
-        let hidden = hidden_fields_for_actor(actor, &perm_rules)?;
-        let mut record = self
+            .await
+            .map_err(|error| (Reason::DocTypePermission, error))?;
+        let perm_rules = data_action_rules(actor, perm_rules, actions)
+            .map_err(|error| (Reason::DocTypePermission, error))?;
+        let hidden_fields = hidden_fields_for_actor(actor, &perm_rules)
+            .map_err(|error| (Reason::DocTypePermission, error))?;
+        let record = self
             .store
             .read(
                 actor.tenant_id(),
@@ -305,28 +422,50 @@ impl DocumentService {
                 &registered.metadata.name,
                 id,
             )
-            .await?;
-        self.authorizer.authorize(
-            actor,
-            record.tenant_id,
-            &registered.app,
-            &registered.metadata.name,
-            Some(record.id),
-            Action::Read,
-        )?;
-        apply_schema_defaults(&registered.metadata, &mut record.data);
-        mask_record_fields(&mut record, &hidden);
-        Ok(record)
+            .await
+            .map_err(|error| (Reason::DocumentUnavailable, error))?;
+        self.authorizer
+            .authorize(
+                actor,
+                record.tenant_id,
+                &registered.app,
+                &registered.metadata.name,
+                Some(record.id),
+                Action::Read,
+            )
+            .map_err(|error| (Reason::CedarPolicy, error))?;
+        check_record_access(actor, &perm_rules, &record, Action::Read)
+            .map_err(|reason| (reason, EngineError::Denied))?;
+        Ok(AuthorizedDocument {
+            registered,
+            record,
+            hidden_fields,
+        })
     }
 
-    pub async fn create(
+    pub(super) async fn prepare_create_params(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        data: Value,
+        idempotency_key: Option<String>,
+    ) -> Result<(
+        CreateDocumentParams,
+        Vec<crate::model::DocTypePermissionRule>,
+    )> {
+        self.prepare_create_with_operations(actor, app, doctype, data, idempotency_key, &[]).await
+    }
+
+    pub(super) async fn prepare_create_with_operations(
         &self,
         actor: &Principal,
         app: &str,
         doctype: &str,
         mut data: Value,
         idempotency_key: Option<String>,
-    ) -> Result<DocumentRecord> {
+        actions: &[DataAction],
+    ) -> Result<(CreateDocumentParams, Vec<crate::model::DocTypePermissionRule>)> {
         let (custom_reg, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
             .await?;
@@ -338,7 +477,7 @@ impl DocumentService {
             None,
             Action::Create,
         )?;
-        let perm_rules = self
+        let rules = self
             .store
             .list_permissions_for_doctype(
                 actor.tenant_id(),
@@ -346,16 +485,17 @@ impl DocumentService {
                 &registered.metadata.name,
             )
             .await?;
+        let rules = data_action_rules(actor, rules, actions)?;
+        enforce_action_and_field_write_rules(actor, &rules, Action::Create, None, Some(&data))?;
         apply_schema_defaults(&registered.metadata, &mut data);
-        enforce_action_and_field_write_rules(actor, &perm_rules, Action::Create, None, Some(&data))?;
         enforce_readonly_fields(actor, &registered.metadata, None, &data)?;
-        if let Some(ref key) = idempotency_key {
-            let trimmed = key.trim();
-            if trimmed.is_empty() || trimmed.chars().count() > 200 {
-                return Err(EngineError::BadRequest(
-                    "Idempotency-Key must be 1..=200 non-blank characters".into(),
-                ));
-            }
+        if idempotency_key
+            .as_ref()
+            .is_some_and(|key| key.trim().is_empty() || key.trim().chars().count() > 200)
+        {
+            return Err(EngineError::BadRequest(
+                "Idempotency-Key must be 1..=200 non-blank characters".into(),
+            ));
         }
         self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &data)
@@ -368,17 +508,32 @@ impl DocumentService {
             &data,
         )
         .await?;
-
+        self.verify_attachment_references(
+            actor,
+            self.active_registry(&custom_reg),
+            &registered.app,
+            &registered.metadata,
+            &data,
+        )
+        .await?;
+        actor.check_record_scopes(&registered.app, &registered.metadata.name, &data)?;
+        self.validate_extensions(
+            actor,
+            &registered.app,
+            &registered.metadata.name,
+            "create",
+            &data,
+        )
+        .await?;
         let unique_values = extract_unique_values(&registered.metadata, &data);
         let initial_workflow_state = registered
             .metadata
             .workflow
             .as_ref()
             .and_then(|wf| wf.initial_state().map(|s| s.name.clone()));
-
-        let rec = self
-            .store
-            .create(CreateDocumentParams {
+        Ok((
+            CreateDocumentParams {
+                source: None,
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
                 doctype: registered.metadata.name,
@@ -387,23 +542,47 @@ impl DocumentService {
                 initial_workflow_state,
                 unique_values,
                 data,
-                actor_id: actor.user_id().to_string(),
-                idempotency_key: idempotency_key.map(|k| k.trim().to_string()),
-            })
-            .await?;
-        self.emit_event(&rec, "document.created", actor.user_id()).await;
-        Ok(rec)
+                actor_id: actor.user_id().to_owned(),
+                idempotency_key: idempotency_key.map(|key| key.trim().to_owned()),
+            },
+            rules,
+        ))
     }
 
-    pub async fn update(
+    pub async fn create(
         &self,
         actor: &Principal,
         app: &str,
         doctype: &str,
-        id: Uuid,
-        expected_version: i64,
-        mut data: Value,
+        data: Value,
+        idempotency_key: Option<String>,
     ) -> Result<DocumentRecord> {
+        let (params, rules) = self
+            .prepare_create_params(actor, app, doctype, data, idempotency_key)
+            .await?;
+        let mut record = self.store.create(params).await?;
+        self.emit_event(&record, "document.created", actor.user_id())
+            .await;
+        mask_write_response(actor, &rules, &mut record);
+        Ok(record)
+    }
+
+    pub(super) async fn prepare_update(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        patch: DocumentPatch,
+        actions: &[DataAction],
+    ) -> Result<(
+        UpdateDocumentParams,
+        Vec<crate::model::DocTypePermissionRule>,
+    )> {
+        let DocumentPatch {
+            id,
+            expected_version,
+            mut data,
+        } = patch;
         let (custom_reg, registered) = self
             .resolve_standalone_doctype(actor.tenant_id(), app, doctype)
             .await?;
@@ -423,39 +602,63 @@ impl DocumentService {
                 &registered.metadata.name,
             )
             .await?;
-        apply_schema_defaults(&registered.metadata, &mut data);
-        let has_perm_rules = !actor_matching_rules(actor, &perm_rules).is_empty();
-        let has_readonly_meta = !actor.role_names().contains(&"admin")
-            && registered.metadata.fields.iter().any(|f| f.read_only);
-        if has_perm_rules || has_readonly_meta {
-            let mut existing = self
-                .store
-                .read(
-                    actor.tenant_id(),
-                    &registered.app,
-                    &registered.metadata.name,
-                    id,
-                )
-                .await?;
-            apply_schema_defaults(&registered.metadata, &mut existing.data);
-            if has_perm_rules {
-                enforce_action_and_field_write_rules(
-                    actor,
-                    &perm_rules,
-                    Action::Update,
-                    Some(&existing.data),
-                    Some(&data),
-                )?;
-            }
-            if has_readonly_meta {
-                enforce_readonly_fields(actor, &registered.metadata, Some(&existing.data), &data)?;
-            }
-        }
+        let perm_rules = data_action_rules(actor, perm_rules, actions)?;
+        let mut existing = self
+            .store
+            .read(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+                id,
+            )
+            .await?;
+        enforce_record_access(actor, &perm_rules, &existing, Action::Update)?;
+        let required_workflow_state = registered
+            .metadata
+            .workflow
+            .as_ref()
+            .and_then(|workflow| workflow.initial_state().map(|state| state.name.clone()));
         if expected_version <= 0 {
             return Err(EngineError::BadRequest(
                 "expected_version must be positive".into(),
             ));
         }
+        if existing.version != expected_version {
+            return Err(EngineError::Conflict(format!(
+                "version conflict: expected {expected_version}, current {}",
+                existing.version
+            )));
+        }
+        if existing.status != DocumentState::Draft {
+            return Err(EngineError::Conflict(
+                "submitted or cancelled documents cannot be edited".into(),
+            ));
+        }
+        if let Some(required) = &required_workflow_state {
+            if existing.workflow_state.as_ref() != Some(required) {
+                return Err(EngineError::Conflict(format!(
+                    "document in workflow state '{}' cannot be edited directly; must be in '{required}'",
+                    existing.workflow_state.as_deref().unwrap_or("none")
+                )));
+            }
+        }
+        apply_schema_defaults(&registered.metadata, &mut existing.data);
+        // PATCH preserves omitted fields, so a masked form can edit visible fields without
+        // deleting values it cannot read. Explicit changes still pass field write checks.
+        if let (Some(old), Some(new)) = (existing.data.as_object(), data.as_object_mut()) {
+            for (key, value) in old {
+                new.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        apply_schema_defaults(&registered.metadata, &mut data);
+        enforce_action_and_field_write_rules(
+            actor,
+            &perm_rules,
+            Action::Update,
+            Some(&existing.data),
+            Some(&data),
+        )?;
+        enforce_readonly_fields(actor, &registered.metadata, Some(&existing.data), &data)?;
         self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &data)
             .map_err(EngineError::Validation)?;
@@ -468,16 +671,26 @@ impl DocumentService {
         )
         .await?;
 
+        self.verify_attachment_references(
+            actor,
+            self.active_registry(&custom_reg),
+            &registered.app,
+            &registered.metadata,
+            &data,
+        )
+        .await?;
+        actor.check_record_scopes(&registered.app, &registered.metadata.name, &data)?;
+        self.validate_extensions(
+            actor,
+            &registered.app,
+            &registered.metadata.name,
+            "update",
+            &data,
+        )
+        .await?;
         let unique_values = extract_unique_values(&registered.metadata, &data);
-        let required_workflow_state = registered
-            .metadata
-            .workflow
-            .as_ref()
-            .and_then(|wf| wf.initial_state().map(|s| s.name.clone()));
-
-        let rec = self
-            .store
-            .update(UpdateDocumentParams {
+        Ok((
+            UpdateDocumentParams {
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
                 doctype: registered.metadata.name,
@@ -488,9 +701,46 @@ impl DocumentService {
                 unique_values,
                 data,
                 actor_id: actor.user_id().to_string(),
-            })
+            },
+            perm_rules,
+        ))
+    }
+
+    pub async fn update(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+        expected_version: i64,
+        data: Value,
+    ) -> Result<DocumentRecord> {
+        let (params, perm_rules) = self
+            .prepare_update(
+                actor,
+                app,
+                doctype,
+                DocumentPatch {
+                    id,
+                    expected_version,
+                    data,
+                },
+                &[],
+            )
             .await?;
-        self.emit_event(&rec, "document.updated", actor.user_id()).await;
+        self.commit_update(actor, params, &perm_rules).await
+    }
+
+    pub(super) async fn commit_update(
+        &self,
+        actor: &Principal,
+        params: UpdateDocumentParams,
+        perm_rules: &[crate::model::DocTypePermissionRule],
+    ) -> Result<DocumentRecord> {
+        let mut rec = self.store.update(params).await?;
+        self.emit_event(&rec, "document.updated", actor.user_id())
+            .await;
+        mask_write_response(actor, perm_rules, &mut rec);
         Ok(rec)
     }
 
@@ -542,24 +792,46 @@ impl DocumentService {
                 id,
             )
             .await?;
+        enforce_record_access(actor, &perm_rules, &existing, Action::Submit)?;
         apply_schema_defaults(&registered.metadata, &mut existing.data);
         self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &existing.data)
             .map_err(EngineError::Validation)?;
 
+        self.verify_attachment_references(
+            actor,
+            self.active_registry(&custom_reg),
+            &registered.app,
+            &registered.metadata,
+            &existing.data,
+        )
+        .await?;
+
+        self.validate_extensions(
+            actor,
+            &registered.app,
+            &registered.metadata.name,
+            "submit",
+            &existing.data,
+        )
+        .await?;
         let rec = self
             .store
             .transition(TransitionDocumentParams {
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
                 doctype: registered.metadata.name,
+                doctype_version: registered.metadata.version,
                 id,
                 expected_version,
                 target_state: DocumentState::Submitted,
                 actor_id: actor.user_id().to_string(),
             })
             .await?;
-        self.emit_event(&rec, "document.submitted", actor.user_id()).await;
+        self.emit_event(&rec, "document.submitted", actor.user_id())
+            .await;
+        let mut rec = rec;
+        mask_write_response(actor, &perm_rules, &mut rec);
         Ok(rec)
     }
 
@@ -603,19 +875,34 @@ impl DocumentService {
             ));
         }
 
+        let existing = self
+            .store
+            .read(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+                id,
+            )
+            .await?;
+        enforce_record_access(actor, &perm_rules, &existing, Action::Cancel)?;
+
         let rec = self
             .store
             .transition(TransitionDocumentParams {
                 tenant_id: actor.tenant_id(),
                 app: registered.app,
                 doctype: registered.metadata.name,
+                doctype_version: registered.metadata.version,
                 id,
                 expected_version,
                 target_state: DocumentState::Cancelled,
                 actor_id: actor.user_id().to_string(),
             })
             .await?;
-        self.emit_event(&rec, "document.cancelled", actor.user_id()).await;
+        self.emit_event(&rec, "document.cancelled", actor.user_id())
+            .await;
+        let mut rec = rec;
+        mask_write_response(actor, &perm_rules, &mut rec);
         Ok(rec)
     }
 
@@ -646,6 +933,16 @@ impl DocumentService {
             )
             .await?;
         let hidden = hidden_fields_for_actor(actor, &perm_rules)?;
+        let existing = self
+            .store
+            .read(
+                actor.tenant_id(),
+                &registered.app,
+                &registered.metadata.name,
+                id,
+            )
+            .await?;
+        enforce_record_access(actor, &perm_rules, &existing, Action::Audit)?;
         let mut entries = self
             .store
             .audit(

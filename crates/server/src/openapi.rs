@@ -11,7 +11,18 @@ fn field_schema(field: &ovf_core::Field) -> Value {
         schema.insert("description".into(), Value::String(desc.clone()));
     }
     match field.field_type {
-        FieldType::Text | FieldType::Textarea | FieldType::Link => {
+        FieldType::Text
+        | FieldType::Textarea
+        | FieldType::Link
+        | FieldType::RichText
+        | FieldType::Email
+        | FieldType::Url
+        | FieldType::Phone
+        | FieldType::Color
+        | FieldType::Attach
+        | FieldType::Image
+        | FieldType::Time
+        | FieldType::Datetime => {
             schema.insert("type".into(), Value::String("string".into()));
         }
         FieldType::Integer => {
@@ -35,6 +46,15 @@ fn field_schema(field: &ovf_core::Field) -> Value {
                 "enum".into(),
                 Value::Array(field.options.iter().cloned().map(Value::String).collect()),
             );
+        }
+        FieldType::Json => {
+            schema.insert("type".into(), json!(["object", "array"]));
+        }
+        FieldType::Geolocation => {
+            schema.insert("type".into(), json!("object"));
+            schema.insert("properties".into(), json!({"lat":{"type":"number","minimum":-90,"maximum":90},"lon":{"type":"number","minimum":-180,"maximum":180}}));
+            schema.insert("required".into(), json!(["lat", "lon"]));
+            schema.insert("additionalProperties".into(), json!(false));
         }
         FieldType::Table => {
             schema.insert("type".into(), Value::String("array".into()));
@@ -125,8 +145,39 @@ fn add_schema_and_rbac_paths(paths: &mut Map<String, Value>) {
     paths.insert(
         "/api/custom-doctypes/{name}".into(),
         json!({
-            "put": op("Update custom DocType schema with backward-compatibility checks (Admin only)", true, "200", "Updated"),
-            "delete": op("Delete unused custom DocType (Admin only, 409 if documents exist)", true, "204", "Deleted")
+            "parameters": [
+                { "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }
+            ],
+            "put": {
+                "summary": "Publish a compatible revision of a custom DocType",
+                "security": [{ "bearerAuth": [] }],
+                "requestBody": {
+                    "required": true,
+                    "content": { "application/json": { "schema": {
+                        "type": "object", "required": ["doctype"], "properties": {
+                            "doctype": { "type": "object", "required": ["version"], "description": "Complete DocType. The legacy revision is doctype.version." },
+                            "expected_version": { "type": "integer", "minimum": 1, "description": "Revision originally read by the editor. Defaults to doctype.version for existing clients." },
+                            "change_note": { "type": "string", "maxLength": 500 }
+                        }
+                    } } }
+                },
+                "responses": {
+                    "200": { "description": "Published" },
+                    "409": { "description": "Stale revision or incompatible change" }
+                }
+            },
+            "delete": {
+                "summary": "Delete an unused, unreferenced custom DocType",
+                "security": [{ "bearerAuth": [] }],
+                "parameters": [{
+                    "name": "expected_version", "in": "query", "required": true,
+                    "schema": { "type": "integer", "minimum": 1 }
+                }],
+                "responses": {
+                    "204": { "description": "Deleted" },
+                    "409": { "description": "Stale revision, existing documents or field references" }
+                }
+            }
         }),
     );
     paths.insert(
@@ -145,8 +196,16 @@ fn add_schema_and_rbac_paths(paths: &mut Map<String, Value>) {
         json!({ "delete": op("Delete permission rule (Admin only)", true, "204", "Deleted") }),
     );
     paths.insert(
+        "/api/admin/permissions/read-diagnosis".into(),
+        json!({ "post": op("Diagnose the current Read decision for one tenant member and document (Admin only, audited)", true, "200", "Decision, reason and audit ID") }),
+    );
+    paths.insert(
         "/api/import/frappe".into(),
         json!({ "post": op("SPEC 018 Frappe DocType JSON importer (dry-run default)", true, "200", "Report") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/import/update".into(),
+        json!({ "post": op("Validate spreadsheet updates to existing drafts at explicit id/version; apply=true commits valid rows", true, "200", "Report") }),
     );
 }
 
@@ -184,6 +243,10 @@ fn add_document_and_workflow_paths(paths: &mut Map<String, Value>) {
     paths.insert(
         "/api/docs/{app}/{doctype}/{id}/workflow".into(),
         json!({ "post": op("Execute workflow transition", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/{id}/timeline".into(),
+        json!({ "get": op("List document activity and permitted audit actions in time order", true, "200", "OK") }),
     );
     paths.insert(
         "/api/docs/{app}/{doctype}/{id}/audit".into(),
@@ -232,7 +295,38 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
     );
     paths.insert(
         "/api/reports/export.csv".into(),
-        json!({ "post": op("Export dynamic report result as RFC-4180 CSV with formula injection protection", true, "200", "text/csv") }),
+        json!({ "post": op("Export CSV under Export permission and Report permission for aggregates", true, "200", "text/csv") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/export/page".into(),
+        json!({ "post": op("Read an Export-authorized page by 1–100 ordered document UUIDs", true, "200", "Document records") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/{id}/print-source".into(),
+        json!({ "get": op("Read a print preview's Print-authorized record", true, "200", "Document record") }),
+    );
+    paths.insert(
+        "/api/form-layouts/{app}/{doctype}".into(),
+        json!({
+            "get": op("Read the current tenant form labels and sections with field masking", true, "200", "OK"),
+            "put": op("Save versioned tenant form display settings (administrators only)", true, "200", "OK")
+        }),
+    );
+    paths.insert(
+        "/api/ecosystem/sources/{source}/events".into(),
+        json!({ "post": op("Receive an HMAC-signed ERP outbox or typed GIS delivery for a configured binding", false, "201", "Recorded") }),
+    );
+    paths.insert(
+        "/api/admin/ecosystem/sources".into(),
+        json!({ "get": op("List the source IDs and app types assigned to the current administrator tenant", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/admin/ecosystem/sources/{source}/receipts".into(),
+        json!({ "get": op("List opaque delivery receipts for a binding in the current administrator tenant", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/work-inbox".into(),
+        json!({ "get": op("List recent assignments for the current user with live document authorization", true, "200", "OK") }),
     );
     paths.insert(
         "/api/notifications".into(),
@@ -283,6 +377,10 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         json!({ "delete": op("Uninstall an application from the current tenant (Admin only)", true, "204", "Deleted") }),
     );
     paths.insert(
+        "/api/marketplace/install/preview".into(),
+        json!({ "post": op("Preview tenant Marketplace installation or upgrade for a reviewed version and digest (Admin only)", true, "200", "Readiness, verified release chain and resolved dependencies") }),
+    );
+    paths.insert(
         "/api/admin/backups".into(),
         json!({
             "get": op("List tenant logical backup snapshots (Admin only)", true, "200", "OK"),
@@ -325,7 +423,7 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
     );
     paths.insert(
         "/api/events".into(),
-        json!({ "get": op("Tenant-scoped realtime Server-Sent Events (SSE) stream", true, "200", "text/event-stream") }),
+        json!({ "get": op("Realtime document events for an active session with current record Read access", true, "200", "text/event-stream") }),
     );
     paths.insert(
         "/api/mcp".into(),
@@ -341,6 +439,26 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
     );
 }
 
+fn add_organization_paths(paths: &mut Map<String, Value>) {
+    for (path,method,summary,status) in [
+        ("/api/identity","get","Read verified issuer/subject profile and allowed organization memberships","200"),
+        ("/api/organizations","get","List active and suspended memberships of the verified identity","200"),
+        ("/api/organizations","post","Create a new tenant and owner membership with identity-scoped idempotency","201"),
+        ("/api/organizations/{tenant}/session","post","Issue an expiring opaque session after authoritative membership resolution","200"),
+        ("/api/organization/invitations","get","List invitations without invitation credentials (admin)","200"),
+        ("/api/organization/invitations","post","Create an email-verified or subject-bound invitation; credential returned once (admin)","201"),
+        ("/api/organization/invitations/{id}","delete","Revoke an unused invitation (admin)","204"),
+        ("/api/invitations/accept","post","Accept an addressed one-use invitation transactionally","200"),
+        ("/api/organization/members","get","List authoritative tenant members (admin)","200"),
+        ("/api/organization/members","put","Update roles/status/type of an existing member (admin)","200"),
+        ("/api/organization/members/{user}","delete","Revoke membership and active organization sessions (admin)","204"),
+        ("/api/auth/session/logout","post","Revoke the supplied opaque organization session","204"),
+    ] {
+        let entry=paths.entry(path.to_string()).or_insert_with(||json!({}));
+        entry.as_object_mut().expect("path is an object").insert(method.into(),op(summary,true,status,"Organization identity response"));
+    }
+}
+
 pub fn generate_openapi(platform: &str, registry: &AppRegistry) -> Value {
     let mut schemas = Map::new();
     for registered in registry.doctypes() {
@@ -353,6 +471,7 @@ pub fn generate_openapi(platform: &str, registry: &AppRegistry) -> Value {
     add_schema_and_rbac_paths(&mut paths);
     add_document_and_workflow_paths(&mut paths);
     add_platform_runtime_paths(&mut paths);
+    add_organization_paths(&mut paths);
 
     json!({
         "openapi": "3.1.0",
@@ -366,7 +485,7 @@ pub fn generate_openapi(platform: &str, registry: &AppRegistry) -> Value {
                 "bearerAuth": {
                     "type": "http",
                     "scheme": "bearer",
-                    "bearerFormat": "JWT"
+                    "bearerFormat": "OIDC access JWT or server-issued opaque organization session"
                 }
             },
             "schemas": Value::Object(schemas)

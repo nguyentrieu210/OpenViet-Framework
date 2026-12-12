@@ -124,11 +124,20 @@ fn qualify_target(registry: &AppRegistry, existing_custom: &[DocType], raw_targe
 
 fn normalize_default(field_type: FieldType, raw: &Value, options: &[String]) -> Option<Value> {
     match (field_type, raw) {
-        (FieldType::Text | FieldType::Textarea | FieldType::Link, Value::String(s))
-            if !s.trim().is_empty() =>
-        {
-            Some(Value::String(s.clone()))
-        }
+        (
+            FieldType::Text
+            | FieldType::Textarea
+            | FieldType::Link
+            | FieldType::RichText
+            | FieldType::Date
+            | FieldType::Datetime
+            | FieldType::Time
+            | FieldType::Email
+            | FieldType::Url
+            | FieldType::Phone
+            | FieldType::Color,
+            Value::String(s),
+        ) if !s.trim().is_empty() => Some(Value::String(s.clone())),
         (FieldType::Select, Value::String(s)) if options.iter().any(|o| o == s.trim()) => {
             Some(Value::String(s.trim().to_string()))
         }
@@ -184,18 +193,26 @@ pub fn dry_run_frappe_import(
     let is_child = frappe_bool(&input.istable);
     let is_submittable = !is_child && frappe_bool(&input.is_submittable);
     if is_child && frappe_bool(&input.is_submittable) {
-        warnings.push("child table (istable=1) cannot be submittable; cleared is_submittable".into());
+        warnings
+            .push("child table (istable=1) cannot be submittable; cleared is_submittable".into());
     }
 
     let naming_series = if is_child {
         None
-    } else if let Some(autoname) = input.autoname.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    } else if let Some(autoname) = input
+        .autoname
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let candidate = autoname
             .strip_prefix("naming_series:")
             .map(str::trim)
             .unwrap_or(autoname);
         if candidate.is_empty() {
-            warnings.push("autoname='naming_series:' has no embedded pattern; omitted naming_series".into());
+            warnings.push(
+                "autoname='naming_series:' has no embedded pattern; omitted naming_series".into(),
+            );
             None
         } else if parse_naming_series(candidate).is_ok() {
             Some(candidate.to_string())
@@ -256,11 +273,29 @@ pub fn dry_run_frappe_import(
         let mut scale = None;
 
         let field_type = match raw_field.fieldtype.trim() {
-            "Data" | "Small Text" | "Phone" | "Email" | "Read Only" | "Code" | "Attach"
-            | "Attach Image" | "Password" | "Color" | "Barcode" | "Rating" => FieldType::Text,
-            "Text" | "Long Text" | "Text Editor" | "Markdown Editor" | "HTML Editor" | "HTML" => {
-                FieldType::Textarea
+            "Data" | "Small Text" | "Read Only" | "Code" | "Barcode" | "Rating" => FieldType::Text,
+            "Phone" => FieldType::Phone,
+            "Email" => FieldType::Email,
+            "Color" => FieldType::Color,
+            "JSON" => FieldType::Json,
+            "Attach" | "Attach Image" => {
+                warnings.push(format!("field '{field_name}': migrate file bytes first and replace Frappe file URLs with tenant attachment UUIDs"));
+                if raw_field.fieldtype.trim() == "Attach" {
+                    FieldType::Attach
+                } else {
+                    FieldType::Image
+                }
             }
+            "Password" => {
+                conflicts.push(format!("password field '{field_name}' cannot be imported as plaintext; use the identity provider or a dedicated secrets service"));
+                continue;
+            }
+            "Text Editor" | "HTML Editor" | "HTML" => {
+                warnings.push(format!("field '{field_name}': rich text is stored as Markdown/plain text; HTML requires explicit conversion"));
+                FieldType::RichText
+            }
+            "Markdown Editor" => FieldType::RichText,
+            "Text" | "Long Text" => FieldType::Textarea,
             "Int" => FieldType::Integer,
             "Currency" | "Float" | "Percent" => {
                 scale = Some(2);
@@ -269,11 +304,10 @@ pub fn dry_run_frappe_import(
             "Check" => FieldType::Boolean,
             "Date" => FieldType::Date,
             "Datetime" => {
-                warnings.push(format!(
-                    "field '{field_name}': Frappe Datetime narrowed to ISO Date (YYYY-MM-DD)"
-                ));
-                FieldType::Date
+                warnings.push(format!("field '{field_name}': datetime requires an explicit timezone when importing data"));
+                FieldType::Datetime
             }
+            "Time" => FieldType::Time,
             "Select" => {
                 let mut seen_opts = BTreeSet::new();
                 if let Some(raw_opts) = &raw_field.options {
@@ -343,6 +377,10 @@ pub fn dry_run_frappe_import(
             .as_ref()
             .and_then(|v| normalize_default(field_type, v, &options));
 
+        if raw_field.default.is_some() && default.is_none() {
+            warnings.push(format!("field '{field_name}': default was not migrated; configure an explicit supported value"));
+        }
+
         mapped_fields.push(Field {
             name: field_name,
             label,
@@ -364,6 +402,9 @@ pub fn dry_run_frappe_import(
             target_doctype,
             child_doctype,
             scale,
+            visible_when: Vec::new(),
+            required_when: Vec::new(),
+            read_only_when: Vec::new(),
         });
     }
 
@@ -371,7 +412,11 @@ pub fn dry_run_frappe_import(
         .title_field
         .as_deref()
         .map(normalize_field_name)
-        .filter(|tf| mapped_fields.iter().any(|f| f.name == *tf && f.field_type != FieldType::Table));
+        .filter(|tf| {
+            mapped_fields
+                .iter()
+                .any(|f| f.name == *tf && f.field_type != FieldType::Table)
+        });
 
     let doctype = DocType {
         name: normalized_name,
@@ -453,14 +498,20 @@ mod tests {
         assert_eq!(report.doctype.name, "ServiceRequest");
         assert_eq!(report.doctype.label, "Service Request");
         assert!(report.doctype.is_submittable);
-        assert_eq!(report.doctype.naming_series.as_deref(), Some("SR-.YYYY.-.####"));
+        assert_eq!(
+            report.doctype.naming_series.as_deref(),
+            Some("SR-.YYYY.-.####")
+        );
         assert_eq!(report.doctype.fields.len(), 6);
         assert_eq!(report.doctype.fields[0].section.as_deref(), Some("General"));
         assert_eq!(
             report.doctype.fields[1].target_doctype.as_deref(),
             Some("demo.Category")
         );
-        assert_eq!(report.doctype.fields[2].options, vec!["Open", "In Progress", "Closed"]);
+        assert_eq!(
+            report.doctype.fields[2].options,
+            vec!["Open", "In Progress", "Closed"]
+        );
         assert_eq!(report.doctype.fields[3].field_type, FieldType::Decimal);
         assert_eq!(report.doctype.fields[3].scale, Some(2));
         // Warnings recorded for name normalization + Datetime narrowing

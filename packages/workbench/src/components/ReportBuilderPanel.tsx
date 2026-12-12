@@ -1,563 +1,663 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Spin, Tag } from '@arco-design/web-react';
-import { useWorkbench } from '../WorkbenchContext';
-import type { ReportResult, SavedReport } from '../types';
+import { openDataOperations } from "../dataOperations";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Alert, Button, Spin, Tabs } from "@arco-design/web-react";
+import { useWorkbench } from "../WorkbenchContext";
+import type { ReportResult, SavedReport, RegisteredDocType } from "../types";
+import {
+  downloadBlob,
+  queryFieldName,
+  responseJson,
+  type ReportAggregate,
+} from "../dataQuery";
+import { savedReportQuery, type ReportQuery } from "../reports";
+import { computeFieldPermissions } from "./doctype/formHelpers";
+import { FilterEditor } from "./FilterEditor";
+import { ReportResultView } from "./ReportResultView";
+import { ReportDashboard } from "./ReportDashboard";
 
 export function ReportBuilderPanel() {
-  const { metadata, health, authToken, principal, openSessionDialog } = useWorkbench();
-  const standaloneDocTypes = useMemo(
+  const {
+    metadata,
+    health,
+    authToken,
+    principal,
+    permissions,
+    openSessionDialog,
+  } = useWorkbench();
+  const docs = useMemo(
     () => metadata.getDocTypes().filter((d) => !d.is_child),
-    [metadata]
+    [metadata],
   );
-
-  const [selectedKey, setSelectedKey] = useState<string>(() =>
-    standaloneDocTypes[0] ? `${standaloneDocTypes[0].app}.${standaloneDocTypes[0].name}` : ''
-  );
-  const [statusFilter, setStatusFilter] = useState<string>('');
-  const [groupBy, setGroupBy] = useState<string>('');
-  const [aggregateField, setAggregateField] = useState<string>('');
-  const [aggregateOp, setAggregateOp] = useState<string>('count');
-  const [chartType, setChartType] = useState<'table' | 'bar' | 'kpi'>('bar');
-
-  const [reportName, setReportName] = useState('');
-  const [reportLabel, setReportLabel] = useState('');
-
-  const [savedReports, setSavedReports] = useState<SavedReport[]>([]);
+  function makeQuery(doc?: RegisteredDocType): ReportQuery {
+    const hidden = doc
+      ? computeFieldPermissions(doc.app, doc.name, permissions, principal)
+          .hiddenFields
+      : new Set<string>();
+    return {
+      app: doc?.app ?? "",
+      doctype: doc?.name ?? "",
+      columns:
+        doc?.fields
+          .filter((f) => f.field_type !== "table" && !hidden.has(f.name))
+          .map((f) => queryFieldName(f.name)) ?? [],
+      q: "",
+      filters: [],
+      group_by: null,
+      aggregates: [],
+      status_filter: null,
+      sort_by: "updated_at",
+      sort_dir: "desc",
+      limit: 50,
+      offset: 0,
+    };
+  }
+  const [query, setQuery] = useState<ReportQuery>(() => makeQuery(docs[0]));
+  const [chart, setChart] = useState<"table" | "bar" | "kpi">("table");
+  const [activeTab, setActiveTab] = useState("report");
+  const [name, setName] = useState("");
+  const [label, setLabel] = useState("");
+  const [saved, setSaved] = useState<SavedReport[]>([]);
   const [result, setResult] = useState<ReportResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
-
+  const [exporting, setExporting] = useState(false);
+  const requestRef = useRef(0);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const doc = docs.find((d) => d.app === query.app && d.name === query.doctype);
   const canUse = Boolean(health?.documents_enabled && authToken && principal);
-  const selectedDoc = useMemo(() => {
-    const [app, name] = selectedKey.split('.');
-    return standaloneDocTypes.find((d) => d.app === app && d.name === name) ?? standaloneDocTypes[0];
-  }, [selectedKey, standaloneDocTypes]);
-
+  const hidden = doc
+    ? computeFieldPermissions(doc.app, doc.name, permissions, principal)
+        .hiddenFields
+    : new Set<string>();
+  const fields =
+    doc?.fields.filter(
+      (f) => f.field_type !== "table" && !hidden.has(f.name),
+    ) ?? [];
+  const numeric = fields.filter((f) =>
+    ["integer", "decimal"].includes(f.field_type),
+  );
   useEffect(() => {
-    if (!selectedKey && standaloneDocTypes[0]) {
-      setSelectedKey(`${standaloneDocTypes[0].app}.${standaloneDocTypes[0].name}`);
-    }
-  }, [selectedKey, standaloneDocTypes]);
-
+    if (!query.app && docs[0]) setQuery(makeQuery(docs[0]));
+  }, [docs, query.app]);
   const loadSaved = useCallback(async () => {
     if (!canUse) return;
     try {
-      const res = await fetch('/api/reports', {
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
-      if (res.ok) {
-        setSavedReports((await res.json()) as SavedReport[]);
-      }
-    } catch {
-      // Non-fatal
+      setSaved(
+        await responseJson<SavedReport[]>(
+          await fetch("/api/reports", {
+            headers: { Authorization: "Bearer " + authToken },
+          }),
+        ),
+      );
+    } catch (e) {
+      setError(String(e));
     }
-  }, [authToken, canUse]);
-
+  }, [canUse, authToken]);
   useEffect(() => {
     void loadSaved();
   }, [loadSaved]);
-
-  const buildQueryBody = () => {
-    if (!selectedDoc) return null;
-    return {
-      app: selectedDoc.app,
-      doctype: selectedDoc.name,
-      columns: [],
-      group_by: groupBy || null,
-      aggregate_field: groupBy && aggregateOp !== 'count' ? aggregateField || null : null,
-      aggregate_op: groupBy ? aggregateOp : null,
-      status_filter: statusFilter || null,
-      limit: 500,
-    };
-  };
-
-  const handleRun = async () => {
-    const body = buildQueryBody();
-    if (!body || !canUse) return;
+  function patch(update: Partial<ReportQuery>) {
+    requestRef.current += 1;
+    setLoading(false);
+    setQuery((prev) => ({ ...prev, ...update, offset: 0 }));
+    setResult(null);
+  }
+  async function run(next = query) {
+    if (!canUse) return;
+    const requestId = ++requestRef.current;
+    setQuery(next);
     setLoading(true);
-    setError('');
-    setNotice('');
+    setError("");
+    setNotice("");
     try {
-      const res = await fetch('/api/reports/run', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${authToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
-      setResult(data as ReportResult);
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleExportCsv = async () => {
-    const body = buildQueryBody();
-    if (!body || !canUse) return;
-    setError('');
-    try {
-      const res = await fetch('/api/reports/export.csv', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${authToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(`Xuất CSV thất bại (HTTP ${res.status})`);
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${body.app}_${body.doctype}_report.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      setError(String(err));
-    }
-  };
-
-  const handleSaveReport = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedDoc || !canUse || !reportName.trim() || !reportLabel.trim()) return;
-    setSaving(true);
-    setError('');
-    setNotice('');
-    try {
-      const res = await fetch('/api/reports', {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${authToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: reportName.trim(),
-          label: reportLabel.trim(),
-          app: selectedDoc.app,
-          doctype: selectedDoc.name,
-          columns: [],
-          group_by: groupBy || null,
-          aggregate_field: groupBy && aggregateOp !== 'count' ? aggregateField || null : null,
-          aggregate_op: groupBy ? aggregateOp : null,
-          status_filter: statusFilter || null,
-          chart_type: chartType,
+      const data = await responseJson<ReportResult>(
+        await fetch("/api/reports/run", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + authToken,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(next),
         }),
+      );
+      if (requestId === requestRef.current) setResult(data);
+    } catch (e) {
+      if (requestId === requestRef.current) {
+        if (/report exceeds|100000 records|32 MiB/i.test(String(e))) {
+          setNotice("Báo cáo vượt phạm vi xử lý nhanh; đã chuyển sang tác vụ chạy nền.");
+          openDataOperations({ kind: "report", app: next.app, doctype: next.doctype, query: next, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
+        } else setError(String(e));
+      }
+    } finally {
+      if (requestId === requestRef.current) setLoading(false);
+    }
+  }
+  async function exportCsv() {
+    setExporting(true);
+    setError("");
+    try {
+      const res = await fetch("/api/reports/export.csv", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + authToken,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ...query, offset: 0 }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
-      setNotice(`Đã lưu báo cáo "${reportLabel.trim()}".`);
+      if (!res.ok) {
+        const body = await res.json();
+        throw new Error(body.message || "Không xuất được báo cáo.");
+      }
+      downloadBlob(
+        await res.blob(),
+        query.app + "_" + query.doctype + "_complete.csv",
+      );
+    } catch (e) {
+      if (/report exceeds|100000 records|32 MiB/i.test(String(e))) {
+        openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
+      } else setError(String(e));
+    } finally {
+      setExporting(false);
+    }
+  }
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!canUse || !name.trim() || !label.trim()) return;
+    setSaving(true);
+    setError("");
+    try {
+      const savedReport = await responseJson<SavedReport>(
+        await fetch("/api/reports", {
+          method: "PUT",
+          headers: {
+            Authorization: "Bearer " + authToken,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            name: name.trim(),
+            label: label.trim(),
+            app: query.app,
+            doctype: query.doctype,
+            columns: query.columns,
+            group_by: query.group_by,
+            status_filter: query.status_filter,
+            chart_type: chart,
+            query_options: {
+              q: query.q,
+              filters: query.filters,
+              sort_by: query.sort_by,
+              sort_dir: query.sort_dir,
+              aggregates: query.aggregates,
+            },
+          }),
+        }),
+      );
       await loadSaved();
-    } catch (err) {
-      setError(String(err));
+      setNotice("Đã lưu báo cáo " + savedReport.label);
+    } catch (e) {
+      setError(String(e));
     } finally {
       setSaving(false);
     }
-  };
-
-  const applySavedReport = (rep: SavedReport) => {
-    setSelectedKey(`${rep.app}.${rep.doctype}`);
-    setStatusFilter(rep.status_filter ?? '');
-    setGroupBy(rep.group_by ?? '');
-    setAggregateField(rep.aggregate_field ?? '');
-    setAggregateOp(rep.aggregate_op ?? 'count');
-    setChartType((rep.chart_type as 'table' | 'bar' | 'kpi') || 'table');
-    setReportName(rep.name);
-    setReportLabel(rep.label);
-  };
-
-  const handleDeleteSaved = async (id: string) => {
-    if (!canUse) return;
+  }
+  function openSaved(report: SavedReport) {
+    requestRef.current += 1;
+    setLoading(false);
+    setQuery(savedReportQuery(report));
+    setName(report.name);
+    setLabel(report.label);
+    setChart(
+      ["bar", "kpi"].includes(report.chart_type)
+        ? (report.chart_type as "bar" | "kpi")
+        : "table",
+    );
+    setResult(null);
+    setActiveTab("report");
+  }
+  async function remove(report: SavedReport) {
+    if (!window.confirm("Xóa báo cáo đã lưu " + report.label + "?")) return;
     try {
-      const res = await fetch(`/api/reports/${id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${authToken}` },
+      const res = await fetch("/api/reports/" + report.id, {
+        method: "DELETE",
+        headers: { Authorization: "Bearer " + authToken },
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error("Không xóa được báo cáo.");
       await loadSaved();
-    } catch (err) {
-      setError(String(err));
+    } catch (e) {
+      setError(String(e));
     }
-  };
-
-  const maxChartVal = useMemo(() => {
-    if (!result || result.chart_series.length === 0) return 1;
-    const nums = result.chart_series.map((p) => Math.abs(Number(p.value) || p.count));
-    return Math.max(1, ...nums);
-  }, [result]);
-
-  const numericFields = useMemo(
-    () =>
-      selectedDoc?.fields.filter(
-        (f) => f.field_type === 'decimal' || f.field_type === 'integer'
-      ) ?? [],
-    [selectedDoc]
-  );
-
+  }
+  function updateAggregate(index: number, update: Partial<ReportAggregate>) {
+    patch({
+      aggregates: query.aggregates.map((a, i) =>
+        i === index ? { ...a, ...update } : a,
+      ),
+    });
+  }
   return (
-    <div className="panel">
-      <div className="panel-header">
+    <section className="panel">
+      <div className="panel-title-row">
         <div>
-          <h1 className="panel-h1">Report &amp; Dashboard Builder (SPEC 009)</h1>
+          <h1 className="panel-h1">Report & Dashboard Builder</h1>
           <p className="panel-subtitle">
-            Truy vấn động theo bất kỳ DocType nào, nhóm &amp; tổng hợp số học chính xác{' '}
-            <code>Decimal</code>, tuân thủ phân quyền RBAC/ẩn trường và xuất CSV an toàn.
+            Lọc dữ liệu, tổng hợp nhiều chỉ tiêu và ghép các báo cáo thành
+            dashboard.
           </p>
         </div>
         <div className="panel-actions">
-          <Button size="small" type="primary" disabled={!canUse} loading={loading} onClick={() => void handleRun()}>
+          <Button
+            type="primary"
+            size="small"
+            disabled={!canUse}
+            loading={loading}
+            onClick={() => void run()}
+          >
             Chạy báo cáo
           </Button>
-          <Button size="small" disabled={!canUse} onClick={() => void handleExportCsv()}>
-            Xuất CSV
+          <Button
+            size="small"
+            disabled={!canUse}
+            loading={exporting}
+            onClick={() => void exportCsv()}
+          >
+            Xuất CSV đầy đủ
           </Button>
+          <Button disabled={!canUse || loading} onClick={() => openDataOperations({ kind: "report", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id })}>Chạy báo cáo nền</Button>
+          <Button disabled={!canUse || exporting} onClick={() => openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id })}>Xuất CSV lớn</Button>
         </div>
       </div>
-
-      {!health?.documents_enabled ? (
+      {!canUse && (
         <Alert
           type="info"
-          className="panel-alert"
-          content="Document Engine đang tắt. Bật xác thực và lưu trữ để chạy báo cáo động."
+          content="Đăng nhập để truy vấn dữ liệu được phân quyền."
+          action={<Button onClick={openSessionDialog}>Đăng nhập</Button>}
         />
-      ) : !principal ? (
-        <Alert
-          type="info"
-          className="panel-alert"
-          content="Đăng nhập để xây dựng báo cáo động và quản lý bảng điều khiển của tenant."
-          action={
-            <Button size="mini" type="primary" onClick={openSessionDialog}>
-              Đăng nhập
-            </Button>
-          }
-        />
-      ) : (
-        <>
-          {error && <Alert type="error" className="panel-alert" content={error} />}
-          {notice && <Alert type="success" className="panel-alert" content={notice} />}
-
-          <div className="doc-form" style={{ marginBottom: 16 }}>
-            <fieldset className="form-section">
-              <legend className="form-section-title">Cấu hình truy vấn báo cáo</legend>
-              <div className="form-grid">
-                <div className="field-group">
-                  <label className="field-label" htmlFor="rpt-doctype">
-                    DocType nguồn
-                  </label>
-                  <select
-                    id="rpt-doctype"
-                    className="control"
-                    value={selectedDoc ? `${selectedDoc.app}.${selectedDoc.name}` : ''}
-                    onChange={(e) => {
-                      setSelectedKey(e.target.value);
-                      setGroupBy('');
-                      setAggregateField('');
-                    }}
+      )}
+      {error && <Alert type="error" className="panel-alert" content={error} />}{" "}
+      {notice && (
+        <Alert type="success" className="panel-alert" content={notice} />
+      )}
+      <Tabs activeTab={activeTab} onChange={setActiveTab}>
+        <Tabs.TabPane key="report" title="Thiết kế báo cáo">
+          <div className="form-grid">
+            <label>
+              DocType
+              <select
+                className="control"
+                aria-label="DocType báo cáo"
+                value={query.app + "." + query.doctype}
+                onChange={(e) => {
+                  const selected = docs.find(
+                    (d) => d.app + "." + d.name === e.target.value,
+                  );
+                  requestRef.current += 1;
+                  setLoading(false);
+                  setQuery(makeQuery(selected));
+                  setResult(null);
+                  setName("");
+                  setLabel("");
+                }}
+              >
+                {docs.map((d) => (
+                  <option
+                    key={d.app + "." + d.name}
+                    value={d.app + "." + d.name}
                   >
-                    {standaloneDocTypes.map((d) => (
-                      <option key={`${d.app}.${d.name}`} value={`${d.app}.${d.name}`}>
-                        {d.label} ({d.app}.{d.name})
+                    {d.label} ({d.app}.{d.name})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Tìm kiếm
+              <input
+                className="control"
+                value={query.q}
+                maxLength={200}
+                onChange={(e) => patch({ q: e.target.value })}
+              />
+            </label>
+            <label>
+              Trạng thái
+              <select
+                className="control"
+                value={query.status_filter ?? ""}
+                onChange={(e) =>
+                  patch({ status_filter: e.target.value || null })
+                }
+              >
+                <option value="">Tất cả</option>
+                <option value="draft">Nháp</option>
+                <option value="submitted">Đã duyệt</option>
+                <option value="cancelled">Đã hủy</option>
+              </select>
+            </label>
+            <label>
+              Nhóm theo
+              <select
+                className="control"
+                aria-label="Nhóm báo cáo theo"
+                value={query.group_by ?? ""}
+                onChange={(e) =>
+                  patch({
+                    group_by: e.target.value || null,
+                    aggregates: e.target.value
+                      ? query.aggregates.length
+                        ? query.aggregates
+                        : [{ op: "count", alias: "count" }]
+                      : [],
+                  })
+                }
+              >
+                <option value="">Không nhóm — bảng chi tiết</option>
+                <option value="status">Trạng thái chứng từ</option>
+                <option value="created_by">Người tạo</option>
+                {fields
+                  .filter(
+                    (f) => !["json", "geolocation"].includes(f.field_type),
+                  )
+                  .map((f) => (
+                    <option key={f.name} value={queryFieldName(f.name)}>
+                      {f.label}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Hiển thị
+              <select
+                className="control"
+                value={chart}
+                onChange={(e) => setChart(e.target.value as typeof chart)}
+              >
+                <option value="table">Bảng</option>
+                <option value="bar">Biểu đồ cột ngang + bảng</option>
+                <option value="kpi">Thẻ KPI + bảng</option>
+              </select>
+            </label>
+            {!query.group_by && (
+              <label>
+                Sắp xếp
+                <select
+                  className="control"
+                  value={query.sort_by}
+                  onChange={(e) => patch({ sort_by: e.target.value })}
+                >
+                  <option value="updated_at">Ngày cập nhật</option>
+                  <option value="created_at">Ngày tạo</option>
+                  {fields
+                    .filter(
+                      (f) => !["json", "geolocation"].includes(f.field_type),
+                    )
+                    .map((f) => (
+                      <option key={f.name} value={queryFieldName(f.name)}>
+                        {f.label}
                       </option>
                     ))}
-                  </select>
-                </div>
-
-                <div className="field-group">
-                  <label className="field-label" htmlFor="rpt-status">
-                    Lọc trạng thái
+                </select>
+              </label>
+            )}
+            {!query.group_by && (
+              <label>
+                Thứ tự
+                <select
+                  className="control"
+                  value={query.sort_dir}
+                  onChange={(e) =>
+                    patch({ sort_dir: e.target.value as "asc" | "desc" })
+                  }
+                >
+                  <option value="asc">Tăng dần</option>
+                  <option value="desc">Giảm dần</option>
+                </select>
+              </label>
+            )}
+          </div>
+          <FilterEditor
+            fields={fields}
+            value={query.filters}
+            onApply={(filters) => patch({ filters })}
+          />
+          {!query.group_by && (
+            <details>
+              <summary>Cột báo cáo ({query.columns.length})</summary>
+              <div className="wb-role-picker">
+                {fields.map((f) => (
+                  <label key={f.name}>
+                    <input
+                      type="checkbox"
+                      checked={query.columns.includes(queryFieldName(f.name))}
+                      disabled={
+                        query.columns.length === 1 &&
+                        query.columns.includes(queryFieldName(f.name))
+                      }
+                      onChange={(e) =>
+                        patch({
+                          columns: e.target.checked
+                            ? [...query.columns, queryFieldName(f.name)]
+                            : query.columns.filter(
+                                (c) => c !== queryFieldName(f.name),
+                              ),
+                        })
+                      }
+                    />
+                    {f.label}
                   </label>
+                ))}
+              </div>
+            </details>
+          )}
+          {query.group_by && (
+            <fieldset className="form-fieldset">
+              <legend>
+                Các chỉ tiêu tổng hợp trên toàn bộ dữ liệu phù hợp
+              </legend>
+              {query.aggregates.map((aggregate, index) => (
+                <div className="wb-filter-row" key={index}>
                   <select
-                    id="rpt-status"
                     className="control"
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
+                    aria-label={"Phép tổng hợp " + (index + 1)}
+                    value={aggregate.op}
+                    onChange={(e) =>
+                      updateAggregate(index, {
+                        op: e.target.value as ReportAggregate["op"],
+                        field:
+                          e.target.value === "count"
+                            ? undefined
+                            : (aggregate.field ??
+                              (numeric[0]
+                                ? queryFieldName(numeric[0].name)
+                                : undefined)),
+                      })
+                    }
                   >
-                    <option value="">Tất cả</option>
-                    <option value="draft">Draft</option>
-                    <option value="submitted">Submitted</option>
-                    <option value="cancelled">Cancelled</option>
+                    <option value="count">Đếm</option>
+                    <option value="sum">Tổng</option>
+                    <option value="avg">Trung bình</option>
+                    <option value="min">Nhỏ nhất</option>
+                    <option value="max">Lớn nhất</option>
                   </select>
-                </div>
-
-                <div className="field-group">
-                  <label className="field-label" htmlFor="rpt-group">
-                    Nhóm theo (Group By)
-                  </label>
-                  <select
-                    id="rpt-group"
-                    className="control"
-                    value={groupBy}
-                    onChange={(e) => setGroupBy(e.target.value)}
-                  >
-                    <option value="">Không nhóm (dạng bảng chi tiết)</option>
-                    <option value="status">Trạng thái (status)</option>
-                    <option value="created_by">Người tạo (created_by)</option>
-                    {selectedDoc?.fields
-                      .filter((f) => f.field_type !== 'table')
-                      .map((f) => (
-                        <option key={f.name} value={f.name}>
-                          {f.label} ({f.name})
+                  {aggregate.op !== "count" && (
+                    <select
+                      className="control"
+                      aria-label={"Trường tổng hợp " + (index + 1)}
+                      value={aggregate.field ?? ""}
+                      onChange={(e) =>
+                        updateAggregate(index, { field: e.target.value })
+                      }
+                    >
+                      <option value="">Chọn trường số</option>
+                      {numeric.map((f) => (
+                        <option key={f.name} value={queryFieldName(f.name)}>
+                          {f.label}
                         </option>
                       ))}
-                  </select>
-                </div>
-
-                {groupBy && (
-                  <>
-                    <div className="field-group">
-                      <label className="field-label" htmlFor="rpt-op">
-                        Phép tổng hợp
-                      </label>
-                      <select
-                        id="rpt-op"
-                        className="control"
-                        value={aggregateOp}
-                        onChange={(e) => setAggregateOp(e.target.value)}
-                      >
-                        <option value="count">Đếm số bản ghi (COUNT)</option>
-                        <option value="sum">Tổng (SUM)</option>
-                        <option value="avg">Trung bình (AVG)</option>
-                        <option value="min">Nhỏ nhất (MIN)</option>
-                        <option value="max">Lớn nhất (MAX)</option>
-                      </select>
-                    </div>
-                    {aggregateOp !== 'count' && (
-                      <div className="field-group">
-                        <label className="field-label" htmlFor="rpt-agg-field">
-                          Trường số cần tổng hợp
-                        </label>
-                        <select
-                          id="rpt-agg-field"
-                          className="control"
-                          value={aggregateField}
-                          onChange={(e) => setAggregateField(e.target.value)}
-                        >
-                          <option value="">-- Chọn trường số --</option>
-                          {numericFields.map((f) => (
-                            <option key={f.name} value={f.name}>
-                              {f.label} ({f.name})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                  </>
-                )}
-
-                <div className="field-group">
-                  <label className="field-label" htmlFor="rpt-chart">
-                    Hiển thị Dashboard
-                  </label>
-                  <select
-                    id="rpt-chart"
+                    </select>
+                  )}
+                  <input
                     className="control"
-                    value={chartType}
-                    onChange={(e) => setChartType(e.target.value as 'table' | 'bar' | 'kpi')}
+                    aria-label={"Tên chỉ tiêu " + (index + 1)}
+                    placeholder="Tên cột kết quả"
+                    value={aggregate.alias ?? ""}
+                    onChange={(e) =>
+                      updateAggregate(index, {
+                        alias: e.target.value || undefined,
+                      })
+                    }
+                  />
+                  <Button
+                    size="mini"
+                    onClick={() =>
+                      patch({
+                        aggregates: query.aggregates.filter(
+                          (_, i) => i !== index,
+                        ),
+                      })
+                    }
                   >
-                    <option value="bar">Biểu đồ cột ngang + Bảng</option>
-                    <option value="kpi">Thẻ KPI + Bảng</option>
-                    <option value="table">Chỉ hiển thị bảng</option>
-                  </select>
+                    Xóa
+                  </Button>
                 </div>
-              </div>
+              ))}
+              <Button
+                size="small"
+                disabled={query.aggregates.length >= 12}
+                onClick={() =>
+                  patch({
+                    aggregates: [
+                      ...query.aggregates,
+                      {
+                        op: numeric.length ? "sum" : "count",
+                        field: numeric[0]
+                          ? queryFieldName(numeric[0].name)
+                          : undefined,
+                        alias: "metric_" + (query.aggregates.length + 1),
+                      },
+                    ],
+                  })
+                }
+              >
+                + Chỉ tiêu
+              </Button>
             </fieldset>
-          </div>
-
-          <form className="inline-create-bar" onSubmit={handleSaveReport} style={{ marginBottom: 16 }}>
+          )}
+          <form className="inline-create-bar" onSubmit={save}>
             <input
               className="control"
-              placeholder="Mã báo cáo (vd: req_by_cat)"
-              value={reportName}
-              onChange={(e) => setReportName(e.target.value)}
+              aria-label="Mã báo cáo"
+              placeholder="Mã báo cáo"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
             />
             <input
               className="control"
-              placeholder="Tiêu đề báo cáo"
-              value={reportLabel}
-              onChange={(e) => setReportLabel(e.target.value)}
+              aria-label="Tên báo cáo"
+              placeholder="Tên báo cáo"
+              required
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
             />
-            <Button htmlType="submit" size="small" loading={saving}>
+            <Button htmlType="submit" disabled={!canUse} loading={saving}>
               Lưu báo cáo
             </Button>
           </form>
-
           {loading && (
             <div className="panel-center">
-              <Spin tip="Đang tính toán báo cáo..." />
+              <Spin tip="Đang truy vấn toàn bộ dữ liệu phù hợp..." />
             </div>
           )}
-
-          {result && (
-            <div style={{ marginBottom: 20 }}>
-              <div className="panel-title-row" style={{ marginBottom: 12 }}>
-                <Tag color="arcoblue">Tổng bản ghi: {result.total_records}</Tag>
-                <Tag color="green">Số dòng kết quả: {result.rows.length}</Tag>
-                <span className="mono-muted">
-                  Tạo lúc {new Date(result.generated_at).toLocaleString('vi-VN')}
-                </span>
-              </div>
-
-              {chartType === 'kpi' && result.chart_series.length > 0 && (
-                <div className="form-grid" style={{ marginBottom: 16 }}>
-                  {result.chart_series.map((pt) => (
-                    <div
-                      key={pt.label}
-                      style={{
-                        border: '1px solid var(--border, #e5e7eb)',
-                        borderRadius: 8,
-                        padding: 12,
-                        background: '#fff',
-                      }}
-                    >
-                      <div className="mono-muted" style={{ fontSize: 12 }}>
-                        {pt.label}
-                      </div>
-                      <div style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{pt.value}</div>
-                      <div className="mono-muted" style={{ fontSize: 11 }}>
-                        {pt.count} bản ghi
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {chartType === 'bar' && result.chart_series.length > 0 && (
-                <div
-                  style={{
-                    border: '1px solid var(--border, #e5e7eb)',
-                    borderRadius: 8,
-                    padding: 12,
-                    marginBottom: 16,
-                    background: '#fff',
-                  }}
+          {result && !loading && (
+            <>
+              <ReportResultView result={result} chart={chart} />
+              <div className="wb-pagination">
+                <span>Tổng bản ghi: {result.total_records}</span>
+                <label>
+                  Dòng mỗi trang{" "}
+                  <select
+                    className="control control-inline"
+                    value={query.limit}
+                    onChange={(e) =>
+                      void run({
+                        ...query,
+                        limit: Number(e.target.value),
+                        offset: 0,
+                      })
+                    }
+                  >
+                    {[25, 50, 100, 500].map((n) => (
+                      <option key={n}>{n}</option>
+                    ))}
+                  </select>
+                </label>
+                <Button
+                  size="small"
+                  disabled={query.offset === 0}
+                  onClick={() =>
+                    void run({
+                      ...query,
+                      offset: Math.max(0, query.offset - query.limit),
+                    })
+                  }
                 >
-                  {result.chart_series.map((pt) => {
-                    const num = Math.abs(Number(pt.value) || pt.count);
-                    const pct = Math.max(4, Math.round((num / maxChartVal) * 100));
-                    return (
-                      <div key={pt.label} style={{ marginBottom: 8 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                          <strong>{pt.label}</strong>
-                          <code>
-                            {pt.value} ({pt.count})
-                          </code>
-                        </div>
-                        <div style={{ background: '#f3f4f6', borderRadius: 4, height: 10, marginTop: 4 }}>
-                          <div
-                            style={{
-                              width: `${pct}%`,
-                              background: '#165dff',
-                              height: '100%',
-                              borderRadius: 4,
-                            }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="schema-table-wrap">
-                <table className="schema-table">
-                  <caption>
-                    Kết quả báo cáo {result.app}.{result.doctype}
-                  </caption>
-                  <thead>
-                    <tr>
-                      {result.columns.map((c) => (
-                        <th key={c} scope="col">
-                          {c}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {result.rows.length === 0 ? (
-                      <tr>
-                        <td colSpan={Math.max(1, result.columns.length)} className="table-empty-cell">
-                          Không có dữ liệu khớp bộ lọc.
-                        </td>
-                      </tr>
-                    ) : (
-                      result.rows.map((row, idx) => (
-                        <tr key={idx}>
-                          {result.columns.map((col) => (
-                            <td key={col}>
-                              {row[col] === null || row[col] === undefined ? '—' : String(row[col])}
-                            </td>
-                          ))}
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                  Trước
+                </Button>
+                <span>
+                  {result.rows.length ? query.offset + 1 : 0}–
+                  {query.offset + result.rows.length} /{" "}
+                  {result.total_rows ?? result.rows.length}
+                </span>
+                <Button
+                  size="small"
+                  disabled={!result.has_more}
+                  onClick={() =>
+                    void run({ ...query, offset: query.offset + query.limit })
+                  }
+                >
+                  Sau
+                </Button>
               </div>
-            </div>
+            </>
           )}
-
-          {savedReports.length > 0 && (
-            <div className="schema-table-wrap">
-              <table className="schema-table">
-                <caption>Báo cáo đã lưu trong tenant ({savedReports.length})</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Tên báo cáo</th>
-                    <th scope="col">DocType</th>
-                    <th scope="col">Nhóm / Tổng hợp</th>
-                    <th scope="col">Hiển thị</th>
-                    <th scope="col">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {savedReports.map((rep) => (
-                    <tr key={rep.id}>
-                      <td>
-                        <strong>{rep.label}</strong> (<code>{rep.name}</code>)
-                      </td>
-                      <td>
-                        <code>
-                          {rep.app}.{rep.doctype}
-                        </code>
-                      </td>
-                      <td>
-                        {rep.group_by
-                          ? `${rep.group_by} (${rep.aggregate_op ?? 'count'}${rep.aggregate_field ? `:${rep.aggregate_field}` : ''})`
-                          : 'Chi tiết'}
-                      </td>
-                      <td>
-                        <Tag size="small">{rep.chart_type}</Tag>
-                      </td>
-                      <td>
-                        <div className="panel-actions">
-                          <Button size="mini" onClick={() => applySavedReport(rep)}>
-                            Nạp
-                          </Button>
-                          <Button
-                            size="mini"
-                            status="danger"
-                            onClick={() => void handleDeleteSaved(rep.id)}
-                          >
-                            Xóa
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
-    </div>
+        </Tabs.TabPane>
+        <Tabs.TabPane
+          key="saved"
+          title={"Báo cáo đã lưu (" + saved.length + ")"}
+        >
+          <div className="wb-schema-catalog">
+            {saved.map((report) => (
+              <div className="wb-saved-view" key={report.id}>
+                <strong>{report.label}</strong>
+                <span>
+                  {report.app}.{report.doctype}
+                </span>
+                <div className="panel-actions">
+                  <Button size="small" onClick={() => openSaved(report)}>
+                    Nạp
+                  </Button>
+                  <Button
+                    size="mini"
+                    status="danger"
+                    onClick={() => void remove(report)}
+                  >
+                    Xóa
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Tabs.TabPane>
+        <Tabs.TabPane key="dashboard" title="Dashboard">
+          <ReportDashboard reports={saved} onOpen={openSaved} />
+        </Tabs.TabPane>
+      </Tabs>
+    </section>
   );
 }

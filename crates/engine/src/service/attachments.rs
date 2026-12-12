@@ -1,4 +1,6 @@
-use super::permissions::{enforce_action_and_field_write_rules, hidden_fields_for_actor};
+use super::permissions::{
+    enforce_action_and_field_write_rules, enforce_record_access, hidden_fields_for_actor,
+};
 use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
@@ -36,6 +38,11 @@ impl DocumentService {
             )
             .await?;
         let _ = hidden_fields_for_actor(actor, &perm_rules)?;
+        let document = self
+            .store
+            .read(actor.tenant_id(), app, doctype, document_id)
+            .await?;
+        enforce_record_access(actor, &perm_rules, &document, Action::Read)?;
         self.store
             .list_attachments(
                 actor.tenant_id(),
@@ -90,8 +97,8 @@ impl DocumentService {
         let id = Uuid::new_v4();
         let storage_key = format!("{id}_{digest}");
 
-        // Verify target document exists in tenant before persisting blob bytes
-        let _ = self
+        // Authorize the target row before persisting blob bytes.
+        let document = self
             .store
             .read(
                 actor.tenant_id(),
@@ -100,6 +107,8 @@ impl DocumentService {
                 document_id,
             )
             .await?;
+        enforce_record_access(actor, &perm_rules, &document, Action::Update)?;
+        let _blob_guard = self.store.lock_blob_operations(actor.tenant_id()).await?;
         self.blobs
             .put(actor.tenant_id(), &storage_key, bytes)
             .await?;
@@ -137,6 +146,12 @@ impl DocumentService {
             .store
             .read_attachment(actor.tenant_id(), attachment_id)
             .await?;
+        if !self
+            .application_is_enabled(actor.tenant_id(), &rec.app)
+            .await?
+        {
+            return Err(EngineError::Denied);
+        }
         self.authorizer.authorize(
             actor,
             rec.tenant_id,
@@ -150,6 +165,11 @@ impl DocumentService {
             .list_permissions_for_doctype(actor.tenant_id(), &rec.app, &rec.doctype)
             .await?;
         let _ = hidden_fields_for_actor(actor, &perm_rules)?;
+        let document = self
+            .store
+            .read(actor.tenant_id(), &rec.app, &rec.doctype, rec.document_id)
+            .await?;
+        enforce_record_access(actor, &perm_rules, &document, Action::Read)?;
         let bytes = self.blobs.get(actor.tenant_id(), &rec.storage_key).await?;
         Ok((rec, bytes))
     }
@@ -163,6 +183,12 @@ impl DocumentService {
             .store
             .read_attachment(actor.tenant_id(), attachment_id)
             .await?;
+        if !self
+            .application_is_enabled(actor.tenant_id(), &existing.app)
+            .await?
+        {
+            return Err(EngineError::Denied);
+        }
         self.authorizer.authorize(
             actor,
             existing.tenant_id,
@@ -176,6 +202,17 @@ impl DocumentService {
             .list_permissions_for_doctype(actor.tenant_id(), &existing.app, &existing.doctype)
             .await?;
         enforce_action_and_field_write_rules(actor, &perm_rules, Action::Update, None, None)?;
+        let document = self
+            .store
+            .read(
+                actor.tenant_id(),
+                &existing.app,
+                &existing.doctype,
+                existing.document_id,
+            )
+            .await?;
+        enforce_record_access(actor, &perm_rules, &document, Action::Update)?;
+        let _blob_guard = self.store.lock_blob_operations(actor.tenant_id()).await?;
         let deleted = self
             .store
             .delete_attachment(actor.tenant_id(), attachment_id)
@@ -198,6 +235,7 @@ impl DocumentService {
             None,
             Action::ManageSchema,
         )?;
+        let _blob_guard = self.store.lock_blob_operations(actor.tenant_id()).await?;
         let keys = self.blobs.list_keys(actor.tenant_id()).await?;
         let referenced = self
             .store

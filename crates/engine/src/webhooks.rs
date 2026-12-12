@@ -67,7 +67,9 @@ fn extract_host_and_port(url: &str) -> Result<(String, u16)> {
     }
     if let Some(bracket_rest) = authority.strip_prefix('[') {
         let Some((ipv6_host, after)) = bracket_rest.split_once(']') else {
-            return Err(EngineError::BadRequest("invalid IPv6 host in target_url".into()));
+            return Err(EngineError::BadRequest(
+                "invalid IPv6 host in target_url".into(),
+            ));
         };
         let port = if let Some(p) = after.strip_prefix(':') {
             p.parse::<u16>()
@@ -75,7 +77,9 @@ fn extract_host_and_port(url: &str) -> Result<(String, u16)> {
         } else if after.is_empty() {
             default_port
         } else {
-            return Err(EngineError::BadRequest("invalid authority in target_url".into()));
+            return Err(EngineError::BadRequest(
+                "invalid authority in target_url".into(),
+            ));
         };
         return Ok((ipv6_host.to_ascii_lowercase(), port));
     }
@@ -162,6 +166,27 @@ pub fn sign_webhook_payload(secret: &str, body: &[u8]) -> String {
         let _ = write!(&mut out, "{b:02x}");
     }
     out
+}
+
+pub fn verify_webhook_signature(secret: &str, body: &[u8], signature: &str) -> bool {
+    let Some(hex) = signature.strip_prefix("sha256=") else {
+        return false;
+    };
+    if hex.len() != 64 || !hex.as_bytes().iter().all(u8::is_ascii_hexdigit) {
+        return false;
+    }
+    let mut tag = [0; 32];
+    for (index, byte) in tag.iter_mut().enumerate() {
+        let offset = index * 2;
+        let Ok(decoded) = u8::from_str_radix(&hex[offset..offset + 2], 16) else {
+            return false;
+        };
+        *byte = decoded;
+    }
+    let mut mac =
+        HmacSha256::new_from_slice(secret.as_bytes()).expect("HMAC accepts arbitrary key length");
+    mac.update(body);
+    mac.verify_slice(&tag).is_ok()
 }
 
 #[async_trait]
