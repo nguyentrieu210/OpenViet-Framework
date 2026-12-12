@@ -352,7 +352,8 @@ pub struct MarketplaceInstall {
     pub accept_capabilities: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MarketplaceInstallPreview {
     pub app_id: String,
     pub installed_version: Option<String>,
@@ -368,7 +369,7 @@ pub struct MarketplaceInstallPreview {
     pub ready: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MarketplaceInstallBlocker {
     RuntimeUnavailable,
@@ -379,7 +380,8 @@ pub enum MarketplaceInstallBlocker {
     DependencyUnavailable,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MarketplaceDependencyCheck {
     pub app_id: String,
     pub installed_version: Option<String>,
@@ -389,7 +391,7 @@ pub struct MarketplaceDependencyCheck {
     pub state: MarketplaceDependencyState,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MarketplaceDependencyState {
     Ready,
@@ -435,4 +437,60 @@ pub struct BillingEvent {
     pub event_id: String,
     pub payload_sha256: String,
     pub entitlement: Entitlement,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RolloutRequest {
+    pub app_id: String,
+    /// Require a forward-signed copy of this previously verified payload.
+    pub recover_from_digest: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RolloutPlan {
+    pub tenant_id: Uuid,
+    pub request: RolloutRequest,
+    pub publisher_id: String,
+    pub release: MarketplaceInstallPreview,
+    pub required_capabilities: Vec<String>,
+    pub installation_revisions: BTreeMap<String, Option<DateTime<Utc>>>,
+    pub schema_changes: u32,
+    pub patches: u32,
+    pub fixtures: u32,
+    pub affected_documents: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyRollout {
+    pub plan: RolloutPlan,
+    pub accept_capabilities: Vec<String>,
+}
+
+impl MarketplaceCatalog {
+    /// Recovery cannot bypass anti-downgrade. The entire typed payload must match,
+    /// including the plugin manifests, WASM bytes, subscription and capabilities.
+    pub(crate) fn check_recovery(
+        &self,
+        source: &VerifiedPackage,
+        target: &VerifiedPackage,
+        digest: &str,
+    ) -> Result<()> {
+        let known = self.packages.get(&source.payload.app.id)
+            .and_then(|versions| versions.iter().find(|release| {
+                release.digest == digest && release.payload.app.version < source.payload.app.version
+            }))
+            .ok_or_else(|| bad("recovery requires an earlier verified digest for this app"))?;
+        let mut expected = known.payload.clone();
+        expected.app.version = target.payload.app.version;
+        expected.previous_digest.clone_from(&target.payload.previous_digest);
+        if serde_json::to_value(expected).map_err(|e| bad(e.to_string()))?
+            != serde_json::to_value(&target.payload).map_err(|e| bad(e.to_string()))?
+        {
+            return Err(bad("signed recovery payload differs from the requested release"));
+        }
+        Ok(())
+    }
 }

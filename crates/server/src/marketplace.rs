@@ -10,7 +10,7 @@ use ovf_engine::{
     billing::{CheckoutInput, HostedSession, StripeBilling},
     marketplace::{
         CatalogItem, MarketplaceCatalog, MarketplaceInstall, MarketplaceInstallPreview,
-        TrustedPublisher,
+        ApplyRollout, RolloutRequest, TrustedPublisher,
     },
     InstalledAppRecord,
 };
@@ -146,6 +146,33 @@ pub(crate) async fn preview_install(
         .await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(report)))
 }
+pub(crate) async fn plan_rollout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<RolloutRequest>,
+) -> Result<impl IntoResponse, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let plan = runtime.service.plan_rollout(&actor, input).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(plan)))
+}
+
+pub(crate) async fn apply_rollout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<ApplyRollout>,
+) -> Result<impl IntoResponse, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let row = runtime.service.apply_rollout(&actor, input).await?;
+    let receipt = json!({
+        "tenant_id": row.tenant_id, "app_id": row.app_id, "version": row.installed_version,
+        "digest": row.settings["marketplace_digest"], "upgraded_at": row.upgraded_at,
+        "installed_by": row.installed_by,
+    });
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(receipt)))
+}
+
 pub(crate) async fn checkout(
     State(state): State<AppState>,
     headers: HeaderMap,

@@ -189,6 +189,32 @@ pub struct CreateBackupSnapshotParams {
     pub actor_id: String,
 }
 
+/// Constructed only after service authorization and verification. Never deserialize
+/// this from a client. Each missing entry represents an enabled registry default.
+pub struct VerifiedRollout {
+    pub(crate) audit: Value,
+    pub(crate) tenant: Uuid,
+    pub(crate) app_id: String,
+    pub(crate) expected: BTreeMap<String, Option<InstalledAppRecord>>,
+    pub(crate) pins: BTreeMap<String, crate::marketplace::MarketplaceWritePin>,
+    pub(crate) version: String,
+    pub(crate) settings: Value,
+    pub(crate) actor: String,
+}
+
+impl VerifiedRollout {
+    fn validate(&self, app: &str, current: Option<&InstalledAppRecord>) -> Result<()> {
+        if current != self.expected[app].as_ref() {
+            return Err(EngineError::Conflict("installation or dependency changed during rollout".into()));
+        }
+        if app == self.app_id {
+            let row = current.ok_or(EngineError::NotFound)?;
+            check_marketplace_install_update(&row.installed_version, &row.settings, &self.version, &self.settings)?;
+        }
+        Ok(())
+    }
+}
+
 #[async_trait]
 pub trait DocumentStore:
     Send
@@ -571,6 +597,9 @@ pub trait DocumentStore:
         actor_id: &str,
     ) -> Result<TenantUserRecord>;
     async fn delete_tenant_user(&self, tenant_id: Uuid, user_id: &str) -> Result<()>;
+    async fn commit_rollout(&self, _change: VerifiedRollout) -> Result<InstalledAppRecord> {
+        Err(EngineError::Conflict("store does not support atomic rollouts".into()))
+    }
     async fn list_installed_apps(&self, tenant_id: Uuid) -> Result<Vec<InstalledAppRecord>>;
     async fn upsert_installed_app(
         &self,

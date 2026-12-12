@@ -89,6 +89,16 @@ jobs:
           echo "Restored documents=${RESTORED_DOCS}, audits=${RESTORED_AUDITS}"
           test "$RESTORED_DOCS" -gt 0
           test "$RESTORED_AUDITS" -gt 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Live signed upgrades and recovery with two PostgreSQL tenants
+        timeout-minutes: 9
+        env:
+          DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/openviet_framework
+        run: |
+          cargo build -p ovf-server --bin ovf-server && cargo build -p ovf-engine --bin ovf-cli
+          node scripts/marketplace-rollout-uat.mjs
 
   web:
     name: Web Typecheck & Build

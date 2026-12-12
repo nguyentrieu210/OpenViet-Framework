@@ -27,6 +27,8 @@ OVF_MARKETPLACE_TRUST_FILE=/srv/ovf-release/trusted-publishers.json \
 
 ## Installation and updates
 
+For the guarded tenant rollout CLI, signed forward recovery and the two-tenant acceptance procedure, see [Nâng và khôi phục module theo tổ chức](marketplace-rollout.md).
+
 Signed applications are unavailable to a tenant until an administrator installs the current version/digest and accepts capabilities. The installer uses authoritative tenant-admin checks, validates dependencies and, for paid packages, checks a current entitlement. The older application installer applies the same package checks, so it is not a bypass.
 
 Marketplace administrators can use **Kiểm tra điều kiện cài đặt** to review a tenant's current installation alongside the exact target version and SHA-256. `POST /api/marketplace/install/preview` accepts the same JSON as installation (`app_id`, `version`, `digest`, `accept_capabilities`) and reports the verified upgrade chain, missing capability consent, entitlement and status of each direct or indirect dependency. The preview performs no installation, billing, permission or business-data writes. App Manager keeps the reported blockers visible and suppresses a repeated activation action for the same running digest. Refresh checks the catalog, tenant status and available runtime again. Installation evaluates the gates using current server-side state.

@@ -4,7 +4,8 @@ use crate::{
     authz::Action,
     billing::{CheckoutInput, HostedSession},
     marketplace::{
-        BillingEvent, Entitlement, MarketplaceDependencyCheck, MarketplaceDependencyState,
+        ApplyRollout, BillingEvent, Entitlement, MarketplaceDependencyCheck, MarketplaceDependencyState,
+        RolloutPlan, RolloutRequest,
         MarketplaceInstall, MarketplaceInstallBlocker, MarketplaceInstallPreview, VerifiedPackage,
     },
     EngineError, InstallAppInput, InstalledAppRecord, Result,
@@ -323,11 +324,20 @@ impl DocumentService {
         target: &VerifiedPackage,
         accepted: &BTreeSet<&str>,
     ) -> Result<MarketplaceInstallPreview> {
-        use MarketplaceInstallBlocker as Blocker;
-
-        let app_id = &target.payload.app.id;
         let installed = self.installed_apps_by_id(tenant).await?;
         let entitled = self.entitled_apps(tenant).await?;
+        self.assess_snapshot(target, accepted, &installed, &entitled)
+    }
+
+    fn assess_snapshot(
+        &self,
+        target: &VerifiedPackage,
+        accepted: &BTreeSet<&str>,
+        installed: &BTreeMap<String, InstalledAppRecord>,
+        entitled: &BTreeSet<String>,
+    ) -> Result<MarketplaceInstallPreview> {
+        use MarketplaceInstallBlocker as Blocker;
+        let app_id = &target.payload.app.id;
         let manifests: BTreeMap<_, _> = self
             .registry
             .applications()
@@ -439,6 +449,89 @@ impl DocumentService {
             blockers,
         })
     }
+
+    async fn prepare_rollout(
+        &self,
+        actor: &Principal,
+        request: RolloutRequest,
+    ) -> Result<(RolloutPlan, crate::store::VerifiedRollout)> {
+        let tenant = actor.tenant_id();
+        self.authorizer.authorize(actor, tenant, "_system", "apps", None, Action::ManageSchema)?;
+        let app = &request.app_id;
+        if matches!(app.as_str(), "openviet_erp" | "openviet_gis") {
+            return Err(EngineError::BadRequest("service images require their own deployment and recovery".into()));
+        }
+        let target = self.marketplace.current(app).ok_or(EngineError::NotFound)?;
+        let installed = self.installed_apps_by_id(tenant).await?;
+        let entitled = self.entitled_apps(tenant).await?;
+        let entry = installed.get(app).ok_or(EngineError::NotFound)?;
+        let source = self.installed_release(app, Some(entry), entitled.contains(app))
+            .map_err(|state| EngineError::Conflict(format!("source is not active or cannot share the runtime schema: {state:?}")))?;
+        if source.payload.app.version >= target.payload.app.version {
+            return Err(EngineError::Conflict("a newer signed release is required".into()));
+        }
+        if let Some(digest) = &request.recover_from_digest {
+            self.marketplace.check_recovery(source, target, digest)?;
+        }
+        // A plan lists the required permissions. Only apply takes actual consent.
+        let required = &target.payload.capabilities;
+        let accepted = required.iter().map(String::as_str).collect();
+        let release = self.assess_snapshot(target, &accepted, &installed, &entitled)?;
+        if !release.ready {
+            return Err(EngineError::Conflict(format!("rollout blocked: {:?}", release.blockers)));
+        }
+        let mut expected = BTreeMap::new();
+        let mut pins = BTreeMap::new();
+        let mut installation_revisions = BTreeMap::new();
+        for id in std::iter::once(app).chain(release.dependencies.iter().map(|d| &d.app_id)) {
+            let row = installed.get(id);
+            if self.marketplace.current(id).is_some() {
+                let active = self.installed_release(id, row, entitled.contains(id))
+                    .map_err(|_| EngineError::Conflict("signed dependency is unavailable".into()))?;
+                pins.insert(id.clone(), active.write_pin());
+            }
+            expected.insert(id.clone(), row.cloned());
+            installation_revisions.insert(id.clone(), row.map(|r| r.upgraded_at));
+        }
+        let mut settings = entry.settings.clone();
+        settings["marketplace_digest"] = json!(target.digest);
+        settings["accepted_capabilities"] = json!(required);
+        let change = crate::store::VerifiedRollout {
+            tenant, app_id: app.clone(), expected, pins, settings,
+            audit: json!({
+                "key": app, "publisher_id": target.publisher_id,
+                "before": { "version": source.payload.app.version, "digest": source.digest },
+                "after": { "version": target.payload.app.version, "digest": target.digest },
+                "recover_from_digest": request.recover_from_digest,
+                "accepted_capabilities": required,
+                "dependencies": release.dependencies,
+            }),
+            version: target.payload.app.version.to_string(),
+            actor: actor.user_id().to_owned(),
+        };
+        let plan = RolloutPlan {
+            tenant_id: tenant, request, publisher_id: target.publisher_id.clone(), release,
+            required_capabilities: required.clone(), installation_revisions,
+            schema_changes: 0, fixtures: 0, patches: 0, affected_documents: 0,
+        };
+        Ok((plan, change))
+    }
+
+    pub async fn plan_rollout(&self, actor: &Principal, request: RolloutRequest) -> Result<RolloutPlan> {
+        Ok(self.prepare_rollout(actor, request).await?.0)
+    }
+
+    pub async fn apply_rollout(&self, actor: &Principal, input: ApplyRollout) -> Result<InstalledAppRecord> {
+        let (plan, change) = self.prepare_rollout(actor, input.plan.request.clone()).await?;
+        if plan != input.plan {
+            return Err(EngineError::Conflict("rollout plan changed; review again".into()));
+        }
+        if input.accept_capabilities != plan.required_capabilities {
+            return Err(EngineError::Denied);
+        }
+        self.store.commit_rollout(change).await
+    }
+
     pub async fn marketplace_checkout(
         &self,
         actor: &Principal,
