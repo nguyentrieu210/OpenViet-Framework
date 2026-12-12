@@ -1434,6 +1434,31 @@ pub fn build_plugin_runtime() -> Result<PluginRuntime, Box<dyn std::error::Error
     Ok(rt)
 }
 
+/// Checks the operator's package set using the same catalog and Wasm loaders as startup.
+pub fn check_marketplace_configuration() -> Result<Value, Box<dyn std::error::Error>> {
+    let catalog = marketplace::configured_catalog()?;
+    if catalog.packages.is_empty() {
+        return Err("no signed packages configured in OVF_MARKETPLACE_DIR".into());
+    }
+    build_demo_registry()?;
+    build_plugin_runtime()?;
+    let packages = catalog
+        .packages
+        .values()
+        .flatten()
+        .map(|package| {
+            json!({
+                "app_id": package.payload.app.id,
+                "version": package.payload.app.version,
+                "publisher_id": package.publisher_id,
+                "digest": package.digest,
+                "runtime_supported": catalog.shares_runtime_schema(package),
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(Value::Array(packages))
+}
+
 pub fn build_router(state: AppState) -> Router {
     build_router_with_ecosystem(state, EcosystemBindings::default())
 }

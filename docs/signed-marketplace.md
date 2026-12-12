@@ -12,11 +12,24 @@ Allowed package capabilities are metadata, read_input, emit_log and validate_hoo
 
 A server restart verifies provisioned signatures, dependency order and plugin code before registering runtime modules. Missing/invalid trust, duplicate releases, malformed code or incompatible upgrades fail startup explicitly. At most 100 package files, 8 MiB per envelope and 64 MiB combined are loaded. Files must be regular JSON files. Trust files must be outside the package directory.
 
+## Developer and operator preflight
+
+1. Start with `examples/marketplace/notes-payload.json`. Declare stable app and DocType identifiers, direct application dependencies, all required capabilities, and owned DocTypes for any optional WASM hook.
+2. Sign the new release with `scripts/marketplace-package.mjs`. Keep the existing signed release envelope, put its payload digest in `previous_digest`, and advance the application's integer version. Place the public publisher key and authorized capabilities in a separate trust file.
+3. Run `ovf-server --check-marketplace` with the same `OVF_MARKETPLACE_DIR`, `OVF_MARKETPLACE_TRUST_FILE`, native module and plugin paths as the target. The command verifies the release set, registers the current native and signed manifests, and loads the supported signed Wasm runtimes using startup validation. It exits with a JSON list of app, version, publisher, digest and `runtime_supported`, without opening an HTTP listener or connecting to the database.
+4. Review the verified list before replacing the package directory. A false `runtime_supported` means the historical release is retained in the chain but cannot serve an existing tenant pin with the available schema. The check validates package provisioning. A tenant administrator can preview the target digest in App Manager. Activation requires capability consent, dependencies and any required entitlement.
+
+```sh
+OVF_MARKETPLACE_DIR=/srv/ovf-release/packages \
+OVF_MARKETPLACE_TRUST_FILE=/srv/ovf-release/trusted-publishers.json \
+  ovf-server --check-marketplace
+```
+
 ## Installation and updates
 
 Signed applications are unavailable to a tenant until an administrator installs the current version/digest and accepts capabilities. The installer uses authoritative tenant-admin checks, validates dependencies and, for paid packages, checks a current entitlement. The older application installer applies the same package checks, so it is not a bypass.
 
-Marketplace administrators can use **Kiểm tra điều kiện cài đặt** to review a tenant's current installation alongside the exact target version and SHA-256. `POST /api/marketplace/install/preview` accepts the same JSON as installation (`app_id`, `version`, `digest`, `accept_capabilities`) and reports the verified upgrade chain, missing capability consent, entitlement and status of each direct or indirect dependency. The preview performs no installation, billing, permission or business-data writes. Installation evaluates these gates again using current server-side state.
+Marketplace administrators can use **Kiểm tra điều kiện cài đặt** to review a tenant's current installation alongside the exact target version and SHA-256. `POST /api/marketplace/install/preview` accepts the same JSON as installation (`app_id`, `version`, `digest`, `accept_capabilities`) and reports the verified upgrade chain, missing capability consent, entitlement and status of each direct or indirect dependency. The preview performs no installation, billing, permission or business-data writes. App Manager keeps the reported blockers visible and suppresses a repeated activation action for the same running digest. Refresh checks the catalog, tenant status and available runtime again. Installation evaluates the gates using current server-side state.
 
 Provisioning a new package does not switch existing tenant pins. A prior signed release stays active when the latest package has identical DocType definitions, dependency declarations and subscription requirements. Its original manifest version and release-specific Wasm modules remain in use. The new package may change its own signed Wasm modules without changing hooks for earlier tenant pins. An incompatible runtime schema leaves the old installation recorded and its existing data stored. The tenant reviews and installs the newer release to resume data operations.
 
