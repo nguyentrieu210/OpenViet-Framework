@@ -1,0 +1,17 @@
+{
+  "name": "survey_progress",
+  "label": "Tiến độ nghiệm thu khảo sát",
+  "app": "survey_operations",
+  "doctype": "SurveyReview",
+  "group_by": "workflow_state",
+  "chart_type": "bar",
+  "query_options": {
+    "aggregates": [
+      {
+        "field": "inspected_points",
+        "op": "sum",
+        "alias": "inspected_points_total"
+      }
+    ]
+  }
+}

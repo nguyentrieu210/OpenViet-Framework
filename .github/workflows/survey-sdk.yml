@@ -1,0 +1,83 @@
+name: Survey SDK acceptance
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/survey-sdk.yml'
+      - 'crates/engine/**'
+      - 'crates/framework/**'
+      - 'crates/server/**'
+      - 'examples/survey-operations/**'
+      - 'scripts/survey-sdk-uat.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  survey-sdk:
+    name: Scaffold, lint and run survey module with PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci_admin_password
+          POSTGRES_DB: openviet_survey_sdk
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build existing Framework server and CLI
+        run: cargo build --locked -p ovf-engine -p ovf-server --bin ovf-cli --bin ovf-server
+      - name: Configure an isolated NOBYPASSRLS role
+        env:
+          PGPASSWORD: ci_admin_password
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d openviet_survey_sdk <<'SQL'
+          CREATE ROLE ovf_sdk LOGIN PASSWORD 'ci_app_password' NOSUPERUSER NOBYPASSRLS;
+          GRANT CREATE ON DATABASE openviet_survey_sdk TO ovf_sdk;
+          GRANT USAGE, CREATE ON SCHEMA public TO ovf_sdk;
+          SQL
+      - name: Generate and run the SDK module
+        env:
+          DATABASE_URL: postgres://ovf_sdk:ci_app_password@127.0.0.1:5432/openviet_survey_sdk
+          OVF_ENV: development
+          OVF_AUTO_MIGRATE: '1'
+          OVF_BIND_ADDR: 127.0.0.1:18190
+        run: |
+          set -euo pipefail
+          sdk_workspace="$(mktemp -d "$RUNNER_TEMP/survey-sdk.XXXXXX")"
+          export OVF_MODULES_DIR="$sdk_workspace/modules"
+          export OVF_AUTH_SECRET="$(openssl rand -hex 32)"
+          node scripts/survey-sdk-uat.mjs http://127.0.0.1:18190 "$PWD/target/debug/ovf-cli" "$sdk_workspace" generate
+
+          target/debug/ovf-server > "$sdk_workspace/server.log" 2>&1 &
+          server_pid=$!
+          cleanup() {
+            status=$?
+            trap - EXIT
+            kill "$server_pid" 2>/dev/null || true
+            if [ "$status" -ne 0 ]; then cat "$sdk_workspace/server.log"; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18190/api/health >/dev/null 2>&1; then break; fi
+            kill -0 "$server_pid"
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18190/api/health >/dev/null
+          node scripts/survey-sdk-uat.mjs http://127.0.0.1:18190 "$PWD/target/debug/ovf-cli" "$sdk_workspace" verify
