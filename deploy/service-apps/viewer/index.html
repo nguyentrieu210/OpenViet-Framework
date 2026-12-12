@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="openviet-app" content="openviet_3d">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+<title>OpenViet 3D</title>
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">{"imports":{"three":"./three/build/three.module.js","three/addons/":"./three/examples/jsm/"}}</script>
+<script type="module" src="./main.js"></script>
+</head>
+<body>
+<header><strong><span>OV</span> OpenViet 3D</strong>
+<button id="open">Mở mô hình</button><input hidden id="file" type="file" accept=".ply,.stl,.obj">
+<button id="fit">Toàn cảnh</button><button id="top">Nhìn từ trên</button>
+<button id="wire" aria-pressed="false">Khung lưới</button></header>
+<main>
+  <div id="view" tabindex="0" aria-label="Mô hình 3D, dùng phím mũi tên để xoay và phím cộng trừ để thu phóng"></div>
+  <section><h1 id="title">Địa hình mẫu</h1><output id="info"></output></section>
+  <div id="error" role="alert"></div>
+</main>
+<footer><span>Kéo để xoay · Cuộn để thu phóng · Chuột phải để dịch</span><span>PLY · STL · OBJ &nbsp; / &nbsp; Xem tại máy</span></footer>
+</body>
+</html>

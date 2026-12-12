@@ -1,0 +1,18 @@
+# Build on linux/amd64 against the pinned OpenVietCAD source tree.
+FROM rust:bookworm AS build
+ADD --checksum=sha256:f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz /tmp/trunk.tar.gz
+ADD --checksum=sha256:d15d7e476feec78d0ec9edc27b8f77279ec7a3e6227756e7036e5cd2066800f4 https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.108/wasm-bindgen-0.2.108-x86_64-unknown-linux-musl.tar.gz /tmp/bindgen.tar.gz
+RUN rustup target add wasm32-unknown-unknown \
+    && tar xzf /tmp/trunk.tar.gz -C /usr/local/bin \
+    && tar xzf /tmp/bindgen.tar.gz --strip-components=1 -C /usr/local/bin
+WORKDIR /source
+COPY . .
+RUN sed -i '/id="openaec-analytics-loader"/d' web-app.html \
+    && trunk build --locked --release --public-url / --dist /dist --html-output index.html web-app.html \
+    && sed -i 's|<head>|<head><meta name="openviet-app" content="openviet_cad">|;s|<title>.*</title>|<title>OpenViet CAD</title>|' /dist/index.html \
+    && grep -q 'content="openviet_cad"' /dist/index.html \
+    && cp LICENSE THIRD_PARTY.md /dist/
+FROM caddy:2-alpine
+COPY --from=build /dist /srv
+USER 10001:10001
+CMD ["caddy","file-server","--root","/srv","--listen",":8080"]

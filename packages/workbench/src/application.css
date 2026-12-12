@@ -373,6 +373,8 @@
 .ovf-launcher .ovf-entry-app-card { min-width: 0; overflow-wrap: anywhere; }
 .ovf-launcher .ovf-entry-app-card:hover { border-color: var(--entry-accent); }
 .ovf-entry [data-ovf-service] .ovf-entry-app-icon { font: 700 15px/1 system-ui; width: 52px; color: var(--entry-accent); background: var(--entry-soft); }
+.ovf-entry [data-ovf-service="openviet_cad"] .ovf-entry-app-icon { background: #fff0e0; color: #9c4211; }
+.ovf-entry [data-ovf-service="openviet_3d"] .ovf-entry-app-icon { background: #ede9fe; color: #5530ae; }
 .ovf-entry [data-ovf-service="openviet_gis"] .ovf-entry-app-icon { background: #ddf6f5; color: #07645f; }
 .ovf-entry [data-ovf-service] .ovf-site-actions { gap: 8px; flex-wrap: wrap; }
 .ovf-launcher[data-display="list"] .ovf-entry-app-section .ovf-entry-app-grid { grid-template-columns: minmax(0,1fr); gap: 8px; }

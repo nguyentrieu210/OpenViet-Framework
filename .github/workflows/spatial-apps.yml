@@ -1,0 +1,45 @@
+name: CAD and 3D service images
+on:
+  pull_request:
+    paths:
+      - deploy/service-apps/Dockerfile.cad
+      - deploy/service-apps/viewer/**
+      - .github/workflows/spatial-apps.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [cad, 3d]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: matrix.app == 'cad'
+        with:
+          repository: nguyentrieu210/OpenVietCAD
+          ref: 3e738a2447d0cccf196f3b0f81823cd6a3e1d62d
+          path: cad-source
+          persist-credentials: false
+      - name: Build and verify the isolated web service
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          if [ "$APP" = cad ]; then
+            docker build -t spatial-check -f deploy/service-apps/Dockerfile.cad cad-source
+          else
+            docker build -t spatial-check deploy/service-apps/viewer
+          fi
+          docker run -d --read-only --tmpfs /tmp --tmpfs /config --tmpfs /data --cap-drop=ALL --security-opt=no-new-privileges:true -p 127.0.0.1:28131:8080 spatial-check
+          curl --retry 6 --retry-connrefused -fsS http://127.0.0.1:28131/ | grep -F "content=\"openviet_$APP\"" > /dev/null
+          if [ "$APP" = 3d ]; then
+            curl -fsS http://127.0.0.1:28131/three/build/three.module.js -o /dev/null
+          else
+            curl -fsS http://127.0.0.1:28131/worker_pkg/ocs_web_worker.js -o /dev/null
+          fi
