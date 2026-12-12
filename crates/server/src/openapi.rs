@@ -256,7 +256,7 @@ fn add_document_and_workflow_paths(paths: &mut Map<String, Value>) {
         "/api/docs/{app}/{doctype}/{id}/attachments".into(),
         json!({
             "get": op("List tenant-scoped attachments for document", true, "200", "OK"),
-            "post": op("Upload attachment bytes (header x-filename, max 5 MiB)", true, "201", "Created")
+            "post": op("Upload attachment bytes (header x-filename or percent-encoded x-filename-utf8, max 5 MiB)", true, "201", "Created")
         }),
     );
     paths.insert(
@@ -324,6 +324,20 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         "/api/admin/ecosystem/sources/{source}/receipts".into(),
         json!({ "get": op("List opaque delivery receipts for a binding in the current administrator tenant", true, "200", "OK") }),
     );
+    let mut cloud = op("Search up to 40 readable document files, newest first", true, "200", "OK");
+    cloud["parameters"] = json!([
+        {"name":"q","in":"query","schema":{"type":"string","maxLength":200}},
+        {"name":"before","in":"query","schema":{"type":"string","format":"uuid"}}
+    ]);
+    paths.insert("/api/cloud/files".into(), json!({"get": cloud}));
+    let mut queue = op(
+        "List up to 50 recent assignments with current document state",
+        true,
+        "200",
+        "OK",
+    );
+    queue["parameters"] = json!([{"name":"sent","in":"query","description":"Show assignments created by the current user","schema":{"type":"boolean","default":false}}]);
+    paths.insert("/api/work-queue".into(), json!({"get": queue}));
 
     paths.insert(
         "/api/admin/ecosystem/sources/{source}/deliveries".into(),
@@ -454,6 +468,10 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
     paths.insert(
         "/api/events".into(),
         json!({ "get": op("Realtime document events for an active session with current record Read access", true, "200", "text/event-stream") }),
+    );
+    paths.insert(
+        "/api/ai/artifacts".into(),
+        json!({ "post": op("Render a bounded, authorized draft column as XLSX, DOCX, PPTX, CSV, PDF or ZIP", true, "200", "Binary file") }),
     );
     paths.insert(
         "/api/mcp".into(),

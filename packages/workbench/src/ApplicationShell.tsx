@@ -6,6 +6,7 @@ import {
   IconApps, IconList, IconHome, IconUser, IconSafe, IconCode, IconRight, IconSearch,
   IconRefresh, IconNotification, IconArrowRight, IconArrowLeft,
 } from '@arco-design/web-react/icon';
+import { AssistantSession } from './components/AssistantPanel';
 import { WorkbenchApp, type WorkbenchAppProps } from './WorkbenchApp';
 import { IdentityProvider, useIdentity } from './identity/IdentityContext';
 import { navigate, safeIdentityUrl, safeReturnTo, useLocation } from './identity/navigation';
@@ -13,7 +14,7 @@ import { rememberInvitation } from './identity/organizations';
 import { normalizeSearchText } from './registries';
 import type { AppManifest, NotificationRecord } from './types';
 import './application.css';
-import { OrganizationSwitcher, OrganizationSetup, OrganizationDirectory, InvitationAcceptance, VerifiedIdentityDetails } from './OrganizationExperience';
+import { useOrganizations, OrganizationSwitcher, OrganizationSetup, OrganizationDirectory, InvitationAcceptance, VerifiedIdentityDetails } from './OrganizationExperience';
 import { WebsiteBuilder, PublicPage, PublicWebForm, ExternalApps, PortalDocuments, Marketplace, PublicBlog, PublicMarketplace } from './WebsiteExperience';
 import { useResource, type PublishedRoleWorkspace } from './websiteContent';
 
@@ -104,7 +105,7 @@ function PublicHeader({ brandName, pathname }: { brandName: string; pathname: st
 
 function Landing({ brandName }: { brandName: string }) {
   const { status } = useIdentity();
-  const next = status === 'authenticated' ? '/apps' : status === 'pending' ? '/setup' : '/login';
+  const next = status === 'authenticated' ? '/app' : status === 'pending' ? '/setup' : '/login';
   return <div className="ovf-entry-landing">
     <section className="ovf-entry-hero">
       <div className="ovf-entry-hero-copy">
@@ -200,7 +201,7 @@ function ServerSettings({ showError = false }: { showError?: boolean }) {
 function AuthPage({ pathname, search }: { pathname: string; search: string }) {
   const identity = useIdentity();
   const [email, setEmail] = useState('');
-  const returnTo = safeReturnTo(new URLSearchParams(search).get('next'));
+  const returnTo = safeReturnTo(new URLSearchParams(search).get('next') ?? '/app');
   const withNext = (path: string) => path + '?next=' + encodeURIComponent(returnTo);
   const provider = identity.config?.provider_name?.trim() || 'OpenViet ID';
   const ready = identity.config?.oidc_pkce_enabled === true;
@@ -554,16 +555,29 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const blogMatch = pathname.match(/^\/blog\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/([a-z0-9][a-z0-9_-]{0,79}))?$/i);
   const requestedWorkbench = pathname === '/app' || pathname === '/studio' || pathname === '/admin';
   const showWorkbench = requestedWorkbench && canAccessWorkbench && identity.status === 'authenticated' && (pathname === '/app' || isAdmin);
+  const { profile } = useOrganizations(showWorkbench);
+  const organization = profile?.organizations.find(org => org.tenant_id === identity.principal?.tenant_id);
   const principalKey = identity.status === 'authenticated' && identity.principal ? identity.principal.tenant_id + ':' + identity.principal.user_id : null;
+  const workspace = workbenchQuery?.get('app') || '';
   const [openedWorkbench, setOpenedWorkbench] = useState<string | null>(null);
+  const [assistantTarget, setAssistantTarget] = useState<string>();
+  function switchWorkspace(app = '', doc?: string, record?: string, assistant?: boolean) {
+    const params = new URLSearchParams();
+    if (app) params.set('app', app);
+    if (doc) params.set('doctype', doc);
+    if (record) params.set('record', record);
+    setAssistantTarget(assistant && window.innerWidth > 768 ? app : undefined);
+    navigate('/app' + (app ? '?' + params : ''));
+  }
   const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => { if (pathname === '/invite') rememberInvitation(); }, [pathname]);
 
   useEffect(() => {
-    if (showWorkbench && principalKey) setOpenedWorkbench(principalKey);
     if (!principalKey) setOpenedWorkbench(null);
-  }, [showWorkbench, principalKey]);
+    else if (showWorkbench) setOpenedWorkbench(principalKey);
+    setAssistantTarget(undefined);
+  }, [showWorkbench, principalKey, workspace, search]);
 
   useEffect(() => {
     if (requestedWorkbench && identity.status === 'authenticated' && !canAccessWorkbench) {
@@ -574,7 +588,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
       navigate('/setup', { replace: true });
 
     } else if (pathname === '/login' && identity.status === 'authenticated') {
-      navigate(safeReturnTo(new URLSearchParams(search).get('next')), { replace: true });
+      navigate(safeReturnTo(new URLSearchParams(search).get('next') ?? '/app'), { replace: true });
     }
   }, [identity.status, pathname, privateRoute, returnTo, search, requestedWorkbench, canAccessWorkbench]);
 
@@ -582,7 +596,12 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     if (showWorkbench) return;
     document.title = (PAGE_TITLES[pathname] || (blogMatch ? 'Bài viết và tin tức' : 'Không tìm thấy trang')) + ' | ' + brandName;
     window.scrollTo({ top: 0 });
-    const frame = window.requestAnimationFrame(() => mainRef.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }));
+    const frame = window.requestAnimationFrame(() => {
+      // A user may already have tabbed into the form while authentication resolved.
+      if (!mainRef.current?.contains(document.activeElement)) {
+        mainRef.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+      }
+    });
     return () => window.cancelAnimationFrame(frame);
   }, [pathname, brandName, showWorkbench, identity.status]);
 
@@ -625,17 +644,21 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     page = <section className="ovf-entry-status-page"><p className="ovf-entry-eyebrow">404</p><h1 tabIndex={-1}>Không tìm thấy trang</h1><p className="ovf-entry-subtitle">Đường dẫn này không có trong ứng dụng.</p><Link href={identity.status === 'authenticated' ? '/apps' : '/'} className="ovf-entry-button">Về trang chủ<IconArrowRight aria-hidden="true" /></Link></section>;
   }
 
-  const mountWorkbench = Boolean(principalKey && (showWorkbench || openedWorkbench === principalKey) && identity.principal && identity.config && identity.health);
   return <>
-    {mountWorkbench && identity.principal && identity.config && identity.health && <div className="ovf-entry-workbench-host" hidden={!showWorkbench} inert={!showWorkbench}>
-      <WorkbenchApp {...props} key={principalKey!} brandName={brandName}
-        managedSession={{ token: identity.token, principal: identity.principal, config: identity.config, health: identity.health }}
-        active={showWorkbench} entryMode={pathname === '/studio' || pathname === '/admin' ? 'studio' : pathname === '/app' ? 'business' : undefined}
-        initialAppId={workbenchQuery?.get('app') || undefined}
-        initialDocType={workbenchQuery?.get('doctype') || undefined}
-        initialRecordId={workbenchQuery?.get('record') || undefined}
-        onOpenApps={() => navigate('/apps')} onOpenAccount={() => navigate('/account')} />
-    </div>}
+    {principalKey && (showWorkbench || openedWorkbench === principalKey) && identity.principal && identity.config && identity.health &&
+      <AssistantSession key={principalKey}>
+        <div className="ovf-entry-workbench-host" hidden={!showWorkbench} inert={!showWorkbench}>
+          <WorkbenchApp {...props} brandName={brandName}
+            organizationName={organization?.name} displayName={organization ? profile?.display_name || undefined : undefined}
+            managedSession={{ token: identity.token, principal: identity.principal, config: identity.config, health: identity.health }}
+            active={showWorkbench} entryMode={!showWorkbench ? undefined : pathname === '/studio' || pathname === '/admin' ? 'studio' : 'business'}
+            initialAppId={workspace || undefined} onWorkspace={switchWorkspace} showAssistant={showWorkbench && assistantTarget === workspace}
+            initialDocType={workbenchQuery?.get('doctype') || undefined}
+            initialRecordId={workbenchQuery?.get('record') || undefined}
+            onOpenMarket={() => navigate(isAdmin ? '/marketplace' : '/catalog')}
+            onOpenApps={() => navigate('/apps')} onOpenAccount={() => navigate('/account')} />
+        </div>
+      </AssistantSession>}
     {!showWorkbench && <div className="ovf-entry">
       <a href="#ovf-entry-main" className="ovf-entry-skip">Chuyển đến nội dung</a>
       <PublicHeader brandName={brandName} pathname={pathname} />

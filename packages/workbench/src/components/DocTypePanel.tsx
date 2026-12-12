@@ -51,6 +51,7 @@ export interface DocTypePanelParams {
   app: string;
   name: string;
   recordId?: string;
+  newRecord?: boolean;
 }
 
 export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
@@ -79,7 +80,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   const [loadError, setLoadError] = useState("");
 
   const [activeTab, setActiveTab] = useState<string>(
-    recordId ? "form" : canUseDocs ? "list" : "form",
+    recordId || props.params.newRecord ? "form" : canUseDocs ? "list" : "form",
   );
   useEffect(() => {
     if (!studioMode && activeTab === "schema")
@@ -848,7 +849,13 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
           doc={doc}
           record={activeRecord}
           fields={visibleFields}
-          onClose={() => setPrintOpen(false)}
+          onClose={() => {
+            // Closing the portalled print dialog must return to its source
+            // record even if Dockview activated the assistant during relayout.
+            setPrintOpen(false);
+            setActiveTab("form");
+            props.api.setActive();
+          }}
         />
       )}
       <Tabs activeTab={activeTab} onChange={setActiveTab} type="line">
@@ -1166,6 +1173,8 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                           )}
                           {childDoc ? (
                             <ChildTableEditor
+                              key={activeRecord?.id ?? "new"}
+                              panel={props.api.id}
                               baseId={baseId}
                               parentApp={doc.app}
                               field={field}

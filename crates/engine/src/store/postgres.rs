@@ -1719,6 +1719,32 @@ impl DocumentStore for PgDocumentStore {
         Ok(())
     }
 
+    async fn cloud_candidates(
+        &self,
+        tenant_id: Uuid,
+        needle: &str,
+        before: Option<(chrono::DateTime<chrono::Utc>, Uuid)>,
+        limit: usize,
+    ) -> Result<Vec<AttachmentRecord>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows: Vec<PgAttachmentRow> = sqlx::query_as(
+            "SELECT tenant_id, id, app, doctype, document_id, filename, content_type, size_bytes, sha256_hex, storage_key, created_by, created_at
+             FROM ovf.attachment
+             WHERE tenant_id=$1 AND strpos(lower(filename), $2)>0
+               AND ($3::timestamptz IS NULL OR (created_at,id)<($3,$4))
+             ORDER BY created_at DESC, id DESC LIMIT $5",
+        )
+        .bind(tenant_id)
+        .bind(needle)
+        .bind(before.map(|v| v.0))
+        .bind(before.map(|v| v.1))
+        .bind(limit as i64)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().map(AttachmentRecord::from).collect())
+    }
+
     async fn list_attachments(
         &self,
         tenant_id: Uuid,
@@ -2386,7 +2412,8 @@ impl DocumentStore for PgDocumentStore {
     async fn recent_assignments(
         &self,
         tenant_id: Uuid,
-        assignee_user_id: &str,
+        user_id: &str,
+        sent: bool,
         limit: u32,
     ) -> Result<Vec<crate::platform::PlatformRecord>> {
         let mut tx = self.scoped(tenant_id).await?;
@@ -2394,12 +2421,17 @@ impl DocumentStore for PgDocumentStore {
             "SELECT tenant_id, kind, key, scope, revision, payload, updated_by, updated_at
              FROM ovf.platform_record
              WHERE tenant_id = $1 AND kind = 'activity'
-               AND payload->>'kind' = 'assignment' AND payload->>'assignee_user_id' = $2
+               AND payload->>'kind' = 'assignment' AND payload->>($4::text) = $2
              ORDER BY updated_at DESC, key LIMIT $3",
         )
         .bind(tenant_id)
-        .bind(assignee_user_id)
+        .bind(user_id)
         .bind(i64::from(limit))
+        .bind(if sent {
+            "created_by"
+        } else {
+            "assignee_user_id"
+        })
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;

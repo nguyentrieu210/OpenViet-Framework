@@ -1,15 +1,19 @@
+import { serviceApps, serviceOrigin, type Runtime } from '../ServiceApps';
+import type { BusinessWorkspace } from '../WorkspaceDock';
+import { useWorkbench } from '../WorkbenchContext';
+import { useWorkHome } from './WorkHome';
 import { ProductMark } from './ProductMark';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   IconApps, IconHome, IconCode, IconMenuFold, IconMenuUnfold, IconSearch,
   IconSettings, IconNotification, IconDown, IconRight, IconUser, IconFile,
   IconDashboard, IconFolder, IconSafe, IconBranch, IconTool, IconStorage,
-  IconRefresh, IconClose,
+  IconRefresh, IconClose, IconUserGroup, IconRobot, IconCommon, IconCloud, IconCompass, IconBook, IconList,
 } from '@arco-design/web-react/icon';
 import { DockviewDefaultTab, type IDockviewPanelHeaderProps } from 'dockview-react';
 import type { WorkbenchModuleExtension } from '../WorkbenchApp';
 import type { CommandRegistry } from '../registries';
-import { panelIdForDocType } from '../registries';
+import { panelKey, panelIdForDocType } from '../registries';
 import type { AppManifest, RegisteredDocType } from '../types';
 import {
   clampSidebarWidth, SIDEBAR_MIN, SIDEBAR_MAX,
@@ -38,7 +42,7 @@ const PANEL_ICONS: Record<string, IconComponent> = Object.fromEntries(
 );
 
 export function WorkbenchTab(props: IDockviewPanelHeaderProps) {
-  const TabIcon = PANEL_ICONS[props.api.id] ?? IconFile;
+  const TabIcon = props.api.id === 'cloud' ? IconCloud : props.api.id === 'assistant' ? IconRobot : PANEL_ICONS[props.api.id] ?? IconFile;
   return (
     <div className="ovf-dock-tab">
       <TabIcon aria-hidden="true" className="ovf-tab-icon" />
@@ -49,6 +53,9 @@ export function WorkbenchTab(props: IDockviewPanelHeaderProps) {
 
 interface ChromeProps {
   brandName: string;
+  displayName?: string;
+  organizationName?: string;
+  onNotifications: () => void;
   brandSubtitle: string;
   mode: WorkbenchMode;
   preferences: WorkbenchPreferences;
@@ -65,9 +72,10 @@ interface ChromeProps {
 }
 
 export function WorkbenchHeader({
-  brandName, brandSubtitle, mode, preferences, onThemeChange, mobileNavOpen, onToggleMobile,
+  brandName, brandSubtitle, organizationName, displayName, onNotifications, mode, preferences, onThemeChange, mobileNavOpen, onToggleMobile,
   sessionLabel, authenticated, onSession, onOpenApps, onOverview, onPalette, onReset,
 }: ChromeProps) {
+  const { enabled, unread } = useWorkHome();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -98,14 +106,20 @@ export function WorkbenchHeader({
           title={onOpenApps ? 'Ứng dụng của tôi' : 'Về trang tổng quan'}
           onClick={onOpenApps ?? onOverview}><ProductMark /></button>
         <strong className="brand" title={brandName}>{brandName}</strong>
-        <span className="brand-meta" title={brandSubtitle}>{mode === 'studio' ? 'Developer Studio' : 'Business Workbench'}</span>
+        <span className="brand-meta" title={brandSubtitle}>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Framework' : 'Nghiệp vụ'}</span>
+        {enabled && <button type="button" className="wh-org" onClick={onOpenApps} title="Tổ chức và ứng dụng">
+          <IconUserGroup /><span>{organizationName || 'Tổ chức'}</span><IconDown />
+        </button>}
       </div>
       <button type="button" className="palette-trigger" aria-label="Tìm kiếm và bảng lệnh" onClick={onPalette}>
         <IconSearch aria-hidden="true" />
-        <span>Tìm kiếm ứng dụng, chứng từ, lệnh...</span>
+        <span>{enabled ? 'Tìm kiếm hoặc nhập lệnh' : 'Tìm kiếm ứng dụng, chứng từ, lệnh...'}</span>
         <kbd className="kbd kbd-dark">Ctrl+K</kbd>
       </button>
       <div className="topbar-actions">
+        {enabled && <button type="button" className="wb-icon-btn wh-bell" aria-label="Xem thông báo" onClick={onNotifications}>
+          <IconNotification />{unread > 0 && <i />}
+        </button>}
         <div className="wb-settings" ref={settingsRef}>
           <button type="button" className="wb-icon-btn" aria-label="Cài đặt giao diện" title="Cài đặt giao diện"
             aria-expanded={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)}>
@@ -129,8 +143,8 @@ export function WorkbenchHeader({
         </div>
         <button type="button" className={'session-pill' + (authenticated ? ' is-authenticated' : '')}
           onClick={onSession} title={sessionLabel} aria-label={sessionLabel}>
-          <span className="wb-avatar"><IconUser aria-hidden="true" /></span>
-          <span className="wb-session-label">{sessionLabel}</span>
+          <span className="wb-avatar">{enabled && displayName ? displayName.trim().split(/\s+/).slice(-2).map(s => s[0]).join('').toUpperCase() : <IconUser aria-hidden="true" />}</span>
+          <span className="wb-session-label">{enabled ? displayName : sessionLabel}</span>
           <IconDown aria-hidden="true" className="wb-session-chevron" />
         </button>
       </div>
@@ -149,7 +163,11 @@ interface NavigationProps {
   onCloseMobile: () => void;
   activePanelId: string | null;
   commands: CommandRegistry;
+
   extensions: WorkbenchModuleExtension[];
+  workspaces: readonly BusinessWorkspace[];
+  currentWorkspace?: BusinessWorkspace;
+  services: Runtime[];
   filteredApps: { app: AppManifest; docs: RegisteredDocType[] }[];
   sidebarQuery: string;
   onSidebarQuery: (value: string) => void;
@@ -159,9 +177,29 @@ interface NavigationProps {
 
 export function WorkbenchNavigation({
   mode, canUseStudio, preferences, onModeChange, onToggleSidebar, onSidebarWidth,
-  mobileNavOpen, onCloseMobile, activePanelId, commands, extensions,
-  filteredApps, sidebarQuery, onSidebarQuery, loading, bootError,
+  mobileNavOpen, onCloseMobile, activePanelId, commands, services, extensions,
+  workspaces, currentWorkspace, filteredApps, sidebarQuery, onSidebarQuery, loading, bootError,
 }: NavigationProps) {
+  const { enabled, choose, unread, layout } = useWorkHome();
+  const Navigation = currentWorkspace?.navigation;
+  const { workspaceApp } = useWorkbench();
+  const installed = commands.list().filter(command => command.id.startsWith('app:'));
+  const inApp = commands.list().some(command => command.id === 'nav:framework');
+  const utilities = commands.list().some(command => command.id === 'nav:assistant') && <div className="wh-utilities" role="group" aria-label="Tiện ích">
+    {commands.list().some(command => command.id === 'nav:cloud') && <button type="button" aria-label="OpenVietCloud" title="OpenVietCloud · Kho tệp dùng chung"
+      aria-pressed={activePanelId === 'cloud'} onClick={() => commands.execute('nav:cloud')}>
+      <IconCloud /><span>Cloud</span>
+    </button>}
+    <button type="button" aria-label="OpenViet AI" title="OpenViet AI · Gõ lệnh chuyển ứng dụng"
+      aria-pressed={activePanelId === 'assistant'} onClick={() => commands.execute('nav:assistant')}>
+      <IconRobot /><span>AI</span>
+    </button>
+    {commands.list().some(command => command.id === 'nav:market') && <button type="button" aria-label="Chợ ứng dụng" title="Chợ ứng dụng"
+      onClick={() => { onCloseMobile(); commands.execute('nav:market'); }}>
+      <IconApps /><span>Chợ</span>
+    </button>}
+  </div>;
+  const [filterOpen, setFilterOpen] = useState(false);
   const [collapsedApps, setCollapsedApps] = useState<Set<string>>(() => new Set());
   const searchRef = useRef<HTMLInputElement>(null);
   const toggleApp = (appId: string) => {
@@ -189,6 +227,7 @@ export function WorkbenchNavigation({
       aria-current={activePanelId === id ? 'page' : undefined} title={label}
       onClick={() => commands.execute(command)}>
       <Icon aria-hidden="true" className="wb-nav-icon" /><span className="nav-btn-label">{label}</span>
+      {enabled && id === 'notifications-jobs' && unread > 0 && <b className="wh-count">{unread}</b>}
     </button>
   );
   const items = mode === 'studio' ? STUDIO_ITEMS : BUSINESS_ITEMS;
@@ -196,17 +235,35 @@ export function WorkbenchNavigation({
   return (
     <>
       <aside className="wb-activity" aria-label="Thanh công cụ không gian">
-        <button type="button" className="wb-rail-btn" title="Tổng quan" aria-label="Mở tổng quan"
-          onClick={() => commands.execute('nav:overview')}><IconHome aria-hidden="true" /></button>
-        <button type="button" className={'wb-rail-btn' + (mode === 'business' ? ' is-active' : '')}
-          title="Business Workbench" aria-label="Business Workbench" aria-pressed={mode === 'business'}
-          onClick={() => openMode('business')}><IconApps aria-hidden="true" /></button>
+        <button type="button" className={'wb-rail-btn' + (enabled && layout === 'home' && activePanelId === 'overview' ? ' is-active' : '')} title={inApp ? "Về Framework" : "Trang chủ"} aria-label={inApp ? "Về Framework" : "Mở tổng quan"}
+          onClick={() => inApp ? commands.execute('nav:framework') : enabled ? choose('home') : commands.execute('nav:overview')}><IconHome aria-hidden="true" /></button>
+        {mode === 'studio' || (!enabled && !inApp) ? <button type="button" className="wb-rail-btn"
+          title="Business Workbench" aria-label="Business Workbench" onClick={() => openMode('business')}><IconCommon /></button> :
+          <div className="ovf-installed" role="group" aria-label="Ứng dụng đã cài">
+            {installed.map(item => {
+              const gis = /gis/i.test(item.title), erp = /erp/i.test(item.title);
+              const short = item.title.match(/\(([A-Z]{2,5})\)/)?.[1];
+              const Glyph = gis ? IconCompass : erp ? IconBook : short === 'HRM' ? IconUserGroup : IconApps;
+              return <button type="button" key={item.id} className={gis ? 'is-gis' : erp ? 'is-erp' : ''}
+                title={item.title} aria-label={'Mở ' + item.title} aria-pressed={'app:' + workspaceApp === item.id}
+                onClick={() => commands.execute(item.id)}>
+                <Glyph /><span>{gis ? 'GIS' : erp ? 'ERP' : short || item.title.replace(/^OpenViet */i,'')}</span>
+              </button>;
+            })}
+            {services.filter(row => row.enabled && !serviceOrigin(row)).map(row => {
+              const item = serviceApps.find(app => app.id === row.app_id);
+              return item && <button key={row.app_id} type="button" disabled title={item.title + ' · Chưa sẵn sàng'}>
+                <IconApps /><span>{item.badge}</span>
+              </button>;
+            })}
+          </div>}
         {canUseStudio && (
           <button type="button" className={'wb-rail-btn' + (mode === 'studio' ? ' is-active' : '')}
             title="Developer Studio" aria-label="Developer Studio" aria-pressed={mode === 'studio'}
             onClick={() => openMode('studio')}><IconCode aria-hidden="true" /></button>
         )}
         <div className="wb-rail-spacer" />
+        {utilities}
         <button type="button" className="wb-rail-btn" aria-label={preferences.sidebarCollapsed ? 'Mở thanh điều hướng' : 'Thu gọn thanh điều hướng'}
           title={preferences.sidebarCollapsed ? 'Mở thanh điều hướng' : 'Thu gọn thanh điều hướng'}
           aria-expanded={!preferences.sidebarCollapsed} aria-controls="workbench-nav" onClick={onToggleSidebar}>
@@ -218,28 +275,51 @@ export function WorkbenchNavigation({
         className={'sidebar' + (mobileNavOpen ? ' is-open' : '') + (preferences.sidebarCollapsed ? ' is-collapsed' : '')}
         style={{ '--wb-sidebar-width': preferences.sidebarWidth + 'px' } as React.CSSProperties}>
         <div className="wb-sidebar-heading">
-          <span>{mode === 'studio' ? 'Developer Studio' : 'Ứng dụng'}</span>
+          <span>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Điều hướng' : 'Nghiệp vụ'}</span>
+          {enabled && <button type="button" className="wb-icon-btn" aria-label="Tìm phân hệ" aria-expanded={filterOpen}
+            onClick={() => { setFilterOpen(!filterOpen); onSidebarQuery(''); if (!filterOpen) requestAnimationFrame(() => searchRef.current?.focus()); }}><IconSearch /></button>}
           <button type="button" className="wb-mobile-close wb-icon-btn" aria-label="Đóng điều hướng" onClick={onCloseMobile}><IconClose /></button>
         </div>
+        {mobileNavOpen && utilities}
         {canUseStudio && (
           <div className="wb-mobile-modes" role="group" aria-label="Chế độ làm việc">
             <button type="button" aria-pressed={mode === 'business'} onClick={() => openMode('business')}>Nghiệp vụ</button>
             <button type="button" aria-pressed={mode === 'studio'} onClick={() => openMode('studio')}>Studio</button>
           </div>
         )}
-        <search className="sidebar-search">
+        {(!enabled || filterOpen || mobileNavOpen || sidebarQuery) && <search className="sidebar-search">
           <IconSearch aria-hidden="true" className="wb-search-icon" />
           <label htmlFor="sidebar-filter" className="visually-hidden">Lọc DocType trong thanh điều hướng</label>
           <input ref={searchRef} id="sidebar-filter" type="search" className="sidebar-filter-input"
             placeholder="Tìm phân hệ..." autoComplete="off" spellCheck={false}
-            value={sidebarQuery} onChange={(e) => onSidebarQuery(e.target.value)} />
-        </search>
+            value={sidebarQuery} onChange={(e) => onSidebarQuery(e.target.value)} onKeyDown={event => { if (event.key === 'Escape' && sidebarQuery) { event.stopPropagation(); onSidebarQuery(''); } }} />
+        </search>}
         <div className="wb-nav-scroll">
           <div className="nav-section">
             <div className="caption">{mode === 'studio' ? 'Công cụ nền tảng' : 'Không gian'}</div>
+            {inApp && mobileNavOpen && navButton('framework', 'nav:framework', 'Về Framework', IconHome)}
             {mode === 'studio' && navButton('overview', 'nav:overview', 'Tổng quan', IconHome)}
-            {items.map((item) => navButton(item.id, item.command, item.label, item.icon))}
+            {enabled ? <>
+              <button type="button" className={'nav-btn' + (activePanelId === 'overview' && layout === 'home' ? ' is-active' : '')} onClick={() => { choose('home'); onCloseMobile(); }}><IconHome /> Trang chủ</button>
+              <button type="button" className={'nav-btn' + (activePanelId === 'overview' && layout === 'work' ? ' is-active' : '')} onClick={() => { choose('work'); onCloseMobile(); }}><IconList /> Việc của tôi</button>
+              {navButton('notifications-jobs', 'workbench:notifications-jobs', 'Thông báo', IconNotification)}
+
+            </> : items.map((item) => navButton(item.id, item.command, item.label, item.icon))}
           </div>
+          {workspaces.length > 0 && mode === 'business' && <div className="nav-section ovf-business-list">
+            <div className="caption">Nghiệp vụ</div>
+            {workspaces.filter(item => !sidebarQuery || (item.title + ' ' + item.keywords?.join(' ')).toLowerCase().includes(sidebarQuery.trim().toLowerCase())).map(item => <button key={item.id} type="button" className={'nav-btn' + (item === currentWorkspace ? ' is-active' : '')}
+              aria-current={item === currentWorkspace ? 'page' : undefined} onClick={() => commands.execute('workspace:' + item.id)}>
+              {React.createElement(item.icon ?? IconApps, { className: "wb-nav-icon" })}<span className="nav-btn-label">{item.title}</span>
+            </button>)}
+          </div>}
+          {currentWorkspace && (Navigation ? <Navigation /> : !!currentWorkspace.panels?.length && <div className="nav-section">
+            <div className="caption">{currentWorkspace.title}</div>
+            {currentWorkspace.panels?.map(panel => {
+              const id = panelKey(currentWorkspace.id, panel.id);
+              return navButton(id, id, panel.title, IconFile);
+            })}
+          </div>)}
           {extensions.length > 0 && (
             <div className="nav-section">
               <div className="caption">Phân hệ</div>
@@ -248,7 +328,9 @@ export function WorkbenchNavigation({
           )}
           {loading && <div className="sidebar-status" role="status">Đang nạp ứng dụng...</div>}
           {bootError && <div className="sidebar-status wb-error" role="alert">{bootError}</div>}
+          {(enabled || inApp) && mobileNavOpen && <div className="nav-section">{installed.map(item => navButton(item.id, item.id, item.title, IconApps))}</div>}
           {filteredApps.map(({ app, docs }) => {
+
             const expanded = Boolean(sidebarQuery.trim()) || !collapsedApps.has(app.id);
             return (
               <div key={app.id} className="nav-section wb-app-section">
@@ -256,7 +338,7 @@ export function WorkbenchNavigation({
                   onClick={() => toggleApp(app.id)} disabled={Boolean(sidebarQuery.trim())}
                   title={app.label}>
                   {expanded ? <IconDown aria-hidden="true" /> : <IconRight aria-hidden="true" />}
-                  <IconFolder aria-hidden="true" />
+                  {enabled ? <IconApps /> : <IconFolder aria-hidden="true" />}
                   <span className="nav-btn-label">{app.label}</span><span className="wb-app-count">{docs.length}</span>
                 </button>
                 {expanded && (
@@ -270,7 +352,8 @@ export function WorkbenchNavigation({
               </div>
             );
           })}
-          {!loading && sidebarQuery.trim() && filteredApps.length === 0 && (
+          {enabled && canUseStudio && navButton('platform-admin', 'workbench:platform-admin', 'Quản lý ứng dụng', IconSettings)}
+          {!loading && !workspaces.length && sidebarQuery.trim() && filteredApps.length === 0 && (
             <div className="sidebar-status">Không tìm thấy phân hệ phù hợp.</div>
           )}
         </div>

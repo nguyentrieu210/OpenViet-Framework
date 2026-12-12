@@ -1,0 +1,143 @@
+import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { SelectionProvider } from './components/TableAssistant';
+import { DockviewReact, themeDark, themeLight, type DockviewApi, type IDockviewPanelProps } from 'dockview-react';
+import { clearPersistedLayout, loadPersistedLayout, savePersistedLayout } from './layout';
+import { WorkbenchContext, useWorkbench } from './WorkbenchContext';
+import { panelKey, panelIdForDocType } from './registries';
+import { WorkbenchTab } from './components/WorkbenchChrome';
+import { GroupTools, HomePanel, SurfaceVisibility } from './components/WorkHome';
+import { AppHome } from './components/AppHome';
+import type { WorkbenchModuleExtension } from './WorkbenchApp';
+
+export interface WorkspacePanel extends WorkbenchModuleExtension {
+  /** Defaults to a tab in the first group. References an earlier panel in this workspace. */
+  placement?: { relativeTo: string; direction: 'within' | 'left' | 'right' | 'above' | 'below'; size?: number };
+  initiallyClosed?: boolean;
+}
+
+/** Trusted UI contributed by the application bundle. No executable code comes from metadata. */
+export interface BusinessWorkspace {
+  id: string;
+  title: string;
+  keywords?: string[];
+  icon?: React.ComponentType<{ className?: string }>;
+  panels?: readonly WorkspacePanel[];
+  documents?: readonly { app: string; name: string }[];
+  provider?: React.ComponentType<React.PropsWithChildren>;
+  toolbar?: React.ComponentType;
+  navigation?: React.ComponentType;
+}
+
+export type Surface = {
+  key: string;
+  app?: string;
+  definition?: BusinessWorkspace;
+  document?: { app: string; name: string; label: string };
+};
+
+export function initializeSurface(dock: DockviewApi, surface: Surface) {
+  const { definition, document } = surface;
+  if (definition) {
+    const opened = definition.panels?.filter(panel => !panel.initiallyClosed) ?? [];
+    for (const panel of opened) {
+      const key = panelKey(definition.id, panel.id);
+      const placement = panel.placement;
+      const anchor = placement && dock.getPanel(panelKey(definition.id, placement.relativeTo));
+      const tight = window.innerWidth <= 768 || (dock.width > 0 && dock.width < 730) || (dock.height > 0 && dock.height < 620);
+      const direction = tight ? 'within' : placement?.direction ?? 'within';
+      const horizontal = direction === 'left' || direction === 'right';
+      dock.addPanel({
+        id: key, component: key, title: panel.title, inactive: dock.panels.length > 0,
+        position: anchor ? { referencePanel: anchor, direction } : undefined,
+        initialWidth: horizontal ? placement?.size : undefined,
+        initialHeight: direction === 'above' || direction === 'below' ? placement?.size : undefined,
+      });
+    }
+    if (opened.length) return;
+  }
+  if (document) {
+    const { app, name, label } = document;
+    dock.addPanel({ id: panelIdForDocType(app, name), title: label, component: 'doctype', params: { app, name } });
+  } else {
+    dock.addPanel({ id: 'overview', title: definition?.title || (surface.app ? 'Nghiệp vụ' : 'Trang chủ'), component: 'overview' });
+  }
+}
+
+interface Props {
+  surface: Surface;
+  user: string;
+  visible: boolean;
+  home: boolean;
+  dark: boolean;
+  components: Record<string, React.FunctionComponent<IDockviewPanelProps<any>>>;
+  onFocus: (key: string, api: DockviewApi) => void;
+}
+
+/** Only this content region is retained when switching workspaces. The shell stays mounted once. */
+function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus }: Props) {
+  const [api, setApi] = useState<DockviewApi>();
+  const context = useWorkbench();
+  const { definition, app, key } = surface;
+  const Toolbar = definition?.toolbar;
+  const Provider = definition?.provider ?? React.Fragment;
+  const registry = useMemo(() => {
+    const map: Props['components'] = { ...components, overview: app || definition ? AppHome : HomePanel };
+    if (definition) for (const panel of definition.panels ?? []) map[panelKey(definition.id, panel.id)] = panel.component;
+    return map;
+  }, [components, definition, app]);
+
+  useLayoutEffect(() => {
+    if (!api || !visible) return;
+    const sync = () => onFocus(key, api);
+    sync();
+    const subscription = api.onDidActivePanelChange(sync);
+    return () => subscription.dispose();
+  }, [api, key, visible, onFocus]);
+
+  useEffect(() => {
+    if (!api) return;
+    let timer: number | undefined;
+    const subscription = api.onDidLayoutChange(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (api.panels.length) savePersistedLayout(key, user, api.toJSON());
+        else clearPersistedLayout(key, user);
+      }, 150);
+    });
+    return () => { window.clearTimeout(timer); subscription.dispose(); };
+  }, [api, key, user]);
+
+  return <div hidden={!visible} inert={!visible} className="ovf-surface" data-workspace={key}>
+    <WorkbenchContext.Provider value={{ ...context, workspaceApp: app, workspace: definition, workspaceActive: visible }}>
+      <SurfaceVisibility visible={visible}><Provider><SelectionProvider>
+        {Toolbar && <div role="toolbar" aria-label={definition.title} className="ovf-workspace-tools"><Toolbar /></div>}
+        <DockviewReact className="ovf-dockview" theme={dark ? themeDark : themeLight}
+          components={registry} defaultTabComponent={WorkbenchTab}
+          rightHeaderActionsComponent={home ? GroupTools : undefined}
+          keyboardNavigation getTabContextMenuItems={() => ['maximize', 'separator', 'close', 'closeOthers', 'closeRight', 'closeAll']}
+          onReady={({ api: dock }) => {
+            const known = new Set(Object.keys(registry));
+            const saved = loadPersistedLayout(key, user, known);
+            if (saved) {
+              try { dock.fromJSON(saved); }
+              catch { clearPersistedLayout(key, user); dock.clear(); }
+            }
+            if (!dock.panels.length) initializeSurface(dock, surface);
+            setApi(dock);
+          }} />
+      </SelectionProvider></Provider></SurfaceVisibility>
+    </WorkbenchContext.Provider>
+  </div>;
+}
+
+export function WorkspaceStack({ surface, visible, home, ...props }: Props) {
+  const [opened, setOpened] = useState<Surface[]>([]);
+  const surfaces = opened.some(row => row.key === surface.key) ? opened : [...opened, surface];
+  useLayoutEffect(() => {
+    setOpened(rows => rows.some(row => row.key === surface.key) ? rows : [...rows, surface]);
+  }, [surface]);
+  return <>{surfaces.map(row =>
+    <WorkspaceDock {...props} key={row.key} surface={row} home={home && row.key === surface.key}
+      visible={visible && row.key === surface.key} />
+  )}</>;
+}

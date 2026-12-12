@@ -1,0 +1,73 @@
+.ovf-installed { display: flex; flex-direction: column; align-items: center; gap: 8px; min-height: 54px; overflow: auto; scrollbar-width: none; }
+.ovf-installed button {
+  display: flex; align-items: center; flex-direction: column; justify-content: center; flex: none;
+  width: 46px; min-height: 52px; gap: 4px; border: 0; border-radius: 7px; cursor: pointer;
+  font: 600 11px/1.25 'Segoe UI', sans-serif; color: var(--text-muted); background: transparent;
+}
+.ovf-installed button span { max-width: 43px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.ovf-installed button:hover, .ovf-installed button[aria-pressed=true] { background: var(--surface-selected); color: var(--brand-accent); }
+.ovf-installed button svg { color: white; background: #5767a0; width: 29px; height: 29px; padding: 5px; border-radius: 8px; box-sizing: border-box; }
+.ovf-installed button:disabled { opacity: .55; cursor: default; }
+.ovf-installed .is-gis svg { background: #008d88; }
+.ovf-installed .is-erp svg { background: #165dff; }
+.ovf-welcome { height: 100%; overflow: auto; container-type: inline-size; color: var(--text-primary); background: var(--surface-card); }
+.ovf-bulletin { max-width: 1100px; margin: 0 auto; padding: clamp(14px, 4cqi, 48px); overflow-wrap: anywhere; }
+.ovf-bulletin h1 { margin: 0; font-size: clamp(23px, 3.2cqi, 34px); font-weight: 650; line-height: 1.25; letter-spacing: -.6px; }
+.ovf-bulletin h2 { font-size: 20px; font-weight: 650; line-height: 1.4; margin: 24px 0 12px; }
+.ovf-bulletin p { margin: 8px 0 0; line-height: 1.6; color: var(--text-muted); }
+.ovf-intro { position: relative; isolation: isolate; overflow: hidden; background: linear-gradient(120deg, #eff6ff, #d3ebff); border-radius: 12px; color: #113464; }
+.ovf-intro > svg { position: absolute; width: 60%; height: 100%; inset: auto 0 0 auto; z-index: -1; mask-image: linear-gradient(to right, transparent, #000 43%); }
+.ovf-intro > div { width: 55%; padding: clamp(22px, 4cqi, 42px); box-sizing: border-box; }
+.ovf-intro span { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-bottom: 16px; font-weight: 500; }
+.ovf-intro p { color: #345174; }
+[data-theme=dark] .ovf-intro { background: linear-gradient(110deg, #172f53, #27466e); color: #fff; }
+[data-theme=dark] .ovf-intro p { color: #dcdef0; }
+[data-theme=dark] .ovf-intro > svg { opacity: .74; }
+.ovf-news-header, .ovf-news-tabs, .ovf-app-title, .ovf-cloud-tools, .ovf-cloud-row { display: flex; align-items: center; gap: 10px; }
+.ovf-news-header { margin: 28px 0 8px; flex-wrap: wrap; }
+.ovf-news-header h2 { margin: 0; }
+.ovf-news-header .arco-btn:last-child { margin-left: auto; }
+.ovf-news-tabs { gap: 24px; border-bottom: 1px solid var(--border-subtle); margin-bottom: 6px; }
+.ovf-news-tabs button, .ovf-news-row, .ovf-modules button, .ovf-cloud-row > button:first-child {
+  color: inherit; border: 0; background: none; cursor: pointer; font: inherit; display: flex; align-items: center; gap: 15px; text-align: left;
+}
+.ovf-news-tabs button { padding: 12px 0; border-bottom: 2px solid transparent; color: var(--text-muted); }
+.ovf-news-tabs button[aria-pressed=true] { color: var(--brand-accent); border-color: currentColor; font-weight: 600; }
+.ovf-news-row, .ovf-cloud-row { width: 100%; padding: 19px 6px; border-bottom: 1px solid var(--border-subtle); box-sizing: border-box; }
+.ovf-news-row:hover, .ovf-modules button:hover, .ovf-cloud-row:hover { background: var(--surface-hover); }
+.ovf-news-row span, .ovf-modules button span, .ovf-cloud-row > button:first-child { flex: 1; min-width: 0; }
+.ovf-news-row time, .ovf-bulletin small { display: block; color: var(--text-muted); font-size: 14px; font-weight: 400; }
+.ovf-bulletin small { margin-top: 3px; }
+.ovf-news-row strong { font-weight: 500; }
+.ovf-news-row[data-unread=true] strong { font-weight: 650; }
+.ovf-news-row[data-unread=true] strong::after { content: ''; display: inline-block; width: 7px; height: 7px; margin: 0 0 2px 8px; background: var(--brand-accent); border-radius: 50%; }
+.ovf-news-row > svg:first-child, .ovf-app-title > svg, .ovf-modules svg:first-child, .ovf-cloud-row > button:first-child > svg {
+  color: var(--brand-accent); font-size: 21px; padding: 10px; background: var(--surface-selected); border-radius: 9px; flex: none; box-sizing: content-box;
+}
+.ovf-app-title { gap: 16px; padding-bottom: 24px; border-bottom: 1px solid var(--border-subtle); }
+.ovf-app-title > svg { font-size: 34px; padding: 14px; border-radius: 14px; }
+.ovf-app-title p { margin-top: 3px; }
+.ovf-modules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(295px,100%),1fr)); gap: 16px; }
+.ovf-modules button { padding: 21px 15px; border-radius: 8px; border: 1px solid var(--border-subtle); font-weight: 600; }
+.ovf-cloud-tools { margin: 24px 0; flex-wrap: wrap; }
+.ovf-cloud-tools > :first-child { flex: 1 1 170px; }
+.ovf-upload { padding: 18px; background: var(--surface-hover); border-radius: 8px; margin-bottom: 15px; }
+.ovf-upload input, .ovf-upload .arco-btn { max-width: 100%; }
+.ovf-upload p { margin-bottom: 12px; }
+.ovf-cloud-row > .arco-btn { max-width: 42%; overflow: hidden; text-overflow: ellipsis; }
+.ovf-cloud-row > button:first-child { font-weight: 600; padding: 0; }
+.ovf-bulletin .wb-attachment-preview { margin: 16px 0; }
+@container (max-width: 710px) {
+  .ovf-intro > div { width: 100%; padding-bottom: 105px; }
+  .ovf-intro > svg { width: 100%; height: 105px; mask-image: linear-gradient(transparent, #000 40%); }
+  .ovf-news-row time, .ovf-news-row svg:last-child { display: none; }
+  .ovf-cloud-row { flex-wrap: wrap; }
+  .ovf-cloud-row > button:first-child { flex-basis: 100%; }
+  .ovf-cloud-row > .arco-btn { margin-left: 42px; max-width: calc(100% - 42px); }
+}
+@container (max-width: 420px) {
+  .ovf-app-title > svg { display: none; }
+  .ovf-news-row { gap: 10px; padding-inline: 0; }
+  .ovf-news-row > svg:first-child { font-size: 17px; padding: 6px; }
+  .ovf-news-tabs { gap: 14px; }
+}

@@ -90,6 +90,16 @@ pub struct DocumentActivity {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct WorkItem {
+    #[serde(flatten)]
+    pub activity: DocumentActivity,
+    pub doc_no: Option<String>,
+    pub status: ovf_core::DocumentState,
+    pub workflow_state: Option<String>,
+    pub due_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct DocumentTimelineEntry {
     pub id: String,
     pub kind: String,

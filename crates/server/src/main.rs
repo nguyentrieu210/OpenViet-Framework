@@ -725,6 +725,36 @@ mod tests {
             "nosniff"
         );
 
+        let upload = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/docs/demo/Note/{note_id}/attachments"))
+                    .header(header::AUTHORIZATION, format!("Bearer {admin_token}"))
+                    .header("x-filename-utf8", "%C4%90%E1%BB%81%20ngh%E1%BB%8B.txt")
+                    .header(header::CONTENT_TYPE, "text/plain")
+                    .body(Body::from("another file"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(upload.status(), StatusCode::CREATED);
+        let cloud = app
+            .clone()
+            .oneshot(
+                Request::get("/api/cloud/files?q=ngh")
+                    .header(header::AUTHORIZATION, format!("Bearer {viewer_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cloud.status(), StatusCode::OK);
+        let page = json_body(cloud).await;
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        assert_eq!(page["items"][0]["filename"], "Đề nghị.txt");
+        assert!(page["items"][0].get("storage_key").is_none());
+        assert!(page["next"].is_null());
+
         // 5. Register webhook + dispatch outbox
         let res = app
             .clone()

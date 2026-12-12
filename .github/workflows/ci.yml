@@ -157,6 +157,8 @@ jobs:
         env:
           OVF_ENV: development
           OVF_DEV_MEMORY_STORE: "1"
+          # Chromium runs the full suite from a single loopback address.
+          OVF_RATE_LIMIT_PER_MIN: "1800"
           OVF_OUTBOX_WORKER: "1"
           OVF_AUTH_SECRET: "e2e-test-secret-0123456789abcdef0123456789"
           OVF_E2E_ECOSYSTEM_KEY: "e2e-only-erp-1234567890abcdef1234567890"
@@ -180,16 +182,8 @@ jobs:
             fi
             sleep 1
           done
-          export OVF_E2E_BASE_URL="http://127.0.0.1:4173"
-          pw=/tmp/pw-runner/node_modules/.bin/playwright
-          # Give the two high-request Workbench suites separate administrator quotas.
-          "$pw" test --config=e2e/playwright.config.mjs --retries=0 --reporter=list \
-            --grep-invert 'workbench-(experience|shell)\.spec\.mjs'
-          for suite in experience shell; do
-            suite_token="$(./target/debug/ovf-cli mint-token 11111111-1111-4111-8111-111111111111 "qa_$suite" admin)"
-            OVF_E2E_TOKEN="$suite_token" "$pw" test "workbench-$suite.spec.mjs" \
-              --config=e2e/playwright.config.mjs --retries=0 --reporter=list
-          done
+          OVF_E2E_BASE_URL="http://127.0.0.1:4173" \
+            /tmp/pw-runner/node_modules/.bin/playwright test --config=e2e/playwright.config.mjs
           # Give UAT its own tenant fixtures and rate-limit buckets after Chromium.
           staging_tenant_a=eff10000-0000-4000-8000-000000000001
           staging_tenant_b=eff10000-0000-4000-8000-000000000002
