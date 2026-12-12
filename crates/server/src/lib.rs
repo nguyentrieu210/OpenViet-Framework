@@ -9,6 +9,7 @@ mod identity;
 mod import_files;
 mod marketplace;
 pub mod mcp;
+mod ai_artifacts;
 mod table_ai;
 pub mod openapi;
 mod organizations;
@@ -1509,6 +1510,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
     Router::new()
         .merge(archives::routes())
         .merge(table_ai::routes())
+        .merge(ai_artifacts::routes())
         .merge(data_operations::routes())
         .merge(ecosystem::routes(bindings))
         .route("/api/health", get(health))
