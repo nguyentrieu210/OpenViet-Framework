@@ -1,6 +1,6 @@
 /* The managed business workspace shares its document controls with Studio. */
 .ovf-workbench[data-home][data-theme='light'] {
-  --brand-accent: #165dff; --text-primary: #101828; --text-muted: #475875;
+  --brand-accent: var(--ov-blue); --text-primary: #101828; --text-muted: #475875;
   --surface-page: #f7f8fa; --surface-sidebar: white; --surface-hover: #f2f5fb;
   --surface-selected: #e8f1ff; --border-subtle: #e0e6ef; --border-control: #cdd5e1;
   --wb-header: white; --wb-header-text: var(--text-primary); --wb-header-muted: var(--text-muted);
@@ -11,7 +11,7 @@
   --surface-selected: #1b355f; --border-subtle: #38383b; --surface-hover: #303035;
   --wb-header: #232324; --wb-rail: #1d1d20; --wb-tabbar: #152332;
 }
-.ovf-workbench[data-home] { max-width: 100%; overflow: clip; font: 15px/1.45 'Segoe UI', system-ui, sans-serif; }
+.ovf-workbench[data-home] { max-width: 100%; overflow: clip; font: 15px/1.45 var(--ov-font); }
 [data-home] .wh-org, .wh-layout, .wh-row, .wh-recents button, .wh-file, .wh-tabs > button {
   display: flex; align-items: center; gap: 10px; background: transparent; border: 0; color: inherit;
   font: inherit; text-align: left; cursor: pointer; min-width: 0;

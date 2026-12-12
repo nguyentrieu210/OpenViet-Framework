@@ -3,6 +3,7 @@
 target
 node_modules
 apps/web/dist
+apps/web/dist-erp
 packages/*/node_modules
 .env
 deploy/prod/.env
