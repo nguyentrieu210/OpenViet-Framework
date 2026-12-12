@@ -362,7 +362,7 @@ function Launcher() {
           </Link>)}</div> :
           <div className="ovf-entry-empty"><IconApps aria-hidden="true" /><h3>{query ? 'Không tìm thấy ứng dụng' : 'Chưa có ứng dụng'}</h3><p>{query ? 'Thử tìm bằng tên khác hoặc xóa nội dung tìm kiếm.' : 'Quản trị viên cần đăng ký ứng dụng để bắt đầu.'}</p>{query && <button className="ovf-entry-text-button" type="button" onClick={() => setQuery('')}>Xóa tìm kiếm</button>}</div>}
     </section>
-    {identity.principal?.can_access_workbench !== false && <ServiceApps key={identity.principal?.tenant_id} query={needle} />}
+    {identity.principal?.can_access_workbench !== false && <ServiceApps key={identity.principal?.tenant_id} token={identity.token} query={needle} />}
     <ExternalApps />
     <section className="ovf-entry-shortcuts" aria-label="Truy cập nhanh">
       {(identity.principal?.roles.includes('admin') || identity.principal?.capability_roles?.includes('admin')) && <><Link href="/website"><IconHome aria-hidden="true" /><div><strong>Website & Portal</strong><span>Xuất bản trang và biểu mẫu.</span></div><IconRight aria-hidden="true" /></Link><Link href="/marketplace"><IconApps aria-hidden="true" /><div><strong>Quản lý ứng dụng</strong><span>Cài đặt và cấu hình danh mục.</span></div><IconRight aria-hidden="true" /></Link></>}

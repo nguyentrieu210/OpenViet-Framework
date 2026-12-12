@@ -34,9 +34,11 @@ test("install ERP and GIS, isolate another organization and stop independently",
     await state(entry,false);
   }
   await loginToWorkbench(page,process.env.OVF_E2E_TOKEN);
-  await page.goto("/marketplace");
+  await page.locator("#workbench-nav").getByRole("button",{name:/Quản trị nền tảng/}).click();
+  await page.getByText(/Ứng dụng & Nâng cấp/).first().click();
   const card=entry=>page.locator('[data-ovf-service="'+entry.id+'"]');
   for(const entry of entries){
+    if(entry===gis) await page.goto("/marketplace");
     await card(entry).getByRole("button",{name:/Cài ứng dụng|Bật ứng dụng/}).click();
     await state(entry,true,entry===gis?"setup":"ready");
     await page.getByRole("button",{name:"Kiểm tra dịch vụ"}).click();

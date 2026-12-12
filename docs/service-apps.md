@@ -1,5 +1,7 @@
 # Cài ERP và GIS trong App Manager
 
+Trong Workbench, mở **Quản trị nền tảng → Ứng dụng & Nâng cấp** để cài trực tiếp tại App Manager. Màn hình Quản lý ứng dụng dùng cùng thao tác và trạng thái.
+
 Quản trị viên vào **Quản lý ứng dụng** (`/marketplace`), chọn tổ chức, kiểm tra thông tin gói và nhấn **Cài ứng dụng**. Khi thấy **Mở ERP** hoặc **Mở GIS**, người dùng có thể mở ứng dụng tại `/apps`. Với GIS mới, quản trị viên chọn **Khởi tạo GIS**, đăng nhập OpenViet ID và xác nhận đúng tài khoản sở hữu tổ chức trước. Yêu cầu hết hạn sau 180 giây. Nếu sai tài khoản, quay lại và cấp yêu cầu mới.
 
 **Tắt ứng dụng** dừng các dịch vụ của bản cài đó và giữ ổ dữ liệu. **Bật ứng dụng** dùng lại dữ liệu. Mỗi cặp tổ chức và ứng dụng có riêng một dự án Compose, cơ sở dữ liệu và ổ tệp. Quyền trong từng sản phẩm vẫn do sản phẩm và OpenViet ID kiểm tra. Việc cài ứng dụng không tự đồng bộ người dùng hay cấp quyền nghiệp vụ.

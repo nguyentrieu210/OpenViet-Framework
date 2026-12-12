@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { request } from "./websiteContent";
-import { useIdentity } from "./identity/IdentityContext";
+import { request, useResource } from "./websiteContent";
 
 const apps = [
   { id: "openviet_erp", title: "OpenViet ERP", description: "Kế toán, nhân sự và duyệt chi", badge: "ERP" },
@@ -22,12 +21,25 @@ const phases = {
   failed: "Máy chủ chưa hoàn tất thao tác. Hệ thống sẽ tự thử lại.",
 };
 type Props = {
+  token: string;
   catalog?: Release[]; admin?: boolean; installed?: string[];
   query?: string; refresh?: () => void;
 };
 
-export function ServiceApps({catalog, admin, installed, query, refresh}: Props) {
-  const { token } = useIdentity();
+// The docked App Manager can be hosted outside ApplicationShell. Use the active
+// Workbench session there and keep both views on the same signed installation path.
+export function ServiceAppManager({token, onChange}: {token:string; onChange:()=>void}) {
+  const catalog = useResource<Release[]>("/api/marketplace/catalog");
+  const status = useResource<{installed:{app_id:string}[]}>("/api/marketplace/status", token);
+  if (catalog.error || status.error) return <p role="alert">{catalog.error || status.error}</p>;
+  return <div className="ovf-entry" style={{minHeight:0}}>
+    <ServiceApps token={token} admin catalog={catalog.data || []}
+      installed={status.data?.installed.map(a => a.app_id)}
+      refresh={() => { status.refresh(); onChange(); }} />
+  </div>;
+}
+
+export function ServiceApps({token, catalog, admin, installed, query, refresh}: Props) {
   const [rows, setRows] = useState<Runtime[]>([]);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
