@@ -7,7 +7,7 @@ import {readFile, writeFile, mkdtemp} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
-import {migrateV2,migrateV2Staged,planV2} from './migrate-v2.mjs';
+import {migrateV2,migrateV2Staged,migrateV2Online,planV2} from './migrate-v2.mjs';
 
 assert.equal(process.env.OVF_DISPOSABLE_DB,'yes');
 assert.equal(new URL(process.env.DATABASE_URL).hostname,'127.0.0.1');
@@ -91,10 +91,14 @@ async function release(version,verify){
 }
 const batchAdmin=token('batch','admin',randomUUID());
 const staged=sdk(batchAdmin);
+const onlineAdmin=token('live','admin',randomUUID());
+const online=sdk(onlineAdmin);
 let original, simultaneous;
 await release(1,async()=>{
   assert.equal((await install()).installed_version,'1');
   await call(batchAdmin,'POST','/api/admin/apps',{app_id:'toolroom'});
+  await call(onlineAdmin,'POST','/api/admin/apps',{app_id:'toolroom'});
+  for(let i=0;i<103;i++) await online.create({title:'Trực tuyến '+i,qty:1});
   for(let i=0;i<101;i++) await staged.create({title:'Lô '+i,qty:1});
   original=await sdk(admin).create({title:'Kìm',qty:2,internal:'test-only'});
   assert.equal(original.doctype_version,1);
@@ -124,6 +128,29 @@ await release(2,async()=>{
   assert.equal((await get(batchAdmin,base+'/'+committed+'/audit')).filter(e=>e.action==='migrate').length,1);
   assert.equal((await call(batchAdmin,'POST','/api/admin/apps',{app_id:'toolroom'})).installed_version,'2');
   console.log('PASS 101 drafts in isolated tenant, first 100 committed, lost response, resume 1, replay 0');
+  let changed,removed,inserted;
+  const progress=await migrateV2Online({
+    list:query=>online.list(query),
+    async migrateDrafts(from,to,rows){
+      if(!changed){
+        changed=await online.update(rows[0].id,1,{qty:77});
+      } else if(!inserted) {
+        inserted=await online.create({title:'Trong khi nâng cấp',qty:88,origin:'new'});
+        // Delete behind the current page to exercise keyset pagination.
+        removed=changed.id;
+        await online.deleteDraft(removed,changed.version);
+      }
+      return online.migrateDrafts(from,to,rows);
+    }
+  });
+  assert.deepEqual(progress,{migrated:102,retries:1});
+  assert.equal((await online.list({limit:1})).total,103);
+  assert.equal((await online.get(inserted.id)).data.qty,88);
+  assert.equal((await online.trash()).items[0].id,removed);
+  assert.equal((await online.restoreDraft(removed,(await online.trash()).items[0].version)).data.qty,77);
+  assert.deepEqual(await migrateV2Online(online),{migrated:0,retries:0});
+  assert.equal((await call(onlineAdmin,'POST','/api/admin/apps',{app_id:'toolroom'})).installed_version,'2');
+  console.log('PASS online v2 edit, delete and insert during migration, 1 retry, 102 migrated, 0 on replay');
   const drafts=sdk(admin);
   const plan=await planV2(drafts);
   assert.equal(plan.length,2);

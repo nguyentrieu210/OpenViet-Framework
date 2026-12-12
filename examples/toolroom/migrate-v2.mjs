@@ -1,10 +1,17 @@
 // All writers must use the compatible v2 schema before starting.
-// Scan by immutable ID. Migrated rows stay in the result set, preserving offsets.
-async function* batches(requests) {
-  let rows = [], offset = 0;
+// Scan by immutable ID so inserts or deletes cannot shift the next page.
+async function* batches(requests,upper) {
+  let rows = [], after;
   for (;;) {
-    const {items, total} = await requests.list({limit:50, offset, sort_by:'id', sort_dir:'asc'});
+    const filters=[];
+    if (after) filters.push({field:'id',op:'gt',value:after});
+    if (upper) filters.push({field:'id',op:'lte',value:upper});
+    const {items}=await requests.list({
+      limit:50, sort_by:'id', sort_dir:'asc', filters:JSON.stringify(filters)
+    });
     for (const row of items) {
+      if (!row.id || (after && row.id<=after)) throw new Error('Migration cursor did not advance');
+      after=row.id;
       if (row.doctype_version === 2) continue;
       if (row.doctype_version !== 1 || row.status !== 'draft' || row.workflow_state !== 'draft') {
         throw new Error('Review unsupported request separately: '+row.id);
@@ -15,9 +22,7 @@ async function* batches(requests) {
         rows = [];
       }
     }
-    offset += items.length;
-    if (offset >= total) break;
-    if (!items.length) throw new Error('Source page changed, retry migration');
+    if (items.length<50) break;
   }
   if (rows.length) yield rows;
 }
@@ -57,4 +62,28 @@ export async function migrateV2Staged(requests) {
     throw new Error('Source changed, retry migration before installation');
   }
   return migrated;
+}
+
+// Opt in after every writer has switched to the compatible schema. The cursor
+// never moves backwards. A v2 edit of a v1 row performs its own conversion.
+export async function migrateV2Online(requests) {
+  const top=await requests.list({limit:1,sort_by:'id',sort_dir:'desc'});
+  const upper=top.items[0]?.id;
+  if (!upper) return {migrated:0,retries:0};
+  let migrated=0, retries=0;
+  while (true) {
+    try {
+      for await (const rows of batches(requests,upper)) {
+        migrated+=await apply(requests,rows);
+      }
+      // Catch old writers or an unfinished conversion, even above the cursor.
+      for await (const rows of batches(requests)) {
+        if (rows.length) throw new Error('Legacy drafts remain, check all writers before installation');
+      }
+      return {migrated,retries};
+    } catch (error) {
+      if (![404,409].includes(error.status) || retries>=3) throw error;
+      retries++;
+    }
+  }
 }
