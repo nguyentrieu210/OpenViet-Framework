@@ -5,7 +5,7 @@ use axum::{
     extract::{DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ovf_core::FieldType;
@@ -16,7 +16,7 @@ use ring::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, env, fs, io::Write, path::PathBuf, time::Duration};
+use std::{collections::BTreeSet, env, fs, io::Write, path::PathBuf, sync::Arc, time::Duration};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -48,6 +48,16 @@ fn parse<T: serde::de::DeserializeOwned>(bytes: &Bytes) -> Result<T> {
 }
 
 pub(crate) fn routes() -> Router<AppState> {
+    with_provider(Arc::new(OpenAi))
+}
+
+#[async_trait::async_trait]
+trait Provider: Send + Sync {
+    async fn request(&self, model: &str, key: &str, input: Option<Value>) -> Result<Value>;
+}
+struct OpenAi;
+
+fn with_provider(provider: Arc<dyn Provider>) -> Router<AppState> {
     Router::new()
         .route(
             "/api/ai/connection",
@@ -59,6 +69,16 @@ pub(crate) fn routes() -> Router<AppState> {
             "/api/ai/table",
             post(table).layer(DefaultBodyLimit::max(6 * 1024 * 1024)),
         )
+        .layer(Extension(provider))
+        .layer(axum::middleware::map_response(
+            |mut res: axum::response::Response| async move {
+                res.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("private, no-store"),
+                );
+                res
+            },
+        ))
 }
 
 #[derive(Deserialize)]
@@ -248,6 +268,7 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> Result<Jso
     Ok(Account::from(&state, &headers).await?.status())
 }
 async fn connect(
+    Extension(provider): Extension<Arc<dyn Provider>>,
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
@@ -258,7 +279,7 @@ async fn connect(
     if !(12..=512).contains(&key.len()) || !key.bytes().all(|b| b.is_ascii_graphic()) {
         return Err(invalid());
     }
-    openai(&account.model, &key, None).await?;
+    provider.request(&account.model, &key, None).await?;
     vault.save(&account.id, &key)?;
     Ok(account.status())
 }
@@ -272,36 +293,40 @@ async fn disconnect(State(state): State<AppState>, headers: HeaderMap) -> Result
     Ok(account.status())
 }
 async fn check(
+    Extension(provider): Extension<Arc<dyn Provider>>,
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<Value>> {
     let account = Account::from(&state, &headers).await?;
     let key = account.credential(parse::<Check>(&body)?.source)?;
-    openai(&account.model, &key, None).await?;
+    provider.request(&account.model, &key, None).await?;
     Ok(Json(json!({"ok":true})))
 }
 
-async fn openai(model: &str, key: &str, input: Option<Value>) -> Result<Value> {
-    let client = reqwest::Client::builder()
-        .https_only(true)
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(40))
-        .build()
-        .map_err(|_| unavailable())?;
-    let request = match input {
-        None => client.get(format!("https://api.openai.com/v1/models/{model}")),
-        Some(payload) => client
-            .post("https://api.openai.com/v1/responses")
-            .json(&payload),
-    };
-    let response = request
-        .bearer_auth(key)
-        .send()
-        .await
-        .map_err(|_| provider_error())?;
-    read_response(response).await
+#[async_trait::async_trait]
+impl Provider for OpenAi {
+    async fn request(&self, model: &str, key: &str, input: Option<Value>) -> Result<Value> {
+        let client = reqwest::Client::builder()
+            .https_only(true)
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(40))
+            .build()
+            .map_err(|_| unavailable())?;
+        let request = match input {
+            None => client.get(format!("https://api.openai.com/v1/models/{model}")),
+            Some(payload) => client
+                .post("https://api.openai.com/v1/responses")
+                .json(&payload),
+        };
+        let response = request
+            .bearer_auth(key)
+            .send()
+            .await
+            .map_err(|_| provider_error())?;
+        read_response(response).await
+    }
 }
 
 async fn read_response(mut response: reqwest::Response) -> Result<Value> {
@@ -447,6 +472,7 @@ impl Selection {
 }
 
 async fn table(
+    Extension(provider): Extension<Arc<dyn Provider>>,
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
@@ -495,12 +521,13 @@ async fn table(
         events.push(json!({"tool":"selection.authorize","status":"completed"}));
         Some(kind)
     };
-    let response = openai(
-        &account.model,
-        &key,
-        Some(selection.payload(&account.model, images)),
-    )
-    .await?;
+    let response = provider
+        .request(
+            &account.model,
+            &key,
+            Some(selection.payload(&account.model, images)),
+        )
+        .await?;
     events.push(json!({"tool":"openai.responses","status":"completed"}));
     let result = selection.proposal(response)?;
     let current = Account::from(&state, &headers).await?;
@@ -606,7 +633,7 @@ fn validate_images(images: Vec<Picture>) -> Result<Vec<Value>> {
 mod tests {
     use super::*;
     use ovf_engine::{CedarAuthorizer, DocumentService, MemoryDocumentStore, Role};
-    use std::{io::Cursor, sync::Arc};
+    use std::io::Cursor;
 
     #[test]
     fn credentials_are_bound_to_tenant_user_and_source() {
@@ -758,5 +785,210 @@ mod tests {
         assert!(ask
             .proposal(response(json!([{"row":1,"value":"outside"}])))
             .is_err());
+    }
+}
+
+#[cfg(test)]
+mod http_tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+    use http_body_util::BodyExt;
+    use ovf_engine::{
+        CedarAuthorizer, DocumentService, Hs256JwtVerifier, MemoryDocumentStore, Role,
+        DEFAULT_AUDIENCE, DEFAULT_ISSUER,
+    };
+    use tower::ServiceExt;
+
+    struct Fixture;
+    #[async_trait::async_trait]
+    impl Provider for Fixture {
+        async fn request(&self, _: &str, key: &str, input: Option<Value>) -> Result<Value> {
+            if key == "fake-key-invalid" {
+                return Err(error(StatusCode::FORBIDDEN, "Từ chối"));
+            }
+            assert!(matches!(key, "fake-key-personal" | "fake-key-organization"));
+            let Some(input) = input else {
+                return Ok(json!({"id":"fixture"}));
+            };
+            let content = &input["input"][0]["content"];
+            let selected: Value =
+                serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(selected["cells"], json!(["abc"]));
+            assert_eq!(selected.as_object().unwrap().len(), 4);
+            assert_eq!(content[1]["type"], "input_image");
+            assert!(!input.to_string().contains(key));
+            let text = json!({"answer":"ok","proposal":[{"row":2,"value":"ABC"}]}).to_string();
+            Ok(
+                json!({"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}]}),
+            )
+        }
+    }
+    async fn send(
+        app: &Router,
+        token: &str,
+        method: &str,
+        path: &str,
+        data: Value,
+    ) -> (u16, Value) {
+        let req = Request::builder()
+            .method(method)
+            .uri(format!("/api/ai/{path}"))
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(data.to_string()))
+            .unwrap();
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.headers()["cache-control"], "private, no-store");
+        let status = res.status().as_u16();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        assert!(!String::from_utf8_lossy(&bytes).contains("fake-key"));
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn table_http_smoke() {
+        // Keep the fixture environment isolated from all other concurrent tests.
+        if env::var_os("OVF_TABLE_TEST_CHILD").is_none() {
+            let root = env::temp_dir().join(Uuid::new_v4().to_string());
+            let vault = root.join("vault");
+            fs::create_dir_all(&vault).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&vault, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            fs::write(root.join("master"), STANDARD.encode([8u8; 32])).unwrap();
+            fs::write(root.join("org"), "fake-key-organization").unwrap();
+            let status = std::process::Command::new(env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "table_ai::http_tests::table_http_smoke",
+                    "--nocapture",
+                ])
+                .env("OVF_TABLE_TEST_CHILD", "1")
+                .env("OVF_AI_VAULT_DIR", vault)
+                .env("OVF_AI_MASTER_FILE", root.join("master"))
+                .env("OVF_AI_ORG_KEY_FILE", root.join("org"))
+                .env("OVF_AI_ORG_TENANT", Uuid::new_v4().to_string())
+                .env("OVF_AI_MODEL", "gpt-4.1-mini")
+                .status()
+                .unwrap();
+            fs::remove_dir_all(root).unwrap();
+            assert!(status.success());
+            return;
+        }
+        let tenant = Uuid::parse_str(&env::var("OVF_AI_ORG_TENANT").unwrap()).unwrap();
+        let registry = Arc::new(crate::build_demo_registry().unwrap());
+        let verifier = Arc::new(
+            Hs256JwtVerifier::new(
+                b"table-test-0123456789abcdef0123456789",
+                DEFAULT_ISSUER,
+                DEFAULT_AUDIENCE,
+            )
+            .unwrap(),
+        );
+        let token = |t, u: &str| {
+            verifier
+                .issue_token(
+                    &Principal::from_verified(t, u.into(), [Role::Admin]).unwrap(),
+                    300,
+                )
+                .unwrap()
+        };
+        let alice = token(tenant, "alice");
+        let bob = token(tenant, "bob");
+        let other = token(Uuid::new_v4(), "alice");
+        let service = Arc::new(DocumentService::new(
+            registry.clone(),
+            Arc::new(CedarAuthorizer::new().unwrap()),
+            Arc::new(MemoryDocumentStore::new()),
+        ));
+        let app = with_provider(Arc::new(Fixture)).with_state(AppState {
+            platform: "QA",
+            registry,
+            plugins: Arc::new(crate::build_plugin_runtime().unwrap()),
+            documents: Some(crate::DocumentRuntime {
+                service,
+                verifier,
+                backend: "memory",
+                auth_mode: "hs256_dev",
+            }),
+        });
+        let empty = Value::Null;
+        assert_eq!(
+            send(&app, "invalid", "GET", "connection", empty.clone())
+                .await
+                .0,
+            401
+        );
+        let put = |key: &str| json!({"api_key":key});
+        assert_eq!(
+            send(&app, &alice, "PUT", "connection", put("fake-key-personal"))
+                .await
+                .1["personal"],
+            true
+        );
+        assert_eq!(
+            send(&app, &alice, "PUT", "connection", put("fake-key-invalid"))
+                .await
+                .0,
+            403
+        );
+        assert_eq!(
+            send(&app, &bob, "GET", "connection", empty.clone()).await.1["personal"],
+            false
+        );
+        assert_eq!(
+            send(&app, &other, "GET", "connection", empty.clone())
+                .await
+                .1["organization"],
+            false
+        );
+        assert_eq!(
+            send(&app, &other, "POST", "check", json!({"source":"personal"}))
+                .await
+                .0,
+            503
+        );
+        assert_eq!(
+            send(&app, &bob, "POST", "check", json!({"source":"personal"}))
+                .await
+                .0,
+            503
+        );
+        assert_eq!(
+            send(&app, &alice, "POST", "check", json!({"source":"personal"}))
+                .await
+                .0,
+            200
+        );
+        let mut file = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(3, 3)
+            .write_to(&mut file, image::ImageFormat::Jpeg)
+            .unwrap();
+        let data = STANDARD.encode(file.into_inner());
+        for source in ["personal", "organization"] {
+            let mut query = json!({"source":source,"mode":"edit","prompt":"Viết hoa","app":"demo","doctype":"ApprovalRequest",
+                "column":"description","table":"items","first_row":2,"cells":["abc"],"images":[{"mime":"image/jpeg","data":data}]});
+            let (code, reply) = send(&app, &alice, "POST", "table", query.clone()).await;
+            assert_eq!(code, 200, "{reply}");
+            assert_eq!(reply["proposal"][0]["value"], "ABC");
+            assert_eq!(reply["events"].as_array().unwrap().len(), 4);
+            query["images"][0]["data"] = json!("YmFk");
+            assert_eq!(
+                send(&app, &alice, "POST", "table", query).await.1["code"],
+                "invalid_image"
+            );
+        }
+        assert_eq!(
+            send(&app, &alice, "DELETE", "connection", empty).await.1["personal"],
+            false
+        );
+        assert_eq!(
+            send(&app, &alice, "POST", "check", json!({"source":"personal"}))
+                .await
+                .0,
+            503
+        );
     }
 }
