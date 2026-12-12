@@ -23,7 +23,7 @@ base64 = "0.22"
 calamine = { version = "0.40", features = ["chrono"] }
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
 async-trait = "0.1"
-uuid = { version = "1", features = ["serde"] }
+uuid = { version = "1", features = ["serde", "v4"] }
 
 [dev-dependencies]
 http-body-util = "0.1"

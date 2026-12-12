@@ -10,12 +10,13 @@ export const isServiceApp = (id: string) => apps.some(app => app.id === id);
 type Release = {app_id: string; version: number; digest: string; capabilities: string[]};
 type Runtime = {
   app_id: string; enabled: boolean; digest: string; origin: string | null;
-  status: "pending" | "starting" | "ready" | "stopped" | "stopping" | "failed";
+  status: "pending" | "starting" | "ready" | "stopped" | "stopping" | "failed" | "setup";
 };
 const phases = {
   pending: "Đang chờ máy chủ xác nhận",
   starting: "Đang khởi động dịch vụ",
   ready: "Đã sẵn sàng",
+  setup: "Cần quản trị viên xác nhận chủ sở hữu GIS lần đầu.",
   stopping: "Đang chờ xác nhận dừng",
   stopped: "Đã dừng",
   failed: "Máy chủ chưa hoàn tất thao tác. Hệ thống sẽ tự thử lại.",
@@ -70,6 +71,12 @@ export function ServiceApps({catalog, admin, installed, query, refresh}: Props) 
     } catch (e) { setError(String(e)); }
     finally { setBusy(""); }
   }
+  async function setup() {
+    try {
+      const grant = await request<{url:string}>("/api/marketplace/service-apps/gis-setup",token,{method:"POST"});
+      window.location.assign(grant.url);
+    } catch(e) { setError(String(e)); }
+  }
   const visible = apps.filter(a => admin || (rows.some(r => r.app_id === a.id && r.enabled)
     && (!query || (a.title + " " + a.id).toLowerCase().includes(query))));
   if (!visible.length) return null;
@@ -91,6 +98,7 @@ export function ServiceApps({catalog, admin, installed, query, refresh}: Props) 
           <p>Cho phép đăng ký ứng dụng và khởi động dịch vụ đã duyệt trên máy chủ.</p>
           <p className="ovf-package-digest">SHA-256: {release.digest}</p></details>}
         <div className="ovf-site-actions">
+          {admin && row?.enabled && row.status === "setup" && <button className="ovf-entry-button" onClick={() => void setup()}>Khởi tạo GIS</button>}
           {row?.enabled && row.status === "ready" && row.origin &&
             <a className="ovf-entry-button" href={row.origin} rel="noopener noreferrer" target="_blank">Mở {app.badge}</a>}
           {admin && available && release && <button className={row.enabled ? "" : "ovf-entry-button"}

@@ -89,6 +89,7 @@ fn status(dir: &Path, b: &Binding, at: u64) -> &'static str {
     }
     match report.status.as_str() {
         "ready" => "ready",
+        "setup" if b.app == "openviet_gis" => "setup",
         "starting" => "starting",
         "failed" => "failed",
         "stopped" => "stopped",
@@ -140,6 +141,29 @@ pub(crate) fn require_binding(tenant: Uuid, app: &str, digest: &str) -> Result<(
         return Err(ApiError(StatusCode::CONFLICT, json!({"message":"Máy chủ chưa cấu hình bản phát hành này cho tổ chức."})));
     }
     Ok(())
+}
+
+// Only a current tenant administrator may authorize the first GIS owner.
+// A short lived grant is scoped to the configured installation. The GIS bootstrap
+// secret stays inside its own deployment and never passes through the browser.
+pub(crate) async fn setup(State(state): State<AppState>, headers: HeaderMap) -> Result<impl IntoResponse, ApiError> {
+    let rt = require_runtime(&state)?;
+    let actor = authenticate(rt, &headers).await?;
+    rt.service.marketplace_status(&actor).await?;
+    let refused = || ApiError(StatusCode::CONFLICT, json!({"message":"GIS chưa ở trạng thái khởi tạo."}));
+    let config = CONFIG.get().ok_or_else(refused)?;
+    let b = config.find(actor.tenant_id(), "openviet_gis").ok_or_else(refused)?;
+    if !actor.can_access_workbench() || !actor.capability_role_names().contains(&"admin")
+        || status(&config.dir, b, now()) != "setup"
+        || !rt.service.active_marketplace_release(b.tenant,&b.app).await?.is_some_and(|p| p.digest == b.digest) {
+        return Err(refused());
+    }
+    let ticket = Uuid::new_v4().to_string();
+    let file = config.dir.join("desired").join(format!("{}.setup",b.key()));
+    let tmp = file.with_extension(format!("{}.tmp",Uuid::new_v4()));
+    let grant = json!({"ticket":ticket,"digest":b.digest,"issued_at":now()});
+    fs::write(&tmp,grant.to_string()).and_then(|_|fs::rename(&tmp,&file)).map_err(|_| refused())?;
+    Ok(([(header::CACHE_CONTROL, "no-store")],Json(json!({"url":format!("{}/__ovf/setup#{}",b.origin,ticket)}))))
 }
 
 pub(crate) async fn list(State(state): State<AppState>, headers: HeaderMap) -> Result<impl IntoResponse, ApiError> {

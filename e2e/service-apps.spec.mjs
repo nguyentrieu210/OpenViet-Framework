@@ -1,0 +1,68 @@
+import {expect,test} from "@playwright/test";
+import {loginToWorkbench} from "./helpers.mjs";
+import {readFile} from "node:fs/promises";
+import {join} from "node:path";
+import {load,reconcile} from "../scripts/service-apps.mjs";
+
+const root=process.env.OVF_SERVICE_APPS_DIR;
+test("install ERP and GIS, isolate another organization and stop independently", async ({page,request})=>{
+  test.setTimeout(90000);
+  const entries=await load(root);
+  const actions=[];
+  const run=async(e,args)=>{actions.push([e.id,args[0]]);return args[0]==="ps" ? "container" : "";};
+  async function state(entry,on,phase="ready"){
+    const path=join(root,"desired",entry.key);
+    await expect.poll(async()=>JSON.parse(await readFile(path,"utf8")).enabled,{timeout:13000}).toBe(on);
+    await reconcile(entry,run,async()=>phase);
+  }
+  const [erp,gis]=entries;
+  const auth=token=>({Authorization:"Bearer "+token});
+  const admin=auth(process.env.OVF_E2E_TOKEN);
+  const other=auth(process.env.OVF_E2E_GRID_TOKEN);
+  const runtime="/api/marketplace/service-apps";
+  const items=async headers=>(await request.get(runtime,{headers})).json();
+  expect(await items(other)).toEqual([]);
+  expect((await request.get(runtime)).status()).toBe(401);
+  const catalog=await (await request.get("/api/marketplace/catalog")).json();
+  for(const entry of entries){
+    const pkg=catalog.find(p=>p.app_id===entry.id);
+    const data={app_id:entry.id,version:pkg.version,digest:pkg.digest,accept_capabilities:["metadata"]};
+    expect((await request.post("/api/marketplace/install",{headers:other,data})).status()).toBe(409);
+    expect((await request.post("/api/marketplace/install",{headers:admin,data:{...data,digest:"0".repeat(64)}})).status()).toBe(409);
+    if((await items(admin)).find(x=>x.app_id===entry.id)?.enabled)
+      expect((await request.delete("/api/admin/apps/"+entry.id,{headers:admin})).ok()).toBeTruthy();
+    await state(entry,false);
+  }
+  await loginToWorkbench(page,process.env.OVF_E2E_TOKEN);
+  await page.goto("/marketplace");
+  const card=entry=>page.locator('[data-ovf-service="'+entry.id+'"]');
+  for(const entry of entries){
+    await card(entry).getByRole("button",{name:/Cài ứng dụng|Bật ứng dụng/}).click();
+    await state(entry,true,entry===gis?"setup":"ready");
+    await page.getByRole("button",{name:"Kiểm tra dịch vụ"}).click();
+    if(entry===gis){
+      await expect(card(entry).getByText("Khởi tạo GIS",{exact:true})).toBeVisible();
+      expect((await request.post(runtime+"/gis-setup",{headers:other})).ok()).toBe(false);
+      const grant=await (await request.post(runtime+"/gis-setup",{headers:admin})).json();
+      expect(grant.url).toMatch(/^https:\/\/gis\.example\.test\/__ovf\/setup#[0-9a-f-]+$/);
+      await state(gis,true);
+      await page.getByRole("button",{name:"Kiểm tra dịch vụ"}).click();
+    }
+    await expect(card(entry).getByRole("link")).toHaveAttribute("href",entry===gis?"https://gis.example.test":"https://erp.example.test");
+    await state(entry,true);
+    expect(actions.filter(([id,action])=>id===entry.id && action==="up")).toHaveLength(1);
+  }
+  await page.goto("/apps");
+  await expect(card(gis).getByRole("link")).toBeVisible();
+  await expect(card(erp).getByRole("link")).toBeVisible();
+  await page.goto("/marketplace");
+  page.once("dialog",d=>d.accept());
+  await card(gis).getByRole("button",{name:"Tắt ứng dụng"}).click();
+  await state(gis,false);
+  await state(erp,true);
+  const status=await items(admin);
+  expect(status.find(x=>x.app_id===gis.id)).toMatchObject({enabled:false,origin:null});
+  expect(status.find(x=>x.app_id===erp.id)).toMatchObject({enabled:true,status:"ready"});
+  expect(await items(other)).toEqual([]);
+  expect((await request.delete("/api/admin/apps/"+erp.id,{headers:admin})).ok()).toBeTruthy();
+});

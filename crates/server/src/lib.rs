@@ -1632,6 +1632,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
         .route("/api/admin/apps/{app_id}", delete(uninstall_app_handler))
         .route("/api/marketplace/catalog", get(marketplace::catalog))
         .route("/api/marketplace/service-apps", get(service_apps::list))
+        .route("/api/marketplace/service-apps/gis-setup", post(service_apps::setup))
         .route(
             "/api/marketplace/packages/{app}/{version}",
             get(marketplace::package_download),
