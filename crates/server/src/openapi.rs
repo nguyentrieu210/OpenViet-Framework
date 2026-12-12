@@ -448,6 +448,10 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         json!({ "get": op("Realtime document events for an active session with current record Read access", true, "200", "text/event-stream") }),
     );
     paths.insert(
+        "/api/ai/artifacts".into(),
+        json!({ "post": op("Render a bounded, authorized draft column as XLSX, DOCX, PPTX, CSV, PDF or ZIP", true, "200", "Binary file") }),
+    );
+    paths.insert(
         "/api/mcp".into(),
         json!({ "post": op("Authenticated MCP JSON-RPC 2.0 gateway (SPEC 020)", true, "200", "JSON-RPC") }),
     );
