@@ -827,6 +827,15 @@ async fn live_postgres_platform_authority_leases_schedules_and_complete_snapshot
     let inbox = service.list_work_inbox(&resolved).await.unwrap();
     assert_eq!(inbox.len(), 1);
     assert_eq!(inbox[0].document_id, doc.id);
+    let sent = service.list_work_queue(&admin, true).await.unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].activity.document_id, doc.id);
+    assert_eq!(sent[0].status, DocumentState::Draft);
+    assert!(service
+        .list_work_queue(&resolved, true)
+        .await
+        .unwrap()
+        .is_empty());
     let viewer_history = service
         .document_timeline(&resolved, "demo", "Category", doc.id)
         .await
@@ -843,6 +852,13 @@ async fn live_postgres_platform_authority_leases_schedules_and_complete_snapshot
     assert!(admin_history[1].body.is_none());
     assert!(service.list_work_inbox(&admin).await.unwrap().is_empty());
     let outsider = Principal::from_verified(Uuid::new_v4(), "alice".into(), [Role::Admin]).unwrap();
+    let other_sender =
+        Principal::from_verified(Uuid::new_v4(), admin.user_id().into(), [Role::Admin]).unwrap();
+    assert!(service
+        .list_work_queue(&other_sender, true)
+        .await
+        .unwrap()
+        .is_empty());
     assert!(service.list_work_inbox(&outsider).await.unwrap().is_empty());
     service
         .upsert_permission(

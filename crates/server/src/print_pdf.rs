@@ -18,7 +18,8 @@ use tokio::sync::Semaphore;
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
-static PDF_SLOT: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(1)));
+pub(crate) static PDF_SLOT: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(1)));
 const FONT: &[u8] = include_bytes!("../assets/fonts/DejaVuSans.ttf");
 const MAX_TEXT_BYTES: usize = 128 * 1024;
 const MAX_PAGES: usize = 64;
@@ -37,7 +38,10 @@ pub(crate) async fn print_source(
 ) -> Result<Response, ApiError> {
     let rt = require_runtime(&state)?;
     let actor = authenticate(rt, &headers).await?;
-    let record = rt.service.read_print_source(&actor, &app, &doctype, id).await?;
+    let record = rt
+        .service
+        .read_print_source(&actor, &app, &doctype, id)
+        .await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(record)).into_response())
 }
 
@@ -176,18 +180,22 @@ fn wrap(
     Ok(output)
 }
 fn render_pdf(data: PreparedPrint) -> Result<Vec<u8>, ApiError> {
+    let reference = format!(
+        "{} · v{} · {} · {}",
+        data.reference, data.version, data.state, data.updated_at
+    );
+    render_with_reference(data, reference)
+}
+
+pub(crate) fn render_with_reference(
+    data: PreparedPrint,
+    reference: String,
+) -> Result<Vec<u8>, ApiError> {
     let mut text_bytes = data.title.len() + data.letterhead.len() + data.footer.len();
     let mut raw = vec![
         (data.letterhead.clone(), 10.0f32, 2.0f32),
         (data.title.clone(), 18.0, 3.0),
-        (
-            format!(
-                "{} · v{} · {} · {}",
-                data.reference, data.version, data.state, data.updated_at
-            ),
-            9.0,
-            4.0,
-        ),
+        (reference, 9.0, 4.0),
     ];
     for field in data.fields {
         let value = value_text(&field.value);

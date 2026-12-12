@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from "react";
 import { request, useResource } from "./websiteContent";
 
-const apps = [
+export const serviceApps = [
   { id: "openviet_erp", title: "OpenViet ERP", description: "Kế toán, nhân sự và duyệt chi", badge: "ERP" },
   { id: "openviet_gis", title: "OpenViet GIS", description: "Bản đồ, dự án và khảo sát", badge: "GIS" },
 ];
-export const isServiceApp = (id: string) => apps.some(app => app.id === id);
+export const isServiceApp = (id: string) => serviceApps.some(app => app.id === id);
 type Release = {app_id: string; version: number; digest: string; capabilities: string[]};
-type Runtime = {
+export type Runtime = {
   app_id: string; enabled: boolean; digest: string; origin: string | null;
   status: "pending" | "starting" | "ready" | "stopped" | "stopping" | "failed" | "setup";
 };
@@ -39,13 +39,21 @@ export function ServiceAppManager({token, onChange}: {token:string; onChange:()=
   </div>;
 }
 
-export function ServiceApps({token, catalog, admin, installed, query, refresh}: Props) {
+
+export function serviceOrigin(row: Runtime) {
+  if (!row.enabled || row.status !== 'ready' || !row.origin) return;
+  try {
+    const url = new URL(row.origin);
+    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password &&
+        url.pathname === '/' && !url.search && !url.hash) return url.origin;
+  } catch { /* Invalid origins cannot become navigation targets. */ }
+}
+
+export function useServiceApps(token: string, revision = 0) {
   const [rows, setRows] = useState<Runtime[]>([]);
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
   const [offline, setOffline] = useState(false);
-  const [revision, setRevision] = useState(0);
   useEffect(() => {
+    if (!token) { setRows([]); return; }
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
@@ -53,9 +61,10 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh}: 
       try {
         const data = await request<Runtime[]>("/api/marketplace/service-apps", token, {signal: controller.signal});
         if (controller.signal.aborted) return;
+        if (!Array.isArray(data)) throw new Error();
         setRows(data); setOffline(false);
         if (data.some(r => r.status !== "ready" && r.status !== "stopped")) interval = 4000;
-        if (!data.length) return;
+        if (!data.length) interval = 30000;
       } catch {
         if (!controller.signal.aborted) { setRows([]); setOffline(true); }
       }
@@ -64,6 +73,15 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh}: 
     void load();
     return () => { clearTimeout(timer); controller.abort(); };
   }, [revision, token]);
+
+  return { rows, offline };
+}
+
+export function ServiceApps({token, catalog, admin, installed, query, refresh}: Props) {
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const { rows, offline } = useServiceApps(token, revision);
 
   async function change(release: Release, disable: boolean) {
     if (busy) return;
@@ -79,7 +97,7 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh}: 
         if (!check.ready) throw new Error("Gói chưa đủ điều kiện cài đặt. Kiểm tra phiên bản và quyền.");
         await request("/api/marketplace/install", token, options);
       }
-      setRows([]); setRevision(n => n + 1); refresh?.();
+      setRevision(n => n + 1); refresh?.();
     } catch (e) { setError(String(e)); }
     finally { setBusy(""); }
   }
@@ -89,7 +107,7 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh}: 
       window.location.assign(grant.url);
     } catch(e) { setError(String(e)); }
   }
-  const visible = apps.filter(a => admin || (rows.some(r => r.app_id === a.id && r.enabled)
+  const visible = serviceApps.filter(a => admin || (rows.some(r => r.app_id === a.id && r.enabled)
     && (!query || (a.title + " " + a.id).toLowerCase().includes(query))));
   if (!visible.length) return null;
   return <section className="ovf-entry-app-section" aria-label="Ứng dụng OpenViet">
@@ -100,6 +118,7 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh}: 
     <div className="ovf-entry-app-grid">{visible.map((app,index) => {
       const release = catalog?.find(r => r.app_id === app.id);
       const row = rows.find(r => r.app_id === app.id);
+      const origin = row && serviceOrigin(row);
       const available = release && row && row.digest === release.digest && release.capabilities.join() === "metadata";
       return <article className="ovf-entry-app-card" key={app.id} data-ovf-service={app.id}>
         <span className={"ovf-entry-app-icon tone-" + index}>{app.badge}</span>
@@ -111,8 +130,8 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh}: 
           <p className="ovf-package-digest">SHA-256: {release.digest}</p></details>}
         <div className="ovf-site-actions">
           {admin && row?.enabled && row.status === "setup" && <button className="ovf-entry-button" onClick={() => void setup()}>Khởi tạo GIS</button>}
-          {row?.enabled && row.status === "ready" && row.origin &&
-            <a className="ovf-entry-button" href={row.origin} rel="noopener noreferrer" target="_blank">Mở {app.badge}</a>}
+          {origin &&
+            <a className="ovf-entry-button" href={origin} rel="noopener noreferrer" target="_blank">Mở {app.badge}</a>}
           {admin && available && release && <button className={row.enabled ? "" : "ovf-entry-button"}
             disabled={!!busy} onClick={() => void change(release, row.enabled)}>
             {busy === app.id ? "Đang xử lý…" : row.enabled ? "Tắt ứng dụng" : installed?.includes(app.id) ? "Bật ứng dụng" : "Cài ứng dụng"}

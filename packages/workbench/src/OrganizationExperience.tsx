@@ -6,7 +6,7 @@ import { clearInvitation, organizationRequest, rememberInvitation, type Identity
 import type { TenantUserRecord } from './types';
 import './organizations.css';
 
-function useOrganizations() {
+export function useOrganizations(enabled = true) {
   const identity = useIdentity();
   const [profile, setProfile] = useState<IdentityProfile | null>(null);
   const [loading, setLoading] = useState(false);
@@ -14,7 +14,7 @@ function useOrganizations() {
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision(v => v + 1), []);
   useEffect(() => {
-    if (!identity.identityToken || !identity.config?.organizations_enabled) return;
+    if (!enabled || !identity.identityToken || !identity.config?.organizations_enabled) return;
     const controller = new AbortController();
     setLoading(true); setError('');
     void organizationRequest<IdentityProfile>(identity.identityToken, '/api/identity', { signal: controller.signal })
@@ -22,7 +22,7 @@ function useOrganizations() {
       .catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Không tải được tổ chức.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [identity.identityToken, identity.config?.organizations_enabled, revision]);
+  }, [enabled, identity.identityToken, identity.config?.organizations_enabled, revision]);
   return { profile, loading, error, reload };
 }
 

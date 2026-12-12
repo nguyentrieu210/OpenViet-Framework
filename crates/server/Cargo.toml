@@ -20,6 +20,10 @@ printpdf = { version = "0.7", default-features = false }
 ttf-parser = "0.19"
 unicode-normalization = "0.1"
 base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+ring = "0.17"
+zeroize = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg","png"] }
 calamine = { version = "0.40", features = ["chrono"] }
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
 async-trait = "0.1"

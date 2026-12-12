@@ -137,15 +137,7 @@ impl DocumentService {
         }
     }
 
-    pub async fn download_attachment(
-        &self,
-        actor: &Principal,
-        attachment_id: Uuid,
-    ) -> Result<(AttachmentRecord, Vec<u8>)> {
-        let rec = self
-            .store
-            .read_attachment(actor.tenant_id(), attachment_id)
-            .await?;
+    async fn check_attachment_read(&self, actor: &Principal, rec: &AttachmentRecord) -> Result<()> {
         if !self
             .application_is_enabled(actor.tenant_id(), &rec.app)
             .await?
@@ -170,6 +162,87 @@ impl DocumentService {
             .read(actor.tenant_id(), &rec.app, &rec.doctype, rec.document_id)
             .await?;
         enforce_record_access(actor, &perm_rules, &document, Action::Read)?;
+        Ok(())
+    }
+
+    /// Apply the same permissions as download before counting rows towards the page.
+    pub async fn cloud_files(
+        &self,
+        actor: &Principal,
+        query: &str,
+        before: Option<Uuid>,
+    ) -> Result<(Vec<AttachmentRecord>, Option<Uuid>)> {
+        const PAGE: usize = 40;
+        const BATCH: usize = 64;
+        if query.chars().count() > 200 {
+            return Err(EngineError::BadRequest(
+                "file search exceeds 200 characters".into(),
+            ));
+        }
+        let needle = query.trim().to_lowercase();
+        let tenant = actor.tenant_id();
+        let mut cursor = if let Some(id) = before {
+            let file = self.store.read_attachment(tenant, id).await?;
+            self.check_attachment_read(actor, &file)
+                .await
+                .map_err(|err| match err {
+                    EngineError::Denied => EngineError::NotFound,
+                    other => other,
+                })?;
+            Some((file.created_at, file.id))
+        } else {
+            None
+        };
+        let mut files: Vec<AttachmentRecord> = Vec::new();
+        loop {
+            let batch = self
+                .store
+                .cloud_candidates(tenant, &needle, cursor, BATCH)
+                .await?;
+            let exhausted = batch.len() < BATCH;
+            let mut access = std::collections::HashMap::new();
+            for file in batch {
+                cursor = Some((file.created_at, file.id));
+                let key = (file.app.clone(), file.doctype.clone(), file.document_id);
+                let visible = if let Some(allowed) = access.get(&key) {
+                    *allowed
+                } else {
+                    let allowed = match self.check_attachment_read(actor, &file).await {
+                        Ok(()) => true,
+                        Err(
+                            EngineError::Denied
+                            | EngineError::NotFound
+                            | EngineError::DocTypeNotFound { .. },
+                        ) => false,
+                        Err(err) => return Err(err),
+                    };
+                    access.insert(key, allowed);
+                    allowed
+                };
+                if visible {
+                    if files.len() == PAGE {
+                        let next = files.last().map(|row| row.id);
+                        return Ok((files, next));
+                    }
+                    files.push(file);
+                }
+            }
+            if exhausted {
+                return Ok((files, None));
+            }
+        }
+    }
+
+    pub async fn download_attachment(
+        &self,
+        actor: &Principal,
+        attachment_id: Uuid,
+    ) -> Result<(AttachmentRecord, Vec<u8>)> {
+        let rec = self
+            .store
+            .read_attachment(actor.tenant_id(), attachment_id)
+            .await?;
+        self.check_attachment_read(actor, &rec).await?;
         let bytes = self.blobs.get(actor.tenant_id(), &rec.storage_key).await?;
         Ok((rec, bytes))
     }
