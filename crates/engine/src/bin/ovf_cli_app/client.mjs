@@ -22,7 +22,7 @@ export function connect(origin, token) {
       const response = await fetch(new URL(path + suffix, base), {
         method, headers, body: JSON.stringify(body), redirect: 'error',
       });
-      const result = await response.json();
+      const result = response.status === 204 ? undefined : await response.json();
       if (!response.ok) {
         throw Object.assign(new Error(method + ' ' + path + ' HTTP ' + response.status),
           { status: response.status, details: result });
@@ -35,6 +35,10 @@ export function connect(origin, token) {
       get: id => request('GET', record(id)),
       create: (data, key = crypto.randomUUID()) => request('POST', '', { data }, key),
       update: (id, expected_version, data) => request('PATCH', record(id), { expected_version, data }),
+      deleteDraft: (id, expected_version) =>
+        request('DELETE', record(id) + '?' + new URLSearchParams({ expected_version })),
+      amend: (id, expected_source_version, data = {}, key = crypto.randomUUID()) =>
+        request('POST', record(id) + '/amend', { expected_source_version, data }, key),
       submit: (id, expected_version) => request('POST', record(id) + '/submit', { expected_version }),
       cancel: (id, expected_version) => request('POST', record(id) + '/cancel', { expected_version }),
       workflow: (id, expected_version, action, comment) =>
