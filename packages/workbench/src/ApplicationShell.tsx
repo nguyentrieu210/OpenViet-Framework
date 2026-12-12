@@ -581,7 +581,12 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     if (showWorkbench) return;
     document.title = (PAGE_TITLES[pathname] || (blogMatch ? 'Bài viết và tin tức' : 'Không tìm thấy trang')) + ' | ' + brandName;
     window.scrollTo({ top: 0 });
-    const frame = window.requestAnimationFrame(() => mainRef.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true }));
+    const frame = window.requestAnimationFrame(() => {
+      // A user may already have tabbed into the form while authentication resolved.
+      if (!mainRef.current?.contains(document.activeElement)) {
+        mainRef.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+      }
+    });
     return () => window.cancelAnimationFrame(frame);
   }, [pathname, brandName, showWorkbench, identity.status]);
 
