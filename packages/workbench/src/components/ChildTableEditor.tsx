@@ -302,6 +302,8 @@ export function ChildTableEditor({
         <div className="child-table-footer">
           {rows.length > 0 && (
             <TableAssistant
+              document={attachment}
+              table={field.name}
               highlight={setRange}
               panel={panel}
               id={baseId + "-" + field.name}

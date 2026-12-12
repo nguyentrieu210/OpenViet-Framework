@@ -5,6 +5,9 @@ import { IconRobot, IconArrowLeft, IconArrowRight, IconUndo, IconCheckCircle, Ic
 import type { ChildRowValues } from './ChildTableEditor';
 import type { FieldMetadata } from '../types';
 import { normalizeSearchText } from '../registries';
+import { ConnectionBar, useAIConnection } from './AIConnection';
+import { Images, useImages } from './AssistantImages';
+import { RemoteTable } from './RemoteTable';
 import { useWorkbench } from '../WorkbenchContext';
 
 export type TableRange = { name: string; first: number; last: number };
@@ -45,6 +48,8 @@ export function TableShortcuts() {
 }
 
 interface Props {
+  document?: import('./ScalarFieldControl').AttachmentContext;
+  table: string;
   highlight: (range?: TableRange) => void;
   id: string;
   panel: string;
@@ -115,7 +120,10 @@ function interpret(input: string): Operation | undefined {
   if (/^(xoa|bo|loai bo) (khoang trang|dau cach) thua$/.test(text)) return 'trim';
 }
 
-function TableTools({ highlight, columns, rows, label, change, close }: Props & { close: () => void }) {
+function TableTools({ document, table, highlight, columns, rows, label, change, close }: Props & { close: () => void }) {
+  const { source } = useAIConnection();
+  const images = useImages();
+  const local = source === 'local';
   const [name, choose] = useState(columns[0].name);
   const [start, from] = useState('1');
   const [end, to] = useState(String(Math.min(rows.length, 500)));
@@ -156,16 +164,18 @@ function TableTools({ highlight, columns, rows, label, change, close }: Props & 
     setRequest({ rows, op: interpret(text) });
   }
   const reset = () => setRequest(undefined);
+  useLayoutEffect(reset, [source]);
   const result = React.useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (request) result.current?.scrollIntoView({ block: 'nearest' });
   }, [request]);
   const prompt = React.useRef<HTMLInputElement>(null);
-  return <section aria-label="Trợ lý bảng">
+  return <section aria-label="Trợ lý bảng" {...(local && images.handlers)}>
     <header className="ovf-ai-head">
       <Button size="small" type="text" icon={<IconArrowLeft />} onClick={close}>Điều hướng ứng dụng</Button>
       <small>Trợ lý bảng</small>
     </header>
+    <ConnectionBar table />
     <div className="ovf-ai-scroll">
       <div className="ovf-ai-title"><IconFile /><h3>{label}</h3><span>{rows.length} dòng</span></div>
       <div className="ovf-ai-range">
@@ -190,10 +200,16 @@ function TableTools({ highlight, columns, rows, label, change, close }: Props & 
         mode === 'Hỏi' ? 'Kiểm tra vùng đã chọn mà không sửa dữ liệu.' :
         mode === 'Lập kế hoạch' ? 'Xem trước từng thay đổi trên các dòng đã chọn.' :
         'Chỉ cập nhật bản nháp sau khi bạn áp dụng.'}</small>
-      <div className="ovf-ai-suggestions">{suggestions.map(key =>
+      {!local && document && <RemoteTable
+        key={JSON.stringify([source, document.documentId, name, mode, first, last])}
+        images={images} table={{document, table, column: name, first, cells, rows,
+          mode: numeric || mode === 'Hỏi' ? 'ask' : mode === 'Lập kế hoạch' ? 'plan' : 'edit',
+          apply: after => { setUndo({ before: rows, after }); change(after); } }}
+      />}
+      {local && <div className="ovf-ai-suggestions">{suggestions.map(key =>
         <button type="button" key={key} disabled={!valid} onClick={() => run(operations[key])}>{operations[key]}</button>)}
-      </div>
-      {request && <div className="ovf-ai-result" role="status" ref={result}>{request.rows !== rows || !valid ? 'Bảng đã đổi. Hãy chọn lại lệnh.' :
+      </div>}
+      {local && request && <div className="ovf-ai-result" role="status" ref={result}>{request.rows !== rows || !valid ? 'Bảng đã đổi. Hãy chọn lại lệnh.' :
         !op || !suggestions.includes(op) ? 'Hãy chọn một lệnh gợi ý cho chế độ này.' :
         op === 'count' ? cells.filter(s => !s.trim()).length + ' ô trống trong ' + cells.length + ' ô' :
         op === 'sum' ? total(cells) : <>
@@ -212,7 +228,7 @@ function TableTools({ highlight, columns, rows, label, change, close }: Props & 
       {undo?.after === rows && <div className="ovf-ai-undo" role="status"><IconCheckCircle />Đã sửa trên phiếu, chưa lưu.
         <Button size="small" type="text" icon={<IconUndo />} onClick={() => { change(undo.before); setUndo(undefined); reset(); }}>Hoàn tác</Button></div>}
     </div>
-    <form className="ovf-ai-compose" onSubmit={e => {
+    {local && <form className="ovf-ai-compose" onSubmit={e => {
       e.preventDefault();
       e.stopPropagation();
       if (valid && input.trim()) run(input);
@@ -221,10 +237,12 @@ function TableTools({ highlight, columns, rows, label, change, close }: Props & 
         placeholder={'Nhập lệnh, ví dụ “' + operations[suggestions[0]] + '”'} autoComplete="off"
         onChange={e => { type(e.target.value); reset(); }}
         onKeyDown={e => { if (e.key === 'Enter' && e.nativeEvent.isComposing) e.preventDefault(); }} />
+      <Images state={images} />
+      {images.items.length > 0 && <small>Ảnh chưa gửi. Chọn nguồn OpenAI có hỗ trợ ảnh để đọc hoặc trích dữ liệu.</small>}
       <footer><small>Xử lý trên thiết bị</small>
         <Button htmlType="submit" shape="circle" type="primary" icon={<IconArrowUp />} aria-label="Xem kết quả"
           title="Xem kết quả" disabled={!valid || !input.trim()} />
       </footer>
-    </form>
+    </form>}
   </section>;
 }

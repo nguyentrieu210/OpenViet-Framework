@@ -4,6 +4,9 @@ import { IconApps, IconCloud, IconFolder, IconFile, IconArrowRight, IconArrowUp,
 import { useWorkbench } from '../WorkbenchContext';
 import { trainNavigator, type Destination } from '../navigationModel';
 import { useWorkHome } from './WorkHome';
+import { Images, useImages } from './AssistantImages';
+import { RemoteTable } from './RemoteTable';
+import { ConnectionBar } from './AIConnection';
 import { TableShortcuts, useTableSlot } from './TableAssistant';
 
 interface Turn {
@@ -27,6 +30,8 @@ export function AssistantPanel() {
   const { commands, activePanelId, workspace, workspaceApp, metadata } = useWorkbench();
   const { active } = useWorkHome();
   const table = useTableSlot();
+  const images = useImages();
+  const photo = images.items.length > 0;
   const model = useMemo(() => trainNavigator(commands.list()), [commands]);
   const local = useConversation();
   const { turns, setTurns, draft, setDraft } = React.useContext(Conversation) ?? local;
@@ -91,12 +96,14 @@ export function AssistantPanel() {
 
   if (!active) return null;
   if (table) return table;
-  return <section className="ovf-ai" aria-label="Trợ lý điều hướng">
+  return <section className="ovf-ai" aria-label="Trợ lý điều hướng" {...(!photo && images.handlers)}>
     <header className="ovf-ai-head"><span><IconRobot /> {scope || "Điều hướng ứng dụng"}</span>
       {turns.length > 0 && <Button type="text" icon={<IconDelete />} aria-label="Xóa lịch sử lệnh"
         onClick={() => { setTurns([]); input.current?.focus(); }} />}
     </header>
+    <ConnectionBar table={photo} />
     <TableShortcuts />
+    {photo ? <div className="ovf-ai-scroll"><RemoteTable images={images} /></div> : <>
     <div className="ovf-ai-history ovf-ai-scroll" ref={history} role="log" aria-live="polite">
       {!turns.length && <>
         <h2>Bạn muốn mở gì?</h2>
@@ -120,10 +127,11 @@ export function AssistantPanel() {
             submit();
           }
         }} />
+      <Images state={images} />
       <footer><small>Xử lý trên thiết bị</small>
         <Button htmlType="submit" type="primary" shape="circle" disabled={!draft.trim()}
           aria-label="Gửi lệnh" icon={<IconArrowUp />} />
       </footer>
-    </form>
+    </form></>}
   </section>;
 }
