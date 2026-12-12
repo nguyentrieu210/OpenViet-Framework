@@ -1,5 +1,6 @@
 import { IconBook, IconStorage, IconUserAdd, IconDownload, IconUpload, IconTool, IconDesktop } from '@arco-design/web-react/icon';
 import type { BusinessApp } from './definition';
+import { StockBalances } from './StockBalances';
 
 export const operations: BusinessApp[] = [
   {
@@ -9,6 +10,7 @@ export const operations: BusinessApp[] = [
   },
   {
     id: 'inventory', title: 'Kho', icon: IconStorage,
+    panels: [{ id: 'stock-balances', title: 'Tồn kho', component: StockBalances }],
     summary: 'Quản lý kho, hàng hóa, nhập và xuất vật tư.', keywords: ['inventory', 'Kho hàng', 'Hàng hóa và vật tư', 'Phiếu nhập xuất'],
     documents: [{ app: 'inventory', name: 'Warehouse' }, { app: 'inventory', name: 'Item' }, { app: 'inventory', name: 'StockMovement' }],
   },

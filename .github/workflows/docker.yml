@@ -92,6 +92,30 @@ jobs:
             grep -q 'id="root"' "$RUNNER_TEMP/ovf-web-page.html"
           done
 
+      - name: Bundle isolated suite preview for staging
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'feature/openviet-suite-')
+        env:
+          REVISION: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$REVISION" HEAD
+          docker tag ovf-api:ci "ovf-api:preview-$REVISION"
+          docker tag ovf-web:ci "ovf-web:preview-$REVISION"
+          docker save "ovf-api:preview-$REVISION" "ovf-web:preview-$REVISION" | gzip -1 > "$RUNNER_TEMP/ovf-preview.tar.gz"
+          cd "$RUNNER_TEMP"
+          sha256sum ovf-preview.tar.gz > ovf-preview.sha256
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'feature/openviet-suite-')
+        with:
+          name: ovf-preview-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/ovf-preview.tar.gz
+            ${{ runner.temp }}/ovf-preview.sha256
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
       - name: Log in to GHCR for the retained release images
         uses: docker/login-action@v3
         with:
