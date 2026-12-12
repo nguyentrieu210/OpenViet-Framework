@@ -190,6 +190,8 @@ export function ScalarFieldControl(props: Props) {
             ? metadata.resolveLinkTarget(parentApp, field.target_doctype)
             : undefined
         }
+        key={field.target_doctype}
+        idOnly={field.dynamic_link}
         targetName={field.target_doctype}
         readOnly={locked}
         hasError={Boolean(hasError)}

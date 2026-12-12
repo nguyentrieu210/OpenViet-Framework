@@ -34,6 +34,10 @@ pub(super) fn data_action_rules(
     rules: Vec<DocTypePermissionRule>,
     actions: &[DataAction],
 ) -> Result<Vec<DocTypePermissionRule>> {
+    if actions.contains(&DataAction::Share) && !actor.capability_role_names().contains(&"admin")
+        && actor_matching_rules(actor, &rules).is_empty() {
+        return Err(EngineError::Denied);
+    }
     if actions.is_empty() || actor_matching_rules(actor, &rules).is_empty() {
         return Ok(rules);
     }
@@ -500,6 +504,14 @@ impl DocumentService {
             Ok(out)
         };
         input.hidden_fields = clean_field_list(input.hidden_fields)?;
+        // A computed total can reveal a hidden price or quantity. Keep the same
+        // projection for persisted values, reports and document responses.
+        for rule in &registered.metadata.formulas {
+            if (input.hidden_fields.contains(&rule.left) || input.hidden_fields.contains(&rule.right))
+                && !input.hidden_fields.contains(&rule.target) {
+                input.hidden_fields.push(rule.target.clone());
+            }
+        }
         input.readonly_fields = clean_field_list(input.readonly_fields)?;
         self.store
             .upsert_permission(actor.tenant_id(), input, actor.user_id())

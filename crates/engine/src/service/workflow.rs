@@ -1,3 +1,4 @@
+use crate::controller::{Before, Change};
 use super::permissions::{
     enforce_action_and_field_write_rules, enforce_record_access, hidden_fields_for_actor,
     mask_write_response,
@@ -265,6 +266,11 @@ impl DocumentService {
             )));
         }
 
+        let change = Change { actor, app: &registered.app, doctype: &registered.metadata.name, data: &record.data, previous: Some(&record) };
+        self.before_change(Before::Workflow, &change)?;
+        if target_state.doc_status != DocumentState::Cancelled {
+            self.before_change(Before::Validate, &change)?;
+        }
         // Re-validate full document before requesting approval or entering submitted state
         let initial_name = wf.initial_state().map(|s| s.name.as_str()).unwrap_or("");
         let leaving_initial = current_wf == initial_name;
@@ -274,6 +280,9 @@ impl DocumentService {
                 .map_err(EngineError::Validation)?;
         }
 
+        if target_state.doc_status != DocumentState::Cancelled {
+            self.verify_link_references(actor, self.active_registry(&custom_reg), &registered.app, &registered.metadata, &record.data).await?;
+        }
         self.verify_attachment_references(
             actor,
             self.active_registry(&custom_reg),
@@ -290,6 +299,15 @@ impl DocumentService {
             &record.data,
         )
         .await?;
+
+        if target_state.doc_status != DocumentState::Cancelled {
+            self.before_change(Before::Validated, &change)?;
+        }
+        self.before_change(match target_state.doc_status {
+            DocumentState::Submitted => Before::Submit,
+            DocumentState::Cancelled => Before::Cancel,
+            DocumentState::Draft => Before::Save,
+        }, &change)?;
 
         // Evaluate versioned GoRules ZEN routing rule when leaving initial draft into review
         let (next_required_role, next_rule_version) =

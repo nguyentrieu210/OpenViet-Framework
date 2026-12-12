@@ -254,14 +254,18 @@ async fn metadata(State(state): State<AppState>, headers: HeaderMap) -> Result<i
 
 async fn doctype(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((app, name)): Path<(String, String)>,
-) -> Result<Json<RegisteredDocType>, StatusCode> {
-    state
-        .registry
-        .doctype(&app, &name)
-        .map(Json)
-        .ok_or(StatusCode::NOT_FOUND)
+) -> Result<impl IntoResponse, ApiError> {
+    let doc = if headers.contains_key(header::AUTHORIZATION) {
+        let runtime = require_runtime(&state)?;
+        let actor = authenticate(runtime, &headers).await?;
+        runtime.service.enabled_doctypes(actor.tenant_id()).await?.into_iter().find(|doc| doc.app == app && doc.metadata.name == name)
+    } else { state.registry.doctype(&app, &name) };
+    let doc = doc.ok_or(EngineError::DocTypeNotFound { app, doctype: name })?;
+    Ok(([(header::CACHE_CONTROL, "no-store"), (header::VARY,"Authorization")],Json(doc)))
 }
+
 
 async fn openapi_spec(State(state): State<AppState>) -> Json<Value> {
     Json(openapi::generate_openapi(state.platform, &state.registry))
@@ -273,7 +277,7 @@ async fn validate_document(
     Path((app, name)): Path<(String, String)>,
     Json(payload): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
-    if let Some(doc) = state.registry.doctype(&app, &name) {
+    if let Some(doc) = state.registry.doctype(&app, &name).filter(|_| !headers.contains_key(header::AUTHORIZATION)) {
         return match state.registry.validate_document(&app, &name, &payload) {
             Ok(()) => (
                 StatusCode::OK,
@@ -298,7 +302,7 @@ async fn validate_document(
         };
     }
 
-    if app == ovf_core::CUSTOM_APP_ID {
+    if headers.contains_key(header::AUTHORIZATION) {
         if let Some(runtime) = &state.documents {
             if let Ok(actor) = authenticate(runtime, &headers).await {
                 return match runtime
@@ -640,6 +644,17 @@ async fn lookup_docs(
 #[derive(Debug, Deserialize)]
 struct CreateDocRequest {
     data: Value,
+}
+
+async fn create_drafts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(drafts): Json<Vec<ovf_engine::service::batch::DraftInput>>,
+) -> Result<Json<ovf_engine::service::batch::BatchReceipt>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let key = headers.get("idempotency-key").and_then(|v| v.to_str().ok()).unwrap_or_default();
+    Ok(Json(runtime.service.create_drafts(&actor, key, drafts).await?))
 }
 
 async fn create_doc(
@@ -1577,6 +1592,12 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
             post(organizations::accept).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route(
+            "/api/organization/structure",
+            get(organizations::structure)
+                .put(organizations::save_structure)
+                .layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
+        )
+        .route(
             "/api/organization/members",
             get(organizations::members)
                 .put(organizations::update_member)
@@ -1743,6 +1764,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
                 .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
         )
         .route("/api/search", get(global_search_handler))
+        .route("/api/document-batches", post(create_drafts).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)))
         .route("/api/docs/{app}/{doctype}/lookup", get(lookup_docs))
         .route("/api/site-content/{kind}", get(website::list_content))
         .route(

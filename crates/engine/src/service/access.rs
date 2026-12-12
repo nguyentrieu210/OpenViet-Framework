@@ -42,7 +42,7 @@ impl DocumentService {
             .metadata
             .fields
             .iter()
-            .any(|f| f.name == scope.field && f.field_type == FieldType::Link)
+            .any(|f| f.name == scope.field && f.field_type == FieldType::Link && !f.target_doctype.as_deref().is_some_and(|t|t.starts_with('@')))
         {
             return Err(EngineError::BadRequest(
                 "data scope must reference a current Link field".into(),
@@ -59,7 +59,7 @@ impl DocumentService {
         if records.len() > 1000 {
             return Err(EngineError::Denied);
         }
-        let mut scopes = Vec::new();
+        let mut scopes = self.organization_scopes(&actor).await?;
         for record in records {
             let scope: UserDataScope =
                 serde_json::from_value(record.payload).map_err(|_| EngineError::Denied)?;
@@ -250,6 +250,18 @@ impl DocumentService {
         Ok(result)
     }
 
+    // Delegation is explicit and restricted to the original owner. Receiving
+    // a read share never grants the right to forward that share.
+    async fn share_source(&self, actor: &Principal, app: &str, doctype: &str, id: Uuid) -> Result<crate::model::DocumentRecord> {
+        if actor.capability_role_names().contains(&"admin") {
+            return self.read(actor, app, doctype, id).await;
+        }
+        if !actor.can_access_workbench() {return Err(EngineError::Denied);}
+        let doc = self.read_with_operations(actor, app, doctype, id, &[crate::model::DataAction::Share]).await?;
+        if doc.created_by != actor.user_id() {return Err(EngineError::Denied);}
+        Ok(doc)
+    }
+
     pub async fn list_document_shares(
         &self,
         actor: &Principal,
@@ -257,15 +269,7 @@ impl DocumentService {
         doctype: &str,
         id: Uuid,
     ) -> Result<Vec<DocumentShare>> {
-        self.authorizer.authorize(
-            actor,
-            actor.tenant_id(),
-            app,
-            doctype,
-            Some(id),
-            Action::ManageSchema,
-        )?;
-        self.read(actor, app, doctype, id).await?;
+        self.share_source(actor, app, doctype, id).await?;
         let rows = self
             .store
             .platform_records(actor.tenant_id(), "share", &id.to_string(), 1001)
@@ -293,15 +297,7 @@ impl DocumentService {
         id: Uuid,
         mut input: DocumentShareInput,
     ) -> Result<DocumentShare> {
-        self.authorizer.authorize(
-            actor,
-            actor.tenant_id(),
-            app,
-            doctype,
-            Some(id),
-            Action::ManageSchema,
-        )?;
-        let doc = self.read(actor, app, doctype, id).await?;
+        let doc = self.share_source(actor, app, doctype, id).await?;
         crate::platform::validate_revision(input.expected_revision)?;
         input.user_id = input.user_id.trim().into();
         let user = self

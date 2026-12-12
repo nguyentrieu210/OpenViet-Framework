@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { Alert, Button } from "@arco-design/web-react";
 import { responseJson } from "../dataQuery";
-import type { RegisteredDocType } from "../types";
+import type { FieldType, RegisteredDocType } from "../types";
 
 export interface FormLayout {
   revision: number | null;
   schema_version: number;
   stale: boolean;
-  fields: Record<string, { label?: string | null; section?: string | null }>;
+  custom_fields?: { name: string; label: string; field_type: FieldType }[];
+  fields: Record<string, { position?: number; label?: string | null; section?: string | null }>;
 }
 
 export function formLayoutUrl(app: string, doc: string): string {
@@ -21,6 +22,9 @@ export function FormLayoutEditor({ doc, layout, token, onSaved }: {
   onSaved: (layout: FormLayout) => void;
 }) {
   const [fields, setFields] = useState(layout.fields);
+  const [code, setCode] = useState("");
+  const [label, setLabel] = useState("");
+  const [kind, setKind] = useState("text");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -32,14 +36,16 @@ export function FormLayoutEditor({ doc, layout, token, onSaved }: {
     setNotice("");
     try {
       const sanitized = Object.fromEntries(Object.entries(fields).map(([name, field]) => [
-        name, { label: field.label?.trim() || null, section: field.section?.trim() || null },
+        name, { position: field.position, label: field.label?.trim() || null, section: field.section?.trim() || null },
       ]));
       const response = await fetch(formLayoutUrl(doc.app, doc.name), {
         method: "PUT",
         headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
-        body: JSON.stringify({ expected_revision: layout.revision, schema_version: layout.schema_version, fields: sanitized }),
+        body: JSON.stringify({ expected_revision: layout.revision, schema_version: layout.schema_version, fields: sanitized,
+          add_fields: code ? [{name: "custom_" + code.trim(), label: label.trim(), field_type: kind}] : [] }),
       });
       onSaved(await responseJson<FormLayout>(response));
+      setCode(""); setLabel("");
       setNotice("Đã lưu tùy biến biểu mẫu.");
     } catch (reason) { setError(String(reason)); }
     finally { setBusy(false); }
@@ -60,8 +66,25 @@ export function FormLayoutEditor({ doc, layout, token, onSaved }: {
           <input className="control" maxLength={120} placeholder={field.section ?? ""} value={fields[field.name]?.section ?? ""}
             onChange={event => setFields(old => ({ ...old, [field.name]: { ...old[field.name], section: event.target.value } }))} />
         </label>
+        <label>Thứ tự {field.name}
+          <input className="control" type="number" min={0} max={65535} value={fields[field.name]?.position ?? ""}
+            onChange={event => { const position = event.target.value === "" ? undefined : event.target.valueAsNumber;
+              setFields(old => ({ ...old, [field.name]: { ...old[field.name], position } })); }} />
+        </label>
       </div>)}
     </fieldset>
+    {doc.app !== "custom" && <fieldset className="form-fieldset" disabled={busy}>
+      <legend>Thêm trường riêng của tổ chức</legend>
+      <p>Áp dụng cho DocType chuẩn tích hợp sẵn. Trường mới là tùy chọn, giữ nguyên khi khôi phục bố cục. Sau khi lưu, tải lại Studio để cập nhật danh sách trường trong màn hình phân quyền.</p>
+      <div className="form-grid">
+        <label>Mã trường sau custom_<input className="control" value={code} maxLength={93} pattern="[a-zA-Z0-9_]+" placeholder="lot_number"
+          required={!!label} onChange={e => setCode(e.target.value)} /></label>
+        <label>Nhãn trường mới<input className="control" maxLength={120} value={label} placeholder="Số lô" required={!!code} onChange={e => setLabel(e.target.value)} /></label>
+        <label>Kiểu dữ liệu mới<select className="control" value={kind} onChange={e => setKind(e.target.value)}>
+          {["text","textarea","integer","boolean","date","phone","email","url"].map(value => <option key={value}>{value}</option>)}
+        </select></label>
+      </div>
+    </fieldset>}
     <div className="panel-actions">
       <Button type="primary" htmlType="submit" loading={busy}>Lưu tùy biến</Button>
       <Button disabled={busy} onClick={() => setFields({})}>Khôi phục cấu hình chuẩn</Button>

@@ -116,11 +116,15 @@ async fn verify(store: Arc<dyn DocumentStore>) {
         2
     );
 
+    assert!(matches!(service.list_document_shares(&editor, "operations", "Item", own.id).await, Err(EngineError::Denied)));
     let restricted = OperationPermissions {
         export: Some(false),
         print: Some(false),
         report: Some(false),
         import: Some(false),
+        amend: Some(false),
+        copy: Some(false),
+        share: Some(false),
     };
     service
         .upsert_permission(&admin, permission("editor", Some(restricted.clone())))
@@ -132,6 +136,9 @@ async fn verify(store: Arc<dyn DocumentStore>) {
             .await,
         Err(EngineError::Denied)
     ));
+    assert!(matches!(service.copy_document(&editor,"operations","Item",own.id,Default::default(),None).await,Err(EngineError::Denied)));
+    assert!(matches!(service.amend_document(&editor,"operations","Item",own.id,Default::default(),None).await,Err(EngineError::Denied)));
+    assert!(matches!(service.list_document_shares(&editor,"operations","Item",own.id).await,Err(EngineError::Denied)));
     let update_batch = ImportInput {
         batch_id: Uuid::new_v4(),
         rows: vec![json!({"id":own.id,"version":own.version,"title":"import denied"})],
@@ -237,6 +244,7 @@ async fn verify(store: Arc<dyn DocumentStore>) {
                     export: Some(false),
                     print: Some(true),
                     report: Some(true),
+                    ..Default::default()
                 }),
             ),
         )
@@ -320,6 +328,11 @@ async fn verify(store: Arc<dyn DocumentStore>) {
         .await
         .unwrap();
     assert_eq!(audit.len(), 4);
+    service.upsert_permission(&admin, permission("editor",Some(OperationPermissions {
+        share: Some(true), ..Default::default()
+    }))).await.unwrap();
+    assert!(service.list_document_shares(&editor,"operations","Item",own.id).await.is_ok());
+    assert!(matches!(service.list_document_shares(&editor,"operations","Item",other.id).await, Err(EngineError::Denied)));
     assert!(audit
         .iter()
         .all(|row| row.updated_by == "admin" && row.payload["doctype"] == "Item"));

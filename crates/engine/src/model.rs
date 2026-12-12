@@ -217,6 +217,9 @@ pub enum DataAction {
     Export,
     Print,
     Report,
+    Copy,
+    Amend,
+    Share,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -230,11 +233,18 @@ pub struct OperationPermissions {
     pub print: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amend: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<bool>,
 }
 
 impl OperationPermissions {
     pub fn is_empty(&self) -> bool {
         self.import.is_none() && self.export.is_none() && self.print.is_none() && self.report.is_none()
+            && self.amend.is_none() && self.copy.is_none() && self.share.is_none()
     }
 
     pub(crate) fn permits(&self, action: DataAction) -> bool {
@@ -243,6 +253,9 @@ impl OperationPermissions {
             DataAction::Export => self.export,
             DataAction::Print => self.print,
             DataAction::Report => self.report,
+            DataAction::Amend => self.amend,
+            DataAction::Copy => self.copy,
+            DataAction::Share => Some(self.share == Some(true)),
         }.unwrap_or(true)
     }
 }
@@ -295,7 +308,7 @@ pub struct UpsertPermissionInput {
     pub readonly_fields: Vec<String>,
     #[serde(default)]
     pub owner_only: bool,
-    /// Omission preserves stored overrides. An empty object resets all four to inherited policy.
+    /// Omission preserves stored overrides. An empty object resets overrides to inherited policy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation_permissions: Option<OperationPermissions>,
 }

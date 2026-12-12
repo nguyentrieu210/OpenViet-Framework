@@ -234,6 +234,173 @@ fn check_marketplace_pin(
 }
 
 impl MemoryDocumentStore {
+    fn insert_draft(guard: &mut MemoryState, params: CreateDocumentParams) -> Result<DocumentRecord> {
+        check_marketplace_pin(guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
+        check_current_document_schema(guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
+
+        if let Some(ref key) = params.idempotency_key {
+            let idem_key = (
+                params.tenant_id,
+                params.app.clone(),
+                params.doctype.clone(),
+                key.clone(),
+            );
+            if let Some(&existing_id) = guard.idempotency.get(&idem_key) {
+                if let Some(existing) = guard.docs.get(&(params.tenant_id, existing_id)) {
+                    if existing.created_by == params.actor_id && existing.data == params.data {
+                        return Ok(existing.clone());
+                    }
+                    return Err(EngineError::Conflict(
+                        "idempotency key already used with different payload or actor".into(),
+                    ));
+                }
+            }
+        }
+
+        let source_comment = if let Some(source) = &params.source {
+            let record = guard
+                .docs
+                .get(&(params.tenant_id, source.document_id))
+                .filter(|r| r.app == params.app && r.doctype == params.doctype)
+                .ok_or(EngineError::NotFound)?;
+            if record.version != source.expected_version
+                || (source.amend && record.status != DocumentState::Cancelled)
+            {
+                return Err(EngineError::Conflict(
+                    "source document state or version changed".into(),
+                ));
+            }
+            Some(source.comment())
+        } else {
+            None
+        };
+
+        for (field_name, field_value) in &params.unique_values {
+            let ukey = (
+                params.tenant_id,
+                params.app.clone(),
+                params.doctype.clone(),
+                field_name.clone(),
+                field_value.clone(),
+            );
+            if guard.uniques.contains_key(&ukey) {
+                return Err(EngineError::Conflict(format!(
+                    "duplicate value '{field_value}' for unique field '{field_name}'"
+                )));
+            }
+        }
+
+        let now = Utc::now();
+        let doc_no = match &params.naming_series {
+            Some(pattern) => {
+                let (series_key, _) = render_naming_series(pattern, now.year(), now.month(), 1)
+                    .map_err(EngineError::Internal)?;
+                let entry = guard
+                    .counters
+                    .entry((params.tenant_id, series_key))
+                    .or_insert(0);
+                *entry += 1;
+                let (_, formatted) = render_naming_series(pattern, now.year(), now.month(), *entry)
+                    .map_err(EngineError::Internal)?;
+                Some(formatted)
+            }
+            None => None,
+        };
+
+        let id = Uuid::new_v4();
+        let record = DocumentRecord {
+            tenant_id: params.tenant_id,
+            id,
+            doc_no,
+            app: params.app.clone(),
+            doctype: params.doctype.clone(),
+            doctype_version: params.doctype_version,
+            data: params.data.clone(),
+            status: DocumentState::Draft,
+            workflow_state: params.initial_workflow_state,
+            required_role: None,
+            workflow_rule_version: None,
+            version: 1,
+            idempotency_key: params.idempotency_key.clone(),
+            created_by: params.actor_id.clone(),
+            updated_by: params.actor_id.clone(),
+            created_at: now,
+            updated_at: now,
+            submitted_at: None,
+            cancelled_at: None,
+        };
+
+        for (field_name, field_value) in params.unique_values {
+            guard.uniques.insert(
+                (
+                    params.tenant_id,
+                    params.app.clone(),
+                    params.doctype.clone(),
+                    field_name,
+                    field_value,
+                ),
+                id,
+            );
+        }
+
+        if let Some(ref key) = params.idempotency_key {
+            guard.idempotency.insert(
+                (
+                    params.tenant_id,
+                    params.app.clone(),
+                    params.doctype.clone(),
+                    key.clone(),
+                ),
+                id,
+            );
+        }
+        guard.docs.insert((params.tenant_id, id), record.clone());
+        guard
+            .audits
+            .entry((params.tenant_id, id))
+            .or_default()
+            .push(AuditEntry {
+                tenant_id: params.tenant_id,
+                document_id: id,
+                version: 1,
+                actor_id: params.actor_id.clone(),
+                action: "create".into(),
+                comment: source_comment.clone(),
+                data_snapshot: params.data,
+                created_at: now,
+            });
+        guard.outbox.push(OutboxEvent {
+            tenant_id: params.tenant_id,
+            id: Uuid::new_v4(),
+            document_id: id,
+            app: record.app.clone(),
+            doctype: record.doctype.clone(),
+            version: 1,
+            event_type: "document.created".into(),
+            payload: json!({
+                "tenant_id": record.tenant_id,
+                "document_id": record.id,
+                "doc_no": record.doc_no,
+                "app": record.app,
+                "doctype": record.doctype,
+                "version": 1,
+                "status": "draft",
+                "workflow_state": record.workflow_state,
+                "actor_id": params.actor_id,
+                "comment": source_comment,
+            }),
+            created_at: now,
+            dispatched_at: None,
+            status: "pending".into(),
+            attempt_count: 0,
+            next_retry_at: None,
+            last_error: None,
+        });
+
+        Ok(record)
+    }
+
+
     async fn restore_memory_backup(
         &self,
         tenant_id: Uuid,
@@ -815,169 +982,26 @@ impl DocumentStore for MemoryDocumentStore {
 
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
-        check_marketplace_pin(&guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
-        check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
+        Self::insert_draft(&mut guard, params)
+    }
 
-        if let Some(ref key) = params.idempotency_key {
-            let idem_key = (
-                params.tenant_id,
-                params.app.clone(),
-                params.doctype.clone(),
-                key.clone(),
-            );
-            if let Some(&existing_id) = guard.idempotency.get(&idem_key) {
-                if let Some(existing) = guard.docs.get(&(params.tenant_id, existing_id)) {
-                    if existing.created_by == params.actor_id && existing.data == params.data {
-                        return Ok(existing.clone());
-                    }
-                    return Err(EngineError::Conflict(
-                        "idempotency key already used with different payload or actor".into(),
-                    ));
-                }
-            }
+    async fn create_batch(&self, mut batch: super::PreparedBatch) -> Result<super::BatchOutcome> {
+        let mut guard = self.state.write().await;
+        let key = (batch.tenant, "document_batch".to_owned(), batch.key.clone());
+        if let Some(receipt) = guard.platform_records.get(&key) {
+            return batch.replay(&receipt.payload);
         }
-
-        let source_comment = if let Some(source) = &params.source {
-            let record = guard
-                .docs
-                .get(&(params.tenant_id, source.document_id))
-                .filter(|r| r.app == params.app && r.doctype == params.doctype)
-                .ok_or(EngineError::NotFound)?;
-            if record.version != source.expected_version
-                || (source.amend && record.status != DocumentState::Cancelled)
-            {
-                return Err(EngineError::Conflict(
-                    "source document state or version changed".into(),
-                ));
-            }
-            Some(source.comment())
-        } else {
-            None
-        };
-
-        for (field_name, field_value) in &params.unique_values {
-            let ukey = (
-                params.tenant_id,
-                params.app.clone(),
-                params.doctype.clone(),
-                field_name.clone(),
-                field_value.clone(),
-            );
-            if guard.uniques.contains_key(&ukey) {
-                return Err(EngineError::Conflict(format!(
-                    "duplicate value '{field_value}' for unique field '{field_name}'"
-                )));
-            }
+        let mut staged = guard.clone();
+        let mut docs = Vec::with_capacity(batch.entries.len());
+        for entry in std::mem::take(&mut batch.entries) {
+            docs.push(Self::insert_draft(&mut staged, entry)?);
         }
-
-        let now = Utc::now();
-        let doc_no = match &params.naming_series {
-            Some(pattern) => {
-                let (series_key, _) = render_naming_series(pattern, now.year(), now.month(), 1)
-                    .map_err(EngineError::Internal)?;
-                let entry = guard
-                    .counters
-                    .entry((params.tenant_id, series_key))
-                    .or_insert(0);
-                *entry += 1;
-                let (_, formatted) = render_naming_series(pattern, now.year(), now.month(), *entry)
-                    .map_err(EngineError::Internal)?;
-                Some(formatted)
-            }
-            None => None,
-        };
-
-        let id = Uuid::new_v4();
-        let record = DocumentRecord {
-            tenant_id: params.tenant_id,
-            id,
-            doc_no,
-            app: params.app.clone(),
-            doctype: params.doctype.clone(),
-            doctype_version: params.doctype_version,
-            data: params.data.clone(),
-            status: DocumentState::Draft,
-            workflow_state: params.initial_workflow_state,
-            required_role: None,
-            workflow_rule_version: None,
-            version: 1,
-            idempotency_key: params.idempotency_key.clone(),
-            created_by: params.actor_id.clone(),
-            updated_by: params.actor_id.clone(),
-            created_at: now,
-            updated_at: now,
-            submitted_at: None,
-            cancelled_at: None,
-        };
-
-        for (field_name, field_value) in params.unique_values {
-            guard.uniques.insert(
-                (
-                    params.tenant_id,
-                    params.app.clone(),
-                    params.doctype.clone(),
-                    field_name,
-                    field_value,
-                ),
-                id,
-            );
-        }
-
-        if let Some(ref key) = params.idempotency_key {
-            guard.idempotency.insert(
-                (
-                    params.tenant_id,
-                    params.app.clone(),
-                    params.doctype.clone(),
-                    key.clone(),
-                ),
-                id,
-            );
-        }
-        guard.docs.insert((params.tenant_id, id), record.clone());
-        guard
-            .audits
-            .entry((params.tenant_id, id))
-            .or_default()
-            .push(AuditEntry {
-                tenant_id: params.tenant_id,
-                document_id: id,
-                version: 1,
-                actor_id: params.actor_id.clone(),
-                action: "create".into(),
-                comment: source_comment.clone(),
-                data_snapshot: params.data,
-                created_at: now,
-            });
-        guard.outbox.push(OutboxEvent {
-            tenant_id: params.tenant_id,
-            id: Uuid::new_v4(),
-            document_id: id,
-            app: record.app.clone(),
-            doctype: record.doctype.clone(),
-            version: 1,
-            event_type: "document.created".into(),
-            payload: json!({
-                "tenant_id": record.tenant_id,
-                "document_id": record.id,
-                "doc_no": record.doc_no,
-                "app": record.app,
-                "doctype": record.doctype,
-                "version": 1,
-                "status": "draft",
-                "workflow_state": record.workflow_state,
-                "actor_id": params.actor_id,
-                "comment": source_comment,
-            }),
-            created_at: now,
-            dispatched_at: None,
-            status: "pending".into(),
-            attempt_count: 0,
-            next_retry_at: None,
-            last_error: None,
+        staged.platform_records.insert(key, crate::platform::PlatformRecord {
+            tenant_id: batch.tenant, kind: "document_batch".into(), payload: batch.receipt(&docs),
+            key:batch.key, scope:String::new(), revision:1, updated_by:batch.actor, updated_at:Utc::now(),
         });
-
-        Ok(record)
+        *guard = staged;
+        Ok(super::BatchOutcome::Created(docs))
     }
 
     async fn preflight_update_uniques(
@@ -1776,8 +1800,8 @@ impl DocumentStore for MemoryDocumentStore {
         if direct_match {
             return Ok(true);
         }
-        let unique_match = guard.uniques.iter().any(|((tid, a, dt, _, fv), doc_id)| {
-            *tid == tenant_id
+        let unique_match = guard.uniques.iter().any(|((tid, a, dt, key, fv), doc_id)| {
+            !key.starts_with('@') && *tid == tenant_id
                 && a == app
                 && dt == doctype
                 && fv == value
@@ -2212,7 +2236,7 @@ impl DocumentStore for MemoryDocumentStore {
         notification: Option<crate::platform::NotificationDelivery>,
     ) -> Result<crate::platform::PlatformRecord> {
         let mut guard = self.state.write().await;
-        if record.kind == "role"
+        if matches!(record.kind.as_str(), "role" | "org_structure")
             && guard
                 .tenant_users
                 .contains_key(&(record.tenant_id, record.updated_by.clone()))
@@ -2244,7 +2268,7 @@ impl DocumentStore for MemoryDocumentStore {
         record.updated_at = Utc::now();
         if matches!(
             record.kind.as_str(),
-            "role" | "schedule" | "share" | "data_scope" | "form_layout"
+            "role" | "schedule" | "share" | "data_scope" | "form_layout" | "org_structure"
         ) {
             let audit = crate::platform::PlatformRecord {
                 tenant_id: record.tenant_id,

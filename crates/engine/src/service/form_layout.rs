@@ -9,11 +9,15 @@ use std::collections::BTreeMap;
 pub struct FormFieldDisplay {
     pub label: Option<String>,
     pub section: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<u16>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormLayoutInput {
+    #[serde(default)]
+    pub add_fields: Vec<CustomField>,
     pub expected_revision: Option<i64>,
     pub schema_version: u32,
     pub fields: BTreeMap<String, FormFieldDisplay>,
@@ -21,13 +25,122 @@ pub struct FormLayoutInput {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct FormLayout {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_fields: Vec<CustomField>,
     pub revision: Option<i64>,
     pub schema_version: u32,
     pub stale: bool,
     pub fields: BTreeMap<String, FormFieldDisplay>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomField {
+    pub name: String,
+    pub label: String,
+    pub field_type: ovf_core::FieldType,
+}
+
+fn to_fields(fields: &[CustomField]) -> Result<Vec<ovf_core::Field>> {
+    use ovf_core::FieldType::*;
+    if fields.len() > 64 {
+        return Err(EngineError::BadRequest("too many custom fields".into()));
+    }
+    fields
+        .iter()
+        .map(|f| {
+            if !f.name.starts_with("custom_")
+                || f.name.len() <= 7
+                || f.label.trim().is_empty()
+                || f.label.chars().count() > 120
+                || f.label.chars().any(char::is_control)
+                || !matches!(
+                    f.field_type,
+                    Text | Textarea | Integer | Boolean | Date | Email | Phone | Url
+                )
+            {
+                return Err(EngineError::BadRequest(
+                    "expected a custom_ prefixed scalar field".into(),
+                ));
+            }
+            serde_json::from_value(serde_json::json!(f))
+                .map_err(|e| EngineError::BadRequest(e.to_string()))
+        })
+        .collect()
+}
+
 impl DocumentService {
+    pub(super) fn extend_standard(
+        &self,
+        app: &str,
+        name: &str,
+        fields: &[CustomField],
+    ) -> Result<ovf_core::AppRegistry> {
+        if app == ovf_core::CUSTOM_APP_ID || self.marketplace.current(app).is_some() {
+            return Err(EngineError::BadRequest(
+                "only built-in DocTypes accept extension fields".into(),
+            ));
+        }
+        self.registry
+            .with_additional_fields(app, name, to_fields(fields)?)
+            .map_err(EngineError::Conflict)
+    }
+
+    pub(super) async fn registry_for_layout(
+        &self,
+        tenant: uuid::Uuid,
+        app: &str,
+        name: &str,
+    ) -> Result<Option<ovf_core::AppRegistry>> {
+        let Some(record) = self
+            .store
+            .platform_record(tenant, "form_layout", &format!("{app}:{name}"))
+            .await?
+        else {
+            return Ok(None);
+        };
+        let layout: FormLayout = serde_json::from_value(record.payload)
+            .map_err(|e| EngineError::Internal(e.to_string()))?;
+        if layout.custom_fields.is_empty() {
+            return Ok(None);
+        }
+        self.extend_standard(app, name, &layout.custom_fields)
+            .map(Some)
+    }
+
+    pub(super) async fn apply_form_extensions(
+        &self,
+        tenant: uuid::Uuid,
+        apps: &mut [ovf_core::AppManifest],
+    ) -> Result<()> {
+        for row in self
+            .store
+            .platform_records(tenant, "form_layout", "", u32::MAX)
+            .await?
+        {
+            let Some((app, name)) = row.key.split_once(':') else {
+                continue;
+            };
+            let Some(doc) = apps
+                .iter_mut()
+                .find(|a| a.id == app)
+                .and_then(|a| a.doctypes.iter_mut().find(|d| d.name == name))
+            else {
+                continue;
+            };
+            let layout: FormLayout = serde_json::from_value(row.payload)
+                .map_err(|e| EngineError::Internal(e.to_string()))?;
+            if !layout.custom_fields.is_empty() {
+                let registry = self.extend_standard(app, name, &layout.custom_fields)?;
+                *doc = registry
+                    .doctype(app, name)
+                    .ok_or_else(|| EngineError::Conflict("DocType changed".into()))?
+                    .metadata;
+            }
+        }
+        Ok(())
+    }
+
     pub async fn read_form_layout(
         &self,
         actor: &Principal,
@@ -59,6 +172,7 @@ impl DocumentService {
                 saved
             }
             None => FormLayout {
+                custom_fields: vec![],
                 revision: None,
                 schema_version: doc.metadata.version,
                 stale: false,
@@ -71,6 +185,9 @@ impl DocumentService {
             layout.schema_version = doc.metadata.version;
         }
         layout.fields.retain(|field, _| !hidden.contains(field));
+        layout
+            .custom_fields
+            .retain(|field| !hidden.contains(&field.name));
         Ok(layout)
     }
 
@@ -123,10 +240,30 @@ impl DocumentService {
                 }
             }
         }
-        input
-            .fields
-            .retain(|_, display| display.label.is_some() || display.section.is_some());
+        input.fields.retain(|_, display| {
+            display.label.is_some() || display.section.is_some() || display.position.is_some()
+        });
+        let current = self
+            .store
+            .platform_record(actor.tenant_id(), "form_layout", &format!("{app}:{name}"))
+            .await?;
+        if input.expected_revision != current.as_ref().map(|row| row.revision) {
+            return Err(EngineError::Conflict("form layout revision changed".into()));
+        }
+        let mut custom_fields = match current {
+            Some(row) => {
+                serde_json::from_value::<FormLayout>(row.payload)
+                    .map_err(|e| EngineError::Internal(e.to_string()))?
+                    .custom_fields
+            }
+            None => vec![],
+        };
+        if !input.add_fields.is_empty() {
+            custom_fields.extend(input.add_fields);
+            self.extend_standard(app, name, &custom_fields)?;
+        }
         let mut layout = FormLayout {
+            custom_fields,
             revision: None,
             schema_version: input.schema_version,
             stale: false,

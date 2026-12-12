@@ -155,7 +155,7 @@ impl DocumentService {
     pub async fn enabled_app_manifests(&self, tenant: Uuid) -> Result<Vec<ovf_core::AppManifest>> {
         let installed = self.installed_apps_by_id(tenant).await?;
         let entitled = self.entitled_apps(tenant).await?;
-        Ok(self
+        let mut apps: Vec<_> = self
             .registry
             .applications()
             .into_iter()
@@ -172,7 +172,9 @@ impl DocumentService {
                     None
                 }
             })
-            .collect())
+            .collect();
+        self.apply_form_extensions(tenant, &mut apps).await?;
+        Ok(apps)
     }
 
     pub async fn enabled_doctypes(&self, tenant: Uuid) -> Result<Vec<ovf_core::RegisteredDocType>> {

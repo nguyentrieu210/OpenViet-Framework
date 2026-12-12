@@ -145,6 +145,12 @@ impl DocumentService {
             let mut event_failed = false;
             let mut last_err: Option<String> = None;
 
+            if self.after_change(ev).await.is_err() {
+                self.store.mark_outbox_failed(actor.tenant_id(), ev.id, "document controller failed", 5, self.outbox_retry_delay_secs).await?;
+                failed += 1;
+                continue;
+            }
+
             for sub in &webhooks {
                 let matches = sub
                     .event_types

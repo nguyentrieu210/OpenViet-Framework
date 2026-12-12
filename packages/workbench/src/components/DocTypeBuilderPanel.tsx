@@ -1,4 +1,6 @@
 import { principalHasRole } from "../roles";
+import { SchemaComparison } from "./SchemaComparison";
+import { DocTypeRules } from "./DocTypeRules";
 import React, { useState } from "react";
 import { Alert, Button, Tabs, Tag } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
@@ -98,6 +100,8 @@ export function DocTypeBuilderPanel() {
   const [report, setReport] = useState<FrappeImportReport | null>(null);
   const isAdmin = Boolean(principalHasRole(principal, "admin"));
   const custom = metadata.getDocTypesByApp("custom");
+  const current = custom.find(d => d.name === editing);
+  const historyDoc = custom.find(d => d.name === history?.name);
   const childDocs = metadata.getDocTypes().filter((d) => d.is_child);
   function updateField(index: number, patch: Partial<FieldMetadata>) {
     setDraft((prev) => ({
@@ -188,6 +192,8 @@ export function DocTypeBuilderPanel() {
       await refreshCustomDocTypes();
       setDraft({ ...payload, version: saved.version });
       setEditing(saved.name);
+      setHistory(null);
+      setChangeNote("");
       setNotice("Đã lưu custom." + saved.name + " · v" + saved.version);
     } catch (e) {
       setError(String(e));
@@ -326,7 +332,7 @@ export function DocTypeBuilderPanel() {
                   Chuỗi đánh số
                   <input
                     className="control"
-                    value={draft.naming_series ?? ""}
+                    value={draft.naming_series ?? ""} disabled={draft.is_single}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
@@ -372,7 +378,7 @@ export function DocTypeBuilderPanel() {
                   <input
                     type="checkbox"
                     checked={draft.is_child}
-                    disabled={Boolean(draft.workflow)}
+                    disabled={Boolean(draft.workflow || draft.is_single || draft.business_rules?.length || draft.formulas?.length || draft.unique_together?.length)}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
@@ -389,7 +395,7 @@ export function DocTypeBuilderPanel() {
                   <input
                     type="checkbox"
                     checked={draft.is_submittable}
-                    disabled={draft.is_child}
+                    disabled={draft.is_child || draft.is_single}
                     onChange={(e) =>
                       setDraft({ ...draft, is_submittable: e.target.checked })
                     }
@@ -534,6 +540,8 @@ export function DocTypeBuilderPanel() {
                             }
                           >
                             <option value="">Chọn DocType</option>
+                            {!draft.is_child && draft.fields.filter(f => f.field_type === "select" && f.required && f.name).map(f =>
+                              <option key={"@" + f.name} value={"@" + f.name}>Dynamic Link · {f.label} (các lựa chọn phải là tên DocType)</option>)}
                             {metadata
                               .getDocTypes()
                               .filter((d) => !d.is_child)
@@ -545,7 +553,7 @@ export function DocTypeBuilderPanel() {
                                   {d.label} ({d.app}.{d.name})
                                 </option>
                               ))}
-                            {field.target_doctype &&
+                            {field.target_doctype && !field.target_doctype.startsWith("@") &&
                               !metadata
                                 .getDocTypes()
                                 .some(
@@ -726,6 +734,8 @@ export function DocTypeBuilderPanel() {
               >
                 + Thêm trường
               </Button>
+              <DocTypeRules doc={draft} set={setDraft} />
+              {current && <SchemaComparison from={current} to={draft} />}
               {editing && (
                 <label>
                   Ghi chú thay đổi
@@ -843,9 +853,20 @@ export function DocTypeBuilderPanel() {
       {history && (
         <details open>
           <summary>Lịch sử {history.name}</summary>
-          <pre className="wb-json-preview">
-            {JSON.stringify(history.rows, null, 2)}
-          </pre>
+          {history.rows.map(row => <details key={row.version}>
+            <summary>v{row.version} · {row.actor_id} · {new Date(row.created_at).toLocaleString("vi-VN")} · {row.change_note}</summary>
+            {historyDoc && <SchemaComparison from={historyDoc} to={row.definition} />}
+            <div className="panel-actions">
+              <a download={row.name + "-v" + row.version + ".json"} href={"data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(row.definition,null,2))}>Tải định nghĩa JSON</a>
+              {isAdmin && historyDoc && historyDoc.version !== row.version &&
+                <Button size="small" disabled={busy} onClick={() => {
+                  edit({...row.definition, app:"custom", version:historyDoc.version});
+                  setChangeNote("Khôi phục cấu trúc từ v" + row.version);
+                  setNotice("Đã nạp v" + row.version + " vào bản nháp. Kiểm tra thay đổi rồi chọn Cập nhật cấu trúc để lưu phiên bản mới.");
+                }}>Nạp v{row.version} để khôi phục</Button>}
+            </div>
+            <pre className="wb-json-preview">{JSON.stringify(row.definition,null,2)}</pre>
+          </details>)}
         </details>
       )}
     </section>

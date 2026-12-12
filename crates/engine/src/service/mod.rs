@@ -5,6 +5,7 @@ mod archives;
 mod attachment_references;
 mod attachments;
 mod backup;
+pub mod batch;
 mod data_operation_execution;
 mod data_operation_xlsx;
 mod data_operations;
@@ -16,6 +17,7 @@ pub mod form_layout;
 mod job_authority;
 mod mail_delivery;
 mod organizations;
+pub mod structure;
 mod schedules;
 mod security;
 pub use document_derivation::DeriveDocumentInput;
@@ -52,6 +54,7 @@ pub struct DocumentService {
     pub billing: Option<Arc<crate::billing::StripeBilling>>,
     data_limits: crate::data_operations::DataOperationLimits,
     data_worker_lock: tokio::sync::Mutex<()>,
+    pub(crate) controllers: std::collections::BTreeMap<(String, String), Arc<dyn crate::controller::DocTypeController>>,
     pub(crate) validation_hooks: Option<Arc<dyn crate::hooks::DocumentValidationHooks>>,
     registry: Arc<AppRegistry>,
     authorizer: Arc<CedarAuthorizer>,
@@ -81,6 +84,7 @@ impl DocumentService {
             billing: None,
             data_limits: crate::data_operations::DataOperationLimits::default(),
             data_worker_lock: tokio::sync::Mutex::new(()),
+            controllers: Default::default(),
             validation_hooks: None,
             registry,
             authorizer,
@@ -212,13 +216,14 @@ impl DocumentService {
                 })?;
             (Some(reg), found)
         } else {
-            let found = self.registry.doctype(app, doctype).ok_or_else(|| {
+            let extended = self.registry_for_layout(tenant_id,app,doctype).await?;
+            let found = self.active_registry(&extended).doctype(app, doctype).ok_or_else(|| {
                 EngineError::DocTypeNotFound {
                     app: app.into(),
                     doctype: doctype.into(),
                 }
             })?;
-            (None, found)
+            (extended, found)
         };
         if registered.metadata.is_child {
             return Err(EngineError::BadRequest(format!(

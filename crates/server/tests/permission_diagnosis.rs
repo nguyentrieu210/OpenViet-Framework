@@ -106,6 +106,34 @@ async fn diagnosis_matches_current_record_read_and_appends_only_safe_tenant_audi
         )
         .await
         .unwrap();
+    let save_tree = |token: &str, body: Value| {
+        router.clone().oneshot(Request::put("/api/organization/structure")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string())).unwrap())
+    };
+    let mut tree=json!({"units":[
+        {"code":"hq","kind":"company","name":"HQ","manager":"reader","members":["reader"]},
+        {"code":"operations","kind":"department","name":"Operations","parent":"hq","members":[],"link_value":category.id}],
+        "filters":[{"role":"viewer","app":"demo","doctype":"Task","field":"category","descendants":false}]});
+    assert_eq!(save_tree(&reader_token,tree.clone()).await.unwrap().status(),StatusCode::FORBIDDEN);
+    let mut cycle=tree.clone();
+    cycle["units"][0]["parent"]=json!("operations");
+    assert_eq!(save_tree(&admin_token,cycle).await.unwrap().status(),StatusCode::BAD_REQUEST);
+    assert_eq!(save_tree(&admin_token,tree.clone()).await.unwrap().status(),StatusCode::OK);
+    assert_eq!(save_tree(&admin_token,tree.clone()).await.unwrap().status(),StatusCode::CONFLICT);
+    assert!(service.organization_structure(&foreign_admin).await.unwrap().units.is_empty());
+    let restricted=service.resolve_principal(reader.clone()).await.unwrap();
+    assert!(restricted.check_record_scopes("demo","Task",&document.data).is_err());
+    tree["revision"]=json!(1);
+    tree["filters"][0]["descendants"]=json!(true);
+    assert_eq!(save_tree(&admin_token,tree.clone()).await.unwrap().status(),StatusCode::OK);
+    let scoped=service.resolve_principal(reader.clone()).await.unwrap();
+    scoped.check_record_scopes("demo","Task",&document.data).unwrap();
+    assert!(scoped.check_record_scopes("demo","Task",&json!({"category":other_category.id})).is_err());
+    tree["revision"]=json!(2);
+    tree["filters"]=json!([]);
+    assert_eq!(save_tree(&admin_token,tree).await.unwrap().status(),StatusCode::OK);
     let mut rule = UpsertPermissionInput {
         app: "demo".into(),
         doctype: "Task".into(),

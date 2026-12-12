@@ -214,6 +214,10 @@ fn compatible(old: &AppManifest, new: &AppManifest) -> Result<()> {
             || (next != previous && next.version == previous.version)
             || next.is_child != previous.is_child
             || next.is_submittable != previous.is_submittable
+            || next.is_single != previous.is_single
+            || next.unique_together != previous.unique_together
+            || next.formulas != previous.formulas
+            || next.business_rules != previous.business_rules
             || next.naming_series != previous.naming_series
             || next.workflow != previous.workflow
         {

@@ -53,6 +53,33 @@ impl CreationSource {
     }
 }
 
+pub struct PreparedBatch {
+    pub(crate) tenant: Uuid,
+    pub(crate) actor: String,
+    pub(crate) key: String,
+    pub(crate) digest: String,
+    pub(crate) entries: Vec<CreateDocumentParams>,
+}
+
+pub enum BatchOutcome {
+    Created(Vec<DocumentRecord>),
+    Replay(Vec<Uuid>),
+}
+
+impl PreparedBatch {
+    fn replay(&self, receipt: &Value) -> Result<BatchOutcome> {
+        if receipt["digest"] != self.digest {
+            return Err(EngineError::Conflict("batch key already used with another payload or actor".into()));
+        }
+        serde_json::from_value(receipt["ids"].clone()).map(BatchOutcome::Replay)
+            .map_err(|e|EngineError::Internal(e.to_string()))
+    }
+
+    fn receipt(&self, docs: &[DocumentRecord]) -> Value {
+        serde_json::json!({"digest":self.digest,"ids":docs.iter().map(|r|r.id).collect::<Vec<_>>()})
+    }
+}
+
 pub struct CreateDocumentParams {
     pub source: Option<CreationSource>,
     pub marketplace_pin: Option<crate::marketplace::MarketplaceWritePin>,
@@ -288,6 +315,7 @@ pub trait DocumentStore:
         params: &CreateDocumentParams,
     ) -> Result<Option<DocumentRecord>>;
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord>;
+    async fn create_batch(&self, batch: PreparedBatch) -> Result<BatchOutcome>;
     /// Read reservations held by the document and any candidate reservations owned by other documents.
     async fn preflight_update_uniques(
         &self,

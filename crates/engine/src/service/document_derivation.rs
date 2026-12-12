@@ -57,7 +57,8 @@ impl DocumentService {
         amend: bool,
     ) -> Result<DocumentRecord> {
         // Source access uses the normal owner and field checks. Hidden fields are never copied.
-        let source = self.read(actor, app, doctype, id).await?;
+        let action = if amend { crate::model::DataAction::Amend } else { crate::model::DataAction::Copy };
+        let source = self.read_with_operations(actor, app, doctype, id, &[action]).await?;
         if amend && source.status != DocumentState::Cancelled {
             return Err(EngineError::Conflict(
                 "only a cancelled document can be amended".into(),
@@ -95,7 +96,7 @@ impl DocumentService {
         let operation = if amend { "amend" } else { "copy" };
         let key = idempotency_key.map(|key| format!("{operation}:{id}:{}", key.trim()));
         let (mut params, rules) = self
-            .prepare_create_params(actor, app, doctype, Value::Object(data), key)
+            .prepare_create_with_operations(actor, app, doctype, Value::Object(data), key, &[action])
             .await?;
         params.source = Some(CreationSource {
             document_id: id,

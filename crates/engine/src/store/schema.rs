@@ -35,7 +35,10 @@ fn references_custom(name: &str, reference: &str) -> bool {
 pub(super) fn check_schema_delete(existing: &[DocType], name: &str) -> Result<()> {
     for source in existing.iter().filter(|source| source.name != name) {
         for field in &source.fields {
-            if field
+            let dynamic = field.target_doctype.as_deref().and_then(|t| t.strip_prefix('@'))
+                .and_then(|key|source.fields.iter().find(|f|f.name == key))
+                .is_some_and(|f| f.options.iter().any(|target| references_custom(name,target)));
+            if dynamic || field
                 .target_doctype
                 .as_deref()
                 .or(field.child_doctype.as_deref())
@@ -69,6 +72,12 @@ pub(super) fn check_schema_update(
             })
         });
     if has_documents || embedded {
+        if old.is_child != new.is_child || old.is_submittable != new.is_submittable {
+            return Err(EngineError::Conflict("changing child or submission mode requires data migration".into()));
+        }
+        if old.is_single != new.is_single || old.unique_together != new.unique_together || old.formulas != new.formulas {
+            return Err(EngineError::Conflict("changing cardinality, composite keys or formulas requires migration".into()));
+        }
         enforce_field_compatibility(old, new)?;
     }
     enforce_workflow_compatibility(old, new, active_states)?;
@@ -103,9 +112,13 @@ fn enforce_field_compatibility(old: &DocType, new: &DocType) -> Result<()> {
         if new_field.field_type != old_field.field_type
             || new_field.target_doctype != old_field.target_doctype
             || new_field.child_doctype != old_field.child_doctype
+            || old_field.unique != new_field.unique
+            || old_field.scale != new_field.scale
+            || (old_field.field_type == FieldType::Select
+                && old_field.options.iter().any(|v| !new_field.options.contains(v)))
         {
             return Err(EngineError::Conflict(format!(
-                "cannot change the type or reference of field '{name}' while documents or parent table references exist"
+                "cannot change the type, reference, scale, unique index or remove options of field '{name}' while documents or parent table references exist"
             )));
         }
     }

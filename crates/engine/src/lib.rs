@@ -8,6 +8,7 @@ pub mod data_operations;
 pub mod error;
 pub mod experience;
 pub mod hooks;
+pub mod controller;
 pub mod mail;
 pub mod marketplace;
 pub mod model;

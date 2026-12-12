@@ -176,7 +176,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         : `/api/doctypes/${encodeURIComponent(app)}/${encodeURIComponent(name)}`;
     void fetch(path, {
       signal: controller.signal,
-      ...(app === "custom"
+      ...(authToken
         ? { headers: { Authorization: "Bearer " + authToken } }
         : {}),
     })
@@ -432,6 +432,9 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         )
         .map((field) => ({
           ...field,
+          target_doctype: field.target_doctype?.startsWith("@")
+            ? String(conditionValues[field.target_doctype.slice(1)] ?? "") : field.target_doctype,
+          dynamic_link: field.target_doctype?.startsWith("@"),
           label: formLayout?.fields[field.name]?.label ?? field.label,
           section: formLayout?.fields[field.name]?.section ?? field.section,
           required:
@@ -441,7 +444,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
               conditionValues,
               doc?.fields ?? [],
             ),
-        })),
+        })).sort((a,b) => (formLayout?.fields[a.name]?.position ?? 65536) - (formLayout?.fields[b.name]?.position ?? 65536)),
     [visibleFields, conditionValues, doc, formLayout],
   );
   const sections = useMemo(
@@ -484,7 +487,15 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     nextValue: FormFieldValue,
     clearPath?: string,
   ) {
-    setValues((prev) => ({ ...prev, [fieldName]: nextValue }));
+    setValues(prev => {
+      const next = {...prev, [fieldName]: nextValue};
+      if (nextValue !== prev[fieldName]) {
+        for (const field of doc?.fields ?? []) {
+          if (field.target_doctype === "@" + fieldName) next[field.name] = "";
+        }
+      }
+      return next;
+    });
     const targetPath = clearPath ?? fieldName;
     setValidationErrors((prev) =>
       prev.filter((e) => e.field !== targetPath && e.field !== fieldName),
@@ -1403,6 +1414,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         {canUseDocs && activeRecord && (
           <Tabs.TabPane key="activity" title="Trao đổi & Giao việc">
             <DocumentActivityPanel
+              owner={activeRecord.created_by}
               key={activeRecord.id}
               app={doc.app}
               doctype={doc.name}
@@ -1431,7 +1443,11 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         )}
         {allowCustomize && (
           <Tabs.TabPane key="form-layout" title="Tùy biến biểu mẫu">
-            {formLayout ? <FormLayoutEditor doc={doc} layout={formLayout} token={authToken} onSaved={setFormLayout} />
+            {formLayout ? <FormLayoutEditor doc={doc} layout={formLayout} token={authToken} onSaved={layout => {
+              setFormLayout(layout);
+              const added = layout.custom_fields?.filter(f => !doc.fields.some(old => old.name === f.name)) ?? [];
+              if (added.length) setDoc({...doc, fields: [...doc.fields, ...added.map(f => ({...f, required: false, unique: false, in_list_view: false, read_only: false}))]});
+            }} />
               : formLayoutError ? <Alert type="error" content={formLayoutError} /> : <Spin />}
           </Tabs.TabPane>
         )}
