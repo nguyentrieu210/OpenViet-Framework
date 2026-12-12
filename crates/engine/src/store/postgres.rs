@@ -367,7 +367,7 @@ impl PgDocumentStore {
 
         if let Some(ref key) = params.idempotency_key {
             let sql = format!(
-                "SELECT {DOC_COLS} FROM ovf.document
+                "SELECT {DOC_COLS} FROM ovf.live_document
                  WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4
                  FOR UPDATE"
             );
@@ -468,17 +468,19 @@ impl PgDocumentStore {
                     return Err(EngineError::Conflict("document insert conflict".into()));
                 };
                 let existing_sql = format!(
-                    "SELECT {DOC_COLS} FROM ovf.document
+                    "SELECT {DOC_COLS} FROM ovf.live_document
                      WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4"
                 );
-                let existing: PgDocumentRow = sqlx::query_as(&existing_sql)
+                let existing: Option<PgDocumentRow> = sqlx::query_as(&existing_sql)
                     .bind(params.tenant_id)
                     .bind(&params.app)
                     .bind(&params.doctype)
                     .bind(key)
-                    .fetch_one(&mut **tx)
+                    .fetch_optional(&mut **tx)
                     .await?;
-                let doc = DocumentRecord::try_from(existing)?;
+                let doc = DocumentRecord::try_from(existing.ok_or_else(||
+                    EngineError::Conflict("idempotency key belongs to a deleted draft".into())
+                )?)?;
                 if doc.created_by != params.actor_id || doc.data != params.data {
                     return Err(EngineError::Conflict(
                         "idempotency key already used with different payload or actor".into(),
@@ -684,11 +686,11 @@ impl PgDocumentStore {
     ) -> Result<DocumentRecord> {
         let sql = if for_update {
             format!(
-                "SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4 FOR UPDATE"
+                "SELECT {DOC_COLS} FROM ovf.live_document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4 FOR UPDATE"
             )
         } else {
             format!(
-                "SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4"
+                "SELECT {DOC_COLS} FROM ovf.live_document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4"
             )
         };
         let row: Option<PgDocumentRow> = sqlx::query_as(&sql)
@@ -928,7 +930,7 @@ impl DocumentStore for PgDocumentStore {
         let status_filter = query.status.map(state_to_str);
 
         let total: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM ovf.document
+            "SELECT COUNT(*) FROM ovf.live_document
              WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND ($4::text IS NULL OR status=$4)",
         )
         .bind(tenant_id)
@@ -939,7 +941,7 @@ impl DocumentStore for PgDocumentStore {
         .await?;
 
         let sql = format!(
-            "SELECT {DOC_COLS} FROM ovf.document
+            "SELECT {DOC_COLS} FROM ovf.live_document
              WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND ($4::text IS NULL OR status=$4)
              ORDER BY updated_at DESC, id DESC
              LIMIT $5 OFFSET $6"
@@ -982,7 +984,7 @@ impl DocumentStore for PgDocumentStore {
             .filter(|q| !q.is_empty())
             .map(|q| format!("%{}%", q.replace('%', "\\%").replace('_', "\\_")));
         let sql = format!(
-            "SELECT {DOC_COLS} FROM ovf.document
+            "SELECT {DOC_COLS} FROM ovf.live_document
              WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND status <> 'cancelled'
                AND ($4::text IS NULL OR coalesce(doc_no, '') ILIKE $4 ESCAPE '\\' OR data::text ILIKE $4 ESCAPE '\\')
              ORDER BY updated_at DESC, id DESC
@@ -1020,7 +1022,7 @@ impl DocumentStore for PgDocumentStore {
         let mut tx = self.scoped(params.tenant_id).await?;
         Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), false).await?;
         if let Some(key) = &params.idempotency_key {
-            let sql = format!("SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4");
+            let sql = format!("SELECT {DOC_COLS} FROM ovf.live_document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4");
             let existing: Option<PgDocumentRow> = sqlx::query_as(&sql)
                 .bind(params.tenant_id)
                 .bind(&params.app)
@@ -1141,6 +1143,30 @@ impl DocumentStore for PgDocumentStore {
             .into_iter()
             .map(|(field, value, owner)| ((field, value), owner))
             .collect())
+    }
+
+    async fn delete_draft(&self, request: super::DeleteDraft<'_>) -> Result<()> {
+        let row = request.source;
+        let tenant = row.tenant_id;
+        let mut tx = self.scoped(tenant).await?;
+        Self::lock_schema_catalog(&mut tx, tenant, false).await?;
+        Self::current_document_schema(&mut tx, tenant, &row.app, &row.doctype, request.schema_version).await?;
+        request.check_catalog(Self::read_custom_catalog(&mut tx, tenant).await?)?;
+        let current = Self::fetch_doc(&mut tx, tenant, &row.app, &row.doctype, row.id, true).await?;
+        let attached = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM ovf.attachment WHERE tenant_id=$1 AND document_id=$2)",
+        ).bind(tenant).bind(row.id).fetch_one(&mut *tx).await?;
+        request.check_locked(&current, attached)?;
+        sqlx::query("DELETE FROM ovf.document_unique WHERE tenant_id=$1 AND document_id=$2")
+            .bind(tenant).bind(row.id).execute(&mut *tx).await?;
+        let sql = format!("UPDATE ovf.document SET deleted_at=now(), updated_at=now(),
+            updated_by=$3, version=version+1 WHERE tenant_id=$1 AND id=$2 RETURNING {DOC_COLS}");
+        let deleted: PgDocumentRow = sqlx::query_as(&sql).bind(tenant).bind(row.id)
+            .bind(request.actor).fetch_one(&mut *tx).await?;
+        Self::append_audit_and_outbox(&mut tx, &deleted.try_into()?, request.actor,
+            "delete", None, "document.deleted").await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
@@ -1537,7 +1563,7 @@ impl DocumentStore for PgDocumentStore {
         let cur = i32::try_from(previous.version)
             .map_err(|_| EngineError::Internal("invalid schema version".into()))?;
         let states: Vec<(Option<String>, String)> = sqlx::query_as(
-            "SELECT DISTINCT workflow_state, status FROM ovf.document
+            "SELECT DISTINCT workflow_state, status FROM ovf.live_document
               WHERE tenant_id=$1 AND app='custom' AND doctype=$2",
         )
         .bind(tenant_id)
@@ -1599,7 +1625,7 @@ impl DocumentStore for PgDocumentStore {
         schema::require_revision(expected_version, current.version)?;
         schema::check_schema_delete(&definitions, name)?;
         let has_docs: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM ovf.document WHERE tenant_id=$1 AND app='custom' AND doctype=$2)",
+            "SELECT EXISTS(SELECT 1 FROM ovf.live_document WHERE tenant_id=$1 AND app='custom' AND doctype=$2)",
         )
         .bind(tenant_id)
         .bind(name)
@@ -1810,7 +1836,7 @@ impl DocumentStore for PgDocumentStore {
             &params.app,
             &params.doctype,
             params.document_id,
-            false,
+            true,
         )
         .await?;
         let row: PgAttachmentRow = sqlx::query_as(
@@ -1920,7 +1946,7 @@ impl DocumentStore for PgDocumentStore {
     async fn has_documents(&self, tenant_id: Uuid, app: &str, doctype: &str) -> Result<bool> {
         let mut tx = self.scoped(tenant_id).await?;
         let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3)",
+            "SELECT EXISTS(SELECT 1 FROM ovf.live_document WHERE tenant_id=$1 AND app=$2 AND doctype=$3)",
         )
         .bind(tenant_id)
         .bind(app)
@@ -1942,7 +1968,7 @@ impl DocumentStore for PgDocumentStore {
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS(
                 SELECT 1
-                FROM ovf.document d
+                FROM ovf.live_document d
                 WHERE d.tenant_id = $1
                   AND d.app = $2
                   AND d.doctype = $3
@@ -1951,7 +1977,7 @@ impl DocumentStore for PgDocumentStore {
              ) OR EXISTS(
                 SELECT 1
                 FROM ovf.document_unique u
-                JOIN ovf.document d
+                JOIN ovf.live_document d
                   ON d.tenant_id = u.tenant_id AND d.id = u.document_id
                 WHERE u.tenant_id = $1
                   AND u.app = $2

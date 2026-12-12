@@ -814,6 +814,34 @@ impl DocumentService {
         ))
     }
 
+    /// Logical removal is reserved for schema administrators on native apps.
+    pub async fn delete_draft(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+        expected_version: i64,
+    ) -> Result<()> {
+        self.authorizer.authorize(actor, actor.tenant_id(), app, doctype, Some(id), Action::ManageSchema)?;
+        if self.marketplace.current(app).is_some() {
+            return Err(EngineError::Denied);
+        }
+        let authorized = self.read_authorized_document(actor, app, doctype, id)
+            .await.map_err(|(_, error)| error)?;
+        let source = &authorized.record;
+        let doc = &authorized.registered.metadata;
+        let initial = doc.workflow.as_ref().and_then(|w| w.initial_state()).map(|s| s.name.as_str());
+        if source.status != DocumentState::Draft || source.version != expected_version
+            || source.workflow_state.as_deref() != initial
+        {
+            return Err(EngineError::Conflict("expected current editable draft".into()));
+        }
+        self.store.delete_draft(crate::store::DeleteDraft {
+            source, actor: actor.user_id(), schema_version: doc.version, registry: &self.registry,
+        }).await
+    }
+
     pub async fn update(
         &self,
         actor: &Principal,

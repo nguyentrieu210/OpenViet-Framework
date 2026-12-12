@@ -216,9 +216,9 @@ impl PgDocumentStore {
             .execute(&mut *tx)
             .await?;
         let mut count = QueryBuilder::new(if all {
-            "SELECT count(*), COALESCE(sum(octet_length(data::text) + 1024), 0)::bigint FROM ovf.document"
+            "SELECT count(*), COALESCE(sum(octet_length(data::text) + 1024), 0)::bigint FROM ovf.live_document"
         } else {
-            "SELECT count(*), 0::bigint FROM ovf.document"
+            "SELECT count(*), 0::bigint FROM ovf.live_document"
         });
         predicates(&mut count, tenant_id, app, doctype, &query);
         let (total, bytes): (i64, i64) = count.build_query_as().fetch_one(&mut *tx).await?;
@@ -228,7 +228,7 @@ impl PgDocumentStore {
         {
             return Err(EngineError::BadRequest("report exceeds 100000 records or 32 MiB; narrow the filters (no partial aggregate was returned)".into()));
         }
-        let mut select = QueryBuilder::new(format!("SELECT {DOC_COLS} FROM ovf.document"));
+        let mut select = QueryBuilder::new(format!("SELECT {DOC_COLS} FROM ovf.live_document"));
         predicates(&mut select, tenant_id, app, doctype, &query);
         select.push(" ORDER BY ");
         // Compare native instants. Formatting every candidate as UTC text before

@@ -40,6 +40,7 @@ struct MemoryState {
     site_content: BTreeMap<(Uuid, String, String), crate::website::SiteContent>,
     site_content_history: Vec<crate::website::SiteContentHistory>,
     docs: BTreeMap<(Uuid, Uuid), DocumentRecord>,
+    deleted_drafts: BTreeMap<(Uuid, Uuid), DocumentRecord>,
     idempotency: BTreeMap<(Uuid, String, String, String), Uuid>,
     counters: BTreeMap<(Uuid, String), i64>,
     uniques: BTreeMap<(Uuid, String, String, String, String), Uuid>,
@@ -133,6 +134,12 @@ fn memory_backup_rows_with_limits(
         }};
     }
     records!("document", state.docs.values());
+    let documents = tables.get_mut("document").and_then(Value::as_array_mut).unwrap();
+    for deleted in state.deleted_drafts.values().filter(|d| d.tenant_id == tenant_id) {
+        let mut value = serde_json::to_value(deleted).map_err(|e| EngineError::Internal(e.to_string()))?;
+        value["deleted_at"] = json!(deleted.updated_at);
+        documents.push(value);
+    }
     records!(
         "document_audit",
         state.audits.values().flat_map(|v| v.iter())
@@ -254,6 +261,7 @@ impl MemoryDocumentStore {
                         "idempotency key already used with different payload or actor".into(),
                     ));
                 }
+                return Err(EngineError::Conflict("idempotency key belongs to a deleted draft".into()));
             }
         }
 
@@ -618,6 +626,20 @@ impl MemoryDocumentStore {
                 next.idempotency.insert(key, r.id);
             }
         }
+        // Tombstones participate in audit and idempotency validation, but are
+        // never restored as visible drafts, even from a PostgreSQL snapshot.
+        for row in parse("document")? {
+            if row["deleted_at"].is_null() {
+                continue;
+            }
+            let id = Uuid::parse_str(&text(&row, "id")?)
+                .map_err(|e| EngineError::BadRequest(e.to_string()))?;
+            let key = (tenant_id, id);
+            let deleted = next.docs.remove(&key)
+                .filter(|d| d.status == DocumentState::Draft)
+                .ok_or_else(|| EngineError::BadRequest("invalid deleted draft".into()))?;
+            next.deleted_drafts.insert(key, deleted);
+        }
         for a in next
             .attachments
             .values()
@@ -962,6 +984,7 @@ impl DocumentStore for MemoryDocumentStore {
                         "idempotency key already used with different payload or actor".into(),
                     ));
                 }
+                return Err(EngineError::Conflict("idempotency key belongs to a deleted draft".into()));
             }
         }
         for (field, value) in &params.unique_values {
@@ -1048,6 +1071,42 @@ impl DocumentStore for MemoryDocumentStore {
             }
         }
         Ok(reservations)
+    }
+
+    async fn delete_draft(&self, request: super::DeleteDraft<'_>) -> Result<()> {
+        let mut state = self.state.write().await;
+        let doc = request.source;
+        let tenant = doc.tenant_id;
+        let key = (tenant, doc.id);
+        check_current_document_schema(&state, tenant, &doc.app, &doc.doctype, request.schema_version)?;
+        request.check_catalog(state.custom_doctypes.iter()
+            .filter(|((t, _), _)| *t == tenant).map(|(_, d)| d.clone()).collect())?;
+        let current = state.docs.get(&key).ok_or(EngineError::NotFound)?;
+        let attached = state.attachments.values().any(|a| a.tenant_id == tenant && a.document_id == doc.id);
+        request.check_locked(current, attached)?;
+        state.docs.remove(&key);
+        let mut deleted = doc.clone();
+        deleted.version += 1;
+        deleted.updated_at = Utc::now();
+        deleted.updated_by = request.actor.into();
+        state.deleted_drafts.insert(key, deleted);
+        state.uniques.retain(|(t, ..), id| (*t, *id) != key);
+        let now = Utc::now();
+        let version = doc.version + 1;
+        state.audits.entry(key).or_default().push(AuditEntry {
+            tenant_id: tenant, document_id: doc.id, version, actor_id: request.actor.into(),
+            action: "delete".into(), comment: None, data_snapshot: doc.data.clone(), created_at: now,
+        });
+        state.outbox.push(OutboxEvent {
+            tenant_id: tenant, id: Uuid::new_v4(), document_id: doc.id,
+            app: doc.app.clone(), doctype: doc.doctype.clone(), version,
+            event_type: "document.deleted".into(),
+            payload: json!({"tenant_id":tenant,"document_id":doc.id,"actor_id":request.actor,
+                "version":version,"action":"delete","status":"draft","app":doc.app,"doctype":doc.doctype}),
+            created_at: now, dispatched_at: None, status: "pending".into(),
+            attempt_count: 0, next_retry_at: None, last_error: None,
+        });
+        Ok(())
     }
 
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {

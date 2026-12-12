@@ -125,7 +125,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
   // Selected document & form state
   const [activeRecord, setActiveRecord] = useState<DocumentRecord | null>(null);
-  const [copySource, setCopySource] = useState<DocumentRecord | null>(null);
+  const [copySource, setCopySource] = useState<(DocumentRecord & { operation: "copy" | "amend" }) | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
     newIdempotencyKey(),
@@ -591,7 +591,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       let res: Response;
       if (!activeRecord) {
         const documents = `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}`;
-        const target = copySource ? `${documents}/${encodeURIComponent(copySource.id)}/copy` : documents;
+        const target = copySource ? `${documents}/${encodeURIComponent(copySource.id)}/${copySource.operation}` : documents;
         res = await fetch(
           target,
           {
@@ -631,7 +631,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       setIdempotencyKey(newIdempotencyKey());
       setFeedback({
         type: "success",
-        title: activeRecord ? "Đã cập nhật bản nháp" : copySource ? "Đã nhân bản chứng từ" : "Đã tạo chứng từ mới",
+        title: activeRecord ? "Đã cập nhật bản nháp" : copySource?.operation === "amend" ? "Đã tạo bản sửa đổi" : copySource ? "Đã nhân bản chứng từ" : "Đã tạo chứng từ mới",
         text: `${saved.doc_no ? `${saved.doc_no} · ` : ""}ID ${saved.id} · trạng thái ${saved.status} · v${saved.version}.`,
       });
       void fetchList();
@@ -641,6 +641,47 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
         title: "Không thể lưu bản ghi",
         text: String(err),
       });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function deriveDraft(operation: "copy" | "amend") {
+    if (!doc || !activeRecord || busy) return;
+    const source = {
+      ...activeRecord, operation,
+      data: Object.fromEntries(Object.entries(activeRecord.data).filter(
+        ([key]) => !doc.fields.some(field => field.name === key && (field.unique || field.read_only)),
+      )),
+    };
+    startNewDraft();
+    setValues(recordToFormValues(doc, source, metadata));
+    setCopySource(source);
+    setFeedback({
+      type: "success",
+      title: operation === "amend" ? "Sửa đổi từ bản đã hủy" : "Bản nháp mới",
+      text: "Điền mã riêng và kiểm tra trước khi lưu. Bản gốc được giữ nguyên.",
+    });
+  }
+
+  async function deleteDraft() {
+    if (!doc || !activeRecord || busy || !canUseDocs) return;
+    if (!window.confirm("Xóa bản nháp " + (activeRecord.doc_no ?? activeRecord.id) + "? Lịch sử vẫn được lưu.")) return;
+    setBusy(true);
+    try {
+      const path = [doc.app, doc.name, activeRecord.id].map(encodeURIComponent).join("/");
+      const res = await fetch("/api/docs/" + path + "?expected_version=" + activeRecord.version, {
+        method: "DELETE", headers: authHeaders(),
+      });
+      if (!res.ok) {
+        const body = await res.json();
+        throw new Error(body.message || "HTTP " + res.status);
+      }
+      startNewDraft();
+      setActiveTab("list");
+      void fetchList();
+    } catch (err) {
+      setFeedback({ type: "error", title: "Không thể xóa bản nháp", text: String(err) });
     } finally {
       setBusy(false);
     }
@@ -915,35 +956,19 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
               <Button size="small" onClick={() => setPrintOpen(true)}>
                 In chứng từ
               </Button>
-              <Button
-                size="small"
-                disabled={busy}
-                onClick={() => {
-                  const copied = {
-                    ...activeRecord,
-                    data: Object.fromEntries(
-                      Object.entries(activeRecord.data).filter(
-                        ([key]) =>
-                          !doc.fields.some(
-                            (field) => field.name === key && (field.unique || field.read_only),
-                          ),
-                      ),
-                    ),
-                  };
-                  setValues(recordToFormValues(doc, copied, metadata));
-                  setActiveRecord(null);
-                  setCopySource(copied);
-                  setIdempotencyKey(newIdempotencyKey());
-                  setValidationErrors([]);
-                  setFeedback({
-                    type: "success",
-                    title: "Bản nháp mới",
-                    text: "Đã sao chép dữ liệu. Điền mã riêng và kiểm tra trước khi lưu.",
-                  });
-                }}
-              >
+              <Button size="small" disabled={busy} onClick={() => deriveDraft("copy")}>
                 Nhân bản thành bản nháp
               </Button>
+              {activeRecord.status === "cancelled" && (
+                <Button size="small" disabled={busy} onClick={() => deriveDraft("amend")}>
+                  Tạo bản sửa đổi
+                </Button>
+              )}
+              {!isFormLocked && principalHasRole(principal, "admin") && (
+                <Button size="small" status="danger" disabled={busy} onClick={() => void deleteDraft()}>
+                  Xóa bản nháp
+                </Button>
+              )}
               <div className="record-banner-meta">
                 {activeRecord.doc_no && (
                   <Tag color="purple">

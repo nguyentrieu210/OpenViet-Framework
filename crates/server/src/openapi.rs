@@ -225,7 +225,13 @@ fn add_document_and_workflow_paths(paths: &mut Map<String, Value>) {
         "/api/docs/{app}/{doctype}/{id}".into(),
         json!({
             "get": op("Read document by ID", true, "200", "OK"),
-            "patch": op("Update draft document with optimistic concurrency", true, "200", "OK")
+            "patch": op("Update draft document with optimistic concurrency", true, "200", "OK"),
+            "delete": {
+                "summary": "Soft delete an editable native draft (admin, no attachments or incoming Link definitions)",
+                "parameters": [{"name":"expected_version","in":"query","required":true,"schema":{"type":"integer","minimum":1}}],
+                "security": [{"bearerAuth":[]}],
+                "responses": {"204":{"description":"Deleted"},"409":{"description":"Draft changed or protected"}}
+            }
         }),
     );
     paths.insert(

@@ -95,6 +95,46 @@ pub struct CreateDocumentParams {
     pub idempotency_key: Option<String>,
 }
 
+pub struct DeleteDraft<'a> {
+    pub(crate) source: &'a DocumentRecord,
+    pub(crate) actor: &'a str,
+    pub(crate) schema_version: u32,
+    pub(crate) registry: &'a AppRegistry,
+}
+
+impl DeleteDraft<'_> {
+    // Refuse targets of any declared Link, including child and dynamic links.
+    // A scan for current values alone would race a concurrent link write.
+    fn check_catalog(&self, custom: Vec<DocType>) -> Result<()> {
+        let registry = self.registry.with_custom_doctypes(custom).map_err(EngineError::Internal)?;
+        for source in registry.doctypes() {
+            let targets = |target: &str| {
+                let (app, name) = target.split_once('.').unwrap_or((&source.app, target));
+                app == self.source.app && name == self.source.doctype
+            };
+            for field in &source.metadata.fields {
+                let Some(target) = field.target_doctype.as_deref() else { continue };
+                let incoming = match target.strip_prefix('@') {
+                    Some(key) => source.metadata.fields.iter().find(|f| f.name == key)
+                        .is_none_or(|f| f.options.iter().any(|option| targets(option))),
+                    None => targets(target),
+                };
+                if incoming {
+                    return Err(EngineError::Conflict("cannot delete a draft of a Link target type".into()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_locked(&self, row: &DocumentRecord, attached: bool) -> Result<()> {
+        if row != self.source || row.status != DocumentState::Draft || attached {
+            return Err(EngineError::Conflict("draft changed or still has attachments".into()));
+        }
+        Ok(())
+    }
+}
+
 pub struct UpdateDocumentParams {
     pub marketplace_pin: Option<crate::marketplace::MarketplaceWritePin>,
     pub tenant_id: Uuid,
@@ -321,6 +361,9 @@ pub trait DocumentStore:
         &self,
         params: &UpdateDocumentParams,
     ) -> Result<UpdateUniqueReservations>;
+    async fn delete_draft(&self, _request: DeleteDraft<'_>) -> Result<()> {
+        Err(EngineError::Denied)
+    }
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord>;
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord>;
     async fn workflow_transition(&self, params: WorkflowTransitionParams)

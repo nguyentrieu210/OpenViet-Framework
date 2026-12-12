@@ -694,6 +694,18 @@ struct UpdateDocRequest {
     data: Value,
 }
 
+async fn delete_draft(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+    Query(request): Query<TransitionRequest>,
+) -> Result<StatusCode, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    runtime.service.delete_draft(&actor, &app, &doctype, id, request.expected_version).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn update_doc(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1815,6 +1827,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
             "/api/docs/{app}/{doctype}/{id}",
             get(read_doc)
                 .patch(update_doc)
+                .delete(delete_draft)
                 .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
         )
         .route(

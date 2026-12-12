@@ -51,3 +51,7 @@ Each stored document carries:
 - Files attached to a document are recorded in `ovf.attachment` with `FORCE ROW LEVEL SECURITY` and a composite foreign key `(tenant_id, document_id)` to `ovf.document`, while binary bytes live in a pluggable `BlobStore` (`MemoryBlobStore`, `LocalFsBlobStore`, or S3-compatible adapter) partitioned by `tenant_id`.
 - Uploads sanitize filenames (rejecting path separators and control characters), enforce bounded byte size (5 MiB max), compute a SHA-256 hex digest, and require Cedar `update` permission on the target document.
 - Downloads require Cedar `read` permission and return `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff` so stored bytes cannot execute active content in the browser.
+
+## Draft deletion
+
+DELETE /api/docs/{app}/{doctype}/{id}?expected_version=N is an administrator-only logical deletion for an authorized readable native draft at its initial workflow state. A stale version, attachments or any declared incoming Link (including self-links, dynamic and child links) prevent deletion. Signed marketplace apps remain excluded. The transaction releases unique reservations, retains the original idempotency key and records a delete audit and document.deleted outbox event. Ordinary reads, queries, link resolution and new operational snapshots exclude removed drafts. Backup retains tombstones. A retry must not recreate a deleted draft or duplicate its event.
