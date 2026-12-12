@@ -56,6 +56,16 @@ test('Studio publishes and evolves a computed DocType, then Workbench manages it
   await post('/api/document-batches',Array.from({length:11},(_,i)=>({app:'custom',doctype:'Receipt',data:row(i+1)})),'batch');
   await field(7,'note','Ghi chú phiếu','text');
   await publish('Receipt',2);
+  // Enforce the published constraints even for clients bypassing the form.
+  for (const [key,patch,status] of [
+    ['duplicate',{code:'B01'},409],
+    ['missing-link',{group_id:'NO-SUCH-GROUP'},422],
+    ['missing-child-value',{lines:[{}]},422],
+    ['missing-required',{code:''},422],
+  ]) {
+    const rejected=await request.post(api,{headers:{...headers,'Idempotency-Key':key},data:{data:{...row(12),...patch}}});
+    expect(rejected.status(),key+' '+await rejected.text()).toBe(status);
+  }
   const catalog = panel.locator('.wb-saved-view').filter({hasText:'custom.Receipt · v2'});
   await button(catalog,'Mở').click();
   const list = page.locator('div.panel').filter({has:page.getByLabel('Tìm tất cả bản ghi')}).last();
