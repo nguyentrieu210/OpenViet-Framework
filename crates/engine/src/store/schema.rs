@@ -11,6 +11,13 @@ pub(super) fn require_revision(expected: u32, current: u32) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn require_native_writer(settings: &serde_json::Value, doctype: &str, expected: u32) -> Result<()> {
+    if settings["ovf_write_floor"][doctype].as_u64().is_some_and(|min| u64::from(expected) < min) {
+        return Err(EngineError::Conflict("application schema is stale; retry on a current writer".into()));
+    }
+    Ok(())
+}
+
 pub(super) fn require_current_schema(expected: u32, current: Option<u32>) -> Result<()> {
     let current = current.ok_or_else(|| {
         EngineError::Conflict("custom DocType was removed; reload metadata before writing".into())

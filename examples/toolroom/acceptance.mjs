@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
+import {createServer} from 'node:net';
 import {readFile, writeFile, mkdtemp} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -89,6 +90,46 @@ async function release(version,verify){
     await stopped;
   }
 }
+async function withPreviousWriter(verify) {
+  const socket=createServer();
+  socket.listen(0,'127.0.0.1');
+  await once(socket,'listening');
+  const oldOrigin=new URL('http://127.0.0.1:'+socket.address().port);
+  await new Promise(resolve=>socket.close(resolve));
+  const previous=spawn(server,[],{cwd:root,windowsHide:true,stdio:'inherit',env:{
+    ...env, OVF_MODULES_DIR:join(root,'modules-1'), OVF_OUTBOX_WORKER:'0',OVF_BIND_ADDR:oldOrigin.host
+  }});
+  const stopped=once(previous,'exit');
+  try {
+    for(let attempt=0;attempt<100;attempt++){
+      if(previous.exitCode!==null) throw new Error('Previous writer exited');
+      const health=await fetch(new URL('/api/health',oldOrigin)).catch(()=>null);
+      if(health?.ok) break;
+      await delay(150);
+    }
+    const headers={Authorization:'Bearer '+onlineAdmin,'Content-Type':'application/json'};
+    const metadata=await fetch(new URL('/api/doctypes/toolroom/Request',oldOrigin),{headers});
+    assert.equal((await metadata.json()).version,1);
+    const stale=connect(oldOrigin,onlineAdmin)('Request');
+    const row=(await stale.list({limit:1})).items[0];
+    assert.equal(row.doctype_version,1);
+    await call(onlineAdmin,'POST','/api/admin/apps',{app_id:'toolroom',settings:{ovf_write_floor:{Request:3}}},400);
+    const installed=await call(onlineAdmin,'POST','/api/admin/apps',{app_id:'toolroom',settings:{ovf_write_floor:{Request:2}}});
+    assert.equal(installed.installed_version,'2');
+    const downgrade=await fetch(new URL('/api/admin/apps',oldOrigin),{
+      method:'POST',headers,body:JSON.stringify({app_id:'toolroom'})
+    });
+    assert.equal(downgrade.status,409);
+    await assert.rejects(stale.create({title:'Old writer',qty:5}),e=>e.status===409);
+    await assert.rejects(stale.update(row.id,row.version,{qty:12}),e=>e.status===409);
+    await verify();
+    await assert.rejects(stale.create({title:'Old retry',qty:1}),e=>e.status===409);
+    console.log('PASS two writers, invalid floor and downgrade denied, v1 create and update blocked, v2 live');
+  } finally {
+    if(previous.exitCode===null) previous.kill();
+    await stopped;
+  }
+}
 const batchAdmin=token('batch','admin',randomUUID());
 const staged=sdk(batchAdmin);
 const onlineAdmin=token('live','admin',randomUUID());
@@ -128,29 +169,30 @@ await release(2,async()=>{
   assert.equal((await get(batchAdmin,base+'/'+committed+'/audit')).filter(e=>e.action==='migrate').length,1);
   assert.equal((await call(batchAdmin,'POST','/api/admin/apps',{app_id:'toolroom'})).installed_version,'2');
   console.log('PASS 101 drafts in isolated tenant, first 100 committed, lost response, resume 1, replay 0');
-  let changed,removed,inserted;
-  const progress=await migrateV2Online({
-    list:query=>online.list(query),
-    async migrateDrafts(from,to,rows){
-      if(!changed){
-        changed=await online.update(rows[0].id,1,{qty:77});
-      } else if(!inserted) {
-        inserted=await online.create({title:'Trong khi nâng cấp',qty:88,origin:'new'});
-        // Delete behind the current page to exercise keyset pagination.
-        removed=changed.id;
-        await online.deleteDraft(removed,changed.version);
+  await withPreviousWriter(async()=>{
+    let changed,removed,inserted;
+    const progress=await migrateV2Online({
+      list:query=>online.list(query),
+      async migrateDrafts(from,to,rows){
+        if(!changed){
+          changed=await online.update(rows[0].id,1,{qty:77});
+        } else if(!inserted) {
+          inserted=await online.create({title:'Trong khi nâng cấp',qty:88,origin:'new'});
+          // Delete behind the current page to exercise keyset pagination.
+          removed=changed.id;
+          await online.deleteDraft(removed,changed.version);
+        }
+        return online.migrateDrafts(from,to,rows);
       }
-      return online.migrateDrafts(from,to,rows);
-    }
+    });
+    assert.deepEqual(progress,{migrated:102,retries:1});
+    assert.equal((await online.list({limit:1})).total,103);
+    assert.equal((await online.get(inserted.id)).data.qty,88);
+    assert.equal((await online.trash()).items[0].id,removed);
+    assert.equal((await online.restoreDraft(removed,(await online.trash()).items[0].version)).data.qty,77);
+    assert.deepEqual(await migrateV2Online(online),{migrated:0,retries:0});
+    console.log('PASS online v2 edit, delete and insert during migration, 1 retry, 102 migrated, 0 on replay');
   });
-  assert.deepEqual(progress,{migrated:102,retries:1});
-  assert.equal((await online.list({limit:1})).total,103);
-  assert.equal((await online.get(inserted.id)).data.qty,88);
-  assert.equal((await online.trash()).items[0].id,removed);
-  assert.equal((await online.restoreDraft(removed,(await online.trash()).items[0].version)).data.qty,77);
-  assert.deepEqual(await migrateV2Online(online),{migrated:0,retries:0});
-  assert.equal((await call(onlineAdmin,'POST','/api/admin/apps',{app_id:'toolroom'})).installed_version,'2');
-  console.log('PASS online v2 edit, delete and insert during migration, 1 retry, 102 migrated, 0 on replay');
   const drafts=sdk(admin);
   const plan=await planV2(drafts);
   assert.equal(plan.length,2);

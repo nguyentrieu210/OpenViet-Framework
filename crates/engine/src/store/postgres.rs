@@ -648,7 +648,31 @@ impl PgDocumentStore {
         doctype: &str,
         expected: u32,
     ) -> Result<()> {
+        Self::check_document_schema(tx, tenant_id, app, doctype, expected, true).await
+    }
+
+    async fn check_document_schema(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        expected: u32,
+        writing: bool,
+    ) -> Result<()> {
         if app != CUSTOM_APP_ID {
+            // Serialize with an upgrade of an already installed native application.
+            // Read-only import previews use their repeatable-read snapshot.
+            // The write path always rechecks the floor with a row lock.
+            let sql = if writing {
+                "SELECT settings FROM ovf.installed_app WHERE tenant_id=$1 AND app_id=$2 FOR SHARE"
+            } else {
+                "SELECT settings FROM ovf.installed_app WHERE tenant_id=$1 AND app_id=$2"
+            };
+            let installed: Option<Value> = sqlx::query_scalar(sql)
+                .bind(tenant_id).bind(app).fetch_optional(&mut **tx).await?;
+            if let Some(settings) = installed {
+                schema::require_native_writer(&settings,doctype,expected)?;
+            }
             return Ok(());
         }
         Self::lock_schema_catalog(tx, tenant_id, false).await?;
@@ -1235,12 +1259,13 @@ impl DocumentStore for PgDocumentStore {
             .execute(&mut *tx)
             .await?;
         Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), false).await?;
-        Self::current_document_schema(
+        Self::check_document_schema(
             &mut tx,
             params.tenant_id,
             &params.app,
             &params.doctype,
             params.doctype_version,
+            false,
         )
         .await?;
         let current = Self::fetch_doc(

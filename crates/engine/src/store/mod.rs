@@ -25,6 +25,12 @@ fn check_marketplace_install_update(
     version: &str,
     settings: &Value,
 ) -> Result<()> {
+    if let Some(floor) = current_settings.get("ovf_write_floor").and_then(Value::as_object) {
+        if version.parse::<u32>().ok() < current_version.parse::<u32>().ok()
+            || floor.iter().any(|(name,v)| settings["ovf_write_floor"][name].as_u64() < v.as_u64()) {
+            return Err(EngineError::Conflict("cannot remove or lower an active application write floor".into()));
+        }
+    }
     let Some(current_digest) = current_settings["marketplace_digest"].as_str() else {
         return Ok(());
     };
@@ -151,6 +157,9 @@ pub struct UpdateDocumentParams {
 
 impl UpdateDocumentParams {
     fn check_current(&self, document: &DocumentRecord) -> Result<()> {
+        if self.doctype_version < document.doctype_version {
+            return Err(EngineError::Conflict("a newer document schema is already in use".into()));
+        }
         if document.status != DocumentState::Draft {
             return Err(EngineError::Conflict(
                 "submitted or cancelled documents cannot be edited".into(),

@@ -215,6 +215,9 @@ fn check_current_document_schema(
     expected: u32,
 ) -> Result<()> {
     if app != CUSTOM_APP_ID {
+        if let Some(entry) = state.installed_apps.get(&(tenant_id,app.to_owned())) {
+            schema::require_native_writer(&entry.settings,doctype,expected)?;
+        }
         return Ok(());
     }
     let version = state.custom_doctypes.get(&(tenant_id, doctype.into())).map(|doc| doc.version);
