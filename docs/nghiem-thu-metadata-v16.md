@@ -1,5 +1,7 @@
 # OpenViet Framework · kiểm chứng bổ sung theo Frappe v16
 
+> Cập nhật sau mốc b189ebe — [Nhập quyền DocPerm cùng DocType và đối chiếu workflow](nghiem-thu-docperm-v16.md). Những giới hạn dưới đây ghi nhận trạng thái tại mốc cũ.
+
 Ngày 13/12/2026 · Nhánh cục bộ `codex/framework-frappe-parity-20261213`. Tiếp nối mốc `4ecbb66` từ main `406d0a06`. Các kết quả sau cập nhật phạm vi của `docs/nghiem-thu-metadata.md`. Thử trên Windows, PostgreSQL 18.7 UTF8, chế độ phát triển, DB và khóa riêng, không có dữ liệu nghiệp vụ thật.
 
 **Kết luận** — Phục hồi bản nháp, chuyển một phần workflow, bảo toàn độ chính xác, nâng cấp dữ liệu theo lô, gửi thư SMTP qua TLS và kiểm tra nhiều người dùng đã có bằng chứng cục bộ. Chưa đủ cơ sở xác nhận tương đương toàn bộ Frappe v16, tương thích gói ứng dụng Frappe hoặc sẵn sàng cho production.
