@@ -699,6 +699,18 @@ struct TrashQuery {
     after: Option<Uuid>,
 }
 
+async fn migrate_drafts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype)): Path<(String, String)>,
+    Json(input): Json<ovf_engine::service::draft_migration::DraftMigration>,
+) -> Result<Json<Value>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let migrated = runtime.service.migrate_drafts(&actor, &app, &doctype, input).await?;
+    Ok(Json(json!({ "migrated": migrated })))
+}
+
 async fn list_deleted_drafts(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1856,6 +1868,10 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
                 .patch(update_doc)
                 .delete(delete_draft)
                 .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/docs/{app}/{doctype}/migrate-drafts",
+            post(migrate_drafts).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
         )
         .route("/api/docs/{app}/{doctype}/trash", get(list_deleted_drafts))
         .route(

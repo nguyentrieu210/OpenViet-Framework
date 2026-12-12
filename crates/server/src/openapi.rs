@@ -235,6 +235,10 @@ fn add_document_and_workflow_paths(paths: &mut Map<String, Value>) {
         }),
     );
     paths.insert(
+        "/api/docs/{app}/{doctype}/migrate-drafts".into(),
+        json!({ "post": op("Atomically migrate 1–100 drafts with source_version, target_version and versioned rows", true, "200", "OK") }),
+    );
+    paths.insert(
         "/api/docs/{app}/{doctype}/trash".into(),
         json!({ "get": op("List deleted drafts (admin, optional after UUID cursor)", true, "200", "OK") }),
     );

@@ -7,7 +7,7 @@ import {readFile, writeFile, mkdtemp} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
-import {migrateV2} from './migrate-v2.mjs';
+import {migrateV2,planV2} from './migrate-v2.mjs';
 
 assert.equal(process.env.OVF_DISPOSABLE_DB,'yes');
 assert.equal(new URL(process.env.DATABASE_URL).hostname,'127.0.0.1');
@@ -49,7 +49,7 @@ const transition=(action,from_state,to_state,role)=>({
 });
 const doc={name:'Request',label:'Phiếu mượn',version:1,title_field:'title',
   is_submittable:true,naming_series:'TOOL-.####',
-  fields:[field('title','text',{required:true}),field('qty','integer'),field('internal')],
+  fields:[field('title','text',{required:true}),field('qty','integer'),field('internal'),field('asset_tag','text',{unique:true})],
   workflow:{version:1,states:[
     {name:'draft',label:'Nháp',doc_status:'draft',is_initial:true},
     {name:'review',label:'Chờ duyệt',doc_status:'draft'},
@@ -88,18 +88,48 @@ async function release(version,verify){
     await stopped;
   }
 }
-let original;
+let original, simultaneous;
 await release(1,async()=>{
   assert.equal((await install()).installed_version,'1');
   original=await sdk(admin).create({title:'Kìm',qty:2,internal:'test-only'});
   assert.equal(original.doctype_version,1);
+  simultaneous=await sdk(admin).create({title:'Kiểm tra đồng thời',qty:1});
   console.log('PASS SDK scaffold, tests, build, v1 install and creation');
 });
-doc.fields.push(field('origin','select',{options:['legacy','new']}));
+doc.fields.push(field('origin','select',{options:['legacy','new'],default:'legacy'}));
 await release(2,async()=>{
   const entry=(await get(admin,'/api/admin/apps')).find(a=>a.app_id==='toolroom');
   assert.equal(entry.upgrade_available,true);
-  assert.equal(await migrateV2(sdk(admin)),1);
+  const drafts=sdk(admin);
+  const plan=await planV2(drafts);
+  assert.equal(plan.length,2);
+  const status=code=>err=>err.status===code;
+  await assert.rejects(sdk(author).migrateDrafts(1,2,plan),status(403));
+  await assert.rejects(drafts.migrateDrafts(1,3,plan),status(409));
+  await assert.rejects(drafts.migrateDrafts(1,2,[plan[0],plan[0]]),status(400));
+  const collision=plan.map(row=>({...row,data:{asset_tag:'SAME'}}));
+  await assert.rejects(drafts.migrateDrafts(1,2,collision),status(409));
+  for(const {id} of plan) {
+    const before=await drafts.get(id);
+    assert.equal(before.version,1);
+    assert.equal(before.doctype_version,1);
+    assert.equal((await get(admin,base+'/'+id+'/audit')).length,1);
+  }
+  const edited=await drafts.update(simultaneous.id,1,{qty:9});
+  await assert.rejects(drafts.migrateDrafts(1,2,plan),status(409));
+  assert.equal((await drafts.get(original.id)).version,1);
+  assert.equal((await drafts.get(edited.id)).data.qty,9);
+  assert.equal(edited.data.origin,'legacy');
+  await drafts.deleteDraft(edited.id,edited.version);
+  const trash=await drafts.trash();
+  assert.equal(trash.items[0].id,edited.id);
+  const recovered=await drafts.restoreDraft(edited.id,trash.items[0].version);
+  assert.equal(recovered.data.qty,9);
+  await drafts.deleteDraft(recovered.id,recovered.version);
+  assert.equal(await migrateV2(drafts),1);
+  assert.equal((await drafts.get(original.id)).doctype_version,2);
+  assert.equal((await get(admin,base+'/'+original.id+'/audit')).filter(e=>e.action==='migrate').length,1);
+  console.log('PASS atomic rollback, stale plan, permissions, re-plan, trash and single migration audit');
   assert.equal(await migrateV2(sdk(admin)),0);
   assert.equal((await install()).installed_version,'2');
   const migrated=await sdk(admin).get(original.id);
@@ -143,6 +173,12 @@ await release(2,async()=>{
   await denied(checker.cancel(current.id,current.version),409);
   const pdf=await call(reviewer,'POST',path+'/print.pdf',{expected_version:current.version});
   assert.equal(pdf.toString('ascii',0,5),'%PDF-');
+  if(process.env.OVF_VERIFY_PDF==='yes'){
+    const text=execFileSync('pdftotext',['-enc','UTF-8','-','-'],{input:pdf,encoding:'utf8'});
+    assert.match(text,/Búa/);
+    assert.match(text,/Phiếu mượn/);
+    console.log('PASS PDF extraction preserves Vietnamese title and record');
+  }
   await step(checker,'cancel','cancelled','Nhập nhầm');
   const amended=await maker.amend(current.id,current.version,{qty:5},'amend-1');
   assert.equal(amended.status,'draft');

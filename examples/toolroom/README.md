@@ -16,9 +16,13 @@ Script tạo dự án độc lập trong thư mục toolroom-* bằng lệnh app
 
 ## Nâng cấp
 
-Bản 1 có tiêu đề, số lượng, ghi chú nội bộ và workflow. Bản 2 thêm trường chọn nguồn. Khi đã nạp metadata v2 và tạm ngừng ghi, quản trị viên chạy migrateV2 bằng client do CLI sinh. Chương trình phân trang theo ID cố định, chỉ cập nhật bản nháp v1 ở bước đầu qua PATCH kèm phiên bản. Nếu gặp chứng từ đã đi tiếp trong quy trình thì dừng để người quản trị lập phương án riêng. Không viết lại chứng từ đã duyệt. Chạy lại sẽ bỏ qua bản đã chuyển đổi. Từng bản ghi được lưu trong giao dịch riêng. Sau kiểm tra, script cập nhật phiên bản cài đặt của tenant qua POST /api/admin/apps.
+Bản 1 có tiêu đề, số lượng, mã tài sản, ghi chú nội bộ và workflow. Bản 2 thêm nguồn với giá trị mặc định legacy để một máy chủ v2 có thể ghi bản cũ trong lúc chuyển đổi. Ứng dụng gửi new khi tạo mới. Nạp v2 trên tất cả máy chủ ghi trước khi chạy. Dùng tài khoản quản trị nhìn thấy toàn bộ dữ liệu đích.
 
-Quy trình này áp dụng cho module nội bộ đã biết nguồn gốc. Thay đổi metadata được nạp khi khởi động máy chủ. API cài đặt ghi phiên bản tenant, không tự tải mã hoặc tự chạy migration của app. Chưa chứng minh nâng cấp trực tuyến khi có ghi đồng thời hoặc khôi phục toàn bộ đợt chuyển đổi trong một giao dịch.
+Hàm planV2 đọc theo ID, kiểm tra trạng thái và thu thập phiên bản của tối đa 100 nháp v1. Hàm migrateV2 gửi một lô qua client SDK, sau đó quét lại để kiểm tra trước khi đăng ký phiên bản cài đặt. Máy chủ khóa theo thứ tự ID, kiểm tra phiên bản, quyền, schema và ràng buộc. Một lỗi sẽ hoàn tác cả lô, bao gồm lịch sử và outbox. Khi có xung đột, đọc lại kế hoạch. Khi mất phản hồi, chạy lại sẽ bỏ qua bản đã chuyển. Nếu có hơn 100 nháp cũ, hoặc có phiếu cũ đã sang bước khác, cần phương án chuyển đổi riêng. Không tự sửa phiếu đã duyệt.
+
+Kịch bản cố tình cho hai dòng nhận cùng mã tài sản, kiểm tra cả hai vẫn là v1 và không có lịch sử ghi dở. Một lượt khác cập nhật số lượng sau khi đọc kế hoạch rồi thử áp dụng kế hoạch cũ. Việc ghi đồng thời được giữ. Phiếu phụ được xóa, phục hồi và xóa lại bằng SDK để không làm thay đổi báo cáo. Có thể đặt OVF_VERIFY_PDF=yes nếu có pdftotext trên PATH để kiểm tra chữ tiếng Việt.
+
+Kịch bản dùng module nội bộ và một thay đổi tương thích ngược. Server vẫn cần nạp metadata mới. Giao dịch chỉ bao gồm lô dữ liệu, không bao gồm khởi động tiến trình và ghi phiên bản cài đặt qua POST /api/admin/apps. Chưa bảo đảm nâng cấp không gián đoạn khi còn máy chủ v1 ghi dữ liệu.
 
 ## Dữ liệu đối chiếu
 

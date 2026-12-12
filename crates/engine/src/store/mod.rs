@@ -369,6 +369,11 @@ pub trait DocumentStore:
     ) -> Result<Vec<DocumentRecord>> {
         Err(EngineError::Denied)
     }
+    async fn migrate_drafts(
+        &self, _source_version: u32, _rows: Vec<UpdateDocumentParams>,
+    ) -> Result<Vec<DocumentRecord>> {
+        Err(EngineError::Denied)
+    }
     async fn restore_draft(&self, _params: UpdateDocumentParams) -> Result<DocumentRecord> {
         Err(EngineError::Denied)
     }

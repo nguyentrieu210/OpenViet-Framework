@@ -243,8 +243,14 @@ fn check_marketplace_pin(
 impl MemoryDocumentStore {
     async fn write_draft(&self, params: UpdateDocumentParams, restore: bool) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
-        check_marketplace_pin(&guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
-        check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
+        Self::write_draft_in(&mut guard, params, restore, None)
+    }
+
+    fn write_draft_in(
+        guard: &mut MemoryState, params: UpdateDocumentParams, restore: bool, source_version: Option<u32>,
+    ) -> Result<DocumentRecord> {
+        check_marketplace_pin(guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
+        check_current_document_schema(guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
         let records = if restore { &guard.deleted_drafts } else { &guard.docs };
         let Some(existing) = records.get(&(params.tenant_id, params.id)).cloned() else {
             return Err(EngineError::NotFound);
@@ -253,6 +259,9 @@ impl MemoryDocumentStore {
             return Err(EngineError::NotFound);
         }
         params.check_current(&existing)?;
+        if source_version.is_some_and(|v| existing.doctype_version != v) {
+            return Err(EngineError::Conflict("source schema changed during migration".into()));
+        }
 
         for (field_name, field_value) in &params.unique_values {
             let ukey = (
@@ -310,7 +319,7 @@ impl MemoryDocumentStore {
                 document_id: params.id,
                 version: updated.version,
                 actor_id: params.actor_id.clone(),
-                action: if restore { "restore" } else { "update" }.into(),
+                action: if restore { "restore" } else if source_version.is_some() { "migrate" } else { "update" }.into(),
                 comment: None,
                 data_snapshot: params.data,
                 created_at: now,
@@ -1220,6 +1229,23 @@ impl DocumentStore for MemoryDocumentStore {
                 && id.is_none_or(|wanted| r.id == wanted)
                 && after.is_none_or(|cursor| r.id > cursor)
         }).take(32).cloned().collect())
+    }
+
+    async fn migrate_drafts(
+        &self, source_version: u32, rows: Vec<UpdateDocumentParams>,
+    ) -> Result<Vec<DocumentRecord>> {
+        let tenant = rows.first().ok_or_else(|| EngineError::BadRequest("empty migration".into()))?.tenant_id;
+        let mut guard = self.state.write().await;
+        let mut staged = guard.clone();
+        let mut saved = Vec::with_capacity(rows.len());
+        for row in rows {
+            if row.tenant_id != tenant {
+                return Err(EngineError::Denied);
+            }
+            saved.push(Self::write_draft_in(&mut staged, row, false, Some(source_version))?);
+        }
+        *guard = staged;
+        Ok(saved)
     }
 
     async fn restore_draft(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {

@@ -361,22 +361,36 @@ pub struct PgDocumentStore {
 impl PgDocumentStore {
     async fn write_draft(&self, params: UpdateDocumentParams, restore: bool) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
-        Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
+        let doc = Self::write_draft_in(&mut tx, params, restore, None).await?;
+        tx.commit().await?;
+        Ok(doc)
+    }
+
+    async fn write_draft_in(
+        tx: &mut Transaction<'_, Postgres>,
+        params: UpdateDocumentParams,
+        restore: bool,
+        source_version: Option<u32>,
+    ) -> Result<DocumentRecord> {
+        Self::check_marketplace_pin(tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
         Self::current_document_schema(
-            &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
+            tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
         ).await?;
         let current = if restore {
             let sql = format!("SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2
                 AND doctype=$3 AND id=$4 AND deleted_at IS NOT NULL FOR UPDATE");
             let row: PgDocumentRow = sqlx::query_as(&sql)
                 .bind(params.tenant_id).bind(&params.app).bind(&params.doctype).bind(params.id)
-                .fetch_optional(&mut *tx).await?.ok_or(EngineError::NotFound)?;
+                .fetch_optional(&mut **tx).await?.ok_or(EngineError::NotFound)?;
             DocumentRecord::try_from(row)?
         } else {
-            Self::fetch_doc(&mut tx, params.tenant_id, &params.app, &params.doctype, params.id, true).await?
+            Self::fetch_doc(tx, params.tenant_id, &params.app, &params.doctype, params.id, true).await?
         };
 
         params.check_current(&current)?;
+        if source_version.is_some_and(|v| current.doctype_version != v) {
+            return Err(EngineError::Conflict("source schema changed during migration".into()));
+        }
 
         let doctype_version = i32::try_from(params.doctype_version)
             .map_err(|_| EngineError::BadRequest("invalid doctype_version".into()))?;
@@ -384,11 +398,11 @@ impl PgDocumentStore {
         sqlx::query("DELETE FROM ovf.document_unique WHERE tenant_id=$1 AND document_id=$2")
             .bind(params.tenant_id)
             .bind(params.id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
 
         Self::reserve_uniques(
-            &mut tx,
+            tx,
             params.tenant_id,
             &params.app,
             &params.doctype,
@@ -411,24 +425,22 @@ impl PgDocumentStore {
             .bind(&params.data)
             .bind(doctype_version)
             .bind(&params.actor_id)
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
 
         let doc = DocumentRecord::try_from(updated)?;
         Self::append_audit_and_outbox(
-            &mut tx,
+            tx,
             &doc,
             &params.actor_id,
-            if restore { "restore" } else { "update" },
+            if restore { "restore" } else if source_version.is_some() { "migrate" } else { "update" },
             None,
             if restore { "document.restored" } else { "document.updated" },
         )
         .await?;
 
-        tx.commit().await?;
         Ok(doc)
     }
-
 
     async fn insert_draft(tx: &mut Transaction<'_, Postgres>, params: CreateDocumentParams) -> Result<DocumentRecord> {
         Self::check_marketplace_pin(tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
@@ -1253,6 +1265,22 @@ impl DocumentStore for PgDocumentStore {
             .fetch_all(&mut *tx).await?;
         tx.commit().await?;
         rows.into_iter().map(DocumentRecord::try_from).collect()
+    }
+
+    async fn migrate_drafts(
+        &self, source_version: u32, rows: Vec<UpdateDocumentParams>,
+    ) -> Result<Vec<DocumentRecord>> {
+        let tenant = rows.first().ok_or_else(|| EngineError::BadRequest("empty migration".into()))?.tenant_id;
+        let mut tx = self.scoped(tenant).await?;
+        let mut saved = Vec::with_capacity(rows.len());
+        for row in rows {
+            if row.tenant_id != tenant {
+                return Err(EngineError::Denied);
+            }
+            saved.push(Self::write_draft_in(&mut tx, row, false, Some(source_version)).await?);
+        }
+        tx.commit().await?;
+        Ok(saved)
     }
 
     async fn restore_draft(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {

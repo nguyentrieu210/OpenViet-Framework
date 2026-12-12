@@ -38,3 +38,7 @@ PostgreSQL is the authoritative transactional datastore for OpenVietFramework do
 ## Durable tenant archive extension
 
 SPEC 026 defines the primary complete-backup flow using `ovf-tenant-archive/3`. It supports PostgreSQL archives beyond the synchronous envelope through bounded chunks, consistent cursor capture, durable checkpoints, an exclusive live-worker guard and a configurable deployment quota. Restore preserves the insert-only SERIALIZABLE contract and commits completion together with rows. Directory, organization membership and role-profile revocation are fenced at commit. Global identity sessions/invitations/membership and marketplace billing authority remain outside tenant logical restore.
+
+## Bounded forward draft migrations
+
+POST /api/docs/{app}/{doctype}/migrate-drafts accepts explicit source_version and target_version plus 1–100 distinct rows containing id, expected_version and a data object. The request requires schema management, read, update and import access on a native DocType. No scripts or SQL are accepted. Signed packages use their own lifecycle. The target must be the current schema and higher than the source. With every draft locked in ID order, source schema and revision must still match. Unique reservations, document updates, migrate audit entries and document.updated outbox events commit or roll back together. A stale replay cannot overwrite subsequent edits. The client re-reads before retrying. This operation does not change the installation pin.
