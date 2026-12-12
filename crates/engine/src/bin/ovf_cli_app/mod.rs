@@ -42,18 +42,18 @@ struct ScaffoldOptions<'a> {
 
 fn scaffold_options(args: &[String]) -> Result<ScaffoldOptions<'_>, Box<dyn Error>> {
     let mut flags = BTreeMap::new();
-    let mut pairs = args.chunks_exact(2);
-    for pair in &mut pairs {
-        let name = pair[0].as_str();
+    let (pairs, remainder) = args.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err(USAGE.into());
+    }
+    for [name, value] in pairs {
+        let name = name.as_str();
         if !matches!(name, "--id" | "--label" | "--modules-dir")
-            || pair[1].trim().is_empty()
-            || flags.insert(name, pair[1].as_str()).is_some()
+            || value.trim().is_empty()
+            || flags.insert(name, value.as_str()).is_some()
         {
             return Err(USAGE.into());
         }
-    }
-    if !pairs.remainder().is_empty() {
-        return Err(USAGE.into());
     }
     Ok(ScaffoldOptions {
         id: flags.get("--id").copied().ok_or(USAGE)?,
