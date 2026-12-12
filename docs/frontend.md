@@ -17,3 +17,9 @@ Cổng tổ chức và ERP dùng cùng mã nguồn web, điểm khởi động R
 - Cổng tổ chức dùng ApplicationShell và danh mục theo tài khoản. Cloud nằm trong Workbench. App Manager tiếp tục mở các dịch vụ theo địa chỉ đã xác thực. ERP giữ luồng đăng nhập trực tiếp, không chuyển token của cổng sang nguồn khác.
 
 Sáu ứng dụng ERP, phần mở rộng Workbench và thông báo giấy phép được chuyển từ OpenViet-ERP tại `9cb74feb0c5cee4e981399f62de2761bbfbf65ec`. Khi phát hành, ghim commit giao diện đã thử cùng phiên bản API ERP.
+
+## Bản đồ chi phí và nét ký
+
+Màn hình chi phí dùng trường `overview` từ API ERP đã lọc theo tenant. Nếu API cũ chưa trả trường này, người dùng vẫn xem được báo cáo.
+
+Mã Rust tạo lớp phủ nét ký thuộc OpenViet-ERP. Tại thư mục gốc ERP, chạy `node scripts/build-ink.mjs ../OpenViet-Framework` với đường dẫn tới bản sao Framework để tạo lại `ink.generated.js`. Chạy `node --test apps/web/tests/*.test.mjs` tại Framework và kiểm tra giao diện bằng `corepack pnpm build:erp` trước khi cập nhật `frameworkWeb` trong ERP.
