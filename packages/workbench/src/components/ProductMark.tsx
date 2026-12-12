@@ -1,4 +1,3 @@
-import React from 'react';
 
 // The same three folded panels as the GIS mark, with a V for the suite.
 export function ProductMark() {

@@ -1,4 +1,5 @@
 pub mod conditions;
+mod decimal;
 mod field_values;
 pub mod frappe;
 pub mod registry;
@@ -13,9 +14,11 @@ pub use frappe::{
 };
 pub use registry::{AppManifest, AppRegistry, RegisteredDocType, CUSTOM_APP_ID};
 pub use workflow::{
-    WorkflowAfterAction, WorkflowRoutingRule, WorkflowSpec, WorkflowStateSpec, WorkflowTransitionSpec,
+    WorkflowAfterAction, WorkflowRoutingRule, WorkflowSpec, WorkflowStateSpec,
+    WorkflowTransitionSpec,
 };
 
+use decimal::is_valid_decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -207,47 +210,6 @@ pub fn render_naming_series(
         .replace(".MM.", &format!("{month:02}"));
     let formatted = format!("{series_key}{seq:0width$}", width = spec.digits);
     Ok((series_key, formatted))
-}
-
-fn is_valid_decimal(raw: &str, max_scale: Option<u8>) -> Result<(), &'static str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed != raw {
-        return Err("decimal must not have leading or trailing whitespace");
-    }
-    let unsigned = trimmed
-        .strip_prefix('-')
-        .or_else(|| trimmed.strip_prefix('+'))
-        .unwrap_or(trimmed);
-    if unsigned.is_empty() {
-        return Err("invalid decimal");
-    }
-    let mut parts = unsigned.split('.');
-    let int_part = parts.next().unwrap_or("");
-    let frac_part = parts.next();
-    if parts.next().is_some() {
-        return Err("invalid decimal");
-    }
-    if int_part.is_empty() || !int_part.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("invalid decimal");
-    }
-    let frac_len = match frac_part {
-        None => 0,
-        Some(f) => {
-            if f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit()) {
-                return Err("invalid decimal");
-            }
-            f.len()
-        }
-    };
-    if int_part.len() + frac_len > 38 {
-        return Err("decimal exceeds maximum precision");
-    }
-    if let Some(limit) = max_scale {
-        if frac_len > usize::from(limit) {
-            return Err("decimal exceeds allowed scale");
-        }
-    }
-    Ok(())
 }
 
 fn is_valid_iso_date(raw: &str) -> bool {

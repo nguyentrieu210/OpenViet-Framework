@@ -1,4 +1,3 @@
-import React from "react";
 import { Button } from "@arco-design/web-react";
 import type { FieldCondition, FieldMetadata } from "../types";
 import { filterValue } from "../dataQuery";

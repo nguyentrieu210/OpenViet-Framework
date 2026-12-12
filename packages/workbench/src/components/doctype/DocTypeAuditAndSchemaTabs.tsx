@@ -1,4 +1,3 @@
-import React from 'react';
 import { Alert, Spin, Tag } from '@arco-design/web-react';
 import type { AuditEntry, DocumentRecord, RegisteredDocType } from '../../types';
 

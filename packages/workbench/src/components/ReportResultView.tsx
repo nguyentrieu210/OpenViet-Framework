@@ -1,4 +1,3 @@
-import React from "react";
 import type { ReportResult } from "../types";
 import { displayValue } from "../dataQuery";
 export function ReportResultView({

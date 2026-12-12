@@ -28,43 +28,7 @@ pub struct FieldCondition {
     pub value: Option<Value>,
 }
 
-/// Compare arbitrary precision decimal strings without a floating-point conversion.
-pub fn compare_decimal_strings(left: &str, right: &str) -> Option<Ordering> {
-    fn parts(raw: &str) -> Option<(bool, String, String)> {
-        if crate::is_valid_decimal(raw, None).is_err() {
-            return None;
-        }
-        let negative = raw.starts_with('-');
-        let unsigned = raw.trim_start_matches(['-', '+']);
-        let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
-        let whole = whole.trim_start_matches('0');
-        let fraction = fraction.trim_end_matches('0');
-        Some((
-            negative && (!whole.is_empty() || !fraction.is_empty()),
-            whole.to_string(),
-            fraction.to_string(),
-        ))
-    }
-    let (ln, lw, lf) = parts(left)?;
-    let (rn, rw, rf) = parts(right)?;
-    if ln != rn {
-        return Some(if ln {
-            Ordering::Less
-        } else {
-            Ordering::Greater
-        });
-    }
-    let mut order = lw.len().cmp(&rw.len()).then_with(|| lw.cmp(&rw));
-    if order == Ordering::Equal {
-        let width = lf.len().max(rf.len());
-        order = lf
-            .bytes()
-            .chain(std::iter::repeat(b'0'))
-            .take(width)
-            .cmp(rf.bytes().chain(std::iter::repeat(b'0')).take(width));
-    }
-    Some(if ln { order.reverse() } else { order })
-}
+pub use crate::decimal::compare_decimal_strings;
 
 fn compare(kind: FieldType, left: &Value, right: &Value) -> Option<Ordering> {
     match kind {

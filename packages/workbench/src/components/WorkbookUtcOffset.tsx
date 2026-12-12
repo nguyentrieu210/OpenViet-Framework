@@ -1,4 +1,3 @@
-import React from 'react';
 
 export function WorkbookUtcOffset({ value, disabled, onChange }: {
   value: string;

@@ -1,3 +1,4 @@
+import { wasm } from "./decimal.generated.js";
 import type { FieldCondition, FieldMetadata } from "./types";
 
 export function fieldInputValue(field: FieldMetadata, value: unknown): string {
@@ -36,31 +37,28 @@ export function fieldPayload(field: FieldMetadata, text: string): unknown {
 function order<T extends string | number | bigint>(left: T, right: T): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
-function decimal(
-  text: unknown,
-): { negative: boolean; whole: string; fraction: string } | null {
-  if (typeof text !== "string" || !/^[+-]?\d+(?:\.\d+)?$/.test(text))
-    return null;
-  const [wholeRaw, fractionRaw = ""] = text.replace(/^[+-]/, "").split(".");
-  const whole = wholeRaw.replace(/^0+/, ""),
-    fraction = fractionRaw.replace(/0+$/, "");
-  return {
-    negative: text.startsWith("-") && Boolean(whole || fraction),
-    whole,
-    fraction,
-  };
-}
+type DecimalKernel = {
+  memory: WebAssembly.Memory;
+  input(): number;
+  compare(leftLength: number, rightLength: number): number;
+};
+
+let kernel: DecimalKernel | undefined;
 function decimalOrder(left: unknown, right: unknown): number | null {
-  const a = decimal(left),
-    b = decimal(right);
-  if (!a || !b) return null;
-  if (a.negative !== b.negative) return a.negative ? -1 : 1;
-  const size = Math.max(a.fraction.length, b.fraction.length);
-  const result =
-    order(a.whole.length, b.whole.length) ||
-    order(a.whole, b.whole) ||
-    order(a.fraction.padEnd(size, "0"), b.fraction.padEnd(size, "0"));
-  return a.negative ? -result : result;
+  if (typeof left !== "string" || typeof right !== "string") return null;
+  const capacity = 40;
+  if (left.length > capacity || right.length > capacity) return null;
+  if (!kernel) {
+    const bytes = Uint8Array.from(atob(wasm), c => c.charCodeAt(0));
+    kernel = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports as unknown as DecimalKernel;
+  }
+  const input = new Uint8Array(kernel.memory.buffer, kernel.input(), capacity * 2);
+  const encoder = new TextEncoder();
+  const a = encoder.encodeInto(left, input.subarray(0, capacity));
+  const b = encoder.encodeInto(right, input.subarray(capacity));
+  if (a.read !== left.length || b.read !== right.length) return null;
+  const result = kernel.compare(a.written, b.written);
+  return result === 2 ? null : result;
 }
 function datetimeNanos(value: unknown): bigint | null {
   if (typeof value !== "string") return null;
