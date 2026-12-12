@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [qa/ai-table-7c5eb5f]
   pull_request:
     branches: [main]
 
@@ -161,6 +161,9 @@ jobs:
           OVF_E2E_VIEWER_TOKEN="$(./target/debug/ovf-cli mint-token 33333333-3333-4333-8333-333333333333 grid_viewer viewer)"
           export OVF_E2E_GRID_TOKEN OVF_E2E_VIEWER_TOKEN
           export OVF_ECOSYSTEM_SOURCES="[{\"id\":\"erp-ci\",\"tenant_id\":\"11111111-1111-4111-8111-111111111111\",\"source\":\"erp\",\"source_tenant_id\":\"e2000000-0000-4000-8000-000000000001\",\"signing_secret\":\"${OVF_E2E_ECOSYSTEM_KEY}\",\"accept_erp_outbox\":true}]"
+          export OVF_AI_VAULT_DIR="$RUNNER_TEMP/ovf-vault" OVF_AI_MASTER_FILE="$RUNNER_TEMP/ovf-master"
+          mkdir -m 0700 "$OVF_AI_VAULT_DIR"
+          (umask 077 && openssl rand -base64 32 > "$OVF_AI_MASTER_FILE")
           ./target/debug/ovf-server > /tmp/ovf-server.log 2>&1 &
           API_PID=$!
           corepack pnpm --filter @openviet-framework/web exec vite preview --host 127.0.0.1 --port 4173 > /tmp/vite.log 2>&1 &
@@ -172,6 +175,7 @@ jobs:
             fi
             sleep 1
           done
+          node scripts/qa-ai-smoke.mjs
           OVF_E2E_BASE_URL="http://127.0.0.1:4173" \
             /tmp/pw-runner/node_modules/.bin/playwright test --config=e2e/playwright.config.mjs
           # Give UAT its own tenant fixtures and rate-limit buckets after Chromium.
