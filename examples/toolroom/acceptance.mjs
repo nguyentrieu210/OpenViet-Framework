@@ -42,7 +42,8 @@ app('new','toolroom','--dir',root,'--label','Kho dụng cụ','--doctype','Reque
 const {connect}=await import(pathToFileURL(join(project,'client.mjs')));
 const sdk=who=>connect(origin,who)('Request');
 const manifest=join(project,'ovf.json'), schema=join(project,'doctypes','Request.json');
-const field=(name,field_type='text',extra={})=>({name,label:name,field_type,in_list_view:true,...extra});
+const labels={title:'Dụng cụ',qty:'Số lượng',internal:'Ghi chú nội bộ',asset_tag:'Mã tài sản',origin:'Nguồn'};
+const field=(name,field_type='text',extra={})=>({name,label:labels[name] ?? name,field_type,in_list_view:true,...extra});
 const transition=(action,from_state,to_state,role)=>({
   action,label:action,from_state,to_state,allowed_roles:[role],forbid_creator:role==='approver',
   require_comment:role==='approver',after_actions:['notify_creator']
@@ -194,13 +195,31 @@ await release(2,async()=>{
   await step(maker,'send','review');
   await step(checker,'approve','approved','Đồng ý');
   await denied(checker.cancel(current.id,current.version),409);
-  const pdf=await call(reviewer,'POST',path+'/print.pdf',{expected_version:current.version});
+  await call(admin,'PUT','/api/site-content/print_format/toolroom-slip',{
+    expected_version:null,publish:true,payload:{
+      app:'toolroom',doctype:'Request',title:'Phiếu mượn dụng cụ',
+      fields:['title','qty','internal'],page_size:'A5',
+      letterhead:'KHO DỤNG CỤ',footer:'Kiểm tra số lượng trước khi nhận.'
+    }
+  });
+  const print={expected_version:current.version,format_key:'toolroom-slip'};
+  await call(author,'POST',path+'/print.pdf',{...print,expected_version:current.version-1},409);
+  const pdf=await call(reviewer,'POST',path+'/print.pdf',print);
   assert.equal(pdf.toString('ascii',0,5),'%PDF-');
   if(process.env.OVF_VERIFY_PDF==='yes'){
     const text=execFileSync('pdftotext',['-enc','UTF-8','-','-'],{input:pdf,encoding:'utf8'});
     assert.match(text,/Búa/);
     assert.match(text,/Phiếu mượn/);
-    console.log('PASS PDF extraction preserves Vietnamese title and record');
+    assert.match(text,/private/);
+    const publicCopy=await call(author,'POST',path+'/print.pdf',print);
+    const publicText=execFileSync('pdftotext',['-enc','UTF-8','-','-'],{input:publicCopy,encoding:'utf8'});
+    assert.match(publicText,/Búa/);
+    assert.match(publicText,/Phiếu mượn/);
+    assert.match(publicText,/Số lượng/);
+    assert.match(publicText,/Kiểm tra số lượng trước khi nhận/);
+    assert.doesNotMatch(publicText,/private|internal|Ghi chú nội bộ/i);
+    await writeFile(join(root,'author.pdf'),publicCopy);
+    console.log('PASS PDF extraction preserves Vietnamese title and record, private field visible only to reviewer');
   }
   await step(checker,'cancel','cancelled','Nhập nhầm');
   const amended=await maker.amend(current.id,current.version,{qty:5},'amend-1');
