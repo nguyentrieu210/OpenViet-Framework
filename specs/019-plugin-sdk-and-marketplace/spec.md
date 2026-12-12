@@ -33,6 +33,12 @@ Tenant administrators can preview installation for an exact reviewed release wit
 
 Operators can preflight a proposed package directory and publisher trust file using the same signature, registration and supported Wasm checks as server startup. This reports the verified identity and digest of each release and whether its runtime schema is supported. Preflight does not open an HTTP listener, connect to a database or activate an installation.
 
+## Guarded tenant rollouts
+
+An administrator can review a newer signed release of an active module with the same DocTypes, dependencies and subscription requirement. Planning is read-only. A reviewed plan identifies the tenant, publisher, exact source and target versions and payload digests, release chain, dependency graph, installation revisions and required capabilities. Applying it requires explicit consent. A stale or cross-tenant plan cannot change the installation. The transaction rechecks installation and dependency state and required entitlements, updates the single tenant pin and records the transition in the security audit. It preserves unrelated settings and business data.
+
+Recovery requires a newer signed release whose parsed payload equals an earlier verified release of the same app apart from app version and previous digest. This preserves monotonic version checks. Service deployments, schema changes and data patches are outside this operation.
+
 ## Optional commerce
 
 Checkout prices, payment endpoints and return URLs are server configuration. Browser redirects never grant application access. Signed raw-body subscription webhooks update a tenant-scoped entitlement transactionally with an immutable replay identity. Duplicate, older or conflicting events cannot revive revoked access. A new verified subscription can restore access to preserved data.

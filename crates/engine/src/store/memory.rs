@@ -2587,7 +2587,20 @@ impl DocumentStore for MemoryDocumentStore {
         entry.settings = change.settings;
         entry.installed_by = change.actor;
         entry.upgraded_at = Utc::now();
-        Ok(entry.clone())
+        let installed = entry.clone();
+        let key = Uuid::new_v4().to_string();
+        let audit = crate::platform::PlatformRecord {
+            tenant_id: change.tenant,
+            kind: "security_audit".into(),
+            key: key.clone(),
+            scope: "marketplace_rollout".into(),
+            revision: 1,
+            payload: change.audit,
+            updated_by: installed.installed_by.clone(),
+            updated_at: installed.upgraded_at,
+        };
+        guard.platform_records.insert((change.tenant, audit.kind.clone(), key), audit);
+        Ok(installed)
     }
 
     async fn upsert_installed_app(

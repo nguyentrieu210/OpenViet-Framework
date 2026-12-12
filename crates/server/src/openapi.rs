@@ -389,6 +389,14 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
         json!({ "post": op("Preview tenant Marketplace installation or upgrade for a reviewed version and digest (Admin only)", true, "200", "Readiness, verified release chain and resolved dependencies") }),
     );
     paths.insert(
+        "/api/marketplace/rollout/plan".into(),
+        json!({ "post": op("Plan a signed module upgrade or forward recovery (Admin only)", true, "200", "Tenant, source, target, capabilities and installation revisions") }),
+    );
+    paths.insert(
+        "/api/marketplace/rollout/apply".into(),
+        json!({ "post": op("Apply a reviewed signed module plan and explicit capability consent (Admin only)", true, "200", "Committed tenant activation receipt") }),
+    );
+    paths.insert(
         "/api/admin/backups".into(),
         json!({
             "get": op("List tenant logical backup snapshots (Admin only)", true, "200", "OK"),

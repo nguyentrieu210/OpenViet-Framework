@@ -718,6 +718,11 @@ async fn verify_tenant_rollout(store: Arc<dyn DocumentStore>) {
     assert_eq!(restored.settings["marketplace_digest"], third.digest);
     assert_eq!(restored.installed_version, "3");
     assert_eq!(restored.installed_at, updated.installed_at);
+    let audit = store.platform_records(a.tenant_id(), "security_audit", "marketplace_rollout", 10).await.unwrap();
+    assert_eq!(audit.len(), 2);
+    assert!(audit.iter().any(|r| r.payload["recover_from_digest"] == first.digest
+        && r.payload["after"]["digest"] == third.digest));
+    assert!(store.platform_records(b.tenant_id(), "security_audit", "marketplace_rollout", 10).await.unwrap().is_empty());
     let active = after.active_marketplace_release(a.tenant_id(), "market_app").await.unwrap().unwrap();
     assert_eq!(active.payload.app.label, first.payload.app.label);
     for doc in [note, middle] {

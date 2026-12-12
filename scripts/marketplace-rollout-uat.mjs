@@ -45,6 +45,11 @@ async function api(token, path, data) {
   assert.ok(response.ok, path + ' HTTP ' + response.status);
   return response.json();
 }
+async function assertActive(token, version, label) {
+  const manifest = (await api(token, '/api/apps')).find(item => item.id === app_id);
+  assert.equal(manifest?.version, version);
+  assert.equal(manifest?.label, label);
+}
 let server;
 async function stop() {
   if (server && server.exitCode === null && server.signalCode === null) {
@@ -84,15 +89,19 @@ try {
   assert.equal(upgrade.plan.release.target_digest, two);
   await writeFile(file, JSON.stringify(upgrade));
   const apply = token => cli(token, 'apply', file, '--accept', 'metadata');
-  assert.throws(() => apply(b), /Command failed/);
+  assert.throws(() => apply(b), error => error.status === 1 && error.stderr.includes('HTTP 409'));
   assert.equal(apply(a).digest, two);
-  assert.throws(() => apply(a), /Command failed/);
+  assert.throws(() => apply(a), error => error.status === 1 && error.stderr.includes('HTTP 409'));
+  await assertActive(a, 2, 'New notes');
+  await assertActive(b, 1, 'Original notes');
   const newer = await api(a, docs, { data: { title: 'Tenant A v2' } });
   const three = await deploy(3, two);
   const recovery = cli(a, 'plan', app_id, one);
   assert.equal(recovery.plan.release.installed_digest, two);
   await writeFile(file, JSON.stringify(recovery));
   assert.equal(apply(a).digest, three);
+  await assertActive(a, 3, 'Original notes');
+  await assertActive(b, 1, 'Original notes');
   assert.equal(cli(b, 'plan', app_id).plan.release.installed_digest, one);
   for (const [user, note] of [[a, old], [a, newer], [b, other]]) {
     const read = await api(user, docs + '/' + note.id);

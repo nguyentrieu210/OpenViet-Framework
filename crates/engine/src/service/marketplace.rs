@@ -498,6 +498,14 @@ impl DocumentService {
         settings["accepted_capabilities"] = json!(required);
         let change = crate::store::VerifiedRollout {
             tenant, app_id: app.clone(), expected, pins, settings,
+            audit: json!({
+                "key": app, "publisher_id": target.publisher_id,
+                "before": { "version": source.payload.app.version, "digest": source.digest },
+                "after": { "version": target.payload.app.version, "digest": target.digest },
+                "recover_from_digest": request.recover_from_digest,
+                "accepted_capabilities": required,
+                "dependencies": release.dependencies,
+            }),
             version: target.payload.app.version.to_string(),
             actor: actor.user_id().to_owned(),
         };

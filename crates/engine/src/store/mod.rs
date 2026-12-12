@@ -192,6 +192,7 @@ pub struct CreateBackupSnapshotParams {
 /// Constructed only after service authorization and verification. Never deserialize
 /// this from a client. Each missing entry represents an enabled registry default.
 pub struct VerifiedRollout {
+    pub(crate) audit: Value,
     pub(crate) tenant: Uuid,
     pub(crate) app_id: String,
     pub(crate) expected: BTreeMap<String, Option<InstalledAppRecord>>,

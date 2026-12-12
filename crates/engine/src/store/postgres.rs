@@ -2737,7 +2737,12 @@ impl DocumentStore for PgDocumentStore {
              RETURNING tenant_id, app_id, installed_version, enabled, settings, installed_by,
                        installed_at, upgraded_at",
         ).bind(tenant).bind(change.app_id).bind(change.version).bind(change.settings)
-            .bind(change.actor).fetch_one(&mut *tx).await?;
+            .bind(&change.actor).fetch_one(&mut *tx).await?;
+        sqlx::query(
+            "INSERT INTO ovf.platform_record (tenant_id,kind,key,scope,revision,payload,updated_by)
+             VALUES ($1,'security_audit',$2,'marketplace_rollout',1,$3,$4)",
+        ).bind(tenant).bind(Uuid::new_v4().to_string()).bind(change.audit)
+            .bind(change.actor).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(row.into())
     }
