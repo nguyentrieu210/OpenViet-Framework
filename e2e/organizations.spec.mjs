@@ -344,7 +344,11 @@ test('Store keeps the same home and search while library, marketplace, website a
   await nav.getByRole('link',{name:'Quản lý'}).click();
   await expect(section.getByRole('heading',{name:'Kho ứng dụng'})).toBeVisible();
   await expect(page).toHaveURL(new URL('/',page.url()).href);
-  await nav.getByRole('link',{name:'Website & Portal'}).click();
+  await expect(nav.getByRole('link',{name:/Website/})).toHaveCount(0);
+  await nav.getByRole('link',{name:'Ứng dụng của tôi'}).click();
+  const website = section.getByRole('link',{name:'Mở Website & Portal',exact:true});
+  await expect(website).toHaveCount(1);
+  await website.click();
   await expect(section.getByRole('heading',{name:'Website & Portal'})).toBeVisible();
   await section.getByRole('link',{name:'Về ứng dụng'}).click();
   await nav.getByRole('link',{name:'Cá nhân'}).click();
@@ -503,6 +507,7 @@ test('Store aliases use the home view, preserve Back and reload, and respect the
   await expect(tabs.getByRole('link', { name: 'Ứng dụng của tôi' })).toHaveAttribute('aria-current', 'page');
   await expect(page).toHaveURL(new URL('/', page.url()).href);
   await expect(tabs.getByRole('link', {name: /Quản lý|Website/})).toHaveCount(0);
+  await expect(page.locator('.ovf-my-apps a[href="/website"]')).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Ứng dụng của bạn' })).toBeVisible();
   await tabs.getByRole('link', {name:'Cá nhân'}).click();
@@ -513,4 +518,21 @@ test('Store aliases use the home view, preserve Back and reload, and respect the
   await expect(page.getByRole('region', {name:'Trang chủ Framework'})).toBeVisible();
   await expect(page).toHaveURL(new URL('/', page.url()).href);
   expect(state.requests.some(r => r.path.startsWith('/api/admin/') || r.path === '/api/marketplace/status')).toBe(false);
+});
+
+test('Website & Portal opens only from My apps on mobile', async ({page}) => {
+  await page.setViewportSize({width:375,height:752});
+  await fixture(page);
+  await page.goto('/');
+  const nav = page.getByRole('navigation', { name: 'Trang chủ OpenViệt' });
+  await expect(nav).toBeVisible();
+  await expect(nav.locator('a[href="/website"]')).toHaveCount(0);
+  await nav.getByRole('link',{name:'Của tôi', exact:true}).click();
+  await page.getByRole('searchbox',{name:'Tìm ứng dụng'}).fill('Website');
+  const tile = page.getByRole('link',{name:'Mở Website & Portal',exact:true});
+  await expect(tile).toHaveCount(1);
+  await tile.click();
+  await expect(page.getByRole('region',{name:'Soạn nội dung'})).toBeVisible();
+  await page.goBack();
+  await expect(tile).toBeVisible();
 });

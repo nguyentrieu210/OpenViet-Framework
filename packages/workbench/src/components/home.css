@@ -13,8 +13,6 @@
 [data-theme=dark] .ovf-home-nav a[aria-current] { background: #95d1ff; color: #082746; }
 .ovf-home-nav .home-short { display: none; }
 .ovf-home-nav svg { font-size: 17px; }
-.ovf-home-nav a.home-site { margin-left: auto; border-radius: 7px; padding-inline: 10px; }
-.ovf-home-nav a.home-site svg { color: var(--wb-active); }
 .ovf-home-nav ~ :is(.ovf-store, .ovf-section) { height: calc(100% - 54px); }
 .ovf-home-nav ~ .ovf-store { background: var(--surface-page); color: var(--text-primary); }
 .ovf-home-nav ~ .ovf-store .ovf-store-content { padding-top: 2px; }
@@ -65,15 +63,13 @@
 @media(max-width: 780px) {
   .ovf-home-nav { gap: 4px; padding-inline: 9px; font-size: 13px; }
   .ovf-home-nav a { padding-inline: 10px; }
-  .ovf-home-nav .home-site span { display: none; }
 }
 @media(max-width: 570px) {
   .ovf-home-nav { justify-content: space-evenly; padding-inline: 5px; gap: 0; height: 46px; }
   .ovf-home-nav a { padding: 0 9px; height: 31px; font-size: clamp(11px,3.3vw,13px); }
   .ovf-home-nav .home-short { display: inline; }
   .ovf-home-nav .home-long { display: none; }
-  .ovf-home-nav a:not(.home-site) svg { display: none; }
-  .ovf-home-nav a.home-site { padding-inline: 6px; margin: 0; }
+  .ovf-home-nav a svg { display: none; }
   .ovf-home-nav ~ :is(.ovf-store, .ovf-section) { height: calc(100% - 46px); }
   .ovf-home-nav ~ .ovf-store .ovf-store-list { gap: 5px; }
   .ovf-home-nav ~ .ovf-store .ovf-shelf { padding-bottom: 3px; }

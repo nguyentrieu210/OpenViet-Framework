@@ -4,7 +4,7 @@ import { ThemeButton, useAppearance } from './Appearance';
 import { StoreDiscovery } from './StoreDiscovery';
 import { slideInterval, useInView, useSlideInteraction } from './StoreCarousel';
 import { StoreDetails } from './StoreDetails';
-import { IconPublic, IconSettings, IconApps, IconInfoCircle, IconDown, IconCamera, IconBook, IconCloud, IconCodeSandbox, IconCompass, IconLeft, IconList, IconRight, IconRobot, IconSearch, IconStorage, IconTool, IconUser, IconUserGroup } from '@arco-design/web-react/icon';
+import { IconSettings, IconApps, IconInfoCircle, IconDown, IconCamera, IconBook, IconCloud, IconCodeSandbox, IconCompass, IconLeft, IconList, IconRight, IconRobot, IconSearch, IconStorage, IconTool, IconUser, IconUserGroup } from '@arco-design/web-react/icon';
 import { gisServerId, isServiceApp, isWorkspaceFrontendDisabled, isWorkspaceService } from '../ServiceApps';
 import { navigate, openStoreTool, pendingDestination } from '../identity/navigation';
 import { normalizeSearchText } from '../registries';
@@ -161,12 +161,6 @@ function HomeNav({ admin }: { admin: boolean }) {
         event.preventDefault();
         if (current !== path) navigate('/', { homeView: path === '/' ? undefined : path });
       }}><Icon aria-hidden="true" />{path === '/apps' ? <><span className="home-long">{title}</span><span className="home-short">Của tôi</span></> : title}</a>)}
-    {admin && current !== '/apps' && <a href="/website" className="home-site" aria-label="Website & Portal"
-      title="Website & Portal" onClick={event => {
-        if (event.button || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
-        event.preventDefault();
-        openStoreTool('/website');
-      }}><IconPublic aria-hidden="true" /><span>Website & Portal</span></a>}
   </nav>;
 }
 
