@@ -79,7 +79,10 @@ impl UpdateImportPreview {
         params: &UpdateDocumentParams,
         live: UpdateUniqueReservations,
     ) -> Result<()> {
-        for key in &params.unique_values {
+        // Include aliases reserved by older documents without a canonical Link key.
+        // A previous successful row may have released that exact textual reservation.
+        let other_claims = live.iter().filter_map(|(key, owner)| (*owner != params.id).then_some(key));
+        for key in params.unique_values.iter().chain(other_claims) {
             let live_owner = live.get(key).copied();
             let effective_owner = match self.reservations.get(key) {
                 Some(PreviewReservation::Reserved(owner)) => Some(*owner),

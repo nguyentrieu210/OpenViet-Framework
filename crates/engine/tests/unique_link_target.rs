@@ -88,7 +88,7 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
     // Reproduce a pre-upgrade document with only the textual reservation.
     let c = invoice("C").await.unwrap();
     let raw = c.doc_no.unwrap();
-    store
+    let legacy = store
         .create(CreateDocumentParams {
             tenant_id: tenant,
             app: "qa".into(),
@@ -109,6 +109,47 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
         pay(&c.id.to_string()).await,
         Err(EngineError::Conflict(_))
     ));
+
+    // Compare preview and apply without changing the legacy reservation beforehand.
+    // A rejected row keeps the old number occupied, even for a UUID-based claim.
+    invoice("E").await.unwrap();
+    let candidate = pay("E").await.unwrap();
+    let batch = |target: Uuid, claim: &str| ImportInput {
+        batch_id: Uuid::new_v4(),
+        mapping: None,
+        source_utc_offset: None,
+        rows: vec![
+            json!({"id":legacy.id, "version":legacy.version, "invoice":target}),
+            json!({"id":candidate.id, "version":candidate.version, "invoice":claim}),
+        ],
+    };
+    let blocked = batch(b.id, &c.id.to_string());
+    for apply in [false, true] {
+        let result = service
+            .update_import(&admin, "qa", "Payment", blocked.clone(), apply)
+            .await
+            .unwrap();
+        assert_eq!((result.valid_rows, result.failed_rows), (0, 2));
+        assert!(result.rows.iter().all(|row| row.errors[0].code == "conflict"));
+    }
+
+    // Once a successful row releases the number, a later row may use a different
+    // public alias for the same target. Preview must not retain a phantom claim.
+    let free = invoice("F").await.unwrap();
+    let released = batch(free.id, "C");
+    for apply in [false, true] {
+        let result = service
+            .update_import(&admin, "qa", "Payment", released.clone(), apply)
+            .await
+            .unwrap();
+        assert_eq!((result.valid_rows, result.failed_rows), (2, 0));
+        assert_eq!(result.applied_rows, if apply { 2 } else { 0 });
+    }
+    assert!(matches!(
+        pay(&c.id.to_string()).await,
+        Err(EngineError::Conflict(_))
+    ));
+
     let d = invoice("D").await.unwrap();
     let ambiguous = d.doc_no.unwrap();
     invoice(&ambiguous).await.unwrap();

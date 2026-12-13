@@ -42,6 +42,16 @@ pub(super) fn changed() -> EngineError {
     EngineError::Conflict("unique Link target changed during write".into())
 }
 
-pub(super) fn duplicate(field: &str) -> EngineError {
-    EngineError::Conflict(format!("duplicate Link for unique field '{field}'"))
+pub(super) fn check_owners(
+    aliases: super::UpdateUniqueReservations,
+    owner: Option<Uuid>,
+) -> Result<()> {
+    for ((field, _), existing) in aliases {
+        if Some(existing) != owner {
+            return Err(EngineError::Conflict(format!(
+                "duplicate Link for unique field '{field}'"
+            )));
+        }
+    }
+    Ok(())
 }

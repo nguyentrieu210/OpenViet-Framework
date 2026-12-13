@@ -84,7 +84,16 @@ fn check_link_reservations(
     state: &MemoryState, tenant: Uuid, app: &str, doctype: &str,
     owner: Option<Uuid>, values: &[(String, String)],
 ) -> Result<()> {
-    use super::unique_links::{bindings, changed, duplicate};
+    let aliases = link_reservations(state, tenant, app, doctype, values)?;
+    super::unique_links::check_owners(aliases, owner)
+}
+
+fn link_reservations(
+    state: &MemoryState, tenant: Uuid, app: &str, doctype: &str,
+    values: &[(String, String)],
+) -> Result<UpdateUniqueReservations> {
+    use super::unique_links::{bindings, changed};
+    let mut reservations = UpdateUniqueReservations::new();
     for binding in bindings(values) {
         let (field, raw, id) = binding?;
         let target = state.docs.get(&(tenant, id)).ok_or_else(changed)?;
@@ -99,12 +108,12 @@ fn check_link_reservations(
             .map(|((_, _, _, _, value), _)| value.clone()));
         for alias in aliases {
             let key = (tenant, app.to_owned(), doctype.to_owned(), field.to_owned(), alias);
-            if state.uniques.get(&key).is_some_and(|existing| Some(*existing) != owner) {
-                return Err(duplicate(field));
+            if let Some(existing) = state.uniques.get(&key) {
+                reservations.insert((key.3, key.4), *existing);
             }
         }
     }
-    Ok(())
+    Ok(reservations)
 }
 
 fn memory_insert_notification(
@@ -1294,6 +1303,9 @@ impl DocumentStore for MemoryDocumentStore {
                 reservations.insert((field.clone(), value.clone()), *owner);
             }
         }
+        reservations.extend(link_reservations(
+            &state, params.tenant_id, &params.app, &params.doctype, &params.unique_values,
+        )?);
         Ok(reservations)
     }
 

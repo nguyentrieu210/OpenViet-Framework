@@ -52,32 +52,46 @@ async fn check_link_reservations(
     tx: &mut Transaction<'_, Postgres>, tenant: Uuid, app: &str, doctype: &str,
     owner: Option<Uuid>, values: &[(String, String)],
 ) -> Result<()> {
-    use super::unique_links::{bindings, changed, duplicate};
+    let aliases = link_reservations(tx, tenant, app, doctype, values, true).await?;
+    super::unique_links::check_owners(aliases, owner)
+}
+
+async fn link_reservations(
+    tx: &mut Transaction<'_, Postgres>, tenant: Uuid, app: &str, doctype: &str,
+    values: &[(String, String)], lock_target: bool,
+) -> Result<UpdateUniqueReservations> {
+    use super::unique_links::{bindings, changed};
+    let mut reservations = UpdateUniqueReservations::new();
     for binding in bindings(values) {
         let (field, raw, id) = binding?;
-        // Hold the target stable until the canonical reservation is committed.
-        let (target_app, target_dt, number): (String, String, Option<String>) = sqlx::query_as(
+        // Only writes hold the target stable. Preview uses its read-only snapshot.
+        let target_sql = if lock_target {
             "SELECT app, doctype, doc_no FROM ovf.document WHERE tenant_id=$1 AND id=$2
-             AND deleted_at IS NULL AND status <> 'cancelled' FOR SHARE",
-        ).bind(tenant).bind(id).fetch_optional(&mut **tx).await?.ok_or_else(changed)?;
+             AND deleted_at IS NULL AND status <> 'cancelled' FOR SHARE"
+        } else {
+            "SELECT app, doctype, doc_no FROM ovf.live_document WHERE tenant_id=$1 AND id=$2
+             AND status <> 'cancelled'"
+        };
+        let (target_app, target_dt, number): (String, String, Option<String>) =
+            sqlx::query_as(target_sql).bind(tenant).bind(id)
+                .fetch_optional(&mut **tx).await?.ok_or_else(changed)?;
         if resolve_unique_link(tx, tenant, &target_app, &target_dt, raw).await? != Some(id) {
             return Err(changed());
         }
         // Include text-only reservations made by older releases, without rewriting documents.
-        let taken: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM ovf.document_unique u
+        let held: Vec<(String, Uuid)> = sqlx::query_as(
+            "SELECT u.field_value, u.document_id FROM ovf.document_unique u
              WHERE u.tenant_id=$1 AND u.app=$2 AND u.doctype=$3 AND u.field_name=$4
-             AND u.document_id IS DISTINCT FROM $5::uuid
-             AND (u.field_value=$6::uuid::text OR u.field_value=$7 OR u.field_value IN (
+             AND (u.field_value=$5::uuid::text OR u.field_value=$6 OR u.field_value IN (
                  SELECT field_value FROM ovf.document_unique
-                 WHERE tenant_id=$1 AND document_id=$6 AND field_name NOT LIKE '@%')))",
-        ).bind(tenant).bind(app).bind(doctype).bind(field).bind(owner).bind(id).bind(number)
-            .fetch_one(&mut **tx).await?;
-        if taken {
-            return Err(duplicate(field));
+                 WHERE tenant_id=$1 AND document_id=$5 AND field_name NOT LIKE '@%'))",
+        ).bind(tenant).bind(app).bind(doctype).bind(field).bind(id).bind(number)
+            .fetch_all(&mut **tx).await?;
+        for (alias, existing) in held {
+            reservations.insert((field.to_owned(), alias), existing);
         }
     }
-    Ok(())
+    Ok(reservations)
 }
 
 async fn pg_insert_notification(
@@ -1371,11 +1385,14 @@ impl DocumentStore for PgDocumentStore {
         .bind(values)
         .fetch_all(&mut *tx)
         .await?;
+        let mut reservations = link_reservations(
+            &mut tx, params.tenant_id, &params.app, &params.doctype, &params.unique_values, false,
+        ).await?;
         tx.commit().await?;
-        Ok(rows
+        reservations.extend(rows
             .into_iter()
-            .map(|(field, value, owner)| ((field, value), owner))
-            .collect())
+            .map(|(field, value, owner)| ((field, value), owner)));
+        Ok(reservations)
     }
 
     async fn delete_draft(&self, request: super::DeleteDraft<'_>) -> Result<()> {
