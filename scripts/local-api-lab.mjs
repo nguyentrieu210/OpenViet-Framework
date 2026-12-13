@@ -25,7 +25,7 @@ export async function lab(secret=randomUUID()+randomUUID()) {
   const app=(...args)=>JSON.parse(cmd('app',...args));
   const token=(name,role,org=tenant)=>cmd('mint-token',org,name,role,'1800');
   const processes=new Set();
-  async function start(modules,ready=true){
+  async function start(modules,ready=true,standbyPort){
     const socket=createServer();
     socket.listen(0,'127.0.0.1');
     await once(socket,'listening');
@@ -33,7 +33,8 @@ export async function lab(secret=randomUUID()+randomUUID()) {
     await new Promise(resolve=>socket.close(resolve));
     const origin='http://'+bind;
     const url=new URL(db);
-    if(!ready) url.searchParams.set("options","-c default_transaction_read_only=on");
+    if(standbyPort) url.port=String(standbyPort);
+    else if(!ready) url.searchParams.set("options","-c default_transaction_read_only=on");
     const api=spawn(server,[],{cwd:root,env:{...env,DATABASE_URL:url.href,OVF_MODULES_DIR:modules,OVF_BIND_ADDR:bind},
       stdio:['ignore','ignore','inherit'],windowsHide:true});
     const stopped=once(api,'exit');
