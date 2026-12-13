@@ -6,7 +6,15 @@ OpenViet separates the public entry screens from the Workbench. Login uses an OI
 
 The Milion development launcher mounts `openVietLogin` from `apps/web/openviet-login.mjs` before the Vite SPA fallback. The host injects `<meta name="openviet-login" content="inline">` only when that adapter is mounted. A static build by itself continues to use the provider redirect. Configure the trusted Framework origin, provider issuer, public client ID, and scopes on the server. The registered callback must be the Framework origin plus `/auth/callback`. Keep HTTPS validation enabled for the issuer even when using a loopback tunnel.
 
-The form uses the [Rauthy 0.38.0 session and authorization API](https://github.com/sebadob/rauthy/blob/v0.38.0/src/api/src/oidc.rs) with authorization code and S256 PKCE. The local host processes the password transiently. Disable request and response body logging on these routes. The adapter keeps provider cookies out of the browser and keeps pending OTP state in a single process for up to two minutes. The browser verifies state, exchanges the code, then requests the Framework principal. Password and OTP flows are supported. Security-key-only challenges, mandatory profile updates and new consent requirements stop sign-in without granting access. Registration and recovery retain the configured provider links.
+The form uses the [Rauthy 0.38.0 session and authorization API](https://github.com/sebadob/rauthy/blob/v0.38.0/src/api/src/oidc.rs) with authorization code and S256 PKCE. The local host processes the password transiently. Disable request and response body logging on these routes. The adapter keeps provider cookies out of the browser and keeps pending OTP state in a single process for up to two minutes. The browser verifies state, exchanges the code, then requests the Framework principal. Password and OTP flows are supported. Security-key-only challenges, mandatory profile updates and new consent requirements stop sign-in without granting access. In inline mode, registration and recovery use the [identity API](https://github.com/sebadob/rauthy/blob/v0.38.0/src/api/src/users.rs) from the same host.
+
+### Registration and password recovery in Framework
+
+- Serve the SPA at `/signup`, `/forgot-password` and `/verify-email`. Mount the same-origin adapter for `/__ovf/id/` before the SPA fallback. Leave both account actions disabled until the corresponding identity service and email delivery have been tested for that environment.
+- Keep email confirmation enabled. The signup form sends names, email and proof of work. A user sets their first password after following the email link. Registration does not grant organization membership.
+- Configure the email template or delivery gateway to point both initial password and recovery links to `https://<framework-host>/verify-email#user=<user_id>&token=<reset_id>`. Preserve the fragment and disable click tracking on those links. Use the correct host for the issuer in each environment. The SPA removes the fragment and waits for a user action before exchanging the link. Do not log the upstream reset URL or any request bodies.
+- Pass `accounts: { registration: true, recovery: true }` to `openVietLogin` to enable both features, or enable them individually. The Milion dev launcher reads `OVF_REGISTRATION_READY=true` and `OVF_RECOVERY_READY=true` at startup. These flags only control the adapter. They do not provision mail or change provider settings.
+- The adapter keeps the provider binding cookie and password CSRF token for up to ten minutes in one process. Use a single instance or route both requests to the same process. A completed reset invalidates the handle. A provider requirement for an additional security key stops the flow. Validate the email round trip, expiration, reuse and subsequent sign-in with an authorized test account before rollout.
 
 The worker uses the [unmodified spow 0.7.0 browser bindings](https://github.com/sebadob/spow/tree/v0.7.0/prebuilt/browser/wasm) and WebAssembly with the license in `packages/workbench/src/identity/spow/LICENSE`.
 
@@ -123,7 +131,7 @@ Before enabling a real site, check:
 - Login returns through the registered callback and the API accepts the access token's issuer, audience, RS256 signature, tenant and role claims.
 - A new unassigned account reaches organization setup, can create a fresh tenant or accept an addressed invitation, and cannot select another tenant or call its data APIs.
 - Assigned viewer and editor users retain their existing server-enforced permission boundaries.
-- Registration and recovery email arrive through the configured provider; verification links complete at the provider.
+- Registration and recovery email arrive through the configured provider; verification links open Framework in inline mode and the provider in redirect mode.
 - Logout clears the local session and the optional provider logout returns to an allowed destination.
 - Google sign-in appears only when configured at the provider.
 

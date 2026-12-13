@@ -85,3 +85,22 @@
 .ovf-inline-login .ovf-password-eye svg { position: static; transform: none; font-size: 17px; }
 .ovf-inline-login .ovf-login-error { color: #b42318; font-size: 13px; line-height: 19px; margin: 12px 0 0; }
 [data-theme=dark] .ovf-inline-login .ovf-login-error { color: #ffada6; }
+
+.ovf-account-flow > p, .ovf-account-status {
+  overflow-wrap: anywhere; margin: 10px 0 0; font-size: 14px; line-height: 1.5; color: var(--muted);
+}
+.ovf-account-flow .ovf-entry-auth-form { margin-top: 20px; }
+.ovf-account-flow .ovf-name-pair {
+  display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 12px; margin-bottom: 14px;
+}
+.ovf-sign-in .ovf-account-flow .ovf-email-input input { min-width: 0; padding-right: 10px; }
+.ovf-sign-in .ovf-inline-login .ovf-email-input input[autocomplete$="password"] { padding-right: 42px; }
+.ovf-account-status { border-left: 3px solid var(--accent); padding: 9px 12px; background: var(--soft); color: var(--ink); font-size: 13px; }
+.ovf-account-flow > .ovf-entry-text-link {
+  display: block; margin: 16px auto 0; padding: 4px; background: transparent; color: var(--accent); border: 0; cursor: pointer;
+}
+.ovf-account-flow > .ovf-entry-text-link:hover { text-decoration: underline; }
+.ovf-account-flow > .ovf-entry-button { width: 100%; margin-top: 16px; }
+@media (max-width: 375px) {
+  .ovf-account-flow .ovf-name-pair { grid-template-columns: 1fr; }
+}

@@ -1,3 +1,4 @@
+import { InlineAccount } from './identity/InlineAccount';
 import { InlineLogin } from './identity/InlineLogin';
 import { AppearanceProvider, StoreDialog, useAppearance } from './components/Appearance';
 import { productById } from './components/StoreProducts';
@@ -175,6 +176,14 @@ function AuthPage({ pathname, search }: { pathname: string; search: string }) {
     if (history.state?.storeDialog) history.back();
     else navigate('/', { replace: true });
   };
+  if (inline && pathname !== '/login') {
+    return <StoreDialog key={pathname} label="ovf-auth-title" theme={appearance?.theme} onDismiss={dismiss} className="ovf-sign-in">
+      <section className="ovf-entry-auth-card">
+        <div className="ovf-dialog-brand"><ProductMark /><BrandName name="OpenViệt" /></div>
+        <InlineAccount key={search} path={pathname} returnTo={returnTo} />
+      </section>
+    </StoreDialog>;
+  }
   let title = 'Đăng nhập';
   let subtitle = product ? 'Đăng nhập để mở ' + product.title + '.' : 'Dùng tài khoản OpenViệt ID để truy cập ứng dụng của bạn.';
   if (pathname === '/signup') {

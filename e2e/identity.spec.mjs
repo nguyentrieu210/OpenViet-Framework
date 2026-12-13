@@ -1546,9 +1546,9 @@ test("public store fits autoplay and remembers manual pause independently of sys
   await expect.poll(animatedSlots).toBe(4);
 });
 
-test("inline OpenViet ID stays in Framework on errors, OTP, reload and logout", async ({page}) => {
-  const { state } = await installIdentityFixture(page);
-  await page.route(/^https?:\/\/[^/]+\/(?:login|account)(?:\?.*)?$/, async route => {
+async function installInlineFixture(page, options) {
+  const { state } = await installIdentityFixture(page, options);
+  await page.route(/^https?:\/\/[^/]+\/(?:login|account|signup|forgot-password|verify-email)(?:\?.*)?$/, async route => {
     if (!route.request().isNavigationRequest()) return route.fallback();
     const response = await route.fetch();
     const html = (await response.text()).replace("<head>", '<head><meta name="openviet-login" content="inline">');
@@ -1565,6 +1565,11 @@ test("inline OpenViet ID stays in Framework on errors, OTP, reload and logout", 
     };
   });
   await page.route("**/__ovf/id/challenge", route => route.fulfill({json:{challenge:"fixture"}}));
+  return state;
+}
+
+test("inline OpenViet ID stays in Framework on errors, OTP, reload and logout", async ({page}) => {
+  const state = await installInlineFixture(page);
   let request, attempts = 0;
   await page.route("**/__ovf/id/login", route => {
     request = route.request().postDataJSON();
@@ -1606,3 +1611,91 @@ test("inline OpenViet ID stays in Framework on errors, OTP, reload and logout", 
   await expect(password).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem("ovf:session:token"))).toBeNull();
 });
+
+
+test("inline OpenViet ID registration, recovery and password entry stay in Framework", async ({page}) => {
+  await installInlineFixture(page);
+  await page.setViewportSize({width:390,height:844});
+  await page.route("**/__ovf/id/account-status", route => route.fulfill({json:{registration:true,recovery:true}}));
+  const actions = [];
+  for (const action of ["register","recover","verify-link","set-password"]) {
+    await page.route("**/__ovf/id/" + action, route => {
+      actions.push([action,route.request().postDataJSON()]);
+      const json = action === "verify-link" ? {ticket:"private-ticket",policy:{length_min:8,length_max:64,include_digits:1}}
+        : action === "set-password" ? {updated:true} : {accepted:true};
+      return route.fulfill({json});
+    });
+  }
+  const email = "demo@example.test";
+  await page.goto("/login?next=%2Faccount");
+  await page.getByText("Tạo tài khoản mới",{exact:true}).click();
+  const flow = page.locator(".ovf-account-flow");
+  await flow.getByLabel("Họ và tên đệm").fill("Nguyễn Văn");
+  await flow.locator("[name=given]").fill("An");
+  await flow.locator("[name=email]").fill(email);
+  await flow.locator("button[type=submit]").click();
+  await expect(flow.locator("h1")).toHaveText("Kiểm tra email");
+  expect(actions[0]).toEqual(["register",{email,givenName:"An",familyName:"Nguyễn Văn",pow:"fixture-proof"}]);
+  await flow.getByText("Quay lại đăng nhập").click();
+  await expect(page).toHaveURL(/login[?]next=%2Faccount/);
+  await page.getByText("Quên mật khẩu?",{exact:true}).click();
+  await flow.locator("[name=email]").fill(email);
+  await flow.locator("button[type=submit]").click();
+  await expect(flow.getByRole("status")).toContainText("Nếu tài khoản tồn tại");
+  expect(actions[1]).toEqual(["recover",{email,pow:"fixture-proof"}]);
+
+  const token = "A".repeat(64);
+  await page.goto("/verify-email#user=member123&token=" + token);
+  await expect(flow.locator("h1")).toHaveText("Xác nhận email");
+  await expect(page).toHaveURL(/verify-email$/);
+  await flow.locator("button[type=submit]").click();
+  await expect(flow.locator("h1")).toHaveText("Đặt mật khẩu");
+  expect(actions[2]).toEqual(["verify-link",{user:"member123",token}]);
+  await expect(flow.locator("#ovf-password-policy")).toContainText("1 chữ số");
+  const password = "Fixture-only-42";
+  await flow.locator("[name=new-password]").fill(password);
+  await flow.locator("[name=repeat-password]").fill("different");
+  await flow.locator("button[type=submit]").click();
+  await expect(flow.getByRole("alert")).toContainText("chưa khớp");
+  expect(actions).toHaveLength(3);
+  await flow.locator("[name=repeat-password]").fill(password);
+  await flow.locator("button[type=submit]").click();
+  await expect(flow.locator("h1")).toHaveText("Đã đặt mật khẩu");
+  expect(actions[3]).toEqual(["set-password",{ticket:"private-ticket",password}]);
+  const stored = await page.evaluate(() => JSON.stringify([localStorage,sessionStorage]));
+  for (const value of [token,password,"private-ticket"]) expect(stored).not.toContain(value);
+  await flow.getByText("Đăng nhập",{exact:true}).click();
+  await expect(page.locator(".ovf-inline-login [name=password]")).toBeVisible();
+  expect(page.context().pages()).toHaveLength(1);
+});
+
+test("inline OpenViet ID unavailable mail and expired links offer local alternatives", async ({page}) => {
+  await installInlineFixture(page);
+  await page.route("**/__ovf/id/account-status", route => route.fulfill({json:{registration:false,recovery:false}}));
+  await page.route("**/__ovf/id/verify-link", route => route.fulfill({status:400,json:{error:"link"}}));
+  const flow = page.locator(".ovf-account-flow");
+  await page.goto("/signup");
+  await expect(flow.getByRole("status")).toContainText("chưa mở đăng ký");
+  await expect(flow.locator("button[type=submit]")).toBeDisabled();
+  await page.goto("/verify-email#user=test&token=" + "B".repeat(64));
+  await flow.locator("button[type=submit]").click();
+  await expect(flow.locator("h1")).toHaveText("Cần liên kết mới");
+  await flow.getByText("Yêu cầu liên kết mới").click();
+  await expect(flow.getByRole("status")).toContainText("chưa được bật");
+  await expect(flow.locator("button[type=submit]")).toBeDisabled();
+  await expect(flow.locator("a[href^=http]")).toHaveCount(0);
+});
+
+for (const [path, label] of [["login","Đăng nhập bằng Google"],["signup","Đăng ký bằng Google"]]) {
+  test("inline OpenViet ID Google " + path + " preserves the requested destination and PKCE", async ({page}) => {
+    const state = await installInlineFixture(page, {googleProvider:"google-upstream-id"});
+    await page.route("**/__ovf/id/account-status", route => route.fulfill({json:{registration:false,recovery:false}}));
+    await page.goto("/" + path + "?next=%2Faccount");
+    await page.getByRole("button",{name:label,exact:true}).click();
+    await expect(page).toHaveURL(BASE_URL + "/account");
+    expect(state.authorizations).toHaveLength(1);
+    expect(state.authorizations[0].idp_hint).toBe("google-upstream-id");
+    expect(state.authorizations[0].code_challenge_method).toBe("S256");
+    expect(new URL(state.authorizations[0].redirect_uri).pathname).toBe("/auth/callback");
+  });
+}

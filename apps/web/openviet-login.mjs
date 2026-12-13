@@ -1,23 +1,26 @@
+import { accountActions } from './openviet-accounts.mjs';
 import { request } from 'node:https';
 import { randomBytes } from 'node:crypto';
 
 // Same-origin adapter for a trusted first-party Framework host. Neither the
 // upstream address nor the OAuth client/redirect is supplied by the browser.
-export function openVietLogin({ origin, issuer, connectHost, clientId, scopes }) {
+export function openVietLogin({ origin, issuer, connectHost, clientId, scopes, accounts }) {
+  const handleAccount = accountActions(accounts);
   const id = new URL(issuer);
   if (id.protocol !== 'https:' || new URL(origin).protocol !== 'https:') throw Error('HTTPS required');
+  const basePath = id.pathname.replace(/\/+$/, '');
   const redirect = origin + '/auth/callback';
   const pending = new Map();
   const prefix = '/__ovf/id/';
-  function upstream(agent, path, data, session, form = false) {
-    const body = form ? new URLSearchParams(data).toString() : JSON.stringify(data);
+  function upstream(agent, path, data, session, form = false, method = 'POST') {
+    const body = method === 'GET' ? '' : form ? new URLSearchParams(data).toString() : JSON.stringify(data);
     return new Promise((resolve, reject) => {
       const req = request({
         hostname: connectHost || id.hostname, port: id.port || 443, servername: id.hostname,
-        method: 'POST', path: id.pathname + path, signal: AbortSignal.timeout(14000),
-        headers: { host: id.host, 'user-agent': agent, 'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json',
+        method, path: basePath + path, signal: AbortSignal.timeout(14000),
+        headers: { host: id.host, accept: 'application/json', 'user-agent': agent, 'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json',
           'content-length': Buffer.byteLength(body),
-          ...(session ? { cookie: session.cookie, 'x-csrf-token': session.csrf } : {}) },
+          ...(session ? { cookie: session.cookie, [method === 'PUT' ? 'x-pwd-csrf-token' : 'x-csrf-token']: session.csrf } : {}) },
       }, res => {
         let text = '';
         res.setEncoding('utf8');
@@ -79,7 +82,7 @@ export function openVietLogin({ origin, issuer, connectHost, clientId, scopes })
         const result = await post('/users/otp_finish', {code:entry.code, otp_code:input.otp}, entry.session);
         return result.status === 202 ? finish(result.json?.loc) : fail(401,'otp');
       }
-      if (action !== 'login') return fail(404);
+      if (action !== 'login') return await handleAccount(action, input, post, reply, fail);
       const {email,password,pow,state,challenge} = input;
       if (![email,password,pow,state,challenge].every(v => typeof v === 'string' && v.length > 0) ||
           email.length > 254 || password.length > 1024 || pow.length > 128 ||

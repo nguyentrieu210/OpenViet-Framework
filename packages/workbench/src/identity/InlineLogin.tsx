@@ -1,48 +1,22 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { IconArrowRight, IconEmail, IconEye, IconEyeInvisible, IconLock } from '@arco-design/web-react/icon';
+import { IconArrowRight, IconEmail, IconEye, IconEyeInvisible, IconGoogle, IconLock } from '@arco-design/web-react/icon';
 import { prepareInlineLogin, completeInlineLogin, clearOidcTransaction } from '../oidc';
 import { useIdentity } from './IdentityContext';
-
-const errors: Record<string, string> = {
-  invalid: 'Email hoặc mật khẩu chưa đúng. Vui lòng thử lại.',
-  otp: 'Mã không hợp lệ hoặc đã hết hạn. Hãy đăng nhập lại.',
-  retry: 'Vui lòng đợi một lúc trước khi đăng nhập lại.',
-  mfa: 'Tài khoản yêu cầu khóa bảo mật chưa được hỗ trợ tại đây. Hãy liên hệ quản trị viên.',
-  account: 'Tài khoản cần cập nhật thông tin hoặc xác nhận điều khoản trước khi đăng nhập.',
-  unavailable: 'Chưa kết nối được với OpenViệt ID. Vui lòng thử lại.',
-};
+import { proof, send } from './accountApi';
 
 type Challenge = {ticket: string; kind: string};
-async function send(action: string, payload: object, signal: AbortSignal) {
-  const response = await fetch('/__ovf/id/' + action, {
-    method:'POST', redirect:'error', cache:'no-store', credentials:'omit', signal,
-    headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(errors[data.error] || errors.unavailable);
-  return data;
-}
 
-function proof(challenge: string, signal: AbortSignal): Promise<string> {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./proof.worker.js', import.meta.url), {type:'module'});
-    const finish = (answer?: string) => {
-      signal.removeEventListener('abort', cancel);
-      worker.terminate();
-      if (answer) resolve(answer);
-      else reject(new Error(errors.unavailable));
-    };
-    const cancel = () => finish();
-    worker.onmessage = event => finish(event.data);
-    worker.onerror = cancel;
-    signal.addEventListener('abort', cancel, {once:true});
-    worker.postMessage(challenge);
-  });
+export function GoogleEntry({returnTo, signup, disabled}: {returnTo:string; signup?:boolean; disabled:boolean}) {
+  const identity = useIdentity();
+  if (!identity.config?.oidc_pkce_enabled || !identity.config.google_provider_id?.trim()) return null;
+  return <button type="button" className="ovf-entry-button is-secondary" disabled={disabled || identity.busy}
+    onClick={() => void identity.signIn({returnTo, provider:'google'})}>
+    <IconGoogle aria-hidden="true" />{signup ? 'Đăng ký bằng Google' : 'Đăng nhập bằng Google'}
+  </button>;
 }
 
 export function InlineLogin({returnTo}: {returnTo:string}) {
-  const { config, acceptLogin, clearError } = useIdentity();
+  const { config, acceptLogin, clearError, busy:redirecting } = useIdentity();
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -54,7 +28,7 @@ export function InlineLogin({returnTo}: {returnTo:string}) {
   }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!config || active.current) return;
+    if (!config || active.current || redirecting) return;
     const form = event.currentTarget;
     const controller = new AbortController();
     active.current = controller;
@@ -79,7 +53,7 @@ export function InlineLogin({returnTo}: {returnTo:string}) {
         if (result.ticket) { setSecond({ticket:result.ticket,kind:result.kind}); return; }
       }
       signal.throwIfAborted();
-      if (!result.query) throw new Error(errors.unavailable);
+      if (!result.query) throw new Error('Chưa kết nối được với OpenViệt ID. Vui lòng thử lại.');
       const session = await completeInlineLogin(config, result.query);
       if (!signal.aborted) await acceptLogin(session, signal);
     } catch (reason) {
@@ -87,7 +61,7 @@ export function InlineLogin({returnTo}: {returnTo:string}) {
       setSecond(undefined);
       setVisible(false);
       setError(signal.aborted ? 'Đăng nhập quá thời gian. Vui lòng thử lại.'
-        : reason instanceof Error && !(reason instanceof TypeError) ? reason.message : errors.unavailable);
+        : reason instanceof Error && !(reason instanceof TypeError) ? reason.message : 'Chưa kết nối được với OpenViệt ID. Vui lòng thử lại.');
     } finally {
       window.clearTimeout(timeout);
       active.current = null;
@@ -116,9 +90,10 @@ export function InlineLogin({returnTo}: {returnTo:string}) {
       </div>
     </>}
     {error && <p className="ovf-login-error" role="alert">{error}</p>}
-    <button type="submit" className="ovf-entry-button" disabled={busy}>
+    <button type="submit" className="ovf-entry-button" disabled={busy || redirecting}>
       {busy ? 'Đang xác thực…' : second ? 'Xác nhận' : 'Đăng nhập'}<IconArrowRight aria-hidden="true" />
     </button>
+    {!second && <GoogleEntry returnTo={returnTo} disabled={busy} />}
     {second && <button type="button" className="ovf-entry-button is-secondary" disabled={busy}
       onClick={() => {clearOidcTransaction();setSecond(undefined);}}>Quay lại</button>}
   </form>;
