@@ -1,4 +1,3 @@
-use super::permissions::mask_write_response;
 use super::DocumentService;
 use crate::auth::Principal;
 use crate::error::{EngineError, Result};
@@ -105,10 +104,6 @@ impl DocumentService {
         });
         // Store verifies the source under its transaction lock, then appends provenance to
         // the new draft's immutable create audit entry and outbox in the same transaction.
-        let mut record = self.store.create(params).await?;
-        self.emit_event(&record, "document.created", actor.user_id())
-            .await;
-        mask_write_response(actor, &rules, &mut record);
-        Ok(record)
+        self.persist_create(actor, params, &rules).await
     }
 }

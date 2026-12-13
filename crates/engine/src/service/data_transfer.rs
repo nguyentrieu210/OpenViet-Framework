@@ -1,6 +1,6 @@
 //! Create and update imports use the ordinary document authorization and validation paths.
 //! Rows commit independently. Create uses batch and row as its retry key. Update checks the exported document version.
-use super::documents::{extract_unique_values, DocumentPatch};
+use super::documents::DocumentPatch;
 use super::permissions::{
     data_action_rules, enforce_action_and_field_write_rules, mask_value_fields,
 };
@@ -541,7 +541,7 @@ impl DocumentService {
                         &[DataAction::Import],
                     )
                     .await?;
-                let uniques = extract_unique_values(&registered.metadata, &params.data);
+                let uniques = params.unique_values.clone();
                 for pair in &uniques {
                     if unique_rows.contains(pair) {
                         return Err(EngineError::Conflict(format!(
@@ -550,7 +550,6 @@ impl DocumentService {
                         )));
                     }
                 }
-                let existing = self.store.preflight_create(&params).await?;
                 let mut visible_data = params.data.clone();
                 // Create-only actors receive row outcomes but no document payload.
                 match super::permissions::hidden_fields_for_actor(actor, &rules) {
@@ -558,18 +557,17 @@ impl DocumentService {
                     Err(_) => visible_data = Value::Object(Map::new()),
                 }
                 let stored = if apply {
-                    match existing {
-                        Some(record) => Some(record),
-                        None => {
-                            let record = self.store.create(params).await?;
-                            self.emit_event(&record, "document.created", actor.user_id())
-                                .await;
-                            Some(record)
-                        }
+                    let outcome = self.store.create_with_outcome(params).await?;
+                    if let crate::store::CreateOutcome::Created(record) = &outcome {
+                        self.emit_event(record, "document.created", actor.user_id()).await;
                     }
+                    Some(outcome.into_record())
                 } else {
-                    existing
+                    self.store.preflight_create(&params).await?
                 };
+                if let Some(record) = &stored {
+                    actor.check_record_scopes(app, doctype, &record.data)?;
+                }
                 Ok((visible_data, stored, uniques))
             }
             .await;

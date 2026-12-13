@@ -25,6 +25,18 @@ Each stored document carries:
 - **Cancel**: Allowed only when `DocType.is_submittable == true`, `status == submitted`, and `expected_version == current_version`. Transitions to `cancelled`, releases unique field reservations so cancelled records do not permanently block business identifiers, stamps `cancelled_at`, and increments `version`.
 - **Atomicity**: Every mutation commits the document change, unique index updates, sequence allocation, an immutable audit entry `(tenant_id, document_id, version, actor_id, action, data_snapshot)`, and an outbox event `(tenant_id, document_id, event_type, version, payload)` in a single transaction.
 
+### Unique Link identity
+
+For a top-level static Link with `unique: true`, a document number, UUID or public unique value pointing to the same live target must contend for one reservation within the tenant, source app, DocType and field. An ambiguous alias fails with a conflict. The submitted representation stays in the document for display and export. Internal reservations are never lookup aliases.
+
+Writes recheck the target and reserve its identity in the same transaction as the document. A conflicting text-only reservation from an older version also blocks a write if its alias still resolves to the target. Operators should reconcile pre-existing duplicates and obsolete aliases before upgrading all writers. The engine does not merge historical records automatically. Composite keys retain their existing value-based semantics.
+
+### Create retries
+
+The normalized request, actor and copy/amend provenance must match the immutable version-one creation audit. Missing or incompatible creation evidence fails closed. Editing or restoring a draft retains the original key and does not change what it identifies. The response to an authorized retry identifies the same document. A later revision is subject to current read permissions before its fields can be returned. Deleted drafts remain unavailable for replay until restored.
+
+Only the writer that inserted a document publishes the live creation event. A repeated request, including a concurrent retry or replayed import row, contributes no extra creation audit, outbox event or live notification. A checkpoint that contains only replayed rows does not signal a refresh.
+
 ## Querying and HTTP boundary
 
 - `list` returns tenant-scoped documents for `(app, doctype)` with optional `status` filter, deterministic ordering (`updated_at DESC, id DESC`), and bounded pagination (`limit` 1..=100, `offset >= 0`).

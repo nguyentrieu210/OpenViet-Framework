@@ -63,6 +63,50 @@ struct MemoryState {
     backup_snapshots: BTreeMap<(Uuid, Uuid), BackupSnapshotRecord>,
 }
 
+fn resolve_unique_link(
+    state: &MemoryState, tenant: Uuid, app: &str, doctype: &str, raw: &str,
+) -> Result<Option<Uuid>> {
+    let aliases: BTreeSet<_> = state.uniques.iter()
+        .filter(|((tid, a, dt, field, value), _)| {
+            *tid == tenant && a == app && dt == doctype && !field.starts_with('@') && value == raw
+        })
+        .map(|(_, id)| *id)
+        .collect();
+    let matches = state.docs.values().filter(|doc| {
+        doc.tenant_id == tenant && doc.app == app && doc.doctype == doctype
+            && doc.status != DocumentState::Cancelled
+            && (doc.doc_no.as_deref() == Some(raw) || doc.id.to_string() == raw || aliases.contains(&doc.id))
+    });
+    super::unique_links::single_target(matches.map(|doc| doc.id))
+}
+
+fn check_link_reservations(
+    state: &MemoryState, tenant: Uuid, app: &str, doctype: &str,
+    owner: Option<Uuid>, values: &[(String, String)],
+) -> Result<()> {
+    use super::unique_links::{bindings, changed, duplicate};
+    for binding in bindings(values) {
+        let (field, raw, id) = binding?;
+        let target = state.docs.get(&(tenant, id)).ok_or_else(changed)?;
+        if resolve_unique_link(state, tenant, &target.app, &target.doctype, raw)? != Some(id) {
+            return Err(changed());
+        }
+        // Older documents only reserved the text as originally entered.
+        let mut aliases = vec![id.to_string()];
+        aliases.extend(target.doc_no.clone());
+        aliases.extend(state.uniques.iter()
+            .filter(|((tid, _, _, name, _), doc_id)| *tid == tenant && **doc_id == id && !name.starts_with('@'))
+            .map(|((_, _, _, _, value), _)| value.clone()));
+        for alias in aliases {
+            let key = (tenant, app.to_owned(), doctype.to_owned(), field.to_owned(), alias);
+            if state.uniques.get(&key).is_some_and(|existing| Some(*existing) != owner) {
+                return Err(duplicate(field));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn memory_insert_notification(
     state: &mut MemoryState,
     tenant_id: Uuid,
@@ -262,6 +306,7 @@ impl MemoryDocumentStore {
             return Err(EngineError::NotFound);
         }
         params.check_current(&existing)?;
+        check_link_reservations(guard, params.tenant_id, &params.app, &params.doctype, Some(params.id), &params.unique_values)?;
         if source_version.is_some_and(|v| existing.doctype_version != v) {
             return Err(EngineError::Conflict("source schema changed during migration".into()));
         }
@@ -276,6 +321,9 @@ impl MemoryDocumentStore {
             );
             if let Some(&owner) = guard.uniques.get(&ukey) {
                 if owner != params.id {
+                    if field_name.starts_with("@link:") {
+                        return Err(EngineError::Conflict("duplicate unique Link target".into()));
+                    }
                     return Err(EngineError::Conflict(format!(
                         "duplicate value '{field_value}' for unique field '{field_name}'"
                     )));
@@ -355,30 +403,47 @@ impl MemoryDocumentStore {
     }
 
 
-    fn insert_draft(guard: &mut MemoryState, params: CreateDocumentParams) -> Result<DocumentRecord> {
+    fn replay_draft(
+        guard: &MemoryState,
+        params: &CreateDocumentParams,
+    ) -> Result<Option<DocumentRecord>> {
+        let Some(key) = &params.idempotency_key else {
+            return Ok(None);
+        };
+        let Some(&id) = guard.idempotency.get(&(
+            params.tenant_id,
+            params.app.clone(),
+            params.doctype.clone(),
+            key.clone(),
+        )) else {
+            return Ok(None);
+        };
+        let identity = (params.tenant_id, id);
+        let record = guard.docs.get(&identity).ok_or_else(|| {
+            EngineError::Conflict("idempotency key belongs to a deleted draft".into())
+        })?;
+        let creation = guard
+            .audits
+            .get(&identity)
+            .and_then(|entries| entries.iter().find(|e| e.version == 1 && e.action == "create"));
+        params.verify_replay(
+            record,
+            creation.map(|e| e.actor_id.as_str()),
+            creation.map(|e| &e.data_snapshot),
+            creation.and_then(|e| e.comment.as_deref()),
+        )?;
+        Ok(Some(record.clone()))
+    }
+
+    fn insert_draft(guard: &mut MemoryState, params: CreateDocumentParams) -> Result<super::CreateOutcome> {
         check_marketplace_pin(guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
         check_current_document_schema(guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
 
-        if let Some(ref key) = params.idempotency_key {
-            let idem_key = (
-                params.tenant_id,
-                params.app.clone(),
-                params.doctype.clone(),
-                key.clone(),
-            );
-            if let Some(&existing_id) = guard.idempotency.get(&idem_key) {
-                if let Some(existing) = guard.docs.get(&(params.tenant_id, existing_id)) {
-                    if existing.created_by == params.actor_id && existing.data == params.data {
-                        return Ok(existing.clone());
-                    }
-                    return Err(EngineError::Conflict(
-                        "idempotency key already used with different payload or actor".into(),
-                    ));
-                }
-                return Err(EngineError::Conflict("idempotency key belongs to a deleted draft".into()));
-            }
+        if let Some(existing) = Self::replay_draft(guard, &params)? {
+            return Ok(super::CreateOutcome::Replay(existing));
         }
 
+        check_link_reservations(guard, params.tenant_id, &params.app, &params.doctype, None, &params.unique_values)?;
         let source_comment = if let Some(source) = &params.source {
             let record = guard
                 .docs
@@ -406,6 +471,9 @@ impl MemoryDocumentStore {
                 field_value.clone(),
             );
             if guard.uniques.contains_key(&ukey) {
+                if field_name.starts_with("@link:") {
+                    return Err(EngineError::Conflict("duplicate unique Link target".into()));
+                }
                 return Err(EngineError::Conflict(format!(
                     "duplicate value '{field_value}' for unique field '{field_name}'"
                 )));
@@ -519,7 +587,7 @@ impl MemoryDocumentStore {
             last_error: None,
         });
 
-        Ok(record)
+        Ok(super::CreateOutcome::Created(record))
     }
 
 
@@ -1135,24 +1203,10 @@ impl DocumentStore for MemoryDocumentStore {
     ) -> Result<Option<DocumentRecord>> {
         let guard = self.state.read().await;
         check_marketplace_pin(&guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
-        if let Some(key) = &params.idempotency_key {
-            if let Some(id) = guard.idempotency.get(&(
-                params.tenant_id,
-                params.app.clone(),
-                params.doctype.clone(),
-                key.clone(),
-            )) {
-                if let Some(existing) = guard.docs.get(&(params.tenant_id, *id)) {
-                    if existing.created_by == params.actor_id && existing.data == params.data {
-                        return Ok(Some(existing.clone()));
-                    }
-                    return Err(EngineError::Conflict(
-                        "idempotency key already used with different payload or actor".into(),
-                    ));
-                }
-                return Err(EngineError::Conflict("idempotency key belongs to a deleted draft".into()));
-            }
+        if let Some(existing) = Self::replay_draft(&guard, params)? {
+            return Ok(Some(existing));
         }
+        check_link_reservations(&guard, params.tenant_id, &params.app, &params.doctype, None, &params.unique_values)?;
         for (field, value) in &params.unique_values {
             if guard.uniques.contains_key(&(
                 params.tenant_id,
@@ -1170,6 +1224,10 @@ impl DocumentStore for MemoryDocumentStore {
     }
 
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord> {
+        self.create_with_outcome(params).await.map(super::CreateOutcome::into_record)
+    }
+
+    async fn create_with_outcome(&self, params: CreateDocumentParams) -> Result<super::CreateOutcome> {
         let mut guard = self.state.write().await;
         Self::insert_draft(&mut guard, params)
     }
@@ -1183,7 +1241,7 @@ impl DocumentStore for MemoryDocumentStore {
         let mut staged = guard.clone();
         let mut docs = Vec::with_capacity(batch.entries.len());
         for entry in std::mem::take(&mut batch.entries) {
-            docs.push(Self::insert_draft(&mut staged, entry)?);
+            docs.push(Self::insert_draft(&mut staged, entry)?.into_record());
         }
         staged.platform_records.insert(key, crate::platform::PlatformRecord {
             tenant_id: batch.tenant, kind: "document_batch".into(), payload: batch.receipt(&docs),
@@ -1930,6 +1988,13 @@ impl DocumentStore for MemoryDocumentStore {
             .docs
             .values()
             .any(|d| d.tenant_id == tenant_id && d.app == app && d.doctype == doctype))
+    }
+
+    async fn unique_link_target(
+        &self, tenant_id: Uuid, app: &str, doctype: &str, value: &str,
+    ) -> Result<Option<Uuid>> {
+        let guard = self.state.read().await;
+        resolve_unique_link(&guard, tenant_id, app, doctype, value)
     }
 
     async fn link_target_exists(
