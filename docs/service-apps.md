@@ -28,7 +28,7 @@ Tạo ảnh trên Linux amd64. CAD được biên dịch riêng từ [OpenVietCA
     docker build -t openviet-3d:local deploy/service-apps/viewer
     docker image inspect --format '{{.Id}}' openviet-cad:local openviet-3d:local
 
-Cả hai dịch vụ chỉ cung cấp tệp tĩnh. Bảo vệ tên miền riêng bằng proxy xác thực OpenViet ID theo tổ chức trước khi mở cổng. Chúng không nhận token của Framework. Việc dừng dịch vụ không xóa bản sao đã lưu trong trình duyệt. GIS vẫn cần ảnh Web tương thích với API. Bản backend GIS sau PR #248 không cung cấp giao diện đó.
+Cả hai dịch vụ chỉ cung cấp tệp tĩnh. Bảo vệ tên miền riêng bằng proxy xác thực OpenViet ID theo tổ chức trước khi mở cổng. Chúng không nhận token của Framework. Việc dừng dịch vụ không xóa bản sao đã lưu trong trình duyệt. Dùng [GIS Workbench của Framework](gis-workbench.md) để dựng ảnh web cho GIS. Giữ riêng ảnh proxy của GIS Server.
 
 ## Chuẩn bị máy chủ một lần
 

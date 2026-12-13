@@ -3,6 +3,7 @@
 **/node_modules/
 **/dist/
 /apps/web/dist-erp/
+/apps/web/dist-gis/
 .env
 .env.*
 !.env.example

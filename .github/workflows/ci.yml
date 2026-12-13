@@ -118,6 +118,8 @@ jobs:
         run: corepack pnpm build
       - name: ERP frontend profile
         run: corepack pnpm build:erp
+      - name: GIS client and map contracts
+        run: node --test packages/workbench/tests/gis-*.test.mjs
       - name: Validate production Compose stacks and optional Marketplace mounts
         run: node scripts/check-production-compose.mjs
 
@@ -165,6 +167,8 @@ jobs:
           (cd /tmp/pw-runner && npm init -y && npm install @playwright/test@latest)
           /tmp/pw-runner/node_modules/.bin/playwright install --with-deps chromium
           ln -s /tmp/pw-runner/node_modules e2e/node_modules
+      - name: GIS Workbench on Chromium with synthetic GIS endpoints
+        run: corepack pnpm build:gis && node e2e/gis-workbench.mjs
       - name: Run live Workbench E2E suite
         env:
           OVF_ENV: development

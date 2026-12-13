@@ -1,0 +1,185 @@
+.ovg-map {
+  position: relative;
+  container-type: inline-size;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 180px;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle, #d6e1eb);
+  border-radius: 6px;
+  color: var(--text-primary, #173249);
+  background: color-mix(in srgb, var(--surface-page, #f3f7fa) 90%, #7cbab1);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.ovg-map .ovg-map-canvas {
+  display: block;
+  width: 100%;
+  height: calc(100% - 27px);
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  outline-offset: -3px;
+}
+.ovg-map-grid, .ovg-map-cross, .ovg-map-empty, .ovg-map-north { pointer-events: none; }
+.ovg-map-grid line { stroke: color-mix(in srgb, var(--text-muted, #526781) 17%, transparent); stroke-width: 1; }
+.ovg-map-grid text {
+  font: 10px ui-monospace, monospace;
+  fill: var(--text-muted, #526781);
+}
+.ovg-map-feature { cursor: pointer; }
+.ovg-map-feature:hover { filter: drop-shadow(0 1px 3px #09346044); }
+.ovg-map[data-drawing="true"] .ovg-map-canvas { cursor: crosshair; }
+.ovg-map[data-drawing="true"] .ovg-map-feature { pointer-events: none; }
+.ovg-map[data-moving="true"] .ovg-map-canvas { cursor: grabbing; }
+.ovg-map-cross { stroke: var(--text-primary, #173249); stroke-width: 1; opacity: .65; }
+.ovg-map-draft circle { cursor: move; }
+.ovg-map-draft circle:hover { stroke-width: 4; }
+.ovg-map-tools, .ovg-map-editor {
+  position: absolute;
+  display: flex;
+  background: var(--surface-card, #fff);
+  color: var(--text-primary, #173249);
+  box-shadow: 0 2px 8px #1020301c;
+  border: 1px solid var(--border-control, #c3d1df);
+  border-radius: 7px;
+}
+.ovg-map-tools { left: 11px; top: 25px; flex-direction: column; padding: 2px; max-height: calc(100% - 62px); overflow-y: auto; }
+.ovg-map .ovg-map-tools button, .ovg-map .ovg-map-editor button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  border: none;
+  box-shadow: none;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  background: transparent;
+  padding: 0;
+  width: 31px;
+  min-width: 0;
+  height: 31px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ovg-map .ovg-map-tools button { font-size: 20px; }
+.ovg-map .ovg-map-tools button svg {
+  width: 18px; height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+}
+.ovg-map .ovg-map-editor button { padding: 0 9px; width: auto; font-size: 12px; }
+.ovg-map .ovg-map-editor .ovg-map-primary { color: white; background: #165bd3; }
+.ovg-map .ovg-map-editor button:disabled, .ovg-map .ovg-map-tools button:disabled { cursor: default; opacity: .45; }
+.ovg-map .ovg-map-tools button[aria-pressed="true"],
+.ovg-map .ovg-map-tools button:not(:disabled):hover,
+.ovg-map .ovg-map-editor button:not(:disabled):hover {
+  color: var(--brand-accent, #165bd3);
+  background: var(--surface-selected, #e5effc);
+}
+.ovg-map-editor {
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  max-width: calc(100% - 20px);
+  width: max-content;
+  padding: 5px;
+  bottom: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.ovg-map-editor span { padding: 0 6px; color: var(--text-muted, #526781); }
+.ovg-map-editor strong { color: var(--text-primary, #173249); margin-right: 6px; }
+.ovg-map-north {
+  position: absolute; display: grid; justify-items: center; top: 25px; right: 15px;
+  font-size: 11px; font-weight: bold; color: var(--brand-navy, #173249);
+  filter: drop-shadow(0 1px 1px #ffffff8c);
+}
+.ovg-map-north svg { width: 17px; height: 23px; }
+.ovg-map-empty {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  background: var(--surface-card, #fff); border: 1px solid var(--border-subtle, #d6e1eb);
+  color: var(--text-muted, #526781); padding: 6px 10px; border-radius: 5px; text-align: center;
+}
+.ovg-map-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--surface-card, #fff);
+  color: var(--text-muted, #526781);
+  border-top: 1px solid var(--border-subtle, #d6e1eb);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  height: 27px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+.ovg-map-scale {
+  position: relative;
+  text-align: center;
+  color: var(--text-primary, #173249);
+  font-size: 10px;
+  flex: none;
+  padding-bottom: 2px;
+}
+.ovg-map-scale::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; bottom: 0; height: 4px;
+  border: 1.5px solid currentColor; border-top: 0;
+}
+.ovg-map-position { font-family: ui-monospace, monospace; margin-left: auto; }
+.ovg-map-locate {
+  position: absolute;
+  top: 25px;
+  left: 55px;
+  z-index: 2;
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  width: min(250px, calc(100% - 64px));
+  max-height: calc(100% - 60px);
+  overflow: auto;
+  padding: 11px;
+  background: var(--surface-card, #fff);
+  color: var(--text-primary, #173249);
+  box-shadow: 0 2px 8px #1020301c;
+  border: 1px solid var(--border-control, #c3d1df);
+  border-radius: 7px;
+}
+.ovg-map-locate label { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
+.ovg-map .ovg-map-locate input {
+  min-width: 0; width: 62%; margin: 0;
+  border: 1px solid var(--border-control, #c3d1df);
+  background: var(--surface-raised, #f7fafc);
+  color: inherit; border-radius: 4px; padding: 5px;
+  font: 12px ui-monospace, monospace;
+}
+.ovg-map-locate span { color: var(--danger, #bd2424); }
+.ovg-map-locate div { display: flex; flex-wrap: wrap; justify-content: end; gap: 5px; }
+.ovg-map .ovg-map-locate button {
+  width: auto; min-width: 0; border: 0; border-radius: 4px; font: inherit;
+  padding: 6px 9px; color: inherit; cursor: pointer; background: var(--surface-hover, #edf2f7);
+}
+.ovg-map .ovg-map-locate button:last-child { color: white; background: #165bd3; }
+.ovg-map .ovg-map-locate button:disabled { opacity: .5; cursor: default; }
+@container (max-width: 450px) {
+  .ovg-map-status { gap: 6px; font-size: 10px; padding: 0 4px; }
+  .ovg-map-status > span:last-child { display: none; }
+  .ovg-map-status span[role="status"] { position: absolute; right: 6px; top: 4px; }
+  .ovg-map-editor span { font-size: 11px; text-align: center; }
+  .ovg-map .ovg-map-tools button { width: 27px; height: 27px; }
+}
+@media (max-height: 460px) {
+  .ovg-map-tools { top: 6px; max-height: calc(100% - 36px); }
+}

@@ -1,0 +1,152 @@
+import { useState } from 'react';
+import { IconDelete, IconEdit, IconLocation, IconPlus, IconSearch } from '@arco-design/web-react/icon';
+import { GisMap, type GisEditMode } from './GisMap';
+import { editableDraft } from './mapGeometry';
+import { fieldValue, label, useGis } from './projectModel';
+import type { GisFeature, GisField } from './api';
+
+const kinds:Record<string,string> = {Point:'Điểm',LineString:'Đường',Polygon:'Vùng'};
+const display = (value:unknown) => value == null ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+
+export function MapPanel() {
+  const m = useGis();
+  const layers = m.mapLayers.map(layer=>{
+    if (!m.draft || m.layer?.meta.id !== layer.id) return layer;
+    const feature = m.draft.feature;
+    return {...layer,features:m.draft.action==='add' ? [...layer.features,feature]
+      : layer.features.map(f=>f.id===feature.id ? feature : f)};
+  });
+  return <GisMap layers={layers} selected={m.draft && m.layer ? {layerId:m.layer.meta.id,featureId:m.draft.feature.id} : m.selected}
+    editMode={m.drawing} onSelect={target=>m.choose(target)} onCancel={m.cancel} onApply={m.geometry}
+    fitKey={m.revision+':'+m.loading} fitSelectionKey={m.zoom} disabled={m.saving || !!m.draft}/>;
+}
+
+function More() {
+  const m=useGis(), row=m.layer;
+  if (!row) return null;
+  return <>
+    {row.pending && <p role="status">Đang đọc đối tượng…</p>}
+    {row.error && <p role="alert">{row.error}</p>}
+    {(row.next || row.error) && <button className="gis-more" disabled={row.pending || m.busy} onClick={()=>m.more(row)}>
+      {row.error ? 'Thử lại' : 'Tải thêm đối tượng'}</button>}
+  </>;
+}
+
+function Search() {
+  const m=useGis();
+  return <label className="gis-search"><IconSearch/><input type="search" placeholder="Tìm trong dữ liệu đã tải"
+    aria-label="Tìm đối tượng" value={m.filter} onChange={e=>m.search(e.target.value)}/></label>;
+}
+
+export function LayersPanel() {
+  const m=useGis();
+  const layer=m.layer;
+  return <section className="gis-panel">
+    <div className="gis-section"><strong>Lớp bản đồ</strong><span>{m.layers.length}</span></div>
+    {!m.layers.length && <p>{m.loading ? 'Đang tải các lớp…' : m.failure || 'Chưa có lớp dữ liệu.'}</p>}
+    {m.layers.map(row=><div key={row.meta.id} className="gis-layer" data-active={layer===row}>
+      <input type="checkbox" aria-label={'Hiển thị '+row.meta.name} disabled={!row.meta.readable || m.busy}
+        checked={row.visible} onChange={e=>{ if(e.target.checked) m.activate(row.meta.id);
+          else {m.show(row,false); if(layer===row)m.choose(null);} }}/>
+      <input type="color" aria-label={'Màu '+row.meta.name} value={row.color} onChange={e=>m.paint(row.meta.id,e.target.value)}/>
+      <button disabled={m.busy} onClick={()=>m.activate(row.meta.id)} title={row.meta.name}>
+        <strong>{row.meta.name}</strong>
+        <small>{!row.meta.readable ? 'Không thể đọc' : [kinds[row.meta.geometryType] || row.meta.geometryType,
+          row.meta.featureCount, row.meta.editable ? '' : 'Chỉ đọc'].filter(v=>v!==null && v!=='').join(' · ')}</small>
+      </button>
+    </div>)}
+    {layer?.visible && <>
+      <div className="gis-section"><strong>Đối tượng</strong><span>{m.rows.length} / {layer.meta.featureCount ?? layer.features.length}</span></div>
+      <Search/>
+      {!m.rows.length && !layer.pending && !layer.error && <p>{m.filter ? 'Không có kết quả trong trang đã tải.' : 'Lớp chưa có đối tượng.'}</p>}
+      <div className="gis-list">{m.rows.map(f=><button key={f.id} disabled={m.busy}
+        aria-pressed={m.feature?.id===f.id} onClick={()=>m.choose({layerId:layer.meta.id, featureId:f.id},true)}>
+        <IconLocation style={{color:layer.color}}/><span>{label(f)}</span></button>)}</div>
+      <More/>
+    </>}
+  </section>;
+}
+
+export function TablePanel() {
+  const m=useGis(), row=m.layer;
+  const [sort,order]=useState({id:'',asc:true});
+  if (!row?.visible) return <p className="gis-empty">Chọn một lớp đang hiển thị.</p>;
+  const value=(f:GisFeature)=>sort.id ? f.properties[sort.id] : f.id;
+  const data=[...m.rows].sort((a,b)=>display(value(a)).localeCompare(display(value(b)),'vi',{numeric:true})*(sort.asc ? 1:-1));
+  return <div className="gis-panel">
+    <div className="gis-section"><strong>{row.meta.name}</strong><span>{data.length} đối tượng đã tải</span></div>
+    <Search/>
+    <table><thead><tr>{[{id:'',name:'Mã'},...row.meta.fields].map(field=><th key={field.id}>
+      <button onClick={()=>order({id:field.id,asc:sort.id!==field.id || !sort.asc})}>
+        {field.name}{sort.id===field.id && (sort.asc?' ↑':' ↓')}</button></th>)}</tr></thead>
+    <tbody>{data.map(f=><tr key={f.id} data-active={m.feature?.id===f.id}>
+      <td><button disabled={m.busy} onClick={()=>m.choose({layerId:row.meta.id,featureId:f.id},true)}>{f.id}</button></td>
+      {row.meta.fields.map(field=><td key={field.id}>{display(f.properties[field.id])}</td>)}
+    </tr>)}</tbody></table><More/>
+  </div>;
+}
+
+function Field({field}:{field:GisField}) {
+  const m=useGis(), draft=m.draft!;
+  const value=draft.feature.properties[field.id];
+  const update=(text:string)=>{
+    const properties={...draft.feature.properties,[field.id]:text};
+    m.edit({...draft,feature:{...draft.feature,properties},operation:crypto.randomUUID()});
+  };
+  const current=value==null?'':String(value);
+  return <label className="gis-field">{field.name}{field.nullable ? '' : ' *'}
+    {['boolean','bool'].includes(field.type)
+      ? <select required={!field.nullable} value={current} onChange={e=>update(e.target.value)}>
+        <option value="">Chọn giá trị</option><option value="true">Có</option><option value="false">Không</option></select>
+      : <input value={current} required={!field.nullable} onChange={e=>update(e.target.value)}/>}
+  </label>;
+}
+
+export function DetailsPanel() {
+  const m=useGis(), row=m.layer, draft=m.draft;
+  const [invalid,error]=useState('');
+  if (!row?.visible) return <p className="gis-empty">Chọn lớp để xem thông tin.</p>;
+  const meta=row.meta, f=draft?.feature ?? m.feature;
+  const fields=draft?.action==='add'||draft?.action==='save';
+  const drawable=Object.hasOwn(kinds,meta.geometryType);
+  return <section className="gis-panel gis-inspect">
+    <div className="gis-section"><strong>{meta.name}</strong></div>
+    <p>{kinds[meta.geometryType] || meta.geometryType} · EPSG:{meta.nativeCrs} · {meta.editable ? 'Có quyền sửa' : 'Chỉ đọc'}</p>
+    {!draft && !m.drawing && meta.canCreate && drawable && <button disabled={row.pending || !!row.error}
+      onClick={()=>{m.draw(meta.geometryType as GisEditMode); m.open('map');}}><IconPlus/> Thêm đối tượng</button>}
+    {m.drawing && <button onClick={m.cancel}>Hủy vẽ</button>}
+    {!f && !m.drawing && <p>Chọn một đối tượng trên bản đồ hoặc trong danh sách để xem thuộc tính.</p>}
+    {f && <>
+      <h3>{draft?.action==='add' ? 'Đối tượng mới' : label(f)}</h3>
+      <small>{f.id}</small>
+      {!fields && <dl>{meta.fields.map(field=><div key={field.id}>
+        <dt>{field.name}</dt><dd>{display(f.properties[field.id])}</dd></div>)}</dl>}
+      {f.geometry && <details><summary>Tọa độ WGS 84</summary><pre>{JSON.stringify(f.geometry.coordinates)}</pre></details>}
+      {!m.busy && <div className="gis-actions">
+        {meta.canAttributes && meta.fields.length>0 && <button className="gis-primary" onClick={()=>{error(''); m.prepare('save',f);}}><IconEdit/> Sửa thuộc tính</button>}
+        {meta.canGeometry && editableDraft(f.geometry) && <button onClick={()=>{m.draw('edit');m.open('map');}}>Sửa hình học</button>}
+        {meta.canDelete && <button className="gis-danger" onClick={()=>m.prepare('remove',f)}><IconDelete/> Xóa</button>}
+      </div>}
+    </>}
+    {draft && <form onSubmit={event=>{
+      event.preventDefault(); error('');
+      try {
+        const values=fields ? Object.fromEntries(meta.fields.map(field=>[field.id,
+          fieldValue(field,String(draft.feature.properties[field.id] ?? ''))])) : {};
+        void m.submit(values);
+      } catch(e){error((e as Error).message);}
+    }}>
+      {draft.action==='remove' && <p role="alert">Xóa đối tượng này khỏi lớp?</p>}
+      {draft.action==='move' && <p>Kiểm tra hình học mới trước khi lưu.</p>}
+      {fields && <fieldset disabled={m.saving || m.conflict}>{meta.fields.map(field=><Field field={field} key={field.id}/>)}</fieldset>}
+      {invalid && fields && <p role="alert">{invalid}</p>}
+      {m.warning && <p role="alert">{m.warning}</p>}
+      <div className="gis-actions">
+        {m.conflict ? <button type="button" onClick={m.refresh}>Tải lại dữ liệu</button> :
+          <button type="submit" className={draft.action==='remove'?'gis-danger':'gis-primary'} disabled={m.saving}>
+            {m.saving?'Đang lưu…':draft.action==='remove'?'Xác nhận xóa':'Lưu thay đổi'}</button>}
+        <button type="button" disabled={m.saving} onClick={()=>{m.cancel(); error('');}}>Hủy</button>
+      </div>
+    </form>}
+  </section>;
+}

@@ -1,0 +1,41 @@
+.ovg-project-tools { display: flex; gap: 6px; flex: none; white-space: nowrap; }
+.ovg-create {
+  width: min(520px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  border: 1px solid var(--border-subtle, #dce4ee);
+  border-radius: 12px;
+  box-shadow: 0 16px 56px #142b4933;
+  padding: 0;
+  background: var(--color-bg-2, white);
+  color: var(--color-text-1, #203348);
+  font: 14px/1.4 system-ui, sans-serif;
+}
+.ovg-create::backdrop { background: #10243766; }
+.ovg-create form { display: grid; gap: 18px; padding: 22px; }
+.ovg-create h2 { font-size: 19px; color: inherit; margin: 0; }
+.ovg-create fieldset { display: grid; gap: 12px; min-width: 0; padding: 0; border: none; margin: 0; }
+.ovg-create fieldset > label { display: grid; gap: 5px; font-weight: 500; }
+.ovg-create input:not([type=checkbox]), .ovg-create select, .ovg-create button {
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-3, #c3cfdd);
+  color: inherit;
+  background: var(--color-bg-2, white);
+  font: inherit;
+}
+.ovg-create button { cursor: pointer; }
+.ovg-create button:disabled { opacity: .6; cursor: default; }
+.ovg-create .ovg-create-add { justify-self: start; color: var(--color-primary-light-4, #135fa8); color: rgb(var(--primary-6, 19,95,168)); }
+.ovg-create small { color: var(--color-text-2, #547086); }
+.ovg-create p { color: #bd272c; margin: 0; }
+.ovg-create-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.ovg-create-actions button[type=submit] { background: #126ab7; color: white; border-color: transparent; }
+.ovg-create-field { display: grid; align-items: center; gap: 6px; grid-template-columns: minmax(0,1fr) 128px auto 32px; }
+.ovg-create-field label { display: flex; gap: 4px; align-items: center; font-size: 13px; }
+@media (max-width: 490px) {
+  .ovg-create-field { grid-template-columns: minmax(0,1fr) minmax(104px, .8fr); }
+  .ovg-create-field button { justify-self: end; width: 34px; }
+  .ovg-create form { padding: 16px; }
+}

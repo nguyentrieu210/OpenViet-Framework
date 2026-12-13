@@ -4,6 +4,8 @@ target
 node_modules
 apps/web/dist
 apps/web/dist-erp
+apps/web/dist-gis
+apps/web/node_modules
 packages/*/node_modules
 .env
 deploy/prod/.env
