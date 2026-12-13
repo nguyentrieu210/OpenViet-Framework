@@ -31,3 +31,6 @@ export * from './types';
 
 export type { BusinessWorkspace, WorkspacePanel } from './WorkspaceDock';
 export { panelKey } from './registries';
+
+export { WorkspaceGuest, useWorkspaceParent } from './ServiceWorkspace';
+export { isWorkspaceCallback } from './oidc';

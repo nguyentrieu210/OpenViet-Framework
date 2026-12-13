@@ -4,7 +4,9 @@
   border: 0; padding: 5px; border-radius: 6px; background: transparent; cursor: pointer;
   color: var(--text-muted); font: 600 11px/1.25 'Segoe UI', sans-serif; min-width: 42px; min-height: 48px;
 }
-.wh-utilities svg { font-size: 21px; }
+.wh-utilities svg { font-size: 18px; }
+.wb-activity .wh-utilities { padding-top: 5px; gap: 2px; }
+.wb-activity .wh-utilities button { padding: 3px; min-height: 40px; min-width: 40px; gap: 2px; }
 .wh-utilities button[aria-label="OpenViet AI"] { color: var(--brand-accent); }
 .wh-utilities button:hover, .wh-utilities button[aria-pressed=true] { background: var(--surface-selected); color: var(--brand-accent); }
 [data-home] .wb-activity { overflow-y: auto; scrollbar-width: thin; }

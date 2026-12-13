@@ -17,19 +17,26 @@ function currentLocation(): ApplicationLocation {
 
 /** Restore only approved routes within this application after authentication. */
 export function safeReturnTo(value?: string | null): string {
-  if (!value || !value.startsWith('/') || value.startsWith('//') || /[\\\u0000-\u001f]/.test(value)) return '/apps';
+  if (!value || !value.startsWith('/') || value.startsWith('//') || /[\\\u0000-\u001f]/.test(value)) return '/';
   try {
     const url = new URL(value, window.location.origin);
-    if (url.origin !== window.location.origin) return '/apps';
+    if (url.origin !== window.location.origin) return '/';
     const form = /^\/forms\/([^/]+)\/([^/]+)$/.exec(url.pathname);
     if (form && UUID.test(form[1]) && FORM_SLUG.test(form[2]) && value.split(/[?#]/, 1)[0] === url.pathname) {
       return url.pathname;
     }
-    if (!RETURN_PATHS.has(url.pathname)) return '/apps';
+    if (!RETURN_PATHS.has(url.pathname)) return '/';
     // No arbitrary continuation, token, or authorization parameters survive a redirect.
     if (url.pathname !== '/app' && url.pathname !== '/studio') return url.pathname;
     const [app, extraApp] = url.searchParams.getAll('app');
-    if (app === undefined || extraApp !== undefined || !METADATA_IDENTIFIER.test(app)) return url.pathname;
+    if (app === undefined || extraApp !== undefined || !METADATA_IDENTIFIER.test(app)) {
+      if (url.pathname === '/studio') return '/studio';
+      const views = url.searchParams.getAll('view');
+      if (app !== undefined || views.length !== 1 || views[0] !== 'workspace') return '/';
+      const [panel, extraPanel] = url.searchParams.getAll('panel');
+      return extraPanel === undefined && (panel === 'assistant' || panel === 'cloud')
+        ? '/app?view=workspace&panel=' + panel : '/app?view=workspace';
+    }
     const query = new URLSearchParams({ app });
     if (url.pathname === '/app') {
       const [doctype, extraDocType] = url.searchParams.getAll('doctype');
@@ -42,17 +49,23 @@ export function safeReturnTo(value?: string | null): string {
     }
     return url.pathname + '?' + query.toString();
   } catch {
-    return '/apps';
+    return '/';
   }
 }
 
-export function navigate(path: string, options: { replace?: boolean } = {}): void {
+export function loginDestination(next: string | null, canAccessWorkbench = true): string {
+  const target = safeReturnTo(next);
+  return target === '/' && !canAccessWorkbench ? '/portal' : target;
+}
+
+export function navigate(path: string, options: { replace?: boolean; storeDialog?: boolean } = {}): void {
   if (!path.startsWith('/') || path.startsWith('//') || /[\\\u0000-\u001f]/.test(path)) return;
   const url = new URL(path, window.location.origin);
   if (url.origin !== window.location.origin) return;
   const target = url.pathname + url.search + url.hash;
-  if (options.replace) window.history.replaceState({}, '', target);
-  else if (target !== window.location.pathname + window.location.search + window.location.hash) window.history.pushState({}, '', target);
+  const state = options.storeDialog ? { storeDialog: true } : {};
+  if (options.replace) window.history.replaceState(state, '', target);
+  else if (target !== window.location.pathname + window.location.search + window.location.hash) window.history.pushState(state, '', target);
   window.dispatchEvent(new Event(NAVIGATION_EVENT));
 }
 

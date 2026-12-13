@@ -1,23 +1,25 @@
-import { Landscape } from './brand/Landscape';
+import { AppearanceProvider, StoreDialog, useAppearance } from './components/Appearance';
+import { productById } from './components/StoreProducts';
+import { PublicStore } from './components/Store';
 import { AppTile, DirectoryTools } from './components/AppDirectory';
-import { ProductMark } from './components/ProductMark';
+import { ProductMark, BrandName, displayBrand } from './components/ProductMark';
 import { EcosystemWorkItems } from './EcosystemWorkItems';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ServiceApps } from './ServiceApps';
 import {
-  IconApps, IconHome, IconUser, IconSafe, IconCode, IconRight,
-  IconRefresh, IconNotification, IconArrowRight, IconArrowLeft,
+  IconApps, IconEmail, IconGoogle, IconHome, IconUser, IconSafe, IconCode, IconRight,
+  IconRefresh, IconNotification, IconArrowRight,
 } from '@arco-design/web-react/icon';
 import { AssistantSession } from './components/AssistantPanel';
 import { WorkbenchApp, type WorkbenchAppProps } from './WorkbenchApp';
 import { IdentityProvider, useIdentity } from './identity/IdentityContext';
-import { navigate, safeIdentityUrl, safeReturnTo, useLocation } from './identity/navigation';
+import { loginDestination, navigate, safeIdentityUrl, safeReturnTo, useLocation } from './identity/navigation';
 import { rememberInvitation } from './identity/organizations';
 import { normalizeSearchText } from './registries';
 import type { AppManifest, NotificationRecord } from './types';
 import './application.css';
 import { useOrganizations, OrganizationSwitcher, OrganizationSetup, OrganizationDirectory, InvitationAcceptance, VerifiedIdentityDetails } from './OrganizationExperience';
-import { WebsiteBuilder, PublicPage, PublicWebForm, ExternalApps, PortalDocuments, Marketplace, PublicBlog, PublicMarketplace } from './WebsiteExperience';
+import { WebsiteBuilder, PublicPage, PublicWebForm, ExternalApps, PortalDocuments, Marketplace, PublicBlog } from './WebsiteExperience';
 import { useResource, type PublishedRoleWorkspace } from './websiteContent';
 
 export type ApplicationShellProps = WorkbenchAppProps;
@@ -35,7 +37,6 @@ const PAGE_TITLES: Record<string, string> = {
   '/portal': 'Cổng khách hàng',
   '/website': 'Website & Portal',
   '/marketplace': 'Quản lý ứng dụng',
-  '/catalog': 'Kho ứng dụng',
   '/admin': 'Quản trị hệ thống',
   '/setup': 'Tổ chức của bạn',
   '/invite': 'Tham gia tổ chức',
@@ -46,14 +47,15 @@ function Link({ href, children, onClick, ...props }: React.AnchorHTMLAttributes<
     onClick?.(event);
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || props.target) return;
     event.preventDefault();
-    navigate(href);
+    const dialog = event.currentTarget.closest('dialog.ovf-store-dialog');
+    navigate(href, dialog ? { replace: true, storeDialog: !!history.state?.storeDialog } : {});
   }}>{children}</a>;
 }
 
 function Brand({ name }: { name: string }) {
-  return <Link href="/" className="ovf-entry-brand" aria-label={name + ' — Trang chủ'}>
+  return <Link href="/" className="ovf-entry-brand" aria-label={displayBrand(name) + ' — Trang chủ'}>
     <span className="ovf-entry-mark" aria-hidden="true"><ProductMark /></span>
-    <span>{name}</span>
+    <span><BrandName name={name} /></span>
   </Link>;
 }
 
@@ -105,35 +107,7 @@ function PublicHeader({ brandName, pathname }: { brandName: string; pathname: st
   </header>;
 }
 
-function Landing() {
-  const { status } = useIdentity();
-  const next = status === 'authenticated' ? '/app' : status === 'pending' ? '/setup' : '/login';
-  return <div className="ovf-entry-landing">
-    <section className="ovf-entry-hero">
-      <div className="ovf-entry-hero-copy">
-        <p className="ovf-entry-eyebrow">KHÔNG GIAN LÀM VIỆC OPENVIET</p>
-        <h1 tabIndex={-1}>Một tài khoản.<br /><span>Mọi công việc.</span></h1>
-        <p className="ovf-entry-lead">Truy cập ứng dụng, dữ liệu và công việc của tổ chức từ một nơi. Bắt đầu với tài khoản của bạn.</p>
-        <div className="ovf-entry-actions">
-          <Link href={next} className="ovf-entry-button">
-            {status === 'authenticated' ? 'Mở ứng dụng' : status === 'pending' ? 'Xem quyền truy cập' : 'Đăng nhập'}<IconArrowRight aria-hidden="true" />
-          </Link>
-          {status !== 'authenticated' && status !== 'pending' &&
-            <Link href="/signup" className="ovf-entry-button is-secondary">Tạo tài khoản</Link>}
-        </div>
-        <p className="ovf-entry-caption"><IconSafe aria-hidden="true" /> Tài khoản chung, quyền truy cập theo tổ chức.</p>
-      </div>
-      <div className="ovf-entry-landscape"><Landscape /></div>
-    </section>
-    <section className="ovf-entry-principles" aria-label="Cách sử dụng OpenViet">
-      <div><span>01</span><h2>Đăng nhập một lần</h2><p>Dùng tài khoản tổ chức để bắt đầu phiên làm việc.</p></div>
-      <div><span>02</span><h2>Chọn ứng dụng</h2><p>Mở các phân hệ đã được đăng ký trong hệ thống.</p></div>
-      <div><span>03</span><h2>Làm việc cùng nhau</h2><p>Truy cập dữ liệu và thực hiện công việc theo quyền được cấp.</p></div>
-    </section>
-  </div>;
-}
-
-function DeveloperLogin({ returnTo }: { returnTo: string }) {
+function DeveloperLogin() {
   const identity = useIdentity();
   const [token, setToken] = useState('');
   if (identity.config?.allow_developer_login !== true) return null;
@@ -142,9 +116,7 @@ function DeveloperLogin({ returnTo }: { returnTo: string }) {
     <p>Dành cho môi trường phát triển được quản trị viên cho phép.</p>
     <form onSubmit={(event) => {
       event.preventDefault();
-      void identity.applyDeveloperToken(token.trim().replace(/^Bearer\s+/i, '')).then((ok) => {
-        if (ok) { setToken(''); navigate(returnTo, { replace: true }); }
-      });
+      void identity.applyDeveloperToken(token.trim().replace(/^Bearer\s+/i, ''));
     }}>
       <label htmlFor="ovf-dev-token">Mã truy cập phát triển</label>
       <textarea id="ovf-dev-token" value={token} onChange={(event) => setToken(event.target.value)}
@@ -185,19 +157,27 @@ function ServerSettings({ showError = false }: { showError?: boolean }) {
 function AuthPage({ pathname, search }: { pathname: string; search: string }) {
   const identity = useIdentity();
   const [email, setEmail] = useState('');
-  const returnTo = safeReturnTo(new URLSearchParams(search).get('next') ?? '/app');
+  const returnTo = safeReturnTo(new URLSearchParams(search).get('next'));
   const withNext = (path: string) => path + '?next=' + encodeURIComponent(returnTo);
-  const provider = identity.config?.provider_name?.trim() || 'OpenViet ID';
+  const provider = displayBrand(identity.config?.provider_name?.trim() || 'OpenViet ID');
   const ready = identity.config?.oidc_pkce_enabled === true;
   const registration = safeIdentityUrl(identity.config?.registration_url);
   const reset = safeIdentityUrl(identity.config?.password_reset_url);
   const account = safeIdentityUrl(identity.config?.account_url);
   const isLoading = identity.status === 'loading';
+  const appearance = useAppearance();
+  const params = new URL(returnTo, location.origin).searchParams;
+  const product = productById.get(params.get('app') || params.get('panel') || '');
+  const dismiss = () => {
+    identity.clearError();
+    if (history.state?.storeDialog) history.back();
+    else navigate('/', { replace: true });
+  };
   let title = 'Đăng nhập';
-  let subtitle = 'Chào mừng bạn trở lại. Tiếp tục vào không gian làm việc của mình.';
+  let subtitle = product ? 'Đăng nhập để mở ' + product.title + '.' : 'Dùng tài khoản OpenViệt ID để truy cập ứng dụng của bạn.';
   if (pathname === '/signup') {
     title = 'Tạo tài khoản';
-    subtitle = 'Bắt đầu với một tài khoản dùng chung cho các ứng dụng OpenViet.';
+    subtitle = 'Bắt đầu với một tài khoản dùng chung cho các ứng dụng OpenViệt.';
   } else if (pathname === '/forgot-password') {
     title = 'Quên mật khẩu?';
     subtitle = 'Khôi phục quyền truy cập bằng email đã dùng để đăng ký.';
@@ -206,17 +186,10 @@ function AuthPage({ pathname, search }: { pathname: string; search: string }) {
     subtitle = 'Mở thư xác thực và làm theo hướng dẫn để hoàn tất đăng ký.';
   }
 
-  return <div className="ovf-entry-auth-layout">
-    <aside className="ovf-entry-auth-aside">
-        <Landscape />
-      <p className="ovf-entry-eyebrow">CHÀO MỪNG ĐẾN OPENVIET</p>
-      <h2>Không gian làm việc<br />của cả tổ chức.</h2>
-      <p>Một tài khoản để kết nối với những ứng dụng và công việc bạn được giao.</p>
-      <div className="ovf-entry-aside-note"><IconSafe aria-hidden="true" /><div><strong>Bạn kiểm soát tài khoản.</strong><span>Tổ chức cấp quyền vào dữ liệu.</span></div></div>
-    </aside>
-    <section className="ovf-entry-auth-card" aria-labelledby="ovf-auth-title">
-      <Link href="/" className="ovf-entry-back"><IconArrowLeft aria-hidden="true" /> Trang chủ</Link>
-      <h1 id="ovf-auth-title" tabIndex={-1}>{title}</h1>
+  return <StoreDialog label="ovf-auth-title" theme={appearance?.theme} onDismiss={dismiss} className="ovf-sign-in">
+    <section className="ovf-entry-auth-card">
+      <div className="ovf-dialog-brand"><ProductMark /><BrandName name="OpenViệt" /></div>
+      <h1 id="ovf-auth-title" data-initial-focus tabIndex={-1}>{title}</h1>
       <p className="ovf-entry-subtitle">{subtitle}</p>
       {identity.error && <Notice error>{identity.error}</Notice>}
       {isLoading ? <Busy label="Đang kiểm tra dịch vụ tài khoản…" /> : <>
@@ -226,13 +199,13 @@ function AuthPage({ pathname, search }: { pathname: string; search: string }) {
             void identity.signIn({ loginHint: email.trim() || undefined, returnTo });
           }}>
             <label htmlFor="ovf-login-email">Email <span>(không bắt buộc)</span></label>
-            <input id="ovf-login-email" type="email" autoComplete="username" placeholder="ban@congty.vn"
-              value={email} onChange={(event) => setEmail(event.target.value)} maxLength={254} />
+            <div className="ovf-email-input"><IconEmail aria-hidden="true" /><input id="ovf-login-email" type="email" autoComplete="username" placeholder="ban@congty.vn"
+              value={email} onChange={(event) => setEmail(event.target.value)} maxLength={254} /></div>
             <button type="submit" className="ovf-entry-button" disabled={identity.busy}>
               {identity.busy ? 'Đang chuyển đến đăng nhập…' : 'Tiếp tục đăng nhập'}<IconArrowRight aria-hidden="true" />
             </button>
-            {identity.config?.google_provider_id && <button type="button" className="ovf-entry-button is-secondary" disabled={identity.busy} onClick={() => void identity.signIn({ returnTo, provider: 'google' })}>Tiếp tục với Google</button>}
-            <p className="ovf-entry-caption">Bạn sẽ tiếp tục tại {provider} để xác thực tài khoản.</p>
+            {identity.config?.google_provider_id && <button type="button" className="ovf-entry-button is-secondary" disabled={identity.busy} onClick={() => void identity.signIn({ returnTo, provider: 'google' })}><IconGoogle aria-hidden="true" />Tiếp tục với Google</button>}
+
           </form> : <div className="ovf-entry-service-state">
             <IconSafe aria-hidden="true" />
             <h2>Dịch vụ đăng nhập chưa sẵn sàng</h2>
@@ -243,7 +216,7 @@ function AuthPage({ pathname, search }: { pathname: string; search: string }) {
             <Link href={withNext('/forgot-password')}>Quên mật khẩu?</Link>
             <Link href={withNext('/signup')}>Tạo tài khoản mới</Link>
           </div>
-          <DeveloperLogin returnTo={returnTo} />
+          <DeveloperLogin />
           <ServerSettings />
         </>}
         {pathname === '/signup' && <>
@@ -272,7 +245,8 @@ function AuthPage({ pathname, search }: { pathname: string; search: string }) {
         </>}
       </>}
     </section>
-  </div>;
+    {pathname === '/login' && ready && <div className="ovf-dialog-note"><IconSafe />Xác thực qua {provider}</div>}
+  </StoreDialog>;
 }
 
 function PendingAccess() {
@@ -288,7 +262,7 @@ function PendingAccess() {
       <p>Bạn vẫn có thể quản lý thông tin tài khoản tại dịch vụ tài khoản.</p>
     </div>
     <div className="ovf-entry-actions">
-      {identity.config?.oidc_pkce_enabled && <button type="button" className="ovf-entry-button" onClick={() => void identity.signIn({ returnTo: '/apps' })} disabled={identity.busy}>Đăng nhập lại<IconArrowRight aria-hidden="true" /></button>}
+      {identity.config?.oidc_pkce_enabled && <button type="button" className="ovf-entry-button" onClick={() => void identity.signIn({ returnTo: '/' })} disabled={identity.busy}>Đăng nhập lại<IconArrowRight aria-hidden="true" /></button>}
       <button type="button" className="ovf-entry-button is-secondary" onClick={identity.retry} disabled={identity.busy}><IconRefresh aria-hidden="true" /> Kiểm tra quyền truy cập</button>
       <Link href="/account" className="ovf-entry-text-link">Xem tài khoản</Link>
     </div>
@@ -326,7 +300,7 @@ function Launcher() {
   return <div className="ovf-entry-dashboard ovf-launcher" data-display={listView ? 'list' : 'grid'}>
     <section className="ovf-entry-page-heading">
       <div><p className="ovf-entry-eyebrow">KHÔNG GIAN LÀM VIỆC</p><h1 tabIndex={-1}>Ứng dụng của bạn</h1><p>Chọn ứng dụng để tiếp tục công việc trong tổ chức.</p></div>
-      {identity.principal?.can_access_workbench !== false && <Link href="/app" className="ovf-entry-button">Mở không gian làm việc<IconArrowRight aria-hidden="true" /></Link>}
+      {identity.principal?.can_access_workbench !== false && <Link href="/app?view=workspace" className="ovf-entry-button">Mở không gian làm việc<IconArrowRight aria-hidden="true" /></Link>}
     </section>
     {identity.config?.organizations_enabled ? <OrganizationSwitcher compact /> : <>
     <div className="ovf-entry-tenant">
@@ -384,7 +358,7 @@ const ROLE_LABELS: Record<string, string> = { admin: 'Quản trị viên', edito
 function Account() {
   const identity = useIdentity();
   const accountUrl = safeIdentityUrl(identity.config?.account_url);
-  const provider = identity.config?.provider_name?.trim() || 'OpenViet ID';
+  const provider = displayBrand(identity.config?.provider_name?.trim() || 'OpenViet ID');
   return <div className="ovf-entry-dashboard ovf-entry-account-page">
     <section className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">TÀI KHOẢN</p><h1 tabIndex={-1}>Tài khoản của tôi</h1><p>Thông tin phiên làm việc và quyền truy cập hiện tại.</p></div></section>
     <div className="ovf-entry-account-grid">
@@ -534,7 +508,11 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const publicMatch = pathname.match(/^\/(site|forms)\/([0-9a-f-]{36})\/([a-z0-9][a-z0-9_-]{0,79})$/i);
   const blogMatch = pathname.match(/^\/blog\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/([a-z0-9][a-z0-9_-]{0,79}))?$/i);
   const requestedWorkbench = pathname === '/app' || pathname === '/studio' || pathname === '/admin';
-  const showWorkbench = requestedWorkbench && canAccessWorkbench && identity.status === 'authenticated' && (pathname === '/app' || isAdmin);
+  const storefront = pathname === '/';
+  const authScreen = ['/login', '/signup', '/forgot-password', '/verify-email'].includes(pathname);
+  const legacyHome = pathname === '/catalog' || (pathname === '/app' && returnTo === '/' && identity.status === 'authenticated' && canAccessWorkbench);
+  const showWorkbench = identity.status === 'authenticated' && canAccessWorkbench && !legacyHome &&
+    (storefront || pathname === '/app' || (requestedWorkbench && isAdmin));
   const { profile } = useOrganizations(showWorkbench);
   const organization = profile?.organizations.find(org => org.tenant_id === identity.principal?.tenant_id);
   const principalKey = identity.status === 'authenticated' && identity.principal ? identity.principal.tenant_id + ':' + identity.principal.user_id : null;
@@ -542,15 +520,20 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const [openedWorkbench, setOpenedWorkbench] = useState<string | null>(null);
   const [assistantTarget, setAssistantTarget] = useState<string>();
   function switchWorkspace(app = '', doc?: string, record?: string, assistant?: boolean) {
+    if (!app) {
+      navigate('/');
+      return;
+    }
     const params = new URLSearchParams();
-    if (app) params.set('app', app);
+    params.set('app', app);
     if (doc) params.set('doctype', doc);
     if (record) params.set('record', record);
     setAssistantTarget(assistant && window.innerWidth > 768 ? app : undefined);
-    navigate('/app' + (app ? '?' + params : ''));
+    navigate('/app?' + params);
   }
   const mainRef = useRef<HTMLElement>(null);
 
+  useEffect(() => { if (legacyHome) navigate('/', { replace: true }); }, [legacyHome]);
   useEffect(() => { if (pathname === '/invite') rememberInvitation(); }, [pathname]);
 
   useEffect(() => {
@@ -568,13 +551,13 @@ function ApplicationExperience(props: WorkbenchAppProps) {
       navigate('/setup', { replace: true });
 
     } else if (pathname === '/login' && identity.status === 'authenticated') {
-      navigate(safeReturnTo(new URLSearchParams(search).get('next') ?? '/app'), { replace: true });
+      navigate(loginDestination(new URLSearchParams(search).get('next'), canAccessWorkbench), { replace: true });
     }
   }, [identity.status, pathname, privateRoute, returnTo, search, requestedWorkbench, canAccessWorkbench]);
 
   useEffect(() => {
-    if (showWorkbench) return;
-    document.title = (PAGE_TITLES[pathname] || (blogMatch ? 'Bài viết và tin tức' : 'Không tìm thấy trang')) + ' | ' + brandName;
+    if (showWorkbench || legacyHome) return;
+    document.title = (PAGE_TITLES[pathname] || (blogMatch ? 'Bài viết và tin tức' : 'Không tìm thấy trang')) + ' | ' + displayBrand(brandName);
     window.scrollTo({ top: 0 });
     const frame = window.requestAnimationFrame(() => {
       // A user may already have tabbed into the form while authentication resolved.
@@ -583,17 +566,18 @@ function ApplicationExperience(props: WorkbenchAppProps) {
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [pathname, brandName, showWorkbench, identity.status]);
+  }, [pathname, brandName, showWorkbench, legacyHome, identity.status]);
 
   let page: React.ReactNode;
-  if (privateRoute && (identity.status === 'loading' || identity.status === 'anonymous')) {
+  if (legacyHome) {
+    page = <Busy label="Đang mở trang chủ…" />;
+  } else if (privateRoute && (identity.status === 'loading' || identity.status === 'anonymous')) {
     page = <Busy label={identity.status === 'loading' ? 'Đang xác thực phiên làm việc…' : 'Đang chuyển đến đăng nhập…'} />;
   } else if (privateRoute && identity.status === 'error') {
     page = <section className="ovf-entry-status-page"><h1 tabIndex={-1}>Chưa thể kết nối</h1><Notice error>{identity.error || 'Không kiểm tra được phiên làm việc. Vui lòng thử lại.'}</Notice><button type="button" className="ovf-entry-button" onClick={identity.retry}>Thử lại</button><Link href="/login" className="ovf-entry-text-link">Về đăng nhập</Link></section>;
   } else if (privateRoute && identity.status === 'pending' && !['/account', '/setup', '/invite'].includes(pathname)) {
     page = <PendingAccess />;
-  } else if (pathname === '/catalog') {
-    page = <PublicMarketplace />;
+
   } else if (blogMatch) {
     page = <PublicBlog tenant={blogMatch[1]} slug={blogMatch[2]} />;
   } else if (publicMatch) {
@@ -602,9 +586,9 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     page = isAdmin && canAccessWorkbench ? pathname === '/website' ? <WebsiteBuilder /> : <Marketplace /> : <section className="ovf-entry-status-page"><h1 tabIndex={-1}>Bạn chưa có quyền quản trị</h1><Link href="/portal" className="ovf-entry-button">Về cổng cá nhân</Link></section>;
   } else if (requestedWorkbench && !canAccessWorkbench) {
     page = <Busy label="Đang mở cổng khách hàng…" />;
-  } else if (pathname === '/') {
-    page = <Landing />;
-  } else if (['/login', '/signup', '/forgot-password', '/verify-email'].includes(pathname)) {
+  } else if (storefront) {
+    page = null;
+  } else if (authScreen) {
     page = <AuthPage pathname={pathname} search={search} />;
   } else if (pathname === '/auth/callback') {
     page = identity.error ? <section className="ovf-entry-status-page"><h1 tabIndex={-1}>Chưa thể đăng nhập</h1><Notice error>{identity.error}</Notice><Link href="/login" className="ovf-entry-button">Đăng nhập lại</Link></section> : <Busy label="Đang hoàn tất đăng nhập…" />;
@@ -621,10 +605,10 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   } else if (pathname === '/invite') {
     page = <InvitationAcceptance />;
   } else {
-    page = <section className="ovf-entry-status-page"><p className="ovf-entry-eyebrow">404</p><h1 tabIndex={-1}>Không tìm thấy trang</h1><p className="ovf-entry-subtitle">Đường dẫn này không có trong ứng dụng.</p><Link href={identity.status === 'authenticated' ? '/apps' : '/'} className="ovf-entry-button">Về trang chủ<IconArrowRight aria-hidden="true" /></Link></section>;
+    page = <section className="ovf-entry-status-page"><p className="ovf-entry-eyebrow">404</p><h1 tabIndex={-1}>Không tìm thấy trang</h1><p className="ovf-entry-subtitle">Đường dẫn này không có trong ứng dụng.</p><Link href="/" className="ovf-entry-button">Về trang chủ<IconArrowRight aria-hidden="true" /></Link></section>;
   }
 
-  return <>
+  return <AppearanceProvider prompt={storefront}>
     {principalKey && (showWorkbench || openedWorkbench === principalKey) && identity.principal && identity.config && identity.health &&
       <AssistantSession key={principalKey}>
         <div className="ovf-entry-workbench-host" hidden={!showWorkbench} inert={!showWorkbench}>
@@ -633,19 +617,23 @@ function ApplicationExperience(props: WorkbenchAppProps) {
             managedSession={{ token: identity.token, principal: identity.principal, config: identity.config, health: identity.health }}
             active={showWorkbench} entryMode={!showWorkbench ? undefined : pathname === '/studio' || pathname === '/admin' ? 'studio' : 'business'}
             initialAppId={workspace || undefined} onWorkspace={switchWorkspace} showAssistant={showWorkbench && assistantTarget === workspace}
+            initialPanel={workbenchQuery?.get('panel') || undefined}
             initialDocType={workbenchQuery?.get('doctype') || undefined}
             initialRecordId={workbenchQuery?.get('record') || undefined}
-            onOpenMarket={() => navigate(isAdmin ? '/marketplace' : '/catalog')}
+            storefront={storefront} onChangePage={store => navigate(store ? '/' : '/app?view=workspace')}
             onOpenApps={() => navigate('/apps')} onOpenAccount={() => navigate('/account')} />
         </div>
       </AssistantSession>}
-    {!showWorkbench && <div className="ovf-entry">
+    {!showWorkbench && (storefront || authScreen) &&
+      <PublicStore brandName={brandName} signedIn={identity.status === 'authenticated'} paused={authScreen} />}
+    {authScreen && page}
+    {!showWorkbench && !storefront && !authScreen && <div className="ovf-entry">
       <a href="#ovf-entry-main" className="ovf-entry-skip">Chuyển đến nội dung</a>
       <PublicHeader brandName={brandName} pathname={pathname} />
       <main id="ovf-entry-main" ref={mainRef} className="ovf-entry-main">{page}</main>
-      <footer className="ovf-entry-footer"><span>{brandName}</span><span>Không gian số cho tổ chức của bạn.</span></footer>
+      <footer className="ovf-entry-footer"><span>{displayBrand(brandName)}</span><span>Không gian số cho tổ chức của bạn.</span></footer>
     </div>}
-  </>;
+  </AppearanceProvider>;
 }
 
 /** Public entry, identity screens and a single persistent Workbench for the verified user. */

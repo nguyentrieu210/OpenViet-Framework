@@ -118,6 +118,24 @@ jobs:
         run: corepack pnpm build
       - name: ERP frontend profile
         run: corepack pnpm build:erp
+      - name: GIS frontend profile
+        run: corepack pnpm build:gis
+      - name: Verify embedded ERP and GIS workspaces
+        run: |
+          npm install --prefix "$RUNNER_TEMP/workspace-test" @playwright/test@latest
+          "$RUNNER_TEMP/workspace-test/node_modules/.bin/playwright" install --with-deps chromium
+          ln -s "$RUNNER_TEMP/workspace-test/node_modules" e2e/node_modules
+          node e2e/service-workspaces.mjs
+      - name: Save the three verified frontend profiles
+        uses: actions/upload-artifact@v4
+        with:
+          name: openviet-web-${{ github.sha }}
+          path: |
+            apps/web/dist/
+            apps/web/dist-erp/
+            apps/web/dist-gis/
+          if-no-files-found: error
+          retention-days: 5
       - name: Workbench and replica client contracts
         run: node --test packages/workbench/tests/*.test.mjs scripts/replica-client.test.mjs
       - name: Validate production Compose stacks and optional Marketplace mounts

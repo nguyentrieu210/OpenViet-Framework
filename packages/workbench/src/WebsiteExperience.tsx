@@ -233,4 +233,4 @@ export function PortalDocuments() {
   </section>;
 }
 
-export { MarketplaceExperience as Marketplace, PublicMarketplaceExperience as PublicMarketplace } from './MarketplaceExperience';
+export { MarketplaceExperience as Marketplace } from './MarketplaceExperience';

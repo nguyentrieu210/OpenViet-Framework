@@ -7,6 +7,7 @@ import { HomeProvider } from '../components/WorkHome';
 import { ProductMark } from '../components/ProductMark';
 import { Modal } from '@arco-design/web-react';
 import { WorkbenchFrame } from '../WorkbenchFrame';
+import { useWorkspaceParent } from '../ServiceWorkspace';
 import { useWorkbenchFrame } from '../useWorkbenchFrame';
 import { CommandRegistry, MetadataRegistry, panelKey } from '../registries';
 import { clearPersistedLayout } from '../layout';
@@ -38,13 +39,14 @@ function fromUrl(){
 }
 
 export default function GisWorkbench() {
+  const host = useWorkspaceParent();
   const [route,routeTo]=useState(fromUrl);
   const [catalog,setCatalog]=useState<Catalog>();
   const [failure,fail]=useState('');
   const [login,askLogin]=useState(false);
   const expire=useCallback(()=>{setCatalog(undefined);askLogin(true);},[]);
   function navigate(org='',project=''){
-    setCatalog(undefined); fail('');
+    askLogin(false); setCatalog(undefined); fail('');
     history.replaceState(null,'',path(org,project));
     routeTo({org,project,invalid:false});
   }
@@ -73,7 +75,11 @@ export default function GisWorkbench() {
   },[route,expire]);
   if(!catalog)return <main className="gis-welcome"><section>
     <div><ProductMark/></div><h1>OpenViet GIS</h1>
-    {login ? <a className="gis-primary" href={gis.loginUrl(location.pathname)}>Đăng nhập với OpenViet ID</a> :
+    {login ? <>
+        <a className="gis-primary" target={host ? '_blank' : undefined} rel="noopener noreferrer"
+          href={gis.loginUrl(location.pathname)}>Đăng nhập với OpenViet ID</a>
+        {host && <p><button onClick={()=>navigate(route.org,route.project)}>Đã đăng nhập, mở bản đồ</button></p>}
+      </> :
       failure ? <><p role="alert">{failure}</p><button onClick={()=>navigate()}>Mở danh sách dự án</button></> :
         <p role="status">Đang mở không gian bản đồ…</p>}
   </section></main>;
@@ -175,7 +181,7 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
     openPalette:()=>frame.setPaletteOpen(true),openSessionDialog:()=>setSessionOpen(true),
     refreshCustomDocTypes:empty,refreshPermissions:empty,
   }}>
-    <HomeProvider enabled={false} active dock={null} user={user.id} chooseLayout={null} reset={0}>
+    <HomeProvider enabled={false} active dock={null} chooseLayout={null} reset={0}>
       <ProjectContext.Provider value={m}>
         <WorkbenchFrame frame={frame} mode="business" brandName={definition.title} brandSubtitle="Bản đồ"
           authenticated sessionLabel={user.name} resetDisabled={dirty || !!placeholder || !dock}

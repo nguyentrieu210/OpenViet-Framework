@@ -84,6 +84,17 @@
 .ov-directory[data-list=true] .ov-tile > span { grid-area: 1 / 1 / 4; margin: 0; }
 .ov-directory[data-list=true] .ov-tile > svg { grid-area: 1 / 3 / 4; align-self: center; }
 .ov-directory[data-list=true] :is(strong,p,small) { grid-column: 2; }
+@media (min-width: 769px) {
+  .ov-tools label { height: var(--ov-control-m); font-size: var(--ov-icon-s); }
+  .ov-tools label input[type=search] { font-size: var(--ov-body); line-height: var(--ov-body-line); }
+  .ov-tools [role=group] button { width: 28px; height: 24px; font-size: 16px; }
+  .ov-directory { gap: var(--ov-space-m); grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
+  .ov-directory .ov-tile { gap: var(--ov-space-xs) var(--ov-space-s); padding: var(--ov-space-m); border-radius: 8px; }
+  .ov-tile > span { width: var(--ov-control-m); height: var(--ov-control-m); font-size: var(--ov-icon-m); border-radius: 8px; margin-bottom: var(--ov-space-xs); }
+  .ov-tile strong { font-size: var(--ov-body); line-height: var(--ov-body-line); }
+  .ov-tile p { font-size: var(--ov-caption); line-height: var(--ov-caption-line); }
+  .ov-directory[data-list=true] .ov-tile { padding: 9px 12px; gap: 2px 10px; }
+}
 @container directory (max-width: 535px) {
   .ov-directory[data-list=false] .ov-tile { grid-template-columns: auto 1fr; padding: 15px; gap: 5px 12px; }
   .ov-directory[data-list=false] .ov-tile > span { grid-area: 1 / 1 / 4; margin: 0; }

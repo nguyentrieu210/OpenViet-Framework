@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { detectTauriDefaultApiUrl, getApiBaseUrl, installApiBaseUrlInterceptor, setApiBaseUrl } from '../api';
 import { clearOidcTransaction, completeOidcPkceCallback, startOidcPkceLogin, type OidcSession } from '../oidc';
 import type { AuthConfig, HealthInfo, PrincipalInfo } from '../types';
-import { navigate, safeIdentityUrl, safeReturnTo } from './navigation';
+import { loginDestination, navigate, safeIdentityUrl, safeReturnTo } from './navigation';
 import { rememberInvitation, type OrganizationSessionResult } from './organizations';
 
 const TOKEN_KEY = 'ovf:session:token';
@@ -288,7 +288,7 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
       if (disposed || generation.current !== current) return;
       accept(saved.token, saved.metadata, verified);
       if (verified.status === 'pending') navigate(callback?.returnTo === '/invite' || window.location.pathname === '/invite' ? '/invite' : '/setup', { replace: true });
-      else if (callback) navigate(verified.status === 'authenticated' ? callback.returnTo : '/login', { replace: true });
+      else if (callback) navigate(verified.status === 'authenticated' ? loginDestination(callback.returnTo, verified.principal.can_access_workbench) : '/login', { replace: true });
     };
     void boot().catch((reason: unknown) => {
       if (disposed || generation.current !== current) return;

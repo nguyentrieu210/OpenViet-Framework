@@ -5,7 +5,7 @@ import { clearPersistedLayout, loadPersistedLayout, savePersistedLayout } from '
 import { WorkbenchContext, useWorkbench } from './WorkbenchContext';
 import { panelKey, panelIdForDocType } from './registries';
 import { WorkbenchTab } from './components/WorkbenchChrome';
-import { GroupTools, HomePanel, SurfaceVisibility } from './components/WorkHome';
+import { GroupTools, HomePanel, SurfaceVisibility, useWorkHome } from './components/WorkHome';
 import { AppHome } from './components/AppHome';
 import type { WorkbenchModuleExtension } from './WorkbenchApp';
 
@@ -79,6 +79,8 @@ interface Props {
 function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus }: Props) {
   const [api, setApi] = useState<DockviewApi>();
   const context = useWorkbench();
+  const { storefront } = useWorkHome();
+  const exposed = visible && !storefront;
   const { definition, app, key } = surface;
   const Toolbar = definition?.toolbar;
   const Provider = definition?.provider ?? React.Fragment;
@@ -109,9 +111,9 @@ function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus
     return () => { window.clearTimeout(timer); subscription.dispose(); };
   }, [api, key, user]);
 
-  return <div hidden={!visible} inert={!visible} className="ovf-surface" data-workspace={key}>
-    <WorkbenchContext.Provider value={{ ...context, workspaceApp: app, workspace: definition, workspaceActive: visible }}>
-      <SurfaceVisibility visible={visible}><Provider><SelectionProvider>
+  return <div hidden={!visible} inert={!exposed} data-covered={storefront || undefined} className="ovf-surface" data-workspace={key}>
+    <WorkbenchContext.Provider value={{ ...context, workspaceApp: app, workspace: definition, workspaceActive: exposed }}>
+      <SurfaceVisibility visible={exposed}><Provider><SelectionProvider>
         {Toolbar && <div role="toolbar" aria-label={definition.title} className="ovf-workspace-tools"><Toolbar /></div>}
         <DockviewReact className="ovf-dockview" theme={dark ? themeDark : themeLight}
           components={registry} defaultTabComponent={WorkbenchTab}
@@ -134,10 +136,10 @@ function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus
 
 export function WorkspaceStack({ surface, visible, home, ...props }: Props) {
   const [opened, setOpened] = useState<Surface[]>([]);
-  const surfaces = opened.some(row => row.key === surface.key) ? opened : [...opened, surface];
+  const surfaces = !visible || opened.some(row => row.key === surface.key) ? opened : [...opened, surface];
   useLayoutEffect(() => {
-    setOpened(rows => rows.some(row => row.key === surface.key) ? rows : [...rows, surface]);
-  }, [surface]);
+    if (visible) setOpened(rows => rows.some(row => row.key === surface.key) ? rows : [...rows, surface]);
+  }, [surface, visible]);
   return <>{surfaces.map(row =>
     <WorkspaceDock {...props} key={row.key} surface={row} home={home && row.key === surface.key}
       visible={visible && row.key === surface.key} />

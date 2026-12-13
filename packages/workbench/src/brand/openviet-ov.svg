@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>OpenViệt</title>
+  <defs>
+    <linearGradient id="sky" x1="8" y1="24" x2="49" y2="6" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1654ef"/><stop offset="1" stop-color="#18baff"/>
+    </linearGradient>
+    <linearGradient id="indigo" x1="5" y1="17" x2="39" y2="60" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4185ff"/><stop offset=".6" stop-color="#224be9"/><stop offset="1" stop-color="#5628cc"/>
+    </linearGradient>
+    <linearGradient id="jade" x1="54" y1="16" x2="31" y2="59" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#00dfbb"/><stop offset=".5" stop-color="#00b4c7"/><stop offset="1" stop-color="#1166de"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M9 12.74a30 30 0 0 1 46 0L51.6 18.7H12.4Z"/>
+  <path fill="url(#indigo)" d="M6.55 16.12A30 30 0 0 0 32 62c5.3 0 10.44-1.4 14.9-3.96L32 42.6 21 23.25a3.5 3.5 0 0 0-3.04-1.75H9.6Z"/>
+  <path fill="url(#jade)" d="M57.45 16.12A30 30 0 0 1 32 62c-3.75 0-7.47-.7-10.9-2.05L43 23.25a3.5 3.5 0 0 1 3.04-1.75h8.36Z"/>
+</svg>

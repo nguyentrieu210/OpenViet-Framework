@@ -1,5 +1,30 @@
 :root {
+  /* Fluent 2 web type ramp and 4px spacing. Keep the scale stable on wide screens. */
   --ov-font: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --ov-caption: 12px;
+  --ov-caption-line: 16px;
+  --ov-body: 14px;
+  --ov-body-line: 20px;
+  --ov-subtitle: 16px;
+  --ov-subtitle-line: 22px;
+  --ov-heading: 20px;
+  --ov-heading-line: 26px;
+  --ov-title: 24px;
+  --ov-title-line: 32px;
+  --ov-space-xs: 4px;
+  --ov-space-s: 8px;
+  --ov-space-m: 12px;
+  --ov-space-l: 16px;
+  --ov-space-xl: 24px;
+  --ov-page-gutter: var(--ov-space-m);
+  --ov-icon-s: 16px;
+  --ov-icon-m: 20px;
+  --ov-icon-l: 24px;
+  --ov-control-s: 24px;
+  --ov-control-m: 32px;
+  --ov-control-touch: 44px;
+  --ov-bar: 48px;
+  --ov-radius: 4px;
   --ov-blue: #155ad7;
   --ov-blue-hover: #1048ab;
   --ov-teal: #087e83;
@@ -21,6 +46,10 @@
   --danger-bg: #fff5f5;
 }
 
+@media (max-width: 768px) {
+  :root { --ov-page-gutter: var(--ov-space-s); }
+}
+
 .ovf-workbench {
   --wb-header: var(--ov-ink);
   --wb-header-text: #f4f7fa;
@@ -28,8 +57,8 @@
   --wb-rail: #edf1f6;
   --wb-tabbar: #edf1f6;
   --wb-active: var(--ov-blue);
-  --wb-row-height: 32px;
-  --wb-radius: 5px;
+  --wb-row-height: var(--ov-control-m);
+  --wb-radius: var(--ov-radius);
   color: var(--text-primary);
   color-scheme: light;
   font-size: 13px;

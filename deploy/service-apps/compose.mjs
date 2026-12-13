@@ -38,7 +38,7 @@ export function validate(site, {provisioning = false} = {}) {
   assert(site.tenants.length > 0 && site.tenants.length <= 128);
   const apps = Object.keys(site.releases);
   assert(apps.length && apps.every(id=>Object.hasOwn(products,id)));
-  if (apps.includes(gisServer)) {
+  if (apps.includes(gisServer) || site.frameworkOrigin !== undefined) {
     origin(site.frameworkOrigin);
     hosts.add(site.frameworkOrigin);
   }

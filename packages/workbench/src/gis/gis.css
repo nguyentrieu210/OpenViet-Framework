@@ -59,3 +59,15 @@
   .gis-scopes { flex-basis:100%; }
   .gis-reload, .gis-cancel, .ovg-project-tools button { font-size:12px; padding:6px; }
 }
+@media (min-width: 769px) {
+  .gis-scopes select, .gis-field :is(input, select) { padding: var(--ov-space-xs) var(--ov-space-s); min-height: var(--ov-control-m); }
+  .gis-reload, .gis-cancel, .ovg-project-tools button, .gis-actions button { padding: var(--ov-space-xs) var(--ov-space-s); min-height: var(--ov-control-m); }
+  .gis-section { margin: var(--ov-space-m) 0 var(--ov-space-xs); font-size: var(--ov-caption); line-height: var(--ov-caption-line); }
+  .gis-layer { padding-block: 3px; }
+  .gis-search input { padding-block: var(--ov-space-xs); }
+  .gis-list button, .gis-panel dl > div { padding-block: 5px; }
+  .gis-panel :is(th,td) { padding-block: var(--ov-space-xs); font-size: var(--ov-caption); line-height: var(--ov-caption-line); }
+  .gis-inspect h3 { font-size: var(--ov-subtitle); line-height: var(--ov-subtitle-line); margin-top: var(--ov-space-m); }
+  .gis-field { margin: 8px 0; gap: 3px; }
+  .gis-actions { margin-top: 10px; }
+}

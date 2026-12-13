@@ -31,6 +31,9 @@ function fixtureToken(exp = Math.floor(Date.now() / 1000) + 1800) {
  * the live suite below exercises the actual server with a CLI-issued dev token.
  */
 async function installIdentityFixture(page, options = {}) {
+  if (!options.firstVisit) await page.addInitScript(() => {
+    if (!localStorage.getItem("ovf:appearance:v1")) localStorage.setItem("ovf:appearance:v1", "light");
+  });
   const state = { exchanges: [], authorizations: [], meCalls: 0 };
   const accessToken = fixtureToken(options.exp);
   const config = {
@@ -69,6 +72,7 @@ async function installIdentityFixture(page, options = {}) {
     }),
   );
   await page.route("**/api/auth/config", (route) => json(route, config));
+  await page.route("**/api/marketplace/catalog", route => json(route, []));
   await page.route("**/api/apps", (route) =>
     json(route, [
       {
@@ -86,6 +90,7 @@ async function installIdentityFixture(page, options = {}) {
   await page.route("**/api/ai/connection", route => json(route, {
     provider: "openai", model: "fixture", vision: false, can_connect: false, organization: false, personal: false,
   }));
+  await page.route("**/api/work-inbox", route => json(route, []));
   await page.route("**/api/work-queue**", route => json(route, []));
   await page.route("**/api/notifications**", route => json(route, []));
   await page.route("**/api/events", route => route.fulfill({ status: 204 }));
@@ -111,7 +116,7 @@ async function installIdentityFixture(page, options = {}) {
         },
         403,
       );
-    return json(route, PRINCIPAL);
+    return json(route, options.portalOnly ? { ...PRINCIPAL, can_access_workbench: false } : PRINCIPAL);
   });
   await page.route(IDENTITY + "/authorize**", (route) => {
     const url = new URL(route.request().url());
@@ -307,15 +312,76 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
     await expect(page.locator(".ovf-workbench")).toHaveCount(0);
   });
 
-  test("external return URLs are replaced by the local launcher", async ({
+  test("external return URLs are replaced by the canonical home", async ({
     page,
   }) => {
     await installIdentityFixture(page);
     await startLogin(page, "https://untrusted.example/steal");
-    await expect(
-      page.getByRole("heading", { name: "Ứng dụng của bạn", exact: true }),
-    ).toBeVisible();
+    await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
+    await expect(page).toHaveURL(BASE_URL + "/");
+  });
+
+  test("one home before and after login, including legacy links and browser history", async ({ page }) => {
+    await installIdentityFixture(page);
+    const home = page.getByRole("region", { name: "Trang chủ Framework" });
+    await page.goto("/");
+    await expect(home).toHaveCount(1);
+    await page.getByRole("button", { name: "Đăng nhập", exact: true }).click();
+    await page.getByRole("button", { name: "Tiếp tục đăng nhập", exact: true }).click();
+    await expect(page).toHaveURL(BASE_URL + "/");
+    await expect(page.locator(".ovf-workbench")).toBeVisible();
+    await expect(home).toHaveCount(1);
+    for (const alias of ["/app", "/app?unknown=1", "/catalog"]) {
+      await page.goto(alias);
+      await expect(page).toHaveURL(BASE_URL + "/");
+      await expect(home).toHaveCount(1);
+    }
+    await page.getByRole("button", { name: "Mở Việc của tôi" }).click();
+    await expect(page).toHaveURL(BASE_URL + "/app?view=workspace");
+    await page.goBack();
+    await expect(page).toHaveURL(BASE_URL + "/");
+    await expect(home).toBeVisible();
+    await page.goForward();
+    await expect(page).toHaveURL(BASE_URL + "/app?view=workspace");
+    await page.getByRole("button", { name: "Mở trang chủ", exact: true }).click();
+    await expect(page).toHaveURL(BASE_URL + "/");
+    await expect(home).toHaveCount(1);
+  });
+
+  test("developer sign-in uses the same home and respects an explicit library link", async ({ page }) => {
+    const { accessToken } = await installIdentityFixture(page, { developer: true });
+    await page.goto("/login");
+    await page.getByText("Đăng nhập phát triển", { exact: true }).click();
+    await page.getByLabel("Mã truy cập phát triển", { exact: true }).fill(accessToken);
+    await page.getByTestId("identity-token-submit").click();
+    await expect(page).toHaveURL(BASE_URL + "/");
+    await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
+    await page.goto("/login?next=%2Fapps");
     await expect(page).toHaveURL(BASE_URL + "/apps");
+    await expect(page.getByRole("heading", { name: "Ứng dụng của bạn" })).toBeVisible();
+  });
+
+  test("sign-in preserves an explicit work queue destination", async ({ page }) => {
+    await installIdentityFixture(page);
+    await startLogin(page, "/app?view=workspace&token=discard");
+    await expect(page).toHaveURL(BASE_URL + "/app?view=workspace");
+    await expect(page.locator(".ovf-workbench")).toBeVisible();
+    await expect(page.locator(".ovf-store")).toHaveCount(0);
+  });
+
+  test("portal-only users keep their own sign-in destination", async ({ page }) => {
+    await installIdentityFixture(page, { portalOnly: true });
+    await startLogin(page, "/");
+    await expect(page).toHaveURL(BASE_URL + "/portal");
+    await expect(page.locator(".ovf-workbench")).toHaveCount(0);
+  });
+
+  test("sign-in restores document links without auxiliary query parameters", async ({ page }) => {
+    await installIdentityFixture(page);
+    const link = "/app?app=demo&doctype=Claim&record=11111111-1111-4111-8111-111111111111";
+    await startLogin(page, link + "&token=discard");
+    await expect(page).toHaveURL(BASE_URL + link);
+    await expect(page.locator(".ovf-workbench")).toBeVisible();
   });
 
   test("logout clears the browser token and subsequent private navigation requires login", async ({
@@ -524,8 +590,13 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
     await expect(app).toBeVisible();
     await page.setViewportSize({ width: 360, height: 780 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.getByRole("link", { name: "Mở không gian làm việc" }).click();
+    await page.getByRole("link", { name: /— Trang chủ$/ }).click();
+    await expect(page).toHaveURL(BASE_URL + "/");
     await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
+    await page.goBack();
+    await page.getByRole("link", { name: "Mở không gian làm việc" }).click();
+    await expect(page).toHaveURL(BASE_URL + "/app?view=workspace");
+    await expect(page.getByRole("region", { name: "Việc của tôi" })).toBeVisible();
     await page.getByRole("button", { name: "Menu điều hướng" }).click();
     const home = page.locator("#workbench-nav");
     const filter = home.getByRole("searchbox");
@@ -582,7 +653,8 @@ test.describe("Identity live API", () => {
     await page
       .getByRole("button", { name: "Xác minh và đăng nhập", exact: true })
       .click();
-    await expect(page).toHaveURL(/\/app$/);
+    await expect(page).toHaveURL(BASE_URL + "/");
+    await page.getByRole("button", { name: "Sáng", exact: true }).click();
     await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
     await page.getByRole("button", { name: "Ứng dụng của tôi", exact: true }).click();
     await expect(
@@ -669,7 +741,7 @@ test("configured Google entry preserves PKCE and uses only the configured provid
   const { state } = await installIdentityFixture(page, { googleProvider: "google-upstream-id" });
   await page.goto("/login");
   await page.getByRole("button", { name: "Tiếp tục với Google", exact: true }).click();
-  await expect(page).toHaveURL(/\/app$/);
+  await expect(page).toHaveURL(BASE_URL + "/");
   await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
   expect(state.authorizations).toHaveLength(1);
   expect(state.authorizations[0].idp_hint).toBe("google-upstream-id");
@@ -709,7 +781,7 @@ test("My work opens the selected document, filters assignments and restores the 
     await page.getByRole("menuitem", { name, exact: true }).click();
   };
   await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
-  await layout("Việc của tôi");
+  await button("Mở Việc của tôi").click();
   await expect(page.locator(".wh-row")).toHaveCount(2);
   await expect(page.locator(".wh-detail")).toContainText("12.450.000");
   await button(/Đo đạc/).click();
@@ -726,10 +798,15 @@ test("My work opens the selected document, filters assignments and restores the 
   await layout("Đa nhiệm");
   await expect(page.locator(".wh-recents")).toBeVisible();
   await layout("Trang chủ");
-  await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
+  const intro = page.getByRole("region", { name: "Trang chủ Framework" });
+  await expect(intro.getByRole("heading", { name: "OpenViệt", exact: true })).toBeVisible();
+  await expect(intro.getByRole("article")).toHaveCount(8);
+  await expect(intro.getByRole("button", { name: "Truy cập OpenViệt CAD" })).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
-  await layout("Việc của tôi");
+  await expect(intro).toBeVisible();
+  await expect(page.locator(".dv-tab:visible")).toHaveCount(0);
+  await expect(page.getByText("Xin chào", {exact:true})).toHaveCount(0);
+  await button("Mở Việc của tôi").click();
   await expect(page.locator(".wh-detail")).toBeVisible();
   await page.setViewportSize({ width: 360, height: 780 });
   await expect(page.locator(".wh-detail")).toHaveCount(0);
@@ -799,18 +876,18 @@ test("AI navigation switches by intent, uses ready tenant services and keeps a s
   await expect(input).toHaveValue("chuyển sang OpenVietGIS");
   await page.setViewportSize({ width: 1360, height: 860 });
   await expect(input).toHaveValue("chuyển sang OpenVietGIS");
-  const popup = page.waitForEvent("popup");
   await send("tôi muốn xem bản đồ địa chính");
-  const gis = await popup;
-  await expect(gis).toHaveURL("https://gis.example.test/");
-  await gis.close();
+  await expect(page).toHaveURL(BASE_URL + "/app?app=openviet_gis");
+  await expect(page.locator('iframe[title="OpenViet GIS"]')).toHaveAttribute("src", "https://gis.example.test/__ovf/workspace");
+  expect(page.context().pages()).toHaveLength(1);
   await button("Về Framework").first().click();
-  await expect(page).toHaveURL(/\/app$/);
+  await expect(page).toHaveURL(BASE_URL + "/");
   await button("Mở OpenViet ERP").click();
   await expect(ledger).toBeVisible();
   await expect(column).not.toBeVisible();
-  await button("Chợ ứng dụng").click();
-  await expect(page).toHaveURL(/\/catalog$/);
+  await button("Về Framework").first().click();
+  await button("Mở trang chủ").click();
+  await expect(page.getByRole("region", {name: "Trang chủ Framework"})).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -995,7 +1072,7 @@ test("Business workspaces share one shell and retain separate drafts during app 
   const dock = page.locator(".ovf-surface:visible");
   const field = dock.locator('input[name="title"]:visible');
   const nav = label => page.locator("#workbench-nav").getByRole("button", { name: label, exact: true });
-  await button("Mở OpenViet ERP").click();
+  await button("Truy cập OpenViệt ERP").click();
   await nav("Sổ cái").click();
   await expect(dock).toHaveAttribute("data-workspace", "doctype:erp_core:Ledger");
   await button("+ Tạo mới").first().click();
@@ -1007,7 +1084,7 @@ test("Business workspaces share one shell and retain separate drafts during app 
   await field.fill("Nháp nhân sự");
   await button("Về Framework").click();
   await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
-  await button("Mở OpenViet ERP").click();
+  await button("Truy cập OpenViệt ERP").click();
   await expect(field).toHaveValue("Nháp nhân sự");
   await nav("Sổ cái").click();
   await expect(field).toHaveValue("Nháp kế toán");
@@ -1138,4 +1215,327 @@ test("AI artifacts require confirmation, export only selected cells and revoke d
   await page.getByLabel("Từ dòng").fill("1");
   await expect(link).toHaveCount(0);
   expect(await page.evaluate(async blob => fetch(blob).then(() => true, () => false), url)).toBe(false);
+});
+
+test("store appearance and account dialog preserve theme, search and focus", async ({page}) => {
+  await installIdentityFixture(page, {firstVisit:true, googleProvider:"google-upstream-id"});
+  await page.emulateMedia({ reducedMotion:"reduce", colorScheme:"light" });
+  const button = name => page.getByRole("button", {name, exact:true});
+  const capture = async name => {
+    if (process.env.OVF_QA_SCREENSHOTS) await page.screenshot({path:process.env.OVF_QA_SCREENSHOTS + "/" + name + ".png"});
+  };
+  await page.goto("/");
+  const picker = page.getByRole("dialog", {name:"Chọn giao diện"});
+  await expect(picker).toBeVisible();
+  await capture("choose-theme");
+  await button("Tối").click();
+  await expect(picker).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".ovf-public-store")).toHaveAttribute("data-theme", "dark");
+  await expect(picker).toHaveCount(0);
+  await button("Đăng nhập").click();
+  const login = page.getByRole("dialog",{name:"Đăng nhập"});
+  await expect(login).toBeVisible();
+  await expect(button("Tiếp tục với Google")).toBeVisible();
+  await capture("login-dark");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(BASE_URL + "/");
+  await expect(button("Đăng nhập")).toBeFocused();
+  await button("Chuyển sang giao diện sáng").click();
+  await expect(page.locator(".ovf-public-store")).toHaveAttribute("data-theme","light");
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole("searchbox", {name:"Tìm ứng dụng"}).fill("gis");
+  await button("Truy cập OpenViệt GIS").click();
+  await expect(login).toContainText("Đăng nhập để mở OpenViệt GIS.");
+  await capture("login-mobile");
+  await button("Đóng").click();
+  await expect(page.getByRole("searchbox", {name:"Tìm ứng dụng"})).toHaveValue("gis");
+  await button("Truy cập OpenViệt GIS").click();
+  await button("Tiếp tục đăng nhập").click();
+  await expect(page).toHaveURL(BASE_URL + "/app?app=openviet_gis");
+  await expect(page.locator(".ovf-workbench")).toHaveAttribute("data-theme", "light");
+  await expect(page.getByText("Ứng dụng chưa sẵn sàng cho tổ chức này.")).toBeVisible();
+  await expect(page.locator("iframe")).toHaveCount(0);
+});
+
+test("store opens ready workspaces directly from cards, highlights and search", async ({page}) => {
+  await installIdentityFixture(page);
+  await page.emulateMedia({ reducedMotion:"reduce" });
+  const button = name => page.getByRole("button", {name, exact:true});
+  const services = ["erp","gis"].map(id => ({app_id:"openviet_"+id, enabled:true, status:"ready", origin:"https://"+id+".example.test"}));
+  await page.route("**/api/marketplace/service-apps", route => route.fulfill({json: [...services,
+    {app_id:"openviet_cad", enabled:false,status:"stopped",origin:"https://cad.example.test"}]}));
+  await page.route("https://*.example.test/**", route => route.fulfill({body:"workspace"}));
+  await startLogin(page,"/");
+  await button("Truy cập OpenViệt GIS").click();
+  await expect(page).toHaveURL(BASE_URL+"/app?app=openviet_gis");
+  await expect(page.locator('iframe[title="OpenViet GIS"]')).toHaveAttribute("src","https://gis.example.test/__ovf/workspace");
+  await expect(page.locator(".ovf-store-info")).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(BASE_URL+"/");
+  await page.locator(".ovf-store-tile").filter({hasText:"OpenViệt ERP"}).click();
+  await expect(page).toHaveURL(BASE_URL+"/app?app=openviet_erp");
+  await expect(page.locator('iframe[title="OpenViet ERP"]')).toHaveCount(1);
+  await button("Về Framework").first().click();
+  await button("Chuyển sang giao diện tối").click();
+  await expect(page.locator(".ovf-workbench")).toHaveAttribute("data-theme","dark");
+  await page.getByRole("searchbox",{name:"Tìm ứng dụng"}).fill("gis");
+  await button("Truy cập OpenViệt GIS").press("Enter");
+  await expect(page).toHaveURL(BASE_URL+"/app?app=openviet_gis");
+  await expect(page.locator('iframe[title="OpenViet GIS"]')).toHaveCount(1);
+  await button("Về Framework").first().click();
+  await page.getByRole("searchbox",{name:"Tìm ứng dụng"}).fill("");
+  await expect(button("Truy cập OpenViệt CAD")).toHaveCount(0);
+  await button("Chi tiết OpenViệt CAD").click();
+  await expect(page.locator(".ovf-store-info")).toBeVisible();
+  await expect(page.locator(".ovf-workbench")).toHaveCount(1);
+  expect(page.context().pages()).toHaveLength(1);
+});
+
+test("guest Cloud selection survives sign-in without opening the library", async ({page}) => {
+  await installIdentityFixture(page);
+  await page.route("**/api/cloud/**", route => route.fulfill({json:[]}));
+  await page.goto("/");
+  await page.getByRole("button", {name:"Truy cập OpenViệt Cloud", exact:true}).click();
+  await page.getByRole("button", {name:"Tiếp tục đăng nhập", exact:true}).click();
+  await expect(page).toHaveURL(BASE_URL + "/app?view=workspace&panel=cloud");
+  await expect(page.locator(".dv-tab").filter({hasText:/OpenVi.t\s*Cloud/})).toHaveCount(1);
+});
+
+test("public store fits the viewport, searches the catalog and protects workspaces", async ({page}) => {
+  await installIdentityFixture(page);
+  await page.route("**/api/marketplace/catalog", route => route.fulfill({json:[]}));
+  await page.goto("/catalog");
+  await expect(page).toHaveURL(BASE_URL + "/");
+  const store = page.locator(".ovf-store");
+  await expect(store).toBeVisible();
+  await store.getByRole("button", {name:"Tạm dừng chuyển động"}).click();
+  await expect(store.getByRole("heading", {level:2, name:"OpenViệt Framework"})).toBeVisible();
+  await store.getByRole("button", {name:"Hiện OpenViệt Cloud"}).click();
+  await expect(store.getByRole("heading", {level:2, name:"OpenViệt Cloud"})).toBeVisible();
+  await expect(store.locator(".ovf-preview")).toHaveCount(0);
+  await store.getByRole("button", {name:"Xem tính năng"}).click();
+  await expect(page.locator(".ovf-product-cover [data-art=cloud]")).toBeVisible();
+  await expect(page.getByText("Chưa có bản tải cho Windows.")).toBeVisible();
+  await page.getByRole("button", {name:"Xem minh họa"}).click();
+  const gallery = page.getByRole("dialog", {name: "Thư viện OpenViệt Cloud"});
+  await expect(gallery.locator(".ovf-preview[data-app=cloud] .ovf-preview-files")).toContainText("Khảo sát.tif");
+  await page.keyboard.press("ArrowLeft");
+  await expect(gallery.locator(".ovf-product-cover")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(gallery).toBeHidden();
+  await page.locator(".ovf-related button").first().click();
+  await expect(page.locator(".ovf-store-info")).toHaveAttribute("data-detail", "openviet_erp");
+  await page.getByRole("button", {name:"Xem các phiên bản"}).click();
+  await expect(page.locator(".ovf-downloads")).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await store.getByRole("button", {name:"Banner tiếp theo"}).click();
+  await expect(store.getByRole("heading", {level:2, name:"OpenViệt ERP"})).toBeVisible();
+  await expect(store.locator('.ovf-slide-frame[aria-hidden=false]')).toHaveCount(4);
+  await store.getByRole("button", {name:"Xem 13 phân hệ"}).click();
+  await expect(page.locator(".ovf-erp-modules li")).toHaveCount(13);
+  await page.keyboard.press("Escape");
+  await store.getByRole("button", {name:"Hiện OpenViệt Flycam"}).click();
+  await expect(store.getByRole("heading", {level:2, name:"OpenViệt Flycam"})).toBeVisible();
+  const search = page.getByRole("searchbox",{name:"Tìm ứng dụng"});
+  await search.fill("tien luong");
+  await store.getByRole("button", {name:"Chi tiết Tiền lương"}).click();
+  await expect(page.locator(".ovf-erp-modules li[data-highlight=true]")).toContainText("Tiền lương");
+  await page.keyboard.press("Escape");
+  await search.clear();
+  await store.getByRole("button", {name:"Hiện OpenViệt Framework"}).click();
+  for (const [width,height] of [[1916,1038],[1366,768],[1024,600],[820,720],[390,844],[320,568]]) {
+    await page.setViewportSize({width,height});
+    await expect.poll(() => store.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(store.locator(".ovf-product:visible").last()).toBeInViewport({ratio:.99});
+  }
+  await store.getByRole("button",{name:"Tiện ích",exact:true}).click();
+  await expect(store.getByRole("button",{name:"Chi tiết OpenViệt Cloud"})).toBeVisible();
+  await page.getByRole("searchbox",{name:"Tìm ứng dụng"}).fill("bản đồ");
+  await store.getByRole("button",{name:"Chi tiết OpenViệt GIS",exact:true}).click();
+  await expect(page.locator(".ovf-survey-line")).toBeVisible();
+  await page.getByRole("button",{name:"Đăng nhập để sử dụng"}).click();
+  await expect(page).toHaveURL(BASE_URL + "/login?next=%2Fapp%3Fapp%3Dopenviet_gis");
+});
+
+test("public store fits discovery collections below the fold and keeps the selected preview on return", async ({page}) => {
+  await installIdentityFixture(page);
+  await page.route("**/api/marketplace/catalog", route => route.fulfill({json:[]}));
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.goto("/");
+  const feed = page.locator(".ovf-store-feed");
+  const button = name => page.getByRole("button", {name, exact:true});
+  const apps = page.getByRole("region", {name:"Ứng dụng thiết yếu"});
+  await expect(apps).not.toBeInViewport();
+  await button("Khám phá OpenViệt").click();
+  await expect(feed.locator(".ovf-collection h4")).toHaveText([
+    "OpenViệt CAD", "OpenViệt AI", "Vẽ ranh thửa", "Kế toán & Sổ cái", "OpenViệt Cloud"
+  ]);
+  await button("Nổi bật").click();
+  await expect(apps).toBeInViewport();
+  await expect(apps.locator(".ovf-collection-options button")).toHaveCount(8);
+  await apps.getByRole("button", {name:"Xem trước OpenViệt Flycam"}).click();
+  await expect(apps.locator("h4")).toHaveText("OpenViệt Flycam");
+  await expect(apps.locator(".ovf-collection-options [aria-pressed=true]")).toContainText("OpenViệt Flycam");
+  await button("Ứng dụng thiết yếu tiếp theo").click();
+  await expect(apps.locator("h4")).toHaveText("OpenViệt 3D");
+  await button("Quản trị").click();
+  const erp = page.getByRole("region", {name:"Quản trị doanh nghiệp"});
+  await button("Xem các phân hệ còn lại").click();
+  await erp.locator(".ovf-collection-options").getByRole("button", {name:/Tài sản cố định/}).click();
+  const scrollTop = () => feed.evaluate(el => el.scrollTop);
+  const before = await scrollTop();
+  await erp.getByRole("button", {name:"Khám phá", exact:true}).click();
+  await expect(page.locator(".ovf-erp-modules li[data-highlight=true]")).toContainText("Tài sản cố định");
+  await button("Quay lại").click();
+  await expect(erp.locator("h4")).toHaveText("Tài sản cố định");
+  await expect.poll(scrollTop).toBe(before);
+  await button("Bản đồ").click();
+  await expect(feed.locator(".ovf-survey-line")).toBeInViewport();
+  await page.setViewportSize({width:390,height:844});
+  await button("Có gì mới").click();
+  await expect(feed.locator(".ovf-news-grid")).toBeInViewport();
+  expect(await feed.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await button("Lên đầu trang").click();
+  await expect.poll(scrollTop).toBe(0);
+  const heading = feed.getByRole("heading", {level:1, name:"OpenViệt"});
+  await expect(heading).toBeFocused();
+  await expect(heading).toHaveCSS("clip-path", "inset(50%)");
+  await page.setViewportSize({width:1366,height:768});
+  await button("Trang chủ").click();
+  await expect(heading).toBeFocused();
+  expect(await feed.evaluate(el => el.querySelector(".ovf-store-content").getBoundingClientRect().top - el.getBoundingClientRect().top)).toBe(0);
+});
+
+test("public store fits a stationary preview at the viewport edge without restarting its animation", async ({page}) => {
+  await installIdentityFixture(page);
+  await page.route("**/api/marketplace/catalog", route => route.fulfill({json:[]}));
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.goto("/");
+  const panel = page.getByRole("region", {name:"Làm việc thông minh"});
+  await panel.evaluate(el => {
+    const feed = el.closest(".ovf-store-feed");
+    const rect = el.getBoundingClientRect();
+    // Leave the top 17% of the panel visible, where a translated section could hide itself again.
+    feed.scrollTop += rect.top - feed.getBoundingClientRect().bottom + rect.height * .17;
+  });
+  await expect(panel).toHaveAttribute("data-entered", "true");
+  const sample = await panel.evaluate(async el => {
+    const scene = el.querySelector(".ovf-artwork");
+    const top = el.getBoundingClientRect().top;
+    for (let i = 0; i < 20; i++) {
+      await new Promise(requestAnimationFrame);
+      if (el.getBoundingClientRect().top !== top || el.querySelector(".ovf-artwork") !== scene) return false;
+    }
+    return !!scene && el.dataset.visible === "true";
+  });
+  expect(sample).toBe(true);
+});
+
+test("public store fits separate ERP illustrations and keeps survey labels clear on small screens", async ({page}) => {
+  await installIdentityFixture(page);
+  await page.route("**/api/marketplace/catalog", route => route.fulfill({json:[]}));
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.setViewportSize({width:390, height:844});
+  await page.goto("/");
+  const feed = page.locator(".ovf-store-feed");
+  await expect(feed.locator(".ovf-store-hero")).toBeVisible();
+  await expect(feed.locator(".ovf-store-tile, .ovf-collection-scene img, .ovf-collection-thumbs img")).toHaveCount(0);
+
+  const gis = page.getByRole("region", {name:"Bản đồ và khảo sát"});
+  const erp = page.getByRole("region", {name:"Quản trị doanh nghiệp"});
+  for (const [width,height] of [[390,844],[1366,768]]) {
+    await page.setViewportSize({width,height});
+    await gis.scrollIntoViewIfNeeded();
+    await expect(gis.locator(".ovf-survey-line")).toBeInViewport();
+    expect(await gis.evaluate(el => {
+      const rect = selector => el.querySelector(selector).getBoundingClientRect();
+      const line = rect(".ovf-survey-line");
+      return line.left > rect(".ovf-collection-copy").right &&
+        line.bottom < rect(".ovf-collection-thumbs").top && line.right < rect(".ovf-collection-art").right;
+    })).toBe(true);
+  }
+  await erp.scrollIntoViewIfNeeded();
+  const illustration = erp.locator(".ovf-collection-scene .ovf-erp-scene");
+  await expect(illustration).toBeVisible();
+  const kinds = new Set();
+  for (let i = 0; i < 13; i++) {
+    if (i) await erp.getByRole("button", {name:"Quản trị doanh nghiệp tiếp theo"}).click();
+    kinds.add(await illustration.getAttribute("data-kind"));
+  }
+  expect(kinds.size).toBe(13);
+  await erp.locator(".ovf-collection-copy button").click();
+  await expect(page.locator(".ovf-gallery-strip [data-kind=asset]")).toBeVisible();
+  await page.getByRole("button", {name:"Xem minh họa"}).click();
+  await expect(page.getByRole("dialog").locator("[data-kind=asset]")).toBeVisible();
+});
+
+test("public store fits automatic ERP slides, pause, wraparound and the enlarged module gallery", async ({page}) => {
+  await installIdentityFixture(page);
+  await page.route("**/api/marketplace/catalog", route => route.fulfill({json:[]}));
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.clock.install();
+  await page.goto("/");
+  const hero = page.locator(".ovf-store-hero");
+  await expect(hero).toBeVisible();
+  await page.mouse.move(1,1);
+  await expect(page.locator('.ovf-slide-frame[aria-hidden=false] .ovf-artwork')).toHaveCount(4);
+  await page.clock.fastForward(9000);
+  await expect(hero).toHaveAttribute("data-slide","1");
+  const erp = page.getByRole("region", {name:"Quản trị doanh nghiệp"});
+  await erp.evaluate(el => el.scrollIntoView({block:"center"}));
+  await expect(erp).toHaveAttribute("data-visible","true");
+  await expect(erp.locator("h4")).toHaveText("Kế toán & Sổ cái");
+  await page.clock.fastForward(9000);
+  await expect(erp.locator("h4")).toHaveText("Nhân sự");
+  await expect(erp.locator(".ovf-collection-options [aria-pressed=true]")).toContainText("Nhân sự");
+  await erp.getByRole("button",{name:"Tạm dừng trình chiếu ERP"}).click();
+  await page.mouse.move(1,1);
+  await page.clock.fastForward(9500);
+  await expect(erp.locator("h4")).toHaveText("Nhân sự");
+  await erp.getByRole("button",{name:"Xem các phân hệ còn lại"}).click();
+  await erp.locator(".ovf-collection-options [aria-pressed]").last().click();
+  await erp.getByRole("button",{name:"Phát trình chiếu ERP"}).click();
+  await page.clock.fastForward(9000);
+  await expect(erp.locator("h4")).toHaveText("Kế toán & Sổ cái");
+  await erp.locator(".ovf-collection-copy button").click();
+  const gallery = page.locator(".ovf-gallery");
+  await expect(gallery.locator(".ovf-gallery-caption strong")).toHaveText("Kế toán & Sổ cái");
+  await gallery.getByRole("button",{name:"Phân hệ tiếp theo"}).click();
+  await expect(gallery.locator(".ovf-gallery-caption strong")).toHaveText("Nhân sự");
+  await gallery.getByRole("button",{name:"Xem minh họa",exact:true}).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("[data-kind=people]")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(dialog.locator("[data-kind=calendar]")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button",{name:"Phóng to · Kho",exact:true}).click();
+  await expect(dialog.locator("[data-kind=stock]")).toBeVisible();
+});
+
+test("public store fits an explicit motion preference on a reduced-motion desktop", async ({page}) => {
+  await installIdentityFixture(page);
+  await page.route("**/api/marketplace/catalog", route => route.fulfill({json:[]}));
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.clock.install();
+  await page.goto("/");
+  const store = page.locator(".ovf-store");
+  const animatedSlots = () => store.locator(".ovf-slide-frame[aria-hidden=false] .ovf-artwork svg").evaluateAll(
+    slots => slots.filter(svg => svg.getAnimations({subtree:true}).some(a => a.playState === "running")).length
+  );
+  await expect(store).toHaveAttribute("data-animated", "false");
+  await store.getByRole("button", {name:"Phát chuyển động"}).click();
+  await expect.poll(animatedSlots).toBe(4);
+  await page.clock.fastForward(9000);
+  await expect(store.locator(".ovf-store-hero")).toHaveAttribute("data-slide", "1");
+  await page.reload();
+  await expect.poll(animatedSlots).toBe(4);
+  await store.getByRole("button", {name:"Banner tiếp theo"}).click();
+  await expect(store.locator(".ovf-store-hero")).toHaveAttribute("data-slide", "1");
+  await expect(store.locator(".ovf-store-hero .ovf-slide-frame")).toHaveCount(1);
+  await store.getByRole("button", {name:"Tạm dừng chuyển động"}).click();
+  await expect.poll(animatedSlots).toBe(0);
+  await page.reload();
+  await expect(store).toHaveAttribute("data-animated", "false");
 });

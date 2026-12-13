@@ -147,7 +147,10 @@ test.describe("Published CMS, configured views and signed applications", () => {
     expect(createHash("sha256").update(payload).digest("hex")).toBe(app.digest);
     expect(JSON.parse(payload.toString()).app.id).toBe(appId);
     const publicPage = await browser.newPage({ baseURL: process.env.OVF_E2E_BASE_URL || "http://127.0.0.1:4173" });
-    await publicPage.goto("/catalog");
+    await publicPage.goto("/");
+    await publicPage.getByRole("button", { name: "Sáng", exact: true }).click();
+    await publicPage.getByRole("searchbox", { name: "Tìm ứng dụng" }).fill(app.title);
+    await publicPage.getByRole("button", { name: "Chi tiết " + app.title, exact: true }).click();
     await expect(publicPage.getByRole("heading", { name: app.title, exact: true })).toBeVisible(); await publicPage.close();
     const installed = (await api(request, "GET", "/api/marketplace/status")).installed.find(row => row.app_id === appId);
     if (installed?.enabled) await api(request, "DELETE", "/api/admin/apps/" + appId);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAppearance } from "./components/Appearance";
 import { readPreferences, savePreferences, type WorkbenchMode, type WorkbenchTheme } from "./preferences";
 
 interface Options {
@@ -13,6 +14,7 @@ interface Options {
 export function useWorkbenchFrame({
   preferenceScope, navKey, active = true, isManaged = false, lightDefault = true, entryMode,
 }: Options) {
+  const appearance = useAppearance();
   const [sidebarQuery, setSidebarQuery] = useState("");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [sessionOpen, setSessionOpen] = useState(false);
@@ -20,8 +22,13 @@ export function useWorkbenchFrame({
   const [businessNav, setBusinessNav] = useState<Record<string, { sidebarWidth: number; sidebarCollapsed: boolean }>>({});
   const [shellPreferences, setPreferences] = useState(() => ({
     ...readPreferences(preferenceScope, lightDefault, isManaged),
+    ...(appearance?.theme ? { theme: appearance.theme } : {}),
     ...(entryMode ? { mode: entryMode } : {}),
   }));
+  useEffect(() => {
+    const theme = appearance?.theme;
+    if (theme) setPreferences(prev => prev.theme === theme ? prev : { ...prev, theme });
+  }, [appearance?.theme]);
   const preferences = useMemo(() => {
     if (!navKey) return shellPreferences;
     const overrides = businessNav[navKey] ?? readPreferences(preferenceScope + ':' + navKey, isManaged);
@@ -33,8 +40,11 @@ export function useWorkbenchFrame({
     [],
   );
   const setTheme = useCallback(
-    (theme: WorkbenchTheme) => setPreferences((prev) => ({ ...prev, theme })),
-    [],
+    (theme: WorkbenchTheme) => {
+      appearance?.choose(theme);
+      setPreferences((prev) => ({ ...prev, theme }));
+    },
+    [appearance],
   );
   const changeNav = (sidebarWidth: number, sidebarCollapsed: boolean) => {
     if (!navKey) setPreferences(prev => ({ ...prev, sidebarWidth, sidebarCollapsed }));

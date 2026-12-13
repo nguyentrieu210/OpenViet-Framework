@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { apiUrl, WorkbenchApp } from '@openviet-framework/workbench';
+import { apiUrl, WorkbenchApp, useWorkspaceParent } from '@openviet-framework/workbench';
 import { appUrl, currentApp, ERP_WORKSPACES } from './business/catalog';
 import { AppDirectory } from './business/AppDirectory';
 
 export default function ErpApp() {
+  const embedded = useWorkspaceParent();
   const [enabled, setEnabled] = useState<typeof ERP_WORKSPACES>();
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -31,9 +32,12 @@ export default function ErpApp() {
   }, [app, enabled]);
   const navigate = useCallback((id?: string) => {
     const url = appUrl(id);
-    if (url.href !== window.location.href) window.history.pushState(null, '', url);
+    if (url.href !== window.location.href) {
+      if (embedded) window.history.replaceState(null, '', url);
+      else window.history.pushState(null, '', url);
+    }
     setApp(currentApp());
-  }, []);
+  }, [embedded]);
   const route = useMemo(() => ({ id: app && enabled?.includes(app) ? app.id : undefined, navigate }), [app, enabled, navigate]);
 
   if (error) return <main role="alert">Không tải được danh sách ứng dụng ERP. <button onClick={() => window.location.reload()}>Thử lại</button></main>;

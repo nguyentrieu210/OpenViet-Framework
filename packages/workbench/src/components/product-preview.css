@@ -1,0 +1,123 @@
+.ovf-wordmark { font-weight: 700; font-size: 1.04em; letter-spacing: -.035em; white-space: nowrap; }
+.ovf-wordmark b { color: var(--wb-active, #165dff); font-weight: 750; }
+.ovf-public-store > header > div { gap: 8px; }
+.ovf-public-store > header > div .ovf-wordmark { font-size: 16px; }
+.ovf-public-store > header > div img { height: 28px; width: 28px; }
+.ovf-demo { display: grid; justify-items: center; padding: 4px 0; }
+.ovf-preview {
+  width: min(100%, 410px);
+  container-type: inline-size;
+  color: #17334b;
+  pointer-events: none;
+}
+.ovf-preview-window {
+  display: flex;
+  flex-direction: column;
+  height: 66cqw;
+  border: 1px solid #dce3ec;
+  border-radius: 3.2cqw;
+  background: #f9fbff;
+  box-shadow: 0 2px 8px #021e4520;
+  padding: 0 1.4cqw 1.4cqw;
+  overflow: hidden;
+}
+.ovf-preview-title, .ovf-preview-tabs, .ovf-preview-tabs span,
+.ovf-preview-tag, .ovf-preview-files > div {
+  display: flex;
+  align-items: center;
+}
+.ovf-preview-title {
+  height: 10cqw; gap: 2cqw; padding-left: 1.8cqw;
+  font: 650 3.65cqw/1.2 var(--ov-font);
+}
+.ovf-preview-title img { width: 5.8cqw; height: 5.8cqw; }
+.ovf-preview-tabs { gap: 1.2cqw; margin-bottom: 1cqw; }
+.ovf-preview-tabs span {
+  gap: 1.1cqw; justify-content: center; flex: 1;
+  padding: 1.3cqw 0; color: #3f5674; background: #e6edf6;
+  border-radius: 1.2cqw; font: 600 3.25cqw/1.3 var(--ov-font);
+}
+.ovf-preview-tabs span:first-child { color: #fff; background: #165dff; }
+.ovf-preview-body { position: relative; flex: 1; border-radius: 2cqw; overflow: hidden; }
+.ovf-preview-body > div, .ovf-preview-map > :is(img,svg) {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+}
+.ovf-preview-map .ovf-survey-overlay { filter: drop-shadow(0 1px 2px #003748b3); }
+.ovf-preview-tag {
+  position: absolute; bottom: 2.5cqw; left: 2.5cqw;
+  border-radius: 1.4cqw; background: #052a36df; color: white;
+  padding: 1.25cqw 2.25cqw; gap: 1.5cqw; font: 500 3.2cqw/1.4 var(--ov-font);
+}
+.ovf-preview-ledger { background: #edf4ff; padding: 3cqw 6cqw 8cqw; display: flex; flex-direction: column; gap: 3cqw; }
+.ovf-preview-ledger strong { font: 600 3.5cqw/1.25 var(--ov-font); }
+.ovf-months { flex: 1; display: flex; align-items: end; border-bottom: 1px solid #96b5de; }
+.ovf-months div { height: 100%; position: relative; flex: 1; display: flex; gap: 1cqw; align-items: end; justify-content: center; }
+.ovf-months i { background: #165dff; width: 3.8cqw; transform-origin: bottom; border-radius: .65cqw .65cqw 0 0; }
+.ovf-months i + i { background: #0cb7b3; }
+.ovf-months small { position: absolute; top: 100%; font: 3cqw/1.8 var(--ov-font); }
+.ovf-preview-files { background: white; display: flex; flex-direction: column; }
+.ovf-preview-files > div {
+  position: relative; flex: 1; gap: 2cqw; padding: 0 3cqw;
+  font: 500 3.45cqw/1.25 var(--ov-font); border-bottom: 1px solid #e6ebf3;
+}
+.ovf-preview-files svg { font-size: 4.9cqw; color: #165dff; }
+.ovf-preview-files > div:nth-child(2) svg:first-child { color: #d74047; }
+.ovf-preview-files svg:last-child { margin-left: auto; color: #009c83; }
+.ovf-preview-files > div:first-of-type::after {
+  content: ''; position: absolute; height: .65cqw; left: 3cqw; right: 3cqw; bottom: 0;
+  transform-origin: left; background: #128bff;
+}
+.ovf-preview[data-app=framework] .ovf-preview-body > :not(:first-child) { opacity: 0; }
+.ovf-store .ovf-promo h2 { max-width: 58%; text-wrap: balance; }
+.ovf-store .ovf-promo[data-product=openviet_gis] button { background: #007c51; }
+@keyframes ovf-preview-tab {
+  0%, 31% { opacity: 1; }
+  33.33%, 98% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes ovf-active-tab {
+  0%, 31% { color: white; background: #165dff; }
+  33.33%, 98% { color: #3f5674; background: #e6edf6; }
+  100% { color: white; background: #165dff; }
+}
+@keyframes ovf-trace {
+  0% { stroke-dashoffset: 1; fill-opacity: 0; }
+  45% { stroke-dashoffset: 0; fill-opacity: 0; }
+  53%, 100% { stroke-dashoffset: 0; fill-opacity: .24; }
+}
+@keyframes ovf-bars { 0% { transform: scaleY(.08); } 38%, 94% { transform: scaleY(1); } 100% { transform: scaleY(.08); } }
+@keyframes ovf-upload { 0% { transform: scaleX(0); } 76%, 100% { transform: scaleX(1); } }
+@keyframes ovf-survey-loop {
+  0% { stroke-dashoffset: 1; fill-opacity: 0; opacity: 1; }
+  40% { stroke-dashoffset: 0; fill-opacity: 0; }
+  48%, 86% { stroke-dashoffset: 0; fill-opacity: .24; opacity: 1; }
+  98%, 100% { stroke-dashoffset: 0; fill-opacity: 0; opacity: 0; }
+}
+.ovf-store[data-animated=true] {
+  .ovf-preview[data-app=framework] .ovf-preview-body > div { animation: ovf-preview-tab 9s linear infinite; }
+  .ovf-preview-tabs span { animation: ovf-active-tab 9s linear infinite; }
+  .ovf-preview[data-app=framework] :is(.ovf-preview-tabs, .ovf-preview-body) > :nth-child(2) { animation-delay: -6s; }
+  .ovf-preview[data-app=framework] :is(.ovf-preview-tabs, .ovf-preview-body) > :nth-child(3) { animation-delay: -3s; }
+  .ovf-survey-line, .ovf-survey-reveal { stroke-dasharray: 1; animation: ovf-trace 8s linear both; }
+  .ovf-collection :is(.ovf-survey-line,.ovf-survey-reveal) { animation: ovf-survey-loop 9s linear infinite; }
+  .ovf-months i { animation: ovf-bars 4.5s ease-out infinite; }
+  .ovf-preview-files > div:first-of-type::after { animation: ovf-upload 3s ease-in-out infinite; }
+  .ovf-demo[data-motion=false] *, .ovf-demo[data-motion=false] *::after { animation-play-state: paused; }
+}
+@media (max-width: 680px) {
+  .ovf-public-store > header .ovf-wordmark { font-size: 13px; }
+}
+.ovf-erp-modules { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.ovf-erp-modules h3 { font-size: 15px; margin: 0 0 6px; color: #1458be; }
+.ovf-erp-modules ul { list-style: none; margin: 0; padding: 0; }
+.ovf-erp-modules li { border-top: 1px solid #e5ebf2; color: #506276; font: 13px/19px var(--ov-font); padding: 10px 4px; }
+.ovf-erp-modules strong { display: block; color: #142945; font-size: 14px; }
+.ovf-erp-modules li[data-highlight=true] { background: #e8f2ff; }
+
+.ovf-store-info summary { cursor: pointer; font-size: 13px; }
+@media (max-width: 620px) {
+  .ovf-erp-modules { grid-template-columns: 1fr; }
+}
+
+.ovf-demo > .ovf-preview-map { width: 100%; height: 100%; position: relative; container-type: inline-size; }
+.ovf-demo > .ovf-preview-map .ovf-preview-tag { font-size: 13px; padding: 6px 10px; bottom: 9px; left: 9px; }

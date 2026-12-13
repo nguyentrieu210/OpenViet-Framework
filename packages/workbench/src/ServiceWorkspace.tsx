@@ -1,0 +1,189 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { WorkbenchTheme } from './preferences';
+import type { CommandRegistry } from './registries';
+import { safeIdentityUrl } from './identity/navigation';
+import { isServiceApp, isWorkspaceService, serviceApps, serviceOrigin, type Runtime } from './ServiceApps';
+
+const protocol = 'openviet.workspace.v1';
+const products = serviceApps.filter(app => isWorkspaceService(app.id));
+
+type Item = { id: string; title: string; selected: boolean };
+type Menu = { items: Item[]; reset: boolean };
+const emptyMenu: Menu = { items: [], reset: false };
+const action = /^(?:nav:overview|workspace:[\w-]+|domain:[\w-]+:[\w-]+|doctype:[\w-]+:[\w-]+|workbench:(?:session|reset-layout|reports|notifications-jobs))$/;
+
+function safeOrigin(value: string) {
+  return safeIdentityUrl(value) && new URL(value).origin === value && value !== location.origin;
+}
+
+function ServiceView({ id, title, origin, active, theme, onMenu, onPalette, bind }: {
+  id: string; title: string; origin: string; active: boolean; theme: WorkbenchTheme;
+  onMenu: (menu: Menu) => void; onPalette: () => void;
+  bind: (send: (command: string) => void) => () => void;
+}) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  const send = useCallback((data: object) => {
+    ref.current?.contentWindow?.postMessage({protocol, id, ...data}, origin);
+  }, [id, origin]);
+  useEffect(() => {
+    if (ready) return;
+    const timer = window.setTimeout(() => setFailed(true), 12000);
+    return () => clearTimeout(timer);
+  }, [ready, attempt]);
+  useEffect(() => {
+    const receive = (e: MessageEvent) => {
+      if (e.origin !== origin || !ref.current || e.source !== ref.current.contentWindow ||
+          e.data?.protocol !== protocol || e.data.id !== id) return;
+      if (e.data.type === 'ready') {
+        setReady(true);
+        setFailed(false);
+        send({type:'state', active, theme});
+      }
+      if (!active) return;
+      if (e.data.type === 'palette') onPalette();
+      if (e.data.type !== 'menu' || !Array.isArray(e.data.items)) return;
+      const items: Item[] = [];
+      for (const item of e.data.items.slice(0, 250)) {
+        if (typeof item?.id !== 'string' || !action.test(item.id) || typeof item.title !== 'string' ||
+            items.some(it => it.id === item.id)) continue;
+        items.push({id:item.id, title:item.title.slice(0,120), selected:item.selected === true});
+      }
+      onMenu({items, reset:e.data.reset === true});
+    };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, [active, id, origin, theme, send, onMenu, onPalette]);
+  useEffect(() => {
+    if (ready) send({type:'state', active, theme});
+    if (active && ready) return bind(command => send({type:'command', command}));
+  }, [active, ready, theme, send, bind]);
+  return <div className="ovf-service-view" hidden={!active} inert={!active}>
+    {!ready && <section className="ovf-service-notice" role="status">
+      {failed ? <>Không thể kết nối {title} trong Framework.
+        <button onClick={() => { setFailed(false); retry(n => n + 1); }}>Thử lại</button>
+        <a href={origin} target="_blank" rel="noopener noreferrer">Mở riêng</a>
+      </> : 'Đang mở ' + title + '…'}
+    </section>}
+    <iframe key={attempt} ref={ref} title={title} hidden={!ready}
+      src={origin + '/__ovf/workspace'} referrerPolicy="no-referrer"
+      sandbox="allow-scripts allow-forms allow-same-origin allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox"
+      onLoad={() => send({type:'state', active, theme})} />
+  </div>;
+}
+
+/** Keep each visited service document mounted until the service or principal is removed. */
+export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined, active: boolean,
+  theme: WorkbenchTheme, onPalette: () => void, offline: boolean, loading: boolean) {
+  const current = scope && isServiceApp(scope) ? scope : undefined;
+  // Standalone services cannot be framed. Resolve only a ready origin for the verified tenant.
+  const external = current && !isWorkspaceService(current) ? rows.find(row => row.app_id === current) : undefined;
+  const destination = external && serviceOrigin(external);
+  useEffect(() => {
+    if (active && !loading && !offline && destination && safeOrigin(destination)) window.location.replace(destination);
+  }, [active, loading, offline, destination]);
+  const [visited, setVisited] = useState<string[]>([]);
+  const [menu, setMenu] = useState<Menu>(emptyMenu);
+  const sender = useRef<((command: string) => void) | null>(null);
+  const bind = useCallback((send: (command: string) => void) => {
+    sender.current = send;
+    return () => { if (sender.current === send) sender.current = null; };
+  }, []);
+  const run = useCallback((command: string) => sender.current?.(command), []);
+  useEffect(() => {
+    setMenu(emptyMenu);
+    if (current) setVisited(list => list.includes(current) ? list : [...list, current]);
+  }, [current]);
+  const available = products.flatMap(product => {
+    const row = rows.find(r => r.app_id === product.id);
+    const origin = row && serviceOrigin(row);
+    return origin && safeOrigin(origin) ? [{ ...product, origin }] : [];
+  });
+  const views = <>
+    {current && (loading || offline || (!available.some(item => item.id === current) && !(destination && safeOrigin(destination)))) &&
+      <section className="ovf-service-notice" role="status">{loading ? 'Đang mở ứng dụng…' : offline ? 'Chưa kiểm tra được trạng thái dịch vụ.' : 'Ứng dụng chưa sẵn sàng cho tổ chức này.'}</section>}
+    {available.map(({id, title, origin}) => (current === id || visited.includes(id)) &&
+      <ServiceView key={id + origin} {...{id, title, origin, theme, bind, onPalette}}
+        active={active && current === id && !offline} onMenu={setMenu} />)}
+  </>;
+  return {current, menu, views, run};
+}
+
+const Parent = createContext<{origin:string; id:string} | null>(null);
+export const useWorkspaceParent = () => useContext(Parent);
+
+/** Only a service-configured Framework origin can control the embedded workspace. */
+export function WorkspaceGuest({id, children}: {id:string; children:ReactNode}) {
+  const [origin, setOrigin] = useState('');
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const abort = new AbortController();
+    void fetch('/__ovf/parent', {signal:abort.signal, cache:'no-store', redirect:'error'})
+      .then(async response => {
+        const value = (await response.text()).trim();
+        if (!response.ok || !safeOrigin(value)) throw Error();
+        if (!abort.signal.aborted) setOrigin(value);
+      }).catch(() => { if (!abort.signal.aborted) setFailed(true); });
+    return () => abort.abort();
+  }, []);
+  const [connected, connect] = useState(false);
+  useEffect(() => {
+    if (!origin) return;
+    function receive(e:MessageEvent) {
+      if (e.origin === origin && e.source === parent && e.data?.protocol === protocol &&
+          e.data.id === id && e.data.type === 'state') {
+        if (location.pathname === '/__ovf/workspace') history.replaceState(null, '', '/');
+        connect(true);
+      }
+    }
+    window.addEventListener('message', receive);
+    parent.postMessage({protocol,id,type:'ready'}, origin);
+    return () => window.removeEventListener('message', receive);
+  }, [origin,id]);
+  if (!connected) return <main role="status">{failed ? 'Không có cấu hình Framework.' : 'Đang kết nối Framework…'}</main>;
+  return <Parent.Provider value={{origin,id}}>{children}</Parent.Provider>;
+}
+
+export function useGuestControls(commands:CommandRegistry, selected:string | null, workspace:string | undefined,
+  resetDisabled:boolean, setTheme:(value:WorkbenchTheme)=>void, openSession:()=>void) {
+  const host = useWorkspaceParent();
+  useEffect(() => {
+    if (!host) return;
+    const post = (data:object) => parent.postMessage({protocol,id:host.id,...data},host.origin);
+    const items:Item[] = commands.list().filter(c => action.test(c.id) && c.id !== 'workbench:reset-layout' &&
+      (!c.id.startsWith('domain:') || c.id.startsWith('domain:' + workspace + ':'))).map(c => ({
+        id:c.id, title:c.id === 'workbench:session' ? 'Phiên ERP' : c.title,
+        selected:c.id === selected || c.id === 'workspace:' + workspace,
+      }));
+    if (host.id === 'openviet_gis') items.push({id:'workbench:session',title:'Phiên GIS',selected:false});
+    const menu = () => post({type:'menu', items, reset:!resetDisabled});
+    const receive = (e:MessageEvent) => {
+      if (e.source !== parent || e.origin !== host.origin || e.data?.protocol !== protocol || e.data.id !== host.id) return;
+      if (e.data.type === 'state') {
+        const theme = e.data.theme;
+        if (theme === 'dark' || theme === 'light' || theme === 'enterprise') setTheme(theme);
+        if (e.data.active) menu();
+      }
+      if (e.data.type !== 'command') return;
+      const command = e.data.command;
+      if (command === 'workbench:reset-layout' ? resetDisabled : !items.some(item => item.id === command)) return;
+      if (command === 'workbench:session') openSession();
+      else commands.execute(command);
+    };
+    function shortcut(e:KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !document.querySelector('dialog[open]')) {
+        e.preventDefault(); e.stopImmediatePropagation(); post({type:'palette'});
+      }
+    }
+    window.addEventListener('message', receive);
+    window.addEventListener('keydown', shortcut, true);
+    menu();
+    return () => {
+      window.removeEventListener('message', receive);
+      window.removeEventListener('keydown', shortcut, true);
+    };
+  }, [host, commands, selected, workspace, resetDisabled, setTheme, openSession]);
+  return !!host;
+}

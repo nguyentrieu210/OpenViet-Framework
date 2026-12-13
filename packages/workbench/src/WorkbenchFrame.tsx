@@ -1,9 +1,12 @@
 import type { ComponentProps, ReactNode } from 'react';
+import { useGuestControls, type useServiceWorkspaces } from './ServiceWorkspace';
 import { useWorkbench } from './WorkbenchContext';
 import type { useWorkbenchFrame } from './useWorkbenchFrame';
 import { WorkspaceStack } from './WorkspaceDock';
 import { WorkbenchHeader, WorkbenchNavigation } from './components/WorkbenchChrome';
-import { LayoutPicker } from './components/WorkHome';
+import { principalHasRole } from './roles';
+import { Store } from './components/Store';
+import { LayoutPicker, useWorkHome } from './components/WorkHome';
 import { CommandPalette } from './components/CommandPalette';
 import { AIConnectionProvider } from './components/AIConnection';
 
@@ -21,6 +24,7 @@ type FrameProps = Pick<ComponentProps<typeof WorkbenchHeader>,
   detail?: ReactNode;
   aiScope?: string;
   dock: Omit<ComponentProps<typeof WorkspaceStack>, 'visible' | 'dark' | 'home'>;
+  hosted?: ReturnType<typeof useServiceWorkspaces>;
   toolbar?: ReactNode;
   placeholder?: ReactNode;
   children?: ReactNode;
@@ -30,46 +34,56 @@ type FrameProps = Pick<ComponentProps<typeof WorkbenchHeader>,
 export function WorkbenchFrame({
   frame, active = true, home = false, mode, canUseStudio = false,
   services = [], filteredApps = [], loading = false, bootError = '',
-  online, status, summary, detail, aiScope, dock, toolbar, placeholder, children, ...header
+  online, status, summary, detail, aiScope, dock, toolbar, placeholder, hosted, children, ...header
 }: FrameProps) {
   const {
-    commands, activePanelId, workspaceApp, workspace, workspaces = [], extensions = [],
-    organizationName, displayName, principal, openPalette, openSessionDialog,
+    commands, metadata, activePanelId, workspaceApp, workspace, workspaces = [], extensions = [],
+    organizationName, displayName, principal, authToken, openPalette, openSessionDialog,
   } = useWorkbench();
   const { preferences, mobileNavOpen, setMobileNavOpen, closeMobile } = frame;
-  const stack = <WorkspaceStack {...dock} visible={active} home={home} dark={preferences.theme === 'dark'} />;
+  const guest = useGuestControls(commands, activePanelId, workspace?.id, !!header.resetDisabled, frame.setTheme, openSessionDialog);
+  const service = hosted?.current;
+  const { storefront, storeQuery } = useWorkHome();
+  const actions = new Map<string, () => void>();
+  if (storefront) for (const item of commands.list()) {
+    if (item.id.startsWith('app:') || ['nav:work', 'nav:cloud', 'nav:assistant'].includes(item.id)) actions.set(item.id.slice(4), () => commands.execute(item.id));
+  }
+  const stack = <WorkspaceStack {...dock} visible={active && !service} home={home} dark={preferences.theme === 'dark'} />;
   return (
     <div className="shell ovf-workbench" data-theme={preferences.theme} data-mode={mode}
       data-home={home || !!workspaceApp || !!workspaces.length || undefined} data-app-scope={workspaceApp}>
       <a href="#workbench-main" className="skip-link visually-hidden">Chuyển tới không gian làm việc</a>
-      {active && <WorkbenchHeader {...header} mode={mode}
+      {active && !guest && <WorkbenchHeader {...header} mode={mode}
         organizationName={organizationName} displayName={displayName || principal?.user_id}
         onNotifications={() => commands.execute('workbench:notifications-jobs')}
         preferences={preferences} onThemeChange={frame.setTheme}
         mobileNavOpen={mobileNavOpen} onToggleMobile={() => setMobileNavOpen(prev => !prev)}
-        onSession={openSessionDialog} onOverview={() => commands.execute('nav:overview')}
+        onSession={openSessionDialog} onOverview={() => commands.execute(service ? 'nav:framework' : home ? 'nav:home' : 'nav:overview')}
         onPalette={openPalette} onReset={() => commands.execute('workbench:reset-layout')} />}
       <div className="body">
-        {active && <WorkbenchNavigation mode={mode} canUseStudio={canUseStudio}
+        {active && !guest && <WorkbenchNavigation mode={mode} canUseStudio={canUseStudio}
           workspaces={workspaces} currentWorkspace={workspace} preferences={preferences}
           onModeChange={frame.setMode} onToggleSidebar={frame.toggleSidebar}
           onSidebarWidth={frame.setSidebarWidth} mobileNavOpen={mobileNavOpen} onCloseMobile={closeMobile}
-          activePanelId={activePanelId} commands={commands} services={services} extensions={extensions}
+          serviceMenu={service ? hosted?.menu.items : undefined}
+          activePanelId={storefront ? null : activePanelId} commands={commands} services={services} extensions={extensions}
           filteredApps={filteredApps} sidebarQuery={frame.sidebarQuery} onSidebarQuery={frame.setSidebarQuery}
           loading={loading} bootError={bootError} />}
-        <main id={active ? 'workbench-main' : undefined} className="workspace" tabIndex={-1}>
+        <main id={active ? 'workbench-main' : undefined} className="workspace" data-service={service} tabIndex={-1}>
+          {storefront && <Store query={storeQuery} actions={actions} installed={metadata.getApps()} adminToken={principalHasRole(principal, 'admin') ? authToken : undefined} />}
           {toolbar && <div className="ovf-workspace-tools" role="toolbar" aria-label={header.brandName}>{toolbar}</div>}
           {placeholder ?? (aiScope ? <AIConnectionProvider key={aiScope}>{stack}</AIConnectionProvider> : stack)}
+          {hosted?.views}
         </main>
       </div>
-      <footer className="statusbar">
+      {!service && !storefront && <footer className="statusbar">
         <span className="wb-status-main">
           <span className={'wb-status-dot' + (online ? ' is-online' : '')} aria-hidden="true" />
           {status}
           {summary && <><span className="wb-status-separator" />{summary}</>}
         </span>
         {home ? <LayoutPicker /> : <span className="wb-status-detail">{detail}</span>}
-      </footer>
+      </footer>}
       <CommandPalette open={active && frame.paletteOpen} onClose={() => frame.setPaletteOpen(false)}
         commands={commands} studioMode={mode === 'studio'} />
       {children}

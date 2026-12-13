@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { navigate } from './identity/navigation';
 import { request, useResource } from "./websiteContent";
 
+export const isWorkspaceService = (id?: string) => id === 'openviet_erp' || id === 'openviet_gis';
 export const gisServerId = "openviet_gis_server";
 export const serviceApps = [
   { id: "openviet_erp", title: "OpenViet ERP", description: "Kế toán, nhân sự và duyệt chi", badge: "ERP" },
@@ -27,7 +29,7 @@ const phases = {
 type Props = {
   token: string;
   catalog?: Release[]; admin?: boolean; installed?: string[];
-  query?: string; refresh?: () => void;
+  query?: string; refresh?: () => void; storeAppId?: string;
 };
 
 // The docked App Manager can be hosted outside ApplicationShell. Use the active
@@ -55,9 +57,11 @@ export function serviceOrigin(row: Runtime) {
 
 export function useServiceApps(token: string, revision = 0) {
   const [rows, setRows] = useState<Runtime[]>([]);
+  const [loading, setLoading] = useState(Boolean(token));
   const [offline, setOffline] = useState(false);
   useEffect(() => {
-    if (!token) { setRows([]); return; }
+    if (!token) { setRows([]); setLoading(false); return; }
+    setLoading(true);
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
@@ -70,18 +74,18 @@ export function useServiceApps(token: string, revision = 0) {
         if (data.some(r => r.status !== "ready" && r.status !== "stopped")) interval = 4000;
         if (!data.length) interval = 30000;
       } catch {
-        if (!controller.signal.aborted) { setRows([]); setOffline(true); }
+        if (!controller.signal.aborted) setOffline(true);
       }
-      if (!controller.signal.aborted) timer = setTimeout(load, interval);
+      if (!controller.signal.aborted) { setLoading(false); timer = setTimeout(load, interval); }
     }
     void load();
     return () => { clearTimeout(timer); controller.abort(); };
   }, [revision, token]);
 
-  return { rows, offline };
+  return { rows: offline ? [] : rows, retained: rows, offline, loading };
 }
 
-export function ServiceApps({token, catalog, admin, installed, query, refresh}: Props) {
+export function ServiceApps({token, catalog, admin, installed, query, refresh, storeAppId}: Props) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -111,6 +115,19 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh}: 
       window.location.assign(grant.url);
     } catch(e) { setError(String(e)); }
   }
+  if (storeAppId && admin) {
+    const release = catalog?.find(item => item.app_id === storeAppId);
+    const row = rows.find(item => item.app_id === storeAppId);
+    const available = row && release && row.digest === release.digest && release.capabilities.join() === 'metadata';
+    return <div className="ovf-install-web">
+      {error && <p role="alert">{error}</p>}
+      {offline ? <p role="alert">Không đọc được trạng thái dịch vụ.</p>
+        : row?.enabled ? <p role="status">{phases[row.status] || 'Đã bật bản web'}</p>
+        : available && release ? <button type="button" disabled={!!busy} onClick={() => void change(release, false)}>
+          {busy ? 'Đang xử lý…' : 'Cài bản web cho tổ chức'}
+        </button> : <p>Chưa có cấu hình cài đặt phù hợp cho tổ chức.</p>}
+    </div>;
+  }
   const visible = serviceApps.filter(a => admin || (rows.some(r => r.app_id === a.id && r.enabled)
     && (!query || (a.title + " " + a.id).toLowerCase().includes(query))));
   if (!visible.length) return null;
@@ -134,8 +151,13 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh}: 
           <p className="ovf-package-digest">SHA-256: {release.digest}</p></details>}
         <div className="ovf-site-actions">
           {admin && (app.id === "openviet_gis" || app.id === gisServerId) && row?.enabled && row.status === "setup" && <button className="ovf-entry-button" onClick={() => void setup(app.id)}>Khởi tạo GIS</button>}
-          {origin &&
-            <a className="ovf-entry-button" href={origin} rel="noopener noreferrer" target="_blank">Mở {app.badge}</a>}
+          {origin && (isWorkspaceService(app.id) ?
+            <a className="ovf-entry-button" href={'/app?app=' + app.id}
+              onClick={event => {
+                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button) return;
+                event.preventDefault(); navigate('/app?app=' + app.id);
+              }}>Mở {app.badge}</a> :
+            <a className="ovf-entry-button" href={origin} rel="noopener noreferrer" target="_blank">Mở {app.badge}</a>)}
           {admin && available && release && <button className={row.enabled ? "" : "ovf-entry-button"}
             disabled={!!busy} onClick={() => void change(release, row.enabled)}>
             {busy === app.id ? "Đang xử lý…" : row.enabled ? "Tắt ứng dụng" : installed?.includes(app.id) ? "Bật ứng dụng" : "Cài ứng dụng"}

@@ -29,6 +29,7 @@ export interface OidcLoginOptions {
   loginHint?: string;
   returnTo?: string;
   redirectPath?: string;
+  popup?: Window;
 }
 
 let callbackFlight: { key: string; promise: Promise<OidcSession | null> } | null = null;
@@ -82,7 +83,8 @@ export async function startOidcPkceLogin(config: AuthConfig, options: OidcLoginO
   url.searchParams.set('code_challenge_method', 'S256');
   if (options.loginHint?.trim()) url.searchParams.set('login_hint', options.loginHint.trim().slice(0, 254));
   if (options.idpHint && options.idpHint === config.google_provider_id) url.searchParams.set('idp_hint', options.idpHint);
-  window.location.assign(url.toString());
+  if (options.popup) options.popup.location.href = url.toString();
+  else window.location.assign(url.toString());
 }
 
 async function exchangeCallback(config: AuthConfig, params: URLSearchParams): Promise<OidcSession> {
@@ -168,4 +170,37 @@ export function completeOidcPkceCallback(config: AuthConfig): Promise<OidcSessio
   });
   callbackFlight = { key, promise };
   return promise;
+}
+
+const popupMarker = 'ovf:oidc:workspace-popup';
+export function isWorkspaceCallback() {
+  try {
+    return window === window.top && sessionStorage.getItem(popupMarker) === '1' &&
+      new URLSearchParams(location.search).has('state');
+  } catch { return false; }
+}
+
+// Keep PKCE and the resulting access token solely in the ERP document. The
+// provider opens at top level and returns to the existing registered ERP root.
+export async function loginInWorkspace(config: AuthConfig, signal: AbortSignal) {
+  const win = window.open('about:blank', '_blank', 'popup,width=540,height=720');
+  if (!win) throw Error('Hãy cho phép cửa sổ đăng nhập ERP và thử lại.');
+  try {
+    win.opener = null;
+    win.sessionStorage.setItem(popupMarker, '1');
+    await startOidcPkceLogin(config, {popup:win, redirectPath:'/'});
+    const end = Date.now() + TRANSACTION_TTL;
+    while (!signal.aborted && !win.closed && Date.now() < end) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      let url: URL;
+      try { url = new URL(win.location.href); } catch { continue; }
+      if (url.origin === location.origin && url.pathname === '/' && url.searchParams.has('state')) {
+        return await exchangeCallback(config, url.searchParams);
+      }
+    }
+    throw Error('Phiên đăng nhập đã đóng hoặc hết hạn.');
+  } finally {
+    win.close();
+    clearOidcTransaction();
+  }
 }
