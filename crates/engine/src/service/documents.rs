@@ -68,18 +68,34 @@ pub(super) fn calculate(doc: &DocType, data: &mut Value) -> Result<()> {
     use bigdecimal::BigDecimal;
     use ovf_core::Arithmetic;
     for formula in &doc.formulas {
-        let number = |field:&str| -> Result<BigDecimal> {
+        let number = |data: &Value, field:&str| -> Result<BigDecimal> {
             let value = value_as_display(data.get(field)).unwrap_or_default();
             if value.len()>64 || !value.bytes().all(|c| c.is_ascii_digit() || c==b'.' || c==b'-') {
                 return Err(EngineError::BadRequest("invalid formula input".into()));
             }
             value.parse().map_err(|_|EngineError::BadRequest(format!("numeric value required for {field}")))
         };
-        let left=number(&formula.left)?;
-        let right=number(&formula.right)?;
-        let value=match formula.operator {
-            Arithmetic::Add => left + right, Arithmetic::Subtract => left - right,
-            Arithmetic::Multiply => left * right,
+        let value = match formula.operator {
+            Arithmetic::Sum | Arithmetic::SumProduct => {
+                let rows = data.get(&formula.left).and_then(Value::as_array)
+                    .ok_or_else(|| EngineError::BadRequest(format!("missing table {}", formula.left)))?;
+                let (column, factor) = match formula.right.split_once(',') {
+                    Some((a,b)) => (a, Some(b)),
+                    None => (formula.right.as_str(), None),
+                };
+                let mut total = BigDecimal::from(0);
+                for row in rows {
+                    let mut amount = number(row, column)?;
+                    if let Some(key) = factor {
+                        amount *= number(row, key)?;
+                    }
+                    total += amount;
+                }
+                total
+            }
+            Arithmetic::Add => number(data, &formula.left)? + number(data, &formula.right)?,
+            Arithmetic::Subtract => number(data, &formula.left)? - number(data, &formula.right)?,
+            Arithmetic::Multiply => number(data, &formula.left)? * number(data, &formula.right)?,
         };
         data[&formula.target]=Value::String(value.normalized().to_plain_string());
     }

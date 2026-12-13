@@ -95,7 +95,7 @@ export interface DocTypeMetadata {
   business_rules?: {when: FieldCondition[]; action: "reject" | "naming_series"; value: string}[];
   is_single?: boolean;
   unique_together?: string[][];
-  formulas?: { target: string; left: string; operator: 'add' | 'subtract' | 'multiply'; right: string }[];
+  formulas?: { target: string; left: string; operator: 'add' | 'subtract' | 'multiply' | 'sum' | 'sum_product'; right: string }[];
   name: string;
   label: string;
   version: number;

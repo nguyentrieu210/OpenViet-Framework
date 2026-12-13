@@ -52,7 +52,7 @@ pub enum FieldType {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum Arithmetic { Add, Subtract, Multiply }
+pub enum Arithmetic { Add, Subtract, Multiply, Sum, SumProduct }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

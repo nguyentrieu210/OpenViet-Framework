@@ -26,3 +26,5 @@ Metadata-driven views generate DocType inspection and form experiences directly 
 - Client-side validation cues assist usability, never replace server validation.
 - Submitting the preview form invokes `POST /api/doctypes/{app}/{name}/validate` with typed JSON values (sending `decimal` values as strings, omitting blank optional fields unless explicitly set) and displays structured server-side `ValidationError` feedback mapped to both the affected field and a summary banner.
 - Until tenant-scoped persistence and authorization are implemented, the UI clearly communicates preview/validation-only mode and never simulates persistence.
+
+Studio offers required child Tables and their required numeric columns for totals. Calculations can be chained in declaration order. The child editor offers conditional row rejection. The server rechecks all rules on persistence.

@@ -735,7 +735,7 @@ export function DocTypeBuilderPanel() {
               >
                 + Thêm trường
               </Button>
-              <DocTypeRules doc={draft} set={setDraft} />
+              <DocTypeRules childDocs={childDocs} doc={draft} set={setDraft} />
               {current && <SchemaComparison from={current} to={draft} />}
               {editing && (
                 <label>
