@@ -208,6 +208,18 @@ pub(crate) async fn authenticate(
         .map_err(ApiError::from)
 }
 
+async fn readiness(State(state): State<AppState>) -> impl IntoResponse {
+    let ready = match &state.documents {
+        Some(rt) => tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            rt.service.ready_for_writes(),
+        ).await.unwrap_or(false),
+        None => false,
+    };
+    let status = if ready { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    (status, [(header::CACHE_CONTROL, "no-store")], Json(json!({ "ready": ready })))
+}
+
 async fn health(State(state): State<AppState>) -> Json<Value> {
     let (documents_enabled, storage_backend, auth_mode) = match &state.documents {
         Some(rt) => (true, rt.backend, rt.auth_mode),
@@ -1599,6 +1611,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
         .merge(data_operations::routes())
         .merge(ecosystem::routes(bindings))
         .route("/api/health", get(health))
+        .route("/api/ready", get(readiness))
         .route("/api/openapi.json", get(openapi_spec))
         .route("/api/apps", get(apps))
         .route("/api/doctypes", get(metadata))

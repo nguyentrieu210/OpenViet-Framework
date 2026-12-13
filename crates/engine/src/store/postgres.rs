@@ -921,6 +921,20 @@ async fn write_permission(
 
 #[async_trait]
 impl DocumentStore for PgDocumentStore {
+    async fn ready_for_writes(&self) -> bool {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT NOT pg_is_in_recovery()
+              AND current_setting('transaction_read_only') = 'off'
+              AND row_security_active('ovf.document'::regclass)
+              AND has_table_privilege('ovf.document', 'SELECT')
+              AND has_table_privilege('ovf.document', 'INSERT')
+              AND has_table_privilege('ovf.document', 'UPDATE')
+              AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'ovf.document'::regclass
+                           AND attname = 'deleted_at' AND NOT attisdropped)"
+        ).fetch_one(&self.pool).await.unwrap_or(false)
+    }
+
+
     async fn marketplace_entitlements(
         &self,
         tenant_id: Uuid,

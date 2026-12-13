@@ -104,6 +104,9 @@ fn add_metadata_paths(paths: &mut Map<String, Value>) {
         "/api/health".into(),
         json!({ "get": op("Service health & capabilities", false, "200", "OK") }),
     );
+    let mut ready = op("Document store readiness", false, "200", "Ready");
+    ready["responses"]["503"] = json!({"description":"Storage unavailable or read-only"});
+    paths.insert("/api/ready".into(), json!({"get":ready}));
     paths.insert(
         "/api/apps".into(),
         json!({ "get": op("List registered AppManifests", false, "200", "OK") }),

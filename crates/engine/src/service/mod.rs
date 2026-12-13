@@ -79,6 +79,10 @@ pub struct DocumentService {
 }
 
 impl DocumentService {
+    pub async fn ready_for_writes(&self) -> bool {
+        self.store.ready_for_writes().await
+    }
+
     pub fn new(
         registry: Arc<AppRegistry>,
         authorizer: Arc<CedarAuthorizer>,

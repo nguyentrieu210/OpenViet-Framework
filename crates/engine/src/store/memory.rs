@@ -842,6 +842,8 @@ fn write_permission(
 
 #[async_trait]
 impl DocumentStore for MemoryDocumentStore {
+    async fn ready_for_writes(&self) -> bool { true }
+
     async fn marketplace_entitlements(
         &self,
         tenant_id: Uuid,

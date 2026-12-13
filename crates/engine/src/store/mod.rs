@@ -299,6 +299,9 @@ pub trait DocumentStore:
     + crate::organizations::OrganizationStore
     + crate::data_operations::DataOperationStore
 {
+    /// A store must opt into serving traffic. No tenant data is read by probes.
+    async fn ready_for_writes(&self) -> bool { false }
+
     async fn marketplace_entitlements(
         &self,
         tenant_id: Uuid,

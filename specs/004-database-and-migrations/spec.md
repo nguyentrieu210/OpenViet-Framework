@@ -50,3 +50,9 @@ For an already installed native application, an administrator may activate the n
 PostgreSQL document writes check the installed settings under a shared row lock in the same transaction. Installing a newer floor locks the same row for update. The memory store checks under its write lock. A writer with an older protected DocType receives a conflict. Draft updates cannot reduce a stored document's schema version. This gate requires all participating binaries to include this enforcement. It does not redirect traffic, rewrite queued jobs, stop direct database writes or make incompatible schemas interoperable. Reads and unlisted DocTypes remain outside the gate.
 
 For a compatible change, route writes to current instances, activate the floor and migrate old drafts in ID order. Use bounded retries on stale rows and verify the remaining set. Each batch stays atomic independently. Installation and the full data migration are not one transaction. Incompatible changes still require their own migration plan.
+
+## Readiness and failover
+
+GET /api/ready returns 200 when the configured document store passes its readiness probe within two seconds and 503 on an absent store, failed check or timeout. Responses are not cacheable. PostgreSQL requires a primary, writable session, active row security, document read, insert and update privileges and the soft deletion column. This predicate is a traffic hint. It neither writes tenant data nor certifies all schema migrations, external dependencies or tenant installation floors. The development memory store reports ready while the runtime is configured.
+
+Replica-aware clients can retry reads and creation with the same idempotency key and exact body on a trusted peer after transport failures or HTTP 502, 503 or 504. Each origin is attempted at most once. Permission denials and version conflicts are final. A lost response for other mutations requires explicit reconciliation.
