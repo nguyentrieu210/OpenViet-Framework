@@ -1,3 +1,4 @@
+import { StoreSectionContext } from './Store';
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { Button, Dropdown, Empty, Input, Menu, Select, Tag, Tooltip } from '@arco-design/web-react';
 import {
@@ -28,6 +29,7 @@ function split(dock: DockviewApi) {
 function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, reset: number, storefront: boolean, changePage?: (store: boolean) => void) {
   const { authToken, lastRealtimeEvent, metadata, commands, activePanelId, openDocument } = useWorkbench();
   const [layout, setLayout] = useState<Layout>('work');
+  const section = useContext(StoreSectionContext);
   const [storeQuery, setStoreQuery] = useState('');
   const [narrow, setNarrow] = useState(() => window.innerWidth <= 768);
   const [tab, setTab] = useState(0);
@@ -178,7 +180,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
 
   function choose(next: Layout) {
     if (next === 'home' || storefront) changePage?.(next === 'home');
-    if (next === 'home') { setStoreQuery(''); return; }
+    if (next === 'home') { if (!section) setStoreQuery(''); return; }
     setLayout(next);
     arrange(next, true);
   }

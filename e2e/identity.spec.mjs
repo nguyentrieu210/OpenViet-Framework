@@ -582,7 +582,7 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
     await page.getByRole("button", { name: "Dạng danh sách" }).click();
     await expect(app).toHaveAttribute("href", "/app?app=demo");
     await expect(page.locator(".ov-directory")).toHaveAttribute("data-list", "true");
-    const search = page.getByRole("dialog", { name: "Ứng dụng của bạn" }).getByLabel("Tìm ứng dụng");
+    const search = page.getByRole("region", { name: "Ứng dụng của bạn" }).getByLabel("Tìm ứng dụng");
     await search.fill("khong khop");
     await expect(app).toHaveCount(0);
     await search.press("Escape");

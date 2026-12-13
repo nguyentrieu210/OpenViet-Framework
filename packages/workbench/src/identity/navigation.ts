@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+export const STORE_SECTIONS = new Set(['/apps', '/portal', '/website', '/marketplace']);
 const NAVIGATION_EVENT = 'ovf:navigation';
 const RETURN_PATHS = new Set(['/invite', '/apps', '/app', '/studio', '/account', '/portal', '/setup', '/website', '/marketplace', '/admin']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -80,6 +81,7 @@ export function navigate(path: string, options: { replace?: boolean; storeDialog
   const target = url.pathname + url.search + url.hash;
   const state = options.storeDialog ? {
     storeDialog: true, fromHome: location.pathname === '/' || !!history.state?.fromHome,
+    previousSection: STORE_SECTIONS.has(location.pathname) ? location.pathname : history.state?.previousSection,
   } : {};
   if (options.replace) window.history.replaceState(state, '', target);
   else if (target !== window.location.pathname + window.location.search + window.location.hash) window.history.pushState(state, '', target);
@@ -115,7 +117,7 @@ export function safeIdentityUrl(value?: string | null): string | null {
   }
 }
 
-/** Retain a single Back destination while moving between tools on the same Store. */
+/** Sections have normal Back history. Replace only when switching between dialogs. */
 export function openStoreTool(path: string) {
   const replace = !!document.querySelector('dialog.ovf-store-dialog[open]');
   navigate(path, {replace, storeDialog:!replace || !!history.state?.storeDialog});

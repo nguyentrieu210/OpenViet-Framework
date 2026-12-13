@@ -174,7 +174,7 @@ test('a revoked organization session cannot recover from an invalid source crede
 test('revocation of an open organization session drops the tenant principal before selecting another organization', async ({ page }) => {
   const state = await fixture(page, { initialSession: true });
   await page.goto('/apps');
-  await expect(page.getByRole('dialog',{name:'Ứng dụng của bạn'})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Ứng dụng của bạn'})).toBeVisible();
   await expect(page.locator('.ovf-org-selector-heading strong')).toHaveText('Tổ chức Alpha');
   state.currentSessionRevoked = true;
   state.organizations[0].status = 'revoked';
@@ -323,22 +323,25 @@ test('organization creation keeps an explicitly requested workspace and drops un
   await expect(page).toHaveURL(new URL('/app?view=workspace&panel=cloud',page.url()).href);
 });
 
-test('Store keeps the same home and search while library, marketplace, website and portal open as dialogs', async ({page}) => {
+test('Store keeps the same home and search while library, marketplace, website and portal share the main surface', async ({page}) => {
   await fixture(page);
   await page.goto('/');
   const search = page.locator('.ovf-workbench .ovf-store-search input');
   await search.fill('OpenViệt');
   await page.locator('.wb-launch').click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('heading',{name:'Ứng dụng của bạn'})).toBeVisible();
-  await dialog.getByRole('link',{name:/Quản lý ứng dụng/}).click();
-  await expect(dialog.getByRole('heading',{name:'Kho ứng dụng'})).toBeVisible();
-  await dialog.getByRole('link',{name:'Liên kết ứng dụng khác'}).click();
-  await expect(dialog.getByRole('heading',{name:'Website & Portal'})).toBeVisible();
-  await dialog.getByRole('link',{name:'Về ứng dụng'}).click();
-  await dialog.getByRole('link',{name:/Cổng cá nhân/}).click();
-  await expect(dialog.getByRole('heading',{name:'Cổng cá nhân'})).toBeVisible();
-  await page.keyboard.press('Escape');
+  const section = page.locator('#workbench-main .ovf-section');
+  await expect(dialog).toHaveCount(0);
+  await expect(section.getByRole('heading',{name:'Ứng dụng của bạn'})).toBeVisible();
+  await section.getByRole('link',{name:/Quản lý ứng dụng/}).click();
+  await expect(section.getByRole('heading',{name:'Kho ứng dụng'})).toBeVisible();
+  await section.getByRole('link',{name:'Liên kết ứng dụng khác'}).click();
+  await expect(section.getByRole('heading',{name:'Website & Portal'})).toBeVisible();
+  await section.getByRole('link',{name:'Về ứng dụng'}).click();
+  await section.getByRole('link',{name:/Cổng cá nhân/}).click();
+  await expect(section.getByRole('heading',{name:'Cổng cá nhân'})).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', {name: 'Mở trang chủ', exact: true}).click();
   await expect(page).toHaveURL(new URL('/',page.url()).href);
   await expect(search).toHaveValue('OpenViệt');
   await page.locator('.session-pill').click();
@@ -353,10 +356,9 @@ test('direct management links require an admin and close to the same home on mob
   const state = await fixture(page);
   state.organizations[0].roles = ['viewer'];
   await page.goto('/marketplace');
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('heading',{name:'Bạn chưa có quyền quản trị'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Bạn chưa có quyền quản trị'})).toBeVisible();
   expect(state.requests.some(r => r.path.startsWith('/api/admin/') || r.path === '/api/marketplace/status')).toBe(false);
-  await dialog.getByRole('button',{name:'Đóng',exact:true}).click();
+  await page.getByRole('button',{name:'Quay lại',exact:true}).click();
   await expect(page).toHaveURL(new URL('/',page.url()).href);
   await expect(page.locator('.ovf-workbench .ovf-store-search input')).toBeVisible();
 });
@@ -439,4 +441,46 @@ test('Framework notifications from navigation keep the workspace and layout cont
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Bố cục', exact: true }).click();
   await expect(page.getByText('Đặt lại bố cục', { exact: true })).toBeVisible();
+});
+
+test('Store website editor keeps its draft through account, preview, and responsive changes', async ({ page }) => {
+  await fixture(page);
+  const saved = [];
+  await page.route('**/api/site-content/page**', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: saved });
+    const body = route.request().postDataJSON();
+    const row = { key: 'thu-nghiem', version: 1, payload: body.payload };
+    saved.push(row);
+    return route.fulfill({ json: row });
+  });
+  await page.goto('/website');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const editor = page.getByRole('region', { name: 'Soạn nội dung' });
+  const preview = page.getByRole('region', { name: 'Bản xem trực tiếp' });
+  await editor.getByLabel('Đường dẫn / mã').fill('thu-nghiem');
+  await editor.getByLabel('Tiêu đề', {exact:true}).fill('Trang thử');
+  await editor.getByLabel('Nội dung khối 1').fill('Bản nháp mới');
+  await expect(preview.getByText('Bản nháp mới')).toBeVisible();
+  await page.locator('.session-pill').click();
+  await expect(page.getByRole('dialog', { name: 'Tài khoản của tôi' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(editor.getByLabel('Tiêu đề', {exact:true})).toHaveValue('Trang thử');
+  await page.getByRole('button', { name: 'Xem trước', exact:true }).click();
+  await expect(editor).toBeHidden();
+  await preview.getByRole('button', { name: 'Xem trên điện thoại' }).click();
+  expect((await preview.locator('.site-sheet').boundingBox()).width).toBeLessThanOrEqual(360);
+  await page.getByRole('button', { name: 'Sửa nội dung' }).click();
+  await page.getByRole('button', { name: 'Chuyển sang giao diện tối' }).click();
+  await page.setViewportSize({width:375,height:750});
+  await expect(preview).toBeHidden();
+  await expect(editor).toBeVisible();
+  expect(await page.locator('.ovf-section').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await editor.getByRole('button', { name: 'Nhân bản' }).first().click();
+  await expect(editor.getByLabel('Nội dung khối 2')).toHaveValue('Bản nháp mới');
+  await editor.getByRole('button', { name: 'Xóa khối' }).first().click();
+  await page.getByRole('button', { name: 'Xem trước', exact:true }).click();
+  await expect(preview.getByText('Bản nháp mới')).toBeVisible();
+  await page.getByRole('button', { name: 'Lưu bản nháp', exact:true }).click();
+  await expect(page.locator('.ovf-site-success')).toContainText('Đã lưu bản nháp');
+  expect(saved[0].payload.title).toBe('Trang thử');
 });

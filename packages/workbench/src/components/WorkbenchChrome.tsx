@@ -1,4 +1,4 @@
-import { StoreSearch } from './Store';
+import { StoreSearch, StoreSectionContext } from './Store';
 import { serviceApps, serviceOrigin, type Runtime } from '../ServiceApps';
 import type { BusinessWorkspace } from '../WorkspaceDock';
 import { useWorkbench } from '../WorkbenchContext';
@@ -190,8 +190,13 @@ export function WorkbenchNavigation({
   const Navigation = currentWorkspace?.navigation;
   const { workspaceApp } = useWorkbench();
   const installed = commands.list().filter(command => command.id.startsWith('app:'));
+  const section = React.useContext(StoreSectionContext);
   const inApp = commands.list().some(command => command.id === 'nav:framework');
   const utilities = commands.list().some(command => command.id === 'nav:assistant') && <div className="wh-utilities" role="group" aria-label="Tiện ích">
+    {enabled && <button type="button" aria-label="Thư viện ứng dụng" title="Thư viện ứng dụng"
+      aria-pressed={section?.path === '/apps'} onClick={() => { onCloseMobile(); commands.execute('application:apps'); }}>
+      <IconBook /><span>Thư viện</span>
+    </button>}
     {enabled && <button type="button" aria-label="Mở Việc của tôi" title="Việc của tôi"
       aria-pressed={!storefront && activePanelId === 'overview'} onClick={() => { onCloseMobile(); commands.execute('nav:work'); }}>
       <IconList /><span>Công việc</span>
@@ -243,7 +248,7 @@ export function WorkbenchNavigation({
   return (
     <>
       <aside className="wb-activity" aria-label="Thanh công cụ không gian">
-        <button type="button" className={'wb-rail-btn' + (enabled && layout === 'home' ? ' is-active' : '')} title={inApp ? "Về Framework" : enabled ? "Trang chủ" : "Tổng quan"} aria-label={inApp ? "Về Framework" : enabled ? "Mở trang chủ" : "Mở tổng quan"}
+        <button type="button" className={'wb-rail-btn' + (enabled && !section && layout === 'home' ? ' is-active' : '')} title={inApp ? "Về Framework" : enabled ? "Trang chủ" : "Tổng quan"} aria-label={inApp ? "Về Framework" : enabled ? "Mở trang chủ" : "Mở tổng quan"}
           onClick={() => inApp ? commands.execute('nav:framework') : enabled ? commands.execute('nav:home') : commands.execute('nav:overview')}><i className="ovf-fluent-home" aria-hidden="true" /><span>{inApp ? 'Framework' : enabled ? 'Trang chủ' : 'Tổng quan'}</span></button>
         {mode === 'studio' || (!enabled && !inApp) ? <button type="button" className="wb-rail-btn"
           title="Business Workbench" aria-label="Business Workbench" onClick={() => openMode('business')}><IconCommon /></button> :

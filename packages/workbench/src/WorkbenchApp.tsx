@@ -102,6 +102,7 @@ export interface WorkbenchAppProps {
   onOpenOrganization?: () => void;
   storefront?: boolean;
   storePaused?: boolean;
+  storeTitle?: string;
   onChangePage?: (store: boolean) => void;
   onOpenAccount?: () => void;
   entryMode?: WorkbenchMode;
@@ -150,7 +151,7 @@ export function WorkbenchApp({
   onOpenApps,
   onOpenOrganization,
   storefront = false,
-  storePaused = false,
+  storePaused = false, storeTitle,
   onChangePage,
   onOpenAccount,
   entryMode,
@@ -960,7 +961,7 @@ export function WorkbenchApp({
   useEffect(() => {
     if (!active) return;
     const productName = displayBrand(brandName);
-    if (storefront) { document.title = "Trang chủ | " + productName; return; }
+    if (storefront) { document.title = (storeTitle || "Trang chủ") + " | " + productName; return; }
     if (definition && activePanelId?.startsWith('domain:')) {
       const panel = definition.panels?.find(item => panelKey(definition.id, item.id) === activePanelId);
       document.title = (panel?.title ?? definition.title) + " | " + productName;
@@ -1025,7 +1026,7 @@ export function WorkbenchApp({
       const found = metadata.getDocType(parts[1], parts[2]);
       document.title = `${found?.label ?? parts[2]} | ${productName}`;
     }
-  }, [active, activePanelId, brandName, extensions, metadata, scope, definition, home, dockReady, storefront]);
+  }, [active, activePanelId, brandName, extensions, metadata, scope, definition, home, dockReady, storefront, storeTitle]);
 
   const entrySelectionRef = useRef<string | undefined>(undefined);
   useEffect(() => {

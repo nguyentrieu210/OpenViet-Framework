@@ -1,3 +1,4 @@
+import './store-sections.css';
 import React, { useState } from 'react';
 import { ThemeButton, useAppearance } from './Appearance';
 import { StoreDiscovery } from './StoreDiscovery';
@@ -120,7 +121,46 @@ function Highlights({ running, reduced, control, select, launches }: {
   </div>;
 }
 
+export const StoreSectionContext = React.createContext<{
+  path: string; title: string; content: React.ReactNode;
+} | null>(null);
+
+function StoreSection() {
+  const section = React.useContext(StoreSectionContext);
+  const region = React.useRef<HTMLElement>(null);
+  React.useLayoutEffect(() => {
+    if (!section || !region.current) return;
+    if (!document.querySelector('dialog[open]')) region.current.focus({ preventScroll: true });
+  }, [section?.path]);
+  if (!section) return null;
+  const library = section.path === '/apps';
+  return <section key={section.path} tabIndex={-1} ref={region} aria-label={section.title}
+    className={'ovf-section ovf-home-tool' + (library ? ' ovf-org-modal ovf-library' : '')}>
+    <div className="ovf-entry">
+      <div className={library ? 'org-content' : 'ovf-tool-content'} data-tool={section.path}>
+        {section.content}
+      </div>
+    </div>
+  </section>;
+}
+
 export function StoreSearch({ query, onChange }: { query: string; onChange: (value: string) => void }) {
+  const section = React.useContext(StoreSectionContext);
+  const [term, setTerm] = useState('');
+  if (section) return <div className="ovf-section-search">
+    <button type="button" className="wb-icon-btn" aria-label="Quay lại"
+      onClick={() => history.state?.storeDialog ? history.back() : navigate('/', {replace:true})}><IconLeft /></button>
+    <label className="ovf-store-search">
+      <input type="search" aria-label="Tìm trong cửa hàng" placeholder="Tìm ứng dụng" value={term}
+        onChange={event => setTerm(event.target.value)} onKeyDown={event => {
+          if (event.key === 'Escape') setTerm('');
+          if (event.key === 'Enter' && term.trim()) {
+            onChange(term.trim()); setTerm(''); navigate('/');
+          }
+        }} />
+      <IconSearch aria-hidden="true" />
+    </label>
+  </div>;
   return <label className="ovf-store-search">
     <input type="search" aria-label="Tìm ứng dụng" placeholder="Tìm ứng dụng và tiện ích" value={query}
       onChange={event => onChange(event.target.value)} onKeyDown={event => {
@@ -179,6 +219,7 @@ export function Store({ query, actions, installed = [], adminToken, request, pau
   const [selected, setSelected] = useState<Product>();
   const feed = React.useRef<HTMLDivElement>(null);
   const { control, running: motion, reduced } = useMotion(true);
+  const section = React.useContext(StoreSectionContext);
   const running = motion && !paused;
   const toTop = React.useCallback(() => {
     feed.current?.scrollTo({top: 0, behavior: running ? 'smooth' : 'instant'});
@@ -273,7 +314,7 @@ export function Store({ query, actions, installed = [], adminToken, request, pau
     if (isWorkspaceFrontendDisabled(id) && !(localErp && id === 'openviet_erp')) launches.delete(id);
   }
   const openSelected = selected && launches.get(selected.id);
-  return <section className="ovf-store" data-animated={!reduced} data-motion={running && !selected} aria-label="Trang chủ Framework">
+  return <><section className="ovf-store" hidden={!!section} data-animated={!reduced} data-motion={running && !selected} aria-label="Trang chủ Framework">
     <div ref={feed} className="ovf-store-feed" data-covered={!!selected} inert={!!selected}>
       <h1 className="ovf-store-heading" tabIndex={-1}>OpenViệt</h1>
       <div className="ovf-store-content">
@@ -300,11 +341,12 @@ export function Store({ query, actions, installed = [], adminToken, request, pau
       Icon={icons[selected.id] ?? IconApps} adminToken={adminToken} signedIn={!!actions}
       onBack={closeDetails} running={running} control={control}
       onLaunch={openSelected ? () => { setSelected(undefined); openSelected(); } : undefined} />}
-  </section>;
+  </section><StoreSection /></>;
 }
 
 export function PublicStore({ brandName, signedIn, paused, needsOrganization, portalOnly }: { brandName: string; signedIn: boolean; paused?: boolean; needsOrganization?: boolean; portalOnly?: boolean }) {
   const appearance = useAppearance();
+  const section = React.useContext(StoreSectionContext);
   const request = (next: string) => {
     if (!signedIn) return openStoreTool(next === '/' ? '/login' : '/login?next=' + encodeURIComponent(next));
     if (portalOnly && next !== '/account') return openStoreTool('/portal');
@@ -330,8 +372,8 @@ export function PublicStore({ brandName, signedIn, paused, needsOrganization, po
       </button></div>
     </header>
     <nav aria-label="Điều hướng chính">
-      <button type="button" aria-label="Trang chủ" aria-current="page" onClick={() => setQuery('')}><i className="ovf-fluent-home" aria-hidden="true" /></button>
-      <button type="button" onClick={() => { setQuery(''); document.querySelector<HTMLInputElement>('.ovf-store-search input')?.focus(); }}><IconApps />Ứng dụng</button>
+      <button type="button" aria-label="Trang chủ" aria-current={section ? undefined : 'page'} onClick={() => section ? navigate('/') : setQuery('')}><i className="ovf-fluent-home" aria-hidden="true" /></button>
+      <button type="button" onClick={() => { if (section) navigate('/'); setQuery(''); document.querySelector<HTMLInputElement>('.ovf-store-search input')?.focus(); }}><IconApps />Ứng dụng</button>
       <button type="button" onClick={() => request('/apps')}><IconBook />Thư viện</button>
     </nav>
     <main><Store query={query} request={request} paused={paused} /></main>

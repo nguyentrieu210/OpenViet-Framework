@@ -1,0 +1,69 @@
+.ovf-section-search { display: flex; align-items: center; min-width: 0; gap: 8px; }
+.ovf-section-search > button { flex: none; }
+.ovf-section-search .ovf-store-search { flex: 1; }
+.ovf-section {
+  --paper: #fff; --soft: #f7f8fa; --edge: #00000017; --ink: #202124; --muted: #5d636c;
+  --accent: #0067c0; --highlight: #e6f1fc; --field: #fff;
+  height: 100%; overflow: auto; scrollbar-width: thin; outline: none; container: store-page / inline-size;
+  background: var(--soft); color: var(--ink); overscroll-behavior: contain;
+}
+[data-theme=dark] .ovf-section {
+  --paper: #262629; --soft: #1c1c1f; --edge: #ffffff1c; --ink: #fafafa; --muted: #c3c5ca;
+  --accent: #8ecfff; --highlight: #243e5b; --field: #323235;
+}
+.ovf-section > .ovf-entry {
+  --entry-ink: var(--ink); --entry-muted: var(--muted); --entry-page: var(--soft);
+  --entry-soft: var(--highlight); --entry-line: var(--edge); --entry-accent: var(--accent);
+  --entry-white: var(--paper); font: 14px/1.5 var(--ov-font); display: block; min-height: 100%;
+}
+[data-theme=dark] .ovf-section > .ovf-entry { color-scheme: dark; }
+.ovf-section.ovf-home-tool .ovf-entry > [data-tool] {
+  margin: 0 auto; max-width: 1500px; padding: clamp(18px, 3cqw, 46px); overflow-wrap: anywhere;
+}
+.ovf-section .ovf-entry .ovf-entry-page-heading { margin-bottom: 26px; align-items: center; }
+.ovf-section .ovf-entry .ovf-entry-page-heading h1 { font: 600 clamp(24px, 3cqw, 32px)/1.25 var(--ov-font); letter-spacing: -.6px; }
+.ovf-section .ovf-entry-page-heading h1 + p { color: var(--muted); margin-top: 6px; }
+.ovf-section .ovf-entry .ovf-entry-page-heading .ovf-site-actions { margin-top: 0; }
+.ovf-section .ovf-entry .ovf-entry-page-heading .ovf-site-actions :is(button,a) {
+  border-color: var(--edge); background: var(--paper); color: var(--ink); padding: 8px 14px;
+}
+.ovf-section .ovf-entry .ovf-entry-page-heading .ovf-site-actions :is(button,a):hover { background: var(--highlight); }
+.ovf-section .ovf-entry :where(button,a,select,input,textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ovf-section.ovf-library .org-content .ov-tile, .ovf-section .ovf-entry .ovf-entry-empty { background: var(--paper); }
+.ovf-section.ovf-library .org-content .ovf-entry-shortcuts a { border-radius: 9px; padding: 14px; }
+.ovf-section.ovf-library .org-content .ovf-entry-shortcuts a:hover { background: var(--paper); }
+@media(max-width: 920px) {
+  .topbar .ovf-section-search { flex: 1; gap: 3px; }
+}
+@media(max-width: 490px) {
+  .ovf-public-store:has(.ovf-section) > header .ovf-wordmark { display: none; }
+  .ovf-section .ovf-entry .ovf-entry-page-heading { align-items: flex-start; margin-bottom: 18px; }
+}
+.ovf-section.ovf-library .ovf-entry-shortcuts {
+  border: 0; padding: 0; margin: 0 0 18px; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(240px,100%),1fr));
+}
+.ovf-section.ovf-library .org-content .ovf-entry-shortcuts a {
+  background: var(--paper); border: 1px solid var(--edge); gap: 10px; padding: 16px 12px;
+}
+.ovf-section.ovf-library .org-content .ovf-entry-shortcuts a:hover { border-color: var(--accent); }
+.ovf-section.ovf-library .ovf-entry-shortcuts > a > .arco-icon:first-child {
+  border: none; background: var(--highlight); color: var(--accent); width: 38px; height: 38px; padding: 9px;
+}
+.ovf-section.ovf-library .ovf-entry-shortcuts > a > .arco-icon:last-child { color: var(--muted); }
+.ovf-section.ovf-library .ovf-org-selector { background: var(--paper); }
+@container store-page (min-width: 880px) {
+  .ovf-section.ovf-library .ovf-org-selector {
+    display: grid; grid-template-columns: minmax(140px,1fr) minmax(335px,1.8fr) auto; align-items: center; gap: 18px;
+  }
+  .ovf-library .ovf-org-selector-heading, .ovf-section.ovf-library .ovf-org-links { margin: 0; }
+  .ovf-library .ovf-org-switch-form > label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
+  .ovf-library .ovf-org-selector :is([role=alert],[role=status]) { grid-column: 1/-1; }
+}
+.ovf-section [data-tool="/portal"] :is(.ovf-entry-notification-section,.ovf-site-portal) {
+  padding: clamp(14px,2cqw,26px); margin: 14px 0; border: 1px solid var(--edge); border-radius: 10px; background: var(--paper);
+}
+.ovf-section [data-tool="/portal"] .ovf-entry-dashboard h2 { font-size: 18px; }
+.ovf-section [data-tool="/marketplace"] .ovf-entry-dashboard > h2 { margin-top: 26px; font-size: 20px; }
+.ovf-section [data-tool="/marketplace"] .ovf-entry-app-grid { gap: 14px; margin-bottom: 24px; }
+.ovf-section [data-tool="/marketplace"] .ovf-entry-app-card { padding: 18px; }
+.ovf-section [data-tool="/marketplace"] .ovf-entry-app-card h2 { font-size: 17px; }

@@ -4,6 +4,11 @@ import { followStoreLink } from './identity/navigation';
 import type { FieldMetadata, RegisteredDocType, DocumentRecord } from './types';
 import { conditionsMatch, fieldInputValue } from './fieldValues';
 import './website.css';
+import './site-studio.css';
+import {
+  IconPublic, IconClose, IconDesktop, IconMobile, IconEdit, IconEye, IconFile, IconLink,
+  IconList, IconMenu, IconPalette, IconPlus, IconLayout, IconUserGroup, IconBook, IconLaunch,
+} from '@arco-design/web-react/icon';
 
 import { request, useResource, contentUrl, type Block, type ContentKind, type Payload, type SiteContent, type PublicContent } from './websiteContent';
 import { SiteFrame, CmsBlog, CmsFields, BlockEditor } from './WebsiteCms';
@@ -136,8 +141,15 @@ function initialPayload(kind: ContentKind): Payload {
 }
 const KIND_LABELS: Record<ContentKind, string> = { page: 'Trang website', form: 'Web Form', portal: 'Cổng khách hàng', external_app: 'Ứng dụng liên kết', role_workspace: 'Không gian theo vai trò', theme: 'Giao diện', menu: 'Menu', blog_post: 'Bài viết' };
 
+const KIND_ICONS = {
+  page: IconFile, form: IconList, portal: IconUserGroup, external_app: IconLink,
+  role_workspace: IconLayout, theme: IconPalette, menu: IconMenu, blog_post: IconBook,
+};
+
 export function WebsiteBuilder() {
   const identity = useIdentity();
+  const [phone, setPhone] = useState(false);
+  const editor = React.useRef<HTMLElement>(null);
   const [kind, setKind] = useState<ContentKind>('page');
   const resource = useResource<SiteContent[]>(`/api/site-content/${kind}`, identity.token);
   const baseMetadata = useResource<RegisteredDocType[]>('/api/doctypes', identity.token);
@@ -149,6 +161,11 @@ export function WebsiteBuilder() {
   const [saving, setSaving] = useState(false); const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [preview, setPreview] = useState(false);
   const reset = useCallback((next: ContentKind) => { setKey(['theme', 'menu'].includes(next) ? 'main' : ''); setVersion(null); setPayload(initialPayload(next)); setFormFixedJson('{}'); setError(''); setNotice(''); setPreview(false); }, []);
   useEffect(() => reset(kind), [kind, reset]);
+  const visual = kind === 'page' || kind === 'blog_post';
+  const focusEditor = () => {
+    editor.current?.scrollTo(0, 0);
+    editor.current?.querySelector<HTMLInputElement>('input:not(:disabled)')?.focus({preventScroll:true});
+  };
   const selected = metadata.data?.find((doc) => doc.app === payload.app && doc.name === payload.doctype);
   const save = async (publish: boolean | null) => {
     setSaving(true); setError(''); setNotice('');
@@ -169,11 +186,44 @@ export function WebsiteBuilder() {
   const publicPath = `/` + (kind === 'form' ? 'forms' : kind === 'blog_post' ? 'blog' : 'site') + `/${identity.principal?.tenant_id}/${key}`;
   if (!(identity.principal?.roles.includes('admin') || identity.principal?.capability_roles?.includes('admin'))) return <div className="ovf-site-error" role="alert">Chức năng này dành cho quản trị viên.</div>;
   return <div className="ovf-site-builder ovf-entry-dashboard">
-    <header className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">XUẤT BẢN VÀ TRẢI NGHIỆM KHÁCH HÀNG</p><h1 tabIndex={-1}>Website & Portal</h1><p>Soạn nội dung, kiểm tra bản nháp và xuất bản khi đã sẵn sàng.</p></div><a className="ovf-entry-button is-secondary" href="/apps" onClick={followStoreLink}>Về ứng dụng</a></header>
-    <div className="ovf-site-tabs" role="tablist" aria-label="Loại nội dung">{(Object.keys(KIND_LABELS) as ContentKind[]).map((item) => <button key={item} role="tab" aria-selected={kind === item} className={kind === item ? 'is-selected' : ''} onClick={() => setKind(item)}>{KIND_LABELS[item]}</button>)}</div>
-    <div className="ovf-site-editor-layout"><aside><button className="ovf-entry-button" onClick={() => reset(kind)}>Tạo mới</button><Feedback {...resource} />
-      <ul className="ovf-site-content-list">{resource.data?.map((row) => <li key={row.key}><button className={row.key === key ? 'is-selected' : ''} onClick={() => { setKey(row.key); setVersion(row.version); setPayload(row.payload); setFormFixedJson(JSON.stringify(row.payload.fixed_values ?? {}, null, 2)); setError(''); setNotice(''); }}><strong>{row.payload.title}</strong><small>{row.key} · {row.published_version ? 'Đã xuất bản v' + row.published_version : 'Bản nháp'}</small></button></li>)}</ul>
-    </aside><section className="ovf-site-editor"><Feedback error={error} />{notice && <p className="ovf-site-success" role="status">{notice}</p>}
+    <header className="site-head">
+      <a href="/apps" onClick={followStoreLink} aria-label="Về ứng dụng" title="Về ứng dụng"><IconPublic /></a>
+      <h1 tabIndex={-1}>Website & Portal</h1>
+      <div className="ovf-site-actions">
+        {visual && <button type="button" className="site-view" onClick={() => setPreview(!preview)}>
+          {preview ? <IconEdit /> : <IconEye />}{preview ? 'Sửa nội dung' : 'Xem trước'}
+        </button>}
+        <button className="ovf-entry-button is-secondary" disabled={saving || !key} onClick={() => void save(null)}>Lưu bản nháp</button>
+        <button className="ovf-entry-button" disabled={saving || !key} onClick={() => void save(true)}>{saving ? 'Đang lưu…' : 'Xuất bản'}</button>
+      </div>
+    </header>
+    <div className="ovf-site-editor-layout" data-visual={visual} data-preview={visual && preview}>
+      <aside>
+        <div className="ovf-site-tabs" role="tablist" aria-label="Loại nội dung">
+          {(Object.keys(KIND_LABELS) as ContentKind[]).map(item => {
+            const Icon = KIND_ICONS[item];
+            return <button key={item} role="tab" aria-selected={kind === item} disabled={saving}
+              onClick={() => setKind(item)}><Icon aria-hidden="true" />{KIND_LABELS[item]}</button>;
+          })}
+        </div>
+        <div className="site-files">
+          <strong>{KIND_LABELS[kind]}</strong>
+          <button type="button" disabled={saving} onClick={() => { reset(kind); requestAnimationFrame(focusEditor); }}>
+            <IconPlus />Tạo mới
+          </button>
+        </div>
+        <Feedback {...resource} />
+        {!resource.loading && !resource.error && !resource.data?.length && <p className="site-none">Chưa có nội dung đã lưu.</p>}
+        <ul className="ovf-site-content-list">{resource.data?.map((row) => <li key={row.key}><button disabled={saving} aria-current={version !== null && row.key === key} onClick={() => { setPreview(false); requestAnimationFrame(focusEditor); setKey(row.key); setVersion(row.version); setPayload(row.payload); setFormFixedJson(JSON.stringify(row.payload.fixed_values ?? {}, null, 2)); setError(''); setNotice(''); }}><strong>{row.payload.title}</strong><small>{row.key} · {row.published_version ? 'Đã xuất bản v' + row.published_version : 'Bản nháp'}</small></button></li>)}</ul>
+      </aside>
+      <section ref={editor} key={kind} className="ovf-site-editor" aria-label="Soạn nội dung">
+        <div className="site-editor-title">
+          <h2>Thông tin chung</h2>
+          {version !== null && <div>
+            {(visual || kind === 'form') && <a href={publicPath} target="_blank" rel="noopener noreferrer">Mở trang công khai <IconLaunch /></a>}
+            <button type="button" disabled={saving} onClick={() => void save(false)}>Ngừng xuất bản</button>
+          </div>}
+        </div>
       <div className="ovf-site-form-grid"><label className="ovf-site-field">Đường dẫn / mã<input value={key} disabled={version !== null} placeholder="lien-he" pattern="[a-z0-9][a-z0-9_-]*" onChange={(event) => setKey(event.target.value)} /></label><label className="ovf-site-field">Tiêu đề<input value={payload.title} maxLength={200} onChange={(event) => setPayload({ ...payload, title: event.target.value })} /></label></div>
       {!['theme', 'menu'].includes(kind) && <label className="ovf-site-field">Mô tả<textarea value={payload.description || ''} onChange={(event) => setPayload({ ...payload, description: event.target.value })} /></label>}
       <CmsFields kind={kind} payload={payload} onChange={setPayload} />
@@ -192,16 +242,30 @@ export function WebsiteBuilder() {
         <p className="ovf-site-help">Gửi biểu mẫu tạo bản nháp. Người gửi chưa đăng nhập không được quyền đọc danh sách dữ liệu.</p>
         <label className="ovf-site-field">Thông báo sau khi gửi<input value={payload.success_message || ''} onChange={(event) => setPayload({ ...payload, success_message: event.target.value })} /></label></>}
       {kind === 'external_app' && <><label className="ovf-site-field">Đường dẫn ứng dụng<input type="url" placeholder="https://gis.example.com" value={payload.url || ''} onChange={(event) => setPayload({ ...payload, url: event.target.value })} /></label><label className="ovf-site-field">Vai trò được thấy ứng dụng (cách nhau bằng dấu phẩy, để trống cho mọi thành viên)<input value={(payload.roles || []).join(', ')} onChange={(event) => setPayload({ ...payload, roles: event.target.value.split(',').map((item) => item.trim()).filter(Boolean) })} /></label><p className="ovf-site-help">Ứng dụng đích xác thực và kiểm quyền riêng. Dùng đường dẫn HTTPS của ứng dụng.</p></>}
-      {(kind === 'page' || kind === 'blog_post') && <><div className="ovf-site-section-heading"><h2>Nội dung trang</h2><button type="button" onClick={() => setPreview(!preview)}>{preview ? 'Sửa nội dung' : 'Xem trước'}</button></div>
-        <div className={preview ? 'ovf-site-public ovf-site-preview' : 'ovf-visual-builder'}>
-          {preview ? <><h1>{payload.title}</h1><PageBlocks blocks={payload.blocks || []} tenant={identity.principal?.tenant_id || ''} preview /></> : <>
-            <BlockEditor blocks={payload.blocks || []} onChange={blocks => setPayload({ ...payload, blocks })} />
-            <details className="ovf-live-canvas" open><summary>Bản xem trực tiếp</summary><div className="ovf-site-public"><h1>{payload.title}</h1><PageBlocks blocks={payload.blocks || []} tenant={identity.principal?.tenant_id || ''} preview /></div></details>
-          </>}
-        </div>
+      {visual && <>
+        <div className="ovf-site-section-heading"><h2>Nội dung trang</h2></div>
+        <BlockEditor blocks={payload.blocks || []} onChange={blocks => setPayload({ ...payload, blocks })} />
       </>}
-      <div className="ovf-site-actions"><button className="ovf-entry-button is-secondary" disabled={saving || !key} onClick={() => void save(null)}>Lưu bản nháp</button><button className="ovf-entry-button" disabled={saving || !key} onClick={() => void save(true)}>{saving ? 'Đang lưu…' : 'Xuất bản'}</button>{version !== null && <button disabled={saving} onClick={() => void save(false)}>Ngừng xuất bản</button>}{(kind === 'page' || kind === 'form' || kind === 'blog_post') && version !== null && <a href={publicPath} target="_blank" rel="noopener noreferrer">Mở trang công khai ↗</a>}</div>
-    </section></div>
+      </section>
+      {visual && <section className="site-proof" aria-label="Bản xem trực tiếp" data-phone={phone}>
+        <div className="site-proof-head">
+          <h2>Bản xem trực tiếp</h2>
+          <button type="button" aria-label="Xem trên máy tính" title="Máy tính" aria-pressed={!phone} onClick={() => setPhone(false)}><IconDesktop /></button>
+          <button type="button" aria-label="Xem trên điện thoại" title="Điện thoại" aria-pressed={phone} onClick={() => setPhone(true)}><IconMobile /></button>
+        </div>
+        <div className="site-sheet">
+          <div className="site-address"><IconLink />/{key || (kind === 'blog_post' ? 'bai-viet' : 'trang-moi')}</div>
+          <div className="ovf-site-public">
+            <h1>{payload.title}</h1>
+            <PageBlocks blocks={payload.blocks || []} tenant={identity.principal?.tenant_id || ''} preview />
+          </div>
+        </div>
+      </section>}
+    </div>
+    {(error || notice) && <div className="site-message">
+      <Feedback error={error} />{notice && <p className="ovf-site-success" role="status">{notice}</p>}
+      <button type="button" aria-label="Đóng phản hồi" onClick={() => { setError(''); setNotice(''); }}><IconClose /></button>
+    </div>}
   </div>;
 }
 
