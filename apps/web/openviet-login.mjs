@@ -1,0 +1,114 @@
+import { request } from 'node:https';
+import { randomBytes } from 'node:crypto';
+
+// Same-origin adapter for a trusted first-party Framework host. Neither the
+// upstream address nor the OAuth client/redirect is supplied by the browser.
+export function openVietLogin({ origin, issuer, connectHost, clientId, scopes }) {
+  const id = new URL(issuer);
+  if (id.protocol !== 'https:' || new URL(origin).protocol !== 'https:') throw Error('HTTPS required');
+  const redirect = origin + '/auth/callback';
+  const pending = new Map();
+  const prefix = '/__ovf/id/';
+  function upstream(agent, path, data, session, form = false) {
+    const body = form ? new URLSearchParams(data).toString() : JSON.stringify(data);
+    return new Promise((resolve, reject) => {
+      const req = request({
+        hostname: connectHost || id.hostname, port: id.port || 443, servername: id.hostname,
+        method: 'POST', path: id.pathname + path, signal: AbortSignal.timeout(14000),
+        headers: { host: id.host, 'user-agent': agent, 'content-type': form ? 'application/x-www-form-urlencoded' : 'application/json',
+          'content-length': Buffer.byteLength(body),
+          ...(session ? { cookie: session.cookie, 'x-csrf-token': session.csrf } : {}) },
+      }, res => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', chunk => { text += chunk; if (text.length > 65536) res.destroy(Error('Oversize response')); });
+        res.on('error', reject);
+        res.on('end', () => {
+          let json;
+          try { json = JSON.parse(text); } catch { /* The PoW challenge is plain text. */ }
+          resolve({status:res.statusCode, headers:res.headers, text, json});
+        });
+      });
+      req.on('error', reject);
+      req.end(body);
+    });
+  }
+  return async (req, res, next) => {
+    if (!req.url?.startsWith(prefix)) return next();
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const reply = (status, value) => { res.writeHead(status); res.end(JSON.stringify(value)); };
+    const fail = (status = 502, error = 'unavailable') => reply(status, {error});
+    if (req.method !== 'POST' || req.headers.origin !== origin ||
+        (req.headers.host || req.headers[':authority']) !== new URL(origin).host ||
+        req.headers['content-type'] !== 'application/json' ||
+        (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')) return fail(403);
+    const post = upstream.bind(null, req.headers['user-agent'] || 'OpenViet Framework');
+    const action = req.url.slice(prefix.length);
+    try {
+      let body = '';
+      req.setEncoding('utf8');
+      for await (const chunk of req) {
+        body += chunk;
+        if (body.length > 16384) return fail(413);
+      }
+      let input;
+      try { input = JSON.parse(body); } catch { return fail(400); }
+      if (!input || typeof input !== 'object') return fail(400);
+      const finish = location => {
+        if (!location) return fail();
+        const url = new URL(location);
+        if (url.origin + url.pathname !== redirect || url.hash || url.username || url.password) return fail();
+        return reply(200, {query:url.search});
+      };
+      if (action === 'challenge') {
+        const challenge = await post('/pow', {});
+        if (challenge.status !== 200 || !challenge.text || challenge.text.length > 512) return fail();
+        return reply(200, {challenge:challenge.text});
+      }
+      if (action === 'logout') {
+        if (typeof input.hint !== 'string' || !input.hint) return fail(400);
+        const result = await post('/oidc/logout', {id_token_hint:input.hint}, null, true);
+        return result.status === 200 ? reply(200, {}) : fail();
+      }
+      if (action === 'otp') {
+        const entry = pending.get(input.ticket);
+        if (!entry || typeof input.otp !== 'string' || !/^\d{4,10}$/.test(input.otp)) return fail(401,'otp');
+        pending.delete(input.ticket);
+        const result = await post('/users/otp_finish', {code:entry.code, otp_code:input.otp}, entry.session);
+        return result.status === 202 ? finish(result.json?.loc) : fail(401,'otp');
+      }
+      if (action !== 'login') return fail(404);
+      const {email,password,pow,state,challenge} = input;
+      if (![email,password,pow,state,challenge].every(v => typeof v === 'string' && v.length > 0) ||
+          email.length > 254 || password.length > 1024 || pow.length > 128 ||
+          !/^[\w-]{32}$/.test(state) || !/^[\w-]{43}$/.test(challenge)) return fail(400,'invalid');
+      const init = await post('/oidc/session', {});
+      const cookie = init.headers['set-cookie']?.map(c => c.split(';')[0]).join('; ');
+      const csrf = init.json?.csrf_token;
+      if (init.status !== 201 || !cookie || !csrf) return fail();
+      const session = {cookie,csrf};
+      const result = await post('/oidc/authorize', {
+        email,password,pow,client_id:clientId,redirect_uri:redirect,scopes,state,
+        code_challenge:challenge,code_challenge_method:'S256',
+      }, session);
+      if (result.status === 202) return finish(result.headers.location);
+      if (result.status === 200 && Array.isArray(result.json)) {
+        const method = result.json.find(m => m.active_otps?.length);
+        if (!method) return fail(403,'mfa');
+        const otp = method.active_otps.find(o => o.otp_kind === 'time') || method.active_otps[0];
+        const start = await post('/users/otp_start', {otp_id:otp.otp_id,purpose:{Login:method.code}}, session);
+        if (!start.json?.code || start.status >= 300 || pending.size >= 128) return fail();
+        const ticket = randomBytes(32).toString('base64url');
+        pending.set(ticket, {session,code:start.json.code});
+        setTimeout(() => pending.delete(ticket), 120000).unref();
+        return reply(200, {ticket,kind:otp.otp_kind});
+      }
+      if (result.status === 205 || result.status === 206) return fail(403,'account');
+      if (result.status === 429) return fail(429,'retry');
+      if ([400,401,403].includes(result.status)) return fail(401,'invalid');
+      return fail();
+    } catch { if (!res.headersSent) fail(); }
+  };
+}

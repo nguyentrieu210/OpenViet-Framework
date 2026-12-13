@@ -2,6 +2,14 @@
 
 OpenViet separates the public entry screens from the Workbench. Login uses an OIDC authorization-code flow with S256 PKCE. Registration, passwords, passkeys, email verification, recovery and upstream Google sign-in stay with the identity provider. The framework owns tenant isolation and business authorization.
 
+## Inline sign-in on the local Framework host
+
+The Milion development launcher mounts `openVietLogin` from `apps/web/openviet-login.mjs` before the Vite SPA fallback. The host injects `<meta name="openviet-login" content="inline">` only when that adapter is mounted. A static build by itself continues to use the provider redirect. Configure the trusted Framework origin, provider issuer, public client ID, and scopes on the server. The registered callback must be the Framework origin plus `/auth/callback`. Keep HTTPS validation enabled for the issuer even when using a loopback tunnel.
+
+The form uses the [Rauthy 0.38.0 session and authorization API](https://github.com/sebadob/rauthy/blob/v0.38.0/src/api/src/oidc.rs) with authorization code and S256 PKCE. The local host processes the password transiently. Disable request and response body logging on these routes. The adapter keeps provider cookies out of the browser and keeps pending OTP state in a single process for up to two minutes. The browser verifies state, exchanges the code, then requests the Framework principal. Password and OTP flows are supported. Security-key-only challenges, mandatory profile updates and new consent requirements stop sign-in without granting access. Registration and recovery retain the configured provider links.
+
+The worker uses the [unmodified spow 0.7.0 browser bindings](https://github.com/sebadob/spow/tree/v0.7.0/prebuilt/browser/wasm) and WebAssembly with the license in `packages/workbench/src/identity/spow/LICENSE`.
+
 ## Public configuration
 
 The API exposes public capabilities at `GET /api/auth/config`. Both production Compose files pass the following environment variables through to the API:

@@ -33,6 +33,7 @@ export interface IdentityContextValue {
   canConfigureServer: boolean;
   configureServer: (next: string) => Promise<boolean>;
   signIn: (options?: { loginHint?: string; returnTo?: string; provider?: 'google' }) => Promise<void>;
+  acceptLogin: (session: OidcSession, signal: AbortSignal) => Promise<void>;
   signOut: () => Promise<void>;
   applyDeveloperToken: (token: string) => Promise<boolean>;
   retry: () => void;
@@ -333,6 +334,22 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
     }
   }, [config]);
 
+  const acceptLogin = useCallback(async (session: OidcSession, signal: AbortSignal) => {
+    const current = generation.current;
+    if (!config || config.issuer !== session.issuer || config.client_id !== session.clientId) {
+      throw new Error('Cấu hình đăng nhập đã thay đổi. Vui lòng tải lại trang.');
+    }
+    const result = await verifyToken(session.token, signal);
+    if (signal.aborted || generation.current !== current) return;
+    if (result.status === 'anonymous') throw new Error(result.message);
+    accept(session.token, { apiBase:getApiBaseUrl(), issuer:session.issuer, clientId:session.clientId,
+      expiresAt:session.expiresAt, idToken:session.idToken }, result);
+    const destination = result.status === 'pending'
+      ? session.returnTo === '/invite' ? '/invite' : '/setup'
+      : loginDestination(session.returnTo, result.principal.can_access_workbench);
+    navigate(destination, {replace:true});
+  }, [config, accept]);
+
   const signOut = useCallback(async () => {
     const metadata = metadataRef.current;
     const endpoint = safeIdentityUrl(config?.end_session_url);
@@ -347,6 +364,13 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
     }
     setError('');
     navigate('/login', { replace: true });
+    if (document.querySelector('meta[name="openviet-login"][content="inline"]')) {
+      if (metadata.idToken && metadata.issuer === config?.issuer && metadata.clientId === config?.client_id) {
+        await fetch('/__ovf/id/logout', {method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({hint:metadata.idToken}), signal:AbortSignal.timeout(5000), redirect:'error'}).catch(() => {});
+      }
+      return;
+    }
     if (endpoint) {
       const url = new URL(endpoint);
       // Rauthy derives the client from id_token_hint. Do not send a hint to a changed provider.
@@ -496,8 +520,8 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
   const clearError = useCallback(() => setError(''), []);
   const value = useMemo<IdentityContextValue>(() => ({
     status, token, identityToken: metadataRef.current.sourceToken || token, adoptOrganizationSession, principal, config, health, error, busy, serverUrl, canConfigureServer, configureServer,
-    signIn, signOut, applyDeveloperToken, retry, clearError,
-  }), [status, token, adoptOrganizationSession, principal, config, health, error, busy, serverUrl, canConfigureServer, configureServer, signIn, signOut, applyDeveloperToken, retry, clearError]);
+    signIn, acceptLogin, signOut, applyDeveloperToken, retry, clearError,
+  }), [status, token, adoptOrganizationSession, principal, config, health, error, busy, serverUrl, canConfigureServer, configureServer, signIn, acceptLogin, signOut, applyDeveloperToken, retry, clearError]);
   return <IdentityContext.Provider value={value}>{children}</IdentityContext.Provider>;
 }
 

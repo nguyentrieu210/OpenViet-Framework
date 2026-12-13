@@ -1545,3 +1545,64 @@ test("public store fits autoplay and remembers manual pause independently of sys
   await page.reload();
   await expect.poll(animatedSlots).toBe(4);
 });
+
+test("inline OpenViet ID stays in Framework on errors, OTP, reload and logout", async ({page}) => {
+  const { state } = await installIdentityFixture(page);
+  await page.route(/^https?:\/\/[^/]+\/(?:login|account)(?:\?.*)?$/, async route => {
+    if (!route.request().isNavigationRequest()) return route.fallback();
+    const response = await route.fetch();
+    const html = (await response.text()).replace("<head>", '<head><meta name="openviet-login" content="inline">');
+    await route.fulfill({response,body:html});
+  });
+  await page.addInitScript(() => {
+    const WorkerBase = window.Worker;
+    window.Worker = class extends WorkerBase {
+      constructor(url, options) {
+        super(String(url).includes("proof.worker") ? URL.createObjectURL(new Blob(
+          ["onmessage=()=>postMessage('fixture-proof')"], {type:"application/javascript"}
+        )) : url, options);
+      }
+    };
+  });
+  await page.route("**/__ovf/id/challenge", route => route.fulfill({json:{challenge:"fixture"}}));
+  let request, attempts = 0;
+  await page.route("**/__ovf/id/login", route => {
+    request = route.request().postDataJSON();
+    attempts++;
+    if (attempts === 1) return route.fulfill({status:401,json:{error:"invalid"}});
+    if (attempts === 2) return route.fulfill({json:{query:"?code=test&state=wrong"}});
+    return route.fulfill({json:{ticket:"fixture-ticket",kind:"time"}});
+  });
+  await page.route("**/__ovf/id/otp", route => route.fulfill({json:{query:"?code=test&state="+request.state}}));
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/login?next=%2Faccount");
+  const form = page.locator(".ovf-inline-login");
+  await form.locator("input[type=email]").fill("test@example.test");
+  const submit = form.locator("button[type=submit]");
+  const password = form.locator("[name=password]");
+  await password.fill("test-only-password");
+  await form.getByRole("button",{name:"Hiện mật khẩu"}).click();
+  await expect(password).toHaveAttribute("type","text");
+  await submit.click();
+  await expect(form.getByRole("alert")).toContainText("chưa đúng");
+  await expect(password).toHaveAttribute("type","password");
+  await password.fill("test-only-password");
+  await submit.click();
+  await expect(form.getByRole("alert")).toContainText("Không xác minh");
+  expect(state.exchanges).toHaveLength(0);
+  await password.fill("test-only-password");
+  await submit.click();
+  await form.locator("[name=otp]").fill("123456");
+  expect(state.exchanges).toHaveLength(0);
+  await submit.click();
+  await expect(page).toHaveURL(BASE_URL+"/account");
+  expect(state.exchanges).toHaveLength(1);
+  expect(createHash("sha256").update(state.exchanges[0].code_verifier).digest("base64url")).toBe(request.challenge);
+  expect(state.authorizations).toHaveLength(0);
+  expect(page.context().pages()).toHaveLength(1);
+  expect(await page.evaluate(() => JSON.stringify([localStorage,sessionStorage]).includes("test-only-password"))).toBe(false);
+  await page.reload();
+  await page.getByRole("button",{name:"Đăng xuất",exact:true}).click();
+  await expect(password).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("ovf:session:token"))).toBeNull();
+});

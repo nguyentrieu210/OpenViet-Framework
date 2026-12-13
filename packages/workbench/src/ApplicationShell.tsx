@@ -1,3 +1,4 @@
+import { InlineLogin } from './identity/InlineLogin';
 import { AppearanceProvider, StoreDialog, useAppearance } from './components/Appearance';
 import { productById } from './components/StoreProducts';
 import { PublicStore } from './components/Store';
@@ -160,6 +161,7 @@ function AuthPage({ pathname, search }: { pathname: string; search: string }) {
   const returnTo = safeReturnTo(new URLSearchParams(search).get('next'));
   const withNext = (path: string) => path + '?next=' + encodeURIComponent(returnTo);
   const provider = displayBrand(identity.config?.provider_name?.trim() || 'OpenViet ID');
+  const inline = !!document.querySelector('meta[name="openviet-login"][content="inline"]');
   const ready = identity.config?.oidc_pkce_enabled === true;
   const registration = safeIdentityUrl(identity.config?.registration_url);
   const reset = safeIdentityUrl(identity.config?.password_reset_url);
@@ -194,7 +196,7 @@ function AuthPage({ pathname, search }: { pathname: string; search: string }) {
       {identity.error && <Notice error>{identity.error}</Notice>}
       {isLoading ? <Busy label="Đang kiểm tra dịch vụ tài khoản…" /> : <>
         {pathname === '/login' && <>
-          {ready ? <form className="ovf-entry-auth-form" onSubmit={(event) => {
+          {ready && inline ? <InlineLogin key={returnTo} returnTo={returnTo} /> : ready ? <form className="ovf-entry-auth-form" onSubmit={(event) => {
             event.preventDefault();
             void identity.signIn({ loginHint: email.trim() || undefined, returnTo });
           }}>
@@ -262,7 +264,7 @@ function PendingAccess() {
       <p>Bạn vẫn có thể quản lý thông tin tài khoản tại dịch vụ tài khoản.</p>
     </div>
     <div className="ovf-entry-actions">
-      {identity.config?.oidc_pkce_enabled && <button type="button" className="ovf-entry-button" onClick={() => void identity.signIn({ returnTo: '/' })} disabled={identity.busy}>Đăng nhập lại<IconArrowRight aria-hidden="true" /></button>}
+      {identity.config?.oidc_pkce_enabled && <button type="button" className="ovf-entry-button" onClick={() => document.querySelector('meta[name="openviet-login"][content="inline"]') ? void identity.signOut() : void identity.signIn({ returnTo: '/' })} disabled={identity.busy}>Đăng nhập lại<IconArrowRight aria-hidden="true" /></button>}
       <button type="button" className="ovf-entry-button is-secondary" onClick={identity.retry} disabled={identity.busy}><IconRefresh aria-hidden="true" /> Kiểm tra quyền truy cập</button>
       <Link href="/account" className="ovf-entry-text-link">Xem tài khoản</Link>
     </div>

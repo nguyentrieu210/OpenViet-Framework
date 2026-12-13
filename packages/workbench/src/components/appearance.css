@@ -74,3 +74,14 @@
   .ovf-store-account button.ovf-theme-toggle { width: 30px; }
   .ovf-sign-in .ovf-entry .ovf-email-input input { font-size: 16px; }
 }
+.ovf-inline-login .ovf-email-input + label { margin-top: 14px; }
+.ovf-inline-login .ovf-email-input input { padding-right: 42px; }
+.ovf-inline-login .ovf-password-eye {
+  position: absolute; right: 3px; top: 50%; transform: translateY(-50%); display: grid;
+  width: 36px; height: 36px; place-items: center; color: var(--muted); border: 0;
+  border-radius: 5px; background: transparent; cursor: pointer;
+}
+.ovf-inline-login .ovf-password-eye:hover { background: #8882; color: var(--ink); }
+.ovf-inline-login .ovf-password-eye svg { position: static; transform: none; font-size: 17px; }
+.ovf-inline-login .ovf-login-error { color: #b42318; font-size: 13px; line-height: 19px; margin: 12px 0 0; }
+[data-theme=dark] .ovf-inline-login .ovf-login-error { color: #ffada6; }

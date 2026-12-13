@@ -47,7 +47,7 @@ export function clearOidcTransaction(): void {
   try { window.sessionStorage.removeItem(PKCE_STATE_KEY); } catch { /* Storage can be unavailable. */ }
 }
 
-export async function startOidcPkceLogin(config: AuthConfig, options: OidcLoginOptions = {}): Promise<void> {
+async function prepareAuthorization(config: AuthConfig, options: OidcLoginOptions) {
   const authorizeUrl = safeIdentityUrl(config.authorize_url);
   if (!config.oidc_pkce_enabled || !authorizeUrl || !config.client_id || !config.issuer) {
     throw new Error('Hệ thống đăng nhập chưa sẵn sàng. Vui lòng liên hệ quản trị viên.');
@@ -83,11 +83,25 @@ export async function startOidcPkceLogin(config: AuthConfig, options: OidcLoginO
   url.searchParams.set('code_challenge_method', 'S256');
   if (options.loginHint?.trim()) url.searchParams.set('login_hint', options.loginHint.trim().slice(0, 254));
   if (options.idpHint && options.idpHint === config.google_provider_id) url.searchParams.set('idp_hint', options.idpHint);
+  return url;
+}
+
+export async function startOidcPkceLogin(config: AuthConfig, options: OidcLoginOptions = {}): Promise<void> {
+  const url = await prepareAuthorization(config, options);
   if (options.popup) options.popup.location.href = url.toString();
   else window.location.assign(url.toString());
 }
 
-async function exchangeCallback(config: AuthConfig, params: URLSearchParams): Promise<OidcSession> {
+export async function prepareInlineLogin(config: AuthConfig, returnTo: string) {
+  const url = await prepareAuthorization(config, { redirectPath: '/auth/callback', returnTo });
+  return { state: url.searchParams.get('state')!, challenge: url.searchParams.get('code_challenge')! };
+}
+
+export function completeInlineLogin(config: AuthConfig, query: string) {
+  return exchangeCallback(config, new URLSearchParams(query), '/auth/callback');
+}
+
+async function exchangeCallback(config: AuthConfig, params: URLSearchParams, expectedPath = window.location.pathname): Promise<OidcSession> {
   let stored: StoredPkceState;
   try {
     const raw = window.sessionStorage.getItem(PKCE_STATE_KEY);
@@ -100,7 +114,7 @@ async function exchangeCallback(config: AuthConfig, params: URLSearchParams): Pr
       !/^[A-Za-z0-9_-]{43,128}$/.test(stored.verifier) ||
       typeof stored.createdAt !== 'number' || !Number.isFinite(stored.createdAt) ||
       Date.now() - stored.createdAt > TRANSACTION_TTL || stored.createdAt > Date.now() + 30_000 ||
-      redirect.origin !== window.location.origin || redirect.pathname !== window.location.pathname ||
+      redirect.origin !== window.location.origin || redirect.pathname !== expectedPath ||
       redirect.search || redirect.hash ||
       stored.issuer !== config.issuer || stored.clientId !== config.client_id
     ) throw new Error();
