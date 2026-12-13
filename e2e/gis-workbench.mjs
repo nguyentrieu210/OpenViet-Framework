@@ -90,6 +90,23 @@ try {
   await page.getByLabel('Tên lớp').fill('Điểm mốc mới');
   await click('Tạo lớp');
   await expect(page.getByTitle('Điểm mốc mới', {exact:true})).toBeVisible();
+  // Finish the background polygon request while typing a point on the first layer.
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route('**/layers/*000005/features?*', async request => {
+    await pending;
+    await request.fallback();
+  }, { times: 1 });
+  await page.goto(route);
+  await click('Mốc B');
+  await click('Thêm đối tượng');
+  await click('Nhập tọa độ');
+  await page.getByLabel('Kinh độ').fill('108.443');
+  await expect(page.getByText('Đang tải bản đồ…', {exact:true})).toBeVisible();
+  release();
+  await expect(page.getByText('Đang chỉnh sửa', {exact:true})).toBeVisible();
+  await expect(page.getByLabel('Kinh độ')).toHaveValue('108.443');
+  await click('Hủy thao tác');
   fixture.readOnly = true;
   await page.goto(route);
   await click('Mốc B');

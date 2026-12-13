@@ -201,9 +201,10 @@ export function GisMap({
   }, []);
 
   useLayoutEffect(() => {
+    // A slower sibling layer can finish while the user is entering coordinates.
+    if (editMode || locating || moving) return;
     setManualView(null);
     setCursor(null);
-    setLocating(false);
   }, [fitKey]);
 
   useLayoutEffect(() => {
@@ -212,6 +213,7 @@ export function GisMap({
   }, [fitSelectionKey]);
 
   useLayoutEffect(() => {
+    if (editMode) setManualView(latest.current.view);
     setVertices(latest.current.source?.vertices ?? []);
     setUndo([]);
     setFocusIndex(-1);
