@@ -802,7 +802,8 @@ test("My work opens the selected document, filters assignments and restores the 
   await layout("Trang chủ");
   const intro = page.getByRole("region", { name: "Trang chủ Framework" });
   await expect(intro.getByRole("heading", { name: "OpenViệt", exact: true })).toBeVisible();
-  await expect(intro.getByRole("article")).toHaveCount(8);
+  await expect(intro.locator(".ovf-ecosystem .eco-grid")).toHaveCount(1);
+  await expect(intro.locator(".ovf-shelves, .ovf-store-tabs, .ovf-explore-more")).toHaveCount(0);
   await expect(intro.getByRole("button", { name: "Truy cập OpenViệt CAD" })).toHaveCount(0);
   await page.reload();
   await expect(intro).toBeVisible();
@@ -1311,7 +1312,7 @@ test("guest Website selection goes through login and enforces the viewer role", 
   await installIdentityFixture(page);
   await page.route("**/api/marketplace/catalog", route => route.fulfill({json:[]}));
   await page.goto("/");
-  await page.getByRole("button", {name:"Dùng ngay Website & Portal"}).click();
+  await page.getByRole("button", {name:"Truy cập Website & Portal"}).click();
   await expect(page).toHaveURL(BASE_URL + "/login?next=%2Fwebsite");
   await page.getByRole("button", {name:"Tiếp tục đăng nhập", exact:true}).click();
   await expect(page.getByRole("heading",{name:"Bạn chưa có quyền quản trị"})).toBeVisible();
@@ -1364,9 +1365,10 @@ test("public store fits the viewport, searches the catalog and protects workspac
   for (const [width,height] of [[1916,1038],[1366,768],[1024,600],[820,720],[390,844],[320,568]]) {
     await page.setViewportSize({width,height});
     await expect.poll(() => store.evaluate(el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true);
-    await expect(store.locator(".ovf-product:visible").last()).toBeInViewport({ratio:.99});
+    await expect(store.locator(".ovf-ecosystem .eco-card").first()).toBeInViewport();
+    expect(await store.locator(".ovf-ecosystem").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   }
-  await store.getByRole("button",{name:"Tiện ích",exact:true}).click();
+  await store.getByRole("button",{name:/^Tiện ích \d+$/}).click();
   await expect(store.getByRole("button",{name:"Chi tiết OpenViệt Cloud"})).toBeVisible();
   await page.getByRole("searchbox",{name:"Tìm ứng dụng"}).fill("bản đồ");
   await store.getByRole("button",{name:"Chi tiết OpenViệt GIS",exact:true}).click();
@@ -1384,7 +1386,7 @@ test("public store fits discovery collections below the fold and keeps the selec
   const button = name => page.getByRole("button", {name, exact:true});
   const apps = page.getByRole("region", {name:"Ứng dụng thiết yếu"});
   await expect(apps).not.toBeInViewport();
-  await button("Hệ sinh thái OpenViệt").click();
+  await expect(feed.locator(".ovf-store-content + .ovf-ecosystem")).toHaveCount(1);
   await expect(feed.locator(".ovf-ecosystem")).toBeInViewport();
   await expect(feed.locator(".ovf-collection h4")).toHaveText([
     "OpenViệt CAD", "OpenViệt AI", "Vẽ ranh thửa", "Kế toán & Sổ cái", "OpenViệt Cloud"

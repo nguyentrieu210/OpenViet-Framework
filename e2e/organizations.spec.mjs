@@ -524,7 +524,8 @@ test('Store ecosystem lists all products, filters and opens Website & Portal in 
   await fixture(page);
   await page.goto('/');
   const eco = page.getByRole('region',{name:'Hệ sinh thái OpenViệt'});
-  await page.getByRole('button',{name:'Hệ sinh thái OpenViệt'}).click();
+  await expect(page.locator('.ovf-ecosystem')).toHaveCount(1);
+  await expect(page.getByRole('heading',{name:/^(Ứng dụng OpenViệt|Tiện ích làm việc)$/})).toHaveCount(0);
   await expect(eco).toBeInViewport();
   const titles = await eco.locator('strong').allTextContents();
   expect(titles).toEqual(expect.arrayContaining(['OpenViệt Framework','OpenViệt AI','OpenViệt GIS','OpenViệt ERP','Website & Portal']));
@@ -532,13 +533,13 @@ test('Store ecosystem lists all products, filters and opens Website & Portal in 
   await eco.getByRole('button',{name:/^Tiện ích/}).click();
   await expect(eco.getByText('Website & Portal')).toHaveCount(0);
   await eco.getByRole('button',{name:/^Ứng dụng/}).click();
-  await eco.getByRole('button',{name:'Giới thiệu Website & Portal'}).click();
+  await eco.getByRole('button',{name:'Chi tiết Website & Portal'}).click();
   const detail = page.locator('[data-detail="website"]');
   await expect(detail.getByText('Thiết kế trang')).toBeVisible();
   await expect(detail.getByText('Tải xuống')).toHaveCount(0);
   await detail.getByRole('button',{name:'Quay lại'}).click();
   await expect(eco.getByRole('button',{name:/^Ứng dụng/})).toHaveAttribute('aria-pressed','true');
-  await eco.getByRole('button',{name:'Dùng ngay Website & Portal'}).click();
+  await eco.getByRole('button',{name:'Truy cập Website & Portal'}).click();
   await expect(page.getByRole('region',{name:'Soạn nội dung'})).toBeVisible();
   await expect(page).toHaveURL(new URL('/', page.url()).href);
 });
@@ -551,7 +552,7 @@ test('Store ecosystem lets viewers discover Website & Portal without editor acce
   const eco = page.locator('.ovf-ecosystem');
   await expect(eco.getByText('Website & Portal')).toBeVisible();
   expect(await eco.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await expect(eco.getByRole('button',{name:'Dùng ngay Website & Portal'})).toHaveCount(0);
+  await expect(eco.getByRole('button',{name:'Truy cập Website & Portal'})).toHaveCount(0);
   await page.getByRole('searchbox',{name:'Tìm ứng dụng'}).fill('website');
   await page.getByRole('button',{name:'Chi tiết Website & Portal'}).click();
   const detail = page.locator('[data-detail="website"]');

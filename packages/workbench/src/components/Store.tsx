@@ -5,7 +5,7 @@ import { StoreEcosystem, type Listing as Product } from './StoreEcosystem';
 import { StoreDiscovery } from './StoreDiscovery';
 import { slideInterval, useInView, useSlideInteraction } from './StoreCarousel';
 import { StoreDetails } from './StoreDetails';
-import { IconSettings, IconPublic, IconApps, IconInfoCircle, IconDown, IconCamera, IconBook, IconCloud, IconCodeSandbox, IconCompass, IconLeft, IconList, IconRight, IconRobot, IconSearch, IconStorage, IconTool, IconUser, IconUserGroup } from '@arco-design/web-react/icon';
+import { IconSettings, IconPublic, IconApps, IconCamera, IconBook, IconCloud, IconCodeSandbox, IconCompass, IconLeft, IconList, IconRobot, IconSearch, IconStorage, IconTool, IconUser, IconUserGroup } from '@arco-design/web-react/icon';
 import { gisServerId, isServiceApp, isWorkspaceFrontendDisabled, isWorkspaceService } from '../ServiceApps';
 import { navigate, openStoreTool, pendingDestination } from '../identity/navigation';
 import { normalizeSearchText } from '../registries';
@@ -196,50 +196,6 @@ export function StoreSearch({ query, onChange }: { query: string; onChange: (val
   </label>;
 }
 
-function Shelf({ title, items, select, actions }: {
-  title: string; items: Product[]; select: (item: Product) => void; actions?: Actions;
-}) {
-  const [page, setPage] = useState(0);
-  const list = React.useRef<HTMLDivElement>(null);
-  const [wide, setWide] = useState(false);
-  const expandable = items.length > 4;
-  React.useEffect(() => {
-    if (!expandable || !list.current) return;
-    const observer = new ResizeObserver(([entry]) => setWide(entry.contentRect.width >= 738));
-    observer.observe(list.current);
-    return () => observer.disconnect();
-  }, [expandable]);
-  const size = expandable && wide ? 6 : 4;
-  const current = Math.min(page, Math.ceil(items.length / size) - 1);
-  const offset = current * size;
-  if (!items.length) return null;
-  return <section className="ovf-shelf">
-    <div className="ovf-shelf-heading">
-      <h2>{title}</h2>
-      {items.length > size && <>
-        <small>{current + 1} / {Math.ceil(items.length / size)}</small>
-        <button type="button" aria-label={title + ' trước'} disabled={!offset} onClick={() => setPage(current - 1)}><IconLeft /></button>
-        <button type="button" aria-label={title + ' tiếp theo'} disabled={offset + size >= items.length} onClick={() => setPage(current + 1)}><IconRight /></button>
-      </>}
-    </div>
-    <div className="ovf-store-list" ref={list} data-size={size}>
-      {items.slice(offset, offset + size).map(item => {
-        const Icon = icons[item.id] ?? IconApps;
-        const open = item.module ? undefined : actions?.get(item.id);
-        const details = () => select(item);
-        return <article className="ovf-product" key={item.module || item.id}>
-          <button type="button" className="ovf-store-detail" onClick={open ?? details} aria-label={(open ? 'Truy cập ' : 'Chi tiết ') + item.title}>
-            <span data-product={item.id}><Icon /></span>
-            <span><strong>{item.title}</strong><small>{item.description}</small></span>
-          </button>
-          {open && <button className="ovf-product-info" type="button" aria-label={'Chi tiết ' + item.title}
-            title={'Chi tiết ' + item.title} onClick={details}><IconInfoCircle /></button>}
-        </article>;
-      })}
-    </div>
-  </section>;
-}
-
 export function Store({ query, actions, installed = [], adminToken, request, paused, portalOnly }: { portalOnly?: boolean; request?: (next: string) => void; paused?: boolean; query: string; actions?: Actions; installed?: AppManifest[]; adminToken?: string }) {
   const catalog = useResource<CatalogItem[]>('/api/marketplace/catalog');
   const [selected, setSelected] = useState<Product>();
@@ -296,8 +252,6 @@ export function Store({ query, actions, installed = [], adminToken, request, pau
   React.useEffect(() => {
     if (section) setSelected(undefined);
   }, [section?.path]);
-  const [chosenGroup, setGroup] = useState({ query, index: 0 });
-  const group = chosenGroup.query === query ? chosenGroup.index : 0;
   const packages = Array.isArray(catalog.data) ? catalog.data : [];
   const apps: Product[] = promos.filter(item => !utilities.has(item.id)).map(listing);
   const shortcuts = actions?.has('work') || query.trim() ? [...tools, work] : tools;
@@ -352,28 +306,11 @@ export function Store({ query, actions, installed = [], adminToken, request, pau
     <section className="ovf-store" hidden={!!section} data-animated={!reduced} data-motion={running && !selected} aria-label="Trang chủ Framework">
     <div ref={feed} className="ovf-store-feed" data-covered={!!selected} inert={!!selected}>
       <h1 className="ovf-store-heading" tabIndex={-1}>OpenViệt</h1>
-      <div className="ovf-store-content">
-        {!needle && <Highlights running={running && !selected} reduced={reduced} control={control} launches={launches} select={explore} />}
-        <div className="ovf-shelves" key={needle} data-group={results.length && matchingTools.length ? group : undefined}>
-          {!!results.length && !!matchingTools.length && <div className="ovf-store-tabs" role="group" aria-label="Danh mục">
-            {['Ứng dụng', 'Tiện ích'].map((label, index) => <button key={label} type="button"
-              aria-pressed={group === index} onClick={() => setGroup({ query, index })}>{label}</button>)}
-          </div>}
-          <Shelf title="Ứng dụng OpenViệt" items={results} select={select} actions={launches} />
-          <Shelf title="Tiện ích làm việc" items={matchingTools} select={select} actions={launches} />
-          {!results.length && !matchingTools.length && !catalog.loading && <p role="status">Không tìm thấy ứng dụng phù hợp.</p>}
-        </div>
-        {!needle && <button type="button" className="ovf-explore-more"
-          onClick={() => {
-            const target = feed.current?.querySelector<HTMLElement>('.ovf-ecosystem');
-            target?.focus({preventScroll: true});
-            target?.scrollIntoView({behavior: running ? 'smooth' : 'instant'});
-          }}>
-          Hệ sinh thái OpenViệt <IconDown />
-        </button>}
-        {catalog.error && <button type="button" className="ovf-reload-catalog" onClick={catalog.refresh}>Tải lại danh mục mở rộng</button>}
-      </div>
-      {!needle && <StoreEcosystem apps={apps} tools={shortcuts} launches={launches} select={select} />}
+      {!needle && <div className="ovf-store-content">
+        <Highlights running={running && !selected} reduced={reduced} control={control} launches={launches} select={explore} />
+      </div>}
+      <StoreEcosystem key={needle} apps={results} tools={matchingTools} launches={launches} select={select}
+        searching={!!needle} loading={catalog.loading} retry={catalog.error ? catalog.refresh : undefined} />
       {!needle && <StoreDiscovery launches={launches} releases={packages} running={running && !selected} onTop={toTop}
         explore={explore} />}
     </div>

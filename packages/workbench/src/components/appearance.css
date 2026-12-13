@@ -12,7 +12,7 @@
 [data-theme=dark] .ovf-store-search { background: #303030; border-color: #ffffff25; color: #fff; }
 [data-theme=dark] .ovf-store-search input::placeholder { color: #bbb; }
 [data-theme=dark] .ovf-store-search:focus-within { border-bottom-color: #8ed0ff; }
-[data-theme=dark] .ovf-wordmark b, [data-theme=dark] .ovf-product-info { color: #8ed0ff; }
+[data-theme=dark] .ovf-wordmark b { color: #8ed0ff; }
 .ovf-store-dialog {
   --paper: #fff; --edge: #0002; --soft: #f5f5f5; --ink: #202020; --muted: #565656; --accent: #0067c0;
   border: 1px solid var(--edge); border-radius: 12px; box-shadow: 0 18px 54px #0003, 0 2px 8px #0001;
