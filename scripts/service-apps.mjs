@@ -119,6 +119,7 @@ export async function load(root) {
       const file = join(priv,key+".compose.json");
       await write(file,config);
       entries.push({id,key,file,port:tenant[id].port,root,digest:pkg.digest,
+        webRole:site.releases[id].webRole,
         scope:sha(authority.public_key_pem).slice(0,10)});
     }
   }
@@ -151,6 +152,9 @@ export async function probe(entry) {
     return "ready";
   }
   if (!/script[^>]+src=/.test(body)) throw Error("web");
+  // Only older signed installations predate the application marker.
+  if (entry.id === "openviet_gis" && entry.webRole === "workbench" &&
+      !body.includes('name="openviet-app" content="openviet_gis"')) throw Error("Wrong GIS web app");
   const erp = entry.id === "openviet_erp";
   const res = await get(erp ? "/api/health" : "/api/v1/bootstrap/status");
   if (!res.ok) throw Error("api");

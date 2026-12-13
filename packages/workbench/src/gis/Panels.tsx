@@ -88,17 +88,21 @@ export function TablePanel() {
 
 function Field({field}:{field:GisField}) {
   const m=useGis(), draft=m.draft!;
-  const value=draft.feature.properties[field.id];
+  const original=draft.feature.properties[field.id];
+  const initial=original==null?'':String(original);
+  const current=Object.hasOwn(draft.changes,field.id) ? draft.changes[field.id] : initial;
   const update=(text:string)=>{
-    const properties={...draft.feature.properties,[field.id]:text};
-    m.edit({...draft,feature:{...draft.feature,properties},operation:crypto.randomUUID()});
+    const changes={...draft.changes,[field.id]:text};
+    if (text===initial) delete changes[field.id];
+    m.edit({...draft,changes,operation:crypto.randomUUID()});
   };
-  const current=value==null?'':String(value);
+  // Rust accepts a non-null empty string. An existing blank must not block unrelated edits.
+  const required=!field.nullable && !(draft.action==='save' && field.type==='text' && original==='');
   return <label className="gis-field">{field.name}{field.nullable ? '' : ' *'}
     {['boolean','bool'].includes(field.type)
       ? <select required={!field.nullable} value={current} onChange={e=>update(e.target.value)}>
         <option value="">Chọn giá trị</option><option value="true">Có</option><option value="false">Không</option></select>
-      : <input value={current} required={!field.nullable} onChange={e=>update(e.target.value)}/>}
+      : <input value={current} required={required} onChange={e=>update(e.target.value)}/>}
   </label>;
 }
 
@@ -131,8 +135,11 @@ export function DetailsPanel() {
     {draft && <form onSubmit={event=>{
       event.preventDefault(); error('');
       try {
-        const values=fields ? Object.fromEntries(meta.fields.map(field=>[field.id,
-          fieldValue(field,String(draft.feature.properties[field.id] ?? ''))])) : {};
+        // Changesets replace all properties. Convert only edited controls and merge
+        // them into the untouched server snapshot in submit(), preserving null vs ''.
+        const values=fields ? Object.fromEntries(meta.fields
+          .filter(field=>Object.hasOwn(draft.changes,field.id))
+          .map(field=>[field.id,fieldValue(field,draft.changes[field.id])])) : {};
         void m.submit(values);
       } catch(e){error((e as Error).message);}
     }}>

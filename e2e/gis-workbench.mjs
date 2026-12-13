@@ -22,6 +22,17 @@ const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 page.setDefaultTimeout(5000);
 const fixture = await mockGis(page);
+// A Rust changeset replaces the entire attribute object. These distinct server
+// values must survive a single-field edit, including a reverted input.
+const pointLayer = fixture.layers[0];
+const pointSchema = pointLayer.wire.source.schema;
+const extra = { empty: '', spaces: '   ', absent: null, code: '', approved: false, amount: '1234567890123456.78' };
+pointSchema.fields = [...pointSchema.fields, ...[
+  ['empty', 'Chuỗi rỗng', 'text'], ['spaces', 'Khoảng trắng', 'text'],
+  ['absent', 'Ghi chú', 'text'], ['code', 'Mã cũ', 'text'],
+  ['approved', 'Đã duyệt', 'boolean'], ['amount', 'Diện tích', 'decimal'],
+].map(([field_id, name, type], i) => ({ field_id, name, type, nullable: field_id !== 'code', ordinal: i + 1 }))];
+for (const item of pointLayer.items) Object.assign(item.attributes, extra);
 const button = name => page.getByRole('button', { name, exact: true });
 const click = name => button(name).click();
 const base = 'http://127.0.0.1:' + server.address().port;
@@ -59,8 +70,12 @@ try {
   await click('Sửa thuộc tính');
   const name = page.getByLabel(/^Tên/);
   await name.fill('Mốc AA');
+  await page.getByLabel('Chuỗi rỗng').fill('tạm');
+  await page.getByLabel('Chuỗi rỗng').clear();
   await click('Lưu thay đổi');
   await click('Mốc AA');
+  expect(fixture.writes[1].operations[0].properties).toEqual({ name: 'Mốc AA', ...extra });
+  expect(pointLayer.items[0].attributes).toEqual({ name: 'Mốc AA', ...extra });
   await click('Thêm đối tượng');
   await click('Nhập tọa độ');
   await page.getByLabel('Kinh độ').fill('108.44');
@@ -68,8 +83,13 @@ try {
   await click('Dùng điểm');
   await click('Áp dụng');
   await name.fill('Mốc C');
+  await page.getByLabel(/^Mã cũ/).fill('C');
+  await page.getByLabel('Khoảng trắng').fill('  ');
   await click('Lưu thay đổi');
   await click('Mốc C');
+  expect(fixture.writes[2].operations[0].properties).toEqual({
+    name: 'Mốc C', code: 'C', empty: null, spaces: '  ', absent: null, approved: null, amount: null,
+  });
   await click('Xóa');
   await click('Xác nhận xóa');
   await expect(button('Mốc C')).toHaveCount(0);

@@ -6,13 +6,13 @@ import { describe, gis, useProject } from './useProject';
 
 export type Panel = 'map' | 'layers' | 'details' | 'table';
 export type Write = 'save' | 'move' | 'add' | 'remove';
-type Draft = { feature:GisFeature; action: Write; operation:string };
+type Draft = { feature:GisFeature; action: Write; operation:string; changes:Record<string,string> };
 export function label(feature:GisFeature) {
   return String(feature.properties.name ?? Object.values(feature.properties).find(v => typeof v === 'string' && v.trim()) ?? feature.id);
 }
 
 export function fieldValue(field:GisField, text:string) {
-  if (!text.trim() && field.nullable) return null;
+  if (field.nullable && (field.type === 'text' ? text === '' : !text.trim())) return null;
   if (field.type === 'boolean' || field.type === 'bool') return text === 'true';
   if (['integer','int','int64','float','real','double','number'].includes(field.type)) {
     const n = Number(text);
@@ -75,7 +75,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     draw(null); edit(null); warn(''); stale(false);
   }
   function prepare(action:Write, current:GisFeature) {
-    edit({action,feature:current,operation:crypto.randomUUID()});
+    edit({action,feature:current,operation:crypto.randomUUID(),changes:{}});
     draw(null); warn(''); stale(false); report(''); open('details');
   }
   function geometry(value:GisGeometry) {

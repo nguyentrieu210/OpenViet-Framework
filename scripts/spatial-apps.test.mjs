@@ -71,7 +71,9 @@ test("new GIS Workbench installs require a signed web role before any files are 
   await assert.rejects(prepare(site, root), /distinct/);
   site.releases.openviet_gis_server.web = "sha256:" + "5".repeat(64);
   await prepare(site, root);
-  assert.equal((await load(root)).length, 3);
+  const entries = await load(root);
+  assert.equal(entries.length, 3);
+  assert.equal(entries.find(entry => entry.id === "openviet_gis").webRole, "workbench");
   const path = join(root, "private", "site.json");
   const stored = JSON.parse(await readFile(path, "utf8"));
   delete stored.releases.openviet_gis.webRole;
@@ -80,11 +82,11 @@ test("new GIS Workbench installs require a signed web role before any files are 
 });
 
 test("the API proxy can be ready as GIS Server but cannot impersonate a Workbench", async t => {
-  let page = false;
+  let page = "";
   const http = createServer((req,res) => {
     if (req.url === "/api/v1/ops/health/ready") return res.end("OK");
     if (req.url === "/api/v1/bootstrap/status") return res.end('{"initialized":true}');
-    if (page && req.url === "/") return res.end('<script src="/workbench.js"></script>');
+    if (page && req.url === "/") return res.end(page);
     res.writeHead(404).end();
   });
   http.listen(0,"127.0.0.1");
@@ -93,6 +95,12 @@ test("the API proxy can be ready as GIS Server but cannot impersonate a Workbenc
   const port = http.address().port;
   assert.equal(await probe({port,id:"openviet_gis_server"}), "ready");
   await assert.rejects(probe({port,id:"openviet_gis"}), /web/);
-  page = true;
+  const current = {port,id:"openviet_gis",webRole:"workbench"};
+  page = '<script src="/workbench.js"></script>';
   assert.equal(await probe({port,id:"openviet_gis"}), "ready");
+  await assert.rejects(probe(current), /Wrong GIS web app/);
+  page = '<meta name="openviet-app" content="openviet_cad">' + page;
+  await assert.rejects(probe(current), /Wrong GIS web app/);
+  page = page.replace("openviet_cad","openviet_gis");
+  assert.equal(await probe(current), "ready");
 });
