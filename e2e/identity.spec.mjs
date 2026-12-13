@@ -591,7 +591,8 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
     await expect(app).toBeVisible();
     await page.setViewportSize({ width: 360, height: 780 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.getByRole("link", { name: /— Trang chủ$/ }).click();
+    await page.getByRole("button", { name: "Menu điều hướng" }).click();
+    await page.locator("#workbench-nav").getByRole("button", { name: "Trang chủ", exact: true }).click();
     await expect(page).toHaveURL(BASE_URL + "/");
     await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
     await page.goBack();
