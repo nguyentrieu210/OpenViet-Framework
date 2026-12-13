@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState, useId } from 'react';
 import { useIdentity } from './identity/IdentityContext';
-import { navigate } from './identity/navigation';
+import { followStoreLink } from './identity/navigation';
 import type { FieldMetadata, RegisteredDocType, DocumentRecord } from './types';
 import { conditionsMatch, fieldInputValue } from './fieldValues';
 import './website.css';
@@ -169,7 +169,7 @@ export function WebsiteBuilder() {
   const publicPath = `/` + (kind === 'form' ? 'forms' : kind === 'blog_post' ? 'blog' : 'site') + `/${identity.principal?.tenant_id}/${key}`;
   if (!(identity.principal?.roles.includes('admin') || identity.principal?.capability_roles?.includes('admin'))) return <div className="ovf-site-error" role="alert">Chức năng này dành cho quản trị viên.</div>;
   return <div className="ovf-site-builder ovf-entry-dashboard">
-    <header className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">XUẤT BẢN VÀ TRẢI NGHIỆM KHÁCH HÀNG</p><h1 tabIndex={-1}>Website & Portal</h1><p>Soạn nội dung, kiểm tra bản nháp và xuất bản khi đã sẵn sàng.</p></div><a className="ovf-entry-button is-secondary" href="/apps" onClick={(event) => { event.preventDefault(); navigate('/apps'); }}>Về ứng dụng</a></header>
+    <header className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">XUẤT BẢN VÀ TRẢI NGHIỆM KHÁCH HÀNG</p><h1 tabIndex={-1}>Website & Portal</h1><p>Soạn nội dung, kiểm tra bản nháp và xuất bản khi đã sẵn sàng.</p></div><a className="ovf-entry-button is-secondary" href="/apps" onClick={followStoreLink}>Về ứng dụng</a></header>
     <div className="ovf-site-tabs" role="tablist" aria-label="Loại nội dung">{(Object.keys(KIND_LABELS) as ContentKind[]).map((item) => <button key={item} role="tab" aria-selected={kind === item} className={kind === item ? 'is-selected' : ''} onClick={() => setKind(item)}>{KIND_LABELS[item]}</button>)}</div>
     <div className="ovf-site-editor-layout"><aside><button className="ovf-entry-button" onClick={() => reset(kind)}>Tạo mới</button><Feedback {...resource} />
       <ul className="ovf-site-content-list">{resource.data?.map((row) => <li key={row.key}><button className={row.key === key ? 'is-selected' : ''} onClick={() => { setKey(row.key); setVersion(row.version); setPayload(row.payload); setFormFixedJson(JSON.stringify(row.payload.fixed_values ?? {}, null, 2)); setError(''); setNotice(''); }}><strong>{row.payload.title}</strong><small>{row.key} · {row.published_version ? 'Đã xuất bản v' + row.published_version : 'Bản nháp'}</small></button></li>)}</ul>
@@ -207,7 +207,7 @@ export function WebsiteBuilder() {
 
 export function ExternalApps() {
   const identity = useIdentity(); const resource = useResource<PublicContent[]>('/api/member-content/external_app', identity.token);
-  return <section className="ovf-entry-app-section"><h2>Ứng dụng kết nối</h2><Feedback error={resource.error} loading={resource.loading} />{resource.data?.length ? <div className="ovf-entry-app-grid">{resource.data.map((app) => <a key={app.key} href={contentUrl(app.payload.url)} className="ovf-entry-app-card" rel="noopener noreferrer"><h3>{app.payload.title}</h3><p>{app.payload.description}</p><span>Mở ứng dụng ↗</span></a>)}</div> : !resource.loading && <p>Chưa có ứng dụng bên ngoài được cấp cho tài khoản này.</p>}</section>;
+  return <section className="ovf-entry-app-section"><h2>Ứng dụng kết nối</h2><Feedback error={resource.error} loading={resource.loading} />{resource.data?.length ? <div className="ovf-entry-app-grid">{resource.data.map((app) => <a key={app.key} href={contentUrl(app.payload.url)} target="_blank" className="ovf-entry-app-card" rel="noopener noreferrer"><h3>{app.payload.title}</h3><p>{app.payload.description}</p><span>Mở ứng dụng ↗</span></a>)}</div> : !resource.loading && <p>Chưa có ứng dụng bên ngoài được cấp cho tài khoản này.</p>}</section>;
 }
 
 export function PortalDocuments() {

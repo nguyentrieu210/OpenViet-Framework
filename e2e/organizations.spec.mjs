@@ -24,6 +24,7 @@ async function fixture(page, options = {}) {
   };
   const rejectedSession = 'ovf_session_' + 'f'.repeat(64);
   await page.addInitScript(({ token, sourceToken, expiresAt }) => {
+    if (!localStorage.getItem('ovf:appearance:v1')) localStorage.setItem('ovf:appearance:v1','light');
     sessionStorage.setItem('ovf:session:token', token);
     sessionStorage.setItem('ovf:session:metadata', JSON.stringify({ apiBase: '', sourceToken, expiresAt }));
   }, { token: options.revokedSession || options.initialSession ? rejectedSession : source, sourceToken: options.revokedSession || options.initialSession ? source : undefined, expiresAt: Date.now() + 1800_000 });
@@ -43,6 +44,7 @@ async function fixture(page, options = {}) {
     state.requests.push({ path, method, authorization, url: request.url() });
     const token = authorization.replace(/^Bearer /, '');
     const reply = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: status === 204 ? '' : JSON.stringify(body) });
+    if (path === '/api/marketplace/status') return reply({installed:[], entitlements:[], billing_configured:false});
     if (path === '/api/health') return reply({ status: 'ok', documents_enabled: true, auth_mode: 'oidc_jwks', storage_backend: 'fixture', platform: 'Test', apps: 0, doctypes: 0 });
     if (path === '/api/auth/config') return reply({ auth_mode: 'oidc_jwks', oidc_pkce_enabled: true, organizations_enabled: true, issuer: 'https://identity.test', client_id: 'ovf-web', authorize_url: 'https://identity.test/authorize', token_url: 'https://identity.test/token', scopes: 'openid profile email', provider_name: 'Test Identity', allow_developer_login: false });
     if (path === '/api/auth/me') {
@@ -90,8 +92,8 @@ test('pending identity creates its own organization with retry-stable idempotenc
   await expect(page.getByRole('alert')).toContainText('Kết nối tạm thời gián đoạn');
   await expect(page.getByLabel('Tên tổ chức', { exact: true })).toHaveValue('Công ty Minh An');
   await page.getByRole('button', { name: 'Tạo tổ chức và bắt đầu', exact: true }).click();
-  await expect(page).toHaveURL(/\/apps$/);
-  await expect(page.locator('.ovf-org-selector-heading strong')).toHaveText('Công ty Minh An');
+  await expect(page).toHaveURL(new URL('/',page.url()).href);
+  await expect(page.locator('.wh-org')).toHaveText('Công ty Minh An');
   expect(state.creates).toHaveLength(2);
   expect(state.creates[0].idempotency_key).toBe(state.creates[1].idempotency_key);
   expect(Object.keys(state.creates[0]).sort()).toEqual(['display_name', 'idempotency_key', 'name']);
@@ -108,10 +110,13 @@ test('launcher switches only an available organization and account shows the new
   await expect(selector.locator('option[value="' + TENANT_C + '"]')).toBeDisabled();
   await selector.selectOption(TENANT_B);
   await page.getByRole('button', { name: 'Chuyển tổ chức', exact: true }).click();
-  await expect(page.locator('.ovf-org-selector-heading strong')).toHaveText('Tổ chức Beta');
+  await expect(page.locator('.wh-org')).toHaveText('Tổ chức Beta');
   const switchRequest = state.requests.find(value => value.path === '/api/organizations/' + TENANT_B + '/session');
   expect(switchRequest.authorization).toBe('Bearer ' + state.source);
-  await page.getByRole('link', { name: 'Tài khoản của tôi', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.locator('.wh-org').click();
+  await expect(page.getByRole('dialog').getByLabel('Không gian tổ chức')).toHaveValue(TENANT_B);
+  await page.getByRole('button',{name:'Hồ sơ',exact:true}).click();
   await expect(page.getByRole('heading', { name: 'Tài khoản của tôi', exact: true })).toBeVisible();
   await expect(page.locator('.ovf-entry-account-details').first()).toContainText(TENANT_B);
   await expect(page.getByRole('heading', { name: 'Danh tính xác thực', exact: true })).toBeVisible();
@@ -141,8 +146,8 @@ test('a suspended current tenant keeps the verified identity available for anoth
   const selector = page.getByLabel('Không gian tổ chức', { exact: true });
   await selector.selectOption(TENANT_B);
   await page.getByRole('button', { name: 'Chuyển tổ chức', exact: true }).click();
-  await expect(page).toHaveURL(/\/apps$/);
-  await expect(page.locator('.ovf-org-selector-heading strong')).toHaveText('Tổ chức Beta');
+  await expect(page).toHaveURL(new URL('/',page.url()).href);
+  await expect(page.locator('.wh-org')).toHaveText('Tổ chức Beta');
 });
 
 test('a revoked organization session preserves a separately verified source identity for another organization', async ({ page }) => {
@@ -153,8 +158,8 @@ test('a revoked organization session preserves a separately verified source iden
   await expect(page.locator('.ovf-workbench')).toHaveCount(0);
   await page.getByLabel('Không gian tổ chức', { exact: true }).selectOption(TENANT_B);
   await page.getByRole('button', { name: 'Chuyển tổ chức', exact: true }).click();
-  await expect(page).toHaveURL(/\/apps$/);
-  await expect(page.locator('.ovf-org-selector-heading strong')).toHaveText('Tổ chức Beta');
+  await expect(page).toHaveURL(new URL('/',page.url()).href);
+  await expect(page.locator('.wh-org')).toHaveText('Tổ chức Beta');
   expect(state.requests.some(value => value.path === '/api/identity' && value.authorization === 'Bearer ' + state.source)).toBe(true);
 });
 
@@ -169,6 +174,7 @@ test('a revoked organization session cannot recover from an invalid source crede
 test('revocation of an open organization session drops the tenant principal before selecting another organization', async ({ page }) => {
   const state = await fixture(page, { initialSession: true });
   await page.goto('/apps');
+  await expect(page.getByRole('dialog',{name:'Ứng dụng của bạn'})).toBeVisible();
   await expect(page.locator('.ovf-org-selector-heading strong')).toHaveText('Tổ chức Alpha');
   state.currentSessionRevoked = true;
   state.organizations[0].status = 'revoked';
@@ -177,8 +183,8 @@ test('revocation of an open organization session drops the tenant principal befo
   await expect(page.locator('.ovf-workbench')).toHaveCount(0);
   await page.getByLabel('Không gian tổ chức', { exact: true }).selectOption(TENANT_B);
   await page.getByRole('button', { name: 'Chuyển tổ chức', exact: true }).click();
-  await expect(page).toHaveURL(/\/apps$/);
-  await expect(page.locator('.ovf-org-selector-heading strong')).toHaveText('Tổ chức Beta');
+  await expect(page).toHaveURL(new URL('/',page.url()).href);
+  await expect(page.locator('.wh-org')).toHaveText('Tổ chức Beta');
 });
 
 test('onboarding dialog uses store theme and accepts only a local invitation link on mobile', async ({page}) => {
@@ -292,4 +298,65 @@ test('portal members can view their account but never request the organization d
   await expect(dialog.getByText('Danh tính xác thực')).toBeVisible();
   await expect(dialog.getByRole('button',{name:/Thành viên|Vai trò|Lời mời/})).toHaveCount(0);
   expect(state.requests.some(r => r.path.startsWith('/api/organization/') || r.path === '/api/admin/roles')).toBe(false);
+});
+
+test('a pending identity stays on the home page and opens onboarding only on demand', async ({page}) => {
+  const state = await fixture(page, {pending:true});
+  await page.goto('/');
+  const choose = page.getByRole('button',{name:'Chọn tổ chức',exact:true});
+  await expect(choose).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.reload();
+  await choose.click();
+  await expect(page.getByRole('dialog',{name:'Tổ chức của bạn'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(new URL('/',page.url()).href);
+  await expect(choose).toBeVisible();
+  expect(state.requests.some(r => r.path === '/api/apps')).toBe(false);
+});
+
+test('organization creation keeps an explicitly requested workspace and drops unapproved query parameters', async ({page}) => {
+  await fixture(page, {pending:true});
+  await page.goto('/app?view=workspace&panel=cloud&discard=extra');
+  await page.getByLabel('Tên tổ chức', {exact:true}).fill('Công ty thử');
+  await page.getByRole('button',{name:'Tạo tổ chức và bắt đầu'}).click();
+  await expect(page).toHaveURL(new URL('/app?view=workspace&panel=cloud',page.url()).href);
+});
+
+test('Store keeps the same home and search while library, marketplace, website and portal open as dialogs', async ({page}) => {
+  await fixture(page);
+  await page.goto('/');
+  const search = page.locator('.ovf-workbench .ovf-store-search input');
+  await search.fill('OpenViệt');
+  await page.locator('.wb-launch').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading',{name:'Ứng dụng của bạn'})).toBeVisible();
+  await dialog.getByRole('link',{name:/Quản lý ứng dụng/}).click();
+  await expect(dialog.getByRole('heading',{name:'Kho ứng dụng'})).toBeVisible();
+  await dialog.getByRole('link',{name:'Liên kết ứng dụng khác'}).click();
+  await expect(dialog.getByRole('heading',{name:'Website & Portal'})).toBeVisible();
+  await dialog.getByRole('link',{name:'Về ứng dụng'}).click();
+  await dialog.getByRole('link',{name:/Cổng cá nhân/}).click();
+  await expect(dialog.getByRole('heading',{name:'Cổng cá nhân'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(new URL('/',page.url()).href);
+  await expect(search).toHaveValue('OpenViệt');
+  await page.locator('.session-pill').click();
+  await expect(dialog.getByRole('heading',{name:'Tài khoản của tôi'})).toBeVisible();
+  await page.goBack();
+  await expect(dialog).toHaveCount(0);
+  await expect(search).toHaveValue('OpenViệt');
+});
+
+test('direct management links require an admin and close to the same home on mobile', async ({page}) => {
+  await page.setViewportSize({width:375,height:740});
+  const state = await fixture(page);
+  state.organizations[0].roles = ['viewer'];
+  await page.goto('/marketplace');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading',{name:'Bạn chưa có quyền quản trị'})).toBeVisible();
+  expect(state.requests.some(r => r.path.startsWith('/api/admin/') || r.path === '/api/marketplace/status')).toBe(false);
+  await dialog.getByRole('button',{name:'Đóng',exact:true}).click();
+  await expect(page).toHaveURL(new URL('/',page.url()).href);
+  await expect(page.locator('.ovf-workbench .ovf-store-search input')).toBeVisible();
 });

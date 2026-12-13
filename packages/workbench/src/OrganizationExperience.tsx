@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { IconHome, IconPlus, IconRefresh, IconUserGroup, IconSafe, IconArrowRight } from '@arco-design/web-react/icon';
 import { useIdentity } from './identity/IdentityContext';
-import { navigate } from './identity/navigation';
+import { afterOrganization, navigate, openStoreTool, safeReturnTo } from './identity/navigation';
 import { clearInvitation, organizationRequest, parseInvitation, rememberInvitation, type IdentityProfile, type OrganizationSessionResult } from './identity/organizations';
 import { StoreDialog, useAppearance } from './components/Appearance';
 import { BrandName, ProductMark } from './components/ProductMark';
@@ -76,7 +76,7 @@ export function OrganizationSwitcher({ compact = false, existing = false }: { co
     try {
       const session = await organizationRequest<OrganizationSessionResult>(identity.identityToken, '/api/organizations/' + encodeURIComponent(tenant) + '/session', { method: 'POST' });
       await identity.adoptOrganizationSession(session);
-      navigate(session.organization.can_access_workbench ? '/apps' : '/portal');
+      navigate(afterOrganization(session.organization.can_access_workbench), {replace:true});
     } catch (reason) { setFailure(reason instanceof Error ? reason.message : 'Không chuyển được tổ chức.'); }
     finally { setBusy(false); }
   };
@@ -90,7 +90,7 @@ export function OrganizationSwitcher({ compact = false, existing = false }: { co
       </select>
       <button className="ovf-entry-button is-secondary" disabled={busy || !target || target === identity.principal?.tenant_id}>{busy ? 'Đang chuyển…' : 'Chuyển tổ chức'}</button>
     </form>
-    <div className="ovf-org-links">{!existing && <button type="button" className="ovf-entry-text-button" onClick={() => navigate('/setup')}><IconPlus /> Tạo tổ chức mới</button>}<button type="button" className="ovf-entry-text-button" onClick={reload} disabled={loading}><IconRefresh /> Làm mới</button></div>
+    <div className="ovf-org-links">{!existing && <button type="button" className="ovf-entry-text-button" onClick={() => openStoreTool('/setup')}><IconPlus /> Tạo tổ chức mới</button>}<button type="button" className="ovf-entry-text-button" onClick={reload} disabled={loading}><IconRefresh /> Làm mới</button></div>
     <ErrorNotice message={failure || error} />
   </section>;
 }
@@ -116,7 +116,7 @@ export function OrganizationSetup() {
         method: 'POST', body: JSON.stringify({ name: request.current.name, display_name: request.current.displayName, idempotency_key: request.current.key }),
       });
       await identity.adoptOrganizationSession(session);
-      navigate('/apps');
+      navigate(afterOrganization(session.organization.can_access_workbench), {replace:true});
     } catch (reason) { setFailure(reason instanceof Error ? reason.message : 'Không tạo được tổ chức.'); reload(); }
     finally { setBusy(false); }
   };
@@ -128,7 +128,10 @@ export function OrganizationSetup() {
     {!!profile?.organizations.length && <OrganizationSwitcher existing />}
     <div className="org-options">
       <button type="button" aria-pressed="true" onClick={() => document.getElementById('org-name')?.focus()}><IconPlus />Tạo tổ chức mới</button>
-      <button type="button" disabled={busy} onClick={() => navigate('/invite')}><IconUserGroup />Nhập mã lời mời</button>
+      <button type="button" disabled={busy} onClick={() => {
+        const target = safeReturnTo(new URLSearchParams(location.search).get('next'));
+        navigate('/invite' + (target.startsWith('/app?') ? '?next=' + encodeURIComponent(target) : ''), {replace:true, storeDialog:!!history.state?.storeDialog});
+      }}><IconUserGroup />Nhập mã lời mời</button>
     </div>
     <form className="ovf-org-form" onSubmit={event => void create(event)}>
       <label htmlFor="org-name">Tên tổ chức</label>
@@ -139,7 +142,7 @@ export function OrganizationSetup() {
     </form>
     <p className="org-note"><IconSafe />Bạn sẽ là quản trị viên đầu tiên của tổ chức mới.</p>
     <div className="org-footer">
-      <button type="button" disabled={busy} onClick={() => navigate('/account', {storeDialog:true})}>Tài khoản của tôi</button>
+      <button type="button" disabled={busy} onClick={() => openStoreTool('/account')}>Tài khoản của tôi</button>
       <button type="button" disabled={busy || identity.busy} onClick={() => void identity.signOut()}>Đăng xuất</button>
     </div>
   </OrganizationDialog>;
@@ -158,7 +161,7 @@ export function InvitationAcceptance() {
     try {
       const session = await organizationRequest<OrganizationSessionResult>(identity.identityToken, '/api/invitations/accept', { method: 'POST', body: JSON.stringify({ invitation_token: invitation }) });
       await identity.adoptOrganizationSession(session); clearInvitation(); setToken('');
-      navigate(session.organization.can_access_workbench ? '/apps' : '/portal');
+      navigate(afterOrganization(session.organization.can_access_workbench), {replace:true});
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Không nhận được lời mời.'); }
     finally { setBusy(false); }
   };
@@ -170,6 +173,6 @@ export function InvitationAcceptance() {
       <button className="ovf-entry-button" type="submit" disabled={busy || !token.trim()}>{busy ? 'Đang xác minh lời mời…' : 'Chấp nhận lời mời'}</button>
     </form>
     <p className="org-note">Nếu lời mời không còn hiệu lực, quản trị viên cần tạo lời mời mới. Không gửi mã lời mời cho người khác.</p>
-    <button className="ovf-entry-text-button" type="button" disabled={busy} onClick={() => { clearInvitation(); navigate('/setup', {replace:true}); }}>Về các tổ chức của bạn</button>
+    <button className="ovf-entry-text-button" type="button" disabled={busy} onClick={() => { clearInvitation(); navigate('/setup' + location.search, {replace:true, storeDialog:!!history.state?.storeDialog}); }}>Về các tổ chức của bạn</button>
   </OrganizationDialog>;
 }

@@ -2,6 +2,10 @@
 
 ## User journey
 
+Normal sign-in returns to the Framework home at `/`. A new identity can browse the Store and open the organization dialog from the header. With multiple active memberships the user selects the organization. On fresh sign-in with exactly one active membership, Framework requests a server session and verifies the tenant and user with `/api/auth/me` before opening that organization. Invitation links remain explicit. A revoked session never silently selects another tenant.
+
+The library, account, organization setup, invitation, portal, website editor and marketplace keep their deep links but open as Store dialogs. Internal navigation between tools reuses the dialog history entry. Closing a tool opened from home restores the current Store search. Creating, joining or switching organizations returns to home unless an approved workspace link was requested. Portal-only members open their personal portal. Published sites, forms, articles and dedicated workspaces retain their own views.
+
 A successful OIDC login proves an identity identified by the exact pair `issuer` and `sub`. An identity without a tenant can open `/setup`, create a new organization, accept an addressed invitation, and inspect its own organization memberships. It cannot call tenant data APIs until the server resolves an active membership.
 
 `/setup` collects an organization name and the creator's display name. The server generates a fresh tenant UUID; the browser cannot supply a tenant, owner user ID, role or tenant grant. The newly created tenant receives one system administrator. The operation requires an identity-scoped idempotency key and returns the same tenant for concurrent identical retries. Reusing that key with different details produces Conflict. A single identity may create up to 20 organizations; invited memberships are separate.

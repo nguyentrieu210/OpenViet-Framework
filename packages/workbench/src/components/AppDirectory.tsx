@@ -18,7 +18,7 @@ export function DirectoryTools({ query, onQuery, list, onList, onEnter }: ToolsP
         onChange={event => onQuery(event.target.value)}
         onKeyDown={event => {
           if (event.nativeEvent.isComposing) return;
-          if (event.key === 'Escape') onQuery('');
+          if (event.key === 'Escape' && query) { event.preventDefault(); event.stopPropagation(); onQuery(''); }
           if (event.key === 'Enter') onEnter?.();
         }} />
     </label>

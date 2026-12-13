@@ -68,6 +68,7 @@ interface ChromeProps {
   authenticated: boolean;
   onSession: () => void;
   onOpenApps?: () => void;
+  onOpenOrganization?: () => void;
   onOverview: () => void;
   onPalette: () => void;
   onReset: () => void;
@@ -76,7 +77,7 @@ interface ChromeProps {
 
 export function WorkbenchHeader({
   brandName, brandSubtitle, organizationName, displayName, onNotifications, mode, preferences, onThemeChange, mobileNavOpen, onToggleMobile,
-  sessionLabel, authenticated, onSession, onOpenApps, onOverview, onPalette, onReset, resetDisabled,
+  sessionLabel, authenticated, onSession, onOpenApps, onOpenOrganization, onOverview, onPalette, onReset, resetDisabled,
 }: ChromeProps) {
   const { enabled, unread, storefront, storeQuery, setStoreQuery } = useWorkHome();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -110,7 +111,7 @@ export function WorkbenchHeader({
           onClick={onOpenApps ?? onOverview}><ProductMark /></button>
         <strong className="brand" title={displayBrand(brandName)}><BrandName name={brandName} /></strong>
         <span className="brand-meta" title={brandSubtitle}>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Framework' : 'Nghiệp vụ'}</span>
-        {enabled && <button type="button" className="wh-org" onClick={onOpenApps} title="Tổ chức và ứng dụng">
+        {enabled && <button type="button" className="wh-org" onClick={onOpenOrganization ?? onOpenApps} title="Chọn tổ chức" aria-label="Chọn tổ chức">
           <IconUserGroup /><span>{organizationName || 'Tổ chức'}</span><IconDown />
         </button>}
       </div>

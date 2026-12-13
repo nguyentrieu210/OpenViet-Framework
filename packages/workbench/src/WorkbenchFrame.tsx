@@ -10,8 +10,8 @@ import { LayoutPicker, useWorkHome } from './components/WorkHome';
 import { CommandPalette } from './components/CommandPalette';
 import { AIConnectionProvider } from './components/AIConnection';
 
-type FrameProps = Pick<ComponentProps<typeof WorkbenchHeader>,
-  'brandName' | 'brandSubtitle' | 'sessionLabel' | 'authenticated' | 'onOpenApps' | 'mode' | 'resetDisabled'
+type FrameProps = {storePaused?:boolean} & Pick<ComponentProps<typeof WorkbenchHeader>,
+  'brandName' | 'brandSubtitle' | 'sessionLabel' | 'authenticated' | 'onOpenApps' | 'onOpenOrganization' | 'mode' | 'resetDisabled'
 > & Partial<Pick<ComponentProps<typeof WorkbenchNavigation>,
   'canUseStudio' | 'services' | 'filteredApps' | 'loading' | 'bootError'
 >> & {
@@ -32,7 +32,7 @@ type FrameProps = Pick<ComponentProps<typeof WorkbenchHeader>,
 
 /** Products supply a workspace and a session adapter. Framework owns the entire outer frame. */
 export function WorkbenchFrame({
-  frame, active = true, home = false, mode, canUseStudio = false,
+  frame, active = true, home = false, storePaused, mode, canUseStudio = false,
   services = [], filteredApps = [], loading = false, bootError = '',
   online, status, summary, detail, aiScope, dock, toolbar, placeholder, hosted, children, ...header
 }: FrameProps) {
@@ -70,7 +70,7 @@ export function WorkbenchFrame({
           filteredApps={filteredApps} sidebarQuery={frame.sidebarQuery} onSidebarQuery={frame.setSidebarQuery}
           loading={loading} bootError={bootError} />}
         <main id={active ? 'workbench-main' : undefined} className="workspace" data-service={service} tabIndex={-1}>
-          {storefront && <Store query={storeQuery} actions={actions} installed={metadata.getApps()} adminToken={principalHasRole(principal, 'admin') ? authToken : undefined} />}
+          {storefront && <Store paused={storePaused} query={storeQuery} actions={actions} installed={metadata.getApps()} adminToken={principalHasRole(principal, 'admin') ? authToken : undefined} />}
           {toolbar && <div className="ovf-workspace-tools" role="toolbar" aria-label={header.brandName}>{toolbar}</div>}
           {placeholder ?? (aiScope ? <AIConnectionProvider key={aiScope}>{stack}</AIConnectionProvider> : stack)}
           {hosted?.views}

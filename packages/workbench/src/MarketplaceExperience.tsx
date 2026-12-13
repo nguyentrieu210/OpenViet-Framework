@@ -1,3 +1,4 @@
+import { followStoreLink } from "./identity/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useIdentity } from "./identity/IdentityContext";
 import { request, useResource } from "./websiteContent";
@@ -109,7 +110,7 @@ export function CatalogCards({ items, status, appAvailability, onInstall, onPrev
         {installed?.enabled && <button disabled={Boolean(busy)} onClick={() => onDisable?.(app.app_id)}>Tắt ứng dụng</button>}
         {app.requires_subscription && !entitled && <button disabled={Boolean(busy) || !status?.billing_configured} onClick={() => onCheckout?.(app.app_id)}>Xem giá và đăng ký</button>}
         {entitlement && <button disabled={Boolean(busy) || !status?.billing_configured} onClick={() => onPortal?.(app.app_id)}>Quản lý thuê bao</button>}
-      </div> : <a className="ovf-entry-button" href="/marketplace">Mở quản trị để cài</a>}
+      </div> : <a className="ovf-entry-button" href="/marketplace" onClick={followStoreLink}>Mở quản trị để cài</a>}
       {preview && matchingPreview && <PreviewSummary report={preview.report} />}
       {onInstall && app.requires_subscription && !status?.billing_configured && <p>Nhà cung cấp thanh toán chưa được cấu hình trên máy chủ này.</p>}
     </article>;
@@ -157,7 +158,7 @@ export function MarketplaceExperience() {
     }
   }
   const signedIds = new Set(catalog.data?.map(app => app.app_id));
-  return <div className="ovf-entry-dashboard"><header className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">OPENVIET MARKETPLACE</p><h1>Kho ứng dụng</h1><p>Xem nhà phát hành, phiên bản và quyền trước khi cài cho doanh nghiệp.</p></div><div className="ovf-site-actions"><a href="/">Danh mục công khai</a><button onClick={refresh}>Kiểm tra trạng thái</button><a href="/website">Liên kết ứng dụng khác</a></div></header>
+  return <div className="ovf-entry-dashboard"><header className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">OPENVIET MARKETPLACE</p><h1>Kho ứng dụng</h1><p>Xem nhà phát hành, phiên bản và quyền trước khi cài cho doanh nghiệp.</p></div><div className="ovf-site-actions"><a href="/" onClick={followStoreLink}>Danh mục công khai</a><button onClick={refresh}>Kiểm tra trạng thái</button><a href="/website" onClick={followStoreLink}>Liên kết ứng dụng khác</a></div></header>
     {(error || catalog.error || status.error || native.error) && <p role="alert" className="ovf-site-error">{error || catalog.error || status.error || native.error}</p>}{notice && <p role="status" className="ovf-site-success">{notice}</p>}
     <ServiceApps key={identity.principal?.tenant_id} token={identity.token} admin catalog={catalog.data || []} installed={status.data?.installed.map(a=>a.app_id)} refresh={refresh} />
     <h2>Gói phân phối có chữ ký</h2><CatalogCards items={(catalog.data || []).filter(app => !isServiceApp(app.app_id))} status={status.data || undefined} appAvailability={native.data || undefined} busy={busy}

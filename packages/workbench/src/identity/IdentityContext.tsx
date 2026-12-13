@@ -2,8 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { detectTauriDefaultApiUrl, getApiBaseUrl, installApiBaseUrlInterceptor, setApiBaseUrl } from '../api';
 import { clearOidcTransaction, completeOidcPkceCallback, startOidcPkceLogin, type OidcSession } from '../oidc';
 import type { AuthConfig, HealthInfo, PrincipalInfo } from '../types';
-import { loginDestination, navigate, safeIdentityUrl, safeReturnTo } from './navigation';
-import { rememberInvitation, type OrganizationSessionResult } from './organizations';
+import { loginDestination, navigate, pendingDestination, safeIdentityUrl, safeReturnTo } from './navigation';
+import { organizationRequest, rememberInvitation, type IdentityProfile, type OrganizationSessionResult } from './organizations';
 
 const TOKEN_KEY = 'ovf:session:token';
 const META_KEY = 'ovf:session:metadata';
@@ -135,6 +135,27 @@ async function recoverSourceIdentity(candidate: string, metadata: SessionMetadat
       !Number.isFinite(expiry) || expiry <= Date.now() || (metadata.issuer && metadata.issuer !== profile.issuer)) return null;
   // This restores identity selection only. No tenant Principal comes from the source response.
   return { token: source, metadata: { ...metadata, sourceToken: undefined, expiresAt: expiry } };
+}
+
+// Never infer authority from a directory listing. Only a freshly authenticated login
+// with one active membership can skip selection, after checking the issued session.
+async function enterOnlyOrganization(source: string, signal: AbortSignal) {
+  try {
+    const profile = await organizationRequest<IdentityProfile>(source, '/api/identity', {signal});
+    const active = profile.organizations.filter(org => org.status === 'active');
+    if (active.length !== 1) return;
+    const org = active[0];
+    const session = await organizationRequest<OrganizationSessionResult>(source,
+      '/api/organizations/' + encodeURIComponent(org.tenant_id) + '/session', {method:'POST', signal});
+    const expiresAt = Date.parse(session.expires_at);
+    if (!session.token?.startsWith('ovf_session_') || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return;
+    const verified = await verifyToken(session.token, signal);
+    if (verified.status === 'authenticated' && verified.principal.tenant_id === org.tenant_id &&
+        verified.principal.user_id === org.user_id) return {token: session.token, verified, expiresAt};
+  } catch (error) {
+    if (signal.aborted) throw error;
+    // A concurrent revocation or unavailable directory must leave the user identity-only.
+  }
 }
 
 export function IdentityProvider({ children, apiBaseUrl }: { children: React.ReactNode; apiBaseUrl?: string }) {
@@ -287,12 +308,22 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
         }
       }
       if (disposed || generation.current !== current) return;
+      if (verified.status === 'pending' && callback && configData.organizations_enabled && callback.returnTo !== '/invite') {
+        const joined = await enterOnlyOrganization(saved.token, controller.signal);
+        if (disposed || generation.current !== current) return;
+        if (joined) {
+          saved = {token:joined.token, metadata:{...saved.metadata, sourceToken:saved.token, expiresAt:joined.expiresAt}};
+          verified = joined.verified;
+        }
+      }
       accept(saved.token, saved.metadata, verified);
       if (verified.status === 'pending') {
-        const destination = callback?.returnTo || window.location.pathname;
-        navigate(destination === '/invite' || destination === '/account' ? destination : '/setup', { replace: true });
-      }
-      else if (callback) navigate(verified.status === 'authenticated' ? loginDestination(callback.returnTo, verified.principal.can_access_workbench) : '/login', { replace: true });
+        const here = location.pathname;
+        if (!callback && (here === '/setup' || here === '/invite' || here === '/account' ||
+            (configData.organizations_enabled && (here === '/' || here === '/verify-email' || here === '/forgot-password')))) return;
+        const destination = callback?.returnTo || (here === '/login' ? new URLSearchParams(location.search).get('next') : here + location.search);
+        navigate(pendingDestination(destination, !!configData.organizations_enabled), {replace:true});
+      } else if (callback) navigate(verified.status === 'authenticated' ? loginDestination(callback.returnTo, verified.principal.can_access_workbench) : '/login', { replace: true });
     };
     void boot().catch((reason: unknown) => {
       if (disposed || generation.current !== current) return;
@@ -345,11 +376,16 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
     const result = await verifyToken(session.token, signal);
     if (signal.aborted || generation.current !== current) return;
     if (result.status === 'anonymous') throw new Error(result.message);
-    accept(session.token, { apiBase:getApiBaseUrl(), issuer:session.issuer, clientId:session.clientId,
-      expiresAt:session.expiresAt, idToken:session.idToken }, result);
-    const destination = result.status === 'pending'
-      ? session.returnTo === '/invite' || session.returnTo === '/account' ? session.returnTo : '/setup'
-      : loginDestination(session.returnTo, result.principal.can_access_workbench);
+    const joined = result.status === 'pending' && config.organizations_enabled && session.returnTo !== '/invite'
+      ? await enterOnlyOrganization(session.token, signal) : undefined;
+    if (signal.aborted || generation.current !== current) return;
+    const verified = joined?.verified ?? result;
+    accept(joined?.token ?? session.token, { apiBase:getApiBaseUrl(), issuer:session.issuer, clientId:session.clientId,
+      expiresAt:joined?.expiresAt ?? session.expiresAt, idToken:session.idToken,
+      sourceToken:joined ? session.token : undefined }, verified);
+    const destination = verified.status === 'pending'
+      ? pendingDestination(session.returnTo, !!config.organizations_enabled)
+      : loginDestination(session.returnTo, verified.principal.can_access_workbench);
     navigate(destination, {replace:true});
   }, [config, accept]);
 
@@ -408,7 +444,7 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
       const verified = await verifyToken(candidate, controller.signal);
       if (current !== generation.current) return false;
       accept(candidate, metadata, verified);
-      if (verified.status === 'pending') navigate('/setup', { replace: true });
+      if (verified.status === 'pending') navigate(pendingDestination('/', !!config?.organizations_enabled), { replace: true });
       return verified.status === 'authenticated';
     } catch {
       if (current === generation.current) setError('Không kiểm tra được token. Vui lòng kiểm tra kết nối và thử lại.');

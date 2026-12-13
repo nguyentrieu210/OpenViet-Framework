@@ -1,3 +1,4 @@
+import { followStoreLink } from '../identity/navigation';
 import React, { useRef } from 'react';
 import { IconApps, IconDownload, IconLeft, IconDesktop, IconRight, IconCloud } from '@arco-design/web-react/icon';
 import { isServiceApp, isWorkspaceFrontendDisabled, ServiceApps } from '../ServiceApps';
@@ -87,7 +88,7 @@ export function StoreDetails({ item, release, loading, unavailable, adminToken, 
           : isWorkspaceFrontendDisabled(id) ? <p>Bản web đang được xây dựng lại trong Framework.</p>
           : release && adminToken && isServiceApp(id) ?
             <ServiceApps key={id} storeAppId={id} admin token={adminToken} catalog={[release]} />
-          : release && adminToken ? <a className="ovf-action" href="/marketplace">Quản lý cài đặt bản web</a>
+          : release && adminToken ? <a className="ovf-action" href="/marketplace" onClick={followStoreLink}>Quản lý cài đặt bản web</a>
           : <p>{loading ? 'Đang kiểm tra…' : unavailable ? 'Chưa đọc được danh mục.' : release ? 'Cần quản trị viên cài bản web.' : 'Chưa có bản web cho tổ chức.'}</p>}
           <button type="button" className="ovf-jump" onClick={openDownloads}><IconDownload /> Xem các phiên bản</button>
         </section>

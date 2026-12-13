@@ -15,7 +15,7 @@ import {
 import { AssistantSession } from './components/AssistantPanel';
 import { WorkbenchApp, type WorkbenchAppProps } from './WorkbenchApp';
 import { IdentityProvider, useIdentity } from './identity/IdentityContext';
-import { loginDestination, navigate, safeIdentityUrl, safeReturnTo, useLocation } from './identity/navigation';
+import { loginDestination, navigate, openStoreTool, pendingDestination, safeIdentityUrl, safeReturnTo, useLocation } from './identity/navigation';
 import { rememberInvitation } from './identity/organizations';
 import { normalizeSearchText } from './registries';
 import type { AppManifest, NotificationRecord } from './types';
@@ -37,7 +37,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/auth/callback': 'Đang xác thực',
   '/apps': 'Ứng dụng của bạn',
   '/account': 'Tài khoản của tôi',
-  '/portal': 'Cổng khách hàng',
+  '/portal': 'Cổng cá nhân',
   '/website': 'Website & Portal',
   '/marketplace': 'Quản lý ứng dụng',
   '/admin': 'Quản trị hệ thống',
@@ -50,8 +50,12 @@ function Link({ href, children, onClick, ...props }: React.AnchorHTMLAttributes<
     onClick?.(event);
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || props.target) return;
     event.preventDefault();
-    const dialog = event.currentTarget.closest('dialog.ovf-store-dialog');
-    navigate(href, dialog ? { replace: true, storeDialog: !!history.state?.storeDialog } : {storeDialog: href === '/account'});
+    if (HOME_TOOLS.has(href) || ['/setup','/invite','/account'].includes(href)) openStoreTool(href);
+    else if (href === '/') navigate('/');
+    else {
+      const inDialog = !!event.currentTarget.closest('dialog.ovf-store-dialog');
+      navigate(href, {replace: inDialog, storeDialog: inDialog && !href.startsWith('/app') && !!history.state?.storeDialog});
+    }
   }}>{children}</a>;
 }
 
@@ -282,6 +286,23 @@ function PendingAccess() {
   </section>;
 }
 
+const HOME_TOOLS = new Set(['/apps','/portal','/website','/marketplace']);
+
+function HomeToolDialog({path, children}: {path:string; children:React.ReactNode}) {
+  const appearance = useAppearance();
+  return <StoreDialog label="ovf-tool-title" className={'ovf-home-tool' + (path === '/apps' ? ' ovf-org-modal ovf-library' : '')}
+    theme={appearance?.theme} onDismiss={() => {
+      if (history.state?.storeDialog) history.back();
+      else navigate('/', {replace:true});
+    }}>
+    <div className={path === '/apps' ? 'org-content' : 'ovf-tool-content'} data-tool={path}>
+      <Link href="/" className="ovf-dialog-brand" aria-label="OpenViệt Framework — Trang chủ" data-initial-focus><ProductMark /><BrandName name="OpenViệt Framework" /></Link>
+      <span id="ovf-tool-title" hidden>{PAGE_TITLES[path] || 'OpenViệt Framework'}</span>
+      {children}
+    </div>
+  </StoreDialog>;
+}
+
 function Launcher() {
   const [listView, setListView] = useState(false);
   const identity = useIdentity();
@@ -311,7 +332,8 @@ function Launcher() {
   const filtered = identity.principal?.can_access_workbench === false ? [] : apps.filter(app => normalizeSearchText(app.label + ' ' + app.id).includes(needle));
   return <div className="ovf-entry-dashboard ovf-launcher" data-display={listView ? 'list' : 'grid'}>
     <section className="ovf-entry-page-heading">
-      <div><p className="ovf-entry-eyebrow">KHÔNG GIAN LÀM VIỆC</p><h1 tabIndex={-1}>Ứng dụng của bạn</h1><p>Chọn ứng dụng để tiếp tục công việc trong tổ chức.</p></div>
+      <div><h1 id="ovf-library-title" data-initial-focus tabIndex={-1}>Ứng dụng của bạn</h1>
+        <Link href="/account" className="ovf-entry-text-link">Tài khoản của tôi</Link></div>
       {identity.principal?.can_access_workbench !== false && <Link href="/app?view=workspace" className="ovf-entry-button">Mở không gian làm việc<IconArrowRight aria-hidden="true" /></Link>}
     </section>
     {identity.config?.organizations_enabled ? <OrganizationSwitcher compact /> : <>
@@ -332,7 +354,7 @@ function Launcher() {
         filtered.length ? <div className="ov-directory" data-list={listView}>{filtered.map(app => {
           const href = '/app?app=' + encodeURIComponent(app.id);
           return <AppTile key={app.id} id={app.id} href={href} title={app.label}
-            label={'Mở ' + app.label} icon={<IconApps />} onOpen={() => navigate(href)}
+            label={'Mở ' + app.label} icon={<IconApps />} onOpen={() => navigate(href, {replace:true})}
             summary={app.description || 'Mở danh mục và dữ liệu của ứng dụng.'}
             detail={app.doctypes.filter(doc => !doc.is_child).length + ' danh mục'} />;
         })}</div> :
@@ -483,7 +505,7 @@ function Portal() {
   }, [identity.token]);
   const shown = onlyUnread ? notifications.filter((item) => !item.is_read) : notifications;
   return <div className="ovf-entry-dashboard">
-    <section className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">THÔNG TIN DÀNH CHO BẠN</p><h1 tabIndex={-1}>Cổng cá nhân</h1><p>Theo dõi việc được giao và thông báo trong tổ chức của bạn.</p></div><Link href="/apps" className="ovf-entry-button is-secondary">Mở ứng dụng<IconArrowRight aria-hidden="true" /></Link></section>
+    <section className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">THÔNG TIN DÀNH CHO BẠN</p><h1 tabIndex={-1}>Cổng cá nhân</h1><p>Theo dõi việc được giao và thông báo trong tổ chức của bạn.</p></div>{identity.principal?.can_access_workbench === false ? <Link href="/account" className="ovf-entry-button is-secondary">Tài khoản của tôi</Link> : <Link href="/apps" className="ovf-entry-button is-secondary">Mở ứng dụng<IconArrowRight aria-hidden="true" /></Link>}</section>
     <WorkInbox key={identity.principal?.tenant_id + ':' + identity.principal?.user_id} />
     {identity.principal?.can_access_workbench !== false && <EcosystemWorkItems
       key={'gis:' + identity.principal?.tenant_id + ':' + identity.principal?.user_id} token={identity.token} />}
@@ -519,12 +541,19 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const blogMatch = pathname.match(/^\/blog\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/([a-z0-9][a-z0-9_-]{0,79}))?$/i);
   const requestedWorkbench = pathname === '/app' || pathname === '/studio' || pathname === '/admin';
   const storefront = pathname === '/';
-  const authScreen = ['/login', '/signup', '/forgot-password', '/verify-email'].includes(pathname);
-  const organizationScreen = (identity.status === 'authenticated' || identity.status === 'pending') &&
-    (pathname === '/invite' || (identity.config?.organizations_enabled && (pathname === '/setup' || pathname === '/account')));
   const legacyHome = pathname === '/catalog' || (pathname === '/app' && returnTo === '/' && identity.status === 'authenticated' && canAccessWorkbench);
+  const authScreen = ['/login', '/signup', '/forgot-password', '/verify-email'].includes(pathname);
+  const signedIn = identity.status === 'authenticated' || identity.status === 'pending';
+  const organizationScreen = signedIn && (pathname === '/invite' ||
+    (!!identity.config?.organizations_enabled && (pathname === '/setup' || pathname === '/account')));
+  const toolScreen = !organizationScreen && !authScreen && !storefront && !legacyHome && !blogMatch && !publicMatch &&
+    (HOME_TOOLS.has(pathname) || pathname === '/account' || pathname === '/setup' ||
+      (requestedWorkbench && (identity.status !== 'authenticated' || !canAccessWorkbench || (pathname !== '/app' && !isAdmin))) ||
+      (!privateRoute && pathname !== '/auth/callback') || (pathname === '/auth/callback' && !!identity.error));
+  const overlay = authScreen || organizationScreen || toolScreen;
+  const keepHome = overlay && !!history.state?.fromHome && identity.status === 'authenticated' && canAccessWorkbench;
   const showWorkbench = identity.status === 'authenticated' && canAccessWorkbench && !legacyHome &&
-    (storefront || pathname === '/app' || (requestedWorkbench && isAdmin));
+    (storefront || keepHome || pathname === '/app' || (requestedWorkbench && isAdmin));
   const { profile } = useOrganizations(showWorkbench);
   const organization = profile?.organizations.find(org => org.tenant_id === identity.principal?.tenant_id);
   const principalKey = identity.status === 'authenticated' && identity.principal ? identity.principal.tenant_id + ':' + identity.principal.user_id : null;
@@ -560,15 +589,16 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     } else if (privateRoute && identity.status === 'anonymous') {
       navigate('/login?next=' + encodeURIComponent(returnTo), { replace: true });
     } else if (privateRoute && identity.status === 'pending' && pathname !== '/setup' && pathname !== '/account' && pathname !== '/invite') {
-      navigate('/setup', { replace: true });
+      const target = returnTo === '/' ? '/setup' : pendingDestination(returnTo, !!identity.config?.organizations_enabled);
+      navigate(target, {replace:true, storeDialog:!!history.state?.storeDialog});
 
     } else if (pathname === '/login' && identity.status === 'authenticated') {
       navigate(loginDestination(new URLSearchParams(search).get('next'), canAccessWorkbench), { replace: true });
     }
-  }, [identity.status, pathname, privateRoute, returnTo, search, requestedWorkbench, canAccessWorkbench]);
+  }, [identity.status, pathname, privateRoute, returnTo, search, requestedWorkbench, canAccessWorkbench, identity.config?.organizations_enabled]);
 
   useEffect(() => {
-    if (showWorkbench || legacyHome) return;
+    if ((showWorkbench && !keepHome) || legacyHome) return;
     document.title = (PAGE_TITLES[pathname] || (blogMatch ? 'Bài viết và tin tức' : 'Không tìm thấy trang')) + ' | ' + displayBrand(brandName);
     window.scrollTo({ top: 0 });
     const frame = window.requestAnimationFrame(() => {
@@ -578,7 +608,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [pathname, brandName, showWorkbench, legacyHome, identity.status]);
+  }, [pathname, brandName, showWorkbench, keepHome, legacyHome, identity.status]);
 
   let page: React.ReactNode;
   if (legacyHome) {
@@ -625,7 +655,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   return <AppearanceProvider prompt={storefront}>
     {principalKey && (showWorkbench || openedWorkbench === principalKey) && identity.principal && identity.config && identity.health &&
       <AssistantSession key={principalKey}>
-        <div className="ovf-entry-workbench-host" hidden={!showWorkbench} inert={!showWorkbench}>
+        <div className="ovf-entry-workbench-host" hidden={!showWorkbench} inert={!showWorkbench || keepHome}>
           <WorkbenchApp {...props} brandName={brandName}
             organizationName={organization?.name} displayName={organization ? profile?.display_name || undefined : undefined}
             managedSession={{ token: identity.token, principal: identity.principal, config: identity.config, health: identity.health }}
@@ -634,14 +664,18 @@ function ApplicationExperience(props: WorkbenchAppProps) {
             initialPanel={workbenchQuery?.get('panel') || undefined}
             initialDocType={workbenchQuery?.get('doctype') || undefined}
             initialRecordId={workbenchQuery?.get('record') || undefined}
-            storefront={storefront} onChangePage={store => navigate(store ? '/' : '/app?view=workspace')}
-            onOpenApps={() => navigate('/apps')} onOpenAccount={() => navigate('/account', {storeDialog:true})} />
+            storefront={storefront || keepHome} storePaused={keepHome} onChangePage={store => navigate(store ? '/' : '/app?view=workspace')}
+            onOpenApps={() => openStoreTool('/apps')}
+            onOpenOrganization={identity.config?.organizations_enabled ? () => openStoreTool('/account?section=organizations') : undefined}
+            onOpenAccount={() => openStoreTool('/account')} />
         </div>
       </AssistantSession>}
-    {!showWorkbench && (storefront || authScreen || organizationScreen) &&
-      <PublicStore brandName={props.brandName || 'OpenViet Framework'} signedIn={identity.status === 'authenticated' || identity.status === 'pending'} paused={!!(authScreen || organizationScreen)} />}
+    {!showWorkbench && (storefront || overlay) &&
+      <PublicStore brandName={props.brandName || 'OpenViet Framework'} signedIn={signedIn} portalOnly={signedIn && !canAccessWorkbench}
+        needsOrganization={identity.status === 'pending' && identity.config?.organizations_enabled} paused={overlay} />}
     {(authScreen || organizationScreen) && page}
-    {!showWorkbench && !storefront && !authScreen && !organizationScreen && <div className="ovf-entry">
+    {toolScreen && <HomeToolDialog key={pathname} path={pathname}>{page}</HomeToolDialog>}
+    {!showWorkbench && !storefront && !overlay && <div className="ovf-entry">
       <a href="#ovf-entry-main" className="ovf-entry-skip">Chuyển đến nội dung</a>
       <PublicHeader brandName={brandName} pathname={pathname} />
       <main id="ovf-entry-main" ref={mainRef} className="ovf-entry-main">{page}</main>

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { IconHome, IconPlus, IconSafe, IconUserGroup } from '@arco-design/web-react/icon';
 import { useIdentity } from './identity/IdentityContext';
-import { navigate, safeIdentityUrl } from './identity/navigation';
+import { openStoreTool, safeIdentityUrl } from './identity/navigation';
 import { principalHasRole } from './roles';
 import { OrganizationDialog, OrganizationSwitcher, ProfileLine, useOrganizations } from './OrganizationExperience';
 import { OrganizationDirectory, roleLabels, type DirectoryView } from './OrganizationDirectory';
@@ -11,7 +11,7 @@ type View = 'profile' | 'organizations' | DirectoryView;
 export function OrganizationAccount({children}: { children: React.ReactNode }) {
   const identity = useIdentity();
   const { profile, loading, error, reload } = useOrganizations();
-  const [selected, select] = useState<View>('profile');
+  const [selected, select] = useState<View>(() => new URLSearchParams(location.search).get('section') === 'organizations' ? 'organizations' : 'profile');
   const principal = identity.principal;
   const admin = principalHasRole(principal, 'admin') && principal?.can_access_workbench !== false && principal?.user_type !== 'website';
   const tabs: [View, string][] = [['profile', 'Hồ sơ'], ['organizations', 'Tổ chức']];
@@ -52,15 +52,15 @@ export function OrganizationAccount({children}: { children: React.ReactNode }) {
       {children}
       <div className="org-footer">
         {provider && <a href={provider} target="_blank" rel="noreferrer">Quản lý tài khoản</a>}
-        {inline ? <button onClick={() => navigate('/forgot-password?next=%2Faccount', {storeDialog:true})}>Đặt lại mật khẩu</button>
+        {inline ? <button onClick={() => openStoreTool('/forgot-password?next=%2Faccount')}>Đặt lại mật khẩu</button>
           : recovery && <a href={recovery} target="_blank" rel="noreferrer">Đặt lại mật khẩu</a>}
         <button type="button" onClick={() => void identity.signOut()} disabled={identity.busy}>Đăng xuất</button>
       </div>
     </> : view === 'organizations' ? <>
       {profile?.organizations.length ? <OrganizationSwitcher /> :
         <div className="org-bar"><p>Bạn chưa tham gia tổ chức nào.</p>
-          <button className="ovf-entry-button" onClick={() => navigate('/setup')}><IconPlus />Tạo tổ chức mới</button></div>}
-      <button className="org-action" onClick={() => navigate('/invite')}><IconUserGroup /> Nhập mã lời mời</button>
+          <button className="ovf-entry-button" onClick={() => openStoreTool('/setup')}><IconPlus />Tạo tổ chức mới</button></div>}
+      <button className="org-action" onClick={() => openStoreTool('/invite')}><IconUserGroup /> Nhập mã lời mời</button>
     </> : admin && <OrganizationDirectory key={view} view={view} organization={current?.name || principal?.tenant_id || ''} />}
   </OrganizationDialog>;
 }

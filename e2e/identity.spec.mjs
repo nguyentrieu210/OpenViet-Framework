@@ -41,6 +41,7 @@ async function installIdentityFixture(page, options = {}) {
     oidc_pkce_enabled: !options.developer,
     provider_name: "OpenViet ID",
     google_provider_id: options.googleProvider || null,
+    organizations_enabled: Boolean(options.organizations),
     issuer: IDENTITY,
     client_id: "openviet-web",
     authorize_url: IDENTITY + "/authorize",
@@ -581,7 +582,7 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
     await page.getByRole("button", { name: "Dạng danh sách" }).click();
     await expect(app).toHaveAttribute("href", "/app?app=demo");
     await expect(page.locator(".ov-directory")).toHaveAttribute("data-list", "true");
-    const search = page.getByLabel("Tìm ứng dụng");
+    const search = page.getByRole("dialog", { name: "Ứng dụng của bạn" }).getByLabel("Tìm ứng dụng");
     await search.fill("khong khop");
     await expect(app).toHaveCount(0);
     await search.press("Escape");
@@ -1719,5 +1720,41 @@ for (const [path, label] of [["login","Đăng nhập bằng Google"],["signup","
     expect(state.authorizations[0].idp_hint).toBe("google-upstream-id");
     expect(state.authorizations[0].code_challenge_method).toBe("S256");
     expect(new URL(state.authorizations[0].redirect_uri).pathname).toBe("/auth/callback");
+  });
+}
+
+for (const memberships of [0,1,2]) {
+  test('inline login lands on home with ' + memberships + ' active organizations', async ({page}) => {
+    await installInlineFixture(page, {pending:true,organizations:true});
+    const opaque = 'ovf_session_' + 'd'.repeat(64);
+    const organizations = Array.from({length:memberships}, (_,i) => ({
+      ...PRINCIPAL, name:'Đơn vị ' + i, status:'active', tenant_id:PRINCIPAL.tenant_id.slice(0,-1) + i,
+    }));
+    const snapshots = [...organizations, {...PRINCIPAL,name:'Đã thu hồi',status:'revoked'}];
+    const chosen = [];
+    await page.route('**/api/identity',route => route.fulfill({json:{
+      issuer:IDENTITY,subject:'test-subject',display_name:'Hà',organizations:snapshots,
+    }}));
+    await page.route('**/api/organizations/*/session',route => {
+      chosen.push(new URL(route.request().url()).pathname);
+      return route.fulfill({json:{token:opaque,expires_at:new Date(Date.now()+600000).toISOString(),organization:organizations[0]}});
+    });
+    await page.route('**/api/auth/me',route => route.request().headers().authorization === 'Bearer ' + opaque
+      ? route.fulfill({json:organizations[0]}) : route.fallback());
+    await page.route('**/__ovf/id/login',route => route.fulfill({json:{query:'?code=test&state='+route.request().postDataJSON().state}}));
+    await page.goto('/login');
+    const form = page.locator('.ovf-inline-login');
+    await form.locator('input[type=email]').fill('test@example.test');
+    await form.locator('[name=password]').fill('test-only-password');
+    await form.locator('button[type=submit]').click();
+    await expect(page).toHaveURL(BASE_URL+'/');
+    const home = memberships === 1 ? page.locator('.wh-org') : page.locator('.ovf-store-organization');
+    await expect(home).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.reload();
+    await expect(home).toBeVisible();
+    await expect(page).toHaveURL(BASE_URL+'/');
+    if (memberships === 1) await expect(home).toHaveText('Đơn vị 0');
+    expect(chosen).toEqual(memberships === 1 ? ['/api/organizations/'+organizations[0].tenant_id+'/session'] : []);
   });
 }

@@ -99,7 +99,9 @@ export interface WorkbenchAppProps {
   onWorkspace?: (app?: string, doc?: string, record?: string, assistant?: boolean) => void;
   showAssistant?: boolean;
   onOpenApps?: () => void;
+  onOpenOrganization?: () => void;
   storefront?: boolean;
+  storePaused?: boolean;
   onChangePage?: (store: boolean) => void;
   onOpenAccount?: () => void;
   entryMode?: WorkbenchMode;
@@ -146,7 +148,9 @@ export function WorkbenchApp({
   onWorkspace,
   showAssistant,
   onOpenApps,
+  onOpenOrganization,
   storefront = false,
+  storePaused = false,
   onChangePage,
   onOpenAccount,
   entryMode,
@@ -1113,12 +1117,12 @@ export function WorkbenchApp({
     <WorkbenchContext.Provider value={contextValue}>
       <HomeProvider storefront={storefront} changePage={onChangePage} chooseLayout={chooseLayout} enabled={home} active={active} dock={dockReady} reset={layoutRevision}>
       <WorkbenchFrame
-        frame={frame} active={active} home={home} mode={mode}
+        frame={frame} active={active} home={home} mode={mode} storePaused={storePaused}
         hosted={isManaged ? hosted : undefined} resetDisabled={!!serviceId && !serviceMenu.reset}
         brandName={serviceApps.find(item => item.id === serviceId)?.title || workspaceTitle || brandName} brandSubtitle={brandSubtitle}
         sessionLabel={principal ? principal.user_id + " (" + principal.roles[0] + ")"
           : health?.documents_enabled ? "Đăng nhập" : "Phiên làm việc"}
-        authenticated={Boolean(principal)} onOpenApps={onOpenApps}
+        authenticated={Boolean(principal)} onOpenApps={onOpenApps} onOpenOrganization={onOpenOrganization}
         canUseStudio={canUseStudio && !inBusiness} services={services}
         filteredApps={serviceId ? [] : filteredApps} loading={loading} bootError={bootError}
         online={health?.status === "ok"}

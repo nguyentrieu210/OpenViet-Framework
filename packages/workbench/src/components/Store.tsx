@@ -3,9 +3,9 @@ import { ThemeButton, useAppearance } from './Appearance';
 import { StoreDiscovery } from './StoreDiscovery';
 import { slideInterval, useInView, useSlideInteraction } from './StoreCarousel';
 import { StoreDetails } from './StoreDetails';
-import { IconApps, IconInfoCircle, IconDown, IconCamera, IconBook, IconCloud, IconCodeSandbox, IconCompass, IconLeft, IconList, IconRight, IconRobot, IconSearch, IconStorage, IconTool, IconUser } from '@arco-design/web-react/icon';
+import { IconApps, IconInfoCircle, IconDown, IconCamera, IconBook, IconCloud, IconCodeSandbox, IconCompass, IconLeft, IconList, IconRight, IconRobot, IconSearch, IconStorage, IconTool, IconUser, IconUserGroup } from '@arco-design/web-react/icon';
 import { gisServerId, isServiceApp, isWorkspaceFrontendDisabled, isWorkspaceService } from '../ServiceApps';
-import { navigate } from '../identity/navigation';
+import { navigate, openStoreTool, pendingDestination } from '../identity/navigation';
 import { normalizeSearchText } from '../registries';
 import { useResource } from '../websiteContent';
 import type { CatalogItem } from '../MarketplaceExperience';
@@ -303,18 +303,28 @@ export function Store({ query, actions, installed = [], adminToken, request, pau
   </section>;
 }
 
-export function PublicStore({ brandName, signedIn, paused }: { brandName: string; signedIn: boolean; paused?: boolean }) {
+export function PublicStore({ brandName, signedIn, paused, needsOrganization, portalOnly }: { brandName: string; signedIn: boolean; paused?: boolean; needsOrganization?: boolean; portalOnly?: boolean }) {
   const appearance = useAppearance();
   const request = (next: string) => {
-    if (signedIn) navigate(next);
-    else navigate(next === '/' ? '/login' : '/login?next=' + encodeURIComponent(next), { storeDialog: true });
+    if (!signedIn) return openStoreTool(next === '/' ? '/login' : '/login?next=' + encodeURIComponent(next));
+    if (portalOnly && next !== '/account') return openStoreTool('/portal');
+    if (needsOrganization) return openStoreTool(pendingDestination(next, true));
+    if (next.startsWith('/app?')) navigate(next);
+    else openStoreTool(next);
   };
   const [query, setQuery] = useState('');
   return <div className="ovf-public-store" data-theme={appearance?.theme}>
     <header>
       <div><ProductMark /><BrandName name={brandName} /></div>
       <StoreSearch query={query} onChange={setQuery} />
-      <div className="ovf-store-account"><ThemeButton />
+      <div className="ovf-store-account">
+      {portalOnly && <button type="button" className="ovf-store-organization" aria-label="Cổng cá nhân" onClick={() => request('/portal')}>
+        <IconUserGroup /><span>Cổng cá nhân</span>
+      </button>}
+      {needsOrganization && <button type="button" className="ovf-store-organization" aria-label="Chọn tổ chức" title="Tạo hoặc tham gia tổ chức" onClick={() => request('/setup')}>
+        <IconUserGroup /><span>Chọn tổ chức</span>
+      </button>}
+      <ThemeButton />
       <button type="button" aria-label={signedIn ? 'Tài khoản của tôi' : 'Đăng nhập'} onClick={() => request(signedIn ? '/account' : '/')}>
         <IconUser /><span>{signedIn ? 'Tài khoản' : 'Đăng nhập'}</span>
       </button></div>

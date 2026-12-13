@@ -58,12 +58,29 @@ export function loginDestination(next: string | null, canAccessWorkbench = true)
   return target === '/' && !canAccessWorkbench ? '/portal' : target;
 }
 
+// Only an explicit app/document link should continue into a workspace after onboarding.
+export function pendingDestination(next: string | null | undefined, organizations: boolean): string {
+  const target = safeReturnTo(next);
+  if (target === '/invite' || target === '/account') return target;
+  if (!organizations) return '/setup';
+  if (target === '/') return '/';
+  return target.startsWith('/app?') ? '/setup?next=' + encodeURIComponent(target) : '/setup';
+}
+
+export function afterOrganization(canAccessWorkbench: boolean): string {
+  if (!canAccessWorkbench) return '/portal';
+  const target = safeReturnTo(new URLSearchParams(location.search).get('next'));
+  return target.startsWith('/app?') ? target : '/';
+}
+
 export function navigate(path: string, options: { replace?: boolean; storeDialog?: boolean } = {}): void {
   if (!path.startsWith('/') || path.startsWith('//') || /[\\\u0000-\u001f]/.test(path)) return;
   const url = new URL(path, window.location.origin);
   if (url.origin !== window.location.origin) return;
   const target = url.pathname + url.search + url.hash;
-  const state = options.storeDialog ? { storeDialog: true } : {};
+  const state = options.storeDialog ? {
+    storeDialog: true, fromHome: location.pathname === '/' || !!history.state?.fromHome,
+  } : {};
   if (options.replace) window.history.replaceState(state, '', target);
   else if (target !== window.location.pathname + window.location.search + window.location.hash) window.history.pushState(state, '', target);
   window.dispatchEvent(new Event(NAVIGATION_EVENT));
@@ -96,4 +113,19 @@ export function safeIdentityUrl(value?: string | null): string | null {
   } catch {
     return null;
   }
+}
+
+/** Retain a single Back destination while moving between tools on the same Store. */
+export function openStoreTool(path: string) {
+  const replace = !!document.querySelector('dialog.ovf-store-dialog[open]');
+  navigate(path, {replace, storeDialog:!replace || !!history.state?.storeDialog});
+}
+
+export function followStoreLink(event: React.MouseEvent<HTMLAnchorElement>) {
+  if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+      event.currentTarget.target || event.currentTarget.origin !== location.origin) return;
+  event.preventDefault();
+  const {pathname, search} = event.currentTarget;
+  if (pathname === '/') navigate('/', {replace:true});
+  else openStoreTool(pathname + search);
 }
