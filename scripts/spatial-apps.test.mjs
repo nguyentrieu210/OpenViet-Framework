@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { compose, validate, productsFor } from "../deploy/service-apps/compose.mjs";
-import { probe } from "./service-apps.mjs";
+import { probe, prepare, load } from "./service-apps.mjs";
+import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const web = "sha256:" + "4".repeat(64);
 const full = {version:1,web,api:web,postgres:web};
@@ -48,4 +51,48 @@ test("CAD cannot be marked ready by a 3D viewer or a generic HTML page", async t
   const port=http.address().port;
   await assert.rejects(probe({port,id:"openviet_cad"}));
   assert.equal(await probe({port,id:"openviet_3d"}),"ready");
+});
+
+test("new GIS Workbench installs require a signed web role before any files are created", async t => {
+  const tmp = await mkdtemp(join(tmpdir(), "gis-workbench-"));
+  t.after(() => rm(tmp, {recursive:true,force:true}));
+  const root = join(tmp, "site");
+  const site = structuredClone(base);
+  // A legacy descriptor is valid for loading, but cannot provision a new site.
+  validate(site);
+  await assert.rejects(prepare(site, root), /workbench/);
+  site.releases.openviet_gis = {...full, webRole:"api-proxy"};
+  await assert.rejects(prepare(site, root), /workbench/);
+  site.releases.openviet_gis.webRole = "workbench";
+  site.frameworkOrigin = issuer;
+  site.releases.openviet_gis_server = {...full, webRole:"api-proxy", web:"registry/gis@" + web};
+  site.tenants[0].openviet_gis_server = {...site.tenants[0].openviet_gis,
+    origin:"https://server.example.test", port:21004, setupPort:21005};
+  await assert.rejects(prepare(site, root), /distinct/);
+  site.releases.openviet_gis_server.web = "sha256:" + "5".repeat(64);
+  await prepare(site, root);
+  assert.equal((await load(root)).length, 3);
+  const path = join(root, "private", "site.json");
+  const stored = JSON.parse(await readFile(path, "utf8"));
+  delete stored.releases.openviet_gis.webRole;
+  await writeFile(path, JSON.stringify(stored));
+  await assert.rejects(load(root), /Service release mismatch/);
+});
+
+test("the API proxy can be ready as GIS Server but cannot impersonate a Workbench", async t => {
+  let page = false;
+  const http = createServer((req,res) => {
+    if (req.url === "/api/v1/ops/health/ready") return res.end("OK");
+    if (req.url === "/api/v1/bootstrap/status") return res.end('{"initialized":true}');
+    if (page && req.url === "/") return res.end('<script src="/workbench.js"></script>');
+    res.writeHead(404).end();
+  });
+  http.listen(0,"127.0.0.1");
+  await once(http, "listening");
+  t.after(() => http.close());
+  const port = http.address().port;
+  assert.equal(await probe({port,id:"openviet_gis_server"}), "ready");
+  await assert.rejects(probe({port,id:"openviet_gis"}), /web/);
+  page = true;
+  assert.equal(await probe({port,id:"openviet_gis"}), "ready");
 });

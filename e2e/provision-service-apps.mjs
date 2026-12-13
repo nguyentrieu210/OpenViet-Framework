@@ -7,7 +7,9 @@ const root=process.argv[2], pkg=process.env.OVF_MARKETPLACE_DIR, trust=process.e
 const issuer="https://identity.example.test";
 const release={api:"sha256:"+"1".repeat(64),web:"sha256:"+"2".repeat(64),postgres:"sha256:"+"3".repeat(64),version:1};
 await prepare({frameworkOrigin:"https://framework.example.test",oidc:{issuer,authorize:issuer+"/auth",jwks:issuer+"/jwks",token:issuer+"/token"},
-  releases:{openviet_erp:release,openviet_gis:release,openviet_gis_server:release,
+  releases:{openviet_erp:release,
+    openviet_gis:{...release,webRole:"workbench",web:"sha256:"+"6".repeat(64)},
+    openviet_gis_server:{...release,webRole:"api-proxy"},
     openviet_cad:{version:1,web:"sha256:"+"4".repeat(64)},
     openviet_3d:{version:1,web:"sha256:"+"5".repeat(64)}},tenants:[{
     id:"11111111-1111-4111-8111-111111111111", name:"QA organization",

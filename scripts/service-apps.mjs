@@ -27,14 +27,19 @@ const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
 function payload(id, release) {
   // Bind the executable inventory to the locally approved signed descriptor.
-  const fingerprint = sha(JSON.stringify([release.api,release.web,release.postgres]));
+  const inventory = [release.api,release.web,release.postgres];
+  // Preserve the original digest for signed installations without a role.
+  if ((id === "openviet_gis" || id === gisServer) && release.webRole !== undefined) {
+    inventory.push(release.webRole);
+  }
+  const fingerprint = sha(JSON.stringify(inventory));
   return {publisher_id:publisher,format_version:1,license:webOnly(id) ? (id === "openviet_cad" ? "GPL-3.0" : "Apache-2.0 / MIT") : "Upstream ERP/GIS licenses",
     app:{id,label:products[id][0],description:products[id][1] + " · " + fingerprint,
       version:release.version,dependencies:[],doctypes:[]},capabilities:["metadata"],plugins:[]};
 }
 
 export async function prepare(site, root) {
-  validate(site);
+  validate(site,{provisioning:true});
   const pub = join(root,"public");
   await mkdir(root,{mode:0o755}); // Never replace existing secrets or volumes.
   for(const folder of ["private","setup","desired","status","public","public/packages","public/desired","public/status"]) {

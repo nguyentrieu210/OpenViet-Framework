@@ -33,7 +33,7 @@ function validateMultipart(site,id,target) {
     assert(typeof value==="string" && value.trim().length>0);
   }
 }
-export function validate(site) {
+export function validate(site, {provisioning = false} = {}) {
   const hosts = new Set(), ports = new Set(), ids = new Set();
   assert(site.tenants.length > 0 && site.tenants.length <= 128);
   const apps = Object.keys(site.releases);
@@ -86,6 +86,20 @@ export function validate(site) {
   for (const k of ["issuer","authorize","token","jwks"]) {
     const url = new URL(site.oidc[k]);
     assert(url.protocol === "https:" && !url.username && !url.password && !url.hash);
+  }
+  // Existing signed sites predate webRole. New Workbench installs require
+  // an explicit declaration from the operator approving the immutable image.
+  const workbench = site.releases.openviet_gis;
+  const server = site.releases[gisServer];
+  if (workbench && (provisioning || workbench.webRole !== undefined)) {
+    assert(workbench.webRole === "workbench", "openviet_gis requires webRole=workbench");
+    if (server) {
+      assert(workbench.web.split("@").at(-1) !== server.web.split("@").at(-1),
+        "GIS Workbench and GIS Server require distinct web images");
+    }
+  }
+  if (server?.webRole !== undefined) {
+    assert(server.webRole === "api-proxy", "openviet_gis_server requires webRole=api-proxy");
   }
 }
 

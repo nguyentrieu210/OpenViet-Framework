@@ -12,6 +12,14 @@ RUN sed -i '/id="openaec-analytics-loader"/d' web-app.html \
     && sed -i 's|<head>|<head><meta name="openviet-app" content="openviet_cad">|;s|<title>.*</title>|<title>OpenViet CAD</title>|' /dist/index.html \
     && grep -q 'content="openviet_cad"' /dist/index.html \
     && cp LICENSE THIRD_PARTY.md /dist/
+# Rotate only scoped CAD caches. Older pins have an unscoped activation
+# handler that would clear unrelated origin caches on each worker update.
+RUN set -eu; cd /dist; test -f sw.js; \
+    if grep -q '^const CACHE_PREFIX =' sw.js; then \
+      hash=$(find . -type f ! -name sw.js -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c 1-12); \
+      sed -i "s/^const CACHE_VERSION = \"[^\"]*\";/const CACHE_VERSION = \"$hash\";/" sw.js; \
+      grep -q "^const CACHE_VERSION = \"$hash\";" sw.js; \
+    fi
 FROM caddy:2-alpine
 COPY --from=build /dist /srv
 # Serve on an unprivileged port without file capabilities.
