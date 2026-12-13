@@ -54,3 +54,27 @@
   .eco-card .eco-action { padding: 8px 11px; }
   .ovf-ecosystem .eco-filters button { padding-inline: 9px; }
 }
+.ovf-ecosystem .eco-filters .eco-mine span { font: inherit; opacity: 1; margin: 0; }
+.eco-mine span:last-child { display: none; }
+.ovf-ecosystem .eco-filters button:disabled { opacity: .5; cursor: default; }
+.ovf-ecosystem .ovf-explore-heading .ov-tools { margin-left: auto; }
+.ovf-ecosystem .ovf-section.ovf-home-tool {
+  height: auto; background: transparent; overflow: visible; container-type: normal;
+}
+.ovf-ecosystem .ovf-section.ovf-home-tool .ovf-entry > [data-tool] { padding: 0; max-width: none; }
+.ovf-ecosystem .ovf-my-apps { margin: 0; }
+.ovf-entry .eco-card .eco-preview { color: inherit; }
+.ovf-ecosystem .ovf-section .ovf-entry { background: transparent; }
+@container (max-width: 850px) {
+  .ovf-ecosystem .ovf-explore-heading:has(.ov-tools) .eco-filters { flex-basis: 100%; }
+}
+@container (max-width: 465px) {
+  .eco-mine span:last-child { display: inline; }
+  .eco-mine span:first-child { display: none; }
+  .ovf-ecosystem .eco-filters button { padding-inline: 8px; }
+  .ovf-ecosystem .eco-filters:has(.eco-mine) button:not(.eco-mine) span { display: none; }
+}
+@container (max-width: 350px) {
+  .ovf-ecosystem .eco-filters button { padding-inline: 5px; font-size: 12px; }
+  .ovf-ecosystem .ovf-explore-heading h2 { font-size: 18px; }
+}

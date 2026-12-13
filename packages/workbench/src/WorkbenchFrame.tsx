@@ -43,7 +43,7 @@ export function WorkbenchFrame({
   const { preferences, mobileNavOpen, setMobileNavOpen, closeMobile } = frame;
   const guest = useGuestControls(commands, activePanelId, workspace?.id, !!header.resetDisabled, frame.setTheme, openSessionDialog);
   const service = hosted?.current;
-  const { storefront, storeQuery } = useWorkHome();
+  const { storefront, storeQuery, setStoreQuery } = useWorkHome();
   const actions = new Map<string, () => void>();
   if (storefront) for (const item of commands.list()) {
     if (item.id.startsWith('app:') || ['nav:work', 'nav:cloud', 'nav:assistant'].includes(item.id)) actions.set(item.id.slice(4), () => commands.execute(item.id));
@@ -69,7 +69,7 @@ export function WorkbenchFrame({
           filteredApps={filteredApps} sidebarQuery={frame.sidebarQuery} onSidebarQuery={frame.setSidebarQuery}
           loading={loading} bootError={bootError} />}
         <main id={active ? 'workbench-main' : undefined} className="workspace" data-service={service} tabIndex={-1}>
-          {storefront && <Store paused={storePaused} query={storeQuery} actions={actions} installed={metadata.getApps()} adminToken={principalHasRole(principal, 'admin') ? authToken : undefined} />}
+          {storefront && <Store paused={storePaused} query={storeQuery} setQuery={setStoreQuery} actions={actions} installed={metadata.getApps()} adminToken={principalHasRole(principal, 'admin') ? authToken : undefined} />}
           {toolbar && <div className="ovf-workspace-tools" role="toolbar" aria-label={header.brandName}>{toolbar}</div>}
           {placeholder ?? (aiScope ? <AIConnectionProvider key={aiScope}>{stack}</AIConnectionProvider> : stack)}
           {hosted?.views}

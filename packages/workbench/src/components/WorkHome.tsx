@@ -180,7 +180,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
 
   function choose(next: Layout) {
     if (next === 'home' || storefront) changePage?.(next === 'home');
-    if (next === 'home') { if (!section) setStoreQuery(''); return; }
+    if (next === 'home') { if (!section || section.path === '/apps') setStoreQuery(''); return; }
     setLayout(next);
     arrange(next, true);
   }

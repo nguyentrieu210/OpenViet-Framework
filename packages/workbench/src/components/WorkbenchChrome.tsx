@@ -108,7 +108,7 @@ export function WorkbenchHeader({
           <IconMenuUnfold aria-hidden="true" />
         </button>
         <button type="button" className="wb-icon-btn wb-launch"
-          aria-label={onOpenApps ? 'Ứng dụng của tôi' : 'Về trang tổng quan'}
+          aria-label={onOpenApps ? storefront ? 'Mở bộ lọc ứng dụng của tôi' : 'Ứng dụng của tôi' : 'Về trang tổng quan'}
           title={onOpenApps ? 'Ứng dụng của tôi' : 'Về trang tổng quan'}
           onClick={onOpenApps ?? onOverview}><ProductMark /></button>
         <strong className="brand" title={displayBrand(brandName)}><BrandName name={brandName} /></strong>
@@ -191,6 +191,7 @@ export function WorkbenchNavigation({
   const { workspaceApp } = useWorkbench();
   const installed = commands.list().filter(command => command.id.startsWith('app:'));
   const section = React.useContext(StoreSectionContext);
+  const exploring = !section || section.path === '/apps';
   const inApp = commands.list().some(command => command.id === 'nav:framework');
   const utilities = commands.list().some(command => command.id === 'nav:assistant') && <div className="wh-utilities" role="group" aria-label="Tiện ích">
     {enabled && <button type="button" aria-label="Mở Việc của tôi" title="Việc của tôi"
@@ -244,7 +245,7 @@ export function WorkbenchNavigation({
   return (
     <>
       <aside className="wb-activity" aria-label="Thanh công cụ không gian">
-        <button type="button" className={'wb-rail-btn' + (enabled && !section && layout === 'home' ? ' is-active' : '')} title={inApp ? "Về Framework" : enabled ? "Trang chủ" : "Tổng quan"} aria-label={inApp ? "Về Framework" : enabled ? "Mở trang chủ" : "Mở tổng quan"}
+        <button type="button" className={'wb-rail-btn' + (enabled && exploring && layout === 'home' ? ' is-active' : '')} title={inApp ? "Về Framework" : enabled ? "Trang chủ" : "Tổng quan"} aria-label={inApp ? "Về Framework" : enabled ? "Mở trang chủ" : "Mở tổng quan"}
           onClick={() => inApp ? commands.execute('nav:framework') : enabled ? commands.execute('nav:home') : commands.execute('nav:overview')}><i className="ovf-fluent-home" aria-hidden="true" /><span>{inApp ? 'Framework' : enabled ? 'Trang chủ' : 'Tổng quan'}</span></button>
         {mode === 'studio' || (!enabled && !inApp) ? <button type="button" className="wb-rail-btn"
           title="Business Workbench" aria-label="Business Workbench" onClick={() => openMode('business')}><IconCommon /></button> :
@@ -314,7 +315,7 @@ export function WorkbenchNavigation({
                 ['home', 'Trang chủ', IconHome],
                 ['work', 'Việc của tôi', IconList],
               ] as const).map(([id, label, Icon]) => {
-                const selected = !section && (id === 'home' || activePanelId === 'overview') && (layout === id || (id === 'work' && layout === 'multi'));
+                const selected = exploring && (id === 'home' || activePanelId === 'overview') && (layout === id || (id === 'work' && layout === 'multi'));
                 return <button key={id} type="button" className={'nav-btn' + (selected ? ' is-active' : '')}
                   aria-current={selected ? 'page' : undefined} onClick={() => { commands.execute('nav:' + id); onCloseMobile(); }}>
                   <Icon /> {label}

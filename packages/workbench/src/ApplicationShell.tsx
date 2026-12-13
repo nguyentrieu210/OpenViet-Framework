@@ -2,7 +2,8 @@ import { InlineAccount } from './identity/InlineAccount';
 import { InlineLogin } from './identity/InlineLogin';
 import { AppearanceProvider, StoreDialog, useAppearance } from './components/Appearance';
 import { productById, websiteProduct } from './components/StoreProducts';
-import { PublicStore, StoreSectionContext } from './components/Store';
+import { PublicStore, StoreDirectoryContext, StoreSectionContext } from './components/Store';
+import { StoreCardBody } from './components/StoreEcosystem';
 import { AppTile, DirectoryTools } from './components/AppDirectory';
 import { ProductMark, BrandName, displayBrand } from './components/ProductMark';
 import { EcosystemWorkItems } from './EcosystemWorkItems';
@@ -301,13 +302,20 @@ function HomeToolDialog({path, children}: {path:string; children:React.ReactNode
   </StoreDialog>;
 }
 
+function MyAppTile({ list, ...props }: React.ComponentProps<typeof AppTile> & { list: boolean }) {
+  if (list) return <AppTile {...props} />;
+  const { id, title, summary } = props;
+  return <div className="eco-card" data-tone={id}>
+    <AppTile {...props}><StoreCardBody item={{id, title, description: summary}} action="Mở" /></AppTile>
+  </div>;
+}
+
 function MyApps() {
-  const [listView, setListView] = useState(false);
   const identity = useIdentity();
   const [apps, setApps] = useState<AppManifest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const {query, setQuery} = React.useContext(StoreSectionContext)!;
+  const {query, setQuery, list: listView, setList: setListView, inline} = React.useContext(StoreDirectoryContext)!;
   const [reload, setReload] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -337,20 +345,20 @@ function MyApps() {
   ].filter(item => identity.principal?.can_access_workbench !== false && !apps.some(app => app.id === item.id) &&
     normalizeSearchText(item.title + ' ' + item.description).includes(needle));
   return <div className="ovf-entry-dashboard ovf-my-apps" data-display={listView ? 'list' : 'grid'}>
-    <section className="ovf-entry-page-heading">
+    {inline ? <h3 className="visually-hidden">Ứng dụng của bạn</h3> : <section className="ovf-entry-page-heading">
       <h1 tabIndex={-1}>Ứng dụng của bạn</h1>
       <DirectoryTools query={query} onQuery={setQuery} list={listView} onList={setListView} hideSearch />
-    </section>
+    </section>}
     {identity.principal?.can_access_workbench !== false && identity.principal &&
       <SharedWorkspaces key={identity.principal.tenant_id + ':' + identity.principal.user_id} token={identity.token} />}
     <section className="ovf-entry-app-section" aria-labelledby="ovf-apps-title">
       <h2 id="ovf-apps-title" className="visually-hidden">Danh mục ứng dụng</h2>
       {loading ? <Busy label="Đang tải ứng dụng…" /> : error ? <Notice error><p>{error}</p><button type="button" className="ovf-entry-text-button" onClick={() => setReload((value) => value + 1)}>Thử lại</button></Notice> :
-        filtered.length || builtins.length ? <div className="ov-directory" data-list={listView}>
-          {builtins.map(item => <AppTile key={item.id} {...item} summary={item.description} onOpen={() => navigate(item.href)} />)}
+        filtered.length || builtins.length ? <div className={listView ? 'ov-directory' : 'eco-grid'} data-list={listView}>
+          {builtins.map(item => <MyAppTile list={listView} key={item.id} {...item} summary={item.description} onOpen={() => item.href === '/website' ? navigate('/', {homeView:'/website'}) : navigate(item.href)} />)}
           {filtered.map(app => {
           const href = '/app?app=' + encodeURIComponent(app.id);
-          return <AppTile key={app.id} id={app.id} href={href} title={app.label}
+          return <MyAppTile list={listView} key={app.id} id={app.id} href={href} title={app.label}
             label={'Mở ' + app.label} icon={<IconApps />} onOpen={() => navigate(href, {replace:true})}
             summary={app.description || 'Mở danh mục và dữ liệu của ứng dụng.'}
             detail={app.doctypes.filter(doc => !doc.is_child).length + ' danh mục'} />;
@@ -524,7 +532,6 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const brandName = props.brandName || 'OpenViet';
   const identity = useIdentity();
   const { pathname, search, homeView } = useLocation();
-  const [libraryQuery, setLibraryQuery] = useState('');
   const returnTo = safeReturnTo(pathname + search);
   const workbenchQuery = pathname === '/app' ? new URLSearchParams(returnTo.split('?', 2)[1]) : null;
   const privateRoute = PRIVATE_ROUTES.has(pathname);
@@ -553,7 +560,6 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const { profile } = useOrganizations(showWorkbench);
   const organization = profile?.organizations.find(org => org.tenant_id === identity.principal?.tenant_id);
   const principalKey = identity.status === 'authenticated' && identity.principal ? identity.principal.tenant_id + ':' + identity.principal.user_id : null;
-  useEffect(() => setLibraryQuery(''), [principalKey, section]);
   const workspace = workbenchQuery?.get('app') || '';
   const [openedWorkbench, setOpenedWorkbench] = useState<string | null>(null);
   const [assistantTarget, setAssistantTarget] = useState<string>();
@@ -664,7 +670,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
 
   return <AppearanceProvider prompt={storefront}>
     <StoreSectionContext.Provider value={section ? {
-      path: section, title: PAGE_TITLES[section], query: libraryQuery, setQuery: setLibraryQuery, content: sectionPath ? page : renderSection(section),
+      path: section, title: PAGE_TITLES[section], content: sectionPath ? page : renderSection(section),
     } : null}>
     {principalKey && (showWorkbench || openedWorkbench === principalKey) && identity.principal && identity.config && identity.health &&
       <AssistantSession key={principalKey}>
@@ -677,7 +683,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
             initialPanel={workbenchQuery?.get('panel') || undefined}
             initialDocType={workbenchQuery?.get('doctype') || undefined}
             initialRecordId={workbenchQuery?.get('record') || undefined}
-            storefront={storefront || !!section || keepHome} storePaused={keepHome || !!section} storeTitle={PAGE_TITLES[section]} onChangePage={store => navigate(store ? '/' : '/app?view=workspace')}
+            storefront={storefront || !!section || keepHome} storePaused={keepHome || (!!section && section !== '/apps')} storeTitle={PAGE_TITLES[section]} onChangePage={store => navigate(store ? '/' : '/app?view=workspace')}
             onOpenApps={() => navigate('/', {homeView: '/apps'})}
             onOpenOrganization={identity.config?.organizations_enabled ? () => openStoreTool('/account?section=organizations') : undefined}
             onOpenAccount={() => openStoreTool('/account')} />

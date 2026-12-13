@@ -1,6 +1,7 @@
 import './store-sections.css';
 import React, { useState } from 'react';
 import { ThemeButton, useAppearance } from './Appearance';
+import { DirectoryTools } from './AppDirectory';
 import { StoreEcosystem, type Listing as Product } from './StoreEcosystem';
 import { StoreDiscovery } from './StoreDiscovery';
 import { slideInterval, useInView, useSlideInteraction } from './StoreCarousel';
@@ -124,16 +125,19 @@ function Highlights({ running, reduced, control, select, launches }: {
 
 export const StoreSectionContext = React.createContext<{
   path: string; title: string; content: React.ReactNode;
-  query: string; setQuery: (value: string) => void;
 } | null>(null);
 
-function StoreSection() {
+export const StoreDirectoryContext = React.createContext<{
+  query: string; setQuery: (value: string) => void; list: boolean; setList: (list: boolean) => void; inline: boolean;
+} | null>(null);
+
+function StoreSection({inline = false}: {inline?: boolean}) {
   const section = React.useContext(StoreSectionContext);
   const region = React.useRef<HTMLElement>(null);
   React.useLayoutEffect(() => {
-    if (!section || !region.current) return;
+    if (inline || !section || !region.current) return;
     if (!document.querySelector('dialog[open]')) region.current.focus({ preventScroll: true });
-  }, [section?.path]);
+  }, [section?.path, inline]);
   if (!section) return null;
   return <section key={section.path} tabIndex={-1} ref={region} aria-label={section.title}
     className="ovf-section ovf-home-tool">
@@ -147,10 +151,9 @@ function StoreSection() {
 
 function HomeNav({ admin }: { admin: boolean }) {
   const section = React.useContext(StoreSectionContext);
-  const current = section?.path || '/';
+  const current = section?.path === '/apps' ? '/' : section?.path || '/';
   const tabs = [
     ['/', 'Khám phá', IconCompass],
-    ['/apps', 'Ứng dụng của tôi', IconApps],
     ['/portal', 'Cá nhân', IconUser],
     ['/marketplace', 'Quản lý', IconSettings],
   ] as const;
@@ -159,21 +162,15 @@ function HomeNav({ admin }: { admin: boolean }) {
       href={path} aria-current={current === path ? 'page' : undefined} onClick={event => {
         if (event.button || event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
         event.preventDefault();
-        if (current !== path) navigate('/', { homeView: path === '/' ? undefined : path });
-      }}><Icon aria-hidden="true" />{path === '/apps' ? <><span className="home-long">{title}</span><span className="home-short">Của tôi</span></> : title}</a>)}
+        if (current !== path || section?.path === '/apps') navigate('/', { homeView: path === '/' ? undefined : path });
+      }}><Icon aria-hidden="true" />{title}</a>)}
   </nav>;
 }
 
 export function StoreSearch({ query, onChange }: { query: string; onChange: (value: string) => void }) {
   const section = React.useContext(StoreSectionContext);
   const [term, setTerm] = useState('');
-  if (section?.path === '/apps') return <label className="ovf-store-search">
-    <input type="search" aria-label="Tìm ứng dụng" placeholder="Tìm trong ứng dụng của bạn" value={section.query}
-      onChange={event => section.setQuery(event.target.value)}
-      onKeyDown={event => { if (event.key === 'Escape') section.setQuery(''); }} />
-    <IconSearch aria-hidden="true" />
-  </label>;
-  if (section) return <div className="ovf-section-search">
+  if (section && section.path !== '/apps') return <div className="ovf-section-search">
     <button type="button" className="wb-icon-btn" aria-label="Quay lại"
       onClick={() => history.state?.storeDialog ? history.back() : navigate('/', {replace:true})}><IconLeft /></button>
     <label className="ovf-store-search">
@@ -188,7 +185,7 @@ export function StoreSearch({ query, onChange }: { query: string; onChange: (val
     </label>
   </div>;
   return <label className="ovf-store-search">
-    <input type="search" aria-label="Tìm ứng dụng" placeholder="Tìm ứng dụng và tiện ích" value={query}
+    <input type="search" aria-label="Tìm ứng dụng" placeholder={section ? 'Tìm trong ứng dụng của bạn' : 'Tìm ứng dụng và tiện ích'} value={query}
       onChange={event => onChange(event.target.value)} onKeyDown={event => {
         if (event.key === 'Escape') onChange('');
       }} />
@@ -196,12 +193,15 @@ export function StoreSearch({ query, onChange }: { query: string; onChange: (val
   </label>;
 }
 
-export function Store({ query, actions, installed = [], adminToken, request, paused, portalOnly }: { portalOnly?: boolean; request?: (next: string) => void; paused?: boolean; query: string; actions?: Actions; installed?: AppManifest[]; adminToken?: string }) {
+export function Store({ query, setQuery, actions, installed = [], adminToken, request, paused, portalOnly }: { portalOnly?: boolean; request?: (next: string) => void; paused?: boolean; query: string; setQuery: (value: string) => void; actions?: Actions; installed?: AppManifest[]; adminToken?: string }) {
   const catalog = useResource<CatalogItem[]>('/api/marketplace/catalog');
   const [selected, setSelected] = useState<Product>();
   const feed = React.useRef<HTMLDivElement>(null);
   const { control, running: motion, reduced } = useMotion(true);
   const section = React.useContext(StoreSectionContext);
+  const mine = !!actions && section?.path === '/apps';
+  const [list, setList] = useState(false);
+  const directory = { query, setQuery, list, setList, inline: mine };
   const running = motion && !paused;
   const toTop = React.useCallback(() => {
     feed.current?.scrollTo({top: 0, behavior: running ? 'smooth' : 'instant'});
@@ -301,16 +301,20 @@ export function Store({ query, actions, installed = [], adminToken, request, pau
     if (isWorkspaceFrontendDisabled(id) && !(localErp && id === 'openviet_erp')) launches.delete(id);
   }
   const openSelected = selected && launches.get(selected.id);
-  return <>
-    {actions && section?.path !== '/website' && (!selected || section) && <HomeNav admin={!!adminToken} />}
-    <section className="ovf-store" hidden={!!section} data-animated={!reduced} data-motion={running && !selected} aria-label="Trang chủ Framework">
+  return <StoreDirectoryContext.Provider value={directory}>
+    {actions && section?.path !== '/website' && (!selected || (section && !mine)) && <HomeNav admin={!!adminToken} />}
+    <section className="ovf-store" hidden={!!section && !mine} data-animated={!reduced} data-motion={running && !selected} aria-label="Trang chủ Framework">
     <div ref={feed} className="ovf-store-feed" data-covered={!!selected} inert={!!selected}>
       <h1 className="ovf-store-heading" tabIndex={-1}>OpenViệt</h1>
       {!needle && <div className="ovf-store-content">
         <Highlights running={running && !selected} reduced={reduced} control={control} launches={launches} select={explore} />
       </div>}
-      <StoreEcosystem key={needle} apps={results} tools={matchingTools} launches={launches} select={select}
-        searching={!!needle} loading={catalog.loading} retry={catalog.error ? catalog.refresh : undefined} />
+      <StoreEcosystem search={needle} apps={results} tools={matchingTools} launches={launches} select={select}
+        viewControls={mine && <DirectoryTools query={query} onQuery={setQuery} list={list} onList={setList} hideSearch />}
+        loading={catalog.loading} retry={catalog.error ? catalog.refresh : undefined}
+        onMine={actions ? show => navigate('/', {homeView: show ? '/apps' : undefined}) : undefined}>
+        {mine && <StoreSection inline />}
+      </StoreEcosystem>
       {!needle && <StoreDiscovery launches={launches} releases={packages} running={running && !selected} onTop={toTop}
         explore={explore} />}
     </div>
@@ -318,7 +322,9 @@ export function Store({ query, actions, installed = [], adminToken, request, pau
       Icon={icons[selected.id] ?? IconApps} adminToken={adminToken} signedIn={!!actions}
       onBack={closeDetails} running={running} control={control}
       onLaunch={openSelected ? () => { setSelected(undefined); openSelected(); } : undefined} />}
-  </section><StoreSection /></>;
+  </section>
+  {!mine && <StoreSection />}
+  </StoreDirectoryContext.Provider>;
 }
 
 export function PublicStore({ brandName, signedIn, paused, needsOrganization, portalOnly }: { brandName: string; signedIn: boolean; paused?: boolean; needsOrganization?: boolean; portalOnly?: boolean }) {
@@ -353,6 +359,6 @@ export function PublicStore({ brandName, signedIn, paused, needsOrganization, po
       <button type="button" onClick={() => { if (section) navigate('/'); setQuery(''); document.querySelector<HTMLInputElement>('.ovf-store-search input')?.focus(); }}><IconApps />Ứng dụng</button>
       <button type="button" onClick={() => request('/apps')}><IconBook />Thư viện</button>
     </nav>
-    <main><Store query={query} request={request} paused={paused} portalOnly={portalOnly} /></main>
+    <main><Store query={query} setQuery={setQuery} request={request} paused={paused} portalOnly={portalOnly} /></main>
   </div>;
 }

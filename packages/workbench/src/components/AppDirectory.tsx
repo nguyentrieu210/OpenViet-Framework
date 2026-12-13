@@ -31,6 +31,7 @@ export function DirectoryTools({ query, onQuery, list, onList, onEnter, hideSear
 }
 
 type TileProps = {
+  children?: React.ReactNode;
   id: string;
   title: string;
   label?: string;
@@ -41,17 +42,19 @@ type TileProps = {
   onOpen: () => void;
 };
 
-export function AppTile({ id, title, label, icon, summary, detail, href, onOpen }: TileProps) {
-  return <a className="ov-tile" href={href} aria-label={label ?? title} data-app={id}
+export function AppTile({ children, id, title, label, icon, summary, detail, href, onOpen }: TileProps) {
+  return <a className={children ? 'eco-preview' : 'ov-tile'} href={href} aria-label={label ?? title} data-app={id}
     onClick={event => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       onOpen();
     }}>
-    <span aria-hidden="true">{icon}</span>
-    <strong>{title}</strong>
-    <p>{summary}</p>
-    {detail && <small>{detail}</small>}
-    <IconArrowRight aria-hidden="true" />
+    {children ?? <>
+      <span aria-hidden="true">{icon}</span>
+      <strong>{title}</strong>
+      <p>{summary}</p>
+      {detail && <small>{detail}</small>}
+      <IconArrowRight aria-hidden="true" />
+    </>}
   </a>;
 }

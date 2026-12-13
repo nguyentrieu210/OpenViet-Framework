@@ -11,7 +11,6 @@
 .ovf-home-nav a:hover { background: var(--surface-card); color: var(--text-primary); }
 .ovf-home-nav a[aria-current] { background: #0067c0; color: white; box-shadow: 0 2px 5px #0067c024; }
 [data-theme=dark] .ovf-home-nav a[aria-current] { background: #95d1ff; color: #082746; }
-.ovf-home-nav .home-short { display: none; }
 .ovf-home-nav svg { font-size: 17px; }
 .ovf-home-nav ~ :is(.ovf-store, .ovf-section) { height: calc(100% - 54px); }
 .ovf-home-nav ~ .ovf-store { background: var(--surface-page); color: var(--text-primary); }
@@ -50,8 +49,6 @@
 @media(max-width: 570px) {
   .ovf-home-nav { justify-content: space-evenly; padding-inline: 5px; gap: 0; height: 46px; }
   .ovf-home-nav a { padding: 0 9px; height: 31px; font-size: clamp(11px,3.3vw,13px); }
-  .ovf-home-nav .home-short { display: inline; }
-  .ovf-home-nav .home-long { display: none; }
   .ovf-home-nav a svg { display: none; }
   .ovf-home-nav ~ :is(.ovf-store, .ovf-section) { height: calc(100% - 46px); }
 }
