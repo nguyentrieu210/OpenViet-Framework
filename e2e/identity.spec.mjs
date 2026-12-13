@@ -1370,6 +1370,10 @@ test("public store fits the viewport, searches the catalog and protects workspac
   }
   await store.getByRole("button",{name:/^Tiện ích \d+$/}).click();
   await expect(store.getByRole("button",{name:"Chi tiết OpenViệt Cloud"})).toBeVisible();
+  await search.fill("Website & Portal");
+  await expect(store.getByRole("button",{name:"Chi tiết Website & Portal"})).toBeVisible();
+  await search.clear();
+  await expect(store.getByRole("button",{name:/^Tất cả \d+$/})).toHaveAttribute("aria-pressed","true");
   await page.getByRole("searchbox",{name:"Tìm ứng dụng"}).fill("bản đồ");
   await store.getByRole("button",{name:"Chi tiết OpenViệt GIS",exact:true}).click();
   await expect(page.locator(".ovf-survey-line")).toBeVisible();

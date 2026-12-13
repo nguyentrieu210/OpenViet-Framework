@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { IconApps, IconInfoCircle, IconList, IconRight } from '@arco-design/web-react/icon';
 import { DiscoveryIcon } from './DiscoveryIcon';
 import { productById } from './StoreProducts';
@@ -34,8 +34,8 @@ export function StoreCardBody({ item, action }: { item: Listing; action: string 
 
 export function StoreEcosystem({ apps, tools, launches, select, search, viewControls, loading, retry, onMine, children }: Props) {
   const mine = !!children;
-  const [filter, setFilter] = useState({ search, index: 0 });
-  const group = filter.search === search ? filter.index : 0;
+  const [group, setGroup] = useState(0);
+  useLayoutEffect(() => setGroup(0), [search]);
   const groups = [
     { title: 'Tất cả', items: [...apps, ...tools] },
     { title: 'Ứng dụng', items: apps },
@@ -51,7 +51,7 @@ export function StoreEcosystem({ apps, tools, launches, select, search, viewCont
         {groups.map(({title, items}, index) => <button type="button" key={title} aria-pressed={!mine && index === active}
           disabled={index !== 0 && !items.length}
           onClick={() => {
-            setFilter({ search, index });
+            setGroup(index);
             if (mine) onMine?.(false);
           }}>{title} <span>{items.length}</span></button>)}
         {onMine && <button type="button" className="eco-mine" aria-label="Ứng dụng của tôi" aria-pressed={mine}
