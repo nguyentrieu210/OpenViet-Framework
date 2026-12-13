@@ -1,12 +1,14 @@
 # Framework capability map and Frappe comparison
 
+See the [paired REST measurements and acceptance limits](nghiem-thu-5-nhom-v16.md) for the local v16.10.0 comparison and the [procurement example](../examples/procurement/README.md).
+
 This map describes OpenViet's implemented application-platform scope as of the December 2026 upgrade. It compares feature contracts, not product maturity, ecosystem size or a percentage of Frappe compatibility. A feature listed as implemented still requires the release gates for the exact deployed revision.
 
 Frappe reference sources: [Framework concepts](https://docs.frappe.io/framework/user/en/basics), [Desk and its views](https://docs.frappe.io/framework/user/en/desk), [Portal pages](https://docs.frappe.io/framework/user/en/portal-pages), [Web Forms](https://docs.frappe.io/framework/user/en/web-form), [Print Format Editor, v16+](https://docs.frappe.io/framework/user/en/printing/print-format-editor), and [Frappe applications](https://docs.frappe.io/framework/user/en/basics/apps). The references define the comparison categories; OpenViet behavior below is grounded in its own source and contracts.
 
 | Capability / reference concept | Implemented OpenViet behavior | Scope and compatibility boundary |
 | --- | --- | --- |
-| Metadata-defined documents and forms | Native typed DocTypes, generated list/form/child-grid, unique/naming rules, exact decimals, Link lookup/open and versioned custom metadata. [Core](../crates/framework/src/lib.rs), [Workbench](workbench-experience.md). | Twenty native field kinds. No claim of every Frappe field, property or server controller. |
+| Metadata-defined documents and forms | Native typed DocTypes, generated list/form/child-grid, unique/naming rules, exact decimals, child sums and sum-products, per-row reject rules, Link lookup/open and versioned custom metadata. [Core](../crates/framework/src/lib.rs), [Workbench](workbench-experience.md). | Twenty native field kinds. No claim of every Frappe field, property or server controller. |
 | Desk / Workspace | One Dockview Workbench, Business and Studio entry, shared registries, saved layouts, command palette and server search. [Workbench](workbench-experience.md). | Framework UI is reusable; GIS map tools and domain workspaces remain app-owned. Responsive web and a desktop shell do not imply native mobile/offline capability. |
 | List / report / grid | Typed server filters, sorting, paging, exact-record navigation, child editing, saved browser views and persisted report definitions. [Data contracts](data-experience.md). | Named list preferences are local per tenant/user/browser. Query/report response pages are bounded; background export handles larger results. |
 | Calendar | Published metadata date fields, date-versus-instant/timezone handling, multi-page fetch, overlap and unscheduled records. [Views](cms-views-server-pdf.md). | Explicit 2,000-record visual cap. No silent partial calendar. |

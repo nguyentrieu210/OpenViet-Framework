@@ -1,6 +1,6 @@
 # OpenViet-Framework
 
-[Frontend OpenViet và ERP](docs/frontend.md) · [Workbench](specs/006-universal-workbench/spec.md) · [Nghiệm thu metadata](docs/nghiem-thu-metadata.md) · [Nghiệm thu bổ sung v16](docs/nghiem-thu-metadata-v16.md) · [Nhập DocPerm v16](docs/nghiem-thu-docperm-v16.md) · [Kiểm chứng mở rộng v16](docs/nghiem-thu-mo-rong-v16.md) · [App mẫu Kho dụng cụ](examples/toolroom/README.md)
+[Frontend OpenViet và ERP](docs/frontend.md) · [Workbench](specs/006-universal-workbench/spec.md) · [Nghiệm thu metadata](docs/nghiem-thu-metadata.md) · [Nghiệm thu bổ sung v16](docs/nghiem-thu-metadata-v16.md) · [Nhập DocPerm v16](docs/nghiem-thu-docperm-v16.md) · [Kiểm chứng mở rộng v16](docs/nghiem-thu-mo-rong-v16.md) · [Nghiệm thu 5 nhóm và đối chứng v16.10.0](docs/nghiem-thu-5-nhom-v16.md) · [Mua hàng](examples/procurement/README.md) · [App mẫu Kho dụng cụ](examples/toolroom/README.md)
 
 A domain-neutral, metadata-driven application framework in Rust and React, inspired by Frappe Framework.
 

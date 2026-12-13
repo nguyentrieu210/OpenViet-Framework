@@ -127,7 +127,7 @@ ovf-cli app plan ./next --from ./current
 ovf-cli app build ./next --modules-dir ./release/modules
 ```
 
-Chỉ chạy bước build sau khi đọc kết quả plan và giải quyết mọi mục blockers. Cả hai đầu vào có thể là thư mục nguồn hoặc module đã build. Thêm --modules-dir nếu cần phụ thuộc. Khi thay đổi không thuộc diện tự động, plan trả mã lỗi và write_floor_delta bằng null. Đổi thứ tự trường, đổi quyền cú pháp trường, thay đổi bảng con hoặc thêm liên kết đều cần xem lại. Lệnh này chỉ so sánh manifest. Không tự chuyển dữ liệu hoặc ghi cài đặt.
+Chỉ chạy bước build sau khi đọc kết quả plan và giải quyết mọi mục blockers. Cả hai đầu vào có thể là thư mục nguồn hoặc module đã build. Thêm --modules-dir nếu cần phụ thuộc. Khi thay đổi không thuộc diện tự động, plan trả mã lỗi và write_floor_delta bằng null. Đổi thứ tự trường, đổi thuộc tính trường, thay đổi bảng con hoặc thêm liên kết đều cần xem lại. Lệnh này chỉ so sánh manifest. Không tự chuyển dữ liệu hoặc ghi cài đặt.
 
 Đối với bản nâng tương thích, kiểm tra dữ liệu và quyền, chuẩn bị bản sao lưu, chạy máy chủ mới và kiểm tra /api/ready. Kết hợp write_floor_delta với giới hạn hiện tại và giữ các thiết lập khác khi cài bản mới. Tránh cho máy cũ nhận yêu cầu ghi. Chạy chuyển bản nháp và kiểm tra lại theo [quy trình nâng cấp](nghiem-thu-mo-rong-v16.md). Bản ghi đã duyệt giữ nguyên phiên bản.
 
