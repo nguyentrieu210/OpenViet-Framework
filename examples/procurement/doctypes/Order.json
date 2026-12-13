@@ -1,0 +1,155 @@
+{
+  "name": "Order",
+  "label": "Đơn mua",
+  "version": 1,
+  "fields": [
+    {
+      "name": "supplier",
+      "label": "Nhà cung cấp",
+      "field_type": "link",
+      "required": true,
+      "in_list_view": true,
+      "target_doctype": "Supplier",
+      "unique": false
+    },
+    {
+      "name": "lines",
+      "label": "Vật tư",
+      "field_type": "table",
+      "required": true,
+      "in_list_view": false,
+      "child_doctype": "Line"
+    },
+    {
+      "name": "total",
+      "label": "Tổng tiền",
+      "field_type": "decimal",
+      "required": false,
+      "in_list_view": true,
+      "read_only": true,
+      "scale": 2
+    },
+    {
+      "name": "units",
+      "label": "Tổng số lượng",
+      "field_type": "decimal",
+      "required": false,
+      "in_list_view": true,
+      "read_only": true
+    }
+  ],
+  "naming_series": "PO-.####",
+  "is_submittable": true,
+  "workflow": {
+    "version": 1,
+    "states": [
+      {
+        "name": "draft",
+        "label": "Nháp",
+        "doc_status": "draft",
+        "is_initial": true
+      },
+      {
+        "name": "review",
+        "label": "Chờ duyệt",
+        "doc_status": "draft"
+      },
+      {
+        "name": "approved",
+        "label": "Đã duyệt",
+        "doc_status": "submitted"
+      },
+      {
+        "name": "cancelled",
+        "label": "Đã hủy",
+        "doc_status": "cancelled",
+        "is_terminal": true
+      }
+    ],
+    "transitions": [
+      {
+        "action": "send",
+        "label": "Gửi",
+        "from_state": "draft",
+        "to_state": "review",
+        "allowed_roles": [
+          "editor"
+        ],
+        "forbid_creator": false,
+        "require_comment": false,
+        "after_actions": [
+          "notify_creator"
+        ]
+      },
+      {
+        "action": "reject",
+        "label": "Trả lại",
+        "from_state": "review",
+        "to_state": "draft",
+        "allowed_roles": [
+          "approver"
+        ],
+        "forbid_creator": true,
+        "require_comment": true,
+        "after_actions": [
+          "notify_creator"
+        ]
+      },
+      {
+        "action": "approve",
+        "label": "Duyệt",
+        "from_state": "review",
+        "to_state": "approved",
+        "allowed_roles": [
+          "approver"
+        ],
+        "forbid_creator": true,
+        "require_comment": true,
+        "after_actions": [
+          "notify_creator"
+        ]
+      },
+      {
+        "action": "cancel",
+        "label": "Hủy",
+        "from_state": "approved",
+        "to_state": "cancelled",
+        "allowed_roles": [
+          "approver"
+        ],
+        "forbid_creator": true,
+        "require_comment": true,
+        "after_actions": [
+          "notify_creator"
+        ]
+      }
+    ]
+  },
+  "business_rules": [
+    {
+      "action": "reject",
+      "when": [
+        {
+          "field": "total",
+          "op": "lte",
+          "value": "0"
+        }
+      ],
+      "value": "Tổng tiền phải dương"
+    }
+  ],
+  "formulas": [
+    {
+      "target": "total",
+      "left": "lines",
+      "operator": "sum_product",
+      "right": "qty,price"
+    },
+    {
+      "target": "units",
+      "left": "lines",
+      "operator": "sum",
+      "right": "qty"
+    }
+  ]
+}
