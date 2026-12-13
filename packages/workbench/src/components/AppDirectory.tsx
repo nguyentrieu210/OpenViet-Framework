@@ -7,12 +7,13 @@ type ToolsProps = {
   onQuery: (query: string) => void;
   list: boolean;
   onList: (list: boolean) => void;
+  hideSearch?: boolean;
   onEnter?: () => void;
 };
 
-export function DirectoryTools({ query, onQuery, list, onList, onEnter }: ToolsProps) {
+export function DirectoryTools({ query, onQuery, list, onList, onEnter, hideSearch }: ToolsProps) {
   return <div className="ov-tools">
-    <label>
+    {!hideSearch && <label>
       <IconSearch aria-hidden="true" />
       <input type="search" aria-label="Tìm ứng dụng" placeholder="Tìm ứng dụng…" value={query}
         onChange={event => onQuery(event.target.value)}
@@ -21,7 +22,7 @@ export function DirectoryTools({ query, onQuery, list, onList, onEnter }: ToolsP
           if (event.key === 'Escape' && query) { event.preventDefault(); event.stopPropagation(); onQuery(''); }
           if (event.key === 'Enter') onEnter?.();
         }} />
-    </label>
+    </label>}
     <div role="group" aria-label="Cách hiển thị ứng dụng">
       <button type="button" title="Dạng lưới" aria-label="Dạng lưới" aria-pressed={!list} onClick={() => onList(false)}><IconApps /></button>
       <button type="button" title="Dạng danh sách" aria-label="Dạng danh sách" aria-pressed={list} onClick={() => onList(true)}><IconList /></button>

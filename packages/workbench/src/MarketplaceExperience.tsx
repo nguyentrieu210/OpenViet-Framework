@@ -158,15 +158,19 @@ export function MarketplaceExperience() {
     }
   }
   const signedIds = new Set(catalog.data?.map(app => app.app_id));
-  return <div className="ovf-entry-dashboard"><header className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">OPENVIET MARKETPLACE</p><h1>Kho ứng dụng</h1><p>Xem nhà phát hành, phiên bản và quyền trước khi cài cho doanh nghiệp.</p></div><div className="ovf-site-actions"><a href="/" onClick={followStoreLink}>Danh mục công khai</a><button onClick={refresh}>Kiểm tra trạng thái</button><a href="/website" onClick={followStoreLink}>Liên kết ứng dụng khác</a></div></header>
+  const additional = catalog.data?.filter(app => !isServiceApp(app.app_id)) ?? [];
+  const integrated = native.data?.filter(app => !signedIds.has(app.app_id)) ?? [];
+  return <div className="ovf-entry-dashboard"><header className="ovf-entry-page-heading">
+    <h1>Kho ứng dụng</h1>
+    <div className="ovf-site-actions"><button onClick={refresh}>Kiểm tra trạng thái</button></div>
+  </header>
     {(error || catalog.error || status.error || native.error) && <p role="alert" className="ovf-site-error">{error || catalog.error || status.error || native.error}</p>}{notice && <p role="status" className="ovf-site-success">{notice}</p>}
     <ServiceApps key={identity.principal?.tenant_id} token={identity.token} admin catalog={catalog.data || []} installed={status.data?.installed.map(a=>a.app_id)} refresh={refresh} />
-    <h2>Gói phân phối có chữ ký</h2><CatalogCards items={(catalog.data || []).filter(app => !isServiceApp(app.app_id))} status={status.data || undefined} appAvailability={native.data || undefined} busy={busy}
+    {additional.length > 0 && <><h2>Gói phân phối có chữ ký</h2><CatalogCards items={additional} status={status.data || undefined} appAvailability={native.data || undefined} busy={busy}
       preview={preview} onPreview={(app, accepted) => void previewInstall(app, accepted)}
       onInstall={(app, accepted) => void perform(app.app_id, () => request("/api/marketplace/install", identity.token, marketplaceRequest(app, accepted)), "Đã cài phiên bản được xác minh. Mở lại Workbench để tải danh mục loại dữ liệu.")}
       onDisable={app => void perform(app, () => request("/api/admin/apps/" + encodeURIComponent(app), identity.token, { method: "DELETE" }), "Đã tắt ứng dụng. Dữ liệu được giữ nguyên.")}
-      onCheckout={app => void hosted(app, false)} onPortal={app => void hosted(app, true)} />
-    {!catalog.loading && !catalog.data?.some(a=>!isServiceApp(a.app_id)) && <p>Chưa có gói bổ sung.</p>}
-    <h2>Ứng dụng tích hợp trên máy chủ</h2><div className="ovf-entry-app-grid">{native.data?.filter(app => !signedIds.has(app.app_id)).map(app => <article className="ovf-entry-app-card" key={app.app_id}><h3>{app.name}</h3><p>Phiên bản khả dụng: {app.available_version}</p><p>{app.installed_version ? "Đã cài " + app.installed_version : "Được máy chủ cung cấp"} · {app.enabled ? "Đang bật" : "Đã tắt"}</p><div className="ovf-site-actions"><button disabled={Boolean(busy)} onClick={() => void perform(app.app_id, () => request("/api/admin/apps", identity.token, { method: "POST", body: JSON.stringify({ app_id: app.app_id, enabled: true, settings: {} }) }), "Đã bật ứng dụng tích hợp.")}>Bật / cập nhật</button>{app.installed_version && app.enabled && <button disabled={Boolean(busy)} onClick={() => void perform(app.app_id, () => request("/api/admin/apps/" + encodeURIComponent(app.app_id), identity.token, { method: "DELETE" }), "Đã tắt ứng dụng; dữ liệu được giữ.")}>Tắt</button>}</div></article>)}</div>
+      onCheckout={app => void hosted(app, false)} onPortal={app => void hosted(app, true)} /></>}
+    {integrated.length > 0 && <><h2>Ứng dụng tích hợp trên máy chủ</h2><div className="ovf-entry-app-grid">{integrated.map(app => <article className="ovf-entry-app-card" key={app.app_id}><h3>{app.name}</h3><p>Phiên bản khả dụng: {app.available_version}</p><p>{app.installed_version ? "Đã cài " + app.installed_version : "Được máy chủ cung cấp"} · {app.enabled ? "Đang bật" : "Đã tắt"}</p><div className="ovf-site-actions"><button disabled={Boolean(busy)} onClick={() => void perform(app.app_id, () => request("/api/admin/apps", identity.token, { method: "POST", body: JSON.stringify({ app_id: app.app_id, enabled: true, settings: {} }) }), "Đã bật ứng dụng tích hợp.")}>Bật / cập nhật</button>{app.installed_version && app.enabled && <button disabled={Boolean(busy)} onClick={() => void perform(app.app_id, () => request("/api/admin/apps/" + encodeURIComponent(app.app_id), identity.token, { method: "DELETE" }), "Đã tắt ứng dụng; dữ liệu được giữ.")}>Tắt</button>}</div></article>)}</div></>}
   </div>;
 }

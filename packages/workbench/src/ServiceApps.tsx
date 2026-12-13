@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { IconApps, IconBook, IconCodeSandbox, IconCompass, IconStorage, IconTool } from '@arco-design/web-react/icon';
 import { navigate } from './identity/navigation';
 import { request, useResource } from "./websiteContent";
 
@@ -8,6 +9,10 @@ const disabledWorkspaces = typeof document !== 'undefined' &&
   !!document.querySelector('meta[name="openviet-workspaces"][content="disabled"]');
 export const isWorkspaceFrontendDisabled = (id: string) => disabledWorkspaces && isWorkspaceService(id);
 export const gisServerId = "openviet_gis_server";
+const serviceIcons: Record<string, typeof IconApps> = {
+  openviet_erp: IconBook, openviet_gis: IconCompass, openviet_cad: IconTool, openviet_3d: IconCodeSandbox,
+  [gisServerId]: IconStorage,
+};
 export const serviceApps = [
   { id: "openviet_erp", title: "OpenViet ERP", description: "Kế toán, nhân sự và duyệt chi", badge: "ERP" },
   { id: "openviet_gis", title: "OpenViet GIS", description: "Bản đồ, dự án và khảo sát", badge: "GIS" },
@@ -138,18 +143,18 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh, s
   return <section className="ovf-entry-app-section" aria-label="Ứng dụng OpenViet">
     <div className="ovf-entry-section-heading"><h2>Ứng dụng OpenViet</h2>
       {admin && <button onClick={() => setRevision(n => n + 1)}>Kiểm tra dịch vụ</button>}</div>
-    {admin && <p>Cài cho tổ chức hiện tại. Bật hoặc tắt từng ứng dụng độc lập. CAD và 3D mở tệp cục bộ trong trình duyệt.</p>}
     {(error || offline) && <p role="alert" className="ovf-site-error">{error || "Không đọc được trạng thái dịch vụ."}</p>}
-    <div className="ovf-entry-app-grid">{visible.map((app,index) => {
+    <div className="ovf-entry-app-grid">{visible.map(app => {
+      const Icon = serviceIcons[app.id] || IconApps;
       const release = catalog?.find(r => r.app_id === app.id);
       const row = rows.find(r => r.app_id === app.id);
       const origin = row && serviceOrigin(row);
       const available = release && row && row.digest === release.digest && release.capabilities.join() === "metadata";
       return <article className="ovf-entry-app-card" key={app.id} data-ovf-service={app.id}>
-        <span className={"ovf-entry-app-icon tone-" + index}>{app.badge}</span>
+        <span className="ovf-entry-app-icon" data-product={app.id} aria-hidden="true"><Icon /></span>
         <h3>{app.title}</h3><p>{app.description}</p>
         <p role="status">{row ? (!row.enabled && row.status === "stopped" && !installed?.includes(app.id) ? "Chưa cài" : phases[row.status]) :
-          "Chưa có cấu hình dịch vụ cho tổ chức này."}</p>
+          "Chưa cấu hình"}</p>
         {admin && release && <details><summary>Gói đã ký · v{release.version}</summary>
           <p>Cho phép đăng ký ứng dụng và khởi động dịch vụ đã duyệt trên máy chủ.</p>
           <p className="ovf-package-digest">SHA-256: {release.digest}</p></details>}

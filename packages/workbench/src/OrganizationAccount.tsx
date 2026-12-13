@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { IconHome, IconPlus, IconSafe, IconUserGroup } from '@arco-design/web-react/icon';
+import { IconCode, IconHome, IconPlus, IconSafe, IconUserGroup } from '@arco-design/web-react/icon';
 import { useIdentity } from './identity/IdentityContext';
-import { openStoreTool, safeIdentityUrl } from './identity/navigation';
+import { navigate, openStoreTool, safeIdentityUrl } from './identity/navigation';
 import { principalHasRole } from './roles';
 import { OrganizationDialog, OrganizationSwitcher, ProfileLine, useOrganizations } from './OrganizationExperience';
 import { OrganizationDirectory, roleLabels, type DirectoryView } from './OrganizationDirectory';
@@ -51,6 +51,7 @@ export function OrganizationAccount({children}: { children: React.ReactNode }) {
       </section>}
       {children}
       <div className="org-footer">
+        {admin && <button type="button" onClick={() => navigate('/studio', {replace:true})}><IconCode /> Developer Studio</button>}
         {provider && <a href={provider} target="_blank" rel="noreferrer">Quản lý tài khoản</a>}
         {inline ? <button onClick={() => openStoreTool('/forgot-password?next=%2Faccount')}>Đặt lại mật khẩu</button>
           : recovery && <a href={recovery} target="_blank" rel="noreferrer">Đặt lại mật khẩu</a>}

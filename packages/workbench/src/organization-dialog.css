@@ -86,28 +86,8 @@
 @media(max-width:1120px) {
   .ovf-public-store > header .ovf-store-organization span { display:none; }
 }
-.ovf-store-dialog.ovf-library { width: 900px; }
-.ovf-library .ovf-launcher {
-  margin: 0; --surface-card: var(--paper); --text-muted: var(--muted); --text-primary: var(--ink);
-  --border-control: var(--edge); --border-subtle: var(--edge); --brand-accent: var(--accent); --surface-selected: var(--soft);
-}
-.ovf-library .ovf-entry-page-heading { margin: 0 0 14px; gap: 12px; }
-.ovf-library .org-content .ov-tile { border: 1px solid var(--edge); padding: 15px; color: var(--ink); background: var(--soft); }
-.ovf-library .org-content .ov-tile:hover { border-color: var(--accent); }
-.ovf-library .org-content .ovf-entry-shortcuts a { padding: 8px; }
-.ovf-library .ovf-entry-shortcuts { gap: 6px; padding-top: 14px; margin-top: 16px; }
-.ovf-library .org-content .ovf-entry-button { display: inline-flex; }
-.ovf-library .org-content .ov-tools label input[type=search] { border: 0; background: transparent; }
-.ovf-library .org-content .ovf-entry-shortcuts a:hover { background: var(--soft); }
-.ovf-library .ovf-entry-section-heading { flex-wrap: wrap; gap: 10px; }
-.ovf-library .ovf-entry-empty { background: var(--soft); border-color: var(--edge); }
-@media(max-width:600px) {
-  .ovf-library .ovf-entry-shortcuts { grid-template-columns: minmax(0,1fr); }
-  .ovf-library .ovf-entry-page-heading > .ovf-entry-button { width: 100%; max-width: none; }
-}
-
-/* Management tools stay inside the same light/dark Store dialog. */
-.ovf-store-dialog.ovf-home-tool:not(.ovf-library) { width: 1040px; }
+/* Shared surfaces and controls for inline home views and status dialogs. */
+.ovf-store-dialog.ovf-home-tool { width: 1040px; }
 .ovf-home-tool .ovf-tool-content { padding: 28px 32px; overflow-wrap: anywhere; }
 .ovf-home-tool .ovf-entry .ovf-dialog-brand { width: fit-content; padding: 0; font: 650 17px/24px var(--ov-font); color: var(--ink); text-decoration: none; }
 .ovf-home-tool .ovf-entry .ovf-dialog-brand:focus:not(:focus-visible) { outline: none; }

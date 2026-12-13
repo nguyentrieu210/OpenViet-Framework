@@ -193,10 +193,6 @@ export function WorkbenchNavigation({
   const section = React.useContext(StoreSectionContext);
   const inApp = commands.list().some(command => command.id === 'nav:framework');
   const utilities = commands.list().some(command => command.id === 'nav:assistant') && <div className="wh-utilities" role="group" aria-label="Tiện ích">
-    {enabled && <button type="button" aria-label="Thư viện ứng dụng" title="Thư viện ứng dụng"
-      aria-pressed={section?.path === '/apps'} onClick={() => { onCloseMobile(); commands.execute('application:apps'); }}>
-      <IconBook /><span>Thư viện</span>
-    </button>}
     {enabled && <button type="button" aria-label="Mở Việc của tôi" title="Việc của tôi"
       aria-pressed={!storefront && activePanelId === 'overview'} onClick={() => { onCloseMobile(); commands.execute('nav:work'); }}>
       <IconList /><span>Công việc</span>
@@ -264,14 +260,14 @@ export function WorkbenchNavigation({
                 <Glyph /><span>{gis ? 'GIS' : erp ? 'ERP' : short || item.title.replace(/^OpenViet */i,'')}</span>
               </button>;
             })}
-            {services.filter(row => row.enabled && !serviceOrigin(row)).map(row => {
+            {!storefront && services.filter(row => row.enabled && !serviceOrigin(row)).map(row => {
               const item = serviceApps.find(app => app.id === row.app_id);
               return item && <button key={row.app_id} type="button" disabled title={item.title + ' · Chưa sẵn sàng'}>
                 <IconApps /><span>{item.badge}</span>
               </button>;
             })}
           </div>}
-        {canUseStudio && (
+        {canUseStudio && !storefront && (
           <button type="button" className={'wb-rail-btn' + (mode === 'studio' ? ' is-active' : '')}
             title="Developer Studio" aria-label="Developer Studio" aria-pressed={mode === 'studio'}
             onClick={() => openMode('studio')}><IconCode aria-hidden="true" /><span>Studio</span></button>
@@ -295,7 +291,7 @@ export function WorkbenchNavigation({
           <button type="button" className="wb-mobile-close wb-icon-btn" aria-label="Đóng điều hướng" onClick={onCloseMobile}><IconClose /></button>
         </div>
         {mobileNavOpen && utilities}
-        {canUseStudio && (
+        {canUseStudio && !storefront && (
           <div className="wb-mobile-modes" role="group" aria-label="Chế độ làm việc">
             <button type="button" aria-pressed={mode === 'business'} onClick={() => openMode('business')}>Nghiệp vụ</button>
             <button type="button" aria-pressed={mode === 'studio'} onClick={() => openMode('studio')}>Studio</button>
@@ -318,7 +314,7 @@ export function WorkbenchNavigation({
                 ['home', 'Trang chủ', IconHome],
                 ['work', 'Việc của tôi', IconList],
               ] as const).map(([id, label, Icon]) => {
-                const selected = (id === 'home' || activePanelId === 'overview') && (layout === id || (id === 'work' && layout === 'multi'));
+                const selected = !section && (id === 'home' || activePanelId === 'overview') && (layout === id || (id === 'work' && layout === 'multi'));
                 return <button key={id} type="button" className={'nav-btn' + (selected ? ' is-active' : '')}
                   aria-current={selected ? 'page' : undefined} onClick={() => { commands.execute('nav:' + id); onCloseMobile(); }}>
                   <Icon /> {label}

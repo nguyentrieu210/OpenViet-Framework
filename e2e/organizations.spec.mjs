@@ -102,9 +102,12 @@ test('pending identity creates its own organization with retry-stable idempotenc
   expect(saved.metadata.sourceToken).toBe(state.source);
 });
 
-test('launcher switches only an available organization and account shows the new tenant', async ({ page }) => {
+test('account menu switches only an available organization and account shows the new tenant', async ({ page }) => {
   const state = await fixture(page);
   await page.goto('/apps');
+  await expect(page.locator('.ovf-my-apps')).toBeVisible();
+  await expect(page.locator('.ovf-org-selector')).toHaveCount(0);
+  await page.locator('.wh-org').click();
   const selector = page.getByLabel('Không gian tổ chức', { exact: true });
   await expect(selector).toHaveValue(TENANT_A);
   await expect(selector.locator('option[value="' + TENANT_C + '"]')).toBeDisabled();
@@ -175,7 +178,7 @@ test('revocation of an open organization session drops the tenant principal befo
   const state = await fixture(page, { initialSession: true });
   await page.goto('/apps');
   await expect(page.getByRole('region',{name:'Ứng dụng của bạn'})).toBeVisible();
-  await expect(page.locator('.ovf-org-selector-heading strong')).toHaveText('Tổ chức Alpha');
+  await expect(page.locator('.wh-org')).toHaveText('Tổ chức Alpha');
   state.currentSessionRevoked = true;
   state.organizations[0].status = 'revoked';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -333,13 +336,20 @@ test('Store keeps the same home and search while library, marketplace, website a
   const section = page.locator('#workbench-main .ovf-section');
   await expect(dialog).toHaveCount(0);
   await expect(section.getByRole('heading',{name:'Ứng dụng của bạn'})).toBeVisible();
-  await section.getByRole('link',{name:/Quản lý ứng dụng/}).click();
+  const nav = page.getByRole('navigation', {name:'Trang chủ OpenViệt'});
+  await expect(page).toHaveURL(new URL('/',page.url()).href);
+  await expect(page.getByRole('button',{name:'Developer Studio'})).toHaveCount(0);
+  await expect(page.getByRole('searchbox')).toHaveCount(1);
+  await expect(nav.getByRole('link', { name:'Ứng dụng của tôi' })).toHaveAttribute('aria-current','page');
+  await nav.getByRole('link',{name:'Quản lý'}).click();
   await expect(section.getByRole('heading',{name:'Kho ứng dụng'})).toBeVisible();
-  await section.getByRole('link',{name:'Liên kết ứng dụng khác'}).click();
+  await expect(page).toHaveURL(new URL('/',page.url()).href);
+  await nav.getByRole('link',{name:'Website & Portal'}).click();
   await expect(section.getByRole('heading',{name:'Website & Portal'})).toBeVisible();
   await section.getByRole('link',{name:'Về ứng dụng'}).click();
-  await section.getByRole('link',{name:/Cổng cá nhân/}).click();
+  await nav.getByRole('link',{name:'Cá nhân'}).click();
   await expect(section.getByRole('heading',{name:'Cổng cá nhân'})).toBeVisible();
+  await expect(page).toHaveURL(new URL('/',page.url()).href);
   await expect(dialog).toHaveCount(0);
   await page.getByRole('button', {name: 'Mở trang chủ', exact: true}).click();
   await expect(page).toHaveURL(new URL('/',page.url()).href);
@@ -483,4 +493,24 @@ test('Store website editor keeps its draft through account, preview, and respons
   await page.getByRole('button', { name: 'Lưu bản nháp', exact:true }).click();
   await expect(page.locator('.ovf-site-success')).toContainText('Đã lưu bản nháp');
   expect(saved[0].payload.title).toBe('Trang thử');
+});
+
+test('Store aliases use the home view, preserve Back and reload, and respect the current role', async ({ page }) => {
+  const state = await fixture(page);
+  state.organizations[0].roles = ['viewer'];
+  await page.goto('/apps');
+  const tabs = page.getByRole('navigation', { name: 'Trang chủ OpenViệt' });
+  await expect(tabs.getByRole('link', { name: 'Ứng dụng của tôi' })).toHaveAttribute('aria-current', 'page');
+  await expect(page).toHaveURL(new URL('/', page.url()).href);
+  await expect(tabs.getByRole('link', {name: /Quản lý|Website/})).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Ứng dụng của bạn' })).toBeVisible();
+  await tabs.getByRole('link', {name:'Cá nhân'}).click();
+  await expect(page.getByRole('heading', {name:'Cổng cá nhân'})).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Ứng dụng của bạn' })).toBeVisible();
+  await tabs.getByRole('link', {name:'Khám phá'}).click();
+  await expect(page.getByRole('region', {name:'Trang chủ Framework'})).toBeVisible();
+  await expect(page).toHaveURL(new URL('/', page.url()).href);
+  expect(state.requests.some(r => r.path.startsWith('/api/admin/') || r.path === '/api/marketplace/status')).toBe(false);
 });

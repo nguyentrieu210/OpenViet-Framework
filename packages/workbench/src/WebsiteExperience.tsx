@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState, useId } from 'react';
 import { useIdentity } from './identity/IdentityContext';
+import { normalizeSearchText } from './registries';
 import { followStoreLink } from './identity/navigation';
 import type { FieldMetadata, RegisteredDocType, DocumentRecord } from './types';
 import { conditionsMatch, fieldInputValue } from './fieldValues';
@@ -269,9 +270,11 @@ export function WebsiteBuilder() {
   </div>;
 }
 
-export function ExternalApps() {
+export function ExternalApps({query = ''}: {query?: string}) {
   const identity = useIdentity(); const resource = useResource<PublicContent[]>('/api/member-content/external_app', identity.token);
-  return <section className="ovf-entry-app-section"><h2>Ứng dụng kết nối</h2><Feedback error={resource.error} loading={resource.loading} />{resource.data?.length ? <div className="ovf-entry-app-grid">{resource.data.map((app) => <a key={app.key} href={contentUrl(app.payload.url)} target="_blank" className="ovf-entry-app-card" rel="noopener noreferrer"><h3>{app.payload.title}</h3><p>{app.payload.description}</p><span>Mở ứng dụng ↗</span></a>)}</div> : !resource.loading && <p>Chưa có ứng dụng bên ngoài được cấp cho tài khoản này.</p>}</section>;
+  const items = resource.data?.filter(app => normalizeSearchText(app.payload.title + ' ' + (app.payload.description || '')).includes(query));
+  if (!items?.length && !resource.error) return null;
+  return <section className="ovf-entry-app-section"><h2>Ứng dụng kết nối</h2><Feedback error={resource.error} loading={resource.loading} />{items?.length ? <div className="ovf-entry-app-grid">{items.map((app) => <a key={app.key} href={contentUrl(app.payload.url)} target="_blank" className="ovf-entry-app-card" rel="noopener noreferrer"><h3>{app.payload.title}</h3><p>{app.payload.description}</p><span>Mở ứng dụng ↗</span></a>)}</div> : !resource.loading && <p>Chưa có ứng dụng bên ngoài được cấp cho tài khoản này.</p>}</section>;
 }
 
 export function PortalDocuments() {

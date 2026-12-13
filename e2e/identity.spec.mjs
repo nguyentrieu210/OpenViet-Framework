@@ -358,8 +358,8 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
     await expect(page).toHaveURL(BASE_URL + "/");
     await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
     await page.goto("/login?next=%2Fapps");
-    await expect(page).toHaveURL(BASE_URL + "/apps");
     await expect(page.getByRole("heading", { name: "Ứng dụng của bạn" })).toBeVisible();
+    await expect(page).toHaveURL(BASE_URL + "/");
   });
 
   test("sign-in preserves an explicit work queue destination", async ({ page }) => {
@@ -582,7 +582,7 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
     await page.getByRole("button", { name: "Dạng danh sách" }).click();
     await expect(app).toHaveAttribute("href", "/app?app=demo");
     await expect(page.locator(".ov-directory")).toHaveAttribute("data-list", "true");
-    const search = page.getByRole("region", { name: "Ứng dụng của bạn" }).getByLabel("Tìm ứng dụng");
+    const search = page.getByRole("searchbox", { name: "Tìm ứng dụng", exact: true });
     await search.fill("khong khop");
     await expect(app).toHaveCount(0);
     await search.press("Escape");

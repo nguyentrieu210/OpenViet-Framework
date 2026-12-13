@@ -61,7 +61,7 @@ function ErrorNotice({ message }: { message: string }) {
   return message ? <p className="ovf-entry-notice is-error" role="alert">{message}</p> : null;
 }
 
-export function OrganizationSwitcher({ compact = false, existing = false }: { compact?: boolean; existing?: boolean }) {
+export function OrganizationSwitcher({ existing = false }: { existing?: boolean }) {
   const identity = useIdentity();
   const { profile, loading, error, reload } = useOrganizations();
   const [busy, setBusy] = useState(false);
@@ -80,11 +80,11 @@ export function OrganizationSwitcher({ compact = false, existing = false }: { co
     } catch (reason) { setFailure(reason instanceof Error ? reason.message : 'Không chuyển được tổ chức.'); }
     finally { setBusy(false); }
   };
-  return <section className={'ovf-org-selector' + (compact ? ' is-compact' : '')} aria-label="Chọn tổ chức">
+  return <section className="ovf-org-selector" aria-label="Chọn tổ chức">
     <div className="ovf-org-selector-heading"><span className="ovf-entry-tenant-icon"><IconHome /></span><div><span>Tổ chức hiện tại</span><strong>{current?.name || identity.principal?.tenant_id || 'Chưa chọn tổ chức'}</strong></div></div>
     <form className="ovf-org-switch-form" onSubmit={event => { event.preventDefault(); void switchTo(target); }}>
-      <label htmlFor={compact ? 'org-switch-compact' : 'org-switch'}>Không gian tổ chức</label>
-      <select id={compact ? 'org-switch-compact' : 'org-switch'} value={target} onChange={event => setTarget(event.target.value)} disabled={busy || loading}>
+      <label htmlFor="org-switch">Không gian tổ chức</label>
+      <select id="org-switch" value={target} onChange={event => setTarget(event.target.value)} disabled={busy || loading}>
         <option value="">Chọn tổ chức…</option>
         {profile?.organizations.map(org => <option key={org.tenant_id} value={org.tenant_id} disabled={org.status !== 'active'}>{org.name}{org.status !== 'active' ? ' — Đã ngừng quyền truy cập' : ''}</option>)}
       </select>

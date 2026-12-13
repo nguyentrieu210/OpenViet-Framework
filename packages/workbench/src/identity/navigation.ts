@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+export const HOME_VIEWS = new Set(['/apps', '/portal', '/marketplace']);
 export const STORE_SECTIONS = new Set(['/apps', '/portal', '/website', '/marketplace']);
 const NAVIGATION_EVENT = 'ovf:navigation';
 const RETURN_PATHS = new Set(['/invite', '/apps', '/app', '/studio', '/account', '/portal', '/setup', '/website', '/marketplace', '/admin']);
@@ -10,10 +11,13 @@ const METADATA_IDENTIFIER = /^[a-zA-Z][a-zA-Z0-9_]{0,99}$/;
 export interface ApplicationLocation {
   pathname: string;
   search: string;
+  homeView?: string;
 }
 
 function currentLocation(): ApplicationLocation {
-  return { pathname: window.location.pathname, search: window.location.search };
+  const { pathname, search } = window.location;
+  const view = history.state?.homeView;
+  return { pathname, search, homeView: pathname === '/' && HOME_VIEWS.has(view) ? view : undefined };
 }
 
 /** Restore only approved routes within this application after authentication. */
@@ -74,17 +78,18 @@ export function afterOrganization(canAccessWorkbench: boolean): string {
   return target.startsWith('/app?') ? target : '/';
 }
 
-export function navigate(path: string, options: { replace?: boolean; storeDialog?: boolean } = {}): void {
+export function navigate(path: string, options: { replace?: boolean; storeDialog?: boolean; homeView?: string } = {}): void {
   if (!path.startsWith('/') || path.startsWith('//') || /[\\\u0000-\u001f]/.test(path)) return;
   const url = new URL(path, window.location.origin);
   if (url.origin !== window.location.origin) return;
   const target = url.pathname + url.search + url.hash;
-  const state = options.storeDialog ? {
+  const view = target === '/' && options.homeView && HOME_VIEWS.has(options.homeView) ? options.homeView : undefined;
+  const state = view ? {homeView: view} : options.storeDialog ? {
     storeDialog: true, fromHome: location.pathname === '/' || !!history.state?.fromHome,
-    previousSection: STORE_SECTIONS.has(location.pathname) ? location.pathname : history.state?.previousSection,
+    previousSection: STORE_SECTIONS.has(location.pathname) ? location.pathname : history.state?.homeView ?? history.state?.previousSection,
   } : {};
   if (options.replace) window.history.replaceState(state, '', target);
-  else if (target !== window.location.pathname + window.location.search + window.location.hash) window.history.pushState(state, '', target);
+  else if (view !== history.state?.homeView || target !== window.location.pathname + window.location.search + window.location.hash) window.history.pushState(state, '', target);
   window.dispatchEvent(new Event(NAVIGATION_EVENT));
 }
 
@@ -119,6 +124,11 @@ export function safeIdentityUrl(value?: string | null): string | null {
 
 /** Sections have normal Back history. Replace only when switching between dialogs. */
 export function openStoreTool(path: string) {
+  // Keep the Store URL stable for signed-in navigation. Direct links still go through the route guards.
+  if (HOME_VIEWS.has(path) && document.querySelector('.ovf-workbench .ovf-home-nav')) {
+    navigate('/', {homeView: path});
+    return;
+  }
   const replace = !!document.querySelector('dialog.ovf-store-dialog[open]');
   navigate(path, {replace, storeDialog:!replace || !!history.state?.storeDialog});
 }

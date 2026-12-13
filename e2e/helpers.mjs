@@ -22,7 +22,7 @@ export function isolatedQaUser(subject, tenant, role) {
 /** Real development identity entry; the API verifies the caller's minted token. */
 export async function loginToWorkbench(page, token) {
   await page.addInitScript(() => { if (!localStorage.getItem('ovf:appearance:v1')) localStorage.setItem('ovf:appearance:v1', 'light'); });
-  await page.goto('/login?next=%2Fapp');
+  await page.goto('/login?next=%2Fapp%3Fview%3Dworkspace');
   await page.getByText('Đăng nhập phát triển', { exact: true }).click();
   await page.getByLabel('Mã truy cập phát triển', { exact: true }).fill(token);
   await page.getByRole('button', { name: 'Xác minh và đăng nhập', exact: true }).click();
