@@ -913,7 +913,10 @@ test("AI navigation on mobile excludes stopped services and arbitrary links", as
   expect(page.context().pages()).toHaveLength(1);
   await input.fill("mở thông báo");
   await input.press("Enter");
-  await expect(page.locator(".dv-tab").filter({ hasText: "Thông báo" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Thông báo" })).toBeVisible();
+  await expect(page.locator(".dv-tab").filter({ hasText: "Thông báo" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(input).toBeVisible();
 });
 
 test("Cloud hands a file to GIS and resumes an interrupted WebP publication",async({page,context})=>{
