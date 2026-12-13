@@ -11,7 +11,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { AIConnectionProvider } from './components/AIConnection';
 
 type FrameProps = {storePaused?:boolean} & Pick<ComponentProps<typeof WorkbenchHeader>,
-  'brandName' | 'brandSubtitle' | 'sessionLabel' | 'authenticated' | 'onOpenApps' | 'onOpenOrganization' | 'mode' | 'resetDisabled'
+  'showNotifications' | 'brandName' | 'brandSubtitle' | 'sessionLabel' | 'authenticated' | 'onOpenApps' | 'onOpenOrganization' | 'mode' | 'resetDisabled'
 > & Partial<Pick<ComponentProps<typeof WorkbenchNavigation>,
   'canUseStudio' | 'services' | 'filteredApps' | 'loading' | 'bootError'
 >> & {
@@ -55,7 +55,6 @@ export function WorkbenchFrame({
       <a href="#workbench-main" className="skip-link visually-hidden">Chuyển tới không gian làm việc</a>
       {active && !guest && <WorkbenchHeader {...header} mode={mode}
         organizationName={organizationName} displayName={displayName || principal?.user_id}
-        onNotifications={() => commands.execute('workbench:notifications-jobs')}
         preferences={preferences} onThemeChange={frame.setTheme}
         mobileNavOpen={mobileNavOpen} onToggleMobile={() => setMobileNavOpen(prev => !prev)}
         onSession={openSessionDialog} onOverview={() => commands.execute(service ? 'nav:framework' : home ? 'nav:home' : 'nav:overview')}

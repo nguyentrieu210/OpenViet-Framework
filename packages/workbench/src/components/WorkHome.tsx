@@ -34,6 +34,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
   const [selected, setSelected] = useState('');
   const [revision, setRevision] = useState(0);
   const [notifications, setNotifications] = useState<NotificationRecord[]>();
+  const [notificationRevision, refreshNotifications] = React.useReducer(value => value + 1, 0);
   const [notificationError, setNotificationError] = useState(false);
   const unread = notifications?.filter(row => !row.is_read).length ?? 0;
   const [recent, setRecent] = useState<Recent[]>([]);
@@ -57,7 +58,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
       })
       .catch(() => { if (!controller.signal.aborted) { setNotifications([]); setNotificationError(true); } });
     return () => controller.abort();
-  }, [active, enabled, authToken, revision, activePanelId === 'notifications-jobs']);
+  }, [active, enabled, authToken, revision, notificationRevision, activePanelId === 'notifications-jobs']);
 
   useEffect(() => {
     if (!enabled || !active || storefront || !authToken) return;
@@ -212,7 +213,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
     if (existing?.api.isVisible) existing.api.close();
     else detail();
   }
-  return { notifications, notificationError, enabled, active, layout, storefront, storeQuery, setStoreQuery, choose, backToList, toggleDetail, narrow, tab, setTab, query, setQuery, filter, setFilter, unread, recent, reopen,
+  return { notifications, notificationError, refreshNotifications, enabled, active, layout, storefront, storeQuery, setStoreQuery, choose, backToList, toggleDetail, narrow, tab, setTab, query, setQuery, filter, setFilter, unread, recent, reopen,
     refresh: () => setRevision(v => v + 1), revision, create, rows, appName,
     loading: result?.sent !== sent, error: result?.error, current: rows.find(row => row.id === selected) || rows[0],
     select: (id: string) => { setSelected(id); if (dock?.hasMaximizedGroup()) dock.exitMaximizedGroup(); detail(); } };
@@ -235,10 +236,12 @@ export function HomeProvider({ children, chooseLayout, enabled, dock, active, re
 }
 
 export function LayoutPicker() {
+  const { commands } = useWorkbench();
   const { layout, choose, storefront } = useWorkHome();
   return <Dropdown trigger="click" position="tr" droplist={
-    <Menu selectedKeys={[storefront ? 'home' : layout]} onClickMenuItem={key => choose(key as Layout)}>
+    <Menu selectedKeys={[storefront ? 'home' : layout]} onClickMenuItem={key => key === 'reset' ? commands.execute('workbench:reset-layout') : choose(key as Layout)}>
       {Object.entries(layouts).map(([key, name]) => <Menu.Item key={key}>{name}</Menu.Item>)}
+      <Menu.Item key="reset"><IconRefresh /> Đặt lại bố cục</Menu.Item>
     </Menu>}>
     <button className="wh-layout" type="button"><IconLayout /> Bố cục <IconDown /></button>
   </Dropdown>;

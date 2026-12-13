@@ -163,6 +163,7 @@ export function WorkbenchApp({
   installApiBaseUrlInterceptor(apiBaseUrl);
 
   const dockRef = useRef<DockviewApi | null>(null);
+  const showNotifications = useRef<(() => void) | null>(null);
   const chooseLayout = useRef<((layout: HomePage) => void) | null>(null);
   const [focused, setFocused] = useState<{ key: string; api: DockviewApi }>();
   const [selections, setSelections] = useState<Record<string, Selection | undefined>>({});
@@ -879,6 +880,16 @@ export function WorkbenchApp({
         dockRef.current?.getPanel(id)?.api.updateParameters({ appsRequest: Date.now() });
       }
     });
+    if (home) {
+      reg.register({
+        id: "workbench:notifications-jobs",
+        title: "Thông báo",
+        navigation: { label: "Thông báo", examples: ["thông báo mới", "tin nhắn", "notification"] },
+        group: "Workbench",
+        keywords: ["notification", "thong bao"],
+        run: () => showNotifications.current?.(),
+      });
+    }
     reg.register({
       id: "workbench:session",
       navigation: { label: "Tài khoản", examples: ["hồ sơ cá nhân", "profile"] },
@@ -909,7 +920,7 @@ export function WorkbenchApp({
     // A command that opens a panel must first reveal the retained workbench.
     if (storefront && onChangePage) {
       for (const command of reg.list()) {
-        if (command.id.startsWith("app:") || ["nav:home", "nav:overview", "nav:work", "application:apps", "workbench:session"].includes(command.id)) continue;
+        if (command.id.startsWith("app:") || ["nav:home", "nav:overview", "nav:work", "application:apps", "workbench:session", "workbench:notifications-jobs"].includes(command.id)) continue;
         reg.register({ ...command, run: () => { onChangePage(false); command.run(); } });
       }
     }
@@ -1117,6 +1128,7 @@ export function WorkbenchApp({
     <WorkbenchContext.Provider value={contextValue}>
       <HomeProvider storefront={storefront} changePage={onChangePage} chooseLayout={chooseLayout} enabled={home} active={active} dock={dockReady} reset={layoutRevision}>
       <WorkbenchFrame
+        showNotifications={showNotifications}
         frame={frame} active={active} home={home} mode={mode} storePaused={storePaused}
         hosted={isManaged ? hosted : undefined} resetDisabled={!!serviceId && !serviceMenu.reset}
         brandName={serviceApps.find(item => item.id === serviceId)?.title || workspaceTitle || brandName} brandSubtitle={brandSubtitle}

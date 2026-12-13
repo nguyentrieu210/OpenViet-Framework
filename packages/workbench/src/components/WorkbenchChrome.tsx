@@ -2,7 +2,8 @@ import { StoreSearch } from './Store';
 import { serviceApps, serviceOrigin, type Runtime } from '../ServiceApps';
 import type { BusinessWorkspace } from '../WorkspaceDock';
 import { useWorkbench } from '../WorkbenchContext';
-import { ThemeButton } from './Appearance';
+import { NotificationBell } from './NotificationBell';
+import { ThemeButton, useAppearance } from './Appearance';
 import { useWorkHome } from './WorkHome';
 import { ProductMark, BrandName, displayBrand } from './ProductMark';
 import React, { useEffect, useRef, useState } from 'react';
@@ -57,7 +58,7 @@ interface ChromeProps {
   brandName: string;
   displayName?: string;
   organizationName?: string;
-  onNotifications: () => void;
+  showNotifications?: React.Ref<() => void>;
   brandSubtitle: string;
   mode: WorkbenchMode;
   preferences: WorkbenchPreferences;
@@ -76,10 +77,11 @@ interface ChromeProps {
 }
 
 export function WorkbenchHeader({
-  brandName, brandSubtitle, organizationName, displayName, onNotifications, mode, preferences, onThemeChange, mobileNavOpen, onToggleMobile,
+  brandName, brandSubtitle, organizationName, displayName, showNotifications, mode, preferences, onThemeChange, mobileNavOpen, onToggleMobile,
   sessionLabel, authenticated, onSession, onOpenApps, onOpenOrganization, onOverview, onPalette, onReset, resetDisabled,
 }: ChromeProps) {
-  const { enabled, unread, storefront, storeQuery, setStoreQuery } = useWorkHome();
+  const appearance = useAppearance();
+  const { enabled, storefront, storeQuery, setStoreQuery } = useWorkHome();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -121,10 +123,8 @@ export function WorkbenchHeader({
         <kbd className="kbd kbd-dark">Ctrl+K</kbd>
       </button>}
       <div className="topbar-actions">
-        {enabled && <button type="button" className="wb-icon-btn wh-bell" aria-label="Xem thông báo" onClick={onNotifications}>
-          <IconNotification />{unread > 0 && <i />}
-        </button>}
-        <div className="wb-settings" ref={settingsRef}>
+        {enabled && <NotificationBell showNotifications={showNotifications} />}
+        {appearance ? <ThemeButton /> : <div className="wb-settings" ref={settingsRef}>
           <button type="button" className="wb-icon-btn" aria-label="Cài đặt giao diện" title="Cài đặt giao diện"
             aria-expanded={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)}>
             <IconSettings aria-hidden="true" />
@@ -144,8 +144,7 @@ export function WorkbenchHeader({
               </button>
             </div>
           )}
-        </div>
-        <ThemeButton />
+        </div>}
         <button type="button" className={'session-pill' + (authenticated ? ' is-authenticated' : '')}
           onClick={onSession} title={sessionLabel} aria-label={sessionLabel}>
           <span className="wb-avatar">{enabled && displayName ? displayName.trim().split(/\s+/).slice(-2).map(s => s[0]).join('').toUpperCase() : <IconUser aria-hidden="true" />}</span>

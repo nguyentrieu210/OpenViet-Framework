@@ -360,3 +360,83 @@ test('direct management links require an admin and close to the same home on mob
   await expect(page).toHaveURL(new URL('/',page.url()).href);
   await expect(page.locator('.ovf-workbench .ovf-store-search input')).toBeVisible();
 });
+
+test('Framework bell stays on Store, preserves search and confirms reads with the server', async ({ page }) => {
+  const state = await fixture(page);
+  const notices = ['Lời mời mới', 'Phiếu chờ duyệt', 'Đã xử lý'].map((title, index) => ({
+    id: String(index + 1), title, body: 'Tổ chức Alpha', is_read: index === 2, created_at: '2026-12-13T03:00:00Z',
+  }));
+  let reject = true;
+  await page.route(/\/api\/notifications(?:[/?].*)?$/, route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'GET') return route.fulfill({ json: notices });
+    expect(request.method()).toBe('POST');
+    expect(request.headers().authorization).toMatch(/^Bearer /);
+    if (reject) { reject = false; return route.fulfill({ status: 503 }); }
+    if (path === '/api/notifications/1/read') notices[0].is_read = true;
+    else if (path === '/api/notifications/read-all') notices.forEach(item => { item.is_read = true; });
+    else return route.fulfill({ status: 404 });
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto('/');
+  const search = page.locator('.ovf-workbench .ovf-store-search input');
+  await search.fill('OpenViệt');
+  await expect(page.getByRole('button', { name: 'Cài đặt giao diện' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Chuyển sang giao diện tối' }).click();
+  const bell = page.getByRole('button', { name: 'Xem thông báo' });
+  await expect(bell.locator('i')).toBeVisible();
+  await bell.click();
+  const panel = page.getByRole('dialog', { name: 'Thông báo' });
+  await expect(panel.getByRole('article')).toHaveCount(3);
+  await panel.getByRole('button', { name: 'Chưa đọc (2)' }).click();
+  await expect(panel.getByRole('article')).toHaveCount(2);
+  const mark = panel.getByRole('button', { name: 'Đánh dấu đã đọc Lời mời mới' });
+  await mark.click();
+  await expect(panel.getByRole('alert')).toBeVisible();
+  await mark.click();
+  await expect(panel.getByRole('article')).toHaveCount(1);
+  await panel.getByRole('button', { name: 'Đọc tất cả' }).click();
+  await expect(panel.getByText('Bạn đã đọc hết thông báo.')).toBeVisible();
+  await expect(bell.locator('i')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(bell).toBeFocused();
+  await expect(search).toHaveValue('OpenViệt');
+  await expect(page).toHaveURL(new URL('/', page.url()).href);
+  expect(state.requests.some(r => r.path.startsWith('/api/jobs'))).toBe(false);
+});
+
+test('Framework bell fits mobile and dismisses in place after retry', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 720 });
+  await fixture(page);
+  let offline = true;
+  await page.route('**/api/notifications?*', route => offline ? route.fulfill({ status: 503 }) : route.fulfill({ json: [] }));
+  await page.goto('/');
+  const bell = page.getByRole('button', { name: 'Xem thông báo' });
+  await bell.click();
+  const panel = page.getByRole('dialog', { name: 'Thông báo' });
+  await expect(panel.getByRole('alert')).toBeVisible();
+  const box = await panel.boundingBox();
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(375);
+  offline = false;
+  await panel.getByRole('button', { name: 'Làm mới thông báo' }).click();
+  await expect(panel.getByText('Chưa có thông báo.')).toBeVisible();
+  await page.locator('.ovf-workbench .ovf-store-search input').click();
+  await expect(panel).toHaveCount(0);
+  await expect(bell).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('Framework notifications from navigation keep the workspace and layout controls', async ({ page }) => {
+  await fixture(page);
+  await page.goto('/app?view=workspace');
+  await page.getByRole('button', { name: 'Mở thanh điều hướng' }).click();
+  const nav = page.locator('#workbench-nav');
+  await nav.getByRole('button', { name: 'Thông báo', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Thông báo' })).toBeVisible();
+  await expect(page.locator('.dv-tab').filter({ hasText: 'Thông báo' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Bố cục', exact: true }).click();
+  await expect(page.getByText('Đặt lại bố cục', { exact: true })).toBeVisible();
+});

@@ -95,8 +95,8 @@ test.describe("Enterprise workbench shell", () => {
     await expect(nav).toBeVisible();
     await expect(code).toHaveValue("UNSAVED-DRAFT");
 
-    await page.getByRole("button", { name: "Cài đặt giao diện" }).click();
-    await page.getByRole("radio", { name: "Tối", exact: true }).check();
+    await expect(page.getByRole("button", { name: "Cài đặt giao diện" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Chuyển sang giao diện tối" }).click();
     await expect(shell).toHaveAttribute("data-theme", "dark");
     await expect(
       page.locator(".workspace .dv-tabs-and-actions-container").first(),
@@ -117,9 +117,8 @@ test.describe("Enterprise workbench shell", () => {
     await expect(code).toHaveValue("UNSAVED-DRAFT");
     await page.reload();
     await expect(shell).toHaveAttribute("data-theme", "dark");
-    await page.getByRole("button", { name: "Cài đặt giao diện" }).click();
-    await page.getByRole("radio", { name: "Enterprise", exact: true }).check();
-    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Chuyển sang giao diện sáng" }).click();
+    await expect(shell).toHaveAttribute("data-theme", "light");
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(nav).not.toBeVisible();
