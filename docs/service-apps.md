@@ -20,7 +20,7 @@ CAD và 3D là hai dịch vụ web tùy chọn. Với mỗi ứng dụng cần d
 
 Tạo ảnh trên Linux amd64. CAD được biên dịch riêng từ [OpenVietCAD](https://github.com/nguyentrieu210/OpenVietCAD/tree/3e738a2447d0cccf196f3b0f81823cd6a3e1d62d), dùng giao diện WebAssembly tại đường dẫn gốc, đổi tiêu đề và bỏ trình tải phân tích lưu lượng ngoài. Giữ tệp giấy phép, thông báo bên thứ ba, mã nguồn tương ứng và hướng dẫn dựng khi phân phối. 3D dùng Three.js với giấy phép MIT.
 
-**Dành origin riêng cho CAD.** Bản ghim `3e738a2` có thể xóa cache khác trên cùng origin khi kích hoạt service worker. Với mã CAD đã tách cache theo phạm vi đăng ký, Dockerfile tự gắn phiên bản cache theo nội dung gói. Bản mới giữ nguyên các cache cũ chưa xác định được chủ sở hữu.
+**Dành origin riêng cho CAD.** Ảnh cũ từ bản ghim `3e738a2` có thể xóa cache khác trên cùng origin. Khi dựng lại, Dockerfile xác minh SHA-256 trước khi bổ sung giới hạn phạm vi cho đúng worker cũ, rồi gắn phiên bản cache theo nội dung gói. Với mã CAD đã tách cache, Dockerfile chỉ gắn phiên bản. Các cache cũ chưa xác định được chủ sở hữu được giữ nguyên.
 
     git clone https://github.com/nguyentrieu210/OpenVietCAD.git ../OpenVietCAD
     git -C ../OpenVietCAD checkout --detach 3e738a2447d0cccf196f3b0f81823cd6a3e1d62d
