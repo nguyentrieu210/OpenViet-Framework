@@ -1,6 +1,10 @@
 # GIS Workbench trong OpenViet Framework
 
-Giao diện dùng chung Dockview, bảng lệnh và bố cục Workbench. Máy chủ OpenVietGIS quản lý phiên OpenViet ID, tổ chức, quyền dự án, CSRF, lớp và dữ liệu không gian. Người dùng vào `/app`, chọn tổ chức và dự án. Liên kết chi phí khảo sát từ ERP có dạng `/app/organizations/{organization_id}/projects/{project_id}/map`. Nếu không có quyền hoặc mã dự án sai, màn hình báo lỗi và không tự mở bản đồ khác.
+Cổng OpenViet, ERP và GIS dùng chung `WorkbenchFrame` của Framework. Khung này chứa thanh trên, điều hướng, bảng lệnh, cài đặt giao diện và thanh trạng thái. GIS cung cấp bộ chọn tổ chức, dự án và công cụ tạo lớp trong vùng làm việc. Mở tài khoản ở góc trên bên phải để đăng xuất.
+
+Framework tạo một Dockview cho không gian GIS. Bản đồ, lớp dữ liệu, thuộc tính và bảng dữ liệu là các bảng ngang cấp trong Dockview đó. Bố cục được lưu theo người dùng, tổ chức và dự án. Điện thoại dùng bố cục tab riêng. Để khôi phục bố cục mặc định, mở **Cài đặt giao diện** rồi chọn **Đặt lại bố cục** sau khi lưu hoặc hủy chỉnh sửa.
+
+ERP và GIS vẫn có bản dựng web và phiên API riêng. Máy chủ OpenVietGIS quản lý phiên OpenViet ID, tổ chức, quyền dự án, CSRF, lớp và dữ liệu không gian. Người dùng vào `/app`, chọn tổ chức và dự án. Liên kết chi phí khảo sát từ ERP có dạng `/app/organizations/{organization_id}/projects/{project_id}/map`. Nếu không có quyền hoặc mã dự án sai, màn hình báo lỗi và không tự mở bản đồ khác.
 
 ## Làm việc trên bản đồ
 

@@ -1,8 +1,7 @@
 import { DataOperationsPanel } from "./components/DataOperationsPanel";
 import "./advanced.css";
 import { CloudPanel } from "./components/CloudPanel";
-import { WorkspaceStack, initializeSurface, type Surface, type BusinessWorkspace, type WorkspacePanel } from "./WorkspaceDock";
-import { AIConnectionProvider } from "./components/AIConnection";
+import { initializeSurface, type Surface, type BusinessWorkspace, type WorkspacePanel } from "./WorkspaceDock";
 import { AssistantPanel } from "./components/AssistantPanel";
 import { registerPanelCommands } from "./panelCommands";
 import { appExamples } from "./navigationModel";
@@ -27,28 +26,20 @@ import {
 } from "./api";
 import { completeOidcPkceCallback, startOidcPkceLogin } from "./oidc";
 import { WorkbenchContext } from "./WorkbenchContext";
-import { CommandPalette } from "./components/CommandPalette";
 import { DocTypeBuilderPanel } from "./components/DocTypeBuilderPanel";
 import { DocTypePanel } from "./components/DocTypePanel";
 import { NotificationsAndJobsPanel } from "./components/NotificationsAndJobsPanel";
 import { OutboxPanel } from "./components/OutboxPanel";
-import { HomeProvider, HomePanel, DetailPanel, LayoutPicker, RecentWork } from "./components/WorkHome";
+import { HomeProvider, HomePanel, DetailPanel, RecentWork } from "./components/WorkHome";
 import { PermissionsPanel } from "./components/PermissionsPanel";
 import { PlatformAdminPanel } from "./components/PlatformAdminPanel";
 import { PluginManagerPanel } from "./components/PluginManagerPanel";
 import { ReportBuilderPanel } from "./components/ReportBuilderPanel";
 import { SessionDialog } from "./components/SessionDialog";
 import { WorkflowDesignerPanel } from "./components/WorkflowDesignerPanel";
-import {
-  WorkbenchHeader,
-  WorkbenchNavigation,
-} from "./components/WorkbenchChrome";
-import {
-  readPreferences,
-  savePreferences,
-  type WorkbenchMode,
-  type WorkbenchTheme,
-} from "./preferences";
+import { WorkbenchFrame } from "./WorkbenchFrame";
+import { useWorkbenchFrame } from "./useWorkbenchFrame";
+import type { WorkbenchMode } from "./preferences";
 import { clearPersistedLayout } from "./layout";
 import {
   CommandRegistry,
@@ -213,10 +204,6 @@ export function WorkbenchApp({
     useState<RealtimeEvent | null>(null);
 
   const [activePanelId, setActivePanelId] = useState<string | null>("overview");
-  const [sidebarQuery, setSidebarQuery] = useState("");
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [sessionOpen, setSessionOpen] = useState(false);
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const namespace = scope || '';
   const catalog = tenantApps?.owner === currentApiBase + '/' + layoutUserId ? tenantApps.apps : baseApps;
   const workspaces = !isManaged ? productWorkspaces : scope && catalog.some(app => app.id === scope)
@@ -239,17 +226,11 @@ export function WorkbenchApp({
   const definition = initialDocType ? undefined : workspaces.find(item => item.id === business?.id);
   const inBusiness = Boolean(definition || scope);
   const preferenceScope = isManaged ? brandName + ":" + layoutUserId : brandName;
-  const [businessNav, setBusinessNav] = useState<Record<string, { sidebarWidth: number; sidebarCollapsed: boolean }>>({});
-  const navKey = definition ? namespace + ':business:' + definition.id : scope;
-  const [shellPreferences, setPreferences] = useState(() => ({
-    ...readPreferences(preferenceScope, isManaged || productWorkspaces.length > 0, isManaged),
-    ...(entryMode ? { mode: entryMode } : {}),
-  }));
-  const preferences = useMemo(() => {
-    if (!navKey) return shellPreferences;
-    const overrides = businessNav[navKey] ?? readPreferences(preferenceScope + ':' + navKey, isManaged);
-    return { ...shellPreferences, sidebarWidth: overrides.sidebarWidth, sidebarCollapsed: overrides.sidebarCollapsed };
-  }, [navKey, businessNav, shellPreferences, preferenceScope, isManaged]);
+  const frame = useWorkbenchFrame({
+    preferenceScope, navKey: definition ? namespace + ':business:' + definition.id : scope,
+    active, isManaged, lightDefault: isManaged || productWorkspaces.length > 0, entryMode,
+  });
+  const { preferences, sidebarQuery, setSidebarQuery, setMobileNavOpen, setPaletteOpen, sessionOpen, setSessionOpen } = frame;
   const openSession = useCallback(() => {
     if (isManaged && onOpenAccount) onOpenAccount();
     else setSessionOpen(true);
@@ -261,49 +242,6 @@ export function WorkbenchApp({
     preferences.mode === "studio" && canUseStudio ? "studio" : "business";
   const home = isManaged && !inBusiness && mode === "business";
   const { rows: services } = useServiceApps(isManaged && active ? authToken : "");
-  const setMode = useCallback(
-    (next: WorkbenchMode) =>
-      setPreferences((prev) => ({ ...prev, mode: next })),
-    [],
-  );
-  const setTheme = useCallback(
-    (theme: WorkbenchTheme) => setPreferences((prev) => ({ ...prev, theme })),
-    [],
-  );
-  const changeNav = (sidebarWidth: number, sidebarCollapsed: boolean) => {
-    if (!navKey) setPreferences(prev => ({ ...prev, sidebarWidth, sidebarCollapsed }));
-    else {
-      setBusinessNav(prev => ({ ...prev, [navKey]: { sidebarWidth, sidebarCollapsed } }));
-      savePreferences(preferenceScope + ':' + navKey, { ...preferences, sidebarWidth, sidebarCollapsed });
-    }
-  };
-  const toggleSidebar = () => changeNav(preferences.sidebarWidth, !preferences.sidebarCollapsed);
-  const setSidebarWidth = (width: number) => changeNav(width, preferences.sidebarCollapsed);
-  const closeMobile = useCallback(() => setMobileNavOpen(false), []);
-
-  useEffect(() => {
-    if (entryMode) setMode(entryMode);
-    if (entryMode === "studio") setPreferences(prev => ({ ...prev, sidebarCollapsed: false }));
-  }, [entryMode, setMode]);
-
-  useEffect(() => {
-    savePreferences(preferenceScope, shellPreferences);
-  }, [preferenceScope, shellPreferences]);
-
-  useEffect(() => {
-    if (!active) return;
-    const body = document.body;
-    const previous = body.getAttribute("arco-theme");
-    body.setAttribute(
-      "arco-theme",
-      preferences.theme === "dark" ? "dark" : "light",
-    );
-    return () => {
-      if (previous === null) body.removeAttribute("arco-theme");
-      else body.setAttribute("arco-theme", previous);
-    };
-  }, [preferences.theme, active]);
-
   const panelComponents = useMemo(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const map: Record<
@@ -955,24 +893,6 @@ export function WorkbenchApp({
     return () => window.removeEventListener("ovf:open-data-operations", openDataOperations);
   }, [active, commands]);
 
-  // A retained, hidden Workbench must not intercept the public/account page keyboard.
-  useEffect(() => {
-    if (!active) {
-      setPaletteOpen(false);
-      setSessionOpen(false);
-      setMobileNavOpen(false);
-      return;
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setPaletteOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active]);
-
   // Keep page <title> synchronized with active tab
   useEffect(() => {
     if (!active) return;
@@ -1135,112 +1055,27 @@ export function WorkbenchApp({
   return (
     <WorkbenchContext.Provider value={contextValue}>
       <HomeProvider chooseLayout={chooseLayout} enabled={home} active={active} user={layoutUserId} dock={dockReady} reset={layoutRevision}>
-      <div
-        className="shell ovf-workbench"
-        data-home={home || !!scope || !!workspaces.length || undefined} data-app-scope={scope}
-        data-theme={preferences.theme}
-        data-mode={mode}
+      <WorkbenchFrame
+        frame={frame} active={active} home={home} mode={mode}
+        brandName={workspaceTitle || brandName} brandSubtitle={brandSubtitle}
+        sessionLabel={principal ? principal.user_id + " (" + principal.roles[0] + ")"
+          : health?.documents_enabled ? "Đăng nhập" : "Phiên làm việc"}
+        authenticated={Boolean(principal)} onOpenApps={onOpenApps}
+        canUseStudio={canUseStudio && !inBusiness} services={services}
+        filteredApps={filteredApps} loading={loading} bootError={bootError}
+        online={health?.status === "ok"}
+        status={bootError ? "Mất kết nối" : loading ? "Đang kết nối" : health?.status === "ok" ? "Đã kết nối" : "Chưa sẵn sàng"}
+        summary={!home && (definition ? definition.title : <>
+          {!scope && (!isManaged && productHome ? workspaces.length : apps.length) + " ứng dụng · "}
+          {doctypes.filter(doc => !doc.is_child && (!scope || doc.app === scope)).length} danh mục
+        </>)}
+        detail={<>
+          {mode === "studio" && health ? "Engine: " + health.storage_backend + " · " : ""}
+          {realtimeConnected ? "Đồng bộ trực tiếp" : principal ? "Đã đăng nhập" : "Chưa đăng nhập"}
+        </>}
+        aiScope={currentApiBase + '/' + layoutUserId}
+        dock={{ user: layoutUserId, surface, components: panelComponents, onFocus: focusDock }}
       >
-        <a href="#workbench-main" className="skip-link visually-hidden">
-          Chuyển tới không gian làm việc
-        </a>
-
-        {active && <WorkbenchHeader
-          brandName={workspaceTitle || brandName}
-          organizationName={organizationName}
-          displayName={displayName || principal?.user_id}
-          onNotifications={() => commands.execute("workbench:notifications-jobs")}
-          brandSubtitle={brandSubtitle}
-          mode={mode}
-          preferences={preferences}
-          onThemeChange={setTheme}
-          mobileNavOpen={mobileNavOpen}
-          onToggleMobile={() => setMobileNavOpen((prev) => !prev)}
-          sessionLabel={
-            principal
-              ? principal.user_id + " (" + principal.roles[0] + ")"
-              : health?.documents_enabled
-                ? "Đăng nhập"
-                : "Phiên làm việc"
-          }
-          authenticated={Boolean(principal)}
-          onSession={openSession}
-          onOpenApps={onOpenApps}
-          onOverview={() => commands.execute("nav:overview")}
-          onPalette={() => setPaletteOpen(true)}
-          onReset={() => commands.execute("workbench:reset-layout")}
-        />}
-
-        <div className="body">
-          {active && <WorkbenchNavigation
-            mode={mode}
-            canUseStudio={canUseStudio && !inBusiness}
-            workspaces={workspaces}
-            currentWorkspace={definition}
-            preferences={preferences}
-            onModeChange={setMode}
-            onToggleSidebar={toggleSidebar}
-            onSidebarWidth={setSidebarWidth}
-            mobileNavOpen={mobileNavOpen}
-            onCloseMobile={closeMobile}
-            activePanelId={activePanelId}
-            commands={commands}
-            services={services}
-            extensions={extensions}
-            filteredApps={filteredApps}
-            sidebarQuery={sidebarQuery}
-            onSidebarQuery={setSidebarQuery}
-            loading={loading}
-            bootError={bootError}
-          />}
-          <main id={active ? "workbench-main" : undefined} className="workspace" tabIndex={-1}>
-            <AIConnectionProvider key={currentApiBase + '/' + layoutUserId}>
-              <WorkspaceStack user={layoutUserId} surface={surface} visible={active}
-                home={home} dark={preferences.theme === "dark"} components={panelComponents} onFocus={focusDock} />
-            </AIConnectionProvider>
-          </main>
-        </div>
-
-        <footer className="statusbar">
-          <span className="wb-status-main">
-            <span
-              className={
-                "wb-status-dot" + (health?.status === "ok" ? " is-online" : "")
-              }
-              aria-hidden="true"
-            />
-            {bootError
-              ? "Mất kết nối"
-              : loading
-                ? "Đang kết nối"
-                : health?.status === "ok"
-                  ? "Đã kết nối"
-                  : "Chưa sẵn sàng"}
-            {!home && <><span className="wb-status-separator" />
-            {definition ? definition.title : <>
-              {!scope && (!isManaged && productHome ? workspaces.length : apps.length) + " ứng dụng · "}
-              {doctypes.filter((doc) => !doc.is_child && (!scope || doc.app === scope)).length} danh mục
-            </>}</>}
-          </span>
-          {home ? <LayoutPicker /> : <span className="wb-status-detail">
-            {mode === "studio" && health
-              ? "Engine: " + health.storage_backend + " · "
-              : ""}
-            {realtimeConnected
-              ? "Đồng bộ trực tiếp"
-              : principal
-                ? "Đã đăng nhập"
-                : "Chưa đăng nhập"}
-          </span>}
-        </footer>
-
-        <CommandPalette
-          open={active && paletteOpen}
-          onClose={() => setPaletteOpen(false)}
-          commands={commands}
-          studioMode={mode === "studio"}
-        />
-
         {!isManaged && (
           <SessionDialog
             open={sessionOpen}
@@ -1268,7 +1103,7 @@ export function WorkbenchApp({
             }}
           />
         )}
-      </div>
+      </WorkbenchFrame>
       </HomeProvider>
     </WorkbenchContext.Provider>
   );

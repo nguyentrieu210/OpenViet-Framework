@@ -13,7 +13,7 @@ import {
 import { DockviewDefaultTab, type IDockviewPanelHeaderProps } from 'dockview-react';
 import type { WorkbenchModuleExtension } from '../WorkbenchApp';
 import type { CommandRegistry } from '../registries';
-import { panelKey, panelIdForDocType } from '../registries';
+import { panelKey, panelIdForDocType, normalizeSearchText } from '../registries';
 import type { AppManifest, RegisteredDocType } from '../types';
 import {
   clampSidebarWidth, SIDEBAR_MIN, SIDEBAR_MAX,
@@ -69,11 +69,12 @@ interface ChromeProps {
   onOverview: () => void;
   onPalette: () => void;
   onReset: () => void;
+  resetDisabled?: boolean;
 }
 
 export function WorkbenchHeader({
   brandName, brandSubtitle, organizationName, displayName, onNotifications, mode, preferences, onThemeChange, mobileNavOpen, onToggleMobile,
-  sessionLabel, authenticated, onSession, onOpenApps, onOverview, onPalette, onReset,
+  sessionLabel, authenticated, onSession, onOpenApps, onOverview, onPalette, onReset, resetDisabled,
 }: ChromeProps) {
   const { enabled, unread } = useWorkHome();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -135,7 +136,7 @@ export function WorkbenchHeader({
                   {label}
                 </label>
               ))}
-              <button type="button" className="nav-btn wb-settings-reset" onClick={() => { onReset(); setSettingsOpen(false); }}>
+              <button type="button" disabled={resetDisabled} className="nav-btn wb-settings-reset" onClick={() => { onReset(); setSettingsOpen(false); }}>
                 <IconRefresh aria-hidden="true" /> Đặt lại bố cục
               </button>
             </div>
@@ -164,7 +165,7 @@ interface NavigationProps {
   activePanelId: string | null;
   commands: CommandRegistry;
 
-  extensions: WorkbenchModuleExtension[];
+  extensions: readonly WorkbenchModuleExtension[];
   workspaces: readonly BusinessWorkspace[];
   currentWorkspace?: BusinessWorkspace;
   services: Runtime[];
@@ -230,7 +231,8 @@ export function WorkbenchNavigation({
       {enabled && id === 'notifications-jobs' && unread > 0 && <b className="wh-count">{unread}</b>}
     </button>
   );
-  const items = mode === 'studio' ? STUDIO_ITEMS : BUSINESS_ITEMS;
+  const items = (mode === 'studio' ? STUDIO_ITEMS : BUSINESS_ITEMS)
+    .filter(item => commands.list().some(command => command.id === item.command));
 
   return (
     <>
@@ -318,7 +320,8 @@ export function WorkbenchNavigation({
             <div className="caption">{currentWorkspace.title}</div>
             {currentWorkspace.panels?.map(panel => {
               const id = panelKey(currentWorkspace.id, panel.id);
-              return navButton(id, id, panel.title, IconFile);
+              if (sidebarQuery && !normalizeSearchText(panel.title).includes(normalizeSearchText(sidebarQuery))) return null;
+              return navButton(id, id, panel.title, panel.icon ?? IconFile);
             })}
           </div>)}
           {extensions.length > 0 && (

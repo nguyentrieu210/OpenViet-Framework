@@ -162,6 +162,8 @@ body,
 .wb-sidebar-resizer:hover, .wb-sidebar-resizer:focus-visible { background: var(--brand-accent); }
 .wb-mobile-scrim { display: none; }
 .workspace { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.workspace:has(> .ovf-workspace-tools) { display: flex; flex-direction: column; }
+.workspace > .ovf-workspace-tools ~ .ovf-surface { flex: 1; min-height: 0; height: auto; }
 .ovf-surface { display: flex; flex-direction: column; height: 100%; min-width: 0; }
 .ovf-surface[hidden] { display: none !important; }
 .ovf-surface > .ovf-dockview { flex: 1; min-height: 0; }

@@ -13,6 +13,7 @@ export interface WorkspacePanel extends WorkbenchModuleExtension {
   /** Defaults to a tab in the first group. References an earlier panel in this workspace. */
   placement?: { relativeTo: string; direction: 'within' | 'left' | 'right' | 'above' | 'below'; size?: number };
   initiallyClosed?: boolean;
+  icon?: typeof import('@arco-design/web-react/icon').IconHome;
 }
 
 /** Trusted UI contributed by the application bundle. No executable code comes from metadata. */
