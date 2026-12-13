@@ -1456,7 +1456,7 @@ test("public store fits separate ERP illustrations and keeps survey labels clear
     })).toBe(true);
   }
   await erp.scrollIntoViewIfNeeded();
-  const illustration = erp.locator(".ovf-collection-scene .ovf-erp-scene");
+  const illustration = erp.locator(".ovf-collection-scene .ovf-erp-frame:not([data-move=out]) .ovf-erp-scene");
   await expect(illustration).toBeVisible();
   const kinds = new Set();
   for (let i = 0; i < 13; i++) {
