@@ -48,11 +48,26 @@ export async function organizationRequest<T>(token: string, path: string, init: 
   const body = await response.json().catch(() => ({})) as { message?: string };
   if (!response.ok) {
     if (response.status === 401) throw new Error('Phiên xác thực đã hết hạn. Vui lòng đăng nhập lại.');
-    if (response.status === 403) throw new Error('Bạn chưa có quyền thực hiện thao tác này. Lời mời cần đúng tài khoản và email đã xác minh.');
+    if (response.status === 403) throw new Error(path === '/api/invitations/accept'
+      ? 'Kiểm tra lại tài khoản được mời và trạng thái xác minh email.'
+      : 'Bạn không có quyền thực hiện thao tác này trong tổ chức hiện tại.');
+    if (response.status === 409) throw new Error('Dữ liệu đã thay đổi hoặc đã tồn tại. Hãy làm mới trước khi thử lại.');
     if (response.status === 404) throw new Error('Không tìm thấy lời mời hoặc thành viên. Hãy kiểm tra lại thông tin.');
     throw new Error(body.message || 'Không thực hiện được thao tác. Vui lòng thử lại.');
   }
   return body as T;
+}
+
+const invitationPattern = /^ovf_invite_[0-9a-f]{64}$/i;
+export function parseInvitation(input: string): string {
+  const value = input.trim();
+  if (invitationPattern.test(value)) return value;
+  try {
+    const url = new URL(value);
+    if (url.origin !== location.origin || url.pathname !== '/invite' || url.username || url.password || url.search) return '';
+    const tokens = new URLSearchParams(url.hash.slice(1)).getAll('token');
+    return tokens.length === 1 && invitationPattern.test(tokens[0]) ? tokens[0] : '';
+  } catch { return ''; }
 }
 
 const INVITATION_KEY = 'ovf:pending-invitation';
@@ -61,7 +76,7 @@ export function rememberInvitation(): string {
   if (window.location.pathname === '/invite') {
     token = new URLSearchParams(window.location.hash.slice(1)).get('token') || '';
     if (token) {
-      if (/^ovf_invite_[0-9a-f]{64}$/i.test(token)) {
+      if (invitationPattern.test(token)) {
         try { window.sessionStorage.setItem(INVITATION_KEY, token); } catch { /* The current page may still accept it. */ }
       }
       // Fragment credentials never go to the web server or OIDC return URI.
@@ -69,7 +84,7 @@ export function rememberInvitation(): string {
     }
   }
   if (!token) { try { token = window.sessionStorage.getItem(INVITATION_KEY) || ''; } catch { /* No stored invitation. */ } }
-  return /^ovf_invite_[0-9a-f]{64}$/i.test(token) ? token : '';
+  return invitationPattern.test(token) ? token : '';
 }
 export function clearInvitation(): void {
   try { window.sessionStorage.removeItem(INVITATION_KEY); } catch { /* Nothing persisted. */ }

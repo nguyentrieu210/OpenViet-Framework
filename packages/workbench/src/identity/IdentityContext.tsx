@@ -288,7 +288,10 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
       }
       if (disposed || generation.current !== current) return;
       accept(saved.token, saved.metadata, verified);
-      if (verified.status === 'pending') navigate(callback?.returnTo === '/invite' || window.location.pathname === '/invite' ? '/invite' : '/setup', { replace: true });
+      if (verified.status === 'pending') {
+        const destination = callback?.returnTo || window.location.pathname;
+        navigate(destination === '/invite' || destination === '/account' ? destination : '/setup', { replace: true });
+      }
       else if (callback) navigate(verified.status === 'authenticated' ? loginDestination(callback.returnTo, verified.principal.can_access_workbench) : '/login', { replace: true });
     };
     void boot().catch((reason: unknown) => {
@@ -345,7 +348,7 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
     accept(session.token, { apiBase:getApiBaseUrl(), issuer:session.issuer, clientId:session.clientId,
       expiresAt:session.expiresAt, idToken:session.idToken }, result);
     const destination = result.status === 'pending'
-      ? session.returnTo === '/invite' ? '/invite' : '/setup'
+      ? session.returnTo === '/invite' || session.returnTo === '/account' ? session.returnTo : '/setup'
       : loginDestination(session.returnTo, result.principal.can_access_workbench);
     navigate(destination, {replace:true});
   }, [config, accept]);

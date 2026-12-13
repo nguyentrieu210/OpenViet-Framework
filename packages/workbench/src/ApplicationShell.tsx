@@ -20,7 +20,8 @@ import { rememberInvitation } from './identity/organizations';
 import { normalizeSearchText } from './registries';
 import type { AppManifest, NotificationRecord } from './types';
 import './application.css';
-import { useOrganizations, OrganizationSwitcher, OrganizationSetup, OrganizationDirectory, InvitationAcceptance, VerifiedIdentityDetails } from './OrganizationExperience';
+import { OrganizationAccount } from './OrganizationAccount';
+import { useOrganizations, OrganizationSwitcher, OrganizationSetup, InvitationAcceptance } from './OrganizationExperience';
 import { WebsiteBuilder, PublicPage, PublicWebForm, ExternalApps, PortalDocuments, Marketplace, PublicBlog } from './WebsiteExperience';
 import { useResource, type PublishedRoleWorkspace } from './websiteContent';
 
@@ -50,7 +51,7 @@ function Link({ href, children, onClick, ...props }: React.AnchorHTMLAttributes<
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || props.target) return;
     event.preventDefault();
     const dialog = event.currentTarget.closest('dialog.ovf-store-dialog');
-    navigate(href, dialog ? { replace: true, storeDialog: !!history.state?.storeDialog } : {});
+    navigate(href, dialog ? { replace: true, storeDialog: !!history.state?.storeDialog } : {storeDialog: href === '/account'});
   }}>{children}</a>;
 }
 
@@ -390,8 +391,6 @@ function Account() {
         <div className="ovf-entry-account-signout"><h3>Kết thúc phiên làm việc</h3><p>Đăng xuất tài khoản khỏi ứng dụng trên trình duyệt này.</p><button type="button" className="ovf-entry-button is-secondary" onClick={() => void identity.signOut()} disabled={identity.busy}>Đăng xuất</button></div>
       </section>
     </div>
-    <VerifiedIdentityDetails />
-    <OrganizationDirectory />
   </div>;
 }
 
@@ -521,6 +520,8 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const requestedWorkbench = pathname === '/app' || pathname === '/studio' || pathname === '/admin';
   const storefront = pathname === '/';
   const authScreen = ['/login', '/signup', '/forgot-password', '/verify-email'].includes(pathname);
+  const organizationScreen = (identity.status === 'authenticated' || identity.status === 'pending') &&
+    (pathname === '/invite' || (identity.config?.organizations_enabled && (pathname === '/setup' || pathname === '/account')));
   const legacyHome = pathname === '/catalog' || (pathname === '/app' && returnTo === '/' && identity.status === 'authenticated' && canAccessWorkbench);
   const showWorkbench = identity.status === 'authenticated' && canAccessWorkbench && !legacyHome &&
     (storefront || pathname === '/app' || (requestedWorkbench && isAdmin));
@@ -606,7 +607,9 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   } else if (pathname === '/apps') {
     page = <Launcher />;
   } else if (pathname === '/account') {
-    page = <Account />;
+    page = organizationScreen
+      ? <OrganizationAccount key={principalKey || 'pending'}><ServerSettings showError /></OrganizationAccount>
+      : <Account />;
   } else if (pathname === '/portal') {
     page = <Portal />;
   } else if ((pathname === '/studio' || pathname === '/admin') && !isAdmin) {
@@ -632,13 +635,13 @@ function ApplicationExperience(props: WorkbenchAppProps) {
             initialDocType={workbenchQuery?.get('doctype') || undefined}
             initialRecordId={workbenchQuery?.get('record') || undefined}
             storefront={storefront} onChangePage={store => navigate(store ? '/' : '/app?view=workspace')}
-            onOpenApps={() => navigate('/apps')} onOpenAccount={() => navigate('/account')} />
+            onOpenApps={() => navigate('/apps')} onOpenAccount={() => navigate('/account', {storeDialog:true})} />
         </div>
       </AssistantSession>}
-    {!showWorkbench && (storefront || authScreen) &&
-      <PublicStore brandName={props.brandName || 'OpenViet Framework'} signedIn={identity.status === 'authenticated'} paused={authScreen} />}
-    {authScreen && page}
-    {!showWorkbench && !storefront && !authScreen && <div className="ovf-entry">
+    {!showWorkbench && (storefront || authScreen || organizationScreen) &&
+      <PublicStore brandName={props.brandName || 'OpenViet Framework'} signedIn={identity.status === 'authenticated' || identity.status === 'pending'} paused={!!(authScreen || organizationScreen)} />}
+    {(authScreen || organizationScreen) && page}
+    {!showWorkbench && !storefront && !authScreen && !organizationScreen && <div className="ovf-entry">
       <a href="#ovf-entry-main" className="ovf-entry-skip">Chuyển đến nội dung</a>
       <PublicHeader brandName={brandName} pathname={pathname} />
       <main id="ovf-entry-main" ref={mainRef} className="ovf-entry-main">{page}</main>

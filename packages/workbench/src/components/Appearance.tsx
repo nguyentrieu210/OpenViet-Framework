@@ -28,7 +28,7 @@ export function StoreDialog({ children, label, onDismiss, theme, className = '' 
     return () => dialog.close();
   }, [label]);
   return <dialog ref={ref} className={'ovf-store-dialog ' + className} data-theme={theme}
-    aria-labelledby={label} onCancel={event => { event.preventDefault(); onDismiss(); }}
+    aria-labelledby={label} onCancel={event => { event.preventDefault(); event.stopPropagation(); onDismiss(); }}
     onClick={event => { if (event.target === event.currentTarget) onDismiss(); }}>
     <div className="ovf-entry">
       <button type="button" className="ovf-dialog-close" aria-label="Đóng" onClick={onDismiss}><IconClose /></button>
