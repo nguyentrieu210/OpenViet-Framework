@@ -3,13 +3,16 @@ import { createHmac, randomUUID } from 'node:crypto';
 
 /** Isolate fixture data and request quotas on the disposable GitHub dev server. */
 export function isolatedQaAdmin(subject) {
+  return isolatedQaUser(subject, randomUUID(), 'admin');
+}
+
+export function isolatedQaUser(subject, tenant, role) {
   const secret = process.env.OVF_AUTH_SECRET;
-  const tenant = randomUUID();
   if (!secret) return { token: '', tenant };
   const now = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
   const claims = Buffer.from(JSON.stringify({
-    iss: 'openviet-framework', aud: 'ovf-api', sub: subject, tenant_id: tenant, roles: ['admin'],
+    iss: 'openviet-framework', aud: 'ovf-api', sub: subject, tenant_id: tenant, roles: [role],
     iat: now, exp: now + 3600,
   })).toString('base64url');
   const signed = header + '.' + claims;

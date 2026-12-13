@@ -2,7 +2,7 @@ use super::DocumentService;
 use crate::auth::Principal;
 use crate::authz::Action;
 use crate::error::{EngineError, Result};
-use crate::model::SchemaVersionEntry;
+use crate::model::{OperationPermissions, SchemaVersionEntry, UpsertPermissionInput};
 use ovf_core::{
     dry_run_frappe_import, DocType, FrappeDocTypeInput, FrappeImportReport, RegisteredDocType,
     CUSTOM_APP_ID,
@@ -190,11 +190,53 @@ impl DocumentService {
             action,
         )?;
         let existing = self.store.list_custom_doctypes(actor.tenant_id()).await?;
-        let report = dry_run_frappe_import(&self.registry, &existing, input);
+        let mut report = dry_run_frappe_import(&self.registry, &existing, input);
+        let mut revisions = Vec::new();
+        for rule in &report.permission_plan {
+            let Some(required) = &rule.required_capability else { continue };
+            let role = self.store.platform_record(actor.tenant_id(), "role", &rule.role).await?;
+            if let Some(row) = role {
+                let profile: crate::platform::RoleProfile = serde_json::from_value(row.payload)
+                    .map_err(|_| EngineError::Internal("invalid role profile".into()))?;
+                if profile.enabled && profile.name == rule.role && profile.capability_roles.as_slice() == std::slice::from_ref(required) {
+                    revisions.push((rule.role.clone(),row.revision));
+                    continue;
+                }
+            }
+            report.conflicts.push(format!("role '{}' must be enabled with only the '{}' capability in this tenant", rule.role, required));
+            report.dry_run_valid = false;
+        }
         if apply && report.dry_run_valid {
+            if !report.permission_plan.is_empty() {
+                self.authorizer.authorize(
+                    actor, actor.tenant_id(), "_system", "permissions", None, Action::ManageSchema,
+                )?;
+            }
+            let rules = report.permission_plan.iter().map(|rule| UpsertPermissionInput {
+                app: CUSTOM_APP_ID.into(),
+                doctype: report.doctype.name.clone(),
+                role: rule.role.clone(),
+                allow_read: rule.allow_read,
+                allow_create: rule.allow_create,
+                allow_update: rule.allow_update,
+                allow_submit: rule.allow_submit,
+                allow_cancel: rule.allow_cancel,
+                owner_only: rule.owner_only,
+                hidden_fields: rule.hidden_fields.clone(),
+                readonly_fields: rule.readonly_fields.clone(),
+                operation_permissions: Some(OperationPermissions {
+                    import: Some(rule.import),
+                    export: Some(rule.export),
+                    print: Some(rule.print),
+                    report: Some(rule.report),
+                    copy: Some(false),
+                    amend: Some(false),
+                    share: Some(false),
+                }),
+            }).collect();
             self.store
-                .create_custom_doctype(
-                    actor.tenant_id(), report.doctype.clone(), actor.user_id(), &self.registry,
+                .create_custom_doctype_with_rules(
+                    actor.tenant_id(), report.doctype.clone(), actor.user_id(), &self.registry, rules, revisions,
                 )
                 .await?;
         }

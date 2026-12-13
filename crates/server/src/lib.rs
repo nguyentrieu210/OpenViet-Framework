@@ -208,6 +208,18 @@ pub(crate) async fn authenticate(
         .map_err(ApiError::from)
 }
 
+async fn readiness(State(state): State<AppState>) -> impl IntoResponse {
+    let ready = match &state.documents {
+        Some(rt) => tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            rt.service.ready_for_writes(),
+        ).await.unwrap_or(false),
+        None => false,
+    };
+    let status = if ready { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    (status, [(header::CACHE_CONTROL, "no-store")], Json(json!({ "ready": ready })))
+}
+
 async fn health(State(state): State<AppState>) -> Json<Value> {
     let (documents_enabled, storage_backend, auth_mode) = match &state.documents {
         Some(rt) => (true, rt.backend, rt.auth_mode),
@@ -694,6 +706,57 @@ struct UpdateDocRequest {
     data: Value,
 }
 
+#[derive(Deserialize)]
+struct TrashQuery {
+    after: Option<Uuid>,
+}
+
+async fn migrate_drafts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype)): Path<(String, String)>,
+    Json(input): Json<ovf_engine::service::draft_migration::DraftMigration>,
+) -> Result<Json<Value>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    let migrated = runtime.service.migrate_drafts(&actor, &app, &doctype, input).await?;
+    Ok(Json(json!({ "migrated": migrated })))
+}
+
+async fn list_deleted_drafts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype)): Path<(String, String)>,
+    Query(request): Query<TrashQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    Ok(Json(runtime.service.list_deleted_drafts(&actor, &app, &doctype, request.after).await?))
+}
+
+async fn restore_draft(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+    Json(request): Json<TransitionRequest>,
+) -> Result<Json<ovf_engine::DocumentRecord>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    Ok(Json(runtime.service.restore_draft(&actor, &app, &doctype, id, request.expected_version).await?))
+}
+
+async fn delete_draft(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+    Query(request): Query<TransitionRequest>,
+) -> Result<StatusCode, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    runtime.service.delete_draft(&actor, &app, &doctype, id, request.expected_version).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn update_doc(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -802,6 +865,16 @@ async fn list_outbox(
     let actor = authenticate(runtime, &headers).await?;
     let events = runtime.service.list_outbox(&actor, params.limit).await?;
     Ok(Json(events))
+}
+
+async fn masked_values(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((app, doctype, id)): Path<(String, String, Uuid)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let actor = authenticate(runtime, &headers).await?;
+    Ok(Json(runtime.service.masked_values(&actor,&app,&doctype,id).await?))
 }
 
 async fn audit_doc(
@@ -1538,6 +1611,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
         .merge(data_operations::routes())
         .merge(ecosystem::routes(bindings))
         .route("/api/health", get(health))
+        .route("/api/ready", get(readiness))
         .route("/api/openapi.json", get(openapi_spec))
         .route("/api/apps", get(apps))
         .route("/api/doctypes", get(metadata))
@@ -1815,7 +1889,17 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
             "/api/docs/{app}/{doctype}/{id}",
             get(read_doc)
                 .patch(update_doc)
+                .delete(delete_draft)
                 .layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
+        .route(
+            "/api/docs/{app}/{doctype}/migrate-drafts",
+            post(migrate_drafts).layer(DefaultBodyLimit::max(WRITE_BODY_LIMIT)),
+        )
+        .route("/api/docs/{app}/{doctype}/trash", get(list_deleted_drafts))
+        .route(
+            "/api/docs/{app}/{doctype}/{id}/restore",
+            post(restore_draft).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
         .route(
             "/api/docs/{app}/{doctype}/{id}/submit",
@@ -1833,6 +1917,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
             "/api/docs/{app}/{doctype}/{id}/workflow",
             post(execute_workflow).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
+        .route("/api/docs/{app}/{doctype}/{id}/masked-values", get(masked_values))
         .route("/api/docs/{app}/{doctype}/{id}/audit", get(audit_doc))
         .route(
             "/api/docs/{app}/{doctype}/{id}/copy",
@@ -2111,6 +2196,7 @@ pub async fn init_document_runtime(
         return Ok(Some(DocumentRuntime {
             service: Arc::new(
                 DocumentService::new(registry, doc_authz, doc_store)
+                    .with_all_declared_workflows()
                     .with_data_operation_limits(
                         ovf_engine::data_operations::DataOperationLimits::from_env()?,
                     )
@@ -2137,6 +2223,7 @@ pub async fn init_document_runtime(
         return Ok(Some(DocumentRuntime {
             service: Arc::new(
                 DocumentService::new(registry, doc_authz, Arc::new(MemoryDocumentStore::new()))
+                    .with_all_declared_workflows()
                     .with_data_operation_limits(
                         ovf_engine::data_operations::DataOperationLimits::from_env()?,
                     )

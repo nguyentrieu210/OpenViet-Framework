@@ -1,0 +1,56 @@
+{
+  "name": "Line",
+  "label": "Dòng vật tư",
+  "version": 1,
+  "fields": [
+    {
+      "name": "item",
+      "label": "Vật tư",
+      "field_type": "link",
+      "required": true,
+      "in_list_view": true,
+      "target_doctype": "Item",
+      "unique": false
+    },
+    {
+      "name": "qty",
+      "label": "Số lượng",
+      "field_type": "integer",
+      "required": true,
+      "in_list_view": true
+    },
+    {
+      "name": "price",
+      "label": "Đơn giá",
+      "field_type": "decimal",
+      "required": true,
+      "in_list_view": true,
+      "scale": 2
+    }
+  ],
+  "is_child": true,
+  "business_rules": [
+    {
+      "action": "reject",
+      "when": [
+        {
+          "field": "qty",
+          "op": "lte",
+          "value": 0
+        }
+      ],
+      "value": "Số lượng phải dương"
+    },
+    {
+      "action": "reject",
+      "when": [
+        {
+          "field": "price",
+          "op": "lte",
+          "value": "0"
+        }
+      ],
+      "value": "Đơn giá phải dương"
+    }
+  ]
+}

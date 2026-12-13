@@ -4,8 +4,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+#[path = "frappe_workflow.rs"]
+mod reviewed_workflow;
+#[path = "frappe_permissions.rs"]
+mod reviewed_permissions;
+pub use reviewed_permissions::ImportedPermission;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct FrappeDocTypeInput {
+    // Extensions are parsed only during dry-run so errors remain reviewable.
     #[serde(default)]
     pub doctype: Option<String>,
     pub name: String,
@@ -23,6 +30,8 @@ pub struct FrappeDocTypeInput {
     pub title_field: Option<String>,
     #[serde(default)]
     pub fields: Vec<FrappeFieldInput>,
+    #[serde(flatten)]
+    pub unmapped: std::collections::BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -43,6 +52,8 @@ pub struct FrappeFieldInput {
     pub options: Option<String>,
     #[serde(default)]
     pub default: Option<Value>,
+    #[serde(flatten)]
+    pub unmapped: std::collections::BTreeMap<String, Value>,
     #[serde(default)]
     pub description: Option<String>,
 }
@@ -52,7 +63,18 @@ pub struct FrappeImportReport {
     pub doctype: DocType,
     pub warnings: Vec<String>,
     pub conflicts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub permission_plan: Vec<ImportedPermission>,
     pub dry_run_valid: bool,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct ReviewedLogic {
+    #[serde(default)]
+    formulas: Vec<crate::Formula>,
+    #[serde(default)]
+    business_rules: Vec<crate::BusinessRule>,
 }
 
 fn frappe_bool(val: &Option<Value>) -> bool {
@@ -178,6 +200,18 @@ pub fn dry_run_frappe_import(
         }
     }
 
+    let reviewed = input.unmapped.contains_key("openviet_role_map");
+    let mut masks: std::collections::BTreeMap<String, crate::MaskPreview> = input.unmapped.get("openviet_masks")
+        .map(|v|serde_json::from_value(v.clone())).transpose().unwrap_or_else(|_|{
+            conflicts.push("invalid openviet_masks specification".into());
+            None
+        }).unwrap_or_default();
+    for key in input.unmapped.keys() {
+        if reviewed && matches!(key.as_str(), "openviet_role_map" | "openviet_role_profiles" | "permissions") { continue; }
+        if matches!(key.as_str(), "openviet_workflow" | "openviet_masks" | "openviet_logic") { continue; }
+        warnings.push(format!("DocType property '{key}' is not imported; review separately"));
+    }
+
     let orig_name = input.name.trim();
     let normalized_name = normalize_doctype_name(orig_name);
     if normalized_name != orig_name {
@@ -233,6 +267,44 @@ pub fn dry_run_frappe_import(
     let mut mapped_fields = Vec::new();
 
     for raw_field in &input.fields {
+        for key in raw_field.unmapped.keys() {
+            if reviewed && key=="mask" && masks.contains_key(&raw_field.fieldname) { continue; }
+            if reviewed && key == "permlevel" { continue; }
+            if key == "precision" && matches!(raw_field.fieldtype.trim(), "Float" | "Currency" | "Percent") {
+                continue;
+            }
+            warnings.push(format!("field '{}': property '{key}' is not imported; review separately", raw_field.fieldname));
+        }
+        // A protected field must not become an ordinary field during conversion.
+        // Exclude it even from the proposed schema (a default could be sensitive).
+        let protected = ["permlevel", "mask"].iter().any(|key| {
+            raw_field.unmapped.get(*key).is_some_and(|v| match v {
+                Value::Null | Value::Bool(false) => false,
+                Value::Number(n) => n.as_u64() != Some(0),
+                Value::String(s) => !matches!(s.trim(), "" | "0" | "false"),
+                _ => true,
+            })
+        });
+        let reviewed_scalar = reviewed
+            && matches!(reviewed_permissions::level(raw_field.unmapped.get("permlevel")), Some(1..=9))
+            && reviewed_permissions::level(raw_field.unmapped.get("mask")) == Some(0)
+            && matches!(raw_field.fieldtype.trim(), "Data" | "Small Text" | "Int" | "Float" | "Currency" | "Percent" | "Date" | "Table")
+            && raw_field.default.is_none()
+            && !frappe_bool(&raw_field.reqd)
+            && !frappe_bool(&raw_field.unique);
+        let mask_preview = masks.remove(&raw_field.fieldname);
+        let reviewed_mask = mask_preview.is_some() && reviewed && raw_field.fieldtype.trim()=="Data"
+            && matches!(raw_field.unmapped.get("mask"),Some(v) if v==true || v==1 || v=="1")
+            && reviewed_permissions::level(raw_field.unmapped.get("permlevel")) == Some(0)
+            && raw_field.default.is_none() && !frappe_bool(&raw_field.reqd) && !frappe_bool(&raw_field.unique);
+        if mask_preview.is_some() && !reviewed_mask {
+            conflicts.push("mask previews require an explicitly masked optional Data field at level 0 with a role map".into());
+            continue;
+        }
+        if protected && !reviewed_scalar && !reviewed_mask {
+            conflicts.push(format!("field '{}': map permlevel or mask to a reviewed native field policy first", raw_field.fieldname));
+            continue;
+        }
         match raw_field.fieldtype.trim() {
             "Section Break" => {
                 current_section = raw_field
@@ -257,7 +329,7 @@ pub fn dry_run_frappe_import(
             ));
         }
         if !seen_fields.insert(field_name.clone()) {
-            warnings.push(format!("duplicate field '{field_name}' skipped"));
+            conflicts.push(format!("duplicate field '{field_name}' after normalization; rename the source field"));
             continue;
         }
 
@@ -300,7 +372,19 @@ pub fn dry_run_frappe_import(
             "Text" | "Long Text" => FieldType::Textarea,
             "Int" => FieldType::Integer,
             "Currency" | "Float" | "Percent" => {
-                scale = Some(2);
+                let precision = match raw_field.unmapped.get("precision") {
+                    None | Some(Value::Null) => Some(2),
+                    Some(Value::String(s)) if s.trim().is_empty() => Some(2),
+                    Some(Value::String(s)) => s.trim().parse::<u64>().ok(),
+                    Some(Value::Number(n)) => n.as_u64(),
+                    _ => None,
+                };
+                let Some(digits) = precision.filter(|n| *n <= 18) else {
+                    conflicts.push(format!("field '{field_name}': precision must be an integer from 0 to 18"));
+                    continue;
+                };
+                warnings.push(format!("field '{field_name}': exact decimal scale {digits}; verify source precision, units and rounding"));
+                scale = Some(digits as u8);
                 FieldType::Decimal
             }
             "Check" => FieldType::Boolean,
@@ -359,6 +443,9 @@ pub fn dry_run_frappe_import(
                 FieldType::Table
             }
             other => {
+                if frappe_bool(&raw_field.reqd) || frappe_bool(&raw_field.unique) {
+                    conflicts.push(format!("field '{field_name}': cannot preserve required or unique constraint on unsupported type '{other}'"));
+                }
                 warnings.push(format!(
                     "unsupported Frappe fieldtype '{other}' on field '{field_name}' skipped"
                 ));
@@ -368,8 +455,8 @@ pub fn dry_run_frappe_import(
 
         let mut unique = frappe_bool(&raw_field.unique);
         if unique && (is_child || !field_type.supports_unique()) {
-            warnings.push(format!(
-                "unique flag dropped on field '{field_name}' (unsupported for {field_type:?} or child table)"
+            conflicts.push(format!(
+                "cannot preserve unique constraint on field '{field_name}' (unsupported for {field_type:?} or child table)"
             ));
             unique = false;
         }
@@ -384,6 +471,7 @@ pub fn dry_run_frappe_import(
         }
 
         mapped_fields.push(Field {
+            mask_preview,
             name: field_name,
             label,
             field_type,
@@ -410,6 +498,7 @@ pub fn dry_run_frappe_import(
         });
     }
 
+    if !masks.is_empty() { conflicts.push("unknown field in openviet_masks".into()); }
     let title_field = input
         .title_field
         .as_deref()
@@ -420,8 +509,41 @@ pub fn dry_run_frappe_import(
                 .any(|f| f.name == *tf && f.field_type != FieldType::Table)
         });
 
+    if input.title_field.as_deref().is_some_and(|s| !s.trim().is_empty()) && title_field.is_none() {
+        warnings.push("title_field was not migrated; choose a supported scalar field".into());
+    }
+    let workflow = input.unmapped.get("openviet_workflow").and_then(|raw| {
+        if is_child {
+            conflicts.push("child workflows cannot be imported".into());
+            return None;
+        }
+        match reviewed_workflow::convert(raw, &input.name, is_submittable) {
+            Ok(spec) => {
+                warnings.push("review workflow role assignments, document permissions, edit rights and notifications separately".into());
+                Some(spec)
+            }
+            Err(message) => {
+                conflicts.push(message);
+                None
+            }
+        }
+    });
+    let logic: ReviewedLogic = input.unmapped.get("openviet_logic")
+        .map(|v|serde_json::from_value(v.clone())).transpose().unwrap_or_else(|_|{
+            conflicts.push("openviet_logic accepts only typed formulas and business rules".into());
+            None
+        }).unwrap_or_default();
+    let restricted = |key:&str| input.fields.iter().any(|field| {
+        normalize_field_name(&field.fieldname)==key && (
+            reviewed_permissions::level(field.unmapped.get("permlevel"))!=Some(0)
+            || reviewed_permissions::level(field.unmapped.get("mask"))!=Some(0))
+    });
+    if logic.formulas.len()>32 || logic.formulas.iter().any(|f|restricted(&f.left)||restricted(&f.right)||restricted(&f.target))
+        || logic.business_rules.iter().any(|r|r.when.len()>16 || r.when.iter().any(|c|restricted(&c.field))) {
+        conflicts.push("business logic exceeds limits or references protected fields".into());
+    }
     let doctype = DocType {
-        business_rules: vec![], is_single: frappe_bool(&input.issingle), unique_together: vec![], formulas: vec![],
+        business_rules: logic.business_rules, is_single: frappe_bool(&input.issingle), unique_together: vec![], formulas: logic.formulas,
         name: normalized_name,
         label: if orig_name.is_empty() {
             "Imported DocType".into()
@@ -439,7 +561,7 @@ pub fn dry_run_frappe_import(
         is_child,
         naming_series,
         title_field,
-        workflow: None,
+        workflow,
         fields: mapped_fields,
     };
 
@@ -451,11 +573,24 @@ pub fn dry_run_frappe_import(
         }
     }
 
+    let permission_plan = match reviewed_permissions::plan(input, &doctype) {
+        Ok(plan) => {
+            if !plan.is_empty() {
+                warnings.push("Review all role and field rules before applying. Unmapped non-admin roles are denied. Copy, amend and share are disabled.".into());
+            }
+            plan
+        }
+        Err(message) => {
+            conflicts.push(format!("DocPerm: {message}"));
+            Vec::new()
+        }
+    };
     let dry_run_valid = conflicts.is_empty();
     FrappeImportReport {
         doctype,
         warnings,
         conflicts,
+        permission_plan,
         dry_run_valid,
     }
 }
@@ -472,6 +607,122 @@ mod tests {
             serde_json::from_str(include_str!("../../../examples/demo-app/app.json")).unwrap();
         reg.register(demo).unwrap();
         reg
+    }
+
+    #[test]
+    fn reviewed_docperm_requires_complete_unambiguous_rules() {
+        let raw = json!({
+            "name":"Inspection",
+            "openviet_role_map":{"Inspector":"editor"},
+            "permissions":[
+                {"role":"Inspector","read":1,"write":1,"if_owner":1,"print":true},
+                {"role":"Inspector","permlevel":"1","read":1}
+            ],
+            "fields":[
+                {"fieldname":"title","fieldtype":"Data"},
+                {"fieldname":"price","fieldtype":"Currency","permlevel":1}
+            ]
+        });
+        let check = |source: Value| dry_run_frappe_import(
+            &sample_registry(), &[], &serde_json::from_value(source).unwrap(),
+        );
+        let report = check(raw.clone());
+        assert!(report.dry_run_valid, "{:?}", report.conflicts);
+        let editor = &report.permission_plan[1];
+        assert!(editor.allow_read && editor.allow_update && editor.owner_only && editor.print);
+        assert_eq!(editor.readonly_fields, ["price"]);
+        for rule in [&report.permission_plan[0], &report.permission_plan[2]] {
+            assert!(!rule.allow_read && !rule.print && !rule.export);
+            assert_eq!(rule.hidden_fields, ["price"]);
+        }
+        for bad in [
+            json!({"openviet_role_map":{"Inspector":"admin"}}),
+            json!({"openviet_role_map":{"Inspector":"viewer"}}),
+            json!({"openviet_role_map":{"Inspector":"editor","Other":"editor"}}),
+            json!({"permissions":[{"role":"Other","read":1}]}),
+            json!({"permissions":[{"role":"Inspector","read":"yes"}]}),
+            json!({"permissions":[{"role":"Inspector","read":1,"delete":1}]}),
+            json!({"permissions":[{"role":"Inspector","read":1,"script":"private-value"}]}),
+            json!({"permissions":[{"role":"Inspector","read":1},{"role":"Inspector","read":0}]}),
+            json!({"permissions":[{"role":"Inspector","read":1,"permlevel":1}]}),
+            json!({"title_field":"price"}), json!({"istable":1}),
+        ] {
+            let mut source = raw.clone();
+            source.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            let report = check(source);
+            assert!(!report.dry_run_valid, "{bad}");
+            assert!(!serde_json::to_string(&report).unwrap().contains("private-value"));
+        }
+        for bad in [json!({"mask":1}),json!({"default":"private-value"}),json!({"permlevel":10}),
+            json!({"unique":1}),json!({"reqd":1}),json!({"fieldtype":"Password"})] {
+            let mut source = raw.clone();
+            source["fields"][1].as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            let report = check(source);
+            assert!(!report.dry_run_valid, "{bad}");
+            assert_eq!(report.doctype.fields.len(),1);
+            assert!(!serde_json::to_string(&report).unwrap().contains("private-value"));
+        }
+    }
+
+    #[test]
+    fn rejects_lossy_constraints_and_reports_properties_without_their_values() {
+        let input = serde_json::from_value(json!({
+            "name":"Inspection", "permissions":[{"role":"secret-role"}],
+            "fields":[
+                {"fieldname":"total","fieldtype":"Currency","precision":"5","depends_on":"secret-code"},
+                {"fieldname":"extra","fieldtype":"Unmapped","reqd":1},
+                {"fieldname":"total","fieldtype":"Data"}
+            ]
+        })).unwrap();
+        let report = dry_run_frappe_import(&sample_registry(), &[], &input);
+        assert!(!report.dry_run_valid);
+        assert!(report.conflicts.iter().any(|c| c.contains("duplicate field")));
+        assert!(report.conflicts.iter().any(|c| c.contains("constraint")));
+        let notes = report.warnings.join(" ");
+        for key in ["permissions", "precision", "depends_on", "scale 5", "Unmapped"] {
+            assert!(notes.contains(key));
+        }
+        assert!(!notes.contains("secret-"));
+    }
+
+    #[test]
+    fn protected_fields_and_unrepresentable_uniqueness_block_apply() {
+        let input = serde_json::from_value(json!({
+            "name":"Personal", "istable":1,
+            "fields":[
+                {"fieldname":"name_text","fieldtype":"Data","permlevel":"0","mask":false},
+                {"fieldname":"id_number","fieldtype":"Data","mask":1,"default":"secret-value"},
+                {"fieldname":"salary","fieldtype":"Currency","permlevel":"1"},
+                {"fieldname":"code","fieldtype":"Data","unique":1}
+            ]
+        })).unwrap();
+        let report = dry_run_frappe_import(&sample_registry(), &[], &input);
+        assert!(!report.dry_run_valid);
+        assert_eq!(report.conflicts.len(), 3);
+        assert_eq!(report.doctype.fields.len(), 2);
+        assert!(!serde_json::to_string(&report).unwrap().contains("secret-value"));
+    }
+
+    #[test]
+    fn imports_explicit_decimal_precision_and_blocks_unrepresentable_values() {
+        for (value, expected) in [
+            (json!("0"), Some(0)), (json!(4), Some(4)), (json!("18"), Some(18)),
+            (json!(""), Some(2)), (json!(null), Some(2)), (json!(19), None),
+            (json!(-1), None), (json!(1.1), None), (json!("not-a-number"), None),
+        ] {
+            for kind in ["Float", "Percent", "Currency"] {
+                let input = serde_json::from_value(json!({"name":"Rates","fields":[
+                    {"fieldname":"rate","fieldtype":kind,"precision":value}
+                ]})).unwrap();
+                let report = dry_run_frappe_import(&sample_registry(), &[], &input);
+                assert_eq!(report.dry_run_valid, expected.is_some(), "{report:?}");
+                if expected.is_some() {
+                    assert_eq!(report.doctype.fields[0].scale, expected);
+                } else {
+                    assert!(report.conflicts.iter().any(|msg| msg.contains("precision")));
+                }
+            }
+        }
     }
 
     #[test]

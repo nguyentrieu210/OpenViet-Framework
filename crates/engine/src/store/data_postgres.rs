@@ -278,7 +278,7 @@ impl DataOperationStore for PgDocumentStore {
             op.revision,
             op.lease_token,
         )?;
-        let mut count=QueryBuilder::new("SELECT count(*),COALESCE(sum(octet_length(to_jsonb(d)::text)),0)::bigint,COALESCE(max(octet_length(to_jsonb(d)::text)),0)::bigint FROM ovf.document d");
+        let mut count=QueryBuilder::new("SELECT count(*),COALESCE(sum(octet_length(to_jsonb(d)::text)),0)::bigint,COALESCE(max(octet_length(to_jsonb(d)::text)),0)::bigint FROM ovf.live_document d");
         super::queries::predicates(
             &mut count,
             op.tenant_id,
@@ -304,7 +304,7 @@ impl DataOperationStore for PgDocumentStore {
             .push_bind(op.id)
             .push(",row_number() OVER(ORDER BY ");
         ordering(&mut insert, &query);
-        insert.push("),id,octet_length(to_jsonb(d)::text),to_jsonb(d) FROM ovf.document d");
+        insert.push("),id,octet_length(to_jsonb(d)::text),to_jsonb(d) FROM ovf.live_document d");
         super::queries::predicates(
             &mut insert,
             op.tenant_id,
@@ -351,7 +351,7 @@ impl DataOperationStore for PgDocumentStore {
     ) -> Result<bool> {
         let mut tx = self.scoped(tenant).await?;
         let op = operation(&mut tx, tenant, id, false).await?;
-        let mut check = QueryBuilder::new("WITH permitted AS(SELECT id FROM ovf.document");
+        let mut check = QueryBuilder::new("WITH permitted AS(SELECT id FROM ovf.live_document");
         super::queries::predicates(
             &mut check,
             tenant,

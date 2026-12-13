@@ -3,7 +3,7 @@ use crate::error::{EngineError, Result};
 use async_trait::async_trait;
 use lettre::{
     message::{header::ContentType, Mailbox},
-    transport::smtp::authentication::Credentials,
+    transport::smtp::{authentication::Credentials, client::{Certificate, Tls, TlsParameters}},
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
 };
 use std::{env, sync::Arc, time::Duration};
@@ -56,6 +56,10 @@ pub fn valid_mailbox(value: &str) -> bool {
 }
 impl SmtpMailSender {
     pub fn new(config: SmtpConfig) -> Result<Self> {
+        Self::with_root(config, None)
+    }
+
+    fn with_root(config: SmtpConfig, root: Option<Certificate>) -> Result<Self> {
         if config.host.is_empty()
             || config.host.len() > 253
             || config
@@ -91,6 +95,17 @@ impl SmtpMailSender {
         .map_err(|_| EngineError::BadRequest("invalid SMTP TLS configuration".into()))?
         .port(config.port)
         .timeout(Some(Duration::from_secs(30)));
+        if let Some(root) = root {
+            let tls = TlsParameters::builder(config.host.clone())
+                .add_root_certificate(root)
+                .build()
+                .map_err(|_| EngineError::BadRequest("invalid SMTP CA certificate".into()))?;
+            builder = builder.tls(if config.mode == "tls" {
+                Tls::Wrapper(tls)
+            } else {
+                Tls::Required(tls)
+            });
+        }
         if let (Some(user), Some(password)) = (config.username, config.password) {
             builder = builder.credentials(Credentials::new(user, password));
         }
@@ -145,6 +160,7 @@ pub fn mailer_from_env() -> Result<Arc<dyn MailSender>> {
     let value = |key: &str| env::var(key).ok().filter(|v| !v.is_empty());
     let Some(host) = value("OVF_SMTP_HOST") else {
         if [
+            "OVF_SMTP_CA_FILE",
             "OVF_SMTP_FROM",
             "OVF_SMTP_PORT",
             "OVF_SMTP_MODE",
@@ -169,14 +185,20 @@ pub fn mailer_from_env() -> Result<Arc<dyn MailSender>> {
         .unwrap_or(default_port);
     let from = value("OVF_SMTP_FROM")
         .ok_or_else(|| EngineError::BadRequest("OVF_SMTP_FROM is required".into()))?;
-    Ok(Arc::new(SmtpMailSender::new(SmtpConfig {
+    let root = value("OVF_SMTP_CA_FILE").map(|path| {
+        let pem = std::fs::read(path)
+            .map_err(|_| EngineError::BadRequest("cannot read OVF_SMTP_CA_FILE".into()))?;
+        Certificate::from_pem(&pem)
+            .map_err(|_| EngineError::BadRequest("invalid OVF_SMTP_CA_FILE".into()))
+    }).transpose()?;
+    Ok(Arc::new(SmtpMailSender::with_root(SmtpConfig {
         host,
         port,
         mode,
         from,
         username: value("OVF_SMTP_USERNAME"),
         password: value("OVF_SMTP_PASSWORD"),
-    })?))
+    }, root)?))
 }
 
 #[cfg(test)]

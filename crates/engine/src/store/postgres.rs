@@ -359,6 +359,89 @@ pub struct PgDocumentStore {
 }
 
 impl PgDocumentStore {
+    async fn write_draft(&self, params: UpdateDocumentParams, restore: bool) -> Result<DocumentRecord> {
+        let mut tx = self.scoped(params.tenant_id).await?;
+        let doc = Self::write_draft_in(&mut tx, params, restore, None).await?;
+        tx.commit().await?;
+        Ok(doc)
+    }
+
+    async fn write_draft_in(
+        tx: &mut Transaction<'_, Postgres>,
+        params: UpdateDocumentParams,
+        restore: bool,
+        source_version: Option<u32>,
+    ) -> Result<DocumentRecord> {
+        Self::check_marketplace_pin(tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
+        Self::current_document_schema(
+            tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
+        ).await?;
+        let current = if restore {
+            let sql = format!("SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2
+                AND doctype=$3 AND id=$4 AND deleted_at IS NOT NULL FOR UPDATE");
+            let row: PgDocumentRow = sqlx::query_as(&sql)
+                .bind(params.tenant_id).bind(&params.app).bind(&params.doctype).bind(params.id)
+                .fetch_optional(&mut **tx).await?.ok_or(EngineError::NotFound)?;
+            DocumentRecord::try_from(row)?
+        } else {
+            Self::fetch_doc(tx, params.tenant_id, &params.app, &params.doctype, params.id, true).await?
+        };
+
+        params.check_current(&current)?;
+        if source_version.is_some_and(|v| current.doctype_version != v) {
+            return Err(EngineError::Conflict("source schema changed during migration".into()));
+        }
+
+        let doctype_version = i32::try_from(params.doctype_version)
+            .map_err(|_| EngineError::BadRequest("invalid doctype_version".into()))?;
+
+        sqlx::query("DELETE FROM ovf.document_unique WHERE tenant_id=$1 AND document_id=$2")
+            .bind(params.tenant_id)
+            .bind(params.id)
+            .execute(&mut **tx)
+            .await?;
+
+        Self::reserve_uniques(
+            tx,
+            params.tenant_id,
+            &params.app,
+            &params.doctype,
+            params.id,
+            &params.unique_values,
+        )
+        .await?;
+
+        let sql = format!(
+            "UPDATE ovf.document
+             SET deleted_at=NULL, data=$5, doctype_version=$6, version=version+1, updated_by=$7, updated_at=now()
+             WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
+             RETURNING {DOC_COLS}"
+        );
+        let updated: PgDocumentRow = sqlx::query_as(&sql)
+            .bind(params.tenant_id)
+            .bind(&params.app)
+            .bind(&params.doctype)
+            .bind(params.id)
+            .bind(&params.data)
+            .bind(doctype_version)
+            .bind(&params.actor_id)
+            .fetch_one(&mut **tx)
+            .await?;
+
+        let doc = DocumentRecord::try_from(updated)?;
+        Self::append_audit_and_outbox(
+            tx,
+            &doc,
+            &params.actor_id,
+            if restore { "restore" } else if source_version.is_some() { "migrate" } else { "update" },
+            None,
+            if restore { "document.restored" } else { "document.updated" },
+        )
+        .await?;
+
+        Ok(doc)
+    }
+
     async fn insert_draft(tx: &mut Transaction<'_, Postgres>, params: CreateDocumentParams) -> Result<DocumentRecord> {
         Self::check_marketplace_pin(tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
         Self::current_document_schema(
@@ -367,7 +450,7 @@ impl PgDocumentStore {
 
         if let Some(ref key) = params.idempotency_key {
             let sql = format!(
-                "SELECT {DOC_COLS} FROM ovf.document
+                "SELECT {DOC_COLS} FROM ovf.live_document
                  WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4
                  FOR UPDATE"
             );
@@ -468,17 +551,19 @@ impl PgDocumentStore {
                     return Err(EngineError::Conflict("document insert conflict".into()));
                 };
                 let existing_sql = format!(
-                    "SELECT {DOC_COLS} FROM ovf.document
+                    "SELECT {DOC_COLS} FROM ovf.live_document
                      WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4"
                 );
-                let existing: PgDocumentRow = sqlx::query_as(&existing_sql)
+                let existing: Option<PgDocumentRow> = sqlx::query_as(&existing_sql)
                     .bind(params.tenant_id)
                     .bind(&params.app)
                     .bind(&params.doctype)
                     .bind(key)
-                    .fetch_one(&mut **tx)
+                    .fetch_optional(&mut **tx)
                     .await?;
-                let doc = DocumentRecord::try_from(existing)?;
+                let doc = DocumentRecord::try_from(existing.ok_or_else(||
+                    EngineError::Conflict("idempotency key belongs to a deleted draft".into())
+                )?)?;
                 if doc.created_by != params.actor_id || doc.data != params.data {
                     return Err(EngineError::Conflict(
                         "idempotency key already used with different payload or actor".into(),
@@ -563,7 +648,31 @@ impl PgDocumentStore {
         doctype: &str,
         expected: u32,
     ) -> Result<()> {
+        Self::check_document_schema(tx, tenant_id, app, doctype, expected, true).await
+    }
+
+    async fn check_document_schema(
+        tx: &mut Transaction<'_, Postgres>,
+        tenant_id: Uuid,
+        app: &str,
+        doctype: &str,
+        expected: u32,
+        writing: bool,
+    ) -> Result<()> {
         if app != CUSTOM_APP_ID {
+            // Serialize with an upgrade of an already installed native application.
+            // Read-only import previews use their repeatable-read snapshot.
+            // The write path always rechecks the floor with a row lock.
+            let sql = if writing {
+                "SELECT settings FROM ovf.installed_app WHERE tenant_id=$1 AND app_id=$2 FOR SHARE"
+            } else {
+                "SELECT settings FROM ovf.installed_app WHERE tenant_id=$1 AND app_id=$2"
+            };
+            let installed: Option<Value> = sqlx::query_scalar(sql)
+                .bind(tenant_id).bind(app).fetch_optional(&mut **tx).await?;
+            if let Some(settings) = installed {
+                schema::require_native_writer(&settings,doctype,expected)?;
+            }
             return Ok(());
         }
         Self::lock_schema_catalog(tx, tenant_id, false).await?;
@@ -684,11 +793,11 @@ impl PgDocumentStore {
     ) -> Result<DocumentRecord> {
         let sql = if for_update {
             format!(
-                "SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4 FOR UPDATE"
+                "SELECT {DOC_COLS} FROM ovf.live_document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4 FOR UPDATE"
             )
         } else {
             format!(
-                "SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4"
+                "SELECT {DOC_COLS} FROM ovf.live_document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4"
             )
         };
         let row: Option<PgDocumentRow> = sqlx::query_as(&sql)
@@ -759,8 +868,73 @@ impl PgDocumentStore {
     }
 }
 
+async fn write_permission(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant_id: Uuid,
+    input: UpsertPermissionInput,
+    actor_id: &str,
+) -> Result<DocTypePermissionRule> {
+    let id = Uuid::new_v4();
+    let explicit_operations = input.operation_permissions.is_some();
+    let row: PgPermissionRow = sqlx::query_as(
+        "INSERT INTO ovf.doctype_permission AS current_rule
+            (tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, created_by, operation_permissions, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15::jsonb, '{}'::jsonb), now())
+         ON CONFLICT (tenant_id, app, doctype, role)
+         DO UPDATE SET
+            allow_read = EXCLUDED.allow_read,
+            allow_create = EXCLUDED.allow_create,
+            allow_update = EXCLUDED.allow_update,
+            allow_submit = EXCLUDED.allow_submit,
+            allow_cancel = EXCLUDED.allow_cancel,
+            hidden_fields = EXCLUDED.hidden_fields,
+            readonly_fields = EXCLUDED.readonly_fields,
+            owner_only = EXCLUDED.owner_only,
+            operation_permissions = CASE WHEN $15::jsonb IS NULL THEN current_rule.operation_permissions ELSE EXCLUDED.operation_permissions END,
+            created_by = EXCLUDED.created_by,
+            updated_at = now()
+         RETURNING tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, operation_permissions, created_by, updated_at",
+    )
+    .bind(tenant_id)
+    .bind(id)
+    .bind(&input.app)
+    .bind(&input.doctype)
+    .bind(&input.role)
+    .bind(input.allow_read)
+    .bind(input.allow_create)
+    .bind(input.allow_update)
+    .bind(input.allow_submit)
+    .bind(input.allow_cancel)
+    .bind(&input.hidden_fields)
+    .bind(&input.readonly_fields)
+    .bind(input.owner_only)
+    .bind(actor_id)
+    .bind(input.operation_permissions.map(sqlx::types::Json))
+    .fetch_one(&mut **tx)
+    .await?;
+    let rule = DocTypePermissionRule::from(row);
+    if explicit_operations {
+        insert_operation_audit(tx, &rule, actor_id, "upsert").await?;
+    }
+    Ok(rule)
+}
+
 #[async_trait]
 impl DocumentStore for PgDocumentStore {
+    async fn ready_for_writes(&self) -> bool {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT NOT pg_is_in_recovery()
+              AND current_setting('transaction_read_only') = 'off'
+              AND row_security_active('ovf.document'::regclass)
+              AND has_table_privilege('ovf.document', 'SELECT')
+              AND has_table_privilege('ovf.document', 'INSERT')
+              AND has_table_privilege('ovf.document', 'UPDATE')
+              AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'ovf.document'::regclass
+                           AND attname = 'deleted_at' AND NOT attisdropped)"
+        ).fetch_one(&self.pool).await.unwrap_or(false)
+    }
+
+
     async fn marketplace_entitlements(
         &self,
         tenant_id: Uuid,
@@ -928,7 +1102,7 @@ impl DocumentStore for PgDocumentStore {
         let status_filter = query.status.map(state_to_str);
 
         let total: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM ovf.document
+            "SELECT COUNT(*) FROM ovf.live_document
              WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND ($4::text IS NULL OR status=$4)",
         )
         .bind(tenant_id)
@@ -939,7 +1113,7 @@ impl DocumentStore for PgDocumentStore {
         .await?;
 
         let sql = format!(
-            "SELECT {DOC_COLS} FROM ovf.document
+            "SELECT {DOC_COLS} FROM ovf.live_document
              WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND ($4::text IS NULL OR status=$4)
              ORDER BY updated_at DESC, id DESC
              LIMIT $5 OFFSET $6"
@@ -982,7 +1156,7 @@ impl DocumentStore for PgDocumentStore {
             .filter(|q| !q.is_empty())
             .map(|q| format!("%{}%", q.replace('%', "\\%").replace('_', "\\_")));
         let sql = format!(
-            "SELECT {DOC_COLS} FROM ovf.document
+            "SELECT {DOC_COLS} FROM ovf.live_document
              WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND status <> 'cancelled'
                AND ($4::text IS NULL OR coalesce(doc_no, '') ILIKE $4 ESCAPE '\\' OR data::text ILIKE $4 ESCAPE '\\')
              ORDER BY updated_at DESC, id DESC
@@ -1020,7 +1194,7 @@ impl DocumentStore for PgDocumentStore {
         let mut tx = self.scoped(params.tenant_id).await?;
         Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), false).await?;
         if let Some(key) = &params.idempotency_key {
-            let sql = format!("SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4");
+            let sql = format!("SELECT {DOC_COLS} FROM ovf.live_document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4");
             let existing: Option<PgDocumentRow> = sqlx::query_as(&sql)
                 .bind(params.tenant_id)
                 .bind(&params.app)
@@ -1099,12 +1273,13 @@ impl DocumentStore for PgDocumentStore {
             .execute(&mut *tx)
             .await?;
         Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), false).await?;
-        Self::current_document_schema(
+        Self::check_document_schema(
             &mut tx,
             params.tenant_id,
             &params.app,
             &params.doctype,
             params.doctype_version,
+            false,
         )
         .await?;
         let current = Self::fetch_doc(
@@ -1143,73 +1318,67 @@ impl DocumentStore for PgDocumentStore {
             .collect())
     }
 
-    async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
-        let mut tx = self.scoped(params.tenant_id).await?;
-        Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
-        Self::current_document_schema(
-            &mut tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
-        ).await?;
-        let current = Self::fetch_doc(
-            &mut tx,
-            params.tenant_id,
-            &params.app,
-            &params.doctype,
-            params.id,
-            true,
-        )
-        .await?;
-
-        params.check_current(&current)?;
-
-        let doctype_version = i32::try_from(params.doctype_version)
-            .map_err(|_| EngineError::BadRequest("invalid doctype_version".into()))?;
-
+    async fn delete_draft(&self, request: super::DeleteDraft<'_>) -> Result<()> {
+        let row = request.source;
+        let tenant = row.tenant_id;
+        let mut tx = self.scoped(tenant).await?;
+        Self::lock_schema_catalog(&mut tx, tenant, false).await?;
+        Self::current_document_schema(&mut tx, tenant, &row.app, &row.doctype, request.schema_version).await?;
+        request.check_catalog(Self::read_custom_catalog(&mut tx, tenant).await?)?;
+        let current = Self::fetch_doc(&mut tx, tenant, &row.app, &row.doctype, row.id, true).await?;
+        let attached = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM ovf.attachment WHERE tenant_id=$1 AND document_id=$2)",
+        ).bind(tenant).bind(row.id).fetch_one(&mut *tx).await?;
+        request.check_locked(&current, attached)?;
         sqlx::query("DELETE FROM ovf.document_unique WHERE tenant_id=$1 AND document_id=$2")
-            .bind(params.tenant_id)
-            .bind(params.id)
-            .execute(&mut *tx)
-            .await?;
-
-        Self::reserve_uniques(
-            &mut tx,
-            params.tenant_id,
-            &params.app,
-            &params.doctype,
-            params.id,
-            &params.unique_values,
-        )
-        .await?;
-
-        let sql = format!(
-            "UPDATE ovf.document
-             SET data=$5, doctype_version=$6, version=version+1, updated_by=$7, updated_at=now()
-             WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND id=$4
-             RETURNING {DOC_COLS}"
-        );
-        let updated: PgDocumentRow = sqlx::query_as(&sql)
-            .bind(params.tenant_id)
-            .bind(&params.app)
-            .bind(&params.doctype)
-            .bind(params.id)
-            .bind(&params.data)
-            .bind(doctype_version)
-            .bind(&params.actor_id)
-            .fetch_one(&mut *tx)
-            .await?;
-
-        let doc = DocumentRecord::try_from(updated)?;
-        Self::append_audit_and_outbox(
-            &mut tx,
-            &doc,
-            &params.actor_id,
-            "update",
-            None,
-            "document.updated",
-        )
-        .await?;
-
+            .bind(tenant).bind(row.id).execute(&mut *tx).await?;
+        let sql = format!("UPDATE ovf.document SET deleted_at=now(), updated_at=now(),
+            updated_by=$3, version=version+1 WHERE tenant_id=$1 AND id=$2 RETURNING {DOC_COLS}");
+        let deleted: PgDocumentRow = sqlx::query_as(&sql).bind(tenant).bind(row.id)
+            .bind(request.actor).fetch_one(&mut *tx).await?;
+        Self::append_audit_and_outbox(&mut tx, &deleted.try_into()?, request.actor,
+            "delete", None, "document.deleted").await?;
         tx.commit().await?;
-        Ok(doc)
+        Ok(())
+    }
+
+    async fn deleted_drafts(
+        &self, tenant: Uuid, app: &str, doctype: &str, id: Option<Uuid>, after: Option<Uuid>,
+    ) -> Result<Vec<DocumentRecord>> {
+        let mut tx = self.scoped(tenant).await?;
+        let sql = format!("SELECT {DOC_COLS} FROM ovf.document
+            WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND deleted_at IS NOT NULL
+              AND ($4::uuid IS NULL OR id=$4) AND ($5::uuid IS NULL OR id>$5)
+            ORDER BY id LIMIT 32");
+        let rows: Vec<PgDocumentRow> = sqlx::query_as(&sql)
+            .bind(tenant).bind(app).bind(doctype).bind(id).bind(after)
+            .fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        rows.into_iter().map(DocumentRecord::try_from).collect()
+    }
+
+    async fn migrate_drafts(
+        &self, source_version: u32, rows: Vec<UpdateDocumentParams>,
+    ) -> Result<Vec<DocumentRecord>> {
+        let tenant = rows.first().ok_or_else(|| EngineError::BadRequest("empty migration".into()))?.tenant_id;
+        let mut tx = self.scoped(tenant).await?;
+        let mut saved = Vec::with_capacity(rows.len());
+        for row in rows {
+            if row.tenant_id != tenant {
+                return Err(EngineError::Denied);
+            }
+            saved.push(Self::write_draft_in(&mut tx, row, false, Some(source_version)).await?);
+        }
+        tx.commit().await?;
+        Ok(saved)
+    }
+
+    async fn restore_draft(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
+        self.write_draft(params, true).await
+    }
+
+    async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
+        self.write_draft(params, false).await
     }
 
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord> {
@@ -1452,9 +1621,21 @@ impl DocumentStore for PgDocumentStore {
     async fn create_custom_doctype(
         &self,
         tenant_id: Uuid,
+        doc: DocType,
+        actor_id: &str,
+        registry: &AppRegistry,
+    ) -> Result<DocType> {
+        self.create_custom_doctype_with_rules(tenant_id, doc, actor_id, registry, Vec::new(), Vec::new()).await
+    }
+
+    async fn create_custom_doctype_with_rules(
+        &self,
+        tenant_id: Uuid,
         mut doc: DocType,
         actor_id: &str,
         registry: &AppRegistry,
+        rules: Vec<UpsertPermissionInput>,
+        profile_revisions: Vec<(String, i64)>,
     ) -> Result<DocType> {
         let mut tx = self.scoped(tenant_id).await?;
         Self::lock_schema_catalog(&mut tx, tenant_id, true).await?;
@@ -1478,6 +1659,22 @@ impl DocumentStore for PgDocumentStore {
             .map_err(|_| EngineError::BadRequest("DocType version out of range".into()))?;
         definitions.push(doc.clone());
         schema::validate_catalog(registry, definitions)?;
+        if !rules.is_empty() && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM ovf.doctype_permission WHERE tenant_id=$1 AND app=$2 AND doctype=$3)"
+        ).bind(tenant_id).bind(ovf_core::CUSTOM_APP_ID).bind(&doc.name).fetch_one(&mut *tx).await? {
+            return Err(EngineError::Conflict("review existing rules before recreating this DocType".into()));
+        }
+        for (name, expected) in profile_revisions {
+            let current = sqlx::query_scalar::<_,i64>(
+                "SELECT revision FROM ovf.platform_record WHERE tenant_id=$1 AND kind='role' AND key=$2 FOR SHARE"
+            ).bind(tenant_id).bind(name).fetch_optional(&mut *tx).await?;
+            if current != Some(expected) {
+                return Err(EngineError::Conflict("role profile changed during import".into()));
+            }
+        }
+        for input in rules {
+            write_permission(&mut tx, tenant_id, input, actor_id).await?;
+        }
         let definition =
             serde_json::to_value(&doc).map_err(|e| EngineError::Internal(e.to_string()))?;
         let res = sqlx::query(
@@ -1537,7 +1734,7 @@ impl DocumentStore for PgDocumentStore {
         let cur = i32::try_from(previous.version)
             .map_err(|_| EngineError::Internal("invalid schema version".into()))?;
         let states: Vec<(Option<String>, String)> = sqlx::query_as(
-            "SELECT DISTINCT workflow_state, status FROM ovf.document
+            "SELECT DISTINCT workflow_state, status FROM ovf.live_document
               WHERE tenant_id=$1 AND app='custom' AND doctype=$2",
         )
         .bind(tenant_id)
@@ -1599,7 +1796,7 @@ impl DocumentStore for PgDocumentStore {
         schema::require_revision(expected_version, current.version)?;
         schema::check_schema_delete(&definitions, name)?;
         let has_docs: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM ovf.document WHERE tenant_id=$1 AND app='custom' AND doctype=$2)",
+            "SELECT EXISTS(SELECT 1 FROM ovf.live_document WHERE tenant_id=$1 AND app='custom' AND doctype=$2)",
         )
         .bind(tenant_id)
         .bind(name)
@@ -1686,48 +1883,7 @@ impl DocumentStore for PgDocumentStore {
         actor_id: &str,
     ) -> Result<DocTypePermissionRule> {
         let mut tx = self.scoped(tenant_id).await?;
-        let id = Uuid::new_v4();
-        let explicit_operations = input.operation_permissions.is_some();
-        let row: PgPermissionRow = sqlx::query_as(
-            "INSERT INTO ovf.doctype_permission AS current_rule
-                (tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, created_by, operation_permissions, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NULLIF($15::jsonb, '{}'::jsonb), now())
-             ON CONFLICT (tenant_id, app, doctype, role)
-             DO UPDATE SET
-                allow_read = EXCLUDED.allow_read,
-                allow_create = EXCLUDED.allow_create,
-                allow_update = EXCLUDED.allow_update,
-                allow_submit = EXCLUDED.allow_submit,
-                allow_cancel = EXCLUDED.allow_cancel,
-                hidden_fields = EXCLUDED.hidden_fields,
-                readonly_fields = EXCLUDED.readonly_fields,
-                owner_only = EXCLUDED.owner_only,
-                operation_permissions = CASE WHEN $15::jsonb IS NULL THEN current_rule.operation_permissions ELSE EXCLUDED.operation_permissions END,
-                created_by = EXCLUDED.created_by,
-                updated_at = now()
-             RETURNING tenant_id, id, app, doctype, role, allow_read, allow_create, allow_update, allow_submit, allow_cancel, hidden_fields, readonly_fields, owner_only, operation_permissions, created_by, updated_at",
-        )
-        .bind(tenant_id)
-        .bind(id)
-        .bind(&input.app)
-        .bind(&input.doctype)
-        .bind(&input.role)
-        .bind(input.allow_read)
-        .bind(input.allow_create)
-        .bind(input.allow_update)
-        .bind(input.allow_submit)
-        .bind(input.allow_cancel)
-        .bind(&input.hidden_fields)
-        .bind(&input.readonly_fields)
-        .bind(input.owner_only)
-        .bind(actor_id)
-        .bind(input.operation_permissions.map(sqlx::types::Json))
-        .fetch_one(&mut *tx)
-        .await?;
-        let rule = DocTypePermissionRule::from(row);
-        if explicit_operations {
-            insert_operation_audit(&mut tx, &rule, actor_id, "upsert").await?;
-        }
+        let rule = write_permission(&mut tx, tenant_id, input, actor_id).await?;
         tx.commit().await?;
         Ok(rule)
     }
@@ -1810,7 +1966,7 @@ impl DocumentStore for PgDocumentStore {
             &params.app,
             &params.doctype,
             params.document_id,
-            false,
+            true,
         )
         .await?;
         let row: PgAttachmentRow = sqlx::query_as(
@@ -1920,7 +2076,7 @@ impl DocumentStore for PgDocumentStore {
     async fn has_documents(&self, tenant_id: Uuid, app: &str, doctype: &str) -> Result<bool> {
         let mut tx = self.scoped(tenant_id).await?;
         let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3)",
+            "SELECT EXISTS(SELECT 1 FROM ovf.live_document WHERE tenant_id=$1 AND app=$2 AND doctype=$3)",
         )
         .bind(tenant_id)
         .bind(app)
@@ -1942,7 +2098,7 @@ impl DocumentStore for PgDocumentStore {
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS(
                 SELECT 1
-                FROM ovf.document d
+                FROM ovf.live_document d
                 WHERE d.tenant_id = $1
                   AND d.app = $2
                   AND d.doctype = $3
@@ -1951,7 +2107,7 @@ impl DocumentStore for PgDocumentStore {
              ) OR EXISTS(
                 SELECT 1
                 FROM ovf.document_unique u
-                JOIN ovf.document d
+                JOIN ovf.live_document d
                   ON d.tenant_id = u.tenant_id AND d.id = u.document_id
                 WHERE u.tenant_id = $1
                   AND u.app = $2
@@ -2887,6 +3043,32 @@ impl DocumentStore for PgDocumentStore {
         }
         tx.commit().await?;
         Ok(())
+    }
+
+    async fn directory_entry(
+        &self,
+        tenant: Uuid,
+        user: &str,
+    ) -> Result<(Option<crate::organizations::OrganizationMembership>, Option<TenantUserRecord>)> {
+        // Independent subqueries preserve a managed binding even if its directory row
+        // disappeared. Both decisions see exactly the same tenant-scoped snapshot.
+        use sqlx::types::Json;
+        let mut tx = self.scoped(tenant).await?;
+        let (membership, entry) = sqlx::query_as::<_, (
+            Option<Json<crate::organizations::OrganizationMembership>>,
+            Option<Json<TenantUserRecord>>,
+        )>(
+            "SELECT (SELECT to_jsonb(m) FROM ovf.identity_membership m
+                     WHERE m.tenant_id=$1 AND m.user_id=$2),
+                    (SELECT to_jsonb(u) FROM ovf.tenant_user u
+                     WHERE u.tenant_id=$1 AND u.user_id=$2)",
+        )
+        .bind(tenant)
+        .bind(user)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok((membership.map(|m| m.0), entry.map(|u| u.0)))
     }
 
     async fn read_tenant_user(

@@ -25,6 +25,12 @@ fn check_marketplace_install_update(
     version: &str,
     settings: &Value,
 ) -> Result<()> {
+    if let Some(floor) = current_settings.get("ovf_write_floor").and_then(Value::as_object) {
+        if version.parse::<u32>().ok() < current_version.parse::<u32>().ok()
+            || floor.iter().any(|(name,v)| settings["ovf_write_floor"][name].as_u64() < v.as_u64()) {
+            return Err(EngineError::Conflict("cannot remove or lower an active application write floor".into()));
+        }
+    }
     let Some(current_digest) = current_settings["marketplace_digest"].as_str() else {
         return Ok(());
     };
@@ -95,6 +101,46 @@ pub struct CreateDocumentParams {
     pub idempotency_key: Option<String>,
 }
 
+pub struct DeleteDraft<'a> {
+    pub(crate) source: &'a DocumentRecord,
+    pub(crate) actor: &'a str,
+    pub(crate) schema_version: u32,
+    pub(crate) registry: &'a AppRegistry,
+}
+
+impl DeleteDraft<'_> {
+    // Refuse targets of any declared Link, including child and dynamic links.
+    // A scan for current values alone would race a concurrent link write.
+    fn check_catalog(&self, custom: Vec<DocType>) -> Result<()> {
+        let registry = self.registry.with_custom_doctypes(custom).map_err(EngineError::Internal)?;
+        for source in registry.doctypes() {
+            let targets = |target: &str| {
+                let (app, name) = target.split_once('.').unwrap_or((&source.app, target));
+                app == self.source.app && name == self.source.doctype
+            };
+            for field in &source.metadata.fields {
+                let Some(target) = field.target_doctype.as_deref() else { continue };
+                let incoming = match target.strip_prefix('@') {
+                    Some(key) => source.metadata.fields.iter().find(|f| f.name == key)
+                        .is_none_or(|f| f.options.iter().any(|option| targets(option))),
+                    None => targets(target),
+                };
+                if incoming {
+                    return Err(EngineError::Conflict("cannot delete a draft of a Link target type".into()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_locked(&self, row: &DocumentRecord, attached: bool) -> Result<()> {
+        if row != self.source || row.status != DocumentState::Draft || attached {
+            return Err(EngineError::Conflict("draft changed or still has attachments".into()));
+        }
+        Ok(())
+    }
+}
+
 pub struct UpdateDocumentParams {
     pub marketplace_pin: Option<crate::marketplace::MarketplaceWritePin>,
     pub tenant_id: Uuid,
@@ -111,6 +157,9 @@ pub struct UpdateDocumentParams {
 
 impl UpdateDocumentParams {
     fn check_current(&self, document: &DocumentRecord) -> Result<()> {
+        if self.doctype_version < document.doctype_version {
+            return Err(EngineError::Conflict("a newer document schema is already in use".into()));
+        }
         if document.status != DocumentState::Draft {
             return Err(EngineError::Conflict(
                 "submitted or cancelled documents cannot be edited".into(),
@@ -250,6 +299,9 @@ pub trait DocumentStore:
     + crate::organizations::OrganizationStore
     + crate::data_operations::DataOperationStore
 {
+    /// A store must opt into serving traffic. No tenant data is read by probes.
+    async fn ready_for_writes(&self) -> bool { false }
+
     async fn marketplace_entitlements(
         &self,
         tenant_id: Uuid,
@@ -321,6 +373,22 @@ pub trait DocumentStore:
         &self,
         params: &UpdateDocumentParams,
     ) -> Result<UpdateUniqueReservations>;
+    async fn delete_draft(&self, _request: DeleteDraft<'_>) -> Result<()> {
+        Err(EngineError::Denied)
+    }
+    async fn deleted_drafts(
+        &self, _tenant: Uuid, _app: &str, _doctype: &str, _id: Option<Uuid>, _after: Option<Uuid>,
+    ) -> Result<Vec<DocumentRecord>> {
+        Err(EngineError::Denied)
+    }
+    async fn migrate_drafts(
+        &self, _source_version: u32, _rows: Vec<UpdateDocumentParams>,
+    ) -> Result<Vec<DocumentRecord>> {
+        Err(EngineError::Denied)
+    }
+    async fn restore_draft(&self, _params: UpdateDocumentParams) -> Result<DocumentRecord> {
+        Err(EngineError::Denied)
+    }
     async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord>;
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord>;
     async fn workflow_transition(&self, params: WorkflowTransitionParams)
@@ -341,6 +409,20 @@ pub trait DocumentStore:
         actor_id: &str,
         registry: &AppRegistry,
     ) -> Result<DocType>;
+    async fn create_custom_doctype_with_rules(
+        &self,
+        tenant_id: Uuid,
+        doc: DocType,
+        actor_id: &str,
+        registry: &AppRegistry,
+        rules: Vec<UpsertPermissionInput>,
+        profile_revisions: Vec<(String, i64)>,
+    ) -> Result<DocType> {
+        if !rules.is_empty() || !profile_revisions.is_empty() {
+            return Err(EngineError::BadRequest("atomic permission import is unsupported by this store".into()));
+        }
+        self.create_custom_doctype(tenant_id, doc, actor_id, registry).await
+    }
     async fn update_custom_doctype(
         &self,
         tenant_id: Uuid,
@@ -628,6 +710,18 @@ pub trait DocumentStore:
     async fn commit_rollout(&self, _change: VerifiedRollout) -> Result<InstalledAppRecord> {
         Err(EngineError::Conflict("store does not support atomic rollouts".into()))
     }
+    /// Resolve both parts of a subject's directory authority without caching across requests.
+    async fn directory_entry(
+        &self,
+        tenant: Uuid,
+        user: &str,
+    ) -> Result<(Option<crate::organizations::OrganizationMembership>, Option<TenantUserRecord>)> {
+        Ok((
+            self.organization_membership_for_user(tenant, user).await?,
+            self.read_tenant_user(tenant, user).await?,
+        ))
+    }
+
     async fn list_installed_apps(&self, tenant_id: Uuid) -> Result<Vec<InstalledAppRecord>>;
     async fn upsert_installed_app(
         &self,

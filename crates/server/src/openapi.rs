@@ -104,6 +104,9 @@ fn add_metadata_paths(paths: &mut Map<String, Value>) {
         "/api/health".into(),
         json!({ "get": op("Service health & capabilities", false, "200", "OK") }),
     );
+    let mut ready = op("Document store readiness", false, "200", "Ready");
+    ready["responses"]["503"] = json!({"description":"Storage unavailable or read-only"});
+    paths.insert("/api/ready".into(), json!({"get":ready}));
     paths.insert(
         "/api/apps".into(),
         json!({ "get": op("List registered AppManifests", false, "200", "OK") }),
@@ -225,8 +228,30 @@ fn add_document_and_workflow_paths(paths: &mut Map<String, Value>) {
         "/api/docs/{app}/{doctype}/{id}".into(),
         json!({
             "get": op("Read document by ID", true, "200", "OK"),
-            "patch": op("Update draft document with optimistic concurrency", true, "200", "OK")
+            "patch": op("Update draft document with optimistic concurrency", true, "200", "OK"),
+            "delete": {
+                "summary": "Soft delete an editable native draft (admin, no attachments or incoming Link definitions)",
+                "parameters": [{"name":"expected_version","in":"query","required":true,"schema":{"type":"integer","minimum":1}}],
+                "security": [{"bearerAuth":[]}],
+                "responses": {"204":{"description":"Deleted"},"409":{"description":"Draft changed or protected"}}
+            }
         }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/{id}/masked-values".into(),
+        json!({ "get": op("Read authorized display-only suffixes and document version", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/migrate-drafts".into(),
+        json!({ "post": op("Atomically migrate 1–100 drafts with source_version, target_version and versioned rows", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/trash".into(),
+        json!({ "get": op("List deleted drafts (admin, optional after UUID cursor)", true, "200", "OK") }),
+    );
+    paths.insert(
+        "/api/docs/{app}/{doctype}/{id}/restore".into(),
+        json!({ "post": op("Restore an authorized deleted draft with expected_version", true, "200", "OK") }),
     );
     paths.insert(
         "/api/docs/{app}/{doctype}/{id}/submit".into(),

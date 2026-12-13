@@ -262,6 +262,7 @@ export function DocTypeBuilderPanel() {
         throw new Error(body.message || "Import không thành công.");
       setReport(body as FrappeImportReport);
       if (apply && res.ok && body.dry_run_valid) {
+        setReport(null);
         await refreshCustomDocTypes();
         setNotice("Đã nhập schema " + body.doctype.name);
       }
@@ -734,7 +735,7 @@ export function DocTypeBuilderPanel() {
               >
                 + Thêm trường
               </Button>
-              <DocTypeRules doc={draft} set={setDraft} />
+              <DocTypeRules childDocs={childDocs} doc={draft} set={setDraft} />
               {current && <SchemaComparison from={current} to={draft} />}
               {editing && (
                 <label>
@@ -758,12 +759,13 @@ export function DocTypeBuilderPanel() {
         <Tabs.TabPane key="frappe" title="Import Frappe JSON">
           <p>
             Nhập schema DocType. Xem trước các ánh xạ và xung đột trước khi áp
-            dụng.
+            dụng. Để chuyển quyền, thêm openviet_role_map vào JSON và đối chiếu bảng quyền sau khi kiểm tra.
           </p>
           <textarea
             className="control control-mono"
             rows={14}
             aria-label="Frappe DocType JSON"
+            readOnly={busy}
             value={frappe}
             onChange={(e) => {
               setFrappe(e.target.value);
@@ -797,11 +799,42 @@ export function DocTypeBuilderPanel() {
                     : "Schema có xung đột cần xử lý."
                 }
               />
+              {report.permission_plan?.length ? (
+                <div className="wb-import-policy">
+                  <table aria-label="Quyền sau khi nhập">
+                    <caption>Quyền sau khi nhập</caption>
+                    <thead>
+                      <tr>
+                        <th>Vai trò</th><th>Thao tác được phép</th>
+                        <th>Phạm vi</th><th>Trường ẩn</th><th>Trường chỉ đọc</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {report.permission_plan.map((rule) => (
+                        <tr key={rule.role}>
+                          <th scope="row">{rule.role}{rule.required_capability && <small> ({rule.required_capability})</small>}</th>
+                          <td>{[
+                            rule.allow_read && "Đọc", rule.allow_create && "Tạo",
+                            rule.allow_update && "Sửa", rule.allow_submit && "Gửi",
+                            rule.allow_cancel && "Hủy", rule.print && "In",
+                            rule.report && "Báo cáo", rule.export && "Xuất", rule.import && "Nhập",
+                          ].filter(Boolean).join(", ") || "Từ chối"}</td>
+                          <td>{!rule.allow_read ? "—" : rule.owner_only ? "Chỉ bản mình tạo" : "Theo quyền bản ghi"}</td>
+                          <td>{rule.hidden_fields.join(", ") || "—"}</td>
+                          <td>{rule.readonly_fields.join(", ") || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p>Quản trị viên giữ toàn quyền. Sao chép, sửa đổi sau hủy và chia sẻ đều tắt cho các vai trò trên. Không tự gán vai trò cho người dùng.</p>
+                </div>
+              ) : null}
               <pre className="wb-json-preview">
                 {JSON.stringify(
                   {
                     warnings: report.warnings,
                     conflicts: report.conflicts,
+                    permission_plan: report.permission_plan,
                     doctype: report.doctype,
                   },
                   null,

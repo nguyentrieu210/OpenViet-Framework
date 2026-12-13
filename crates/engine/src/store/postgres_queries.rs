@@ -115,6 +115,8 @@ pub(super) fn predicates(
         }
         builder.push(")");
     }
+    // PostgreSQL 17+ UTF8: a database initialized with LC_CTYPE=C only
+    // lowercases ASCII. Apply Unicode casing to both operands explicitly.
     if let Some(q) = &query.q {
         builder.push(" AND (");
         if query.search_fields.is_empty() {
@@ -127,9 +129,9 @@ pub(super) fn predicates(
             builder.push("strpos(lower(COALESCE(");
             field_expr(builder, field);
             builder
-                .push(", '')), lower(")
+                .push(", '') COLLATE pg_catalog.pg_c_utf8), lower(")
                 .push_bind(q.clone())
-                .push(")) > 0");
+                .push("::text COLLATE pg_catalog.pg_c_utf8)) > 0");
         }
         builder.push(")");
     }
@@ -140,19 +142,17 @@ pub(super) fn predicates(
                 builder.push("strpos(lower(");
                 field_expr(builder, &filter.field);
                 builder
-                    .push("), lower(")
+                    .push(" COLLATE pg_catalog.pg_c_utf8), lower(")
                     .push_bind(filter.values[0].clone())
-                    .push(")) > 0");
+                    .push("::text COLLATE pg_catalog.pg_c_utf8)) > 0");
             }
             FilterOp::StartsWith => {
-                builder.push("left(lower(");
+                builder.push("starts_with(lower(");
                 field_expr(builder, &filter.field);
                 builder
-                    .push("), length(lower(")
+                    .push(" COLLATE pg_catalog.pg_c_utf8), lower(")
                     .push_bind(filter.values[0].clone())
-                    .push("))) = lower(")
-                    .push_bind(filter.values[0].clone())
-                    .push(")");
+                    .push("::text COLLATE pg_catalog.pg_c_utf8))");
             }
             FilterOp::IsNull | FilterOp::IsNotNull => {
                 field_expr(builder, &filter.field);
@@ -216,9 +216,9 @@ impl PgDocumentStore {
             .execute(&mut *tx)
             .await?;
         let mut count = QueryBuilder::new(if all {
-            "SELECT count(*), COALESCE(sum(octet_length(data::text) + 1024), 0)::bigint FROM ovf.document"
+            "SELECT count(*), COALESCE(sum(octet_length(data::text) + 1024), 0)::bigint FROM ovf.live_document"
         } else {
-            "SELECT count(*), 0::bigint FROM ovf.document"
+            "SELECT count(*), 0::bigint FROM ovf.live_document"
         });
         predicates(&mut count, tenant_id, app, doctype, &query);
         let (total, bytes): (i64, i64) = count.build_query_as().fetch_one(&mut *tx).await?;
@@ -228,15 +228,29 @@ impl PgDocumentStore {
         {
             return Err(EngineError::BadRequest("report exceeds 100000 records or 32 MiB; narrow the filters (no partial aggregate was returned)".into()));
         }
-        let mut select = QueryBuilder::new(format!("SELECT {DOC_COLS} FROM ovf.document"));
+        let mut select = QueryBuilder::new(format!("SELECT {DOC_COLS} FROM ovf.live_document"));
         predicates(&mut select, tenant_id, app, doctype, &query);
         select.push(" ORDER BY ");
-        field_expr(&mut select, &query.sort);
-        if matches!(
-            query.sort.kind,
-            FieldKind::Text | FieldKind::Timestamp | FieldKind::Time
-        ) {
-            select.push(" COLLATE \"C\"");
+        // Compare native instants. Formatting every candidate as UTC text before
+        // sorting prevents PostgreSQL from using timestamp indexes.
+        let instant = if query.sort.system {
+            match query.sort.name.as_str() {
+                "updated_at" => Some("updated_at"),
+                "created_at" => Some("created_at"),
+                "submitted_at" => Some("submitted_at"),
+                "cancelled_at" => Some("cancelled_at"),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(column) = instant {
+            select.push(column);
+        } else {
+            field_expr(&mut select, &query.sort);
+            if matches!(query.sort.kind, FieldKind::Text | FieldKind::Timestamp | FieldKind::Time) {
+                select.push(" COLLATE \"C\"");
+            }
         }
         select.push(if query.direction == SortDirection::Asc {
             " ASC NULLS LAST"

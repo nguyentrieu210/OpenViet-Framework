@@ -52,7 +52,7 @@ pub enum FieldType {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum Arithmetic { Add, Subtract, Multiply }
+pub enum Arithmetic { Add, Subtract, Multiply, Sum, SumProduct }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -92,7 +92,16 @@ impl FieldType {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct MaskPreview {
+    pub suffix: u8,
+    pub roles: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Field {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask_preview: Option<MaskPreview>,
     pub name: String,
     pub label: String,
     pub field_type: FieldType,
@@ -584,6 +593,7 @@ pub fn sample_record_metadata() -> DocType {
                 options: vec![],
                 target_doctype: None,
                 child_doctype: None,
+                mask_preview: None,
                 scale: None,
                 visible_when: Vec::new(),
                 required_when: Vec::new(),
@@ -603,6 +613,7 @@ pub fn sample_record_metadata() -> DocType {
                 options: vec![],
                 target_doctype: None,
                 child_doctype: None,
+                mask_preview: None,
                 scale: None,
                 visible_when: Vec::new(),
                 required_when: Vec::new(),
@@ -622,6 +633,7 @@ pub fn sample_record_metadata() -> DocType {
                 options: vec![],
                 target_doctype: None,
                 child_doctype: None,
+                mask_preview: None,
                 scale: None,
                 visible_when: Vec::new(),
                 required_when: Vec::new(),
@@ -641,6 +653,7 @@ pub fn sample_record_metadata() -> DocType {
                 options: vec![],
                 target_doctype: None,
                 child_doctype: None,
+                mask_preview: None,
                 scale: None,
                 visible_when: Vec::new(),
                 required_when: Vec::new(),

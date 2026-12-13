@@ -12,6 +12,7 @@ mod data_operations;
 mod data_scheduled_report;
 mod document_derivation;
 mod documents;
+pub mod draft_migration;
 mod ecosystem;
 pub mod form_layout;
 mod job_authority;
@@ -49,6 +50,14 @@ use std::sync::Arc;
 use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
 
+/// Pure fixture preparation for SDK tests. Does not grant authority, resolve
+/// live Links, persist a document, or substitute for validating the result.
+pub fn prepare_fixture(doc: &ovf_core::DocType, mut data: serde_json::Value) -> Result<serde_json::Value> {
+    schema::apply_schema_defaults(doc, &mut data);
+    documents::calculate(doc, &mut data)?;
+    Ok(data)
+}
+
 pub struct DocumentService {
     pub marketplace: Arc<crate::marketplace::MarketplaceCatalog>,
     pub billing: Option<Arc<crate::billing::StripeBilling>>,
@@ -70,6 +79,10 @@ pub struct DocumentService {
 }
 
 impl DocumentService {
+    pub async fn ready_for_writes(&self) -> bool {
+        self.store.ready_for_writes().await
+    }
+
     pub fn new(
         registry: Arc<AppRegistry>,
         authorizer: Arc<CedarAuthorizer>,
@@ -104,6 +117,14 @@ impl DocumentService {
     /// Require declared transitions even for internal, import and MCP callers.
     pub fn with_required_workflows(mut self, apps: &[&str]) -> Self {
         self.workflow_only.extend(apps.iter().map(|app| app.to_string()));
+        self
+    }
+
+    /// A generic HTTP runtime must honor tenant-published and SDK workflows.
+    /// Embedders can still choose explicit application scopes via with_required_workflows.
+    pub fn with_all_declared_workflows(mut self) -> Self {
+        self.workflow_only.insert(CUSTOM_APP_ID.into());
+        self.workflow_only.extend(self.registry.applications().into_iter().map(|app| app.id));
         self
     }
 

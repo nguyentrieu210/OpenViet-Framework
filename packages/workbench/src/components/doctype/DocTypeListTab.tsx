@@ -114,7 +114,8 @@ export function DocTypeListTab({
     if (search === query.q) return;
     const timer = window.setTimeout(
       () => onQueryChange({ ...query, q: search, offset: 0 }),
-      350,
+      // Keep a longer pause for very broad one- and two-character queries.
+      search.trim().length === 0 ? 0 : search.trim().length < 3 ? 350 : 180,
     );
     return () => window.clearTimeout(timer);
   }, [search, query, onQueryChange]);
@@ -258,6 +259,12 @@ export function DocTypeListTab({
           maxLength={200}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && search !== query.q) {
+              e.preventDefault();
+              update({ q: search });
+            }
+          }}
         />
         <select
           id={baseId + "-status"}

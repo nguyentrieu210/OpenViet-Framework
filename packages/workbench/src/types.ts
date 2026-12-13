@@ -56,6 +56,7 @@ export interface FieldMetadata {
   dynamic_link?: boolean;
   child_doctype?: string;
   scale?: number;
+  mask_preview?: { suffix: number; roles: string[] };
   visible_when?: FieldCondition[];
   required_when?: FieldCondition[];
   read_only_when?: FieldCondition[];
@@ -94,7 +95,7 @@ export interface DocTypeMetadata {
   business_rules?: {when: FieldCondition[]; action: "reject" | "naming_series"; value: string}[];
   is_single?: boolean;
   unique_together?: string[][];
-  formulas?: { target: string; left: string; operator: 'add' | 'subtract' | 'multiply'; right: string }[];
+  formulas?: { target: string; left: string; operator: 'add' | 'subtract' | 'multiply' | 'sum' | 'sum_product'; right: string }[];
   name: string;
   label: string;
   version: number;
@@ -288,6 +289,22 @@ export interface RealtimeEvent {
 }
 
 export interface FrappeImportReport {
+  permission_plan?: {
+    required_capability?: string;
+    role: string;
+    allow_read: boolean;
+    allow_create: boolean;
+    allow_update: boolean;
+    allow_submit: boolean;
+    allow_cancel: boolean;
+    owner_only: boolean;
+    hidden_fields: string[];
+    readonly_fields: string[];
+    print: boolean;
+    report: boolean;
+    export: boolean;
+    import: boolean;
+  }[];
   doctype: DocTypeMetadata;
   warnings: string[];
   conflicts: string[];

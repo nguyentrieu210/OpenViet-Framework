@@ -277,8 +277,19 @@ impl AppRegistry {
                 || doc.formulas.len() > 32 || doc.unique_together.len() > 16 {
                 return Err(format!("unsupported document options for {}", doc.name));
             }
-            if doc.business_rules.len() > 32 || (doc.is_child && !doc.business_rules.is_empty()) {
-                return Err("expected at most 32 rules on a standalone DocType".into());
+            for field in &doc.fields {
+                if let Some(mask) = &field.mask_preview {
+                    if doc.is_child || field.field_type != FieldType::Text
+                        || field.required || field.unique || field.default.is_some()
+                        || doc.title_field.as_ref() == Some(&field.name)
+                        || !(1..=4).contains(&mask.suffix) || mask.roles.is_empty() || mask.roles.len()>32
+                        || mask.roles.iter().any(|r|r.is_empty() || r.len()>64 || r=="admin") {
+                        return Err("mask previews require a non-title optional text field, roles and 1..4 trailing characters".into());
+                    }
+                }
+            }
+            if doc.business_rules.len() > 32 || (doc.is_child && doc.business_rules.iter().any(|rule| rule.action != crate::RuleAction::Reject)) {
+                return Err("expected at most 32 rules, only reject is valid on a child DocType".into());
             }
             for rule in &doc.business_rules {
                 if rule.when.is_empty() || rule.value.trim().is_empty() || rule.value.len() > 500
@@ -303,9 +314,24 @@ impl AppRegistry {
             for formula in &doc.formulas {
                 // A computed input must have been assigned earlier in the same pass.
                 // Reject forward references and cycles, even if a client supplied a value.
+                let aggregate = matches!(formula.operator, crate::Arithmetic::Sum | crate::Arithmetic::SumProduct);
+                if aggregate {
+                    let table = fields.get(formula.left.as_str())
+                        .filter(|field| field.field_type == FieldType::Table && field.required)
+                        .and_then(|field| field.child_doctype.as_deref())
+                        .ok_or("sum requires a mandatory table")?;
+                    let child = self.resolve_target_for_registration(&app.id, &dependencies, &same_app_docs, table)?;
+                    let keys: Vec<_> = formula.right.split(',').collect();
+                    let count = if formula.operator == crate::Arithmetic::Sum { 1 } else { 2 };
+                    if keys.len() != count || keys.iter().any(|key| !child.fields.iter().any(|field|
+                        field.name == *key && field.required &&
+                        matches!(field.field_type, FieldType::Integer | FieldType::Decimal))) {
+                        return Err("sum needs required numeric child columns".into());
+                    }
+                }
                 if outputs.contains(&formula.target) || !fields.get(formula.target.as_str()).is_some_and(|f|
                     f.field_type == FieldType::Decimal && f.read_only && f.default.is_none())
-                    || [&formula.left,&formula.right].iter().any(|k| !outputs.contains(k) &&
+                    || !aggregate && [&formula.left,&formula.right].iter().any(|k| !outputs.contains(k) &&
                         (!fields.get(k.as_str()).is_some_and(|f|
                             f.required && matches!(f.field_type, FieldType::Integer | FieldType::Decimal))
                         || doc.formulas.iter().any(|other|other.target == **k))) {
@@ -560,6 +586,30 @@ mod tests {
             }]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn aggregate_columns_belong_to_a_required_child_table() {
+        let mut manifest = demo("pay");
+        manifest.doctypes = serde_json::from_value(json!([
+            {"name":"Line","label":"Line","is_child":true,"version":1,"fields":[
+                {"name":"price","label":"Price","field_type":"decimal","required":true},
+                {"name":"count","label":"Count","field_type":"integer","required":true}]},
+            {"name":"Bill","label":"Bill","version":1,"fields":[
+                {"name":"lines","label":"Lines","field_type":"table","child_doctype":"Line","required":true},
+                {"name":"total","label":"Total","field_type":"decimal","read_only":true}],
+             "formulas":[{"operator":"sum_product","left":"lines","right":"price,count","target":"total"}]}
+        ])).unwrap();
+        AppRegistry::default().register(manifest.clone()).unwrap();
+        for invalid in ["price", "price,price,count", "price,missing", "price,total"] {
+            manifest.doctypes[1].formulas[0].right = invalid.into();
+            assert!(AppRegistry::default().register(manifest.clone()).is_err());
+        }
+        manifest.doctypes[1].formulas[0].operator = crate::Arithmetic::Sum;
+        manifest.doctypes[1].formulas[0].right = "price".into();
+        AppRegistry::default().register(manifest.clone()).unwrap();
+        manifest.doctypes[0].fields[0].required = false;
+        assert!(AppRegistry::default().register(manifest).is_err());
     }
 
     #[test]

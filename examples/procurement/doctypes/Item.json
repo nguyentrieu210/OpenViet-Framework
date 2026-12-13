@@ -1,0 +1,23 @@
+{
+  "name": "Item",
+  "label": "Vật tư",
+  "version": 1,
+  "fields": [
+    {
+      "name": "code",
+      "label": "Mã",
+      "field_type": "text",
+      "required": true,
+      "in_list_view": true,
+      "unique": true
+    },
+    {
+      "name": "title",
+      "label": "Tên",
+      "field_type": "text",
+      "required": true,
+      "in_list_view": true
+    }
+  ],
+  "title_field": "title"
+}

@@ -40,6 +40,7 @@ struct MemoryState {
     site_content: BTreeMap<(Uuid, String, String), crate::website::SiteContent>,
     site_content_history: Vec<crate::website::SiteContentHistory>,
     docs: BTreeMap<(Uuid, Uuid), DocumentRecord>,
+    deleted_drafts: BTreeMap<(Uuid, Uuid), DocumentRecord>,
     idempotency: BTreeMap<(Uuid, String, String, String), Uuid>,
     counters: BTreeMap<(Uuid, String), i64>,
     uniques: BTreeMap<(Uuid, String, String, String, String), Uuid>,
@@ -133,6 +134,12 @@ fn memory_backup_rows_with_limits(
         }};
     }
     records!("document", state.docs.values());
+    let documents = tables.get_mut("document").and_then(Value::as_array_mut).unwrap();
+    for deleted in state.deleted_drafts.values().filter(|d| d.tenant_id == tenant_id) {
+        let mut value = serde_json::to_value(deleted).map_err(|e| EngineError::Internal(e.to_string()))?;
+        value["deleted_at"] = json!(deleted.updated_at);
+        documents.push(value);
+    }
     records!(
         "document_audit",
         state.audits.values().flat_map(|v| v.iter())
@@ -208,6 +215,9 @@ fn check_current_document_schema(
     expected: u32,
 ) -> Result<()> {
     if app != CUSTOM_APP_ID {
+        if let Some(entry) = state.installed_apps.get(&(tenant_id,app.to_owned())) {
+            schema::require_native_writer(&entry.settings,doctype,expected)?;
+        }
         return Ok(());
     }
     let version = state.custom_doctypes.get(&(tenant_id, doctype.into())).map(|doc| doc.version);
@@ -234,6 +244,117 @@ fn check_marketplace_pin(
 }
 
 impl MemoryDocumentStore {
+    async fn write_draft(&self, params: UpdateDocumentParams, restore: bool) -> Result<DocumentRecord> {
+        let mut guard = self.state.write().await;
+        Self::write_draft_in(&mut guard, params, restore, None)
+    }
+
+    fn write_draft_in(
+        guard: &mut MemoryState, params: UpdateDocumentParams, restore: bool, source_version: Option<u32>,
+    ) -> Result<DocumentRecord> {
+        check_marketplace_pin(guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
+        check_current_document_schema(guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
+        let records = if restore { &guard.deleted_drafts } else { &guard.docs };
+        let Some(existing) = records.get(&(params.tenant_id, params.id)).cloned() else {
+            return Err(EngineError::NotFound);
+        };
+        if existing.app != params.app || existing.doctype != params.doctype {
+            return Err(EngineError::NotFound);
+        }
+        params.check_current(&existing)?;
+        if source_version.is_some_and(|v| existing.doctype_version != v) {
+            return Err(EngineError::Conflict("source schema changed during migration".into()));
+        }
+
+        for (field_name, field_value) in &params.unique_values {
+            let ukey = (
+                params.tenant_id,
+                params.app.clone(),
+                params.doctype.clone(),
+                field_name.clone(),
+                field_value.clone(),
+            );
+            if let Some(&owner) = guard.uniques.get(&ukey) {
+                if owner != params.id {
+                    return Err(EngineError::Conflict(format!(
+                        "duplicate value '{field_value}' for unique field '{field_name}'"
+                    )));
+                }
+            }
+        }
+
+        if restore {
+            guard.deleted_drafts.remove(&(params.tenant_id, params.id));
+        }
+        guard.uniques.retain(|(tid, _, _, _, _), doc_id| {
+            !(*tid == params.tenant_id && *doc_id == params.id)
+        });
+        for (field_name, field_value) in params.unique_values {
+            guard.uniques.insert(
+                (
+                    params.tenant_id,
+                    params.app.clone(),
+                    params.doctype.clone(),
+                    field_name,
+                    field_value,
+                ),
+                params.id,
+            );
+        }
+
+        let now = Utc::now();
+        let mut updated = existing;
+        updated.data = params.data.clone();
+        updated.doctype_version = params.doctype_version;
+        updated.version += 1;
+        updated.updated_by = params.actor_id.clone();
+        updated.updated_at = now;
+
+        guard
+            .docs
+            .insert((params.tenant_id, params.id), updated.clone());
+        guard
+            .audits
+            .entry((params.tenant_id, params.id))
+            .or_default()
+            .push(AuditEntry {
+                tenant_id: params.tenant_id,
+                document_id: params.id,
+                version: updated.version,
+                actor_id: params.actor_id.clone(),
+                action: if restore { "restore" } else if source_version.is_some() { "migrate" } else { "update" }.into(),
+                comment: None,
+                data_snapshot: params.data,
+                created_at: now,
+            });
+        guard.outbox.push(OutboxEvent {
+            tenant_id: params.tenant_id,
+            id: Uuid::new_v4(),
+            document_id: params.id,
+            app: updated.app.clone(),
+            doctype: updated.doctype.clone(),
+            version: updated.version,
+            event_type: if restore { "document.restored" } else { "document.updated" }.into(),
+            payload: json!({
+                "tenant_id": updated.tenant_id,
+                "document_id": updated.id,
+                "doc_no": updated.doc_no,
+                "version": updated.version,
+                "status": "draft",
+                "actor_id": params.actor_id,
+            }),
+            created_at: now,
+            dispatched_at: None,
+            status: "pending".into(),
+            attempt_count: 0,
+            next_retry_at: None,
+            last_error: None,
+        });
+
+        Ok(updated)
+    }
+
+
     fn insert_draft(guard: &mut MemoryState, params: CreateDocumentParams) -> Result<DocumentRecord> {
         check_marketplace_pin(guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
         check_current_document_schema(guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
@@ -254,6 +375,7 @@ impl MemoryDocumentStore {
                         "idempotency key already used with different payload or actor".into(),
                     ));
                 }
+                return Err(EngineError::Conflict("idempotency key belongs to a deleted draft".into()));
             }
         }
 
@@ -618,6 +740,20 @@ impl MemoryDocumentStore {
                 next.idempotency.insert(key, r.id);
             }
         }
+        // Tombstones participate in audit and idempotency validation, but are
+        // never restored as visible drafts, even from a PostgreSQL snapshot.
+        for row in parse("document")? {
+            if row["deleted_at"].is_null() {
+                continue;
+            }
+            let id = Uuid::parse_str(&text(&row, "id")?)
+                .map_err(|e| EngineError::BadRequest(e.to_string()))?;
+            let key = (tenant_id, id);
+            let deleted = next.docs.remove(&key)
+                .filter(|d| d.status == DocumentState::Draft)
+                .ok_or_else(|| EngineError::BadRequest("invalid deleted draft".into()))?;
+            next.deleted_drafts.insert(key, deleted);
+        }
         for a in next
             .attachments
             .values()
@@ -654,8 +790,60 @@ impl MemoryDocumentStore {
     }
 }
 
+fn write_permission(
+    guard: &mut MemoryState,
+    tenant_id: Uuid,
+    input: UpsertPermissionInput,
+    actor_id: &str,
+) -> DocTypePermissionRule {
+    let existing = guard
+        .permissions
+        .values()
+        .find(|p| {
+            p.tenant_id == tenant_id
+                && p.app == input.app
+                && p.doctype == input.doctype
+                && p.role == input.role
+        });
+    let id = existing.map(|permission| permission.id).unwrap_or_else(Uuid::new_v4);
+    let explicit_operations = input.operation_permissions.is_some();
+    let operation_permissions = input.operation_permissions.unwrap_or_else(|| {
+        existing.map(|permission| permission.operation_permissions.clone()).unwrap_or_default()
+    });
+    let rule = DocTypePermissionRule {
+        tenant_id,
+        id,
+        app: input.app,
+        doctype: input.doctype,
+        role: input.role,
+        allow_read: input.allow_read,
+        allow_create: input.allow_create,
+        allow_update: input.allow_update,
+        allow_submit: input.allow_submit,
+        allow_cancel: input.allow_cancel,
+        hidden_fields: input.hidden_fields,
+        readonly_fields: input.readonly_fields,
+        owner_only: input.owner_only,
+        operation_permissions,
+        created_by: actor_id.to_string(),
+        updated_at: Utc::now(),
+    };
+    if explicit_operations {
+        let key = Uuid::new_v4().to_string();
+        let audit = crate::platform::PlatformRecord {
+            tenant_id, kind: "security_audit".into(), key: key.clone(), scope: "doctype_operations".into(), revision: 1,
+            payload: rule.operation_audit_payload("upsert"), updated_by: actor_id.into(), updated_at: Utc::now(),
+        };
+        guard.platform_records.insert((tenant_id, audit.kind.clone(), key), audit);
+    }
+    guard.permissions.insert((tenant_id, id), rule.clone());
+    rule
+}
+
 #[async_trait]
 impl DocumentStore for MemoryDocumentStore {
+    async fn ready_for_writes(&self) -> bool { true }
+
     async fn marketplace_entitlements(
         &self,
         tenant_id: Uuid,
@@ -962,6 +1150,7 @@ impl DocumentStore for MemoryDocumentStore {
                         "idempotency key already used with different payload or actor".into(),
                     ));
                 }
+                return Err(EngineError::Conflict("idempotency key belongs to a deleted draft".into()));
             }
         }
         for (field, value) in &params.unique_values {
@@ -1050,101 +1239,76 @@ impl DocumentStore for MemoryDocumentStore {
         Ok(reservations)
     }
 
-    async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
-        let mut guard = self.state.write().await;
-        check_marketplace_pin(&guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
-        check_current_document_schema(&guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
-        let Some(existing) = guard.docs.get(&(params.tenant_id, params.id)).cloned() else {
-            return Err(EngineError::NotFound);
-        };
-        if existing.app != params.app || existing.doctype != params.doctype {
-            return Err(EngineError::NotFound);
-        }
-        params.check_current(&existing)?;
-
-        for (field_name, field_value) in &params.unique_values {
-            let ukey = (
-                params.tenant_id,
-                params.app.clone(),
-                params.doctype.clone(),
-                field_name.clone(),
-                field_value.clone(),
-            );
-            if let Some(&owner) = guard.uniques.get(&ukey) {
-                if owner != params.id {
-                    return Err(EngineError::Conflict(format!(
-                        "duplicate value '{field_value}' for unique field '{field_name}'"
-                    )));
-                }
-            }
-        }
-
-        guard.uniques.retain(|(tid, _, _, _, _), doc_id| {
-            !(*tid == params.tenant_id && *doc_id == params.id)
-        });
-        for (field_name, field_value) in params.unique_values {
-            guard.uniques.insert(
-                (
-                    params.tenant_id,
-                    params.app.clone(),
-                    params.doctype.clone(),
-                    field_name,
-                    field_value,
-                ),
-                params.id,
-            );
-        }
-
+    async fn delete_draft(&self, request: super::DeleteDraft<'_>) -> Result<()> {
+        let mut state = self.state.write().await;
+        let doc = request.source;
+        let tenant = doc.tenant_id;
+        let key = (tenant, doc.id);
+        check_current_document_schema(&state, tenant, &doc.app, &doc.doctype, request.schema_version)?;
+        request.check_catalog(state.custom_doctypes.iter()
+            .filter(|((t, _), _)| *t == tenant).map(|(_, d)| d.clone()).collect())?;
+        let current = state.docs.get(&key).ok_or(EngineError::NotFound)?;
+        let attached = state.attachments.values().any(|a| a.tenant_id == tenant && a.document_id == doc.id);
+        request.check_locked(current, attached)?;
+        state.docs.remove(&key);
+        let mut deleted = doc.clone();
+        deleted.version += 1;
+        deleted.updated_at = Utc::now();
+        deleted.updated_by = request.actor.into();
+        state.deleted_drafts.insert(key, deleted);
+        state.uniques.retain(|(t, ..), id| (*t, *id) != key);
         let now = Utc::now();
-        let mut updated = existing;
-        updated.data = params.data.clone();
-        updated.doctype_version = params.doctype_version;
-        updated.version += 1;
-        updated.updated_by = params.actor_id.clone();
-        updated.updated_at = now;
-
-        guard
-            .docs
-            .insert((params.tenant_id, params.id), updated.clone());
-        guard
-            .audits
-            .entry((params.tenant_id, params.id))
-            .or_default()
-            .push(AuditEntry {
-                tenant_id: params.tenant_id,
-                document_id: params.id,
-                version: updated.version,
-                actor_id: params.actor_id.clone(),
-                action: "update".into(),
-                comment: None,
-                data_snapshot: params.data,
-                created_at: now,
-            });
-        guard.outbox.push(OutboxEvent {
-            tenant_id: params.tenant_id,
-            id: Uuid::new_v4(),
-            document_id: params.id,
-            app: updated.app.clone(),
-            doctype: updated.doctype.clone(),
-            version: updated.version,
-            event_type: "document.updated".into(),
-            payload: json!({
-                "tenant_id": updated.tenant_id,
-                "document_id": updated.id,
-                "doc_no": updated.doc_no,
-                "version": updated.version,
-                "status": "draft",
-                "actor_id": params.actor_id,
-            }),
-            created_at: now,
-            dispatched_at: None,
-            status: "pending".into(),
-            attempt_count: 0,
-            next_retry_at: None,
-            last_error: None,
+        let version = doc.version + 1;
+        state.audits.entry(key).or_default().push(AuditEntry {
+            tenant_id: tenant, document_id: doc.id, version, actor_id: request.actor.into(),
+            action: "delete".into(), comment: None, data_snapshot: doc.data.clone(), created_at: now,
         });
+        state.outbox.push(OutboxEvent {
+            tenant_id: tenant, id: Uuid::new_v4(), document_id: doc.id,
+            app: doc.app.clone(), doctype: doc.doctype.clone(), version,
+            event_type: "document.deleted".into(),
+            payload: json!({"tenant_id":tenant,"document_id":doc.id,"actor_id":request.actor,
+                "version":version,"action":"delete","status":"draft","app":doc.app,"doctype":doc.doctype}),
+            created_at: now, dispatched_at: None, status: "pending".into(),
+            attempt_count: 0, next_retry_at: None, last_error: None,
+        });
+        Ok(())
+    }
 
-        Ok(updated)
+    async fn deleted_drafts(
+        &self, tenant: Uuid, app: &str, doctype: &str, id: Option<Uuid>, after: Option<Uuid>,
+    ) -> Result<Vec<DocumentRecord>> {
+        let state = self.state.read().await;
+        Ok(state.deleted_drafts.values().filter(|r| {
+            r.tenant_id == tenant && r.app == app && r.doctype == doctype
+                && id.is_none_or(|wanted| r.id == wanted)
+                && after.is_none_or(|cursor| r.id > cursor)
+        }).take(32).cloned().collect())
+    }
+
+    async fn migrate_drafts(
+        &self, source_version: u32, rows: Vec<UpdateDocumentParams>,
+    ) -> Result<Vec<DocumentRecord>> {
+        let tenant = rows.first().ok_or_else(|| EngineError::BadRequest("empty migration".into()))?.tenant_id;
+        let mut guard = self.state.write().await;
+        let mut staged = guard.clone();
+        let mut saved = Vec::with_capacity(rows.len());
+        for row in rows {
+            if row.tenant_id != tenant {
+                return Err(EngineError::Denied);
+            }
+            saved.push(Self::write_draft_in(&mut staged, row, false, Some(source_version))?);
+        }
+        *guard = staged;
+        Ok(saved)
+    }
+
+    async fn restore_draft(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
+        self.write_draft(params, true).await
+    }
+
+    async fn update(&self, params: UpdateDocumentParams) -> Result<DocumentRecord> {
+        self.write_draft(params, false).await
     }
 
     async fn transition(&self, params: TransitionDocumentParams) -> Result<DocumentRecord> {
@@ -1400,9 +1564,21 @@ impl DocumentStore for MemoryDocumentStore {
     async fn create_custom_doctype(
         &self,
         tenant_id: Uuid,
+        doc: DocType,
+        actor_id: &str,
+        registry: &AppRegistry,
+    ) -> Result<DocType> {
+        self.create_custom_doctype_with_rules(tenant_id, doc, actor_id, registry, Vec::new(), Vec::new()).await
+    }
+
+    async fn create_custom_doctype_with_rules(
+        &self,
+        tenant_id: Uuid,
         mut doc: DocType,
         actor_id: &str,
         registry: &AppRegistry,
+        rules: Vec<UpsertPermissionInput>,
+        profile_revisions: Vec<(String, i64)>,
     ) -> Result<DocType> {
         let mut guard = self.state.write().await;
         let key = (tenant_id, doc.name.clone());
@@ -1422,6 +1598,20 @@ impl DocumentStore for MemoryDocumentStore {
         let mut definitions = custom_catalog(&guard, tenant_id);
         definitions.push(doc.clone());
         schema::validate_catalog(registry, definitions)?;
+        if !rules.is_empty() && guard.permissions.values().any(|p| {
+            p.tenant_id == tenant_id && p.app == ovf_core::CUSTOM_APP_ID && p.doctype == doc.name
+        }) {
+            return Err(EngineError::Conflict("review existing rules before recreating this DocType".into()));
+        }
+        for (name, expected) in profile_revisions {
+            let current = guard.platform_records.get(&(tenant_id, "role".into(), name)).map(|row|row.revision);
+            if current != Some(expected) {
+                return Err(EngineError::Conflict("role profile changed during import".into()));
+            }
+        }
+        for input in rules {
+            write_permission(&mut guard, tenant_id, input, actor_id);
+        }
         guard.custom_doctypes.insert(key.clone(), doc.clone());
         guard
             .custom_doctype_history
@@ -1571,47 +1761,7 @@ impl DocumentStore for MemoryDocumentStore {
         actor_id: &str,
     ) -> Result<DocTypePermissionRule> {
         let mut guard = self.state.write().await;
-        let existing = guard
-            .permissions
-            .values()
-            .find(|p| {
-                p.tenant_id == tenant_id
-                    && p.app == input.app
-                    && p.doctype == input.doctype
-                    && p.role == input.role
-            });
-        let id = existing.map(|permission| permission.id).unwrap_or_else(Uuid::new_v4);
-        let explicit_operations = input.operation_permissions.is_some();
-        let operation_permissions = input.operation_permissions.unwrap_or_else(|| {
-            existing.map(|permission| permission.operation_permissions.clone()).unwrap_or_default()
-        });
-        let rule = DocTypePermissionRule {
-            tenant_id,
-            id,
-            app: input.app,
-            doctype: input.doctype,
-            role: input.role,
-            allow_read: input.allow_read,
-            allow_create: input.allow_create,
-            allow_update: input.allow_update,
-            allow_submit: input.allow_submit,
-            allow_cancel: input.allow_cancel,
-            hidden_fields: input.hidden_fields,
-            readonly_fields: input.readonly_fields,
-            owner_only: input.owner_only,
-            operation_permissions,
-            created_by: actor_id.to_string(),
-            updated_at: Utc::now(),
-        };
-        if explicit_operations {
-            let key = Uuid::new_v4().to_string();
-            let audit = crate::platform::PlatformRecord {
-                tenant_id, kind: "security_audit".into(), key: key.clone(), scope: "doctype_operations".into(), revision: 1,
-                payload: rule.operation_audit_payload("upsert"), updated_by: actor_id.into(), updated_at: Utc::now(),
-            };
-            guard.platform_records.insert((tenant_id, audit.kind.clone(), key), audit);
-        }
-        guard.permissions.insert((tenant_id, id), rule.clone());
+        let rule = write_permission(&mut guard, tenant_id, input, actor_id);
         Ok(rule)
     }
 

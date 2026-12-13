@@ -51,3 +51,15 @@ Each stored document carries:
 - Files attached to a document are recorded in `ovf.attachment` with `FORCE ROW LEVEL SECURITY` and a composite foreign key `(tenant_id, document_id)` to `ovf.document`, while binary bytes live in a pluggable `BlobStore` (`MemoryBlobStore`, `LocalFsBlobStore`, or S3-compatible adapter) partitioned by `tenant_id`.
 - Uploads sanitize filenames (rejecting path separators and control characters), enforce bounded byte size (5 MiB max), compute a SHA-256 hex digest, and require Cedar `update` permission on the target document.
 - Downloads require Cedar `read` permission and return `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff` so stored bytes cannot execute active content in the browser.
+
+## Draft deletion
+
+DELETE /api/docs/{app}/{doctype}/{id}?expected_version=N is an administrator-only logical deletion for an authorized readable native draft at its initial workflow state. A stale version, attachments or any declared incoming Link (including self-links, dynamic and child links) prevent deletion. Signed marketplace apps remain excluded. The transaction releases unique reservations, retains the original idempotency key and records a delete audit and document.deleted outbox event. Ordinary reads, queries, link resolution and new operational snapshots exclude removed drafts. Backup retains tombstones. A retry must not recreate a deleted draft or duplicate its event.
+
+## Restore a deleted draft
+
+GET /api/docs/{app}/{doctype}/trash lists authorized tombstone identifiers, deletion time and versions, in pages of 25 with an optional after UUID cursor. It excludes business fields. POST /api/docs/{app}/{doctype}/{id}/restore requires the deleted expected_version, schema administration plus current read and update access, and the original schema version. The server validates the stored draft with current rules. The write restores the original ID and number, reacquires unique values, increments the version and records one restore audit entry and document.restored event atomically. Conflicts leave the tombstone intact. A second restoration must not write again.
+
+## Aggregate formulas
+
+A mandatory Table may supply a sum of one mandatory numeric child column (sum) or a sum of per-row products (sum_product). The left operand is the Table field name. The right operand is a single child field name or two names separated by one comma, respectively. There is no expression evaluator. Registration resolves the exact child schema and rejects references outside that child, optional columns and nonnumeric inputs. The server calculates in exact decimal arithmetic and validates the read-only Decimal result. Later formulas may reference earlier outputs. Hiding the parent Table hides dependent totals through permission-rule projection. A child schema may declare reject rules, evaluated on each row with indexed errors. It cannot allocate naming series or declare formulas.

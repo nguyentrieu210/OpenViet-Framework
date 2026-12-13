@@ -116,3 +116,25 @@ ovf-cli app package inventory --publisher my_team --license MIT --key /secure/pu
 Chọn giấy phép phù hợp với app của bạn. Lệnh trả về `payload_sha256` và tự xác minh chữ ký. Khi phát hành bản kế tiếp, tăng `version`, giữ gói trước và đưa digest của nó vào `--previous-digest`. Vẫn cần cấu hình khóa công khai tin cậy, chạy `ovf-server --check-marketplace` và để quản trị viên tổ chức chấp thuận theo [quy trình Marketplace](signed-marketplace.md). Tránh nạp cùng ID qua cả modules và Marketplace.
 
 Gói SDK này chỉ mang quyền `metadata`. Mã client và các ca kiểm thử ở lại repo app. Báo cáo được sao chép khi build module nội bộ, cần lưu riêng qua `PUT /api/reports` cho từng tổ chức. Lệnh ký trả về số báo cáo đã loại ở `reports_excluded`. Với hook WASM hoặc gói có tính phí, dùng quy trình gói nâng cao trong tài liệu Marketplace. SDK không thực thi script máy chủ tùy ý, tự nâng cấp dữ liệu hay tự kích hoạt app.
+
+## Kiểm thử công thức và lập kế hoạch nâng cấp
+
+Trong tests/*.json, thêm thuộc tính computed để kiểm tra giá trị chuỗi thập phân do bộ tính Rust tạo ra. Ví dụ từ [ứng dụng mua hàng](../examples/procurement/tests/catalog.json) cộng 3 × 10,15 và 2 × 0,29 thành 31,03. Trường mong đợi phải là đích của công thức. Chế độ này áp dụng giá trị mặc định, tính và kiểm tra dữ liệu cục bộ. Các ca chỉ dùng data hoặc error vẫn duy trì kiểm tra cấu trúc như trước. Phải kiểm tra quyền, Link thực, trùng mã và giao dịch bằng API.
+
+```sh
+ovf-cli app test ./next
+ovf-cli app plan ./next --from ./current
+ovf-cli app build ./next --modules-dir ./release/modules
+```
+
+Chỉ chạy bước build sau khi đọc kết quả plan và giải quyết mọi mục blockers. Cả hai đầu vào có thể là thư mục nguồn hoặc module đã build. Thêm --modules-dir nếu cần phụ thuộc. Khi thay đổi không thuộc diện tự động, plan trả mã lỗi và write_floor_delta bằng null. Đổi thứ tự trường, đổi thuộc tính trường, thay đổi bảng con hoặc thêm liên kết đều cần xem lại. Lệnh này chỉ so sánh manifest. Không tự chuyển dữ liệu hoặc ghi cài đặt.
+
+Đối với bản nâng tương thích, kiểm tra dữ liệu và quyền, chuẩn bị bản sao lưu, chạy máy chủ mới và kiểm tra /api/ready. Kết hợp write_floor_delta với giới hạn hiện tại và giữ các thiết lập khác khi cài bản mới. Tránh cho máy cũ nhận yêu cầu ghi. Chạy chuyển bản nháp và kiểm tra lại theo [quy trình nâng cấp](nghiem-thu-mo-rong-v16.md). Bản ghi đã duyệt giữ nguyên phiên bản.
+
+## SDK nhiều máy chủ
+
+Ứng dụng mới có thể gọi `connect([originA, originB], token)("Order")`. Chỉ cấu hình các địa chỉ do người vận hành tin cậy, cùng tenant, cùng ứng dụng, dùng chung PostgreSQL, cùng cơ chế xác thực và cùng kho tệp. Tối đa bốn địa chỉ. Dùng HTTPS ngoài loopback. Địa chỉ do người dùng nhập không phù hợp vì mỗi máy chủ nhận cùng bearer token.
+
+SDK thử từng máy một cho GET và tạo chứng từ có khóa idempotency khi lỗi kết nối, quá thời gian 5 giây hoặc HTTP 502, 503, 504. Máy vừa thành công được ưu tiên trong các yêu cầu sau. Giữ khóa do bên gọi tạo để có thể đối soát khi mọi máy đều lỗi. Không thử lại tự động PATCH, xóa, hành động workflow, sửa đổi, submit hoặc cancel. Đọc lại lịch sử và phiên bản trước khi xử lý phản hồi thất lạc. Một địa chỉ duy nhất giữ hành vi cũ.
+
+Máy chủ có /api/health và /api/ready riêng. Bộ cân bằng tải chỉ nên gửi yêu cầu đến máy đáp ứng /api/ready bằng 200. Chặn truy cập bên ngoài vào đầu kiểm tra khi cấu hình cổng vào và đặt tần suất dưới ngưỡng giới hạn truy cập. Hệ thống tự chuyển máy trong client sinh mới. Workbench vẫn dùng một origin và cần bộ cân bằng tải của hệ thống triển khai.

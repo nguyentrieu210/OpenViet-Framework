@@ -19,8 +19,16 @@ impl DocumentService {
     /// A stored directory entry is authoritative on every authenticated request.
     /// A missing entry retains administrator-managed IdP grants for bootstrap.
     pub async fn resolve_principal(&self, verified: Principal) -> Result<Principal> {
+        self.resolve_bound_principal(verified, None).await
+    }
+
+    pub(super) async fn resolve_bound_principal(
+        &self,
+        verified: Principal,
+        identity_key: Option<&str>,
+    ) -> Result<Principal> {
         match self
-            .directory_authority(verified.tenant_id(), verified.user_id())
+            .bound_authority(verified.tenant_id(), verified.user_id(), identity_key)
             .await?
         {
             DirectoryAuthority::Active(actor) => Ok(actor),
@@ -46,11 +54,20 @@ impl DocumentService {
         tenant_id: Uuid,
         user_id: &str,
     ) -> Result<DirectoryAuthority> {
-        let membership = self
-            .store
-            .organization_membership_for_user(tenant_id, user_id)
-            .await?;
-        let Some(user) = self.store.read_tenant_user(tenant_id, user_id).await? else {
+        self.bound_authority(tenant_id, user_id, None).await
+    }
+
+    async fn bound_authority(
+        &self,
+        tenant_id: Uuid,
+        user_id: &str,
+        identity_key: Option<&str>,
+    ) -> Result<DirectoryAuthority> {
+        let (membership, user) = self.store.directory_entry(tenant_id, user_id).await?;
+        if membership.as_ref().is_some_and(|m| identity_key.is_some_and(|key| key != m.identity_key)) {
+            return Ok(DirectoryAuthority::Inactive);
+        }
+        let Some(user) = user else {
             // A directory-managed membership can never fall back to old JWT grants,
             // including after directory deletion or a tenant data restore.
             return Ok(DirectoryAuthority::Missing {

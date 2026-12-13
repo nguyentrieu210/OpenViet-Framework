@@ -1,0 +1,98 @@
+{
+  "name": "SupplyCheck",
+  "doctype": "DocType",
+  "title_field": "title",
+  "openviet_role_map": {
+    "Clerk": "warehouse_clerk",
+    "Reader": "viewer"
+  },
+  "openviet_role_profiles": {
+    "warehouse_clerk": "editor"
+  },
+  "permissions": [
+    {
+      "role": "Clerk",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "if_owner": 1
+    },
+    {
+      "role": "Reader",
+      "read": 1
+    },
+    {
+      "role": "Reader",
+      "read": 1,
+      "permlevel": 1
+    }
+  ],
+  "fields": [
+    {
+      "fieldname": "title",
+      "fieldtype": "Data",
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "refcode",
+      "label": "Mã đối chiếu",
+      "fieldtype": "Data",
+      "mask": 1
+    },
+    {
+      "fieldname": "details",
+      "fieldtype": "Table",
+      "options": "SupplyDetail",
+      "permlevel": 1
+    },
+    {
+      "fieldname": "qty",
+      "fieldtype": "Int",
+      "reqd": 1
+    },
+    {
+      "fieldname": "price",
+      "fieldtype": "Currency",
+      "precision": 2,
+      "reqd": 1
+    },
+    {
+      "fieldname": "total",
+      "fieldtype": "Currency",
+      "precision": 2,
+      "read_only": 1
+    }
+  ],
+  "openviet_masks": {
+    "refcode": {
+      "roles": [
+        "warehouse_clerk"
+      ],
+      "suffix": 3
+    }
+  },
+  "openviet_logic": {
+    "formulas": [
+      {
+        "target": "total",
+        "left": "price",
+        "right": "qty",
+        "operator": "multiply"
+      }
+    ],
+    "business_rules": [
+      {
+        "when": [
+          {
+            "field": "qty",
+            "op": "lte",
+            "value": 0
+          }
+        ],
+        "action": "reject",
+        "value": "Số lượng phải dương"
+      }
+    ]
+  }
+}

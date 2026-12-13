@@ -68,18 +68,34 @@ pub(super) fn calculate(doc: &DocType, data: &mut Value) -> Result<()> {
     use bigdecimal::BigDecimal;
     use ovf_core::Arithmetic;
     for formula in &doc.formulas {
-        let number = |field:&str| -> Result<BigDecimal> {
+        let number = |data: &Value, field:&str| -> Result<BigDecimal> {
             let value = value_as_display(data.get(field)).unwrap_or_default();
             if value.len()>64 || !value.bytes().all(|c| c.is_ascii_digit() || c==b'.' || c==b'-') {
                 return Err(EngineError::BadRequest("invalid formula input".into()));
             }
             value.parse().map_err(|_|EngineError::BadRequest(format!("numeric value required for {field}")))
         };
-        let left=number(&formula.left)?;
-        let right=number(&formula.right)?;
-        let value=match formula.operator {
-            Arithmetic::Add => left + right, Arithmetic::Subtract => left - right,
-            Arithmetic::Multiply => left * right,
+        let value = match formula.operator {
+            Arithmetic::Sum | Arithmetic::SumProduct => {
+                let rows = data.get(&formula.left).and_then(Value::as_array)
+                    .ok_or_else(|| EngineError::BadRequest(format!("missing table {}", formula.left)))?;
+                let (column, factor) = match formula.right.split_once(',') {
+                    Some((a,b)) => (a, Some(b)),
+                    None => (formula.right.as_str(), None),
+                };
+                let mut total = BigDecimal::from(0);
+                for row in rows {
+                    let mut amount = number(row, column)?;
+                    if let Some(key) = factor {
+                        amount *= number(row, key)?;
+                    }
+                    total += amount;
+                }
+                total
+            }
+            Arithmetic::Add => number(data, &formula.left)? + number(data, &formula.right)?,
+            Arithmetic::Subtract => number(data, &formula.left)? - number(data, &formula.right)?,
+            Arithmetic::Multiply => number(data, &formula.left)? * number(data, &formula.right)?,
         };
         data[&formula.target]=Value::String(value.normalized().to_plain_string());
     }
@@ -412,6 +428,31 @@ impl DocumentService {
         self.read_with_operations(actor, app, doctype, id, &[]).await
     }
 
+    /// Only return bounded display hints, never a value suitable for PATCH.
+    pub async fn masked_values(&self, actor: &Principal, app: &str, doctype: &str, id: Uuid) -> Result<Value> {
+        let AuthorizedDocument { registered, record, hidden_fields } =
+            self.read_authorized_document(actor,app,doctype,id).await.map_err(|(_,e)|e)?;
+        let rules = self.store.list_permissions_for_doctype(actor.tenant_id(),&registered.app,&registered.metadata.name).await?;
+        let roles = actor.role_names();
+        let mut values = serde_json::Map::new();
+        for field in &registered.metadata.fields {
+            let Some(mask) = &field.mask_preview else { continue };
+            if !hidden_fields.contains(&field.name) || !rules.iter().any(|r|
+                roles.contains(&r.role.as_str()) && mask.roles.contains(&r.role)
+                && r.allow_read && r.hidden_fields.contains(&field.name)
+                && (!r.owner_only || record.created_by == actor.user_id())
+            ) { continue; }
+            let Some(value) = record.data[&field.name].as_str() else { continue };
+            let length = value.chars().count();
+            let suffix = usize::from(mask.suffix);
+            let tail = if length >= suffix+4 && (1..=4).contains(&suffix) {
+                value.chars().skip(length-suffix).collect::<String>()
+            } else { String::new() };
+            values.insert(field.name.clone(), Value::String(format!("••••{tail}")));
+        }
+        Ok(serde_json::json!({"version":record.version, "values":values}))
+    }
+
     pub async fn read_print_source(&self, actor: &Principal, app: &str, doctype: &str, id: Uuid) -> Result<DocumentRecord> {
         self.read_with_operations(actor, app, doctype, id, &[DataAction::Print]).await
     }
@@ -679,6 +720,21 @@ impl DocumentService {
         UpdateDocumentParams,
         Vec<crate::model::DocTypePermissionRule>,
     )> {
+        self.prepare_draft_write(actor, app, doctype, patch, actions, false).await
+    }
+
+    async fn prepare_draft_write(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        patch: DocumentPatch,
+        actions: &[DataAction],
+        restore: bool,
+    ) -> Result<(
+        UpdateDocumentParams,
+        Vec<crate::model::DocTypePermissionRule>,
+    )> {
         let DocumentPatch {
             id,
             expected_version,
@@ -704,15 +760,19 @@ impl DocumentService {
             )
             .await?;
         let perm_rules = data_action_rules(actor, perm_rules, actions)?;
-        let mut existing = self
-            .store
-            .read(
-                actor.tenant_id(),
-                &registered.app,
-                &registered.metadata.name,
-                id,
-            )
-            .await?;
+        let mut existing = if restore {
+            self.store.deleted_drafts(actor.tenant_id(), &registered.app, &registered.metadata.name, Some(id), None)
+                .await?.pop().ok_or(EngineError::NotFound)?
+        } else {
+            self.store.read(actor.tenant_id(), &registered.app, &registered.metadata.name, id).await?
+        };
+        if restore {
+            hidden_fields_for_actor(actor, &perm_rules)?;
+            enforce_record_access(actor, &perm_rules, &existing, Action::Read)?;
+            if existing.doctype_version != registered.metadata.version {
+                return Err(EngineError::Conflict("restore requires the original schema version".into()));
+            }
+        }
         enforce_record_access(actor, &perm_rules, &existing, Action::Update)?;
         let required_workflow_state = registered
             .metadata
@@ -812,6 +872,89 @@ impl DocumentService {
             },
             perm_rules,
         ))
+    }
+
+    fn authorize_trash(&self, actor: &Principal, app: &str, doctype: &str, id: Option<Uuid>) -> Result<()> {
+        for action in [Action::ManageSchema, Action::Read, Action::Update] {
+            self.authorizer.authorize(actor, actor.tenant_id(), app, doctype, id, action)?;
+        }
+        if self.marketplace.current(app).is_some() {
+            return Err(EngineError::Denied);
+        }
+        Ok(())
+    }
+
+    /// Return only identifiers and deletion metadata. Never return raw tombstones.
+    pub async fn list_deleted_drafts(
+        &self, actor: &Principal, app: &str, doctype: &str, mut after: Option<Uuid>,
+    ) -> Result<Value> {
+        self.authorize_trash(actor, app, doctype, None)?;
+        self.resolve_standalone_doctype(actor.tenant_id(), app, doctype).await?;
+        let rules = self.store.list_permissions_for_doctype(actor.tenant_id(), app, doctype).await?;
+        hidden_fields_for_actor(actor, &rules)?;
+        enforce_action_and_field_write_rules(actor, &rules, Action::Update, None, None)?;
+        let mut items = Vec::new();
+        let mut last_visible = None;
+        loop {
+            let rows = self.store.deleted_drafts(actor.tenant_id(), app, doctype, None, after).await?;
+            if rows.is_empty() {
+                return Ok(serde_json::json!({"items":items, "next":null}));
+            }
+            for row in rows {
+                after = Some(row.id);
+                if self.authorize_trash(actor, app, doctype, Some(row.id)).is_err()
+                    || enforce_record_access(actor, &rules, &row, Action::Read).is_err()
+                    || enforce_record_access(actor, &rules, &row, Action::Update).is_err() {
+                    continue;
+                }
+                if items.len() == 25 {
+                    return Ok(serde_json::json!({"items":items, "next":last_visible}));
+                }
+                last_visible = Some(row.id);
+                items.push(serde_json::json!({"id":row.id, "version":row.version,
+                    "deleted_at":row.updated_at, "doctype_version":row.doctype_version}));
+            }
+        }
+    }
+
+    pub async fn restore_draft(
+        &self, actor: &Principal, app: &str, doctype: &str, id: Uuid, expected_version: i64,
+    ) -> Result<DocumentRecord> {
+        self.authorize_trash(actor, app, doctype, Some(id))?;
+        let patch = DocumentPatch { id, expected_version, data: serde_json::json!({}) };
+        let (params, rules) = self.prepare_draft_write(actor, app, doctype, patch, &[], true).await?;
+        let mut record = self.store.restore_draft(params).await?;
+        self.emit_event(&record, "document.restored", actor.user_id()).await;
+        mask_write_response(actor, &rules, &mut record);
+        Ok(record)
+    }
+
+    /// Logical removal is reserved for schema administrators on native apps.
+    pub async fn delete_draft(
+        &self,
+        actor: &Principal,
+        app: &str,
+        doctype: &str,
+        id: Uuid,
+        expected_version: i64,
+    ) -> Result<()> {
+        self.authorizer.authorize(actor, actor.tenant_id(), app, doctype, Some(id), Action::ManageSchema)?;
+        if self.marketplace.current(app).is_some() {
+            return Err(EngineError::Denied);
+        }
+        let authorized = self.read_authorized_document(actor, app, doctype, id)
+            .await.map_err(|(_, error)| error)?;
+        let source = &authorized.record;
+        let doc = &authorized.registered.metadata;
+        let initial = doc.workflow.as_ref().and_then(|w| w.initial_state()).map(|s| s.name.as_str());
+        if source.status != DocumentState::Draft || source.version != expected_version
+            || source.workflow_state.as_deref() != initial
+        {
+            return Err(EngineError::Conflict("expected current editable draft".into()));
+        }
+        self.store.delete_draft(crate::store::DeleteDraft {
+            source, actor: actor.user_id(), schema_version: doc.version, registry: &self.registry,
+        }).await
     }
 
     pub async fn update(

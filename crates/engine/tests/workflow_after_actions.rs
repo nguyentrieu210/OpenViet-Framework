@@ -52,6 +52,7 @@ async fn verify_creator_notification(store: Arc<dyn DocumentStore>) {
         Arc::new(CedarAuthorizer::new().unwrap()),
         store.clone(),
     )
+    .with_all_declared_workflows()
     .with_mail_sender(Arc::new(ConfiguredTestMail));
     let tenant = Uuid::new_v4();
     let creator = Principal::from_verified(tenant, "creator".into(), [Role::Editor]).unwrap();
@@ -103,6 +104,10 @@ async fn verify_creator_notification(store: Arc<dyn DocumentStore>) {
         .await
         .unwrap()
         .is_empty());
+    assert!(matches!(
+        service.submit(&approver, app, doctype, document.id, document.version).await,
+        Err(EngineError::Conflict(reason)) if reason == "workflow_required"
+    ));
     let review = service
         .execute_workflow(
             &creator,
@@ -141,6 +146,10 @@ async fn verify_creator_notification(store: Arc<dyn DocumentStore>) {
         )
         .await
         .unwrap();
+    assert!(matches!(
+        service.cancel(&approver, app, doctype, document.id, approval.version).await,
+        Err(EngineError::Conflict(reason)) if reason == "workflow_required"
+    ));
     service
         .execute_workflow(
             &approver,

@@ -102,6 +102,28 @@
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
 }
+.wb-import-policy {
+  overflow-x: auto;
+  margin-block: 12px;
+}
+.wb-import-policy table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.wb-import-policy caption {
+  text-align: left;
+  font-weight: 600;
+  padding-block: 8px;
+}
+.wb-import-policy th,
+.wb-import-policy td {
+  border-bottom: 1px solid var(--color-border-2, #d5dae0);
+  padding: 8px;
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  min-width: 7rem;
+}
 .wb-json-preview {
   max-height: 360px;
   overflow: auto;

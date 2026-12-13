@@ -38,3 +38,21 @@ PostgreSQL is the authoritative transactional datastore for OpenVietFramework do
 ## Durable tenant archive extension
 
 SPEC 026 defines the primary complete-backup flow using `ovf-tenant-archive/3`. It supports PostgreSQL archives beyond the synchronous envelope through bounded chunks, consistent cursor capture, durable checkpoints, an exclusive live-worker guard and a configurable deployment quota. Restore preserves the insert-only SERIALIZABLE contract and commits completion together with rows. Directory, organization membership and role-profile revocation are fenced at commit. Global identity sessions/invitations/membership and marketplace billing authority remain outside tenant logical restore.
+
+## Bounded forward draft migrations
+
+POST /api/docs/{app}/{doctype}/migrate-drafts accepts explicit source_version and target_version plus 1–100 distinct rows containing id, expected_version and a data object. The request requires schema management, read, update and import access on a native DocType. No scripts or SQL are accepted. Signed packages use their own lifecycle. The target must be the current schema and higher than the source. With every draft locked in ID order, source schema and revision must still match. Unique reservations, document updates, migrate audit entries and document.updated outbox events commit or roll back together. A stale replay cannot overwrite subsequent edits. The client re-reads before retrying. This operation does not change the installation pin.
+
+## Version floor for installed native apps
+
+For an already installed native application, an administrator may activate the next compatible release with settings.ovf_write_floor mapping each protected DocType name to its version on that writer. Use the installation API on a writer that already serves the new metadata. The settings must be supplied again on subsequent releases. Unknown, child or mismatched versions and marketplace packages are rejected. Existing floors cannot be removed or lowered through the install API, and the installation version cannot go backwards once a floor exists.
+
+PostgreSQL document writes check the installed settings under a shared row lock in the same transaction. Installing a newer floor locks the same row for update. The memory store checks under its write lock. A writer with an older protected DocType receives a conflict. Draft updates cannot reduce a stored document's schema version. This gate requires all participating binaries to include this enforcement. It does not redirect traffic, rewrite queued jobs, stop direct database writes or make incompatible schemas interoperable. Reads and unlisted DocTypes remain outside the gate.
+
+For a compatible change, route writes to current instances, activate the floor and migrate old drafts in ID order. Use bounded retries on stale rows and verify the remaining set. Each batch stays atomic independently. Installation and the full data migration are not one transaction. Incompatible changes still require their own migration plan.
+
+## Readiness and failover
+
+GET /api/ready returns 200 when the configured document store passes its readiness probe within two seconds and 503 on an absent store, failed check or timeout. Responses are not cacheable. PostgreSQL requires a primary, writable session, active row security, document read, insert and update privileges and the soft deletion column. This predicate is a traffic hint. It neither writes tenant data nor certifies all schema migrations, external dependencies or tenant installation floors. The development memory store reports ready while the runtime is configured.
+
+Replica-aware clients can retry reads and creation with the same idempotency key and exact body on a trusted peer after transport failures or HTTP 502, 503 or 504. Each origin is attempted at most once. Permission denials and version conflicts are final. A lost response for other mutations requires explicit reconciliation.

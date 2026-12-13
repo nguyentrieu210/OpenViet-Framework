@@ -343,6 +343,15 @@ async fn verify_precision(store: Arc<dyn DocumentStore>) {
         .await
         .unwrap();
     assert_eq!(unicode.total, 1);
+    for (op, needle) in [(FilterOp::StartsWith, "đất"), (FilterOp::Contains, "việt")] {
+        let page = service.query_documents(
+            &admin, "precision_test", "Measurement", DocumentQuery {
+                filters: vec![filter("optional_note", op, json!(needle))],
+                ..Default::default()
+            },
+        ).await.unwrap();
+        assert_eq!(page.total, 1);
+    }
     let csv = service
         .export_report_csv(
             &admin,

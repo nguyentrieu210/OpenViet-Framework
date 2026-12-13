@@ -270,6 +270,17 @@ impl DocumentService {
                 "app settings must be a JSON object".into(),
             ));
         }
+        if let Some(floor) = input.settings.get("ovf_write_floor") {
+            let entries = floor.as_object().ok_or_else(|| EngineError::BadRequest(
+                "ovf_write_floor must map DocType names to the local version".into()
+            ))?;
+            if self.marketplace.current(app_id).is_some() || entries.is_empty()
+                || entries.iter().any(|(key,value)| !manifest.doctypes.iter().any(|doc|
+                    !doc.is_child && doc.name==*key && value.as_u64()==Some(u64::from(doc.version))
+                )) {
+                return Err(EngineError::BadRequest("write floor requires a current native DocType version".into()));
+            }
+        }
         let enabled = input.enabled.unwrap_or(true);
         if !enabled && self.marketplace.current(app_id).is_some() {
             return self.disable_installed_app(actor, app_id).await;
