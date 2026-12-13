@@ -118,8 +118,8 @@ jobs:
         run: corepack pnpm build
       - name: ERP frontend profile
         run: corepack pnpm build:erp
-      - name: GIS client and map contracts
-        run: node --test packages/workbench/tests/gis-*.test.mjs
+      - name: Workbench and replica client contracts
+        run: node --test packages/workbench/tests/*.test.mjs scripts/replica-client.test.mjs
       - name: Validate production Compose stacks and optional Marketplace mounts
         run: node scripts/check-production-compose.mjs
 
@@ -199,7 +199,7 @@ jobs:
             sleep 1
           done
           OVF_E2E_BASE_URL="http://127.0.0.1:4173" \
-            /tmp/pw-runner/node_modules/.bin/playwright test --config=e2e/playwright.config.mjs
+            /tmp/pw-runner/node_modules/.bin/playwright test --config=e2e/playwright.config.mjs --retries=0
           # Give UAT its own tenant fixtures and rate-limit buckets after Chromium.
           staging_tenant_a=eff10000-0000-4000-8000-000000000001
           staging_tenant_b=eff10000-0000-4000-8000-000000000002
