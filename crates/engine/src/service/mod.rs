@@ -50,6 +50,14 @@ use std::sync::Arc;
 use tokio::sync::{broadcast, RwLock};
 use uuid::Uuid;
 
+/// Pure fixture preparation for SDK tests. Does not grant authority, resolve
+/// live Links, persist a document, or substitute for validating the result.
+pub fn prepare_fixture(doc: &ovf_core::DocType, mut data: serde_json::Value) -> Result<serde_json::Value> {
+    schema::apply_schema_defaults(doc, &mut data);
+    documents::calculate(doc, &mut data)?;
+    Ok(data)
+}
+
 pub struct DocumentService {
     pub marketplace: Arc<crate::marketplace::MarketplaceCatalog>,
     pub billing: Option<Arc<crate::billing::StripeBilling>>,

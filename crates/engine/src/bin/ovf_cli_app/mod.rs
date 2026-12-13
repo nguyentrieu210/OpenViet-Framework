@@ -19,6 +19,7 @@ use uuid::Uuid;
 pub const USAGE: &str = "  ovf-cli app new <id> [--label <label>] [--dir <parent>] [--doctype <name>]
   ovf-cli app add-doctype <project> <name> [--label <label>] [--child]
   ovf-cli app lint|test <project> [--modules-dir <dependencies>]
+  ovf-cli app plan <project> --from <previous-project> [--modules-dir <dependencies>]
   ovf-cli app build <project> --modules-dir <destination>
   ovf-cli app dev <project> [--modules-dir <dependencies>] [--port <port>]
   ovf-cli app package <project> --publisher <id> --license <license> --key <private.pem> --out <file.ovpkg.json> [--previous-digest <sha256>] [--modules-dir <dependencies>]

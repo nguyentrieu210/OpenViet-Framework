@@ -169,6 +169,7 @@ struct Case {
     doctype: String,
     data: Value,
     error: Option<Expected>,
+    computed: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -184,10 +185,30 @@ fn test(dir: &Path, app: &str, registry: &AppRegistry) -> Result<usize> {
         let cases: Vec<Case> = read_json(&path)?;
         for (i, case) in cases.iter().enumerate() {
             let location = format!("{} case {} ({})", path.display(), i + 1, case.doctype);
-            if registry.doctype_ref(app, &case.doctype).is_none() {
+            let Some(doc) = registry.doctype_ref(app, &case.doctype) else {
                 return Err(format!("{location}: unknown DocType").into());
-            }
-            let actual = registry.validate_document(app, &case.doctype, &case.data);
+            };
+            let data = if let Some(expected) = &case.computed {
+                if expected.is_empty() || case.error.is_some() {
+                    return Err(format!(
+                        "{location}: computed requires nonempty expectations and no error"
+                    )
+                    .into());
+                }
+                let result = ovf_engine::service::prepare_fixture(doc, case.data.clone())
+                    .map_err(|e| format!("{location}: {e}"))?;
+                for (name, value) in expected {
+                    if !doc.formulas.iter().any(|formula| formula.target == *name)
+                        || result.get(name).and_then(Value::as_str) != Some(value.as_str())
+                    {
+                        return Err(format!("{location}: computed mismatch for {name}").into());
+                    }
+                }
+                result
+            } else {
+                case.data.clone()
+            };
+            let actual = registry.validate_document(app, &case.doctype, &data);
             match (&case.error, actual) {
                 (None, Ok(())) => (),
                 (Some(want), Err(errors))
@@ -230,6 +251,7 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
             return add(dir, name, flags(opts, &["--label", "--child"])?);
         }
         "lint" | "test" | "build" => &["--modules-dir"],
+        "plan" => &["--modules-dir", "--from"],
         "dev" => &["--modules-dir", "--port"],
         "package" => &[
             "--modules-dir",
@@ -258,6 +280,18 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
         }
         None => vec![],
     };
+    if command == "plan" {
+        let old = load(Path::new(opts.get("--from").ok_or(USAGE)?))?;
+        validate(&old, &[], deps.clone()).await?;
+        validate(&app, &reports, deps).await?;
+        let report = upgrade_plan(&old, &app)?;
+        println!("{report}");
+        return if report["compatible"] == true {
+            Ok(())
+        } else {
+            Err("manual migration review required".into())
+        };
+    }
     let registry = validate(&app, &reports, deps).await?;
     let mut summary = json!({"app_id":app.id,"version":app.version,"doctypes":app.doctypes.len(),"reports":reports.len(),"valid":true});
     match command.as_str() {
@@ -282,4 +316,126 @@ pub(super) async fn run(args: &[String]) -> Result<()> {
     }
     println!("{summary}");
     Ok(())
+}
+
+// Deliberately conservative. A new nullable scalar needs no backfill. Existing
+// contracts, predicates and field order must survive unchanged on both writers.
+fn upgrade_plan(old: &AppManifest, next: &AppManifest) -> Result<Value> {
+    if old.id != next.id || old.version >= next.version {
+        return Err("plan requires a newer version of the same application".into());
+    }
+    let mut blockers = Vec::new();
+    let mut changes = Vec::new();
+    let mut floors = BTreeMap::new();
+    if old.dependencies != next.dependencies {
+        blockers.push("dependency change".to_string());
+    }
+    for source in &old.doctypes {
+        let name = &source.name;
+        let Some(target) = next.doctypes.iter().find(|d| d.name == *name) else {
+            blockers.push(format!("{name}: removed DocType"));
+            continue;
+        };
+        if source == target {
+            continue;
+        }
+        if target.version <= source.version {
+            blockers.push(format!("{name}: must advance DocType version"));
+        }
+        if source.is_child {
+            blockers.push(format!(
+                "{name}: embedded rows require parent migration review"
+            ));
+        }
+        let mut baseline = source.clone();
+        baseline.version = target.version;
+        baseline.label.clone_from(&target.label);
+        baseline.description.clone_from(&target.description);
+        if !target.fields.starts_with(&source.fields) {
+            blockers.push(format!(
+                "{name}: existing fields changed, removed or reordered"
+            ));
+            continue;
+        }
+        let added = &target.fields[source.fields.len()..];
+        for field in added {
+            if field.required
+                || field.unique
+                || field.default.is_some()
+                || field.read_only
+                || field.mask_preview.is_some()
+                || !field.required_when.is_empty()
+                || !field.visible_when.is_empty()
+                || !field.read_only_when.is_empty()
+                || matches!(
+                    field.field_type,
+                    ovf_core::FieldType::Table
+                        | ovf_core::FieldType::Link
+                        | ovf_core::FieldType::Attach
+                        | ovf_core::FieldType::Image
+                )
+            {
+                blockers.push(format!(
+                    "{name}.{}: review backfill, permissions or references",
+                    field.name
+                ));
+            }
+        }
+        baseline.fields.clone_from(&target.fields);
+        if &baseline != target {
+            blockers.push(format!("{name}: document contract changed"));
+        }
+        changes.push(
+            json!({"doctype":name,"from":source.version,"to":target.version,
+            "added":added.iter().map(|f| &f.name).collect::<Vec<_>>() }),
+        );
+        if !target.is_child {
+            floors.insert(name, target.version);
+        }
+    }
+    let created: Vec<_> = next
+        .doctypes
+        .iter()
+        .filter(|d| !old.doctypes.iter().any(|o| o.name == d.name))
+        .map(|d| &d.name)
+        .collect();
+    Ok(json!({"app_id":old.id,"from":old.version,"to":next.version,
+        "compatible":blockers.is_empty(),"blockers":blockers,"created":created,
+        "changes":changes,"write_floor_delta":blockers.is_empty().then_some(floors)}))
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    #[test]
+    fn upgrade_plan_rejects_implicit_data_or_authority_changes() {
+        let old: AppManifest = serde_json::from_value(json!({
+            "id":"stock","label":"Stock","version":1,"doctypes":[starter("Order","Order",false)]
+        }))
+        .unwrap();
+        let mut next = old.clone();
+        assert!(upgrade_plan(&old, &next).is_err());
+        next.version = 2;
+        next.doctypes[0].fields.push(
+            serde_json::from_value(json!({
+                "name":"note","label":"Note","field_type":"text"
+            }))
+            .unwrap(),
+        );
+        assert_eq!(upgrade_plan(&old, &next).unwrap()["compatible"], false);
+        next.doctypes[0].version = 2;
+        let ok = upgrade_plan(&old, &next).unwrap();
+        assert_eq!(ok["write_floor_delta"]["Order"], 2);
+        assert_eq!(ok["changes"][0]["added"], json!(["note"]));
+        next.doctypes[0].fields[1].required = true;
+        let review = upgrade_plan(&old, &next).unwrap();
+        assert_eq!(review["compatible"], false);
+        assert!(review["write_floor_delta"].is_null());
+        next.doctypes[0].fields.pop();
+        next.doctypes[0].is_submittable = true;
+        assert_eq!(upgrade_plan(&old, &next).unwrap()["compatible"], false);
+        next.doctypes.clear();
+        assert_eq!(upgrade_plan(&old, &next).unwrap()["compatible"], false);
+    }
 }

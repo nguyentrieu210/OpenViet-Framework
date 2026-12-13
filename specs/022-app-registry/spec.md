@@ -25,3 +25,7 @@ Each application module ships a declarative `AppManifest`:
 - Tenants can define runtime custom schemas stored in `ovf.custom_doctype` (protected by PostgreSQL `FORCE ROW LEVEL SECURITY` and Cedar `manage_schema`).
 - `AppRegistry::with_custom_doctypes(custom_docs)` overlays tenant custom schemas under the reserved `custom` namespace (`CUSTOM_APP_ID`) without mutating the shared base registry.
 - Schema updates enforce backward compatibility whenever documents already exist (blocking field removal, type changes, or new required fields without defaults) and record immutable snapshots in `ovf.custom_doctype_history`.
+
+## Native release planning
+
+The offline application plan compares validated source and target manifests of the same application and requires a higher application version. It reports new DocTypes, changed versions and appended fields. It never writes to an installation or a database. A change to an existing document requires a higher document version. Existing field changes or reordering, removals, child changes, new mandatory, defaulted, protected, conditional or relational fields, dependency changes and changed document contracts require manual review. A blocked plan returns a nonzero exit code and no proposed writer floor. A compatible plan reports a delta only. It does not inspect live roles, records or installation settings.
