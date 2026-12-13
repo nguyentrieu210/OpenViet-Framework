@@ -1546,6 +1546,28 @@ test("public store fits autoplay and remembers manual pause independently of sys
   await expect.poll(animatedSlots).toBe(4);
 });
 
+test("public store fits animated artwork through a scroll down and back", async ({page}) => {
+  await installIdentityFixture(page);
+  await page.route("**/api/marketplace/catalog", route => route.fulfill({json:[]}));
+  await page.emulateMedia({reducedMotion:"no-preference"});
+  await page.goto("/");
+  const feed = page.locator(".ovf-store-feed");
+  const banners = feed.locator(".ovf-slide-frame[aria-hidden=false] .ovf-artwork svg");
+  const survey = feed.locator(".ovf-survey-line");
+  const moving = locator => locator.evaluateAll(nodes => nodes.filter(node =>
+    node.getAnimations({subtree:true}).some(animation => animation.playState === "running")).length);
+  await expect.poll(() => moving(banners)).toBe(4);
+  await feed.getByRole("region", {name:"Bản đồ và khảo sát"}).evaluate(el => el.scrollIntoView({block:"center"}));
+  await expect(survey).toBeInViewport();
+  await expect.poll(() => moving(banners)).toBe(0);
+  await expect.poll(() => moving(survey)).toBe(1);
+  const line = await survey.elementHandle();
+  await feed.evaluate(el => { el.scrollTop = 0; });
+  await expect.poll(() => moving(banners)).toBe(4);
+  await expect.poll(() => moving(survey)).toBe(0);
+  expect(await line.evaluate(el => el.isConnected)).toBe(true);
+});
+
 async function installInlineFixture(page, options) {
   const { state } = await installIdentityFixture(page, options);
   await page.route(/^https?:\/\/[^/]+\/(?:login|account|signup|forgot-password|verify-email)(?:\?.*)?$/, async route => {

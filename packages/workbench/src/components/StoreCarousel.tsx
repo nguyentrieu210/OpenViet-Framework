@@ -7,7 +7,7 @@ export const moduleTones = ['openviet_erp','openviet_gis','openviet_cad','assist
 
 export function useInView<T extends HTMLElement>(initiallyVisible = false, prepareDesktop = false) {
   const ref = useRef<T>(null);
-  // Let native lazy loading queue desktop artwork ahead of the first scroll.
+  // Mount desktop previews early so the store can decode them ahead of the first scroll.
   // On narrow screens defer the entire preview until it enters the viewport.
   const [view, setView] = useState(() => ({
     visible: initiallyVisible,

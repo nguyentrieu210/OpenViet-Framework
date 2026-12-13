@@ -4,7 +4,7 @@ import { StoreDiscovery } from './StoreDiscovery';
 import { slideInterval, useInView, useSlideInteraction } from './StoreCarousel';
 import { StoreDetails } from './StoreDetails';
 import { IconApps, IconInfoCircle, IconDown, IconCamera, IconBook, IconCloud, IconCodeSandbox, IconCompass, IconLeft, IconList, IconRight, IconRobot, IconSearch, IconStorage, IconTool, IconUser } from '@arco-design/web-react/icon';
-import { gisServerId, isServiceApp, isWorkspaceService } from '../ServiceApps';
+import { gisServerId, isServiceApp, isWorkspaceFrontendDisabled, isWorkspaceService } from '../ServiceApps';
 import { navigate } from '../identity/navigation';
 import { normalizeSearchText } from '../registries';
 import { useResource } from '../websiteContent';
@@ -268,6 +268,9 @@ export function Store({ query, actions, installed = [], adminToken, request, pau
         : '/app?app=' + encodeURIComponent(target);
       launches.set(id, () => (request ?? navigate)(next));
     }
+  }
+  for (const id of launches.keys()) {
+    if (isWorkspaceFrontendDisabled(id) && !(localErp && id === 'openviet_erp')) launches.delete(id);
   }
   const openSelected = selected && launches.get(selected.id);
   return <section className="ovf-store" data-animated={!reduced} data-motion={running && !selected} aria-label="Trang chủ Framework">

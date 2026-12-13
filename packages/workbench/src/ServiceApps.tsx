@@ -3,6 +3,10 @@ import { navigate } from './identity/navigation';
 import { request, useResource } from "./websiteContent";
 
 export const isWorkspaceService = (id?: string) => id === 'openviet_erp' || id === 'openviet_gis';
+// A Framework-only host can still show the catalog without loading a retired service UI.
+const disabledWorkspaces = typeof document !== 'undefined' &&
+  !!document.querySelector('meta[name="openviet-workspaces"][content="disabled"]');
+export const isWorkspaceFrontendDisabled = (id: string) => disabledWorkspaces && isWorkspaceService(id);
 export const gisServerId = "openviet_gis_server";
 export const serviceApps = [
   { id: "openviet_erp", title: "OpenViet ERP", description: "Kế toán, nhân sự và duyệt chi", badge: "ERP" },
@@ -47,7 +51,7 @@ export function ServiceAppManager({token, onChange}: {token:string; onChange:()=
 
 
 export function serviceOrigin(row: Runtime) {
-  if (!row.enabled || row.status !== 'ready' || !row.origin) return;
+  if (isWorkspaceFrontendDisabled(row.app_id) || !row.enabled || row.status !== 'ready' || !row.origin) return;
   try {
     const url = new URL(row.origin);
     if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password &&

@@ -14,5 +14,8 @@ export function displayBrand(name: string) {
 export function BrandName({ name }: { name: string }) {
   const display = displayBrand(name);
   if (!display.startsWith('OpenViệt')) return <>{display}</>;
-  return <span className="ovf-wordmark">Open<b>Việt</b>{display.slice('OpenViệt'.length)}</span>;
+  const suffix = display.slice('OpenViệt'.length);
+  return <span className="ovf-wordmark">Open<b>Việt</b>{suffix === ' Framework'
+    ? <> <span className="ovf-wordmark-framework">Framework</span></>
+    : suffix}</span>;
 }

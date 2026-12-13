@@ -1,4 +1,4 @@
-import { memo, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import {
   IconApps, IconArchive, IconArrowRise, IconArrowUp, IconBook, IconCalendar, IconCamera, IconCodeSandbox,
   IconCompass, IconDesktop, IconEdit, IconFile, IconFolder, IconLeft, IconLocation, IconMessage,
@@ -190,6 +190,18 @@ export function StoreDiscovery({ explore, releases, running, onTop, launches }: 
   explore: Explore; releases: CatalogItem[]; running: boolean; onTop: () => void;
 }) {
   const area = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // The first scroll shouldn't have to decode every thumbnail and survey photo.
+    // Only prime the existing desktop previews, leaving later selections lazy.
+    if (!window.matchMedia('(min-width: 753px)').matches) return;
+    const connection = (navigator as Navigator & {connection?: {saveData?: boolean}}).connection;
+    if (connection?.saveData) return;
+    area.current?.querySelectorAll('img').forEach(image => {
+      image.fetchPriority = 'low';
+      image.loading = 'eager';
+      void image.decode().catch(() => { /* The source may change during navigation. */ });
+    });
+  }, []);
   const jump = (index: number) => {
     const target = area.current?.querySelectorAll(':scope > section')[index];
     target?.scrollIntoView({block: 'start', behavior: running ? 'smooth' : 'instant'});

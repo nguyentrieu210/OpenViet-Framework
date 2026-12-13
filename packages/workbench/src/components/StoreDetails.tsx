@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { IconApps, IconDownload, IconLeft, IconDesktop, IconRight, IconCloud } from '@arco-design/web-react/icon';
-import { isServiceApp, ServiceApps } from '../ServiceApps';
+import { isServiceApp, isWorkspaceFrontendDisabled, ServiceApps } from '../ServiceApps';
 import type { CatalogItem } from '../MarketplaceExperience';
 import { ErpModules } from './ErpModules';
 import { ProductArt } from './ProductArt';
@@ -84,6 +84,7 @@ export function StoreDetails({ item, release, loading, unavailable, adminToken, 
         </div>
         <section aria-label="Bản web" className="ovf-detail-actions">
           {onLaunch ? <button className="ovf-action" type="button" onClick={onLaunch}>{webLabel}</button>
+          : isWorkspaceFrontendDisabled(id) ? <p>Bản web đang được xây dựng lại trong Framework.</p>
           : release && adminToken && isServiceApp(id) ?
             <ServiceApps key={id} storeAppId={id} admin token={adminToken} catalog={[release]} />
           : release && adminToken ? <a className="ovf-action" href="/marketplace">Quản lý cài đặt bản web</a>

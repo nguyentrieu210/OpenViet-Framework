@@ -1,5 +1,8 @@
 .ovf-wordmark { font-weight: 700; font-size: 1.04em; letter-spacing: -.035em; white-space: nowrap; }
 .ovf-wordmark b { color: var(--wb-active, #165dff); font-weight: 750; }
+.ovf-wordmark-framework {
+  font-size: max(12px, .8125em); font-weight: 500; letter-spacing: normal; opacity: .72;
+}
 .ovf-public-store > header > div { gap: 8px; }
 .ovf-public-store > header > div .ovf-wordmark { font-size: 16px; }
 .ovf-public-store > header > div img { height: 28px; width: 28px; }
