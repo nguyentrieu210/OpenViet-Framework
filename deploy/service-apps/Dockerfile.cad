@@ -12,6 +12,19 @@ RUN sed -i '/id="openaec-analytics-loader"/d' web-app.html \
     && sed -i 's|<head>|<head><meta name="openviet-app" content="openviet_cad">|;s|<title>.*</title>|<title>OpenViet CAD</title>|' /dist/index.html \
     && grep -q 'content="openviet_cad"' /dist/index.html \
     && cp LICENSE THIRD_PARTY.md /dist/
+# Backport scoped caches only to the exact worker pinned at 3e738a2.
+# Remove this compatibility branch once the upstream pin has scoped caches.
+RUN set -eu; cd /dist; test -f sw.js; \
+    if ! grep -q '^const CACHE_PREFIX =' sw.js; then \
+      echo "61b8e2277c8f3986ad0f96d7ca58a99c922a79597090a813015db5e49df1a8d4  sw.js" | sha256sum -c -; \
+      sed -i -e '/^const CACHE_NAME =/i const CACHE_PREFIX = "ocs-app:" + encodeURIComponent(self.registration.scope) + ":";' \
+             -e 's/^const CACHE_NAME = .*/const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;/' \
+             -e 's/name !== CACHE_NAME/name.startsWith(CACHE_PREFIX) \&\& name !== CACHE_NAME/' sw.js; \
+    fi; \
+    grep -Fq 'name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME' sw.js; \
+    hash=$(find . -type f ! -name sw.js -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c 1-12); \
+    sed -i "s/^const CACHE_VERSION = \"[^\"]*\";/const CACHE_VERSION = \"$hash\";/" sw.js; \
+    grep -q "^const CACHE_VERSION = \"$hash\";" sw.js
 FROM caddy:2-alpine
 COPY --from=build /dist /srv
 # Serve on an unprivileged port without file capabilities.

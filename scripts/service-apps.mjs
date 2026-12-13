@@ -27,14 +27,19 @@ const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
 function payload(id, release) {
   // Bind the executable inventory to the locally approved signed descriptor.
-  const fingerprint = sha(JSON.stringify([release.api,release.web,release.postgres]));
+  const inventory = [release.api,release.web,release.postgres];
+  // Preserve the original digest for signed installations without a role.
+  if ((id === "openviet_gis" || id === gisServer) && release.webRole !== undefined) {
+    inventory.push(release.webRole);
+  }
+  const fingerprint = sha(JSON.stringify(inventory));
   return {publisher_id:publisher,format_version:1,license:webOnly(id) ? (id === "openviet_cad" ? "GPL-3.0" : "Apache-2.0 / MIT") : "Upstream ERP/GIS licenses",
     app:{id,label:products[id][0],description:products[id][1] + " · " + fingerprint,
       version:release.version,dependencies:[],doctypes:[]},capabilities:["metadata"],plugins:[]};
 }
 
 export async function prepare(site, root) {
-  validate(site);
+  validate(site,{provisioning:true});
   const pub = join(root,"public");
   await mkdir(root,{mode:0o755}); // Never replace existing secrets or volumes.
   for(const folder of ["private","setup","desired","status","public","public/packages","public/desired","public/status"]) {
@@ -114,6 +119,7 @@ export async function load(root) {
       const file = join(priv,key+".compose.json");
       await write(file,config);
       entries.push({id,key,file,port:tenant[id].port,root,digest:pkg.digest,
+        webRole:site.releases[id].webRole,
         scope:sha(authority.public_key_pem).slice(0,10)});
     }
   }
@@ -146,6 +152,9 @@ export async function probe(entry) {
     return "ready";
   }
   if (!/script[^>]+src=/.test(body)) throw Error("web");
+  // Only older signed installations predate the application marker.
+  if (entry.id === "openviet_gis" && entry.webRole === "workbench" &&
+      !body.includes('name="openviet-app" content="openviet_gis"')) throw Error("Wrong GIS web app");
   const erp = entry.id === "openviet_erp";
   const res = await get(erp ? "/api/health" : "/api/v1/bootstrap/status");
   if (!res.ok) throw Error("api");

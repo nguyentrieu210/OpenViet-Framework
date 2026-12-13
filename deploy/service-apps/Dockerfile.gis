@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1.7
+ARG GIS_PROXY_IMAGE
+FROM ${GIS_PROXY_IMAGE} AS proxy
+FROM node:24-slim AS web
+WORKDIR /src
+RUN corepack enable
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY apps/web/package.json ./apps/web/
+COPY packages/workbench/package.json ./packages/workbench/
+RUN corepack pnpm install --frozen-lockfile
+COPY packages/workbench ./packages/workbench
+COPY apps/web ./apps/web
+COPY deploy/service-apps/gis-web-config.mjs ./
+COPY --from=proxy /etc/nginx/conf.d/default.conf ./proxy.conf
+RUN node gis-web-config.mjs proxy.conf gis.conf && corepack pnpm build:gis
+
+FROM proxy
+COPY --from=web /src/gis.conf /etc/nginx/conf.d/default.conf
+COPY --from=web /src/apps/web/dist-gis /usr/share/nginx/html
+# The Compose DNS record for api only exists at runtime. Validate an otherwise identical config.
+RUN sed 's|http://api:8000/|http://127.0.0.1:8000/|g' /etc/nginx/conf.d/default.conf > /tmp/test.conf && \
+    printf 'events {}\nhttp { include /tmp/test.conf; }\n' > /tmp/test-nginx.conf && \
+    nginx -t -c /tmp/test-nginx.conf
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 CMD wget -q -O - http://127.0.0.1/app | grep -q 'openviet_gis' && wget -q -O /dev/null http://127.0.0.1/api/v1/ops/health/ready || exit 1

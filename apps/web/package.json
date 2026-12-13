@@ -8,6 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "build:erp": "tsc --noEmit && vite build --mode erp --outDir dist-erp",
+    "build:gis": "tsc --noEmit && vite build --mode gis --outDir dist-gis",
+    "dev:gis": "vite --host 127.0.0.1 --mode gis",
     "dev:erp": "vite --host 127.0.0.1 --mode erp"
   },
   "dependencies": {

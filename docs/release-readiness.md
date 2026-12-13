@@ -8,7 +8,7 @@ Use this checklist for the exact commit/image being considered for release. The 
 | --- | --- |
 | Source | Full commit SHA and clean proposed tree. |
 | API/web artifacts | Matching source revision and immutable image/build digest. |
-| Database | PostgreSQL version, applied migrations through 0024, application NOSUPERUSER/NOBYPASSRLS verification. |
+| Database | PostgreSQL version, successful migrations through the candidate's latest [migration](../crates/engine/migrations) (currently 0029), application NOSUPERUSER/NOBYPASSRLS verification. |
 | Automated results | Commands, date, result artifacts, failed/retried/skipped counts and any unresolved case. |
 | Deployment | Target environment, configured services, rollout result and recovery owner. |
 | Upgrade and recovery | Prior published API/web digests, preupgrade SQL and blob copies, migration/restore proof with the runtime database role, and cutover window. |
@@ -19,6 +19,7 @@ Use this checklist for the exact commit/image being considered for release. The 
 - [ ] Run Clippy for all workspace targets with warnings denied.
 - [ ] Run the complete Rust unit/integration suite. Install Poppler pdftotext for independent Vietnamese PDF extraction; production PDF rendering remains native Rust.
 - [ ] Run live PostgreSQL tests with a disposable NOBYPASSRLS role, including current permission/scope/share enforcement, organization/session/invitation concurrency and cross-tenant isolation.
+- [ ] Run `unique_link_target`, `spreadsheet_update` and `create_replay` on memory and PostgreSQL. Verify spreadsheet preview and apply agree when an earlier row releases a legacy Link value or fails to release it.
 - [ ] Verify the large report path beyond the synchronous 100,000-record guard, complete exact aggregates and durable download rows. Verify upload cancellation/retry without duplicated successful rows.
 - [ ] Verify large archive roundtrip beyond old row/byte limits, changed-record conflict rollback, descriptor/hash/tenant validation, live-worker fencing and cancellation/administrator revocation during restore.
 - [ ] Run web typecheck, production build and all pure-value/date/tree/signing/download tests.
@@ -50,6 +51,7 @@ Read-only configuration observations are documented in [identity.md](identity.md
 ## Deployment review
 
 - [ ] Keep API and web on the same source revision and retain the previous deployable artifact.
+- [ ] Before upgrading writers, run the [unique Link audit](../scripts/audit-unique-link.sql) for each tenant and unique static Link on a disposable restore. Review unresolved, ambiguous and duplicate references with the application owner. The audit performs no repairs.
 - [ ] Verify the version check, paired Docker smoke and v1.2.1 PostgreSQL upgrade/recovery on GitHub Actions before creating the release tag. Check each native desktop artifact before promoting the GitHub draft release.
 - [ ] Size PostgreSQL/blob storage and background staging/archive quotas for the target environment; define retention and monitoring.
 - [ ] Verify tenant roles/scopes, website-member classification and schema-reviewed published forms with representative accounts.

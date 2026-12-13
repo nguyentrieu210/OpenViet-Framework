@@ -8,7 +8,21 @@ import { join } from "node:path";
 import { server } from "../deploy/service-apps/gis-setup.mjs";
 import { activation, coreChecks } from "../deploy/service-apps/gis-copilot.mjs";
 import { decision, reconcile } from "./service-apps.mjs";
+import { workbenchConfig } from "../deploy/service-apps/gis-web-config.mjs";
 const digest = "e".repeat(64), now = () => Math.floor(Date.now()/1000);
+
+test("GIS Workbench keeps the GIS proxy routes and rejects changed fallback rules", () => {
+  const routes = "    location = /api/v1/ops/metrics { return 404; }\n" +
+    "    location ^~ /api/ { proxy_pass http://api:8000/api/; }\n";
+  const fallback = "    location / {\n        return 404;\n    }";
+  const result = workbenchConfig(routes + fallback);
+  assert.ok(result.startsWith(routes));
+  assert.ok(result.includes("location ^~ /app/"));
+  assert.ok(result.includes("location ^~ /assets/"));
+  for (const invalid of [routes, fallback, routes + fallback + fallback]) {
+    assert.throws(() => workbenchConfig(invalid), /Unsupported GIS API proxy/);
+  }
+});
 
 test("GIS Copilot requires a current, ready controller revision", () => {
   const status = {status:"ready",at:100,revision:3,digest};

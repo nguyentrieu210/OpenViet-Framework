@@ -327,18 +327,22 @@ impl DocumentService {
                         &[crate::model::DataAction::Import],
                     )
                     .await?;
-                let document = match self.store.preflight_create(&params).await? {
-                    Some(record) => record,
-                    None => self.store.create(params).await?,
-                };
-                Ok(document)
+                let outcome = self.store.create_with_outcome(params).await?;
+                if let crate::store::CreateOutcome::Replay(record) = &outcome {
+                    context.actor.check_record_scopes(&record.app, &record.doctype, &record.data)?;
+                }
+                Ok(outcome)
             }
             .await;
             let outcome = match apply {
-                Ok(document) => {
+                Ok(result) => {
+                    let created = matches!(&result, crate::store::CreateOutcome::Created(_));
+                    let document = result.into_record();
                     op.progress.succeeded_rows += 1;
                     let outcome = json!({"row":row_number,"status":"applied","document_id":document.id,"doc_no":document.doc_no,"errors":[]});
-                    changed_document = Some(document);
+                    if created {
+                        changed_document = Some(document);
+                    }
                     outcome
                 }
                 Err(error) if matches!(error, EngineError::Db(_) | EngineError::Internal(_)) => {

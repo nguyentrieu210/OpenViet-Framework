@@ -33,7 +33,7 @@ pub(super) struct DocumentPatch {
     pub(super) data: Value,
 }
 
-pub(super) fn extract_unique_values(doc: &DocType, data: &Value) -> Vec<(String, String)> {
+fn extract_unique_values(doc: &DocType, data: &Value) -> Vec<(String, String)> {
     let Some(obj) = data.as_object() else {
         return Vec::new();
     };
@@ -196,11 +196,12 @@ impl DocumentService {
         app: &str,
         doc: &DocType,
         data: &Value,
-    ) -> Result<()> {
+    ) -> Result<Vec<(String, String)>> {
         let Some(obj) = data.as_object() else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let tenant_id = actor.tenant_id();
+        let mut reservations = Vec::new();
         let mut errors = Vec::new();
         for field in &doc.fields {
             match field.field_type {
@@ -228,11 +229,18 @@ impl DocumentService {
                         continue;
                     }
                     let (target_app, target_dt) = target.split_once('.').unwrap_or((app, target));
-                    if !self
-                        .store
-                        .link_target_exists(tenant_id, target_app, target_dt, val)
-                        .await?
-                    {
+                    let found = if field.unique {
+                        match self.store.unique_link_target(tenant_id, target_app, target_dt, val).await? {
+                            Some(id) => {
+                                reservations.push((crate::store::link_key(&field.name), id.to_string()));
+                                true
+                            }
+                            None => false,
+                        }
+                    } else {
+                        self.store.link_target_exists(tenant_id, target_app, target_dt, val).await?
+                    };
+                    if !found {
                         errors.push(ValidationError {
                             field: Some(field.name.clone()),
                             code: "broken_link".into(),
@@ -297,7 +305,7 @@ impl DocumentService {
         if !errors.is_empty() {
             return Err(EngineError::Validation(errors));
         }
-        Ok(())
+        Ok(reservations)
     }
 
     pub async fn list(
@@ -635,7 +643,7 @@ impl DocumentService {
         self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &data)
             .map_err(EngineError::Validation)?;
-        self.verify_link_references(
+        let link_keys = self.verify_link_references(
             actor,
             self.active_registry(&custom_reg),
             &registered.app,
@@ -662,7 +670,8 @@ impl DocumentService {
         .await?;
         self.before_change(Before::Validated, &change)?;
         self.before_change(Before::Save, &change)?;
-        let unique_values = extract_unique_values(&registered.metadata, &data);
+        let mut unique_values = extract_unique_values(&registered.metadata, &data);
+        unique_values.extend(link_keys);
         let naming_series = registered.metadata.business_rules.iter()
             .find(|rule|rule.action == ovf_core::RuleAction::NamingSeries
                 && ovf_core::conditions_match(&rule.when, &registered.metadata.fields, &data))
@@ -702,10 +711,29 @@ impl DocumentService {
         let (params, rules) = self
             .prepare_create_params(actor, app, doctype, data, idempotency_key)
             .await?;
-        let mut record = self.store.create(params).await?;
-        self.emit_event(&record, "document.created", actor.user_id())
-            .await;
-        mask_write_response(actor, &rules, &mut record);
+        self.persist_create(actor, params, &rules).await
+    }
+
+    pub(super) async fn persist_create(
+        &self,
+        actor: &Principal,
+        params: CreateDocumentParams,
+        rules: &[crate::model::DocTypePermissionRule],
+    ) -> Result<DocumentRecord> {
+        use crate::store::CreateOutcome;
+        let mut record = match self.store.create_with_outcome(params).await? {
+            CreateOutcome::Created(record) => {
+                self.emit_event(&record, "document.created", actor.user_id()).await;
+                record
+            }
+            // The request authorizes the initial payload only. A later revision
+            // can contain fields or belong to a scope the creator cannot read.
+            CreateOutcome::Replay(record) if record.version > 1 => {
+                self.read(actor, &record.app, &record.doctype, record.id).await?
+            }
+            CreateOutcome::Replay(record) => record,
+        };
+        mask_write_response(actor, rules, &mut record);
         Ok(record)
     }
 
@@ -827,7 +855,7 @@ impl DocumentService {
         self.active_registry(&custom_reg)
             .validate_document(&registered.app, &registered.metadata.name, &data)
             .map_err(EngineError::Validation)?;
-        self.verify_link_references(
+        let link_keys = self.verify_link_references(
             actor,
             self.active_registry(&custom_reg),
             &registered.app,
@@ -855,7 +883,8 @@ impl DocumentService {
         .await?;
         self.before_change(Before::Validated, &change)?;
         self.before_change(Before::Save, &change)?;
-        let unique_values = extract_unique_values(&registered.metadata, &data);
+        let mut unique_values = extract_unique_values(&registered.metadata, &data);
+        unique_values.extend(link_keys);
         Ok((
             UpdateDocumentParams {
                 marketplace_pin,

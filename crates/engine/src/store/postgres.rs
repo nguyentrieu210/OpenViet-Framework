@@ -32,6 +32,68 @@ use uuid::Uuid;
 
 const DOC_COLS: &str = "tenant_id, id, doc_no, app, doctype, doctype_version, data, status, workflow_state, required_role, workflow_rule_version, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at";
 
+async fn resolve_unique_link(
+    tx: &mut Transaction<'_, Postgres>, tenant: Uuid, app: &str, doctype: &str, raw: &str,
+) -> Result<Option<Uuid>> {
+    let ids = sqlx::query_scalar::<_, Uuid>(
+        "SELECT d.id FROM ovf.live_document d
+         WHERE d.tenant_id=$1 AND d.app=$2 AND d.doctype=$3 AND d.status <> 'cancelled'
+           AND (d.doc_no=$4 OR d.id::text=$4 OR d.id IN (
+             SELECT u.document_id FROM ovf.document_unique u WHERE u.tenant_id=$1
+             AND u.app=$2 AND u.doctype=$3 AND u.field_name NOT LIKE '@%' AND u.field_value=$4))
+         LIMIT 2",
+    )
+    .bind(tenant).bind(app).bind(doctype).bind(raw)
+    .fetch_all(&mut **tx).await?;
+    super::unique_links::single_target(ids.into_iter())
+}
+
+async fn check_link_reservations(
+    tx: &mut Transaction<'_, Postgres>, tenant: Uuid, app: &str, doctype: &str,
+    owner: Option<Uuid>, values: &[(String, String)],
+) -> Result<()> {
+    let aliases = link_reservations(tx, tenant, app, doctype, values, true).await?;
+    super::unique_links::check_owners(aliases, owner)
+}
+
+async fn link_reservations(
+    tx: &mut Transaction<'_, Postgres>, tenant: Uuid, app: &str, doctype: &str,
+    values: &[(String, String)], lock_target: bool,
+) -> Result<UpdateUniqueReservations> {
+    use super::unique_links::{bindings, changed};
+    let mut reservations = UpdateUniqueReservations::new();
+    for binding in bindings(values) {
+        let (field, raw, id) = binding?;
+        // Only writes hold the target stable. Preview uses its read-only snapshot.
+        let target_sql = if lock_target {
+            "SELECT app, doctype, doc_no FROM ovf.document WHERE tenant_id=$1 AND id=$2
+             AND deleted_at IS NULL AND status <> 'cancelled' FOR SHARE"
+        } else {
+            "SELECT app, doctype, doc_no FROM ovf.live_document WHERE tenant_id=$1 AND id=$2
+             AND status <> 'cancelled'"
+        };
+        let (target_app, target_dt, number): (String, String, Option<String>) =
+            sqlx::query_as(target_sql).bind(tenant).bind(id)
+                .fetch_optional(&mut **tx).await?.ok_or_else(changed)?;
+        if resolve_unique_link(tx, tenant, &target_app, &target_dt, raw).await? != Some(id) {
+            return Err(changed());
+        }
+        // Include text-only reservations made by older releases, without rewriting documents.
+        let held: Vec<(String, Uuid)> = sqlx::query_as(
+            "SELECT u.field_value, u.document_id FROM ovf.document_unique u
+             WHERE u.tenant_id=$1 AND u.app=$2 AND u.doctype=$3 AND u.field_name=$4
+             AND (u.field_value=$5::uuid::text OR u.field_value=$6 OR u.field_value IN (
+                 SELECT field_value FROM ovf.document_unique
+                 WHERE tenant_id=$1 AND document_id=$5 AND field_name NOT LIKE '@%'))",
+        ).bind(tenant).bind(app).bind(doctype).bind(field).bind(id).bind(number)
+            .fetch_all(&mut **tx).await?;
+        for (alias, existing) in held {
+            reservations.insert((field.to_owned(), alias), existing);
+        }
+    }
+    Ok(reservations)
+}
+
 async fn pg_insert_notification(
     tx: &mut Transaction<'_, Postgres>,
     tenant_id: Uuid,
@@ -71,6 +133,16 @@ struct PgDocumentRow {
     updated_at: DateTime<Utc>,
     submitted_at: Option<DateTime<Utc>>,
     cancelled_at: Option<DateTime<Utc>>,
+}
+
+#[derive(sqlx::FromRow)]
+struct PgCreateReplay {
+    #[sqlx(flatten)]
+    document: PgDocumentRow,
+    deleted_at: Option<DateTime<Utc>>,
+    actor_id: Option<String>,
+    data_snapshot: Option<Value>,
+    comment: Option<String>,
 }
 
 impl TryFrom<PgDocumentRow> for DocumentRecord {
@@ -388,6 +460,7 @@ impl PgDocumentStore {
         };
 
         params.check_current(&current)?;
+        check_link_reservations(tx, params.tenant_id, &params.app, &params.doctype, Some(params.id), &params.unique_values).await?;
         if source_version.is_some_and(|v| current.doctype_version != v) {
             return Err(EngineError::Conflict("source schema changed during migration".into()));
         }
@@ -442,34 +515,56 @@ impl PgDocumentStore {
         Ok(doc)
     }
 
-    async fn insert_draft(tx: &mut Transaction<'_, Postgres>, params: CreateDocumentParams) -> Result<DocumentRecord> {
+    async fn replay_draft(
+        tx: &mut Transaction<'_, Postgres>,
+        params: &CreateDocumentParams,
+        lock: bool,
+    ) -> Result<Option<DocumentRecord>> {
+        let Some(key) = &params.idempotency_key else {
+            return Ok(None);
+        };
+        let locking = if lock { "FOR UPDATE OF d" } else { "" };
+        let sql = format!(
+            "SELECT d.*, a.actor_id, a.data_snapshot, a.comment
+             FROM ovf.document d
+             LEFT JOIN ovf.document_audit a ON a.tenant_id=d.tenant_id
+                  AND a.document_id=d.id AND a.version=1 AND a.action='create'
+             WHERE d.tenant_id=$1 AND d.app=$2 AND d.doctype=$3 AND d.idempotency_key=$4
+             {locking}"
+        );
+        let row: Option<PgCreateReplay> = sqlx::query_as(&sql)
+            .bind(params.tenant_id)
+            .bind(&params.app)
+            .bind(&params.doctype)
+            .bind(key)
+            .fetch_optional(&mut **tx)
+            .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        if row.deleted_at.is_some() {
+            return Err(EngineError::Conflict(
+                "idempotency key belongs to a deleted draft".into(),
+            ));
+        }
+        let record = DocumentRecord::try_from(row.document)?;
+        params.verify_replay(
+            &record,
+            row.actor_id.as_deref(),
+            row.data_snapshot.as_ref(),
+            row.comment.as_deref(),
+        )?;
+        Ok(Some(record))
+    }
+
+    async fn insert_draft(tx: &mut Transaction<'_, Postgres>, params: CreateDocumentParams) -> Result<super::CreateOutcome> {
         Self::check_marketplace_pin(tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
         Self::current_document_schema(
             tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
         ).await?;
 
-        if let Some(ref key) = params.idempotency_key {
-            let sql = format!(
-                "SELECT {DOC_COLS} FROM ovf.live_document
-                 WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4
-                 FOR UPDATE"
-            );
-            let existing: Option<PgDocumentRow> = sqlx::query_as(&sql)
-                .bind(params.tenant_id)
-                .bind(&params.app)
-                .bind(&params.doctype)
-                .bind(key)
-                .fetch_optional(&mut **tx)
-                .await?;
-            if let Some(row) = existing {
-                let doc = DocumentRecord::try_from(row)?;
-                if doc.created_by == params.actor_id && doc.data == params.data {
-                    return Ok(doc);
-                }
-                return Err(EngineError::Conflict(
-                    "idempotency key already used with different payload or actor".into(),
-                ));
-            }
+        if let Some(record) = Self::replay_draft(tx, &params, true).await? {
+            return Ok(super::CreateOutcome::Replay(record));
         }
 
         let source_comment = if let Some(source) = &params.source {
@@ -526,6 +621,7 @@ impl PgDocumentStore {
         let doc = match inserted {
             Some(row) => {
                 let doc = DocumentRecord::try_from(row)?;
+                check_link_reservations(tx, params.tenant_id, &params.app, &params.doctype, None, &params.unique_values).await?;
                 Self::reserve_uniques(
                     tx,
                     params.tenant_id,
@@ -547,35 +643,15 @@ impl PgDocumentStore {
                 doc
             }
             None => {
-                let Some(ref key) = params.idempotency_key else {
-                    return Err(EngineError::Conflict("document insert conflict".into()));
-                };
-                let existing_sql = format!(
-                    "SELECT {DOC_COLS} FROM ovf.live_document
-                     WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4"
-                );
-                let existing: Option<PgDocumentRow> = sqlx::query_as(&existing_sql)
-                    .bind(params.tenant_id)
-                    .bind(&params.app)
-                    .bind(&params.doctype)
-                    .bind(key)
-                    .fetch_optional(&mut **tx)
-                    .await?;
-                let doc = DocumentRecord::try_from(existing.ok_or_else(||
-                    EngineError::Conflict("idempotency key belongs to a deleted draft".into())
-                )?)?;
-                if doc.created_by != params.actor_id || doc.data != params.data {
-                    return Err(EngineError::Conflict(
-                        "idempotency key already used with different payload or actor".into(),
-                    ));
-                }
-                doc
+                return Self::replay_draft(tx, &params, true)
+                    .await?
+                    .map(super::CreateOutcome::Replay)
+                    .ok_or_else(|| EngineError::Conflict("document insert conflict".into()));
             }
         };
 
-        Ok(doc)
+        Ok(super::CreateOutcome::Created(doc))
     }
-
 
     pub async fn connect(url: &str) -> Result<Self> {
         let pool = PgPoolOptions::new()
@@ -775,6 +851,9 @@ impl PgDocumentStore {
             .await?
             .rows_affected();
             if affected == 0 {
+                if field_name.starts_with("@link:") {
+                    return Err(EngineError::Conflict("duplicate unique Link target".into()));
+                }
                 return Err(EngineError::Conflict(format!(
                     "duplicate value '{field_value}' for unique field '{field_name}'"
                 )));
@@ -1193,26 +1272,11 @@ impl DocumentStore for PgDocumentStore {
     ) -> Result<Option<DocumentRecord>> {
         let mut tx = self.scoped(params.tenant_id).await?;
         Self::check_marketplace_pin(&mut tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), false).await?;
-        if let Some(key) = &params.idempotency_key {
-            let sql = format!("SELECT {DOC_COLS} FROM ovf.live_document WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND idempotency_key=$4");
-            let existing: Option<PgDocumentRow> = sqlx::query_as(&sql)
-                .bind(params.tenant_id)
-                .bind(&params.app)
-                .bind(&params.doctype)
-                .bind(key)
-                .fetch_optional(&mut *tx)
-                .await?;
-            if let Some(row) = existing {
-                let record = DocumentRecord::try_from(row)?;
-                if record.created_by == params.actor_id && record.data == params.data {
-                    tx.commit().await?;
-                    return Ok(Some(record));
-                }
-                return Err(EngineError::Conflict(
-                    "idempotency key already used with different payload or actor".into(),
-                ));
-            }
+        if let Some(record) = Self::replay_draft(&mut tx, params, false).await? {
+            tx.commit().await?;
+            return Ok(Some(record));
         }
+        check_link_reservations(&mut tx, params.tenant_id, &params.app, &params.doctype, None, &params.unique_values).await?;
         for (field, value) in &params.unique_values {
             let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM ovf.document_unique WHERE tenant_id=$1 AND app=$2 AND doctype=$3 AND field_name=$4 AND field_value=$5)")
                 .bind(params.tenant_id).bind(&params.app).bind(&params.doctype).bind(field).bind(value).fetch_one(&mut *tx).await?;
@@ -1227,10 +1291,20 @@ impl DocumentStore for PgDocumentStore {
     }
 
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord> {
+        self.create_with_outcome(params).await.map(super::CreateOutcome::into_record)
+    }
+
+    async fn create_with_outcome(&self, params: CreateDocumentParams) -> Result<super::CreateOutcome> {
         let mut tx = self.scoped(params.tenant_id).await?;
-        let doc = Self::insert_draft(&mut tx, params).await?;
-        tx.commit().await?;
-        Ok(doc)
+        let outcome = Self::insert_draft(&mut tx, params).await?;
+        if matches!(&outcome, super::CreateOutcome::Replay(_)) {
+            // A concurrent winner may have committed after we allocated a number.
+            // Release our speculative counter increment along with the row lock.
+            tx.rollback().await?;
+        } else {
+            tx.commit().await?;
+        }
+        Ok(outcome)
     }
 
     async fn create_batch(&self, mut batch: super::PreparedBatch) -> Result<super::BatchOutcome> {
@@ -1250,7 +1324,7 @@ impl DocumentStore for PgDocumentStore {
         }
         let mut docs = Vec::with_capacity(batch.entries.len());
         for entry in std::mem::take(&mut batch.entries) {
-            docs.push(Self::insert_draft(&mut tx, entry).await?);
+            docs.push(Self::insert_draft(&mut tx, entry).await?.into_record());
         }
         sqlx::query("UPDATE ovf.platform_record SET payload=$3
             WHERE tenant_id=$1 AND kind='document_batch' AND key=$2")
@@ -1311,11 +1385,14 @@ impl DocumentStore for PgDocumentStore {
         .bind(values)
         .fetch_all(&mut *tx)
         .await?;
+        let mut reservations = link_reservations(
+            &mut tx, params.tenant_id, &params.app, &params.doctype, &params.unique_values, false,
+        ).await?;
         tx.commit().await?;
-        Ok(rows
+        reservations.extend(rows
             .into_iter()
-            .map(|(field, value, owner)| ((field, value), owner))
-            .collect())
+            .map(|(field, value, owner)| ((field, value), owner)));
+        Ok(reservations)
     }
 
     async fn delete_draft(&self, request: super::DeleteDraft<'_>) -> Result<()> {
@@ -2085,6 +2162,15 @@ impl DocumentStore for PgDocumentStore {
         .await?;
         tx.commit().await?;
         Ok(exists)
+    }
+
+    async fn unique_link_target(
+        &self, tenant_id: Uuid, app: &str, doctype: &str, value: &str,
+    ) -> Result<Option<Uuid>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let id = resolve_unique_link(&mut tx, tenant_id, app, doctype, value).await?;
+        tx.commit().await?;
+        Ok(id)
     }
 
     async fn link_target_exists(

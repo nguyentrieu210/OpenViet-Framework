@@ -1,0 +1,133 @@
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { GisError, type GisFeature, type GisField, type GisGeometry, type GisScope } from './api';
+import type { GisSelection, GisEditMode } from './GisMap';
+import { normalizeSearchText } from '../registries';
+import { describe, gis, useProject } from './useProject';
+
+export type Panel = 'map' | 'layers' | 'details' | 'table';
+export type Write = 'save' | 'move' | 'add' | 'remove';
+type Draft = { feature:GisFeature; action: Write; operation:string; changes:Record<string,string> };
+export function label(feature:GisFeature) {
+  return String(feature.properties.name ?? Object.values(feature.properties).find(v => typeof v === 'string' && v.trim()) ?? feature.id);
+}
+
+export function fieldValue(field:GisField, text:string) {
+  if (field.nullable && (field.type === 'text' ? text === '' : !text.trim())) return null;
+  if (field.type === 'boolean' || field.type === 'bool') return text === 'true';
+  if (['integer','int','int64','float','real','double','number'].includes(field.type)) {
+    const n = Number(text);
+    if (!text.trim() || !Number.isFinite(n) || (field.type.startsWith('int') && !Number.isSafeInteger(n)))
+      throw new Error('Giá trị số không hợp lệ cho ' + field.name);
+    return n;
+  }
+  return text;
+}
+
+export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)=>void) {
+  const data = useProject(scope, expire);
+  const {layer, layers} = data;
+  const [selected, select] = useState<GisSelection|null>(null);
+  const [drawing, draw] = useState<GisEditMode>(null);
+  const [draft, edit] = useState<Draft|null>(null);
+  const [saving, setSaving] = useState(false);
+  const [warning, warn] = useState('');
+  const [notice, report] = useState('');
+  const [filter, search] = useState('');
+  const [zoom, focus] = useState(0);
+  const [conflict, stale] = useState(false);
+  const request = useRef<AbortController|null>(null);
+  const busy = Boolean(saving || draft || drawing);
+  const feature = layer?.meta.id === selected?.layerId
+    ? layer?.features.find(f=>f.id===selected?.featureId) : undefined;
+  const rows = useMemo(() => {
+    const key = normalizeSearchText(filter);
+    return (layer?.features ?? []).filter(f => !key || [f.id,...Object.values(f.properties)]
+      .some(value=>normalizeSearchText(String(value ?? '')).includes(key)));
+  },[filter,layer]);
+  const mapLayers = useMemo(() => layers.filter(row=>row.visible).map(row=>({
+    id:row.meta.id, name:row.meta.name, color:row.color, features:row.features,
+  })).reverse(),[layers]);
+
+  useEffect(()=>()=>request.current?.abort(),[]);
+  useEffect(()=>{
+    if (!busy) return;
+    const leave = (event:BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener('beforeunload',leave);
+    return ()=>window.removeEventListener('beforeunload',leave);
+  },[busy]);
+
+  function choose(target:GisSelection|null, center=false) {
+    if (busy) return;
+    select(target);
+    if (!target) return;
+    data.setActive(target.layerId);
+    if (target.layerId !== layer?.meta.id) search('');
+    if (center) { focus(n=>n+1); open('map'); }
+    if (!center || window.innerWidth > 900) open('details');
+  }
+  function refresh() {
+    if (saving) return;
+    if (busy && !window.confirm('Bỏ thay đổi chưa lưu và tải lại dữ liệu?')) return;
+    draw(null); edit(null); warn(''); stale(false); report(''); data.refresh();
+  }
+  function cancel() {
+    if (saving) return;
+    draw(null); edit(null); warn(''); stale(false);
+  }
+  function prepare(action:Write, current:GisFeature) {
+    edit({action,feature:current,operation:crypto.randomUUID(),changes:{}});
+    draw(null); warn(''); stale(false); report(''); open('details');
+  }
+  function geometry(value:GisGeometry) {
+    if (!layer || saving) return;
+    if (drawing === 'edit' && feature) prepare('move',{...feature,geometry:value});
+    else if (drawing && drawing !== 'edit') {
+      const properties = Object.fromEntries(layer.meta.fields.map(field=>[field.id,field.nullable ? null : field.type==='boolean' ? false : '']));
+      prepare('add',{type:'Feature',id:crypto.randomUUID(),geometry:value,properties});
+    }
+  }
+  async function submit(values:Record<string,unknown>) {
+    if (request.current || !draft || !layer || conflict) return;
+    const {action,feature:source,operation} = draft;
+    const target={...source,properties:{...source.properties,...values}};
+    const controller = new AbortController();
+    request.current = controller;
+    setSaving(true); warn('');
+    try {
+      if (action === 'remove') await gis.remove(scope,layer.meta,target.id,operation,controller.signal);
+      else await gis[action](scope,layer.meta,target,operation,controller.signal);
+      if (controller.signal.aborted) return;
+      edit(null);
+      select(action==='remove' ? null : {layerId:layer.meta.id,featureId:target.id});
+      report(action==='remove' ? 'Đã xóa đối tượng.' : 'Đã lưu thay đổi.');
+      data.refresh();
+    } catch(error) {
+      if (controller.signal.aborted) return;
+      if (error instanceof GisError && error.status===401) return expire();
+      // A lost receipt is not a failed edit. Don't send a second mutation.
+      stale(!(error instanceof GisError) || ![400,422].includes(error.status));
+      warn(describe(error));
+    } finally {
+      request.current=null;
+      if (!controller.signal.aborted) setSaving(false);
+    }
+  }
+
+  return { ...data, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+    choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
+    activate(id:string) {
+      if (busy) return;
+      const target=layers.find(row=>row.meta.id===id);
+      if (!target) return;
+      if (!target.visible) data.show(target,true);
+      select(null); search(''); data.setActive(id);
+    },
+  };
+}
+
+export const ProjectContext = createContext<ReturnType<typeof useProjectModel>|null>(null);
+export function useGis() {
+  const value=useContext(ProjectContext);
+  if (!value) throw Error('GIS workspace missing');
+  return value;
+}

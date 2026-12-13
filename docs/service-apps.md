@@ -20,13 +20,15 @@ CAD và 3D là hai dịch vụ web tùy chọn. Với mỗi ứng dụng cần d
 
 Tạo ảnh trên Linux amd64. CAD được biên dịch riêng từ [OpenVietCAD](https://github.com/nguyentrieu210/OpenVietCAD/tree/3e738a2447d0cccf196f3b0f81823cd6a3e1d62d), dùng giao diện WebAssembly tại đường dẫn gốc, đổi tiêu đề và bỏ trình tải phân tích lưu lượng ngoài. Giữ tệp giấy phép, thông báo bên thứ ba, mã nguồn tương ứng và hướng dẫn dựng khi phân phối. 3D dùng Three.js với giấy phép MIT.
 
+**Dành origin riêng cho CAD.** Ảnh cũ từ bản ghim `3e738a2` có thể xóa cache khác trên cùng origin. Khi dựng lại, Dockerfile xác minh SHA-256 trước khi bổ sung giới hạn phạm vi cho đúng worker cũ, rồi gắn phiên bản cache theo nội dung gói. Với mã CAD đã tách cache, Dockerfile chỉ gắn phiên bản. Các cache cũ chưa xác định được chủ sở hữu được giữ nguyên.
+
     git clone https://github.com/nguyentrieu210/OpenVietCAD.git ../OpenVietCAD
     git -C ../OpenVietCAD checkout --detach 3e738a2447d0cccf196f3b0f81823cd6a3e1d62d
     docker build -f deploy/service-apps/Dockerfile.cad -t openviet-cad:local ../OpenVietCAD
     docker build -t openviet-3d:local deploy/service-apps/viewer
     docker image inspect --format '{{.Id}}' openviet-cad:local openviet-3d:local
 
-Cả hai dịch vụ chỉ cung cấp tệp tĩnh. Bảo vệ tên miền riêng bằng proxy xác thực OpenViet ID theo tổ chức trước khi mở cổng. Chúng không nhận token của Framework. Việc dừng dịch vụ không xóa bản sao đã lưu trong trình duyệt. GIS vẫn cần ảnh Web tương thích với API. Bản backend GIS sau PR #248 không cung cấp giao diện đó.
+Cả hai dịch vụ chỉ cung cấp tệp tĩnh. Bảo vệ tên miền riêng bằng proxy xác thực OpenViet ID theo tổ chức trước khi mở cổng. Chúng không nhận token của Framework. Việc dừng dịch vụ không xóa bản sao đã lưu trong trình duyệt. Dùng [GIS Workbench của Framework](gis-workbench.md) để dựng ảnh web cho GIS. Giữ riêng ảnh proxy của GIS Server.
 
 ## Chuẩn bị máy chủ một lần
 
@@ -46,7 +48,7 @@ Dùng Linux, Node 22, Docker Compose v2 có `--wait`, một tiến trình API Fr
   },
   "releases": {
     "openviet_erp":{"version":1,"api":"<erp-api>","web":"<erp-web>","postgres":"<pg17>"},
-    "openviet_gis":{"version":1,"api":"<gis-api>","web":"<gis-web>","postgres":"<gis-postgis>"}
+    "openviet_gis":{"version":1,"api":"<gis-api>","web":"<gis-workbench-web>","webRole":"workbench","postgres":"<gis-postgis>"}
   },
   "tenants":[{
     "id":"11111111-1111-4111-8111-111111111111","name":"Tổ chức thử nghiệm",
@@ -55,6 +57,10 @@ Dùng Linux, Node 22, Docker Compose v2 có `--wait`, một tiến trình API Fr
   }]
 }
 ```
+
+**Chọn ảnh GIS trước khi ký.** Với bản cài mới, `openviet_gis` yêu cầu `webRole: "workbench"` và ảnh web có trang HTML tải ứng dụng tại `/`. Ảnh `web` của [OpenVietGIS backend 42d8cb2](https://github.com/nguyentrieu210/OpenVietGis/blob/42d8cb201271a98587d03a38dd2e67d5a0589c30/infra/prod/nginx.conf#L69-L71) trả 404 tại đó. Dùng ảnh proxy này cho [openviet_gis_server](cloud-gis-server.md), có thể ghi rõ `webRole: "api-proxy"`. Khi cài cả hai, dùng hai digest web khác nhau.
+
+Vai trò do người vận hành xác nhận theo bản phát hành đã kiểm thử. Lệnh `prepare` kiểm tra khai báo và ký kèm thông tin này, không tải ảnh để kiểm tra nội dung. Bộ điều phối vẫn kiểm tra phản hồi thực tế trước khi báo sẵn sàng. Cấu hình cũ đã ký vẫn đọc được mà không cần thêm trường. Không sửa trực tiếp cấu hình đã ký.
 
 Từ thư mục gốc của bản Framework đã kiểm duyệt, dùng root để chuẩn bị ở đường dẫn mới. Các lệnh sau giả định UID/GID 10001 của API được dành riêng và không bị remap. Cấu hình `deploy/prod/.env` theo hướng dẫn triển khai, đặt OVF_IMAGE_TAG trỏ tới ảnh Framework có tính năng này.
 

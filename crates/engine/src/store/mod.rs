@@ -1,6 +1,8 @@
 mod memory;
 mod postgres;
 mod schema;
+mod unique_links;
+pub(crate) use unique_links::link_key;
 
 pub use memory::MemoryDocumentStore;
 pub use postgres::PgDocumentStore;
@@ -72,6 +74,20 @@ pub enum BatchOutcome {
     Replay(Vec<Uuid>),
 }
 
+/// Determined inside the insert transaction, including when two writers race.
+pub enum CreateOutcome {
+    Created(DocumentRecord),
+    Replay(DocumentRecord),
+}
+
+impl CreateOutcome {
+    pub fn into_record(self) -> DocumentRecord {
+        match self {
+            Self::Created(doc) | Self::Replay(doc) => doc,
+        }
+    }
+}
+
 impl PreparedBatch {
     fn replay(&self, receipt: &Value) -> Result<BatchOutcome> {
         if receipt["digest"] != self.digest {
@@ -99,6 +115,29 @@ pub struct CreateDocumentParams {
     pub data: Value,
     pub actor_id: String,
     pub idempotency_key: Option<String>,
+}
+
+impl CreateDocumentParams {
+    // The current draft may have been edited, migrated or restored since creation.
+    // The immutable version-one audit also survives a backup/restore.
+    fn verify_replay(
+        &self,
+        record: &DocumentRecord,
+        actor: Option<&str>,
+        snapshot: Option<&Value>,
+        comment: Option<&str>,
+    ) -> Result<()> {
+        if record.created_by != self.actor_id
+            || actor != Some(self.actor_id.as_str())
+            || snapshot != Some(&self.data)
+            || comment != self.source.as_ref().map(CreationSource::comment).as_deref()
+        {
+            return Err(EngineError::Conflict(
+                "idempotency key already used with different payload or actor".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub struct DeleteDraft<'a> {
@@ -367,6 +406,11 @@ pub trait DocumentStore:
         params: &CreateDocumentParams,
     ) -> Result<Option<DocumentRecord>>;
     async fn create(&self, params: CreateDocumentParams) -> Result<DocumentRecord>;
+    /// Compatibility for third-party stores that only implement create. Stores
+    /// supporting replay must override this at the transaction boundary.
+    async fn create_with_outcome(&self, params: CreateDocumentParams) -> Result<CreateOutcome> {
+        self.create(params).await.map(CreateOutcome::Created)
+    }
     async fn create_batch(&self, batch: PreparedBatch) -> Result<BatchOutcome>;
     /// Read reservations held by the document and any candidate reservations owned by other documents.
     async fn preflight_update_uniques(
@@ -486,6 +530,16 @@ pub trait DocumentStore:
         doctype: &str,
         value: &str,
     ) -> Result<bool>;
+    /// A unique Link needs a single target, not just a successful existence check.
+    async fn unique_link_target(
+        &self,
+        _tenant_id: Uuid,
+        _app: &str,
+        _doctype: &str,
+        _value: &str,
+    ) -> Result<Option<Uuid>> {
+        Err(EngineError::Internal("store does not support unique Links".into()))
+    }
     async fn list_all_attachment_keys(&self, tenant_id: Uuid) -> Result<BTreeSet<String>>;
     async fn record_tenant(&self, tenant_id: Uuid) -> Result<()>;
     async fn list_indexed_tenants(&self) -> Result<Vec<Uuid>>;
