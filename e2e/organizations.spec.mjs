@@ -520,7 +520,47 @@ test('Store aliases use the home view, preserve Back and reload, and respect the
   expect(state.requests.some(r => r.path.startsWith('/api/admin/') || r.path === '/api/marketplace/status')).toBe(false);
 });
 
-test('Website & Portal opens only from My apps on mobile', async ({page}) => {
+test('Store ecosystem lists all products, filters and opens Website & Portal in place', async ({page}) => {
+  await fixture(page);
+  await page.goto('/');
+  const eco = page.getByRole('region',{name:'Hệ sinh thái OpenViệt'});
+  await page.getByRole('button',{name:'Hệ sinh thái OpenViệt'}).click();
+  await expect(eco).toBeInViewport();
+  const titles = await eco.locator('strong').allTextContents();
+  expect(titles).toEqual(expect.arrayContaining(['OpenViệt Framework','OpenViệt AI','OpenViệt GIS','OpenViệt ERP','Website & Portal']));
+  expect(new Set(titles).size).toBe(titles.length);
+  await eco.getByRole('button',{name:/^Tiện ích/}).click();
+  await expect(eco.getByText('Website & Portal')).toHaveCount(0);
+  await eco.getByRole('button',{name:/^Ứng dụng/}).click();
+  await eco.getByRole('button',{name:'Giới thiệu Website & Portal'}).click();
+  const detail = page.locator('[data-detail="website"]');
+  await expect(detail.getByText('Thiết kế trang')).toBeVisible();
+  await expect(detail.getByText('Tải xuống')).toHaveCount(0);
+  await detail.getByRole('button',{name:'Quay lại'}).click();
+  await expect(eco.getByRole('button',{name:/^Ứng dụng/})).toHaveAttribute('aria-pressed','true');
+  await eco.getByRole('button',{name:'Dùng ngay Website & Portal'}).click();
+  await expect(page.getByRole('region',{name:'Soạn nội dung'})).toBeVisible();
+  await expect(page).toHaveURL(new URL('/', page.url()).href);
+});
+
+test('Store ecosystem lets viewers discover Website & Portal without editor access', async ({page}) => {
+  const state = await fixture(page);
+  state.organizations[0].roles = ['viewer'];
+  await page.setViewportSize({width:375,height:752});
+  await page.goto('/');
+  const eco = page.locator('.ovf-ecosystem');
+  await expect(eco.getByText('Website & Portal')).toBeVisible();
+  expect(await eco.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(eco.getByRole('button',{name:'Dùng ngay Website & Portal'})).toHaveCount(0);
+  await page.getByRole('searchbox',{name:'Tìm ứng dụng'}).fill('website');
+  await page.getByRole('button',{name:'Chi tiết Website & Portal'}).click();
+  const detail = page.locator('[data-detail="website"]');
+  await expect(detail.getByText(/Cần quyền quản trị tổ chức/)).toBeVisible();
+  await expect(detail.getByRole('button',{name:'Mở Website & Portal'})).toHaveCount(0);
+  expect(state.requests.some(r => r.path.startsWith('/api/site-content'))).toBe(false);
+});
+
+test('Website & Portal opens from My apps on mobile', async ({page}) => {
   await page.setViewportSize({width:375,height:752});
   await fixture(page);
   await page.goto('/');

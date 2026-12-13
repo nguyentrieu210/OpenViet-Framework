@@ -10,6 +10,10 @@ function Trace({ d, delay = 0 }: { d: string; delay?: number }) {
 
 function Effect({id}: {id: string}) {
   switch (id) {
+    case 'website': return <>
+      <Trace d="M280 100 498 65" />
+      <Trace d="M476 238 512 232" delay={.5} />
+    </>;
     case 'framework': return <>
       <Trace d="M246 130 Q301 119 350 149 Q443 98 540 107" />
       <Trace delay={.7} d="M350 149 Q409 128 463 147" />

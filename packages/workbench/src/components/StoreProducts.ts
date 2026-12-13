@@ -25,6 +25,7 @@ import viewerMedium from '../brand/responsive/point-cloud-960.webp';
 import server from '../brand/server.webp';
 import serverSmall from '../brand/responsive/server-240.webp';
 import serverMedium from '../brand/responsive/server-960.webp';
+import website from '../brand/website.svg?url';
 import { gisServerId } from '../ServiceApps';
 import { erpModules } from './ErpModules';
 
@@ -43,6 +44,19 @@ export type StoreProduct = {
 function images(image: string, thumbnail: string, medium: string, width: number) {
   return { image, thumbnail, srcSet: medium + ' 960w, ' + image + ' ' + width + 'w' };
 }
+
+export const websiteProduct: StoreProduct = {
+  id: 'website', title: 'Website & Portal', caption: 'Trang web, bài viết và biểu mẫu',
+  image: website, thumbnail: website, srcSet: website + ' 1200w', aspect: 2,
+  features: [
+    ['Thiết kế trang', 'Ghép các khối nội dung, xem trước từng thay đổi và xuất bản khi trang đã sẵn sàng.'],
+    ['Bài viết', 'Soạn bài viết và lưu bản nháp trước khi đăng lên website của tổ chức.'],
+    ['Biểu mẫu', 'Tạo biểu mẫu trực tuyến để khách hàng gửi thông tin.'],
+    ['Cổng khách hàng', 'Chọn nội dung và ứng dụng liên kết cho từng nhóm người dùng.'],
+    ['Giao diện và menu', 'Đặt màu thương hiệu, trang chủ và các mục điều hướng.'],
+  ],
+  note: 'Quản trị viên tổ chức có thể mở trình biên tập ngay trong Framework.',
+};
 
 // A single product record supplies its hero, secondary cards, search index and detail view.
 export const promos: StoreProduct[] = [
@@ -134,6 +148,7 @@ export const promos: StoreProduct[] = [
       ['Tối ưu ảnh lớn', 'Với kho thử nghiệm đã bật hỗ trợ, lưu các ô WebP không mất dữ liệu trong gói PMTiles riêng tư và giữ lớp PNG dự phòng.'],
     ],
   },
+  websiteProduct,
 ];
 
 export const productById = new Map(promos.map(item => [item.id, item]));

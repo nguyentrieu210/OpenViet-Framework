@@ -74,6 +74,7 @@ const collections: Collection[] = [
     intro: 'Kết nối tài liệu, dữ liệu và các tác vụ trong một không gian.',
     items: [
       assistant, cloud, framework,
+      app('website', 'Xuất bản nội dung', 'Tạo website, thiết kế biểu mẫu và quản lý cổng khách hàng của tổ chức.'),
       feature(assistant, 'Hỏi về bảng dữ liệu', 'OpenViệt AI', 'Kiểm tra vùng chọn rồi yêu cầu tóm tắt hoặc đề xuất chỉnh sửa nội dung.', IconMessage),
       feature(cloud, 'Quản lý kho tệp', 'OpenViệt Cloud', 'Xem các kho được cấp và chọn nơi lưu tệp đính kèm cho từng phiếu.', IconFolder),
       feature(framework, 'Chuyển ứng dụng', 'OpenViệt Framework', 'Giữ nguyên các tab khi chuyển ứng dụng, chia màn hình và lưu bố cục riêng.', IconSwap),

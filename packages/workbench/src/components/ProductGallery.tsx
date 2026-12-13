@@ -15,6 +15,7 @@ function Demo({product}: {product: StoreProduct}) {
     openviet_gis_server: ['Lớp ảnh trực giao', 'Đường dẫn XYZ', 'Thông tin TileJSON'],
     openviet_cad: ['Mặt bằng tầng 1.dwg', 'Lớp đường trục', 'Kích thước và chú dẫn'],
     openviet_3d: ['Địa hình khảo sát.ply', 'Góc nhìn từ trên', 'Chế độ toàn cảnh'],
+    website: ['Soạn nội dung trang', 'Xem trước bản nháp', 'Xuất bản lên website'],
     assistant: ['Tìm hồ sơ dự án', 'Tóm tắt bảng chi phí', 'Xuất báo cáo PDF'],
   };
   return <div className="ovf-demo-screen">

@@ -1307,6 +1307,18 @@ test("guest Cloud selection survives sign-in without opening the library", async
   await expect(page.locator(".dv-tab").filter({hasText:/OpenVi.t\s*Cloud/})).toHaveCount(1);
 });
 
+test("guest Website selection goes through login and enforces the viewer role", async ({page}) => {
+  await installIdentityFixture(page);
+  await page.route("**/api/marketplace/catalog", route => route.fulfill({json:[]}));
+  await page.goto("/");
+  await page.getByRole("button", {name:"Dùng ngay Website & Portal"}).click();
+  await expect(page).toHaveURL(BASE_URL + "/login?next=%2Fwebsite");
+  await page.getByRole("button", {name:"Tiếp tục đăng nhập", exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Bạn chưa có quyền quản trị"})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Soạn nội dung"})).toHaveCount(0);
+  await expect(page).toHaveURL(BASE_URL + "/");
+});
+
 test("public store fits the viewport, searches the catalog and protects workspaces", async ({page}) => {
   await installIdentityFixture(page);
   await page.route("**/api/marketplace/catalog", route => route.fulfill({json:[]}));
@@ -1372,7 +1384,8 @@ test("public store fits discovery collections below the fold and keeps the selec
   const button = name => page.getByRole("button", {name, exact:true});
   const apps = page.getByRole("region", {name:"Ứng dụng thiết yếu"});
   await expect(apps).not.toBeInViewport();
-  await button("Khám phá OpenViệt").click();
+  await button("Hệ sinh thái OpenViệt").click();
+  await expect(feed.locator(".ovf-ecosystem")).toBeInViewport();
   await expect(feed.locator(".ovf-collection h4")).toHaveText([
     "OpenViệt CAD", "OpenViệt AI", "Vẽ ranh thửa", "Kế toán & Sổ cái", "OpenViệt Cloud"
   ]);

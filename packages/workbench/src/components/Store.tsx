@@ -1,10 +1,11 @@
 import './store-sections.css';
 import React, { useState } from 'react';
 import { ThemeButton, useAppearance } from './Appearance';
+import { StoreEcosystem, type Listing as Product } from './StoreEcosystem';
 import { StoreDiscovery } from './StoreDiscovery';
 import { slideInterval, useInView, useSlideInteraction } from './StoreCarousel';
 import { StoreDetails } from './StoreDetails';
-import { IconSettings, IconApps, IconInfoCircle, IconDown, IconCamera, IconBook, IconCloud, IconCodeSandbox, IconCompass, IconLeft, IconList, IconRight, IconRobot, IconSearch, IconStorage, IconTool, IconUser, IconUserGroup } from '@arco-design/web-react/icon';
+import { IconSettings, IconPublic, IconApps, IconInfoCircle, IconDown, IconCamera, IconBook, IconCloud, IconCodeSandbox, IconCompass, IconLeft, IconList, IconRight, IconRobot, IconSearch, IconStorage, IconTool, IconUser, IconUserGroup } from '@arco-design/web-react/icon';
 import { gisServerId, isServiceApp, isWorkspaceFrontendDisabled, isWorkspaceService } from '../ServiceApps';
 import { navigate, openStoreTool, pendingDestination } from '../identity/navigation';
 import { normalizeSearchText } from '../registries';
@@ -28,9 +29,8 @@ const tools: Product[] = promos.filter(item => utilities.has(item.id)).map(listi
 const work = { id: 'work', title: 'Việc của tôi', description: 'Theo dõi các phiếu và việc được giao' };
 const icons: Record<string, typeof IconApps> = {
   openviet_flycam: IconCamera, openviet_gis: IconCompass, openviet_erp: IconBook, openviet_cad: IconTool, openviet_3d: IconCodeSandbox,
-  openviet_gis_server: IconStorage, cloud: IconCloud, assistant: IconRobot, work: IconList,
+  website: IconPublic, openviet_gis_server: IconStorage, cloud: IconCloud, assistant: IconRobot, work: IconList,
 };
-type Product = { id: string; title: string; description: string; module?: string };
 type Actions = Map<string, () => void>;
 const rotors = [0, 3, 5, 6];
 const slotSizes = (offset: number) => offset === 0 ? '(max-width: 752px) 100vw, 58vw' : offset === 3 ? '40vw' : '20vw';
@@ -240,7 +240,7 @@ function Shelf({ title, items, select, actions }: {
   </section>;
 }
 
-export function Store({ query, actions, installed = [], adminToken, request, paused }: { request?: (next: string) => void; paused?: boolean; query: string; actions?: Actions; installed?: AppManifest[]; adminToken?: string }) {
+export function Store({ query, actions, installed = [], adminToken, request, paused, portalOnly }: { portalOnly?: boolean; request?: (next: string) => void; paused?: boolean; query: string; actions?: Actions; installed?: AppManifest[]; adminToken?: string }) {
   const catalog = useResource<CatalogItem[]>('/api/marketplace/catalog');
   const [selected, setSelected] = useState<Product>();
   const feed = React.useRef<HTMLDivElement>(null);
@@ -323,17 +323,21 @@ export function Store({ query, actions, installed = [], adminToken, request, pau
       results.push({id: 'openviet_erp', title, description: 'OpenViệt ERP · ' + detail, module: title});
     }
   }
-  const active = packages.find(item => item.app_id === selected?.id);
+  const active = selected?.id === 'website' ? undefined : packages.find(item => item.app_id === selected?.id);
   const launches = new Map(actions);
   if (actions) {
+    if (adminToken) launches.set('website', () => navigate('/', {homeView: '/website'}));
+    else launches.delete('website');
     if (localErp) launches.set('openviet_erp', actions.get('erp_core')!);
     if (actions.has('work')) launches.set('framework', actions.get('work')!);
     if (!actions.has('openviet_flycam') && actions.has('cloud')) launches.set('openviet_flycam', actions.get('cloud')!);
   } else {
     for (const {id} of [...apps, ...shortcuts]) {
+      if (id === 'website' && portalOnly) continue;
       if (isServiceApp(id) && !isWorkspaceService(id) && !packages.some(item => item.app_id === id)) continue;
       const target = id === 'openviet_flycam' ? 'cloud' : id;
-      const next = target === 'framework' || target === 'work' ? '/app?view=workspace'
+      const next = target === 'website' ? '/website'
+        : target === 'framework' || target === 'work' ? '/app?view=workspace'
         : target === 'cloud' || target === 'assistant' ? '/app?view=workspace&panel=' + target
         : '/app?app=' + encodeURIComponent(target);
       launches.set(id, () => (request ?? navigate)(next));
@@ -360,11 +364,16 @@ export function Store({ query, actions, installed = [], adminToken, request, pau
           {!results.length && !matchingTools.length && !catalog.loading && <p role="status">Không tìm thấy ứng dụng phù hợp.</p>}
         </div>
         {!needle && <button type="button" className="ovf-explore-more"
-          onClick={() => feed.current?.querySelector('.ovf-discovery')?.scrollIntoView({behavior: running ? 'smooth' : 'instant'})}>
-          Khám phá OpenViệt <IconDown />
+          onClick={() => {
+            const target = feed.current?.querySelector<HTMLElement>('.ovf-ecosystem');
+            target?.focus({preventScroll: true});
+            target?.scrollIntoView({behavior: running ? 'smooth' : 'instant'});
+          }}>
+          Hệ sinh thái OpenViệt <IconDown />
         </button>}
         {catalog.error && <button type="button" className="ovf-reload-catalog" onClick={catalog.refresh}>Tải lại danh mục mở rộng</button>}
       </div>
+      {!needle && <StoreEcosystem apps={apps} tools={shortcuts} launches={launches} select={select} />}
       {!needle && <StoreDiscovery launches={launches} releases={packages} running={running && !selected} onTop={toTop}
         explore={explore} />}
     </div>
@@ -407,6 +416,6 @@ export function PublicStore({ brandName, signedIn, paused, needsOrganization, po
       <button type="button" onClick={() => { if (section) navigate('/'); setQuery(''); document.querySelector<HTMLInputElement>('.ovf-store-search input')?.focus(); }}><IconApps />Ứng dụng</button>
       <button type="button" onClick={() => request('/apps')}><IconBook />Thư viện</button>
     </nav>
-    <main><Store query={query} request={request} paused={paused} /></main>
+    <main><Store query={query} request={request} paused={paused} portalOnly={portalOnly} /></main>
   </div>;
 }

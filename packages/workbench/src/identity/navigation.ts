@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 
-export const HOME_VIEWS = new Set(['/apps', '/portal', '/marketplace']);
 export const STORE_SECTIONS = new Set(['/apps', '/portal', '/website', '/marketplace']);
 const NAVIGATION_EVENT = 'ovf:navigation';
 const RETURN_PATHS = new Set(['/invite', '/apps', '/app', '/studio', '/account', '/portal', '/setup', '/website', '/marketplace', '/admin']);
@@ -17,7 +16,7 @@ export interface ApplicationLocation {
 function currentLocation(): ApplicationLocation {
   const { pathname, search } = window.location;
   const view = history.state?.homeView;
-  return { pathname, search, homeView: pathname === '/' && HOME_VIEWS.has(view) ? view : undefined };
+  return { pathname, search, homeView: pathname === '/' && STORE_SECTIONS.has(view) ? view : undefined };
 }
 
 /** Restore only approved routes within this application after authentication. */
@@ -83,7 +82,7 @@ export function navigate(path: string, options: { replace?: boolean; storeDialog
   const url = new URL(path, window.location.origin);
   if (url.origin !== window.location.origin) return;
   const target = url.pathname + url.search + url.hash;
-  const view = target === '/' && options.homeView && HOME_VIEWS.has(options.homeView) ? options.homeView : undefined;
+  const view = target === '/' && options.homeView && STORE_SECTIONS.has(options.homeView) ? options.homeView : undefined;
   const state = view ? {homeView: view} : options.storeDialog ? {
     storeDialog: true, fromHome: location.pathname === '/' || !!history.state?.fromHome,
     previousSection: STORE_SECTIONS.has(location.pathname) ? location.pathname : history.state?.homeView ?? history.state?.previousSection,
@@ -125,7 +124,7 @@ export function safeIdentityUrl(value?: string | null): string | null {
 /** Sections have normal Back history. Replace only when switching between dialogs. */
 export function openStoreTool(path: string) {
   // Keep the Store URL stable for signed-in navigation. Direct links still go through the route guards.
-  if (HOME_VIEWS.has(path) && document.querySelector('.ovf-workbench .ovf-home-nav')) {
+  if (STORE_SECTIONS.has(path) && document.querySelector('.ovf-workbench .ovf-home-nav')) {
     navigate('/', {homeView: path});
     return;
   }

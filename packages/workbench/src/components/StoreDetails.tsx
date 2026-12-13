@@ -33,7 +33,7 @@ export function StoreDetails({ item, release, loading, unavailable, adminToken, 
   const features = useRef<HTMLElement>(null);
   const downloads = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
-  const embedded = ['framework','cloud','assistant','work'].includes(id);
+  const embedded = ['framework','cloud','assistant','work','website'].includes(id);
   const throughCloud = id === 'openviet_flycam' && !release;
   const versions = [...new Set(release?.versions ?? [])].filter(v => Number.isSafeInteger(v) && v > 0).sort((a,b) => b-a);
   const webLabel = !signedIn ? 'Đăng nhập để sử dụng' : throughCloud ? 'Mở OpenViệt Cloud'
@@ -60,7 +60,7 @@ export function StoreDetails({ item, release, loading, unavailable, adminToken, 
       <button ref={back} type="button" onClick={onBack}><IconLeft /> Quay lại</button>
       <div className="ovf-product-links">
         <button type="button" onClick={showFeatures}>{id === 'openviet_erp' ? 'Phân hệ' : 'Tính năng'}</button>
-        <button type="button" onClick={openDownloads}>Tải xuống</button>
+        {id !== 'website' && <button type="button" onClick={openDownloads}>Tải xuống</button>}
         {product && control}
       </div>
     </div>
@@ -85,14 +85,15 @@ export function StoreDetails({ item, release, loading, unavailable, adminToken, 
         </div>
         <section aria-label="Bản web" className="ovf-detail-actions">
           {onLaunch ? <button className="ovf-action" type="button" onClick={onLaunch}>{webLabel}</button>
+          : id === 'website' ? <p>Cần quyền quản trị tổ chức để mở trình biên tập.</p>
           : isWorkspaceFrontendDisabled(id) ? <p>Bản web đang được xây dựng lại trong Framework.</p>
           : release && adminToken && isServiceApp(id) ?
             <ServiceApps key={id} storeAppId={id} admin token={adminToken} catalog={[release]} />
           : release && adminToken ? <a className="ovf-action" href="/marketplace" onClick={followStoreLink}>Quản lý cài đặt bản web</a>
           : <p>{loading ? 'Đang kiểm tra…' : unavailable ? 'Chưa đọc được danh mục.' : release ? 'Cần quản trị viên cài bản web.' : 'Chưa có bản web cho tổ chức.'}</p>}
-          <button type="button" className="ovf-jump" onClick={openDownloads}><IconDownload /> Xem các phiên bản</button>
+          {id !== 'website' && <button type="button" className="ovf-jump" onClick={openDownloads}><IconDownload /> Xem các phiên bản</button>}
         </section>
-        <div className="ovf-platform"><IconDesktop /><div><strong>Windows</strong><small>Chưa có bản tải cho Windows.</small></div></div>
+        {id !== 'website' && <div className="ovf-platform"><IconDesktop /><div><strong>Windows</strong><small>Chưa có bản tải cho Windows.</small></div></div>}
       </div>
     </div>
     <div className="ovf-product-page">
@@ -106,7 +107,7 @@ export function StoreDetails({ item, release, loading, unavailable, adminToken, 
               <li key={name}><strong>{name}</strong>{description}</li>)}</ul> : <p>{item.description}</p>}
         </section>
 
-        <div ref={downloads} className="ovf-downloads" tabIndex={-1}>
+        {id !== 'website' && <div ref={downloads} className="ovf-downloads" tabIndex={-1}>
         <section className="ovf-release-list" aria-label="Phiên bản">
           <h2>Phiên bản và tải xuống</h2>
           {versions.length && release ? <>
@@ -120,7 +121,7 @@ export function StoreDetails({ item, release, loading, unavailable, adminToken, 
             </details>
           </> : <p>{loading ? 'Đang tải danh mục…' : unavailable ? 'Chưa đọc được danh mục.' : 'Chưa có gói tải riêng.'}</p>}
         </section>
-        </div>
+        </div>}
       </div>
       <aside className="ovf-related">
         <h2>Khám phá thêm</h2>

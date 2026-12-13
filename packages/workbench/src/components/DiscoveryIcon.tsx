@@ -3,6 +3,12 @@ import { IconApps } from '@arco-design/web-react/icon';
 import { ProductMark } from './ProductMark';
 
 const marks: Record<string, React.ReactNode> = {
+  website: <>
+    <rect x="9" y="13" width="46" height="37" rx="5" fill="#c1f8ff"/>
+    <path fill="white" d="M9 22v-4a5 5 0 0 1 5-5h36a5 5 0 0 1 5 5v4Z"/>
+    <path stroke="#145bb6" strokeWidth="3" strokeLinecap="round" d="M15 18h.1m5 0h.1M16 29h22m-22 6h11"/>
+    <path fill="#16379b" d="m33 31 21 10-10 2-4 10Z"/>
+  </>,
   openviet_erp: <>
     <path fill="#09278a" d="M12 18 39 10l12 5v34L24 55 12 50Z" />
     <path fill="#93dfff" d="m14 18 25-6 9 3-25 6Z" />

@@ -53,6 +53,7 @@
 .ovf-collection:nth-of-type(even) { grid-template-areas: "catalog art"; }
 .ovf-store [data-tone] { --light:#43a4ff; --deep:#1640c7; --shade:#071f56; --action:#0863c4; }
 .ovf-store [data-tone=openviet_gis] { --light:#2bcc98; --deep:#00625e; --shade:#032f2a; --action:#00765e; }
+.ovf-store [data-tone=website] { --light:#10daca; --deep:#2043c4; --shade:#071e55; --action:#096bb3; }
 .ovf-store [data-tone=cloud] { --light:#3bdafe; --deep:#0554d4; --shade:#082f5c; --action:#0965b6; }
 .ovf-store [data-tone=openviet_cad] { --light:#ff914b; --deep:#c32211; --shade:#53190e; --action:#c7451e; }
 .ovf-store [data-tone=assistant] { --light:#f55dc9; --deep:#4f20d2; --shade:#240e49; --action:#7938c8; }

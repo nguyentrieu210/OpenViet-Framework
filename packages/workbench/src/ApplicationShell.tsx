@@ -1,7 +1,7 @@
 import { InlineAccount } from './identity/InlineAccount';
 import { InlineLogin } from './identity/InlineLogin';
 import { AppearanceProvider, StoreDialog, useAppearance } from './components/Appearance';
-import { productById } from './components/StoreProducts';
+import { productById, websiteProduct } from './components/StoreProducts';
 import { PublicStore, StoreSectionContext } from './components/Store';
 import { AppTile, DirectoryTools } from './components/AppDirectory';
 import { ProductMark, BrandName, displayBrand } from './components/ProductMark';
@@ -15,7 +15,7 @@ import {
 import { AssistantSession } from './components/AssistantPanel';
 import { WorkbenchApp, type WorkbenchAppProps } from './WorkbenchApp';
 import { IdentityProvider, useIdentity } from './identity/IdentityContext';
-import { HOME_VIEWS, STORE_SECTIONS, loginDestination, navigate, openStoreTool, pendingDestination, safeIdentityUrl, safeReturnTo, useLocation } from './identity/navigation';
+import { STORE_SECTIONS, loginDestination, navigate, openStoreTool, pendingDestination, safeIdentityUrl, safeReturnTo, useLocation } from './identity/navigation';
 import { rememberInvitation } from './identity/organizations';
 import { normalizeSearchText } from './registries';
 import type { AppManifest, NotificationRecord } from './types';
@@ -333,7 +333,7 @@ function MyApps() {
     {id:'cloud', title:'OpenViệt Cloud', description:'Tệp và thư mục dùng chung', href:'/app?view=workspace&panel=cloud', icon:<IconCloud />},
     {id:'assistant', title:'OpenViệt AI', description:'Trợ lý ứng dụng và dữ liệu', href:'/app?view=workspace&panel=assistant', icon:<IconRobot />},
     ...((identity.principal?.roles.includes('admin') || identity.principal?.capability_roles?.includes('admin'))
-      ? [{id:'website', title:'Website & Portal', description:'Trang web, bài viết và biểu mẫu', href:'/website', icon:<IconPublic />, label:'Mở Website & Portal'}] : []),
+      ? [{id:websiteProduct.id, title:websiteProduct.title, description:websiteProduct.caption, href:'/website', icon:<IconPublic />, label:'Mở Website & Portal'}] : []),
   ].filter(item => identity.principal?.can_access_workbench !== false && !apps.some(app => app.id === item.id) &&
     normalizeSearchText(item.title + ' ' + item.description).includes(needle));
   return <div className="ovf-entry-dashboard ovf-my-apps" data-display={listView ? 'list' : 'grid'}>
@@ -573,7 +573,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
 
   // Old bookmarks and explicit post-login destinations use the same home controls.
   useEffect(() => {
-    if (identity.status === 'authenticated' && canAccessWorkbench && HOME_VIEWS.has(pathname)) {
+    if (identity.status === 'authenticated' && canAccessWorkbench && STORE_SECTIONS.has(pathname)) {
       navigate('/', {replace:true, homeView: pathname});
     }
   }, [identity.status, canAccessWorkbench, pathname]);
