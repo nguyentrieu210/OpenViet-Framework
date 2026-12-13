@@ -5,7 +5,10 @@ import { safeIdentityUrl } from './identity/navigation';
 import { isServiceApp, isWorkspaceService, serviceApps, serviceOrigin, type Runtime } from './ServiceApps';
 
 const protocol = 'openviet.workspace.v1';
-const products = serviceApps.filter(app => isWorkspaceService(app.id));
+// Hosts with older services can opt out of framing without overriding any tenant URLs.
+const standalone = typeof document !== 'undefined' &&
+  !!document.querySelector('meta[name="openviet-workspaces"][content="standalone"]');
+const products = standalone ? [] : serviceApps.filter(app => isWorkspaceService(app.id));
 
 type Item = { id: string; title: string; selected: boolean };
 type Menu = { items: Item[]; reset: boolean };
@@ -79,7 +82,8 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
   theme: WorkbenchTheme, onPalette: () => void, offline: boolean, loading: boolean) {
   const current = scope && isServiceApp(scope) ? scope : undefined;
   // Standalone services cannot be framed. Resolve only a ready origin for the verified tenant.
-  const external = current && !isWorkspaceService(current) ? rows.find(row => row.app_id === current) : undefined;
+  const external = current && !products.some(item => item.id === current)
+    ? rows.find(row => row.app_id === current) : undefined;
   const destination = external && serviceOrigin(external);
   useEffect(() => {
     if (active && !loading && !offline && destination && safeOrigin(destination)) window.location.replace(destination);

@@ -8,6 +8,7 @@ const servers = [], visits = {erp:0, gis:0}, errors = [];
 const fixture = gisFixture();
 const principal = {user_id:'demo',tenant_id:'00000000-0000-4000-8000-000000000001',roles:['admin']};
 const services = [];
+let standalone = false;
 const fw = await serve('framework'), erp = await serve('erp'), gis = await serve('gis');
 for(const [app,origin] of [['erp',erp],['gis',gis]]) {
   services.push({app_id:'openviet_'+app,enabled:true,status:'ready',origin,digest:app});
@@ -53,6 +54,9 @@ async function serve(app) {
     try {
       const data=await readFile(new URL(file,dir));
       res.setHeader('Content-Type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html; charset=utf-8');
+      if (standalone && app === 'framework' && file === 'index.html') {
+        return res.end(data.toString().replace('<head>', '<head><meta name="openviet-workspaces" content="standalone">'));
+      }
       res.end(data);
     } catch { res.writeHead(404).end(); }
   });
@@ -122,6 +126,15 @@ try {
   expect(visits).toEqual({erp:1,gis:1});
   expect(errors).toEqual([]);
   console.log('PASS Framework ↔ ERP ↔ GIS, independent sessions, live tabs, edits, palette, directory, one load each');
+  standalone = true;
+  for (const [title, origin] of [['ERP',erp], ['GIS',gis]]) {
+    await page.goto(fw+'/app');
+    await click('Truy cập OpenViệt '+title);
+    await expect(page).toHaveURL(origin+'/');
+  }
+  expect(visits).toEqual({erp:1,gis:1});
+  expect(errors).toEqual([]);
+  console.log('PASS standalone services open directly without a frame');
 } catch (e) {
   for(const f of page.frames()) console.error(f.url(),(await f.locator('body').innerText({timeout:1000}).catch(()=>'?')).slice(0,520));
   console.error(errors.slice(0,3));

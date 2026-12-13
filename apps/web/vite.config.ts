@@ -6,9 +6,11 @@ export default defineConfig(({ mode }) => ({
   plugins: [{
     name: 'openviet-product',
     transformIndexHtml(html) {
-      return mode === 'gis'
-        ? html.replace('<title>OpenViet</title>', '<meta name="openviet-app" content="openviet_gis"><title>OpenViet GIS</title>')
-        : html;
+      if (mode !== 'gis') return html;
+      return {
+        html: html.replace(/<title>[^<]*<\/title>/i, '<title>OpenViệt GIS</title>'),
+        tags: [{ tag: 'meta', attrs: { name: 'openviet-app', content: 'openviet_gis' } }],
+      };
     },
   }],
   server: {
