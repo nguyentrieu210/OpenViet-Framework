@@ -106,6 +106,7 @@
   .ovf-public-store nav, .ovf-public-store > header button span { display: none; }
   .ovf-public-store > header { padding: 0 10px; gap: 8px; grid-template-columns: auto minmax(0,1fr) auto; }
   .ovf-public-store > header > div { gap: 4px; font-size: 12px; }
+  .ovf-public-store > header .ovf-wordmark { white-space: normal; max-width: 7em; line-height: 1.15; }
 }
 
 .ovf-fluent-home {

@@ -627,7 +627,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
         </div>
       </AssistantSession>}
     {!showWorkbench && (storefront || authScreen) &&
-      <PublicStore brandName={brandName} signedIn={identity.status === 'authenticated'} paused={authScreen} />}
+      <PublicStore brandName={props.brandName || 'OpenViet Framework'} signedIn={identity.status === 'authenticated'} paused={authScreen} />}
     {authScreen && page}
     {!showWorkbench && !storefront && !authScreen && <div className="ovf-entry">
       <a href="#ovf-entry-main" className="ovf-entry-skip">Chuyển đến nội dung</a>
