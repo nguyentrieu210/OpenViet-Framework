@@ -8,31 +8,31 @@ import building from './arco/hero3.png';
 import blueprint from './arco/login.png';
 import './showcase.css';
 
-const playKey = 'openviet.store.playWhenReduced';
+const pauseKey = 'openviet.store.motionPaused';
 
 export function useMotion(store = false) {
-  const [paused, setPaused] = useState(false);
-  const [systemReduced, setSystemReduced] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  const [optedIn, setOptedIn] = useState(() => {
-    try { return store && localStorage.getItem(playKey) === 'true'; } catch { return false; }
+  const [paused, setPaused] = useState(() => {
+    try { return store && localStorage.getItem(pauseKey) === 'true'; } catch { return false; }
   });
+  const [systemReduced, setSystemReduced] = useState(() => !store && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
+    if (store) return;
     const query = window.matchMedia('(prefers-reduced-motion: reduce)');
     const sync = () => setSystemReduced(query.matches);
+    sync();
     query.addEventListener('change', sync);
     return () => query.removeEventListener('change', sync);
-  }, []);
-  const reduced = systemReduced && !optedIn;
+  }, [store]);
+  const reduced = store ? paused : systemReduced;
   const running = !paused && !reduced;
   const toggle = () => {
-    if (store && systemReduced) {
-      setOptedIn(!running);
-      setPaused(false);
+    setPaused(!paused);
+    if (store) {
       try {
-        if (running) localStorage.removeItem(playKey);
-        else localStorage.setItem(playKey, 'true');
+        if (paused) localStorage.removeItem(pauseKey);
+        else localStorage.setItem(pauseKey, 'true');
       } catch { /* The in-memory preference still works in private browsing. */ }
-    } else setPaused(!paused);
+    }
   };
   const label = running ? 'Tạm dừng chuyển động' : 'Phát chuyển động';
   const control = (store || !reduced) && <button className="ovf-motion-control" type="button" data-playback

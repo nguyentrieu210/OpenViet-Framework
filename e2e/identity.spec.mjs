@@ -1514,7 +1514,7 @@ test("public store fits automatic ERP slides, pause, wraparound and the enlarged
   await expect(dialog.locator("[data-kind=stock]")).toBeVisible();
 });
 
-test("public store fits an explicit motion preference on a reduced-motion desktop", async ({page}) => {
+test("public store fits autoplay and remembers manual pause independently of system motion", async ({page}) => {
   await installIdentityFixture(page);
   await page.route("**/api/marketplace/catalog", route => route.fulfill({json:[]}));
   await page.emulateMedia({reducedMotion:"reduce"});
@@ -1524,8 +1524,7 @@ test("public store fits an explicit motion preference on a reduced-motion deskto
   const animatedSlots = () => store.locator(".ovf-slide-frame[aria-hidden=false] .ovf-artwork svg").evaluateAll(
     slots => slots.filter(svg => svg.getAnimations({subtree:true}).some(a => a.playState === "running")).length
   );
-  await expect(store).toHaveAttribute("data-animated", "false");
-  await store.getByRole("button", {name:"Phát chuyển động"}).click();
+  await expect(store).toHaveAttribute("data-animated", "true");
   await expect.poll(animatedSlots).toBe(4);
   await page.clock.fastForward(9000);
   await expect(store.locator(".ovf-store-hero")).toHaveAttribute("data-slide", "1");
@@ -1536,6 +1535,13 @@ test("public store fits an explicit motion preference on a reduced-motion deskto
   await expect(store.locator(".ovf-store-hero .ovf-slide-frame")).toHaveCount(1);
   await store.getByRole("button", {name:"Tạm dừng chuyển động"}).click();
   await expect.poll(animatedSlots).toBe(0);
+  await page.emulateMedia({reducedMotion:"no-preference"});
   await page.reload();
   await expect(store).toHaveAttribute("data-animated", "false");
+  await store.getByRole("button", {name:"Phát chuyển động"}).click();
+  await expect.poll(animatedSlots).toBe(4);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await expect.poll(animatedSlots).toBe(4);
+  await page.reload();
+  await expect.poll(animatedSlots).toBe(4);
 });
