@@ -27,6 +27,8 @@ export interface BusinessWorkspace {
   icon?: React.ComponentType<{ className?: string }>;
   panels?: readonly WorkspacePanel[];
   documents?: readonly { app: string; name: string }[];
+  /** Use the Framework list, creation dialog and right-hand document editor. */
+  splitDocuments?: boolean;
   provider?: React.ComponentType<React.PropsWithChildren>;
   toolbar?: React.ComponentType;
   navigation?: React.ComponentType;
@@ -130,10 +132,13 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
     const sync=()=>{
       for(const group of api.groups){
         const panel=group.activePanel;
-        const hide=!context.studioMode && !definition && (
-          ((framework || !!app) && panel?.view.contentComponent==='doctype') ||
-          (home && panel?.id==='overview') ||
-          (!!app && (panel?.id==='overview'||panel?.id==='reports')));
+        const documentPanel=panel?.view.contentComponent==='doctype';
+        const singleTool=definition?.panels?.length===1 && panel?.id===panelKey(definition.id,definition.panels[0].id);
+        const hide=!context.studioMode && (definition
+          ? !!definition.splitDocuments && (documentPanel || (!!singleTool && group.panels.length===1))
+          : ((framework || !!app) && documentPanel) ||
+            (home && panel?.id==='overview') ||
+            (!!app && (panel?.id==='overview'||panel?.id==='reports')));
         if(group.header.hidden!==hide)group.header.hidden=hide;
       }
     };
@@ -166,7 +171,7 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
 
   return <div hidden={!visible} inert={!exposed} data-covered={storefront || undefined} className="ovf-surface" data-workspace={key}>
     <WorkbenchContext.Provider value={{ ...context, workspaceApp: app, workspace: definition, workspaceActive: exposed,
-      businessDocuments: !context.studioMode && (!!app || !!framework) }}>
+      businessDocuments: !context.studioMode && (!!app || !!framework || !!definition?.splitDocuments) }}>
       <SurfaceVisibility visible={exposed}><Provider><Selection>
         {Toolbar && <div role="toolbar" aria-label={definition.title} className="ovf-workspace-tools"><Toolbar /></div>}
         <DockviewReact className="ovf-dockview" theme={dark ? themeDark : themeLight}

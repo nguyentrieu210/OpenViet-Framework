@@ -31,6 +31,10 @@ export * from './types';
 
 export type { BusinessWorkspace, WorkspacePanel } from './WorkspaceDock';
 export { panelKey } from './registries';
+export { csvCell, downloadBlob } from './dataQuery';
+export { useDocumentCreation } from './components/DocTypePanel';
+export { canCreate } from './components/doctype/presentation';
+export { showDetail, detailOf } from './components/doctype/recordDetail';
 
 export { WorkspaceGuest, useWorkspaceParent } from './ServiceWorkspace';
 export { isWorkspaceCallback } from './oidc';

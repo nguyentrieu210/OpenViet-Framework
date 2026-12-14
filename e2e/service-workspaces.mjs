@@ -45,6 +45,16 @@ async function serve(app) {
         return json(reply.json,reply.status);
       }
       if (path === '/api/events') return res.writeHead(200,{'Content-Type':'text/event-stream'}).end();
+      if(app==='erp' && path==='/api/docs/inventory/StockMovement'){
+        const filters=JSON.parse(url.searchParams.get('filters')||'[]');
+        if(url.searchParams.get('status')!=='submitted' ||
+          !['item','warehouse'].every(field=>filters.some(f=>f.field===field && f.op==='eq' && f.value===(field==='item'?'A1':'ĐN'))))
+          return json({},400);
+        const sample={app:'inventory',doctype:'StockMovement',status:'submitted',id:'stock-one',doc_no:'STK-01',
+          data:{item:'A1',warehouse:'ĐN',direction:'Nhập',quantity:'12.34',posting_date:'2026-12-15',reference:'Lô 1'}};
+        const items=filters.some(f=>f.field==='direction' && f.value==='Xuất')?[]:[sample];
+        return json({items,total:items.length,offset:0,limit:25});
+      }
       const data = {
         '/api/auth/me':principal,
         '/api/health':{status:'ok',documents_enabled:true},
@@ -52,7 +62,15 @@ async function serve(app) {
         '/api/apps':app==='erp'?[{id:'erp_core',label:'ERP',version:1,dependencies:[],doctypes:[
           {name:'Department',label:'Phòng ban',version:1,fields:[],is_child:false,is_submittable:false},
         ]}]:[],
-        '/api/erp/apps':['accounting','people','expenses'],
+        '/api/erp/apps':['accounting','people','expenses','inventory'],
+        '/api/erp/inventory/balances':{movements:6,rows:[
+          {warehouse:'ĐN',item:'A1',quantity:'12.34'},
+          {warehouse:'HN',item:'A1',quantity:'-0.02'},
+          {warehouse:'HN',item:'B2',quantity:'0'},
+          {warehouse:'HN',item:'B3',quantity:'9007199254740993.001'},
+          {warehouse:'HN',item:'B4',quantity:'9007199254740993.002'},
+        ]},
+        '/api/docs/inventory/Item':{items:[{data:{code:'A1',description_vi:'Vật tư A',uom:'kg'}}]},
         '/api/marketplace/service-apps':services,
         '/api/accounting/accounts':[],'/api/accounting/journals':[],
       };
@@ -103,6 +121,27 @@ try {
   await find.fill('phong ban');
   await expect(er.getByRole('region',{name:'Mở nhanh danh mục'}).getByText('Phòng ban')).toBeVisible();
   await find.press('Escape');
+  await er.getByRole('link',{name:'Kho',exact:true}).click();
+  const stock=er.locator('section.erp-stock');
+  const balances=stock.locator('tbody tr');
+  await expect(balances).toHaveCount(5);
+  await expect(stock).toContainText('Vật tư A');
+  await stock.getByRole('button',{name:/Số lượng tồn/}).click();
+  await expect(balances.first()).toContainText('-0,02');
+  await expect(balances.last()).toContainText('9.007.199.254.740.993,002');
+  await stock.getByRole('button',{name:/Tồn âm/}).click();
+  await expect(balances).toHaveCount(1);
+  await stock.getByRole('button',{name:/Hết hàng/}).click();
+  await expect(balances).toHaveCount(1);
+  await stock.getByRole('button',{name:/Tất cả/}).click();
+  await stock.getByRole('searchbox').fill('dn');
+  await expect(balances).toHaveCount(1);
+  await stock.getByRole('button',{name:'Thẻ kho A1 tại ĐN'}).click();
+  await expect(stock).toContainText('STK-01');
+  await stock.getByLabel('Nghiệp vụ').selectOption('Xuất');
+  await expect(stock).toContainText('Không có phiếu phù hợp.');
+  await stock.getByRole('button',{name:'Tồn kho',exact:true}).click();
+  await expect(stock.getByRole('searchbox')).toHaveValue('dn');
   await click('Kế toán & Sổ cái');
   await click('Bút toán nhật ký');
   const draft = er.getByPlaceholder('Diễn giải bút toán...');
