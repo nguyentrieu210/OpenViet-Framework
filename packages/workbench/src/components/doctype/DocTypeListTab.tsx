@@ -1,3 +1,5 @@
+import {useGridEditing, type GridAccess} from './GridEditing';
+import {moveColumn, visibleColumns} from './grid';
 import {ListPopover} from './DocumentOverlays';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Spin, Tag } from "@arco-design/web-react";
@@ -28,7 +30,7 @@ import { FilterEditor } from "../FilterEditor";
 import {cellLabel,widget,stateNames} from './presentation';
 import { statusTagColor } from "./formHelpers";
 
-interface Props {
+interface Props extends GridAccess {
   baseId: string;
   doc: RegisteredDocType;
   tenantId?: string;
@@ -45,6 +47,9 @@ interface Props {
   workflowStateLabel: (state?: string) => string;
   onRefresh: () => void;
   onCreateNew?: () => void;
+  previewId?: string;
+  openPanels?: React.ReactNode;
+  listMenu?: (close:()=>void)=>React.ReactNode;
   onOpenRecord: (record: DocumentRecord) => void;
 }
 interface SavedView {
@@ -82,6 +87,8 @@ export function DocTypeListTab({
   onRefresh,
   onCreateNew,
   onOpenRecord,
+  previewId, openPanels, listMenu,
+  ...access
 }: Props) {
   const { authToken } = useWorkbench();
   const defaultColumns = listColumns.some((f) => f.in_list_view)
@@ -133,7 +140,7 @@ export function DocTypeListTab({
     }
   }, [preferenceKey, selectedColumns]);
   const columns = useMemo(
-    () => listColumns.filter((f) => selectedColumns.includes(f.name)),
+    () => visibleColumns(listColumns, selectedColumns),
     [listColumns, selectedColumns],
   );
   const rows = listResult?.items ?? [];
@@ -144,6 +151,19 @@ export function DocTypeListTab({
   const origin=useRef<HTMLButtonElement|null>(null);
   const {openDocument}=useWorkbench();
   const rowButtons=useRef<HTMLTableSectionElement>(null);
+  const names = columns.map(col => col.name);
+  const dragged = useRef('');
+  const [dropTarget, setDropTarget] = useState('');
+  const grid = useGridEditing({
+    ...access, doc, rows, fields: listColumns, queryKey: JSON.stringify(query),
+    disabled: listLoading || !!listError || search !== query.q, exporting, exportSelected: exportPage,
+  });
+  function move(name: string, target: string) {
+    setSelectedColumns(moveColumn(names, name, target));
+  }
+  const clickTimer = useRef<number>(undefined);
+  const cancelClick = () => window.clearTimeout(clickTimer.current);
+  useEffect(()=>cancelClick,[listResult,grid.locked,listLoading]);
   function showMenu(row:DocumentRecord,button:HTMLButtonElement,x?:number,y?:number){
     const popup=menu.current;
     if(!popup||listLoading)return;
@@ -195,25 +215,25 @@ export function DocTypeListTab({
         query.sort_by === field && query.sort_dir === "asc" ? "desc" : "asc",
     });
   }
-  async function exportPage() {
+  async function exportPage(subset = rows) {
     setExporting(true);
     setError("");
     try {
       const response = await fetch(`/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/export/page`, {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + authToken, 'Content-Type': 'application/json' },
-        body: JSON.stringify(rows.map(row => row.id)),
+        body: JSON.stringify(subset.map(row => row.id)),
       });
       const allowed = await response.json();
       if (!response.ok) throw new Error(allowed.message || `HTTP ${response.status}`);
-      downloadPage(allowed as DocumentRecord[]);
+      downloadPage(allowed as DocumentRecord[], subset !== rows);
     } catch (error) {
       setError(String(error));
     } finally {
       setExporting(false);
     }
   }
-  function downloadPage(authorizedRows: DocumentRecord[]) {
+  function downloadPage(authorizedRows: DocumentRecord[], selected: boolean) {
     const header = [
       ...(showDocNoColumn ? ["Số chứng từ"] : []),
       ...columns.map((f) => f.label),
@@ -234,7 +254,7 @@ export function DocTypeListTab({
       new Blob(["\uFEFF" + [header.join(","), ...content].join("\r\n")], {
         type: "text/csv;charset=utf-8",
       }),
-      doc.name + "-page.csv",
+      doc.name + (selected ? "-selected.csv" : "-page.csv"),
     );
   }
   async function exportAll() {
@@ -290,7 +310,7 @@ export function DocTypeListTab({
     storeViews(
       [
         ...saved.filter((v) => v.name !== name),
-        { name, query: { ...query, offset: 0 }, columns: selectedColumns },
+        { name, query: { ...query, offset: 0 }, columns: names },
       ].slice(-20),
     );
     setNotice("Đã lưu chế độ xem trên trình duyệt này.");
@@ -301,8 +321,8 @@ export function DocTypeListTab({
   const pages = Math.max(1, Math.ceil(total / query.limit));
   return (
     <>
-      <DocumentViews doc={doc} fields={listColumns} query={query} onOpenRecord={onOpenRecord} controls={configure=>
-      <div className="wb-grid-toolbar" role="group" aria-label="Công cụ danh sách">
+      <DocumentViews gridLocked={grid.locked} doc={doc} fields={listColumns} query={query} onOpenRecord={onOpenRecord} controls={configure=>
+      <div inert={grid.locked} className="wb-grid-toolbar" role="group" aria-label="Công cụ danh sách">
         <label className="doc-search"><IconSearch aria-hidden="true"/>
         <input
           type="search"
@@ -403,21 +423,20 @@ export function DocTypeListTab({
             {()=>(
             <div className="wb-column-picker-content">
               <strong>Hiển thị cột</strong>
-              {listColumns.map((col) => (
-                <label key={col.name}>
-                  <input
-                    type="checkbox"
-                    checked={selectedColumns.includes(col.name)}
-                    onChange={(e) =>
-                      setSelectedColumns((prev) =>
-                        e.target.checked
-                          ? [...prev, col.name]
-                          : prev.filter((n) => n !== col.name),
-                      )
-                    }
-                  />
-                  {col.label}
-                </label>
+              {[...columns, ...listColumns.filter(col=>!names.includes(col.name))].map((col, i) => (
+                <div className="doc-col-order" key={col.name}>
+                  <label>
+                    <input type="checkbox" checked={i < names.length} disabled={i===0 && names.length===1}
+                      onChange={e=>setSelectedColumns(e.target.checked ? [...names,col.name] : names.filter(n=>n!==col.name))}/>
+                    {col.label}
+                  </label>
+                  {i < names.length && <>
+                    <button type="button" aria-label={'Đưa '+col.label+' lên'} disabled={!i}
+                      onClick={()=>move(col.name,names[i-1])}><IconUp/></button>
+                    <button type="button" aria-label={'Đưa '+col.label+' xuống'} disabled={i===names.length-1}
+                      onClick={()=>move(col.name,names[i+1])}><IconDown/></button>
+                  </>}
+                </div>
               ))}
               <label><input type="checkbox" checked={density} onChange={e=>{
                 setDensity(e.target.checked);
@@ -425,18 +444,24 @@ export function DocTypeListTab({
               }}/><IconLineHeight/>Dòng thu gọn</label>
               <Button
                 size="mini"
-                onClick={() => setSelectedColumns(defaultColumns)}
+                onClick={() => {
+                  setSelectedColumns(defaultColumns);
+                  setDensity(false);
+                  try{localStorage.removeItem(preferenceKey+':compact');}catch{/* private session */}
+                }}
               >
                 Mặc định
               </Button>
             </div>
             )}
           </ListPopover>
+          {openPanels}
           <Button size="small" icon={<IconRefresh/>} title="Làm mới" aria-label="Làm mới" onClick={onRefresh} loading={listLoading}/>
           <ListPopover label="Thao tác khác" trigger={<IconMore/>}>
             {close=><div className="doc-more-actions">
               <button type="button" onClick={()=>{close();void exportPage();}} disabled={listLoading||exporting||!rows.length}><IconDownload/>Xuất CSV trang này</button>
               <button type="button" onClick={()=>{close();void exportAll();}} disabled={exporting||!columns.length}><IconDownload/>Xuất tất cả</button>
+              {listMenu?.(close)}
               {configure&&<button type="button" onClick={()=>{close();configure();}}><IconSettings/>Cấu hình chế độ xem</button>}
             </div>}
           </ListPopover>
@@ -460,6 +485,7 @@ export function DocTypeListTab({
           onClose={() => setNotice("")}
         />
       )}
+      {grid.actions}
       <div ref={menu} popover="auto" role={peek?'dialog':'menu'} aria-label={peek?'Xem nhanh':'Thao tác trên phiếu'}
         className={'doc-pop doc-row-menu'+(peek?' doc-quick':'')} onKeyDown={menuKey}
         onBlur={e=>{if(e.relatedTarget instanceof Node&&!e.currentTarget.contains(e.relatedTarget))e.currentTarget.hidePopover();}}>
@@ -492,7 +518,7 @@ export function DocTypeListTab({
         </div>
       ) : (
         <div className="schema-table-wrap" aria-busy={listLoading}>
-          {total>0&&<div className="doc-mobile-sort">
+          {total>0&&<div className="doc-mobile-sort" inert={grid.locked}>{grid.checkAll}
             <label>Sắp xếp
               <select value={query.sort_by} onChange={event=>sort(event.target.value)}>
                 <option value="updated_at">Cập nhật</option>
@@ -505,13 +531,14 @@ export function DocTypeListTab({
               {query.sort_dir==="asc"?<><IconUp/>Tăng dần</>:<><IconDown/>Giảm dần</>}
             </button>
           </div>}
-          <table className="schema-table wb-data-grid" data-compact={density}>
+          <table className="schema-table wb-data-grid" data-preview={!!previewId || undefined} data-compact={density}>
             <caption className="visually-hidden">
               {doc.label}
               {studioMode ? " · " + tenantId : ""}
             </caption>
-            <thead>
+            <thead inert={grid.locked}>
               <tr>
+                <th scope="col" className="doc-grid-check">{grid.checkAll}</th>
                 {showDocNoColumn && (
                   <th scope="col">
                     <button
@@ -526,6 +553,26 @@ export function DocTypeListTab({
                   <th
                     scope="col"
                     key={col.name}
+                    draggable={columns.length>1}
+                    title="Kéo để đổi vị trí cột"
+                    data-drop={dropTarget===col.name || undefined}
+                    onDragStart={e=>{
+                      dragged.current=col.name;
+                      e.dataTransfer.effectAllowed='move';
+                      e.dataTransfer.setData('text/plain',col.label);
+                    }}
+                    onDragOver={e=>{
+                      if(!dragged.current)return;
+                      e.preventDefault();
+                      setDropTarget(col.name);
+                    }}
+                    onDrop={e=>{
+                      if(!dragged.current)return;
+                      e.preventDefault();
+                      move(dragged.current,col.name);
+                      dragged.current=''; setDropTarget('');
+                    }}
+                    onDragEnd={()=>{dragged.current='';setDropTarget('');}}
                     aria-sort={
                       query.sort_by === queryFieldName(col.name)
                         ? query.sort_dir === "desc"
@@ -563,13 +610,13 @@ export function DocTypeListTab({
                     Cập nhật ↕
                   </button>
                 </th>
-                <th scope="col">Thao tác</th>
+                <th scope="col" aria-label="Thao tác"><span>Thao tác</span></th>
               </tr>
             </thead>
             <tbody ref={rowButtons}>
               {!rows.length ? (
                 <tr>
-                  <td colSpan={columns.length + 3 + Number(showDocNoColumn) + Number(showWorkflowColumn) + Number(!!studioMode)} className="table-empty-cell">
+                  <td colSpan={columns.length + 4 + Number(showDocNoColumn) + Number(showWorkflowColumn) + Number(!!studioMode)} className="table-empty-cell">
                     <div className="doc-empty"><span>
                     {listError?'Không tải được danh sách.':filtered?'Không có bản ghi phù hợp.':'Chưa có bản ghi.'}</span>
                     {!filtered&&!listError&&onCreateNew&&<button className="doc-clear" onClick={onCreateNew}>Tạo bản ghi đầu tiên</button>}
@@ -578,30 +625,27 @@ export function DocTypeListTab({
                 </tr>
               ) : (
                 rows.map((row,index) => (
-                  <tr key={row.id} tabIndex={listLoading?-1:0}
-                    onKeyDown={e=>{if(!listLoading)onRowKey(e,row,index);}}
+                  <tr key={row.id} aria-current={previewId===row.id || undefined} tabIndex={listLoading?-1:0} data-selected={grid.isSelected(row)||undefined}
+                    onKeyDown={e=>{if(!listLoading&&!grid.locked)onRowKey(e,row,index);}}
                     onClick={e=>{
-                      if(listLoading||(e.target as Element).closest('button')||window.getSelection()?.toString())return;
-                      onOpenRecord(row);
+                      cancelClick();
+                      const el = e.target as Element;
+                      if(listLoading||grid.locked||el.closest('button,input,.doc-grid-check')||window.getSelection()?.toString())return;
+                      if(el.closest('[data-editable]')) {
+                        if(e.detail===1)clickTimer.current=window.setTimeout(()=>onOpenRecord(row),280);
+                      } else onOpenRecord(row);
                     }}
                     onContextMenu={e=>{
-                      if(e.shiftKey||listLoading)return;
+                      if(e.shiftKey||listLoading||grid.locked)return;
                       e.preventDefault();showMenu(row,e.currentTarget.querySelector<HTMLButtonElement>('.doc-row-more')!,e.clientX,e.clientY);
                     }}>
+                    {grid.checkRow(row,index)}
                     {showDocNoColumn && (
                       <td data-label="Số chứng từ" className="doc-number">
                         <code>{row.doc_no ?? "—"}</code>
                       </td>
                     )}
-                    {columns.map((col) => (
-                      <td
-                        key={col.name}
-                        data-label={col.label} data-type={col.field_type}
-                        className={widget(col).numeric?'wb-numeric-cell':col.name===titleKey?'doc-subject':undefined}
-                      >
-                        <span>{cellLabel(doc.app,col,row.data[col.name])}</span>
-                      </td>
-                    ))}
+                    {columns.map(col=>grid.cell(row,col,titleKey))}
                     <td data-label={statusHeading}>
                       <Tag color={statusTagColor(row.status)} size="small">
                         {statusLabels[row.status]}
@@ -612,7 +656,7 @@ export function DocTypeListTab({
                     )}
                     {studioMode && <td data-label="Phiên bản">v{row.version}</td>}
                     <td data-label="Cập nhật"><time dateTime={row.updated_at}>{new Date(row.updated_at).toLocaleString("vi-VN",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"})}</time></td>
-                    <td className="doc-actions">
+                    <td className="doc-actions" inert={grid.locked}>
                       <Button
                         size="mini"
                         disabled={listLoading}
@@ -630,7 +674,7 @@ export function DocTypeListTab({
           </table>
         </div>
       )}
-      {total>0&&<div className="wb-pagination" aria-label="Phân trang">
+      {total>0&&<div inert={grid.locked} className="wb-pagination" aria-label="Phân trang">
         <span aria-live="polite">
           {total ? query.offset + 1 : 0}–
           {Math.min(query.offset + rows.length, total)} / {total} bản ghi

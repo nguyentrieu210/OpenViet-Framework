@@ -1,7 +1,8 @@
-import {DocumentDialog} from './doctype/DocumentOverlays';
+import {detailOf, panelEvents, showDetail} from './doctype/recordDetail';
+import {DocumentDialog,ListPopover} from './doctype/DocumentOverlays';
 import { OpenPanels, recordNumbers } from './doctype/OpenPanels';
 import {canCreate,widget,stateNames} from './doctype/presentation';
-import {IconSave,IconPrinter,IconCopy,IconDelete,IconRefresh} from '@arco-design/web-react/icon';
+import {IconClose,IconMore,IconLeft,IconUpload,IconAttachment,IconHistory,IconMessage,IconSave,IconPrinter,IconCopy,IconDelete,IconRefresh} from '@arco-design/web-react/icon';
 import './doctype/documents.css';
 import { principalHasRole } from "../roles";
 import React, {
@@ -64,6 +65,16 @@ const pending=new WeakMap<object, Map<string,DraftSnapshot>>();
 export function hasDocumentDrafts(dock:object){return !!pending.get(dock)?.size;}
 // Compact navigation reads the exact same permitted panes as the desktop strip.
 function DocumentSections({children,tools,label,...props}:React.ComponentProps<typeof Tabs> & {tools:React.ReactNode;label:string}) {
+  const {workspaceApp,studioMode}=useWorkbench();
+  if (workspaceApp && !studioMode) {
+    // Keep the same permissions as Studio, without exposing its tab strip.
+    let content: React.ReactNode;
+    React.Children.forEach(children,child=>{
+      if (React.isValidElement<{children: React.ReactNode}>(child) && child.key===props.activeTab)
+        content=child.props.children;
+    });
+    return <>{tools}{content}</>;
+  }
   const choices:React.ReactNode[]=[];
   React.Children.forEach(children,child=>{
     if(React.isValidElement<{title:React.ReactNode}>(child)&&child.key!=null)
@@ -81,6 +92,7 @@ export interface DocTypePanelParams {
   name: string;
   recordId?: string;
   newRecord?: boolean;
+  detailFor?: string;
 }
 
 type OpenCreation=(doc:RegisteredDocType,refresh?:()=>void)=>void;
@@ -153,6 +165,10 @@ function DocumentContent(props:ContentProps) {
     openSessionDialog,
     workspaceApp,workspaceActive=true,studioMode,
   } = useWorkbench();
+  const compactApp = !!workspaceApp && !studioMode && !creation;
+  const detailFor = props.params.detailFor;
+  const [previewId,setPreviewId] = useState<string>();
+  const [,notifyDraft] = React.useReducer((n:number)=>n+1,0);
   const RecordActions = workspace?.recordActions;
   const baseId = useId();
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
@@ -212,13 +228,13 @@ function DocumentContent(props:ContentProps) {
     }
   }, [listPreferenceKey, loadedPreferenceKey]);
   useEffect(() => {
-    if (creation || loadedPreferenceKey !== listPreferenceKey) return;
+    if (detailFor || creation || loadedPreferenceKey !== listPreferenceKey) return;
     try {
       localStorage.setItem(listPreferenceKey, JSON.stringify(listQuery));
     } catch {
       /* Storage is optional. */
     }
-  }, [listPreferenceKey, loadedPreferenceKey, listQuery]);
+  }, [listPreferenceKey, loadedPreferenceKey, listQuery, creation, detailFor]);
   const [listLoading, setListLoading] = useState(false);
   const [listError, setListError] = useState("");
   const [listResult, setListResult] = useState<ListResult | null>(null);
@@ -404,13 +420,31 @@ function DocumentContent(props:ContentProps) {
   // Refresh only while the list is visible. An in-flight save can finish
   // after the user switches tabs, so use the current effect's query and tab.
   const [listRevision, setListRevision] = useState(0);
+  const gridLocked = useRef(false);
+  const gridRefresh = useRef(false);
+  const onGridLock = useCallback((locked: boolean) => {
+    gridLocked.current = locked;
+    if (!locked && gridRefresh.current) {
+      gridRefresh.current = false;
+      setListRevision(previous => previous + 1);
+    }
+  }, []);
   const invalidateList = useCallback(() => {
+    if (detailFor) {
+      const source = props.containerApi?.getPanel(detailFor);
+      if (source) panelEvents.get(source.api)?.refresh();
+      return;
+    }
+    if (gridLocked.current) {
+      gridRefresh.current = true;
+      return;
+    }
     listRequestRef.current++;
     listController.current?.abort();
     setListLoading(false);
     setListResult(null);
     setListRevision(previous => previous + 1);
-  }, []);
+  }, [detailFor,props.containerApi]);
 
   useEffect(() => {
     if (
@@ -664,6 +698,10 @@ function DocumentContent(props:ContentProps) {
 
   function openExistingRecord(record: DocumentRecord) {
     if (!doc||busy) return;
+    if (compactApp && !creation && !recordId && !dirty && showDetail(props.containerApi,props.api,doc,record)) {
+      setActiveTab('list');
+      return;
+    }
     if(activeRecord?.id===record.id&&dirty){setActiveTab('form');return;}
     if(!discard())return;
     setActiveRecord(record);
@@ -825,6 +863,12 @@ function DocumentContent(props:ContentProps) {
         const body = await res.json();
         throw new Error(body.message || "HTTP " + res.status);
       }
+      if (detailFor) {
+        drafts.delete(draftKey);
+        invalidateList();
+        props.api?.close();
+        return;
+      }
       startNewDraft();
       setActiveTab("list");
       invalidateList();
@@ -970,7 +1014,7 @@ function DocumentContent(props:ContentProps) {
   React.useLayoutEffect(()=>{
     if(!canUseDocs||!doc||creation)return;
     const command=(e:KeyboardEvent)=>{
-      if(e.defaultPrevented||e.isComposing||!props.api.isActive||!workspaceActive||
+      if(gridLocked.current||e.defaultPrevented||e.isComposing||!props.api.isActive||!workspaceActive||
         !root.current?.getClientRects().length||root.current.closest('[hidden],[inert]')||
         document.querySelector('dialog[open],.arco-modal-wrapper:not(.arco-modal-wrapper-hide)')||
         (e.target instanceof Element&&e.target.closest('.ovf-assistant-rail,.tc-panel,[role="dialog"]')))return;
@@ -983,6 +1027,11 @@ function DocumentContent(props:ContentProps) {
         e.preventDefault();createNew();
       }else if(ctrl&&e.shiftKey&&!e.altKey&&e.code==='KeyF'){
         e.preventDefault();
+        if (detailFor) {
+          const source = props.containerApi.getPanel(detailFor);
+          if(source){ source.api.setActive(); panelEvents.get(source.api)?.focusSearch(); }
+          return;
+        }
         setActiveTab('list');
         const previous=document.activeElement;
         requestAnimationFrame(()=>{
@@ -1004,6 +1053,36 @@ function DocumentContent(props:ContentProps) {
     if(dirty)drafts.set(draftKey,{activeRecord,copySource,values,idempotencyKey});
     else drafts.delete(draftKey);
   },[canUseDocs,dirty,drafts,draftKey,values,activeRecord,copySource,idempotencyKey]);
+
+  React.useLayoutEffect(()=>{
+    if (!compactApp || creation) return;
+    const dock = props.containerApi;
+    const source = detailFor ? dock.getPanel(detailFor) : undefined;
+    panelEvents.set(props.api, {
+      refresh: invalidateList,
+      writing: busy && !!activeRecord,
+      focusSearch: ()=>{
+        setActiveTab('list');
+        requestAnimationFrame(()=>root.current?.querySelector<HTMLInputElement>('.wb-grid-search')?.select());
+      },
+      changed: notifyDraft,
+      syncRecord: row=>{
+        if (!doc || dirty || busy || activeRecord?.id!==row.id || activeRecord.version>=row.version) return;
+        setActiveRecord(row);
+        setValues(recordToFormValues(doc,row,metadata));
+        setFeedback(null);
+      },
+    });
+    if (source) panelEvents.get(source.api)?.changed();
+    return ()=>{panelEvents.delete(props.api);};
+  },[compactApp,creation,props.api,props.containerApi,detailFor,dirty,busy,activeRecord,doc,metadata,invalidateList]);
+  useEffect(()=>{
+    if(!compactApp || creation || detailFor) return;
+    const sync=()=>setPreviewId(detailOf(props.containerApi,props.api.id)?.params?.recordId as string|undefined);
+    sync();
+    const sub=props.containerApi.onDidLayoutChange(sync);
+    return ()=>sub.dispose();
+  },[compactApp,creation,props.api,props.containerApi,detailFor]);
 
   if (loading) {
     return (
@@ -1029,10 +1108,10 @@ function DocumentContent(props:ContentProps) {
     (s) => s.is_initial,
   )?.name;
   const rules=permissions.filter(rule=>rule.app===app&&rule.doctype===name&&principalHasRole(principal,rule.role));
-  const allowed=(action:'allow_update'|'allow_submit'|'allow_cancel')=>
+  const allowed=(action:'allow_update'|'allow_submit'|'allow_cancel',record=activeRecord)=>
     principalHasRole(principal,'admin') ||
     (principalHasRole(principal,action==='allow_update'?'editor':'approver')&&
-      (!rules.length||rules.some(rule=>rule[action]&&(!rule.owner_only||activeRecord?.created_by===principal?.user_id))));
+      (!rules.length||rules.some(rule=>rule[action]&&(!rule.owner_only||record?.created_by===principal?.user_id))));
   const updateAllowed=allowed('allow_update');
   const readOnly=canUseDocs&&!(activeRecord?updateAllowed:createAllowed);
   const isFormLocked = readOnly || Boolean(
@@ -1382,8 +1461,45 @@ function DocumentContent(props:ContentProps) {
     </DocumentDialog>;
   }
 
+  const canImport = canUseDocs && (principalHasRole(principal,"admin") || principalHasRole(principal,"editor"));
+  const canTrash = canUseDocs && principalHasRole(principal,"admin");
+  const canAudit = canUseDocs && !!activeRecord && ['admin','editor','approver'].some(role=>principalHasRole(principal,role));
+  const sectionLabels:Record<string,string>={
+    trash:'Thùng rác',import:'Nhập CSV / XLSX',activity:'Trao đổi & Giao việc',audit:'Lịch sử thay đổi',
+    attachments:'Tệp đính kèm',
+  };
+  const utility = activeTab==='trash'||activeTab==='import';
+  const goBack = () => {
+    if (utility) setActiveTab('list');
+    else setActiveTab('form');
+  };
+  const detailTools = activeTab!=='list' && <div className="doc-detail-head">
+    {activeTab!=='form' && <button type="button" className="doc-clear" onClick={goBack}
+      aria-label={utility?'Về danh sách':'Về phiếu'}><IconLeft/></button>}
+    <strong>{sectionLabels[activeTab]??doc.label}</strong>
+    {dirty&&<span className="doc-dirty" role="status">Chưa lưu</span>}
+    {!detailFor && <OpenPanels dock={props.containerApi}/>}
+    {activeRecord && !utility && <ListPopover label="Thao tác phiếu" trigger={<IconMore/>}>
+      {close=><div className="doc-more-actions">
+        <button type="button" onClick={()=>{close();setActiveTab('activity');}}><IconMessage/>{sectionLabels.activity}</button>
+        <button type="button" onClick={()=>{close();setActiveTab('attachments');}}><IconAttachment/>{sectionLabels.attachments}</button>
+        {canAudit&&<button type="button" onClick={()=>{close();setActiveTab('audit');}}><IconHistory/>{sectionLabels.audit}</button>}
+        {activeTab==='form' && <>
+          <button type="button" onClick={()=>{close();setPrintOpen(true);}}><IconPrinter/>In chứng từ</button>
+          {createAllowed&&<button type="button" disabled={busy} onClick={()=>{close();deriveDraft('copy');}}><IconCopy/>Nhân bản thành bản nháp</button>}
+          {createAllowed && activeRecord.status==='cancelled'&&<button type="button" disabled={busy} onClick={()=>{close();deriveDraft('amend');}}><IconCopy/>Tạo bản sửa đổi</button>}
+          {!isFormLocked && canTrash && <button type="button" disabled={busy} onClick={()=>{close();void deleteDraft();}}><IconDelete/>Xóa bản nháp</button>}
+        </>}
+      </div>}
+    </ListPopover>}
+    {!utility && <button type="button" className="doc-clear" disabled={busy} onClick={()=> {
+      if(recordId && props.containerApi.panels.length>1) props.api.close();
+      else setActiveTab('list');
+    }}
+      title="Đóng chi tiết" aria-label="Đóng chi tiết"><IconClose/></button>}
+  </div>;
   return (
-    <div ref={root} className="panel document-panel" data-section={activeTab} aria-labelledby={headingId}>
+    <div ref={root} data-detail={detailFor || undefined} data-compact-app={compactApp || undefined} className="panel document-panel" data-section={activeTab} aria-labelledby={headingId}>
       <div className={studioMode?"panel-header":"visually-hidden"}>
         <div>
           <div className="panel-title-row">
@@ -1455,18 +1571,46 @@ function DocumentContent(props:ContentProps) {
           }}
         />
       )}
-      <DocumentSections label={doc.label} activeTab={activeTab} onChange={setActiveTab} type="line" tools={<>
+      <DocumentSections label={doc.label} activeTab={activeTab} onChange={tab=>{if(!gridLocked.current)setActiveTab(tab);}} type="line" tools={compactApp?detailTools:<>
           {dirty&&<span className="doc-dirty" role="status" title="Bản nháp chỉ được giữ trong phiên này">Chưa lưu</span>}
           {workspaceApp&&!studioMode&&<OpenPanels dock={props.containerApi}/>}
           {canUseDocs&&createAllowed&&activeTab!=='list'&&<Button size="small" title="Tạo mới (Alt + N)" disabled={busy} onClick={createNew}>+ Tạo mới</Button>}
         </>}>
 
-        {canUseDocs && (
+        {canUseDocs && !detailFor && (
           <Tabs.TabPane
             key="list"
             title={`Danh sách${listResult ? ` (${listResult.total})` : ""}`}
           >
             <DocTypeListTab
+              key={listPreferenceKey}
+              previewId={previewId}
+              openPanels={compactApp && <OpenPanels dock={props.containerApi}/>}
+              listMenu={compactApp ? close=><>
+                {canImport&&<button type="button" onClick={()=>{close();setActiveTab('import');}}><IconUpload/>{sectionLabels.import}</button>}
+                {canTrash&&<button type="button" onClick={()=>{close();setActiveTab('trash');}}><IconDelete/>{sectionLabels.trash}</button>}
+              </> : undefined}
+              readonlyFields={readonlyFields}
+              canUpdateRow={row=>!busy && !doc.is_child && allowed('allow_update',row)
+                && (!initialWorkflowState || row.workflow_state===initialWorkflowState)
+                && !(dirty && activeRecord?.id===row.id)
+                && ![...drafts.values()].some(draft=>draft.activeRecord?.id===row.id)}
+              onGridLock={onGridLock}
+              onGridSaved={saved=>{
+                const updated = new Map(saved.map(row=>[row.id,row]));
+                setListResult(prev=>prev && {...prev,items:prev.items.map(row=>updated.get(row.id)??row)});
+                const detail = detailOf(props.containerApi,props.api.id);
+                if (detail) {
+                  const row = updated.get(detail.params?.recordId as string);
+                  if (row) panelEvents.get(detail.api)?.syncRecord(row);
+                }
+                const current = activeRecord && updated.get(activeRecord.id);
+                if (current && !dirty) {
+                  setActiveRecord(current);
+                  setValues(recordToFormValues(doc,current,metadata));
+                }
+                gridRefresh.current=true;
+              }}
               baseId={baseId}
               doc={doc}
               tenantId={principal?.tenant_id}
@@ -1488,7 +1632,7 @@ function DocumentContent(props:ContentProps) {
           </Tabs.TabPane>
         )}
 
-        {canUseDocs && principalHasRole(principal, "admin") && (
+        {canTrash && !detailFor && (
           <Tabs.TabPane key="trash" title="Thùng rác">
             {activeTab === "trash" && (
               <DraftTrash
@@ -1517,7 +1661,7 @@ function DocumentContent(props:ContentProps) {
           {activeRecord && (
             <div className="record-banner">
               {RecordActions && <RecordActions key={activeRecord.id + ':' + activeRecord.version} record={activeRecord} />}
-              <Button icon={<IconPrinter/>} size="small" onClick={() => setPrintOpen(true)}>
+              {!compactApp && <><Button icon={<IconPrinter/>} size="small" onClick={() => setPrintOpen(true)}>
                 In chứng từ
               </Button>
               {createAllowed&&<Button size="small" icon={<IconCopy/>} aria-label="Nhân bản thành bản nháp" disabled={busy} onClick={() => deriveDraft("copy")}>
@@ -1531,6 +1675,7 @@ function DocumentContent(props:ContentProps) {
               {!isFormLocked && principalHasRole(principal, "admin") && (
                 <Button className="doc-remove" type="text" size="small" icon={<IconDelete/>} status="danger" aria-label="Xóa bản nháp" title="Xóa bản nháp" disabled={busy} onClick={() => void deleteDraft()}/>
               )}
+              </>}
               <div className="record-banner-meta">
                 {activeRecord.doc_no && (
                   <Tag color="purple">
@@ -1670,9 +1815,7 @@ function DocumentContent(props:ContentProps) {
           )}
         </Tabs.TabPane>}
 
-        {canUseDocs &&
-          (principalHasRole(principal, "admin") ||
-            principalHasRole(principal, "editor")) && (
+        {canImport && !detailFor && (
             <Tabs.TabPane key="import" title="Nhập CSV / XLSX">
               <DataImportPanel
                 doc={doc}
@@ -1693,7 +1836,7 @@ function DocumentContent(props:ContentProps) {
             />
           </Tabs.TabPane>
         )}
-        {canUseDocs && activeRecord && ['admin','editor','approver'].some(role=>principalHasRole(principal,role)) && (
+        {canAudit && activeRecord && (
           <Tabs.TabPane key="audit" title="Lịch sử Audit">
             <DocTypeAuditView
               activeRecord={activeRecord}

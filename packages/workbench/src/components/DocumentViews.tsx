@@ -99,7 +99,7 @@ function ViewEditor({ doc, fields, configs, onSaved,close }: { close:()=>void; d
     </div>
   </div></DocumentDialog>;
 }
-export function DocumentViews({ doc, fields, query, onOpenRecord, children,controls }: { controls:(configure?:(()=>void))=>React.ReactNode; doc: RegisteredDocType; fields: FieldMetadata[]; query: ListQuery; onOpenRecord: (record: DocumentRecord) => void; children: React.ReactNode }) {
+export function DocumentViews({ doc, fields, query, onOpenRecord, children,controls,gridLocked }: { gridLocked:boolean; controls:(configure?:(()=>void))=>React.ReactNode; doc: RegisteredDocType; fields: FieldMetadata[]; query: ListQuery; onOpenRecord: (record: DocumentRecord) => void; children: React.ReactNode }) {
   const { authToken, principal, lastRealtimeEvent } = useWorkbench();
   const [configs, setConfigs] = useState<PublishedView[]>([]); const [selected, setSelected] = useState("");
   const [records, setRecords] = useState<DocumentRecord[]>([]); const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [notice, setNotice] = useState("");
@@ -165,7 +165,7 @@ export function DocumentViews({ doc, fields, query, onOpenRecord, children,contr
   const tree = (nodes: TreeNode[], depth = 0): React.ReactNode => <ul>{nodes.map(node => <li key={node.record.id}>{node.children.length && depth < 40 ? <details open={depth < 2}><summary><button type="button" onClick={event => { event.preventDefault(); onOpenRecord(node.record); }}>{title(node.record)}</button> <small>{node.children.length} nhánh</small></summary>{tree(node.children, depth + 1)}</details> : <button type="button" onClick={() => onOpenRecord(node.record)}>{title(node.record)}</button>}{node.cycle && <small className="wb-view-warning">Liên kết cha tạo vòng lặp</small>}{node.orphan && <small className="wb-view-warning">Cha không nằm trong kết quả được phép xem</small>}{depth >= 40 && node.children.length > 0 && <small>Nhánh sâu hơn: mở bản ghi để xem liên kết cha/con.</small>}</li>)}</ul>;
   return <section className="wb-document-views">
     {controls(admin?()=>setEditing(true):undefined)}
-    {configs.length>0&&<div className="doc-views-line"><div className="wb-view-toolbar">{configs.length>0 && <label>Kiểu hiển thị<select className="control control-inline" aria-label="Kiểu hiển thị" value={selected} onChange={e => { setSelected(e.target.value); setError(""); setNotice(""); }}><option value="">Bảng</option>{configs.map(row => <option key={row.key} value={row.key}>{VIEW_LABELS[row.payload.view]} · {row.payload.title}</option>)}</select></label>}
+    {configs.length>0&&<div className="doc-views-line" inert={gridLocked}><div className="wb-view-toolbar">{configs.length>0 && <label>Kiểu hiển thị<select className="control control-inline" aria-label="Kiểu hiển thị" value={selected} onChange={e => { setSelected(e.target.value); setError(""); setNotice(""); }}><option value="">Bảng</option>{configs.map(row => <option key={row.key} value={row.key}>{VIEW_LABELS[row.payload.view]} · {row.payload.title}</option>)}</select></label>}
       {config && ["calendar", "gantt"].includes(config.view) && <label>Tháng hiển thị<input className="control control-inline" type="month" value={month} onChange={e => { if (/^\d{4}-\d{2}$/.test(e.target.value)) setMonth(e.target.value); }} /><small>{config.timezone}; ngày kết thúc được hiển thị bao gồm ngày đó.</small></label>}
       {config && <Button loading={busy} onClick={() => setRevision(n => n + 1)}>Làm mới chế độ xem</Button>}
     </div>

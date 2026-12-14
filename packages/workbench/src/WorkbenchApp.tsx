@@ -130,6 +130,9 @@ function readStoredToken(): string {
 }
 
 function primaryGroup(dock: DockviewApi) {
+  const owner = dock.activePanel?.params?.detailFor;
+  if (typeof owner === 'string' && dock.getPanel(owner))
+    return {referencePanel: owner, direction: 'within' as const};
   return (dock.getPanel("work-detail") || dock.getPanel("assistant")) && dock.getPanel("overview")
     ? { referencePanel: "overview", direction: "within" as const } : undefined;
 }

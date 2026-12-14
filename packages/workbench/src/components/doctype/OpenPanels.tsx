@@ -27,7 +27,9 @@ export function OpenPanels({dock}:{dock:DockviewApi}){
     if(!history.length)return;
     const [last,...rest]=history;
     closedPanels.set(dock,rest);
-    dock.addPanel(last);
+    const {detailFor, ...params} = last.params ?? {};
+    dock.addPanel({...last, params, position: typeof detailFor==='string' && dock.getPanel(detailFor)
+      ? {referencePanel:detailFor,direction:'within'} : undefined});
   }
   const selectPanel=(key:string,api:DockviewApi,id:string)=>{
     if(key.startsWith('app:'))commands.execute('nav:overview');
@@ -77,7 +79,7 @@ export function OpenPanels({dock}:{dock:DockviewApi}){
       {history.length>0&&<button type="button" onClick={()=>run(reopen)}><IconUndo/>Mở lại phiếu vừa đóng</button>}
       <button type="button" onClick={()=>run(()=>commands.execute('workbench:reset-layout'))}><IconFullscreen/>Đặt lại bố cục</button>
       <button type="button" aria-expanded={help} onClick={()=>setHelp(!help)}><IconQuestionCircle/>Phím tắt</button>
-      {help&&<dl>{[['Ctrl + K','Tìm lệnh'],['Ctrl + Shift + F','Tìm phiếu'],['Alt + N','Tạo mới'],['Ctrl + S','Lưu bản nháp'],['↑ / ↓','Chọn dòng'],['Enter','Mở phiếu'],['Shift + F10','Thao tác trên dòng']].map(([key,label])=>
+      {help&&<dl>{[['Ctrl + K','Tìm lệnh'],['Ctrl + Shift + F','Tìm phiếu'],['Alt + N','Tạo mới'],['Ctrl + S','Lưu bản nháp'],['↑ / ↓','Chọn dòng'],['Enter','Mở phiếu'],['F2','Sửa ô'],['Tab','Lưu và chuyển ô'],['Esc','Hủy sửa ô'],['Shift + F10','Thao tác trên dòng']].map(([key,label])=>
         <div key={key}><dt>{label}</dt><dd><kbd>{key}</kbd></dd></div>)}</dl>}
     </div>
   </>;

@@ -1,3 +1,4 @@
+import {reconcileDetails} from './components/doctype/recordDetail';
 import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { SelectionProvider } from './components/TableAssistant';
 import { DockviewReact, themeDark, themeLight, type DockviewApi, type IDockviewPanelProps } from 'dockview-react';
@@ -107,6 +108,18 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
     const subscription = api.onDidActivePanelChange(sync);
     return () => subscription.dispose();
   }, [api, key, visible, onFocus]);
+
+  useLayoutEffect(()=>{
+    if (!api) return;
+    let frame = 0;
+    const sync = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => reconcileDetails(api));
+    };
+    sync();
+    const sub = api.onDidLayoutChange(sync);
+    return () => { sub.dispose(); cancelAnimationFrame(frame); };
+  }, [api]);
 
   // Business documents own their in-panel navigation. Hide the Dockview strip
   // through its API so the grid also reclaims its height.

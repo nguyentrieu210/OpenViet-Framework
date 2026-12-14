@@ -1,0 +1,97 @@
+.document-panel :is(.doc-grid-check,.doc-mobile-sort) input[type=checkbox] {
+  width:15px;height:15px;margin:0;vertical-align:middle;accent-color:var(--doc-accent);cursor:pointer
+}
+.document-panel .wb-data-grid .doc-grid-check {width:36px;padding-inline:10px;text-align:center;cursor:default}
+.document-panel .wb-data-grid tbody tr[data-selected] td {background:var(--surface-selected)}
+.document-panel .wb-data-grid th[draggable=true] {cursor:grab}
+.document-panel .wb-data-grid th[data-drop] {color:var(--doc-accent);box-shadow:inset 0 -3px var(--doc-accent)}
+.doc-col-order,.doc-selection,.doc-grid-report,.doc-cell-edit {display:flex;align-items:center;gap:3px}
+.doc-col-order label {flex:1;overflow-wrap:anywhere}
+.doc-selection,.doc-grid-report {
+  flex-wrap:wrap;padding:5px 10px;border-radius:9px;background:var(--surface-selected);color:var(--doc-accent);
+  margin-bottom:9px;font-size:13px;min-height:36px
+}
+.doc-selection strong {margin-right:auto;font-weight:600}
+.doc-grid-report {align-items:flex-start;justify-content:space-between}
+.doc-grid-report>div {max-height:110px;overflow:auto;flex:1;overflow-wrap:anywhere}
+.document-panel :is(.doc-selection,.doc-grid-report,.doc-cell-edit,.doc-col-order) button,
+.document-panel .doc-cell-pencil {
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:26px;min-height:26px;
+  padding:4px;border:0;background:transparent;border-radius:6px;color:var(--doc-accent);font:inherit;cursor:pointer
+}
+.document-panel .doc-selection button {padding-inline:8px;font-weight:500}
+.document-panel :is(.doc-selection,.doc-grid-report,.doc-cell-edit,.doc-col-order) button:hover,
+.document-panel .doc-cell-pencil:hover {background:var(--surface-card);box-shadow:0 0 0 1px var(--border-subtle)}
+.document-panel :is(.doc-selection,.doc-cell-edit,.doc-col-order) button:disabled {opacity:.35;cursor:default}
+.document-panel .wb-data-grid td[data-editable] {position:relative;cursor:pointer;padding-right:32px}
+.document-panel .wb-data-grid td[data-editable]:focus-within {outline:2px solid var(--doc-accent);outline-offset:-2px}
+.document-panel .doc-cell-pencil {position:absolute;right:3px;top:50%;transform:translateY(-50%);opacity:0}
+.document-panel td:is(:hover,:focus-within) .doc-cell-pencil {opacity:1}
+.document-panel .wb-data-grid td:has(.doc-cell-edit) {padding:4px 6px}
+.doc-cell-edit {min-width:190px;flex-wrap:wrap;flex:1}
+.document-panel .doc-cell-edit :is(.control,.wb-structured-field) {flex:1;width:100%;min-width:0;font-weight:400}
+.doc-cell-edit small {width:100%;font-size:12px;line-height:1.4;text-align:left}
+.doc-grid-report[role=alert],.doc-grid-bulk [role=alert],.doc-cell-edit small {color:var(--danger-text,#c44639)}
+.ovf-workbench .doc-dialog:has(.doc-grid-bulk) {width:min(440px,calc(100vw - 24px))}
+.doc-grid-bulk {padding:20px 24px;display:grid;gap:14px}
+.doc-grid-bulk label {display:grid;gap:6px;font-weight:600;min-width:0}
+.doc-grid-bulk .control {width:100%;font-weight:400;min-width:0}
+.doc-grid-bulk [role=status] {color:var(--text-muted)}
+.doc-grid-bulk footer {display:flex;justify-content:flex-end;gap:8px}
+@media (hover:none) {
+  .document-panel .doc-cell-pencil {opacity:1}
+}
+@container wb-panel (max-width:560px) {
+  .document-panel .wb-data-grid tbody tr td.doc-grid-check {order:-2;width:22px}
+  .document-panel .wb-data-grid tbody tr:has(.doc-subject) td.doc-grid-check {position:absolute;top:16px;left:12px;padding:0;justify-content:flex-start}
+  .document-panel .wb-data-grid tbody tr td.doc-subject {padding-left:27px}
+  .document-panel .wb-data-grid tbody tr td[data-editable] {padding-right:0}
+  .document-panel .wb-data-grid tbody tr td.doc-subject[data-editable] {padding-right:78px;justify-content:flex-start}
+  .document-panel .wb-data-grid tbody tr td[data-editable]::before {margin-right:auto}
+  .document-panel .wb-data-grid tbody tr td:has(.doc-cell-edit) {flex-wrap:wrap;padding:6px}
+  .document-panel .wb-data-grid tbody tr td.doc-subject:has(.doc-cell-edit) {padding:37px 6px 6px}
+  .document-panel .wb-data-grid .doc-cell-pencil {position:static;transform:none;opacity:1}
+  .document-panel .wb-data-grid tbody tr[data-selected] {border-color:var(--doc-accent);background:var(--surface-selected)}
+  .doc-selection {font-size:12px;padding-inline:5px}
+  .document-panel .doc-selection button {padding-inline:4px}
+}
+.ovf-workbench .document-panel[data-compact-app] {padding-top:12px}
+.document-panel .doc-detail-head {
+  display:flex;align-items:center;gap:6px;margin:0 0 12px;padding-bottom:9px;
+  border-bottom:1px solid var(--border-subtle);min-height:38px
+}
+.doc-detail-head strong {font-size:15px;margin-right:auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.doc-detail-head .doc-clear {min-width:30px;padding:6px;color:var(--text-muted);font-size:16px}
+.document-panel .wb-grid-tools .doc-switch {margin:0;gap:3px;padding-inline:6px}
+.document-panel .wb-grid-tools .doc-switch span {display:none}
+.document-panel .wb-data-grid tbody tr[aria-current=true] td {background:var(--surface-selected)}
+.document-panel .wb-data-grid tr[aria-current=true] td:first-child {box-shadow:inset 3px 0 var(--doc-accent)}
+@container wb-panel (min-width:561px) {
+  .document-panel .wb-data-grid td[data-type=select] {min-width:145px}
+  .document-panel .wb-data-grid td.doc-subject {min-width:200px}
+  .document-panel .wb-data-grid td.doc-subject>span {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  .document-panel .wb-data-grid tbody td {scroll-margin-top:38px}
+}
+.document-panel[data-detail] .metadata-form .form-fieldset {padding:5px 0 0;border:0}
+.document-panel[data-detail] .metadata-form .form-fieldset+.form-fieldset {margin-top:5px}
+.document-panel[data-detail] .metadata-form .form-legend {padding:0}
+.document-panel[data-detail] .record-banner {padding:0 0 4px}
+.document-panel[data-detail] .doc-detail-head {position:sticky;top:-12px;background:var(--surface-card);z-index:3;padding-top:10px;margin-top:-10px}
+.document-panel .wb-data-grid td[data-editable] .doc-cell-pencil:disabled {visibility:hidden}
+.document-panel[data-detail] .record-banner-meta {flex-basis:auto}
+@container wb-panel (max-width:560px) {
+  .document-panel .wb-data-grid tbody tr[aria-current=true] {background:var(--surface-selected);border-color:var(--doc-accent)}
+  .document-panel .wb-data-grid tbody tr[aria-current=true] td:first-child {box-shadow:none}
+  .document-panel .wb-grid-tools .doc-switch {padding-inline:4px}
+}
+/* The open record already has its actions. Leave space for data and the row menu. */
+@container wb-panel (561px <= width < 900px) {
+  .document-panel .wb-data-grid[data-preview] tr>:nth-last-child(2),
+  .document-panel .wb-data-grid[data-preview] th:last-child span,
+  .document-panel .wb-data-grid[data-preview] td.doc-actions .arco-btn {display:none}
+  .document-panel .wb-data-grid[data-preview] :is(th,td):not([data-editable]) {padding-inline:6px}
+  .document-panel .wb-data-grid[data-preview] td.doc-subject {min-width:150px}
+  .document-panel .wb-data-grid[data-preview] td[data-type=select] {min-width:120px}
+  .document-panel .wb-data-grid[data-preview] td[data-editable] {padding-left:6px}
+  .document-panel .wb-data-grid[data-preview] .doc-actions {width:34px;padding-inline:2px}
+}
