@@ -22,6 +22,7 @@ async function fixture(page, options = {}) {
   const state = {
     organizations: options.pending ? [] : [org(TENANT_A, 'Tổ chức Alpha'), org(TENANT_B, 'Tổ chức Beta'), org(TENANT_C, 'Tổ chức đã ngừng', 'revoked')],
     avatar: {revision:0, jpeg:null},
+    account_name: null,
     requests: [], creates: [], sessions: new Map(), source, failedOnce: false, currentSessionRevoked: Boolean(options.revokedSession),
   };
   const rejectedSession = 'ovf_session_' + 'f'.repeat(64);
@@ -56,6 +57,21 @@ async function fixture(page, options = {}) {
       if (token === source && !options.pending) return reply(principal(state.organizations[0]));
       return reply({ error: 'identity_access_pending' }, 403);
     }
+    if (path === '/api/identity/name' && method === 'POST') {
+      const input = request.postDataJSON();
+      if (token !== source) return reply({},401);
+      expect(Object.keys(input).sort()).toEqual(['display_name','revision']);
+      if (input.revision !== (state.account_name?.revision ?? 0)) return reply({},409);
+      state.account_name = {revision:input.revision+1,display_name:input.display_name};
+      return reply(state.account_name);
+    }
+    if (path === '/api/identity/avatar' && method === 'POST') {
+      if (token !== source) return reply({},401);
+      expect(request.headers()['content-type']).toBe('image/jpeg');
+      expect(new URL(request.url()).searchParams.get('revision')).toBe(String(state.avatar.revision));
+      state.avatar = {revision:state.avatar.revision+1,jpeg:request.postDataBuffer().toString('base64')};
+      return reply(state.avatar);
+    }
     if (path === '/api/identity/avatar' && method === 'PUT') {
       const input = request.postDataJSON();
       if (token !== source) return reply({},401);
@@ -65,7 +81,7 @@ async function fixture(page, options = {}) {
     }
     if (path === '/api/identity') {
       if (options.revokedSession && (token !== source || options.invalidSource)) return reply({ error: 'unauthorized' }, 401);
-      return reply({ avatar:state.avatar, issuer: 'https://identity.test', subject: 'organization-browser-user', email: 'member@example.test', email_verified: true, display_name: 'Người dùng thử', expires_at: EXPIRY(), organizations: state.organizations });
+      return reply({ account_name:state.account_name, avatar:state.avatar, issuer: 'https://identity.test', subject: 'organization-browser-user', email: 'member@example.test', email_verified: true, display_name: 'Người dùng thử', expires_at: EXPIRY(), organizations: state.organizations });
     }
     if (path === '/api/organizations' && method === 'POST') {
       const body = request.postDataJSON(); state.creates.push(body);
@@ -300,19 +316,11 @@ test('onboarding dialog uses store theme and accepts only a local invitation lin
   expect(state.requests.every(r => !r.url.includes(token))).toBe(true);
 });
 
-test('account name follows self edits in the current organization without reloading', async ({page}) => {
+test('account name follows profile edits through reload, Demo and other organizations', async ({page}) => {
   const state = await fixture(page);
   const member = state.organizations[0];
   member.display_name = 'Mai Trần';
-  await page.route('**/api/organization/members', route => {
-    if (route.request().method() === 'PUT') {
-      const input = route.request().postDataJSON();
-      expect(input).toMatchObject({user_id:member.user_id,roles:member.roles,status:'active',user_type:'system'});
-      member.display_name = input.display_name;
-      return route.fulfill({json:member});
-    }
-    return route.fulfill({json:[member]});
-  });
+  state.organizations[1].display_name = 'Other name';
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/');
   await expect(page.locator('.session-pill')).toContainText('Mai Trần');
@@ -321,15 +329,50 @@ test('account name follows self edits in the current organization without reload
   await expect(dialog.locator('.org-profile strong')).toHaveText('Mai Trần');
   expect((await dialog.boundingBox()).width).toBeGreaterThan(1000);
   expect((await dialog.boundingBox()).height).toBeGreaterThan(600);
-  await dialog.getByRole('button',{name:'Thành viên',exact:true}).click();
-  await dialog.getByRole('button',{name:'Đổi tên'}).click();
-  await page.getByLabel('Tên hiển thị',{exact:true}).fill('Trần Mai');
+  await dialog.getByRole('button',{name:'Sửa tên hiển thị'}).click();
+  const input = dialog.getByLabel('Tên hiển thị',{exact:true});
+  await expect(input).toHaveValue('Mai Trần');
+  await input.fill('  ');
+  await expect(dialog.getByRole('button',{name:'Lưu tên'})).toBeDisabled();
+  await input.fill(' Trần   Mai ');
   await page.getByRole('button',{name:'Lưu tên'}).click();
-  await expect(page.getByText('Đã cập nhật thành viên.')).toBeVisible();
-  await dialog.getByRole('button',{name:'Hồ sơ',exact:true}).click();
+  await expect(dialog.getByText('Đã lưu tên hiển thị.')).toBeVisible();
   await expect(dialog.locator('.org-profile strong')).toHaveText('Trần Mai');
+  await dialog.getByRole('button',{name:'Thành viên',exact:true}).click();
+  await expect(dialog.getByText('Trần Mai (Bạn)')).toBeVisible();
+  await dialog.getByRole('button',{name:'Đổi tên'}).click();
+  await expect(input).toHaveValue('Trần Mai');
+  await dialog.getByRole('button',{name:'Hủy',exact:true}).click();
   await page.keyboard.press('Escape');
   await expect(page.locator('.session-pill')).toContainText('Trần Mai');
+  await page.goto('/app?app=demo');
+  await expect(page.locator('.session-pill')).toContainText('Trần Mai');
+  await page.getByRole('button',{name:'Chọn tổ chức',exact:true}).click();
+  await page.getByLabel('Không gian tổ chức',{exact:true}).selectOption(TENANT_B);
+  await page.getByRole('button',{name:'Chuyển tổ chức',exact:true}).click();
+  await expect(page.locator('.wh-org')).toHaveText('Tổ chức Beta');
+  await expect(page.locator('.session-pill')).toContainText('Trần Mai');
+  expect(state.requests.some(r=>r.path === '/api/organization/members' && r.method === 'PUT')).toBe(false);
+});
+
+test('account name can be set before organization setup and stale writes are rejected', async ({page}) => {
+  const state = await fixture(page, {pending:true});
+  await page.setViewportSize({width:360,height:740});
+  await page.goto('/account');
+  const dialog = page.getByRole('dialog',{name:'Tài khoản của tôi'});
+  const edit = dialog.getByRole('button',{name:'Sửa tên hiển thị'});
+  await edit.click();
+  const field = dialog.getByLabel('Tên hiển thị',{exact:true});
+  await field.fill('Nguyễn An');
+  expect(await dialog.locator('.account-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await dialog.getByRole('button',{name:'Lưu tên'}).click();
+  await expect(dialog.locator('.org-profile strong')).toHaveText('Nguyễn An');
+  await edit.click();
+  await field.fill('Vân');
+  state.account_name = {revision:2,display_name:'Linh'};
+  await dialog.getByRole('button',{name:'Lưu tên'}).click();
+  await expect(dialog.getByRole('alert')).toContainText('Tên đã thay đổi');
+  await expect(dialog.locator('.org-profile strong')).toHaveText('Linh');
 });
 
 test('account profile keeps identifiers private until expanded and fits narrow screens', async ({page}) => {
@@ -800,6 +843,10 @@ test('one account photo follows the user across home, Demo, refresh and organiza
   expect(state.avatar.jpeg).toBeNull();
   await page.setViewportSize({width:360,height:740});
   expect(await dialog.locator('.account-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.route('**/api/identity/avatar?revision=*', route => route.fulfill({status:502,body:'upstream unavailable'}), {times:1});
+  await dialog.getByRole('button',{name:'Lưu ảnh'}).click();
+  await expect(dialog.getByRole('alert')).toContainText('HTTP 502');
+  await expect(dialog.locator('canvas')).toBeVisible();
   await dialog.getByRole('button',{name:'Lưu ảnh'}).click();
   await expect(edit.locator('img')).toBeVisible();
   expect(await edit.locator('img').evaluate(async img => {await img.decode(); return [img.naturalWidth,img.naturalHeight];})).toEqual([256,256]);

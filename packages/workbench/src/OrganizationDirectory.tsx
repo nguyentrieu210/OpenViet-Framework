@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { IconPlus, IconRefresh } from '@arco-design/web-react/icon';
 import { useIdentity } from './identity/IdentityContext';
 import { organizationRequest, type OrganizationInvitation } from './identity/organizations';
-import { OrganizationDialog } from './OrganizationExperience';
+import { OrganizationDialog, useOrganizations } from './OrganizationExperience';
 import { BASE_ROLES, type RoleDefinition } from './roles';
 import type { TenantUserRecord } from './types';
 import { normalizeSearchText } from './registries';
@@ -22,8 +22,9 @@ function status(invite: OrganizationInvitation) {
   return Date.parse(invite.expires_at) <= Date.now() ? 'Đã hết hạn' : 'Đang chờ';
 }
 
-export function OrganizationDirectory({view, organization}: {view:DirectoryView; organization:string}) {
+export function OrganizationDirectory({view, organization, onRename}: {view:DirectoryView; organization:string; onRename:()=>void}) {
   const {token, principal} = useIdentity();
+  const {profile} = useOrganizations();
   const [filter, setFilter] = useState('');
   const [action, open] = useState<Action>();
   const [revision, reload] = useState(0);
@@ -46,7 +47,9 @@ export function OrganizationDirectory({view, organization}: {view:DirectoryView;
   const labels = (roles: string[]) => roles.map(key => data?.roles.find(r => r.name === key)?.label ?? key).join(', ');
   const matches = (...fields: (string | null | undefined)[]) =>
     normalizeSearchText(fields.join(' ')).includes(normalizeSearchText(filter.trim()));
-  const members = data?.members.filter(m => matches(m.display_name, m.email, m.user_id, labels(m.roles)));
+  const members = data?.members.map(m => m.user_id === principal?.user_id && profile?.account_name
+    ? {...m, display_name:profile.account_name.display_name} : m)
+    .filter(m => matches(m.display_name, m.email, m.user_id, labels(m.roles)));
   const invites = data?.invites.filter(i => matches(recipient(i), labels(i.roles), status(i)));
   const roles = data?.roles.filter(r => matches(r.name, r.label, labels(r.capability_roles)));
   const own = principal?.user_id;
@@ -68,7 +71,8 @@ export function OrganizationDirectory({view, organization}: {view:DirectoryView;
             <small>{m.email || m.user_id}</small>
             <span>{labels(m.roles)} · {m.user_type === 'website' ? 'Portal' : 'Nội bộ'} · {m.status === 'active' ? 'Hoạt động' : 'Tạm ngừng'}</span>
           </div>
-          <button onClick={() => open({kind:'edit',member:m})}>{m.user_id === own ? 'Đổi tên' : 'Sửa quyền'}</button>
+          {m.user_id === own ? <button onClick={onRename}>Đổi tên</button> :
+            <button onClick={() => open({kind:'edit',member:m})}>Sửa quyền</button>}
           {m.user_id !== own && m.status === 'active' && <button className="org-danger" onClick={() => open({kind:'revoke', member:m})}>Thu hồi</button>}
         </article>)}
         {view === 'invitations' && invites?.map(i => <article key={i.id}>
@@ -110,9 +114,8 @@ function Checks({options, values, change, legend}: {
 function DirectoryAction({action, roles, members, invites, close}: {
   action:Action; roles:RoleDefinition[]; members:TenantUserRecord[]; invites:OrganizationInvitation[]; close:(message?:string) => void;
 }) {
-  const {token, principal} = useIdentity();
+  const {token} = useIdentity();
   const member = action.kind === 'edit' ? action.member : undefined;
-  const self = member && member.user_id === principal?.user_id;
   const [kind, setKind] = useState(member?.user_type || 'system');
   const [assigned, assign] = useState(member?.roles ?? ['viewer']);
   const [mode, setMode] = useState('email');
@@ -128,7 +131,7 @@ function DirectoryAction({action, roles, members, invites, close}: {
   const usedBy = members.filter(m => m.roles.includes(role.name));
   const affectsPortal = usedBy.some(m => m.user_type === 'website') ||
     invites.some(i => i.user_type === 'website' && i.roles.includes(role.name) && status(i) === 'Đang chờ');
-  const title = action.kind === 'edit' ? self ? 'Đổi tên trong tổ chức' : 'Sửa quyền thành viên'
+  const title = action.kind === 'edit' ? 'Sửa quyền thành viên'
     : action.kind === 'role' ? role.revision ? 'Sửa vai trò' : 'Tạo vai trò'
     : action.kind === 'revoke' ? 'Thu hồi quyền truy cập?' : action.kind === 'cancel' ? 'Thu hồi lời mời?'
     : link ? 'Lời mời đã tạo' : 'Mời thành viên';
@@ -151,9 +154,8 @@ function DirectoryAction({action, roles, members, invites, close}: {
         if (!value('display')) throw new Error('Nhập tên hiển thị của thành viên.');
         await organizationRequest(token, '/api/organization/members', {method:'PUT', body:JSON.stringify({
           user_id:m.user_id, display_name:value('display'), email:m.email || null, roles:assigned, user_type:kind,
-          status:self ? m.status : value('status'),
+          status:value('status'),
         })});
-        if (self) window.dispatchEvent(new Event('ovf:member-renamed'));
         close('Đã cập nhật thành viên.');
       } else if (action.kind === 'role') {
         if (BASE_ROLES.includes(role.name) || role.name.startsWith('system')) throw new Error('Mã vai trò này được dành cho hệ thống.');
@@ -203,7 +205,7 @@ function DirectoryAction({action, roles, members, invites, close}: {
         <label>Hiệu lực (giờ)<input type="number" name="hours" min={1} max={168} required defaultValue={72}/></label>
       </>}
       {member && <label>Tên hiển thị<input name="display" defaultValue={member.display_name} required maxLength={200}/></label>}
-      {!self && (action.kind === 'invite' || member) && <>
+      {(action.kind === 'invite' || member) && <>
         <label>Loại thành viên<select value={kind} onChange={e => {
           const next = e.target.value === 'website' ? 'website' : 'system';
           setKind(next); assign(assigned.filter(key => roles.some(r => r.name === key && allowed(r,next))));
@@ -214,16 +216,16 @@ function DirectoryAction({action, roles, members, invites, close}: {
           <option value="active">Hoạt động / cấp lại quyền</option><option value="suspended">Tạm ngừng</option>
         </select></label>}
       </>}
-      {((!self && (member || action.kind === 'invite') && grantsAdmin) || (action.kind === 'role' && role.capability_roles.includes('admin'))) &&
+      {(((member || action.kind === 'invite') && grantsAdmin) || (action.kind === 'role' && role.capability_roles.includes('admin'))) &&
         <label className="org-check"><input type="checkbox" required/>Tôi xác nhận cấp quyền quản trị tổ chức</label>}
       {error && <p role="alert">{error}</p>}
       <div className="org-actions">
         <button type="button" onClick={dismiss} disabled={busy}>Hủy</button>
         <button className={'ovf-entry-button' + (confirm ? ' is-destructive' : '')} disabled={busy ||
-          (!self && !!(member || action.kind === 'invite') && (!assigned.length || !!invalid.length)) ||
+          (!!(member || action.kind === 'invite') && (!assigned.length || !!invalid.length)) ||
           (action.kind === 'role' && (!role.label.trim() || !role.capability_roles.length || (affectsPortal && role.capability_roles.includes('admin'))))}>
           {busy ? 'Đang lưu…' : confirm ? 'Xác nhận thu hồi' : action.kind === 'role' ? 'Lưu vai trò' :
-            action.kind === 'invite' ? 'Tạo lời mời' : self ? 'Lưu tên' : 'Lưu quyền thành viên'}
+            action.kind === 'invite' ? 'Tạo lời mời' : 'Lưu quyền thành viên'}
         </button>
       </div>
     </form>}

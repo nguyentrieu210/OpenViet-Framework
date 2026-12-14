@@ -7,6 +7,15 @@ import { useOrganizations } from '../OrganizationExperience';
 const side = 256;
 const center = { zoom: 1, x: 0, y: 0 };
 
+function encodePhoto(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => {
+      if (!blob?.size || blob.type !== 'image/jpeg') reject(new Error('Không tạo được ảnh JPEG. Hãy chọn lại ảnh.'));
+      else resolve(blob);
+    }, 'image/jpeg', .9);
+  });
+}
+
 function constrain(image: ImageBitmap, crop: typeof center) {
   const scale = side * crop.zoom / Math.min(image.width, image.height);
   const clamp = (v: number, length: number) => {
@@ -68,14 +77,18 @@ export function PhotoEditor({ avatar, close }: {avatar: AccountAvatar; close: ()
     setError('');
     setBusy(true);
     try {
-      const body = remove ? {action:'remove', revision} :
-        {action:'upload', revision, jpeg:canvas.current!.toDataURL('image/jpeg', .92).split(',')[1]};
-      const updated = await organizationRequest<AccountAvatar>(identityToken, '/api/identity/avatar',
-        {method:'PUT', body: JSON.stringify(body)});
+      const endpoint = '/api/identity/avatar';
+      const updated = remove
+        ? await organizationRequest<AccountAvatar>(identityToken, endpoint,
+            {method:'PUT', body:JSON.stringify({action:'remove', revision})})
+        : await organizationRequest<AccountAvatar>(identityToken, endpoint + '?revision=' + revision,
+            {method:'POST', headers:{'Content-Type':'image/jpeg'}, body:await encodePhoto(canvas.current!)});
+      if (remove ? updated.jpeg !== null : !updated.jpeg) throw new Error('Máy chủ chưa xác nhận thay đổi ảnh. Vui lòng thử lại.');
       applyAvatar(updated);
       close();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Không lưu được ảnh đại diện.');
+      setError(reason instanceof TypeError ? 'Không kết nối được với máy chủ. Hãy kiểm tra mạng và thử lại.'
+        : reason instanceof Error ? reason.message : 'Không lưu được ảnh đại diện.');
       reload();
     } finally { setBusy(false); }
   }

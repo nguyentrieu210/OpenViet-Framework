@@ -6,6 +6,7 @@ import { principalHasRole } from './roles';
 import { OrganizationDialog, OrganizationSwitcher, ProfileLine, useOrganizations } from './OrganizationExperience';
 import { OrganizationDirectory, roleLabels, type DirectoryView } from './OrganizationDirectory';
 import { PhotoEditor } from './identity/PhotoEditor';
+import { organizationRequest, type AccountName, type IdentityProfile } from './identity/organizations';
 import './account.css';
 
 type View = 'profile' | 'organizations' | DirectoryView;
@@ -13,8 +14,49 @@ type View = 'profile' | 'organizations' | DirectoryView;
 const icons = {profile: IconUser, organizations: IconHome, members: IconUserGroup, invitations: IconEmail, roles: IconSafe};
 const describeRoles = (roles: string[]) => roles.map(key => roleLabels[key] || key).join(', ') || 'Chưa có';
 
+function NameEditor({profile, close}: {profile:IdentityProfile; close:(saved?:boolean) => void}) {
+  const {identityToken} = useIdentity();
+  const {applyName, reload} = useOrganizations();
+  const [draft, setDraft] = useState(profile.display_name ?? '');
+  const [revision] = useState(profile.account_name?.revision ?? 0);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const stale = revision !== (profile.account_name?.revision ?? 0);
+  const name = draft.normalize('NFC').trim().replace(/\s+/g, ' ');
+  const disabled = busy || stale || !name || name === profile.account_name?.display_name;
+  async function submit(event:React.FormEvent) {
+    event.preventDefault();
+    if (disabled) return;
+    setBusy(true);
+    setError('');
+    try {
+      const saved = await organizationRequest<AccountName>(identityToken, '/api/identity/name', {
+        method:'POST', body:JSON.stringify({display_name:name, revision}),
+      });
+      applyName(saved);
+      close(true);
+    } catch (e) {
+      setError(e instanceof TypeError ? 'Không kết nối được với máy chủ. Hãy kiểm tra mạng và thử lại.'
+        : e instanceof Error ? e.message : 'Chưa lưu được tên. Hãy thử lại.');
+      reload();
+    } finally { setBusy(false); }
+  }
+  return <form className="name-editor" onSubmit={submit}>
+    <label htmlFor="account-display-name">Tên hiển thị</label>
+    <div>
+      <input id="account-display-name" autoFocus autoComplete="name" maxLength={100} required
+        value={draft} disabled={busy} onChange={e => setDraft(e.target.value)}
+        aria-describedby="name-scope" />
+      <button type="button" disabled={busy} onClick={() => close()}>Hủy</button>
+      <button type="submit" className="ovf-entry-button" disabled={disabled}>{busy ? 'Đang lưu…' : 'Lưu tên'}</button>
+    </div>
+    <p id="name-scope">Tên này hiển thị trong mọi ứng dụng và tổ chức của bạn.</p>
+    {(error || stale) && <p role="alert">{stale ? 'Tên đã thay đổi ở nơi khác. Hãy đóng và mở lại trình sửa tên.' : error}</p>}
+  </form>;
+}
+
 export function OrganizationAccount({children, initialView}: { children: React.ReactNode; initialView?: 'profile' | 'organizations' }) {
-  const [editingPhoto, setEditingPhoto] = useState(false);
+  const [editor, setEditor] = useState<'photo' | 'name' | 'saved'>();
   const identity = useIdentity();
   const { profile, loading, error, reload } = useOrganizations();
   const [selected, select] = useState<View>(() => initialView ??
@@ -39,7 +81,7 @@ export function OrganizationAccount({children, initialView}: { children: React.R
     <nav className="org-tabs" aria-label="Quản lý tài khoản">
       {tabs.map(([name, label]) => {
         const Icon = icons[name];
-        return <button key={name} type="button" aria-pressed={name === view} onClick={() => { setCopy(''); setEditingPhoto(false); select(name); }}>
+        return <button key={name} type="button" aria-pressed={name === view} onClick={() => { setCopy(''); setEditor(undefined); select(name); }}>
           <Icon aria-hidden="true" />{label}
         </button>;
       })}
@@ -53,8 +95,12 @@ export function OrganizationAccount({children, initialView}: { children: React.R
       {loading && <p role="status">Đang tải hồ sơ…</p>}
       {error && <p role="alert">{error} <button type="button" onClick={reload}>Thử lại</button></p>}
       {view === 'profile' ? <>
-        {profile && <ProfileLine profile={profile} onEdit={() => setEditingPhoto(v => !v)} />}
-        {profile && editingPhoto && <PhotoEditor key={profile.subject} avatar={profile.avatar ?? {revision:0, jpeg:null}} close={() => setEditingPhoto(false)} />}
+        {profile && <ProfileLine profile={profile}
+          onEdit={() => setEditor(editor === 'photo' ? undefined : 'photo')}
+          onRename={() => setEditor(editor === 'name' ? undefined : 'name')} />}
+        {profile && editor === 'photo' && <PhotoEditor key={profile.subject} avatar={profile.avatar ?? {revision:0, jpeg:null}} close={() => setEditor(undefined)} />}
+        {profile && editor === 'name' && <NameEditor key={profile.subject} profile={profile} close={saved => setEditor(saved ? 'saved' : undefined)} />}
+        {editor === 'saved' && <p role="status">Đã lưu tên hiển thị.</p>}
         {principal ? <dl className="account-facts">
           <div><dt><IconHome aria-hidden="true" />Tổ chức hiện tại</dt><dd>{current?.name || 'Chưa có tên'}</dd></div>
           <div><dt><IconSafe aria-hidden="true" />Vai trò</dt><dd>{describeRoles(principal.roles)}</dd></div>
@@ -95,7 +141,8 @@ export function OrganizationAccount({children, initialView}: { children: React.R
           <div className="org-bar"><p>Bạn chưa tham gia tổ chức nào.</p>
             <button className="ovf-entry-button" onClick={() => openStoreTool('/setup')}><IconPlus />Tạo tổ chức mới</button></div>}
         <button className="org-action" onClick={() => openStoreTool('/invite')}><IconUserGroup /> Nhập mã lời mời</button>
-      </> : admin && <OrganizationDirectory key={view} view={view} organization={current?.name || principal?.tenant_id || ''} />}
+      </> : admin && <OrganizationDirectory key={view} view={view} organization={current?.name || principal?.tenant_id || ''}
+        onRename={() => {select('profile'); setEditor('name');}} />}
     </div>
   </OrganizationDialog>;
 }

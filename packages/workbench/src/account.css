@@ -137,6 +137,23 @@
   .ovf-account .account-facts dt svg { display:none; }
 }
 
+.org-profile .profile-name { display:flex; align-items:center; min-width:0; gap:6px; }
+.org-profile .profile-name strong { min-width:0; overflow-wrap:anywhere; }
+.ovf-account .org-content .profile-name button {
+  display:grid; place-items:center; flex:none; width:32px; height:32px; border-radius:50%;
+  font-size:17px; color:var(--accent); background:color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.ovf-account .name-editor { padding:18px 20px; border:1px solid var(--edge); border-radius:14px; margin-top:12px; }
+.name-editor label { display:block; font-weight:600; font-size:15px; }
+.name-editor > div { display:flex; align-items:center; gap:12px; margin:8px 0; }
+.ovf-account .name-editor input { min-width:0; flex:1; }
+.name-editor p { margin:0; font-size:13px; line-height:1.5; color:var(--muted); }
+@media (max-width:600px) {
+  .ovf-account .name-editor { padding:14px; }
+  .name-editor > div { flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+  .ovf-account .name-editor input { flex:1 0 100%; }
+}
+
 /* Account photo shared by the shell, workspaces and account panel. */
 img.ovf-account-photo { display:block; width:100%; height:100%; border-radius:50%; object-fit:cover; min-width:0; }
 .ovf-store-account img.ovf-account-photo { width:26px; height:26px; }

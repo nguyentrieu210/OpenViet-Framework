@@ -1,6 +1,6 @@
 import { AccountPhoto } from './identity/AccountPhoto';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { IconCamera, IconHome, IconPlus, IconRefresh, IconUserGroup, IconSafe, IconArrowRight, IconCheckCircleFill } from '@arco-design/web-react/icon';
+import { IconCamera, IconEdit, IconHome, IconPlus, IconRefresh, IconUserGroup, IconSafe, IconArrowRight, IconCheckCircleFill } from '@arco-design/web-react/icon';
 import { useIdentity } from './identity/IdentityContext';
 import { afterOrganization, navigate, openStoreTool, safeReturnTo } from './identity/navigation';
 import { clearInvitation, organizationRequest, parseInvitation, rememberInvitation, type IdentityProfile, type OrganizationSessionResult } from './identity/organizations';
@@ -30,14 +30,18 @@ export function OrganizationDialog({ title, children, busy, navigation, close }:
   </StoreDialog>;
 }
 
-export function ProfileLine({profile, onEdit}: {profile: IdentityProfile; onEdit?: () => void}) {
+export function ProfileLine({profile, onEdit, onRename}: {profile: IdentityProfile; onEdit?: () => void; onRename?: () => void}) {
   const face = <span className="org-avatar" aria-hidden="true"><AccountPhoto>{(profile.display_name?.trim() || profile.email || 'O').split(/\s+/).slice(-2).map(part => part[0]).join('').toUpperCase()}</AccountPhoto></span>;
   return <div className="org-profile">
     {onEdit ? <button type="button" className="photo-trigger" onClick={onEdit}
       title="Đổi ảnh đại diện" aria-label="Đổi ảnh đại diện">
       {face}<span className="photo-camera"><IconCamera aria-hidden="true" /></span>
     </button> : face}
-    <div><strong>{profile.display_name?.trim() || 'OpenViệt ID'}</strong>
+    <div><div className="profile-name"><strong>{profile.display_name?.trim() || 'OpenViệt ID'}</strong>
+        {onRename && <button type="button" aria-label="Sửa tên hiển thị" title="Sửa tên hiển thị" onClick={onRename}>
+          <IconEdit aria-hidden="true" />
+        </button>}
+      </div>
       {profile.email && <><span>{profile.email}</span>
         <small className={profile.email_verified ? 'org-badge' : ''}>{profile.email_verified ?
           <><IconCheckCircleFill aria-hidden="true" /> Đã xác minh</> : 'Chưa xác minh'}</small></>}
@@ -64,20 +68,23 @@ export function useAccountProfile(enabled: boolean) {
   const reload = useCallback(() => setRevision(v => v + 1), []);
   useEffect(() => {
     if (!token) return;
-    window.addEventListener('ovf:member-renamed', reload);
     if (typeof BroadcastChannel === 'function') {
-      channel.current = new BroadcastChannel('ovf:account-photo');
+      channel.current = new BroadcastChannel('ovf:account-profile');
       channel.current.onmessage = reload;
     }
     return () => {
       channel.current?.close();
       channel.current = null;
-      window.removeEventListener('ovf:member-renamed', reload);
     };
   }, [token, reload]);
-  function applyAvatar(avatar: NonNullable<IdentityProfile['avatar']>) {
-    setLoaded(current => current?.token === token && (current.value.avatar?.revision ?? 0) <= avatar.revision
-      ? {token, value: {...current.value, avatar}} : current);
+  function updateProfile(change: Pick<IdentityProfile, 'account_name' | 'avatar'>) {
+    setLoaded(current => {
+      if (!current || current.token !== token) return current;
+      const previous = current.value;
+      if (change.avatar && change.avatar.revision < (previous.avatar?.revision ?? 0)) return current;
+      if (change.account_name && change.account_name.revision < (previous.account_name?.revision ?? 0)) return current;
+      return {token, value: {...previous, ...change}};
+    });
     channel.current?.postMessage('refresh');
   }
   useEffect(() => {
@@ -87,8 +94,10 @@ export function useAccountProfile(enabled: boolean) {
     void organizationRequest<IdentityProfile>(token, '/api/identity', { signal: controller.signal })
       .then(value => {
         if (!controller.signal.aborted) setLoaded(current => {
-          const avatar = current?.token === token ? current.value.avatar : undefined;
-          return {token, value: avatar && avatar.revision > (value.avatar?.revision ?? 0) ? {...value, avatar} : value};
+          const previous = current?.token === token ? current.value : undefined;
+          if (previous?.avatar && previous.avatar.revision > (value.avatar?.revision ?? 0)) value.avatar = previous.avatar;
+          if (previous?.account_name && previous.account_name.revision > (value.account_name?.revision ?? 0)) value.account_name = previous.account_name;
+          return {token, value};
         });
       })
       .catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Không tải được tổ chức.'); })
@@ -98,10 +107,12 @@ export function useAccountProfile(enabled: boolean) {
   const principal = identity.principal;
   const current = principal && profile?.organizations.find(org => org.status === 'active' &&
     org.tenant_id === principal.tenant_id && org.user_id === principal.user_id);
-  const memberName = current?.display_name?.trim();
+  const memberName = profile?.account_name?.display_name || current?.display_name?.trim();
   return {
     profile: profile && memberName ? { ...profile, display_name: memberName } : profile,
-    loading, error, reload, applyAvatar,
+    loading, error, reload,
+    applyAvatar: (avatar: NonNullable<IdentityProfile['avatar']>) => updateProfile({avatar}),
+    applyName: (name: NonNullable<IdentityProfile['account_name']>) => updateProfile({account_name:name}),
   };
 }
 
@@ -148,7 +159,7 @@ export function OrganizationSetup() {
   const { profile, loading, error, reload } = useOrganizations();
   const [name, setName] = useState('');
   const [draft, setDisplayName] = useState<string>();
-  const displayName = draft ?? profile?.display_name ?? '';
+  const displayName = profile?.account_name?.display_name ?? draft ?? profile?.display_name ?? '';
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
   const request = useRef({ key: '', name: '', displayName: '' });
@@ -185,7 +196,7 @@ export function OrganizationSetup() {
       <label htmlFor="org-name">Tên tổ chức</label>
       <input id="org-name" value={name} onChange={event => setName(event.target.value)} placeholder="Công ty, nhóm hoặc đơn vị của bạn" maxLength={200} required disabled={busy} />
       <label htmlFor="org-owner-name">Tên hiển thị của bạn</label>
-      <input id="org-owner-name" autoComplete="name" value={displayName} onChange={event => setDisplayName(event.target.value)} maxLength={200} required disabled={busy} />
+      <input id="org-owner-name" autoComplete="name" value={displayName} onChange={event => setDisplayName(event.target.value)} maxLength={200} required disabled={busy} readOnly={!!profile?.account_name} />
       <button className="ovf-entry-button" type="submit" disabled={busy || !name.trim() || !displayName.trim()}>{busy ? 'Đang khởi tạo…' : 'Tạo tổ chức và bắt đầu'}<IconArrowRight /></button>
     </form>
     <p className="org-note"><IconSafe />Bạn sẽ là quản trị viên đầu tiên của tổ chức mới.</p>

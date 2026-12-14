@@ -11,7 +11,9 @@ export interface OrganizationSummary {
   can_access_workbench: boolean;
 }
 export interface AccountAvatar { revision: number; jpeg: string | null }
+export interface AccountName { revision: number; display_name: string }
 export interface IdentityProfile {
+  account_name?: AccountName | null;
   avatar?: AccountAvatar;
   issuer: string;
   subject: string;
@@ -48,7 +50,21 @@ export async function organizationRequest<T>(token: string, path: string, init: 
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, ...init.headers },
   });
   if (response.status === 204) return undefined as T;
-  const body = await response.json().catch(() => ({})) as { message?: string };
+  const body = await response.json().catch(() => null) as { message?: string } | null;
+  if (path.startsWith('/api/identity/')) {
+    const photo = path.startsWith('/api/identity/avatar');
+    if (response.status === 401) throw new Error('Phiên đã hết hạn. Hãy đăng nhập lại.');
+    if (response.status === 409) throw new Error('Hồ sơ đã thay đổi. Hãy kiểm tra lại trước khi lưu.');
+    if (response.status === 413) throw new Error('Ảnh quá lớn để lưu. Hãy chọn ảnh khác. (413)');
+    if (response.status === 429) throw new Error('Đã lưu quá nhiều lần. Vui lòng thử lại sau một phút. (429)');
+    const valid = body && typeof body === 'object' && 'revision' in body && Number.isSafeInteger(body.revision)
+      && (photo ? 'jpeg' in body && (body.jpeg === null || typeof body.jpeg === 'string')
+        : 'display_name' in body && typeof body.display_name === 'string');
+    if (!response.ok || !valid) {
+      if (response.status === 400 && body?.message) throw new Error(body.message);
+      throw new Error(`Chưa lưu được ${photo ? 'ảnh đại diện' : 'tên hiển thị'} (HTTP ${response.status}). Hãy thử lại.`);
+    }
+  }
   if (!response.ok) {
     if (response.status === 401) throw new Error('Phiên xác thực đã hết hạn. Vui lòng đăng nhập lại.');
     if (response.status === 403) throw new Error(path === '/api/invitations/accept'
@@ -56,7 +72,7 @@ export async function organizationRequest<T>(token: string, path: string, init: 
       : 'Bạn không có quyền thực hiện thao tác này trong tổ chức hiện tại.');
     if (response.status === 409) throw new Error('Dữ liệu đã thay đổi hoặc đã tồn tại. Hãy làm mới trước khi thử lại.');
     if (response.status === 404) throw new Error('Không tìm thấy lời mời hoặc thành viên. Hãy kiểm tra lại thông tin.');
-    throw new Error(body.message || 'Không thực hiện được thao tác. Vui lòng thử lại.');
+    throw new Error(body?.message || 'Không thực hiện được thao tác. Vui lòng thử lại.');
   }
   return body as T;
 }
