@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useId, useState } from 'react';
 import { Alert, Button, Tag } from '@arco-design/web-react';
 import { CurrencyField, LookupField, MoneyInput, useWorkbench } from '@openviet-framework/workbench';
+import { Financial, JournalLines } from './Financial';
+import { classes } from './charts';
 import { ChartPicker } from './ChartPicker';
 import { useAccountingReports } from './useAccountingReports';
 import type {
@@ -28,7 +30,7 @@ function localToday(): string {
   return `${now.getFullYear()}-${month}-${day}`;
 }
 
-type View = 'accounts' | 'journals' | 'trial-balance' | 'ledger';
+type View = 'accounts' | 'journals' | 'trial-balance' | 'ledger' | 'financial';
 type AccountingViews = { toolbar: React.ReactNode; pages: Record<View, React.ReactNode> };
 const AccountingContext = React.createContext<AccountingViews | null>(null);
 
@@ -47,11 +49,18 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
   const baseId = useId();
   const canUse = Boolean(health?.documents_enabled && authToken && principal);
 
+  const [sme,setSme]=useState(false);
   const [company, setCompany] = useState('OVF-VN');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
+
+  useEffect(()=>{
+    if(feedback?.type!=='success')return;
+    const timeout=setTimeout(()=>setFeedback(null),3000);
+    return ()=>clearTimeout(timeout);
+  },[feedback]);
 
   // Accounts state
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
@@ -60,6 +69,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
   const [acctType, setAcctType] = useState<AccountType>('asset');
   const [acctCurrency, setAcctCurrency] = useState('VND');
 
+  const [revision,refreshFinancial]=useState(0);
   // Journals state
   const [journals, setJournals] = useState<JournalEntryRecord[]>([]);
   const [postingDate, setPostingDate] = useState(localToday);
@@ -178,7 +188,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
       if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
       setMemo('');
       setLines(DEFAULT_LINES);
-      setFeedback({ type: 'success', text: `Đã tạo bút toán nháp ${body.id}.` });
+      setFeedback({ type: 'success', text: 'Đã tạo bút toán nháp.' });
       await loadJournals();
     } catch (err) {
       setFeedback({ type: 'error', text: String(err) });
@@ -199,8 +209,9 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
-      setFeedback({ type: 'success', text: `Đã ghi sổ bất biến: ${body.entry_no}.` });
+      setFeedback({ type: 'success', text: `Đã ghi sổ ${body.entry_no}.` });
       refreshReports();
+      refreshFinancial(n=>n+1);
       await loadJournals();
     } catch (err) {
       setFeedback({ type: 'error', text: String(err) });
@@ -245,6 +256,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
         text: `Đã tạo bút toán đảo ${body.reversal.entry_no} ngày ${reversalDate} cho ${journal.entry_no}.`,
       });
       refreshReports();
+      refreshFinancial(n=>n+1);
       await loadJournals();
     } catch (err) {
       setFeedback({ type: 'error', text: String(err) });
@@ -266,6 +278,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
         disabled={busy}
         onChange={(e) => {
           setCompany(e.target.value);
+          setSme(false);
           setLines(prev=>prev.map(row=>({...row,account_code:''})));
           setAccounts([]);
           setJournals([]);
@@ -274,7 +287,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
           setFeedback(null);
         }}
       />
-      {canUse && <ChartPicker key={company} company={company} accounts={accounts} busy={busy} setBusy={setBusy} reload={loadAccounts}/>}
+      {canUse && <ChartPicker sme={sme} setSme={setSme} key={company} company={company} accounts={accounts} busy={busy} setBusy={setBusy} reload={loadAccounts}/>}
     </div>
     {feedback && <Alert type={feedback.type} className="panel-alert no-print" content={feedback.text} />}
   </>;
@@ -292,7 +305,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
         />
   );
   const pages: Record<View, React.ReactNode> = !canUse ? {
-    accounts: login, journals: login, 'trial-balance': login, ledger: login,
+    accounts: login, journals: login, 'trial-balance': login, ledger: login, financial: login,
   } : {
     'accounts': <>
       <form className="inline-create-bar no-print" onSubmit={handleCreateAccount}>
@@ -320,6 +333,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
           <option value="equity">Vốn CSH (equity)</option>
           <option value="income">Doanh thu (income)</option>
           <option value="expense">Chi phí (expense)</option>
+          <option value="closing">Kết chuyển (911)</option>
         </select>
         <div style={{width:112}}><CurrencyField label="Tiền tệ tài khoản" value={acctCurrency} onChange={setAcctCurrency} required/></div>
         <Button htmlType="submit" type="primary" size="small" loading={busy}>
@@ -354,7 +368,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
                   </td>
                   <td>{a.name}</td>
                   <td>
-                    <Tag size="small">{a.account_type}</Tag>
+                    <Tag size="small">{classes[a.account_type]}</Tag>
                   </td>
                   <td>{a.currency}</td>
                   <td>{a.is_active ? 'Đang dùng' : 'Ngưng'}</td>
@@ -411,7 +425,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
                     <td>
                       <LookupField className="control child-cell-control" placeholder="Mã hoặc tên tài khoản" required
                         label={'Tài khoản dòng '+(i+1)} value={line.account_code}
-                        options={accounts.filter(a=>a.is_active && a.company_code===company && a.currency===currency)
+                        options={accounts.filter(a=>a.is_active && a.account_type!=='closing' && a.company_code===company && a.currency===currency)
                           .map(a=>({value:a.code,label:a.code,hint:a.name}))}
                         onChange={code=>setLines(prev=>prev.map((row,idx)=>idx===i?{...row,account_code:code}:row))}/>
                     </td>
@@ -519,10 +533,12 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
             {journals.map((je) => (
               <tr key={je.id}>
                 <td>
-                  <code>{je.entry_no ?? 'DRAFT'}</code>
+                  <code>{je.entry_no ?? 'Nháp'}</code>
                 </td>
                 <td>{je.posting_date}</td>
-                <td>{je.memo}</td>
+                <td><details><summary>{je.memo} · {je.currency}</summary>
+                  <JournalLines lines={je.lines} currency={je.currency} accounts={accounts}/>
+                </details></td>
                 <td>
                   <Tag
                     size="small"
@@ -534,7 +550,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
                           : 'orange'
                     }
                   >
-                    {je.status}
+                    {{draft:'Nháp',posted:'Đã ghi sổ',reversed:'Đã đảo'}[je.status]}
                   </Tag>
                 </td>
                 <td>
@@ -546,7 +562,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
                       loading={busy}
                       onClick={() => void handlePost(je)}
                     >
-                      Ghi sổ (Post)
+                      Ghi sổ
                     </Button>
                   )}
                   {je.status === 'posted' && (
@@ -572,6 +588,8 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
       </div>
     </>,
 
+    financial:<Financial sme={sme} setSme={setSme} key={company} company={company} accounts={accounts} revision={revision}
+      journals={journals} reload={loadJournals} busy={busy} setBusy={setBusy}/>,
     ...reportPages,
   };
 

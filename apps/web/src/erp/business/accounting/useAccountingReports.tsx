@@ -8,7 +8,7 @@ type ReportResult<T> =
   | { url: string; token: string; revision: number; data: T; error?: never }
   | { url: string; token: string; revision: number; data?: never; error: string };
 
-function useAccountingReport<T>(url: string | null, token: string, revision: number) {
+export function useAccountingReport<T>(url: string | null, token: string, revision: number) {
   const [result, setResult] = useState<ReportResult<T> | null>(null);
 
   useEffect(() => {

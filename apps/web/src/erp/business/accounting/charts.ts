@@ -1,8 +1,7 @@
 import type {AccountType} from './types';
 
 // Level-one codes. Short display names can be reviewed before creation.
-// 911 is a closing account, not an income or expense account. This server has
-// only five balance classes, so show 911 as reference until it supports closing.
+// Account 4212 is a separate opt-in child of 421 for the current year's result.
 const common:Record<string,string>={
   111:'Tiền mặt',121:'Chứng khoán kinh doanh',128:'Đầu tư giữ đến đáo hạn',
   131:'Phải thu khách hàng',133:'Thuế GTGT được khấu trừ',136:'Phải thu nội bộ',138:'Phải thu khác',
@@ -35,9 +34,10 @@ const sme={
   242:'Chi phí trả trước',418:'Các quỹ thuộc vốn chủ sở hữu',419:'Cổ phiếu quỹ',611:'Mua hàng',
   631:'Giá thành sản xuất',642:'Chi phí quản lý kinh doanh',
 };
-export const classes={asset:'Tài sản',liability:'Nợ phải trả',equity:'Vốn chủ sở hữu',income:'Thu nhập',expense:'Chi phí'};
+export const classes={asset:'Tài sản',liability:'Nợ phải trả',equity:'Vốn chủ sở hữu',income:'Thu nhập',expense:'Chi phí',closing:'Kết chuyển'};
 const category:Record<string,AccountType>={'1':'asset','2':'asset','3':'liability','4':'equity',
-  '5':'income','6':'expense','7':'income','8':'expense'};
+  '5':'income','6':'expense','7':'income','8':'expense','9':'closing'};
+export const currentResult={code:'4212',name:'Lợi nhuận sau thuế chưa phân phối năm nay',type:'equity' as const};
 function accounts(entries:Record<string,string>) {
   return Object.entries(entries).map(([code,name])=>({code,name,type:category[code[0]] as AccountType|undefined}));
 }

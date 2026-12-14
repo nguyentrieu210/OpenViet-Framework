@@ -44,7 +44,7 @@ test('enterprise and SME charts use distinct level-one accounts, without assigni
   assert.equal(enterprise.has('611'),false);
   assert.equal(sme.get('611').type,'expense');
   assert.notEqual(enterprise.get('155').name,sme.get('155').name);
-  for(const chart of [enterprise,sme])assert.deepEqual([...chart.values()].filter(r=>!r.type).map(r=>r.code),['911']);
+  for(const chart of [enterprise,sme])assert.equal(chart.get('911').type,'closing');
   assert.equal(micro.size+household.size,0);
 });
 

@@ -1,23 +1,23 @@
 import {useEffect,useRef,useState} from 'react';
 import {Button} from '@arco-design/web-react';
 import {CurrencyField,DocumentDialog,normalizeSearchText,principalHasRole,useWorkbench} from '@openviet-framework/workbench';
-import {classes,regimes} from './charts';
+import {classes,currentResult,regimes} from './charts';
 import type {AccountRecord} from './types';
 import './chart.css';
 
-type Props={company:string;accounts:AccountRecord[];busy:boolean;setBusy:(busy:boolean)=>void;reload:()=>Promise<void>};
+type Props={sme:boolean;setSme:(sme:boolean)=>void;company:string;accounts:AccountRecord[];busy:boolean;setBusy:(busy:boolean)=>void;reload:()=>Promise<void>};
 
 export function ChartPicker(props:Props) {
   const [visible,show]=useState(false);
-  const [regime,choose]=useState(regimes[0]);
+  const [regime,choose]=useState(regimes[props.sme?1:0]);
   return <>
-    <Button size="small" disabled={props.busy||!props.company.trim()} onClick={()=>show(true)}>Chọn chế độ kế toán</Button>
+    <Button size="small" disabled={props.busy||!props.company.trim()} onClick={()=>{choose(regimes[props.sme?1:0]);show(true);}}>Chọn chế độ kế toán</Button>
     {visible && <Picker {...props} regime={regime} choose={choose} close={()=>show(false)}/>}
   </>;
 }
 
 type Regime=typeof regimes[number];
-function Picker({company,accounts,busy,setBusy,reload,close,regime,choose}:Props & {
+function Picker({setSme,company,accounts,busy,setBusy,reload,close,regime,choose}:Props & {
   close:()=>void;regime:Regime;choose:(r:Regime)=>void;
 }) {
   const {authToken,principal}=useWorkbench();
@@ -33,8 +33,9 @@ function Picker({company,accounts,busy,setBusy,reload,close,regime,choose}:Props
   const admin=principalHasRole(principal,'admin');
   const existing=new Map(accounts.filter(a=>a.company_code===company).map(a=>[a.code,a]));
   const taken=(code:string)=>existing.has(code)||created.includes(code);
-  const chosen=regime.rows.filter(r=>r.type && selected.includes(r.code) && !taken(r.code));
-  const visible=review?chosen:regime.rows.filter(r=>normalizeSearchText(r.code+' '+r.name).includes(normalizeSearchText(query)));
+  const rows=regime.rows.length?[...regime.rows,currentResult]:[];
+  const chosen=rows.filter(r=>r.type && selected.includes(r.code) && !taken(r.code));
+  const visible=review?chosen:rows.filter(r=>normalizeSearchText(r.code+' '+r.name).includes(normalizeSearchText(query)));
   const selectable=visible.filter(r=>admin && r.type && !taken(r.code)).map(r=>r.code);
   const all=!!selectable.length && selectable.every(code=>selected.includes(code));
   function change(codes:string[],add:boolean){
@@ -58,9 +59,11 @@ function Picker({company,accounts,busy,setBusy,reload,close,regime,choose}:Props
         count++;
         setCreated(prev=>[...prev,row.code]);
       }
+      setSme(regime.number.startsWith('133/'));
       notify('Đã thêm '+count+' tài khoản vào '+company+'.');
       setSelected([]);
     } catch(e){
+      setSme(regime.number.startsWith('133/'));
       notify('Đã thêm '+count+'/'+chosen.length+'. '+(e instanceof Error && e.name==='Error'?e.message:'Hãy kiểm tra lại danh sách trước khi thử tiếp.'));
     } finally {
       setReview(false);
@@ -79,7 +82,7 @@ function Picker({company,accounts,busy,setBusy,reload,close,regime,choose}:Props
         <a href={regime.url} target="_blank" rel="noopener noreferrer">Xem nguồn ↗</a>
       </div>
       <div className="erp-chart-row"><strong>{company}</strong><span>Từ {regime.start.split('-').reverse().join('/')}</span>
-        {!!regime.rows.length && <span>{regime.rows.length} mã cấp 1 · Tên rút gọn</span>}
+        {!!regime.rows.length && <span>{regime.rows.length} mã cấp 1 + TK 4212</span>}
       </div>
       {!regime.rows.length?<p>Tra cứu hướng dẫn sổ kế toán. Framework chưa hỗ trợ lập bộ sổ theo thông tư này.</p>:<>
         {!review && <div className="erp-chart-row">
