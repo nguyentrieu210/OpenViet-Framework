@@ -22,7 +22,7 @@ async function openDoc(page) {
   await palette.locator("input").fill(label);
   await palette.getByRole("option").filter({ hasText: label }).first().click();
 }
-test.describe("Published CMS, configured views and signed applications", () => {
+test.describe("Published CMS and configured views", () => {
   test.describe.configure({ mode: "serial", timeout: 120000 });
   test.beforeAll(async ({ request }) => {
     test.skip(!TOKEN, "Requires disposable authenticated QA tenant");
@@ -136,7 +136,13 @@ test.describe("Published CMS, configured views and signed applications", () => {
     expect(stale.status()).toBe(409);
     await dialog.getByRole("button", { name: "Đóng", exact: true }).click();
   });
+});
+
+// This flow needs the provisioned package, not the serial CMS and view fixtures.
+test.describe("Signed Marketplace applications", () => {
   test("public signed package downloads, installs actual metadata app and preserves data when disabled", async ({ page, request, browser }) => {
+    test.skip(!TOKEN, "Requires disposable authenticated QA tenant");
+    test.setTimeout(120000);
     const appId = process.env.OVF_E2E_MARKETPLACE_APP || "qa_market_notes";
     const catalog = await (await request.get("/api/marketplace/catalog")).json();
     const app = catalog.find(item => item.app_id === appId);
@@ -161,7 +167,8 @@ test.describe("Published CMS, configured views and signed applications", () => {
     const bypass = await request.post("/api/admin/apps", { headers, data: { app_id: appId, enabled: true, settings: {} } }); expect(bypass.ok()).toBe(false);
     await card.getByRole("button", { name: "Kiểm tra điều kiện cài đặt", exact: true }).click();
     await expect(card.getByRole("status")).toContainText("Chưa đủ điều kiện cài đặt");
-    await card.getByRole("checkbox").check();
+    const consent = card.getByRole("checkbox");
+    await consent.check();
     await card.getByRole("button", { name: "Kiểm tra điều kiện cài đặt", exact: true }).click();
     await expect(card.getByRole("status")).toContainText("Đủ điều kiện cài đặt");
     expect((await request.get("/api/docs/" + appId + "/Note", { headers })).status()).toBe(403);
@@ -176,8 +183,16 @@ test.describe("Published CMS, configured views and signed applications", () => {
     await expect(page.locator(".ovf-site-success")).toContainText("Đã tắt ứng dụng");
     expect((await api(request, "GET", "/api/apps")).some(candidate => candidate.id === appId)).toBe(false);
     expect((await request.get("/api/docs/" + appId + "/Note/" + record.id, { headers })).status()).toBe(403);
-    await card.getByRole("button", { name: "Bật ứng dụng", exact: true }).click();
+    // Disabling refreshes the catalog. Consent is scoped to the current card.
+    const enable = card.getByRole("button", { name: "Bật ứng dụng", exact: true });
+    await expect(enable).toBeVisible();
+    await expect(consent).not.toBeChecked();
+    await expect(enable).toBeDisabled();
+    await consent.check();
+    await expect(enable).toBeEnabled();
+    await enable.click();
     await expect(page.locator(".ovf-site-success")).toContainText("Đã cài phiên bản");
+    await expect(card.getByText(/Đã cài .*Đang bật/)).toBeVisible();
     expect((await api(request, "GET", "/api/docs/" + appId + "/Note/" + record.id)).data.title).toBe("Signed package data " + suffix);
   });
 });
