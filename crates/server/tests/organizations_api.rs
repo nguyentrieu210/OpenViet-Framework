@@ -86,6 +86,34 @@ async fn request(
     )
 }
 #[tokio::test]
+async fn appearance_is_private_revisioned_and_rejects_untrusted_fields() {
+    let app = router();
+    let owner = "owner-identity-fixture";
+    let path = "/api/identity/appearance";
+    let valid = json!({"revision":0,"theme":"dark","palette":"rose"});
+    assert_eq!(request(&app, "POST", path, "invalid", valid.clone()).await.0, StatusCode::UNAUTHORIZED);
+    let mut foreign = valid.clone();
+    foreign["identity_key"] = json!("other");
+    assert_eq!(request(&app, "POST", path, owner, foreign).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    for field in ["theme", "palette"] {
+        let mut invalid = valid.clone();
+        invalid[field] = json!("bad");
+        assert_eq!(request(&app, "POST", path, owner, invalid).await.0, StatusCode::BAD_REQUEST);
+    }
+    let (_, saved) = request(&app, "POST", path, owner, valid.clone()).await;
+    assert_eq!(saved, json!({"revision":1,"theme":"dark","palette":"rose"}));
+    assert_eq!(request(&app, "POST", path, owner, valid).await.1, saved);
+    let (_, me) = request(&app, "GET", "/api/identity", owner, Value::Null).await;
+    assert_eq!(me["appearance"], saved);
+    let (_, other) = request(&app, "GET", "/api/identity", "outsider-identity-fixture", Value::Null).await;
+    assert!(other["appearance"].is_null());
+    let mut update = json!({"revision":0,"theme":"light","palette":"mint"});
+    assert_eq!(request(&app, "POST", path, owner, update.clone()).await.0, StatusCode::CONFLICT);
+    update["revision"] = json!(1);
+    assert_eq!(request(&app, "POST", path, owner, update).await.1["revision"], 2);
+}
+
+#[tokio::test]
 async fn name_is_self_service_and_bound_to_the_verified_account() {
     let app = router();
     let owner = "owner-identity-fixture";

@@ -157,6 +157,30 @@ impl IdentityAvatar {
 }
 
 #[derive(Clone, Serialize, sqlx::FromRow)]
+pub struct AccountAppearance {
+    pub revision: i64,
+    pub theme: String,
+    pub palette: String,
+}
+
+impl AccountAppearance {
+    pub(crate) fn change(mut self, previous: Option<Self>) -> Result<Self> {
+        if let Some(current) = previous {
+            if current.theme == self.theme && current.palette == self.palette {
+                return Ok(current);
+            }
+            if current.revision != self.revision {
+                return Err(crate::EngineError::Conflict("account appearance changed".into()));
+            }
+        } else if self.revision != 0 {
+            return Err(crate::EngineError::Conflict("account appearance changed".into()));
+        }
+        self.revision += 1;
+        Ok(self)
+    }
+}
+
+#[derive(Clone, Serialize, sqlx::FromRow)]
 pub struct AccountName {
     pub revision: i64,
     pub display_name: String,
@@ -176,6 +200,8 @@ impl AccountName {
 
 #[async_trait]
 pub trait OrganizationStore: Send + Sync {
+    async fn account_appearance(&self, key: &str) -> Result<Option<AccountAppearance>>;
+    async fn set_account_appearance(&self, key: &str, value: AccountAppearance) -> Result<AccountAppearance>;
     async fn account_name(&self, key: &str) -> Result<Option<AccountName>>;
     async fn set_account_name(&self, key: &str, revision: i64, name: String) -> Result<AccountName>;
     async fn identity_avatar(&self, key: &str) -> Result<IdentityAvatar>;

@@ -526,6 +526,7 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
 fn add_organization_paths(paths: &mut Map<String, Value>) {
     for (path,method,summary,status) in [
         ("/api/identity","get","Read verified issuer/subject profile and allowed organization memberships","200"),
+        ("/api/identity/appearance","post","Set the signed-in account theme and palette across organizations","200"),
         ("/api/identity/name","post","Set the signed-in account display name across organizations","200"),
         ("/api/identity/avatar","post","Upload square JPEG pixels with expected revision in the query","200"),
         ("/api/identity/avatar","put","Update or remove the verified account's private avatar","200"),

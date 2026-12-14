@@ -20,6 +20,8 @@ OpenVietFramework separates identity verification from business authorization. A
 
 ## Browser identity experience
 
+- The verified identity owns one private theme and palette across organizations. The profile returns the revisioned appearance. Updates accept only supported values and the expected revision. Replaying the same choice is idempotent, while stale conflicting changes require a fresh profile.
+
 - The public entry experience presents login, registration, password recovery, email-verification guidance and account management separately from the business Workbench. An unauthenticated visitor cannot open a business workspace through a client-side route.
 - Authentication uses a public OIDC client with authorization code and S256 PKCE. Passwords, passkeys, Google federation, registration, email delivery and recovery belong to the configured identity provider; the framework does not implement a second credential database.
 - `GET /api/auth/config` exposes only public capabilities: provider label, client ID, issuer, authorization/token endpoints, scopes, optional registration/recovery/account/end-session URLs, and whether development-token login is available. OIDC is usable only with an active OIDC verifier and complete valid browser configuration.

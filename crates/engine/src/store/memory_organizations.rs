@@ -157,6 +157,17 @@ pub(super) fn directory_user(state: &MemoryState, user: &TenantUserRecord) -> Te
 
 #[async_trait]
 impl OrganizationStore for MemoryDocumentStore {
+    async fn account_appearance(&self, key: &str) -> Result<Option<AccountAppearance>> {
+        Ok(self.state.read().await.account_appearances.get(key).cloned())
+    }
+
+    async fn set_account_appearance(&self, key: &str, value: AccountAppearance) -> Result<AccountAppearance> {
+        let mut state = self.state.write().await;
+        let next = value.change(state.account_appearances.get(key).cloned())?;
+        state.account_appearances.insert(key.into(), next.clone());
+        Ok(next)
+    }
+
     async fn account_name(&self, key: &str) -> Result<Option<AccountName>> {
         Ok(self.state.read().await.account_names.get(key).cloned())
     }

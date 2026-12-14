@@ -112,6 +112,16 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
         .create_organization(&owner, input("Organization B"))
         .await
         .unwrap();
+    let appearance = ovf_engine::organizations::AccountAppearance {
+        theme: "dark".into(), palette: "rose".into(), revision: 0,
+    };
+    assert_eq!(service.set_account_appearance(&owner, appearance.clone()).await.unwrap().revision, 1);
+    assert_eq!(service.set_account_appearance(&owner, appearance.clone()).await.unwrap().revision, 1);
+    assert_eq!(service.account_appearance(&owner).await.unwrap().unwrap().palette, "rose");
+    assert!(service.account_appearance(&applicant).await.unwrap().is_none());
+    let mut stale = appearance;
+    stale.theme = "light".into();
+    assert!(matches!(service.set_account_appearance(&owner, stale).await, Err(EngineError::Conflict(_))));
     let name = service.set_account_name(&owner, 0, "  Mây   Trần ").await.unwrap();
     assert_eq!(name.display_name, "Mây Trần");
     assert!(service.account_name(&applicant).await.unwrap().is_none());
@@ -464,6 +474,7 @@ async fn postgres_organization_memberships_sessions_and_rls() {
         "identity_membership",
         "identity_avatar",
         "account_name",
+        "account_appearance",
         "organization_invitation",
         "organization_session",
         "organization_creation",

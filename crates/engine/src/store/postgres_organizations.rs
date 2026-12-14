@@ -135,6 +135,11 @@ async fn read_avatar(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<Id
         .bind(key).fetch_optional(&mut **tx).await?.unwrap_or_default())
 }
 
+async fn read_appearance(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<Option<AccountAppearance>> {
+    Ok(sqlx::query_as("SELECT revision,theme,palette FROM ovf.account_appearance WHERE identity_key=$1")
+        .bind(key).fetch_optional(&mut **tx).await?)
+}
+
 async fn read_name(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<Option<AccountName>> {
     Ok(sqlx::query_as("SELECT revision,display_name FROM ovf.account_name WHERE identity_key=$1")
         .bind(key).fetch_optional(&mut **tx).await?)
@@ -142,6 +147,27 @@ async fn read_name(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<Opti
 
 #[async_trait]
 impl OrganizationStore for PgDocumentStore {
+    async fn account_appearance(&self, key: &str) -> Result<Option<AccountAppearance>> {
+        let mut tx = self.pool.begin().await?;
+        identity_context(&mut tx, key).await?;
+        let value = read_appearance(&mut tx, key).await?;
+        tx.commit().await?;
+        Ok(value)
+    }
+
+    async fn set_account_appearance(&self, key: &str, value: AccountAppearance) -> Result<AccountAppearance> {
+        let mut tx = self.pool.begin().await?;
+        identity_context(&mut tx, key).await?;
+        lock_identity(&mut tx, key).await?;
+        let next = value.change(read_appearance(&mut tx, key).await?)?;
+        sqlx::query("INSERT INTO ovf.account_appearance(identity_key,revision,theme,palette) VALUES($1,$2,$3,$4)
+                     ON CONFLICT(identity_key) DO UPDATE SET revision=excluded.revision,theme=excluded.theme,palette=excluded.palette
+                     WHERE ovf.account_appearance.revision < excluded.revision")
+            .bind(key).bind(next.revision).bind(&next.theme).bind(&next.palette).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(next)
+    }
+
     async fn account_name(&self, key: &str) -> Result<Option<AccountName>> {
         let mut tx = self.pool.begin().await?;
         identity_context(&mut tx, key).await?;

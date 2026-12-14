@@ -28,6 +28,24 @@ fn valid_secret(token: &str, prefix: &str) -> bool {
         .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 impl DocumentService {
+    pub async fn account_appearance(&self, identity: &VerifiedIdentity) -> Result<Option<AccountAppearance>> {
+        identity.require_live()?;
+        self.store.account_appearance(identity.identity_key()).await
+    }
+
+    pub async fn set_account_appearance(
+        &self, identity: &VerifiedIdentity, value: AccountAppearance,
+    ) -> Result<AccountAppearance> {
+        identity.require_live()?;
+        if !matches!(value.theme.as_str(), "light" | "dark" | "enterprise")
+            || !matches!(value.palette.as_str(), "classic" | "rose" | "iris" | "sky" | "mint" | "amber" | "dusk")
+            || !(0..i64::MAX).contains(&value.revision)
+        {
+            return Err(EngineError::BadRequest("Giao diện không hợp lệ.".into()));
+        }
+        self.store.set_account_appearance(identity.identity_key(), value).await
+    }
+
     pub async fn account_name(&self, identity: &VerifiedIdentity) -> Result<Option<AccountName>> {
         identity.require_live()?;
         self.store.account_name(identity.identity_key()).await

@@ -35,6 +35,7 @@ struct MemoryState {
         BTreeMap<(String, Uuid), crate::organizations::OrganizationMembership>,
     organization_creations: BTreeMap<(String, String), crate::organizations::OrganizationCreation>,
     avatars: BTreeMap<String, crate::organizations::IdentityAvatar>,
+    account_appearances: BTreeMap<String, crate::organizations::AccountAppearance>,
     account_names: BTreeMap<String, crate::organizations::AccountName>,
     organization_invitations: BTreeMap<String, crate::organizations::OrganizationInvitation>,
     organization_sessions: BTreeMap<String, crate::organizations::OrganizationSession>,

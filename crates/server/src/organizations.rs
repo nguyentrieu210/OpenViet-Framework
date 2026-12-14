@@ -79,14 +79,35 @@ pub(crate) async fn me(
     let (organizations, fallback) = runtime.service.identity_overview(&verified).await?;
     let avatar = runtime.service.identity_avatar(&verified).await?;
     let name = runtime.service.account_name(&verified).await?;
+    let appearance = runtime.service.account_appearance(&verified).await?;
     let display = name.as_ref().map(|n| n.display_name.as_str()).or(fallback.as_deref());
     Ok(private_json(
         json!({"issuer":verified.issuer(),"subject":verified.subject(),"email":verified.email(),"email_verified":verified.email_verified(),
-        "avatar":avatar_json(avatar),
+        "avatar":avatar_json(avatar),"appearance":appearance,
         "account_name":name,"display_name":display,"expires_at":verified.expires_at(),"organizations":organizations}),
         StatusCode::OK,
     ))
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AppearanceInput {
+    revision: i64,
+    theme: String,
+    palette: String,
+}
+
+pub(crate) async fn save_appearance(
+    State(state): State<AppState>, headers: HeaderMap, Json(input): Json<AppearanceInput>,
+) -> Result<Response, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let owner = identity(runtime, &headers).await?;
+    let value = ovf_engine::organizations::AccountAppearance {
+        theme: input.theme, palette: input.palette, revision: input.revision,
+    };
+    let saved = runtime.service.set_account_appearance(&owner, value).await?;
+    Ok(private_json(json!(saved), StatusCode::OK))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NameInput {
