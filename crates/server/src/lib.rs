@@ -190,7 +190,35 @@ pub async fn verify_bearer_header(
         .map_err(ApiError::from)
 }
 
-pub(crate) async fn authenticate(
+type ScopeResult = Result<Principal, ApiError>;
+type DocumentScope = Arc<dyn Fn(Principal) -> std::pin::Pin<Box<dyn std::future::Future<Output = ScopeResult> + Send>> + Send + Sync>;
+tokio::task_local! {
+    static DOCUMENT_SCOPE: DocumentScope;
+}
+
+/// An embedded product can narrow access after normal issuer, session and membership
+/// checks. Scope lives only for this request and cannot be supplied in a bearer claim.
+pub async fn with_document_scope<F, R, T>(resolve: F, request: T) -> T::Output
+where
+    F: Fn(Principal) -> R + Send + Sync + 'static,
+    R: std::future::Future<Output = ScopeResult> + Send + 'static,
+    T: std::future::Future,
+{
+    DOCUMENT_SCOPE.scope(Arc::new(move |actor| Box::pin(resolve(actor))), request).await
+}
+
+pub async fn authenticate(
+    runtime: &DocumentRuntime,
+    headers: &HeaderMap,
+) -> Result<Principal, ApiError> {
+    let actor = authenticate_member(runtime, headers).await?;
+    match DOCUMENT_SCOPE.try_with(Arc::clone) {
+        Ok(scope) => scope(actor).await,
+        Err(_) => Ok(actor),
+    }
+}
+
+async fn authenticate_member(
     runtime: &DocumentRuntime,
     headers: &HeaderMap,
 ) -> Result<Principal, ApiError> {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import {useCompanyDirectory} from '../accounting/Companies';
 import { useWorkbench } from '@openviet-framework/workbench';
 import { Alert, Button } from '@arco-design/web-react';
 import './survey-costs.css';
@@ -140,9 +141,7 @@ function Claims({token,projectId,company,changed}:{token:string;projectId:string
   </section>;
 }
 
-function Costs({ token }: {token:string}) {
-  const [company,setCompany]=useState('OVF-VN');
-  const [draft,setDraft]=useState(company);
+function Costs({ token, company }: {token:string;company:string}) {
   const [revision,refresh]=useState(0);
   const [catalog,setCatalog]=useState<Catalog|null>(null);
   const projects=catalog?.projects;
@@ -180,10 +179,8 @@ function Costs({ token }: {token:string}) {
   return <section className="sc-body">
     <form className="sc-controls" onSubmit={e=>{
       e.preventDefault();
-      if(!draft.trim())return;
-      setCatalog(null);setReport(null);setCompany(draft.trim());refresh(n=>n+1);
+      setCatalog(null);setReport(null);refresh(n=>n+1);
     }}>
-      <label>Mã công ty<input required value={draft} maxLength={64} onChange={e=>setDraft(e.currentTarget.value)}/></label>
       <Button htmlType="submit" type="primary">Xem báo cáo</Button>
       {!!projects?.length && <label>Dự án khảo sát<select value={id} onChange={e=>select(e.currentTarget.value)}>
         {projects.map(p=><option key={p.project_id} value={p.project_id}>{p.label}</option>)}
@@ -211,12 +208,13 @@ function Costs({ token }: {token:string}) {
 }
 
 export function SurveyCostsPanel(){
+  const company=useCompanyDirectory()?.current.code;
   const {authToken,principal,openSessionDialog}=useWorkbench();
   return <div className="panel survey-costs">
     <header><h1 className="panel-h1">Bản đồ chi phí khảo sát</h1>
       <p className="panel-subtitle">Chọn tâm dự án để đối chiếu chi phí đã ghi sổ. Tọa độ là điểm đại diện được duyệt.</p>
     </header>
-    {principal&&authToken?<Costs key={principal.tenant_id+'/'+principal.user_id} token={authToken}/>:
+    {principal&&authToken&&company?<Costs company={company} key={principal.tenant_id+'/'+principal.user_id} token={authToken}/>:
       <Button onClick={openSessionDialog}>Đăng nhập để xem báo cáo</Button>}
   </div>;
 }

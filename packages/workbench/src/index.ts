@@ -4,7 +4,7 @@ export { AppTile, DirectoryTools } from './components/AppDirectory';
 export { ApplicationShell } from './ApplicationShell';
 export { IdentityProvider, useIdentity, type IdentityContextValue } from './identity/IdentityContext';
 export {
-  apiUrl,
+  apiUrl, bindDocumentCompany,
   getApiBaseUrl,
   installApiBaseUrlInterceptor,
   setApiBaseUrl,

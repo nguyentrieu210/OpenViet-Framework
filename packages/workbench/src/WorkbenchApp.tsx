@@ -95,6 +95,8 @@ export interface WorkbenchAppProps {
   /** Domain UI provided by a standalone product, or by app id in a managed shell. */
   workspaces?: readonly BusinessWorkspace[];
   productHome?: React.FunctionComponent;
+  productBoundary?: React.ComponentType<React.PropsWithChildren<{onScope:(key:string)=>void}>>;
+  productTools?: React.FunctionComponent;
   productRoute?: { id?: string; navigate: (id?: string) => void };
   applicationWorkspaces?: Readonly<Record<string, readonly BusinessWorkspace[]>>;
   /** Supplied by ApplicationShell after server-side identity verification. */
@@ -147,6 +149,8 @@ export function WorkbenchApp({
   extensions = NO_EXTENSIONS,
   workspaces: productWorkspaces = NO_WORKSPACES,
   productHome,
+  productBoundary: ProductBoundary,
+  productTools: ProductTools,
   productRoute,
   applicationWorkspaces,
   organizationName,
@@ -212,6 +216,8 @@ export function WorkbenchApp({
   const principal = managedSession
     ? managedSession.principal
     : standalonePrincipal;
+  const [storageKey,setStorageKey]=useState('');
+  const scopeReady=!ProductBoundary || !!storageKey;
   const [permissions, setPermissions] = useState<DocTypePermissionRule[]>([]);
   const [authError, setAuthError] = useState("");
   const layoutUserId = principal
@@ -225,7 +231,8 @@ export function WorkbenchApp({
 
   const [activePanelId, setActivePanelId] = useState<string | null>("overview");
   const namespace = scope || '';
-  const catalog = tenantApps?.owner === currentApiBase + '/' + layoutUserId ? tenantApps.apps : baseApps;
+  const catalogOwner = currentApiBase + '/' + layoutUserId + (storageKey ? '/'+storageKey : '');
+  const catalog = tenantApps?.owner === catalogOwner ? tenantApps.apps : baseApps;
   const workspaces = !isManaged ? productWorkspaces : scope && catalog.some(app => app.id === scope)
     ? applicationWorkspaces?.[scope] ?? NO_WORKSPACES : NO_WORKSPACES;
   const business = selections[namespace];
@@ -319,7 +326,16 @@ export function WorkbenchApp({
     setAuthError("");
   }, [applyToken]);
 
+  const metadataVersion = useRef(0);
+  const changeStorage = useCallback((key:string)=>{
+    metadataVersion.current++;
+    setPermissions([]);
+    setCustomDoctypes([]);
+    setLastRealtimeEvent(null);
+    setStorageKey(key);
+  },[]);
   const refreshPermissions = useCallback(async () => {
+    const owner = metadataVersion.current;
     if (!health?.documents_enabled || !authToken) {
       setPermissions([]);
       return;
@@ -330,9 +346,9 @@ export function WorkbenchApp({
       });
       if (res.ok) {
         const list = (await res.json()) as DocTypePermissionRule[];
-        setPermissions(list);
+        if(owner === metadataVersion.current) setPermissions(list);
       } else {
-        setPermissions([]);
+        if(owner === metadataVersion.current) setPermissions([]);
       }
     } catch {
       // Non-fatal if permissions fail to refresh
@@ -340,6 +356,7 @@ export function WorkbenchApp({
   }, [health?.documents_enabled, authToken]);
 
   const refreshCustomDocTypes = useCallback(async () => {
+    const owner = metadataVersion.current;
     if (!health?.documents_enabled || !authToken) {
       setCustomDoctypes([]);
       return;
@@ -350,9 +367,9 @@ export function WorkbenchApp({
       });
       if (res.ok) {
         const list = (await res.json()) as RegisteredDocType[];
-        setCustomDoctypes(list);
+        if(owner === metadataVersion.current) setCustomDoctypes(list);
       } else {
-        setCustomDoctypes([]);
+        if(owner === metadataVersion.current) setCustomDoctypes([]);
       }
     } catch {
       // Non-fatal if custom doctypes fail to refresh
@@ -390,8 +407,10 @@ export function WorkbenchApp({
       .then((info) => {
         setPrincipal(info);
         setAuthError("");
-        void refreshCustomDocTypes();
-        void refreshPermissions();
+        if (!ProductBoundary) {
+          void refreshCustomDocTypes();
+          void refreshPermissions();
+        }
       })
       .catch((err) => {
         if (!controller.signal.aborted) {
@@ -406,12 +425,19 @@ export function WorkbenchApp({
     health?.documents_enabled,
     authToken,
     isManaged,
+    ProductBoundary,
     refreshCustomDocTypes,
     refreshPermissions,
   ]);
 
   useEffect(() => {
-    if (!active || !health?.documents_enabled || !authToken || !principal) {
+    if (!ProductBoundary || !storageKey) return;
+    void refreshCustomDocTypes();
+    void refreshPermissions();
+  },[ProductBoundary, storageKey, refreshCustomDocTypes, refreshPermissions]);
+
+  useEffect(() => {
+    if (!scopeReady || !active || !health?.documents_enabled || !authToken || !principal) {
       setRealtimeConnected(false);
       return;
     }
@@ -477,7 +503,7 @@ export function WorkbenchApp({
       window.clearTimeout(timer);
       setRealtimeConnected(false);
     };
-  }, [active, health?.documents_enabled, authToken, principal]);
+  }, [active, health?.documents_enabled, authToken, principal, scopeReady, storageKey]);
 
   const openPanel = useCallback(
     (id: string, title: string, component: string) => {
@@ -574,8 +600,7 @@ export function WorkbenchApp({
     return () => controller.abort();
   }, [applyToken, currentApiBase, isManaged]);
 
-  const catalogOwner = `${currentApiBase}/${layoutUserId}`;
-  const canLoadTenantApps = Boolean(authToken && principal && health?.documents_enabled);
+  const canLoadTenantApps = Boolean(scopeReady && authToken && principal && health?.documents_enabled);
   useEffect(() => {
     if (!canLoadTenantApps) {
       setTenantApps(null);
@@ -1162,10 +1187,9 @@ export function WorkbenchApp({
     ],
   );
 
-  return (
-    <WorkbenchContext.Provider value={contextValue}>
-      <HomeProvider storefront={storefront} changePage={onChangePage} chooseLayout={chooseLayout} enabled={home} active={active} dock={dockReady}>
+  const content = (
       <WorkbenchFrame
+        toolbar={ProductTools && principal ? <ProductTools/> : undefined}
         showNotifications={showNotifications}
         assistantRail={sharedAssistant ? assistantRail : undefined}
         frame={frame} active={active} home={home} mode={mode} storePaused={storePaused} frameworkPage={frameworkPage}
@@ -1187,7 +1211,7 @@ export function WorkbenchApp({
           {realtimeConnected ? "Đồng bộ trực tiếp" : principal ? "Đã đăng nhập" : "Chưa đăng nhập"}
         </>}
         aiScope={currentApiBase + '/' + layoutUserId}
-        dock={{ businessDocuments, user: layoutUserId, surface, components: panelComponents, onFocus: focusDock }}
+        dock={{ businessDocuments, user: layoutUserId + (storageKey ? "/"+storageKey : ""), surface, components: panelComponents, onFocus: focusDock }}
       >
         {!isManaged && (
           <SessionDialog
@@ -1227,6 +1251,12 @@ export function WorkbenchApp({
           />
         )}
       </WorkbenchFrame>
+  );
+  return (
+    <WorkbenchContext.Provider value={contextValue}>
+      <HomeProvider storefront={storefront} changePage={onChangePage} chooseLayout={chooseLayout} enabled={home} active={active} dock={dockReady}>
+        {ProductBoundary && principal && authToken ?
+          <ProductBoundary key={layoutUserId} onScope={changeStorage}>{content}</ProductBoundary> : content}
       </HomeProvider>
     </WorkbenchContext.Provider>
   );

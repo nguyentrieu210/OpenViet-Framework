@@ -1520,7 +1520,7 @@ function DocumentContent(props:ContentProps) {
     </div>
   </header>;
   return (
-    <div ref={root} data-detail={detailFor || undefined} data-compact-app={compactApp || undefined} className="panel document-panel" data-section={activeTab} aria-labelledby={headingId}>
+    <div ref={root} data-unsaved={dirty||undefined} data-detail={detailFor || undefined} data-compact-app={compactApp || undefined} className="panel document-panel" data-section={activeTab} aria-labelledby={headingId}>
       <div className={studioMode?"panel-header":"visually-hidden"}>
         <div>
           <div className="panel-title-row">

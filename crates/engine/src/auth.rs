@@ -106,6 +106,26 @@ impl Principal {
         self.tenant_id
     }
 
+    /// Apply a trusted product storage partition after authenticating the organization.
+    /// Preserve user restrictions. Never carry document shares into another partition.
+    pub fn in_document_space(mut self, storage: Uuid, ceiling: Option<Role>) -> Result<Self> {
+        if !self.can_access_workbench() {
+            return Err(EngineError::Denied);
+        }
+        if storage != self.tenant_id {
+            self.shared_read_document_ids.clear();
+            self.tenant_id = storage;
+        }
+        if let Some(role) = ceiling {
+            self.roles.retain(|r| *r == Role::Viewer || *r == role);
+            // Keep directory roles for payroll gates, field masks and operation rules.
+            if self.roles.is_empty() {
+                self.roles.insert(Role::Viewer);
+            }
+        }
+        Ok(self)
+    }
+
     pub fn user_id(&self) -> &str {
         &self.user_id
     }
@@ -806,6 +826,23 @@ mod tests {
     use serde_json::json;
 
     const TEST_SECRET: &[u8] = b"0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn document_partition_limits_roles_and_drops_external_shares() {
+        let tenant = Uuid::new_v4();
+        let child = Uuid::new_v4();
+        let actor = Principal::from_verified(tenant, "alice".into(), [Role::Editor, Role::Approver])
+            .unwrap()
+            .with_record_security(vec![], BTreeSet::from([Uuid::new_v4()]));
+        let editor = actor.clone().in_document_space(child, Some(Role::Editor)).unwrap();
+        assert_eq!(editor.tenant_id(), child);
+        assert_eq!(editor.capability_role_names(), ["editor"]);
+        assert!(editor.shared_read_document_ids().is_empty());
+        let reader = editor.in_document_space(child, Some(Role::Approver)).unwrap();
+        assert_eq!(reader.capability_role_names(), ["viewer"]);
+        assert_eq!(actor.tenant_id(), tenant);
+        assert_eq!(actor.shared_read_document_ids().len(), 1);
+    }
 
     #[tokio::test]
     async fn issue_and_verify_valid_hs256_jwt() {

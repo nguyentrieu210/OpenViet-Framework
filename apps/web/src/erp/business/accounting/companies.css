@@ -1,3 +1,13 @@
+.erp-company-message,.erp-company-tabs,.erp-grants footer {display:flex;gap:8px;align-items:center}
+.erp-company-message {margin:auto}
+.erp-company-tabs {padding:12px 18px;border-bottom:1px solid var(--border-subtle)}
+.erp-grants {display:grid;padding:18px 22px;gap:12px}
+.erp-grants label {display:grid;gap:6px;font-weight:600}
+.erp-grants .control {width:100%;font-weight:400}
+.erp-grants .erp-grant {grid-template-columns:1fr 210px;align-items:center;border-top:1px solid var(--border-subtle);padding-top:10px}
+.erp-grant span {overflow-wrap:anywhere}
+.erp-grants small {color:var(--text-muted)}
+.erp-grants footer {justify-content:flex-end}
 .erp-company.control {width:auto;min-width:125px;max-width:245px}
 .erp-companies {display:grid;grid-template-columns:minmax(175px,2fr) 3fr;min-height:290px}
 .erp-tree {display:flex;flex-direction:column;gap:4px;border-right:1px solid var(--border-subtle);padding:14px;max-height:50vh;overflow:auto}

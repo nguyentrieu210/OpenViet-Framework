@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiUrl, WorkbenchApp, useWorkspaceParent } from '@openviet-framework/workbench';
 import { appUrl, currentApp, ERP_WORKSPACES } from './business/catalog';
+import { CompanyBoundary, CompanyTools } from './business/accounting/Companies';
 import { AppDirectory } from './business/AppDirectory';
 
 export default function ErpApp() {
@@ -50,6 +51,8 @@ export default function ErpApp() {
       overviewTitle="Quản trị doanh nghiệp"
       workspaces={enabled}
       productHome={AppDirectory}
+      productBoundary={CompanyBoundary}
+      productTools={route.id==='accounting'?undefined:CompanyTools}
       productRoute={route}
     />
   );

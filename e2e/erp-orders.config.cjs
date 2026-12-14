@@ -11,6 +11,6 @@ module.exports={testDir:'.',testMatch:'erp-order-cycle.local.mjs',outputDir:'../
  use:{baseURL:'http://127.0.0.1:5248',actionTimeout:6500,viewport:{width:1410,height:850}},
  webServer:[
  {command:'ovf-erp-server',cwd,url:'http://127.0.0.1:8248/api/health',stderr:'ignore',reuseExistingServer:false,env:{
-   OVF_ENV:'development',OVF_BIND_ADDR:'127.0.0.1:8248',OVF_DEV_MEMORY_STORE:'1',ERP_APPS:'inventory,purchasing,sales,accounting',OVF_RATE_LIMIT_PER_MIN:'1800'}},
+   OVF_ENV:'development',OVF_BIND_ADDR:'127.0.0.1:8248',OVF_DEV_MEMORY_STORE:'1',ERP_APPS:'inventory,purchasing,sales,accounting,people',OVF_RATE_LIMIT_PER_MIN:'1800'}},
  {command:'node scripts/serve-web-local.mjs "'+dist+'" 5248 http://127.0.0.1:8248',cwd,url:'http://127.0.0.1:5248',reuseExistingServer:false}
 ]};

@@ -1,7 +1,8 @@
-import {useState} from 'react';
+import {CompanyRights} from './CompanyRights';
+import {createContext,useContext,useLayoutEffect,useState} from 'react';
 import {Button} from '@arco-design/web-react';
 import {IconSettings} from '@arco-design/web-react/icon';
-import {DocumentDialog,principalHasRole,useWorkbench} from '@openviet-framework/workbench';
+import {bindDocumentCompany,DocumentDialog,principalHasRole,useWorkbench} from '@openviet-framework/workbench';
 import {useAccountingReport} from './useAccountingReports';
 import './companies.css';
 
@@ -25,7 +26,7 @@ function tree(rows:Company[]){
   return result;
 }
 
-export function useCompanies(token:string){
+function useCompanies(token:string){
   const [revision,refresh]=useState(0);
   const {principal}=useWorkbench();
   const key='ovf:ledger:'+JSON.stringify([principal?.tenant_id,principal?.user_id]);
@@ -37,10 +38,40 @@ export function useCompanies(token:string){
   const result=useAccountingReport<Company[]>(token?url:null,token,revision);
   const rows=tree(result?.data??[]);
   const current=rows.find(c=>c.code===chosen)??rows.find(c=>c.code==='OVF-VN')??rows[0];
-  return {current,rows,select,failed:!!result&&!rows.length,reload:()=>refresh(i=>i+1)};
+  return {current,rows,select,empty:result?.data?.length===0,failed:!!result&&!rows.length,reload:()=>refresh(i=>i+1)};
 }
 
 type Directory=ReturnType<typeof useCompanies>;
+const DirectoryContext=createContext<Directory|null>(null);
+export const useCompanyDirectory=()=>useContext(DirectoryContext);
+
+export function CompanyBoundary({children,onScope}:React.PropsWithChildren<{onScope:(key:string)=>void}>){
+  const {authToken}=useWorkbench();
+  const directory=useCompanies(authToken);
+  const code=directory.current?.code;
+  const [bound,setBound]=useState('');
+  useLayoutEffect(()=>{
+    if(!code)return;
+    const release=bindDocumentCompany(authToken,code);
+    setBound(code);
+    onScope(code);
+    return ()=>{release();onScope('');};
+  },[authToken,code,onScope]);
+  if(directory.failed)return <main className="erp-company-message" role="alert">
+    {directory.empty?'Bạn chưa được cấp quyền vào công ty nào. Liên hệ quản trị viên tổ chức.':'Không tải được danh sách công ty.'}
+    <Button onClick={directory.reload}>Thử lại</Button>
+  </main>;
+  if(!code || code!==bound)return <main role="status">Đang mở công ty…</main>;
+  return <DirectoryContext.Provider key={code} value={directory}>{children}</DirectoryContext.Provider>;
+}
+
+export function CompanyTools(){
+  const directory=useCompanyDirectory();
+  if(!directory)return null;
+  return <><strong>{directory.rows.length===1 ? directory.current.name : 'Công ty'}</strong>
+    <Companies directory={directory} busy={false} canLeave={()=>!document.querySelector('.document-panel[data-unsaved=true], .doc-create-form')||window.confirm('Thay đổi chưa lưu sẽ bị mất. Tiếp tục?')}/></>;
+}
+
 export function Companies({directory,busy,canLeave}:{directory:Directory;busy:boolean;canLeave:()=>boolean}){
   const {principal}=useWorkbench();
   const {rows,current,select}=directory;
@@ -60,6 +91,7 @@ export function Companies({directory,busy,canLeave}:{directory:Directory;busy:bo
 function Editor({directory,close}:{directory:Directory;close:()=>void}){
   const {authToken}=useWorkbench();
   const {current,rows}=directory;
+  const [rights,setRights]=useState(false);
   const [editing,edit]=useState<Company|undefined>(current);
   const [code,setCode]=useState(current.code);
   const [name,setName]=useState(current.name);
@@ -84,7 +116,11 @@ function Editor({directory,close}:{directory:Directory;close:()=>void}){
     }catch(e){notify(String(e));save(false);}
   }
   return <DocumentDialog title="Quản lý công ty" busy={saving} close={close}>
-    <div className="erp-companies">
+    <div className="erp-company-tabs">
+      <Button size="small" disabled={saving} type={!rights?'primary':'secondary'} onClick={()=>setRights(false)}>Cơ cấu</Button>
+      <Button size="small" disabled={saving} type={rights?'primary':'secondary'} onClick={()=>setRights(true)}>Phân quyền</Button>
+    </div>
+    {rights?<CompanyRights rows={rows} busy={saving} setBusy={save} close={close}/>:<div className="erp-companies">
       <div className="erp-tree">
         <Button size="small" disabled={saving} onClick={()=>pick()}>+ Thêm công ty</Button>
         {rows.map(row=><button key={row.code} type="button" disabled={saving} aria-current={row.code===editing?.code}
@@ -98,10 +134,10 @@ function Editor({directory,close}:{directory:Directory;close:()=>void}){
           <option value="">Không có</option>
           {rows.filter(c=>!excluded.has(c.code)).map(c=><option key={c.code} value={c.code}>{c.name}{c.name===c.code?'':' · '+c.code}</option>)}
         </select></label>
-        <small>Quan hệ mẹ–con xác định phạm vi báo cáo hợp nhất theo cơ cấu hiện tại. Mỗi công ty có sổ riêng.</small>
+        <small>Quan hệ mẹ–con xác định phạm vi báo cáo hợp nhất theo cơ cấu hiện tại. Khi có nhiều công ty, hãy cấp quyền riêng cho từng thành viên.</small>
         {error&&<span role="alert">{error}</span>}
         <Button htmlType="submit" type="primary" loading={saving}>Lưu công ty</Button>
       </form>
-    </div>
+    </div>}
   </DocumentDialog>;
 }

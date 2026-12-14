@@ -2,6 +2,13 @@ const API_BASE_KEY = 'ovf:api_base_url';
 
 let overrideBaseUrl: string | null = null;
 let interceptorInstalled = false;
+let documentScope: {token:string;code:string} | undefined;
+
+export function bindDocumentCompany(token:string,code:string) {
+  const binding={token,code};
+  documentScope=binding;
+  return ()=>{ if(documentScope===binding) documentScope=undefined; };
+}
 
 function normalizeBaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -66,6 +73,14 @@ export function installApiBaseUrlInterceptor(initialBaseUrl?: string): void {
   const originalFetch = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const isApi = typeof input === 'string' && input.startsWith('/api/');
+    if (documentScope && typeof input === 'string' &&
+        (isApi || (getApiBaseUrl() && input.startsWith(apiUrl('/api/'))))) {
+      const headers = new Headers(init?.headers);
+      if (headers.get('Authorization') === 'Bearer '+documentScope.token) {
+        headers.set('X-OVF-Company', documentScope.code);
+        init={...init, headers};
+      }
+    }
     return originalFetch(isApi ? apiUrl(input as string) : input, init).then((response) => {
       if (isApi && response.status === 401) {
         const authorization = new Headers(init?.headers).get('Authorization');
