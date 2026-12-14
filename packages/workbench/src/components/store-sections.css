@@ -3,13 +3,13 @@
 .ovf-section-search .ovf-store-search { flex: 1; }
 .ovf-section {
   --paper: #fff; --soft: #f7f8fa; --edge: #00000017; --ink: #202124; --muted: #5d636c;
-  --accent: #0067c0; --highlight: #e6f1fc; --field: #fff;
+  --accent: var(--ov-accent,#0067c0); --highlight: var(--ov-selection,#e6f1fc); --field: #fff;
   height: 100%; overflow: auto; scrollbar-width: thin; outline: none; container: store-page / inline-size;
   background: var(--soft); color: var(--ink); overscroll-behavior: contain;
 }
 [data-theme=dark] .ovf-section {
   --paper: #262629; --soft: #1c1c1f; --edge: #ffffff1c; --ink: #fafafa; --muted: #c3c5ca;
-  --accent: #8ecfff; --highlight: #243e5b; --field: #323235;
+  --accent: var(--ov-accent,#8ecfff); --highlight: var(--ov-selection,#243e5b); --field: #323235;
 }
 .ovf-section > .ovf-entry {
   --entry-ink: var(--ink); --entry-muted: var(--muted); --entry-page: var(--soft);

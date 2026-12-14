@@ -72,7 +72,7 @@
 }
 .ovf-preview[data-app=framework] .ovf-preview-body > :not(:first-child) { opacity: 0; }
 .ovf-store .ovf-promo h2 { max-width: 58%; text-wrap: balance; }
-.ovf-store .ovf-promo[data-product=openviet_gis] button { background: #007c51; }
+
 @keyframes ovf-preview-tab {
   0%, 31% { opacity: 1; }
   33.33%, 98% { opacity: 0; }

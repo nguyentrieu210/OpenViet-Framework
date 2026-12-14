@@ -163,10 +163,10 @@ img.ovf-account-photo { display:block; width:100%; height:100%; border-radius:50
 }
 .photo-trigger .photo-camera {
   position:absolute; right:-4px; bottom:-3px; display:grid; place-items:center; width:26px; height:26px;
-  border-radius:50%; border:2px solid var(--wash); background:#0067c0; color:white;
+  border-radius:50%; border:2px solid var(--wash); background:var(--ov-action); color:white;
   font-size:14px; box-shadow:0 2px 5px #102f5726; transition:transform .16s ease;
 }
-.photo-trigger:hover .photo-camera { background:#00569e; transform:scale(1.1); }
+.photo-trigger:hover .photo-camera { background:var(--ov-action-hover); transform:scale(1.1); }
 .ovf-account .photo-editor {
   display:flex; align-items:center; gap:22px; padding:18px; border-radius:14px; background:var(--wash); margin-top:12px;
 }

@@ -1,7 +1,8 @@
 import { principalHasRole } from "../roles";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Alert, Button } from "@arco-design/web-react";
+import {IconClose, IconDownload, IconPrinter} from '@arco-design/web-react/icon';
 import { useWorkbench } from "../WorkbenchContext";
 import { displayValue, responseJson, downloadBlob } from "../dataQuery";
 import type {
@@ -38,6 +39,14 @@ export function DocumentPrintPreview({
 }) {
   const { metadata, authToken, principal } = useWorkbench();
   const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const stage = useRef<HTMLDivElement>(null);
+  const [space, setSpace] = useState(0);
+  useLayoutEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setSpace(entry.contentRect.width));
+    observer.observe(stage.current!);
+    return () => observer.disconnect();
+  }, []);
   const [selected, setSelected] = useState(fields.map((f) => f.name));
   const [size, setSize] = useState("A4");
   const [landscape, setLandscape] = useState(false);
@@ -191,29 +200,36 @@ export function DocumentPrintPreview({
   }
   const printable = fields.filter(field => source && Object.hasOwn(source.data, field.name));
   const visible = printable.filter(field => selected.includes(field.name));
+  const [short,long] = size==='A5' ? [148,210] : size==='Letter' ? [215.9,279.4] : [210,297];
+  const width = landscape ? long : short;
+  const height = landscape ? short : long;
+  const scale = space ? Math.min(1,space/(width*96/25.4)) : 1;
   return createPortal(
     <div className="ovf-print-host">
       <dialog
         ref={dialog}
         className="wb-print-dialog"
+        aria-labelledby={titleId}
+        style={{'--paper-width':width+'mm','--paper-height':height+'mm','--paper-zoom':scale} as React.CSSProperties}
         onCancel={(e) => {
           e.preventDefault();
           onClose();
         }}
         onClose={onClose}
       >
-        <div className="wb-print-controls no-print">
-          <div className="panel-title-row">
-            <h2>Xem trước bản in</h2>
-            <Button onClick={onClose}>Đóng</Button>
-          </div>
-          <p>
-            {source && <>In dữ liệu của bản đã lưu · v{source.version}. </>}Trong hộp thoại in có
-            thể chọn lưu thành PDF.
-          </p>
-          {error && <Alert type="error" content={error} />}{" "}
+        <header className="wb-print-bar no-print">
+          <h2 id={titleId}>Xem trước bản in</h2>
+          <Button disabled={busy || !visible.length} onClick={()=>void downloadServerPdf()}
+            aria-label="Tải PDF từ máy chủ" icon={<IconDownload/>}>Tải PDF</Button>
+          <Button type="primary" disabled={busy || !visible.length} onClick={()=>void printBrowser()}
+            aria-label="In / Lưu PDF" icon={<IconPrinter/>}>In</Button>
+          <button type="button" aria-label="Đóng" onClick={onClose}><IconClose/></button>
+        </header>
+        <aside className="wb-print-controls no-print" aria-label="Thiết lập bản in">
+          {source && <small>Bản đã lưu · Phiên bản {source.version}</small>}
+          {error && <Alert type="error" content={error} />}
           {notice && <Alert type="success" content={notice} />}
-          <div className="form-grid">
+          <div className="wb-print-settings">
             <label>
               Mẫu in
               <select
@@ -250,14 +266,13 @@ export function DocumentPrintPreview({
                 <option>Letter</option>
               </select>
             </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={landscape}
-                onChange={(e) => setLandscape(e.target.checked)}
-              />
-              Giấy ngang
-            </label>
+            <div className="wb-paper-direction" role="group" aria-label="Hướng giấy">
+              <button type="button" aria-pressed={!landscape} onClick={()=>setLandscape(false)}>Dọc</button>
+              <button type="button" aria-pressed={landscape} onClick={()=>setLandscape(true)}>Ngang</button>
+            </div>
+          </div>
+          <details>
+            <summary>Đầu và chân trang</summary>
             <label>
               Đầu trang
               <textarea
@@ -278,7 +293,7 @@ export function DocumentPrintPreview({
                 onChange={(e) => setFooter(e.target.value)}
               />
             </label>
-          </div>
+          </details>
           <details>
             <summary>Trường hiển thị ({visible.length})</summary>
             <div className="wb-role-picker">
@@ -301,7 +316,8 @@ export function DocumentPrintPreview({
             </div>
           </details>
           {admin && (
-            <div className="panel-actions">
+            <details>
+              <summary>Lưu mẫu in</summary>
               <input
                 className="control"
                 aria-label="Mã mẫu in"
@@ -312,33 +328,27 @@ export function DocumentPrintPreview({
               <Button
                 size="small"
                 loading={busy}
-                disabled={!saveKey.trim() || !selected.length}
+                disabled={!saveKey.trim() || !visible.length}
                 onClick={() => void saveTemplate()}
               >
                 Lưu / xuất bản mẫu in
               </Button>
-            </div>
+            </details>
           )}
-          <Button type="primary" loading={busy} disabled={!visible.length}
-            onClick={() => void downloadServerPdf()}>Tải PDF từ máy chủ</Button>
-          <Button
-            disabled={busy || !visible.length}
-            onClick={() => void printBrowser()}
-          >
-            In / Lưu PDF
-          </Button>
-        </div>
+        </aside>
         <style>
           {"@page { size: " +
             size +
             (landscape ? " landscape" : " portrait") +
             "; margin: 12mm; }"}
         </style>
+        <div className="wb-print-stage" ref={stage}>
+        {!source && !error && <p role="status">Đang tải bản in…</p>}
         {source && <article className="wb-print-page">
           <header className="wb-print-letterhead">{heading}</header>
           <h1>{title}</h1>
           <div className="wb-print-meta">
-            {source.doc_no ?? ""} ·{" "}
+            {source.doc_no && source.doc_no + ' · '}
             {new Date(source.updated_at).toLocaleDateString("vi-VN")} ·{" "}
             {source.status === "submitted"
               ? "Đã duyệt"
@@ -400,6 +410,7 @@ export function DocumentPrintPreview({
             })}
           <footer className="wb-print-footer">{footer}</footer>
         </article>}
+        </div>
       </dialog>
     </div>,
     document.body,

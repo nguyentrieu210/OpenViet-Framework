@@ -1,7 +1,7 @@
 .tc-toggle,.tc-room button {position:relative}
 .tc-badge{display:inline-grid;place-items:center;min-width:17px;height:17px;padding:0 4px;border-radius:12px;background:#c72c53;color:white;font:600 10px/1 var(--ov-font)}
 .tc-toggle .tc-badge,.tc-bubble .tc-badge{position:absolute;top:-2px;right:-2px;box-shadow:0 0 0 2px var(--surface-card)}
-.tc-panel{display:flex;flex-direction:column;min-width:0;min-height:0;flex:0 0 clamp(320px,24vw,392px);background:var(--surface-card);border-left:1px solid var(--border-subtle);font:14px/1.45 var(--ov-font);color:var(--text-primary);--chat-blue:#1261d5}
+.tc-panel{display:flex;flex-direction:column;min-width:0;min-height:0;flex:0 0 clamp(320px,24vw,392px);background:var(--surface-card);border-left:1px solid var(--border-subtle);font:14px/1.45 var(--ov-font);color:var(--text-primary);--chat-blue:var(--ov-action)}
 .tc-panel button,.tc-bubble{display:inline-flex;align-items:center;justify-content:center;border:none;cursor:pointer;color:inherit;font:inherit;background:none;gap:8px;min-width:32px;min-height:32px;border-radius:9px;padding:6px}
 .tc-panel button svg{font-size:17px;flex-shrink:0}
 .tc-panel button:disabled{cursor:default}
@@ -36,8 +36,8 @@
 .tc-compose:focus-within,.tc-panel>input:focus{border-color:var(--brand-accent);box-shadow:0 0 0 2px var(--surface-selected);outline:none}
 .tc-compose textarea{flex:1;min-width:0;field-sizing:content;min-height:34px;max-height:138px;resize:none;padding:6px;border:none;outline:none;background:none;color:inherit;font:inherit}
 .tc-panel>input{margin-bottom:6px;padding:9px 12px;border-radius:10px}
-.tc-panel .tc-action,.tc-bubble{background:#1261d5;color:white}
-.tc-panel .tc-action:enabled:hover,.tc-bubble:hover{background:#0a4fbc}
+.tc-panel .tc-action,.tc-bubble{background:var(--ov-action);color:white}
+.tc-panel .tc-action:enabled:hover,.tc-bubble:hover{background:var(--ov-action-hover)}
 .tc-panel .tc-action:disabled{opacity:.45}
 .tc-compose .tc-action{border-radius:50%;width:34px;height:34px}
 .tc-panel .tc-create{margin:14px;padding:10px}

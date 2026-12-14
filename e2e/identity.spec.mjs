@@ -1349,6 +1349,45 @@ test("AI artifacts require confirmation, export only selected cells and revoke d
   expect(await page.evaluate(async blob => fetch(blob).then(() => true, () => false), url)).toBe(false);
 });
 
+test("store install prompt keeps appearance open and only consumes a browser prompt once",async({page})=>{
+  await installIdentityFixture(page,{firstVisit:true});
+  await page.goto("/");
+  const dialog=page.getByRole('dialog',{name:'Chọn giao diện'});
+  const download=dialog.getByRole('button',{name:'Tải xuống'});
+  await expect(download).toBeVisible();
+  await page.evaluate(()=>{
+    window.installCalls=0;
+    const event=new Event('beforeinstallprompt',{cancelable:true});
+    Object.assign(event,{prompt:async()=>{window.installCalls++},userChoice:Promise.resolve({outcome:'dismissed'})});
+    window.dispatchEvent(event);
+  });
+  await download.click();
+  await expect(dialog).toBeVisible();
+  expect(await page.evaluate(()=>window.installCalls)).toBe(1);
+  await download.click();
+  await expect(dialog.getByRole('status')).toContainText('Chrome');
+  expect(await page.evaluate(()=>window.installCalls)).toBe(1);
+  await page.evaluate(()=>window.dispatchEvent(new Event('appinstalled')));
+  await expect(download).toHaveCount(0);
+  await dialog.getByRole('button',{name:'Hồng phấn'}).click();
+  await expect(page.locator('html')).toHaveAttribute('data-ovf-palette','rose');
+  const actionColor=await page.locator('.ovf-promo > button').first().evaluate(el=>getComputedStyle(el).backgroundColor);
+  await expect(page.locator('.ovf-collection-copy button').first()).toHaveCSS('background-color',actionColor);
+  await expect(page.locator('.eco-action').first()).toHaveCSS('color',actionColor);
+  await dialog.getByRole('button',{name:'Tối',exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.ovf-public-store')).toHaveAttribute('data-theme','dark');
+  await expect(page.locator('html')).toHaveAttribute('data-ovf-palette','rose');
+  await page.getByRole('button',{name:'Màu chủ đề',exact:true}).click();
+  await expect(dialog.getByRole('button',{name:'Hồng phấn'})).toHaveAttribute('aria-pressed','true');
+  await dialog.getByRole('button',{name:'Mặc định'}).click();
+  await expect(page.locator('html')).not.toHaveAttribute('data-ovf-palette');
+  await expect(page.locator('.ovf-promo > button').first()).not.toHaveCSS('background-color',actionColor);
+  await dialog.getByRole('button',{name:'Xong'}).click();
+  await expect(dialog).toHaveCount(0);
+});
+
 test("store appearance and account dialog preserve theme, search and focus", async ({page}) => {
   await installIdentityFixture(page, {firstVisit:true, googleProvider:"google-upstream-id"});
   await page.emulateMedia({ reducedMotion:"reduce", colorScheme:"light" });

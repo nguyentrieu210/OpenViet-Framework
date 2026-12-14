@@ -15,22 +15,39 @@ export function detailOf(dock: DockviewApi, source: string) {
   return dock.panels.find(p => p.params?.detailFor === source);
 }
 
+const detailWidth = (width: number) => Math.min(540, Math.max(320, Math.round(width * .39)));
+
 export function showDetail(dock: DockviewApi, source: DockviewPanelApi, doc: RegisteredDocType, row: DocumentRecord) {
   const id = ['record', doc.app, doc.name, row.id].join(':');
   const existing = dock.getPanel(id);
+  const prior = detailOf(dock, source.id);
+  if (prior && prior !== existing && panelEvents.get(prior.api)?.writing) return true;
+  if (source.isMaximized()) source.exitMaximized();
+  const width = source.width || dock.width;
   if (existing) {
+    // A standalone record (including a restored one) may still share the list's
+    // group. Activating it there would hide the entire list. Move the live
+    // panel, keeping its draft, and link it to this source before activation.
+    if (existing.params?.detailFor !== source.id)
+      existing.api.updateParameters({...existing.params, detailFor: source.id});
+    if (prior && prior !== existing && prior.group !== source.group) {
+      existing.api.moveTo({group: prior.group, position: 'center'});
+    } else if (existing.group === source.group) {
+      existing.api.moveTo({group: source.group, position: 'right'});
+      existing.api.setSize({width: detailWidth(width)});
+    }
+    source.setActive();
     existing.api.setActive();
+    if (prior && prior !== existing) prior.api.close();
     return true;
   }
-  const prior = detailOf(dock, source.id);
-  if (!prior && source.width < 780) return false;
-  if (prior && panelEvents.get(prior.api)?.writing) return true;
+  if (!prior && dock.width > 0 && dock.width < 600) return false;
   dock.addPanel({
     id, title: doc.label, component: 'doctype',
     params: {app: doc.app, name: doc.name, recordId: row.id, detailFor: source.id},
     position: prior ? {referencePanel: prior.id, direction: 'within'} :
       {referencePanel: source.id, direction: 'right'},
-    initialWidth: prior ? undefined : Math.min(540, Math.max(360, Math.round(source.width * .39))),
+    initialWidth: prior ? undefined : detailWidth(width),
   });
   prior?.api.close();
   return true;

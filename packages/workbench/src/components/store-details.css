@@ -52,10 +52,10 @@
 .ovf-detail-copy strong { font-size: 13px; margin-bottom: 5px; }
 .ovf-detail-copy strong svg { color: #1266df; padding: 5px; font-size: 27px; background: #ffffffc2; border-radius: 5px; }
 .ovf-store-info .ovf-action, .ovf-store-info .ovf-install-web button {
-  min-width: 200px; min-height: clamp(42px,2.8cqw,52px); background: #005da8; color: white;
+  min-width: 200px; min-height: clamp(42px,2.8cqw,52px); background: var(--ov-action); color: white;
   box-shadow: 0 4px 16px #14457224; font-weight: 600; border-radius: 5px; text-align: left; padding: 10px 14px;
 }
-.ovf-store-info .ovf-action:hover, .ovf-store-info .ovf-install-web button:hover { background: #004e8f; }
+.ovf-store-info .ovf-action:hover, .ovf-store-info .ovf-install-web button:hover { background: var(--ov-action-hover); }
 .ovf-detail-actions { flex-wrap: wrap; gap: 12px; }
 .ovf-store-info .ovf-detail-actions .ovf-jump {
   display: inline-flex; align-items: center; gap: 7px; background: var(--card); color: var(--ink);

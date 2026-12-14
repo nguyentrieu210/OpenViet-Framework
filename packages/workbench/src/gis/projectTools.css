@@ -31,7 +31,7 @@
 .ovg-create small { color: var(--color-text-2, #547086); }
 .ovg-create p { color: #bd272c; margin: 0; }
 .ovg-create-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
-.ovg-create-actions button[type=submit] { background: #126ab7; color: white; border-color: transparent; }
+.ovg-create-actions button[type=submit] { background: var(--ov-action); color: white; border-color: transparent; }
 .ovg-create-field { display: grid; align-items: center; gap: 6px; grid-template-columns: minmax(0,1fr) 128px auto 32px; }
 .ovg-create-field label { display: flex; gap: 4px; align-items: center; font-size: 13px; }
 @media (max-width: 490px) {

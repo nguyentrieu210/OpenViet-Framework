@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Alert, Button, Spin } from "@arco-design/web-react";
 import type { AttachmentRecord } from "../types";
+import {IconAttachment,IconPlus,IconDownload,IconDelete,IconRefresh} from '@arco-design/web-react/icon';
 import { AttachmentPreview } from "./AttachmentPreview";
 
 interface AttachmentsSectionProps {
@@ -8,6 +9,7 @@ interface AttachmentsSectionProps {
   doctype: string;
   documentId: string;
   authToken: string;
+  compact?: boolean;
 }
 
 export function formatBytes(bytes: number): string {
@@ -21,6 +23,7 @@ export function AttachmentsSection({
   doctype,
   documentId,
   authToken,
+  compact,
 }: AttachmentsSectionProps) {
   const [items, setItems] = useState<AttachmentRecord[]>([]);
   const [preview, setPreview] = useState<AttachmentRecord | null>(null);
@@ -38,7 +41,7 @@ export function AttachmentsSection({
       );
       const body = await res.json();
       if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
-      setItems(body as AttachmentRecord[]);
+      setItems(Array.isArray(body) ? body : []);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -114,6 +117,29 @@ export function AttachmentsSection({
       setError(String(err));
     }
   };
+
+  const filePicker = React.useRef<HTMLInputElement>(null);
+  if (compact) return <section className="doc-files">
+    {preview && <AttachmentPreview key={preview.id} id={preview.id} token={authToken}
+      filename={preview.filename} onClose={()=>setPreview(null)}/>}
+    <div className="doc-flow-line">
+      <IconAttachment/><strong>Tệp đính kèm</strong>
+      {!!items.length && <small>{items.length}</small>}
+      <input hidden ref={filePicker} type="file" onChange={e=>void handleUpload(e)}/>
+      <button type="button" aria-label="Làm mới tệp" title="Làm mới tệp" disabled={loading} onClick={()=>void load()}><IconRefresh/></button>
+      <button type="button" aria-label="Đính kèm tệp" title="Đính kèm tệp (tối đa 5 MiB)" disabled={uploading}
+        onClick={()=>filePicker.current?.click()}><IconPlus/></button>
+    </div>
+    {uploading && <small role="status">Đang tải lên…</small>}
+    {error && <Alert type="error" content={error}/>}
+    {items.map(file=><div className="doc-flow-line" key={file.id}>
+      <button type="button" className="doc-file-link" title={file.filename} onClick={()=>setPreview(file)}>{file.filename}</button>
+      <small>{formatBytes(file.size_bytes)}</small>
+      <button type="button" title="Tải xuống" aria-label={'Tải xuống '+file.filename} onClick={()=>void handleDownload(file)}><IconDownload/></button>
+      <button type="button" title="Xóa tệp" aria-label={'Xóa '+file.filename}
+        onClick={()=>{if(window.confirm('Xóa tệp '+file.filename+'?'))void handleDelete(file);}}><IconDelete/></button>
+    </div>)}
+  </section>;
 
   return (
     <div>

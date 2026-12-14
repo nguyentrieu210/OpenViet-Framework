@@ -287,6 +287,9 @@ test('Compact grid centers the first action and keeps filters, views and configu
   await button('Hủy').click();
   await expect(dialog).toHaveCount(0);
   await page.setViewportSize({width:1360,height:800});
+  // Wait for Dockview to finish relayout before comparing positions across a popover.
+  await expect.poll(async()=> (await empty.boundingBox())?.width ?? 0).toBeGreaterThan(850);
+  await empty.scrollIntoViewIfNeeded();
   const top=(await empty.boundingBox()).y;
   await button('Lọc').click();
   await button('+ Điều kiện').click();
@@ -335,6 +338,76 @@ test('Modal saves once and leaves the list search intact',async({page})=>{
   await expect(page).toHaveURL(url);
 });
 
+test('Document workbench moves an existing category into the right group and keeps compact print controls',async({page})=>{
+  await page.setViewportSize({width:1550,height:870});
+  const home=await demoOverview(page);
+  const row={id:TENANT_B,app:'demo',doctype:'Category',status:'draft',version:1,data:{category_code:'Test',category_name:'test',active:true},created_at:'2026-12-12T00:00:00Z',updated_at:'2026-12-13T04:30:00Z'};
+  await page.route('**/api/docs/demo/Category**',r=>{
+    const url=new URL(r.request().url()).pathname;
+    if(url.endsWith('/attachments'))return r.fulfill({json:[]});
+    if(url.endsWith('/timeline'))return r.fulfill({json:[
+      {id:'audit:2',kind:'audit:update',created_by:'identity:browser-user',created_at:'2026-12-14T06:20:00Z'},
+      {id:'comment',kind:'comment',body:'Đã kiểm tra danh mục.',created_by:'identity:browser-user',created_at:'2026-12-14T04:00:00Z'}]});
+    if(url.endsWith('/shares'))return r.fulfill({json:[]});
+    if(url.endsWith('/audit'))return r.fulfill({json:[{version:1,action:'create',created_at:'2026-12-13T04:00:00Z',data_snapshot:{}}]});
+    if(r.request().method()==='PATCH'){
+      row.data={...row.data,...r.request().postDataJSON().data};
+      row.version++;
+    }
+    return r.fulfill({json:new URL(r.request().url()).pathname.endsWith('/Category')?{items:[row],total:1,limit:25,offset:0}:row});});
+  const nav=page.locator('#workbench-nav').getByRole('button',{name:'Danh mục',exact:true});
+  await nav.click();
+  const grid=page.locator('.wb-data-grid:visible');
+  const detail=page.locator('.document-panel[data-detail]:visible');
+  const input=page.locator('input[name=category_code]:visible');
+  await expect(grid).toContainText('Test');
+  const button=name=>detail.getByRole('button',{name,exact:true});
+  await grid.locator('tbody tr').press('Shift+F10');
+  await page.getByRole('menuitem',{name:/Mở riêng/}).click();
+  await expect(input).toHaveValue('Test');
+  await page.locator('input[name=category_name]:visible').fill('Nội dung đã nhập');
+  await nav.click();
+  await grid.locator('.doc-subject').click();
+  await expect(detail).toHaveCount(1);
+  await expect(grid).toBeVisible();
+  const box=await grid.boundingBox();
+  expect((await detail.boundingBox()).x).toBeGreaterThanOrEqual(box.x+box.width-1);
+  const name=detail.locator('input[name=category_name]');
+  await expect(name).toHaveValue('Nội dung đã nhập');
+  expect(Math.abs((await name.boundingBox()).y-(await input.boundingBox()).y)).toBeLessThan(2);
+  await button('Lưu').click();
+  await expect(grid).toContainText('Nội dung đã nhập');
+  await button('Đóng chi tiết').click();
+  await grid.locator('.doc-subject').click();
+  await expect(name).toHaveValue('Nội dung đã nhập');
+  const actions=detail.getByRole('group',{name:'Thao tác phiếu'});
+  await expect(actions.getByRole('button')).toHaveCount(3);
+  await expect(detail.getByText('Đã kiểm tra danh mục.')).toBeVisible();
+  await detail.getByText('Lịch sử thay đổi',{exact:true}).click();
+  await expect(detail.locator('.doc-version-log')).toContainText('v1');
+  await expect(name).toBeVisible();
+  expect(await actions.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThan(2);
+  await button('In chứng từ').click();
+  const print=page.getByRole('dialog',{name:'Xem trước bản in'});
+  await expect(print.locator('.wb-print-page')).toContainText('Nội dung đã nhập');
+  await expect(print.getByLabel('Mã mẫu in')).toBeHidden();
+  await print.getByRole('button',{name:'Ngang'}).click();
+  const paper=await print.locator('.wb-print-page').boundingBox();
+  expect(paper.width).toBeGreaterThan(paper.height);
+  await print.getByText('Đầu và chân trang').click();
+  await print.getByLabel('Đầu trang',{exact:true}).fill('OpenViệt');
+  await expect(print.locator('.wb-print-letterhead')).toContainText('OpenViệt');
+  await page.emulateMedia({media:'print'});
+  await expect(print.locator('.wb-print-controls')).toBeHidden();
+  await expect(print.locator('.wb-print-bar')).toBeHidden();
+  await expect(print.locator('.wb-print-page')).toBeVisible();
+  expect((await page.pdf()).length).toBeGreaterThan(1000);
+  await page.emulateMedia({media:'screen'});
+  await print.getByRole('button',{name:'Đóng'}).click();
+  await expect(grid).toBeVisible();
+  await expect(name).toBeVisible();
+});
+
 test('Document workbench keeps one right detail, separates record actions and preserves drafts',async({page})=>{
   const home=await demoTasks(page);
   await home.getByRole('button',{name:'Công việc',exact:true}).click();
@@ -362,15 +435,16 @@ test('Document workbench keeps one right detail, separates record actions and pr
   await rows.nth(1).locator('.doc-number').click();
   await expect(input).toHaveValue('Tổng hợp báo cáo tuần');
   await expect(detail).toHaveCount(1);
-  await expect(detail.getByRole('button',{name:'Xóa bản nháp'})).toHaveCount(0);
-  await button('Thao tác phiếu').click();
+  await expect(detail.getByRole('group',{name:'Thao tác phiếu'})).toBeVisible();
   await expect(button('Xóa bản nháp')).toBeVisible();
-  await expect(button('Tệp đính kèm')).toBeVisible();
-  await expect(button('Trao đổi & Giao việc')).toBeVisible();
+  await expect(button('Đính kèm tệp')).toBeVisible();
+  await button('Giao việc').click();
+  await expect(detail.getByLabel('Người nhận việc')).toBeVisible();
+  await expect(detail.getByLabel('Nội dung trao đổi')).toBeVisible();
   await expect(button('Nhập CSV / XLSX')).toHaveCount(0);
-  await button('Lịch sử thay đổi').click();
-  await expect(detail).toHaveAttribute('data-section','audit');
-  await button('Về phiếu').click();
+  await detail.getByText('Lịch sử thay đổi',{exact:true}).click();
+  await expect(detail).toHaveAttribute('data-section','form');
+  await expect(input).toBeVisible();
   await rows.first().locator('.doc-number').click();
   await expect(input).toHaveValue('Bản nháp đang giữ');
   await expect(rows.first().locator('[data-editable]')).toHaveCount(0);

@@ -78,12 +78,12 @@
   stroke-linecap: round;
 }
 .ovg-map .ovg-map-editor button { padding: 0 9px; width: auto; font-size: 12px; }
-.ovg-map .ovg-map-editor .ovg-map-primary { color: white; background: #165bd3; }
+.ovg-map .ovg-map-editor .ovg-map-primary { color: white; background: var(--ov-action); }
 .ovg-map .ovg-map-editor button:disabled, .ovg-map .ovg-map-tools button:disabled { cursor: default; opacity: .45; }
 .ovg-map .ovg-map-tools button[aria-pressed="true"],
 .ovg-map .ovg-map-tools button:not(:disabled):hover,
 .ovg-map .ovg-map-editor button:not(:disabled):hover {
-  color: var(--brand-accent, #165bd3);
+  color: var(--brand-accent, var(--ov-action));
   background: var(--surface-selected, #e5effc);
 }
 .ovg-map-editor {
@@ -171,7 +171,7 @@
   width: auto; min-width: 0; border: 0; border-radius: 4px; font: inherit;
   padding: 6px 9px; color: inherit; cursor: pointer; background: var(--surface-hover, #edf2f7);
 }
-.ovg-map .ovg-map-locate button:last-child { color: white; background: #165bd3; }
+.ovg-map .ovg-map-locate button:last-child { color: white; background: var(--ov-action); }
 .ovg-map .ovg-map-locate button:disabled { opacity: .5; cursor: default; }
 @container (max-width: 450px) {
   .ovg-map-status { gap: 6px; font-size: 10px; padding: 0 4px; }

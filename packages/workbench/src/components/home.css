@@ -9,8 +9,8 @@
   padding: 0 15px; border-radius: 99px; text-decoration: none; color: inherit;
 }
 .ovf-home-nav a:hover { background: var(--surface-card); color: var(--text-primary); }
-.ovf-home-nav a[aria-current] { background: #0067c0; color: white; box-shadow: 0 2px 5px #0067c024; }
-[data-theme=dark] .ovf-home-nav a[aria-current] { background: #95d1ff; color: #082746; }
+.ovf-home-nav a[aria-current] { background: var(--ov-action); color: var(--ov-on-action); box-shadow: 0 2px 5px rgba(var(--ov-action-rgb),.14); }
+[data-theme=dark] .ovf-home-nav a[aria-current] { background: var(--ov-accent,#95d1ff); color: #082746; }
 .ovf-home-nav svg { font-size: 17px; }
 .ovf-home-nav ~ :is(.ovf-store, .ovf-section) { height: calc(100% - 54px); }
 .ovf-home-nav ~ .ovf-store { background: var(--surface-page); color: var(--text-primary); }
@@ -40,7 +40,7 @@
   .ovf-home-nav ~ .ovf-store .ovf-featured { gap: 14px; }
   .ovf-home-nav ~ .ovf-store :is(.ovf-store-hero,.ovf-store-tile,.ovf-slide-stack) { border-radius: 14px; }
   .ovf-home-nav ~ .ovf-store .ovf-promo h2 { font-size: clamp(26px,2.35cqw,40px); letter-spacing: -.6px; }
-  .ovf-home-nav ~ .ovf-store .ovf-promo > button { border-radius: 7px; min-height: 36px; background: #fff; color: #162844; }
+  .ovf-home-nav ~ .ovf-store .ovf-promo > button { border-radius: 7px; min-height: 36px; }
 }
 @media(max-width: 780px) {
   .ovf-home-nav { gap: 4px; padding-inline: 9px; font-size: 13px; }

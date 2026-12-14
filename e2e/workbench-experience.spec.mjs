@@ -511,6 +511,7 @@ test.describe("Workbench complete data experience", () => {
     );
     expect(await page.evaluate(() => Boolean(window.qaInjected))).toBe(false);
     await expect(print.locator(".wb-print-page img")).toHaveCount(0);
+    await print.getByText("Lưu mẫu in", { exact: true }).click();
     await print
       .getByLabel("Mã mẫu in", { exact: true })
       .fill("qa_print_" + tag);

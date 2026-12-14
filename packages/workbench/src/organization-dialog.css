@@ -9,8 +9,8 @@
   border: none; border-radius: 5px; padding: 6px; min-height: 32px; cursor: pointer;
 }
 .ovf-org-modal .org-content button:not(.ovf-entry-button):hover { background: #8882; }
-.ovf-org-modal .org-content .ovf-entry-button { background: #0067c0; color: #fff; border: none; min-height: 39px; padding: 9px 16px; font-weight: 600; border-radius: 6px; }
-.ovf-org-modal .org-content .ovf-entry-button:hover { background: #00569e; }
+.ovf-org-modal .org-content .ovf-entry-button { background: var(--ov-action); color: #fff; border: none; min-height: 39px; padding: 9px 16px; font-weight: 600; border-radius: 6px; }
+.ovf-org-modal .org-content .ovf-entry-button:hover { background: var(--ov-action-hover); }
 .ovf-org-modal .org-content button:disabled { opacity: .55; cursor: default; }
 .ovf-org-modal .org-content .is-destructive { background: #b32830; }
 .ovf-org-modal .org-content .is-destructive:hover { background: #9b2229; }
@@ -77,7 +77,7 @@
 .ovf-public-store > header .ovf-store-organization { color: var(--accent, #0067c0); padding: 4px 7px; border-radius: 6px; }
 .ovf-public-store > header .ovf-store-organization:hover { background: #8882; }
 .ovf-public-store > header .ovf-store-organization svg { background: transparent; padding: 0; font-size: 18px; }
-.ovf-public-store[data-theme=dark] > header .ovf-store-organization { color: #8ecfff; }
+.ovf-public-store[data-theme=dark] > header .ovf-store-organization { color: var(--ov-accent,#8ecfff); }
 @media(max-width:1120px) {
   .ovf-public-store > header .ovf-store-organization span { display:none; }
 }
@@ -98,9 +98,9 @@
 }
 .ovf-home-tool .ovf-entry-page-heading { margin-bottom: 16px; align-items: center; flex-wrap: wrap; gap: 12px; }
 .ovf-home-tool .ovf-entry-page-heading .ovf-entry-eyebrow { display: none; }
-.ovf-home-tool .ovf-entry .ovf-entry-button { background: #0067c0; color: #fff; border: 1px solid transparent; border-radius: 6px; min-height: 39px; padding: 8px 14px; }
+.ovf-home-tool .ovf-entry .ovf-entry-button { background: var(--ov-action); color: #fff; border: 1px solid transparent; border-radius: 6px; min-height: 39px; padding: 8px 14px; }
 .ovf-home-tool .ovf-entry .ovf-entry-button.is-secondary { background: var(--soft); border-color: var(--edge); color: var(--accent); }
-.ovf-home-tool .ovf-entry .ovf-entry-button:hover { background: #00569e; color: white; }
+.ovf-home-tool .ovf-entry .ovf-entry-button:hover { background: var(--ov-action-hover); color: white; }
 .ovf-home-tool .ovf-entry-status-page { margin: 0; padding: 20px 0; width: auto; min-height: 0; }
 .ovf-home-tool .ovf-entry-dashboard :is(.ovf-entry-account-card,.ovf-entry-app-card,.ovf-entry-empty,.ovf-entry-notification-list,.ovf-entry-notification-list li,.ovf-site-editor,.ovf-site-content-list,.ovf-package-card,.ovf-site-portal,.ovf-site-detail,.ovf-site-block-editor,.ovf-site-record-list button,.ovf-site-content-list button) {
   color: var(--ink); background: var(--paper); border-color: var(--edge); border-radius: 9px; min-width: 0;

@@ -47,7 +47,7 @@
   width: 28px; height: 28px; flex: none; border-radius: 8px; display: grid; place-items: center;
   background: var(--surface-hover); color: var(--text-primary); font-weight: 600;
 }
-.wh-org-options [aria-current] span { background: #1664d9; color: #fff; }
+.wh-org-options [aria-current] span { background: var(--ov-action); color: #fff; }
 .wh-org-menu p { padding: 4px 10px; margin: 0; }
 .wh-org-menu [role=alert] { color: var(--danger); }
 .wh-org-menu .wh-org-manage { margin-top: 6px; box-shadow: 0 -7px 0 -6px var(--border-subtle); }
@@ -90,11 +90,11 @@
   }
   [data-home] .wb-activity .wb-rail-btn:last-child { height: 40px; min-height: 40px; }
   .ovf-workbench[data-home][data-theme=dark] .wb-activity button:is(.is-active, [aria-pressed=true]) {
-    --wb-active: #97ceff;
-    background: #203955;
+    --wb-active: var(--ov-accent,#97ceff);
+    background: var(--ov-selection,#203955);
     font-weight: 600;
   }
-  .ovf-workbench[data-home][data-theme=light] { --wb-header: #f3f3f3; --wb-active: #005ca5; }
+  .ovf-workbench[data-home][data-theme=light] { --wb-header: #f3f3f3; --wb-active: var(--ov-accent,#005ca5); }
   [data-home] .topbar .palette-trigger { width: min(34vw, 600px); background: var(--surface-card); font-size: 13px; }
 }
 @media screen and (min-width: 769px) and (max-height: 475px) {

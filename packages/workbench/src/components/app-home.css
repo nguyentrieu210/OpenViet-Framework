@@ -30,8 +30,8 @@
   height:38px; display:inline-flex; align-items:center; gap:8px; border-radius:9px; padding:0 15px;
   border:1px solid #3756951c; font:600 14px var(--ov-font); box-shadow:0 2px 4px #0b319912;
 }
-.app-shortcuts .arco-btn.arco-btn-primary { background:#155ee8; color:white; }
-.app-shortcuts .arco-btn.arco-btn-primary:hover { background:#094ecf; }
+.app-shortcuts .arco-btn.arco-btn-primary { background:var(--ov-action); color:white; }
+.app-shortcuts .arco-btn.arco-btn-primary:hover { background:var(--ov-action-hover); }
 .app-shortcuts .arco-btn > svg + span { margin:0; }
 .app-reports { color:var(--text-primary); background:var(--surface-card); }
 .app-reports:hover { color:var(--brand-accent); background:var(--surface-hover); }

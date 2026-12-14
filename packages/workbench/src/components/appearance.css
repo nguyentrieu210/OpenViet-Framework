@@ -4,15 +4,15 @@
 }
 .ovf-store-account .ovf-theme-toggle:hover { background: #8882; }
 .ovf-public-store > header .ovf-theme-toggle svg { background: none; font-size: 18px; padding: 0; }
-.ovf-public-store[data-theme=dark] { background: #202020; color: #fafafa; color-scheme: dark; --wb-active: #8ed0ff; }
+.ovf-public-store[data-theme=dark] { background: #202020; color: #fafafa; color-scheme: dark; --wb-active: var(--ov-accent,#8ed0ff); }
 .ovf-public-store[data-theme=dark] main { border-color: #ffffff19; }
 .ovf-public-store[data-theme=dark] nav button { color: #ddd; }
 .ovf-public-store[data-theme=dark] nav button:is(:hover,[aria-current]),
-.ovf-public-store[data-theme=dark] > header button:not(.ovf-theme-toggle) svg { background: #ffffff13; color: #90ceff; }
+.ovf-public-store[data-theme=dark] > header button:not(.ovf-theme-toggle) svg { background: #ffffff13; color: var(--ov-accent,#90ceff); }
 [data-theme=dark] .ovf-store-search { background: #303030; border-color: #ffffff25; color: #fff; }
 [data-theme=dark] .ovf-store-search input::placeholder { color: #bbb; }
-[data-theme=dark] .ovf-store-search:focus-within { border-bottom-color: #8ed0ff; }
-[data-theme=dark] .ovf-wordmark b { color: #8ed0ff; }
+[data-theme=dark] .ovf-store-search:focus-within { border-bottom-color: var(--ov-accent,#8ed0ff); }
+[data-theme=dark] .ovf-wordmark b { color: var(--ov-accent,#8ed0ff); }
 .ovf-store-dialog {
   --paper: #fff; --edge: #2436591c; --soft: #f5f7fb; --ink: #172338; --muted: #53627a; --accent: #125ad0;
   --wash: linear-gradient(110deg, #eff5ff, #e1f4ff);
@@ -69,8 +69,8 @@
 .ovf-sign-in .ovf-entry-auth-form { margin-top: 22px; }
 .ovf-sign-in .ovf-entry .ovf-email-input input { font-size: 14px; background: var(--soft); border-color: var(--edge); color: var(--ink); border-bottom: 1px solid var(--muted); }
 .ovf-sign-in .ovf-entry .ovf-email-input input:focus { border-bottom: 2px solid var(--accent); box-shadow: none; }
-.ovf-sign-in .ovf-entry-auth-card .ovf-entry-button { background: #0067c0; color: white; border: 1px solid transparent; }
-.ovf-sign-in .ovf-entry-auth-card .ovf-entry-button:hover { background: #00569e; }
+.ovf-sign-in .ovf-entry-auth-card .ovf-entry-button { background: var(--ov-action); color: white; border: 1px solid transparent; }
+.ovf-sign-in .ovf-entry-auth-card .ovf-entry-button:hover { background: var(--ov-action-hover); }
 .ovf-sign-in .ovf-entry-auth-card .ovf-entry-button.is-secondary, .ovf-sign-in .ovf-entry-service-state,
 .ovf-sign-in .ovf-entry-developer :is(input,textarea) { background: var(--soft); border-color: var(--edge); color: var(--ink); }
 .ovf-sign-in .ovf-entry-auth-links { margin-top: 20px; font-size: 13px; font-weight: 500; }
@@ -112,3 +112,30 @@
 @media (max-width: 375px) {
   .ovf-account-flow .ovf-name-pair { grid-template-columns: 1fr; }
 }
+.ovf-install { margin-top:18px; }
+.ovf-install>div { display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:13px;font-weight:500; }
+.ovf-install button {
+  display:inline-flex;align-items:center;gap:7px;min-height:34px;border:0;border-radius:7px;
+  padding:6px 13px;font:600 13px var(--ov-font);background:var(--ov-action);color:var(--ov-on-action);cursor:pointer;
+}
+.ovf-install button:hover,.ovf-dialog-note .ovf-finish:hover {background:var(--ov-action-hover)}
+.ovf-install p { font-size:12px;line-height:1.5;color:var(--muted);margin:10px 0 0; }
+.ovf-palette {margin:18px 0 0}
+.ovf-palette>div {display:flex;align-items:center;justify-content:space-between;font-size:13px;gap:6px}
+.ovf-palette>div:first-child {margin-bottom:9px}
+.ovf-palette span {color:var(--muted)}
+.ovf-palette button,.ovf-color-toggle span {
+  display:grid;place-items:center;min-width:0;width:43px;height:34px;padding:0;cursor:pointer;
+  border:1px solid #16285415;border-radius:9px;color:#192741;
+  background:radial-gradient(100% 100% at 15% 0,#ffffff85,transparent 65%),linear-gradient(135deg,var(--hue-a),var(--hue-b) 57%,var(--hue-c));
+  box-shadow:inset 0 1px 1px #fff7,0 1px 3px #1d395014
+}
+.ovf-palette button[aria-pressed=true],.ovf-theme-options button[aria-pressed=true] {outline:2px solid var(--accent);outline-offset:2px}
+.ovf-palette button:hover {filter:saturate(1.3)}
+.ovf-palette svg {width:17px;height:17px;stroke-width:5px}
+.ovf-public-store .ovf-store-account .ovf-color-toggle,.topbar-actions .ovf-color-toggle {
+  display:grid;place-items:center;background:transparent;border:0;cursor:pointer;width:32px;height:34px;border-radius:6px
+}
+.ovf-color-toggle span {height:19px;width:19px;border-radius:50%}
+.ovf-color-toggle:hover {background:#80808022}
+.ovf-dialog-note .ovf-finish {background:var(--ov-action);color:var(--ov-on-action);border:0;border-radius:7px;cursor:pointer;padding:7px 24px;font-weight:600}

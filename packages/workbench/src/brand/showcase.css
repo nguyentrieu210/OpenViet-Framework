@@ -99,7 +99,7 @@
   .ovf-showcase-visual .ovf-browser-art { width: min(88%, 330px); }
 }
 
-.ovf-entry:has(.ovf-entry-auth-layout) { --entry-page: #f3f5f9; --entry-accent: #165dff; --entry-ink: #1d2129; --entry-muted: #4e5969; }
+.ovf-entry:has(.ovf-entry-auth-layout) { --entry-page: #f3f5f9; --entry-accent: var(--ov-action); --entry-ink: #1d2129; --entry-muted: #4e5969; }
 .ovf-entry:has(.ovf-entry-auth-layout) .ovf-entry-header { min-height: 52px; height: 52px; padding: 0 12px; }
 .ovf-entry-main:has(.ovf-entry-auth-layout) { display: grid; place-items: center; }
 .ovf-entry .ovf-entry-auth-layout {
@@ -128,7 +128,7 @@
 .ovf-email-input { position: relative; }
 .ovf-email-input svg { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); color: #86909c; }
 .ovf-entry .ovf-email-input input { border: 1px solid transparent; background: #f2f3f5; min-height: 40px; border-radius: 5px; padding: 7px 12px 7px 38px; }
-.ovf-entry .ovf-email-input input:focus { outline: 0; border-color: #165dff; background: white; box-shadow: 0 0 0 2px #165dff1c; }
+.ovf-entry .ovf-email-input input:focus { outline: 0; border-color: var(--ov-action); background: white; box-shadow: 0 0 0 2px rgba(var(--ov-action-rgb),.11); }
 @media (max-width: 740px) {
   .ovf-entry .ovf-entry-auth-layout { grid-template-columns: minmax(0, 1fr); min-height: auto; width: calc(100% - 24px); }
   .ovf-entry .ovf-entry-auth-card { padding: 24px 20px; }

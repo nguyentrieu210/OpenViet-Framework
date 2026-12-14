@@ -76,7 +76,34 @@
 .document-panel[data-detail] .metadata-form .form-fieldset+.form-fieldset {margin-top:5px}
 .document-panel[data-detail] .metadata-form .form-legend {padding:0}
 .document-panel[data-detail] .record-banner {padding:0 0 4px}
-.document-panel[data-detail] .doc-detail-head {position:sticky;top:-12px;background:var(--surface-card);z-index:3;padding-top:10px;margin-top:-10px}
+.document-panel .doc-detail-header {
+  position:sticky;top:-12px;background:var(--surface-card);z-index:5;padding-block:10px 7px;
+  margin:-10px 0 10px;border-bottom:1px solid var(--border-subtle)
+}
+.document-panel .doc-detail-head {border:0;margin:0;padding:0;min-height:32px}
+.document-panel[data-detail] .doc-detail-head strong {margin:0}
+.document-panel[data-detail] .doc-detail-head .arco-tag {margin-right:auto;flex-shrink:0}
+.document-panel .doc-record-tools {display:flex;align-items:center;gap:2px}
+.document-panel .doc-detail-head {gap:4px;flex-wrap:wrap}
+.document-panel .doc-detail-head .doc-dirty {font-size:0}
+.document-panel .doc-detail-head .doc-dirty::before {margin:0}
+.doc-record-tools button,.doc-field-info {
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;border:0;background:none;
+  color:var(--text-muted);cursor:pointer;font:500 12px var(--ov-font);min-height:29px;min-width:29px;padding:5px 7px;border-radius:6px
+}
+.doc-record-tools button svg {font-size:15px}
+.doc-record-tools button:is(:hover,[aria-pressed=true]),.doc-field-info:hover {background:var(--surface-selected);color:var(--doc-accent)}
+.doc-record-tools button.doc-trash {margin-left:6px;position:relative}
+.doc-record-tools button.doc-trash::before {content:'';position:absolute;left:-5px;height:15px;border-left:1px solid var(--border-subtle)}
+.doc-record-tools button.doc-trash:hover {color:var(--danger);background:color-mix(in srgb,var(--danger) 9%,transparent)}
+.document-panel[data-detail] .metadata-form .form-grid {gap:10px 12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,166px),1fr))}
+.document-panel[data-detail] .metadata-form .field-group-checkbox {padding-top:0;align-self:end}
+.document-panel[data-detail] .field-group-checkbox .checkbox-row {padding:6px 0}
+.document-panel[data-detail] .field-label-row {justify-content:flex-start;align-items:center;gap:3px;min-height:20px}
+.document-panel[data-detail] .doc-field-info {min-height:18px;min-width:18px;padding:2px}
+.document-panel[data-detail] .metadata-form .control:not(textarea) {min-height:33px;height:33px}
+.document-panel[data-detail] .metadata-form .field-group:has(.doc-field-info) {position:relative}
+
 .document-panel .wb-data-grid td[data-editable] .doc-cell-pencil:disabled {visibility:hidden}
 .document-panel[data-detail] .record-banner-meta {flex-basis:auto}
 @container wb-panel (max-width:560px) {
@@ -94,4 +121,43 @@
   .document-panel .wb-data-grid[data-preview] td[data-type=select] {min-width:120px}
   .document-panel .wb-data-grid[data-preview] td[data-editable] {padding-left:6px}
   .document-panel .wb-data-grid[data-preview] .doc-actions {width:34px;padding-inline:2px}
+}
+.doc-flow {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;font-size:13px}
+.doc-flow>:is(aside,section,div) {min-width:0}
+.doc-flow aside {padding:6px 0;border-block:1px solid var(--border-subtle)}
+.doc-flow small {color:var(--text-muted);font-size:12px;overflow-wrap:anywhere}
+.doc-flow-line {display:flex;gap:7px;align-items:center;min-height:32px}
+.doc-flow-line>svg {color:var(--text-muted);font-size:16px}
+.doc-flow-line strong {font-weight:550;white-space:nowrap}
+.doc-flow-line button,.doc-conversation form button {border:0;background:none;display:grid;place-items:center;border-radius:6px;
+  min-width:26px;height:26px;color:var(--text-muted);font-size:14px;cursor:pointer}
+.doc-flow-line button:first-of-type {margin-left:auto}
+.doc-flow-line button:hover,.doc-conversation form button:enabled {color:var(--doc-accent);background:var(--surface-selected)}
+.doc-flow .doc-file-link {display:block;min-width:0;white-space:nowrap;text-align:left;overflow:hidden;text-overflow:ellipsis;
+  color:var(--doc-accent);flex:1;font:inherit}
+.doc-flow aside form {display:grid;gap:8px;justify-items:start;margin:6px 0}
+.doc-flow aside .wb-access-panel {padding:5px 0;margin:0;border:0;background:none;overflow:auto}
+.doc-flow aside .wb-access-panel summary {font-size:13px;font-weight:500}
+.doc-flow aside .form-grid {grid-template-columns:minmax(0,1fr)}
+.doc-flow .doc-conversation form {position:relative;margin:0 0 10px}
+.doc-flow .doc-conversation textarea.control {padding:9px 40px 9px 12px;resize:vertical;background:var(--doc-tint);width:100%}
+.doc-conversation form button {position:absolute;right:8px;bottom:10px}
+.doc-conversation ol {padding:0;margin:4px 0 0;list-style:none}
+.doc-conversation li {position:relative;border-left:1px solid var(--border-subtle);padding:0 0 14px 16px;margin-left:7px;overflow-wrap:anywhere;line-height:1.5}
+.doc-conversation li::before {content:'';position:absolute;left:-4px;top:6px;width:7px;height:7px;border-radius:50%;background:var(--doc-accent)}
+.doc-conversation li:last-child {border-color:transparent}
+.doc-conversation li div {font-size:12px;color:var(--text-muted)}
+.doc-conversation li b {color:var(--text-primary)}
+.doc-conversation li p {margin:4px 0 0;white-space:pre-wrap}
+.doc-conversation time {font-size:11px;margin-left:8px;white-space:nowrap}
+.doc-version-log {margin-top:12px;padding:10px 0;border-top:1px solid var(--border-subtle);font-size:12px;overflow-wrap:anywhere}
+.doc-version-log summary {cursor:pointer;color:var(--text-muted)}
+.doc-version-log summary svg {margin:0 6px}
+.doc-version-log pre {white-space:pre-wrap;max-height:260px;overflow:auto}
+.doc-version-log details {padding:8px}
+@container wb-panel (min-width:760px) {
+  .doc-flow {grid-template-columns:240px minmax(0,1fr);gap:18px 24px}
+  .doc-flow aside {grid-column:1;grid-row:1/3;border:0;border-right:1px solid var(--border-subtle);padding:0 15px 0 0}
+  .doc-flow .doc-flow-form,.doc-flow .doc-conversation {grid-column:2}
+  .doc-flow .doc-conversation {border-top:1px solid var(--border-subtle);padding-top:16px}
 }

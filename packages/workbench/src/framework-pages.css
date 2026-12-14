@@ -37,7 +37,7 @@
 .ovf-bulletin .ovf-cloud-row[data-kind=pdf] > button:first-child svg { background: #ffe9e5; color: #b93322; }
 .ovf-bulletin .ovf-cloud-row[data-kind=image] > button:first-child svg { background: #dcf5ef; color: #097258; }
 .ovf-cloud-row span { min-width: 0; }
-[data-theme=dark] .ovf-cloud-row .arco-btn-text:not(:disabled) { color: #99caff; }
+[data-theme=dark] .ovf-cloud-row .arco-btn-text:not(:disabled) { color: var(--ov-accent,#99caff); }
 .ovf-cloud-row b, .ovf-cloud-row small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ovf-bulletin .ovf-cloud-row small { font-size: 12px; font-weight: 400; margin-top: 0; }
 .ovf-cloud-row .arco-btn { border-radius: 6px; }
@@ -51,10 +51,10 @@
   .ovf-bulletin .ovf-cloud-row > button:first-child + button:nth-last-child(3) { max-width: 55%; }
 }
 .ovf-workbench .wh-utilities button[aria-expanded=true][aria-pressed=true] {
-  background: #dcedff; color: #004da8; font-weight: 600;
+  background: var(--ov-selection,#dcedff); color: var(--ov-accent,#004da8); font-weight: 600;
 }
 .ovf-workbench[data-theme=dark] .wh-utilities button[aria-expanded=true][aria-pressed=true] {
-  background: #203e61; color: #a0d5ff;
+  background: var(--ov-selection,#203e61); color: var(--ov-accent,#a0d5ff);
 }
 .ovf-ai .ovf-ai-matches button.ovf-ai-option { padding: 6px 10px; border-radius: 8px; }
 .ovf-assistant-rail {

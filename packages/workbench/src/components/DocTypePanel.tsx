@@ -1,8 +1,8 @@
 import {detailOf, panelEvents, showDetail} from './doctype/recordDetail';
-import {DocumentDialog,ListPopover} from './doctype/DocumentOverlays';
+import {DocumentDialog} from './doctype/DocumentOverlays';
 import { OpenPanels, recordNumbers } from './doctype/OpenPanels';
 import {canCreate,widget,stateNames} from './doctype/presentation';
-import {IconClose,IconMore,IconLeft,IconUpload,IconAttachment,IconHistory,IconMessage,IconSave,IconPrinter,IconCopy,IconDelete,IconRefresh} from '@arco-design/web-react/icon';
+import {IconInfoCircle,IconClose,IconLeft,IconUpload,IconHistory,IconSave,IconPrinter,IconCopy,IconDelete,IconRefresh} from '@arco-design/web-react/icon';
 import './doctype/documents.css';
 import { principalHasRole } from "../roles";
 import React, {
@@ -13,7 +13,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Alert, Button, Spin, Tabs, Tag } from "@arco-design/web-react";
+import { Alert, Button, Spin, Tabs, Tag, Tooltip } from "@arco-design/web-react";
 import type { IDockviewPanelProps } from "dockview-react";
 import { useWorkbench } from "../WorkbenchContext";
 import type {
@@ -473,7 +473,7 @@ function DocumentContent(props:ContentProps) {
             body.message || `Không tải được lịch sử audit (HTTP ${res.status})`,
           );
         }
-        setAudits(body as AuditEntry[]);
+        setAudits(Array.isArray(body) ? body : []);
       } catch (err) {
         setAuditError(String(err));
       } finally {
@@ -1022,7 +1022,8 @@ function DocumentContent(props:ContentProps) {
       if(ctrl&&!e.altKey&&e.key.toLowerCase()==='s'&&!e.shiftKey&&activeTab==='form'){
         e.preventDefault();
         const form=root.current.querySelector<HTMLFormElement>('form.metadata-form');
-        if(!busy&&form?.querySelector('button[type="submit"]:not(:disabled)'))form.requestSubmit();
+        if(!busy && form && Array.from(form.elements).some(el=>
+          el instanceof HTMLButtonElement && el.type==='submit' && !el.disabled)) form.requestSubmit();
       }else if(!ctrl&&!e.shiftKey&&e.altKey&&e.code==='KeyN'&&createAllowed){
         e.preventDefault();createNew();
       }else if(ctrl&&e.shiftKey&&!e.altKey&&e.code==='KeyF'){
@@ -1129,6 +1130,16 @@ function DocumentContent(props:ContentProps) {
     );
   };
 
+  const sideEditor = compactApp && !!detailFor && !!activeRecord;
+  function resetEditor() {
+    if (!doc || !discard()) return;
+    setValues(activeRecord ? recordToFormValues(doc, activeRecord, metadata) : buildInitialValues(doc));
+    setCopySource(null);
+    setValidationErrors([]);
+    setFeedback(null);
+    setLastPayload(null);
+  }
+
   const editor=<>
           <div aria-live="polite" className="validation-live">
             {feedback && (
@@ -1164,7 +1175,7 @@ function DocumentContent(props:ContentProps) {
           </div>
 
           <form
-            ref={editorRef} className="metadata-form"
+            ref={editorRef} id={baseId+'-editor'} className="metadata-form"
             aria-label={creation?'Tạo '+doc.label:undefined} aria-labelledby={creation?undefined:headingId}
             noValidate
             onSubmit={handleSaveDocument}
@@ -1178,7 +1189,7 @@ function DocumentContent(props:ContentProps) {
               ))}
             {sections.map((section) => (
               <fieldset key={section.title} className="form-fieldset">
-                <legend className="form-legend">{section.title}</legend>
+                <legend className={sideEditor && sections.length===1 ? 'visually-hidden':'form-legend'}>{section.title}</legend>
                 <div className="form-grid">
                   {section.fields.map((field) => {
                     const inputId = `${baseId}-field-${field.name}`;
@@ -1327,7 +1338,7 @@ function DocumentContent(props:ContentProps) {
                       <div
                         key={field.name}
                         className={
-                          widget(field).wide
+                          widget(field).wide || (sideEditor && ['link','attachment'].includes(widget(field).editor))
                             ? "field-group field-group-wide"
                             : "field-group"
                         }
@@ -1345,6 +1356,10 @@ function DocumentContent(props:ContentProps) {
                               </span>
                             )}
                           </label>
+                          {sideEditor && field.description && <Tooltip content={field.description}>
+                            <button type="button" className="doc-field-info" aria-label={'Gợi ý '+field.label}
+                              aria-describedby={descId}><IconInfoCircle/></button>
+                          </Tooltip>}
                           <span className="field-type-badge">
                             {field.field_type}
                             {field.scale !== undefined
@@ -1356,7 +1371,7 @@ function DocumentContent(props:ContentProps) {
                         </div>
 
                         {field.description && (
-                          <p id={descId} className="field-hint">
+                          <p id={descId} className={sideEditor?'visually-hidden':'field-hint'}>
                             {field.description}
                           </p>
                         )}
@@ -1394,7 +1409,7 @@ function DocumentContent(props:ContentProps) {
                 if(!discard())return;
                 drafts.delete(draftKey);creation.close();
               }}>Hủy</Button>}
-              {canUseDocs && !isFormLocked && (
+              {canUseDocs && !isFormLocked && !sideEditor && (
                 <Button icon={<IconSave/>} htmlType="submit" type="primary" title="Lưu (Ctrl + S)" loading={busy}>
                   {activeRecord ? "Cập nhật bản nháp" : "Lưu bản nháp"}
                 </Button>
@@ -1413,7 +1428,7 @@ function DocumentContent(props:ContentProps) {
                   Kiểm định phía máy chủ
                 </Button>
               )}
-              {!creation && !isFormLocked && (
+              {!creation && !isFormLocked && !sideEditor && (
                 <>
                   {(studioMode || !canUseDocs) && (
                     <Button
@@ -1429,18 +1444,7 @@ function DocumentContent(props:ContentProps) {
                   )}
                   <Button
                     htmlType="button" disabled={busy} icon={<IconRefresh/>}
-                    onClick={() => {
-                      if(!discard())return;
-                      setValues(
-                        activeRecord
-                          ? recordToFormValues(doc, activeRecord, metadata)
-                          : buildInitialValues(doc),
-                      );
-                      setCopySource(null);
-                      setValidationErrors([]);
-                      setFeedback(null);
-                      setLastPayload(null);
-                    }}
+                    onClick={resetEditor}
                   >
                     Đặt lại biểu mẫu
                   </Button>
@@ -1465,39 +1469,41 @@ function DocumentContent(props:ContentProps) {
   const canTrash = canUseDocs && principalHasRole(principal,"admin");
   const canAudit = canUseDocs && !!activeRecord && ['admin','editor','approver'].some(role=>principalHasRole(principal,role));
   const sectionLabels:Record<string,string>={
-    trash:'Thùng rác',import:'Nhập CSV / XLSX',activity:'Trao đổi & Giao việc',audit:'Lịch sử thay đổi',
-    attachments:'Tệp đính kèm',
+    trash:'Thùng rác',import:'Nhập CSV / XLSX',
   };
   const utility = activeTab==='trash'||activeTab==='import';
   const goBack = () => {
     if (utility) setActiveTab('list');
     else setActiveTab('form');
   };
-  const detailTools = activeTab!=='list' && <div className="doc-detail-head">
+  const detailTools = activeTab!=='list' && <header className="doc-detail-header">
+    <div className="doc-detail-head">
     {activeTab!=='form' && <button type="button" className="doc-clear" onClick={goBack}
       aria-label={utility?'Về danh sách':'Về phiếu'}><IconLeft/></button>}
     <strong>{sectionLabels[activeTab]??doc.label}</strong>
+    {sideEditor && <Tag size="small" color={statusTagColor(activeRecord.status)}>{stateNames[activeRecord.status]}</Tag>}
     {dirty&&<span className="doc-dirty" role="status">Chưa lưu</span>}
+    {sideEditor && activeTab==='form' && dirty && !isFormLocked &&
+      <button type="button" className="doc-clear" aria-label="Đặt lại biểu mẫu" title="Đặt lại biểu mẫu" disabled={busy} onClick={resetEditor}><IconRefresh/></button>}
+    {sideEditor && activeTab==='form' && !isFormLocked &&
+      <Button htmlType="submit" type="primary" size="small" form={baseId+'-editor'} disabled={!dirty || busy}
+        title="Lưu (Ctrl + S)" icon={<IconSave/>}>Lưu</Button>}
     {!detailFor && <OpenPanels dock={props.containerApi}/>}
-    {activeRecord && !utility && <ListPopover label="Thao tác phiếu" trigger={<IconMore/>}>
-      {close=><div className="doc-more-actions">
-        <button type="button" onClick={()=>{close();setActiveTab('activity');}}><IconMessage/>{sectionLabels.activity}</button>
-        <button type="button" onClick={()=>{close();setActiveTab('attachments');}}><IconAttachment/>{sectionLabels.attachments}</button>
-        {canAudit&&<button type="button" onClick={()=>{close();setActiveTab('audit');}}><IconHistory/>{sectionLabels.audit}</button>}
-        {activeTab==='form' && <>
-          <button type="button" onClick={()=>{close();setPrintOpen(true);}}><IconPrinter/>In chứng từ</button>
-          {createAllowed&&<button type="button" disabled={busy} onClick={()=>{close();deriveDraft('copy');}}><IconCopy/>Nhân bản thành bản nháp</button>}
-          {createAllowed && activeRecord.status==='cancelled'&&<button type="button" disabled={busy} onClick={()=>{close();deriveDraft('amend');}}><IconCopy/>Tạo bản sửa đổi</button>}
-          {!isFormLocked && canTrash && <button type="button" disabled={busy} onClick={()=>{close();void deleteDraft();}}><IconDelete/>Xóa bản nháp</button>}
-        </>}
-      </div>}
-    </ListPopover>}
+    {activeRecord && activeTab==='form' && <div className="doc-record-tools" role="group" aria-label="Thao tác phiếu">
+        <button type="button" title="In chứng từ" aria-label="In chứng từ" onClick={()=>setPrintOpen(true)}><IconPrinter/></button>
+        {createAllowed && <button type="button" title="Nhân bản thành bản nháp" aria-label="Nhân bản thành bản nháp" disabled={busy}
+          onClick={()=>deriveDraft('copy')}><IconCopy/></button>}
+        {createAllowed && activeRecord.status==='cancelled' && <button type="button" disabled={busy}
+          onClick={()=>deriveDraft('amend')}>Sửa đổi</button>}
+        {!isFormLocked && canTrash && <button type="button" className="doc-trash" title="Xóa bản nháp" aria-label="Xóa bản nháp"
+          disabled={busy} onClick={()=>void deleteDraft()}><IconDelete/></button>}
+    </div>}
     {!utility && <button type="button" className="doc-clear" disabled={busy} onClick={()=> {
       if(recordId && props.containerApi.panels.length>1) props.api.close();
       else setActiveTab('list');
-    }}
-      title="Đóng chi tiết" aria-label="Đóng chi tiết"><IconClose/></button>}
-  </div>;
+    }} title="Đóng chi tiết" aria-label="Đóng chi tiết"><IconClose/></button>}
+    </div>
+  </header>;
   return (
     <div ref={root} data-detail={detailFor || undefined} data-compact-app={compactApp || undefined} className="panel document-panel" data-section={activeTab} aria-labelledby={headingId}>
       <div className={studioMode?"panel-header":"visually-hidden"}>
@@ -1658,7 +1664,8 @@ function DocumentContent(props:ContentProps) {
                 : "Biểu mẫu"
           }
         >
-          {activeRecord && (
+          {activeRecord && (!sideEditor || RecordActions || activeRecord.doc_no || activeRecord.workflow_state ||
+            activeRecord.required_role || doc.workflow || doc.is_submittable) && (
             <div className="record-banner">
               {RecordActions && <RecordActions key={activeRecord.id + ':' + activeRecord.version} record={activeRecord} />}
               {!compactApp && <><Button icon={<IconPrinter/>} size="small" onClick={() => setPrintOpen(true)}>
@@ -1682,9 +1689,9 @@ function DocumentContent(props:ContentProps) {
                     <strong>{activeRecord.doc_no}</strong>
                   </Tag>
                 )}
-                <Tag color={statusTagColor(activeRecord.status)}>
+                {!sideEditor && <Tag color={statusTagColor(activeRecord.status)}>
                   {stateNames[activeRecord.status]}
-                </Tag>
+                </Tag>}
                 {activeRecord.workflow_state && (
                   <Tag color="arcoblue">
                     Quy trình: {workflowStateLabel(activeRecord.workflow_state)}
@@ -1806,7 +1813,22 @@ function DocumentContent(props:ContentProps) {
             />
           )}
 
-          {editor}
+          {compactApp && activeRecord && canUseDocs ?
+            <DocumentActivityPanel key={activeRecord.id} owner={activeRecord.created_by}
+              app={doc.app} doctype={doc.name} id={activeRecord.id} version={activeRecord.version}
+              form={editor}
+              history={canAudit && <details className="doc-version-log" key={activeRecord.version}
+                onToggle={event=>{if(event.currentTarget.open)void fetchAudit(activeRecord.id);}}>
+                <summary><IconHistory/>Lịch sử thay đổi</summary>
+                {auditLoading ? <Spin/> : auditError ? <Alert type="error" content={auditError}/> :
+                  audits.map(entry=><details key={entry.version}>
+                    <summary>v{entry.version} · {new Date(entry.created_at).toLocaleString('vi-VN')}</summary>
+                    <div>{entry.actor_id} · {entry.action}</div>
+                    {entry.comment && <p>{entry.comment}</p>}
+                    <pre>{JSON.stringify(entry.data_snapshot,null,2)}</pre>
+                  </details>)}
+              </details>}/>
+            : editor}
           {studioMode && lastPayload && (
             <details className="payload-preview">
               <summary>JSON payload gửi gần nhất</summary>
@@ -1825,7 +1847,7 @@ function DocumentContent(props:ContentProps) {
               />
             </Tabs.TabPane>
           )}
-        {canUseDocs && activeRecord && (
+        {!compactApp && canUseDocs && activeRecord && (
           <Tabs.TabPane key="activity" title="Trao đổi & Giao việc">
             <DocumentActivityPanel
               owner={activeRecord.created_by}
@@ -1836,7 +1858,7 @@ function DocumentContent(props:ContentProps) {
             />
           </Tabs.TabPane>
         )}
-        {canAudit && activeRecord && (
+        {!compactApp && canAudit && activeRecord && (
           <Tabs.TabPane key="audit" title="Lịch sử Audit">
             <DocTypeAuditView
               activeRecord={activeRecord}
@@ -1865,7 +1887,7 @@ function DocumentContent(props:ContentProps) {
               : formLayoutError ? <Alert type="error" content={formLayoutError} /> : <Spin />}
           </Tabs.TabPane>
         )}
-        {canUseDocs && activeRecord && (
+        {!compactApp && canUseDocs && activeRecord && (
           <Tabs.TabPane key="attachments" title="Tệp đính kèm">
             <AttachmentsSection
               app={doc.app}

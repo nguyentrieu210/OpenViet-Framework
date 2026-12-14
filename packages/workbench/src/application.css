@@ -62,8 +62,8 @@
   padding: 11px 21px;
   border: 1px solid transparent;
   border-radius: 8px;
-  background: var(--entry-accent);
-  color: white;
+  background: var(--ov-action);
+  color: var(--ov-on-action);
   font-size: 14px;
   font-weight: 650;
   line-height: 1.4;
@@ -71,7 +71,7 @@
   text-decoration: none;
   transition: background-color .15s, border-color .15s, box-shadow .15s;
 }
-.ovf-entry .ovf-entry-button:hover:not(:disabled) { background: var(--entry-accent-hover); box-shadow: 0 3px 10px #123d3412; }
+.ovf-entry .ovf-entry-button:hover:not(:disabled,.is-destructive) { background: var(--ov-action-hover); box-shadow: 0 3px 10px #123d3412; }
 .ovf-entry .ovf-entry-button.is-secondary { background: white; border-color: #cbdad4; color: var(--entry-ink); }
 .ovf-entry .ovf-entry-button.is-secondary:hover:not(:disabled) { background: var(--entry-soft); border-color: #99b6ab; }
 .ovf-entry .ovf-entry-button.is-small { padding: 8px 17px; min-height: 38px; font-size: 13px; }
