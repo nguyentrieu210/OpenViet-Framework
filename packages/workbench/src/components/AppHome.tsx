@@ -2,13 +2,11 @@ import type {IDockviewPanelProps} from 'dockview-react';
 import { OpenPanels } from './doctype/OpenPanels';
 import React, { useState } from 'react';
 import { Empty } from '@arco-design/web-react';
-import { IconArrowRight, IconBook, IconCalendar, IconCheckCircle, IconDashboard, IconRefresh, IconRight } from '@arco-design/web-react/icon';
+import { IconBook, IconCalendar, IconCheckCircle, IconDashboard, IconRefresh, IconRight } from '@arco-design/web-react/icon';
 import { useWorkbench } from '../WorkbenchContext';
-import { panelIdForDocType } from '../registries';
 import { workStatus } from '../workItems';
 import { CreateMenu, useWorkHome } from './WorkHome';
-import { modulePresentation } from './modulePresentation';
-import './app-home.css';
+import { documentTile, ModuleGrid } from './ModuleGrid';
 
 function AppInbox() {
   const { appItems, refresh, loading, error } = useWorkHome();
@@ -55,8 +53,11 @@ export function AppHome({containerApi}:IDockviewPanelProps) {
   const overview = framework && !workspace && health?.documents_enabled && principal;
   const description = app.id === 'demo' ? docs.map(doc=>doc.label).join(' · ') : app.description;
   const modules = [
-    ...workspaces.map(item => ({ id: 'workspace:' + item.id, title: item.title, icon: item.icon ?? IconBook, tone: 'blue', summary: undefined })),
-    ...docs.map(doc => ({ id: panelIdForDocType(doc.app, doc.name), title: doc.label, ...modulePresentation(doc) })),
+    ...workspaces.map(item => {
+      const Icon = item.icon ?? IconBook;
+      return {id:'workspace:' + item.id, title:item.title, icon:<Icon/>, tone:'blue'};
+    }),
+    ...docs.map(doc => documentTile(doc)),
   ];
   return <section className="app-home" aria-label="Không gian nghiệp vụ">
     <div className="app-home-inner">
@@ -72,13 +73,7 @@ export function AppHome({containerApi}:IDockviewPanelProps) {
       </header>
       <section aria-label="Phân hệ nghiệp vụ">
         <h2>Phân hệ nghiệp vụ</h2>
-        <div className="app-modules">{modules.map(({id, title, icon: Icon, tone, summary}) =>
-          <button key={id} type="button" aria-label={title} data-tone={tone} onClick={() => commands.execute(id)}>
-            <span className="app-glyph"><Icon /></span>
-            <IconArrowRight className="app-arrow" aria-hidden="true" />
-            <strong>{title}</strong>
-            {summary && <small>{summary}</small>}
-          </button>)}</div>
+        <ModuleGrid items={modules}/>
         {!modules.length && <Empty description="Chưa có phân hệ khả dụng." />}
       </section>
       {overview && modules.length > 0 && <AppInbox />}

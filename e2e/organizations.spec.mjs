@@ -1101,6 +1101,56 @@ test('direct management links require an admin and close to the same home on mob
   await expect(page.locator('.ovf-workbench .ovf-store-search input')).toBeVisible();
 });
 
+test('Studio uses the same module grid and hides raw identity labels', async ({page}) => {
+  await demoOverview(page);
+  await page.goto('/studio');
+  const studio=page.locator('.app-home:visible');
+  await expect(studio.getByRole('heading',{name:'Developer Studio'})).toBeVisible();
+  await expect(studio).not.toContainText(/undefined|identity:/);
+  await expect(page.locator('#workbench-nav')).toBeVisible();
+  await expect(page.locator('.session-pill')).not.toContainText('identity:');
+  await studio.getByRole('searchbox').fill('cong viec');
+  await expect(studio.locator('.app-modules button')).toHaveCount(1);
+  await studio.getByRole('button',{name:'Công việc',exact:true}).click();
+  await expect(page.locator('.document-panel:visible')).toHaveCount(1);
+  await page.goto('/marketplace');
+  await expect(page.locator('.ovf-manage')).toBeVisible();
+  await expect(page.locator('#workbench-nav')).toBeHidden();
+});
+
+test('Framework bell and personal inbox share read state and one feed', async ({page}) => {
+  await fixture(page);
+  const rows = ['Công việc mới', 'Hồ sơ đã duyệt'].map((title, i) => ({
+    id: String(i), title, body:'Nhóm khảo sát', is_read:false, created_at:'2026-12-14T01:00:00Z',
+  }));
+  await page.route('**/api/notifications**', route => {
+    const req = route.request();
+    if (req.method() === 'GET') return route.fulfill({json:rows});
+    if (req.url().endsWith('/0/read')) rows[0].is_read = true;
+    else if (req.url().endsWith('/read-all')) rows.forEach(item => item.is_read = true);
+    else return route.fulfill({status:404});
+    return route.fulfill({status:204});
+  });
+  await page.goto('/portal');
+  const portal = page.getByRole('region',{name:'Thông báo của tôi'});
+  const bell = page.getByRole('button',{name:'Xem thông báo'});
+  await portal.getByRole('button',{name:'Đánh dấu đã đọc Công việc mới'}).click();
+  await expect(portal.getByText('Chưa đọc (1)')).toBeVisible();
+  await bell.click();
+  await expect(portal).toBeFocused();
+  await expect(page.locator('.wh-feed:visible')).toHaveCount(1);
+  await page.getByRole('navigation',{name:'Trang chủ OpenViệt'}).getByRole('link',{name:'Khám phá'}).click();
+  await expect(portal).toHaveCount(0);
+  await bell.click();
+  const popup = page.getByRole('dialog',{name:'Thông báo'});
+  await expect(popup.getByText('Chưa đọc (1)')).toBeVisible();
+  await popup.getByRole('button',{name:'Đọc tất cả'}).click();
+  await expect(popup.getByText('Chưa đọc (0)')).toBeVisible();
+  await expect(bell.locator('i')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(bell).toBeFocused();
+});
+
 test('Framework bell stays on Store, preserves search and confirms reads with the server', async ({ page }) => {
   const state = await fixture(page);
   const notices = ['Lời mời mới', 'Phiếu chờ duyệt', 'Đã xử lý'].map((title, index) => ({
@@ -1177,8 +1227,9 @@ test('Framework notifications from navigation keep the workspace and layout cont
   await expect(page.getByRole('dialog', { name: 'Thông báo' })).toBeVisible();
   await expect(page.locator('.dv-tab').filter({ hasText: 'Thông báo' })).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Bố cục', exact: true }).click();
-  await expect(page.getByText('Đặt lại bố cục', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Đặt lại bố cục', exact: true }).click();
+  await expect(page.locator('.ovf-work-page:visible')).toHaveCount(1);
+  await expect(page.locator('.dv-tab:visible')).toHaveCount(0);
 });
 
 test('Store website editor keeps its draft through account, preview, and responsive changes', async ({ page }) => {

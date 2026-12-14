@@ -36,7 +36,7 @@ import { DocTypeBuilderPanel } from "./components/DocTypeBuilderPanel";
 import { DocTypePanel } from "./components/DocTypePanel";
 import { NotificationsAndJobsPanel } from "./components/NotificationsAndJobsPanel";
 import { OutboxPanel } from "./components/OutboxPanel";
-import { HomeProvider, HomePanel, DetailPanel, RecentWork, type HomePage } from "./components/WorkHome";
+import { HomeProvider, HomePanel, type HomePage } from "./components/WorkHome";
 import { PermissionsPanel } from "./components/PermissionsPanel";
 import { PlatformAdminPanel } from "./components/PlatformAdminPanel";
 import { PluginManagerPanel } from "./components/PluginManagerPanel";
@@ -134,7 +134,7 @@ function primaryGroup(dock: DockviewApi) {
   const owner = dock.activePanel?.params?.detailFor;
   if (typeof owner === 'string' && dock.getPanel(owner))
     return {referencePanel: owner, direction: 'within' as const};
-  return (dock.getPanel("work-detail") || dock.getPanel("assistant")) && dock.getPanel("overview")
+  return dock.getPanel("assistant") && dock.getPanel("overview")
     ? { referencePanel: "overview", direction: "within" as const } : undefined;
 }
 
@@ -142,7 +142,7 @@ export function WorkbenchApp({
   brandName = "OpenVietFramework",
   brandSubtitle = "Universal Workbench",
   overviewTitle = "Không gian làm việc",
-  overviewSubtitle = "Nền tảng ứng dụng điều khiển bằng metadata (Rust / Axum + Cedar + PostgreSQL RLS + React / Dockview). Mọi phân hệ, DocType, danh sách và biểu mẫu được nạp động từ máy chủ.",
+  overviewSubtitle = "",
   apiBaseUrl,
   extensions = NO_EXTENSIONS,
   workspaces: productWorkspaces = NO_WORKSPACES,
@@ -176,7 +176,6 @@ export function WorkbenchApp({
   const [focused, setFocused] = useState<{ key: string; api: DockviewApi }>();
   const [selections, setSelections] = useState<Record<string, Selection | undefined>>({});
   const [lastDocument, setLastDocument] = useState<Record<string, string>>({});
-  const [layoutRevision, setLayoutRevision] = useState(0);
   const isManaged = Boolean(managedSession);
   const embedded = useWorkspaceParent();
   const scope = isManaged && onWorkspace ? initialAppId : undefined;
@@ -249,7 +248,8 @@ export function WorkbenchApp({
   const inBusiness = Boolean(definition || scope);
   const preferenceScope = isManaged ? brandName + ":" + layoutUserId : brandName;
   const frame = useWorkbenchFrame({
-    preferenceScope, navKey: definition ? namespace + ':business:' + definition.id : scope,
+    preferenceScope,
+    navKey: isManaged && storefront ? ':storefront' : definition ? namespace + ':business:' + definition.id : scope,
     active, isManaged, lightDefault: isManaged || productWorkspaces.length > 0, entryMode,
   });
   const { preferences, sidebarQuery, setSidebarQuery, setMobileNavOpen, setPaletteOpen, sessionOpen, setSessionOpen } = frame;
@@ -275,9 +275,7 @@ export function WorkbenchApp({
     > = {
       overview: !isManaged && mode === 'business' && productHome ? productHome : HomePanel,
       cloud: CloudPanel,
-      "work-detail": DetailPanel,
       assistant: () => <AssistantPanel />,
-      "work-recent": RecentWork,
       doctype: DocTypePanel,
       outbox: OutboxPanel,
       "doctype-builder": DocTypeBuilderPanel,
@@ -666,14 +664,11 @@ export function WorkbenchApp({
     if (!dockReady) return;
     clearPersistedLayout(workspaceId, layoutUserIdRef.current);
     if (home) {
-      dockReady.getPanel("work-recent")?.api.close();
-      dockReady.getPanel("work-detail")?.api.close();
       chooseLayout.current?.("work");
     } else {
       dockReady.clear();
       initializeSurface(dockReady, surface);
     }
-    setLayoutRevision(value => value + 1);
     setMobileNavOpen(false);
   }, [home, dockReady, openOverview, surface, workspaceId]);
 
@@ -729,8 +724,8 @@ export function WorkbenchApp({
     const existing = dock.getPanel("assistant");
     if (existing) existing.api.setActive();
     else {
-      const anchor = dock.getPanel("work-detail") ?? dock.getPanel("overview") ?? dock.activePanel;
-      const split = anchor?.id !== "work-detail" && dock.width >= 645 && window.innerWidth > 768;
+      const anchor = dock.getPanel("overview") ?? dock.activePanel;
+      const split = dock.width >= 645 && window.innerWidth > 768;
       dock.addPanel({
         id: "assistant", title: "OpenViet AI", component: "assistant",
         position: anchor ? { referencePanel: anchor, direction: split ? "right" : "within" } : undefined,
@@ -1167,7 +1162,7 @@ export function WorkbenchApp({
 
   return (
     <WorkbenchContext.Provider value={contextValue}>
-      <HomeProvider storefront={storefront} changePage={onChangePage} chooseLayout={chooseLayout} enabled={home} active={active} dock={dockReady} reset={layoutRevision}>
+      <HomeProvider storefront={storefront} changePage={onChangePage} chooseLayout={chooseLayout} enabled={home} active={active} dock={dockReady}>
       <WorkbenchFrame
         showNotifications={showNotifications}
         assistantRail={sharedAssistant ? assistantRail : undefined}

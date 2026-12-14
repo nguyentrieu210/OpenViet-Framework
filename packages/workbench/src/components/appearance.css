@@ -1,3 +1,13 @@
+.ovf-entry .ovf-entry-auth-card { align-self: center; padding: 36px clamp(28px,5vw,64px); }
+.ovf-entry-auth-card .ovf-entry-button { min-height: 40px; border-radius: 5px; padding-block: 8px; }
+.ovf-email-input { position: relative; }
+.ovf-email-input svg { position: absolute; top: 50%; left: 12px; transform: translateY(-50%); color: #86909c; }
+.ovf-entry .ovf-email-input input { border: 1px solid transparent; background: #f2f3f5; min-height: 40px; border-radius: 5px; padding: 7px 12px 7px 38px; }
+.ovf-entry .ovf-email-input input:focus { outline: 0; border-color: var(--ov-action); background: white; box-shadow: 0 0 0 2px rgba(var(--ov-action-rgb),.11); }
+@keyframes ovf-appear { from { opacity: 0; translate: 0 12px; } }
+@media (prefers-reduced-motion: no-preference) {
+  .ovf-entry-auth-card { animation: ovf-appear .44s ease-out; }
+}
 .ovf-public-store > header > .ovf-store-account { justify-self: end; gap: 8px; }
 .ovf-store-account button.ovf-theme-toggle, .topbar-actions .ovf-theme-toggle {
   display: inline-grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 5px;

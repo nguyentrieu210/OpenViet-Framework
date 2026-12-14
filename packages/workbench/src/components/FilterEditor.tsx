@@ -1,5 +1,6 @@
+import { LookupField } from './LookupField';
 import {widget,optionLabel} from './doctype/presentation';
-import { useId, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Button } from "@arco-design/web-react";
 import type { FieldMetadata } from "../types";
 import {
@@ -47,7 +48,6 @@ export function FilterEditor({
   value: DataFilter[];
   onApply: (filters: DataFilter[]) => void;
 }) {
-  const listId=useId();
   const [rows, setRows] = useState<Draft[]>(() => drafts(value));
   const [error, setError] = useState("");
   useEffect(() => setRows(drafts(value)), [value]);
@@ -157,11 +157,15 @@ export function FilterEditor({
                     <option value="true">Có</option>
                     <option value="false">Không</option>
                   </select>
+                ) : renderer?.editor==="combobox" && single ? (
+                  <LookupField label={"Giá trị lọc " + (index + 1)} allowText
+                    value={row.text} placeholder="Giá trị"
+                    options={(field?.options ?? []).map(value=>({value,label:optionLabel(app,value)}))}
+                    onChange={text => update(index, {text})}/>
                 ) : (
                   <input
                     type={single && ["date","time"].includes(renderer?.type??"") ? renderer?.type : "text"}
                     inputMode={single && renderer?.numeric ? "decimal" : undefined}
-                    list={renderer?.editor==="combobox" && single ? listId+"-"+index : undefined}
                     className="control"
                     aria-label={"Giá trị lọc " + (index + 1)}
                     value={row.text}
@@ -171,9 +175,6 @@ export function FilterEditor({
                     onChange={(e) => update(index, { text: e.target.value })}
                   />
                 ))}
-              {renderer?.editor==="combobox" && single && <datalist id={listId+"-"+index}>
-                {field?.options?.map(option=><option key={option} value={option}>{optionLabel(app,option)}</option>)}
-              </datalist>}
               <Button
                 size="mini"
                 aria-label={"Xóa điều kiện " + (index + 1)}

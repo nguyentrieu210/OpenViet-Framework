@@ -55,7 +55,7 @@
 .ovf-promo-dots button::before { content: ''; width: 4px; height: 4px; background: currentColor; border-radius: 50%; opacity: .42; }
 .ovf-promo-dots button[aria-current]::before { width: 6px; height: 6px; opacity: .85; }
 .ovf-promo-dots .ovf-motion-control::before { display: none; }
-.ovf-promo-dots .ovf-motion-control { height: 24px; opacity: .75; }
+.ovf-promo-dots .ovf-motion-control { display:grid;place-items:center;width:28px;border-radius:50%;height: 24px; opacity: .75; }
 .ovf-promo-dots .ovf-motion-control svg { font-size: 13px; }
 .ovf-store .ovf-store-tile { overflow: hidden; text-align: left; box-shadow: 0 7px 25px #1133643b; background: #072359; }
 .ovf-store-tile span { position: absolute; inset: auto 5% 8%; font-size: clamp(14px, .9cqw,16px); color: white; font-weight: 600; text-shadow: 0 1px 6px #0009; }

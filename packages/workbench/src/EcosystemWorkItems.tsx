@@ -40,7 +40,7 @@ export function EcosystemWorkItems({ token }: { token: string }) {
   const items = useResource<WorkItem[]>('/api/work/ecosystem', token);
   const [selected, setSelected] = useState<string | null>(null);
   const list = items.data || [];
-  return <section className="ovf-entry-notification-section" aria-labelledby="ovf-ecosystem-work-title">
+  return <section aria-labelledby="ovf-ecosystem-work-title">
     <div className="ovf-entry-section-heading">
       <h2 id="ovf-ecosystem-work-title"><IconLocation aria-hidden/>Việc khảo sát GIS</h2>
       <button type="button" className="ovf-entry-text-button" disabled={items.loading} aria-label="Làm mới việc khảo sát" title="Làm mới việc khảo sát" onClick={() => {
@@ -51,7 +51,7 @@ export function EcosystemWorkItems({ token }: { token: string }) {
     {items.loading && <p role="status">Đang tải việc khảo sát…</p>}
     {items.error && <p role="alert">Không tải được việc khảo sát. Vui lòng thử lại.</p>}
     {!items.loading && !items.error && list.length === 0 && <p>Chưa có việc khảo sát được giao.</p>}
-    {list.length > 0 && <ul className="ovf-entry-notification-list">{list.map(item => {
+    {list.length > 0 && <ul className="personal-work-list">{list.map(item => {
       const key = item.binding + ':' + item.event.resource_id;
       const open = key === selected;
       return <li key={key}>

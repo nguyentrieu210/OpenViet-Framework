@@ -39,13 +39,19 @@ export function OrganizationTree({ docs, roles }: { docs: RegisteredDocType[]; r
     } catch (err) { setError(String(err)); }
     finally { setBusy(false); }
   }
+  const memberName = (id:string) => {
+    const person = people.find(p=>p.user_id===id);
+    const label = person?.display_name || id;
+    const name = label.startsWith('identity:') ? 'Thành viên' : label;
+    return person?.email && people.some(p=>p!==person && p.display_name===label) ? name+' · '+person.email : name;
+  };
   function tree(parent: string | null): React.ReactNode {
     const children = data?.units.filter(row => row.parent === parent);
     return children?.length ? <ul>{children.map(row => <li key={row.code}>
       <Button size="small" type={editing && unit.code === row.code ? "primary" : "text"} onClick={() => select(row)}>
         {row.name} · {row.code}
       </Button> {kinds[row.kind]} · {row.members.length} thành viên
-      {row.manager && " · " + (people.find(p => p.user_id === row.manager)?.display_name ?? row.manager)}
+      {row.manager && " · " + memberName(row.manager)}
       {tree(row.code)}</li>)}</ul> : null;
   }
   return <details className="wb-access-panel" onToggle={e => {
@@ -74,11 +80,11 @@ export function OrganizationTree({ docs, roles }: { docs: RegisteredDocType[]; r
           <label>Thành viên<select multiple className="control" style={{height: 108}} value={unit.members} onChange={e => {
             const members = Array.from(e.target.selectedOptions, o => o.value);
             setUnit({...unit, members, manager: unit.manager && members.includes(unit.manager) ? unit.manager : null});
-          }}>{people.map(p => <option key={p.user_id} value={p.user_id}>{p.display_name} · {p.user_id}</option>)}
+          }}>{people.map(p => <option key={p.user_id} value={p.user_id}>{memberName(p.user_id)}</option>)}
             {unit.members.filter(id => !people.some(p => p.user_id === id)).map(id => <option key={id} value={id}>{id} · cần kiểm tra</option>)}
           </select></label>
           <label>Người phụ trách<select className="control" value={unit.manager ?? ""} onChange={e => setUnit({...unit, manager: e.target.value || null})}>
-            <option value="">Chưa phân công</option>{unit.members.map(id => <option key={id} value={id}>{people.find(p => p.user_id === id)?.display_name ?? id}</option>)}</select></label>
+            <option value="">Chưa phân công</option>{unit.members.map(id => <option key={id} value={id}>{memberName(id)}</option>)}</select></label>
         </div>
         <Button type="primary" htmlType="submit" loading={busy}>{editing ? "Cập nhật đơn vị" : "Thêm đơn vị"}</Button>
         {editing && <Button onClick={() => select()}>Bỏ chọn</Button>}

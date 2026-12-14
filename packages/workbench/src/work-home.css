@@ -113,7 +113,6 @@
 [data-home] .wb-doc-list { margin-left: 14px; }
 [data-home] .wb-doc-list .nav-btn { font-size: var(--ov-caption); min-height: var(--wb-row-height); position: relative; line-height: var(--ov-caption-line); }
 [data-home] .wb-doc-list .nav-btn::before { position: absolute; left: -13px; content: ''; width: 11px; height: 1px; background: var(--border-subtle); }
-[data-home] .wh-caption { font-size: var(--ov-caption); border-top: 1px solid var(--border-subtle); padding: var(--ov-space-s) var(--ov-space-s) var(--ov-space-xs); line-height: var(--ov-caption-line); }
 .wh-count, .wh-tabs b { background: var(--surface-selected); color: var(--brand-accent); font-size: var(--ov-caption); padding: 0 var(--ov-space-s); border-radius: 7px; line-height: var(--ov-caption-line); }
 [data-home] .sidebar-filter-input { height: var(--ov-control-m); font-size: var(--ov-caption); }
 .ovf-workbench[data-home] .workspace .ovf-dockview {
@@ -211,28 +210,29 @@
   background: var(--surface-card); color: var(--text-primary); box-shadow: 0 10px 36px #0002;
   font-size: 14px; line-height: 1.45; text-align: left; white-space: normal;
 }
-.wh-inbox button {
+.wh-feed { display:flex; flex-direction:column; min-height:0; min-width:0; text-align:left; font:14px/1.45 var(--ov-font); }
+.wh-inbox button, .wh-feed button {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   border: 0; background: none; color: inherit; font: inherit; cursor: pointer;
   min-height: 32px; padding: 0 9px; border-radius: 8px;
 }
-.wh-inbox button:hover, .wh-inbox button[aria-pressed=true] { background: var(--surface-selected); color: var(--brand-accent); }
-.wh-inbox button:disabled { opacity: .5; cursor: wait; }
+:is(.wh-inbox,.wh-feed) button:hover, .wh-feed button[aria-pressed=true] { background: var(--surface-selected); color: var(--brand-accent); }
+:is(.wh-inbox,.wh-feed) button:disabled { opacity: .5; cursor: wait; }
 .wh-inbox-title, .wh-inbox-meta, .wh-inbox-filters { display: flex; align-items: center; gap: 4px; }
 .wh-inbox-title { padding: 12px 12px 6px 18px; font-size: 17px; }
 .wh-inbox-title strong, .wh-inbox-meta time { margin-right: auto; }
 .wh-inbox-filters { padding: 0 10px 10px; font-size: 13px; flex-wrap: wrap; }
 .wh-inbox-filters button:last-child:not([aria-pressed]), .wh-inbox-meta button { margin-left: auto; color: var(--brand-accent); }
 .wh-inbox-list { overflow: auto; overscroll-behavior: contain; border-top: 1px solid var(--border-subtle); }
-.wh-inbox p { padding: 28px 16px; text-align: center; margin: 0; color: var(--text-muted); }
-.wh-inbox [role=alert] { padding: 12px; color: var(--text-primary); }
-.wh-inbox article { position: relative; padding: 13px 12px 9px 26px; overflow-wrap: anywhere; }
-.wh-inbox article + article { border-top: 1px solid var(--border-subtle); }
-.wh-inbox article[data-unread=true]::before {
+.wh-feed p { padding: 28px 16px; text-align: center; margin: 0; color: var(--text-muted); }
+.wh-feed [role=alert] { padding: 12px; color: var(--text-primary); }
+.wh-feed article { position: relative; padding: 13px 12px 9px 26px; overflow-wrap: anywhere; }
+.wh-feed article + article { border-top: 1px solid var(--border-subtle); }
+.wh-feed article[data-unread=true]::before {
   content: ''; position: absolute; top: 20px; left: 10px; width: 7px; height: 7px;
   background: var(--brand-accent); border-radius: 50%;
 }
-.wh-inbox article > div { margin-top: 4px; color: var(--text-muted); font-size: 13px; }
+.wh-feed article > div { margin-top: 4px; color: var(--text-muted); font-size: 13px; }
 .wh-inbox-meta time { font-size: 12px; }
 .wh-inbox-meta button + button { margin-left: 0; }
 .wh-inbox-meta svg { font-size: 16px; }
@@ -240,8 +240,6 @@
   .wh-inbox { position: fixed; top: 52px; right: 10px; }
 }
 
-.wh-service { text-decoration: none; }
-.wh-service small { color: var(--brand-accent); font-size: 11px; }
 .wh-container, .wh-detail, .wh-recents { scrollbar-width: thin; scrollbar-color: var(--border-control) transparent; }
 @media (min-width: 769px) and (max-width: 1040px) {
   [data-home] .wb-doc-list { margin-left: 9px; }
@@ -266,7 +264,6 @@
 
 .wh-inspector { display: flex; flex-direction: column; height: 100%; }
 .wh-inspector > .arco-btn { align-self: flex-start; flex-shrink: 0; margin: 6px 6px 0; }
-.wh-inspector > .arco-empty { margin: auto; }
 .wh-inspector .wh-detail { min-height: 0; flex: 1; }
 [data-theme='dark'] .wh-symbol.arco-icon-calendar { color: #bda6ff; }
 [data-theme='dark'] .wh-symbol.arco-icon-location { color: #50d5a3; }

@@ -182,7 +182,7 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
     openPalette:()=>frame.setPaletteOpen(true),openSessionDialog:()=>setSessionOpen(true),
     refreshCustomDocTypes:empty,refreshPermissions:empty,
   }}>
-    <HomeProvider enabled={false} active dock={null} chooseLayout={null} reset={0}>
+    <HomeProvider enabled={false} active dock={null} chooseLayout={null}>
       <ProjectContext.Provider value={m}>
         <WorkbenchFrame frame={frame} mode="business" brandName={definition.title} brandSubtitle="Bản đồ"
           authenticated sessionLabel={user.name} resetDisabled={dirty || !!placeholder || !dock}

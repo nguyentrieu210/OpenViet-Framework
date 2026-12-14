@@ -1,3 +1,5 @@
+import { NotificationFeed, useNotifications } from './components/NotificationFeed';
+import { useOptionalWorkHome } from './components/WorkHome';
 import { InlineAccount } from './identity/InlineAccount';
 import { InlineLogin } from './identity/InlineLogin';
 import { AppearanceProvider, StoreDialog, useAppearance } from './components/Appearance';
@@ -7,7 +9,7 @@ import { StoreCardBody } from './components/StoreEcosystem';
 import { AppTile, DirectoryTools } from './components/AppDirectory';
 import { ProductMark, BrandName, displayBrand } from './components/ProductMark';
 import { EcosystemWorkItems } from './EcosystemWorkItems';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ServiceApps } from './ServiceApps';
 import {
   IconApps, IconEmail, IconGoogle, IconUser, IconSafe, IconPublic, IconCloud, IconRobot, IconList,
@@ -19,7 +21,7 @@ import { IdentityProvider, useIdentity } from './identity/IdentityContext';
 import { FRAMEWORK_PAGES, frameworkPage, STORE_SECTIONS, loginDestination, navigate, openStoreTool, openWorkspaceAccount, pendingDestination, safeIdentityUrl, safeReturnTo, useLocation } from './identity/navigation';
 import { rememberInvitation } from './identity/organizations';
 import { normalizeSearchText } from './registries';
-import type { AppManifest, NotificationRecord } from './types';
+import type { AppManifest } from './types';
 import './application.css';
 import { OrganizationAccount } from './OrganizationAccount';
 import { AccountPhoto, AccountPhotoContext } from './identity/AccountPhoto';
@@ -434,41 +436,19 @@ type WorkAssignment = {
 
 function WorkInbox() {
   const identity = useIdentity();
-  const [items, setItems] = useState<WorkAssignment[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const [reload, setReload] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    setItems([]);
-    setLoading(true);
-    setError(false);
-    void fetch('/api/work-inbox', {
-      signal: controller.signal,
-      headers: { Authorization: 'Bearer ' + identity.token },
-    }).then(async (response) => {
-      if (!response.ok) throw new Error('work inbox request failed');
-      const assignments: WorkAssignment[] = await response.json();
-      if (!controller.signal.aborted) setItems(assignments);
-    }).catch(() => {
-      if (!controller.signal.aborted) setError(true);
-    }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false);
-    });
-    return () => controller.abort();
-  }, [identity.token, reload]);
-
-  return <section className="ovf-entry-notification-section" aria-labelledby="ovf-work-inbox-title">
+  const {data, loading, error, refresh} = useResource<WorkAssignment[]>('/api/work-inbox', identity.token);
+  const items = data ?? [];
+  return <section aria-labelledby="ovf-work-inbox-title">
     <div className="ovf-entry-section-heading">
       <h2 id="ovf-work-inbox-title"><IconList aria-hidden/>Hộp việc</h2>
-      <button type="button" className="ovf-entry-text-button" disabled={loading} title="Làm mới hộp việc" aria-label="Làm mới hộp việc" onClick={() => setReload((value) => value + 1)}>
+      <button type="button" className="ovf-entry-text-button" disabled={loading} title="Làm mới hộp việc" aria-label="Làm mới hộp việc" onClick={refresh}>
         <IconRefresh aria-hidden="true" />
       </button>
     </div>
     {loading && <Busy label="Đang tải việc được giao…" />}
     {error && <Notice error>Chưa tải được việc được giao. Vui lòng thử lại.</Notice>}
     {!loading && !error && items.length === 0 && <p>Chưa có việc được giao gần đây.</p>}
-    {items.length > 0 && <ul className="ovf-entry-notification-list">{items.map((item) => {
+    {items.length > 0 && <ul className="personal-work-list">{items.map((item) => {
       const query = new URLSearchParams({ app: item.app, doctype: item.doctype, record: item.document_id });
       return <li key={item.id}>
         <div><h3>{item.doctype}</h3><p>{item.body}</p></div>
@@ -480,38 +460,10 @@ function WorkInbox() {
 
 function Portal() {
   const identity = useIdentity();
-  const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [reload, setReload] = useState(0);
-  const [saving, setSaving] = useState<string | null>(null);
-  const [onlyUnread, setOnlyUnread] = useState(false);
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setError('');
-    void fetch('/api/notifications?limit=50', { signal: controller.signal, headers: { Authorization: 'Bearer ' + identity.token } })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Không tải được thông báo. Vui lòng thử lại.');
-        const data: unknown = await response.json();
-        if (!Array.isArray(data)) throw new Error('Phản hồi thông báo chưa hợp lệ.');
-        return data as NotificationRecord[];
-      }).then((items) => { if (!controller.signal.aborted) setNotifications(items); })
-      .catch((reason) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Không tải được thông báo.'); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [identity.token, reload]);
-  const markRead = useCallback(async (id: string) => {
-    setSaving(id);
-    setError('');
-    try {
-      const response = await fetch('/api/notifications/' + encodeURIComponent(id) + '/read', { method: 'POST', headers: { Authorization: 'Bearer ' + identity.token } });
-      if (!response.ok) throw new Error('Chưa thể đánh dấu thông báo đã đọc. Vui lòng thử lại.');
-      setNotifications((items) => items.map((item) => item.id === id ? { ...item, is_read: true } : item));
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Không cập nhật được thông báo.'); }
-    finally { setSaving(null); }
-  }, [identity.token]);
-  const shown = onlyUnread ? notifications.filter((item) => !item.is_read) : notifications;
+  const home = useOptionalWorkHome();
+  // Portal-only members do not mount a workbench or notification bell.
+  const standalone = useNotifications(identity.token, !home);
+  const feed = home?.feed ?? standalone;
   return <div className="ovf-entry-dashboard ovf-personal">
     <section className="ovf-entry-page-heading"><div><h1 tabIndex={-1}>Cổng cá nhân</h1></div>{identity.principal?.can_access_workbench === false ? <Link href="/account" className="ovf-entry-button is-secondary">Tài khoản của tôi</Link> : null}</section>
     <div className="personal-tasks">
@@ -520,20 +472,11 @@ function Portal() {
       key={'gis:' + identity.principal?.tenant_id + ':' + identity.principal?.user_id} token={identity.token} />}
     <PortalDocuments />
     </div>
-    <section className="ovf-entry-notification-section" aria-labelledby="ovf-notification-title">
+    <section id="personal-notifications" ref={home?.portalInbox} tabIndex={-1} className="ovf-entry-notification-section" aria-labelledby="ovf-notification-title">
       <div className="ovf-entry-section-heading"><div><h2 id="ovf-notification-title" title="50 thông báo gần nhất"><IconNotification aria-hidden/>Thông báo của tôi</h2></div>
-        <div className="ovf-entry-notification-actions"><label><input type="checkbox" checked={onlyUnread} onChange={(event) => setOnlyUnread(event.target.checked)} /> Chưa đọc</label><button type="button" className="ovf-entry-text-button" disabled={loading} aria-label="Làm mới" title="Làm mới thông báo" onClick={() => setReload((value) => value + 1)}><IconRefresh aria-hidden="true" /></button></div>
+        <button type="button" className="ovf-entry-text-button" aria-label="Làm mới thông báo" title="Làm mới thông báo" onClick={feed.refreshNotifications}><IconRefresh aria-hidden="true" /></button>
       </div>
-      {error && <Notice error>{error}</Notice>}
-      {loading ? <Busy label="Đang tải thông báo…" /> : !error && shown.length === 0 ? <div className="ovf-entry-empty"><h3>{onlyUnread ? 'Không có thông báo chưa đọc' : 'Bạn chưa có thông báo'}</h3></div> :
-        <ul className="ovf-entry-notification-list">{shown.map((item) => {
-          const timestamp = new Date(item.created_at);
-          return <li key={item.id} className={item.is_read ? '' : 'is-unread'}>
-            <span className="ovf-entry-notification-dot" aria-label={item.is_read ? 'Đã đọc' : 'Chưa đọc'} />
-            <div><h3>{item.title}</h3><p>{item.body}</p>{!Number.isNaN(timestamp.getTime()) && <time dateTime={item.created_at}>{new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp)}</time>}</div>
-            {!item.is_read && <button type="button" className="ovf-entry-text-button" disabled={saving !== null} onClick={() => void markRead(item.id)}>{saving === item.id ? 'Đang lưu…' : 'Đánh dấu đã đọc'}</button>}
-          </li>;
-        })}</ul>}
+      <NotificationFeed feed={feed} openDocument={home?.openDocument} />
     </section>
   </div>;
 }

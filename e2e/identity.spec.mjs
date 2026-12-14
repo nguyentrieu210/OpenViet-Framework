@@ -779,10 +779,7 @@ test("My work opens the selected document, filters assignments and restores the 
   }
   await startLogin(page, "/app");
   const button = name => page.getByRole("button", { name });
-  const layout = async name => {
-    await button("Bố cục").click();
-    await page.getByRole("menuitem", { name, exact: true }).click();
-  };
+
   await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
   await button("Mở Việc của tôi").click();
   await expect(page.locator(".wh-row")).toHaveCount(2);
@@ -801,9 +798,10 @@ test("My work opens the selected document, filters assignments and restores the 
   await expect(page.locator(".ovf-dockview")).toHaveCount(0);
   await expect(page).toHaveURL(BASE_URL + "/work");
   await page.goto("/app?view=workspace");
-  await layout("Đa nhiệm");
-  await expect(page.locator(".wh-recents")).toBeVisible();
-  await layout("Trang chủ");
+  await expect(page.locator(".ovf-work-page:visible")).toHaveCount(1);
+  await expect(page.locator(".wh-detail:visible")).toContainText("12.450.000");
+  await expect(page.locator(".dv-tab:visible")).toHaveCount(0);
+  await page.getByRole("button", {name:"Mở trang chủ",exact:true}).click();
   const intro = page.getByRole("region", { name: "Trang chủ Framework" });
   await expect(intro.getByRole("heading", { name: "OpenViệt", exact: true })).toBeVisible();
   await expect(intro.locator(".ovf-ecosystem .eco-grid")).toHaveCount(1);

@@ -7,7 +7,10 @@
   display: grid; height: 100%; grid-template-columns: clamp(400px, 40%, 600px) minmax(0,1fr);
   grid-template-rows: minmax(0,1fr); background: var(--surface-card);
 }
-.ovf-work-page[data-compact=true] { grid-template-columns: minmax(0,1fr); }
+.ovf-work-page[data-empty] .wh-work {max-width:1080px;margin:auto}
+.ovf-work-page .wh-work>.arco-empty {margin:clamp(32px,10vh,110px) auto 24px;color:var(--text-muted)}
+.ovf-work-page .wh-work>.arco-empty .arco-empty-description {color:inherit}
+.ovf-work-page[data-empty], .ovf-work-page[data-compact=true] { grid-template-columns: minmax(0,1fr); }
 .ovf-work-page[data-compact=false] .wh-inspector { border-left: 1px solid var(--border-subtle); }
 .ovf-work-page .wh-work, .ovf-work-page .wh-detail { padding: clamp(12px, 3.6cqw, 28px); }
 .ovf-work-page header h1 { margin-right: auto; font-size: 21px; letter-spacing: -.5px; }

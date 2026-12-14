@@ -2,7 +2,7 @@ import "./websiteCms.css";
 import { IconUp, IconDown, IconCopy, IconDelete, IconDragDotVertical, IconPlus } from '@arco-design/web-react/icon';
 import React, { useState } from "react";
 import { contentUrl, useResource, type Block, type ContentKind, type MenuItem, type Payload, type PublicContent } from "./websiteContent";
-function Feedback({ error, loading }: { error?: string; loading?: boolean }) {
+export function Feedback({ error, loading }: { error?: string; loading?: boolean }) {
   return <>{loading && <p role="status">Đang tải…</p>}{error && <p className="ovf-site-error" role="alert">{error}</p>}</>;
 }
 function safeColor(raw: string | undefined, fallback: string) { return /^#[0-9a-f]{6}$/i.test(raw || "") ? raw! : fallback; }

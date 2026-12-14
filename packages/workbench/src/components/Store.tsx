@@ -17,7 +17,7 @@ import type { CatalogItem } from '../MarketplaceExperience';
 import { ProductMark, BrandName, displayBrand } from './ProductMark';
 import { ProductArt } from './ProductArt';
 import { promos, productById, type StoreProduct } from './StoreProducts';
-import { useMotion } from '../brand/Showcase';
+import { useStoreMotion } from './useStoreMotion';
 import type { AppManifest } from '../types';
 import { erpModules } from './ErpModules';
 import './store.css';
@@ -195,7 +195,7 @@ export function Store({ query, setQuery, actions, installed = [], adminToken, re
   const catalog = useResource<CatalogItem[]>('/api/marketplace/catalog');
   const [selected, setSelected] = useState<Product>();
   const feed = React.useRef<HTMLDivElement>(null);
-  const { control, running: motion, reduced } = useMotion(true);
+  const { control, running: motion, reduced } = useStoreMotion();
   const section = React.useContext(StoreSectionContext);
   const mine = !!actions && section?.path === '/apps';
   const [list, setList] = useState(false);

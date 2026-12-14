@@ -102,16 +102,16 @@
 .ovf-home-tool .ovf-entry .ovf-entry-button.is-secondary { background: var(--soft); border-color: var(--edge); color: var(--accent); }
 .ovf-home-tool .ovf-entry .ovf-entry-button:hover { background: var(--ov-action-hover); color: white; }
 .ovf-home-tool .ovf-entry-status-page { margin: 0; padding: 20px 0; width: auto; min-height: 0; }
-.ovf-home-tool .ovf-entry-dashboard :is(.ovf-entry-account-card,.ovf-entry-app-card,.ovf-entry-empty,.ovf-entry-notification-list,.ovf-entry-notification-list li,.ovf-site-editor,.ovf-site-content-list,.ovf-package-card,.ovf-site-portal,.ovf-site-detail,.ovf-site-block-editor,.ovf-site-record-list button,.ovf-site-content-list button) {
+.ovf-home-tool .ovf-entry-dashboard :is(.ovf-entry-account-card,.ovf-entry-app-card,.ovf-entry-empty,.ovf-site-editor,.ovf-site-content-list,.ovf-package-card,.ovf-site-portal,.ovf-site-detail,.ovf-site-block-editor,.ovf-site-record-list button,.ovf-site-content-list button) {
   color: var(--ink); background: var(--paper); border-color: var(--edge); border-radius: 9px; min-width: 0;
 }
-.ovf-home-tool .ovf-entry-dashboard :is(.ovf-site-tabs,.ovf-site-tabs button,.ovf-site-actions button,.ovf-site-actions a,.ovf-site-toolbar button,.ovf-site-field input,.ovf-site-field textarea,.ovf-site-field select,.ovf-site-toolbar select,.ovf-site-toolbar input,.ovf-entry-notification-list .is-unread,.ovf-site-block-editor textarea) {
+.ovf-home-tool .ovf-entry-dashboard :is(.ovf-site-tabs,.ovf-site-tabs button,.ovf-site-actions button,.ovf-site-actions a,.ovf-site-toolbar button,.ovf-site-field input,.ovf-site-field textarea,.ovf-site-field select,.ovf-site-toolbar select,.ovf-site-toolbar input,.ovf-site-block-editor textarea) {
   color: var(--ink); background: var(--soft); border-color: var(--edge); max-width: 100%;
 }
 .ovf-home-tool .ovf-entry-dashboard :is(.ovf-site-tabs [aria-selected=true],.ovf-site-actions button:hover,.ovf-site-actions a:hover,.ovf-site-content-list [aria-current=true]) {
   color: var(--accent); border-color: var(--accent);
 }
-.ovf-home-tool .ovf-entry-dashboard :is(.ovf-site-help,.ovf-site-field small,.ovf-entry-app-card p,.ovf-entry-notification-list p) { color: var(--muted); }
+.ovf-home-tool .ovf-entry-dashboard :is(.ovf-site-help,.ovf-site-field small,.ovf-entry-app-card p) { color: var(--muted); }
 .ovf-home-tool .ovf-entry-section-heading { flex-wrap: wrap; gap: 10px; }
 .ovf-home-tool .ovf-site-tabs { overflow-x: auto; }
 .ovf-home-tool .ovf-site-actions { flex-wrap: wrap; }

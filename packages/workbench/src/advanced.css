@@ -1,4 +1,3 @@
-.wb-query-controls,
 .wb-pagination,
 .wb-saved-view,
 .wb-schema-field-head,
@@ -7,10 +6,6 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-}
-.wb-query-controls {
-  margin: 8px 0 14px;
-  align-items: flex-start;
 }
 .wb-pagination {
   justify-content: flex-end;

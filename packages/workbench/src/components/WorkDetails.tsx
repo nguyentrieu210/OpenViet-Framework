@@ -56,6 +56,7 @@ export function WorkDetails({ item }: { item: WorkItem }) {
     setError(''); setFileError('');
     request<DocumentRecord>(path, authToken, signal).then(record => {
       if (signal.aborted) return;
+      if (!record?.data || typeof record.data !== 'object') throw new Error('Không đọc được nội dung phiếu.');
       setDoc(record);
       request<AttachmentRecord[]>(path + '/attachments', authToken, signal)
         .then(rows => { if (!signal.aborted) setFiles(rows); })

@@ -13,13 +13,9 @@ import {
 } from '@arco-design/web-react/icon';
 
 import { request, useResource, contentUrl, type Block, type ContentKind, type Payload, type SiteContent, type PublicContent } from './websiteContent';
-import { SiteFrame, CmsBlog, CmsFields, BlockEditor } from './WebsiteCms';
+import { Feedback, SiteFrame, CmsBlog, CmsFields, BlockEditor } from './WebsiteCms';
 import { RoleWorkspaceEditor } from './RoleWorkspaceEditor';
 interface FormSchema { title: string; description: string; fields: FieldMetadata[]; allow_anonymous: boolean }
-
-function Feedback({ error, loading }: { error?: string; loading?: boolean }) {
-  return <>{loading && <p role="status">Đang tải…</p>}{error && <div className="ovf-site-error" role="alert">{error}</div>}</>;
-}
 
 export function PublicPage({ tenant, slug }: { tenant: string; slug: string }) {
   const resource = useResource<PublicContent>(`/api/public/${encodeURIComponent(tenant)}/pages/${encodeURIComponent(slug)}`);

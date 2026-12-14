@@ -10,11 +10,11 @@ type Props = {
   value:string; options:Option[]; onChange:(value:string)=>void;
   label?:string; placeholder:string; required?:boolean; disabled?:boolean; readOnly?:boolean;
   id?:string; name?:string; className?:string; invalid?:boolean; describedBy?:string;
-  loading?:boolean; onSearch?:(text:string)=>void; allowText?:boolean;
+  loading?:boolean; remote?:boolean; onSearch?:(text:string)=>void; allowText?:boolean;
 };
 
 export function LookupField({value,options,onChange,label,placeholder,required,disabled,readOnly,
-  id,name,className='control',invalid,describedBy,loading,onSearch,allowText}:Props) {
+  id,name,className='control',invalid,describedBy,loading,remote,onSearch,allowText}:Props) {
   const input=useRef<HTMLInputElement>(null);
   const popup=useRef<HTMLDivElement>(null);
   const listId=useId();
@@ -26,7 +26,7 @@ export function LookupField({value,options,onChange,label,placeholder,required,d
   const selected=options.find(o=>o.value===value) ?? (remember?.value===value ? remember : undefined);
   const visible=selected?.label || (value.startsWith('identity:')?'Thành viên':value);
   const match=normalizeSearchText(query??'');
-  const rows=onSearch ? options : options.filter(o=>normalizeSearchText(o.label+' '+(o.hint??'')).includes(match));
+  const rows=remote || onSearch ? options : options.filter(o=>normalizeSearchText(o.label+' '+(o.hint??'')+' '+o.value).includes(match));
   const active=Math.min(index,rows.length-1);
   function choose(option:Option){
     setRemember(option);
@@ -103,8 +103,8 @@ export function LookupField({value,options,onChange,label,placeholder,required,d
   </div>;
 }
 
-export function MemberLookup({users,label,value,onChange,disabled}:{
-  users:TenantUserRecord[];label:string;value:string;onChange:(id:string)=>void;disabled?:boolean;
+export function MemberLookup({users,label,value,onChange,disabled,id}:{
+  users:TenantUserRecord[];id?:string;label:string;value:string;onChange:(id:string)=>void;disabled?:boolean;
 }){
   const {principal,displayName,authToken}=useWorkbench();
   const [directory,setDirectory]=useState<{user_id:string;name:string}[]>([]);
@@ -119,13 +119,15 @@ export function MemberLookup({users,label,value,onChange,disabled}:{
       .catch(()=>{});
     return ()=>controller.abort();
   },[authToken,users.length]);
-  const people=users.length?users.map(u=>({user_id:u.user_id,name:u.display_name})):directory;
-  const options=people.map(({user_id,name})=>{
+  const people=users.length?users.map(u=>({user_id:u.user_id,name:u.display_name, status:u.status, email:u.email})):directory;
+  const options=people.map(person=>{
+    const {user_id,name}=person;
     const self=user_id===principal?.user_id;
     const title=(self && displayName)||name;
     return {value:user_id,label:title && !title.startsWith('identity:') ? title : user_id.startsWith('identity:')?'Thành viên':user_id,
-      hint:self?'Bạn':!user_id.startsWith('identity:') && title!==user_id ?user_id:undefined};
+      hint:'status' in person && person.status==='suspended' ? 'Tạm ngừng' : self ? 'Bạn' :
+        'email' in person && person.email ? String(person.email) : !user_id.startsWith('identity:') && title!==user_id ? user_id : undefined};
   });
-  return <LookupField label={label} value={value} options={options} onChange={onChange} required disabled={disabled}
+  return <LookupField id={id} label={label} value={value} options={options} onChange={onChange} required disabled={disabled}
     placeholder={options.length?'Tìm thành viên…':'Nhập mã thành viên'} allowText={!options.length}/>;
 }

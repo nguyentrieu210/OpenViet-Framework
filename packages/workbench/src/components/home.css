@@ -38,7 +38,7 @@
 .ovf-home-nav ~ .ovf-section .ovf-entry .ovf-entry-empty { background: var(--paper); }
 @container (min-width: 900px) and (min-height: 590px) {
   .ovf-home-nav ~ .ovf-store .ovf-featured { gap: 14px; }
-  .ovf-home-nav ~ .ovf-store :is(.ovf-store-hero,.ovf-store-tile,.ovf-slide-stack) { border-radius: 14px; }
+  .ovf-home-nav ~ .ovf-store :is(.ovf-store-hero,.ovf-store-tile) { border-radius: 14px; }
   .ovf-home-nav ~ .ovf-store .ovf-promo h2 { font-size: clamp(26px,2.35cqw,40px); letter-spacing: -.6px; }
   .ovf-home-nav ~ .ovf-store .ovf-promo > button { border-radius: 7px; min-height: 36px; }
 }

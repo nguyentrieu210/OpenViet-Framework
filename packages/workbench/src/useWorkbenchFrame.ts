@@ -31,7 +31,7 @@ export function useWorkbenchFrame({
   }, [appearance?.theme]);
   const preferences = useMemo(() => {
     if (!navKey) return shellPreferences;
-    const overrides = businessNav[navKey] ?? readPreferences(preferenceScope + ':' + navKey, isManaged);
+    const overrides = businessNav[navKey] ?? readPreferences(preferenceScope + ':' + navKey, isManaged, navKey === ':storefront');
     return { ...shellPreferences, sidebarWidth: overrides.sidebarWidth, sidebarCollapsed: overrides.sidebarCollapsed };
   }, [navKey, businessNav, shellPreferences, preferenceScope, isManaged]);
   const setMode = useCallback(

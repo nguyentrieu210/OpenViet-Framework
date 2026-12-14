@@ -41,7 +41,7 @@
 .doc-dirty {font-size:12px;color:var(--text-muted);white-space:nowrap}
 .doc-dirty:before {content:'';display:inline-block;background:#df9517;width:7px;height:7px;margin-right:6px;border-radius:50%}
 .doc-clear,.doc-jump {color:var(--doc-accent);font-weight:600}
-.doc-panel :focus-visible,.document-panel :is(button,summary,tr):focus-visible,.doc-pop button:focus-visible{outline:2px solid var(--brand-accent);outline-offset:-2px}
+.document-panel :is(button,summary,tr):focus-visible,.doc-pop button:focus-visible{outline:2px solid var(--brand-accent);outline-offset:-2px}
 .doc-pop {
   position:fixed;inset:auto;margin:0;max-width:calc(100vw - 16px);max-height:min(390px,calc(100dvh - 16px));overflow:auto;overscroll-behavior:contain;
   background:var(--surface-card);color:var(--text-primary);border:1px solid var(--border-subtle);border-radius:14px;

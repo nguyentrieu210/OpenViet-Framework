@@ -6,7 +6,7 @@ import { clearPersistedLayout, loadPersistedLayout, savePersistedLayout } from '
 import { WorkbenchContext, useWorkbench } from './WorkbenchContext';
 import { panelKey, panelIdForDocType } from './registries';
 import { WorkbenchTab } from './components/WorkbenchChrome';
-import { GroupTools, HomePanel, SurfaceVisibility, useWorkHome } from './components/WorkHome';
+import { HomePanel, SurfaceVisibility, useWorkHome } from './components/WorkHome';
 import {hasDocumentDrafts} from './components/DocTypePanel';
 import {PanelDirectory} from './components/doctype/OpenPanels';
 import { AppHome } from './components/AppHome';
@@ -97,9 +97,11 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
   const Selection = framework ? React.Fragment : SelectionProvider;
   const registry = useMemo(() => {
     const map: Props['components'] = { ...components, overview: app || definition ? AppHome : components.overview ?? HomePanel };
+    // Accept old layouts long enough to retire their utility panes on restore.
+    if (framework) for (const key of ['work-recent','work-detail']) map[key] = () => null;
     if (definition) for (const panel of definition.panels ?? []) map[panelKey(definition.id, panel.id)] = panel.component;
     return map;
-  }, [components, definition, app]);
+  }, [components, definition, app, framework]);
 
   useLayoutEffect(() => {
     if (!api || !visible) return;
@@ -130,6 +132,7 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
         const panel=group.activePanel;
         const hide=!context.studioMode && !definition && (
           ((framework || !!app) && panel?.view.contentComponent==='doctype') ||
+          (home && panel?.id==='overview') ||
           (!!app && (panel?.id==='overview'||panel?.id==='reports')));
         if(group.header.hidden!==hide)group.header.hidden=hide;
       }
@@ -137,7 +140,7 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
     sync();
     const subs=[api.onDidActivePanelChange(sync),api.onDidLayoutChange(sync)];
     return ()=>subs.forEach(s=>s.dispose());
-  },[api,app,definition,context.studioMode,framework]);
+  },[api,app,definition,context.studioMode,framework,home]);
 
   useEffect(() => {
     if (!api) return;
@@ -168,7 +171,6 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
         {Toolbar && <div role="toolbar" aria-label={definition.title} className="ovf-workspace-tools"><Toolbar /></div>}
         <DockviewReact className="ovf-dockview" theme={dark ? themeDark : themeLight}
           components={registry} defaultTabComponent={WorkbenchTab}
-          rightHeaderActionsComponent={home ? GroupTools : undefined}
           keyboardNavigation getTabContextMenuItems={() => ['maximize', 'separator', 'close', 'closeOthers', 'closeRight', 'closeAll']}
           onReady={({ api: dock }) => {
             const known = new Set(Object.keys(registry));
@@ -179,6 +181,8 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
             }
             // Migrate obsolete utility tabs without resetting document positions.
             if (saved && framework) {
+              dock.getPanel('work-recent')?.api.close();
+              dock.getPanel('work-detail')?.api.close();
               dock.getPanel('cloud')?.api.close();
               dock.getPanel('assistant')?.api.close();
               // Restore a previously standalone record beside its list.
@@ -198,6 +202,7 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
             }
             if (!dock.panels.length) initializeSurface(dock, surface);
             const overview = dock.getPanel('overview');
+            if (home && overview) overview.api.setTitle('Việc của tôi');
             if (app && !definition && overview?.title === 'Nghiệp vụ') overview.api.setTitle('Tổng quan');
             setApi(dock);
           }} />
