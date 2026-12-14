@@ -2,6 +2,12 @@
 
 ## Cloud
 
+Trong Tệp của tôi, chuyển giữa danh sách và lưới bằng nút bên cạnh bộ lọc. Ô tìm kiếm quét toàn bộ kho cá nhân. Đường dẫn cho biết nơi tải tệp lên hoặc tạo thư mục. Kéo tệp từ máy vào một thư mục để tải trực tiếp. Kéo các mục đang chọn lên thư mục hoặc đường dẫn phía trên để chọn đích di chuyển rồi xác nhận. Có thể dùng menu chuột phải hoặc nút ba chấm.
+
+Di chuyển, đưa vào thùng rác, khôi phục và xóa vĩnh viễn nhiều mục được xử lý lần lượt theo phiên bản từng mục. Nếu có lỗi, kiểm tra danh sách đã cập nhật và các mục bị từ chối. Khi tải lên bị gián đoạn, dùng nút thử lại trong phiên để giữ mã của lần tải ban đầu. Nếu danh sách chưa đồng bộ, làm mới trước khi tải tiếp.
+
+Tệp tổ chức hiển thị các tệp mở cho cả tổ chức. Được chia sẻ chỉ hiện tệp người khác cấp riêng cho bạn. Quản trị viên có thể tìm người nhận trong danh bạ theo tên hoặc email. Tài khoản không có quyền xem danh bạ dùng mã thành viên. Bản xem nhanh PDF chạy trong trình duyệt. DOCX và XLSX chỉ hiển thị phần văn bản trích xuất.
+
 Tệp của tôi lưu trực tiếp theo tổ chức và chủ sở hữu. Chọn nhiều tệp hoặc kéo vào thư mục để tải. Giới hạn hiện tại là 5 MiB mỗi tệp, 500 mục và 250 MiB mỗi thành viên trong tổ chức, 5.000 mục và 2 GiB mỗi tổ chức. Thùng rác vẫn chiếm dung lượng. Chỉ xóa thư mục trống. Khôi phục về thư mục gốc riêng tư.
 
 Chủ tệp có thể cấp quyền đọc cho cả tổ chức hoặc cho tối đa 32 thành viên bằng mã lấy ở Được chia sẻ. Thành viên được chia sẻ có thể tải xuống. Thu hồi không thể xóa bản đã tải về. Thư mục là riêng tư. Tệp ứng dụng dùng quyền của phiếu như trước.

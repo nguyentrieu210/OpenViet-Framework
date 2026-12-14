@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Spin } from "@arco-design/web-react";
+import { PdfPreview, TextPreview } from "./CloudPreview";
 import { downloadBlob } from "../dataQuery";
 export function AttachmentPreview({
   id,
@@ -80,12 +81,14 @@ export function AttachmentPreview({
         <Spin />
       ) : image ? (
         <img src={state.url} alt={filename || "Ảnh đính kèm"} />
-      ) : state.type === "application/pdf" ? (
-        <iframe
-          title={filename || "PDF đính kèm"}
-          src={state.url}
-          sandbox="allow-same-origin"
-        />
+      ) : state.type === "application/pdf" || /\.pdf$/i.test(filename ?? "") ? (
+        <PdfPreview key={state.url} blob={state.blob} />
+      ) : filename && /\.(txt|csv|tsv|md|json|docx|xlsx)$/i.test(filename) ? (
+        <TextPreview key={state.url} blob={state.blob} name={filename}/>
+      ) : ["video/mp4","video/webm","video/ogg"].includes(state.type) ? (
+        <video controls preload="metadata" src={state.url}/>
+      ) : ["audio/mpeg","audio/wav","audio/ogg"].includes(state.type) ? (
+        <audio controls preload="metadata" src={state.url}/>
       ) : (
         <p>Định dạng này có thể tải về để xem trong ứng dụng phù hợp.</p>
       )}

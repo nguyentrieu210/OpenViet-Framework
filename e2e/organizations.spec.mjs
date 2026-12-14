@@ -1084,6 +1084,124 @@ test('AI stays on the right of Cloud and home without creating docks, including 
   await expect(page.locator('.ovf-dockview')).toHaveCount(0);
 });
 
+async function driveFixture(page){
+  await fixture(page);
+  const row=(id,name,fields={})=>({id,name,parent:null,folder:false,modified:'2026-12-12T18:10:02Z',content_type:'text/plain',readers:[],owned:true,size:12480,revision:1,trashed:false,organization:false,...fields});
+  const folder={folder:true,content_type:'',size:0};
+  const items=[row('f','Hồ sơ',folder),row('g','Dự án',folder),row('child','Dự án',{...folder,parent:'f'}),
+    row('pdf','Báo cáo.pdf',{content_type:'application/pdf'}),row('img','Bản đồ.jpg',{content_type:'image/jpeg'}),
+    row('txt','Tài liệu.txt'),row('x','Dự toán.xlsx'),row('public','Chung.txt',{owned:false,organization:true}),row('private','Riêng.txt',{owned:false})];
+  const state={items,ops:[],fail:'',actions:[],pdf:null};
+  await page.route('**/api/admin/users',r=>r.fulfill({json:[{user_id:'test-minh',display_name:'Nguyễn Minh',email:'minh@example.test',status:'active'}]}));
+  await page.route('**/api/cloud/drive**',async r=>{
+    const req=r.request(),url=new URL(req.url());
+    if(url.pathname.endsWith('/pdf/download'))return r.fulfill({body:state.pdf,contentType:'application/pdf'});
+    if(url.pathname.endsWith('download'))return r.fulfill({body:'Văn bản mẫu',contentType:'text/plain'});
+    if(req.method()==='GET'){
+      if(state.fail==='list'){state.fail='';return r.abort();}
+      return r.fulfill({json:{items,max_bytes:5242880,quota:262144000}});
+    }
+    if(url.pathname.endsWith('/actions')){
+      const {id,revision,change}=req.postDataJSON();
+      const item=items.find(i=>i.id===id);
+      state.actions.push({id,change});
+      if(state.fail===id||revision!==item.revision)return r.fulfill({status:409,json:{message:'stale revision'}});
+      item.revision++;
+      if(change.action==='move')item.parent=change.parent;
+      if(change.action==='share')item.readers=change.readers;
+      if(change.action==='trash')item.trashed=true;
+      if(change.action==='restore'){item.trashed=false;item.parent=null;}
+      return r.fulfill({status:204});
+    }
+    const id=url.searchParams.get('operation'),parent=url.searchParams.get('parent');
+    const name=decodeURIComponent(req.headers()['x-filename-utf8']);
+    state.ops.push(id);
+    if(state.fail==='upload'){state.fail='';return r.abort();}
+    if(!items.some(i=>i.id===id))items.push(row(id,name,{parent}));
+    return r.fulfill({status:201});
+  });
+  await page.goto('/cloud');
+  const btn=name=>page.getByRole('button',{name,exact:true});
+  await expect(btn('Báo cáo.pdf')).toBeVisible();
+  return {state,btn};
+}
+
+test('Cloud recovery distinguishes a failed refresh from an uncertain upload and reuses the operation',async({page})=>{
+  const {state,btn}=await driveFixture(page);
+  const add=name=>page.getByLabel('Tải tệp trực tiếp').setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from('X')});
+  await btn('Hồ sơ').click();
+  await page.getByLabel('Tìm theo tên tệp').fill('Báo cáo');
+  await expect(btn('Báo cáo.pdf')).toBeVisible();
+  await expect(page.locator('.ov-search-scope')).toContainText('Tệp của tôi / Hồ sơ');
+  state.fail='list';await add('Tệp A.txt');
+  await expect(btn('Tải lại danh sách')).toBeVisible();
+  await expect(btn('Tải lên')).toBeDisabled();
+  await btn('Tải lại danh sách').click();
+  await expect(btn('Tệp A.txt')).toBeVisible();
+  expect(state.ops).toHaveLength(1);
+  expect(state.items.at(-1).parent).toBe('f');
+  state.fail='upload';await add('Tệp B.txt');
+  await btn('Thử tải lại').click();
+  await expect(btn('Tệp B.txt')).toBeVisible();
+  expect(state.ops[1]).toBe(state.ops[2]);
+  await btn('Tệp tổ chức').click();await expect(btn('Chung.txt')).toBeVisible();
+  await btn('Được chia sẻ').click();await expect(btn('Riêng.txt')).toBeVisible();
+  await expect(btn('Chung.txt')).toHaveCount(0);
+  await expect(page.locator('.ov-drive-row input[type=checkbox]')).toHaveCount(0);
+});
+
+test('Cloud renders real PDF pages and text locally',async({page})=>{
+  const {state,btn}=await driveFixture(page);
+  const pdfTab=await page.context().newPage();
+  await pdfTab.setContent('<h1>Cloud 123</h1><p style="break-before:page">Trang 2</p>');
+  state.pdf=await pdfTab.pdf();await pdfTab.close();
+  await btn('Báo cáo.pdf').click();
+  await expect(page.locator('canvas[aria-label="Trang 1"]')).toBeVisible();
+  await btn('Trang sau').click();
+  await expect(page.locator('canvas[aria-label="Trang 2"]')).toBeVisible();
+  await btn('Phóng to').click();await expect(page.getByText('125%')).toBeVisible();
+  await btn('Đóng xem trước').click();await btn('Tài liệu.txt').click();
+  await expect(page.locator('.ov-file-text')).toContainText('Văn bản mẫu');
+});
+
+test('Cloud grid, context menu, named sharing, drag moves and partial batch failures',async({page})=>{
+  const {state,btn}=await driveFixture(page);
+  await btn('Dạng lưới').click();
+  await btn('Tài liệu.txt').click({button:'right'});
+  await page.getByRole('menuitem',{name:'Chia sẻ',exact:true}).click({timeout:5000});
+  await page.getByPlaceholder('Tên, email hoặc mã thành viên').fill('minh');
+  await page.getByText('Nguyễn Minh',{exact:true}).click();
+  await btn('Lưu').click();
+  await expect.poll(()=>state.items.find(i=>i.id==='txt').readers).toEqual(['test-minh']);
+  await page.getByLabel('Chọn Tài liệu.txt').check();
+  await page.getByLabel('Chọn Báo cáo.pdf').check();
+  await btn('Tài liệu.txt').dragTo(btn('Hồ sơ'));
+  const picker=page.getByLabel('Thư mục đích');
+  await expect(picker).toHaveValue('f',{timeout:4500});
+  await expect(picker).toContainText('Tệp của tôi / Hồ sơ / Dự án');
+  expect(state.actions).toHaveLength(1);
+  await btn('Lưu').click();await expect(btn('Tài liệu.txt')).toHaveCount(0);
+  await btn('Hồ sơ').click();
+  await page.getByLabel('Chọn Tài liệu.txt').check();
+  await page.getByLabel('Chọn Báo cáo.pdf').check();
+  state.fail='pdf';
+  await btn('Chuyển vào thùng rác').click();
+  await page.locator('.ov-drive-edit').getByRole('button',{name:'Chuyển vào thùng rác'}).click();
+  await expect(page.locator('.ov-drive .arco-alert')).toContainText('1 mục chưa lưu');
+  await expect(btn('Tài liệu.txt')).toHaveCount(0);
+  await expect(btn('Báo cáo.pdf')).toBeVisible();
+  await btn('Thùng rác').click();
+  await page.getByLabel('Chọn tất cả mục của tôi').check();
+  await btn('Khôi phục').click();
+  await btn('Lưu').click();
+  await expect(btn('Tài liệu.txt')).toHaveCount(0);
+  await btn('Tệp của tôi').click();
+  await expect(btn('Tài liệu.txt')).toBeVisible();
+  await page.setViewportSize({width:390,height:820});
+  await expect(page.locator('.ov-drive-list')).toHaveAttribute('data-layout','grid');
+  expect(await page.locator('.ov-drive-body').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+});
+
 test('Direct Cloud uploads without a document, restores private files and navigates folders', async ({page})=>{
   await fixture(page);
   const items=[];
