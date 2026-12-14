@@ -11,12 +11,25 @@ export interface ApplicationLocation {
   pathname: string;
   search: string;
   homeView?: string;
+  workspaceAccount?: 'profile' | 'organizations';
 }
 
 function currentLocation(): ApplicationLocation {
   const { pathname, search } = window.location;
   const view = history.state?.homeView;
-  return { pathname, search, homeView: pathname === '/' && STORE_SECTIONS.has(view) ? view : undefined };
+  const account = history.state?.workspaceAccount;
+  return {
+    pathname, search,
+    homeView: pathname === '/' && STORE_SECTIONS.has(view) ? view : undefined,
+    workspaceAccount: history.state?.storeDialog && (account === 'profile' || account === 'organizations') ? account : undefined,
+  };
+}
+
+/** Back dismisses the dialog without replacing the app, document or Studio URL. */
+export function openWorkspaceAccount(view: 'profile' | 'organizations') {
+  if (history.state?.workspaceAccount) return;
+  history.pushState({storeDialog: true, workspaceAccount: view}, '');
+  window.dispatchEvent(new Event(NAVIGATION_EVENT));
 }
 
 /** Restore only approved routes within this application after authentication. */

@@ -82,6 +82,9 @@ export function WorkbenchHeader({
 }: ChromeProps) {
   const appearance = useAppearance();
   const { enabled, framework, storefront, storeQuery, setStoreQuery } = useWorkHome();
+  const name = displayName?.trim();
+  const accountName = framework && name && !name.startsWith('identity:') ? name : undefined;
+  const accountLabel = framework ? 'Tài khoản của tôi' : sessionLabel;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -148,9 +151,9 @@ export function WorkbenchHeader({
           )}
         </div>}
         <button type="button" className={'session-pill' + (authenticated ? ' is-authenticated' : '')}
-          onClick={onSession} title={sessionLabel} aria-label={sessionLabel}>
-          <span className="wb-avatar">{framework && displayName ? displayName.trim().split(/\s+/).slice(-2).map(s => s[0]).join('').toUpperCase() : <IconUser aria-hidden="true" />}</span>
-          <span className="wb-session-label">{framework ? displayName : sessionLabel}</span>
+          onClick={onSession} title={accountLabel} aria-label={accountLabel}>
+          <span className="wb-avatar">{accountName ? accountName.split(/\s+/).slice(-2).map(s => s[0]).join('').toUpperCase() : <IconUser aria-hidden="true" />}</span>
+          <span className="wb-session-label">{accountName || accountLabel}</span>
           <IconDown aria-hidden="true" className="wb-session-chevron" />
         </button>
       </div>

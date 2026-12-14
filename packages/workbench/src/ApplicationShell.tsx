@@ -16,7 +16,7 @@ import {
 import { AssistantSession } from './components/AssistantPanel';
 import { WorkbenchApp, type WorkbenchAppProps } from './WorkbenchApp';
 import { IdentityProvider, useIdentity } from './identity/IdentityContext';
-import { STORE_SECTIONS, loginDestination, navigate, openStoreTool, pendingDestination, safeIdentityUrl, safeReturnTo, useLocation } from './identity/navigation';
+import { STORE_SECTIONS, loginDestination, navigate, openStoreTool, openWorkspaceAccount, pendingDestination, safeIdentityUrl, safeReturnTo, useLocation } from './identity/navigation';
 import { rememberInvitation } from './identity/organizations';
 import { normalizeSearchText } from './registries';
 import type { AppManifest, NotificationRecord } from './types';
@@ -531,7 +531,7 @@ function Portal() {
 function ApplicationExperience(props: WorkbenchAppProps) {
   const brandName = props.brandName || 'OpenViet';
   const identity = useIdentity();
-  const { pathname, search, homeView } = useLocation();
+  const { pathname, search, homeView, workspaceAccount } = useLocation();
   const returnTo = safeReturnTo(pathname + search);
   const workbenchQuery = pathname === '/app' ? new URLSearchParams(returnTo.split('?', 2)[1]) : null;
   const privateRoute = PRIVATE_ROUTES.has(pathname);
@@ -557,6 +557,11 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const keepHome = overlay && (!!section || !!history.state?.fromHome) && identity.status === 'authenticated' && canAccessWorkbench;
   const showWorkbench = identity.status === 'authenticated' && canAccessWorkbench && !legacyHome &&
     (storefront || !!section || keepHome || pathname === '/app' || (requestedWorkbench && isAdmin));
+  const accountView = requestedWorkbench && showWorkbench && !overlay ? workspaceAccount : undefined;
+  function openAccount(view: 'profile' | 'organizations') {
+    if (requestedWorkbench) openWorkspaceAccount(view);
+    else openStoreTool(view === 'organizations' ? '/account?section=organizations' : '/account');
+  }
   const { profile } = useOrganizations(showWorkbench);
   const organization = profile?.organizations.find(org => org.tenant_id === identity.principal?.tenant_id);
   const principalKey = identity.status === 'authenticated' && identity.principal ? identity.principal.tenant_id + ':' + identity.principal.user_id : null;
@@ -654,9 +659,9 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     page = <AuthPage pathname={pathname} search={search} />;
   } else if (pathname === '/auth/callback') {
     page = identity.error ? <section className="ovf-entry-status-page"><h1 tabIndex={-1}>Chưa thể đăng nhập</h1><Notice error>{identity.error}</Notice><Link href="/login" className="ovf-entry-button">Đăng nhập lại</Link></section> : <Busy label="Đang hoàn tất đăng nhập…" />;
-  } else if (pathname === '/account') {
-    page = organizationScreen
-      ? <OrganizationAccount key={principalKey || 'pending'}><ServerSettings showError /></OrganizationAccount>
+  } else if (pathname === '/account' || accountView) {
+    page = identity.config?.organizations_enabled
+      ? <OrganizationAccount key={principalKey || 'pending'} initialView={accountView}><ServerSettings showError /></OrganizationAccount>
       : <Account />;
   } else if ((pathname === '/studio' || pathname === '/admin') && !isAdmin) {
     page = <section className="ovf-entry-status-page"><span className="ovf-entry-status-icon"><IconSafe aria-hidden="true" /></span><h1 tabIndex={-1}>Bạn chưa có quyền vào Studio</h1><p className="ovf-entry-subtitle">Developer Studio dành cho quản trị viên của tổ chức.</p><Link href="/apps" className="ovf-entry-button">Về ứng dụng<IconArrowRight aria-hidden="true" /></Link></section>;
@@ -685,8 +690,8 @@ function ApplicationExperience(props: WorkbenchAppProps) {
             initialRecordId={workbenchQuery?.get('record') || undefined}
             storefront={storefront || !!section || keepHome} storePaused={keepHome || (!!section && section !== '/apps')} storeTitle={PAGE_TITLES[section]} onChangePage={(store, panel) => navigate(store ? '/' : '/app?view=workspace' + (panel ? '&panel=' + panel : ''))}
             onOpenApps={() => navigate('/', {homeView: '/apps'})}
-            onOpenOrganization={identity.config?.organizations_enabled ? () => openStoreTool('/account?section=organizations') : undefined}
-            onOpenAccount={() => openStoreTool('/account')} />
+            onOpenOrganization={identity.config?.organizations_enabled ? () => openAccount('organizations') : undefined}
+            onOpenAccount={() => openAccount('profile')} />
         </div>
       </AssistantSession>}
     {!showWorkbench && (storefront || !!section || overlay) &&
@@ -694,6 +699,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
         needsOrganization={identity.status === 'pending' && identity.config?.organizations_enabled} paused={overlay || !!section} />}
     </StoreSectionContext.Provider>
     {(authScreen || organizationScreen) && page}
+    {accountView && (identity.config?.organizations_enabled ? page : <HomeToolDialog path="/account">{page}</HomeToolDialog>)}
     {toolScreen && !sectionPath && <HomeToolDialog key={pathname} path={pathname}>{page}</HomeToolDialog>}
     {!showWorkbench && !storefront && !sectionPath && !overlay && <div className="ovf-entry">
       <a href="#ovf-entry-main" className="ovf-entry-skip">Chuyển đến nội dung</a>

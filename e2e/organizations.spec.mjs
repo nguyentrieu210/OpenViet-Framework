@@ -372,6 +372,31 @@ test('Store keeps the same home and search while library, marketplace, website a
   await expect(search).toHaveValue('OpenViệt');
 });
 
+test('Framework account and organization controls keep the active workspace', async ({page}) => {
+  await fixture(page);
+  await page.goto('/app?view=workspace');
+  const account = page.locator('.session-pill');
+  const dialog = page.getByRole('dialog', {name:'Tài khoản của tôi'});
+  await expect(account).toContainText('Người dùng thử');
+  await expect(account).toHaveAccessibleName('Tài khoản của tôi');
+  const url = page.url();
+  await page.getByRole('button', {name:'Chọn tổ chức', exact:true}).click();
+  await expect(dialog.getByRole('button', {name:'Tổ chức', exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(page).toHaveURL(url);
+  await dialog.getByRole('button', {name:'Đóng', exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  await account.click();
+  await expect(dialog.getByRole('button', {name:'Hồ sơ', exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(page).toHaveURL(url);
+  await page.goBack();
+  await expect(dialog).toHaveCount(0);
+  await page.goForward();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(url);
+});
+
 test('direct management links require an admin and close to the same home on mobile', async ({page}) => {
   await page.setViewportSize({width:375,height:740});
   const state = await fixture(page);

@@ -8,10 +8,11 @@ import { OrganizationDirectory, roleLabels, type DirectoryView } from './Organiz
 
 type View = 'profile' | 'organizations' | DirectoryView;
 
-export function OrganizationAccount({children}: { children: React.ReactNode }) {
+export function OrganizationAccount({children, initialView}: { children: React.ReactNode; initialView?: 'profile' | 'organizations' }) {
   const identity = useIdentity();
   const { profile, loading, error, reload } = useOrganizations();
-  const [selected, select] = useState<View>(() => new URLSearchParams(location.search).get('section') === 'organizations' ? 'organizations' : 'profile');
+  const [selected, select] = useState<View>(() => initialView ??
+    (new URLSearchParams(location.search).get('section') === 'organizations' ? 'organizations' : 'profile'));
   const principal = identity.principal;
   const admin = principalHasRole(principal, 'admin') && principal?.can_access_workbench !== false && principal?.user_type !== 'website';
   const tabs: [View, string][] = [['profile', 'Hồ sơ'], ['organizations', 'Tổ chức']];
