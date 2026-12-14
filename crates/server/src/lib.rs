@@ -1721,6 +1721,9 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
         )
         .route("/api/cloud/drive", get(personal_drive::list).post(personal_drive::upload).layer(DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES)))
         .route("/api/cloud/drive/actions", post(personal_drive::edit).layer(DefaultBodyLimit::max(32768)))
+        .route("/api/cloud/drive/uploads/{id}", post(personal_drive::start).delete(personal_drive::cancel).layer(DefaultBodyLimit::max(32768)))
+        .route("/api/cloud/drive/uploads/{id}/parts/{part}", axum::routing::put(personal_drive::part).layer(DefaultBodyLimit::max(ovf_engine::store::objects::PART)))
+        .route("/api/cloud/drive/uploads/{id}/finish", post(personal_drive::finish))
         .route("/api/cloud/drive/{id}/download", get(personal_drive::download))
         .route("/api/cloud/files", get(cloud_files))
         .route("/api/cloud/providers", get(cloud::list))
@@ -2204,9 +2207,7 @@ pub async fn init_document_runtime(
         if env::var("OVF_AUTO_MIGRATE").as_deref() == Ok("1") {
             doc_store.migrate().await?;
         }
-        return Ok(Some(DocumentRuntime {
-            service: Arc::new(
-                DocumentService::new(registry, doc_authz, doc_store)
+        let mut service = DocumentService::new(registry, doc_authz, doc_store.clone())
                     .with_all_declared_workflows()
                     .with_data_operation_limits(
                         ovf_engine::data_operations::DataOperationLimits::from_env()?,
@@ -2217,8 +2218,14 @@ pub async fn init_document_runtime(
                     .with_marketplace(
                         marketplace::configured_catalog()?,
                         marketplace::configured_billing()?,
-                    ),
-            ),
+                    );
+        service.object_drive = personal_drive::configured(doc_store)?;
+        let service = Arc::new(service);
+        if service.object_drive.is_some() {
+            personal_drive::maintenance(Arc::downgrade(&service));
+        }
+        return Ok(Some(DocumentRuntime {
+            service,
             verifier,
             backend: "postgres",
             auth_mode,

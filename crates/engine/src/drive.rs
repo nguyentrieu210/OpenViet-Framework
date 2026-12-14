@@ -11,6 +11,8 @@ use uuid::Uuid;
 
 pub const QUOTA: u64 = 250 * 1024 * 1024;
 pub const TENANT_QUOTA: u64 = 2 * 1024 * 1024 * 1024;
+pub const OBJECT_QUOTA: u64 = 2 * 1024 * 1024 * 1024;
+pub const OBJECT_TENANT_QUOTA: u64 = 8 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Item {
@@ -133,6 +135,23 @@ impl Change {
         tenant_count: usize,
         owner: &str,
     ) -> Result<Option<Item>> {
+        self.plan_with_limits(
+            items,
+            tenant_bytes,
+            tenant_count,
+            owner,
+            (QUOTA, TENANT_QUOTA),
+        )
+    }
+
+    pub(crate) fn plan_with_limits(
+        &self,
+        items: &[Item],
+        tenant_bytes: u64,
+        tenant_count: usize,
+        owner: &str,
+        limits: (u64, u64),
+    ) -> Result<Option<Item>> {
         let conflict = |msg: &str| EngineError::Conflict(msg.into());
         let bad = |msg: &str| EngineError::BadRequest(msg.into());
         let current = items.iter().find(|i| i.id == self.id);
@@ -149,8 +168,9 @@ impl Change {
                 };
                 if items.len() >= 500
                     || tenant_count >= 5000
-                    || tenant_bytes + size > TENANT_QUOTA
-                    || items.iter().map(|i| i.size).sum::<u64>() + size > QUOTA
+                    || (!folder
+                        && (tenant_bytes + size > limits.1
+                            || items.iter().map(|i| i.size).sum::<u64>() + size > limits.0))
                 {
                     return Err(conflict("drive quota exceeded"));
                 }

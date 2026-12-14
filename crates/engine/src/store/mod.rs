@@ -6,6 +6,7 @@ pub(crate) use unique_links::link_key;
 
 pub use memory::MemoryDocumentStore;
 pub use postgres::PgDocumentStore;
+pub use postgres::objects;
 
 use crate::error::{EngineError, Result};
 use crate::model::{

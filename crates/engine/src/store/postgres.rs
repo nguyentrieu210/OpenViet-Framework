@@ -3,6 +3,8 @@ use crate::ecosystem::{DeliveryClaim, DeliveryDestination, DeliveryResult, Deliv
 mod archives;
 #[path = "postgres_drive.rs"]
 mod drive;
+#[path = "drive_objects.rs"]
+pub mod objects;
 #[path = "data_postgres.rs"]
 mod data_operations;
 #[path = "postgres_organizations.rs"]

@@ -71,6 +71,10 @@ impl DriveStore for PgDocumentStore {
         .map(|row| row.0)
         .collect();
         let next = c.plan(&items, total as u64, count as usize, user)?;
+        if next.is_none() {
+            sqlx::query("UPDATE ovf.drive_transfer SET phase='deleting',updated=now() WHERE tenant_id=$1 AND owner_id=$2 AND id=$3 AND phase='ready'")
+                .bind(tenant).bind(user).bind(c.id).execute(&mut *tx).await?;
+        }
         let changed=match next {
             Some(item) if c.revision==0=>sqlx::query("INSERT INTO ovf.drive_item (tenant_id,id,owner_id,metadata,body) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
               .bind(tenant).bind(c.id).bind(user).bind(Json(item)).bind(bytes).execute(&mut *tx).await?,
