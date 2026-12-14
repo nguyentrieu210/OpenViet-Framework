@@ -20,6 +20,7 @@ mod realtime;
 mod service_apps;
 mod cloud;
 mod personal_drive;
+mod team_chat;
 pub use service_apps::start_service_apps;
 mod website;
 
@@ -1719,6 +1720,7 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
             "/api/form-layouts/{app}/{doctype}",
             get(form_layout::read).put(form_layout::save).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
+        .route("/api/team-chat", get(team_chat::read).post(team_chat::write).layer(DefaultBodyLimit::max(32768)))
         .route("/api/cloud/drive", get(personal_drive::list).post(personal_drive::upload).layer(DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES)))
         .route("/api/cloud/drive/actions", post(personal_drive::edit).layer(DefaultBodyLimit::max(32768)))
         .route("/api/cloud/drive/uploads/{id}", post(personal_drive::start).delete(personal_drive::cancel).layer(DefaultBodyLimit::max(32768)))
@@ -2219,6 +2221,7 @@ pub async fn init_document_runtime(
                         marketplace::configured_catalog()?,
                         marketplace::configured_billing()?,
                     );
+        service.team_chat = Some(ovf_engine::store::team_chat::TeamChat(doc_store.clone()));
         service.object_drive = personal_drive::configured(doc_store)?;
         let service = Arc::new(service);
         if service.object_drive.is_some() {

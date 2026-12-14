@@ -5,6 +5,8 @@ mod archives;
 mod drive;
 #[path = "drive_objects.rs"]
 pub mod objects;
+#[path = "team_chat.rs"]
+pub mod team_chat;
 #[path = "data_postgres.rs"]
 mod data_operations;
 #[path = "postgres_organizations.rs"]
