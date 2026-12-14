@@ -1,6 +1,19 @@
 .ovf-artwork, .ovf-artwork > :is(img,svg) {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; pointer-events: none;
 }
+/* Keep the entire 2:1 AI artwork and its animated paths in the same frame. */
+:is(.ovf-promo,.ovf-tile-picture) .ovf-artwork[data-art=assistant] {
+  container-type: size;
+  background: #02020e;
+}
+:is(.ovf-promo,.ovf-tile-picture) .ovf-artwork[data-art=assistant] > :is(img,svg) {
+  inset: 50% 0 auto auto;
+  transform: translateY(-50%);
+  width: min(100%, 192cqh);
+  height: min(96%, 50cqw);
+  mask-image: linear-gradient(to right, transparent, black 22%), linear-gradient(transparent, black 2%, black 90%, transparent);
+  mask-composite: intersect;
+}
 .ovf-artwork[data-right=true] > img { object-position: right center; }
 .ovf-artwork:is([data-art=openviet_3d],[data-art=openviet_gis_server]) {
   container-type: size;

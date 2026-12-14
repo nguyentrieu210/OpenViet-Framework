@@ -1,4 +1,5 @@
 import { AccountPhoto } from '../identity/AccountPhoto';
+import { OrganizationMenu } from '../OrganizationExperience';
 import { StoreSearch, StoreSectionContext } from './Store';
 import { serviceApps, serviceOrigin, type Runtime } from '../ServiceApps';
 import type { BusinessWorkspace } from '../WorkspaceDock';
@@ -120,9 +121,10 @@ export function WorkbenchHeader({
           onClick={onOpenApps ?? onOverview}><ProductMark /></button>
         <strong className="brand" title={displayBrand(brandName)}><BrandName name={brandName} /></strong>
         <span className="brand-meta" title={brandSubtitle}>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Framework' : framework ? displayBrand(brandSubtitle).replace(/^OpenViệt /, '') : 'Nghiệp vụ'}</span>
-        {framework && <button type="button" className="wh-org" onClick={onOpenOrganization ?? onOpenApps} title="Chọn tổ chức" aria-label="Chọn tổ chức">
+        {framework && (onOpenOrganization ? <OrganizationMenu name={organizationName} manage={onOpenOrganization} /> :
+        <button type="button" className="wh-org" onClick={onOpenApps} title="Chọn tổ chức" aria-label="Chọn tổ chức">
           <IconUserGroup /><span>{organizationName || 'Tổ chức'}</span><IconDown />
-        </button>}
+        </button>)}
       </div>
       {storefront ? <StoreSearch query={storeQuery} onChange={setStoreQuery} /> : <button type="button" className="palette-trigger" aria-label="Tìm kiếm và bảng lệnh" onClick={onPalette}>
         <IconSearch aria-hidden="true" />

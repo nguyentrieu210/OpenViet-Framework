@@ -1,6 +1,6 @@
 import { AccountPhoto } from './identity/AccountPhoto';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { IconCamera, IconEdit, IconHome, IconPlus, IconRefresh, IconUserGroup, IconSafe, IconArrowRight, IconCheckCircleFill } from '@arco-design/web-react/icon';
+import { IconCamera, IconEdit, IconHome, IconPlus, IconRefresh, IconUserGroup, IconSafe, IconArrowRight, IconCheckCircleFill, IconCheck, IconDown, IconSettings } from '@arco-design/web-react/icon';
 import { useIdentity } from './identity/IdentityContext';
 import { afterOrganization, navigate, openStoreTool, safeReturnTo } from './identity/navigation';
 import { clearInvitation, DISPLAY_NAME_LIMIT, validNameLength, organizationRequest, parseInvitation, rememberInvitation, type IdentityProfile, type OrganizationSessionResult } from './identity/organizations';
@@ -117,17 +117,12 @@ function ErrorNotice({ message }: { message: string }) {
   return message ? <p className="ovf-entry-notice is-error" role="alert">{message}</p> : null;
 }
 
-export function OrganizationSwitcher({ existing = false }: { existing?: boolean }) {
+function useOrganizationSwitch() {
   const identity = useIdentity();
-  const { profile, loading, error, reload } = useOrganizations();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState('');
-  const current = profile?.organizations.find(org => org.tenant_id === identity.principal?.tenant_id);
-  const [target, setTarget] = useState(identity.principal?.tenant_id || '');
-  useEffect(() => { setTarget(identity.principal?.tenant_id || ''); }, [identity.principal?.tenant_id]);
-  if (!identity.config?.organizations_enabled) return null;
   const switchTo = async (tenant: string) => {
-    if (!tenant || busy) return;
+    if (!tenant || busy || tenant === identity.principal?.tenant_id) return;
     setBusy(true); setFailure('');
     try {
       const session = await organizationRequest<OrganizationSessionResult>(identity.identityToken, '/api/organizations/' + encodeURIComponent(tenant) + '/session', { method: 'POST' });
@@ -136,6 +131,76 @@ export function OrganizationSwitcher({ existing = false }: { existing?: boolean 
     } catch (reason) { setFailure(reason instanceof Error ? reason.message : 'Không chuyển được tổ chức.'); }
     finally { setBusy(false); }
   };
+  return { busy, failure, switchTo };
+}
+
+export function OrganizationMenu({ name, manage }: { name?: string; manage: () => void }) {
+  const { principal } = useIdentity();
+  const { profile, loading, error, reload } = useOrganizations();
+  const { busy, failure, switchTo } = useOrganizationSwitch();
+  const [open, setOpen] = useState(false);
+  const host = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const id = React.useId();
+  const active = profile?.organizations.filter(org => org.status === 'active') ?? [];
+  function close() {
+    setOpen(false);
+    trigger.current?.focus({preventScroll:true});
+  }
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: Event) => {
+      if (!host.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      close();
+    };
+    document.addEventListener('pointerdown', dismiss, true);
+    document.addEventListener('focusin', dismiss);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss, true);
+      document.removeEventListener('focusin', dismiss);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [open]);
+  return <div className="wh-org-host" ref={host}>
+    <button ref={trigger} type="button" className="wh-org" title={name || 'Chọn tổ chức'} aria-label="Chọn tổ chức"
+      aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(value => !value)}>
+      <IconUserGroup /><span>{name || 'Tổ chức'}</span><IconDown />
+    </button>
+    {open && <section className="wh-org-menu" id={id} aria-label="Tổ chức của bạn" aria-busy={busy || loading}>
+      <strong>Tổ chức của bạn</strong>
+      <div className="wh-org-options">
+        {active.map(org => {
+          const current = org.tenant_id === principal?.tenant_id;
+          return <button key={org.tenant_id} type="button" aria-current={current || undefined} disabled={busy || loading}
+            onClick={() => current ? close() : void switchTo(org.tenant_id)}>
+            <span aria-hidden="true">{Array.from(org.name.trim())[0]?.toUpperCase()}</span>
+            <b>{org.name}</b>{current && <IconCheck aria-hidden="true" />}
+          </button>;
+        })}
+      </div>
+      {(busy || (loading && !profile)) && <p role="status">{busy ? 'Đang chuyển…' : 'Đang tải…'}</p>}
+      {(failure || error) && <p role="alert">{failure || error}</p>}
+      {error && <button type="button" disabled={busy || loading} onClick={reload}><IconRefresh />Tải lại</button>}
+      <button type="button" className="wh-org-manage" disabled={busy} onClick={() => { close(); manage(); }}>
+        <IconSettings />Quản lý tổ chức
+      </button>
+    </section>}
+  </div>;
+}
+
+export function OrganizationSwitcher({ existing = false }: { existing?: boolean }) {
+  const identity = useIdentity();
+  const { profile, loading, error, reload } = useOrganizations();
+  const { busy, failure, switchTo } = useOrganizationSwitch();
+  const current = profile?.organizations.find(org => org.tenant_id === identity.principal?.tenant_id);
+  const [target, setTarget] = useState(identity.principal?.tenant_id || '');
+  useEffect(() => { setTarget(identity.principal?.tenant_id || ''); }, [identity.principal?.tenant_id]);
+  if (!identity.config?.organizations_enabled) return null;
   return <section className="ovf-org-selector" aria-label="Chọn tổ chức">
     <div className="ovf-org-selector-heading"><span className="ovf-entry-tenant-icon"><IconHome /></span><div><span>Tổ chức hiện tại</span><strong>{current?.name || identity.principal?.tenant_id || 'Chưa chọn tổ chức'}</strong></div></div>
     <form className="ovf-org-switch-form" onSubmit={event => { event.preventDefault(); void switchTo(target); }}>

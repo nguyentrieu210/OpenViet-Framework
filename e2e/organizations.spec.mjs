@@ -207,6 +207,7 @@ test('account menu switches only an available organization and account shows the
   await expect(page.locator('.ovf-my-apps')).toBeVisible();
   await expect(page.locator('.ovf-org-selector')).toHaveCount(0);
   await page.locator('.wh-org').click();
+  await page.getByRole('button',{name:'Quản lý tổ chức'}).click();
   const selector = page.getByLabel('Không gian tổ chức', { exact: true });
   await expect(selector).toHaveValue(TENANT_A);
   await expect(selector.locator('option[value="' + TENANT_C + '"]')).toBeDisabled();
@@ -218,6 +219,7 @@ test('account menu switches only an available organization and account shows the
   expect(switchRequest.authorization).toBe('Bearer ' + state.source);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.locator('.wh-org').click();
+  await page.getByRole('button',{name:'Quản lý tổ chức'}).click();
   await expect(page.getByRole('dialog').getByLabel('Không gian tổ chức')).toHaveValue(TENANT_B);
   await page.getByRole('button',{name:'Hồ sơ',exact:true}).click();
   await expect(page.getByRole('heading', { name: 'Tài khoản của tôi', exact: true })).toBeVisible();
@@ -350,8 +352,7 @@ test('account name follows profile edits through reload, Demo and other organiza
   await page.goto('/app?app=demo');
   await expect(page.locator('.session-pill')).toContainText('Trần Mai');
   await page.getByRole('button',{name:'Chọn tổ chức',exact:true}).click();
-  await page.getByLabel('Không gian tổ chức',{exact:true}).selectOption(TENANT_B);
-  await page.getByRole('button',{name:'Chuyển tổ chức',exact:true}).click();
+  await page.getByRole('button',{name:'Tổ chức Beta',exact:true}).click();
   await expect(page.locator('.wh-org')).toHaveText('Tổ chức Beta');
   await expect(page.locator('.session-pill')).toContainText('Trần Mai');
   expect(state.requests.some(r=>r.path === '/api/organization/members' && r.method === 'PUT')).toBe(false);
@@ -572,7 +573,17 @@ test('Framework account and organization controls keep the active workspace', as
   await expect(account).toContainText('Người dùng thử');
   await expect(account).toHaveAccessibleName('Tài khoản của tôi');
   const url = page.url();
-  await page.getByRole('button', {name:'Chọn tổ chức', exact:true}).click();
+  const choose = page.getByRole('button', {name:'Chọn tổ chức', exact:true});
+  const menu = page.getByRole('region', {name:'Tổ chức của bạn'});
+  await choose.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(menu.getByRole('button',{name:'Tổ chức Alpha'})).toHaveAttribute('aria-current','true');
+  await expect(menu.getByText('Tổ chức đã ngừng')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(choose).toBeFocused();
+  await expect(menu).toHaveCount(0);
+  await choose.click();
+  await menu.getByRole('button',{name:'Quản lý tổ chức'}).click();
   await expect(dialog.getByRole('button', {name:'Tổ chức', exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(page).toHaveURL(url);
   await dialog.getByRole('button', {name:'Đóng', exact:true}).click();
@@ -862,8 +873,7 @@ test('one account photo follows the user across home, Demo, refresh and organiza
   await page.reload();
   await expect(pill.locator('img')).toHaveAttribute('src',src);
   await page.getByRole('button',{name:'Chọn tổ chức',exact:true}).click();
-  await page.getByLabel('Không gian tổ chức',{exact:true}).selectOption(TENANT_B);
-  await page.getByRole('button',{name:'Chuyển tổ chức',exact:true}).click();
+  await page.getByRole('button',{name:'Tổ chức Beta',exact:true}).click();
   await expect(page.locator('.wh-org')).toHaveText('Tổ chức Beta');
   await expect(pill.locator('img')).toHaveAttribute('src',src);
   await pill.click();
@@ -954,8 +964,7 @@ test('name before first explicit save is stable across organizations', async ({p
   await page.goto('/');
   await expect(page.locator('.session-pill')).toContainText('Người dùng thử');
   await profileButton(page,'Chọn tổ chức').click();
-  await page.getByLabel('Không gian tổ chức',{exact:true}).selectOption(TENANT_B);
-  await profileButton(page,'Chuyển tổ chức').click();
+  await profileButton(page,'Tổ chức Beta').click();
   await expect(page.locator('.wh-org')).toHaveText('Tổ chức Beta');
   await expect(page.locator('.session-pill')).toContainText('Người dùng thử');
 });
@@ -973,4 +982,38 @@ test('profile accepts 200 Unicode code points and rejects 201 without silent tru
   await profileButton(page,'Lưu tên').click();
   await expect(page.locator('.org-profile strong')).toHaveText(value);
   expect(state.account_name.display_name).toBe(value);
+});
+
+test('dark home keeps the selected rail item legible and the whole AI artwork aligned', async ({ page }) => {
+  const state = await fixture(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('ovf:appearance:v1','dark');
+    localStorage.setItem('openviet.store.motionPaused','true');
+  });
+  await page.setViewportSize({width:1920,height:930});
+  await page.goto('/');
+  const home = page.locator('.wb-activity .wb-rail-btn.is-active');
+  await expect(home).toHaveCSS('color', 'rgb(151, 206, 255)');
+  await page.getByRole('button',{name:'Hiện OpenViệt AI',exact:true}).click();
+  const art = page.locator('.ovf-promo [data-art=assistant]');
+  await expect(art).toBeVisible();
+  await expect(page.locator('.ovf-store-hero .ovf-slide-frame')).toHaveCount(1);
+  const choose = page.locator('.wh-org');
+  await choose.click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button',{name:'Tổ chức Alpha',exact:true}).click();
+  await expect(choose).toHaveAttribute('aria-expanded','false');
+  await choose.click();
+  await page.locator('.ovf-store-search input').click();
+  await expect(choose).toHaveAttribute('aria-expanded','false');
+  expect(state.requests.filter(r => r.path.endsWith('/session'))).toHaveLength(0);
+  for (const width of [1920,1360,390]) {
+    await page.setViewportSize({width,height:930});
+    const dimensions = await art.evaluate(node => [node, ...node.children].map(el => [el.clientWidth,el.clientHeight]));
+    const [[w,h],img,svg] = dimensions;
+    expect(img).toEqual(svg);
+    expect(img[0]).toBeLessThanOrEqual(w);
+    expect(img[1]).toBeLessThanOrEqual(h);
+    expect(Math.abs(img[0] - img[1]*2)).toBeLessThanOrEqual(2);
+  }
 });
