@@ -7,6 +7,7 @@ import { trainNavigator, type Destination } from '../navigationModel';
 import { useWorkHome } from './WorkHome';
 import { Images, useImages } from './AssistantImages';
 import { RemoteTable } from './RemoteTable';
+import { GatewayChat } from './GatewayChat';
 import { ConnectionBar } from './AIConnection';
 import { TableShortcuts, useTableSlot } from './TableAssistant';
 
@@ -34,6 +35,7 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
   const table = useTableSlot();
   const images = useImages();
   const photo = images.items.length > 0;
+  const [chat,setChat]=useState(false);
   const model = useMemo(() => trainNavigator(commands.list()), [commands]);
   const local = useConversation();
   const { turns, setTurns, draft, setDraft } = React.useContext(Conversation) ?? local;
@@ -106,7 +108,12 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
 
   if (!active) return null;
   if (table) return table;
-  return <section className="ovf-ai" aria-label="Trợ lý điều hướng" {...(!photo && images.handlers)}>
+  return <>
+    {rail && !photo && <div className="ov-chat-modes">
+      <button type="button" aria-pressed={!chat} onClick={()=>setChat(false)}>Lệnh nhanh</button>
+      <button type="button" aria-pressed={chat} onClick={()=>setChat(true)}>Trò chuyện</button>
+    </div>}
+    {rail && chat && !photo ? <GatewayChat/> : <section className="ovf-ai" aria-label="Trợ lý điều hướng" {...(!photo && images.handlers)}>
     <header className="ovf-ai-head">{!rail && <span><IconRobot /> {scope || "Điều hướng ứng dụng"}</span>}
       {turns.length > 0 && <Button type="text" icon={<IconDelete />} aria-label="Xóa lịch sử lệnh"
         onClick={() => { setTurns([]); input.current?.focus(); }} />}
@@ -152,5 +159,6 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
           aria-label="Gửi lệnh" icon={<IconArrowUp />} />
       </footer>
     </form></>}
-  </section>;
+  </section>}
+  </>;
 }

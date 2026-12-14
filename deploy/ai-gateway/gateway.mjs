@@ -1,0 +1,110 @@
+// Public text gateway. The private 9Router dashboard and its master credential stay on loopback.
+import { createServer } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
+
+const providers = new Map([
+  ['openrouter','https://openrouter.ai/api/v1/chat/completions'],
+  ['openai','https://api.openai.com/v1/chat/completions'],
+  ['gemini','https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'],
+  ['deepseek','https://api.deepseek.com/chat/completions'],
+  ['groq','https://api.groq.com/openai/v1/chat/completions'],
+  ['mistral','https://api.mistral.ai/v1/chat/completions'],
+]);
+const FREE = 'openviet-free';
+const LIMIT = 10;
+const router = 'http://127.0.0.1:20128/v1/';
+const access = 'http://127.0.0.1:29442/api/ai/access';
+const date = new Intl.DateTimeFormat('sv-SE',{ timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit' });
+function fail(status,code) {throw Object.assign(new Error(code),{status,code});}
+async function json(stream,limit) {
+  let n=0;
+  const chunks=[];
+  for await(const chunk of stream){ n+=chunk.length; if(n>limit)fail(413,'size_limit');chunks.push(chunk); }
+  try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{fail(400,'invalid_json');}
+}
+function payload(value,personal) {
+  const {messages,model,stream,max_tokens}=value||{};
+  if(stream || !Array.isArray(messages) || !messages.length || messages.length>20 ||
+    messages.some(m=>!m||!['system','user','assistant'].includes(m.role)||typeof m.content!=='string'||!m.content.trim()) ||
+    messages.reduce((n,m)=>n+m.content.length,0)>16000 || messages.at(-1).role!=='user')fail(400,'invalid_text_request');
+  if(personal ? typeof model!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_./:+-]{0,149}$/.test(model) : model!==FREE)fail(400,'invalid_model');
+  return {model, messages:messages.map(({role,content})=>({role,content})),stream:false,
+    max_tokens:Number.isInteger(max_tokens)&&max_tokens>0?Math.min(max_tokens,1024):1024};
+}
+
+export function gateway({database,key,http=fetch,now=()=>new Date()}) {
+  const db=new DatabaseSync(database);
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS daily (account TEXT, day TEXT, used INTEGER NOT NULL, PRIMARY KEY (account,day))');
+  const count=db.prepare('SELECT used FROM daily WHERE account=? AND day=?');
+  const reserve=db.prepare('INSERT INTO daily VALUES(?,?,1) ON CONFLICT(account,day) DO UPDATE SET used=used+1 WHERE used<? RETURNING used');
+  const refund=db.prepare('UPDATE daily SET used=used-1 WHERE account=? AND day=? AND used>0');
+  db.prepare("DELETE FROM daily WHERE day<date('now','-35 days')").run();
+  let cached;
+  const settings=(auth,ms)=>({redirect:'error',signal:AbortSignal.timeout(ms),headers:{authorization:auth,'content-type':'application/json'}});
+  async function available(){
+    if(cached?.expires>Date.now())return cached.ok;
+    try {
+      const res=await http(router+'models',settings('Bearer '+key,5000));
+      const ok=res.ok && (await json(res.body,4*1024*1024)).data?.some(m=>m.id===FREE)===true;
+      cached={ok,expires:Date.now()+15000};
+      return ok;
+    } catch {return false;}
+  }
+  const server=createServer({requestTimeout:15000,headersTimeout:10000},async(req,res)=>{
+    const send=(status,data)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'private, no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(data));};
+    try {
+      const path=req.method+' '+req.url;
+      const personal=path==='POST /router/personal';
+      if(!['GET /router/v1/models','GET /router/account','POST /router/v1/chat/completions','POST /router/personal'].includes(path))fail(404,'not_found');
+      const auth=req.headers.authorization||'';
+      if(!/^Bearer [^\s]+$/.test(auth))fail(401,'login_required');
+      const verification=await http(access,settings(auth,10000));
+      if(!verification.ok) {await verification.body?.cancel();fail(verification.status>=500?503:401,'access_denied');}
+      const {account,external,issued}=await json(verification.body,4096);
+      if(!/^[a-f0-9]{64}$/.test(account)||typeof external!=='boolean')fail(403,'access_denied');
+      const day=date.format(now());
+      const remaining=()=>LIMIT-(count.get(account,day)?.used||0);
+      if(path==='GET /router/account')return send(200,{limit:LIMIT,remaining:remaining(),day,issued,ready:await available(),model:FREE,providers:[...providers.keys()]});
+      if(path==='GET /router/v1/models')return send(200,{object:'list',data:await available()?[{id:FREE,object:'model',owned_by:'openviet'}]:[]});
+      if(!req.headers['content-type']?.startsWith('application/json'))fail(415,'json_required');
+      const input=await json(req,70000);
+      const body=payload(input,personal);
+      let endpoint=router+'chat/completions', credential=key;
+      if(personal){
+        if(external)fail(403,'framework_login_required');
+        endpoint=providers.get(input.provider);
+        credential=input.api_key;
+        if(!endpoint || typeof credential!=='string'|| !/^[!-~]{8,1024}$/.test(credential))fail(400,'invalid_personal_provider');
+      }else{
+        if(!await available())fail(503,'free_provider_pending');
+        if(!reserve.get(account,day,LIMIT))fail(429,'daily_limit');
+      }
+      let answer;
+      try{
+        const result=await http(endpoint,{...settings('Bearer '+credential,75000),method:'POST',body:JSON.stringify(body)});
+        if(!result.ok){await result.body?.cancel();fail(502,personal?'check_provider':'provider_unavailable');}
+        const data=await json(result.body,512000);
+        answer=data?.choices?.[0]?.message?.content;
+        if(typeof answer!=='string'||!answer.trim()||answer.length>64000)fail(502,'empty_response');
+      }catch{
+        if(!personal)refund.run(account,day);
+        fail(502,personal?'check_provider':'provider_unavailable');
+      }
+      if(!personal)res.setHeader('X-RateLimit-Remaining',remaining());
+      send(200,{id:'chatcmpl-'+crypto.randomUUID(),object:'chat.completion',created:Math.floor(Date.now()/1000),model:body.model,
+        choices:[{index:0,message:{role:'assistant',content:answer},finish_reason:'stop'}]});
+    }catch(e){
+      const known=Number.isInteger(e.status)&&e.status>=400&&e.status<=599;
+      send(known?e.status:503,{error:{code:known?e.code:'unavailable',message:known?e.code:'Gateway unavailable'}});
+    }
+  });
+  server.on('close',()=>db.close());
+  return server;
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
+  const key=readFileSync(process.env.CREDENTIALS_DIRECTORY+'/router.key','utf8').trim();
+  if(!key)throw Error('No router credential');
+  gateway({key,database:process.env.STATE_DIRECTORY+'/quota.sqlite'}).listen(29458,'127.0.0.1');
+}

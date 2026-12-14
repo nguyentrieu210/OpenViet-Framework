@@ -1,0 +1,15 @@
+.ov-chat-modes {display:flex;padding:0 12px 10px;gap:4px}
+.ov-chat-modes button {flex:1;border:0;background:none;font:inherit;color:var(--text-muted);cursor:pointer;padding:6px;border-radius:7px}
+.ov-chat-modes button[aria-pressed=true] {font-weight:600;background:var(--surface-selected);color:var(--wb-active)}
+.ov-gw-controls {margin:0 12px;max-height:46%;overflow:auto;scrollbar-width:thin;background:var(--surface-page);border-radius:10px;padding:10px}
+.ov-gw-controls>div {display:flex;align-items:center}
+.ov-gw-controls fieldset {border:0;margin:0;padding:0;min-width:0}
+.ov-gw-controls :is(input,select) {width:100%;min-width:0;box-sizing:border-box;font:inherit;background:var(--surface-card);color:inherit;border:1px solid var(--border-subtle);padding:6px;border-radius:6px;margin:3px 0}
+.ov-gw-controls small {margin-block:5px}
+.ov-gw-controls summary {color:var(--wb-active);cursor:pointer;font-size:13px}
+.ov-gw-controls code {font-size:12px}
+.ov-gateway .ovf-ai-scroll h2 {font-size:18px;margin:6px 0}
+.ov-gateway p {white-space:pre-wrap;overflow-wrap:anywhere}
+.ov-gateway p[data-role=user] {border-radius:12px 12px 2px 12px;padding:8px 12px;margin-left:auto;max-width:88%;width:fit-content;background:var(--surface-selected)}
+.ov-gateway [role=alert] {color:rgb(var(--danger-6))}
+.ovf-assistant-rail .ov-gateway {container-type:normal}

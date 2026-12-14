@@ -33,7 +33,15 @@
 @container (max-width:740px) {
  .ov-drive-row {grid-template-columns:minmax(0,1fr) 70px 32px 32px;gap:3px}
  .ov-drive-row time,.ov-drive-row small:first-of-type {display:none}
- .ov-drive nav {gap:10px;font-size:13px}
+ .ov-drive nav {gap:0 6px;font-size:13px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ .ov-drive nav button {justify-content:center;padding:6px 0}
+ .ov-drive .ov-new-folder span {display:none}
+ .ov-drive .ov-new-folder svg {margin:0}
+ .ov-drive .ovf-cloud-tools h1:first-child {gap:5px;font-size:17px}
+ .ov-drive .ovf-cloud-tools h1 svg {font-size:20px}
+ .ov-drive .ovf-cloud-tools {gap:5px}
+ .ov-drive .ovf-cloud-tools .ov-new-folder {width:32px}
+ .ov-drive .ovf-cloud-tools .arco-btn .arco-icon + span {margin:0}
  .ov-drive nav svg {display:none}
  .ov-drive .ovf-cloud-tools .ovf-file-search {flex:1 1 100%;max-width:none}
  .ov-drive-body .ov-path {width:100%}

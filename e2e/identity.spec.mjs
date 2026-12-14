@@ -1022,6 +1022,7 @@ test("Cloud hands a file to GIS and resumes an interrupted WebP publication",asy
 
 test("AI navigation opens the Framework Cloud page and supports scoped search, preview and upload", async ({ page }) => {
   await installIdentityFixture(page);
+  await page.route("**/api/cloud/drive",route=>route.fulfill({json:{items:[],max_bytes:5242880,quota:262144000}}));
   await page.route("**/api/cloud/providers",route=>route.fulfill({json:[]}));
   for (const path of ["custom-doctypes", "permissions**", "doctypes", "marketplace/service-apps"]) {
     await page.route("**/api/" + path, route => route.fulfill({ json: [] }));

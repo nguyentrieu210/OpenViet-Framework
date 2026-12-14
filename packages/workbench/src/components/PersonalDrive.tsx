@@ -153,7 +153,7 @@ export function PersonalDrive({token, member, children}: React.PropsWithChildren
           <div className="ovf-file-search"><Input allowClear prefix={<IconSearch/>} aria-label="Tìm theo tên tệp" placeholder="Tìm theo tên tệp" value={query} onChange={setQuery}/></div>
           <Button disabled={!!busy} icon={<IconRefresh/>} aria-label="Làm mới kho tệp" onClick={()=>{setEditor(undefined);setPreview(undefined);void run('Đang tải…');}}/>
           {mine && <>
-            <Button icon={<IconPlus/>} disabled={!!busy || !data} onClick={()=>open('folder')}>Thư mục</Button>
+            <Button className="ov-new-folder" aria-label="Thư mục" title="Tạo thư mục" icon={<IconPlus/>} disabled={!!busy || !data} onClick={()=>open('folder')}><span>Thư mục</span></Button>
             <input hidden type="file" multiple ref={input} aria-label="Tải tệp trực tiếp" onChange={e=>{upload(Array.from(e.target.files||[]));e.target.value='';}}/>
             <Button type="primary" disabled={!!busy || !data} icon={<IconUpload/>} onClick={()=>input.current?.click()}>Tải lên</Button>
           </>}
@@ -167,7 +167,7 @@ export function PersonalDrive({token, member, children}: React.PropsWithChildren
       onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDrag(false);}}
       onDrop={e=>{e.preventDefault();setDrag(false);if(mine&&!busy)upload(Array.from(e.dataTransfer.files));}}>
       <div className="ovf-cloud-filter">
-        {mine && <div className="ov-path">
+        {mine && (folder || query.trim()) && <div className="ov-path">
           <button type="button" onClick={()=>navigate('mine')}>Tệp của tôi</button>
           {query.trim()?' / Tìm kiếm':crumbs.map(c=><React.Fragment key={c.id}> / <button type="button" onClick={()=>navigate('mine',c.id)}>{c.name}</button></React.Fragment>)}
         </div>}
@@ -225,8 +225,8 @@ export function PersonalDrive({token, member, children}: React.PropsWithChildren
       })}
     </div>}
     {tab!=='apps' && data && <footer className="ov-drive-info">
-      <meter value={used} max={data.quota}/><span>{formatBytes(used)} / {formatBytes(data.quota)}</span>
-      <span>Tối đa {formatBytes(data.max_bytes)} mỗi tệp</span>
+      <meter value={used} max={data.quota}/><span>{formatBytes(used)} / {data.quota / 1048576} MiB</span>
+      <span>Tối đa {data.max_bytes / 1048576} MiB mỗi tệp</span>
     </footer>}
   </section>;
 }

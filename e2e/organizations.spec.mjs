@@ -1084,6 +1084,89 @@ test('AI stays on the right of Cloud and home without creating docks, including 
   await expect(page.locator('.ovf-dockview')).toHaveCount(0);
 });
 
+test('Direct Cloud uploads without a document, restores private files and navigates folders', async ({page})=>{
+  await fixture(page);
+  const items=[];
+  let searches=0;
+  await page.route('**/api/search**',r=>{searches++;return r.fulfill({json:{items:[]}});});
+  await page.route('**/api/cloud/drive**',async r=>{
+    const request=r.request(), url=new URL(request.url());
+    if(request.method()==='GET')return r.fulfill({json:{items,max_bytes:5242880,quota:262144000}});
+    if(url.pathname.endsWith('actions')){
+      const {id,change,revision}=request.postDataJSON();
+      if(change.action==='folder')items.push({id,name:change.name,owned:true,folder:true,modified:new Date().toISOString(),content_type:'',readers:[],parent:null,size:0,revision:1});
+      else{
+        const row=items.find(i=>i.id===id);
+        expect(revision).toBe(row.revision++);
+        if(change.action==='trash'||change.action==='restore'){row.trashed=change.action==='trash';row.organization=false;row.parent=null;}
+        if(change.action==='share')row.organization=change.organization;
+      }
+      return r.fulfill({status:204});
+    }
+    expect(request.postDataBuffer().toString()).toBe('test');
+    items.push({id:url.searchParams.get('operation'),parent:url.searchParams.get('parent'),name:decodeURIComponent(request.headers()['x-filename-utf8']),content_type:'text/plain',owned:true,readers:[],size:4,modified:new Date().toISOString(),revision:1});
+    return r.fulfill({status:201});
+  });
+  await page.goto('/cloud');
+  const btn=name=>page.getByRole('button',{name,exact:true});
+  await btn('Thư mục').click();
+  await page.getByLabel('Tên mới').fill('Dự án');
+  await btn('Lưu').click();
+  await btn('Dự án').click();
+  await page.getByLabel('Tải tệp trực tiếp').setInputFiles({name:'Kế hoạch.txt',mimeType:'text/plain',buffer:Buffer.from('test')});
+  await expect(btn('Kế hoạch.txt')).toBeVisible();
+  expect(items[1].parent).toBe(items[0].id);
+  expect(searches).toBe(0);
+  const menu=async name=>{
+    await btn('Thao tác với Kế hoạch.txt').click();
+    await page.getByRole('menuitem',{name,exact:true}).click();
+  };
+  await menu('Chia sẻ');
+  await page.getByRole('checkbox',{name:/cả tổ chức/}).check();
+  await btn('Lưu').click();
+  await expect(page.locator('.ov-drive-row')).toContainText('Tổ chức');
+  await btn('Tệp tổ chức').click();
+  await menu('Chuyển vào thùng rác');
+  await btn('Chuyển vào thùng rác').click();
+  await expect(btn('Kế hoạch.txt')).toHaveCount(0);
+  await btn('Thùng rác').click();
+  await btn('Kế hoạch.txt').click();
+  await btn('Lưu').click();
+  await expect(btn('Kế hoạch.txt')).toHaveCount(0);
+  await page.setViewportSize({width:390,height:820});
+  await page.reload();
+  await expect(page.locator('.ov-drive-row').filter({hasText:'Kế hoạch.txt'})).toContainText('Riêng tư');
+  expect(await page.locator('.ov-drive').evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+});
+
+test('Gateway chat separates free and personal requests and never stores a personal key',async({page})=>{
+  await fixture(page);
+  const sent=[];
+  await page.route('**/router/**',r=>{
+    if(r.request().url().endsWith('account'))return r.fulfill({json:{limit:10,remaining:10,ready:true,issued:false}});
+    sent.push(r.request().postDataJSON());
+    return r.fulfill({json:{choices:[{message:{content:'Đã trả lời '+sent.length}}]},headers:{'X-RateLimit-Remaining':'9'}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'OpenViet AI',exact:true}).click();
+  await page.getByRole('button',{name:'Trò chuyện',exact:true}).click();
+  const field=page.getByLabel('Câu hỏi AI',{exact:true});
+  await expect(page.getByText(/Còn 10\/10/)).toBeVisible();
+  await field.fill('Câu hỏi miễn phí');await field.press('Enter');
+  await expect(page.getByText(/Còn 9\/10/)).toBeVisible();
+  expect(sent[0].model).toBe('openviet-free');
+  expect(sent[0].api_key).toBeUndefined();
+  await page.getByLabel('Nguồn AI').selectOption('personal');
+  await page.getByLabel('Khóa API nhà cung cấp').fill('fixture-key');
+  await field.fill('Câu hỏi cá nhân');await field.press('Enter');
+  await expect(page.getByText('Đã trả lời 2')).toBeVisible();
+  expect(sent[1].provider).toBe('openrouter');
+  expect(sent[1].messages).toEqual([{role:'user',content:'Câu hỏi cá nhân'}]);
+  await page.getByLabel('Nhà cung cấp AI').selectOption('gemini');
+  await expect(page.getByLabel('Khóa API nhà cung cấp')).toHaveValue('');
+  expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain('fixture-key');
+});
+
 test('Cloud filters loaded files, sorts, downloads and preserves pagination in a small viewport', async ({page}) => {
   await fixture(page);
   await page.setViewportSize({width:390,height:844});

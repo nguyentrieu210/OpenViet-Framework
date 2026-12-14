@@ -20,7 +20,7 @@ export function useAssistantRail() {
   }, []);
   useLayoutEffect(() => {
     const panel = host.current;
-    if (visible && panel) (panel.querySelector<HTMLElement>('#ovf-ai-command') ?? panel).focus({preventScroll:true});
+    if (visible && panel) (panel.querySelector<HTMLElement>('#ovf-ai-command, #ovf-chat-input') ?? panel).focus({preventScroll:true});
   }, [visible, requests]);
   const close = useCallback(() => {
     setVisible(false);

@@ -1,0 +1,28 @@
+[Unit]
+Description=OpenViet authenticated AI gateway
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=ov-ai-gateway
+StateDirectoryMode=0700
+LoadCredential=router.key:/srv/ov-router/internal.key
+ExecStart=/usr/local/bin/node /opt/ov-ai-gateway/gateway.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
+MemoryMax=320M
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
