@@ -5,7 +5,7 @@ import {gateway} from './gateway.mjs';
 test('Shared quota, restricted personal endpoints, rollback, midnight in Vietnam',async t=>{
   let now=new Date('2026-12-14T16:59:59Z'), fail=true;
   const http=async (url,{headers,body})=>{
-    if(url.endsWith('/access'))return Response.json({account:'a'.repeat(64),external:headers.authorization==='Bearer external',issued:true});
+    if(url.endsWith('/access'))return Response.json({account:(headers.authorization==='Bearer second'?'b':'a').repeat(64),external:headers.authorization==='Bearer external',issued:true});
     if(url.endsWith('/models'))return Response.json({data:[{id:'openviet-free'}]});
     assert(!body.includes('api_key'));
     if(url.startsWith('https://')){
@@ -24,15 +24,29 @@ test('Shared quota, restricted personal endpoints, rollback, midnight in Vietnam
     headers:{authorization:'Bearer '+token,'content-type':'application/json'},
     body:JSON.stringify({model:personal?'org/model':'openviet-free',messages:[{role:'user',content:'Xin chào'}],provider,api_key:'personal-key'})});
   assert.equal((await fetch(base+'v1/models')).status,401);
+  const quota=async(token='framework')=>{
+    const res=await fetch(base+'account',{headers:{authorization:'Bearer '+token}});
+    assert.equal(res.status,200);
+    const {limit,remaining}=await res.json();
+    assert.equal(limit,100);
+    return remaining;
+  };
   const failed=await ask();assert.equal(failed.status,502);assert(!(await failed.text()).includes('secret'));
+  assert.equal(await quota(),100);
   fail=false;
-  const results=await Promise.all(Array.from({length:14},(_,i)=>ask(i%2?'external':'framework')));
-  assert.equal(results.filter(r=>r.ok).length,10);
+  const first=await ask();
+  assert.equal(first.headers.get('X-RateLimit-Remaining'),'99');
+  assert.equal(await quota(),99);
+  const results=await Promise.all(Array.from({length:103},(_,i)=>ask(i%2?'external':'framework')));
+  assert.equal(results.filter(r=>r.ok).length,99);
   assert.equal(results.filter(r=>r.status===429).length,4);
+  assert.equal(await quota(),0);
+  assert.equal(await quota('second'),100);
   assert.equal((await ask('external',true)).status,403);
   assert.equal((await ask('framework',true,'http://invalid')).status,400);
   assert.equal((await ask('framework',true)).status,200);
   assert.equal((await ask('rotated')).status,429);
   now=new Date('2026-12-14T17:00:00Z');
+  assert.equal(await quota(),100);
   assert.equal((await ask()).status,200);
 });

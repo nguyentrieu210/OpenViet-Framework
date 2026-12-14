@@ -18,7 +18,7 @@ Chọn API cá nhân để dùng khóa và mã model riêng. Chỉ gửi hội t
 
 Tạo khóa từ AI → Trò chuyện → API cho ứng dụng ngoài. Sao chép trước khi đóng. Đổi khóa hoặc thu hồi sẽ vô hiệu hóa khóa cũ. Dùng Bearer qua HTTPS, URL gốc `/router/v1`, GET `/models` và POST `/chat/completions` với model `openviet-free`, messages văn bản, stream false. Tối đa 20 tin nhắn và 16.000 ký tự, đầu ra tối đa 1.024 token. 401 cần đăng nhập hoặc cấp lại khóa, 429 hết lượt, 503 có thể do chưa cấu hình combo.
 
-Mỗi tài khoản dùng chung 10 lượt trả lời miễn phí mỗi ngày theo giờ Việt Nam. SQLite giữ số lượt theo mã băm tài khoản. Giao dịch đặt trước lượt và hoàn khi nhà cung cấp báo lỗi. Sự cố tiến trình giữa lúc xử lý có thể giữ lượt đã đặt. Khóa ngoài gắn với tổ chức nơi cấp, chỉ dùng cho gateway khi thành viên còn hoạt động. Không dùng khóa AI để truy cập nghiệp vụ.
+Mỗi tài khoản có 100 lượt trả lời miễn phí mỗi ngày, dùng chung cho chat và API ngoài. Hạn mức được đặt lại lúc 0 giờ Việt Nam. SQLite giữ số lượt theo mã băm tài khoản. Giao dịch đặt trước lượt và hoàn khi nhà cung cấp báo lỗi. Sự cố tiến trình giữa lúc xử lý có thể giữ lượt đã đặt. Khóa ngoài gắn với tổ chức nơi cấp, chỉ dùng cho gateway khi thành viên còn hoạt động. Không dùng khóa AI để truy cập nghiệp vụ.
 
 ## Vận hành
 

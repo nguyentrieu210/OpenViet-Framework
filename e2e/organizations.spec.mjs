@@ -1143,17 +1143,17 @@ test('Gateway chat separates free and personal requests and never stores a perso
   await fixture(page);
   const sent=[];
   await page.route('**/router/**',r=>{
-    if(r.request().url().endsWith('account'))return r.fulfill({json:{limit:10,remaining:10,ready:true,issued:false}});
+    if(r.request().url().endsWith('account'))return r.fulfill({json:{limit:100,remaining:100,ready:true,issued:false}});
     sent.push(r.request().postDataJSON());
-    return r.fulfill({json:{choices:[{message:{content:'Đã trả lời '+sent.length}}]},headers:{'X-RateLimit-Remaining':'9'}});
+    return r.fulfill({json:{choices:[{message:{content:'Đã trả lời '+sent.length}}]},headers:{'X-RateLimit-Remaining':'99'}});
   });
   await page.goto('/');
   await page.getByRole('button',{name:'OpenViet AI',exact:true}).click();
   await page.getByRole('button',{name:'Trò chuyện',exact:true}).click();
   const field=page.getByLabel('Câu hỏi AI',{exact:true});
-  await expect(page.getByText(/Còn 10\/10/)).toBeVisible();
+  await expect(page.getByText(/Còn 100\/100/)).toBeVisible();
   await field.fill('Câu hỏi miễn phí');await field.press('Enter');
-  await expect(page.getByText(/Còn 9\/10/)).toBeVisible();
+  await expect(page.getByText(/Còn 99\/100/)).toBeVisible();
   expect(sent[0].model).toBe('openviet-free');
   expect(sent[0].api_key).toBeUndefined();
   await page.getByLabel('Nguồn AI').selectOption('personal');

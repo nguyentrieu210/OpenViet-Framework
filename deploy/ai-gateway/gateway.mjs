@@ -13,7 +13,7 @@ const providers = new Map([
   ['mistral','https://api.mistral.ai/v1/chat/completions'],
 ]);
 const FREE = 'openviet-free';
-const LIMIT = 10;
+const LIMIT = 100;
 const router = 'http://127.0.0.1:20128/v1/';
 const access = 'http://127.0.0.1:29442/api/ai/access';
 const date = new Intl.DateTimeFormat('sv-SE',{ timeZone:'Asia/Ho_Chi_Minh',year:'numeric',month:'2-digit',day:'2-digit' });
