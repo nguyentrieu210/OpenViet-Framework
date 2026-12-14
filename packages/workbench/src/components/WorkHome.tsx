@@ -32,6 +32,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
   const framework = enabled || (!!workspaceApp && !!changePage);
   const [layout, setLayout] = useState<Layout>('work');
   const section = useContext(StoreSectionContext);
+  const workPage = section?.path === '/work';
   const [storeQuery, setStoreQuery] = useState('');
   const [narrow, setNarrow] = useState(() => window.innerWidth <= 768);
   const [tab, setTab] = useState(0);
@@ -46,7 +47,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
   const [filter, setFilter] = useState('');
   const [result, setResult] = useState<{ sent: boolean; items: WorkItem[]; error?: boolean }>();
   const appInbox = framework && !!workspaceApp && !workspace && !!dock?.getPanel('overview')?.api.isVisible;
-  const sent = enabled && isWork(layout) && tab === 1;
+  const sent = enabled && (workPage || isWork(layout)) && tab === 1;
   // A burst of document changes should only trigger one inbox refresh.
   useEffect(() => {
     if (!framework || !active || !lastRealtimeEvent) return;
@@ -66,7 +67,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
   }, [active, framework, authToken, revision, notificationRevision, activePanelId === 'notifications-jobs']);
 
   useEffect(() => {
-    if ((!enabled && !appInbox) || !active || storefront || !authToken) return;
+    if ((!enabled && !appInbox) || !active || (storefront && !workPage) || !authToken) return;
     const controller = new AbortController();
     request<WorkItem[]>('/api/work-queue?sent=' + sent, authToken, controller.signal)
       .then(items => {
@@ -76,7 +77,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
         if (!controller.signal.aborted) setResult({ sent, items: [], error: true });
       });
     return () => controller.abort();
-  }, [enabled, appInbox, workspaceApp, active, storefront, layout, sent, revision, authToken, activePanelId === 'overview']);
+  }, [enabled, appInbox, workspaceApp, active, storefront, workPage, layout, sent, revision, authToken, activePanelId === 'overview']);
 
   useEffect(() => {
     if (!dock || !enabled) return;
@@ -187,14 +188,27 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
     setLayout(next);
     if (enabled) arrange(next, true);
   }
+  const pendingCreate = React.useRef<RegisteredDocType | undefined>(undefined);
+  useEffect(() => {
+    if (!active || !enabled) pendingCreate.current = undefined;
+    if (!pendingCreate.current || storefront || !dock) return;
+    const doc = pendingCreate.current;
+    pendingCreate.current = undefined;
+    create(doc);
+  }, [active, enabled, storefront, dock]);
   function create(doc: RegisteredDocType) {
+    if (workPage) {
+      pendingCreate.current = doc;
+      changePage?.(false);
+      return;
+    }
     if (!dock) return;
     const id = 'new:' + doc.app + ':' + doc.name;
     const existing = dock.getPanel(id);
     if (existing) return existing.api.setActive();
     dock.addPanel({ id, title: 'Tạo ' + doc.label, component: 'doctype',
       params: { app: doc.app, name: doc.name, newRecord: true },
-      position: { referencePanel: 'overview', direction: 'within' } });
+      position: dock.getPanel('overview') ? { referencePanel: 'overview', direction: 'within' } : undefined });
   }
   function reopen(id: string) {
     const [kind, app, name, record] = id.split(':');
@@ -224,7 +238,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
   return { notifications, notificationError, refreshNotifications, framework, enabled, active, layout, storefront, storeQuery, setStoreQuery, choose, backToList, toggleDetail, narrow, tab, setTab, query, setQuery, filter, setFilter, unread, recent, reopen,
     refresh: () => setRevision(v => v + 1), revision, create, rows, appName, appItems: items.filter(item => item.app === workspaceApp),
     loading: result?.sent !== sent, error: result?.error, current: rows.find(row => row.id === selected) || rows[0],
-    select: (id: string) => { setSelected(id); if (dock?.hasMaximizedGroup()) dock.exitMaximizedGroup(); detail(); } };
+    select: (id: string) => { setSelected(id); if (workPage) return; if (dock?.hasMaximizedGroup()) dock.exitMaximizedGroup(); detail(); } };
 }
 
 const HomeContext = createContext<ReturnType<typeof useHome> | null>(null);
@@ -247,7 +261,7 @@ export function LayoutPicker() {
   const { commands } = useWorkbench();
   const { layout, choose, storefront } = useWorkHome();
   return <Dropdown trigger="click" position="tr" droplist={
-    <Menu selectedKeys={[storefront ? 'home' : layout]} onClickMenuItem={key => key === 'reset' ? commands.execute('workbench:reset-layout') : choose(key as Layout)}>
+    <Menu selectedKeys={[storefront ? 'home' : layout]} onClickMenuItem={key => key === 'reset' ? commands.execute('workbench:reset-layout') : key === 'work' ? commands.execute('nav:work') : choose(key as Layout)}>
       {Object.entries(layouts).map(([key, name]) => <Menu.Item key={key}>{name}</Menu.Item>)}
       <Menu.Item key="reset"><IconRefresh /> Đặt lại bố cục</Menu.Item>
     </Menu>}>
@@ -300,7 +314,7 @@ function dayKey(d: Date) {
 const rowDay = (item: WorkItem) => item.due_date && /^\d{4}-\d\d-\d\d$/.test(item.due_date)
   ? item.due_date : dayKey(new Date(item.created_at));
 
-function WorkList() {
+function WorkList({ onSelect }: { onSelect?: () => void }) {
   const home = useWorkHome();
   const { metadata } = useWorkbench();
   const [search, setSearch] = useState(Boolean(home.query));
@@ -313,7 +327,10 @@ function WorkList() {
     groups.set(label, [...(groups.get(label) || []), item]);
   }
   return <div className="wh-container"><section className="wh-work">
-    <header><h1>Việc của tôi</h1><CreateMenu /></header>
+    <header><h1>Việc của tôi</h1>
+      {onSelect && <Button type="text" aria-label="Làm mới công việc" icon={<IconRefresh />} onClick={home.refresh} />}
+      <CreateMenu />
+    </header>
     <div className="wh-tabs">
       {tabs.map((label, i) => <Tooltip key={label} content={['Việc nhận trên phiếu nháp', 'Việc bạn đã giao', 'Việc nhận trên phiếu đã duyệt'][i]}>
         <button type="button" aria-pressed={home.tab === i} onClick={() => home.setTab(i)}>
@@ -341,7 +358,7 @@ function WorkList() {
           const name = row.doctype.toLowerCase();
           const Icon = name.includes('expense') ? IconSafe : name.includes('leave') ? IconCalendar :
             name.includes('parcel') ? IconLocation : name.includes('ledger') ? IconStorage : IconApps;
-          return <button type="button" className="wh-row" key={row.id} aria-pressed={selected} onClick={() => home.select(row.id)}>
+          return <button type="button" className="wh-row" key={row.id} aria-pressed={selected} onClick={() => { home.select(row.id); onSelect?.(); }}>
             <Icon className="wh-symbol" />
             <span><strong>{row.body || metadata.getDocType(row.app, row.doctype)?.label || row.doctype}</strong><small>{home.appName(row)}{row.doc_no && '   ·   ' + row.doc_no}</small></span>
             {selected && <Tag color={row.status === 'submitted' ? 'green' : 'orange'}>{workStatus(row)}</Tag>}
@@ -354,16 +371,38 @@ function WorkList() {
   </section></div>;
 }
 
+export function WorkPage() {
+  const host = React.useRef<HTMLElement>(null);
+  const [compact, setCompact] = useState(() => window.innerWidth <= 768);
+  const [reading, setReading] = useState(false);
+  const home = useWorkHome();
+  React.useLayoutEffect(() => {
+    const node = host.current!;
+    const resize = () => setCompact(node.clientWidth < 740);
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const showDetail = compact && reading && !!home.current;
+  return <section ref={host} aria-label="Việc của tôi" className="ovf-work-page" data-compact={compact}>
+    <div hidden={showDetail}><WorkList onSelect={() => setReading(compact)} /></div>
+    {(!compact || showDetail) && <WorkInspector page onBack={compact ? () => setReading(false) : undefined} />}
+  </section>;
+}
+
 export function HomePanel() {
   const { enabled } = useWorkHome();
   return enabled ? <WorkList /> : <OverviewPanel />;
 }
 
-export function DetailPanel() {
+export function DetailPanel() { return <WorkInspector />; }
+
+function WorkInspector({ page, onBack }: { page?: boolean; onBack?: () => void } = {}) {
   const { current, enabled, active, revision, narrow, backToList, loading } = useWorkHome();
   if (!enabled || !active) return null;
   return <div className="wh-inspector">
-    {narrow && <Button type="text" icon={<IconArrowLeft />} onClick={backToList}>Về danh sách</Button>}
+    {(page ? onBack : narrow) && <Button type="text" icon={<IconArrowLeft />} onClick={onBack ?? backToList}>Về danh sách</Button>}
     {current ? <WorkDetails key={current.id + ':' + revision} item={current} /> :
       <Empty description={loading ? 'Đang tải…' : 'Chọn một việc để xem chi tiết'} />}
   </div>;

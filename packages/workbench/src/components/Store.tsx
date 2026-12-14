@@ -1,4 +1,4 @@
-import { FRAMEWORK_PAGES } from '../identity/navigation';
+import { FRAMEWORK_PAGES, frameworkPage } from '../identity/navigation';
 import { AccountPhoto } from '../identity/AccountPhoto';
 import './store-sections.css';
 import React, { useState } from 'react';
@@ -173,8 +173,8 @@ export function StoreSearch({ query, onChange }: { query: string; onChange: (val
   const section = React.useContext(StoreSectionContext);
   const [term, setTerm] = useState('');
   if (section && section.path !== '/apps') return <div className="ovf-section-search">
-    <button type="button" className="wb-icon-btn" aria-label="Quay lại"
-      onClick={() => history.state?.storeDialog ? history.back() : navigate('/', {replace:true})}><IconLeft /></button>
+    {!frameworkPage(section.path) && <button type="button" className="wb-icon-btn" aria-label="Quay lại"
+      onClick={() => history.state?.storeDialog ? history.back() : navigate('/', {replace:true})}><IconLeft /></button>}
     <label className="ovf-store-search">
       <input type="search" aria-label="Tìm trong cửa hàng" placeholder="Tìm ứng dụng" value={term}
         onChange={event => setTerm(event.target.value)} onKeyDown={event => {
@@ -293,7 +293,7 @@ export function Store({ query, setQuery, actions, installed = [], adminToken, re
       if (isServiceApp(id) && !isWorkspaceService(id) && !packages.some(item => item.app_id === id)) continue;
       const target = id === 'openviet_flycam' ? 'cloud' : id;
       const next = target === 'website' ? '/website'
-        : target === 'framework' || target === 'work' ? '/app?view=workspace'
+        : target === 'framework' || target === 'work' ? FRAMEWORK_PAGES.work
         : target === 'cloud' || target === 'assistant' ? FRAMEWORK_PAGES[target]
         : '/app?app=' + encodeURIComponent(target);
       launches.set(id, () => (request ?? navigate)(next));

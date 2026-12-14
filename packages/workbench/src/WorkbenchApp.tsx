@@ -109,7 +109,7 @@ export interface WorkbenchAppProps {
   onOpenAccount?: () => void;
   entryMode?: WorkbenchMode;
   initialAppId?: string;
-  frameworkPage?: 'cloud';
+  frameworkPage?: Exclude<FrameworkPage, 'assistant'>;
   initialDocType?: string;
   initialRecordId?: string;
   active?: boolean;
@@ -789,7 +789,7 @@ export function WorkbenchApp({
     if (home || (scope && onChangePage)) reg.register({
       id: "nav:work", title: "Việc của tôi", group: "Điều hướng",
       keywords: ["công việc", "phân công"], navigation: { label: "Việc của tôi", examples: ["công việc", "việc cần làm", "phân công"] },
-      run: () => chooseLayout.current?.("work"),
+      run: () => onChangePage ? showPage("work") : chooseLayout.current?.("work"),
     });
     if (isManaged || workspaces.length) {
       reg.register({ id: "nav:assistant", title: "OpenViet AI", group: "Điều hướng",

@@ -6,7 +6,7 @@ import { WorkspaceStack } from './WorkspaceDock';
 import { WorkbenchHeader, WorkbenchNavigation } from './components/WorkbenchChrome';
 import { principalHasRole } from './roles';
 import { Store } from './components/Store';
-import { LayoutPicker, useWorkHome } from './components/WorkHome';
+import { LayoutPicker, useWorkHome, WorkPage } from './components/WorkHome';
 import { CommandPalette } from './components/CommandPalette';
 import { AssistantRail, type useAssistantRail } from './components/AssistantRail';
 import { SelectionProvider } from './components/TableAssistant';
@@ -27,7 +27,7 @@ type FrameProps = {storePaused?:boolean} & Pick<ComponentProps<typeof WorkbenchH
   summary?: ReactNode;
   detail?: ReactNode;
   aiScope?: string;
-  frameworkPage?: 'cloud';
+  frameworkPage?: 'cloud' | 'work';
   assistantRail?: ReturnType<typeof useAssistantRail>;
   dock: Omit<ComponentProps<typeof WorkspaceStack>, 'visible' | 'dark' | 'home'>;
   hosted?: ReturnType<typeof useServiceWorkspaces>;
@@ -56,7 +56,7 @@ export function WorkbenchFrame({
   }
   const stack = <>
     {frameworkPage && <div className="ovf-framework-page" data-page={frameworkPage}>
-      <CloudPanel />
+      {frameworkPage === 'work' ? <WorkPage /> : <CloudPanel />}
     </div>}
     <WorkspaceStack {...dock} visible={active && !service && !storefront} home={home}
       framework={!!assistantRail} dark={preferences.theme === 'dark'} />
@@ -87,7 +87,7 @@ export function WorkbenchFrame({
           onModeChange={frame.setMode} onToggleSidebar={frame.toggleSidebar}
           onSidebarWidth={frame.setSidebarWidth} mobileNavOpen={mobileNavOpen} onCloseMobile={closeMobile}
           serviceMenu={service ? hosted?.menu.items : undefined}
-          assistantOpen={assistantRail?.visible}
+          assistantOpen={assistantRail?.visible} onCloseAssistant={assistantRail?.close}
           activePanelId={frameworkPage ?? (storefront ? null : activePanelId)} commands={commands} services={services} extensions={extensions}
           filteredApps={filteredApps} sidebarQuery={frame.sidebarQuery} onSidebarQuery={frame.setSidebarQuery}
           loading={loading} bootError={bootError} />}

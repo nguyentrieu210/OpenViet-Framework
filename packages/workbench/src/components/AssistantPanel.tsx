@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@arco-design/web-react';
-import { IconApps, IconCloud, IconFolder, IconFile, IconArrowRight, IconArrowUp, IconDelete, IconLaunch, IconRobot } from '@arco-design/web-react/icon';
+import { IconApps, IconList, IconEdit, IconCloud, IconFolder, IconFile, IconArrowRight, IconArrowUp, IconDelete, IconLaunch, IconRobot } from '@arco-design/web-react/icon';
 import { StoreSectionContext } from './Store';
 import { useWorkbench } from '../WorkbenchContext';
 import { trainNavigator, type Destination } from '../navigationModel';
@@ -74,22 +74,29 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
     });
     input.current?.focus();
   }
+  function reuse(text: string) {
+    setDraft(text);
+    input.current?.focus();
+  }
+  const phrase = React.useDeferredValue(draft.trim());
+  const matches = useMemo(() => phrase.length >= 2 ? model.predict(phrase).options.slice(0, 3) : [], [model, phrase]);
   const targets = model.targets;
   const inWorkspace = (item: Destination) => item.id.startsWith('domain:' + workspace?.id + ':');
   const nearby = targets.filter(t => inWorkspace(t) || (t.id.startsWith('workspace:') && t.id !== 'workspace:' + workspace?.id));
   const suggestions = [
     ...nearby.filter(inWorkspace),
     ...nearby.filter(t => !inWorkspace(t)).slice(0, workspace ? 1 : 3),
+    ...targets.filter(t => (t.id === 'nav:work' && section?.path !== '/work') || (t.id === 'nav:cloud' && section?.path !== '/cloud')),
     ...targets.filter(t => t.id.startsWith('app:') && t.id !== 'app:' + workspaceApp),
-    ...targets.filter(t => (t.id === 'nav:cloud' && section?.path !== '/cloud') || t.id === 'workbench:reports' || t.id === 'workbench:notifications-jobs'),
+    ...targets.filter(t => t.id === 'workbench:reports' || t.id === 'workbench:notifications-jobs'),
     ...targets.filter(t => t.id.startsWith('doctype:')),
   ].slice(0, 5);
-  const scope = workspace?.title || metadata.getApps().find(app => app.id === workspaceApp)?.label;
+  const scope = section?.title || workspace?.title || metadata.getApps().find(app => app.id === workspaceApp)?.label;
   const example = suggestions[0]?.label ?? 'báo cáo';
   const ambiguous = (label: string) => targets.filter(t => t.label === label).length > 1;
 
   function option(item: Destination) {
-    const Glyph = item.id === 'nav:cloud' ? IconCloud : item.id.startsWith('app:') ? IconApps
+    const Glyph = item.id === 'nav:work' ? IconList : item.id === 'nav:cloud' ? IconCloud : item.id.startsWith('app:') ? IconApps
       : item.id.startsWith('workspace:') ? IconFolder : IconFile;
     return <button type="button" className="ovf-ai-option" aria-label={rail ? "Đi tới " + item.label + " bằng AI" : undefined} key={item.id} onClick={() => open('Mở ' + item.label, item)}>
       <Glyph /><span>{item.label}{ambiguous(item.label) && <small>{item.group}</small>}</span>
@@ -111,21 +118,29 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
       {!turns.length && <>
         {scope && rail && <small>{scope}</small>}
         <h2>Bạn muốn mở gì?</h2>
-        <p>Gõ “Mở {example}” hoặc chọn bên dưới.</p>
-        <div className="ovf-ai-options">{suggestions.map(option)}</div>
+        <p>Thử “Mở {example}” hoặc chọn lối tắt.</p>
+        {!matches.length && <div className="ovf-ai-options">{suggestions.map(option)}</div>}
       </>}
       {turns.map((turn, index) => <div key={index} className="ovf-ai-turn">
-        <div>{turn.text}</div><p>{turn.message}</p>
-        {index === turns.length - 1 && turn.options?.length ? <div className="ovf-ai-options">
+        <div><button type="button" title="Sửa và dùng lại lệnh" onClick={() => reuse(turn.text)}>{turn.text} <IconEdit /></button></div>
+        <p>{turn.message}</p>
+        {!matches.length && index === turns.length - 1 && turn.options?.length ? <div className="ovf-ai-options">
           {model.targets.filter(item => turn.options?.includes(item.id)).map(option)}
         </div> : null}
       </div>)}
     </div>
+    {matches.length > 0 && <div className="ovf-ai-options ovf-ai-matches" aria-label="Gợi ý theo lệnh">
+      <small>Đi tới</small>{matches.map(option)}
+    </div>}
     <form className="ovf-ai-compose" onSubmit={e => { e.preventDefault(); submit(); }}>
       <textarea id="ovf-ai-command" aria-label="Nhập lệnh AI" value={draft} ref={input} rows={2}
         maxLength={300} placeholder="Nhập lệnh để chuyển màn hình…" autoComplete="off"
         onChange={event => setDraft(event.target.value)}
         onKeyDown={event => {
+          if (event.key === 'ArrowUp' && !draft && turns.length && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            reuse(turns[turns.length - 1].text);
+          }
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
             submit();

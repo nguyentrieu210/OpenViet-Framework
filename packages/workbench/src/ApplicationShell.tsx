@@ -33,6 +33,7 @@ const PRIVATE_ROUTES = new Set([...Object.values(FRAMEWORK_PAGES), '/invite', '/
 const PAGE_TITLES: Record<string, string> = {
   '/': 'Trang chủ',
   '/ai': 'OpenViệt AI',
+  '/work': 'Việc của tôi',
   '/cloud': 'OpenViệt Cloud',
   '/login': 'Đăng nhập',
   '/signup': 'Tạo tài khoản',
@@ -340,7 +341,7 @@ function MyApps() {
   const needle = normalizeSearchText(query);
   const filtered = identity.principal?.can_access_workbench === false ? [] : apps.filter(app => normalizeSearchText(app.label + ' ' + app.id).includes(needle));
   const builtins = [
-    {id:'work', title:'Việc của tôi', label:'Mở không gian làm việc', description:'Phiếu cần xử lý và việc đã gửi', href:'/app?view=workspace', icon:<IconList />},
+    {id:'work', title:'Việc của tôi', label:'Mở không gian làm việc', description:'Phiếu cần xử lý và việc đã gửi', href:FRAMEWORK_PAGES.work, icon:<IconList />},
     {id:'cloud', title:'OpenViệt Cloud', description:'Tệp và thư mục dùng chung', href:FRAMEWORK_PAGES.cloud, icon:<IconCloud />},
     {id:'assistant', title:'OpenViệt AI', description:'Trợ lý ứng dụng và dữ liệu', href:FRAMEWORK_PAGES.assistant, icon:<IconRobot />},
     ...((identity.principal?.roles.includes('admin') || identity.principal?.capability_roles?.includes('admin'))
@@ -684,7 +685,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   return <AppearanceProvider prompt={storefront}>
     <OrganizationsContext.Provider value={account}>
     <AccountPhotoContext.Provider value={profile?.avatar?.jpeg ?? null}>
-    <StoreSectionContext.Provider value={utility === 'cloud' ? {path:returnTo, title:PAGE_TITLES[returnTo], content:null} : section ? {
+    <StoreSectionContext.Provider value={utility && utility !== 'assistant' ? {path:returnTo, title:PAGE_TITLES[returnTo], content:null} : section ? {
       path: section, title: PAGE_TITLES[section], content: sectionPath ? page : renderSection(section),
     } : null}>
     {principalKey && (showWorkbench || openedWorkbench === principalKey) && identity.principal && identity.config && identity.health &&
@@ -695,7 +696,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
             managedSession={{ token: identity.token, principal: identity.principal, config: identity.config, health: identity.health }}
             active={showWorkbench} entryMode={!showWorkbench ? undefined : pathname === '/studio' || pathname === '/admin' ? 'studio' : 'business'}
             initialAppId={workspace || undefined} onWorkspace={switchWorkspace} showAssistant={showWorkbench && utility === 'assistant'}
-            frameworkPage={utility === 'cloud' ? utility : undefined}
+            frameworkPage={utility === 'assistant' ? undefined : utility}
             initialDocType={workbenchQuery?.get('doctype') || undefined}
             initialRecordId={workbenchQuery?.get('record') || undefined}
             storefront={storefront || !!section || !!utility || keepHome} storePaused={keepHome || (!!section && section !== '/apps')}

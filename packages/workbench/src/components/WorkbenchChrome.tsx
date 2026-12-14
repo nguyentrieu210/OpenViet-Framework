@@ -167,6 +167,7 @@ export function WorkbenchHeader({
 
 interface NavigationProps {
   assistantOpen?: boolean;
+  onCloseAssistant?: () => void;
   mode: WorkbenchMode;
   canUseStudio: boolean;
   preferences: WorkbenchPreferences;
@@ -192,7 +193,7 @@ interface NavigationProps {
 
 export function WorkbenchNavigation({
   mode, canUseStudio, preferences, onModeChange, onToggleSidebar, onSidebarWidth,
-  mobileNavOpen, onCloseMobile, activePanelId, assistantOpen, commands, services, serviceMenu, extensions,
+  mobileNavOpen, onCloseMobile, activePanelId, assistantOpen, onCloseAssistant, commands, services, serviceMenu, extensions,
   workspaces, currentWorkspace, filteredApps, sidebarQuery, onSidebarQuery, loading, bootError,
 }: NavigationProps) {
   const { enabled, unread, layout: dockLayout, storefront } = useWorkHome();
@@ -207,15 +208,16 @@ export function WorkbenchNavigation({
   const inApp = commands.list().some(command => command.id === 'nav:framework');
   const utilities = commands.list().some(command => command.id === 'nav:assistant') && <div className="wh-utilities" role="group" aria-label="Tiện ích">
     {commands.list().some(command => command.id === 'nav:work') && <button type="button" aria-label="Mở Việc của tôi" title="Việc của tôi"
-      aria-pressed={enabled && !storefront && activePanelId === 'overview'} onClick={() => { onCloseMobile(); commands.execute('nav:work'); }}>
+      aria-pressed={activePanelId === 'work' || (enabled && !storefront && activePanelId === 'overview')} onClick={() => { onCloseMobile(); commands.execute('nav:work'); }}>
       <IconList /><span>Công việc</span>
     </button>}
     {commands.list().some(command => command.id === 'nav:cloud') && <button type="button" aria-label="OpenVietCloud" title="OpenViệt Cloud · Kho tệp dùng chung"
       aria-pressed={activePanelId === 'cloud'} onClick={() => commands.execute('nav:cloud')}>
       <IconCloud /><span>Cloud</span>
     </button>}
-    <button type="button" aria-label="OpenViet AI" title="OpenViệt AI · Gõ lệnh chuyển ứng dụng"
-      aria-expanded={assistantOpen} aria-pressed={assistantOpen === undefined ? activePanelId === 'assistant' : undefined} onClick={() => commands.execute('nav:assistant')}>
+    <button type="button" aria-label="OpenViet AI" title={assistantOpen ? "Thu gọn OpenViệt AI" : "Mở OpenViệt AI"}
+      aria-expanded={assistantOpen} aria-pressed={assistantOpen ?? (activePanelId === 'assistant')}
+      onClick={() => assistantOpen ? onCloseAssistant?.() : commands.execute('nav:assistant')}>
       <IconRobot /><span>AI</span>
     </button>
 
@@ -327,7 +329,7 @@ export function WorkbenchNavigation({
                 ['home', 'Trang chủ', IconHome],
                 ['work', 'Việc của tôi', IconList],
               ] as const).map(([id, label, Icon]) => {
-                const selected = exploring && (id === 'home' || activePanelId === 'overview') && (layout === id || (id === 'work' && layout === 'multi'));
+                const selected = id === 'home' ? exploring && layout === 'home' : activePanelId === 'work' || (!storefront && activePanelId === 'overview');
                 return <button key={id} type="button" className={'nav-btn' + (selected ? ' is-active' : '')}
                   aria-current={selected ? 'page' : undefined} onClick={() => { commands.execute('nav:' + id); onCloseMobile(); }}>
                   <Icon /> {label}

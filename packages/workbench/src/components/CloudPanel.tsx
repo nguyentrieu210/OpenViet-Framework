@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Empty, Input, Spin } from '@arco-design/web-react';
-import { IconCloud, IconFile, IconFileImage, IconFilePdf, IconLaunch, IconRefresh, IconSearch, IconUpload } from '@arco-design/web-react/icon';
+import { IconCloud, IconDownload, IconFile, IconFileImage, IconFilePdf, IconLaunch, IconRefresh, IconSearch, IconUpload } from '@arco-design/web-react/icon';
 import { useWorkbench } from '../WorkbenchContext';
 import type { AttachmentRecord } from '../types';
-import { request } from '../workItems';
+import { downloadBlob } from '../dataQuery';
+import { request, workParticipant } from '../workItems';
 import { useWorkHome } from './WorkHome';
 import { AttachmentPreview } from './AttachmentPreview';
 import { gisServerId, serviceOrigin, useServiceApps } from '../ServiceApps';
@@ -70,8 +71,13 @@ function Upload({ token, done, providers }: { token: string; done: () => void; p
   </div>;
 }
 
+function fileKind(file: AttachmentRecord) {
+  if (file.content_type === 'application/pdf') return 'pdf';
+  return file.content_type.startsWith('image/') ? 'image' : 'other';
+}
+
 function Library({ token }: { token: string }) {
-  const { metadata, openDocument, activePanelId } = useWorkbench();
+  const { metadata, openDocument, activePanelId, principal, displayName } = useWorkbench();
   const [query, setQuery] = useState('');
   const [providers,setProviders] = useState<Provider[]>([]);
   const [providerError,setProviderError] = useState(false);
@@ -137,8 +143,45 @@ function Library({ token }: { token: string }) {
   },[token,revision]);
   const [upload, setUpload] = useState(false);
   const [preview, setPreview] = useState<AttachmentRecord>();
+  const [kind, setKind] = useState('');
+  const [sort, setSort] = useState('recent');
+  const [downloading, setDownloading] = useState('');
+  const [downloadError, setDownloadError] = useState('');
+  const transfer = React.useRef<AbortController | undefined>(undefined);
+  const previewHost = React.useRef<HTMLDivElement>(null);
+  useEffect(() => () => transfer.current?.abort(), [token]);
+  useEffect(() => {
+    if (preview) previewHost.current?.scrollIntoView({ block: 'nearest' });
+  }, [preview]);
+  async function download(file: AttachmentRecord) {
+    if (transfer.current) return;
+    const controller = new AbortController();
+    transfer.current = controller;
+    setDownloadError('');
+    setDownloading(file.id);
+    try {
+      const response = await fetch('/api/attachments/' + encodeURIComponent(file.id) + '/download', {
+        headers: { Authorization: 'Bearer ' + token }, signal: controller.signal, redirect: 'error', cache: 'no-store',
+      });
+      if (!response.ok) throw Error();
+      const blob = await response.blob();
+      if (!controller.signal.aborted) downloadBlob(blob, file.filename);
+    } catch {
+      if (!controller.signal.aborted) setDownloadError('Không tải được tệp. Hãy kiểm tra quyền xem phiếu và thử lại.');
+    } finally {
+      transfer.current = undefined;
+      setDownloading('');
+    }
+  }
+  const files = React.useMemo(() => {
+    const visible = (page?.items ?? []).filter(file => !kind || kind === fileKind(file));
+    if (sort === 'name') visible.sort((a, b) => a.filename.localeCompare(b.filename, 'vi', {numeric: true}));
+    if (sort === 'size') visible.sort((a, b) => b.size_bytes - a.size_bytes);
+    return visible;
+  }, [page, kind, sort]);
   const refresh = (text: string) => {
-    setQuery(text); setPage(undefined); setPreview(undefined); setBefore(''); setRevision(n => n + 1);
+    setQuery(text); setPage(undefined); setPreview(undefined); setBefore('');
+    if (text === query) setRevision(n => n + 1);
   };
   useEffect(() => {
     const controller = new AbortController();
@@ -162,10 +205,10 @@ function Library({ token }: { token: string }) {
   }, [activePanelId, before]);
   return <section className="ovf-welcome" aria-label="Kho tệp dùng chung">
     <div className="ovf-bulletin">
-      <header className="ovf-app-title"><IconCloud /><div><h1>OpenViệt Cloud</h1><p>Tệp đính kèm từ các phiếu bạn được phép xem</p></div></header>
       <div className="ovf-cloud-tools">
-        <Input allowClear prefix={<IconSearch />} placeholder="Tìm theo tên tệp" maxLength={200} value={query} onChange={refresh}/>
-        <Button icon={<IconRefresh />} aria-label="Làm mới kho tệp" onClick={() => refresh(query)} />
+        <h1><IconCloud />OpenViệt Cloud</h1>
+        <div className="ovf-file-search"><Input allowClear aria-label="Tìm theo tên tệp" prefix={<IconSearch />} placeholder="Tìm theo tên tệp" maxLength={200} value={query} onChange={refresh}/></div>
+        <Button icon={<IconRefresh />} aria-label="Làm mới kho tệp" title="Làm mới kho tệp" onClick={() => refresh(query)} />
         {origin && <>
           <input hidden type="file" accept=".tif,.tiff" ref={aerial} aria-label="Chọn ảnh flycam" onChange={e => {
             const f=e.target.files?.[0]; e.target.value=''; if (f) publish(f);
@@ -181,24 +224,38 @@ function Library({ token }: { token: string }) {
         {providers.map(p => <p key={p.id}>{p.label} · {p.kind === 's3' ? 'S3' : 'Hệ thống tệp'}{p.default ? ' · Mặc định tổ chức' : ''}</p>)}
       </details>}
       {publishError && <Alert type="error" content={publishError} />}
-      {upload && <Upload providers={providers} token={token} done={() => { setUpload(false); refresh(''); }}/>}
-      {preview && <AttachmentPreview key={preview.id} token={token} id={preview.id} filename={preview.filename} onClose={() => setPreview(undefined)} />}
-      <h2>{query ? 'Kết quả tìm kiếm' : 'Tệp gần đây'}</h2>
-      {page?.items.map(file => {
-        const Icon = file.content_type.startsWith('image/') ? IconFileImage : file.content_type === 'application/pdf' ? IconFilePdf : IconFile;
+      {upload && <Upload providers={providers} token={token} done={() => { setUpload(false); setKind(''); setSort('recent'); refresh(''); }}/>}
+      {preview && <div ref={previewHost}><AttachmentPreview key={preview.id} token={token} id={preview.id} filename={preview.filename} onClose={() => setPreview(undefined)} /></div>}
+      <div className="ovf-cloud-filter">
+        <strong aria-live="polite">{busy ? 'Đang tải…' : files.length + ' tệp'}{page?.next && ' trong ' + page.items.length + ' tệp đã tải'}</strong>
+        <select aria-label="Lọc loại tệp" value={kind} onChange={e => { setKind(e.target.value); setPreview(undefined); }}>
+          <option value="">Mọi loại tệp</option><option value="image">Hình ảnh</option><option value="pdf">PDF</option><option value="other">Tệp khác</option>
+        </select>
+        <select aria-label="Sắp xếp tệp" value={sort} onChange={e => setSort(e.target.value)}>
+          <option value="recent">Mới nhất</option><option value="name">Tên A–Z</option><option value="size">Lớn nhất</option>
+        </select>
+      </div>
+      {downloadError && <Alert type="error" content={downloadError} />}
+      {files.map(file => {
+        const kind = fileKind(file);
+        const Icon = kind === 'image' ? IconFileImage : kind === 'pdf' ? IconFilePdf : IconFile;
         const source = metadata.getDocType(file.app, file.doctype)?.label || file.doctype;
-        return <div className="ovf-cloud-row" key={file.id}>
-          <button type="button" onClick={() => setPreview(file)}><Icon /><span>{file.filename}
-            <small>{providers.find(p => p.id === file.provider)?.label || file.provider || 'Kho chính'} · {formatBytes(file.size_bytes)} · {file.created_by} · {new Date(file.created_at).toLocaleDateString('vi-VN')}</small>
+        return <div className="ovf-cloud-row" data-kind={kind} key={file.id}>
+          <button type="button" aria-expanded={preview?.id === file.id} title={file.filename} onClick={() => setPreview(preview?.id === file.id ? undefined : file)}><Icon /><span><b>{file.filename}</b>
+            <small>{providers.find(p => p.id === file.provider)?.label || file.provider || 'Kho chính'} · {formatBytes(file.size_bytes)} · {workParticipant(file.created_by, undefined, principal?.user_id, displayName)} · {new Date(file.created_at).toLocaleDateString('vi-VN')}</small>
           </span></button>
           {origin && /\.tiff?$/i.test(file.filename) && <Button onClick={() => publish(file)}>Xuất bản bản đồ</Button>}
           <Button type="text" title={'Mở phiếu ' + source} disabled={!metadata.getDocType(file.app, file.doctype)}
             onClick={() => openDocument?.(file.app, file.doctype, file.document_id)}>{source} <IconLaunch /></Button>
+          <Button type="text" icon={<IconDownload />} title="Tải xuống" aria-label={'Tải xuống ' + file.filename}
+            loading={downloading === file.id} disabled={!!downloading} onClick={() => void download(file)} />
         </div>;
       })}
       {error ? <Alert type="error" content="Không thể đọc kho tệp. Hãy thử làm mới." /> : busy ? <Spin /> :
-        !page?.items.length ? <Empty description={query ? 'Không tìm thấy tệp phù hợp.' : 'Chưa có tệp nào bạn có thể xem.'} /> :
-        page.next && <Button onClick={() => setBefore(page.next!)}>Xem thêm tệp</Button>}
+        <>
+          {!files.length && <Empty description={query || kind ? 'Không tìm thấy tệp phù hợp.' : 'Chưa có tệp nào bạn có thể xem.'} />}
+          {page?.next && <Button onClick={() => setBefore(page.next!)}>Xem thêm tệp</Button>}
+        </>}
     </div>
   </section>;
 }

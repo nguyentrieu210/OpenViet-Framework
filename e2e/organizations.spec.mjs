@@ -1025,14 +1025,20 @@ test('AI stays on the right of Cloud and home without creating docks, including 
   const button = name => page.getByRole('button',{name,exact:true});
   const input = page.getByLabel('Nhập lệnh AI');
   const rail = page.getByRole('complementary',{name:'OpenViệt AI'});
-  await expect(rail).toBeVisible();
   await expect(page.locator('.ovf-store')).toBeVisible();
-  await expect(input).not.toBeFocused();
-  await button('Thu gọn trợ lý').click();
+  await expect(button('OpenViet AI')).toHaveAttribute('aria-pressed','false');
+  await expect(rail).toBeHidden();
+  await button('OpenViet AI').click();
+  await expect(button('OpenViet AI')).toHaveAttribute('aria-pressed','true');
+  await expect(input).toBeFocused();
+  await input.fill('Lệnh chưa gửi');
+  await button('OpenViet AI').click();
+  await expect(button('OpenViet AI')).toHaveAttribute('aria-pressed','false');
   await expect(rail).not.toBeVisible();
   await button('Truy cập OpenViệt AI').click();
   await expect(page).toHaveURL(new URL('/',page.url()).href);
   await expect(input).toBeFocused();
+  await expect(input).toHaveValue('Lệnh chưa gửi');
   await expect(button('OpenViet AI')).toHaveAttribute('aria-expanded','true');
   await expect(page.locator('.ovf-workbench')).toHaveCount(1);
   await expect(page.locator('.ovf-dockview')).toHaveCount(0);
@@ -1040,6 +1046,7 @@ test('AI stays on the right of Cloud and home without creating docks, including 
   await button('OpenVietCloud').click();
   await expect(page).toHaveURL(/\/cloud$/);
   await expect(button('OpenVietCloud')).toHaveAttribute('aria-pressed','true');
+  await expect(button('Quay lại')).toHaveCount(0);
   await expect(page.getByRole('heading',{name:'OpenViệt Cloud'})).toBeVisible();
   await expect(page.locator('.ovf-dockview')).toHaveCount(0);
   await expect(input).toHaveValue('Bản nháp trợ lý');
@@ -1053,6 +1060,7 @@ test('AI stays on the right of Cloud and home without creating docks, including 
   await page.goForward();
   await expect(page).toHaveURL(/\/cloud$/);
   await page.reload();
+  await expect(rail).toBeHidden();
   await expect(page.getByRole('region',{name:'Kho tệp dùng chung'})).toBeVisible();
   await button('Tài khoản của tôi').click();
   await expect(page.getByRole('dialog',{name:'Tài khoản của tôi'})).toBeVisible();
@@ -1065,7 +1073,46 @@ test('AI stays on the right of Cloud and home without creating docks, including 
   await button('Mở trang chủ').click();
   await expect(page.getByRole('region',{name:'Trang chủ Framework'})).toBeVisible();
   await button('Mở Việc của tôi').click();
-  await expect(page.locator('.ovf-dockview:visible')).toHaveCount(1);
+  await expect(page).toHaveURL(/\/work$/);
+  await expect(button('Mở Việc của tôi')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('.ovf-dockview')).toHaveCount(0);
+  await expect(rail).toBeVisible();
+  await button('Thu gọn trợ lý').click();
+  await page.reload();
+  await expect(page.getByRole('region',{name:'Việc của tôi'})).toBeVisible();
+  await expect(rail).toBeHidden();
+  await expect(page.locator('.ovf-dockview')).toHaveCount(0);
+});
+
+test('Cloud filters loaded files, sorts, downloads and preserves pagination in a small viewport', async ({page}) => {
+  await fixture(page);
+  await page.setViewportSize({width:390,height:844});
+  await page.route('**/api/cloud/providers',route=>route.fulfill({json:[]}));
+  const base = {app:'demo',doctype:'Claim',document_id:TENANT_C,created_at:new Date().toISOString(),created_by:'identity:private'};
+  const items = [
+    {...base,id:'a',filename:'Tệp ảnh.jpg',content_type:'image/jpeg',size_bytes:12},
+    {...base,id:'b',filename:'Báo cáo.pdf',content_type:'application/pdf',size_bytes:36},
+    {...base,id:'c',filename:'Ảnh 02.png',content_type:'image/png',size_bytes:25},
+  ];
+  await page.route('**/api/cloud/files**',route=>route.fulfill({json:new URL(route.request().url()).searchParams.has('before')
+    ? {items:items.slice(2)} : {items:items.slice(0,2),next:'more'}}));
+  await page.route('**/api/attachments/b/download',route=>route.fulfill({body:'test',contentType:'application/pdf'}));
+  await page.goto('/cloud');
+  const rows = page.locator('.ovf-cloud-row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).not.toContainText('identity:');
+  await page.getByLabel('Sắp xếp tệp').selectOption('size');
+  await expect(rows.first()).toContainText('Báo cáo.pdf');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button',{name:'Tải xuống Báo cáo.pdf'}).click();
+  expect((await download).suggestedFilename()).toBe('Báo cáo.pdf');
+  await page.getByLabel('Lọc loại tệp').selectOption('image');
+  await expect(rows).toHaveCount(1);
+  await page.getByRole('button',{name:'Xem thêm tệp'}).click();
+  await expect(rows).toHaveCount(2);
+  await page.getByLabel('Sắp xếp tệp').selectOption('name');
+  await expect(rows.first()).toContainText('Ảnh 02.png');
+  expect(await page.locator('.ovf-welcome').evaluate(el=>el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
 test('Cloud leaves an application draft intact and AI remains contextual inside the app', async ({page}) => {

@@ -338,12 +338,12 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
       await expect(home).toHaveCount(1);
     }
     await page.getByRole("button", { name: "Mở Việc của tôi" }).click();
-    await expect(page).toHaveURL(BASE_URL + "/app?view=workspace");
+    await expect(page).toHaveURL(BASE_URL + "/work");
     await page.goBack();
     await expect(page).toHaveURL(BASE_URL + "/");
     await expect(home).toBeVisible();
     await page.goForward();
-    await expect(page).toHaveURL(BASE_URL + "/app?view=workspace");
+    await expect(page).toHaveURL(BASE_URL + "/work");
     await page.getByRole("button", { name: "Mở trang chủ", exact: true }).click();
     await expect(page).toHaveURL(BASE_URL + "/");
     await expect(home).toHaveCount(1);
@@ -597,7 +597,7 @@ test.describe("Identity browser protocol (deterministic fixture)", () => {
     await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
     await page.goBack();
     await page.getByRole("link", { name: "Mở không gian làm việc" }).click();
-    await expect(page).toHaveURL(BASE_URL + "/app?view=workspace");
+    await expect(page).toHaveURL(BASE_URL + "/work");
     await expect(page.getByRole("region", { name: "Việc của tôi" })).toBeVisible();
     await page.getByRole("button", { name: "Menu điều hướng" }).click();
     const home = page.locator("#workbench-nav");
@@ -797,6 +797,9 @@ test("My work opens the selected document, filters assignments and restores the 
   await expect(page.locator(".wh-detail")).toContainText("Phiếu Đã giao");
   await button("Đã hoàn thành").click();
   await expect(page.locator(".wh-detail")).toContainText("Phiếu Hoàn tất");
+  await expect(page.locator(".ovf-dockview")).toHaveCount(0);
+  await expect(page).toHaveURL(BASE_URL + "/work");
+  await page.goto("/app?view=workspace");
   await layout("Đa nhiệm");
   await expect(page.locator(".wh-recents")).toBeVisible();
   await layout("Trang chủ");
@@ -812,7 +815,7 @@ test("My work opens the selected document, filters assignments and restores the 
   await button("Mở Việc của tôi").click();
   await expect(page.locator(".wh-detail")).toBeVisible();
   await page.setViewportSize({ width: 360, height: 780 });
-  await expect(page.locator(".wh-detail")).toHaveCount(0);
+  await expect(page.locator(".wh-detail:visible")).toHaveCount(0);
   await button(/Đo đạc/).click();
   await expect(page.locator(".wh-detail")).toContainText("Phiếu Đo đạc");
   await expect(button("Mở phiếu")).toBeVisible();
@@ -865,6 +868,9 @@ test("AI navigation keeps a single sidebar across Framework and tenant applicati
   await page.getByText("Cột", { exact: true }).click();
   await send("mo so cai");
   await expect(ledger).toHaveCount(1);
+  await expect(button("OpenViet AI")).toHaveAttribute("aria-pressed", "true");
+  await button("OpenViet AI").click();
+  await expect(input).toBeHidden();
   await button("OpenViet AI").click();
   await expect(page.locator(".dv-tab").filter({ hasText: "OpenViet AI" })).toHaveCount(0);
   await expect(page.locator(".ovf-assistant-rail:visible")).toHaveCount(1);
@@ -1039,7 +1045,11 @@ test("AI navigation opens the Framework Cloud page and supports scoped search, p
   await button("OpenViet AI").click();
   const command = page.getByRole("textbox", { name: "Nhập lệnh AI" });
   await command.fill("mở kho tệp dùng chung");
+  await expect(page.locator(".ovf-ai-matches")).toContainText("Cloud");
   await command.press("Enter");
+  await command.press("ArrowUp");
+  await expect(command).toHaveValue("mở kho tệp dùng chung");
+  await command.clear();
   await expect(page.getByRole("button", { name: /^Report\.txt/ })).toBeVisible();
   await button("OpenVietCloud").click();
   await expect(page).toHaveURL(BASE_URL + "/cloud");

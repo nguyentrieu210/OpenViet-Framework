@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 
 export const STORE_SECTIONS = new Set(['/apps', '/portal', '/website', '/marketplace']);
 const NAVIGATION_EVENT = 'ovf:navigation';
-export const FRAMEWORK_PAGES = { assistant: '/ai', cloud: '/cloud' } as const;
+export const FRAMEWORK_PAGES = { assistant: '/ai', cloud: '/cloud', work: '/work' } as const;
 export type FrameworkPage = keyof typeof FRAMEWORK_PAGES;
 export function frameworkPage(path: string): FrameworkPage | undefined {
-  return path === FRAMEWORK_PAGES.assistant ? 'assistant' : path === FRAMEWORK_PAGES.cloud ? 'cloud' : undefined;
+  return (Object.keys(FRAMEWORK_PAGES) as FrameworkPage[]).find(key => FRAMEWORK_PAGES[key] === path);
 }
 const RETURN_PATHS = new Set([...Object.values(FRAMEWORK_PAGES), '/invite', '/apps', '/app', '/studio', '/account', '/portal', '/setup', '/website', '/marketplace', '/admin']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -56,7 +56,7 @@ export function safeReturnTo(value?: string | null): string {
       const views = url.searchParams.getAll('view');
       if (app !== undefined || views.length !== 1 || views[0] !== 'workspace') return '/';
       const [panel, extraPanel] = url.searchParams.getAll('panel');
-      return extraPanel === undefined && (panel === 'assistant' || panel === 'cloud')
+      return extraPanel === undefined && (panel === 'assistant' || panel === 'cloud' || panel === 'work')
         ? FRAMEWORK_PAGES[panel] : '/app?view=workspace';
     }
     const query = new URLSearchParams({ app });
