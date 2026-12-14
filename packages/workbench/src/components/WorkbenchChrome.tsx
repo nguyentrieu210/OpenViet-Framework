@@ -4,6 +4,7 @@ import type { BusinessWorkspace } from '../WorkspaceDock';
 import { useWorkbench } from '../WorkbenchContext';
 import { NotificationBell } from './NotificationBell';
 import { ThemeButton, useAppearance } from './Appearance';
+import { modulePresentation } from './modulePresentation';
 import { useWorkHome } from './WorkHome';
 import { ProductMark, BrandName, displayBrand } from './ProductMark';
 import React, { useEffect, useRef, useState } from 'react';
@@ -193,7 +194,9 @@ export function WorkbenchNavigation({
   const { enabled, unread, layout: dockLayout, storefront } = useWorkHome();
   const layout = storefront ? 'home' : dockLayout;
   const Navigation = currentWorkspace?.navigation;
-  const { workspaceApp } = useWorkbench();
+  const { workspaceApp, metadata } = useWorkbench();
+  const currentApp = workspaceApp && !workspaces.length && !serviceMenu && mode === 'business'
+    ? metadata.getApps().find(app => app.id === workspaceApp) : undefined;
   const installed = commands.list().filter(command => command.id.startsWith('app:'));
   const section = React.useContext(StoreSectionContext);
   const exploring = !section || section.path === '/apps';
@@ -287,12 +290,12 @@ export function WorkbenchNavigation({
         </button>
       </aside>
       {mobileNavOpen && <button type="button" className="wb-mobile-scrim" aria-label="Đóng menu điều hướng" onClick={onCloseMobile} />}
-      <nav id="workbench-nav" aria-label="Phân hệ và DocType"
+      <nav id="workbench-nav" data-application={currentApp?.id} aria-label="Phân hệ và DocType"
         className={'sidebar' + (mobileNavOpen ? ' is-open' : '') + (preferences.sidebarCollapsed ? ' is-collapsed' : '')}
         style={{ '--wb-sidebar-width': preferences.sidebarWidth + 'px' } as React.CSSProperties}>
         <div className="wb-sidebar-heading">
-          <span>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Điều hướng' : 'Nghiệp vụ'}</span>
-          {enabled && <button type="button" className="wb-icon-btn" aria-label="Tìm phân hệ" aria-expanded={filterOpen}
+          <span>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Điều hướng' : currentApp?.label || 'Nghiệp vụ'}</span>
+          {(enabled || currentApp) && <button type="button" className="wb-icon-btn" aria-label="Tìm phân hệ" aria-expanded={filterOpen}
             onClick={() => { setFilterOpen(!filterOpen); onSidebarQuery(''); if (!filterOpen) requestAnimationFrame(() => searchRef.current?.focus()); }}><IconSearch /></button>}
           <button type="button" className="wb-mobile-close wb-icon-btn" aria-label="Đóng điều hướng" onClick={onCloseMobile}><IconClose /></button>
         </div>
@@ -303,7 +306,7 @@ export function WorkbenchNavigation({
             <button type="button" aria-pressed={mode === 'studio'} onClick={() => openMode('studio')}>Studio</button>
           </div>
         )}
-        {(!enabled || filterOpen || mobileNavOpen || sidebarQuery) && <search className="sidebar-search">
+        {((!enabled && !currentApp) || filterOpen || mobileNavOpen || sidebarQuery) && <search className="sidebar-search">
           <IconSearch aria-hidden="true" className="wb-search-icon" />
           <label htmlFor="sidebar-filter" className="visually-hidden">Lọc DocType trong thanh điều hướng</label>
           <input ref={searchRef} id="sidebar-filter" type="search" className="sidebar-filter-input"
@@ -313,7 +316,7 @@ export function WorkbenchNavigation({
         <div className="wb-nav-scroll">
           <div className="nav-section">
             <div className="caption">{mode === 'studio' ? 'Công cụ nền tảng' : 'Không gian'}</div>
-            {inApp && navButton('framework', 'nav:framework', 'Trang chủ', IconHome)}
+            {inApp && (!currentApp || mobileNavOpen) && navButton('framework', 'nav:framework', 'Trang chủ', IconHome)}
             {mode === 'studio' && navButton('overview', 'nav:overview', 'Tổng quan', IconHome)}
             {enabled ? <>
               {([
@@ -371,14 +374,14 @@ export function WorkbenchNavigation({
                   onClick={() => toggleApp(app.id)} disabled={Boolean(sidebarQuery.trim())}
                   title={app.label}>
                   {expanded ? <IconDown aria-hidden="true" /> : <IconRight aria-hidden="true" />}
-                  {enabled ? <IconApps /> : <IconFolder aria-hidden="true" />}
-                  <span className="nav-btn-label">{app.label}</span><span className="wb-app-count">{docs.length}</span>
+                  {!currentApp && (enabled ? <IconApps /> : <IconFolder aria-hidden="true" />)}
+                  <span className="nav-btn-label">{currentApp?.id === app.id ? 'Phân hệ' : app.label}</span><span className="wb-app-count">{docs.length}</span>
                 </button>
                 {expanded && (
                   <ul className="nav-list wb-doc-list">
                     {docs.map((doc) => {
                       const id = panelIdForDocType(doc.app, doc.name);
-                      return <li key={id}>{navButton(id, id, doc.label, IconFile)}</li>;
+                      return <li key={id}>{navButton(id, id, doc.label, currentApp ? modulePresentation(doc).icon : IconFile)}</li>;
                     })}
                   </ul>
                 )}

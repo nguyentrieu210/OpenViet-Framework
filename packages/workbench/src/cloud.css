@@ -16,22 +16,20 @@
 .ovf-bulletin h2 { font-size: var(--ov-subtitle); line-height: var(--ov-subtitle-line); font-weight: 600; margin: var(--ov-space-l) 0 var(--ov-space-s); }
 .ovf-bulletin p { margin: var(--ov-space-xs) 0 0; line-height: var(--ov-body-line); color: var(--text-muted); }
 .ovf-app-title, .ovf-cloud-tools, .ovf-cloud-row { display: flex; align-items: center; gap: 10px; }
-.ovf-modules button, .ovf-cloud-row > button:first-child {
+.ovf-cloud-row > button:first-child {
   color: inherit; border: 0; background: none; cursor: pointer; font: inherit; display: flex; align-items: center; gap: 15px; text-align: left;
 }
 .ovf-cloud-row { width: 100%; padding: var(--ov-space-s) var(--ov-space-xs); border-bottom: 1px solid var(--border-subtle); box-sizing: border-box; }
-.ovf-modules button:hover, .ovf-cloud-row:hover { background: var(--surface-hover); }
-.ovf-modules button span, .ovf-cloud-row > button:first-child { flex: 1; min-width: 0; }
+.ovf-cloud-row:hover { background: var(--surface-hover); }
+.ovf-cloud-row > button:first-child { flex: 1; min-width: 0; }
 .ovf-bulletin small { display: block; color: var(--text-muted); font-size: 14px; font-weight: 400; }
 .ovf-bulletin small { margin-top: 3px; }
-.ovf-app-title > svg, .ovf-modules svg:first-child, .ovf-cloud-row > button:first-child > svg {
+.ovf-app-title > svg, .ovf-cloud-row > button:first-child > svg {
   color: var(--brand-accent); font-size: 21px; padding: 10px; background: var(--surface-selected); border-radius: 9px; flex: none; box-sizing: content-box;
 }
 .ovf-app-title { gap: var(--ov-space-m); padding-bottom: var(--ov-space-m); border-bottom: 1px solid var(--border-subtle); }
 .ovf-app-title > svg { font-size: var(--ov-icon-l); padding: var(--ov-space-s); border-radius: 8px; }
 .ovf-app-title p { margin-top: 3px; }
-.ovf-modules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(295px,100%),1fr)); gap: 16px; }
-.ovf-modules button { padding: var(--ov-space-m); border-radius: 8px; border: 1px solid var(--border-subtle); font-weight: 600; }
 .ovf-cloud-tools { margin: var(--ov-space-m) 0; flex-wrap: wrap; }
 .ovf-cloud-tools > :first-child { flex: 1 1 170px; }
 .ovf-upload { padding: 18px; background: var(--surface-hover); border-radius: 8px; margin-bottom: 15px; }

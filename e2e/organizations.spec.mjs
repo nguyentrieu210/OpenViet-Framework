@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 
 // Browser protocol fixture only. Server/RS256/PG tests cover real authorization.
 const EXPIRY = () => new Date(Date.now() + 900_000).toISOString();
@@ -81,6 +82,76 @@ async function fixture(page, options = {}) {
   });
   return state;
 }
+
+async function demoOverview(page, viewer = false) {
+  const state = await fixture(page);
+  if (viewer) state.organizations[0].roles = ['viewer'];
+  const manifest = JSON.parse(readFileSync(new URL('../examples/demo-app/app.json', import.meta.url), 'utf8'));
+  const docs = manifest.doctypes.map(doc => ({...doc, app:manifest.id}));
+  const reply = json => route => route.fulfill({json});
+  await page.route('**/api/apps', reply([manifest]));
+  await page.route('**/api/doctypes', reply(docs));
+  await page.route('**/api/events', route => route.fulfill({status:204}));
+  await page.route('**/api/form-layouts/**', reply({fields:{}}));
+  for (const doc of docs) {
+    await page.route('**/api/doctypes/demo/'+doc.name, reply(doc));
+    await page.route('**/api/docs/demo/'+doc.name+'**', reply({items:[],total:0,offset:0,limit:20}));
+  }
+  const task = {id:'1',document_id:TENANT_C,app:'demo',doctype:'Task',body:'Rà soát kế hoạch tháng 12',
+    status:'draft',doc_no:'TASK-0012',due_date:'2026-12-18',created_at:'2026-12-12T00:00:00Z'};
+  await page.route('**/api/work-queue?sent=false',reply([task,
+    {...task,id:'2',app:'elsewhere',body:'Việc khác ứng dụng'},
+    {...task,id:'3',status:'submitted',body:'Tổng hợp báo cáo'},
+    {...task,id:'4',document_id:TENANT_B,doctype:'ApprovalRequest',body:'Đề xuất mua thiết bị',doc_no:'REQ-0017',due_date:null},
+  ]));
+  await page.route('**/api/docs/demo/Task/'+TENANT_C,reply({...task,id:TENANT_C,version:1,data:{subject:task.body}}));
+  await page.goto('/app?app=demo');
+  return page.getByRole('region',{name:'Không gian nghiệp vụ'});
+}
+
+test('Demo overview uses the app catalog and reopens one quick-create draft', async ({page}) => {
+  const overview = await demoOverview(page);
+  const button = name => overview.getByRole('button',{name,exact:true});
+  const nav = page.locator('#workbench-nav');
+  await expect(overview.getByRole('heading',{name:'Demo App'})).toBeVisible();
+  await expect(overview.getByRole('region',{name:'Phân hệ nghiệp vụ'}).getByRole('button')).toHaveCount(4);
+  await expect(overview).not.toContainText('Dòng chi tiết đề xuất');
+  await expect(overview.getByText('Rà soát kế hoạch tháng 12')).toBeVisible();
+  await expect(overview).not.toContainText('Việc khác ứng dụng');
+  await button('Đã duyệt').click();
+  await expect(overview.getByText('Tổng hợp báo cáo')).toBeVisible();
+  await button('Cần xử lý').click();
+  const quickCreate = async () => {
+    await button('Tạo mới').click();
+    await page.getByRole('menuitem',{name:'Ghi chú',exact:true}).click();
+  };
+  await quickCreate();
+  const field = page.locator('.ovf-surface:visible input[name="title"]:visible');
+  await field.fill('Bản nháp cá nhân');
+  await nav.getByRole('button',{name:'Tổng quan',exact:true}).click();
+  await quickCreate();
+  await expect(field).toHaveValue('Bản nháp cá nhân');
+  await expect(page.locator('.ovf-surface:visible .dv-tab').filter({hasText:'Tạo Ghi chú'})).toHaveCount(1);
+  await nav.getByRole('button',{name:'Công việc',exact:true}).click();
+  await expect(page).toHaveURL(/app=demo&doctype=Task$/);
+  await nav.getByRole('button',{name:'Tổng quan',exact:true}).click();
+  await expect(overview).toBeVisible();
+  await button('Danh mục').click();
+  await expect(page).toHaveURL(/app=demo&doctype=Category$/);
+  await nav.getByRole('button',{name:'Tổng quan',exact:true}).click();
+  await overview.getByText('Rà soát kế hoạch tháng 12').click();
+  await expect(page).toHaveURL(new RegExp('app=demo&doctype=Task&record='+TENANT_C+'$'));
+});
+
+test('Demo overview fits mobile and hides quick create for viewers', async ({page}) => {
+  await page.setViewportSize({width:375,height:760});
+  const overview = await demoOverview(page,true);
+  await expect(overview.getByText('Đề xuất mua thiết bị')).toBeVisible();
+  await expect(overview.getByRole('button',{name:'Tạo mới'})).toHaveCount(0);
+  expect(await overview.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await overview.getByRole('button',{name:'Công việc',exact:true}).click();
+  await expect(page).toHaveURL(/app=demo&doctype=Task$/);
+});
 
 test('pending identity creates its own organization with retry-stable idempotency and an issued session', async ({ page }) => {
   const state = await fixture(page, { pending: true, failFirstCreate: true });

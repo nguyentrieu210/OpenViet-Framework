@@ -61,7 +61,7 @@ export function initializeSurface(dock: DockviewApi, surface: Surface) {
     const { app, name, label } = document;
     dock.addPanel({ id: panelIdForDocType(app, name), title: label, component: 'doctype', params: { app, name } });
   } else {
-    dock.addPanel({ id: 'overview', title: definition?.title || (surface.app ? 'Nghiệp vụ' : 'Trang chủ'), component: 'overview' });
+    dock.addPanel({ id: 'overview', title: definition?.title || (surface.app ? 'Tổng quan' : 'Trang chủ'), component: 'overview' });
   }
 }
 
@@ -127,6 +127,8 @@ function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus
               catch { clearPersistedLayout(key, user); dock.clear(); }
             }
             if (!dock.panels.length) initializeSurface(dock, surface);
+            const overview = dock.getPanel('overview');
+            if (app && !definition && overview?.title === 'Nghiệp vụ') overview.api.setTitle('Tổng quan');
             setApi(dock);
           }} />
       </SelectionProvider></Provider></SurfaceVisibility>

@@ -629,6 +629,17 @@ export function WorkbenchApp({
   }, [definition, scope, initialDocType, metadata]);
   const workspaceId = surface.key;
   const dockReady = focused?.key === workspaceId ? focused.api : null;
+  // Only an explicit Overview command should override the tab restored for this app.
+  const pendingOverview = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!scope || pendingOverview.current !== scope) {
+      pendingOverview.current = undefined;
+      return;
+    }
+    if (!dockReady || surface.document || definition) return;
+    pendingOverview.current = undefined;
+    openOverview();
+  }, [scope, dockReady, surface, definition, openOverview]);
   const focusDock = useCallback((key: string, api: DockviewApi) => {
     dockRef.current = api;
     setFocused(old => old?.api === api ? old : { key, api });
@@ -755,8 +766,10 @@ export function WorkbenchApp({
       group: "Điều hướng",
       keywords: ["overview", "tong quan", "dashboard"],
       run: () => {
-        if (definition) selectBusiness(undefined);
-        else if (scope && initialDocType && onWorkspace) onWorkspace(scope);
+        if (scope && (definition || initialDocType) && onWorkspace) {
+          pendingOverview.current = scope;
+          selectBusiness(undefined);
+        } else if (definition) selectBusiness(undefined);
         else openOverview();
       },
     });

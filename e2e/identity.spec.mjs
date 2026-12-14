@@ -672,9 +672,9 @@ test.describe("Identity live API", () => {
     await expect(
       page.getByRole("heading", { name: "Tài khoản của tôi", exact: true }),
     ).toBeVisible();
-    await expect(
-      page.getByText("alice", { exact: true }).first(),
-    ).toBeVisible();
+    const account = page.getByRole("dialog", { name: "Tài khoản của tôi" });
+    await account.getByText("Thông tin chi tiết", { exact: true }).click();
+    await expect(account.getByText("alice", { exact: true }).first()).toBeVisible();
     await page.goto("/apps");
     await page
       .getByRole("link", { name: "Mở không gian làm việc", exact: true })

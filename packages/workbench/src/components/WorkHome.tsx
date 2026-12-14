@@ -27,7 +27,7 @@ function split(dock: DockviewApi) {
 }
 
 function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, reset: number, storefront: boolean, changePage?: (store: boolean) => void) {
-  const { authToken, lastRealtimeEvent, metadata, commands, activePanelId, openDocument, workspaceApp } = useWorkbench();
+  const { authToken, lastRealtimeEvent, metadata, commands, activePanelId, openDocument, workspaceApp, workspace } = useWorkbench();
   // The outer Framework controls stay mounted even when an app owns the dock.
   const framework = enabled || (!!workspaceApp && !!changePage);
   const [layout, setLayout] = useState<Layout>('work');
@@ -45,7 +45,8 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('');
   const [result, setResult] = useState<{ sent: boolean; items: WorkItem[]; error?: boolean }>();
-  const sent = isWork(layout) && tab === 1;
+  const appInbox = framework && !!workspaceApp && !workspace && !!dock?.getPanel('overview')?.api.isVisible;
+  const sent = enabled && isWork(layout) && tab === 1;
   // A burst of document changes should only trigger one inbox refresh.
   useEffect(() => {
     if (!framework || !active || !lastRealtimeEvent) return;
@@ -65,7 +66,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
   }, [active, framework, authToken, revision, notificationRevision, activePanelId === 'notifications-jobs']);
 
   useEffect(() => {
-    if (!enabled || !active || storefront || !authToken) return;
+    if ((!enabled && !appInbox) || !active || storefront || !authToken) return;
     const controller = new AbortController();
     request<WorkItem[]>('/api/work-queue?sent=' + sent, authToken, controller.signal)
       .then(items => {
@@ -75,7 +76,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
         if (!controller.signal.aborted) setResult({ sent, items: [], error: true });
       });
     return () => controller.abort();
-  }, [enabled, active, storefront, layout, sent, revision, authToken, activePanelId === 'overview']);
+  }, [enabled, appInbox, workspaceApp, active, storefront, layout, sent, revision, authToken, activePanelId === 'overview']);
 
   useEffect(() => {
     if (!dock || !enabled) return;
@@ -218,7 +219,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
     else detail();
   }
   return { notifications, notificationError, refreshNotifications, framework, enabled, active, layout, storefront, storeQuery, setStoreQuery, choose, backToList, toggleDetail, narrow, tab, setTab, query, setQuery, filter, setFilter, unread, recent, reopen,
-    refresh: () => setRevision(v => v + 1), revision, create, rows, appName,
+    refresh: () => setRevision(v => v + 1), revision, create, rows, appName, appItems: items.filter(item => item.app === workspaceApp),
     loading: result?.sent !== sent, error: result?.error, current: rows.find(row => row.id === selected) || rows[0],
     select: (id: string) => { setSelected(id); if (dock?.hasMaximizedGroup()) dock.exitMaximizedGroup(); detail(); } };
 }
@@ -272,17 +273,17 @@ export function RecentWork() {
   </section>;
 }
 
-function CreateMenu() {
+export function CreateMenu({ documents }: { documents?: RegisteredDocType[] }) {
   const { metadata, permissions, principal } = useWorkbench();
   const { create } = useWorkHome();
-  const docs = metadata.getDocTypes().filter(doc => {
+  const docs = (documents ?? metadata.getDocTypes()).filter(doc => {
     if (doc.is_child) return false;
     if (principalHasRole(principal, 'admin')) return true;
     const rules = permissions.filter(rule => rule.app === doc.app && rule.doctype === doc.name);
     return rules.length ? rules.some(rule => rule.allow_create && principalHasRole(principal, rule.role)) : principalHasRole(principal, 'editor');
   });
   if (!docs.length) return null;
-  return <Dropdown trigger="click" position="br" droplist={
+  return <Dropdown trigger="click" position={documents ? 'bl' : 'br'} droplist={
     <Menu style={{ maxHeight: '50vh', overflowY: 'auto' }} onClickMenuItem={index => create(docs[Number(index)])}>
       {docs.map((doc, index) => <Menu.Item key={String(index)}>{doc.label}</Menu.Item>)}
     </Menu>}>
