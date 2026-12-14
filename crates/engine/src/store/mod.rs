@@ -754,6 +754,9 @@ pub trait DocumentStore:
         user_id: &str,
     ) -> Result<Option<TenantUserRecord>>;
     async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>>;
+    async fn active_display_names(
+        &self, tenant_id: Uuid, ids: &[String],
+    ) -> Result<BTreeMap<String, String>>;
     async fn upsert_tenant_user(
         &self,
         tenant_id: Uuid,

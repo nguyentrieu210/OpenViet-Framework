@@ -94,7 +94,7 @@ async fn name_is_self_service_and_bound_to_the_verified_account() {
     assert_eq!(request(&app, "POST", path, "invalid", input.clone()).await.0, StatusCode::UNAUTHORIZED);
     let foreign = json!({"display_name":"Lê Mai","revision":0,"user_id":"other"});
     assert_eq!(request(&app, "POST", path, owner, foreign).await.0, StatusCode::UNPROCESSABLE_ENTITY);
-    for invalid in ["  ", "A\nB", "identity:other", &"x".repeat(101)] {
+    for invalid in ["  ", "A\nB", "identity:other", &"ễ".repeat(201)] {
         let body = json!({"display_name":invalid,"revision":0});
         assert_eq!(request(&app, "POST", path, owner, body).await.0, StatusCode::BAD_REQUEST);
     }
@@ -104,6 +104,8 @@ async fn name_is_self_service_and_bound_to_the_verified_account() {
     let (_, me) = request(&app, "GET", "/api/identity", owner, Value::Null).await;
     assert_eq!(me["account_name"], saved);
     assert_eq!(me["display_name"], "Lê Mai");
+    let long = json!({"display_name":"ễ".repeat(200),"revision":1});
+    assert_eq!(request(&app, "POST", path, owner, long).await.0, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -167,6 +169,7 @@ async fn identity_only_can_setup_but_cannot_select_an_existing_tenant_or_client_
     assert_eq!(session["organization"]["display_name"], "Owner");
     let (_, profile) = request(&app, "GET", "/api/identity", identity, Value::Null).await;
     assert_eq!(profile["organizations"][0]["display_name"], "Owner");
+    assert_eq!(profile["display_name"], "Owner");
     let token = session["token"].as_str().unwrap();
     let tenant = session["organization"]["tenant_id"].as_str().unwrap();
     let (_, again) = request(&app, "POST", "/api/organizations", identity, create).await;

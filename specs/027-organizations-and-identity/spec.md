@@ -18,6 +18,8 @@ Complete onboarding and multi-organization entry without giving an unassigned id
 
 ## Persistence and compatibility
 
+The signed-in shell uses a single account label independent of the selected tenant. Before the first profile edit it uses the earliest active owner name, then the provider's name. Invitation aliases are never adopted as account defaults. Migration 0032 aligns name limits at 200 Unicode code points in profiles, invitations, onboarding and member management. Work queue names come only from active participants of readable records in the current tenant. Stable identifiers remain the authority for routing and access checks.
+
 An account owner can set one display name in Profile without tenant privileges. The name takes precedence over imported and tenant names in all active memberships. Migration 0031 permits only owner writes and projection into active tenant directories. Display names do not identify or authorize users. Photo uploads accept bounded raw JPEG with a revision and retain the existing JSON contract for older clients.
 
 The signed-in account owns one private avatar across organizations, including before first setup. Only the verified issuer/subject may read, replace or remove it. Updates check the previous revision. Only normalized square JPEG pixels are retained. Migration 0030 isolates this data with identity-scoped FORCE RLS outside tenant restores.

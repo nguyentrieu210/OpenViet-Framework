@@ -3169,6 +3169,22 @@ impl DocumentStore for PgDocumentStore {
         Ok(row.map(TenantUserRecord::from))
     }
 
+    async fn active_display_names(
+        &self, tenant_id: Uuid, ids: &[String],
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        let mut tx = self.scoped(tenant_id).await?;
+        let rows = sqlx::query_as::<_, (String, String)>(
+            "SELECT u.user_id,COALESCE(n.display_name,u.display_name)
+               FROM ovf.tenant_user u
+               LEFT JOIN ovf.identity_membership m ON m.tenant_id=u.tenant_id AND m.user_id=u.user_id
+               LEFT JOIN ovf.account_name n ON n.identity_key=m.identity_key
+              WHERE u.tenant_id=$1 AND u.user_id=ANY($2) AND u.status='active'
+                AND (m.identity_key IS NULL OR m.status='active')"
+        ).bind(tenant_id).bind(ids).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().collect())
+    }
+
     async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>> {
         let mut tx = self.scoped(tenant_id).await?;
         let rows: Vec<PgTenantUserRow> = sqlx::query_as(

@@ -76,10 +76,10 @@ pub(crate) async fn me(
 ) -> Result<Response, ApiError> {
     let runtime = require_runtime(&state)?;
     let verified = identity(runtime, &headers).await?;
-    let organizations = runtime.service.list_organizations(&verified).await?;
+    let (organizations, fallback) = runtime.service.identity_overview(&verified).await?;
     let avatar = runtime.service.identity_avatar(&verified).await?;
     let name = runtime.service.account_name(&verified).await?;
-    let display = name.as_ref().map(|n| n.display_name.as_str()).or(verified.display_name());
+    let display = name.as_ref().map(|n| n.display_name.as_str()).or(fallback.as_deref());
     Ok(private_json(
         json!({"issuer":verified.issuer(),"subject":verified.subject(),"email":verified.email(),"email_verified":verified.email_verified(),
         "avatar":avatar_json(avatar),

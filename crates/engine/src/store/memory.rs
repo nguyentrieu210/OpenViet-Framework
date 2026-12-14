@@ -2754,6 +2754,23 @@ impl DocumentStore for MemoryDocumentStore {
             .map(|user| organizations::directory_user(&state, user)))
     }
 
+    async fn active_display_names(
+        &self, tenant_id: Uuid, ids: &[String],
+    ) -> Result<BTreeMap<String, String>> {
+        let state = self.state.read().await;
+        let mut names = BTreeMap::new();
+        for id in ids {
+            if let Some(user) = state.tenant_users.get(&(tenant_id, id.clone())) {
+                if user.status != "active" || state.organization_memberships.values().any(|m|
+                    m.tenant_id == tenant_id && m.user_id == *id && m.status != "active") {
+                    continue;
+                }
+                names.insert(id.clone(), organizations::directory_user(&state, user).display_name);
+            }
+        }
+        Ok(names)
+    }
+
     async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>> {
         let guard = self.state.read().await;
         let mut list: Vec<TenantUserRecord> = guard

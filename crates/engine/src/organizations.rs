@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 pub const SESSION_PREFIX: &str = "ovf_session_";
 pub const MAX_ORGANIZATIONS_PER_IDENTITY: usize = 20;
+pub const DISPLAY_NAME_LIMIT: usize = 200;
 pub const SESSION_TTL_SECONDS: i64 = 3600;
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]

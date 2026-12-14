@@ -105,7 +105,10 @@ impl DocumentService {
                 "user_id must be 1..=200 characters".into(),
             ));
         }
-        if input.display_name.is_empty() || input.display_name.len() > 200 {
+        if input.display_name.is_empty()
+            || input.display_name.chars().count() > crate::organizations::DISPLAY_NAME_LIMIT
+            || input.display_name.chars().any(char::is_control)
+        {
             return Err(EngineError::BadRequest(
                 "display_name must be 1..=200 characters".into(),
             ));

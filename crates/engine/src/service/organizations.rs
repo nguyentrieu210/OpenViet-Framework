@@ -38,9 +38,9 @@ impl DocumentService {
     ) -> Result<AccountName> {
         identity.require_live()?;
         let clean = name.split_whitespace().collect::<Vec<_>>().join(" ");
-        if clean.is_empty() || clean.chars().count() > 100 || clean.starts_with("identity:")
+        if clean.is_empty() || clean.chars().count() > DISPLAY_NAME_LIMIT || clean.starts_with("identity:")
             || name.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
-            return Err(EngineError::BadRequest("Tên hiển thị cần từ 1 đến 100 ký tự hợp lệ.".into()));
+            return Err(EngineError::BadRequest("Tên hiển thị cần từ 1 đến 200 ký tự hợp lệ.".into()));
         }
         self.store.set_account_name(identity.identity_key(), revision, clean).await
     }
@@ -163,21 +163,33 @@ impl DocumentService {
         &self,
         identity: &VerifiedIdentity,
     ) -> Result<Vec<OrganizationSummary>> {
+        Ok(self.identity_overview(identity).await?.0)
+    }
+
+    /// Before the first profile edit, use the oldest active owner name in the
+    /// private shell. Never take a name assigned by an inviting organization.
+    pub async fn identity_overview(
+        &self,
+        identity: &VerifiedIdentity,
+    ) -> Result<(Vec<OrganizationSummary>, Option<String>)> {
         identity.require_live()?;
         // A suspended legacy tenant does not conceal the identity's other memberships.
         match self.enroll_legacy_identity(identity).await {
             Ok(()) | Err(EngineError::Denied | EngineError::IdentityAccessPending) => {}
             Err(error) => return Err(error),
         }
-        let mut values = Vec::new();
-        for member in self
-            .store
-            .organization_memberships(identity.identity_key())
-            .await?
-        {
-            values.push(self.organization_summary(&member).await?);
+        let mut memberships = self.store.organization_memberships(identity.identity_key()).await?;
+        memberships.sort_by_key(|item| (item.created_at, item.tenant_id));
+        let mut fallback = None;
+        let mut values = Vec::with_capacity(memberships.len());
+        for member in memberships {
+            let summary = self.organization_summary(&member).await?;
+            if fallback.is_none() && member.origin == "owner" && summary.status == "active" {
+                fallback = summary.display_name.clone().filter(|s| !s.trim().is_empty() && !s.starts_with("identity:"));
+            }
+            values.push(summary);
         }
-        Ok(values)
+        Ok((values, fallback.or_else(|| identity.display_name().map(str::to_owned))))
     }
     pub async fn create_organization(
         &self,
@@ -187,16 +199,16 @@ impl DocumentService {
         identity.require_live()?;
         input.name = input.name.trim().into();
         input.display_name = input.display_name.trim().into();
-        for (label, value) in [
-            ("organization name", &input.name),
-            ("display name", &input.display_name),
+        for (label, value, limit) in [
+            ("organization name", &input.name, 200),
+            ("display name", &input.display_name, DISPLAY_NAME_LIMIT),
         ] {
             if value.is_empty()
-                || value.chars().count() > 200
+                || value.chars().count() > limit
                 || value.chars().any(char::is_control)
             {
                 return Err(EngineError::BadRequest(format!(
-                    "{label} must be 1..200 characters without control characters"
+                    "{label} must be 1..{limit} characters without control characters"
                 )));
             }
         }
@@ -453,7 +465,7 @@ impl DocumentService {
         if input
             .display_name
             .as_ref()
-            .is_some_and(|v| v.len() > 200 || v.chars().any(char::is_control))
+            .is_some_and(|v| v.chars().count() > DISPLAY_NAME_LIMIT || v.chars().any(char::is_control))
         {
             return Err(EngineError::BadRequest("invalid display name".into()));
         }

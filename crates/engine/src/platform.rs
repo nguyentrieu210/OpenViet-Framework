@@ -93,6 +93,8 @@ pub struct DocumentActivity {
 pub struct WorkItem {
     #[serde(flatten)]
     pub activity: DocumentActivity,
+    pub sender_name: Option<String>,
+    pub assignee_name: Option<String>,
     pub doc_no: Option<String>,
     pub status: ovf_core::DocumentState,
     pub workflow_state: Option<String>,

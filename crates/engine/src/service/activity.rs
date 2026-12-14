@@ -80,6 +80,8 @@ impl DocumentService {
             {
                 Ok(doc) => inbox.push(WorkItem {
                     activity,
+                    sender_name: None,
+                    assignee_name: None,
                     doc_no: doc.doc_no,
                     status: doc.status,
                     workflow_state: doc.workflow_state,
@@ -95,6 +97,23 @@ impl DocumentService {
                     | EngineError::DocTypeNotFound { .. },
                 ) => {}
                 Err(error) => return Err(error),
+            }
+        }
+        // Resolve only the participants of items the caller can read. Keep
+        // immutable IDs for authorization and never return directory details.
+        if !inbox.is_empty() {
+            let mut ids = Vec::with_capacity(inbox.len() * 2);
+            for item in &inbox {
+                ids.push(item.activity.created_by.clone());
+                ids.extend(item.activity.assignee_user_id.iter().cloned());
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            let names = self.store.active_display_names(actor.tenant_id(), &ids).await?;
+            for item in &mut inbox {
+                item.sender_name = names.get(&item.activity.created_by).cloned();
+                item.assignee_name = item.activity.assignee_user_id.as_ref()
+                    .and_then(|id| names.get(id)).cloned();
             }
         }
         Ok(inbox)
