@@ -1188,12 +1188,15 @@ test('Gateway chat separates free and personal requests and never stores a perso
   await expect(page.getByText(/Còn 99\/100/)).toBeVisible();
   expect(sent[0].model).toBe('openviet-free');
   expect(sent[0].api_key).toBeUndefined();
+  await page.getByLabel('Cài đặt trò chuyện').click();
   await page.getByLabel('Nguồn AI').selectOption('personal');
   await page.getByLabel('Khóa API nhà cung cấp').fill('fixture-key');
+  await page.getByLabel('Quay lại trò chuyện').click();
   await field.fill('Câu hỏi cá nhân');await field.press('Enter');
   await expect(page.getByText('Đã trả lời 2')).toBeVisible();
   expect(sent[1].provider).toBe('openrouter');
   expect(sent[1].messages).toEqual([{role:'user',content:'Câu hỏi cá nhân'}]);
+  await page.getByLabel('Cài đặt trò chuyện').click();
   await page.getByLabel('Nhà cung cấp AI').selectOption('gemini');
   await expect(page.getByLabel('Khóa API nhà cung cấp')).toHaveValue('');
   expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain('fixture-key');
@@ -1235,6 +1238,7 @@ test('Unified assistant routes local tools and remembers only selected Cloud con
   await rail.getByLabel('Bộ nhớ',{exact:true}).click();
   await rail.getByLabel('Lưu 8 lượt chat gần nhất').click();
   await expect(rail.getByLabel('Lưu 8 lượt chat gần nhất')).toBeChecked();
+  await rail.getByLabel('Quay lại trò chuyện').click();
   await submit('Giải thích Cloud là gì?');
   await expect(rail.getByText('Đây là câu trả lời 1')).toBeVisible();
   expect(JSON.stringify(sent[0])).toContain('Gọi tôi là Triệu');
@@ -1247,6 +1251,8 @@ test('Unified assistant routes local tools and remembers only selected Cloud con
   await rail.getByLabel('Bộ nhớ',{exact:true}).click();
   await rail.getByLabel('Quên ghi chú 1').click();
   await expect.poll(()=>memory.notes.length).toBe(0);
+  await rail.getByLabel('Quay lại trò chuyện').click();
+  await rail.getByLabel('Cài đặt trò chuyện').click();
   await rail.getByLabel('Xóa trò chuyện').click();
   await expect.poll(()=>memory.history.length).toBe(0);
   await submit('Bạn biết gì về tôi?');
@@ -1345,7 +1351,8 @@ test('Gateway chat shows prompts immediately, stops in flight and confirms a mul
 
 test('Unified assistant captures a region, reviews uploads and uses verified web sources without provider keys',async({page})=>{
   await fixture(page);
-  await page.route('**/api/ai/connection',r=>r.fulfill({json:{provider:'openai',model:'test-vision',personal:false,organization:false,can_connect:true,vision:true}}));
+  let legacyRequests=0;
+  await page.route('**/api/ai/connection',r=>{legacyRequests++;return r.abort();});
   const sent=[];
   await page.route('**/router/**',r=>{
     if(r.request().url().endsWith('/account'))return r.fulfill({json:{limit:100,remaining:100,ready:true}});
@@ -1368,7 +1375,20 @@ test('Unified assistant captures a region, reviews uploads and uses verified web
   await page.mouse.move(120,180);await page.mouse.down();
   await page.mouse.move(415,380,{steps:6});await page.mouse.up();
   await expect(rail.getByLabel('Gỡ ảnh 1')).toBeVisible({timeout:17000});
-  await field.fill('Đọc ảnh');await field.press('Enter');
+  await field.fill('Đọc ảnh');
+  const oldPanel=rail.locator('.ovf-ai-connection, input[type=password]');
+  await expect(oldPanel).toHaveCount(0);
+  await click('Cài đặt trò chuyện');
+  await expect(rail.getByRole('log')).toBeHidden();
+  await expect(field).toBeHidden();
+  await expect(rail.getByLabel('Nguồn AI')).toBeDisabled();
+  await expect(oldPanel).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(field).toHaveValue('Đọc ảnh');
+  await expect(rail.getByLabel('Gỡ ảnh 1')).toBeVisible();
+  await expect(rail.getByRole('log')).toBeVisible();
+  await field.press('Enter');
+  expect(legacyRequests).toBe(0);
   expect(sent).toHaveLength(0);
   await click('Gửi OpenViệt Cloud');
   await expect(rail.getByText('Kết quả image')).toBeVisible();

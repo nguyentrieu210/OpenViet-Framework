@@ -1219,6 +1219,7 @@ test("AI connection and image review only send confirmed inputs and clear the ke
   await startLogin(page, "/app");
   await button("OpenViet AI").click();
   await button("Cài đặt trò chuyện").click();
+  await page.getByLabel("Nguồn AI").selectOption("personal");
   await button("Kết nối AI").click();
   const key = page.getByLabel("API key OpenAI cá nhân");
   await expect(key).toHaveAttribute("type", "password");
@@ -1228,6 +1229,8 @@ test("AI connection and image review only send confirmed inputs and clear the ke
   await page.locator(".ovf-ai-account").filter({ hasText: "Khóa cá nhân" }).getByText("Kiểm tra", { exact: true }).click();
   await expect(page.getByText(/Kiểm tra thành công/)).toBeVisible();
   await button("Kết nối AI").click();
+  await page.getByLabel("Nguồn xử lý").selectOption("personal");
+  await button("Quay lại trò chuyện").click();
   const input = page.getByLabel("Nhập lệnh AI");
   await input.fill("Tổng hợp việc và thông báo");
   await input.press("Enter");
@@ -1253,7 +1256,6 @@ test("AI connection and image review only send confirmed inputs and clear the ke
   await expect(input).toHaveValue("Mở kho tệp");
   expect(calls).toHaveLength(0);
   await pick.setInputFiles(photo);
-  await page.getByLabel("Nguồn xử lý").selectOption("personal");
   await input.fill("Đọc ảnh");
   await input.press("Enter");
   await expect(button("Gửi OpenAI")).toBeVisible();
@@ -1274,6 +1276,18 @@ test("AI connection and image review only send confirmed inputs and clear the ke
   await expect(page.getByText(/Kiểm tra tệp ảnh/)).toBeVisible();
   await expect(page.locator("body")).not.toContainText(credential);
   expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(credential);
+  await button("Cài đặt trò chuyện").click();
+  await page.getByLabel("Nguồn AI").selectOption("cloud");
+  await button("Quay lại trò chuyện").click();
+  await pick.setInputFiles(photo);
+  await input.fill("Đọc bằng Cloud");
+  await input.press("Enter");
+  await expect(button("Gửi OpenViệt Cloud")).toBeVisible();
+  await expect(button("Gửi OpenAI")).toHaveCount(0);
+  await expect(page.locator(".ovf-assistant-rail input[type=password]")).toHaveCount(0);
+  await button("Gỡ ảnh 1").click();
+  await button("Cài đặt trò chuyện").click();
+  await page.getByLabel("Nguồn AI").selectOption("personal");
   await button("Kết nối AI").click();
   await button("Ngắt kết nối").click();
   await expect(page.getByText("Đã ngắt kết nối cá nhân.")).toBeVisible();

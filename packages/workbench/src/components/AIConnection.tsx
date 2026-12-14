@@ -63,7 +63,7 @@ export function useAIConnection() {
   return useContext(Session)!;
 }
 
-export function ConnectionBar({ table = false, locked = false, cloud=false }: { table?: boolean; locked?: boolean; cloud?:boolean }) {
+export function ConnectionBar({ table = false, locked = false }: { table?: boolean; locked?: boolean; }) {
   const { status, run, loaded, busy, notice, source, choose } = useAIConnection();
   const [open, show] = useState(false);
   const field = useRef<HTMLInputElement>(null);
@@ -76,13 +76,13 @@ export function ConnectionBar({ table = false, locked = false, cloud=false }: { 
       <IconSafe />
       {table && (connected || source !== 'local') ?
         <select aria-label="Nguồn xử lý" value={source} onChange={e => choose(e.target.value as Source | 'local')} disabled={!!busy}>
-          <option value="local">{cloud?'OpenViệt Cloud':'Trên thiết bị'}</option>
+          <option value="local">Trên thiết bị</option>
           {(['organization', 'personal'] as const).map(s => <option key={s} value={s} disabled={!status?.[s]}>
             OpenAI · {labels[s]}</option>)}
         </select> :
-        <span>{cloud?'OpenViệt Cloud':table ? 'Trên thiết bị' : 'Ảnh và bảng'}</span>}
+        <span>{table ? 'Trên thiết bị' : 'Ảnh và bảng'}</span>}
       <Button size="small" type="text" icon={open ? <IconClose /> : <IconSettings />} aria-expanded={open}
-        aria-label="Kết nối AI" onClick={() => show(!open)}>{open ? 'Đóng' : cloud?'Tùy chọn':connected ? 'Quản lý' : 'Kết nối AI'}</Button>
+        aria-label="Kết nối AI" onClick={() => show(!open)}>{open ? 'Đóng' : connected ? 'Quản lý' : 'Kết nối AI'}</Button>
     </div>
     {open && <section aria-label="Cài đặt kết nối AI" className="ovf-ai-settings">
       <strong>OpenAI{status && ' · ' + status.model}</strong>
@@ -95,7 +95,7 @@ export function ConnectionBar({ table = false, locked = false, cloud=false }: { 
         </div>)}
         {status.can_connect && !status.personal && endpoint && <div className="ovf-ai-key">
           <label>API key OpenAI cá nhân
-            <input className="control" type="password" autoComplete="off" spellCheck={false} autoCapitalize="none"
+            <input className="control" type="password" autoComplete="new-password" spellCheck={false} autoCapitalize="none"
               disabled={!!busy} ref={field} placeholder="Nhập khóa vào đây" onKeyDown={e => {
                 e.stopPropagation();
                 if (e.key === 'Enter') { e.preventDefault(); if (field.current?.value.trim()) void run('PUT', field.current); }

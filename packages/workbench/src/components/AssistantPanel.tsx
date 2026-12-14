@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@arco-design/web-react';
-import { IconAttachment, IconLink, IconCopy, IconRefresh, IconClose, IconApps, IconList, IconEdit, IconCloud, IconFolder, IconFile, IconArrowRight, IconArrowUp, IconDelete, IconLaunch, IconRobot } from '@arco-design/web-react/icon';
+import { IconLeft, IconBook, IconSearch, IconImage, IconAttachment, IconLink, IconCopy, IconRefresh, IconClose, IconApps, IconList, IconEdit, IconCloud, IconFolder, IconFile, IconArrowRight, IconArrowUp, IconDelete, IconLaunch, IconRobot } from '@arco-design/web-react/icon';
 import { StoreSectionContext } from './Store';
 import { useWorkbench } from '../WorkbenchContext';
 import { trainNavigator, type Destination } from '../navigationModel';
@@ -10,7 +10,7 @@ import { RemoteTable } from './RemoteTable';
 import { safeTool,title,type Tool,type Hit } from '../assistantTools';
 import { interpret, taskSummary, type Turn } from '../assistantIntent';
 import { useGateway } from './GatewayChat';
-import { ConnectionBar,useAIConnection } from './AIConnection';
+import { ConnectionBar } from './AIConnection';
 import { TableShortcuts, useTableSlot } from './TableAssistant';
 
 import type {DocumentInput} from '../readAttachment';
@@ -45,10 +45,6 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
   const model = useMemo(() => trainNavigator(commands.list()), [commands]);
   const local = useConversation();
   const { turns:all, setTurns, draft, setDraft } = React.useContext(Conversation) ?? local;
-  const gateway=useGateway(rail,all,setTurns,setDraft);
-  const connection=useAIConnection();
-  const cloud=rail&&!gateway.privateKey;
-  const sharedPhoto=photo&&cloud&&connection.source==='local';
   const [web,setWeb]=useState(false);
   const [doc,setDoc]=useState<DocumentInput>();
   const [loadingDoc,loadDoc]=useState(false);
@@ -57,7 +53,15 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
   const [copied,mark]=useState<Turn>();
   const file=useRef<HTMLInputElement>(null);
   const attached=photo||!!doc;
-  useEffect(()=>{setReview(false);},[doc,draft,images.items,connection.source,authToken]);
+  const taskRequest=useRef<AbortController|null>(null);
+  const [activity,setActivity]=useState<Turn>();
+  const reading=!!activity;
+  const processing=reading||sendingPhoto||images.busy||loadingDoc;
+  const gateway=useGateway(rail,all,setTurns,setDraft,attached||processing);
+  const cloud=rail&&!gateway.privateKey;
+  const sharedPhoto=photo&&cloud;
+  const pane=rail&&gateway.pane;
+  useEffect(()=>{setReview(false);},[doc,draft,images.items,cloud,authToken]);
   useEffect(()=>{if(!cloud||photo)setWeb(false);},[cloud,photo]);
   async function pickDocument(item:File){
     loadDoc(true);setFileError('');setWeb(false);
@@ -78,10 +82,7 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
       requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
     }
   }
-  const taskRequest=useRef<AbortController|null>(null);
-  const [activity,setActivity]=useState<Turn>();
-  const reading=!!activity;
-  const busy=gateway.busy||reading||sendingPhoto||images.busy||loadingDoc;
+  const busy=gateway.busy||processing;
   useEffect(()=>{
     setActivity(undefined);
     return ()=>{taskRequest.current?.abort();taskRequest.current=null;};
@@ -96,7 +97,14 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
   }, [activePanelId, active, rail, !!table]);
   useEffect(() => {
     if (history.current && follow.current) history.current.scrollTop = history.current.scrollHeight;
-  }, [all,busy,gateway.error,live]);
+  }, [all,busy,gateway.error,live,pane]);
+  const back=useRef<HTMLButtonElement>(null);
+  const wasOpen=useRef(false);
+  useEffect(()=>{
+    if(pane)back.current?.focus({preventScroll:true});
+    else if(wasOpen.current)input.current?.focus({preventScroll:true});
+    wasOpen.current=!!pane;
+  },[pane]);
 
   function reply(turn: Turn) {
     setTurns(previous => [...previous.slice(-39), turn]);
@@ -230,29 +238,56 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
 
   if (!active) return null;
   if (table) return table;
+  const clearChat=turns.length>0&&<Button type="text" icon={<IconDelete />} aria-label="Xóa trò chuyện" title="Xóa trò chuyện" disabled={busy}
+    onClick={()=>{images.clear();setDoc(undefined);void gateway.clear();}}>{rail?'Xóa trò chuyện':null}</Button>;
+  const examples=photo?['Mô tả ảnh','Đọc văn bản trong ảnh','Trích xuất bảng']:queryMap?['Liệt kê lớp','Tìm đối tượng ','Đối tượng đang chọn']:['Tổng hợp việc và thông báo','Tìm tệp ','Ghi nhớ: '];
   return <>
-    <section className="ovf-ai" aria-label="Trợ lý điều hướng" {...(!busy&&!doc ? images.handlers : {
-      onDragOver:(e:React.DragEvent)=>e.preventDefault(),onDrop:(e:React.DragEvent)=>e.preventDefault(),
-    })}>
-    <header className="ovf-ai-head">
-      {rail&&!photo&&gateway.actions}{!rail && <span><IconRobot /> {scope || "Điều hướng ứng dụng"}</span>}
-      {turns.length > 0 && <Button type="text" icon={<IconDelete />} aria-label="Xóa trò chuyện" title="Xóa trò chuyện" disabled={busy}
-        onClick={()=>{images.clear();setDoc(undefined);void gateway.clear();}} />}
+    <section className="ovf-ai" aria-label="Trợ lý điều hướng" data-pane={pane||undefined}
+      onKeyDown={e=>{
+        if(pane&&e.key==='Escape'&&!e.defaultPrevented&&!e.nativeEvent.isComposing){
+          e.preventDefault();gateway.closePane();
+        }
+      }}
+      {...(!busy&&!doc&&!pane ? images.handlers : {
+        onDragOver:(e:React.DragEvent)=>e.preventDefault(),onDrop:(e:React.DragEvent)=>e.preventDefault(),
+      })}>
+    <header className="ovf-ai-head" inert={processing}>
+      {rail?gateway.actions:<><span><IconRobot /> {scope || "Điều hướng ứng dụng"}</span>{clearChat}</>}
     </header>
-    {rail&&<div className="ov-gw-host" inert={!!doc||loadingDoc||reading}>{gateway.controls}</div>}
-    {(!rail||photo||gateway.settings)&&<ConnectionBar table={photo} cloud={sharedPhoto} locked={busy} />}
+    {rail&&<div className="ov-gw-host" hidden={!pane}>
+      {pane&&<div className="ov-gw-back">
+        <button type="button" ref={back} aria-label="Quay lại trò chuyện" title="Quay lại trò chuyện" onClick={gateway.closePane}><IconLeft/></button>
+        <strong>{{settings:'Cài đặt trò chuyện',history:'Lịch sử trò chuyện',memory:'Bộ nhớ'}[pane]}</strong>
+      </div>}
+      {gateway.controls}
+      {pane==='settings'&&gateway.privateKey&&<div className="ov-gw-advanced">
+        <strong>OpenAI cho ảnh và bảng</strong>
+        <ConnectionBar table locked={busy}/>
+      </div>}
+      {pane==='settings'&&!attached&&clearChat}
+      {pane&&gateway.error&&<small role="alert">{gateway.error}</small>}
+      {pane&&gateway.warning&&!gateway.privateKey&&<small role="status">{gateway.warning}</small>}
+    </div>}
+    {!rail&&<ConnectionBar table={photo} locked={busy}/>}
     <TableShortcuts />
     <div className="ovf-ai-history ovf-ai-scroll" ref={history} role="log" aria-live="polite"
       onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<50;}}>
       {!turns.length && !doc && <>
-        {rail&&<small>{queryMap?'Bản đồ GIS':scope}</small>}
-        <h2>{rail?'Bạn muốn làm gì?':'Bạn muốn mở gì?'}</h2>
-        <p>{photo?'Nhập câu hỏi hoặc chọn một gợi ý cho ảnh.':rail?'Yêu cầu một việc hoặc kết hợp nhiều bước.':'Thử “Mở '+example+'” hoặc chọn lối tắt.'}</p>
-        {rail&&<div className="ov-ai-examples">{(photo?['Mô tả ảnh','Đọc văn bản trong ảnh','Trích xuất bảng']:queryMap?['Liệt kê lớp','Tìm đối tượng ','Đối tượng đang chọn']:['Tổng hợp việc và thông báo','Tìm tệp ','Ghi nhớ: ']).map(s=><button type="button" key={s} disabled={busy} aria-label={'Soạn lệnh '+s.trim()} onClick={()=>reuse(s)}>{s.replace(':','')}</button>)}</div>}
-        {!photo&&!matches.length && <div className="ovf-ai-options">{suggestions.map(option)}</div>}
+        {rail?<div className="ov-ai-welcome">
+          <h2>{photo?'Hỏi về ảnh':queryMap?'Hỏi về bản đồ':'Bạn muốn làm gì?'}</h2>
+          <div className="ov-ai-examples">{examples.map((s,i)=>
+            <button type="button" key={s} disabled={busy} aria-label={'Soạn lệnh '+s.trim()} onClick={()=>reuse(s)}>
+              {i===0?(photo?<IconImage/>:<IconList/>):i===1?<IconSearch/>:<IconBook/>}
+              <span>{s.replace(':','')}</span><IconArrowUp/>
+            </button>)}</div>
+        </div>:<>
+          <h2>Bạn muốn mở gì?</h2>
+          <p>{photo?'Nhập câu hỏi về ảnh.':'Thử “Mở '+example+'” hoặc chọn lối tắt.'}</p>
+        </>}
+        {!rail&&!photo&&!matches.length && <div className="ovf-ai-options">{suggestions.map(option)}</div>}
       </>}
       {turns.map((turn, index) => <div key={index} className="ovf-ai-turn">
-        <div>{turn.attachment&&<small>{turn.attachment}</small>}{turn.photo&&<small>{turn.photo.count} ảnh · OpenAI</small>}<button type="button" disabled={busy} title="Sửa và dùng lại lệnh" onClick={() => reuse(turn.text)}>{turn.text} <IconEdit /></button></div>
+        <div>{turn.attachment&&<small className="ov-gw-attachment">{turn.web?<IconLink/>:/^\d+ ảnh$/.test(turn.attachment)?<IconImage/>:<IconFile/>}{turn.attachment}</small>}{turn.photo&&<small>{turn.photo.count} ảnh · OpenAI</small>}<button type="button" disabled={busy} title="Sửa và dùng lại lệnh" onClick={() => reuse(turn.text)}>{turn.text} <IconEdit /></button></div>
         {turn.steps?.map((step,i)=><small className="ov-ai-step" key={i}>{step}</small>)}
         {turn.message&&((turn.source||turn.attachment)&&turn!==live?
           <React.Suspense fallback={<p>{turn.message}</p>}><ChatText text={turn.message} web={turn.web}/></React.Suspense>:<p>{turn.message}</p>)}
@@ -291,7 +326,7 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
     {matches.length > 0 && <div className="ovf-ai-options ovf-ai-matches" aria-label="Gợi ý theo lệnh">
       <small>Đi tới</small>{matches.map(option)}
     </div>}
-    <form className="ovf-ai-compose" data-photo={attached||undefined} data-image={photo||undefined} onSubmit={e => { e.preventDefault(); void submit(); }}>
+    <form className="ovf-ai-compose" data-photo={attached||undefined} data-image={sharedPhoto||undefined} onSubmit={e => { e.preventDefault(); void submit(); }}>
       {doc&&<div className="ov-doc"><strong>{doc.name}</strong><button type="button" disabled={busy} aria-label="Gỡ tài liệu" onClick={()=>setDoc(undefined)}><IconClose/></button></div>}
       <textarea id="ovf-ai-command" aria-label="Nhập lệnh AI" value={draft} ref={input} readOnly={busy} rows={2}
         maxLength={6000} placeholder={doc?'Hỏi về tài liệu…':web?'Tìm trên web…':photo?"Hỏi về ảnh đính kèm…":rail?"Hỏi hoặc giao việc…":"Nhập lệnh để chuyển màn hình…"} autoComplete="off"
@@ -317,18 +352,19 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
         {cloud&&!attached&&<button type="button" className="ov-web" aria-label="Tìm trên web" aria-pressed={web} title="Tìm trên web có nguồn" disabled={busy} onClick={()=>{setWeb(!web);input.current?.focus();}}><IconLink/> Web</button>}
         {loadingDoc&&<small>Đang đọc tệp…</small>}
         {gateway.live||activity?.steps?<Button type="primary" shape="circle" aria-label="Dừng" title="Dừng" onClick={stop}>■</Button>:
+          attached&&cloud&&!review?<Button htmlType="submit" type="primary" shape="circle" disabled={busy||!draft.trim()}
+            aria-label="Xem dữ liệu gửi" title="Xem dữ liệu gửi" icon={<IconArrowUp />}/>:
           !attached&&<Button htmlType="submit" type="primary" shape="circle" disabled={busy||!draft.trim()}
           aria-label="Gửi lệnh" icon={<IconArrowUp />} />}
       </footer>
-      {(sharedPhoto||doc)&&!gateway.live&&<div className="ov-preview">
+      {(sharedPhoto||doc)&&review&&!gateway.live&&<div className="ov-preview">
         {doc?.truncated&&<small>Đã rút gọn. AI chỉ nhận phần trích hiển thị dưới đây.</small>}
-        {review?<div className="ovf-ai-review">
-          <strong>Gửi tới OpenViệt Cloud</strong><p>{draft}</p>
+        <div className="ovf-ai-review">
+          <strong>Xác nhận gửi · 1 lượt</strong>
           {doc?<pre>{doc.excerpt}</pre>:<small>{images.items.length} ảnh đính kèm · Kiểm tra thông tin riêng tư trước khi gửi.</small>}
           <div><Button size="small" onClick={()=>setReview(false)}>Hủy</Button>
             <Button type="primary" size="small" disabled={busy} onClick={()=>void analyze()}>Gửi OpenViệt Cloud</Button></div>
-        </div>:<div className="ovf-photo-action"><small>OpenViệt Cloud · 1 lượt</small>
-          <button type="button" disabled={busy||!draft.trim()} onClick={()=>setReview(true)}>Xem dữ liệu gửi</button></div>}
+        </div>
       </div>}
       {photo&&!sharedPhoto&&<RemoteTable images={images} chat={{draft,review:reviewPhoto,onWaiting:setSendingPhoto,
         onAnswer:(text,message,events)=>{
@@ -338,6 +374,9 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
           requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
         }}}/>}
     </form>
+    {rail&&<small className="ov-gw-status">{cloud?'OpenViệt Cloud':gateway.vendor+' · API cá nhân'}
+      {cloud&&gateway.usage&&<span> · Còn {gateway.usage.remaining}/{gateway.usage.limit} lượt</span>}
+    </small>}
   </section>
   </>;
 }

@@ -44,7 +44,7 @@ function recent(turns:Turn[]){
   return rows;
 }
 
-export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<React.SetStateAction<Turn[]>>,setText:(v:string)=>void){
+export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<React.SetStateAction<Turn[]>>,setText:(v:string)=>void,locked:boolean){
   const {authToken,queryMap}=useWorkbench();
   const [live,setLive]=useState<Turn>();
   const [stopped,setStopped]=useState(false);
@@ -156,7 +156,7 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
   async function clear(){
     if(!privateKey&&memory?.history.length&&!await save({history:[]}))return;
     setStopped(false);setTurns(old=>old.filter(t=>privateKey?t.source==='cloud':t.source==='personal'));
-    setText('');setError('');
+    setText('');setError('');setPane('');setKey('');
   }
   const source=privateKey?'personal':'cloud';
   const visible=turns.filter(t=>!t.source||t.source===source);
@@ -255,26 +255,16 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
   function toggle(next:typeof pane){
     setPane(pane===next?'':next);setKey('');
   }
-  const actions=<>
-        {!privateKey&&<Button icon={<IconBook/>} type="text" aria-label="Bộ nhớ" title="Bộ nhớ" aria-expanded={pane==='memory'} onClick={()=>toggle('memory')}/>}
-        <Button icon={<IconSettings/>} type="text" aria-label="Cài đặt trò chuyện" title="Cài đặt trò chuyện" aria-expanded={pane==='settings'} onClick={()=>toggle('settings')}/>
+  const actions=!pane&&<>
+    {!privateKey&&<>
+      <Button type="text" title="Chat mới" aria-label="Chat mới" icon={<IconPlus/>} disabled={locked||busy||saving} onClick={()=>void switchThread()}/>
+      <Button type="text" title="Lịch sử" aria-label="Lịch sử trò chuyện" icon={<IconHistory/>} disabled={locked||busy||saving} onClick={()=>toggle('history')}/>
+      <Button icon={<IconBook/>} type="text" aria-label="Bộ nhớ" title="Bộ nhớ" disabled={busy||saving} onClick={()=>toggle('memory')}/>
+    </>}
+    <Button icon={<IconSettings/>} type="text" aria-label="Cài đặt trò chuyện" title="Cài đặt trò chuyện" disabled={busy||saving} onClick={()=>toggle('settings')}/>
   </>;
   const controls=<div className="ov-gw-controls">
-      <div>
-        <select aria-label="Nguồn AI" disabled={busy||saving} value={privateKey?'personal':'cloud'} onChange={e=>{
-          setPrivate(e.target.value==='personal');setError('');setKey('');switchSource();setPane(e.target.value==='personal'?'settings':'');
-        }}>
-          <option value="cloud">OpenViệt Cloud</option><option value="personal">API cá nhân</option>
-        </select>
-        {!privateKey&&usage&&<small title="Đặt lại lúc 0 giờ Việt Nam">Còn {usage.remaining}/{usage.limit}</small>}
-        {!privateKey&&<>
-          <Button type="text" title="Lịch sử" aria-label="Lịch sử trò chuyện" icon={<IconHistory/>} disabled={busy||saving} aria-expanded={pane==='history'} onClick={()=>toggle('history')}/>
-          <Button type="text" title="Chat mới" aria-label="Chat mới" icon={<IconPlus/>} disabled={busy||saving} onClick={()=>void switchThread()}/>
-        </>}
-
-      </div>
       {!privateKey&&pane==='history'&&<section className="ov-conversations">
-        <strong>Cuộc trò chuyện</strong>
         <small>{memory?.saveHistory?'Đã bật lưu lịch sử · 8 cuộc gần đây':'Chỉ giữ trong phiên này. Có thể bật lưu trong Bộ nhớ.'}</small>
         <input aria-label="Tìm cuộc trò chuyện" placeholder="Tìm trong lịch sử" value={search} onChange={e=>setSearch(e.target.value)}/>
         {archive.length===0&&<small>Chưa có cuộc trò chuyện trước.</small>}
@@ -285,7 +275,6 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
       </section>}
       {pane==='memory'&&memory&&<small>{memory.notes.length} ghi nhớ{memory.saveHistory?' · Đang lưu chat':''}</small>}
       {pane==='memory'&&!privateKey&&<section aria-label="Bộ nhớ OpenViệt">
-        <strong>Bộ nhớ trong tổ chức này</strong>
         <small>Nhập “Ghi nhớ: …” để lưu. Ghi chú được gửi kèm khi hỏi OpenViệt Cloud.</small>
         {memory&&<>
           {memory.notes.map((note,i)=><div className="ov-note" key={i}><span>{note}</span>
@@ -301,16 +290,28 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
       </section>}
       <div hidden={pane!=='settings'} className="ov-gw-settings">
 
-      {privateKey?<fieldset hidden={pane!=='settings'} disabled={busy}>
+      <strong>Nguồn AI</strong>
+      <select aria-label="Nguồn AI" disabled={locked||busy||saving} value={privateKey?'personal':'cloud'} onChange={e=>{
+        setPrivate(e.target.value==='personal');switchSource();
+      }}>
+        <option value="cloud">OpenViệt Cloud</option><option value="personal">API cá nhân</option>
+      </select>
+      {locked&&<small>Gỡ tệp đính kèm trước khi đổi nguồn.</small>}
+      {privateKey?<fieldset hidden={pane!=='settings'} disabled={busy||locked}>
         <select value={vendor[0]} aria-label="Nhà cung cấp AI" onChange={e=>{
           const next=vendors.find(v=>v[0]===e.target.value)!;
           setVendor(next);setModel(next[2]);switchSource();setError('');if(field.current)field.current.value='';
         }}>{vendors.map(v=><option key={v[0]} value={v[0]}>{v[1]}</option>)}</select>
         <input aria-label="Mô hình" placeholder="Mã mô hình" value={model} onChange={e=>{setModel(e.target.value);switchSource();}}/>
-        <input ref={field} type="password" aria-label="Khóa API nhà cung cấp" autoComplete="off" placeholder={'API key '+vendor[1]}/>
+        <input ref={field} type="password" aria-label="Khóa API nhà cung cấp" autoComplete="new-password" placeholder={'API key '+vendor[1]}/>
         <small>Khóa và nội dung chat đi qua máy chủ OpenViệt tới {vendor[1]}. Khóa chỉ giữ trong phiên. Phí do bạn trả.</small>
       </fieldset>:<>
 
+        {usage&&<div className="ov-quota">
+          <div><b>Hạn mức hôm nay</b><span>{usage.remaining}/{usage.limit} lượt</span></div>
+          <progress max={usage.limit} value={usage.remaining} aria-label="Số lượt còn lại"/>
+          <small>Làm mới lúc 0 giờ Việt Nam</small>
+        </div>}
         <Button size="small" icon={<IconRefresh/>} type="text" disabled={busy} onClick={refresh}>Cập nhật hạn mức</Button>
         {usage && !usage.ready && <small>Đang chờ kết nối mô hình trên 9Router.</small>}
         <details onToggle={e=>{if(!e.currentTarget.open)setKey('');}}>
@@ -329,7 +330,7 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
     </div>;
   return {send,analyze,actions,controls,visible,busy:busy||saving,error,warning,clear,remember,privateKey,live,stopped,
     stop:()=>{if(live){setStopped(true);pending.current?.abort();}},
-    settings:pane==='settings',
+    pane,usage,closePane:()=>toggle(''),
     openMemory:()=>{if(privateKey)setError('Bộ nhớ chỉ dùng cho OpenViệt Cloud.');else setPane('memory');},
     resetError:()=>{setError('');setStopped(false);},vendor:vendor[1]};
 }

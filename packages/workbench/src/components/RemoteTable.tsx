@@ -108,7 +108,7 @@ export function RemoteTable({ table, images, onFile, chat }: { chat?:InlineChat;
     {!chat&&!waiting && <Images state={images} />}
     {chat ? (!waiting&&state!=='review'&&<div className="ovf-photo-action">
       <small>{source==='local'
-        ? status?.personal||status?.organization?'Ảnh chưa gửi. Chọn nguồn OpenAI ở phía trên.':'Ảnh chưa gửi. Mở “Kết nối AI” để thiết lập OpenAI cho ảnh.'
+        ? 'Ảnh chưa gửi. Chọn nguồn OpenAI cho ảnh trong cài đặt kết nối.'
         : unavailable??('OpenAI · '+status?.model)}</small>
       {!unavailable&&<button type="button" ref={chat.review} disabled={disabled} onClick={()=>set('review')}>Xem dữ liệu gửi</button>}
     </div>) : <>
