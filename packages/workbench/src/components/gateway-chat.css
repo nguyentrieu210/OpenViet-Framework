@@ -20,8 +20,8 @@
 .ov-ai-examples {display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
 .ovf-ai .ov-ai-examples button:not(.arco-btn) {color:var(--wb-active);background:var(--surface-selected);padding:5px 9px;border-radius:15px;font-size:12px;font-weight:500}
 .ovf-ai .ov-ai-examples button:hover {box-shadow:inset 0 0 0 1px currentColor}
-.ov-gw-controls + .ovf-ai-connection {flex-shrink:0;margin-top:4px;max-height:35%;overflow:auto}
-.ov-gw-controls + .ovf-ai-connection:not(:has(.ovf-ai-settings)) {background:none;border:none;padding-block:2px}
+.ov-gw-host + .ovf-ai-connection {flex-shrink:0;margin-top:4px;max-height:35%;overflow:auto}
+.ov-gw-host + .ovf-ai-connection:not(:has(.ovf-ai-settings)) {background:none;border:none;padding-block:2px}
 .ovf-ai .ovf-ai-compose {flex-shrink:0}
 .ovf-ai .ovf-ai-turn {margin-bottom:18px}
 @media(max-height:640px){.ov-gw-controls:has(section,fieldset:not([hidden])) {max-height:28%}.ovf-ai .ovf-ai-matches {max-height:18%}}
@@ -50,7 +50,8 @@
 .ovf-ai .ov-ai-plan button {margin:6px 6px 0 0;padding:0 12px;border-radius:8px}
 .ov-ai-pulse {animation:ov-thinking 1.5s ease-in-out infinite alternate}
 @keyframes ov-thinking {to{opacity:.55}}
-.ovf-ai:has(> form[data-photo]) > .ov-gw-controls {display:none}
+.ov-gw-host {display:contents}
+.ovf-ai:has(> form[data-image]) > .ov-gw-host {display:none}
 .ovf-ai .ovf-ai-compose[data-photo] {max-height:55%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .ovf-ai-compose[data-photo] .ovf-ai-remote {margin:8px 0 0;gap:4px}
 .ovf-ai-compose[data-photo] .ovf-ai-media {width:100%;gap:9px}
@@ -63,3 +64,30 @@
 .ovf-ai-compose .ovf-ai-review {padding:10px;border-radius:10px}
 .ovf-ai-compose .ovf-ai-review p {max-height:12vh;overflow:auto}
 .ovf-photo-events summary {font-size:12px;color:var(--text-muted);cursor:pointer}
+
+
+.ovf-ai .ovf-ai-compose footer {justify-content:flex-start;gap:4px}
+.ovf-ai .ovf-ai-compose footer > .arco-btn {margin-left:auto}
+.ovf-ai .ovf-ai-compose footer > button:not(.arco-btn),.ov-turn-actions button:not(.arco-btn) {display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:30px;height:30px;padding:0 6px;border-radius:8px;color:var(--text-muted);font-size:16px}
+.ovf-ai .ovf-ai-compose footer > button.ov-web {font-size:12px}
+.ovf-ai .ovf-ai-compose footer > button.ov-web[aria-pressed=true],.ov-turn-actions button:hover {background:var(--surface-selected);color:var(--wb-active)}
+.ov-preview {margin-top:8px}
+.ov-preview pre {white-space:pre-wrap;max-height:15vh;overflow:auto;padding:8px;background:var(--surface-card);margin:0}
+.ov-doc {display:flex;align-items:center;gap:5px;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px;background:var(--surface-selected)}
+.ov-doc strong {flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ov-turn-actions {display:flex;gap:2px;margin:4px 0 8px}
+.ovf-ai .ov-turn-actions button:not(.arco-btn) {height:26px;min-width:26px;font-size:13px}
+.ovf-ai .ov-chat-text {font-size:14px;line-height:1.62}
+.ovf-ai .ov-chat-text :is(h1,h2,h3,h4) {font-size:15px;margin:12px 0 6px}
+.ovf-ai .ov-chat-text :is(ul,ol) {padding-left:22px;margin:6px 0}
+.ovf-ai .ov-chat-text p {margin:6px 0;white-space:normal}
+.ov-chat-text pre,.ov-chat-table {max-width:100%;overflow:auto}
+.ov-chat-text table {border-collapse:collapse;font-size:13px}
+.ov-chat-text :is(td,th) {border:1px solid var(--border-subtle);padding:6px;white-space:nowrap}
+.ov-chat-text :is(code,th),.ov-code {background:var(--surface-page)}
+.ov-chat-text code {border-radius:4px;font-size:13px}
+.ov-code {padding:9px;border-radius:10px}
+.ov-code button,.ov-sources a,.ov-chat-text a {color:var(--wb-active);font-size:13px}
+.ov-sources {display:grid;gap:4px;margin-top:10px}
+.ov-sources a {text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.ov-conversations .ov-note button:first-child {text-align:left;overflow-wrap:anywhere}

@@ -4,7 +4,7 @@ import {request,type WorkItem} from './workItems';
 
 type Navigator=ReturnType<typeof trainNavigator>;
 import type {Tool,Hit} from './assistantTools';
-export type Turn={ photo?:{count:number;events:string[]}; incomplete?:boolean; plan?:Tool[]; hits?:Hit[]; steps?:string[]; text:string; message:string; options?:string[]; destination?:string; source?:'cloud'|'personal' };
+export type Turn={ attachment?:string; sources?:{url:string;title:string}[]; web?:boolean; photo?:{count:number;events:string[]}; incomplete?:boolean; plan?:Tool[]; hits?:Hit[]; steps?:string[]; text:string; message:string; options?:string[]; destination?:string; source?:'cloud'|'personal' };
 const polite=/^(?:(?:lam on|vui long|toi muon|toi can|cho toi|cho minh|hay|giup toi|giup minh|ban|toi|minh)\s+)+/;
 const command=/^(?:mo|vao|di toi|di den|chuyen|quay lai|ve|xem|tim|open|go to|show|switch to)(?:\s|$)/;
 const question=/\b(?:la gi|la ai|the nao|tai sao|vi sao|lam sao|cach nao|giai thich|huong dan|so sanh|phan tich|bao nhieu|co nen|nhu nao|giup gi|duoc khong)\b/;

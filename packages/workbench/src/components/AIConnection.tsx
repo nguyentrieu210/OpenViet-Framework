@@ -63,7 +63,7 @@ export function useAIConnection() {
   return useContext(Session)!;
 }
 
-export function ConnectionBar({ table = false, locked = false }: { table?: boolean; locked?: boolean }) {
+export function ConnectionBar({ table = false, locked = false, cloud=false }: { table?: boolean; locked?: boolean; cloud?:boolean }) {
   const { status, run, loaded, busy, notice, source, choose } = useAIConnection();
   const [open, show] = useState(false);
   const field = useRef<HTMLInputElement>(null);
@@ -76,13 +76,13 @@ export function ConnectionBar({ table = false, locked = false }: { table?: boole
       <IconSafe />
       {table && (connected || source !== 'local') ?
         <select aria-label="Nguồn xử lý" value={source} onChange={e => choose(e.target.value as Source | 'local')} disabled={!!busy}>
-          <option value="local">Trên thiết bị</option>
+          <option value="local">{cloud?'OpenViệt Cloud':'Trên thiết bị'}</option>
           {(['organization', 'personal'] as const).map(s => <option key={s} value={s} disabled={!status?.[s]}>
             OpenAI · {labels[s]}</option>)}
         </select> :
-        <span>{table ? 'Trên thiết bị' : 'Ảnh và bảng'}</span>}
+        <span>{cloud?'OpenViệt Cloud':table ? 'Trên thiết bị' : 'Ảnh và bảng'}</span>}
       <Button size="small" type="text" icon={open ? <IconClose /> : <IconSettings />} aria-expanded={open}
-        aria-label="Kết nối AI" onClick={() => show(!open)}>{open ? 'Đóng' : connected ? 'Quản lý' : 'Kết nối AI'}</Button>
+        aria-label="Kết nối AI" onClick={() => show(!open)}>{open ? 'Đóng' : cloud?'Tùy chọn':connected ? 'Quản lý' : 'Kết nối AI'}</Button>
     </div>
     {open && <section aria-label="Cài đặt kết nối AI" className="ovf-ai-settings">
       <strong>OpenAI{status && ' · ' + status.model}</strong>

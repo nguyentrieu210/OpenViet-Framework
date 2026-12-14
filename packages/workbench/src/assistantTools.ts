@@ -25,6 +25,7 @@ export async function readStream(response:Response,update:(text:string)=>void,al
   if(!response.body)throw Error();
   const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer='',content='';
+  let sources:{url:string;title:string}[]|undefined;
   try{
     for(;;){
       const {done,value}=await reader.read();
@@ -35,9 +36,10 @@ export async function readStream(response:Response,update:(text:string)=>void,al
       for(const line of lines){
         if(!line.startsWith('data:'))continue;
         const data=line.slice(5).trim();
-        if(data==='[DONE]'&&content.trim())return {choices:[{message:{content}}]};
+        if(data==='[DONE]'&&content.trim())return {choices:[{message:{content}}],sources};
         const chunk=JSON.parse(data);
         if(chunk.error)throw Error();
+        if(Array.isArray(chunk.sources))sources=chunk.sources.filter((s:{url:string;title:string})=>typeof s?.url==='string'&&s.url.startsWith('https://')&&typeof s.title==='string').slice(0,12);
         if(chunk.proposal){
           const plan=chunk.proposal;
           if(!allowTools||!Array.isArray(plan)||plan.length<1||plan.length>5||!plan.every(t=>safeTool(t)))throw Error();

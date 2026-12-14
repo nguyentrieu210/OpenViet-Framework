@@ -24,11 +24,21 @@ Chọn API cá nhân để dùng khóa và mã model riêng. Chỉ gửi hội t
 
 Trong GIS nhúng, thử “Liệt kê lớp”, “Tìm đối tượng Đồng Nai” hoặc “Đối tượng đang chọn”. Cần cập nhật cả Framework và ứng dụng GIS dùng cùng phiên bản Workbench. Chỉ tìm trên các lớp có quyền đọc, đang hiển thị và đã tải trong dự án. Chọn một kết quả để định vị. Khi đang sửa dở, bản đồ giữ nguyên đối tượng hiện tại. Các thao tác này không chỉnh sửa dữ liệu và không cần khóa MCP.
 
+### Ảnh, tài liệu và web
+
+OpenViệt Cloud dùng kết nối chung của tổ chức triển khai. Mỗi lần gửi ảnh, trích đoạn hoặc truy vấn web dùng một lượt trong cùng hạn mức 100 lượt mỗi ngày. Khóa cá nhân là tùy chọn. Nhấn Chụp vùng rồi kéo trên trang để đính kèm vùng đã chọn. Esc để hủy. Khung nhúng, video và vùng mật khẩu bị loại trừ. Có thể dán ảnh từ clipboard. Cho phép tối đa ba ảnh PNG hoặc JPEG, 2 MiB mỗi ảnh và 4 MiB tổng cộng.
+
+Đọc một tệp PDF có chữ, DOCX, XLSX, TXT, Markdown, JSON, CSV hoặc TSV, tối đa 10 MiB. Trình duyệt trích tối đa 32.000 ký tự và đọc tối đa 60 trang PDF. XLSX dùng giá trị đã lưu, không chạy công thức. Kiểm tra phần trích ở bước xem trước, nhất là tài liệu có nhiều bảng, cột ẩn và thông tin riêng tư. Chỉ phần trích đã xác nhận được gửi qua gateway. Bản quét có thể gửi dưới dạng ảnh.
+
+Bật Web để tìm nguồn cho câu hỏi hiện tại. Gateway chỉ dùng thông tin trích dẫn HTTPS do nhà cung cấp trả về trong lượt tìm kiếm. Nếu không có nguồn, câu trả lời hiển thị cảnh báo. Nội dung tệp, ảnh và kết quả tìm web không tự động đưa vào lời nhắc tiếp theo hoặc bộ nhớ hội thoại. Các yêu cầu đó được chuyển qua 9Router đến nhà cung cấp AI đã cấu hình.
+
+Đặt `attachments.mjs` cạnh `gateway.mjs` khi triển khai. Dùng cấu hình `router.nginx` tương ứng để cho phép tải ảnh. Đường dẫn `POST /router/assistant` yêu cầu phiên Framework, không dành cho khóa API ngoài.
+
 ## Bộ nhớ
 
 Trong OpenViệt Cloud, nhập “Ghi nhớ: Tôi thích câu trả lời ngắn” để lưu một ghi chú. Mỗi thành viên có tối đa 10 ghi chú, mỗi ghi chú tối đa 300 ký tự. Nội dung được gửi cùng câu hỏi Cloud. Dùng nút Bộ nhớ để xem và quên từng mục. Không ghi thông tin bí mật vào hội thoại. Ghi chú độc lập với nút Xóa trò chuyện.
 
-Lưu lịch sử mặc định tắt. Nếu bật, hệ thống lưu tối đa 8 cặp hỏi đáp gần nhất trong giới hạn dung lượng. Tắt để xóa bản lưu trên máy chủ. Xóa trò chuyện để bỏ cả ngữ cảnh phiên. Bản nháp, lệnh điều hướng, tệp ảnh, khóa và hội thoại nguồn cá nhân không thuộc bộ nhớ. Khóa API ngoài không có quyền đọc hoặc ghi bộ nhớ. API ngoài không tự nhận ghi chú.
+Lưu lịch sử mặc định tắt. Chat mới giữ tối đa 8 cuộc trò chuyện văn bản OpenViệt Cloud gần đây, mỗi cuộc tối đa 8 cặp hỏi đáp trong giới hạn dung lượng. Nhấn Lịch sử để tìm, mở lại hoặc xóa từng cuộc. Nếu bật lưu trong Bộ nhớ, các cuộc trò chuyện này và lượt chat hiện tại được mã hóa trên máy chủ. Tắt để xóa bản lưu trên máy chủ. Xóa trò chuyện chỉ xóa cuộc hiện tại. Bản nháp, lệnh điều hướng, tệp ảnh, khóa và hội thoại nguồn cá nhân không thuộc bộ nhớ. Khóa API ngoài không có quyền đọc hoặc ghi bộ nhớ. API ngoài không tự nhận ghi chú.
 
 ## API
 

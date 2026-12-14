@@ -1,3 +1,4 @@
+import {assistantPayload,relayWeb} from './attachments.mjs';
 // Public text gateway. The private 9Router dashboard and its master credential stay on loopback.
 import { createServer } from 'node:http';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
@@ -57,13 +58,19 @@ function memoryStore(db,key) {
       cipher.setAuthTag(data.subarray(12,28));
       return {...JSON.parse(Buffer.concat([cipher.update(data.subarray(28)),cipher.final()]).toString()),revision};
     }
-    const {revision:old,notes,saveHistory,history}=input;
+    const {revision:old,notes,saveHistory,history,archive=[]}=input;
     if(typeof old!=='string'||typeof saveHistory!=='boolean'||!Array.isArray(notes)||notes.length>10||
       !notes.every(note=>valid(note,300))||!Array.isArray(history)||history.length>(saveHistory?8:0)||
       !history.every(turn=>valid(turn?.text,6000)&&valid(turn?.message,12000)))fail(400,'invalid_memory');
     const clean={notes,saveHistory,history:history.map(({text,message})=>({text,message}))};
+    if(!Array.isArray(archive)||archive.length>(saveHistory?8:0))fail(400,'invalid_memory');
+    if(archive.length)clean.archive=archive.map(thread=>{
+      if(!valid(thread?.title,100)||!Array.isArray(thread.turns)||!thread.turns.length||thread.turns.length>8||
+        thread.turns.some(t=>!valid(t?.text,6000)||!valid(t?.message,12000)))fail(400,'invalid_memory');
+      return {title:thread.title,turns:thread.turns.map(({text,message})=>({text,message}))};
+    });
     const bytes=Buffer.from(JSON.stringify(clean));
-    if(bytes.length>48000)fail(413,'size_limit');
+    if(bytes.length>340000)fail(413,'size_limit');
     if(!notes.length&&!saveHistory){
       if(old?!remove.run(scope,old).changes:get.get(scope))fail(409,'memory_conflict');
       return empty;
@@ -191,7 +198,8 @@ export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel=''
     try {
       const path=req.method+' '+req.url;
       const personal=path==='POST /router/personal';
-      if(!['GET /router/v1/models','GET /router/account','POST /router/v1/chat/completions','POST /router/personal','GET /router/memory','PUT /router/memory'].includes(path))fail(404,'not_found');
+      const assistant=path==='POST /router/assistant';
+      if(!assistant&&!['GET /router/v1/models','GET /router/account','POST /router/v1/chat/completions','POST /router/personal','GET /router/memory','PUT /router/memory'].includes(path))fail(404,'not_found');
       const auth=req.headers.authorization||'';
       if(!/^Bearer [^\s]+$/.test(auth))fail(401,'login_required');
       const verification=await http(access,settings(auth,10000));
@@ -208,7 +216,7 @@ export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel=''
         const scope=JSON.stringify([account,tenant_id,user_id]);
         if(req.method==='GET')return send(200,memory(scope));
         if(!req.headers['content-type']?.startsWith('application/json'))fail(415,'json_required');
-        const value=await json(req,50000);
+        const value=await json(req,350000);
         if(!value||typeof value!=='object')fail(400,'invalid_memory');
         return send(200,memory(scope,value));
       }
@@ -217,10 +225,12 @@ export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel=''
       if(path==='GET /router/account')return send(200,{limit:LIMIT,remaining:remaining(),day,issued,ready:await available(),model:FREE,providers:[...providers.keys()]});
       if(path==='GET /router/v1/models')return send(200,{object:'list',data:await available()?[{id:FREE,object:'model',owned_by:'openviet'}]:[]});
       if(!req.headers['content-type']?.startsWith('application/json'))fail(415,'json_required');
-      const input=await json(req,70000);
-      const body=payload(input,personal);
+      if(assistant&&external)fail(403,'framework_login_required');
+      const input=await json(req,assistant?6*1024*1024:70000);
+      const body=assistant?assistantPayload(input,FREE):payload(input,personal);
+      const web=assistant&&input.kind==='web';
       if(body.stream&&external)fail(400,'invalid_text_request');
-      let endpoint=router+'chat/completions', credential=key;
+      let endpoint=router+(web?'responses':'chat/completions'), credential=key;
       if(personal){
         if(external)fail(403,'framework_login_required');
         endpoint=providers.get(input.provider);
@@ -228,8 +238,8 @@ export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel=''
         if(!endpoint || typeof credential!=='string'|| !/^[!-~]{8,1024}$/.test(credential))fail(400,'invalid_personal_provider');
       }else{
         if(!await available())fail(503,'free_provider_pending');
-        if(!body.messages.some(m=>m.role==='system'))body.messages.unshift({role:'system',content:instructions});
-        if(body.stream&&input.assistant===true){
+        if(!assistant&&!body.messages.some(m=>m.role==='system'))body.messages.unshift({role:'system',content:instructions});
+        if(!assistant&&body.stream&&input.assistant===true){
           body.tools=toolsFor(input.map===true);
           body.tool_choice='auto';
           body.messages[0]={role:'system',content:instructions+' Khi người dùng cần dữ liệu cá nhân hoặc bản đồ hiện tại, gọi propose_steps ngay một lần với tất cả bước cần thiết. Không hỏi lại, không viết văn bản khi gọi. Giao diện tự hiển thị xác nhận. Không bịa kết quả. Trả lời bình thường cho câu hỏi khác.'};
@@ -244,13 +254,17 @@ export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel=''
         const result=await http(endpoint,{...opts,signal:AbortSignal.any([opts.signal,interrupted.signal]),method:'POST',body:JSON.stringify(body)});
         if(!result.ok){await result.body?.cancel();fail(502,personal?'check_provider':'provider_unavailable');}
         if(body.stream&&result.headers.get('content-type')?.includes('text/event-stream')){
-          await relay(result,body,()=>{
+          const start=()=>{
             if(res.destroyed)throw Error();
             if(!personal)res.setHeader('X-RateLimit-Remaining',remaining());
             res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'private, no-store, no-transform','x-accel-buffering':'no'});
-          },event=>res.write('data: '+JSON.stringify(event)+'\n\n'));
+          };
+          const emit=event=>res.write('data: '+JSON.stringify(event)+'\n\n');
+          if(web)await relayWeb(result,start,emit);
+          else await relay(result,body,start,emit);
           return res.end('data: [DONE]\n\n');
         }
+        if(web)throw Error();
         const data=await json(result.body,512000);
         answer=data?.choices?.[0]?.message?.content;
         if(typeof answer!=='string'||!answer.trim()||answer.length>64000)fail(502,'empty_response');

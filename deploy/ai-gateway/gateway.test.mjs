@@ -26,7 +26,8 @@ test('Encrypted memory survives restart, isolates memberships and rejects untrus
     method:input?'PUT':'GET',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(input)});
   const read=async token=>(await request(token)).json();
   const empty={notes:[],history:[],saveHistory:false,revision:''};
-  const draft={...empty,notes:['private fixture'],saveHistory:true,history:[{text:'Question',message:'Answer'}]};
+  const draft={...empty,notes:['private fixture'],saveHistory:true,history:[{text:'Question',message:'Answer'}],
+    archive:[{title:'archive title',turns:[{text:'Earlier',message:'Earlier reply'}]}]};
   const close=()=>new Promise(resolve=>s.close(resolve));
   try {
     assert.equal((await request('external')).status,403);
@@ -34,12 +35,14 @@ test('Encrypted memory survives restart, isolates memberships and rejects untrus
     assert.equal((await request('denied')).status,403);
     assert.equal((await request('member',{...draft,saveHistory:false})).status,400);
     assert.equal((await request('member',{...draft,notes:['a'.repeat(301)]})).status,400);
+    assert.equal((await request('member',{...draft,archive:Array(9).fill(draft.archive[0])})).status,400);
     assert.equal((await request('member',draft)).status,200);
     assert.equal((await request('member',draft)).status,409);
     assert.deepEqual(await read('tenant2'),empty);
     assert.deepEqual(await read('other'),empty);
     await close();
     assert(!readFileSync(database).includes('private fixture'));
+    assert(!readFileSync(database).includes('Earlier reply'));
     s=await start();
     const saved=await read('member');
     assert.deepEqual({...saved,revision:''},draft);
@@ -171,4 +174,45 @@ test('Streams sanitized text, handles upstream stop without DONE, limits propose
   const partial=await (await ask()).text();
   assert.match(partial,/stream_interrupted/);
   assert.doesNotMatch(partial,/\[DONE\]/);
+});
+
+
+test('Shared attachments require a member and charge the same daily quota, without accepting URLs or provider overrides',async t=>{
+  const calls=[];
+  const http=async(url,{headers,body})=>{
+    if(url.endsWith('/access'))return Response.json({account:'d'.repeat(64),external:headers.authorization==='Bearer external'});
+    if(url.endsWith('/models'))return Response.json({data:[{id:'openviet-free'}]});
+    assert.equal(headers.authorization,'Bearer internal');
+    const req=JSON.parse(body);calls.push(req);
+    if(url.endsWith('/responses')){
+      const events=[{type:'response.web_search_call.completed'},{type:'response.output_text.delta',delta:'OK'},
+        {type:'response.output_text.annotation.added',annotation:{type:'url_citation',url:'javascript:invalid'}},
+        {type:'response.output_text.annotation.added',annotation:{type:'url_citation',url:'https://example.org/',title:'sample'}},
+        {type:'response.completed'}];
+      return new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+    }
+    return Response.json({choices:[{message:{content:'OK'}}]});
+  };
+  const s=gateway({database:':memory:',key:'internal',http});
+  await new Promise(resolve=>s.listen(0,'127.0.0.1',resolve));t.after(()=>s.close());
+  const ask=(input,token='member')=>fetch('http://127.0.0.1:'+s.address().port+'/router/assistant',{
+    method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
+    body:JSON.stringify({prompt:'test',...input})});
+  const file={kind:'file',excerpt:'123'};
+  assert.equal((await ask(file,'external')).status,403);
+  assert.equal((await ask({...file,model:'other'})).status,400);
+  assert.equal((await ask({kind:'web',images:[]})).status,400);
+  assert.equal((await ask({kind:'image',images:[{mime:'image/png',data:'https://example.org/image.png'}]})).status,400);
+  const pic={mime:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='};
+  assert.equal((await ask({kind:'image',images:[pic,pic,pic,pic]})).status,400);
+  assert.equal(calls.length,0);
+  const r=await ask({kind:'image',images:[pic]});
+  assert.equal(r.headers.get('x-ratelimit-remaining'),'99');
+  assert.equal(calls[0].messages.at(-1).content[1].image_url.url,'data:image/png;base64,'+pic.data);
+  assert.equal((await ask(file)).headers.get('x-ratelimit-remaining'),'98');
+  const web=await ask({kind:'web'});
+  assert.equal(web.headers.get('x-ratelimit-remaining'),'97');
+  const events=await web.text();
+  assert.match(events,/https:\/\/example.org/);
+  assert.doesNotMatch(events,/javascript/);
 });

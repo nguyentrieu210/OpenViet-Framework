@@ -68,87 +68,82 @@ export function useImages() {
 }
 
 type Point = { x: number; y: number };
-function Crop({ frame, close, save }: { frame: HTMLCanvasElement; close: () => void; save: (blob: Blob) => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [start, setStart] = useState<Point>();
-  const [end, setEnd] = useState<Point>();
-  useEffect(() => {
-    const el = dialog.current!;
-    canvas.current!.getContext('2d')?.drawImage(frame, 0, 0);
+function Region({close,save}:{close:()=>void;save:(blob:Blob)=>void}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [start,begin]=useState<Point>();
+  const [end,move]=useState<Point>();
+  const [working,wait]=useState(false);
+  const [error,warn]=useState('');
+  const alive=useRef(true);
+  useEffect(()=>{
+    const el=dialog.current!;
+    alive.current=true;
     el.showModal();
-    return () => el.close();
-  }, [frame]);
-  const point = (e: React.PointerEvent) => {
-    const box = canvas.current!.getBoundingClientRect();
-    return {
-      x: Math.round(frame.width * Math.min(1, Math.max(0, (e.clientX - box.left) / box.width))),
-      y: Math.round(frame.height * Math.min(1, Math.max(0, (e.clientY - box.top) / box.height))),
-    };
-  };
-  const area = start && end && { x: Math.min(start.x,end.x), y: Math.min(start.y,end.y),
-    w: Math.abs(end.x - start.x), h: Math.abs(end.y - start.y) };
-  const valid = area && area.w && area.h && area.w <= 4096 && area.h <= 4096 && area.w * area.h <= 8_000_000;
-  function crop() {
-    if (!area || !valid) return;
-    const result = document.createElement('canvas');
-    result.width = area.w; result.height = area.h;
-    result.getContext('2d')?.drawImage(frame, -area.x, -area.y);
-    result.toBlob(blob => { if (blob) save(blob); }, 'image/png');
+    return ()=>{alive.current=false;el.close();};
+  },[]);
+  const area=start&&end&&{x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),
+    width:Math.abs(end.x-start.x),height:Math.abs(end.y-start.y)};
+  const point=(e:React.PointerEvent)=>({x:Math.round(Math.max(0,Math.min(innerWidth,e.clientX))),y:Math.round(Math.max(0,Math.min(innerHeight,e.clientY)))});
+  async function capture(rect:NonNullable<typeof area>){
+    if(rect.width<8||rect.height<8){warn('Kéo để chọn vùng lớn hơn.');return;}
+    if(Array.from(document.querySelectorAll('iframe,video,input[type=password]')).some(el=>{
+      const r=el.getBoundingClientRect();
+      return r.width&&r.height&&r.left<rect.x+rect.width&&r.right>rect.x&&r.top<rect.y+rect.height&&r.bottom>rect.y;
+    })){
+      warn('Vùng này chứa nội dung được bảo vệ hoặc ứng dụng nhúng. Dùng Win + Shift + S rồi dán ảnh vào chat.');return;
+    }
+    wait(true);
+    try{
+      const {default:snapshot}=await import('html2canvas-pro');
+      if(!alive.current)return;
+      const frame=await snapshot(document.body,{
+        x:rect.x+scrollX,y:rect.y+scrollY,width:rect.width,height:rect.height,
+        scale:Math.min(2,devicePixelRatio,4000/Math.max(rect.width,rect.height),Math.sqrt(7600000/(rect.width*rect.height))),
+        logging:false,allowTaint:false,imageTimeout:4500,
+        ignoreElements:el=>el.matches('.ovf-capture,iframe,video,script'),
+        onclone:doc=>{
+          doc.querySelectorAll<HTMLElement>('input[type=password],[data-private],.ovf-assistant-rail').forEach(el=>el.style.visibility='hidden');
+          // The capture renderer accepts only a single containment keyword.
+          doc.querySelectorAll<HTMLElement>('.ovf-collection').forEach(el=>el.style.contain='layout');
+        },
+      });
+      const blob=await new Promise<Blob|null>(resolve=>frame.toBlob(resolve,'image/png'));
+      if(!blob)throw Error();
+      if(alive.current)save(blob);
+    }catch{if(alive.current){wait(false);warn('Không chụp được vùng này. Chọn lại hoặc dán ảnh từ bộ nhớ tạm.');}}
   }
-  return createPortal(<dialog ref={dialog} className="ovf-ai-crop" aria-label="Chọn vùng ảnh" onCancel={close}>
-    <p>Kéo để chọn vùng cần đính kèm. Kiểm tra thông tin riêng tư trước khi gửi.</p>
-    <div>
-      <canvas ref={canvas} width={frame.width} height={frame.height}
-        onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); setStart(point(e)); setEnd(undefined); }}
-        onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) setEnd(point(e)); }}
-        onPointerUp={e => setEnd(point(e))} />
-      {area && <i style={{ left: area.x/frame.width*100+'%', top: area.y/frame.height*100+'%',
-        width: area.w/frame.width*100+'%', height: area.h/frame.height*100+'%' }} />}
+  return createPortal(<dialog ref={dialog} aria-label="Chọn vùng ảnh" className="ovf-capture"
+    onCancel={e=>{e.preventDefault();close();}} onKeyDown={e=>{if(e.key==='Escape')e.stopPropagation();}}>
+    <div className="ovf-capture-area"
+      onPointerDown={e=>{if(working||e.button!==0||!e.isPrimary)return;e.currentTarget.setPointerCapture(e.pointerId);warn('');begin(point(e));move(point(e));}}
+      onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))move(point(e));}}
+      onPointerCancel={()=>{begin(undefined);move(undefined);}}
+      onPointerUp={e=>{
+        if(!start||!e.currentTarget.hasPointerCapture(e.pointerId)||working)return;
+        const p=point(e);move(p);
+        void capture({x:Math.min(p.x,start.x),y:Math.min(p.y,start.y),width:Math.abs(p.x-start.x),height:Math.abs(p.y-start.y)});
+      }}>
+      {area&&<i style={{left:area.x,top:area.y,width:area.width,height:area.height}}/>}
     </div>
-    <footer>{area && (valid ? area.w + ' × ' + area.h : 'Chọn vùng nhỏ hơn')}
-      <Button onClick={close}>Hủy</Button><Button type="primary" disabled={!valid} onClick={crop}>Dùng vùng đã chọn</Button>
-    </footer>
-  </dialog>, document.body);
+    <div className="ovf-capture-tip">
+      <span>{working?'Đang chụp…':error||'Kéo để chụp vùng · Esc để hủy'}</span>
+      <button type="button" onClick={close}>Hủy</button>
+    </div>
+  </dialog>,document.body);
 }
 
 export function Images({ state,compact=false,locked=false }: { compact?:boolean; locked?:boolean; state: ReturnType<typeof useImages> }) {
   const file = useRef<HTMLInputElement>(null);
-  const [frame, setFrame] = useState<HTMLCanvasElement>();
   const [zoom, view] = useState<number>();
   useEffect(()=>{if(!state.items.length)view(undefined);},[state.items.length]);
   const [capturing, capture] = useState(false);
-  const active = useRef<MediaStream | undefined>(undefined);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => { alive.current = false; active.current?.getTracks().forEach(t => t.stop()); };
-  }, []);
-  async function start() {
-    capture(true);
-    let stream: MediaStream | undefined;
-    try {
-      stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-      if (!alive.current) return;
-      active.current = stream;
-      const video = document.createElement('video');
-      video.muted = true; video.srcObject = stream;
-      await video.play();
-      const frame = document.createElement('canvas');
-      frame.width = video.videoWidth; frame.height = video.videoHeight;
-      frame.getContext('2d')?.drawImage(video, 0, 0);
-      if (alive.current) setFrame(frame);
-    } catch { state.warn('Đã hủy hoặc trình duyệt không cho phép chụp vùng.'); }
-    finally { stream?.getTracks().forEach(t => t.stop()); capture(false); }
-  }
   const disabled = locked || state.items.length >= 3 || state.busy || capturing;
   return <>
     <div className="ovf-ai-media">
       <input hidden ref={file} type="file" disabled={locked} accept="image/png,image/jpeg" multiple aria-label="Chọn ảnh"
         onChange={e => { void state.add(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''; }} />
       <Button size="mini" type="text" aria-label="Thêm ảnh" title="Thêm ảnh" icon={<IconImage />} disabled={disabled} onClick={() => file.current?.click()}>{!compact&&'Thêm ảnh'}</Button>
-      {typeof navigator.mediaDevices?.getDisplayMedia === 'function' &&
-        <Button size="mini" type="text" disabled={disabled} aria-label="Chụp vùng" title="Chụp vùng" icon={<IconCamera />} onClick={start}>{!compact&&"Chụp vùng"}</Button>}
+      <Button size="mini" type="text" disabled={disabled} aria-label="Chụp vùng" title="Chụp vùng" icon={<IconCamera />} onClick={()=>capture(true)}>{!compact&&"Chụp vùng"}</Button>
       {state.items.map(({ image, width, height }, index) => <span key={index}>
         <button type="button" aria-label={'Xem ảnh ' + (index + 1)} onClick={() => view(zoom === index ? undefined : index)}>
           <img alt={width+' × '+height} src={'data:'+image.mime+';base64,'+image.data} />
@@ -159,6 +154,6 @@ export function Images({ state,compact=false,locked=false }: { compact?:boolean;
     {zoom !== undefined && state.items[zoom] && <img className="ovf-ai-zoom" alt="Ảnh đính kèm"
       src={'data:'+state.items[zoom].image.mime+';base64,'+state.items[zoom].image.data} />}
     {state.error && <small role="alert">{state.error}</small>}
-    {frame && <Crop frame={frame} close={() => setFrame(undefined)} save={blob => { setFrame(undefined); void state.add([blob]); }} />}
+    {capturing && <Region close={()=>capture(false)} save={blob=>{capture(false);void state.add([blob]);}}/>}
   </>;
 }
