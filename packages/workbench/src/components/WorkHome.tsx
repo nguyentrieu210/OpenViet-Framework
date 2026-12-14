@@ -1,3 +1,4 @@
+import {canCreate} from './doctype/presentation';
 import { StoreSectionContext } from './Store';
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { Button, Dropdown, Empty, Input, Menu, Select, Tag, Tooltip } from '@arco-design/web-react';
@@ -9,7 +10,6 @@ import type { DockviewApi, IDockviewHeaderActionsProps } from 'dockview-react';
 import { useWorkbench } from '../WorkbenchContext';
 import type { NotificationRecord, RegisteredDocType } from '../types';
 import { normalizeSearchText, panelIdForDocType } from '../registries';
-import { principalHasRole } from '../roles';
 import { OverviewPanel } from './OverviewPanel';
 import { WorkDetails } from './WorkDetails';
 
@@ -293,12 +293,7 @@ export function RecentWork() {
 export function CreateMenu({ documents }: { documents?: RegisteredDocType[] }) {
   const { metadata, permissions, principal } = useWorkbench();
   const { create } = useWorkHome();
-  const docs = (documents ?? metadata.getDocTypes()).filter(doc => {
-    if (doc.is_child) return false;
-    if (principalHasRole(principal, 'admin')) return true;
-    const rules = permissions.filter(rule => rule.app === doc.app && rule.doctype === doc.name);
-    return rules.length ? rules.some(rule => rule.allow_create && principalHasRole(principal, rule.role)) : principalHasRole(principal, 'editor');
-  });
+  const docs = (documents ?? metadata.getDocTypes()).filter(doc=>canCreate(doc,principal,permissions));
   if (!docs.length) return null;
   return <Dropdown trigger="click" position={documents ? 'bl' : 'br'} droplist={
     <Menu style={{ maxHeight: '50vh', overflowY: 'auto' }} onClickMenuItem={index => create(docs[Number(index)])}>

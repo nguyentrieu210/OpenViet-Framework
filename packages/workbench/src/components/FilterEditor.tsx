@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import {widget,optionLabel} from './doctype/presentation';
+import { useId, useEffect, useState } from "react";
 import { Alert, Button } from "@arco-design/web-react";
 import type { FieldMetadata } from "../types";
 import {
@@ -35,13 +36,16 @@ const drafts = (filters: DataFilter[]): Draft[] =>
   }));
 export function FilterEditor({
   fields,
+  app="",
   value,
   onApply,
 }: {
   fields: FieldMetadata[];
+  app?: string;
   value: DataFilter[];
   onApply: (filters: DataFilter[]) => void;
 }) {
+  const listId=useId();
   const [rows, setRows] = useState<Draft[]>(() => drafts(value));
   const [error, setError] = useState("");
   useEffect(() => setRows(drafts(value)), [value]);
@@ -77,6 +81,8 @@ export function FilterEditor({
           const field = fields.find(
             (f) => f.name === metadataFieldName(row.field),
           );
+          const renderer=field && widget(field);
+          const single=row.op!=="in";
           const complex = ["json", "geolocation", "table"].includes(
             field?.field_type ?? "",
           );
@@ -140,7 +146,7 @@ export function FilterEditor({
                 ))}
               </select>
               {!["is_null", "is_not_null"].includes(row.op) &&
-                (field?.field_type === "boolean" && row.op !== "in" ? (
+                (renderer?.editor === "check" && single ? (
                   <select
                     className="control"
                     aria-label={"Giá trị lọc " + (index + 1)}
@@ -153,6 +159,9 @@ export function FilterEditor({
                   </select>
                 ) : (
                   <input
+                    type={single && ["date","time"].includes(renderer?.type??"") ? renderer?.type : "text"}
+                    inputMode={single && renderer?.numeric ? "decimal" : undefined}
+                    list={renderer?.editor==="combobox" && single ? listId+"-"+index : undefined}
                     className="control"
                     aria-label={"Giá trị lọc " + (index + 1)}
                     value={row.text}
@@ -162,6 +171,9 @@ export function FilterEditor({
                     onChange={(e) => update(index, { text: e.target.value })}
                   />
                 ))}
+              {renderer?.editor==="combobox" && single && <datalist id={listId+"-"+index}>
+                {field?.options?.map(option=><option key={option} value={option}>{optionLabel(app,option)}</option>)}
+              </datalist>}
               <Button
                 size="mini"
                 aria-label={"Xóa điều kiện " + (index + 1)}

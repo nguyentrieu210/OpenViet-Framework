@@ -133,6 +133,123 @@ async function demoOverview(page, viewer = false) {
   return page.getByRole('region',{name:'Không gian nghiệp vụ'});
 }
 
+async function demoTasks(page,viewer=false){
+ const home=await demoOverview(page,viewer);
+ const rows=['Khảo sát hiện trạng vườn cây','Tổng hợp báo cáo tuần','Rà soát bản đồ địa chính','Xác nhận lịch họp đội kỹ thuật','Đối chiếu số liệu tháng 12','Chuẩn bị hồ sơ nghiệm thu'].map((subject,i)=>({
+ id:'77777777-1111-4444-8888-00000000000'+i,doc_no:'TASK-00'+(19-i),app:'demo',doctype:'Task',status:i===2?'submitted':'draft',version:1,data:{subject,status:i===1?'done':'in_progress',priority:3,due_date:'2026-12-18',notes:'Kiểm tra hồ sơ trước khi gửi.'},created_at:'2026-12-12T00:00:00Z',updated_at:'2026-12-13T04:30:00Z'}));
+ await page.route('**/api/docs/demo/Task**',r=>{
+   const u=new URL(r.request().url());
+   if(['POST','PATCH'].includes(r.request().method())){
+     const data=r.request().postDataJSON().data;
+     return r.fulfill({json:{...rows[0],data,version:2}});
+   }
+   if(u.pathname.endsWith('/Task')){
+    const items=rows.filter(x=>(!u.searchParams.get('q')||x.data.subject.includes(u.searchParams.get('q'))));
+    return r.fulfill({json:{items,total:items.length,limit:25,offset:0}});
+   }
+   return r.fulfill({json:rows.find(x=>u.pathname.endsWith(x.id))??[]});
+ });
+ return home;
+}
+
+test('Document workbench shares metadata, shortcuts and a compact grid',async({page})=>{
+  const home=await demoTasks(page);
+  await home.getByRole('button',{name:'Công việc',exact:true}).click();
+  const rows=page.locator('.wb-data-grid tbody tr[tabindex="0"]:visible');
+  await expect(rows).toHaveCount(6);
+  await expect(page.locator('.ovf-surface:visible .dv-tab:visible,.document-panel .panel-header:visible')).toHaveCount(0);
+  const search=page.getByRole('searchbox',{name:'Tìm tất cả bản ghi'});
+  await page.keyboard.press('Control+Shift+f');
+  await expect(search).toBeFocused();
+  await search.fill('Khảo sát');
+  await search.press('Enter');
+  await expect(rows).toHaveCount(1);
+  for(const width of [1360,390,320]){
+    await page.setViewportSize({width,height:812});
+    const gap=await search.evaluate(input=>input.getBoundingClientRect().left+parseFloat(getComputedStyle(input).paddingLeft)-input.parentElement.querySelector('svg').getBoundingClientRect().right);
+    expect(gap).toBeGreaterThanOrEqual(6);
+  }
+  await page.setViewportSize({width:1360,height:860});
+  await search.clear();
+  await search.press('Enter');
+  await expect(rows).toHaveCount(6);
+  await rows.first().click({button:'right'});
+  await page.getByRole('menuitem',{name:'Xem nhanh'}).click();
+  await expect(page.getByRole('dialog',{name:'Xem nhanh'})).toContainText('Đang thực hiện');
+  await page.keyboard.press('Escape');
+  await rows.first().press('ArrowDown');
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press('Enter');
+  const input=page.locator('input[name="subject"]:visible');
+  await expect(input).toHaveValue('Tổng hợp báo cáo tuần');
+  await expect(page.locator('[name="due_date"]:visible')).toHaveAttribute('type','date');
+  await page.locator('select[name="status"]:visible').selectOption({label:'Đang thực hiện'});
+  await input.fill('Bản thử chưa lưu');
+  await expect(page.locator('.doc-dirty:visible')).toBeVisible();
+  await page.keyboard.press('Control+Shift+f');
+  await expect(search).toBeFocused();
+  await expect(rows).toHaveCount(6);
+  await rows.nth(1).press('Enter');
+  await expect(page.locator('.document-panel:visible')).toHaveAttribute('data-section','form');
+  await expect(input).toHaveValue('Bản thử chưa lưu');
+  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain('Bản thử chưa lưu');
+  const saved=page.waitForRequest(r=>r.method()==='PATCH' && r.url().includes('/api/docs/demo/Task/'));
+  await input.press('Control+s');
+  await expect(page.getByText('Đã cập nhật bản nháp')).toBeVisible();
+  expect((await saved).postDataJSON()).toMatchObject({expected_version:1,data:{subject:'Bản thử chưa lưu',status:'in_progress'}});
+  await expect(page.locator('.doc-dirty:visible')).toHaveCount(0);
+  await input.press('Alt+n');
+  await expect(input).toHaveValue('');
+  await input.fill('Phiếu mới');
+  await page.locator('select[name="status"]:visible').selectOption('open');
+  await input.press('Control+s');
+  await expect(page.getByText('Đã tạo chứng từ mới')).toBeVisible();
+});
+
+test('Document workbench changes sections on small screens and respects read-only access',async({page})=>{
+  const home=await demoTasks(page,true);
+  await home.getByRole('button',{name:'Công việc',exact:true}).click();
+  const row=page.locator('.wb-data-grid tbody tr[tabindex="0"]:visible').first();
+  await expect(row).toBeVisible();
+  await expect(page.locator('.document-panel').getByRole('button',{name:/Tạo mới/})).toHaveCount(0);
+  await page.setViewportSize({width:320,height:620});
+  const select=page.getByRole('combobox',{name:'Chuyển mục'});
+  await expect(select).toBeVisible();
+  await expect(select.locator('option[value="form"]')).toHaveCount(0);
+  await page.getByRole('combobox',{name:'Sắp xếp',exact:true}).selectOption({label:'Tiêu đề'});
+  await expect(page.getByRole('button',{name:'Tăng dần'})).toBeVisible();
+  await row.getByRole('button',{name:'Mở',exact:true}).click();
+  await expect(select).toHaveValue('form');
+  await expect(page.locator('input[name="subject"]:visible')).not.toBeEditable();
+  await expect(page.locator('form.metadata-form button[type="submit"]:visible')).toHaveCount(0);
+  await select.selectOption('list');
+  await expect(row).toBeVisible();
+  expect(await page.locator('.document-panel:visible').evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test('Document workbench opens a second record without a redundant tab bar',async({page})=>{
+  const home=await demoTasks(page);
+  await home.getByRole('button',{name:'Công việc',exact:true}).click();
+  const row=page.locator('.wb-data-grid tbody tr[tabindex="0"]:visible').first();
+  await row.press('Shift+F10');
+  await page.getByRole('menuitem',{name:/Mở riêng/}).click();
+  await expect(page.locator('input[name="subject"]:visible')).toHaveValue('Khảo sát hiện trạng vườn cây');
+  await expect(page.locator('.dv-tab:visible')).toHaveCount(0);
+  await page.locator('input[name="subject"]:visible').fill('Nội dung vừa sửa');
+  await page.setViewportSize({width:390,height:640});
+  await expect(page.getByRole('button',{name:'Cập nhật bản nháp'})).toBeInViewport({ratio:1});
+  await page.getByRole('button',{name:'Phiếu đang mở và bố cục'}).click();
+  const dialog=page.getByRole('dialog',{name:'Phiếu đang mở'});
+  await expect(dialog).toContainText('TASK-0019');
+  await dialog.getByRole('button',{name:/Đóng .*TASK-0019/}).click();
+  await expect(row).toBeVisible();
+  await page.getByRole('button',{name:'Phiếu đang mở và bố cục'}).click();
+  const undo=dialog.getByRole('button',{name:'Mở lại phiếu vừa đóng'});
+  await expect(undo).toBeEnabled();
+  await undo.click();
+  await expect(page.locator('input[name="subject"]:visible')).toHaveValue('Nội dung vừa sửa');
+});
+
 test('Demo overview uses the app catalog and reopens one quick-create draft', async ({page}) => {
   const overview = await demoOverview(page);
   const button = name => overview.getByRole('button',{name,exact:true});

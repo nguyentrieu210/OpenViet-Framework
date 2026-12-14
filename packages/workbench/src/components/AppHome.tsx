@@ -1,3 +1,5 @@
+import type {IDockviewPanelProps} from 'dockview-react';
+import { OpenPanels } from './doctype/OpenPanels';
 import React, { useState } from 'react';
 import { Empty } from '@arco-design/web-react';
 import { IconArrowRight, IconBook, IconCalendar, IconCheckCircle, IconDashboard, IconRefresh, IconRight } from '@arco-design/web-react/icon';
@@ -43,7 +45,7 @@ function AppInbox() {
   </section>;
 }
 
-export function AppHome() {
+export function AppHome({containerApi}:IDockviewPanelProps) {
   const { workspaceApp, metadata, commands, workspaces = [], workspace, health, principal } = useWorkbench();
   const { framework } = useWorkHome();
   const app = metadata.getApps().find(item => item.id === workspaceApp);
@@ -51,8 +53,7 @@ export function AppHome() {
     !workspaces.some(item => item.documents?.some(row => row.app === doc.app && row.name === doc.name)));
   if (!app) return <Empty description="Không tìm thấy ứng dụng trong tổ chức này." />;
   const overview = framework && !workspace && health?.documents_enabled && principal;
-  const demo = app.id === 'demo' && docs.some(doc => doc.name === 'Task');
-  const description = demo ? 'Quản lý công việc, ghi chú và theo dõi các đề xuất của bạn.' : app.description;
+  const description = app.id === 'demo' ? docs.map(doc=>doc.label).join(' · ') : app.description;
   const modules = [
     ...workspaces.map(item => ({ id: 'workspace:' + item.id, title: item.title, icon: item.icon ?? IconBook, tone: 'blue', summary: undefined })),
     ...docs.map(doc => ({ id: panelIdForDocType(doc.app, doc.name), title: doc.label, ...modulePresentation(doc) })),
@@ -64,6 +65,7 @@ export function AppHome() {
         {description && <p>{description}</p>}
         <div className="app-shortcuts">
           {overview && <CreateMenu documents={docs} />}
+          {containerApi && overview && <OpenPanels dock={containerApi}/>}
           {commands.list().some(item => item.id === 'workbench:reports') && <button type="button" className="app-reports"
             onClick={() => commands.execute('workbench:reports')}><IconDashboard aria-hidden="true" />Báo cáo</button>}
         </div>

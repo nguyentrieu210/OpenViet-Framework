@@ -137,7 +137,7 @@ export function LinkInput({
         spellCheck={false}
         aria-invalid={hasError || undefined}
         aria-describedby={describedBy}
-        placeholder={`Mã ${targetName ?? targetDoc?.name ?? ""}`}
+        placeholder={`Mã ${targetDoc?.label ?? targetName ?? ""}`}
         value={value}
         onFocus={() => setTouched(true)}
         onChange={(ev) => {

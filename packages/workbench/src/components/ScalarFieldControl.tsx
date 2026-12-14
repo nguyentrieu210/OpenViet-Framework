@@ -1,3 +1,4 @@
+import { optionLabel,widget } from './doctype/presentation';
 import { useEffect, useState } from "react";
 import { Alert, Button } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
@@ -178,9 +179,10 @@ export function ScalarFieldControl(props: Props) {
     "aria-invalid": hasError || undefined,
     "aria-describedby": describedBy,
   };
-  if (["attach", "image"].includes(field.field_type))
+  const component=widget(field);
+  if (component.editor==="attachment")
     return <AttachmentInput {...props} />;
-  if (field.field_type === "link")
+  if (component.editor==="link")
     return (
       <LinkInput
         {...common}
@@ -200,7 +202,7 @@ export function ScalarFieldControl(props: Props) {
         onChange={onChange}
       />
     );
-  if (field.field_type === "select")
+  if (component.editor==="combobox")
     return (
       <select
         {...common}
@@ -211,13 +213,13 @@ export function ScalarFieldControl(props: Props) {
         <option value="">-- Chọn --</option>
         {(field.options ?? []).map((o) => (
           <option key={o} value={o}>
-            {o}
+            {optionLabel(parentApp,o)}
           </option>
         ))}
       </select>
     );
   if (
-    ["textarea", "rich_text", "json", "geolocation"].includes(field.field_type)
+    component.editor==="multiline"
   ) {
     let jsonError = "";
     if (value && ["json", "geolocation"].includes(field.field_type)) {
@@ -273,14 +275,7 @@ export function ScalarFieldControl(props: Props) {
       </div>
     );
   }
-  const inputType =
-    field.field_type === "datetime"
-      ? "datetime-local"
-      : field.field_type === "phone"
-        ? "tel"
-        : ["date", "time", "email", "url", "color"].includes(field.field_type)
-          ? field.field_type
-          : "text";
+  const inputType=component.type??'text';
   return (
     <input
       {...common}

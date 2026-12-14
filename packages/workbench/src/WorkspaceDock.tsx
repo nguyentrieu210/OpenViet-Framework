@@ -6,6 +6,8 @@ import { WorkbenchContext, useWorkbench } from './WorkbenchContext';
 import { panelKey, panelIdForDocType } from './registries';
 import { WorkbenchTab } from './components/WorkbenchChrome';
 import { GroupTools, HomePanel, SurfaceVisibility, useWorkHome } from './components/WorkHome';
+import {hasDocumentDrafts} from './components/DocTypePanel';
+import {PanelDirectory} from './components/doctype/OpenPanels';
 import { AppHome } from './components/AppHome';
 import type { WorkbenchModuleExtension } from './WorkbenchApp';
 
@@ -83,6 +85,12 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
   const { storefront } = useWorkHome();
   const exposed = visible && !storefront;
   const { definition, app, key } = surface;
+  const siblings=React.useContext(PanelDirectory);
+  useLayoutEffect(()=>{
+    if(!api||!app||definition)return;
+    siblings.set(key,{app,api});
+    return ()=>{siblings.delete(key);};
+  },[api,app,key,definition,siblings]);
   const Toolbar = definition?.toolbar;
   const Provider = definition?.provider ?? React.Fragment;
   const Selection = framework ? React.Fragment : SelectionProvider;
@@ -100,17 +108,43 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
     return () => subscription.dispose();
   }, [api, key, visible, onFocus]);
 
+  // Business documents own their in-panel navigation. Hide the Dockview strip
+  // through its API so the grid also reclaims its height.
+  useLayoutEffect(()=>{
+    if(!api)return;
+    const sync=()=>{
+      for(const group of api.groups){
+        const panel=group.activePanel;
+        const hide=!!app && !definition && !context.studioMode &&
+          (panel?.view.contentComponent==='doctype'||panel?.id==='overview');
+        if(group.header.hidden!==hide)group.header.hidden=hide;
+      }
+    };
+    sync();
+    const subs=[api.onDidActivePanelChange(sync),api.onDidLayoutChange(sync)];
+    return ()=>subs.forEach(s=>s.dispose());
+  },[api,app,definition,context.studioMode]);
+
   useEffect(() => {
     if (!api) return;
     let timer: number | undefined;
-    const subscription = api.onDidLayoutChange(() => {
+    const flush=()=>{
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        if (api.panels.length) savePersistedLayout(key, user, api.toJSON());
-        else clearPersistedLayout(key, user);
-      }, 150);
+      if (api.panels.length) savePersistedLayout(key,user,api.toJSON());
+      else clearPersistedLayout(key,user);
+    };
+    const subscription=api.onDidLayoutChange(()=>{
+      window.clearTimeout(timer);
+      timer=window.setTimeout(flush,150);
     });
-    return () => { window.clearTimeout(timer); subscription.dispose(); };
+    const beforeUnload=(event:BeforeUnloadEvent)=>{
+      if(!hasDocumentDrafts(api))return;
+      event.preventDefault();
+      event.returnValue=true;
+    };
+    window.addEventListener('beforeunload',beforeUnload);
+    window.addEventListener('pagehide',flush);
+    return ()=>{window.removeEventListener('beforeunload',beforeUnload);window.removeEventListener('pagehide',flush);window.clearTimeout(timer);subscription.dispose();};
   }, [api, key, user]);
 
   return <div hidden={!visible} inert={!exposed} data-covered={storefront || undefined} className="ovf-surface" data-workspace={key}>
@@ -149,8 +183,9 @@ export function WorkspaceStack({ surface, visible, home, ...props }: Props) {
   useLayoutEffect(() => {
     if (visible) setOpened(rows => rows.some(row => row.key === surface.key) ? rows : [...rows, surface]);
   }, [surface, visible]);
-  return <>{surfaces.map(row =>
+  const directory=React.useRef(new Map<string,{app:string;api:DockviewApi}>());
+  return <PanelDirectory.Provider value={directory.current}>{surfaces.map(row =>
     <WorkspaceDock {...props} key={row.key} surface={row} home={home && row.key === surface.key}
       visible={visible && row.key === surface.key} />
-  )}</>;
+  )}</PanelDirectory.Provider>;
 }

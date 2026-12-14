@@ -46,7 +46,7 @@ function ViewEditor({ doc, fields, configs, onSaved }: { doc: RegisteredDocType;
     </div><div className="panel-actions"><Button type="primary" loading={busy} disabled={!key || !config.title} onClick={() => void save()}>Lưu và xuất bản chế độ xem</Button>{version !== null && <Button status="danger" disabled={busy} onClick={() => void save(false)}>Ngừng chia sẻ chế độ xem</Button>}</div>
   </details>;
 }
-export function DocumentViews({ doc, fields, query, onOpenRecord, children }: { doc: RegisteredDocType; fields: FieldMetadata[]; query: ListQuery; onOpenRecord: (record: DocumentRecord) => void; children: React.ReactNode }) {
+export function DocumentViews({ doc, fields, query, onOpenRecord, children,controls }: { controls?:React.ReactNode; doc: RegisteredDocType; fields: FieldMetadata[]; query: ListQuery; onOpenRecord: (record: DocumentRecord) => void; children: React.ReactNode }) {
   const { authToken, principal, lastRealtimeEvent } = useWorkbench();
   const [configs, setConfigs] = useState<PublishedView[]>([]); const [selected, setSelected] = useState("");
   const [records, setRecords] = useState<DocumentRecord[]>([]); const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [notice, setNotice] = useState("");
@@ -110,11 +110,12 @@ export function DocumentViews({ doc, fields, query, onOpenRecord, children }: { 
   const roots = useMemo(() => config?.view === "tree" ? buildRecordTree(records, config) : [], [config, records]);
   const tree = (nodes: TreeNode[], depth = 0): React.ReactNode => <ul>{nodes.map(node => <li key={node.record.id}>{node.children.length && depth < 40 ? <details open={depth < 2}><summary><button type="button" onClick={event => { event.preventDefault(); onOpenRecord(node.record); }}>{title(node.record)}</button> <small>{node.children.length} nhánh</small></summary>{tree(node.children, depth + 1)}</details> : <button type="button" onClick={() => onOpenRecord(node.record)}>{title(node.record)}</button>}{node.cycle && <small className="wb-view-warning">Liên kết cha tạo vòng lặp</small>}{node.orphan && <small className="wb-view-warning">Cha không nằm trong kết quả được phép xem</small>}{depth >= 40 && node.children.length > 0 && <small>Nhánh sâu hơn: mở bản ghi để xem liên kết cha/con.</small>}</li>)}</ul>;
   return <section className="wb-document-views">
-    <div className="wb-view-toolbar"><label>Kiểu hiển thị<select className="control control-inline" aria-label="Kiểu hiển thị" value={selected} onChange={e => { setSelected(e.target.value); setError(""); setNotice(""); }}><option value="">Bảng</option>{configs.map(row => <option key={row.key} value={row.key}>{VIEW_LABELS[row.payload.view]} · {row.payload.title}</option>)}</select></label>
+    <div className="doc-views-line">{controls}<div className="wb-view-toolbar">{configs.length>0 && <label>Kiểu hiển thị<select className="control control-inline" aria-label="Kiểu hiển thị" value={selected} onChange={e => { setSelected(e.target.value); setError(""); setNotice(""); }}><option value="">Bảng</option>{configs.map(row => <option key={row.key} value={row.key}>{VIEW_LABELS[row.payload.view]} · {row.payload.title}</option>)}</select></label>}
       {config && ["calendar", "gantt"].includes(config.view) && <label>Tháng hiển thị<input className="control control-inline" type="month" value={month} onChange={e => { if (/^\d{4}-\d{2}$/.test(e.target.value)) setMonth(e.target.value); }} /><small>{config.timezone}; ngày kết thúc được hiển thị bao gồm ngày đó.</small></label>}
       {config && <Button loading={busy} onClick={() => setRevision(n => n + 1)}>Làm mới chế độ xem</Button>}
     </div>
     {admin && <ViewEditor doc={doc} fields={fields} configs={configs} onSaved={row => { const withdrawn = "withdrawn" in row; setConfigs(old => [...old.filter(c => c.key !== row.key), ...(withdrawn ? [] : [row])]); setSelected(withdrawn ? "" : row.key); }} />}
+    </div>
     {!config ? children : !visibleConfig ? <Alert type="warning" content="Chế độ xem sử dụng trường bạn không được phép đọc. Chọn bảng hoặc một cấu hình khác." /> : <>
       {error && <Alert type="error" content={error} />}{notice && <Alert type="success" content={notice} />}
       {busy ? <p role="status">Đang tải toàn bộ kết quả của chế độ xem…</p> : !error && <>

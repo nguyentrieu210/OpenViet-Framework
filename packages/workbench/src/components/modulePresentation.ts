@@ -1,14 +1,12 @@
 import { IconApps, IconCheckSquare, IconEdit, IconFile, IconSafe } from '@arco-design/web-react/icon';
 import type { RegisteredDocType } from '../types';
 
-const demoModules: Record<string, { icon: typeof IconFile; tone: string; summary: string }> = {
-  Category: { icon: IconApps, tone: 'violet', summary: 'Phân loại công việc và đề xuất.' },
-  Task: { icon: IconCheckSquare, tone: 'blue', summary: 'Theo dõi tiến độ và thời hạn.' },
-  ApprovalRequest: { icon: IconSafe, tone: 'teal', summary: 'Lập phiếu và theo dõi phê duyệt.' },
-  Note: { icon: IconEdit, tone: 'amber', summary: 'Ghi lại ý tưởng và nội dung cần nhớ.' },
-};
-
 export function modulePresentation(doc: RegisteredDocType) {
-  if (doc.app === 'demo' && Object.hasOwn(demoModules, doc.name)) return demoModules[doc.name];
-  return { icon: doc.is_submittable ? IconSafe : IconFile, tone: doc.is_submittable ? 'teal' : 'blue', summary: doc.description };
+  const summary=doc.description;
+  const has=(...types:string[])=>doc.fields.some(field=>types.includes(field.field_type));
+  if (doc.workflow || doc.is_submittable) return {icon:IconSafe,tone:'teal',summary};
+  if (has('date','datetime','time')) return {icon:IconCheckSquare,tone:'blue',summary};
+  if (has('rich_text','textarea')) return {icon:IconEdit,tone:'amber',summary};
+  if (doc.fields.some(field=>field.unique)) return {icon:IconApps,tone:'violet',summary};
+  return {icon:IconFile,tone:'blue',summary};
 }

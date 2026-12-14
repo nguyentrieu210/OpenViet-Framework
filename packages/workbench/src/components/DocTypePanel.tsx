@@ -1,3 +1,7 @@
+import { OpenPanels, recordNumbers } from './doctype/OpenPanels';
+import {canCreate,widget,stateNames} from './doctype/presentation';
+import {IconSave,IconPrinter,IconCopy,IconDelete,IconRefresh} from '@arco-design/web-react/icon';
+import './doctype/documents.css';
 import { principalHasRole } from "../roles";
 import React, {
   useCallback,
@@ -48,6 +52,29 @@ import {
   type FormValues,
 } from "./doctype/formHelpers";
 
+type DraftSnapshot={
+  activeRecord:DocumentRecord|null;
+  copySource:(DocumentRecord&{operation:'copy'|'amend'})|null;
+  values:FormValues;
+  idempotencyKey:string;
+};
+// Dock instances belong to a single signed-in workspace. Never serialize drafts.
+const pending=new WeakMap<object, Map<string,DraftSnapshot>>();
+export function hasDocumentDrafts(dock:object){return !!pending.get(dock)?.size;}
+// Compact navigation reads the exact same permitted panes as the desktop strip.
+function DocumentSections({children,tools,label,...props}:React.ComponentProps<typeof Tabs> & {tools:React.ReactNode;label:string}) {
+  const choices:React.ReactNode[]=[];
+  React.Children.forEach(children,child=>{
+    if(React.isValidElement<{title:React.ReactNode}>(child)&&child.key!=null)
+      choices.push(<option key={child.key} value={child.key}>{child.key==='list'?label+' · ':''}{child.props.title}</option>);
+  });
+  return <Tabs {...props} extra={<div className="doc-tools">
+    <select className="doc-section-select" aria-label="Chuyển mục" value={props.activeTab}
+      onChange={event=>props.onChange?.(event.target.value)}>{choices}</select>
+    {tools}
+  </div>}>{children}</Tabs>;
+}
+
 export interface DocTypePanelParams {
   app: string;
   name: string;
@@ -66,12 +93,19 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     permissions,
     lastRealtimeEvent,
     openSessionDialog,
-    studioMode,
+    workspaceApp,workspaceActive=true,studioMode,
   } = useWorkbench();
   const RecordActions = workspace?.recordActions;
   const baseId = useId();
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
-  const loadedRecordRef = useRef("");
+  const draftKey=JSON.stringify([principal?.tenant_id,principal?.user_id,app,name,props.api.id]);
+  const drafts=useMemo(()=>{
+    let current=pending.get(props.containerApi);
+    if(!current){current=new Map();pending.set(props.containerApi,current);}
+    return current;
+  },[props.containerApi]);
+  const [restored]=useState(()=>drafts.get(draftKey));
+  const loadedRecordRef = useRef(restored&&recordId?app+":"+name+":"+recordId+":"+authToken:"");
 
   const canUseDocs = Boolean(
     health?.documents_enabled && authToken && principal,
@@ -83,7 +117,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   const [loadError, setLoadError] = useState("");
 
   const [activeTab, setActiveTab] = useState<string>(
-    recordId || props.params.newRecord ? "form" : canUseDocs ? "list" : "form",
+    restored || recordId || props.params.newRecord ? "form" : canUseDocs ? "list" : "form",
   );
   useEffect(() => {
     if (!studioMode && activeTab === "schema")
@@ -130,14 +164,14 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   const [listResult, setListResult] = useState<ListResult | null>(null);
 
   // Selected document & form state
-  const [activeRecord, setActiveRecord] = useState<DocumentRecord | null>(null);
-  const [copySource, setCopySource] = useState<(DocumentRecord & { operation: "copy" | "amend" }) | null>(null);
+  const [activeRecord, setActiveRecord] = useState<DocumentRecord | null>(restored?.activeRecord??null);
+  const [copySource, setCopySource] = useState<(DocumentRecord & { operation: "copy" | "amend" }) | null>(restored?.copySource??null);
   const [printOpen, setPrintOpen] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
-    newIdempotencyKey(),
+    restored?.idempotencyKey??newIdempotencyKey(),
   );
   const [values, setValues] = useState<FormValues>(() =>
-    cached ? buildInitialValues(cached) : {},
+    restored?.values??(cached ? buildInitialValues(cached) : {}),
   );
   const [busy, setBusy] = useState(false);
   const [formLayout, setFormLayout] = useState<FormLayout | null>(null);
@@ -436,14 +470,14 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     setFormLayoutError("");
   }, [app, name, authToken]);
   useEffect(() => {
-    if (!canUseDocs || !doc?.version || !["form", "form-layout"].includes(activeTab)) return;
+    if (!canUseDocs || !doc?.version) return;
     const controller = new AbortController();
     void fetch(formLayoutUrl(app, name), { headers: { Authorization: "Bearer " + authToken }, signal: controller.signal })
       .then(responseJson<FormLayout>)
       .then(layout => { if (!controller.signal.aborted) { setFormLayout(layout); setFormLayoutError(""); } })
       .catch(error => { if (!controller.signal.aborted) { setFormLayout(null); setFormLayoutError(String(error)); } });
     return () => controller.abort();
-  }, [app, name, authToken, canUseDocs, doc?.version, activeTab]);
+  }, [app, name, authToken, canUseDocs, doc?.version]);
 
   const visibleFields = useMemo(
     () => (doc ? doc.fields.filter((f) => !hiddenFields.has(f.name)) : []),
@@ -503,8 +537,10 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
   const listColumns = useMemo(() => {
     if (!doc) return [];
-    return visibleFields.filter((f) => f.field_type !== "table");
-  }, [doc, visibleFields]);
+    return visibleFields.filter(f => widget(f).editor !== "children")
+      .map(field=>({...field, label:formLayout?.fields[field.name]?.label ?? field.label}))
+      .sort((a,b)=>(formLayout?.fields[a.name]?.position ?? 65536) - (formLayout?.fields[b.name]?.position ?? 65536));
+  }, [doc, visibleFields,formLayout]);
 
   const fieldErrorMap = useMemo(() => {
     const map = new Map<string, ValidationError[]>();
@@ -567,7 +603,9 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   }
 
   function openExistingRecord(record: DocumentRecord) {
-    if (!doc) return;
+    if (!doc||busy) return;
+    if(activeRecord?.id===record.id&&dirty){setActiveTab('form');return;}
+    if(!discard())return;
     setActiveRecord(record);
     setCopySource(null);
     setValues(recordToFormValues(doc, record, metadata));
@@ -618,7 +656,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
   async function handleSaveDocument(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!doc || busy) return;
+    if (!doc || busy || (canUseDocs && isFormLocked)) return;
     if (!canUseDocs) {
       await handleStatelessValidate();
       return;
@@ -681,7 +719,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       setFeedback({
         type: "success",
         title: activeRecord ? "Đã cập nhật bản nháp" : copySource?.operation === "amend" ? "Đã tạo bản sửa đổi" : copySource ? "Đã nhân bản chứng từ" : "Đã tạo chứng từ mới",
-        text: `${saved.doc_no ? `${saved.doc_no} · ` : ""}ID ${saved.id} · trạng thái ${saved.status} · v${saved.version}.`,
+        text: [saved.doc_no,stateNames[saved.status],studioMode?saved.id:null].filter(Boolean).join(" · "),
       });
       invalidateList();
     } catch (err) {
@@ -696,7 +734,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   }
 
   function deriveDraft(operation: "copy" | "amend") {
-    if (!doc || !activeRecord || busy) return;
+    if (!doc || !activeRecord || busy||!discard()) return;
     const source = {
       ...activeRecord, operation,
       data: Object.fromEntries(Object.entries(activeRecord.data).filter(
@@ -738,6 +776,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
   async function handleLifecycle(action: "submit" | "cancel") {
     if (!doc || !activeRecord || !canUseDocs || busy) return;
+    if(dirty){setFeedback({type:"error",title:"Cần lưu trước khi tiếp tục",text:"Lưu thay đổi trên phiếu rồi thực hiện lại."});return;}
     setBusy(true);
     setFeedback(null);
     setValidationErrors([]);
@@ -789,6 +828,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     commentText?: string,
   ) {
     if (!doc || !activeRecord || !canUseDocs || busy) return;
+    if(dirty){setFeedback({type:"error",title:"Cần lưu trước khi tiếp tục",text:"Lưu thay đổi trên phiếu rồi thực hiện lại."});return;}
     if (action.require_comment && (!commentText || !commentText.trim())) {
       setPendingCommentAction(action);
       setWorkflowComment("");
@@ -844,6 +884,64 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     }
   }
 
+  const root=useRef<HTMLDivElement>(null);
+  const pristine=useMemo(()=>doc
+    ? activeRecord?recordToFormValues(doc,activeRecord,metadata):buildInitialValues(doc)
+    : {},[doc,activeRecord,metadata]);
+  const dirty=!!doc&&(!!copySource||Object.keys(pristine).some(key=>
+    JSON.stringify(pristine[key])!==JSON.stringify(values[key]??pristine[key])));
+  const createAllowed=!!doc&&canCreate(doc,principal,permissions);
+  const activateForm=()=>{
+    setActiveTab('form');
+    requestAnimationFrame(()=>root.current?.querySelector<HTMLElement>(
+      '.metadata-form :is(input,select,textarea):not([readonly]):not([disabled]):not([type=hidden])'
+    )?.focus({preventScroll:true}));
+  };
+  const discard=()=>!dirty||window.confirm('Phiếu có thay đổi chưa lưu. Bỏ các thay đổi này?');
+  const createNew=()=>{
+    if(busy||!createAllowed)return;
+    if(!activeRecord&&dirty&&activeTab!=='form'){activateForm();return;}
+    if(!discard())return;
+    startNewDraft();
+    activateForm();
+  };
+  React.useLayoutEffect(()=>{
+    if(!canUseDocs||!doc)return;
+    const command=(e:KeyboardEvent)=>{
+      if(e.defaultPrevented||e.isComposing||!props.api.isActive||!workspaceActive||
+        !root.current?.getClientRects().length||root.current.closest('[hidden],[inert]')||
+        document.querySelector('dialog[open],.arco-modal-wrapper:not(.arco-modal-wrapper-hide)')||
+        (e.target instanceof Element&&e.target.closest('.ovf-assistant-rail,.tc-panel,[role="dialog"]')))return;
+      const ctrl=e.metaKey||e.ctrlKey;
+      if(ctrl&&!e.altKey&&e.key.toLowerCase()==='s'&&!e.shiftKey&&activeTab==='form'){
+        e.preventDefault();
+        const form=root.current.querySelector<HTMLFormElement>('form.metadata-form');
+        if(!busy&&form?.querySelector('button[type="submit"]:not(:disabled)'))form.requestSubmit();
+      }else if(!ctrl&&!e.shiftKey&&e.altKey&&e.code==='KeyN'&&createAllowed){
+        e.preventDefault();createNew();
+      }else if(ctrl&&e.shiftKey&&!e.altKey&&e.code==='KeyF'){
+        e.preventDefault();
+        setActiveTab('list');
+        const previous=document.activeElement;
+        requestAnimationFrame(()=>{
+          if(document.activeElement===previous || document.activeElement===document.body)
+            root.current?.querySelector<HTMLInputElement>('.wb-grid-search')?.select();
+        });
+      }
+    };
+    window.addEventListener('keydown',command);
+    return ()=>window.removeEventListener('keydown',command);
+  });
+  useEffect(()=>{
+    if(recordId&&activeRecord?.doc_no)recordNumbers.set(props.api,activeRecord.doc_no);
+    return ()=>{recordNumbers.delete(props.api);};
+  },[recordId,activeRecord?.doc_no,props.api]);
+  useEffect(()=>{
+    if(!canUseDocs)return;
+    if(dirty)drafts.set(draftKey,{activeRecord,copySource,values,idempotencyKey});
+    else drafts.delete(draftKey);
+  },[canUseDocs,dirty,drafts,draftKey,values,activeRecord,copySource,idempotencyKey]);
+
   if (loading) {
     return (
       <div className="panel panel-center">
@@ -867,7 +965,14 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   const initialWorkflowState = doc.workflow?.states.find(
     (s) => s.is_initial,
   )?.name;
-  const isFormLocked = Boolean(
+  const rules=permissions.filter(rule=>rule.app===app&&rule.doctype===name&&principalHasRole(principal,rule.role));
+  const allowed=(action:'allow_update'|'allow_submit'|'allow_cancel')=>
+    principalHasRole(principal,'admin') ||
+    (principalHasRole(principal,action==='allow_update'?'editor':'approver')&&
+      (!rules.length||rules.some(rule=>rule[action]&&(!rule.owner_only||activeRecord?.created_by===principal?.user_id))));
+  const updateAllowed=allowed('allow_update');
+  const readOnly=canUseDocs&&!(activeRecord?updateAllowed:createAllowed);
+  const isFormLocked = readOnly || Boolean(
     activeRecord &&
       (activeRecord.status !== "draft" ||
         (initialWorkflowState &&
@@ -883,8 +988,8 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   };
 
   return (
-    <div className="panel">
-      <div className="panel-header">
+    <div ref={root} className="panel document-panel" data-section={activeTab} aria-labelledby={headingId}>
+      <div className={studioMode?"panel-header":"visually-hidden"}>
         <div>
           <div className="panel-title-row">
             <h2 id={headingId} className="panel-h1">
@@ -911,17 +1016,11 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
               </>
             )}
           </div>
-          {doc.description && (
+          {studioMode && doc.description && (
             <p className="panel-subtitle">{doc.description}</p>
           )}
         </div>
-        {canUseDocs && activeTab !== "list" && (
-          <div className="panel-actions">
-            <Button type="primary" size="small" onClick={startNewDraft}>
-              + Tạo mới
-            </Button>
-          </div>
-        )}
+
       </div>
 
       {loadError && (
@@ -961,7 +1060,12 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
           }}
         />
       )}
-      <Tabs activeTab={activeTab} onChange={setActiveTab} type="line">
+      <DocumentSections label={doc.label} activeTab={activeTab} onChange={setActiveTab} type="line" tools={<>
+          {dirty&&<span className="doc-dirty" role="status" title="Bản nháp chỉ được giữ trong phiên này">Chưa lưu</span>}
+          {workspaceApp&&!studioMode&&<OpenPanels dock={props.containerApi}/>}
+          {canUseDocs&&createAllowed&&activeTab!=='list'&&<Button size="small" title="Tạo mới (Alt + N)" disabled={busy} onClick={createNew}>+ Tạo mới</Button>}
+        </>}>
+
         {canUseDocs && (
           <Tabs.TabPane
             key="list"
@@ -983,7 +1087,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
               showWorkflowColumn={showWorkflowColumn}
               workflowStateLabel={workflowStateLabel}
               onRefresh={() => void fetchList()}
-              onCreateNew={startNewDraft}
+              onCreateNew={createAllowed?createNew:undefined}
               onOpenRecord={openExistingRecord}
             />
           </Tabs.TabPane>
@@ -1005,7 +1109,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
           </Tabs.TabPane>
         )}
 
-        <Tabs.TabPane
+        {(!canUseDocs || activeRecord || recordId || createAllowed || studioMode) && <Tabs.TabPane
           key="form"
           title={
             activeRecord
@@ -1018,21 +1122,19 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
           {activeRecord && (
             <div className="record-banner">
               {RecordActions && <RecordActions key={activeRecord.id + ':' + activeRecord.version} record={activeRecord} />}
-              <Button size="small" onClick={() => setPrintOpen(true)}>
+              <Button icon={<IconPrinter/>} size="small" onClick={() => setPrintOpen(true)}>
                 In chứng từ
               </Button>
-              <Button size="small" disabled={busy} onClick={() => deriveDraft("copy")}>
-                Nhân bản thành bản nháp
-              </Button>
-              {activeRecord.status === "cancelled" && (
+              {createAllowed&&<Button size="small" icon={<IconCopy/>} aria-label="Nhân bản thành bản nháp" disabled={busy} onClick={() => deriveDraft("copy")}>
+                Nhân bản
+              </Button>}
+              {createAllowed && activeRecord.status === "cancelled" && (
                 <Button size="small" disabled={busy} onClick={() => deriveDraft("amend")}>
                   Tạo bản sửa đổi
                 </Button>
               )}
               {!isFormLocked && principalHasRole(principal, "admin") && (
-                <Button size="small" status="danger" disabled={busy} onClick={() => void deleteDraft()}>
-                  Xóa bản nháp
-                </Button>
+                <Button className="doc-remove" type="text" size="small" icon={<IconDelete/>} status="danger" aria-label="Xóa bản nháp" title="Xóa bản nháp" disabled={busy} onClick={() => void deleteDraft()}/>
               )}
               <div className="record-banner-meta">
                 {activeRecord.doc_no && (
@@ -1041,7 +1143,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                   </Tag>
                 )}
                 <Tag color={statusTagColor(activeRecord.status)}>
-                  {activeRecord.status}
+                  {stateNames[activeRecord.status]}
                 </Tag>
                 {activeRecord.workflow_state && (
                   <Tag color="arcoblue">
@@ -1057,11 +1159,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                   </Tag>
                 )}
                 {studioMode && <code>{activeRecord.id}</code>}
-                <span className="mono-muted">
-                  {studioMode && "v" + activeRecord.version + " · "}tạo bởi{" "}
-                  {activeRecord.created_by} · cập nhật bởi{" "}
-                  {activeRecord.updated_by}
-                </span>
+                {studioMode&&<span className="mono-muted">v{activeRecord.version} · {activeRecord.updated_by}</span>}
               </div>
               <div className="panel-actions">
                 {doc.workflow ? (
@@ -1090,7 +1188,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                   ))
                 ) : (
                   <>
-                    {doc.is_submittable && activeRecord.status === "draft" && (
+                    {doc.is_submittable && allowed('allow_submit') && activeRecord.status === "draft" && (
                       <Button
                         size="small"
                         type="primary"
@@ -1101,7 +1199,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                         Submit chứng từ
                       </Button>
                     )}
-                    {doc.is_submittable &&
+                    {doc.is_submittable && allowed('allow_cancel') &&
                       activeRecord.status === "submitted" && (
                         <Button
                           size="small"
@@ -1114,9 +1212,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                       )}
                   </>
                 )}
-                <Button size="small" onClick={startNewDraft}>
-                  Bản nháp mới
-                </Button>
+
               </div>
               {pendingCommentAction && (
                 <div className="workflow-comment-bar">
@@ -1166,7 +1262,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             <Alert
               type="warning"
               className="panel-alert"
-              content="Chứng từ đang ở trạng thái khóa chỉnh sửa trực tiếp (đang chờ duyệt, đã phê duyệt hoặc đã hủy theo SPEC 003/008)."
+              content={readOnly?"Bạn có quyền xem. Liên hệ quản trị viên nếu cần chỉnh sửa.":"Phiếu đang chờ duyệt, đã duyệt hoặc đã hủy nên không thể sửa trực tiếp."}
             />
           )}
 
@@ -1188,14 +1284,14 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                 className="error-summary"
               >
                 <strong>
-                  Máy chủ phát hiện {validationErrors.length} lỗi kiểm định:
+                  Kiểm tra lại {validationErrors.length} mục trước khi lưu
                 </strong>
                 <ul>
                   {validationErrors.map((err, idx) => (
                     <li key={`${err.field ?? "root"}-${err.code}-${idx}`}>
-                      {err.field ? <code>{err.field}</code> : "payload"}:{" "}
+                      {err.field?<button type="button" className="doc-jump" onClick={()=>document.getElementById(baseId+'-field-'+err.field?.split(/[.\[]/)[0])?.focus()}>{formFields.find(f=>f.name===err.field)?.label??err.field}</button>:"Phiếu"} ·{" "}
                       {err.message}{" "}
-                      <span className="mono-muted">({err.code})</span>
+                      {studioMode&&<span className="mono-muted">({err.code})</span>}
                     </li>
                   ))}
                 </ul>
@@ -1247,7 +1343,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                         doc.fields,
                       );
 
-                    if (field.field_type === "table") {
+                    if (widget(field).editor === "children") {
                       const childDoc = field.child_doctype
                         ? metadata.resolveLinkTarget(
                             doc.app,
@@ -1317,7 +1413,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                       );
                     }
 
-                    if (field.field_type === "boolean") {
+                    if (widget(field).editor === "check") {
                       return (
                         <div
                           key={field.name}
@@ -1367,12 +1463,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                       <div
                         key={field.name}
                         className={
-                          [
-                            "textarea",
-                            "rich_text",
-                            "json",
-                            "geolocation",
-                          ].includes(field.field_type)
+                          widget(field).wide
                             ? "field-group field-group-wide"
                             : "field-group"
                         }
@@ -1436,7 +1527,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
 
             <div className="form-actions">
               {canUseDocs && !isFormLocked && (
-                <Button htmlType="submit" type="primary" loading={busy}>
+                <Button icon={<IconSave/>} htmlType="submit" type="primary" title="Lưu (Ctrl + S)" loading={busy}>
                   {activeRecord ? "Cập nhật bản nháp" : "Lưu bản nháp"}
                 </Button>
               )}
@@ -1469,13 +1560,15 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
                     </Button>
                   )}
                   <Button
-                    htmlType="button"
+                    htmlType="button" disabled={busy} icon={<IconRefresh/>}
                     onClick={() => {
+                      if(!discard())return;
                       setValues(
                         activeRecord
                           ? recordToFormValues(doc, activeRecord, metadata)
                           : buildInitialValues(doc),
                       );
+                      setCopySource(null);
                       setValidationErrors([]);
                       setFeedback(null);
                       setLastPayload(null);
@@ -1494,7 +1587,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
               <pre>{JSON.stringify(lastPayload, null, 2)}</pre>
             </details>
           )}
-        </Tabs.TabPane>
+        </Tabs.TabPane>}
 
         {canUseDocs &&
           (principalHasRole(principal, "admin") ||
@@ -1519,7 +1612,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             />
           </Tabs.TabPane>
         )}
-        {canUseDocs && activeRecord && (
+        {canUseDocs && activeRecord && ['admin','editor','approver'].some(role=>principalHasRole(principal,role)) && (
           <Tabs.TabPane key="audit" title="Lịch sử Audit">
             <DocTypeAuditView
               activeRecord={activeRecord}
@@ -1558,7 +1651,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             />
           </Tabs.TabPane>
         )}
-      </Tabs>
+      </DocumentSections>
     </div>
   );
 }
