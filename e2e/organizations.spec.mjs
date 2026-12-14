@@ -1139,6 +1139,38 @@ test('Direct Cloud uploads without a document, restores private files and naviga
   expect(await page.locator('.ov-drive').evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
 });
 
+test('Unified assistant distinguishes questions, local data and unavailable apps on home',async({page})=>{
+  await fixture(page);
+  const sent=[];
+  await page.route('**/api/work-queue?sent=false',r=>r.fulfill({json:[
+    {id:'todo',doc_no:'T-001',body:'Việc nội bộ',status:'draft'},
+  ]}));
+  await page.route('**/router/**',r=>{
+    if(r.request().url().endsWith('/account'))return r.fulfill({json:{limit:100,remaining:100,ready:true}});
+    if(r.request().url().endsWith('/memory'))return r.fulfill({json:{notes:[],history:[],revision:'',saveHistory:false}});
+    sent.push(r.request().postDataJSON());
+    return r.fulfill({json:{choices:[{message:{content:'Đã nhận câu hỏi'}}]}});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'OpenViet AI',exact:true}).click();
+  const rail=page.locator('.ovf-assistant-rail');
+  const input=rail.getByLabel('Nhập lệnh AI');
+  const ask=async text=>{await input.fill(text);await input.press('Enter');};
+  await ask('Mở GIS');
+  await expect(rail.getByText(/OpenViệt GIS chưa có trong danh sách ứng dụng/)).toBeVisible();
+  await ask('Xem hôm nay có việc gì');
+  await expect(rail.getByText(/Việc nội bộ/)).toBeVisible();
+  await ask('Xem thông báo chưa đọc');
+  await expect(rail.getByText(/Có 0 thông báo chưa đọc/)).toBeVisible();
+  await ask('Mở https://example.test');
+  await expect(rail.getByText(/thay cho đường dẫn/)).toBeVisible();
+  expect(sent).toHaveLength(0);
+  await ask('Tìm hiểu về Cloud');
+  await expect(rail.getByText('Đã nhận câu hỏi')).toBeVisible();
+  expect(sent[0].messages).toEqual([{role:'user',content:'Tìm hiểu về Cloud'}]);
+  expect(new URL(page.url()).pathname).toBe('/');
+});
+
 test('Gateway chat separates free and personal requests and never stores a personal key',async({page})=>{
   await fixture(page);
   const sent=[];

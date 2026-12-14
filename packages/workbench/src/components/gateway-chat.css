@@ -50,3 +50,16 @@
 .ovf-ai .ov-ai-plan button {margin:6px 6px 0 0;padding:0 12px;border-radius:8px}
 .ov-ai-pulse {animation:ov-thinking 1.5s ease-in-out infinite alternate}
 @keyframes ov-thinking {to{opacity:.55}}
+.ovf-ai:has(> form[data-photo]) > .ov-gw-controls {display:none}
+.ovf-ai .ovf-ai-compose[data-photo] {max-height:55%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.ovf-ai-compose[data-photo] .ovf-ai-remote {margin:8px 0 0;gap:4px}
+.ovf-ai-compose[data-photo] .ovf-ai-media {width:100%;gap:9px}
+.ovf-ai-compose[data-photo] .ovf-ai-media span button:first-child {width:auto;height:auto}
+.ovf-ai-compose[data-photo] .ovf-ai-media span button:last-child {width:18px;height:18px;font-size:11px}
+.ovf-ai-compose[data-photo] .ovf-ai-media img {width:44px;height:44px;border-radius:8px}
+.ovf-photo-action {display:flex;align-items:center;gap:6px;justify-content:space-between;flex-wrap:wrap}
+.ovf-ai .ovf-photo-action button:not(.arco-btn) {padding:6px 10px;border-radius:8px;background:var(--surface-selected);color:var(--wb-active);font-size:13px}
+.ovf-photo-action button:disabled {opacity:.6}
+.ovf-ai-compose .ovf-ai-review {padding:10px;border-radius:10px}
+.ovf-ai-compose .ovf-ai-review p {max-height:12vh;overflow:auto}
+.ovf-photo-events summary {font-size:12px;color:var(--text-muted);cursor:pointer}

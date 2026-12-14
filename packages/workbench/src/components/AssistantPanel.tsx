@@ -37,6 +37,8 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
   const table = useTableSlot();
   const images = useImages();
   const photo = images.items.length > 0;
+  const reviewPhoto=useRef<HTMLButtonElement>(null);
+  const [sendingPhoto,setSendingPhoto]=useState(false);
   const model = useMemo(() => trainNavigator(commands.list()), [commands]);
   const local = useConversation();
   const { turns:all, setTurns, draft, setDraft } = React.useContext(Conversation) ?? local;
@@ -44,7 +46,7 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
   const taskRequest=useRef<AbortController|null>(null);
   const [activity,setActivity]=useState<Turn>();
   const reading=!!activity;
-  const busy=gateway.busy||reading;
+  const busy=gateway.busy||reading||sendingPhoto||images.busy;
   useEffect(()=>{
     setActivity(undefined);
     return ()=>{taskRequest.current?.abort();taskRequest.current=null;};
@@ -126,6 +128,11 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
     const text=draft.trim();
     if(!text||busy||taskRequest.current)return;
     follow.current=true;
+    if(photo){
+      // Enter can only preview the current attachments. Never fall through to text chat.
+      reviewPhoto.current?.click();
+      return;
+    }
     if(intent.kind==='tools'&&intent.tools.some(t=>!safeTool(t)))return reply({text,message:'Tên hoặc mã cần tìm dài tối đa 120 ký tự.'});
     gateway.resetError();
     switch(intent.kind){
@@ -158,7 +165,7 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
     setDraft(text);
     input.current?.focus();
   }
-  const phrase = React.useDeferredValue(intent.kind==='local'||intent.kind==='open'?draft.trim():'');
+  const phrase = React.useDeferredValue(!photo&&(intent.kind==='local'||intent.kind==='open')?draft.trim():'');
   const matches = useMemo(() => phrase.length >= 2 ? model.predict(phrase).options.slice(0, 3) : [], [model, phrase]);
   const targets = model.targets;
   const inWorkspace = (item: Destination) => item.id.startsWith('domain:' + workspace?.id + ':');
@@ -187,40 +194,44 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
   if (!active) return null;
   if (table) return table;
   return <>
-    <section className="ovf-ai" aria-label="Trợ lý điều hướng" {...(!photo && images.handlers)}>
+    <section className="ovf-ai" aria-label="Trợ lý điều hướng" {...(!busy ? images.handlers : {
+      onDragOver:(e:React.DragEvent)=>e.preventDefault(),onDrop:(e:React.DragEvent)=>e.preventDefault(),
+    })}>
     <header className="ovf-ai-head">
       {rail&&!photo&&gateway.actions}{!rail && <span><IconRobot /> {scope || "Điều hướng ứng dụng"}</span>}
       {turns.length > 0 && <Button type="text" icon={<IconDelete />} aria-label="Xóa trò chuyện" title="Xóa trò chuyện" disabled={busy}
-        onClick={()=>void gateway.clear()} />}
+        onClick={()=>{images.clear();void gateway.clear();}} />}
     </header>
-    {rail&&!photo&&gateway.controls}
-    {(!rail||photo||gateway.settings)&&<ConnectionBar table={photo} />}
+    {rail&&gateway.controls}
+    {(!rail||photo||gateway.settings)&&<ConnectionBar table={photo} locked={sendingPhoto} />}
     <TableShortcuts />
-    {photo ? <div className="ovf-ai-scroll"><RemoteTable images={images} /></div> : <>
     <div className="ovf-ai-history ovf-ai-scroll" ref={history} role="log" aria-live="polite"
       onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<50;}}>
       {!turns.length && <>
         {rail&&<small>{queryMap?'Bản đồ GIS':scope}</small>}
         <h2>{rail?'Bạn muốn làm gì?':'Bạn muốn mở gì?'}</h2>
-        <p>{rail?'Yêu cầu một việc hoặc kết hợp nhiều bước.':'Thử “Mở '+example+'” hoặc chọn lối tắt.'}</p>
-        {rail&&<div className="ov-ai-examples">{(queryMap?['Liệt kê lớp','Tìm đối tượng ','Đối tượng đang chọn']:['Tổng hợp việc và thông báo','Tìm tệp ','Ghi nhớ: ']).map(s=><button type="button" key={s} aria-label={'Soạn lệnh '+s.trim()} onClick={()=>reuse(s)}>{s.replace(':','')}</button>)}</div>}
-        {!matches.length && <div className="ovf-ai-options">{suggestions.map(option)}</div>}
+        <p>{photo?'Nhập câu hỏi hoặc chọn một gợi ý cho ảnh.':rail?'Yêu cầu một việc hoặc kết hợp nhiều bước.':'Thử “Mở '+example+'” hoặc chọn lối tắt.'}</p>
+        {rail&&<div className="ov-ai-examples">{(photo?['Mô tả ảnh','Đọc văn bản trong ảnh','Trích xuất bảng']:queryMap?['Liệt kê lớp','Tìm đối tượng ','Đối tượng đang chọn']:['Tổng hợp việc và thông báo','Tìm tệp ','Ghi nhớ: ']).map(s=><button type="button" key={s} disabled={busy} aria-label={'Soạn lệnh '+s.trim()} onClick={()=>reuse(s)}>{s.replace(':','')}</button>)}</div>}
+        {!photo&&!matches.length && <div className="ovf-ai-options">{suggestions.map(option)}</div>}
       </>}
       {turns.map((turn, index) => <div key={index} className="ovf-ai-turn">
-        <div><button type="button" title="Sửa và dùng lại lệnh" onClick={() => reuse(turn.text)}>{turn.text} <IconEdit /></button></div>
+        <div>{turn.photo&&<small>{turn.photo.count} ảnh · OpenAI</small>}<button type="button" disabled={busy} title="Sửa và dùng lại lệnh" onClick={() => reuse(turn.text)}>{turn.text} <IconEdit /></button></div>
         {turn.steps?.map((step,i)=><small className="ov-ai-step" key={i}>{step}</small>)}
         {turn.message&&<p>{turn.message}</p>}
+        {!!turn.photo?.events.length&&<details className="ovf-photo-events"><summary>Hoạt động · {turn.photo.events.length} bước đã hoàn tất</summary>
+          {turn.photo.events.map((event,i)=><small key={i}>✓ {event}</small>)}
+        </details>}
         {turn.incomplete&&index!==turns.length-1&&<small>Phản hồi chưa hoàn tất</small>}
         {turn===gateway.live&&!turn.message&&<small className="ov-ai-pulse" role="status">Đang xử lý…</small>}
-        {index===turns.length-1&&turn.plan&&<div className="ov-ai-plan">
+        {!photo&&index===turns.length-1&&turn.plan&&<div className="ov-ai-plan">
           {turn.plan.map((t,i)=><span key={i}>{i+1}. {title(t)}</span>)}
           <Button type="primary" disabled={busy} onClick={()=>void runTools(turn.text,turn.plan!,turn)}>Chạy {turn.plan.length} bước</Button>
           <Button disabled={busy} onClick={()=>setTurns(old=>old.map(t=>t===turn?{text:t.text,message:'Đã bỏ qua đề xuất.'}:t))}>Bỏ qua</Button>
         </div>}
-        {queryMap&&index===turns.length-1&&turn.hits?.map(h=><button type="button" key={h.key} className="ovf-ai-option"
+        {!photo&&queryMap&&index===turns.length-1&&turn.hits?.map(h=><button type="button" key={h.key} className="ovf-ai-option"
           disabled={busy} onClick={()=>void runTools('Định vị '+h.label,[{name:'focus_feature',query:h.key}])}>
           <IconLaunch/><span>{h.label}</span></button>)}
-        {!matches.length && index === turns.length - 1 && turn.options?.length ? <div className="ovf-ai-options">
+        {!photo && !matches.length && index === turns.length - 1 && turn.options?.length ? <div className="ovf-ai-options">
           {turn.options.map(id=>model.targets.find(t=>t.id===id)).filter((t):t is Destination=>!!t).map(option)}
         </div> : null}
       </div>)}
@@ -231,9 +242,9 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
     {matches.length > 0 && <div className="ovf-ai-options ovf-ai-matches" aria-label="Gợi ý theo lệnh">
       <small>Đi tới</small>{matches.map(option)}
     </div>}
-    <form className="ovf-ai-compose" onSubmit={e => { e.preventDefault(); void submit(); }}>
+    <form className="ovf-ai-compose" data-photo={photo||undefined} onSubmit={e => { e.preventDefault(); void submit(); }}>
       <textarea id="ovf-ai-command" aria-label="Nhập lệnh AI" value={draft} ref={input} readOnly={busy} rows={2}
-        maxLength={6000} placeholder={rail?"Hỏi hoặc giao việc…":"Nhập lệnh để chuyển màn hình…"} autoComplete="off"
+        maxLength={6000} placeholder={photo?"Hỏi về ảnh đính kèm…":rail?"Hỏi hoặc giao việc…":"Nhập lệnh để chuyển màn hình…"} autoComplete="off"
         onChange={event => setDraft(event.target.value)}
         onKeyDown={event => {
           if (event.key === 'ArrowUp' && !draft && turns.length && !event.nativeEvent.isComposing) {
@@ -245,11 +256,18 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
             void submit();
           }
         }} />
-      <footer><Images state={images} compact={rail} /><small>{!rail||!draft.trim()?'Tự động':intent.kind==='chat'?(gateway.privateKey?gateway.vendor:'OpenViệt Cloud'):intent.kind==='remember'?'Bộ nhớ':'Trên thiết bị'}</small>
+      <footer><Images state={images} compact={rail} locked={busy} />{!photo&&<><small>{!rail||!draft.trim()?'Tự động':intent.kind==='chat'?(gateway.privateKey?gateway.vendor:'OpenViệt Cloud'):intent.kind==='remember'?'Bộ nhớ':'Trên thiết bị'}</small>
         {gateway.live||activity?.steps?<Button type="primary" shape="circle" aria-label="Dừng" title="Dừng" onClick={stop}>■</Button>:<Button htmlType="submit" type="primary" shape="circle" disabled={busy||!draft.trim()}
-          aria-label="Gửi lệnh" icon={<IconArrowUp />} />}
+          aria-label="Gửi lệnh" icon={<IconArrowUp />} />}</>}
       </footer>
-    </form></>}
+      {photo&&<RemoteTable images={images} chat={{draft,review:reviewPhoto,onWaiting:setSendingPhoto,
+        onAnswer:(text,message,events)=>{
+          follow.current=true;
+          reply({text,message,photo:{count:images.items.length,events}});
+          images.clear();
+          requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
+        }}}/>}
+    </form>
   </section>
   </>;
 }

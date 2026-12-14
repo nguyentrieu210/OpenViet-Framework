@@ -60,7 +60,9 @@ export function useImages() {
       void add(Array.from(e.dataTransfer.files));
     },
   };
-  return { items, busy, error, handlers, add, warn, remove: (index: number) => {
+  return { items, busy, error, handlers, add, warn, clear: () => {
+    ++version.current; setBusy(false); set([]); warn('');
+  }, remove: (index: number) => {
     ++version.current; setBusy(false); set(items.filter((_, i) => i !== index)); warn('');
   } };
 }
@@ -110,10 +112,11 @@ function Crop({ frame, close, save }: { frame: HTMLCanvasElement; close: () => v
   </dialog>, document.body);
 }
 
-export function Images({ state,compact=false }: { compact?:boolean; state: ReturnType<typeof useImages> }) {
+export function Images({ state,compact=false,locked=false }: { compact?:boolean; locked?:boolean; state: ReturnType<typeof useImages> }) {
   const file = useRef<HTMLInputElement>(null);
   const [frame, setFrame] = useState<HTMLCanvasElement>();
   const [zoom, view] = useState<number>();
+  useEffect(()=>{if(!state.items.length)view(undefined);},[state.items.length]);
   const [capturing, capture] = useState(false);
   const active = useRef<MediaStream | undefined>(undefined);
   const alive = useRef(true);
@@ -138,10 +141,10 @@ export function Images({ state,compact=false }: { compact?:boolean; state: Retur
     } catch { state.warn('Đã hủy hoặc trình duyệt không cho phép chụp vùng.'); }
     finally { stream?.getTracks().forEach(t => t.stop()); capture(false); }
   }
-  const disabled = state.items.length >= 3 || state.busy || capturing;
+  const disabled = locked || state.items.length >= 3 || state.busy || capturing;
   return <>
     <div className="ovf-ai-media">
-      <input hidden ref={file} type="file" accept="image/png,image/jpeg" multiple aria-label="Chọn ảnh"
+      <input hidden ref={file} type="file" disabled={locked} accept="image/png,image/jpeg" multiple aria-label="Chọn ảnh"
         onChange={e => { void state.add(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''; }} />
       <Button size="mini" type="text" aria-label="Thêm ảnh" title="Thêm ảnh" icon={<IconImage />} disabled={disabled} onClick={() => file.current?.click()}>{!compact&&'Thêm ảnh'}</Button>
       {typeof navigator.mediaDevices?.getDisplayMedia === 'function' &&
@@ -150,7 +153,7 @@ export function Images({ state,compact=false }: { compact?:boolean; state: Retur
         <button type="button" aria-label={'Xem ảnh ' + (index + 1)} onClick={() => view(zoom === index ? undefined : index)}>
           <img alt={width+' × '+height} src={'data:'+image.mime+';base64,'+image.data} />
         </button>
-        <button type="button" aria-label={'Gỡ ảnh ' + (index + 1)} onClick={() => { state.remove(index); view(undefined); }}><IconClose /></button>
+        <button type="button" disabled={locked} aria-label={'Gỡ ảnh ' + (index + 1)} onClick={() => { state.remove(index); view(undefined); }}><IconClose /></button>
       </span>)}
     </div>
     {zoom !== undefined && state.items[zoom] && <img className="ovf-ai-zoom" alt="Ảnh đính kèm"

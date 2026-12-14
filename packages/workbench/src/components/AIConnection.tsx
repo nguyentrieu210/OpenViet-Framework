@@ -63,7 +63,7 @@ export function useAIConnection() {
   return useContext(Session)!;
 }
 
-export function ConnectionBar({ table = false }: { table?: boolean }) {
+export function ConnectionBar({ table = false, locked = false }: { table?: boolean; locked?: boolean }) {
   const { status, run, loaded, busy, notice, source, choose } = useAIConnection();
   const [open, show] = useState(false);
   const field = useRef<HTMLInputElement>(null);
@@ -71,7 +71,7 @@ export function ConnectionBar({ table = false }: { table?: boolean }) {
   useEffect(() => { if (!loaded && !busy) void run('GET'); }, [loaded, busy, run]);
   const connected = status?.personal || status?.organization;
   const available = source === 'local' || status?.[source];
-  return <div className="ovf-ai-connection">
+  return <div className="ovf-ai-connection" inert={locked}>
     <div className="ovf-ai-strip">
       <IconSafe />
       {table && (connected || source !== 'local') ?
