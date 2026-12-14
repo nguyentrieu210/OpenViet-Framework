@@ -16,7 +16,7 @@ import { DiscoveryIcon } from './DiscoveryIcon';
 import parcel from '../brand/responsive/parcel-240.webp';
 import './store-discovery.css';
 
-type Launches = ReadonlyMap<string, () => void>;
+
 type Explore = (product: StoreProduct, module?: string) => void;
 type Entry = {
   product: StoreProduct;
@@ -111,7 +111,7 @@ function artwork(item: Entry) {
   return item.product.thumbnail;
 }
 
-const CollectionPanel = memo(function CollectionPanel({collection, explore, running, launches}: {launches?: Launches; collection: Collection; explore: Explore; running: boolean}) {
+const CollectionPanel = memo(function CollectionPanel({collection, explore, running}: { collection: Collection; explore: Explore; running: boolean}) {
   const {ref, visible, entered} = useInView<HTMLElement>(false, true);
   const {title, items} = collection;
   const isErp = !!items[0].kind;
@@ -170,9 +170,7 @@ const CollectionPanel = memo(function CollectionPanel({collection, explore, runn
         {items.slice(start,start+8).map((entry,i) =>
           <button key={entry.title} type="button" aria-pressed={current === i+start}
             onClick={() => {
-              const run = entry.title === entry.product.title && launches?.get(entry.product.id);
-              if (run) run();
-              else if (current === i + start) open();
+              if (entry.title === entry.product.title || current === i + start) explore(entry.product,entry.module);
               else move(i + start);
             }}>
             <DiscoveryIcon id={entry.product.id} icon={entry.icon} tone={entry.tone} />
@@ -186,8 +184,7 @@ const CollectionPanel = memo(function CollectionPanel({collection, explore, runn
   </section>;
 });
 
-export function StoreDiscovery({ explore, releases, running, onTop, launches }: {
-  launches?: Launches;
+export function StoreDiscovery({ explore, releases, running, onTop }: {
   explore: Explore; releases: CatalogItem[]; running: boolean; onTop: () => void;
 }) {
   const area = useRef<HTMLDivElement>(null);
@@ -220,7 +217,7 @@ export function StoreDiscovery({ explore, releases, running, onTop, launches }: 
           <button type="button" key={label} onClick={() => jump(i)}><Icon />{label}</button>)}
       </div>
     </div>
-    {collections.map(collection => <CollectionPanel key={collection.title} collection={collection} launches={launches} explore={explore} running={running} />)}
+    {collections.map(collection => <CollectionPanel key={collection.title} collection={collection} explore={explore} running={running} />)}
     <section className="ovf-discovery-news">
       <div className="ovf-deck-title"><h3>Có gì mới</h3>
         <button type="button" className="ovf-return-top" onClick={onTop}><IconArrowUp /> Lên đầu trang</button>

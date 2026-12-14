@@ -307,10 +307,14 @@ function HomeToolDialog({path, children}: {path:string; children:React.ReactNode
 }
 
 function MyAppTile({ list, ...props }: React.ComponentProps<typeof AppTile> & { list: boolean }) {
-  if (list) return <AppTile {...props} />;
+  const directory=React.useContext(StoreDirectoryContext);
+  if (list || !directory) return <AppTile {...props} />;
   const { id, title, summary } = props;
   return <div className="eco-card" data-tone={id}>
-    <AppTile {...props}><StoreCardBody item={{id, title, description: summary}} action="Mở" /></AppTile>
+    <button type="button" className="eco-preview" aria-label={'Chi tiết '+title} onClick={()=>directory.select({id,title,description:summary})}>
+      <StoreCardBody item={{id,title,description:summary}}/>
+    </button>
+    <AppTile {...props} actionOnly />
   </div>;
 }
 

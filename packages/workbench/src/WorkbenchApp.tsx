@@ -227,7 +227,7 @@ export function WorkbenchApp({
     ? applicationWorkspaces?.[scope] ?? NO_WORKSPACES : NO_WORKSPACES;
   const business = selections[namespace];
   const sharedAssistant = isManaged && !!onChangePage;
-  const assistantRail = useAssistantRail();
+  const assistantRail = useAssistantRail(sharedAssistant && principal ? currentApiBase + '/' + layoutUserId : '');
   const openRail = assistantRail.open;
   const handled = useRef(new WeakSet<Selection>());
   const selectBusiness = useCallback((item?: Selection) => {

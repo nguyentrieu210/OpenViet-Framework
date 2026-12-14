@@ -34,12 +34,7 @@
   background: color-mix(in srgb, var(--d-accent) 9%, transparent); padding: 7px 14px;
 }
 .eco-card .eco-action svg { font-size: 11px; }
-.eco-card .eco-info {
-  position: absolute; right: var(--pad); bottom: var(--pad); display: grid; place-items: center;
-  width: 34px; height: 34px; color: var(--d-muted); border-radius: 50%; font-size: 18px;
-}
-.eco-card .eco-info:hover { background: var(--d-hover); color: var(--d-accent); }
-.eco-card .eco-preview:hover .eco-action { background: var(--d-accent); color: var(--d-card); }
+.eco-card > .eco-action:hover, .eco-card .eco-preview:hover .eco-action { background: var(--d-accent); color: var(--d-card); }
 .ovf-store[data-motion=true] .eco-cover img { transition: transform .38s ease-out; }
 .ovf-store[data-motion=true] .eco-preview:hover img { transform: scale(1.045); }
 .ovf-ecosystem .ovf-reload-catalog { color: var(--d-accent); margin-top: 14px; }

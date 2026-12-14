@@ -14,7 +14,7 @@ import {
   IconApps, IconHome, IconCode, IconMenuFold, IconMenuUnfold, IconSearch,
   IconSettings, IconNotification, IconDown, IconRight, IconUser, IconFile,
   IconDashboard, IconFolder, IconSafe, IconBranch, IconTool, IconStorage,
-  IconRefresh, IconClose, IconUserGroup, IconRobot, IconCommon, IconCloud, IconCompass, IconBook, IconList,
+  IconRefresh, IconClose, IconUserGroup, IconMessage, IconRobot, IconCommon, IconCloud, IconCompass, IconBook, IconList,
 } from '@arco-design/web-react/icon';
 import { DockviewDefaultTab, type IDockviewPanelHeaderProps } from 'dockview-react';
 import type { WorkbenchModuleExtension } from '../WorkbenchApp';
@@ -166,6 +166,7 @@ export function WorkbenchHeader({
 }
 
 interface NavigationProps {
+  chat?: {open:boolean;count:number;toggle:()=>void};
   assistantOpen?: boolean;
   onCloseAssistant?: () => void;
   mode: WorkbenchMode;
@@ -193,7 +194,7 @@ interface NavigationProps {
 
 export function WorkbenchNavigation({
   mode, canUseStudio, preferences, onModeChange, onToggleSidebar, onSidebarWidth,
-  mobileNavOpen, onCloseMobile, activePanelId, assistantOpen, onCloseAssistant, commands, services, serviceMenu, extensions,
+  mobileNavOpen, onCloseMobile, activePanelId, chat, assistantOpen, onCloseAssistant, commands, services, serviceMenu, extensions,
   workspaces, currentWorkspace, filteredApps, sidebarQuery, onSidebarQuery, loading, bootError,
 }: NavigationProps) {
   const { enabled, unread, layout: dockLayout, storefront } = useWorkHome();
@@ -214,6 +215,10 @@ export function WorkbenchNavigation({
     {commands.list().some(command => command.id === 'nav:cloud') && <button type="button" aria-label="OpenVietCloud" title="OpenViệt Cloud · Kho tệp dùng chung"
       aria-pressed={activePanelId === 'cloud'} onClick={() => commands.execute('nav:cloud')}>
       <IconCloud /><span>Cloud</span>
+    </button>}
+    {chat && <button type="button" className="tc-toggle" aria-label="Chat nhóm" title="Chat nhóm"
+      aria-expanded={chat.open} aria-pressed={chat.open} onClick={chat.toggle}>
+      <IconMessage/><span>Chat</span>{chat.count>0&&<b className="tc-badge">{chat.count>99?'99+':chat.count}</b>}
     </button>}
     <button type="button" aria-label="OpenViet AI" title={assistantOpen ? "Thu gọn OpenViệt AI" : "Mở OpenViệt AI"}
       aria-expanded={assistantOpen} aria-pressed={assistantOpen ?? (activePanelId === 'assistant')}

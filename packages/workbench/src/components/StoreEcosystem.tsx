@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react';
-import { IconApps, IconInfoCircle, IconList, IconRight } from '@arco-design/web-react/icon';
+import { IconApps, IconList, IconRight } from '@arco-design/web-react/icon';
 import { DiscoveryIcon } from './DiscoveryIcon';
 import { productById } from './StoreProducts';
 import './store-ecosystem.css';
@@ -19,7 +19,7 @@ type Props = {
   select: (item: Listing) => void;
 };
 
-export function StoreCardBody({ item, action }: { item: Listing; action: string }) {
+export function StoreCardBody({ item, action }: { item: Listing; action?: string }) {
   const product = productById.get(item.id);
   return <>
     <span className="eco-cover">{product ? <img src={product.image} srcSet={product.srcSet}
@@ -28,7 +28,7 @@ export function StoreCardBody({ item, action }: { item: Listing; action: string 
     <DiscoveryIcon id={item.id} icon={product ? undefined : item.id === 'work' ? IconList : IconApps} />
     <strong>{item.title}</strong>
     <span className="eco-description">{item.description}</span>
-    <span className="eco-action">{action} <IconRight aria-hidden="true" /></span>
+    {action && <span className="eco-action">{action} <IconRight aria-hidden="true" /></span>}
   </>;
 }
 
@@ -64,11 +64,11 @@ export function StoreEcosystem({ apps, tools, launches, select, search, viewCont
           const open = item.module ? undefined : launches.get(item.id);
           const details = () => select(item);
           return <li key={item.module ? item.id + ':' + item.module : item.id} className="eco-card" data-tone={item.id}>
-            <button type="button" className="eco-preview" aria-label={(open ? 'Truy cập ' : 'Chi tiết ') + item.title} onClick={open ?? details}>
-              <StoreCardBody item={item} action={open ? 'Mở' : 'Xem chi tiết'} />
+            <button type="button" className="eco-preview" aria-label={'Chi tiết ' + item.title} onClick={details}>
+              <StoreCardBody item={item} action={open ? undefined : 'Xem chi tiết'} />
             </button>
-            {open && <button type="button" className="eco-info" onClick={details} aria-label={'Chi tiết ' + item.title}
-              title={'Chi tiết ' + item.title}><IconInfoCircle /></button>}
+            {open && <button type="button" className="eco-action" onClick={open} aria-label={'Truy cập ' + item.title}>
+              Mở <IconRight aria-hidden="true" /></button>}
           </li>;
         })}
       </ul>

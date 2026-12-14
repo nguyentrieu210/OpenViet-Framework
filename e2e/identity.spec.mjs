@@ -1390,7 +1390,7 @@ test("store appearance and account dialog preserve theme, search and focus", asy
   await expect(page.locator("iframe")).toHaveCount(0);
 });
 
-test("store opens ready workspaces directly from cards, highlights and search", async ({page}) => {
+test("store opens details from artwork and launches only from explicit actions", async ({page}) => {
   await installIdentityFixture(page);
   await page.emulateMedia({ reducedMotion:"reduce" });
   const button = name => page.getByRole("button", {name, exact:true});
@@ -1399,6 +1399,10 @@ test("store opens ready workspaces directly from cards, highlights and search", 
     {app_id:"openviet_cad", enabled:false,status:"stopped",origin:"https://cad.example.test"}]}));
   await page.route("https://*.example.test/**", route => route.fulfill({body:"workspace"}));
   await startLogin(page,"/");
+  await page.locator('.eco-card[data-tone="openviet_gis"] .eco-cover img').click();
+  await expect(page.locator('.ovf-store-info[data-detail="openviet_gis"]')).toBeVisible();
+  await expect(page.locator('iframe[title="OpenViet GIS"]')).toHaveCount(0);
+  await page.locator('.ovf-store-info').getByRole('button',{name:'Quay lại',exact:true}).click();
   await button("Truy cập OpenViệt GIS").click();
   await expect(page).toHaveURL(BASE_URL+"/app?app=openviet_gis");
   await expect(page.locator('iframe[title="OpenViet GIS"]')).toHaveAttribute("src","https://gis.example.test/__ovf/workspace");
@@ -1406,6 +1410,9 @@ test("store opens ready workspaces directly from cards, highlights and search", 
   await page.goBack();
   await expect(page).toHaveURL(BASE_URL+"/");
   await page.locator(".ovf-store-tile").filter({hasText:"OpenViệt ERP"}).click();
+  await expect(page.locator('.ovf-store-info[data-detail="openviet_erp"]')).toBeVisible();
+  await expect(page).toHaveURL(BASE_URL+"/");
+  await page.locator('.ovf-detail-actions .ovf-action').first().click();
   await expect(page).toHaveURL(BASE_URL+"/app?app=openviet_erp");
   await expect(page.locator('iframe[title="OpenViet ERP"]')).toHaveCount(1);
   await button("Mở trang chủ").click();

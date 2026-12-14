@@ -45,9 +45,9 @@
   min-width: 120px; min-height: 32px; border-radius: 7px; padding: 6px 16px; background: #165dff;
   color: white; font: 600 14px/20px var(--ov-font); box-shadow: 0 5px 16px #00151a4d;
 }
-.ovf-promo h2 .ovf-hero-launch { color: inherit; text-align: left; font: inherit; }
-.ovf-hero-launch::after { content: ''; position: absolute; inset: 0; }
-.ovf-hero-launch:focus-visible::after { outline: 3px solid white; outline-offset: -5px; }
+.ovf-promo h2 .ovf-hero-details { color: inherit; text-align: left; font: inherit; }
+.ovf-hero-details::after { content: ''; position: absolute; inset: 0; }
+.ovf-hero-details:focus-visible::after { outline: 3px solid white; outline-offset: -5px; }
 .ovf-promo > button { position: relative; z-index: 1; }
 .ovf-promo > button:hover { filter: brightness(1.12); }
 .ovf-promo-dots { position: absolute; width: 100%; left: 0; top: 100%; height: 24px; display: flex; align-items: center; justify-content: center; }

@@ -1018,6 +1018,75 @@ test('dark home keeps the selected rail item legible and the whole AI artwork al
   }
 });
 
+test('Team chat shares one rail with AI, remembers the bubble and keeps text out of layout storage', async ({page})=>{
+  await fixture(page);
+  const everyone='00000000-0000-0000-0000-000000000000';
+  const member='identity:browser-user';
+  const rooms=[{id:everyone,name:'Kênh chung',members:null,unread:1}];
+  const messages=[{seq:1,room:everyone,sender:'u2',name:'Minh An',text:'Xin chào cả nhóm!',sent:new Date().toISOString()}];
+  await page.route('**/api/team-chat**',r=>{
+    const req=r.request();
+    if(req.method()==='GET'){
+      const room=new URL(req.url()).searchParams.get('room');
+      return r.fulfill({json:{rooms,messages:messages.filter(m=>m.room===room),people:[{user_id:'u2',name:'Minh An'}]}});
+    }
+    const p=req.postDataJSON();
+    if(p.action==='create')rooms.push({...p,unread:0,members:[member,...p.members]});
+    if(p.action==='send')messages.push({...p,seq:2,sender:member,sent:new Date().toISOString()});
+    if(p.action==='seen')rooms.find(x=>x.id===p.room).unread=0;
+    return r.fulfill({status:204});
+  });
+  const btn=name=>page.getByRole('button',{name,exact:true});
+  const chat=page.locator('.tc-panel');
+  await page.goto('/');
+  await expect(chat).toBeHidden();
+  await expect(btn('Chat nhóm')).toContainText('1');
+  await btn('Chat nhóm').click();
+  await expect(chat).toContainText('Xin chào cả nhóm!');
+  await expect(btn('Chat nhóm')).not.toContainText('1');
+  await page.getByLabel('Nhắn tin',{exact:true}).fill('Bản nháp 320');
+  await btn('OpenViet AI').click();
+  await expect(chat).toBeHidden();
+  await expect(page.locator('.ovf-assistant-rail')).toBeVisible();
+  await btn('Chat nhóm').click();
+  await expect(page.locator('.ovf-assistant-rail')).toBeHidden();
+  await expect(page.getByLabel('Nhắn tin',{exact:true})).toHaveValue('Bản nháp 320');
+  await btn('Tạo nhóm riêng').click();
+  await page.getByLabel('Tên nhóm',{exact:true}).fill('Đội khảo sát');
+  await chat.getByRole('button',{name:/Minh An/}).click();
+  await chat.getByRole('button',{name:/Tạo nhóm ·/}).click();
+  await expect(chat).toContainText('Đội khảo sát');
+  await page.getByLabel('Nhắn tin',{exact:true}).fill('Bản vẽ mới 576');
+  await page.getByLabel('Nhắn tin',{exact:true}).press('Enter');
+  await expect(chat).toContainText('Bản vẽ mới 576');
+  await page.reload();
+  await expect(chat).toContainText('Bản vẽ mới 576');
+  await expect(chat).toContainText('Đội khảo sát');
+  await btn('Dùng bóng chat').click();
+  await btn('Thu thành bóng chat').click();
+  const bubble=btn('Mở bóng chat');
+  const pos=await bubble.boundingBox();
+  await page.mouse.move(pos.x+20,pos.y+20);
+  await page.mouse.down();await page.mouse.move(240,280,{steps:5});await page.mouse.up();
+  await expect(bubble).toBeVisible();
+  await page.reload();
+  await expect(bubble).toBeVisible();
+  expect((await bubble.boundingBox()).x).toBeLessThan(260);
+  await page.setViewportSize({width:390,height:780});
+  await bubble.click();
+  await expect(chat).toContainText('Bản vẽ mới 576');
+  expect((await chat.boundingBox()).width).toBeLessThanOrEqual(390);
+  await btn('Ghim bên phải').click();
+  await btn('Đóng Chat nhóm').click();
+  await page.reload();
+  await expect(page.locator('.ovf-store')).toBeVisible();
+  await expect(chat).toBeHidden();
+  await expect(bubble).toBeHidden();
+  const prefs=await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('ovf:side:')).map(k=>localStorage.getItem(k)).join(''));
+  expect(prefs).not.toContain('Bản vẽ mới');
+  expect(prefs).not.toContain('Bản nháp');
+});
+
 test('AI stays on the right of Cloud and home without creating docks, including old links and reload', async ({page}) => {
   await fixture(page);
   await page.route('**/api/cloud/files**', route => route.fulfill({json:{items:[]}}));
@@ -1060,7 +1129,8 @@ test('AI stays on the right of Cloud and home without creating docks, including 
   await page.goForward();
   await expect(page).toHaveURL(/\/cloud$/);
   await page.reload();
-  await expect(rail).toBeHidden();
+  await expect(rail).toBeVisible();
+  await expect(input).toHaveValue('');
   await expect(page.getByRole('region',{name:'Kho tệp dùng chung'})).toBeVisible();
   await button('Tài khoản của tôi').click();
   await expect(page.getByRole('dialog',{name:'Tài khoản của tôi'})).toBeVisible();

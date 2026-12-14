@@ -1,4 +1,5 @@
-import { Fragment, type ComponentProps, type ReactNode } from 'react';
+import { TeamChat } from './components/TeamChat';
+import { Fragment, useState, type ComponentProps, type ReactNode } from 'react';
 import { useGuestControls, type useServiceWorkspaces } from './ServiceWorkspace';
 import { useWorkbench } from './WorkbenchContext';
 import type { useWorkbenchFrame } from './useWorkbenchFrame';
@@ -49,6 +50,9 @@ export function WorkbenchFrame({
   const { preferences, mobileNavOpen, setMobileNavOpen, closeMobile } = frame;
   const guest = useGuestControls(commands, activePanelId, workspace?.id, !!header.resetDisabled, frame.setTheme, openSessionDialog);
   const service = hosted?.current;
+  const [chatCount,setChatCount]=useState(0);
+  const chatEnabled=active && !guest && assistantRail && authToken && principal?.can_access_workbench!==false && principal;
+  const chatOpen=assistantRail?.value.panel==='chat';
   const { storefront, storeQuery, setStoreQuery } = useWorkHome();
   const actions = new Map<string, () => void>();
   if (storefront) for (const item of commands.list()) {
@@ -70,6 +74,8 @@ export function WorkbenchFrame({
       {hosted?.views}
     </main>
     {active && !guest && assistantRail && <AssistantRail rail={assistantRail} />}
+    {chatEnabled && assistantRail && principal && <TeamChat key={aiScope} rail={assistantRail} token={authToken}
+      user={principal.user_id} organization={organizationName} setCount={setChatCount}/>}
   </Selection>;
   return (
     <div className="shell ovf-workbench" data-theme={preferences.theme} data-mode={mode}
@@ -87,6 +93,10 @@ export function WorkbenchFrame({
           onModeChange={frame.setMode} onToggleSidebar={frame.toggleSidebar}
           onSidebarWidth={frame.setSidebarWidth} mobileNavOpen={mobileNavOpen} onCloseMobile={closeMobile}
           serviceMenu={service ? hosted?.menu.items : undefined}
+          chat={chatEnabled && assistantRail ? {open:chatOpen,count:chatCount,toggle:()=>{
+            closeMobile();
+            if(chatOpen)assistantRail.close();else assistantRail.update({panel:'chat'});
+          }}:undefined}
           assistantOpen={assistantRail?.visible} onCloseAssistant={assistantRail?.close}
           activePanelId={frameworkPage ?? (storefront ? null : activePanelId)} commands={commands} services={services} extensions={extensions}
           filteredApps={filteredApps} sidebarQuery={frame.sidebarQuery} onSidebarQuery={frame.setSidebarQuery}

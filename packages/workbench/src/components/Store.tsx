@@ -39,8 +39,7 @@ const rotors = [0, 3, 5, 6];
 const slotSizes = (offset: number) => offset === 0 ? '(max-width: 752px) 100vw, 58vw' : offset === 3 ? '40vw' : '20vw';
 const wrap = (index: number) => (index + promos.length) % promos.length;
 
-function Highlights({ running, reduced, control, select, launches }: {
-  launches: Actions;
+function Highlights({ running, reduced, control, select }: {
   running: boolean; reduced: boolean; control: React.ReactNode; select: (item: StoreProduct) => void;
 }) {
   const [{slide, previous, reverse}, setFrame] = useState({slide: 0, previous: -1, reverse: false});
@@ -83,7 +82,6 @@ function Highlights({ running, reduced, control, select, launches }: {
     {(showTiles ? rotors : [0]).map(offset => {
       const main = !offset;
       const current = promos[wrap(slide + offset)];
-      const open = launches.get(current.id);
       const frames = <div className="ovf-slide-window">
         {[previous, slide].filter(index => index >= 0).map(index => {
           const promo = promos[wrap(index + offset)];
@@ -96,9 +94,7 @@ function Highlights({ running, reduced, control, select, launches }: {
             } : undefined}>
             {main ? <div className="ovf-promo" data-product={promo.id}>
               <ProductArt product={promo} sizes={slotSizes(offset)} priority />
-              <h2>{!outgoing && open
-                ? <button type="button" className="ovf-hero-launch" onClick={open}>{promo.title}</button>
-                : promo.title}</h2><p>{promo.caption}</p>
+              <h2><button type="button" className="ovf-hero-details" onClick={() => select(promo)}>{promo.title}</button></h2><p>{promo.caption}</p>
               <button type="button" onClick={() => select(promo)}>
                 {erp ? 'Xem ' + erpModules.length + ' phân hệ' : 'Xem tính năng'}
               </button>
@@ -117,8 +113,8 @@ function Highlights({ running, reduced, control, select, launches }: {
           {promos.map(({title},i) => <button key={title} type="button" aria-current={slide === i ? 'true' : undefined} aria-label={'Hiện ' + title} onClick={() => move(i, i < slide)} />)}
           {control}
         </div>
-      </div> : <button key={offset} type="button" aria-label={(open ? 'Mở ' : 'Khám phá ') + current.title}
-        className={'ovf-store-tile' + (offset === 3 ? ' ovf-suite' : '')} onClick={open ?? (() => select(current))}>
+      </div> : <button key={offset} type="button" aria-label={'Khám phá ' + current.title}
+        className={'ovf-store-tile' + (offset === 3 ? ' ovf-suite' : '')} onClick={() => select(current)}>
         {frames}
       </button>;
     })}
@@ -130,7 +126,7 @@ export const StoreSectionContext = React.createContext<{
 } | null>(null);
 
 export const StoreDirectoryContext = React.createContext<{
-  query: string; setQuery: (value: string) => void; list: boolean; setList: (list: boolean) => void; inline: boolean;
+  select: (item: Product) => void; query: string; setQuery: (value: string) => void; list: boolean; setList: (list: boolean) => void; inline: boolean;
 } | null>(null);
 
 function StoreSection({inline = false}: {inline?: boolean}) {
@@ -303,13 +299,13 @@ export function Store({ query, setQuery, actions, installed = [], adminToken, re
     if (isWorkspaceFrontendDisabled(id) && !(localErp && id === 'openviet_erp')) launches.delete(id);
   }
   const openSelected = selected && launches.get(selected.id);
-  return <StoreDirectoryContext.Provider value={directory}>
+  return <StoreDirectoryContext.Provider value={{...directory,select}}>
     {actions && section?.path !== '/website' && (!selected || (section && !mine)) && <HomeNav admin={!!adminToken} />}
     <section className="ovf-store" hidden={!!section && !mine} data-animated={!reduced} data-motion={running && !selected} aria-label="Trang chủ Framework">
     <div ref={feed} className="ovf-store-feed" data-covered={!!selected} inert={!!selected}>
       <h1 className="ovf-store-heading" tabIndex={-1}>OpenViệt</h1>
       {!needle && <div className="ovf-store-content">
-        <Highlights running={running && !selected} reduced={reduced} control={control} launches={launches} select={explore} />
+        <Highlights running={running && !selected} reduced={reduced} control={control} select={explore} />
       </div>}
       <StoreEcosystem search={needle} apps={results} tools={matchingTools} launches={launches} select={select}
         viewControls={mine && <DirectoryTools query={query} onQuery={setQuery} list={list} onList={setList} hideSearch />}
@@ -317,7 +313,7 @@ export function Store({ query, setQuery, actions, installed = [], adminToken, re
         onMine={actions ? show => navigate('/', {homeView: show ? '/apps' : undefined}) : undefined}>
         {mine && <StoreSection inline />}
       </StoreEcosystem>
-      {!needle && <StoreDiscovery launches={launches} releases={packages} running={running && !selected} onTop={toTop}
+      {!needle && <StoreDiscovery releases={packages} running={running && !selected} onTop={toTop}
         explore={explore} />}
     </div>
     {selected && <StoreDetails key={selected.id} item={selected} onRelated={related} release={active} loading={catalog.loading} unavailable={!!catalog.error}

@@ -40,16 +40,17 @@ type TileProps = {
   detail?: string;
   href: string;
   onOpen: () => void;
+  actionOnly?:boolean;
 };
 
-export function AppTile({ children, id, title, label, icon, summary, detail, href, onOpen }: TileProps) {
-  return <a className={children ? 'eco-preview' : 'ov-tile'} href={href} aria-label={label ?? title} data-app={id}
+export function AppTile({ actionOnly, children, id, title, label, icon, summary, detail, href, onOpen }: TileProps) {
+  return <a className={actionOnly ? 'eco-action' : children ? 'eco-preview' : 'ov-tile'} href={href} aria-label={label ?? title} data-app={id}
     onClick={event => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       onOpen();
     }}>
-    {children ?? <>
+    {actionOnly ? <>Mở <IconArrowRight aria-hidden="true"/></> : children ?? <>
       <span aria-hidden="true">{icon}</span>
       <strong>{title}</strong>
       <p>{summary}</p>
