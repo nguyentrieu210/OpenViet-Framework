@@ -22,4 +22,6 @@ Mỗi tài khoản có 100 lượt trả lời miễn phí mỗi ngày, dùng ch
 
 ## Vận hành
 
+Khi tin nhắn không có vai trò `system`, gateway thêm hướng dẫn giới thiệu OpenViệt AI cho gói miễn phí. Với combo chỉ có một model, đặt `OV_AI_FREE_MODEL` trong dịch vụ gateway theo đúng mã model đã kiểm tra trên 9Router. Cập nhật biến và khởi động lại dịch vụ khi đổi model. Để trống nếu combo có nhiều model hoặc chưa xác định được phiên bản. Biến này chỉ dùng cho lời giới thiệu. 9Router quyết định định tuyến qua `openviet-free`.
+
 Chỉ xuất bản các đường dẫn trong deploy/ai-gateway/router.nginx qua HTTPS với vùng giới hạn ov_ai. Tách bảng quản trị 9Router trên loopback, bật yêu cầu API key, tắt log nội dung. Dùng một khóa nội bộ riêng cho gateway qua LoadCredential của systemd. Không cho người dùng tiếp cận cổng nội bộ. Dùng Node 22.23 hoặc mới hơn. Sao lưu riêng dữ liệu 9Router, SQLite, thư mục vault và khóa chủ. Kiểm thử hạn mức bằng `node --test deploy/ai-gateway/gateway.test.mjs` với nhà cung cấp giả lập.

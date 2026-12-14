@@ -34,7 +34,14 @@ function payload(value,personal) {
     max_tokens:Number.isInteger(max_tokens)&&max_tokens>0?Math.min(max_tokens,1024):1024};
 }
 
-export function gateway({database,key,http=fetch,now=()=>new Date()}) {
+export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel=''}) {
+  // Without instructions some providers inject their own CLI persona and model name.
+  const instructions=[
+    'Bạn là OpenViệt AI, trợ lý trò chuyện trong OpenViệt Framework. Trả lời bằng ngôn ngữ của người dùng.',
+    'Bạn chỉ nhận được tin nhắn trong cuộc trò chuyện. Không tự nhận có quyền truy cập máy tính hoặc dữ liệu ứng dụng.',
+    freeModel ? `Khi được hỏi về mô hình, nêu tên mô hình được cấu hình cho cuộc trò chuyện này là ${freeModel}.`
+      : 'Không có thông tin xác nhận phiên bản mô hình. Nếu được hỏi, nói rõ điều này và không đoán.',
+  ].join(' ');
   const db=new DatabaseSync(database);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS daily (account TEXT, day TEXT, used INTEGER NOT NULL, PRIMARY KEY (account,day))');
   const count=db.prepare('SELECT used FROM daily WHERE account=? AND day=?');
@@ -79,6 +86,7 @@ export function gateway({database,key,http=fetch,now=()=>new Date()}) {
         if(!endpoint || typeof credential!=='string'|| !/^[!-~]{8,1024}$/.test(credential))fail(400,'invalid_personal_provider');
       }else{
         if(!await available())fail(503,'free_provider_pending');
+        if(!body.messages.some(m=>m.role==='system'))body.messages.unshift({role:'system',content:instructions});
         if(!reserve.get(account,day,LIMIT))fail(429,'daily_limit');
       }
       let answer;
@@ -106,5 +114,5 @@ export function gateway({database,key,http=fetch,now=()=>new Date()}) {
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const key=readFileSync(process.env.CREDENTIALS_DIRECTORY+'/router.key','utf8').trim();
   if(!key)throw Error('No router credential');
-  gateway({key,database:process.env.STATE_DIRECTORY+'/quota.sqlite'}).listen(29458,'127.0.0.1');
+  gateway({key,database:process.env.STATE_DIRECTORY+'/quota.sqlite',freeModel:process.env.OV_AI_FREE_MODEL?.trim()}).listen(29458,'127.0.0.1');
 }
