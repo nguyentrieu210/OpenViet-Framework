@@ -1651,6 +1651,10 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
         .route("/api/auth/me", get(auth_me))
         .route("/api/identity", get(organizations::me))
         .route(
+            "/api/identity/avatar",
+            put(organizations::update_avatar).layer(DefaultBodyLimit::max(192 * 1024)),
+        )
+        .route(
             "/api/organizations",
             get(organizations::list)
                 .post(organizations::create)

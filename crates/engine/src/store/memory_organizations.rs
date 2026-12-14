@@ -144,6 +144,18 @@ pub(super) fn directory_admin(state: &MemoryState, tenant: Uuid, user: &str) -> 
 
 #[async_trait]
 impl OrganizationStore for MemoryDocumentStore {
+    async fn identity_avatar(&self, key: &str) -> Result<IdentityAvatar> {
+        Ok(self.state.read().await.avatars.get(key).cloned().unwrap_or_default())
+    }
+    async fn update_identity_avatar(
+        &self, key: &str, revision: i64, jpeg: Option<Vec<u8>>,
+    ) -> Result<IdentityAvatar> {
+        let mut state = self.state.write().await;
+        let current = state.avatars.get(key).cloned().unwrap_or_default();
+        let next = current.changed(revision, jpeg)?;
+        state.avatars.insert(key.into(), next.clone());
+        Ok(next)
+    }
     async fn ensure_background_directory(&self, actor: &Principal) -> Result<()> {
         if !actor.capability_role_names().contains(&"admin") || !actor.can_access_workbench() {
             return Err(EngineError::Denied);

@@ -18,6 +18,8 @@ Complete onboarding and multi-organization entry without giving an unassigned id
 
 ## Persistence and compatibility
 
+The signed-in account owns one private avatar across organizations, including before first setup. Only the verified issuer/subject may read, replace or remove it. Updates check the previous revision. Only normalized square JPEG pixels are retained. Migration 0030 isolates this data with identity-scoped FORCE RLS outside tenant restores.
+
 Migration 0016 adds FORCE RLS membership, creation-ledger, invitation and session tables. Verified identity, tenant and credential-hash contexts are set only by trusted server code. Existing IdP tenant claims adopt an existing directory user once without overwriting grants. Issuer collisions cannot adopt the same user ID.
 
 Global identity/security tables remain outside tenant logical restore; the organization display profile is a tenant platform record. Infrastructure recovery must preserve global identity authority separately.

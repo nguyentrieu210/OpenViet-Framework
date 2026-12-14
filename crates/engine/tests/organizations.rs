@@ -62,6 +62,13 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
     let seed = Uuid::new_v4().to_string();
     let owner = identity(&format!("owner-{seed}"), "owner@example.test", true);
     let applicant = identity(&format!("applicant-{seed}"), "member@example.test", true);
+    let saved = service.update_identity_avatar(&owner, 0, Some(vec![1])).await.unwrap();
+    assert_eq!(saved.revision, 1);
+    assert_eq!(service.identity_avatar(&owner).await.unwrap().jpeg, Some(vec![1]));
+    assert!(service.identity_avatar(&applicant).await.unwrap().jpeg.is_none());
+    assert!(matches!(service.update_identity_avatar(&owner, 0, None).await, Err(EngineError::Conflict(_))));
+    assert_eq!(service.update_identity_avatar(&owner, 1, None).await.unwrap().revision, 2);
+    assert!(service.identity_avatar(&owner).await.unwrap().jpeg.is_none());
     assert!(matches!(
         service.resolve_identity_tenant(&applicant).await,
         Err(EngineError::IdentityAccessPending)
@@ -446,6 +453,7 @@ async fn postgres_organization_memberships_sessions_and_rls() {
     exercise(store.clone()).await;
     for table in [
         "identity_membership",
+        "identity_avatar",
         "organization_invitation",
         "organization_session",
         "organization_creation",

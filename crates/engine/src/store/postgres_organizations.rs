@@ -130,8 +130,37 @@ async fn insert_user(
     Ok(())
 }
 
+async fn read_avatar(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<IdentityAvatar> {
+    Ok(sqlx::query_as("SELECT revision,jpeg FROM ovf.identity_avatar WHERE identity_key=$1")
+        .bind(key).fetch_optional(&mut **tx).await?.unwrap_or_default())
+}
+
 #[async_trait]
 impl OrganizationStore for PgDocumentStore {
+    async fn identity_avatar(&self, key: &str) -> Result<IdentityAvatar> {
+        let mut tx = self.pool.begin().await?;
+        identity_context(&mut tx, key).await?;
+        let avatar = read_avatar(&mut tx, key).await?;
+        tx.commit().await?;
+        Ok(avatar)
+    }
+    async fn update_identity_avatar(
+        &self, key: &str, revision: i64, jpeg: Option<Vec<u8>>,
+    ) -> Result<IdentityAvatar> {
+        let mut tx = self.pool.begin().await?;
+        identity_context(&mut tx, key).await?;
+        lock_identity(&mut tx, key).await?;
+        let current = read_avatar(&mut tx, key).await?;
+        let previous = current.revision;
+        let next = current.changed(revision, jpeg)?;
+        if previous != next.revision {
+            sqlx::query("INSERT INTO ovf.identity_avatar(identity_key,revision,jpeg) VALUES($1,$2,$3)
+                         ON CONFLICT(identity_key) DO UPDATE SET revision=excluded.revision,jpeg=excluded.jpeg")
+                .bind(key).bind(next.revision).bind(&next.jpeg).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(next)
+    }
     async fn ensure_background_directory(&self, actor: &Principal) -> Result<()> {
         if !actor.capability_role_names().contains(&"admin") || !actor.can_access_workbench() {
             return Err(EngineError::Denied);

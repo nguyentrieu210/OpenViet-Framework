@@ -86,6 +86,36 @@ async fn request(
     )
 }
 #[tokio::test]
+async fn avatar_is_private_revisioned_and_shared_by_organization_sessions() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let app = router();
+    let owner = "owner-identity-fixture";
+    let path = "/api/identity/avatar";
+    let invalid = json!({"action":"upload","revision":0,"jpeg":"bm90YW5pbWFnZQ=="});
+    assert_eq!(request(&app, "PUT", path, "invalid", invalid.clone()).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(request(&app, "PUT", path, owner, invalid).await.0, StatusCode::BAD_REQUEST);
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(256, 256).write_to(&mut bytes, image::ImageFormat::Jpeg).unwrap();
+    bytes.get_mut().extend_from_slice(b"extra-private-data");
+    let input = json!({"action":"upload","revision":0,"jpeg":STANDARD.encode(bytes.into_inner())});
+    let (status, avatar) = request(&app, "PUT", path, owner, input.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(avatar["revision"], 1);
+    let stored = STANDARD.decode(avatar["jpeg"].as_str().unwrap()).unwrap();
+    assert!(!stored.ends_with(b"extra-private-data"));
+    assert_eq!(request(&app, "PUT", path, owner, input).await.1, avatar);
+    let (_, other) = request(&app, "GET", "/api/identity", "outsider-identity-fixture", Value::Null).await;
+    assert!(other["avatar"]["jpeg"].is_null());
+    let (_, session) = request(&app, "POST", "/api/organizations", owner,
+        json!({"name":"One","display_name":"Owner","idempotency_key":Uuid::new_v4()})).await;
+    let token = session["token"].as_str().unwrap();
+    assert_eq!(request(&app, "GET", "/api/identity", token, Value::Null).await.1["avatar"], avatar);
+    assert_eq!(request(&app, "PUT", path, token, json!({"action":"remove","revision":0})).await.0, StatusCode::CONFLICT);
+    assert_eq!(request(&app, "PUT", path, token, json!({"action":"remove","revision":1})).await.1,
+        json!({"revision":2,"jpeg":null}));
+}
+
+#[tokio::test]
 async fn identity_only_can_setup_but_cannot_select_an_existing_tenant_or_client_grants() {
     let app = router();
     let identity = "owner-identity-fixture";

@@ -28,6 +28,19 @@ fn valid_secret(token: &str, prefix: &str) -> bool {
         .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 impl DocumentService {
+    pub async fn identity_avatar(&self, identity: &VerifiedIdentity) -> Result<IdentityAvatar> {
+        identity.require_live()?;
+        self.store.identity_avatar(identity.identity_key()).await
+    }
+    pub async fn update_identity_avatar(
+        &self, identity: &VerifiedIdentity, revision: i64, jpeg: Option<Vec<u8>>,
+    ) -> Result<IdentityAvatar> {
+        identity.require_live()?;
+        if jpeg.as_ref().is_some_and(|data| data.is_empty() || data.len() > 131_072) {
+            return Err(EngineError::BadRequest("invalid avatar size".into()));
+        }
+        self.store.update_identity_avatar(identity.identity_key(), revision, jpeg).await
+    }
     /// A legacy tenant claim can select only its own verified tenant. Once a
     /// membership exists, its immutable issuer/subject binding wins over claims.
     pub async fn resolve_identity_tenant(&self, identity: &VerifiedIdentity) -> Result<Principal> {

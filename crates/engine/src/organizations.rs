@@ -137,8 +137,30 @@ pub struct OrganizationCreation {
     pub tenant_id: Uuid,
 }
 
+#[derive(Clone, Default, sqlx::FromRow)]
+pub struct IdentityAvatar {
+    pub revision: i64,
+    pub jpeg: Option<Vec<u8>>,
+}
+
+impl IdentityAvatar {
+    pub(crate) fn changed(self, revision: i64, jpeg: Option<Vec<u8>>) -> Result<Self> {
+        if self.jpeg == jpeg {
+            return Ok(self);
+        }
+        if self.revision != revision {
+            return Err(crate::EngineError::Conflict("avatar changed".into()));
+        }
+        Ok(Self { revision: revision + 1, jpeg })
+    }
+}
+
 #[async_trait]
 pub trait OrganizationStore: Send + Sync {
+    async fn identity_avatar(&self, key: &str) -> Result<IdentityAvatar>;
+    async fn update_identity_avatar(
+        &self, key: &str, revision: i64, jpeg: Option<Vec<u8>>,
+    ) -> Result<IdentityAvatar>;
     /// Inserts only a previously unmanaged authenticated bootstrap creator; never overwrites a directory record.
     async fn ensure_background_directory(&self, actor: &Principal) -> Result<()>;
     async fn organization_memberships(

@@ -526,6 +526,7 @@ fn add_platform_runtime_paths(paths: &mut Map<String, Value>) {
 fn add_organization_paths(paths: &mut Map<String, Value>) {
     for (path,method,summary,status) in [
         ("/api/identity","get","Read verified issuer/subject profile and allowed organization memberships","200"),
+        ("/api/identity/avatar","put","Update or remove the verified account's private avatar","200"),
         ("/api/organizations","get","List active and suspended memberships of the verified identity","200"),
         ("/api/organizations","post","Create a new tenant and owner membership with identity-scoped idempotency","201"),
         ("/api/organizations/{tenant}/session","post","Issue an expiring opaque session after authoritative membership resolution","200"),
