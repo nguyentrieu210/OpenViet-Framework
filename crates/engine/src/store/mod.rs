@@ -335,6 +335,7 @@ pub trait DocumentStore:
     Send
     + Sync
     + crate::archives::ArchiveStore
+    + crate::drive::DriveStore
     + crate::organizations::OrganizationStore
     + crate::data_operations::DataOperationStore
 {

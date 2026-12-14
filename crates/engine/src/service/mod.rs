@@ -4,6 +4,7 @@ mod admin;
 mod archives;
 mod attachment_references;
 mod attachments;
+mod drive;
 mod backup;
 pub mod batch;
 mod data_operation_execution;

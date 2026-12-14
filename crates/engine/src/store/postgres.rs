@@ -1,6 +1,8 @@
 use crate::ecosystem::{DeliveryClaim, DeliveryDestination, DeliveryResult, DeliveryStatus, WorkspaceEventRow, WorkspaceLink, WorkspaceLinkInput};
 #[path = "postgres_archives.rs"]
 mod archives;
+#[path = "postgres_drive.rs"]
+mod drive;
 #[path = "data_postgres.rs"]
 mod data_operations;
 #[path = "postgres_organizations.rs"]

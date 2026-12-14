@@ -1,5 +1,7 @@
 #[path = "memory_archives.rs"]
 mod archives;
+#[path = "memory_drive.rs"]
+mod drive;
 #[path = "data_memory.rs"]
 mod data_operations;
 #[path = "memory_organizations.rs"]
@@ -251,6 +253,7 @@ fn memory_backup_rows_with_limits(
 
 #[derive(Default)]
 pub struct MemoryDocumentStore {
+    drive: RwLock<BTreeMap<Uuid, drive::Drive>>,
     data_state: RwLock<data_operations::DataMemoryState>,
     state: RwLock<MemoryState>,
     archives: RwLock<archives::MemoryArchives>,

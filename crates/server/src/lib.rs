@@ -19,6 +19,7 @@ pub mod rate_limit;
 mod realtime;
 mod service_apps;
 mod cloud;
+mod personal_drive;
 pub use service_apps::start_service_apps;
 mod website;
 
@@ -1718,6 +1719,9 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
             "/api/form-layouts/{app}/{doctype}",
             get(form_layout::read).put(form_layout::save).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
+        .route("/api/cloud/drive", get(personal_drive::list).post(personal_drive::upload).layer(DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES)))
+        .route("/api/cloud/drive/actions", post(personal_drive::edit).layer(DefaultBodyLimit::max(32768)))
+        .route("/api/cloud/drive/{id}/download", get(personal_drive::download))
         .route("/api/cloud/files", get(cloud_files))
         .route("/api/cloud/providers", get(cloud::list))
         .route("/api/work-queue", get(platform::work_queue))
