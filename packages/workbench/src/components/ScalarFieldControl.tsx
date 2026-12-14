@@ -1,3 +1,6 @@
+import { CurrencyField,UnitField } from './ReferenceFields';
+import { MoneyInput } from './MoneyInput';
+import { moneyCurrency } from '../money';
 import { optionLabel,widget } from './doctype/presentation';
 import { useEffect, useState } from "react";
 import { Alert, Button } from "@arco-design/web-react";
@@ -283,6 +286,15 @@ export function ScalarFieldControl(props: Props) {
       </div>
     );
   }
+  if(field.field_type==='text' && !locked){
+    const refProps={id,name:field.name,label:field.label,className:common.className,required:field.required,
+      value,onChange,invalid:hasError,describedBy};
+    if(['currency','currency_code'].includes(field.name))return <CurrencyField {...refProps}/>;
+    if(['uom','stock_uom','unit_of_measure','unit_of_measurement'].includes(field.name) ||
+      /^đơn vị tính$/i.test(field.label))return <UnitField {...refProps}/>;
+  }
+  const currency=moneyCurrency(field);
+  if(currency)return <MoneyInput {...common} currency={currency} value={value} readOnly={locked} onValue={onChange}/>;
   const inputType=component.type??'text';
   return (
     <input

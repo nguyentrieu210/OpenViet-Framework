@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useState } from 'react';
 import { Alert, Button, Tag } from '@arco-design/web-react';
-import { useWorkbench } from '@openviet-framework/workbench';
+import { CurrencyField, LookupField, MoneyInput, useWorkbench } from '@openviet-framework/workbench';
+import { ChartPicker } from './ChartPicker';
 import { useAccountingReports } from './useAccountingReports';
 import type {
   AccountRecord,
@@ -16,8 +17,8 @@ interface DraftLine {
 }
 
 const DEFAULT_LINES: DraftLine[] = [
-  { account_code: '642', debit: '1000000', credit: '0', description: 'Chi phí quản lý' },
-  { account_code: '111', debit: '0', credit: '1000000', description: 'Chi tiền mặt' },
+  { account_code: '', debit: '', credit: '', description: '' },
+  { account_code: '', debit: '', credit: '', description: '' },
 ];
 
 function localToday(): string {
@@ -176,6 +177,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
       const body = await res.json();
       if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
       setMemo('');
+      setLines(DEFAULT_LINES);
       setFeedback({ type: 'success', text: `Đã tạo bút toán nháp ${body.id}.` });
       await loadJournals();
     } catch (err) {
@@ -264,6 +266,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
         disabled={busy}
         onChange={(e) => {
           setCompany(e.target.value);
+          setLines(prev=>prev.map(row=>({...row,account_code:''})));
           setAccounts([]);
           setJournals([]);
           clearLedgerAccount();
@@ -271,6 +274,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
           setFeedback(null);
         }}
       />
+      {canUse && <ChartPicker key={company} company={company} accounts={accounts} busy={busy} setBusy={setBusy} reload={loadAccounts}/>}
     </div>
     {feedback && <Alert type={feedback.type} className="panel-alert no-print" content={feedback.text} />}
   </>;
@@ -317,13 +321,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
           <option value="income">Doanh thu (income)</option>
           <option value="expense">Chi phí (expense)</option>
         </select>
-        <input
-          className="control control-inline"
-          style={{ maxWidth: 86 }}
-          value={acctCurrency}
-          onChange={(e) => setAcctCurrency(e.target.value)}
-          required
-        />
+        <div style={{width:112}}><CurrencyField label="Tiền tệ tài khoản" value={acctCurrency} onChange={setAcctCurrency} required/></div>
         <Button htmlType="submit" type="primary" size="small" loading={busy}>
           + Thêm TK (Admin)
         </Button>
@@ -384,13 +382,10 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
               onChange={(e) => setPostingDate(e.target.value)}
               required
             />
-            <input
-              className="control control-inline"
-              style={{ maxWidth: 86 }}
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
-              required
-            />
+            <div style={{width:112}}><CurrencyField label="Tiền tệ bút toán" value={currency} onChange={code=>{
+                if(code!==currency)setLines(prev=>prev.map(row=>({...row,account_code:''})));
+                setCurrency(code);
+              }} required/></div>
             <input
               className="control"
               style={{ flex: 1, minWidth: 220 }}
@@ -414,45 +409,21 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
                 {lines.map((line, i) => (
                   <tr key={i}>
                     <td>
-                      <input
-                        className="control child-cell-control"
-                        value={line.account_code}
-                        onChange={(e) =>
-                          setLines((prev) =>
-                            prev.map((row, idx) =>
-                              idx === i ? { ...row, account_code: e.target.value } : row
-                            )
-                          )
-                        }
-                      />
+                      <LookupField className="control child-cell-control" placeholder="Mã hoặc tên tài khoản" required
+                        label={'Tài khoản dòng '+(i+1)} value={line.account_code}
+                        options={accounts.filter(a=>a.is_active && a.company_code===company && a.currency===currency)
+                          .map(a=>({value:a.code,label:a.code,hint:a.name}))}
+                        onChange={code=>setLines(prev=>prev.map((row,idx)=>idx===i?{...row,account_code:code}:row))}/>
                     </td>
                     <td>
-                      <input
-                        className="control control-mono child-cell-control"
-                        inputMode="decimal"
-                        value={line.debit}
-                        onChange={(e) =>
-                          setLines((prev) =>
-                            prev.map((row, idx) =>
-                              idx === i ? { ...row, debit: e.target.value } : row
-                            )
-                          )
-                        }
-                      />
+                      <MoneyInput className="control control-mono child-cell-control" currency={currency}
+                        aria-label={'Nợ dòng '+(i+1)} value={line.debit}
+                        onValue={value=>setLines(prev=>prev.map((row,idx)=>idx===i?{...row,debit:value}:row))}/>
                     </td>
                     <td>
-                      <input
-                        className="control control-mono child-cell-control"
-                        inputMode="decimal"
-                        value={line.credit}
-                        onChange={(e) =>
-                          setLines((prev) =>
-                            prev.map((row, idx) =>
-                              idx === i ? { ...row, credit: e.target.value } : row
-                            )
-                          )
-                        }
-                      />
+                      <MoneyInput className="control control-mono child-cell-control" currency={currency}
+                        aria-label={'Có dòng '+(i+1)} value={line.credit}
+                        onValue={value=>setLines(prev=>prev.map((row,idx)=>idx===i?{...row,credit:value}:row))}/>
                     </td>
                     <td>
                       <input
@@ -479,7 +450,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
               onClick={() =>
                 setLines((prev) => [
                   ...prev,
-                  { account_code: '', debit: '0', credit: '0', description: '' },
+                  { account_code: '', debit: '', credit: '', description: '' },
                 ])
               }
             >

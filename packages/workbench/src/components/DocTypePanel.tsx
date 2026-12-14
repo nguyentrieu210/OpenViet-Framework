@@ -1,4 +1,5 @@
 import {detailOf, panelEvents, showDetail} from './doctype/recordDetail';
+import {moneyCurrency,previewProduct} from '../money';
 import {DocumentDialog} from './doctype/DocumentOverlays';
 import { OpenPanels, recordNumbers } from './doctype/OpenPanels';
 import {canCreate,widget,stateNames} from './doctype/presentation';
@@ -96,11 +97,21 @@ export interface DocTypePanelParams {
   detailFor?: string;
 }
 
-type OpenCreation=(doc:RegisteredDocType,refresh?:()=>void)=>void;
+// Contextual drafts must never replace an unrelated draft of the same DocType.
+type CreationSource={
+  key:string;
+  title:string;
+  values:Record<string,string>;
+  locked?:string[];
+  idempotencyKey?:string;
+  validate?:(data:Record<string,unknown>,signal:AbortSignal)=>Promise<void>;
+};
+type OpenCreation=(doc:RegisteredDocType,refresh?:(saved:DocumentRecord)=>void,source?:CreationSource)=>void;
 const CreationContext=React.createContext<OpenCreation|null>(null);
 export const useDocumentCreation=()=>React.useContext(CreationContext);
 
 type Creation={
+  source?:CreationSource;
   drafts:Map<string,DraftSnapshot>;
   close:(message?:string)=>void;
   saved:(record:DocumentRecord)=>void;
@@ -112,12 +123,12 @@ export function DocumentCreationProvider({children}:React.PropsWithChildren){
   const {principal,permissions,health,authToken,workspaceApp,workspaceActive}=useWorkbench();
   const identity=JSON.stringify([principal?.tenant_id,principal?.user_id]);
   const drafts=useMemo(()=>new Map<string,DraftSnapshot>(),[identity]);
-  const [request,setRequest]=useState<{doc:RegisteredDocType;refresh?:()=>void;identity:string;scope?:string}>();
+  const [request,setRequest]=useState<{doc:RegisteredDocType;refresh?:(saved:DocumentRecord)=>void;source?:CreationSource;identity:string;scope?:string}>();
   const [notice,setNotice]=useState('');
-  const open=useCallback<OpenCreation>((doc,refresh)=>{
+  const open=useCallback<OpenCreation>((doc,refresh,source)=>{
     if(!health?.documents_enabled||!authToken||!canCreate(doc,principal,permissions))return;
     setNotice('');
-    setRequest({doc,refresh,identity,scope:workspaceApp});
+    setRequest({doc,refresh,source,identity,scope:workspaceApp});
   },[identity,workspaceApp,health?.documents_enabled,authToken,principal,permissions]);
   const close=(message='')=>{setRequest(undefined);setNotice(message);};
   useEffect(()=>{
@@ -136,9 +147,9 @@ export function DocumentCreationProvider({children}:React.PropsWithChildren){
   return <CreationContext.Provider value={open}>
     {children}
     {request&&visible&&<SelectionProvider><DocumentContent params={{app:request.doc.app,name:request.doc.name,newRecord:true}}
-      creation={{drafts,close,saved:record=>{
+      creation={{drafts,source:request.source,close,saved:record=>{
         close('Đã tạo chứng từ mới'+(record.doc_no?' · '+record.doc_no:''));
-        request.refresh?.();
+        request.refresh?.(record);
       }}}/></SelectionProvider>}
     {notice&&<div className="doc-created" role="status">{notice}</div>}
   </CreationContext.Provider>;
@@ -153,6 +164,9 @@ type ContentProps=(PanelProps & {creation?:never}) | {
 };
 function DocumentContent(props:ContentProps) {
   const creation=props.creation;
+  const source=creation?.source;
+  const validation=useRef<AbortController|null>(null);
+  useEffect(()=>()=>validation.current?.abort(),[]);
   const openCreation=useDocumentCreation();
   const { app, name, recordId } = props.params;
   const {
@@ -174,7 +188,7 @@ function DocumentContent(props:ContentProps) {
   const baseId = useId();
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
   const editorRef=useRef<HTMLFormElement>(null);
-  const draftKey=JSON.stringify([principal?.tenant_id,principal?.user_id,app,name,props.api?.id??'create']);
+  const draftKey=JSON.stringify([principal?.tenant_id,principal?.user_id,app,name,props.api?.id??(source?'create:'+source.key:'create')]);
   const drafts=useMemo(()=>{
     if(creation)return creation.drafts;
     let current=pending.get(props.containerApi);
@@ -245,10 +259,10 @@ function DocumentContent(props:ContentProps) {
   const [copySource, setCopySource] = useState<(DocumentRecord & { operation: "copy" | "amend" }) | null>(restored?.copySource??null);
   const [printOpen, setPrintOpen] = useState(false);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
-    restored?.idempotencyKey??newIdempotencyKey(),
+    restored?.idempotencyKey??source?.idempotencyKey??newIdempotencyKey(),
   );
   const [values, setValues] = useState<FormValues>(() =>
-    restored?.values??(cached ? buildInitialValues(cached) : {}),
+    restored?.values??{...(cached ? buildInitialValues(cached) : {}),...source?.values},
   );
   const [busy, setBusy] = useState(false);
   const [formLayout, setFormLayout] = useState<FormLayout | null>(null);
@@ -766,6 +780,13 @@ function DocumentContent(props:ContentProps) {
     try {
       let res: Response;
       if (!activeRecord) {
+        if(source?.validate){
+          const controller=new AbortController();
+          validation.current?.abort();
+          validation.current=controller;
+          await source.validate(payload,controller.signal);
+          if(controller.signal.aborted)return;
+        }
         const documents = `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}`;
         const target = copySource ? `${documents}/${encodeURIComponent(copySource.id)}/${copySource.operation}` : documents;
         res = await fetch(
@@ -982,8 +1003,8 @@ function DocumentContent(props:ContentProps) {
 
   const root=useRef<HTMLDivElement>(null);
   const pristine=useMemo(()=>doc
-    ? activeRecord?recordToFormValues(doc,activeRecord,metadata):buildInitialValues(doc)
-    : {},[doc,activeRecord,metadata]);
+    ? activeRecord?recordToFormValues(doc,activeRecord,metadata):{...buildInitialValues(doc),...source?.values}
+    : {},[doc,activeRecord,metadata,source]);
   const dirty=!!doc&&(!!copySource||Object.keys(pristine).some(key=>
     JSON.stringify(pristine[key])!==JSON.stringify(values[key]??pristine[key])));
   const createAllowed=!!doc&&canCreate(doc,principal,permissions);
@@ -1124,7 +1145,7 @@ function DocumentContent(props:ContentProps) {
   const sideEditor = compactApp && !!detailFor && !!activeRecord;
   function resetEditor() {
     if (!doc || !discard()) return;
-    setValues(activeRecord ? recordToFormValues(doc, activeRecord, metadata) : buildInitialValues(doc));
+    setValues(pristine);
     setCopySource(null);
     setValidationErrors([]);
     setFeedback(null);
@@ -1193,9 +1214,11 @@ function DocumentContent(props:ContentProps) {
                     const describedBy =
                       [descId, errorId].filter(Boolean).join(" ") || undefined;
                     const hasError = errors.length > 0;
-                    const value = values[field.name];
+                    const product=field.read_only && moneyCurrency(field) && (!activeRecord||dirty)
+                      ?doc.formulas?.find(rule=>rule.target===field.name&&rule.operator==='multiply'):undefined;
+                    const value=product?previewProduct(values[product.left],values[product.right]):values[field.name];
                     const locked =
-                      isFormLocked ||
+                      isFormLocked || source?.locked?.includes(field.name) ||
                       field.read_only ||
                       readonlyFields.has(field.name) ||
                       conditionsMatch(
@@ -1446,7 +1469,7 @@ function DocumentContent(props:ContentProps) {
 
   </>;
   if(creation){
-    return <DocumentDialog title={'Tạo '+doc.label} busy={busy}
+    return <DocumentDialog title={source?.title??'Tạo '+doc.label} busy={busy}
       close={()=>creation.close(dirty?'Đã giữ bản nháp trong phiên này':'')}
       save={()=>editorRef.current?.requestSubmit()}>
       <div className="panel document-panel doc-create-form">

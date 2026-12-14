@@ -120,7 +120,7 @@ function WidgetView({
       {error && <Alert type="error" content={error} />}
       {result && !loading && (
         <>
-          <ReportResultView result={result} chart={report.chart_type} />
+          <ReportResultView result={result} chart={report.chart_type} aggregates={savedReportQuery(report).aggregates} />
           {result.has_more && (
             <p className="field-hint">
               Đang hiển thị 20 dòng đầu. Mở báo cáo để xem các trang tiếp hoặc

@@ -1,0 +1,22 @@
+.document-panel .erp-order-stock {
+  flex:1 1 100%;min-width:0;border-radius:9px;padding:9px 11px;
+  color:var(--text-primary);background:var(--doc-tint,var(--surface-card));
+  font-size:12px;font-variant-numeric:tabular-nums
+}
+.erp-order-stock :is(header,.erp-order-numbers),.erp-movement-links {
+  display:flex;align-items:center;gap:7px;flex-wrap:wrap
+}
+.erp-order-stock header>strong {font-size:13px}
+.erp-order-stock header>button:first-of-type {margin-right:auto}
+.erp-order-stock header>b {color:var(--doc-accent)}
+.erp-order-stock .erp-order-numbers {margin-top:7px;justify-content:space-between;color:var(--text-muted)}
+.erp-order-numbers strong {margin-left:3px;color:var(--text-primary);font-size:13px}
+.erp-order-stock summary {margin-top:7px;cursor:pointer;color:var(--doc-accent)}
+.erp-order-stock details button {
+  display:flex;align-items:center;gap:8px;width:100%;padding:6px 0;color:inherit;font:inherit;
+  border:0;border-top:1px solid var(--border-subtle);background:none;cursor:pointer
+}
+.erp-order-stock details button strong {margin-right:auto}
+.erp-order-stock details button:hover {color:var(--doc-accent)}
+.erp-movement-links:empty {display:none}
+.erp-order-stock [role=alert],.erp-movement-links [role=alert] {color:var(--danger)}

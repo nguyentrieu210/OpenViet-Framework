@@ -584,7 +584,7 @@ export function ReportBuilderPanel({containerApi}:IDockviewPanelProps) {
           )}
           {result && !loading && (
             <>
-              <ReportResultView result={result} chart={chart} labels={new Map(fields.map(field=>[queryFieldName(field.name),field.label]))} />
+              <ReportResultView result={result} chart={chart} aggregates={query.aggregates} labels={new Map(fields.map(field=>[queryFieldName(field.name),field.label]))} />
               <div className="wb-pagination">
                 <span>Tổng bản ghi: {result.total_records}</span>
                 <label>

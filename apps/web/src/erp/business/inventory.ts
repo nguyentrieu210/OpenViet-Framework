@@ -30,7 +30,7 @@ export function exportStock(rows:Balance[]) {
     {type:'text/csv;charset=utf-8'}),'ton-kho.csv');
 }
 
-async function get(path:string,token:string,signal:AbortSignal) {
+export async function get(path:string,token:string,signal:AbortSignal) {
   const response=await fetch(apiUrl(path),{
     signal:AbortSignal.any([signal,AbortSignal.timeout(20000)]),cache:'no-store',headers:{Authorization:'Bearer '+token},
   });

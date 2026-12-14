@@ -5,7 +5,7 @@ import { useWorkbench } from '../WorkbenchContext';
 import type { TenantUserRecord } from '../types';
 import './lookup.css';
 
-type Option = {value:string; label:string; hint?:string};
+type Option = {value:string; label:string; hint?:string; aliases?:string};
 type Props = {
   value:string; options:Option[]; onChange:(value:string)=>void;
   label?:string; placeholder:string; required?:boolean; disabled?:boolean; readOnly?:boolean;
@@ -27,7 +27,7 @@ export function LookupField({value,options,onChange,label,placeholder,required,d
   const selected=options.find(o=>o.value===value) ?? (remember?.value===value ? remember : undefined);
   const visible=selected?.label || (value.startsWith('identity:')?'Thành viên':value);
   const match=normalizeSearchText(query??'');
-  const rows=remote || onSearch ? options : options.filter(o=>normalizeSearchText(o.label+' '+(o.hint??'')+' '+o.value).includes(match));
+  const rows=remote || onSearch ? options : options.filter(o=>normalizeSearchText(o.label+' '+(o.hint??'')+' '+o.value+' '+(o.aliases??'')).includes(match));
   const active=Math.min(index,rows.length-1);
   function choose(option:Option){
     setRemember(option);
@@ -96,7 +96,7 @@ export function LookupField({value,options,onChange,label,placeholder,required,d
     {!readOnly && (open?<IconSearch/>:<IconDown/>)}
     <div id={listId} ref={popup} popover="manual" role="listbox" className="ovf-lookup-menu"
       onMouseDown={e=>e.preventDefault()}>
-      {loading ? <small>Đang tìm…</small> : !rows.length ? <small>Không tìm thấy kết quả</small> :
+      {loading ? <small>Đang tìm…</small> : !rows.length ? <small>{allowText?'Có thể dùng giá trị vừa nhập':'Không tìm thấy kết quả'}</small> :
         rows.map((row,i)=><div role="option" key={row.value} id={listId+'-'+i} data-active={i===active||undefined}
           aria-selected={row.value===value} onClick={()=>choose(row)}>
           <span>{row.label}</span>{row.hint && <small>{row.hint}</small>}{row.value===value && <IconCheck/>}

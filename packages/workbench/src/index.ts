@@ -33,6 +33,13 @@ export type { BusinessWorkspace, WorkspacePanel } from './WorkspaceDock';
 export { panelKey } from './registries';
 export { csvCell, downloadBlob } from './dataQuery';
 export { useDocumentCreation } from './components/DocTypePanel';
+export { DocumentDialog } from './components/doctype/DocumentOverlays';
+export { principalHasRole } from './roles';
+export { LookupField } from './components/LookupField';
+export { CurrencyField } from './components/ReferenceFields';
+export { currencies, stockUnits } from './referenceData';
+export { MoneyInput } from './components/MoneyInput';
+export { formatMoney } from './money';
 export { canCreate } from './components/doctype/presentation';
 export { showDetail, detailOf } from './components/doctype/recordDetail';
 

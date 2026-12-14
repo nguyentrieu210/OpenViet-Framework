@@ -4,7 +4,8 @@ import { createPortal } from "react-dom";
 import { Alert, Button } from "@arco-design/web-react";
 import {IconClose, IconDownload, IconPrinter} from '@arco-design/web-react/icon';
 import { useWorkbench } from "../WorkbenchContext";
-import { displayValue, responseJson, downloadBlob } from "../dataQuery";
+import { cellLabel } from "./doctype/presentation";
+import { responseJson, downloadBlob } from "../dataQuery";
 import type {
   DocumentRecord,
   FieldMetadata,
@@ -361,7 +362,7 @@ export function DocumentPrintPreview({
             .map((f) => (
               <div className="wb-print-field" key={f.name}>
                 <strong>{f.label}</strong>
-                <span>{displayValue(source.data[f.name])}</span>
+                <span>{cellLabel(doc.app,f,source.data[f.name])}</span>
               </div>
             ))}
           {visible
@@ -398,7 +399,7 @@ export function DocumentPrintPreview({
                           <td>{i + 1}</td>
                           {columns.map((col) => (
                             <td key={col.name}>
-                              {displayValue(row[col.name])}
+                              {cellLabel(child.app,col,row[col.name])}
                             </td>
                           ))}
                         </tr>

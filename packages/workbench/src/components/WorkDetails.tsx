@@ -1,3 +1,4 @@
+import { formatMoney } from '../money';
 import { AccountPhoto } from '../identity/AccountPhoto';
 import { useEffect, useState } from 'react';
 import { Button, Image, Tag } from '@arco-design/web-react';
@@ -94,7 +95,7 @@ export function WorkDetails({ item }: { item: WorkItem }) {
       {workStatus({ ...item, status: doc.status, workflow_state: doc.workflow_state || null })}
     </Tag>{doc.doc_no}</header>
     <h1>{typeof title === 'string' && title.trim() || item.body || type?.label || item.doctype}</h1>
-    {/^-?\d+$/.test(amount) && <strong className="wh-money">{BigInt(amount).toLocaleString('vi-VN')} ₫</strong>}
+    {/^-?\d+$/.test(amount) && <strong className="wh-money">{formatMoney(amount,'VND')} ₫</strong>}
     <Evidence files={files} token={authToken} />
     <dl>
       <div><dt>Người gửi</dt><dd><span className="wb-avatar" aria-hidden="true">{item.created_by === principal?.user_id

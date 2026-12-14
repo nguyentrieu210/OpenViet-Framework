@@ -691,7 +691,7 @@ export function WorkbenchApp({
       const doc = metadata.getDocType(app, name);
       const dock = dockRef.current;
       if (!doc || !dock) return;
-      if (mode === "business" && isManaged && !definition) {
+      if (definition?.splitDocuments || (mode === "business" && isManaged && !definition)) {
         openDocType(doc);
         const list = dock.getPanel(panelIdForDocType(app,name));
         if (list && showDetail(dock,list.api,doc,{id:recordId})) return;

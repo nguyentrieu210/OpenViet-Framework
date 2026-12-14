@@ -1,5 +1,6 @@
 import type {DocTypePermissionRule, FieldMetadata, FieldType, PrincipalInfo, RegisteredDocType} from '../../types';
 import {principalHasRole} from '../../roles';
+import {moneyCurrency,formatMoney} from '../../money';
 import {displayValue} from '../../dataQuery';
 
 // Metadata selects a known renderer. Data and option values never become executable UI.
@@ -38,6 +39,8 @@ export function optionLabel(app:string,option:string){
 }
 export function cellLabel(app:string,field:FieldMetadata,value:unknown){
   if(value===null||value===undefined||value==='')return '—';
+  const currency=moneyCurrency(field);
+  if(currency)return formatMoney(String(value),currency);
   if(field.field_type==='boolean'&&typeof value==='boolean')return value?'Có':'Không';
   if(typeof value==='string'){
     if(field.field_type==='select')return optionLabel(app,value);

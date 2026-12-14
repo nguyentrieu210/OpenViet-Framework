@@ -1,5 +1,6 @@
 import { IconBook, IconStorage, IconUserAdd, IconDownload, IconUpload, IconTool, IconDesktop } from '@arco-design/web-react/icon';
 import type { BusinessApp } from './definition';
+import { OrderActions, MovementActions } from './OrderActions';
 import { StockBalances } from './StockBalances';
 
 export const operations: BusinessApp[] = [
@@ -9,7 +10,7 @@ export const operations: BusinessApp[] = [
     documents: [{ app: 'payroll', name: 'PaySlip' }],
   },
   {
-    id: 'inventory', title: 'Kho', icon: IconStorage, splitDocuments: true,
+    id: 'inventory', title: 'Kho', icon: IconStorage, splitDocuments: true, recordActions: MovementActions,
     panels: [{ id: 'stock-balances', title: 'Tồn kho', component: StockBalances }],
     summary: 'Quản lý kho, hàng hóa, nhập và xuất vật tư.', keywords: ['inventory', 'Kho hàng', 'Hàng hóa và vật tư', 'Phiếu nhập xuất'],
     documents: [{ app: 'inventory', name: 'Warehouse' }, { app: 'inventory', name: 'Item' }, { app: 'inventory', name: 'StockMovement' }],
@@ -20,12 +21,12 @@ export const operations: BusinessApp[] = [
     documents: [{ app: 'crm', name: 'Customer' }, { app: 'crm', name: 'Opportunity' }, { app: 'crm', name: 'ContactLog' }],
   },
   {
-    id: 'purchasing', title: 'Mua hàng', icon: IconDownload,
+    id: 'purchasing', title: 'Mua hàng', icon: IconDownload, splitDocuments: true, recordActions: OrderActions,
     summary: 'Quản lý nhà cung cấp, đơn mua và hạn giao hàng.', keywords: ['purchasing', 'Nhà cung cấp', 'Đơn mua hàng'],
     documents: [{ app: 'purchasing', name: 'Supplier' }, { app: 'purchasing', name: 'PurchaseOrder' }],
   },
   {
-    id: 'sales', title: 'Bán hàng', icon: IconUpload,
+    id: 'sales', title: 'Bán hàng', icon: IconUpload, splitDocuments: true, recordActions: OrderActions,
     summary: 'Lập báo giá và đơn bán theo khách hàng, hàng hóa và kho.', keywords: ['sales', 'Báo giá', 'Đơn bán hàng'],
     documents: [{ app: 'sales', name: 'Quotation' }, { app: 'sales', name: 'SalesOrder' }],
   },
