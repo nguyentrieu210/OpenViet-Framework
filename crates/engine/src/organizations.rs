@@ -29,6 +29,8 @@ pub struct OrganizationSummary {
     pub tenant_id: Uuid,
     pub name: String,
     pub user_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub status: String,
     pub roles: Vec<String>,
     pub user_type: String,

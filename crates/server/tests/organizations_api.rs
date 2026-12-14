@@ -109,6 +109,9 @@ async fn identity_only_can_setup_but_cannot_select_an_existing_tenant_or_client_
     let (status, session) =
         request(&app, "POST", "/api/organizations", identity, create.clone()).await;
     assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(session["organization"]["display_name"], "Owner");
+    let (_, profile) = request(&app, "GET", "/api/identity", identity, Value::Null).await;
+    assert_eq!(profile["organizations"][0]["display_name"], "Owner");
     let token = session["token"].as_str().unwrap();
     let tenant = session["organization"]["tenant_id"].as_str().unwrap();
     let (_, again) = request(&app, "POST", "/api/organizations", identity, create).await;

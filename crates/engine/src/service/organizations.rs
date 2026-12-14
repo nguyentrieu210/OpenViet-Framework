@@ -44,27 +44,35 @@ impl DocumentService {
         {
             return self.resolve_organization_member(&member).await;
         }
-        self.resolve_bound_principal(legacy.clone(), Some(identity.identity_key())).await
+        self.resolve_bound_principal(legacy.clone(), Some(identity.identity_key()))
+            .await
     }
     async fn resolve_organization_member(
         &self,
         member: &OrganizationMembership,
     ) -> Result<Principal> {
-        if member.status != "active"
-            || self
-                .store
-                .read_tenant_user(member.tenant_id, &member.user_id)
-                .await?
-                .is_none()
-        {
+        Ok(self.resolve_member_profile(member).await?.0)
+    }
+    async fn resolve_member_profile(
+        &self,
+        member: &OrganizationMembership,
+    ) -> Result<(Principal, String)> {
+        if member.status != "active" {
             return Err(EngineError::Denied);
         }
-        self.resolve_principal(Principal::from_verified(
-            member.tenant_id,
-            member.user_id.clone(),
-            [Role::Viewer],
-        )?)
-        .await
+        let user = self
+            .store
+            .read_tenant_user(member.tenant_id, &member.user_id)
+            .await?
+            .ok_or(EngineError::Denied)?;
+        let actor = self
+            .resolve_principal(Principal::from_verified(
+                member.tenant_id,
+                member.user_id.clone(),
+                [Role::Viewer],
+            )?)
+            .await?;
+        Ok((actor, user.display_name))
     }
     pub async fn enroll_legacy_identity(&self, identity: &VerifiedIdentity) -> Result<()> {
         if identity.legacy_principal().is_some() {
@@ -90,15 +98,16 @@ impl DocumentService {
                     .map(str::to_string)
             })
             .unwrap_or_else(|| format!("Tổ chức {}", &member.tenant_id.to_string()[..8]));
-        let actor = match self.resolve_organization_member(member).await {
-            Ok(actor) => Some(actor),
-            Err(EngineError::Denied | EngineError::IdentityAccessPending) => None,
+        let (actor, display_name) = match self.resolve_member_profile(member).await {
+            Ok((actor, name)) => (Some(actor), Some(name)),
+            Err(EngineError::Denied | EngineError::IdentityAccessPending) => (None, None),
             Err(error) => return Err(error),
         };
         Ok(OrganizationSummary {
             tenant_id: member.tenant_id,
             name,
             user_id: member.user_id.clone(),
+            display_name,
             status: if actor.is_some() {
                 "active".into()
             } else {
