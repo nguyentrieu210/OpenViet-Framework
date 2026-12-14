@@ -13,7 +13,7 @@ import { principalHasRole } from '../roles';
 import { OverviewPanel } from './OverviewPanel';
 import { WorkDetails } from './WorkDetails';
 
-import { request, workStatus, type WorkItem } from '../workItems';
+import { request, workParticipant, workStatus, type WorkItem } from '../workItems';
 const pages = { home: 'Trang chủ', work: 'Việc của tôi' };
 export type HomePage = keyof typeof pages;
 const layouts = { ...pages, multi: 'Đa nhiệm' };
@@ -27,7 +27,7 @@ function split(dock: DockviewApi) {
 }
 
 function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, reset: number, storefront: boolean, changePage?: (store: boolean) => void) {
-  const { authToken, lastRealtimeEvent, metadata, commands, activePanelId, openDocument, workspaceApp, workspace } = useWorkbench();
+  const { authToken, lastRealtimeEvent, metadata, commands, activePanelId, openDocument, workspaceApp, workspace, principal, displayName } = useWorkbench();
   // The outer Framework controls stay mounted even when an app owns the dock.
   const framework = enabled || (!!workspaceApp && !!changePage);
   const [layout, setLayout] = useState<Layout>('work');
@@ -207,7 +207,10 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
   const appName = (item: WorkItem) => metadata.getApps().find(app => app.id === item.app)?.label || item.app;
   const rows = items.filter(item => (sent || item.status === (tab === 0 ? 'draft' : 'submitted'))
     && (!filter || filter === item.app)
-    && normalizeSearchText([item.body, metadata.getDocType(item.app, item.doctype)?.label, item.doc_no, item.created_by, appName(item)].join(' ')).includes(normalizeSearchText(query))).sort((a, b) => rank(a) - rank(b));
+    && normalizeSearchText([item.body, metadata.getDocType(item.app, item.doctype)?.label, item.doc_no,
+      workParticipant(item.created_by, item.sender_name, principal?.user_id, displayName),
+      sent ? workParticipant(item.assignee_user_id, item.assignee_name, principal?.user_id, displayName) : '',
+      appName(item)].join(' ')).includes(normalizeSearchText(query))).sort((a, b) => rank(a) - rank(b));
   function backToList() {
     dock?.getPanel('overview')?.api.setActive();
     if (dock && !split(dock)) dock.getPanel('work-detail')?.api.close();

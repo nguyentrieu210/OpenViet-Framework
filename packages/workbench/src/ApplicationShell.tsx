@@ -685,7 +685,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
       <AssistantSession key={principalKey}>
         <div className="ovf-entry-workbench-host" hidden={!showWorkbench} inert={!showWorkbench || keepHome}>
           <WorkbenchApp {...props} brandName={brandName}
-            organizationName={organization?.name} displayName={profile?.account_name?.display_name || (organization ? profile?.display_name || undefined : undefined)}
+            organizationName={organization?.name} displayName={profile?.display_name || undefined}
             managedSession={{ token: identity.token, principal: identity.principal, config: identity.config, health: identity.health }}
             active={showWorkbench} entryMode={!showWorkbench ? undefined : pathname === '/studio' || pathname === '/admin' ? 'studio' : 'business'}
             initialAppId={workspace || undefined} onWorkspace={switchWorkspace} showAssistant={showWorkbench && assistantTarget === workspace}

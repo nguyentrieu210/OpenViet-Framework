@@ -81,7 +81,7 @@ async function fixture(page, options = {}) {
     }
     if (path === '/api/identity') {
       if (options.revokedSession && (token !== source || options.invalidSource)) return reply({ error: 'unauthorized' }, 401);
-      return reply({ account_name:state.account_name, avatar:state.avatar, issuer: 'https://identity.test', subject: 'organization-browser-user', email: 'member@example.test', email_verified: true, display_name: 'Người dùng thử', expires_at: EXPIRY(), organizations: state.organizations });
+      return reply({ account_name:state.account_name, avatar:state.avatar, issuer: 'https://identity.test', subject: 'organization-browser-user', email: 'member@example.test', email_verified: true, display_name: state.initialName || 'Người dùng thử', expires_at: EXPIRY(), organizations: state.organizations });
     }
     if (path === '/api/organizations' && method === 'POST') {
       const body = request.postDataJSON(); state.creates.push(body);
@@ -199,6 +199,7 @@ test('pending identity creates its own organization with retry-stable idempotenc
 
 test('account menu switches only an available organization and account shows the new tenant', async ({ page }) => {
   const state = await fixture(page);
+  state.initialName = 'Trần Mai';
   state.organizations[0].display_name = 'Trần Mai';
   state.organizations[1].display_name = 'Mai Anh';
   await page.goto('/apps');
@@ -212,7 +213,7 @@ test('account menu switches only an available organization and account shows the
   await selector.selectOption(TENANT_B);
   await page.getByRole('button', { name: 'Chuyển tổ chức', exact: true }).click();
   await expect(page.locator('.wh-org')).toHaveText('Tổ chức Beta');
-  await expect(page.locator('.session-pill')).toContainText('Mai Anh');
+  await expect(page.locator('.session-pill')).toContainText('Trần Mai');
   const switchRequest = state.requests.find(value => value.path === '/api/organizations/' + TENANT_B + '/session');
   expect(switchRequest.authorization).toBe('Bearer ' + state.source);
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -221,7 +222,7 @@ test('account menu switches only an available organization and account shows the
   await page.getByRole('button',{name:'Hồ sơ',exact:true}).click();
   await expect(page.getByRole('heading', { name: 'Tài khoản của tôi', exact: true })).toBeVisible();
   await expect(page.locator('.ovf-entry-account-details').first()).toContainText(TENANT_B);
-  await expect(page.locator('.org-profile strong')).toHaveText('Mai Anh');
+  await expect(page.locator('.org-profile strong')).toHaveText('Trần Mai');
   await expect(page.getByRole('heading', { name: 'Danh tính xác thực', exact: true })).toBeVisible();
 });
 
@@ -320,6 +321,7 @@ test('account name follows profile edits through reload, Demo and other organiza
   const state = await fixture(page);
   const member = state.organizations[0];
   member.display_name = 'Mai Trần';
+  state.initialName = member.display_name;
   state.organizations[1].display_name = 'Other name';
   await page.setViewportSize({width:1440,height:900});
   await page.goto('/');
@@ -843,7 +845,7 @@ test('one account photo follows the user across home, Demo, refresh and organiza
   expect(state.avatar.jpeg).toBeNull();
   await page.setViewportSize({width:360,height:740});
   expect(await dialog.locator('.account-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await page.route('**/api/identity/avatar?revision=*', route => route.fulfill({status:502,body:'upstream unavailable'}), {times:1});
+  await page.route('**/api/identity/avatar?revision=*', route => route.fulfill({status:502,body:'upstream unavailable'}), {times:2});
   await dialog.getByRole('button',{name:'Lưu ảnh'}).click();
   await expect(dialog.getByRole('alert')).toContainText('HTTP 502');
   await expect(dialog.locator('canvas')).toBeVisible();
@@ -872,4 +874,103 @@ test('one account photo follows the user across home, Demo, refresh and organiza
   await page.keyboard.press('Escape');
   await expect(pill.locator('img')).toHaveCount(0);
   expect(state.avatar).toEqual({revision:2,jpeg:null});
+});
+
+const profileButton = (page, name) => page.getByRole('button', {name,exact:true});
+async function startPhoto(page) {
+  await page.goto('/account');
+  await profileButton(page,'Đổi ảnh đại diện').click();
+  const jpeg = await page.evaluate(() => document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]);
+  await page.getByLabel('Tệp ảnh đại diện').setInputFiles({name:'sample.jpg',mimeType:'image/jpeg',buffer:Buffer.from(jpeg,'base64')});
+  await expect(page.locator('.photo-editor canvas')).toBeVisible();
+}
+
+test('a late photo response preserves the new name draft', async ({page}) => {
+  await fixture(page);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/identity/avatar?revision=*', async route => {
+    await gate;
+    await route.fulfill({json:{revision:1, jpeg:route.request().postDataBuffer().toString('base64')}});
+  });
+  await startPhoto(page);
+  const event = page.waitForRequest('**/api/identity/avatar?revision=*');
+  await profileButton(page,'Lưu ảnh').click();
+  await event;
+  await profileButton(page,'Sửa tên hiển thị').click();
+  await page.locator('#account-display-name').fill('Tên đang viết');
+  release();
+  await expect(page.locator('.org-avatar img')).toBeVisible();
+  await expect(page.locator('#account-display-name')).toHaveValue('Tên đang viết');
+});
+
+test('a lost photo confirmation retries the same bytes and revision exactly once', async ({page}) => {
+  const state = await fixture(page);
+  const attempts = [];
+  await page.route('**/api/identity/avatar?revision=*', async route => {
+    const data = route.request().postDataBuffer().toString('base64');
+    attempts.push([route.request().url(), data]);
+    if (attempts.length === 1) {
+      state.avatar = {revision:1, jpeg:data};
+      return route.abort('failed');
+    }
+    return route.fulfill({json:state.avatar});
+  });
+  await startPhoto(page);
+  await profileButton(page,'Lưu ảnh').click();
+  await expect(page.locator('.org-avatar img')).toBeVisible();
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  await expect(page.locator('.photo-editor')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('work sender and recipient use readable names without exposing identity keys', async ({page}) => {
+  const state = await fixture(page);
+  state.account_name = {display_name:'Đỗ An',revision:1};
+  const doc = {app:'demo',name:'Claim',label:'Phiếu',fields:[],version:1};
+  const row = {id:'a1',document_id:TENANT_C,app:'demo',doctype:'Claim',body:'Việc',doc_no:'KS-1',
+    status:'draft',created_at:new Date().toISOString(),created_by:state.organizations[0].user_id,assignee_user_id:state.organizations[0].user_id};
+  const reply = json => route => route.fulfill({json});
+  await page.route('**/api/apps',reply([{id:'demo',label:'Demo',version:1,dependencies:[],doctypes:[doc]}]));
+  await page.route('**/api/doctypes',reply([doc]));
+  await page.route('**/api/events',route=>route.fulfill({status:204}));
+  await page.route('**/api/work-queue?sent=false',reply([row]));
+  await page.route('**/api/work-queue?sent=true',reply([{...row,id:'a2',assignee_user_id:'identity:other',assignee_name:'Đinh Bình'}]));
+  await page.route('**/api/docs/demo/Claim/'+TENANT_C,reply({...row,id:TENANT_C,version:1,data:{title:'Tên mẫu'}}));
+  await page.goto('/');
+  await expect(page.locator('.session-pill')).toContainText('Đỗ An');
+  await profileButton(page,'Mở Việc của tôi').click();
+  await expect(page.locator('.wh-detail')).toContainText('Đỗ An');
+  await page.getByRole('button',{name:/Đã gửi/}).first().click();
+  await expect(page.locator('.wh-detail')).toContainText('Đinh Bình');
+  await expect(page.locator('.wh-detail')).not.toContainText('identity:');
+});
+
+test('name before first explicit save is stable across organizations', async ({page}) => {
+  const state = await fixture(page);
+  state.organizations[0].display_name='An';
+  state.organizations[1].display_name='Mai';
+  await page.goto('/');
+  await expect(page.locator('.session-pill')).toContainText('Người dùng thử');
+  await profileButton(page,'Chọn tổ chức').click();
+  await page.getByLabel('Không gian tổ chức',{exact:true}).selectOption(TENANT_B);
+  await profileButton(page,'Chuyển tổ chức').click();
+  await expect(page.locator('.wh-org')).toHaveText('Tổ chức Beta');
+  await expect(page.locator('.session-pill')).toContainText('Người dùng thử');
+});
+
+test('profile accepts 200 Unicode code points and rejects 201 without silent truncation', async ({page}) => {
+  const state = await fixture(page);
+  await page.goto('/account');
+  await profileButton(page,'Sửa tên hiển thị').click();
+  const input = page.locator('#account-display-name');
+  const value = 'ễ'.repeat(199) + '𠮷';
+  await input.fill(value+'A');
+  await expect(profileButton(page,'Lưu tên')).toBeDisabled();
+  await expect(page.getByRole('alert')).toContainText('200');
+  await input.fill(value);
+  await profileButton(page,'Lưu tên').click();
+  await expect(page.locator('.org-profile strong')).toHaveText(value);
+  expect(state.account_name.display_name).toBe(value);
 });

@@ -2,7 +2,7 @@ import { AccountPhoto } from './identity/AccountPhoto';
 import React, { useEffect, useState } from 'react';
 import { IconPlus, IconRefresh } from '@arco-design/web-react/icon';
 import { useIdentity } from './identity/IdentityContext';
-import { organizationRequest, type OrganizationInvitation } from './identity/organizations';
+import { DISPLAY_NAME_LIMIT, validNameLength, organizationRequest, type OrganizationInvitation } from './identity/organizations';
 import { OrganizationDialog, useOrganizations } from './OrganizationExperience';
 import { BASE_ROLES, type RoleDefinition } from './roles';
 import type { TenantUserRecord } from './types';
@@ -47,8 +47,8 @@ export function OrganizationDirectory({view, organization, onRename}: {view:Dire
   const labels = (roles: string[]) => roles.map(key => data?.roles.find(r => r.name === key)?.label ?? key).join(', ');
   const matches = (...fields: (string | null | undefined)[]) =>
     normalizeSearchText(fields.join(' ')).includes(normalizeSearchText(filter.trim()));
-  const members = data?.members.map(m => m.user_id === principal?.user_id && profile?.account_name
-    ? {...m, display_name:profile.account_name.display_name} : m)
+  const members = data?.members.map(m => m.user_id === principal?.user_id && profile?.display_name
+    ? {...m, display_name:profile.display_name} : m)
     .filter(m => matches(m.display_name, m.email, m.user_id, labels(m.roles)));
   const invites = data?.invites.filter(i => matches(recipient(i), labels(i.roles), status(i)));
   const roles = data?.roles.filter(r => matches(r.name, r.label, labels(r.capability_roles)));
@@ -152,6 +152,7 @@ function DirectoryAction({action, roles, members, invites, close}: {
       } else if (action.kind === 'edit') {
         const m = action.member;
         if (!value('display')) throw new Error('Nhập tên hiển thị của thành viên.');
+        if (!validNameLength(value('display'))) throw new Error(`Tên hiển thị tối đa ${DISPLAY_NAME_LIMIT} ký tự.`);
         await organizationRequest(token, '/api/organization/members', {method:'PUT', body:JSON.stringify({
           user_id:m.user_id, display_name:value('display'), email:m.email || null, roles:assigned, user_type:kind,
           status:value('status'),
@@ -204,7 +205,7 @@ function DirectoryAction({action, roles, members, invites, close}: {
           type={mode === 'email' ? 'email' : 'text'} maxLength={mode === 'email' ? 320 : 200}/></label>
         <label>Hiệu lực (giờ)<input type="number" name="hours" min={1} max={168} required defaultValue={72}/></label>
       </>}
-      {member && <label>Tên hiển thị<input name="display" defaultValue={member.display_name} required maxLength={200}/></label>}
+      {member && <label>Tên hiển thị<input name="display" defaultValue={member.display_name} required /></label>}
       {(action.kind === 'invite' || member) && <>
         <label>Loại thành viên<select value={kind} onChange={e => {
           const next = e.target.value === 'website' ? 'website' : 'system';

@@ -1,4 +1,5 @@
 import { useRoleCatalog } from "../roles";
+import { DISPLAY_NAME_LIMIT, validNameLength } from "../identity/organizations";
 import { BackupArchivesPanel } from "./BackupArchivesPanel";
 import { responseJson } from "../dataQuery";
 import { RolesPanel, SchedulesPanel } from "./PlatformAutomationPanels";
@@ -97,6 +98,7 @@ export function PlatformAdminPanel(_props: IDockviewPanelProps) {
     setError("");
     setNotice("");
     try {
+      if (!validNameLength(displayName)) throw new Error(`Tên hiển thị tối đa ${DISPLAY_NAME_LIMIT} ký tự.`);
       const res = await fetch("/api/admin/users", {
         method: "PUT",
         headers: {

@@ -1,5 +1,10 @@
 import type { PrincipalInfo } from '../types';
 
+export const DISPLAY_NAME_LIMIT = 200;
+export function validNameLength(name: string) {
+  return Array.from(name.trim()).length <= DISPLAY_NAME_LIMIT;
+}
+
 export interface OrganizationSummary {
   tenant_id: string;
   name: string;
@@ -42,6 +47,32 @@ export interface OrganizationInvitation {
   created_at: string;
 }
 
+export class ProfileConflict extends Error {}
+class UnconfirmedProfileWrite extends Error {}
+
+// Only these revision-checked writes are safe to replay. Keep the identical
+// serialized body (including JPEG bytes) so a committed retry is a no-op.
+export async function saveProfile<T extends AccountName | AccountAvatar>(
+  token: string, path: '/api/identity/name' | '/api/identity/avatar' | `/api/identity/avatar?revision=${number}`,
+  init: RequestInit & {body: string | Blob; method:'POST' | 'PUT'},
+): Promise<T> {
+  const send = () => organizationRequest<T>(token, path, {...init, signal: AbortSignal.timeout(20000)});
+  try {
+    return await send();
+  } catch (reason) {
+    if (!(reason instanceof TypeError || reason instanceof UnconfirmedProfileWrite ||
+      (reason instanceof DOMException && reason.name === 'TimeoutError'))) throw reason;
+  }
+  try {
+    return await send();
+  } catch (reason) {
+    if (reason instanceof DOMException && reason.name === 'TimeoutError') {
+      throw new Error('Máy chủ chưa xác nhận thay đổi. Hãy thử lưu lại.');
+    }
+    throw reason;
+  }
+}
+
 export async function organizationRequest<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -49,12 +80,12 @@ export async function organizationRequest<T>(token: string, path: string, init: 
     cache: 'no-store',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, ...init.headers },
   });
-  if (response.status === 204) return undefined as T;
+  if (response.status === 204 && !path.startsWith('/api/identity/')) return undefined as T;
   const body = await response.json().catch(() => null) as { message?: string } | null;
   if (path.startsWith('/api/identity/')) {
     const photo = path.startsWith('/api/identity/avatar');
     if (response.status === 401) throw new Error('Phiên đã hết hạn. Hãy đăng nhập lại.');
-    if (response.status === 409) throw new Error('Hồ sơ đã thay đổi. Hãy kiểm tra lại trước khi lưu.');
+    if (response.status === 409) throw new ProfileConflict('Hồ sơ đã thay đổi. Hãy kiểm tra lại trước khi lưu.');
     if (response.status === 413) throw new Error('Ảnh quá lớn để lưu. Hãy chọn ảnh khác. (413)');
     if (response.status === 429) throw new Error('Đã lưu quá nhiều lần. Vui lòng thử lại sau một phút. (429)');
     const valid = body && typeof body === 'object' && 'revision' in body && Number.isSafeInteger(body.revision)
@@ -62,7 +93,9 @@ export async function organizationRequest<T>(token: string, path: string, init: 
         : 'display_name' in body && typeof body.display_name === 'string');
     if (!response.ok || !valid) {
       if (response.status === 400 && body?.message) throw new Error(body.message);
-      throw new Error(`Chưa lưu được ${photo ? 'ảnh đại diện' : 'tên hiển thị'} (HTTP ${response.status}). Hãy thử lại.`);
+      const message = `Chưa xác nhận được thay đổi ${photo ? 'ảnh đại diện' : 'tên hiển thị'} (HTTP ${response.status}). Hãy thử lại.`;
+      if (response.ok || response.status >= 500) throw new UnconfirmedProfileWrite(message);
+      throw new Error(message);
     }
   }
   if (!response.ok) {

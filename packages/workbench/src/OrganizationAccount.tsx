@@ -6,7 +6,7 @@ import { principalHasRole } from './roles';
 import { OrganizationDialog, OrganizationSwitcher, ProfileLine, useOrganizations } from './OrganizationExperience';
 import { OrganizationDirectory, roleLabels, type DirectoryView } from './OrganizationDirectory';
 import { PhotoEditor } from './identity/PhotoEditor';
-import { organizationRequest, type AccountName, type IdentityProfile } from './identity/organizations';
+import { DISPLAY_NAME_LIMIT, validNameLength, ProfileConflict, saveProfile, type AccountName, type IdentityProfile } from './identity/organizations';
 import './account.css';
 
 type View = 'profile' | 'organizations' | DirectoryView;
@@ -23,14 +23,15 @@ function NameEditor({profile, close}: {profile:IdentityProfile; close:(saved?:bo
   const [busy, setBusy] = useState(false);
   const stale = revision !== (profile.account_name?.revision ?? 0);
   const name = draft.normalize('NFC').trim().replace(/\s+/g, ' ');
-  const disabled = busy || stale || !name || name === profile.account_name?.display_name;
+  const tooLong = !validNameLength(name);
+  const disabled = busy || stale || tooLong || !name || name === profile.account_name?.display_name;
   async function submit(event:React.FormEvent) {
     event.preventDefault();
     if (disabled) return;
     setBusy(true);
     setError('');
     try {
-      const saved = await organizationRequest<AccountName>(identityToken, '/api/identity/name', {
+      const saved = await saveProfile<AccountName>(identityToken, '/api/identity/name', {
         method:'POST', body:JSON.stringify({display_name:name, revision}),
       });
       applyName(saved);
@@ -38,25 +39,29 @@ function NameEditor({profile, close}: {profile:IdentityProfile; close:(saved?:bo
     } catch (e) {
       setError(e instanceof TypeError ? 'Không kết nối được với máy chủ. Hãy kiểm tra mạng và thử lại.'
         : e instanceof Error ? e.message : 'Chưa lưu được tên. Hãy thử lại.');
-      reload();
+      if (e instanceof ProfileConflict) reload();
     } finally { setBusy(false); }
   }
   return <form className="name-editor" onSubmit={submit}>
     <label htmlFor="account-display-name">Tên hiển thị</label>
     <div>
-      <input id="account-display-name" autoFocus autoComplete="name" maxLength={100} required
+      <input id="account-display-name" autoFocus autoComplete="name" aria-invalid={tooLong} required
         value={draft} disabled={busy} onChange={e => setDraft(e.target.value)}
         aria-describedby="name-scope" />
       <button type="button" disabled={busy} onClick={() => close()}>Hủy</button>
       <button type="submit" className="ovf-entry-button" disabled={disabled}>{busy ? 'Đang lưu…' : 'Lưu tên'}</button>
     </div>
     <p id="name-scope">Tên này hiển thị trong mọi ứng dụng và tổ chức của bạn.</p>
+    {tooLong && <p role="alert">Tên hiển thị tối đa {DISPLAY_NAME_LIMIT} ký tự.</p>}
     {(error || stale) && <p role="alert">{stale ? 'Tên đã thay đổi ở nơi khác. Hãy đóng và mở lại trình sửa tên.' : error}</p>}
   </form>;
 }
 
 export function OrganizationAccount({children, initialView}: { children: React.ReactNode; initialView?: 'profile' | 'organizations' }) {
-  const [editor, setEditor] = useState<'photo' | 'name' | 'saved'>();
+  const [editor, setEditor] = useState<{kind:'photo' | 'name' | 'saved'}>();
+  // Only the editor which started a write may dismiss itself on completion.
+  const finish = (saved = false) => setEditor(current =>
+    current !== editor ? current : saved ? {kind:'saved'} : undefined);
   const identity = useIdentity();
   const { profile, loading, error, reload } = useOrganizations();
   const [selected, select] = useState<View>(() => initialView ??
@@ -96,11 +101,11 @@ export function OrganizationAccount({children, initialView}: { children: React.R
       {error && <p role="alert">{error} <button type="button" onClick={reload}>Thử lại</button></p>}
       {view === 'profile' ? <>
         {profile && <ProfileLine profile={profile}
-          onEdit={() => setEditor(editor === 'photo' ? undefined : 'photo')}
-          onRename={() => setEditor(editor === 'name' ? undefined : 'name')} />}
-        {profile && editor === 'photo' && <PhotoEditor key={profile.subject} avatar={profile.avatar ?? {revision:0, jpeg:null}} close={() => setEditor(undefined)} />}
-        {profile && editor === 'name' && <NameEditor key={profile.subject} profile={profile} close={saved => setEditor(saved ? 'saved' : undefined)} />}
-        {editor === 'saved' && <p role="status">Đã lưu tên hiển thị.</p>}
+          onEdit={() => setEditor(editor?.kind === 'photo' ? undefined : {kind:'photo'})}
+          onRename={() => setEditor(editor?.kind === 'name' ? undefined : {kind:'name'})} />}
+        {profile && editor?.kind === 'photo' && <PhotoEditor key={profile.subject} avatar={profile.avatar ?? {revision:0, jpeg:null}} close={() => finish()} />}
+        {profile && editor?.kind === 'name' && <NameEditor key={profile.subject} profile={profile} close={finish} />}
+        {editor?.kind === 'saved' && <p role="status">Đã lưu tên hiển thị.</p>}
         {principal ? <dl className="account-facts">
           <div><dt><IconHome aria-hidden="true" />Tổ chức hiện tại</dt><dd>{current?.name || 'Chưa có tên'}</dd></div>
           <div><dt><IconSafe aria-hidden="true" />Vai trò</dt><dd>{describeRoles(principal.roles)}</dd></div>
@@ -142,7 +147,7 @@ export function OrganizationAccount({children, initialView}: { children: React.R
             <button className="ovf-entry-button" onClick={() => openStoreTool('/setup')}><IconPlus />Tạo tổ chức mới</button></div>}
         <button className="org-action" onClick={() => openStoreTool('/invite')}><IconUserGroup /> Nhập mã lời mời</button>
       </> : admin && <OrganizationDirectory key={view} view={view} organization={current?.name || principal?.tenant_id || ''}
-        onRename={() => {select('profile'); setEditor('name');}} />}
+        onRename={() => {select('profile'); setEditor({kind:'name'});}} />}
     </div>
   </OrganizationDialog>;
 }

@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { IconCamera, IconEdit, IconHome, IconPlus, IconRefresh, IconUserGroup, IconSafe, IconArrowRight, IconCheckCircleFill } from '@arco-design/web-react/icon';
 import { useIdentity } from './identity/IdentityContext';
 import { afterOrganization, navigate, openStoreTool, safeReturnTo } from './identity/navigation';
-import { clearInvitation, organizationRequest, parseInvitation, rememberInvitation, type IdentityProfile, type OrganizationSessionResult } from './identity/organizations';
+import { clearInvitation, DISPLAY_NAME_LIMIT, validNameLength, organizationRequest, parseInvitation, rememberInvitation, type IdentityProfile, type OrganizationSessionResult } from './identity/organizations';
 import { StoreDialog, useAppearance } from './components/Appearance';
 import { BrandName, ProductMark } from './components/ProductMark';
 import './organizations.css';
@@ -104,12 +104,9 @@ export function useAccountProfile(enabled: boolean) {
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [token, identity.principal?.tenant_id, revision]);
-  const principal = identity.principal;
-  const current = principal && profile?.organizations.find(org => org.status === 'active' &&
-    org.tenant_id === principal.tenant_id && org.user_id === principal.user_id);
-  const memberName = profile?.account_name?.display_name || current?.display_name?.trim();
+  const accountName = profile?.account_name?.display_name || profile?.display_name?.trim();
   return {
-    profile: profile && memberName ? { ...profile, display_name: memberName } : profile,
+    profile: profile && accountName ? { ...profile, display_name: accountName } : profile,
     loading, error, reload,
     applyAvatar: (avatar: NonNullable<IdentityProfile['avatar']>) => updateProfile({avatar}),
     applyName: (name: NonNullable<IdentityProfile['account_name']>) => updateProfile({account_name:name}),
@@ -165,7 +162,7 @@ export function OrganizationSetup() {
   const request = useRef({ key: '', name: '', displayName: '' });
   const create = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || !validNameLength(displayName)) return;
     setBusy(true); setFailure('');
     if (!request.current.key || request.current.name !== name.trim() || request.current.displayName !== displayName.trim()) {
       request.current = { key: window.crypto.randomUUID(), name: name.trim(), displayName: displayName.trim() };
@@ -196,8 +193,9 @@ export function OrganizationSetup() {
       <label htmlFor="org-name">Tên tổ chức</label>
       <input id="org-name" value={name} onChange={event => setName(event.target.value)} placeholder="Công ty, nhóm hoặc đơn vị của bạn" maxLength={200} required disabled={busy} />
       <label htmlFor="org-owner-name">Tên hiển thị của bạn</label>
-      <input id="org-owner-name" autoComplete="name" value={displayName} onChange={event => setDisplayName(event.target.value)} maxLength={200} required disabled={busy} readOnly={!!profile?.account_name} />
-      <button className="ovf-entry-button" type="submit" disabled={busy || !name.trim() || !displayName.trim()}>{busy ? 'Đang khởi tạo…' : 'Tạo tổ chức và bắt đầu'}<IconArrowRight /></button>
+      <input id="org-owner-name" autoComplete="name" value={displayName} onChange={event => setDisplayName(event.target.value)} required disabled={busy} readOnly={!!profile?.account_name} />
+      {!validNameLength(displayName) && <p role="alert">Tên hiển thị tối đa {DISPLAY_NAME_LIMIT} ký tự.</p>}
+      <button className="ovf-entry-button" type="submit" disabled={busy || !name.trim() || !displayName.trim() || !validNameLength(displayName)}>{busy ? 'Đang khởi tạo…' : 'Tạo tổ chức và bắt đầu'}<IconArrowRight /></button>
     </form>
     <p className="org-note"><IconSafe />Bạn sẽ là quản trị viên đầu tiên của tổ chức mới.</p>
     <div className="org-footer">

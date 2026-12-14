@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { IconUpload } from '@arco-design/web-react/icon';
 import { useIdentity } from './IdentityContext';
-import { organizationRequest, type AccountAvatar } from './organizations';
+import { ProfileConflict, saveProfile, type AccountAvatar } from './organizations';
 import { useOrganizations } from '../OrganizationExperience';
 
 const side = 256;
@@ -79,9 +79,9 @@ export function PhotoEditor({ avatar, close }: {avatar: AccountAvatar; close: ()
     try {
       const endpoint = '/api/identity/avatar';
       const updated = remove
-        ? await organizationRequest<AccountAvatar>(identityToken, endpoint,
+        ? await saveProfile<AccountAvatar>(identityToken, endpoint,
             {method:'PUT', body:JSON.stringify({action:'remove', revision})})
-        : await organizationRequest<AccountAvatar>(identityToken, endpoint + '?revision=' + revision,
+        : await saveProfile<AccountAvatar>(identityToken, `${endpoint}?revision=${revision}`,
             {method:'POST', headers:{'Content-Type':'image/jpeg'}, body:await encodePhoto(canvas.current!)});
       if (remove ? updated.jpeg !== null : !updated.jpeg) throw new Error('Máy chủ chưa xác nhận thay đổi ảnh. Vui lòng thử lại.');
       applyAvatar(updated);
@@ -89,7 +89,7 @@ export function PhotoEditor({ avatar, close }: {avatar: AccountAvatar; close: ()
     } catch (reason) {
       setError(reason instanceof TypeError ? 'Không kết nối được với máy chủ. Hãy kiểm tra mạng và thử lại.'
         : reason instanceof Error ? reason.message : 'Không lưu được ảnh đại diện.');
-      reload();
+      if (reason instanceof ProfileConflict) reload();
     } finally { setBusy(false); }
   }
 
@@ -104,18 +104,20 @@ export function PhotoEditor({ avatar, close }: {avatar: AccountAvatar; close: ()
     {image && !remove && <canvas ref={canvas} width={side} height={side} tabIndex={0}
       aria-label="Xem trước ảnh. Kéo hoặc dùng phím mũi tên để căn chỉnh."
       onPointerDown={e => {
+        if (busy) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         drag.current = {x:e.clientX, y:e.clientY};
       }}
       onLostPointerCapture={() => { drag.current = null; }}
       onPointerMove={e => {
-        if (!drag.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        if (busy || !drag.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
         const k = side / e.currentTarget.clientWidth;
         const dx = k * (e.clientX - drag.current.x), dy = k * (e.clientY - drag.current.y);
         drag.current = {x:e.clientX, y:e.clientY};
         setCrop(c => constrain(image, {...c, x:c.x + dx, y:c.y + dy}));
       }}
       onKeyDown={e => {
+        if (busy) return;
         const delta = ({ArrowLeft:[-6,0],ArrowRight:[6,0],ArrowUp:[0,-6],ArrowDown:[0,6]} as Record<string,number[]>)[e.key];
         if (!delta) return;
         e.preventDefault();
@@ -126,11 +128,11 @@ export function PhotoEditor({ avatar, close }: {avatar: AccountAvatar; close: ()
       <p>{remove ? 'Tên viết tắt sẽ thay ảnh trong mọi ứng dụng.' : image
         ? 'Kéo ảnh để đặt vào giữa khung tròn.' : 'Dùng chung cho mọi ứng dụng và tổ chức. JPG, PNG hoặc WebP, tối đa 10 MB.'}</p>
       {image && !remove && <input type="range" min="1" max="4" step=".01" value={crop.zoom}
-        aria-label="Thu phóng ảnh" onChange={event => {
+        aria-label="Thu phóng ảnh" disabled={busy} onChange={event => {
           const zoom = Number(event.target.value);
           setCrop(c => constrain(image, {zoom, x:c.x * zoom / c.zoom, y:c.y * zoom / c.zoom}));
         }} />}
-      {(error || stale) && <p role="alert">{stale ? 'Ảnh đã được đổi ở nơi khác. Hãy chọn lại ảnh.' : error}</p>}
+      {(error || stale) && <p role="alert">{stale ? 'Ảnh hiện tại đã thay đổi. Kiểm tra ảnh trong hồ sơ trước khi chọn lại.' : error}</p>}
       <div className="photo-actions">
         {!remove && <button type="button" className={image ? '' : 'ovf-entry-button'} disabled={busy}
           onClick={() => input.current?.click()}><IconUpload />{image ? 'Chọn lại' : 'Chọn ảnh'}</button>}

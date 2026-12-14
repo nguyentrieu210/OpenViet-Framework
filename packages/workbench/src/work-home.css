@@ -126,7 +126,7 @@
 .wh-detail dl { margin: 12px 0 0; }
 .wh-detail dl div { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); }
 .wh-detail dt { color: var(--text-muted); width: 30%; font-size: var(--ov-caption); line-height: var(--ov-caption-line); }
-.wh-detail dd { margin: 0; flex: 1; display: flex; gap: 10px; align-items: center; min-width: 0; }
+.wh-detail dd { overflow-wrap: anywhere; margin: 0; flex: 1; display: flex; gap: 10px; align-items: center; min-width: 0; }
 .wh-file { padding: 15px 4px; }
 .wh-file svg { font-size: 18px; }
 .wh-file svg:first-child { font-size: 24px; color: var(--danger); }
