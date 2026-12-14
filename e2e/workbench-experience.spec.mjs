@@ -476,10 +476,10 @@ test.describe("Workbench complete data experience", () => {
     await expect(assistant.getByRole("status")).toContainText("Bảng đã đổi");
     await expect(assistant.getByRole("button", { name: "Áp dụng vào bản nháp" })).toHaveCount(0);
     await descriptions.first().fill("First");
-    await assistant.getByRole("button", { name: /Điều hướng ứng dụng/ }).click();
+    await assistant.getByRole("button", { name: "Về bảng", exact:true }).click();
     await expect(range).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "Trợ lý điều hướng" })
-      .getByRole("button", { name: /Trợ lý bảng/ })).toBeVisible();
+    await expect(assistant).toHaveCount(0);
+    await expect(page.locator(".doc-create-form").getByRole("button", {name:"Trợ lý bảng",exact:true})).toBeVisible();
     await page
       .getByRole("button", { name: "Đưa dòng 2 lên", exact: true })
       .click();
@@ -500,6 +500,7 @@ test.describe("Workbench complete data experience", () => {
       "First",
     ]);
     expect(record.data.payload).toEqual({ items: [1, 2], active: true });
+    await page.locator('.wb-data-grid tbody tr').filter({hasText:'Unique form '+tag}).locator('.doc-subject').click();
     await page
       .getByRole("button", { name: "In chứng từ", exact: true })
       .click();
@@ -539,9 +540,7 @@ test.describe("Workbench complete data experience", () => {
     await page.locator("textarea[name=payload]").fill("");
     await page.getByRole("button", { name: "Xóa dòng 2", exact: true }).click();
     await page.getByRole("button", { name: "Xóa dòng 1", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Cập nhật bản nháp", exact: true })
-      .click();
+    await page.locator('.document-panel[data-detail]').getByRole("button",{name:"Lưu",exact:true}).click();
     await expect(
       page.getByText("Đã cập nhật bản nháp", { exact: true }),
     ).toBeVisible();
@@ -553,7 +552,8 @@ test.describe("Workbench complete data experience", () => {
     expect(cleared.data.contact ?? null).toBeNull();
     expect(cleared.data.payload ?? null).toBeNull();
     expect(cleared.data.lines).toEqual([]);
-    const tabCount = await page.locator(".dv-tab").count();
+    await page.getByRole('button',{name:'Đóng chi tiết',exact:true}).click();
+    await expect(page.locator('.document-panel[data-detail]')).toHaveCount(0);
     await page.keyboard.press("Control+k");
     const palette = page.locator("dialog.command-dialog:not(.session-dialog)");
     await palette.locator("input").fill("Unique form " + tag);
@@ -562,7 +562,8 @@ test.describe("Workbench complete data experience", () => {
       .filter({ hasText: "Chứng từ" })
       .first()
       .click();
-    await expect(page.locator(".dv-tab")).toHaveCount(tabCount + 1);
+    await expect(page.locator('.wb-data-grid:visible')).toHaveCount(1);
+    await expect(page.locator('.document-panel[data-detail]:visible')).toHaveCount(1);
     await expect(page.locator("input[name=code]:visible")).toHaveValue("FORM");
     expect(errors).toEqual([]);
   });

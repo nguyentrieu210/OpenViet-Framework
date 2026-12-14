@@ -56,12 +56,18 @@ test.describe("Published CMS and configured views", () => {
     await loginToWorkbench(page, TOKEN); await page.goto("/website");
     await page.getByRole("tab", { name: "Giao diện", exact: true }).click();
     await page.locator(".ovf-site-content-list").getByRole("button").filter({ hasText: "QA Theme " + suffix }).click();
-    await page.getByLabel("Tên thương hiệu", { exact: true }).fill("Brand new " + suffix);
+    // The editor focuses the first enabled input on the next animation frame.
+    await expect(page.getByLabel("Tiêu đề",{exact:true})).toBeFocused();
+    const brand=page.getByLabel("Tên thương hiệu", { exact: true });
+    await expect(brand).toHaveValue("Brand old " + suffix);
+    await brand.fill("Brand new " + suffix);
+    await expect(page.locator(".ovf-theme-sample h2")).toHaveText("Brand new " + suffix);
     await page.getByRole("button", { name: "Lưu bản nháp", exact: true }).click();
     await expect(page.locator(".ovf-site-success")).toContainText("Đã lưu bản nháp");
     expect((await (await request.get("/api/public/" + tenant + "/site")).json()).theme.payload.brand_name).toBe("Brand old " + suffix);
     await page.getByRole("button", { name: "Xuất bản", exact: true }).click();
     await expect(page.locator(".ovf-site-success")).toContainText("Đã xuất bản");
+    expect((await (await request.get("/api/public/" + tenant + "/site")).json()).theme.payload.brand_name).toBe("Brand new " + suffix);
     await page.getByRole("tab", { name: "Trang website", exact: true }).click();
     await page.getByRole("button", { name: "Tạo mới", exact: true }).click();
     await page.getByLabel("Đường dẫn / mã", { exact: true }).fill("qa-visual-" + suffix);
