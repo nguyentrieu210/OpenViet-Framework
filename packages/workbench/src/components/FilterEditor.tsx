@@ -11,7 +11,7 @@ import {
   type FilterOperator,
 } from "../dataQuery";
 
-const labels: Record<FilterOperator, string> = {
+export const filterLabels: Record<FilterOperator, string> = {
   eq: "Bằng",
   ne: "Khác",
   gt: "Lớn hơn",
@@ -86,7 +86,7 @@ export function FilterEditor({
           const complex = ["json", "geolocation", "table"].includes(
             field?.field_type ?? "",
           );
-          const ops = Object.keys(labels).filter((op) => {
+          const ops = Object.keys(filterLabels).filter((op) => {
             if (complex) return ["is_null", "is_not_null"].includes(op);
             if (
               field?.field_type === "boolean" &&
@@ -141,7 +141,7 @@ export function FilterEditor({
               >
                 {ops.map((op) => (
                   <option key={op} value={op}>
-                    {labels[op]}
+                    {filterLabels[op]}
                   </option>
                 ))}
               </select>

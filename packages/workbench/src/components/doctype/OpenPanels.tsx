@@ -85,7 +85,7 @@ export function OpenPanels({dock}:{dock:DockviewApi}){
       {history.length>0&&<button type="button" onClick={()=>run(reopen)}><IconUndo/>Mở lại phiếu vừa đóng</button>}
       <button type="button" onClick={()=>run(()=>commands.execute('workbench:reset-layout'))}><IconFullscreen/>Đặt lại bố cục</button>
       <button type="button" aria-expanded={help} onClick={()=>setHelp(!help)}><IconQuestionCircle/>Phím tắt</button>
-      {help&&<dl>{[['Ctrl + K','Tìm lệnh'],['Ctrl + Shift + F','Tìm phiếu'],['Alt + N','Tạo mới'],['Ctrl + S','Lưu bản nháp'],['↑ / ↓','Chọn dòng'],['Enter','Mở phiếu'],['F2','Sửa ô'],['Tab','Lưu và chuyển ô'],['Esc','Hủy sửa ô'],['Shift + F10','Thao tác trên dòng']].map(([key,label])=>
+      {help&&<dl>{[['Ctrl + K','Tìm lệnh'],['Ctrl + Shift + F','Tìm phiếu'],['Alt + N','Tạo mới'],['Ctrl + S','Lưu bản nháp'],['↓ khi tìm','Đến kết quả'],['↑ / ↓','Di chuyển dòng'],['Space / Shift + Space','Chọn dòng / khoảng'],['Ctrl + A','Chọn cả trang'],['Ctrl + Enter','Sửa các dòng đã chọn'],['Esc','Bỏ chọn dòng hoặc xóa tìm kiếm'],['Enter','Mở phiếu'],['F2','Sửa ô'],['Tab','Lưu và chuyển ô'],['Esc','Hủy sửa ô'],['Shift + F10','Thao tác trên dòng']].map(([key,label])=>
         <div key={key}><dt>{label}</dt><dd><kbd>{key}</kbd></dd></div>)}</dl>}
     </div>
   </>;

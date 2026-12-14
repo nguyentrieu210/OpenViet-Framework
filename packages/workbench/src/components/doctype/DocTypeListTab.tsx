@@ -18,6 +18,7 @@ import type {
 } from "../../types";
 import {
   csvCell,
+  metadataFieldName, type DataFilter,
   queryFieldName,
 
   downloadBlob,
@@ -26,7 +27,7 @@ import {
 } from "../../dataQuery";
 import { useWorkbench } from "../../WorkbenchContext";
 import { DocumentViews } from "../DocumentViews";
-import { FilterEditor } from "../FilterEditor";
+import { FilterEditor, filterLabels } from "../FilterEditor";
 import {cellLabel,widget,stateNames} from './presentation';
 import { statusTagColor } from "./formHelpers";
 
@@ -165,7 +166,17 @@ export function DocTypeListTab({
   const clickTimer = useRef<number>(undefined);
   const cancelClick = () => window.clearTimeout(clickTimer.current);
   useEffect(()=>cancelClick,[listResult,grid.locked,listLoading]);
-  function showMenu(row:DocumentRecord,button:HTMLButtonElement,x?:number,y?:number){
+  const [quickFilter,setQuickFilter]=useState<DataFilter>();
+  function showMenu(row:DocumentRecord,button:HTMLButtonElement,source?:EventTarget,x?:number,y?:number){
+    cancelClick();
+    const name=source instanceof Element ? source.closest<HTMLElement>('td[data-field]')?.dataset.field : undefined;
+    const col=columns.find(c=>c.name===name && !c.mask_preview &&
+      ['text','integer','decimal','select','date','boolean','datetime','time'].includes(c.field_type));
+    const value=col && row.data[col.name];
+    const field=col && queryFieldName(col.name);
+    setQuickFilter(field && query.filters.length<20 && (value==null || ['string','boolean','number'].includes(typeof value))
+      && !query.filters.some(f=>f.field===field && (f.op==='eq'||f.op==='is_null'))
+      ? value==null ? {field,op:'is_null'} : {field,op:'eq',value} : undefined);
     const popup=menu.current;
     if(!popup||listLoading)return;
     choose(row);inspect(false);origin.current=button;
@@ -183,9 +194,10 @@ export function DocTypeListTab({
     menu.current?.hidePopover();choose(null);inspect(false);
   },[listResult,listLoading]);
   function onRowKey(e:React.KeyboardEvent<HTMLTableRowElement>,row:DocumentRecord,index:number){
+    if (grid.selectionKey(e,row,index)) return;
     const button=e.currentTarget.querySelector<HTMLButtonElement>('.doc-row-more')!;
     if((e.key==='F10'&&e.shiftKey)||e.key==='ContextMenu'){
-      e.preventDefault();showMenu(row,button);return;
+      e.preventDefault();showMenu(row,button,e.target);return;
     }
     if(e.target!==e.currentTarget)return;
     if(e.key==='Enter'){e.preventDefault();onOpenRecord(row);return;}
@@ -335,7 +347,12 @@ export function DocTypeListTab({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.nativeEvent.isComposing && search !== query.q) {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape' && search) {
+              e.preventDefault(); e.stopPropagation(); setSearch(''); update({q:''});
+            } else if (e.key === 'ArrowDown' && !visual && search===query.q && !listLoading) {
+              e.preventDefault(); rowButtons.current?.rows[0]?.focus();
+            } else if (e.key === "Enter" && search !== query.q) {
               e.preventDefault();
               update({ q: search });
             }
@@ -471,6 +488,18 @@ export function DocTypeListTab({
             + Tạo mới
           </Button>}
         </div>
+        {!!query.filters.length && <div className="doc-filter-chips" role="group" aria-label="Điều kiện đang lọc">
+          {query.filters.map((f,i)=>{
+            const col=listColumns.find(c=>c.name===metadataFieldName(f.field) && !c.mask_preview);
+            const values=Array.isArray(f.value)?f.value:[f.value];
+            const text=col ? [col.label,filterLabels[f.op].toLowerCase(),
+              values.filter(v=>v!=null).map(v=>cellLabel(doc.app,col,v)).join(', ')].join(' ').trim() : 'Điều kiện '+(i+1);
+            return <button type="button" key={i} title={text} aria-label={'Bỏ lọc '+text}
+              onClick={()=>update({filters:query.filters.filter((_,index)=>i!==index)})}>
+              <span>{text}</span><IconClose/>
+            </button>;
+          })}
+        </div>}
       </div>}>
       {(listError || error) && (
         <Alert
@@ -505,6 +534,9 @@ export function DocTypeListTab({
             el.style.top=Math.max(8,Math.min(parseFloat(el.style.top),innerHeight-400))+'px';
             requestAnimationFrame(()=>el.querySelector('button')?.focus());
           }}><IconEye/>Xem nhanh</button>
+          {quickFilter&&<button type="button" role="menuitem" onClick={()=>{
+            closeMenu();update({filters:[...query.filters,quickFilter]});
+          }}><IconFilter/>Lọc theo giá trị này</button>}
           {target.doc_no&&<button type="button" role="menuitem" onClick={async()=>{
             closeMenu();setNotice('');setError('');
             try{await navigator.clipboard.writeText(target.doc_no!);setNotice('Đã sao chép mã phiếu.');}
@@ -637,7 +669,7 @@ export function DocTypeListTab({
                     }}
                     onContextMenu={e=>{
                       if(e.shiftKey||listLoading||grid.locked)return;
-                      e.preventDefault();showMenu(row,e.currentTarget.querySelector<HTMLButtonElement>('.doc-row-more')!,e.clientX,e.clientY);
+                      e.preventDefault();showMenu(row,e.currentTarget.querySelector<HTMLButtonElement>('.doc-row-more')!,e.target,e.clientX,e.clientY);
                     }}>
                     {grid.checkRow(row,index)}
                     {showDocNoColumn && (

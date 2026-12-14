@@ -1,6 +1,34 @@
 import { test, expect } from '@playwright/test';
 import { isolatedQaAdmin, loginToWorkbench } from './helpers.mjs';
 
+test('Studio starts from schema templates, infers views and publishes through the real API', async ({page}) => {
+  test.setTimeout(90000);
+  const {token}=isolatedQaAdmin('studio-starters');
+  test.skip(!token,'Requires disposable HS256 test API');
+  await loginToWorkbench(page,token);
+  await page.goto('/studio');
+  await page.locator('#workbench-nav').getByRole('button',{name:/DocType Builder/}).click();
+  const panel=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'DocType Builder',exact:true})});
+  const button=name=>panel.getByRole('button',{name,exact:true});
+  for(const [label,name,views] of [
+    ['Kế hoạch công việc','WorkPlan',['Kanban','Lịch']],
+    ['Phiếu khảo sát','FieldVisit',['Lịch','Thư viện ảnh']],
+    ['Hồ sơ bản vẽ','DrawingRegister',['Kanban']],
+  ]){
+    await button(label).click();
+    await expect(panel.getByLabel('Tên DocType',{exact:true})).toHaveValue(name);
+    for(const view of views) await expect(panel.getByRole('group',{name:'Chế độ xem dự kiến'})).toContainText(view);
+    await button('Đăng ký Custom DocType').click();
+    await expect(panel.getByText('Đã lưu custom.'+name+' · v1',{exact:true})).toBeVisible();
+    await button('DocType mới').click();
+  }
+  await panel.getByLabel('Nhãn DocType',{exact:true}).fill('Đơn đặt hàng');
+  await panel.getByLabel('Nhãn trường 1').fill('Địa chỉ');
+  await panel.getByLabel('Nhãn trường 1').press('Tab');
+  await expect(panel.getByLabel('Tên DocType',{exact:true})).toHaveValue('DonDatHang');
+  await expect(panel.getByLabel('Tên trường 1')).toHaveValue('dia_chi');
+});
+
 test('Studio publishes and evolves a computed DocType, then Workbench manages its records', async ({page, request}) => {
   test.setTimeout(120000);
   page.setDefaultTimeout(10000);

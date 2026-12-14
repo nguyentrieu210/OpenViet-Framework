@@ -34,8 +34,24 @@ function More() {
 
 function Search() {
   const m=useGis();
-  return <label className="gis-search"><IconSearch/><input type="search" placeholder="Tìm trong dữ liệu đã tải"
-    aria-label="Tìm đối tượng" value={m.filter} onChange={e=>m.search(e.target.value)}/></label>;
+  return <>
+    <div className="gis-search"><IconSearch/><input type="search" placeholder="Tìm trong lớp…"
+      aria-label="Tìm đối tượng" value={m.filter} onChange={e=>m.search(e.target.value)}
+      onKeyDown={e=>{
+        if(e.nativeEvent.isComposing)return;
+        if(e.key==='Escape' && m.filter){e.stopPropagation();e.preventDefault();m.search('');}
+        if(e.key==='Enter' && m.layer && m.rows.length===1 && !m.busy){
+          e.preventDefault();m.choose({layerId:m.layer.meta.id,featureId:m.rows[0].id},true);
+        }
+      }}/>
+      <select aria-label="Tìm theo thuộc tính" value={m.searchField} onChange={e=>m.setColumn(e.target.value)}>
+        <option value="">Tất cả</option>
+        {m.layer?.meta.fields.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
+      </select>
+    </div>
+    {!!m.filter.trim() && <label className="gis-limit-map"><input type="checkbox" checked={m.limitMap}
+      disabled={m.busy} onChange={e=>m.setLimitMap(e.target.checked)}/>Chỉ hiện kết quả trên lớp này</label>}
+  </>;
 }
 
 export function LayersPanel() {
@@ -71,15 +87,19 @@ export function TablePanel() {
   const m=useGis(), row=m.layer;
   const [sort,order]=useState({id:'',asc:true});
   if (!row?.visible) return <p className="gis-empty">Chọn một lớp đang hiển thị.</p>;
-  const value=(f:GisFeature)=>sort.id ? f.properties[sort.id] : f.id;
+  const sortKey=row.meta.fields.some(f=>f.id===sort.id) ? sort.id : '';
+  const value=(f:GisFeature)=>sortKey ? f.properties[sortKey] : f.id;
   const data=[...m.rows].sort((a,b)=>display(value(a)).localeCompare(display(value(b)),'vi',{numeric:true})*(sort.asc ? 1:-1));
   return <div className="gis-panel">
     <div className="gis-section"><strong>{row.meta.name}</strong><span>{data.length} đối tượng đã tải</span></div>
     <Search/>
     <table><thead><tr>{[{id:'',name:'Mã'},...row.meta.fields].map(field=><th key={field.id}>
       <button onClick={()=>order({id:field.id,asc:sort.id!==field.id || !sort.asc})}>
-        {field.name}{sort.id===field.id && (sort.asc?' ↑':' ↓')}</button></th>)}</tr></thead>
-    <tbody>{data.map(f=><tr key={f.id} data-active={m.feature?.id===f.id}>
+        {field.name}{sortKey===field.id && (sort.asc?' ↑':' ↓')}</button></th>)}</tr></thead>
+    <tbody>{data.map(f=><tr key={f.id} data-active={m.feature?.id===f.id} onClick={e=>{
+      if(!(e.target as Element).closest('button') && !window.getSelection()?.toString())
+        m.choose({layerId:row.meta.id,featureId:f.id},true);
+    }}>
       <td><button disabled={m.busy} onClick={()=>m.choose({layerId:row.meta.id,featureId:f.id},true)}>{f.id}</button></td>
       {row.meta.fields.map(field=><td key={field.id}>{display(f.properties[field.id])}</td>)}
     </tr>)}</tbody></table><More/>

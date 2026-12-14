@@ -286,7 +286,7 @@ export function Store({ query, setQuery, actions, installed = [], adminToken, re
   } else {
     for (const {id} of [...apps, ...shortcuts]) {
       if (id === 'website' && portalOnly) continue;
-      if (isServiceApp(id) && !isWorkspaceService(id) && !packages.some(item => item.app_id === id)) continue;
+      if (isServiceApp(id) && (!isWorkspaceService(id) || id==='openviet_cad') && !packages.some(item => item.app_id === id)) continue;
       const target = id === 'openviet_flycam' ? 'cloud' : id;
       const next = target === 'website' ? '/website'
         : target === 'framework' || target === 'work' ? FRAMEWORK_PAGES.work

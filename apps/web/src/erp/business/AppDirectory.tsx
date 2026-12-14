@@ -9,7 +9,13 @@ export function AppDirectory() {
   const [list, setList] = useState(false);
   const needle = normalizeSearchText(query);
   const matches = (value: string) => normalizeSearchText(value).includes(needle);
-  const apps = ERP_WORKSPACES.filter(app => workspaces?.includes(app) &&
+  const enabled = ERP_WORKSPACES.filter(app => workspaces?.includes(app));
+  const shortcuts = needle ? enabled.flatMap(app => (app.documents ?? []).flatMap(({app:scope,name})=>{
+    const doc=metadata.getDocType(scope,name);
+    if(!doc || doc.is_child || !matches([doc.label,doc.name,app.title].join(' '))) return [];
+    return [{key:panelIdForDocType(scope,name),label:doc.label,group:app.title}];
+  })) : [];
+  const apps = enabled.filter(app =>
     matches([app.title, app.summary, ...(app.keywords ?? [])].join(' ')));
   // Preserve access to tenant-defined documents outside the built-in business apps.
   const other = metadata.getDocTypes().filter(doc => !doc.is_child &&
@@ -23,12 +29,21 @@ export function AppDirectory() {
         <div><h1>Ứng dụng ERP</h1>
           <DirectoryTools query={query} onQuery={setQuery} list={list} onList={setList}
             onEnter={() => {
-              if (apps.length === 1 && !other.length) commands.execute('workspace:' + apps[0].id);
+              const exact=shortcuts.filter(doc=>normalizeSearchText(doc.label)===needle);
+              if (exact.length===1 && !other.length) commands.execute(exact[0].key);
+              else if (apps.length === 1 && !other.length && !shortcuts.length) commands.execute('workspace:' + apps[0].id);
+              else if (!apps.length && shortcuts.length+other.length===1)
+                commands.execute(shortcuts[0]?.key ?? panelIdForDocType(other[0].app,other[0].name));
             }} />
         </div>
       </header>
       {health?.documents_enabled && !principal &&
         <button type="button" className="erp-signin" onClick={openSessionDialog}>Đăng nhập để làm việc với dữ liệu</button>}
+      {!!shortcuts.length && <section className="erp-shortcuts" aria-label="Mở nhanh danh mục">
+        {shortcuts.map(doc=><button type="button" key={doc.key} onClick={()=>commands.execute(doc.key)}>
+          <strong>{doc.label}</strong><small>{doc.group}</small>
+        </button>)}
+      </section>}
       <nav aria-label="Ứng dụng ERP" className="ov-directory" data-list={list}>
         {apps.map(({ id, icon: Icon, title, summary }) =>
           <AppTile key={id} id={id} title={title} summary={summary} icon={<Icon />}
@@ -41,7 +56,7 @@ export function AppDirectory() {
           return <button key={key} type="button" onClick={() => commands.execute(key)}>{doc.label}</button>;
         })}
       </section>}
-      {!apps.length && !other.length && <p role="status">Không tìm thấy ứng dụng hoặc danh mục phù hợp.</p>}
+      {!apps.length && !other.length && !shortcuts.length && <p role="status">Không tìm thấy ứng dụng hoặc danh mục phù hợp.</p>}
     </div>
   </div>;
 }

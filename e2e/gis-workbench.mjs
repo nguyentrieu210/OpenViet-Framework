@@ -68,7 +68,14 @@ try {
   await search.fill('moc b');
   await expect(table.getByRole('row')).toHaveCount(2);
   await expect(table).toContainText('Mốc B');
-  await search.clear();
+  const column = page.getByLabel('Tìm theo thuộc tính').first();
+  await column.selectOption('amount');
+  await expect(table.getByRole('row')).toHaveCount(1);
+  await column.selectOption('name');
+  await expect(table.getByRole('row')).toHaveCount(2);
+  await page.getByLabel('Chỉ hiện kết quả trên lớp này').first().check();
+  await search.press('Escape');
+  await expect(table.getByRole('row')).toHaveCount(3);
   await click('Bản đồ');
   await click('Sửa hình học');
   await click('Nhập tọa độ');

@@ -312,6 +312,64 @@ test('Document workbench opens Framework lists and deep links in a single right 
   await expect(grid).toBeVisible();
 });
 
+test('Grid shortcuts filter a cell, remove a chip and preview a keyboard selection',async({page})=>{
+  const home=await demoTasks(page);
+  await home.getByRole('button',{name:'Công việc',exact:true}).click();
+  const rows=page.locator('.wb-data-grid tbody tr');
+  const search=page.getByRole('searchbox',{name:'Tìm tất cả bản ghi'});
+  await expect(rows).toHaveCount(6);
+  const request=page.waitForRequest(r=>r.url().includes('/api/docs/demo/Task?')&&r.url().includes('filters='));
+  await rows.first().locator('[data-field=status]').click({button:'right'});
+  await page.getByRole('menuitem',{name:'Lọc theo giá trị này'}).click();
+  const filters=JSON.parse(new URL((await request).url()).searchParams.get('filters'));
+  expect(filters[0]).toMatchObject({field:'data.status',op:'eq'});
+  await page.locator('.doc-filter-chips button').click();
+  await expect(page.locator('.doc-filter-chips')).toHaveCount(0);
+  await search.fill('Khảo sát'); await expect(rows).toHaveCount(1);
+  await search.press('Escape'); await expect(rows).toHaveCount(6);
+  await search.press('ArrowDown'); await expect(rows.first()).toBeFocused();
+  await page.keyboard.press('Space'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Shift+Space');
+  await expect(page.locator('.doc-selection')).toContainText('Đã chọn 2');
+  await page.keyboard.press('Control+a'); await page.keyboard.press('Control+Enter');
+  const modal=page.getByRole('dialog',{name:'Cập nhật nhiều dòng'});
+  await modal.getByLabel('Trường cần sửa').selectOption('status');
+  await modal.locator('select[name=status]').selectOption('done');
+  await expect(modal.getByRole('table')).toContainText('Không được sửa');
+  await expect(modal.getByRole('table')).toContainText('Giữ nguyên');
+  await modal.getByText('Hủy',{exact:true}).click();
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.doc-selection')).toHaveCount(0);
+});
+
+test('Grid editing stops after the in-flight draft and retains unsent rows',async({page})=>{
+  const home=await demoTasks(page);
+  const writes=[];
+  let release;
+  const hold=new Promise(resolve=>{release=resolve;});
+  await page.route('**/api/docs/demo/Task/*',async route=>{
+    if(route.request().method()==='PATCH'){
+      writes.push(route.request().postDataJSON());
+      await hold;
+    }
+    await route.fallback();
+  });
+  await home.getByRole('button',{name:'Công việc',exact:true}).click();
+  await page.getByRole('checkbox',{name:'Chọn cả trang',exact:true}).check();
+  await page.locator('.doc-selection').getByText('Cập nhật').click();
+  const modal=page.getByRole('dialog',{name:'Cập nhật nhiều dòng'});
+  await modal.getByLabel('Trường cần sửa').selectOption('status');
+  await modal.locator('select[name=status]').selectOption('open');
+  await modal.getByText('Cập nhật 5 phiếu').click();
+  try {
+    await expect.poll(()=>writes.length).toBe(1);
+    await modal.getByText('Dừng sau phiếu này').click();
+  } finally {release();}
+  await expect(page.locator('.doc-grid-report')).toContainText('Đã lưu 1/5');
+  await expect(page.locator('.doc-selection')).toContainText('Đã chọn 4');
+  expect(writes).toHaveLength(1);
+});
+
 test('Grid editing sends only the changed field, supports Tab and Escape and skips locked rows',async({page})=>{
   const home=await demoTasks(page);
   const patches=[];

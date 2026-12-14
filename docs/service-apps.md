@@ -10,6 +10,8 @@ Quản trị viên vào **Quản lý ứng dụng** (`/marketplace`), chọn t�
 
 GIS quản lý lớp bản đồ, hệ tọa độ và dự án. CAD mở trình thiết kế OpenVietCAD. 3D cho phép xoay, thu phóng, xem từ trên và xem lưới tam giác của mô hình cục bộ. Tệp PLY có thể là đám mây điểm. STL và OBJ dùng hình học, không tải vật liệu ngoài. Dung lượng tối đa 64 MiB mỗi tệp. Trình xem giả định trục Z hướng lên, không tự chuyển đổi hệ tọa độ. Ảnh trực giao từ flycam thuộc GIS. Có thể mở kết quả dựng hình PLY trong 3D. Hai ứng dụng này không xử lý bộ ảnh gốc hoặc tự đồng bộ dự án.
 
+Khi triển khai CAD trong Framework, dùng ảnh web tạo bằng `deploy/service-apps/Dockerfile.cad` cùng cấu hình cổng vào sinh từ `scripts/service-apps.mjs` với `frameworkOrigin` đúng tên miền. Trang `/__ovf/workspace` chỉ chấp nhận khung cha đã cấu hình. CAD báo đã kết nối, nhận trạng thái hiển thị và chuyển Ctrl + K cho Framework. Tệp bản vẽ và phiên đăng nhập không đi qua kênh này. Chuyển ứng dụng giữ nguyên khung vẽ trong phiên hiện tại. Hãy lưu bản vẽ trước khi tải lại trang. Với bản CAD cũ, chọn **Mở riêng** nếu không kết nối được.
+
 CAD và 3D là hai dịch vụ web tùy chọn. Với mỗi ứng dụng cần dùng, thêm thông tin phiên bản và digest ảnh web vào releases, rồi thêm địa chỉ và cổng riêng vào mục của từng tổ chức cần sử dụng. Có thể bỏ một hoặc cả hai ứng dụng. Giữ nguyên các mục ERP và GIS hiện có.
 
     "openviet_cad": {"version":1, "web":"<cad-web-digest>"},

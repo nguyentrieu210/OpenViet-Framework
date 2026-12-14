@@ -3,7 +3,7 @@ import { IconApps, IconBook, IconCodeSandbox, IconCompass, IconStorage, IconTool
 import { navigate } from './identity/navigation';
 import { request, useResource } from "./websiteContent";
 
-export const isWorkspaceService = (id?: string) => id === 'openviet_erp' || id === 'openviet_gis';
+export const isWorkspaceService = (id?: string) => id === 'openviet_erp' || id === 'openviet_gis' || id === 'openviet_cad';
 // A Framework-only host can still show the catalog without loading a retired service UI.
 const disabledWorkspaces = typeof document !== 'undefined' &&
   !!document.querySelector('meta[name="openviet-workspaces"][content="disabled"]');

@@ -88,6 +88,9 @@ jobs:
           if [ "$APP" = 3d ]; then
             curl -fsS http://127.0.0.1:28131/three/build/three.module.js -o /dev/null
           else
+            grep -Fq 'src="/ovf-workspace.js"' /tmp/entry.html
+            curl -fsS http://127.0.0.1:28131/ovf-workspace.js -o /tmp/cad-bridge.js
+            node --check /tmp/cad-bridge.js
             curl -fsS http://127.0.0.1:28131/sw.js -o /tmp/cad-worker.js
             grep -Fq 'name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME' /tmp/cad-worker.js
             grep -Eq '^const CACHE_VERSION = "[0-9a-f]{12}";' /tmp/cad-worker.js

@@ -32,7 +32,13 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   const [saving, setSaving] = useState(false);
   const [warning, warn] = useState('');
   const [notice, report] = useState('');
-  const [filter, search] = useState('');
+  const [filter, setFilter] = useState('');
+  const [column, setColumn] = useState('');
+  const [limitMap, setLimitMap] = useState(false);
+  function search(text:string) {setFilter(text);if(!text.trim())setLimitMap(false);}
+  const searchField=layer?.meta.fields.some(f=>f.id===column) ? column : '';
+  useEffect(()=>{setColumn('');setLimitMap(false);setFilter('');},[layer?.meta.id]);
+  const filteredMap=limitMap && !!filter.trim();
   const [zoom, focus] = useState(0);
   const [conflict, stale] = useState(false);
   const request = useRef<AbortController|null>(null);
@@ -41,12 +47,13 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     ? layer?.features.find(f=>f.id===selected?.featureId) : undefined;
   const rows = useMemo(() => {
     const key = normalizeSearchText(filter);
-    return (layer?.features ?? []).filter(f => !key || [f.id,...Object.values(f.properties)]
+    return (layer?.features ?? []).filter(f => !key || (searchField
+      ? [f.properties[searchField]] : [f.id,...Object.values(f.properties)])
       .some(value=>normalizeSearchText(String(value ?? '')).includes(key)));
-  },[filter,layer]);
+  },[filter,layer,searchField]);
   const mapLayers = useMemo(() => layers.filter(row=>row.visible).map(row=>({
-    id:row.meta.id, name:row.meta.name, color:row.color, features:row.features,
-  })).reverse(),[layers]);
+    id:row.meta.id, name:row.meta.name, color:row.color, features:filteredMap && !busy && layer===row ? rows : row.features,
+  })).reverse(),[layers,layer,rows,filteredMap,busy]);
 
   useEffect(()=>()=>request.current?.abort(),[]);
   useEffect(()=>{
@@ -113,7 +120,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     }
   }
 
-  return { ...data, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
     activate(id:string) {
       if (busy) return;

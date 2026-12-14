@@ -36,10 +36,10 @@ function ServiceView({ id, title, origin, active, theme, onMenu, onPalette, bind
     ref.current?.contentWindow?.postMessage({protocol, id, ...data}, origin);
   }, [id, origin]);
   useEffect(() => {
-    if (ready) return;
+    if (ready || failed) return;
     const timer = window.setTimeout(() => setFailed(true), 12000);
     return () => clearTimeout(timer);
-  }, [ready, attempt]);
+  }, [ready, failed, attempt]);
   useEffect(() => {
     const receive = (e: MessageEvent) => {
       if (e.origin !== origin || !ref.current || e.source !== ref.current.contentWindow ||
@@ -51,7 +51,7 @@ function ServiceView({ id, title, origin, active, theme, onMenu, onPalette, bind
       }
       if (!active) return;
       if (e.data.type === 'palette') onPalette();
-      if (e.data.type !== 'menu' || !Array.isArray(e.data.items)) return;
+      if (id === 'openviet_cad' || e.data.type !== 'menu' || !Array.isArray(e.data.items)) return;
       const items: Item[] = [];
       for (const item of e.data.items.slice(0, 250)) {
         if (typeof item?.id !== 'string' || !action.test(item.id) || typeof item.title !== 'string' ||
@@ -97,6 +97,7 @@ function ServiceView({ id, title, origin, active, theme, onMenu, onPalette, bind
     <iframe key={attempt} ref={ref} title={title} hidden={!ready}
       src={origin + '/__ovf/workspace'} referrerPolicy="no-referrer"
       sandbox="allow-scripts allow-forms allow-same-origin allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox"
+      allow={id==='openviet_cad' ? 'fullscreen' : undefined}
       onLoad={() => send({type:'state', active, theme})} />
   </div>;
 }

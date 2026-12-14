@@ -71,6 +71,17 @@
 .doc-grid-bulk .control {width:100%;font-weight:400;min-width:0}
 .doc-grid-bulk [role=status] {color:var(--text-muted)}
 .doc-grid-bulk footer {display:flex;justify-content:flex-end;gap:8px}
+.doc-filter-chips {display:flex;flex:1 0 100%;flex-wrap:wrap;gap:5px}
+.doc-filter-chips button {display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:6px;cursor:pointer;
+  color:var(--doc-accent);background:var(--doc-tint);border:1px solid var(--doc-edge);font:inherit;font-size:12px}
+.doc-filter-chips button:hover {border-color:currentColor}
+.doc-filter-chips span {overflow:hidden;max-width:30ch;white-space:nowrap;text-overflow:ellipsis}
+.doc-bulk-preview {max-height:30vh;overflow:auto;border:1px solid var(--border-subtle);border-radius:8px}
+.doc-bulk-preview table {border-spacing:0;width:100%;table-layout:fixed;font-size:12px}
+.doc-bulk-preview :is(th,td) {text-align:left;padding:6px 8px;overflow-wrap:anywhere}
+.doc-bulk-preview th {position:sticky;top:0;background:var(--surface-card)}
+.doc-bulk-preview tr:nth-child(odd) td {background:var(--doc-tint)}
+.doc-bulk-preview strong {color:var(--brand-accent)}
 @media (hover:none) {
   .document-panel .doc-cell-pencil {opacity:1}
 }

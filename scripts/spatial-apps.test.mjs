@@ -53,6 +53,24 @@ test("CAD cannot be marked ready by a 3D viewer or a generic HTML page", async t
   assert.equal(await probe({port,id:"openviet_3d"}),"ready");
 });
 
+test("CAD workspace ingress is explicitly scoped to the configured Framework origin", async t => {
+  const tmp=await mkdtemp(join(tmpdir(),"cad-workspace-"));
+  t.after(()=>rm(tmp,{recursive:true,force:true}));
+  const site=structuredClone(base);
+  site.frameworkOrigin="https://home.example.test";
+  site.releases.openviet_gis.webRole="workbench";
+  site.releases.openviet_cad={version:1,web};
+  site.tenants[0].openviet_cad={port:21004,origin:"https://cad.example.test"};
+  const root=join(tmp,"site");
+  await prepare(site,root);
+  const config=await readFile(join(root,"Caddyfile.apps"),"utf8");
+  const cad=config.split("https://cad.example.test {")[1].split("\n}")[0];
+  assert.ok(cad.includes('respond "https://home.example.test" 200'));
+  assert.ok(cad.includes('handle /__ovf/workspace'));
+  assert.ok(cad.includes('frame-ancestors https://home.example.test'));
+  assert.ok(cad.includes('reverse_proxy 127.0.0.1:21004'));
+});
+
 test("new GIS Workbench installs require a signed web role before any files are created", async t => {
   const tmp = await mkdtemp(join(tmpdir(), "gis-workbench-"));
   t.after(() => rm(tmp, {recursive:true,force:true}));

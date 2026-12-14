@@ -4,13 +4,15 @@ import {readFile} from 'node:fs/promises';
 import {gisFixture} from './gis-fixtures.mjs';
 
 const {chromium, expect} = createRequire(import.meta.url)('@playwright/test');
-const servers = [], visits = {erp:0, gis:0}, errors = [];
+const servers = [], visits = {erp:0, gis:0, cad:0}, errors = [];
 const fixture = gisFixture();
 const principal = {user_id:'demo',tenant_id:'00000000-0000-4000-8000-000000000001',roles:['admin']};
 const services = [];
 let standalone = false;
-const fw = await serve('framework'), erp = await serve('erp'), gis = await serve('gis');
-for(const [app,origin] of [['erp',erp],['gis',gis]]) {
+const fw = await serve('framework'), erp = await serve('erp'), gis = await serve('gis'), cad = await serve('cad');
+const bridge=(await readFile(new URL('../deploy/service-apps/Dockerfile.cad',import.meta.url),'utf8'))
+  .replaceAll('\r','').split("/dist/ovf-workspace.js\n")[1].split('\nOVF_BRIDGE')[0];
+for(const [app,origin] of [['erp',erp],['gis',gis],['cad',cad]]) {
   services.push({app_id:'openviet_'+app,enabled:true,status:'ready',origin,digest:app});
 }
 
@@ -23,6 +25,10 @@ async function serve(app) {
     if (path === '/__ovf/workspace') {
       visits[app]++;
       res.setHeader('Content-Security-Policy','frame-ancestors '+fw);
+    }
+    if (app==='cad') {
+      res.setHeader('Content-Type','text/html');
+      return res.end('<script>'+bridge+'</script><input aria-label="CAD draft">');
     }
     if (app === 'erp' && path === '/authorize') {
       const redirect = new URL(url.searchParams.get('redirect_uri'));
@@ -43,6 +49,9 @@ async function serve(app) {
         '/api/auth/me':principal,
         '/api/health':{status:'ok',documents_enabled:true},
         '/api/auth/config':app === 'erp' ? {oidc_pkce_enabled:true,issuer:erp,client_id:'erp',authorize_url:erp+'/authorize',token_url:erp+'/token'} : {},
+        '/api/apps':app==='erp'?[{id:'erp_core',label:'ERP',version:1,dependencies:[],doctypes:[
+          {name:'Department',label:'Phòng ban',version:1,fields:[],is_child:false,is_submittable:false},
+        ]}]:[],
         '/api/erp/apps':['accounting','people','expenses'],
         '/api/marketplace/service-apps':services,
         '/api/accounting/accounts':[],'/api/accounting/journals':[],
@@ -90,6 +99,10 @@ try {
   await er.getByText('Đăng nhập để làm việc với dữ liệu').click();
   await er.getByText('Đăng nhập bằng SSO (OIDC)').click();
   await expect(er.getByText('Đăng nhập để làm việc với dữ liệu')).toHaveCount(0);
+  const find=er.getByRole('searchbox',{name:'Tìm ứng dụng'});
+  await find.fill('phong ban');
+  await expect(er.getByRole('region',{name:'Mở nhanh danh mục'}).getByText('Phòng ban')).toBeVisible();
+  await find.press('Escape');
   await click('Kế toán & Sổ cái');
   await click('Bút toán nhật ký');
   const draft = er.getByPlaceholder('Diễn giải bút toán...');
@@ -106,6 +119,12 @@ try {
   await shot('GIS');
   await expect(page.locator('iframe:visible')).toHaveCount(1);
   await expect(page.locator('iframe')).toHaveCount(2);
+  await click('Mở OpenViet CAD');
+  const drawing=area('CAD').getByLabel('CAD draft');
+  await drawing.fill('Nét trục 1');
+  await drawing.press('Control+k');
+  await expect(page.getByRole('listbox')).toBeVisible();
+  await page.keyboard.press('Escape');
   await click('Mở OpenViet ERP');
   await expect(draft).toBeVisible();
   await expect(draft).toHaveValue('Bản nháp kế toán');
@@ -124,16 +143,18 @@ try {
   await click('Ứng dụng của tôi');
   await page.locator('[data-ovf-service="openviet_gis"] a').click();
   await expect(field).toHaveValue('Bản nháp khảo sát');
-  expect(visits).toEqual({erp:1,gis:1});
+  await click('Mở OpenViet CAD');
+  await expect(drawing).toHaveValue('Nét trục 1');
+  expect(visits).toEqual({erp:1,gis:1,cad:1});
   expect(errors).toEqual([]);
-  console.log('PASS Framework ↔ ERP ↔ GIS, independent sessions, live tabs, edits, palette, directory, one load each');
+  console.log('PASS Framework ↔ ERP ↔ GIS ↔ CAD bridge, independent sessions, live tabs, edits, palette, directory, one load each');
   standalone = true;
-  for (const [title, origin] of [['ERP',erp], ['GIS',gis]]) {
+  for (const [title, origin] of [['ERP',erp], ['GIS',gis], ['CAD',cad]]) {
     await page.goto(fw+'/app');
     await click('Truy cập OpenViệt '+title);
     await expect(page).toHaveURL(origin+'/');
   }
-  expect(visits).toEqual({erp:1,gis:1});
+  expect(visits).toEqual({erp:1,gis:1,cad:1});
   expect(errors).toEqual([]);
   console.log('PASS standalone services open directly without a frame');
 } catch (e) {

@@ -74,7 +74,7 @@ export async function prepare(site, root) {
   const ingress = site.tenants.flatMap(t=>productsFor(site).filter(id=>t[id]).map(id=>{
     const target=t[id];
     const routes=[];
-    if (site.frameworkOrigin && (id === "openviet_erp" || id === "openviet_gis")) {
+    if (site.frameworkOrigin && (id === "openviet_erp" || id === "openviet_gis" || id === "openviet_cad")) {
       routes.push("    handle /__ovf/parent {",
         "        header Content-Type text/plain",
         '        respond "' + site.frameworkOrigin + '" 200', "    }",
