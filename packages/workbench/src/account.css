@@ -1,8 +1,8 @@
 /* Keep the account navigation and close button in place while long lists scroll. */
-.ovf-store-dialog.ovf-account { width: 820px; }
+.ovf-store-dialog.ovf-account { width: clamp(880px, 78vw, 1120px); }
 .ovf-account > .ovf-entry > .org-content {
-  display: grid; grid-template-columns: 210px minmax(0,1fr); grid-template-rows: auto minmax(0,1fr);
-  height: min(506px, calc(100dvh - 36px)); padding: 0;
+  display: grid; grid-template-columns: clamp(210px,18vw,260px) minmax(0,1fr); grid-template-rows: auto minmax(0,1fr);
+  height: min(clamp(610px, 76dvh, 730px), calc(100dvh - 36px)); padding: 0;
 }
 .ovf-account .account-sidebar {
   grid-row: 1 / 3; display: flex; flex-direction: column; padding: 24px 12px 16px;
@@ -73,10 +73,36 @@
 .ovf-account .account-body .org-list { max-height:none; overflow:visible; }
 .ovf-account .account-body .org-list > p { color:var(--muted); text-align:center; padding:36px 8px; }
 .ovf-account .account-body > .org-bar:first-child { margin-top:0; }
+@media(min-width:940px) and (min-height:650px) {
+  .ovf-account .account-sidebar { padding:30px 16px 22px; }
+  .ovf-account .account-sidebar .ovf-dialog-brand { margin:0 4px 32px; font-size:17px; }
+  .ovf-account .org-content .account-sidebar button { min-height:48px; font-size:15px; gap:14px; }
+  .ovf-account .account-sidebar svg { font-size:20px; }
+  .ovf-account .ovf-entry .org-content > h1 { font-size:27px; line-height:34px; padding:30px 60px 22px 34px; }
+  .ovf-account .account-body { padding:0 34px 26px; font-size:15px; line-height:22px; }
+  .ovf-account .account-body .org-profile { min-height:clamp(146px,18dvh,174px); padding:24px 30px; gap:24px; }
+  .ovf-account .org-profile > div { gap:5px; padding-right:30%; }
+  .ovf-account .org-profile .org-avatar { width:76px; height:76px; font-size:27px; }
+  .ovf-account .org-profile strong { font-size:24px; line-height:30px; }
+  .ovf-account .org-profile div span { font-size:15px; line-height:22px; }
+  .ovf-account .org-profile small.org-badge { font-size:14px; }
+  .ovf-account .account-facts { padding:clamp(28px,3.8dvh,38px) 0; }
+  .ovf-account .account-facts dt { font-size:15px; }
+  .ovf-account .account-facts dd { font-size:19px; line-height:26px; }
+  .ovf-account .account-identity { padding:26px 0; }
+  .ovf-account .org-content .account-identity h2 { font-size:18px; }
+  .ovf-account .account-identity :is(p,summary) { font-size:15px; }
+  .ovf-account .account-identity summary { margin-top:16px; }
+  .ovf-account .org-content .account-body button.account-copy,
+  .ovf-account .org-content .account-actions > :is(button,a) { font-size:15px; padding:10px 14px; }
+  .ovf-account .account-actions { padding-top:20px; }
+  .ovf-account .account-body .org-list article { padding:17px 5px; }
+  .ovf-account .account-body .org-list article :is(span,small) { font-size:14px; line-height:21px; }
+}
 @media(max-width:720px) {
   .ovf-account > .ovf-entry > .org-content {
     grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto minmax(0,1fr) auto;
-    height:min(575px,calc(100dvh - 36px));
+    height:calc(100dvh - 36px);
   }
   .ovf-account .ovf-entry .org-content > h1 { grid-row:1; font-size:20px; padding:15px 54px 12px 18px; }
   .ovf-account .account-sidebar { display:contents; }

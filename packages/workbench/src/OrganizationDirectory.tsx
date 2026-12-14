@@ -151,6 +151,7 @@ function DirectoryAction({action, roles, members, invites, close}: {
           user_id:m.user_id, display_name:value('display'), email:m.email || null, roles:assigned, user_type:kind,
           status:self ? m.status : value('status'),
         })});
+        if (self) window.dispatchEvent(new Event('ovf:member-renamed'));
         close('Đã cập nhật thành viên.');
       } else if (action.kind === 'role') {
         if (BASE_ROLES.includes(role.name) || role.name.startsWith('system')) throw new Error('Mã vai trò này được dành cho hệ thống.');

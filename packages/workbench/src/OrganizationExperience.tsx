@@ -48,6 +48,11 @@ export function useOrganizations(enabled = true) {
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision(v => v + 1), []);
   useEffect(() => {
+    if (!enabled) return;
+    window.addEventListener('ovf:member-renamed', reload);
+    return () => window.removeEventListener('ovf:member-renamed', reload);
+  }, [enabled, reload]);
+  useEffect(() => {
     setProfile(null);
     if (!enabled || !identity.identityToken || !identity.config?.organizations_enabled) return;
     const controller = new AbortController();
@@ -58,7 +63,14 @@ export function useOrganizations(enabled = true) {
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [enabled, identity.identityToken, identity.config?.organizations_enabled, revision]);
-  return { profile, loading, error, reload };
+  const principal = identity.principal;
+  const current = principal && profile?.organizations.find(org => org.status === 'active' &&
+    org.tenant_id === principal.tenant_id && org.user_id === principal.user_id);
+  const memberName = current?.display_name?.trim();
+  return {
+    profile: profile && memberName ? { ...profile, display_name: memberName } : profile,
+    loading, error, reload,
+  };
 }
 
 function ErrorNotice({ message }: { message: string }) {

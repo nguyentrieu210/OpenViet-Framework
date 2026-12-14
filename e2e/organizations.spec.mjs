@@ -175,7 +175,10 @@ test('pending identity creates its own organization with retry-stable idempotenc
 
 test('account menu switches only an available organization and account shows the new tenant', async ({ page }) => {
   const state = await fixture(page);
+  state.organizations[0].display_name = 'Trần Mai';
+  state.organizations[1].display_name = 'Mai Anh';
   await page.goto('/apps');
+  await expect(page.locator('.session-pill')).toContainText('Trần Mai');
   await expect(page.locator('.ovf-my-apps')).toBeVisible();
   await expect(page.locator('.ovf-org-selector')).toHaveCount(0);
   await page.locator('.wh-org').click();
@@ -185,6 +188,7 @@ test('account menu switches only an available organization and account shows the
   await selector.selectOption(TENANT_B);
   await page.getByRole('button', { name: 'Chuyển tổ chức', exact: true }).click();
   await expect(page.locator('.wh-org')).toHaveText('Tổ chức Beta');
+  await expect(page.locator('.session-pill')).toContainText('Mai Anh');
   const switchRequest = state.requests.find(value => value.path === '/api/organizations/' + TENANT_B + '/session');
   expect(switchRequest.authorization).toBe('Bearer ' + state.source);
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -193,6 +197,7 @@ test('account menu switches only an available organization and account shows the
   await page.getByRole('button',{name:'Hồ sơ',exact:true}).click();
   await expect(page.getByRole('heading', { name: 'Tài khoản của tôi', exact: true })).toBeVisible();
   await expect(page.locator('.ovf-entry-account-details').first()).toContainText(TENANT_B);
+  await expect(page.locator('.org-profile strong')).toHaveText('Mai Anh');
   await expect(page.getByRole('heading', { name: 'Danh tính xác thực', exact: true })).toBeVisible();
 });
 
@@ -285,6 +290,38 @@ test('onboarding dialog uses store theme and accepts only a local invitation lin
   await expect(page).toHaveURL(/\/portal$/);
   expect(state.accepted).toEqual({invitation_token:token});
   expect(state.requests.every(r => !r.url.includes(token))).toBe(true);
+});
+
+test('account name follows self edits in the current organization without reloading', async ({page}) => {
+  const state = await fixture(page);
+  const member = state.organizations[0];
+  member.display_name = 'Mai Trần';
+  await page.route('**/api/organization/members', route => {
+    if (route.request().method() === 'PUT') {
+      const input = route.request().postDataJSON();
+      expect(input).toMatchObject({user_id:member.user_id,roles:member.roles,status:'active',user_type:'system'});
+      member.display_name = input.display_name;
+      return route.fulfill({json:member});
+    }
+    return route.fulfill({json:[member]});
+  });
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto('/');
+  await expect(page.locator('.session-pill')).toContainText('Mai Trần');
+  await page.locator('.session-pill').click();
+  const dialog = page.getByRole('dialog',{name:'Tài khoản của tôi'});
+  await expect(dialog.locator('.org-profile strong')).toHaveText('Mai Trần');
+  expect((await dialog.boundingBox()).width).toBeGreaterThan(1000);
+  expect((await dialog.boundingBox()).height).toBeGreaterThan(600);
+  await dialog.getByRole('button',{name:'Thành viên',exact:true}).click();
+  await dialog.getByRole('button',{name:'Đổi tên'}).click();
+  await page.getByLabel('Tên hiển thị',{exact:true}).fill('Trần Mai');
+  await page.getByRole('button',{name:'Lưu tên'}).click();
+  await expect(page.getByText('Đã cập nhật thành viên.')).toBeVisible();
+  await dialog.getByRole('button',{name:'Hồ sơ',exact:true}).click();
+  await expect(dialog.locator('.org-profile strong')).toHaveText('Trần Mai');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.session-pill')).toContainText('Trần Mai');
 });
 
 test('account profile keeps identifiers private until expanded and fits narrow screens', async ({page}) => {

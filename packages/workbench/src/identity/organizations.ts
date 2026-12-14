@@ -4,6 +4,7 @@ export interface OrganizationSummary {
   tenant_id: string;
   name: string;
   user_id: string;
+  display_name?: string | null;
   status: 'active' | 'suspended' | 'revoked';
   roles: string[];
   user_type: 'system' | 'website';
