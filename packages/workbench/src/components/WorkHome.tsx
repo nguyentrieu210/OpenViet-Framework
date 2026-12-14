@@ -27,7 +27,9 @@ function split(dock: DockviewApi) {
 }
 
 function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, reset: number, storefront: boolean, changePage?: (store: boolean) => void) {
-  const { authToken, lastRealtimeEvent, metadata, commands, activePanelId, openDocument } = useWorkbench();
+  const { authToken, lastRealtimeEvent, metadata, commands, activePanelId, openDocument, workspaceApp } = useWorkbench();
+  // The outer Framework controls stay mounted even when an app owns the dock.
+  const framework = enabled || (!!workspaceApp && !!changePage);
   const [layout, setLayout] = useState<Layout>('work');
   const section = useContext(StoreSectionContext);
   const [storeQuery, setStoreQuery] = useState('');
@@ -46,12 +48,12 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
   const sent = isWork(layout) && tab === 1;
   // A burst of document changes should only trigger one inbox refresh.
   useEffect(() => {
-    if (!enabled || !active || !lastRealtimeEvent) return;
+    if (!framework || !active || !lastRealtimeEvent) return;
     const timer = window.setTimeout(() => setRevision(v => v + 1), 450);
     return () => window.clearTimeout(timer);
-  }, [enabled, active, lastRealtimeEvent]);
+  }, [framework, active, lastRealtimeEvent]);
   useEffect(() => {
-    if (!enabled || !active || !authToken) return;
+    if (!framework || !active || !authToken) return;
     const controller = new AbortController();
     request<NotificationRecord[]>('/api/notifications?limit=50', authToken, controller.signal)
       .then(rows => {
@@ -60,7 +62,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
       })
       .catch(() => { if (!controller.signal.aborted) { setNotifications([]); setNotificationError(true); } });
     return () => controller.abort();
-  }, [active, enabled, authToken, revision, notificationRevision, activePanelId === 'notifications-jobs']);
+  }, [active, framework, authToken, revision, notificationRevision, activePanelId === 'notifications-jobs']);
 
   useEffect(() => {
     if (!enabled || !active || storefront || !authToken) return;
@@ -179,10 +181,10 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
   }, [dock, enabled, active, layout, reset, storefront]);
 
   function choose(next: Layout) {
-    if (next === 'home' || storefront) changePage?.(next === 'home');
+    if (next === 'home' || storefront || !enabled) changePage?.(next === 'home');
     if (next === 'home') { if (!section || section.path === '/apps') setStoreQuery(''); return; }
     setLayout(next);
-    arrange(next, true);
+    if (enabled) arrange(next, true);
   }
   function create(doc: RegisteredDocType) {
     if (!dock) return;
@@ -215,7 +217,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
     if (existing?.api.isVisible) existing.api.close();
     else detail();
   }
-  return { notifications, notificationError, refreshNotifications, enabled, active, layout, storefront, storeQuery, setStoreQuery, choose, backToList, toggleDetail, narrow, tab, setTab, query, setQuery, filter, setFilter, unread, recent, reopen,
+  return { notifications, notificationError, refreshNotifications, framework, enabled, active, layout, storefront, storeQuery, setStoreQuery, choose, backToList, toggleDetail, narrow, tab, setTab, query, setQuery, filter, setFilter, unread, recent, reopen,
     refresh: () => setRevision(v => v + 1), revision, create, rows, appName,
     loading: result?.sent !== sent, error: result?.error, current: rows.find(row => row.id === selected) || rows[0],
     select: (id: string) => { setSelected(id); if (dock?.hasMaximizedGroup()) dock.exitMaximizedGroup(); detail(); } };

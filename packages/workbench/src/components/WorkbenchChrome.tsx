@@ -26,7 +26,7 @@ import {
 type IconComponent = typeof IconHome;
 
 const BUSINESS_ITEMS = [
-  { id: 'overview', command: 'nav:overview', label: 'Tổng quan', icon: IconHome },
+  { id: 'overview', command: 'nav:overview', label: 'Tổng quan', icon: IconCommon },
   { id: 'reports', command: 'workbench:reports', label: 'Báo cáo & Dashboard', icon: IconDashboard },
   { id: 'notifications-jobs', command: 'workbench:notifications-jobs', label: 'Thông báo', icon: IconNotification },
 ];
@@ -81,7 +81,7 @@ export function WorkbenchHeader({
   sessionLabel, authenticated, onSession, onOpenApps, onOpenOrganization, onOverview, onPalette, onReset, resetDisabled,
 }: ChromeProps) {
   const appearance = useAppearance();
-  const { enabled, storefront, storeQuery, setStoreQuery } = useWorkHome();
+  const { enabled, framework, storefront, storeQuery, setStoreQuery } = useWorkHome();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -101,19 +101,21 @@ export function WorkbenchHeader({
   }, [settingsOpen]);
 
   return (
-    <header className="topbar">
+    <header className="topbar" data-framework={framework || undefined}>
       <div className="topbar-left">
         <button type="button" className="mobile-nav-toggle wb-icon-btn" aria-label="Menu điều hướng"
           aria-expanded={mobileNavOpen} aria-controls="workbench-nav" onClick={onToggleMobile}>
           <IconMenuUnfold aria-hidden="true" />
         </button>
+        {framework && !enabled && <button type="button" className="wb-icon-btn wb-mobile-home"
+          aria-label="Mở trang chủ" title="Trang chủ" onClick={onOverview}><i className="ovf-fluent-home" aria-hidden="true" /></button>}
         <button type="button" className="wb-icon-btn wb-launch"
           aria-label={onOpenApps ? storefront ? 'Mở bộ lọc ứng dụng của tôi' : 'Ứng dụng của tôi' : 'Về trang tổng quan'}
           title={onOpenApps ? 'Ứng dụng của tôi' : 'Về trang tổng quan'}
           onClick={onOpenApps ?? onOverview}><ProductMark /></button>
         <strong className="brand" title={displayBrand(brandName)}><BrandName name={brandName} /></strong>
-        <span className="brand-meta" title={brandSubtitle}>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Framework' : 'Nghiệp vụ'}</span>
-        {enabled && <button type="button" className="wh-org" onClick={onOpenOrganization ?? onOpenApps} title="Chọn tổ chức" aria-label="Chọn tổ chức">
+        <span className="brand-meta" title={brandSubtitle}>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Framework' : framework ? displayBrand(brandSubtitle).replace(/^OpenViệt /, '') : 'Nghiệp vụ'}</span>
+        {framework && <button type="button" className="wh-org" onClick={onOpenOrganization ?? onOpenApps} title="Chọn tổ chức" aria-label="Chọn tổ chức">
           <IconUserGroup /><span>{organizationName || 'Tổ chức'}</span><IconDown />
         </button>}
       </div>
@@ -123,7 +125,7 @@ export function WorkbenchHeader({
         <kbd className="kbd kbd-dark">Ctrl+K</kbd>
       </button>}
       <div className="topbar-actions">
-        {enabled && <NotificationBell showNotifications={showNotifications} />}
+        {framework && <NotificationBell showNotifications={showNotifications} />}
         {appearance ? <ThemeButton /> : <div className="wb-settings" ref={settingsRef}>
           <button type="button" className="wb-icon-btn" aria-label="Cài đặt giao diện" title="Cài đặt giao diện"
             aria-expanded={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)}>
@@ -147,8 +149,8 @@ export function WorkbenchHeader({
         </div>}
         <button type="button" className={'session-pill' + (authenticated ? ' is-authenticated' : '')}
           onClick={onSession} title={sessionLabel} aria-label={sessionLabel}>
-          <span className="wb-avatar">{enabled && displayName ? displayName.trim().split(/\s+/).slice(-2).map(s => s[0]).join('').toUpperCase() : <IconUser aria-hidden="true" />}</span>
-          <span className="wb-session-label">{enabled ? displayName : sessionLabel}</span>
+          <span className="wb-avatar">{framework && displayName ? displayName.trim().split(/\s+/).slice(-2).map(s => s[0]).join('').toUpperCase() : <IconUser aria-hidden="true" />}</span>
+          <span className="wb-session-label">{framework ? displayName : sessionLabel}</span>
           <IconDown aria-hidden="true" className="wb-session-chevron" />
         </button>
       </div>
@@ -194,8 +196,8 @@ export function WorkbenchNavigation({
   const exploring = !section || section.path === '/apps';
   const inApp = commands.list().some(command => command.id === 'nav:framework');
   const utilities = commands.list().some(command => command.id === 'nav:assistant') && <div className="wh-utilities" role="group" aria-label="Tiện ích">
-    {enabled && <button type="button" aria-label="Mở Việc của tôi" title="Việc của tôi"
-      aria-pressed={!storefront && activePanelId === 'overview'} onClick={() => { onCloseMobile(); commands.execute('nav:work'); }}>
+    {commands.list().some(command => command.id === 'nav:work') && <button type="button" aria-label="Mở Việc của tôi" title="Việc của tôi"
+      aria-pressed={enabled && !storefront && activePanelId === 'overview'} onClick={() => { onCloseMobile(); commands.execute('nav:work'); }}>
       <IconList /><span>Công việc</span>
     </button>}
     {commands.list().some(command => command.id === 'nav:cloud') && <button type="button" aria-label="OpenVietCloud" title="OpenViệt Cloud · Kho tệp dùng chung"
@@ -236,7 +238,7 @@ export function WorkbenchNavigation({
       aria-current={activePanelId === id ? 'page' : undefined} title={label}
       onClick={() => { onCloseMobile(); commands.execute(command); }}>
       <Icon aria-hidden="true" className="wb-nav-icon" /><span className="nav-btn-label">{label}</span>
-      {enabled && id === 'notifications-jobs' && unread > 0 && <b className="wh-count">{unread}</b>}
+      {(enabled || inApp) && id === 'notifications-jobs' && unread > 0 && <b className="wh-count">{unread}</b>}
     </button>
   );
   const items = (mode === 'studio' ? STUDIO_ITEMS : BUSINESS_ITEMS)
@@ -245,8 +247,8 @@ export function WorkbenchNavigation({
   return (
     <>
       <aside className="wb-activity" aria-label="Thanh công cụ không gian">
-        <button type="button" className={'wb-rail-btn' + (enabled && exploring && layout === 'home' ? ' is-active' : '')} title={inApp ? "Về Framework" : enabled ? "Trang chủ" : "Tổng quan"} aria-label={inApp ? "Về Framework" : enabled ? "Mở trang chủ" : "Mở tổng quan"}
-          onClick={() => inApp ? commands.execute('nav:framework') : enabled ? commands.execute('nav:home') : commands.execute('nav:overview')}><i className="ovf-fluent-home" aria-hidden="true" /><span>{inApp ? 'Framework' : enabled ? 'Trang chủ' : 'Tổng quan'}</span></button>
+        <button type="button" className={'wb-rail-btn' + (enabled && exploring && layout === 'home' ? ' is-active' : '')} title={inApp || enabled ? "Trang chủ" : "Tổng quan"} aria-label={inApp || enabled ? "Mở trang chủ" : "Mở tổng quan"}
+          onClick={() => inApp ? commands.execute('nav:framework') : enabled ? commands.execute('nav:home') : commands.execute('nav:overview')}><i className="ovf-fluent-home" aria-hidden="true" /><span>{inApp || enabled ? 'Trang chủ' : 'Tổng quan'}</span></button>
         {mode === 'studio' || (!enabled && !inApp) ? <button type="button" className="wb-rail-btn"
           title="Business Workbench" aria-label="Business Workbench" onClick={() => openMode('business')}><IconCommon /></button> :
           <div className="ovf-installed" role="group" aria-label="Ứng dụng đã cài">
@@ -308,7 +310,7 @@ export function WorkbenchNavigation({
         <div className="wb-nav-scroll">
           <div className="nav-section">
             <div className="caption">{mode === 'studio' ? 'Công cụ nền tảng' : 'Không gian'}</div>
-            {inApp && mobileNavOpen && navButton('framework', 'nav:framework', 'Về Framework', IconHome)}
+            {inApp && navButton('framework', 'nav:framework', 'Trang chủ', IconHome)}
             {mode === 'studio' && navButton('overview', 'nav:overview', 'Tổng quan', IconHome)}
             {enabled ? <>
               {([

@@ -116,7 +116,8 @@ try {
   await click('Mở OpenViet GIS');
   await expect(field).toHaveValue('Bản nháp khảo sát');
   await expect(map.locator('.ovf-dockview')).toHaveCount(1);
-  await click('Về Framework');
+  await click('Mở trang chủ');
+  await expect(page.getByRole('region',{name:'Trang chủ Framework'})).toBeVisible();
   await expect(page.locator('iframe:visible')).toHaveCount(0);
   await click('Mở OpenViet ERP');
   await expect(draft).toHaveValue('Bản nháp kế toán');

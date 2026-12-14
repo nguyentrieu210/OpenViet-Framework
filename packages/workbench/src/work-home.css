@@ -55,7 +55,6 @@
     background: var(--wb-active); border-radius: 3px;
   }
   [data-home] .wb-activity .wb-rail-btn:last-child { height: 40px; min-height: 40px; }
-  [data-home] .wb-activity .wb-rail-btn.is-active span { display: none; }
   [data-home] .wb-activity .wb-rail-btn:first-child.is-active { color: #005ca5; }
   .ovf-workbench[data-home][data-theme=light] { --wb-header: #f3f3f3; --wb-active: #005ca5; }
   [data-home] .topbar .palette-trigger { width: min(34vw, 600px); background: var(--surface-card); font-size: 13px; }

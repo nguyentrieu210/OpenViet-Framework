@@ -103,7 +103,7 @@ export interface WorkbenchAppProps {
   storefront?: boolean;
   storePaused?: boolean;
   storeTitle?: string;
-  onChangePage?: (store: boolean) => void;
+  onChangePage?: (store: boolean, panel?: 'cloud' | 'assistant') => void;
   onOpenAccount?: () => void;
   entryMode?: WorkbenchMode;
   initialAppId?: string;
@@ -765,7 +765,7 @@ export function WorkbenchApp({
       keywords: ["home", "marketplace", "ứng dụng"], navigation: { label: "Trang chủ", examples: ["home", "chợ ứng dụng", "trang chủ"] },
       run: () => chooseLayout.current?.("home"),
     });
-    if (home) reg.register({
+    if (home || (scope && onChangePage)) reg.register({
       id: "nav:work", title: "Việc của tôi", group: "Điều hướng",
       keywords: ["công việc", "phân công"], navigation: { label: "Việc của tôi", examples: ["công việc", "việc cần làm", "phân công"] },
       run: () => chooseLayout.current?.("work"),
@@ -776,9 +776,13 @@ export function WorkbenchApp({
     }
     if (isManaged) {
       if (scope && onWorkspace) reg.register({
-        id: "nav:framework", title: "Về Framework", group: "Điều hướng",
-        keywords: ["trang chủ"], navigation: { label: "OpenViet Framework", examples: ["framework", "về framework", "trang chủ", "home"] },
-        run: () => onWorkspace(),
+        id: "nav:framework", title: "Trang chủ", group: "Điều hướng",
+        keywords: ["framework", "về framework", "home"], navigation: { label: "OpenViet Framework", examples: ["framework", "về framework", "trang chủ", "home"] },
+        run: () => {
+          setMobileNavOpen(false);
+          if (onChangePage) chooseLayout.current?.('home');
+          else onWorkspace();
+        },
       });
       reg.register({
         id: "nav:cloud", title: "OpenVietCloud", group: "Điều hướng", keywords: ["cloud", "kho tệp", "drive"],
@@ -802,7 +806,11 @@ export function WorkbenchApp({
       if (serviceId) {
         const local = new CommandRegistry();
         for (const cmd of reg.list()) {
-          if (cmd.id === 'nav:framework' || cmd.id.startsWith('app:')) local.register(cmd);
+          if (cmd.id === 'nav:framework' || cmd.id === 'nav:work' || cmd.id.startsWith('app:')) local.register(cmd);
+          if (onChangePage && (cmd.id === 'nav:assistant' || cmd.id === 'nav:cloud')) {
+            const panel = cmd.id === 'nav:assistant' ? 'assistant' : 'cloud';
+            local.register({ ...cmd, run: () => { setMobileNavOpen(false); onChangePage(false, panel); } });
+          }
         }
         const group = serviceApps.find(item => item.id === serviceId)!.title;
         for (const item of serviceMenu.items) local.register({
@@ -881,7 +889,7 @@ export function WorkbenchApp({
         dockRef.current?.getPanel(id)?.api.updateParameters({ appsRequest: Date.now() });
       }
     });
-    if (home) {
+    if (home || (scope && onChangePage)) {
       reg.register({
         id: "workbench:notifications-jobs",
         title: "Thông báo",
@@ -1132,7 +1140,7 @@ export function WorkbenchApp({
         showNotifications={showNotifications}
         frame={frame} active={active} home={home} mode={mode} storePaused={storePaused}
         hosted={isManaged ? hosted : undefined} resetDisabled={!!serviceId && !serviceMenu.reset}
-        brandName={serviceApps.find(item => item.id === serviceId)?.title || workspaceTitle || brandName} brandSubtitle={brandSubtitle}
+        brandName={brandName} brandSubtitle={scope ? serviceApps.find(item => item.id === serviceId)?.title || workspaceTitle || scope : brandSubtitle}
         sessionLabel={principal ? principal.user_id + " (" + principal.roles[0] + ")"
           : health?.documents_enabled ? "Đăng nhập" : "Phiên làm việc"}
         authenticated={Boolean(principal)} onOpenApps={onOpenApps} onOpenOrganization={onOpenOrganization}

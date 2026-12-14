@@ -883,12 +883,11 @@ test("AI navigation switches by intent, uses ready tenant services and keeps a s
   await expect(page).toHaveURL(BASE_URL + "/app?app=openviet_gis");
   await expect(page.locator('iframe[title="OpenViet GIS"]')).toHaveAttribute("src", "https://gis.example.test/__ovf/workspace");
   expect(page.context().pages()).toHaveLength(1);
-  await button("Về Framework").first().click();
+  await button("Mở trang chủ").click();
   await expect(page).toHaveURL(BASE_URL + "/");
   await button("Mở OpenViet ERP").click();
   await expect(ledger).toBeVisible();
   await expect(column).not.toBeVisible();
-  await button("Về Framework").first().click();
   await button("Mở trang chủ").click();
   await expect(page.getByRole("region", {name: "Trang chủ Framework"})).toBeVisible();
   expect(errors).toEqual([]);
@@ -1053,6 +1052,60 @@ test("AI navigation opens one shared Cloud tab and supports scoped search, previ
   await expect(page.getByRole("button", { name: /^Đề nghị\.txt/ })).toBeVisible();
 });
 
+test("Demo App keeps Framework home controls and draft on desktop and mobile", async ({page}) => {
+  await installIdentityFixture(page);
+  const respond = json => route => route.fulfill({json});
+  const doc = { app:"demo", name:"Claim", label:"Đề nghị thanh toán", version:1,
+    fields:[{name:"title",label:"Tiêu đề",field_type:"text",in_list_view:true}] };
+  await page.route("**/api/apps",respond([{id:"demo",label:"Demo App",version:1,dependencies:[],doctypes:[doc]}]));
+  await page.route("**/api/doctypes",respond([doc]));
+  await page.route("**/api/doctypes/demo/Claim",respond(doc));
+  await page.route("**/api/docs/demo/Claim**",respond({total:0,items:[],offset:0,limit:20}));
+  for (const path of ["custom-doctypes","permissions**","saved-views**","marketplace/service-apps","notifications**","marketplace/catalog","work-queue**"]) {
+    await page.route("**/api/"+path,respond([]));
+  }
+  await page.route("**/api/form-layouts/**",respond({fields:{}}));
+  await page.route("**/api/events",route=>route.fulfill({status:204}));
+  await startLogin(page,"/");
+  const button = name => page.getByRole("button",{name,exact:true});
+  const home = button("Mở trang chủ");
+  const store = page.getByRole("region",{name:"Trang chủ Framework"});
+  await expect(home).toBeVisible();
+  const before = await home.boundingBox();
+  await button("Truy cập Demo App").click();
+  await expect(page).toHaveURL(BASE_URL+"/app?app=demo");
+  await expect(home).toBeVisible();
+  expect(await home.boundingBox()).toEqual(before);
+  await expect(page.locator(".wb-activity")).toContainText("Trang chủ");
+  await expect(button("Chọn tổ chức")).toBeVisible();
+  await button("Xem thông báo").click();
+  await expect(page.getByRole("dialog",{name:"Thông báo"})).toBeVisible();
+  await page.keyboard.press("Escape");
+  const nav=page.locator("#workbench-nav");
+  await nav.getByRole("button",{name:doc.label,exact:true}).click();
+  await button("+ Tạo mới").first().click();
+  const field=page.locator('.ovf-surface:visible input[name="title"]:visible');
+  await field.fill("Nháp Demo");
+  await button("Mở Việc của tôi").click();
+  await expect(page.getByRole("region",{name:"Việc của tôi"})).toBeVisible();
+  await button("Mở Demo App").click();
+  await expect(field).toHaveValue("Nháp Demo");
+  await home.click();
+  await expect(store).toBeVisible();
+  await button("Truy cập Demo App").click();
+  await expect(field).toHaveValue("Nháp Demo");
+  await page.setViewportSize({width:375,height:752});
+  await expect(home).toBeInViewport();
+  await home.click();
+  await expect(store).toBeVisible();
+  await button("Truy cập Demo App").click();
+  await expect(field).toHaveValue("Nháp Demo");
+  await button("Menu điều hướng").click();
+  await nav.getByRole("button",{name:"Trang chủ",exact:true}).click();
+  await expect(store).toBeVisible();
+  await expect(page).toHaveURL(BASE_URL+"/");
+});
+
 test("Business workspaces share one shell and retain separate drafts during app and scope changes", async ({ page }) => {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -1088,7 +1141,7 @@ test("Business workspaces share one shell and retain separate drafts during app 
   await expect(dock.getByRole("tab", { name: "Sổ cái" })).toHaveCount(0);
   await button("+ Tạo mới").first().click();
   await field.fill("Nháp nhân sự");
-  await button("Về Framework").click();
+  await button("Mở trang chủ").click();
   await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
   await button("Truy cập OpenViệt ERP").click();
   await expect(field).toHaveValue("Nháp nhân sự");
@@ -1282,14 +1335,14 @@ test("store opens ready workspaces directly from cards, highlights and search", 
   await page.locator(".ovf-store-tile").filter({hasText:"OpenViệt ERP"}).click();
   await expect(page).toHaveURL(BASE_URL+"/app?app=openviet_erp");
   await expect(page.locator('iframe[title="OpenViet ERP"]')).toHaveCount(1);
-  await button("Về Framework").first().click();
+  await button("Mở trang chủ").click();
   await button("Chuyển sang giao diện tối").click();
   await expect(page.locator(".ovf-workbench")).toHaveAttribute("data-theme","dark");
   await page.getByRole("searchbox",{name:"Tìm ứng dụng"}).fill("gis");
   await button("Truy cập OpenViệt GIS").press("Enter");
   await expect(page).toHaveURL(BASE_URL+"/app?app=openviet_gis");
   await expect(page.locator('iframe[title="OpenViet GIS"]')).toHaveCount(1);
-  await button("Về Framework").first().click();
+  await button("Mở trang chủ").click();
   await page.getByRole("searchbox",{name:"Tìm ứng dụng"}).fill("");
   await expect(button("Truy cập OpenViệt CAD")).toHaveCount(0);
   await button("Chi tiết OpenViệt CAD").click();

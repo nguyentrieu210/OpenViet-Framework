@@ -57,7 +57,7 @@ export function WorkbenchFrame({
         organizationName={organizationName} displayName={displayName || principal?.user_id}
         preferences={preferences} onThemeChange={frame.setTheme}
         mobileNavOpen={mobileNavOpen} onToggleMobile={() => setMobileNavOpen(prev => !prev)}
-        onSession={openSessionDialog} onOverview={() => commands.execute(service ? 'nav:framework' : home ? 'nav:home' : 'nav:overview')}
+        onSession={openSessionDialog} onOverview={() => commands.execute(workspaceApp && header.onOpenApps ? 'nav:framework' : home ? 'nav:home' : 'nav:overview')}
         onPalette={openPalette} onReset={() => commands.execute('workbench:reset-layout')} />}
       <div className="body">
         {active && !guest && <WorkbenchNavigation mode={mode} canUseStudio={canUseStudio}

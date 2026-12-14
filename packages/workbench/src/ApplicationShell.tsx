@@ -683,7 +683,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
             initialPanel={workbenchQuery?.get('panel') || undefined}
             initialDocType={workbenchQuery?.get('doctype') || undefined}
             initialRecordId={workbenchQuery?.get('record') || undefined}
-            storefront={storefront || !!section || keepHome} storePaused={keepHome || (!!section && section !== '/apps')} storeTitle={PAGE_TITLES[section]} onChangePage={store => navigate(store ? '/' : '/app?view=workspace')}
+            storefront={storefront || !!section || keepHome} storePaused={keepHome || (!!section && section !== '/apps')} storeTitle={PAGE_TITLES[section]} onChangePage={(store, panel) => navigate(store ? '/' : '/app?view=workspace' + (panel ? '&panel=' + panel : ''))}
             onOpenApps={() => navigate('/', {homeView: '/apps'})}
             onOpenOrganization={identity.config?.organizations_enabled ? () => openStoreTool('/account?section=organizations') : undefined}
             onOpenAccount={() => openStoreTool('/account')} />
