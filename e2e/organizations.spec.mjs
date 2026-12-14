@@ -1304,7 +1304,8 @@ test('Gateway chat shows prompts immediately, stops in flight and confirms a mul
   await expect(rail.locator('.ov-ai-step')).toHaveCount(2);
   await expect(rail.getByText(/T-901/)).toBeVisible();
   await ask('Giải thích quang hợp');
-  await expect(rail.getByText('Hoàn tất')).toBeVisible();
+  await expect(rail.getByText('Hoàn tất',{exact:true})).toBeVisible();
+  await expect(rail.getByText('Phản hồi chưa hoàn tất',{exact:true})).toBeVisible();
   expect(sent[2].messages).toEqual([{role:'user',content:'Giải thích quang hợp'}]);
   expect(sent[2].stream).toBe(true);
   await expect(rail.getByText('Bản cũ')).toHaveCount(0);
