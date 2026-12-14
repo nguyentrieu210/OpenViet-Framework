@@ -1,3 +1,4 @@
+import {readStream,safeTool,type Tool} from '../assistantTools';
 import type {Turn} from "../assistantIntent";
 import React,{useEffect,useRef,useState} from 'react';
 import { Button } from '@arco-design/web-react';
@@ -32,7 +33,7 @@ const secret=/(?:\b(?:sk-|ovai_|ghp_|AIza|Bearer\s+)[\w.-]{8,}|(?:password|mật
 function recent(turns:Turn[]){
   const rows:Memory['history']=[];
   for(const t of turns.slice().reverse()){
-    if(t.source!=='cloud'||secret.test(t.text)||secret.test(t.message))continue;
+    if(t.incomplete||t.source!=='cloud'||secret.test(t.text)||secret.test(t.message))continue;
     if(rows.length===8||t.message.length>12000)break;
     rows.unshift({text:t.text,message:t.message});
     if(new TextEncoder().encode(JSON.stringify(rows)).length>33000){rows.shift();break;}
@@ -41,7 +42,10 @@ function recent(turns:Turn[]){
 }
 
 export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<React.SetStateAction<Turn[]>>,setText:(v:string)=>void){
-  const {authToken}=useWorkbench();
+  const {authToken,queryMap}=useWorkbench();
+  const [live,setLive]=useState<Turn>();
+  const [stopped,setStopped]=useState(false);
+  const generation=useRef(0);
   const [usage,setUsage]=useState<Usage>();
   const [privateKey,setPrivate]=useState(false);
   const [vendor,setVendor]=useState(vendors[0]);
@@ -52,7 +56,7 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
   const [copied,setCopied]=useState(false);
   const field=useRef<HTMLInputElement>(null);
   const pending=useRef<AbortController|null>(null);
-  async function call(path:string, method='GET',body?:unknown){
+  async function call(path:string, method='GET',body?:unknown,update?:(text:string)=>void){
     const base=trustedEndpoint();
     if(!authToken||!base||pending.current)return;
     const controller=new AbortController();
@@ -60,7 +64,11 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
     try{
       const res=await fetch(new URL(path,base),{method,signal:controller.signal,redirect:'error',cache:'no-store',credentials:'omit',
         headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
-      const data=await res.json();
+      const left=res.headers.get('X-RateLimit-Remaining');
+      if(update&&left!==null&&!controller.signal.aborted)setUsage(u=>u&&({...u,remaining:Number(left)}));
+      const data=res.ok&&update&&res.headers.get('content-type')?.includes('text/event-stream')
+        ?await readStream(res,text=>{if(!controller.signal.aborted)update(text);},!privateKey)
+        :await res.json();
       if(!res.ok)throw new Error(data?.error?.code||'unavailable');
       if(!controller.signal.aborted)return {data,remaining:res.headers.get('X-RateLimit-Remaining')};
     }catch(e){
@@ -74,9 +82,9 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
     if(result && typeof result.data.ready==='boolean')setUsage(result.data);
   }
   useEffect(()=>{
-    setBusy(false);
+    setLive(undefined);setBusy(false);
     if(enabled) void refresh();
-    return ()=>{pending.current?.abort();pending.current=null;};
+    return ()=>{generation.current++;pending.current?.abort();pending.current=null;};
   },[authToken,enabled]);
   async function manage(method:'POST'|'DELETE'){
     if(usage?.issued && !window.confirm('Khóa cũ sẽ ngừng hoạt động. Tiếp tục?'))return;
@@ -105,7 +113,7 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
       if(!Array.isArray(saved.notes)||!Array.isArray(saved.history)||typeof saved.revision!=='string')throw Error();
       if(request.signal.aborted)return;
       setMemory(saved);
-      setTurns(old=>old.some(t=>t.source==='cloud')?old:[...saved.history.map(t=>({text:t.text,message:t.message,source:'cloud' as const})),...old]);
+      setTurns(old=>old.some(t=>!t.incomplete&&t.source==='cloud')?old:[...saved.history.map(t=>({text:t.text,message:t.message,source:'cloud' as const})),...old]);
     }).catch(()=>{if(!request.signal.aborted)setWarning('Chưa tải được bộ nhớ.');});
     return ()=>{request.abort();write.current?.abort();write.current=null;};
   },[enabled,authToken,reload]);
@@ -129,7 +137,7 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
     }
   }
   function switchSource(){
-    setTurns(old=>old.filter(t=>t.source!=='personal'));setText('');setError('');setKey('');
+    setStopped(false);setTurns(old=>old.filter(t=>t.source!=='personal'));setText('');setError('');setKey('');
   }
   async function remember(note:string){
     if(privateKey)return 'Chỉ ghi nhớ trong OpenViệt Cloud.';
@@ -141,7 +149,7 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
   }
   async function clear(){
     if(!privateKey&&memory?.history.length&&!await save({history:[]}))return;
-    setTurns(old=>old.filter(t=>privateKey?t.source==='cloud':t.source==='personal'));
+    setStopped(false);setTurns(old=>old.filter(t=>privateKey?t.source==='cloud':t.source==='personal'));
     setText('');setError('');
   }
   const source=privateKey?'personal':'cloud';
@@ -162,25 +170,42 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
     }
     const history:Message[]=[];
     for(const t of visible.slice().reverse()){
-      if(t.source!==source)continue;
+      if(t.incomplete||t.source!==source)continue;
       size+=t.text.length+t.message.length;
       if(size>16000||history.length>=18)break;
       history.unshift({role:'user',content:t.text},{role:'assistant',content:t.message});
     }
     messages.push(...history,{role:'user',content:prompt});
+    const current=generation.current;
+    let partial='';
+    setLive({text:prompt,message:''});setText('');setStopped(false);
+    const update=(message:string)=>{partial=message;setLive({text:prompt,message});};
     const result=privateKey
-      ?await call('/router/personal','POST',{provider:vendor[0],model:model.trim(),api_key:field.current?.value.trim(),messages})
-      :await call('/router/v1/chat/completions','POST',{model:'openviet-free',messages});
+      ?await call('/router/personal','POST',{provider:vendor[0],model:model.trim(),api_key:field.current?.value.trim(),messages,stream:true},update)
+      :await call('/router/v1/chat/completions','POST',{model:'openviet-free',messages,stream:true,assistant:true,map:!!queryMap},update);
+    if(generation.current!==current)return;
+    setLive(undefined);
+    if(result?.data?.proposal&&!privateKey&&Array.isArray(result.data.proposal)&&result.data.proposal.length>0&&result.data.proposal.length<=5&&result.data.proposal.every((t:Tool)=>safeTool(t))){
+      setTurns(old=>[...old.slice(-39),{text:prompt,message:'Đề xuất thao tác trên thiết bị',plan:result.data.proposal}]);
+      return;
+    }
     const reply=result?.data?.choices?.[0]?.message?.content;
-    if(typeof reply!=='string'||!reply)return;
+    if(typeof reply!=='string'||!reply){
+      setTurns(old=>[...old.slice(-39),{text:prompt,message:partial,source,incomplete:true}]);
+      return;
+    }
     const next:Turn[]=[...turns.slice(-39),{text:prompt,message:reply,source}];
-    setTurns(next);setText('');
+    setTurns(old=>[...old.slice(-39),next[next.length-1]]);
     if(!privateKey&&result.remaining!==null)setUsage(u=>u&&({...u,remaining:Number(result.remaining)}));
     if(!privateKey&&memory?.saveHistory&&!warning)await save({history:recent(next)});
   }
   function toggle(next:typeof pane){
     setPane(pane===next?'':next);setKey('');
   }
+  const actions=<>
+        {!privateKey&&<Button icon={<IconBook/>} type="text" aria-label="Bộ nhớ" title="Bộ nhớ" aria-expanded={pane==='memory'} onClick={()=>toggle('memory')}/>}
+        <Button icon={<IconSettings/>} type="text" aria-label="Cài đặt trò chuyện" title="Cài đặt trò chuyện" aria-expanded={pane==='settings'} onClick={()=>toggle('settings')}/>
+  </>;
   const controls=<div className="ov-gw-controls">
       <div>
         <select aria-label="Nguồn AI" disabled={busy||saving} value={privateKey?'personal':'cloud'} onChange={e=>{
@@ -188,12 +213,11 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
         }}>
           <option value="cloud">OpenViệt Cloud</option><option value="personal">API cá nhân</option>
         </select>
-        <Button icon={<IconRefresh/>} type="text" aria-label="Cập nhật hạn mức" disabled={busy} onClick={refresh}/>
+        {!privateKey&&usage&&<small title="Đặt lại lúc 0 giờ Việt Nam">Còn {usage.remaining}/{usage.limit}</small>}
+        <Button title="Cập nhật hạn mức" icon={<IconRefresh/>} type="text" aria-label="Cập nhật hạn mức" disabled={busy} onClick={refresh}/>
 
-        {!privateKey&&<Button icon={<IconBook/>} type="text" aria-label="Bộ nhớ" title="Bộ nhớ" aria-expanded={pane==='memory'} onClick={()=>toggle('memory')}/>}
-        <Button icon={<IconSettings/>} type="text" aria-label="Cài đặt trò chuyện" title="Cài đặt trò chuyện" aria-expanded={pane==='settings'} onClick={()=>toggle('settings')}/>
       </div>
-      {!privateKey&&usage&&<small title="Đặt lại lúc 0 giờ Việt Nam">Còn {usage.remaining}/{usage.limit} lượt · {memory?.notes.length||0} ghi nhớ{memory?.saveHistory?' · Đang lưu chat':''}</small>}
+      {pane==='memory'&&memory&&<small>{memory.notes.length} ghi nhớ{memory.saveHistory?' · Đang lưu chat':''}</small>}
       {pane==='memory'&&!privateKey&&<section aria-label="Bộ nhớ OpenViệt">
         <strong>Bộ nhớ trong tổ chức này</strong>
         <small>Nhập “Ghi nhớ: …” để lưu. Ghi chú được gửi kèm khi hỏi OpenViệt Cloud.</small>
@@ -236,7 +260,9 @@ export function useGateway(enabled:boolean,turns:Turn[],setTurns:React.Dispatch<
       </div>
 
     </div>;
-  return {send,controls,visible,busy:busy||saving,error,warning,clear,remember,privateKey,
+  return {send,actions,controls,visible,busy:busy||saving,error,warning,clear,remember,privateKey,live,stopped,
+    stop:()=>{if(live){setStopped(true);pending.current?.abort();}},
+    settings:pane==='settings',
     openMemory:()=>{if(privateKey)setError('Bộ nhớ chỉ dùng cho OpenViệt Cloud.');else setPane('memory');},
-    resetError:()=>setError(''),vendor:vendor[1]};
+    resetError:()=>{setError('');setStopped(false);},vendor:vendor[1]};
 }

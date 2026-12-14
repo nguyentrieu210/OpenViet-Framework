@@ -1218,6 +1218,7 @@ test("AI connection and image review only send confirmed inputs and clear the ke
   });
   await startLogin(page, "/app");
   await button("OpenViet AI").click();
+  await button("Cài đặt trò chuyện").click();
   await button("Kết nối AI").click();
   const key = page.getByLabel("API key OpenAI cá nhân");
   await expect(key).toHaveAttribute("type", "password");
@@ -1871,3 +1872,32 @@ for (const memberships of [0,1,2]) {
     expect(chosen).toEqual(memberships === 1 ? ['/api/organizations/'+organizations[0].tenant_id+'/session'] : []);
   });
 }
+
+test('AI navigation limits map requests to the active GIS frame and keeps choices local',async({page})=>{
+  await installIdentityFixture(page);
+  await page.route('**/api/marketplace/service-apps',r=>r.fulfill({json:[
+    {app_id:'openviet_gis',enabled:true,status:'ready',origin:'https://gis.example.test'},
+  ]}));
+  const sent=[];
+  await page.route('**/router/**',r=>{
+    if(r.request().method()==='POST')sent.push(r.request().postDataJSON());
+    return r.fulfill({json:r.request().url().endsWith('memory')?{notes:[],history:[],saveHistory:false,revision:''}:{limit:100,remaining:100,ready:true}});
+  });
+  await page.context().route('https://gis.example.test/**',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:'<script>'+
+    'const token=crypto.randomUUID(); window.onmessage=e=>{if(e.data.type!=="map-tool")return; const t=e.data.tool;'+
+    'e.ports[0].postMessage(t.name==="find_features"?{message:"Kết quả thử",hits:[{label:"Mảnh đất 09",key:token}]}:{message:t.query===token?"Đã chọn mảnh 09":"Lỗi"});};'+
+    'parent.postMessage({protocol:"openviet.workspace.v1",id:"openviet_gis",type:"ready"},"*");</script>'}));
+  await startLogin(page,'/app?app=openviet_gis');
+  await expect(page.locator('iframe[title="OpenViet GIS"]')).toBeVisible();
+  await page.getByRole('button',{name:'OpenViet AI',exact:true}).click();
+  const rail=page.locator('.ovf-assistant-rail');
+  const field=rail.getByLabel('Nhập lệnh AI');
+  await field.fill('Tìm đối tượng Mảnh đất');await field.press('Enter');
+  await rail.getByText('Mảnh đất 09').click();
+  await expect(rail.getByText('Đã chọn mảnh 09')).toBeVisible();
+  await field.fill('Mở Cloud');await field.press('Enter');
+  await expect(page).toHaveURL(/\/cloud$/);
+  await field.fill('Liệt kê lớp');await field.press('Enter');
+  await expect(rail.getByText(/Hãy mở bản đồ/)).toBeVisible();
+  expect(sent).toHaveLength(0);
+});

@@ -4,6 +4,10 @@ import type { CommandRegistry } from './registries';
 import { safeIdentityUrl } from './identity/navigation';
 import { isServiceApp, isWorkspaceService, serviceApps, serviceOrigin, type Runtime } from './ServiceApps';
 
+import {safeTool,type MapRequest} from './assistantTools';
+import {mapTools} from './gis/assistant';
+import type {useProjectModel} from './gis/projectModel';
+
 const protocol = 'openviet.workspace.v1';
 // Hosts with older services can opt out of framing without overriding any tenant URLs.
 const standalone = typeof document !== 'undefined' &&
@@ -22,7 +26,7 @@ function safeOrigin(value: string) {
 function ServiceView({ id, title, origin, active, theme, onMenu, onPalette, bind }: {
   id: string; title: string; origin: string; active: boolean; theme: WorkbenchTheme;
   onMenu: (menu: Menu) => void; onPalette: () => void;
-  bind: (send: (command: string) => void) => () => void;
+  bind: (send: (command: string) => void, map?:MapRequest) => () => void;
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
@@ -61,8 +65,28 @@ function ServiceView({ id, title, origin, active, theme, onMenu, onPalette, bind
   }, [active, id, origin, theme, send, onMenu, onPalette]);
   useEffect(() => {
     if (ready) send({type:'state', active, theme});
-    if (active && ready) return bind(command => send({type:'command', command}));
-  }, [active, ready, theme, send, bind]);
+    if (!active || !ready) return;
+    const lifecycle=new AbortController();
+    const map:MapRequest=(tool,cancel)=>new Promise((resolve,reject)=>{
+      const signal=AbortSignal.any([cancel,lifecycle.signal,AbortSignal.timeout(4500)]);
+      const target=ref.current?.contentWindow;
+      if(!target||signal.aborted||!safeTool(tool,true))return reject(Error());
+      const {port1,port2}=new MessageChannel();
+      const close=()=>{port1.close();signal.removeEventListener('abort',stop);};
+      const stop=()=>{close();reject(Error());};
+      signal.addEventListener('abort',stop);
+      port1.onmessage=({data})=>{
+        close();
+        if(signal.aborted||typeof data?.message!=='string'||data.message.length>5000)return reject(Error());
+        const hits=Array.isArray(data.hits)?data.hits.slice(0,6).filter((h:any)=>
+          typeof h?.label==='string'&&h.label.length<=200&&safeTool({name:'focus_feature',query:h.key},true)):undefined;
+        resolve({message:data.message,hits});
+      };
+      target.postMessage({protocol,id,type:'map-tool',tool},origin,[port2]);
+    });
+    const release=bind(command => send({type:'command', command}),id==='openviet_gis'?map:undefined);
+    return ()=>{release();lifecycle.abort();};
+  }, [active, ready, theme, send, bind,id,origin]);
   return <div className="ovf-service-view" hidden={!active} inert={!active}>
     {!ready && <section className="ovf-service-notice" role="status">
       {failed ? <>Không thể kết nối {title} trong Framework.
@@ -91,9 +115,12 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
   const [visited, setVisited] = useState<string[]>([]);
   const [menu, setMenu] = useState<Menu>(emptyMenu);
   const sender = useRef<((command: string) => void) | null>(null);
-  const bind = useCallback((send: (command: string) => void) => {
+  const mapRef=useRef<MapRequest|undefined>(undefined);
+  const queryMap=useCallback<MapRequest>((tool,signal)=>mapRef.current?.(tool,signal)??Promise.reject(Error()),[]);
+  const bind = useCallback((send: (command: string) => void,map?:MapRequest) => {
+    mapRef.current=map;
     sender.current = send;
-    return () => { if (sender.current === send) sender.current = null; };
+    return () => { if (sender.current === send) {sender.current = null;mapRef.current=undefined;} };
   }, []);
   const run = useCallback((command: string) => sender.current?.(command), []);
   useEffect(() => {
@@ -112,7 +139,7 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
       <ServiceView key={id + origin} {...{id, title, origin, theme, bind, onPalette}}
         active={active && current === id && !offline} onMenu={setMenu} />)}
   </>;
-  return {current, menu, views, run};
+  return {current, menu, views, run,queryMap};
 }
 
 const Parent = createContext<{origin:string; id:string} | null>(null);
@@ -190,4 +217,25 @@ export function useGuestControls(commands:CommandRegistry, selected:string | nul
     };
   }, [host, commands, selected, workspace, resetDisabled, setTheme, openSession]);
   return !!host;
+}
+
+
+export function useMapAssistant(model:ReturnType<typeof useProjectModel>,enabled:boolean){
+  const host=useWorkspaceParent();
+  const [run]=useState(mapTools);
+  useEffect(()=>{
+    if(!enabled||host?.id!=='openviet_gis')return;
+    function receive(e:MessageEvent){
+      if(document.hidden||e.source!==parent||e.origin!==host?.origin||e.data?.protocol!==protocol||
+        e.data.id!==host.id||e.data.type!=='map-tool'||!e.ports[0])return;
+      const port=e.ports[0];
+      try{
+        if(!safeTool(e.data.tool,true))throw Error();
+        port.postMessage(run(model,e.data.tool));
+      }catch{port.postMessage(null);}
+      finally{port.close();}
+    }
+    window.addEventListener('message',receive);
+    return ()=>window.removeEventListener('message',receive);
+  },[host,model,enabled,run]);
 }

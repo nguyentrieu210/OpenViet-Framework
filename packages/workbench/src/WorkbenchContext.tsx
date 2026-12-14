@@ -9,6 +9,7 @@ import type {
 } from "./types";
 
 export interface WorkbenchContextValue {
+  queryMap?: import('./assistantTools').MapRequest;
   workspaceApp?: string;
   workspace?: import('./WorkspaceDock').BusinessWorkspace;
   workspaces?: readonly import('./WorkspaceDock').BusinessWorkspace[];

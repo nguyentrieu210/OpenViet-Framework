@@ -27,11 +27,11 @@ async function json(stream,limit) {
 }
 function payload(value,personal) {
   const {messages,model,stream,max_tokens}=value||{};
-  if(stream || !Array.isArray(messages) || !messages.length || messages.length>20 ||
+  if((stream!==undefined&&typeof stream!=='boolean') || !Array.isArray(messages) || !messages.length || messages.length>20 ||
     messages.some(m=>!m||!['system','user','assistant'].includes(m.role)||typeof m.content!=='string'||!m.content.trim()) ||
     messages.reduce((n,m)=>n+m.content.length,0)>16000 || messages.at(-1).role!=='user')fail(400,'invalid_text_request');
   if(personal ? typeof model!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9_./:+-]{0,149}$/.test(model) : model!==FREE)fail(400,'invalid_model');
-  return {model, messages:messages.map(({role,content})=>({role,content})),stream:false,
+  return {model, messages:messages.map(({role,content})=>({role,content})),stream:stream===true,
     max_tokens:Number.isInteger(max_tokens)&&max_tokens>0?Math.min(max_tokens,1024):1024};
 }
 
@@ -76,6 +76,88 @@ function memoryStore(db,key) {
     if(!(old?update.run(revision,data,scope,old):create.run(scope,revision,data)).changes)fail(409,'memory_conflict');
     return {...clean,revision};
   };
+}
+
+// Only a signed-in first-party client can request a plan. Never forward provider
+// metadata, reasoning, tool IDs, arbitrary arguments or credentials to the browser.
+const definitions={
+  work_summary:'Summarize my assigned work and deadlines',
+  unread_notifications:'Count my unread notifications',
+  list_layers:'List visible GIS layers and loaded feature counts',
+  read_selection:'Show attributes of the selected GIS feature',
+  find_features:'Search loaded visible GIS features for a literal name or identifier from the request',
+};
+function toolsFor(map){
+  const names=Object.keys(definitions).slice(0,map?5:2);
+  return [{type:'function',function:{name:'propose_steps',
+    description:'Immediately prepare ONE local preview of ALL requested steps. The UI asks for confirmation. '+names.map(n=>n+': '+definitions[n]).join('. '),
+    parameters:{type:'object',properties:{
+      steps:{type:'array',items:{type:'string',enum:names},minItems:1,maxItems:names.length},
+      ...(map?{query:{type:'string',description:'Only for find_features. Literal search term.',maxLength:120}}:{}),
+    },required:['steps'],additionalProperties:false},
+  }}];
+}
+function proposalFor(calls,body){
+  const tool=body.tools?.[0]?.function,call=calls.get(0);
+  if(!tool||calls.size!==1||call?.name!==tool.name)throw Error();
+  const allowed=tool.parameters.properties.steps.items.enum;
+  const args=JSON.parse(call.args);
+  if(!Array.isArray(args?.steps)||args.steps.length<1||args.steps.length>allowed.length||
+     new Set(args.steps).size!==args.steps.length||Object.keys(args).some(k=>!['steps','query'].includes(k)))throw Error();
+  if(!args.steps.includes('find_features')&&args.query)throw Error();
+  return args.steps.map(name=>{
+    if(!allowed.includes(name))throw Error();
+    if(name!=='find_features')return {name};
+    const q=args.query;
+    if(typeof q!=='string'||!q.trim()||q.length>120||/[\x00-\x1f]/.test(q))throw Error();
+    return {name,query:q.trim()};
+  });
+}
+async function relay(response,body,start,emit){
+  let size=0,buffer='',text='',started=false;
+  const calls=new Map(),decoder=new TextDecoder();
+  let finished=false;
+  function complete(){
+    if(calls.size){
+      const proposal=proposalFor(calls,body);
+      if(!started)start();
+      emit({proposal});
+    }else if(!text.trim())throw Error();
+  }
+  for await(const chunk of response.body){
+    if((size+=chunk.length)>512000)throw Error();
+    buffer+=decoder.decode(chunk,{stream:true});
+    const lines=buffer.split('\n');
+    buffer=lines.pop();
+    for(const line of lines){
+      if(!line.startsWith('data:'))continue;
+      const raw=line.slice(5).trim();
+      if(raw==='[DONE]')return complete();
+      const data=JSON.parse(raw);
+      if(data.error)throw Error();
+      const choice=data.choices?.[0],delta=choice?.delta;
+      if(choice?.finish_reason==='stop'||choice?.finish_reason==='tool_calls')finished=true;
+      if(choice?.finish_reason==='length'||choice?.finish_reason==='content_filter')throw Error();
+      for(const call of delta?.tool_calls??[]){
+        const i=call.index;
+        if(!body.tools||!Number.isInteger(i)||i<0||i>=5)throw Error();
+        const entry=calls.get(i)??{name:'',args:''};
+        entry.name+=call.function?.name??'';
+        entry.args+=call.function?.arguments??'';
+        if(entry.args.length>1000||entry.name.length>40)throw Error();
+        calls.set(i,entry);
+      }
+      const part=delta?.content;
+      if(typeof part==='string'&&part&&!calls.size){
+        text+=part;
+        if(text.length>64000)throw Error();
+        if(!started){start();started=true;}
+        emit({object:'chat.completion.chunk',model:body.model,choices:[{index:0,delta:{content:part},finish_reason:null}]});
+      }
+    }
+  }
+  if(finished&&!buffer.trim())return complete();
+  throw Error();
 }
 
 export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel='',memoryKey}) {
@@ -137,6 +219,7 @@ export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel=''
       if(!req.headers['content-type']?.startsWith('application/json'))fail(415,'json_required');
       const input=await json(req,70000);
       const body=payload(input,personal);
+      if(body.stream&&external)fail(400,'invalid_text_request');
       let endpoint=router+'chat/completions', credential=key;
       if(personal){
         if(external)fail(403,'framework_login_required');
@@ -146,16 +229,33 @@ export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel=''
       }else{
         if(!await available())fail(503,'free_provider_pending');
         if(!body.messages.some(m=>m.role==='system'))body.messages.unshift({role:'system',content:instructions});
+        if(body.stream&&input.assistant===true){
+          body.tools=toolsFor(input.map===true);
+          body.tool_choice='auto';
+          body.messages[0]={role:'system',content:instructions+' Khi người dùng cần dữ liệu cá nhân hoặc bản đồ hiện tại, gọi propose_steps ngay một lần với tất cả bước cần thiết. Không hỏi lại, không viết văn bản khi gọi. Giao diện tự hiển thị xác nhận. Không bịa kết quả. Trả lời bình thường cho câu hỏi khác.'};
+        }
         if(!reserve.get(account,day,LIMIT))fail(429,'daily_limit');
       }
       let answer;
+      const interrupted=new AbortController();
+      res.once('close',()=>interrupted.abort());
       try{
-        const result=await http(endpoint,{...settings('Bearer '+credential,75000),method:'POST',body:JSON.stringify(body)});
+        const opts=settings('Bearer '+credential,75000);
+        const result=await http(endpoint,{...opts,signal:AbortSignal.any([opts.signal,interrupted.signal]),method:'POST',body:JSON.stringify(body)});
         if(!result.ok){await result.body?.cancel();fail(502,personal?'check_provider':'provider_unavailable');}
+        if(body.stream&&result.headers.get('content-type')?.includes('text/event-stream')){
+          await relay(result,body,()=>{
+            if(res.destroyed)throw Error();
+            if(!personal)res.setHeader('X-RateLimit-Remaining',remaining());
+            res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'private, no-store, no-transform','x-accel-buffering':'no'});
+          },event=>res.write('data: '+JSON.stringify(event)+'\n\n'));
+          return res.end('data: [DONE]\n\n');
+        }
         const data=await json(result.body,512000);
         answer=data?.choices?.[0]?.message?.content;
         if(typeof answer!=='string'||!answer.trim()||answer.length>64000)fail(502,'empty_response');
       }catch{
+        if(res.headersSent)return res.end('data: {"error":{"code":"stream_interrupted"}}\n\n');
         if(!personal)refund.run(account,day);
         fail(502,personal?'check_provider':'provider_unavailable');
       }

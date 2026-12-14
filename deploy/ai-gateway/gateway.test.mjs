@@ -130,3 +130,45 @@ test('Shared quota, restricted personal endpoints, rollback, midnight in Vietnam
   assert.equal(await quota(),100);
   assert.equal((await ask()).status,200);
 });
+
+
+test('Streams sanitized text, handles upstream stop without DONE, limits proposed steps and refunds invalid plans',async t=>{
+  let events;
+  const http=async(url,{body})=>{
+    if(url.endsWith('/access'))return Response.json({account:'a'.repeat(64),external:false});
+    if(url.endsWith('/models'))return Response.json({data:[{id:'openviet-free'}]});
+    const req=JSON.parse(body);
+    assert.equal(req.stream,true);
+    assert.equal(req.tools[0].function.name,'propose_steps');
+    const data=events.map(([delta,finish_reason])=>'data: '+JSON.stringify({id:'upstream-secret',choices:[{delta,finish_reason}]})+'\r\n\r\n').join('');
+    const bytes=new TextEncoder().encode(data);
+    return new Response(new ReadableStream({start(controller){
+      for(let i=0;i<bytes.length;i+=7)controller.enqueue(bytes.slice(i,i+7));
+      controller.close();
+    }}),{headers:{'content-type':'text/event-stream'}});
+  };
+  const s=gateway({database:':memory:',key:'private',http});
+  await new Promise(resolve=>s.listen(0,'127.0.0.1',resolve));t.after(()=>s.close());
+  const ask=(map=false)=>fetch('http://127.0.0.1:'+s.address().port+'/router/v1/chat/completions',{
+    method:'POST',headers:{authorization:'Bearer fixture','content-type':'application/json'},
+    body:JSON.stringify({model:'openviet-free',messages:[{role:'user',content:'Hello'}],stream:true,map,assistant:true})});
+  events=[[{content:'Việt',reasoning:'secret'}],[{},'stop']];
+  const first=await ask();
+  assert.equal(first.headers.get('x-accel-buffering'),'no');
+  const text=await first.text();
+  assert.match(text,/Việt/);assert.match(text,/\[DONE\]/);assert.doesNotMatch(text,/secret/);
+  const plan=steps=>[[{tool_calls:[{index:0,function:{name:'propose_steps',arguments:'{"steps":'}}]}],
+    [{tool_calls:[{index:0,function:{arguments:JSON.stringify(steps)+'}'}}]},'tool_calls']];
+  events=plan(['list_layers']);
+  assert.equal((await ask()).status,502);
+  events=plan(['delete_document']);
+  assert.equal((await ask(true)).status,502);
+  events=plan(['list_layers','read_selection']);
+  const valid=await ask(true);
+  assert.equal(valid.headers.get('x-ratelimit-remaining'),'98');
+  assert.match(await valid.text(),/proposal.*list_layers.*read_selection/);
+  events=[[{content:'partial'}]];
+  const partial=await (await ask()).text();
+  assert.match(partial,/stream_interrupted/);
+  assert.doesNotMatch(partial,/\[DONE\]/);
+});

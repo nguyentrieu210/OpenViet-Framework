@@ -7,6 +7,7 @@ import { trainNavigator, type Destination } from '../navigationModel';
 import { useWorkHome } from './WorkHome';
 import { Images, useImages } from './AssistantImages';
 import { RemoteTable } from './RemoteTable';
+import { safeTool,title,type Tool,type Hit } from '../assistantTools';
 import { interpret, taskSummary, type Turn } from '../assistantIntent';
 import { useGateway } from './GatewayChat';
 import { ConnectionBar } from './AIConnection';
@@ -28,7 +29,7 @@ export function AssistantSession({ children }: React.PropsWithChildren) {
 }
 
 export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
-  const { commands, activePanelId, workspace, workspaceApp, metadata, authToken } = useWorkbench();
+  const { commands, queryMap, activePanelId, workspace, workspaceApp, metadata, authToken } = useWorkbench();
   const home = useWorkHome();
   const {active}=home;
   const drive=React.useContext(DriveSearch);
@@ -41,21 +42,24 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
   const { turns:all, setTurns, draft, setDraft } = React.useContext(Conversation) ?? local;
   const gateway=useGateway(rail,all,setTurns,setDraft);
   const taskRequest=useRef<AbortController|null>(null);
-  const [reading,setReading]=useState(false);
+  const [activity,setActivity]=useState<Turn>();
+  const reading=!!activity;
   const busy=gateway.busy||reading;
   useEffect(()=>{
-    setReading(false);
+    setActivity(undefined);
     return ()=>{taskRequest.current?.abort();taskRequest.current=null;};
   },[authToken]);
-  const turns=gateway.visible;
+  const live=activity??gateway.live;
+  const turns=live?[...gateway.visible,live]:gateway.visible;
   const input = useRef<HTMLTextAreaElement>(null);
   const history = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
   useEffect(() => {
     if (active && !rail && activePanelId === 'assistant') input.current?.focus({preventScroll:true});
   }, [activePanelId, active, rail, !!table]);
   useEffect(() => {
-    if (history.current) history.current.scrollTop = history.current.scrollHeight;
-  }, [all,busy,gateway.error]);
+    if (history.current && follow.current) history.current.scrollTop = history.current.scrollHeight;
+  }, [all,busy,gateway.error,live]);
 
   function reply(turn: Turn) {
     setTurns(previous => [...previous.slice(-39), turn]);
@@ -73,33 +77,64 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
       : 'Đã chuyển đến ' + current.label + '.' });
   }
   const intent=interpret(draft.trim(),model,turns);
+  async function runTools(text:string,tools:Tool[],confirmed?:Turn){
+    if(busy||taskRequest.current||!tools.length||tools.length>5||
+      !tools.every(t=>safeTool(t,!confirmed)))return;
+    const request=new AbortController();
+    taskRequest.current=request;
+    const steps:string[]=[], results:string[]=[], options:string[]=[];
+    let hits:Hit[]|undefined;
+    if(confirmed)setTurns(old=>old.filter(t=>t!==confirmed));
+    setDraft('');gateway.resetError();
+    try{
+      for(const tool of tools){
+        if(request.signal.aborted)break;
+        const label=title(tool);
+        setActivity({text,message:results.join('\n\n'),steps:[...steps,'◌ '+label]});
+        try{
+          const signal=AbortSignal.any([request.signal,AbortSignal.timeout(12000)]);
+          if(tool.name==='work_summary'){
+            if(!authToken||!model.targets.some(t=>t.id==='nav:work'))throw Error();
+            results.push(await taskSummary(authToken,signal));options.push('nav:work');
+          }else if(tool.name==='unread_notifications'){
+            if(home.notificationError||!home.notifications)throw Error();
+            results.push('Có '+home.unread+' thông báo chưa đọc trong '+home.notifications.length+' thông báo gần nhất.');
+            options.push('workbench:notifications-jobs');
+          }else{
+            if(!queryMap){steps.push('· Hãy mở bản đồ OpenViệt GIS trong Framework trước.');continue;}
+            const result=await queryMap(tool,signal);
+            results.push(result.message);
+            if(result.hits)hits=result.hits;
+          }
+          steps.push('✓ '+label);
+        }catch{
+          if(!request.signal.aborted)steps.push('× '+label+' · '+(tool.name==='work_summary'||tool.name==='unread_notifications'?'Chưa đọc được dữ liệu.':'Kiểm tra phiên GIS và phiên bản ứng dụng.'));
+        }
+      }
+      if(taskRequest.current===request)reply({text,message:results.join('\n\n'),steps,options,hits});
+    }finally{
+      if(taskRequest.current===request){taskRequest.current=null;setActivity(undefined);}
+    }
+  }
+  function stop(){
+    if(!taskRequest.current)return gateway.stop();
+    taskRequest.current.abort();taskRequest.current=null;
+    if(activity)reply({...activity,steps:[...(activity.steps??[]).slice(0,-1),'Đã dừng']});
+    setActivity(undefined);
+  }
   async function submit() {
     const text=draft.trim();
     if(!text||busy||taskRequest.current)return;
+    follow.current=true;
+    if(intent.kind==='tools'&&intent.tools.some(t=>!safeTool(t)))return reply({text,message:'Tên hoặc mã cần tìm dài tối đa 120 ký tự.'});
     gateway.resetError();
     switch(intent.kind){
-      case 'tasks': {
-        if(!authToken||!model.targets.some(t=>t.id==='nav:work'))return reply({text,message:'Việc của tôi chưa khả dụng.'});
-        const request=new AbortController();
-        taskRequest.current=request;setReading(true);
-        try {
-          const message=await taskSummary(authToken,AbortSignal.any([request.signal,AbortSignal.timeout(12000)]));
-          if(!request.signal.aborted)reply({text,message,options:['nav:work']});
-        }catch{
-          if(!request.signal.aborted)reply({text,message:'Chưa đọc được danh sách công việc. Hãy thử lại.'});
-        }finally{
-          if(taskRequest.current===request){taskRequest.current=null;setReading(false);}
-        }
-        break;
-      }
-      case 'unread':
-        reply({text,message:home.notificationError||!home.notifications?'Chưa tải được thông báo.':
-          'Có '+home.unread+' thông báo chưa đọc trong '+home.notifications.length+' thông báo gần nhất.',
-          options:['workbench:notifications-jobs']});
-        break;
+      case 'tools': await runTools(text,intent.tools);break;
       case 'memory': gateway.openMemory();setDraft('');break;
       case 'remember': {
+        setDraft('');setActivity({text:'Ghi nhớ',message:'Đang lưu…'});
         const message=await gateway.remember(intent.note);
+        setActivity(undefined);
         reply({text:'Ghi nhớ',message});break;
       }
       case 'search': {
@@ -153,30 +188,43 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
   if (table) return table;
   return <>
     <section className="ovf-ai" aria-label="Trợ lý điều hướng" {...(!photo && images.handlers)}>
-    <header className="ovf-ai-head">{!rail && <span><IconRobot /> {scope || "Điều hướng ứng dụng"}</span>}
+    <header className="ovf-ai-head">
+      {rail&&!photo&&gateway.actions}{!rail && <span><IconRobot /> {scope || "Điều hướng ứng dụng"}</span>}
       {turns.length > 0 && <Button type="text" icon={<IconDelete />} aria-label="Xóa trò chuyện" title="Xóa trò chuyện" disabled={busy}
         onClick={()=>void gateway.clear()} />}
     </header>
     {rail&&!photo&&gateway.controls}
-    <ConnectionBar table={photo} />
+    {(!rail||photo||gateway.settings)&&<ConnectionBar table={photo} />}
     <TableShortcuts />
     {photo ? <div className="ovf-ai-scroll"><RemoteTable images={images} /></div> : <>
-    <div className="ovf-ai-history ovf-ai-scroll" ref={history} role="log" aria-live="polite">
+    <div className="ovf-ai-history ovf-ai-scroll" ref={history} role="log" aria-live="polite"
+      onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<50;}}>
       {!turns.length && <>
-        {scope && rail && <small>{scope}</small>}
-        <h2>{rail?'Mình giúp gì cho bạn?':'Bạn muốn mở gì?'}</h2>
-        <p>{rail?'Hỏi bất cứ điều gì, mở ứng dụng hoặc tìm tệp.':'Thử “Mở '+example+'” hoặc chọn lối tắt.'}</p>
-        {rail&&<div className="ov-ai-examples">{['Tìm tệp ','Tóm tắt việc', 'Ghi nhớ: '].map(s=><button type="button" key={s} aria-label={'Soạn lệnh '+s.trim()} onClick={()=>reuse(s)}>{s.replace(':','')}</button>)}</div>}
+        {rail&&<small>{queryMap?'Bản đồ GIS':scope}</small>}
+        <h2>{rail?'Bạn muốn làm gì?':'Bạn muốn mở gì?'}</h2>
+        <p>{rail?'Yêu cầu một việc hoặc kết hợp nhiều bước.':'Thử “Mở '+example+'” hoặc chọn lối tắt.'}</p>
+        {rail&&<div className="ov-ai-examples">{(queryMap?['Liệt kê lớp','Tìm đối tượng ','Đối tượng đang chọn']:['Tổng hợp việc và thông báo','Tìm tệp ','Ghi nhớ: ']).map(s=><button type="button" key={s} aria-label={'Soạn lệnh '+s.trim()} onClick={()=>reuse(s)}>{s.replace(':','')}</button>)}</div>}
         {!matches.length && <div className="ovf-ai-options">{suggestions.map(option)}</div>}
       </>}
       {turns.map((turn, index) => <div key={index} className="ovf-ai-turn">
         <div><button type="button" title="Sửa và dùng lại lệnh" onClick={() => reuse(turn.text)}>{turn.text} <IconEdit /></button></div>
-        <p>{turn.message}</p>
+        {turn.steps?.map((step,i)=><small className="ov-ai-step" key={i}>{step}</small>)}
+        {turn.message&&<p>{turn.message}</p>}
+        {turn.incomplete&&index!==turns.length-1&&<small>Phản hồi chưa hoàn tất</small>}
+        {turn===gateway.live&&!turn.message&&<small className="ov-ai-pulse" role="status">Đang xử lý…</small>}
+        {index===turns.length-1&&turn.plan&&<div className="ov-ai-plan">
+          {turn.plan.map((t,i)=><span key={i}>{i+1}. {title(t)}</span>)}
+          <Button type="primary" disabled={busy} onClick={()=>void runTools(turn.text,turn.plan!,turn)}>Chạy {turn.plan.length} bước</Button>
+          <Button disabled={busy} onClick={()=>setTurns(old=>old.map(t=>t===turn?{text:t.text,message:'Đã bỏ qua đề xuất.'}:t))}>Bỏ qua</Button>
+        </div>}
+        {queryMap&&index===turns.length-1&&turn.hits?.map(h=><button type="button" key={h.key} className="ovf-ai-option"
+          disabled={busy} onClick={()=>void runTools('Định vị '+h.label,[{name:'focus_feature',query:h.key}])}>
+          <IconLaunch/><span>{h.label}</span></button>)}
         {!matches.length && index === turns.length - 1 && turn.options?.length ? <div className="ovf-ai-options">
           {turn.options.map(id=>model.targets.find(t=>t.id===id)).filter((t):t is Destination=>!!t).map(option)}
         </div> : null}
       </div>)}
-      {busy&&<small role="status">Đang xử lý…</small>}
+      {gateway.stopped&&<small role="status">Đã dừng</small>}
       {gateway.error&&<small role="alert">{gateway.error}</small>}
       {gateway.warning&&!gateway.privateKey&&<small role="status">{gateway.warning}</small>}
     </div>
@@ -197,10 +245,9 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
             void submit();
           }
         }} />
-      <Images state={images} />
-      <footer><small>{!rail||!draft.trim()?'Tự động':intent.kind==='chat'?(gateway.privateKey?gateway.vendor:'OpenViệt Cloud'):intent.kind==='remember'?'Bộ nhớ':'Trên thiết bị'}</small>
-        <Button htmlType="submit" type="primary" shape="circle" disabled={busy||!draft.trim()}
-          aria-label="Gửi lệnh" icon={<IconArrowUp />} />
+      <footer><Images state={images} compact={rail} /><small>{!rail||!draft.trim()?'Tự động':intent.kind==='chat'?(gateway.privateKey?gateway.vendor:'OpenViệt Cloud'):intent.kind==='remember'?'Bộ nhớ':'Trên thiết bị'}</small>
+        {gateway.live||activity?.steps?<Button type="primary" shape="circle" aria-label="Dừng" title="Dừng" onClick={stop}>■</Button>:<Button htmlType="submit" type="primary" shape="circle" disabled={busy||!draft.trim()}
+          aria-label="Gửi lệnh" icon={<IconArrowUp />} />}
       </footer>
     </form></>}
   </section>

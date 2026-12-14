@@ -25,3 +25,28 @@
 .ovf-ai .ovf-ai-compose {flex-shrink:0}
 .ovf-ai .ovf-ai-turn {margin-bottom:18px}
 @media(max-height:640px){.ov-gw-controls:has(section,fieldset:not([hidden])) {max-height:28%}.ovf-ai .ovf-ai-matches {max-height:18%}}
+
+
+.ovf-assistant-rail .ovf-ai-head {gap:1px}
+.ovf-assistant-rail .ov-gw-controls {background:none;padding:4px 0;border-radius:0;border-bottom:1px solid var(--border-subtle)}
+.ovf-assistant-rail .ov-gw-controls > div:first-child select {width:auto;max-width:55%;font-size:13px;font-weight:500}
+.ovf-assistant-rail .ov-gw-controls > div:first-child small {margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ovf-assistant-rail .ov-gw-controls > div:first-child button {padding:4px;width:26px}
+.ovf-assistant-rail .ov-gw-controls :is(section,.ov-gw-settings:not([hidden])) {padding:10px;background:var(--surface-page);border:0;border-radius:10px}
+.ovf-assistant-rail .ovf-ai-head .arco-btn-text,.ovf-assistant-rail .ovf-ai-media .arco-btn-text,.ovf-assistant-rail .ov-gw-controls button[title] {color:var(--text-muted);border-radius:8px}
+.ovf-assistant-rail .ovf-ai-head .arco-btn-text:hover,.ovf-assistant-rail .ovf-ai-head .arco-btn-text[aria-expanded=true] {background:var(--surface-selected);color:var(--wb-active)}
+.ovf-assistant-rail .ovf-ai-compose textarea {field-sizing:content;min-height:42px;max-height:9em}
+.ovf-assistant-rail .ovf-ai-compose .ovf-ai-media {margin:0;gap:2px}
+.ovf-assistant-rail .ovf-ai-compose .ovf-ai-media button {width:30px;height:30px;font-size:16px}
+.ovf-assistant-rail .ovf-ai-compose footer small {margin-right:auto}
+.ovf-assistant-rail .ovf-ai-turn > div:first-child {border-radius:16px 16px 4px 16px;margin-bottom:14px}
+.ovf-assistant-rail .ovf-ai-turn > div:first-child svg {display:none}
+.ovf-assistant-rail .ovf-ai-turn > div:first-child:hover svg {display:inline}
+.ovf-assistant-rail .ovf-ai-turn p {line-height:1.62}
+.ovf-ai-turn .ov-ai-step {padding:3px 9px;border-left:2px solid var(--border-control)}
+.ovf-ai-turn .ov-ai-step + p {margin-top:10px}
+.ov-ai-plan {background:var(--surface-page);padding:12px;border-radius:12px}
+.ov-ai-plan span {display:block;font-size:13px;margin-bottom:8px}
+.ovf-ai .ov-ai-plan button {margin:6px 6px 0 0;padding:0 12px;border-radius:8px}
+.ov-ai-pulse {animation:ov-thinking 1.5s ease-in-out infinite alternate}
+@keyframes ov-thinking {to{opacity:.55}}

@@ -7,7 +7,7 @@ import { HomeProvider } from '../components/WorkHome';
 import { ProductMark } from '../components/ProductMark';
 import { Modal } from '@arco-design/web-react';
 import { WorkbenchFrame } from '../WorkbenchFrame';
-import { useWorkspaceParent } from '../ServiceWorkspace';
+import { useMapAssistant, useWorkspaceParent } from '../ServiceWorkspace';
 import { useWorkbenchFrame } from '../useWorkbenchFrame';
 import { CommandRegistry, MetadataRegistry, panelKey } from '../registries';
 import { clearPersistedLayout } from '../layout';
@@ -131,6 +131,7 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
     return () => { narrow.removeEventListener('change', sync); subscription.dispose(); };
   }, [dock, compact]);
   const m=useProjectModel(scope,expire,open);
+  useMapAssistant(m,!!project&&!!dock&&!signingOut);
   const commands=useMemo(()=>{
     const registry=new CommandRegistry();
     registry.register({id:'nav:overview', title:'Tổng quan', group:'Không gian làm việc', keywords:['home'],

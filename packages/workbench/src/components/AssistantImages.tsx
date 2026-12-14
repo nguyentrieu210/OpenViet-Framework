@@ -110,7 +110,7 @@ function Crop({ frame, close, save }: { frame: HTMLCanvasElement; close: () => v
   </dialog>, document.body);
 }
 
-export function Images({ state }: { state: ReturnType<typeof useImages> }) {
+export function Images({ state,compact=false }: { compact?:boolean; state: ReturnType<typeof useImages> }) {
   const file = useRef<HTMLInputElement>(null);
   const [frame, setFrame] = useState<HTMLCanvasElement>();
   const [zoom, view] = useState<number>();
@@ -143,9 +143,9 @@ export function Images({ state }: { state: ReturnType<typeof useImages> }) {
     <div className="ovf-ai-media">
       <input hidden ref={file} type="file" accept="image/png,image/jpeg" multiple aria-label="Chọn ảnh"
         onChange={e => { void state.add(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = ''; }} />
-      <Button size="mini" type="text" icon={<IconImage />} disabled={disabled} onClick={() => file.current?.click()}>Thêm ảnh</Button>
+      <Button size="mini" type="text" aria-label="Thêm ảnh" title="Thêm ảnh" icon={<IconImage />} disabled={disabled} onClick={() => file.current?.click()}>{!compact&&'Thêm ảnh'}</Button>
       {typeof navigator.mediaDevices?.getDisplayMedia === 'function' &&
-        <Button size="mini" type="text" disabled={disabled} icon={<IconCamera />} onClick={start}>Chụp vùng</Button>}
+        <Button size="mini" type="text" disabled={disabled} aria-label="Chụp vùng" title="Chụp vùng" icon={<IconCamera />} onClick={start}>{!compact&&"Chụp vùng"}</Button>}
       {state.items.map(({ image, width, height }, index) => <span key={index}>
         <button type="button" aria-label={'Xem ảnh ' + (index + 1)} onClick={() => view(zoom === index ? undefined : index)}>
           <img alt={width+' × '+height} src={'data:'+image.mime+';base64,'+image.data} />

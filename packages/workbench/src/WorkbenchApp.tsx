@@ -1111,6 +1111,7 @@ export function WorkbenchApp({
   const workspaceTitle = scope ? metadata.getApps().find(app => app.id === scope)?.label : undefined;
   const contextValue = useMemo(
     () => ({
+      queryMap: serviceId==="openviet_gis"?hosted.queryMap:undefined,
       workspaceApp: scope, workspace: definition, workspaces, workspaceActive: active, organizationName, displayName,
       metadata,
       commands,
@@ -1133,7 +1134,7 @@ export function WorkbenchApp({
       refreshPermissions,
     }),
     [
-      active, definition, scope, workspaces, organizationName, displayName,
+      active, definition, scope, workspaces, organizationName, displayName, serviceId, hosted.queryMap,
       metadata,
       commands,
       health,

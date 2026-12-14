@@ -1270,3 +1270,42 @@ test('Cloud leaves an application draft intact and AI remains contextual inside 
   await expect(page.getByLabel('Nhập lệnh AI')).toBeVisible();
   await expect(draft).toHaveValue('Chưa lưu');
 });
+
+test('Gateway chat shows prompts immediately, stops in flight and confirms a multi-step proposal locally',async({page})=>{
+  await fixture(page);
+  const sent=[];
+  let release;
+  const hold=new Promise(resolve=>release=resolve);
+  await page.route('**/api/work-queue?sent=false',r=>r.fulfill({json:[{id:'A',doc_no:'T-901',body:'Việc nội bộ',status:'draft'}]}));
+  await page.route('**/router/**',async r=>{
+    if(r.request().url().endsWith('/account'))return r.fulfill({json:{limit:100,remaining:100,ready:true}});
+    if(r.request().url().endsWith('/memory'))return r.fulfill({json:{notes:[],history:[],revision:'',saveHistory:false}});
+    sent.push(r.request().postDataJSON());
+    const n=sent.length;
+    if(n===1)await hold;
+    const chunk=n===2?{proposal:[{name:'work_summary'},{name:'unread_notifications'}]}:{choices:[{delta:{content:n===1?'Bản cũ':'Hoàn tất'}}]};
+    await r.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify(chunk)+'\n\ndata: [DONE]\n\n'}).catch(()=>{});
+  });
+  await page.goto('/');
+  await page.getByRole('button',{name:'OpenViet AI',exact:true}).click();
+  const rail=page.locator('.ovf-assistant-rail');
+  const field=rail.getByLabel('Nhập lệnh AI');
+  const ask=async text=>{await field.fill(text);await field.press('Enter');};
+  await ask('Nói về Hà Nội');
+  await expect(rail.getByText('Nói về Hà Nội')).toBeVisible();
+  await expect(field).toHaveValue('');
+  await expect.poll(()=>sent.length).toBe(1);
+  await rail.getByLabel('Dừng',{exact:true}).click();
+  await expect(rail.getByText('Đã dừng')).toBeVisible();
+  release();
+  await ask('Hôm nay có gì cần chú ý?');
+  await expect(rail.getByText(/T-901/)).toHaveCount(0);
+  await rail.getByText('Chạy 2 bước').click();
+  await expect(rail.locator('.ov-ai-step')).toHaveCount(2);
+  await expect(rail.getByText(/T-901/)).toBeVisible();
+  await ask('Giải thích quang hợp');
+  await expect(rail.getByText('Hoàn tất')).toBeVisible();
+  expect(sent[2].messages).toEqual([{role:'user',content:'Giải thích quang hợp'}]);
+  expect(sent[2].stream).toBe(true);
+  await expect(rail.getByText('Bản cũ')).toHaveCount(0);
+});

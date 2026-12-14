@@ -16,6 +16,14 @@ Các câu hỏi thông thường đi đến nguồn đang chọn. OpenViệt Clo
 
 Chọn API cá nhân để dùng khóa và mã model riêng. Chỉ gửi hội thoại văn bản đang hiển thị tới nhà cung cấp đã chọn qua máy chủ. Không lưu khóa chat cá nhân trong trình duyệt hay cơ sở dữ liệu. Trợ lý bảng có cấu hình riêng theo docs/table-ai.md. Không chuyển tiếp lệnh MCP hoặc công cụ GIS.
 
+### Công cụ và tiến trình
+
+Ô chat hiện câu hỏi ngay khi gửi và nhận từng đoạn từ nguồn hỗ trợ streaming. Có thể dừng khi đang chờ. Lượt đã bắt đầu trả nội dung vẫn tính vào hạn mức. Câu trả lời bị ngắt không được đưa vào bộ nhớ. Cấu hình riêng cho ảnh và bảng nằm trong Cài đặt trò chuyện.
+
+“Tổng hợp việc và thông báo” chạy trực tiếp trong phiên hiện tại. Với câu hỏi thông thường, OpenViệt Cloud có thể đề xuất tối đa năm bước đọc dữ liệu. Giao diện liệt kê từng bước để người dùng xác nhận. Chỉ các thao tác trong danh sách cho phép được thực thi. Máy chủ từ chối tên công cụ và tham số lạ. Không gửi kết quả công cụ trở lại mô hình.
+
+Trong GIS nhúng, thử “Liệt kê lớp”, “Tìm đối tượng Đồng Nai” hoặc “Đối tượng đang chọn”. Cần cập nhật cả Framework và ứng dụng GIS dùng cùng phiên bản Workbench. Chỉ tìm trên các lớp có quyền đọc, đang hiển thị và đã tải trong dự án. Chọn một kết quả để định vị. Khi đang sửa dở, bản đồ giữ nguyên đối tượng hiện tại. Các thao tác này không chỉnh sửa dữ liệu và không cần khóa MCP.
+
 ## Bộ nhớ
 
 Trong OpenViệt Cloud, nhập “Ghi nhớ: Tôi thích câu trả lời ngắn” để lưu một ghi chú. Mỗi thành viên có tối đa 10 ghi chú, mỗi ghi chú tối đa 300 ký tự. Nội dung được gửi cùng câu hỏi Cloud. Dùng nút Bộ nhớ để xem và quên từng mục. Không ghi thông tin bí mật vào hội thoại. Ghi chú độc lập với nút Xóa trò chuyện.
