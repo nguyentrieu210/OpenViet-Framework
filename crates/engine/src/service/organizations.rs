@@ -77,6 +77,19 @@ impl DocumentService {
         self.resolve_bound_principal(legacy.clone(), Some(identity.identity_key()))
             .await
     }
+    /// Validate only the immutable account binding. No session or general API token is returned.
+    pub async fn check_gateway_member(
+        &self, tenant: uuid::Uuid, member: &str, account: &str, issuer: Option<&str>,
+    ) -> Result<()> {
+        let row = self.store.organization_membership_for_user(tenant, member).await?
+            .ok_or(EngineError::Denied)?;
+        if row.identity_key != account || issuer.is_some_and(|id| id != row.issuer)
+            || !self.resolve_organization_member(&row).await?.can_access_workbench() {
+            return Err(EngineError::Denied);
+        }
+        Ok(())
+    }
+
     async fn resolve_organization_member(
         &self,
         member: &OrganizationMembership,

@@ -1,4 +1,5 @@
 //! Opt-in table assistance. No document mutation or arbitrary model tools.
+mod gateway;
 use crate::{authenticate, require_runtime, ApiError, AppState};
 use axum::{
     body::Bytes,
@@ -63,6 +64,7 @@ fn with_provider(provider: Arc<dyn Provider>) -> Router<AppState> {
             "/api/ai/connection",
             get(status).put(connect).delete(disconnect),
         )
+        .route("/api/ai/access", get(gateway::status).post(gateway::issue).delete(gateway::revoke))
         .route("/api/ai/check", post(check))
         .layer(DefaultBodyLimit::max(4096))
         .route(

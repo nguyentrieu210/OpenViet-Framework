@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Empty, Input, Spin } from '@arco-design/web-react';
-import { IconCloud, IconDownload, IconFile, IconFileImage, IconFilePdf, IconLaunch, IconRefresh, IconSearch, IconUpload } from '@arco-design/web-react/icon';
+import { IconDownload, IconFile, IconFileImage, IconFilePdf, IconLaunch, IconRefresh, IconSearch, IconUpload } from '@arco-design/web-react/icon';
 import { useWorkbench } from '../WorkbenchContext';
 import type { AttachmentRecord } from '../types';
 import { downloadBlob } from '../dataQuery';
 import { request, workParticipant } from '../workItems';
 import { useWorkHome } from './WorkHome';
+import { PersonalDrive } from './PersonalDrive';
 import { AttachmentPreview } from './AttachmentPreview';
 import { gisServerId, serviceOrigin, useServiceApps } from '../ServiceApps';
 import { formatBytes } from './AttachmentsSection';
@@ -203,10 +204,8 @@ function Library({ token }: { token: string }) {
     if (activePanelId === 'cloud' && lastActive.current !== 'cloud' && !before) setRevision(n => n + 1);
     lastActive.current = activePanelId;
   }, [activePanelId, before]);
-  return <section className="ovf-welcome" aria-label="Kho tệp dùng chung">
-    <div className="ovf-bulletin">
+  return <div className="ovf-bulletin">
       <div className="ovf-cloud-tools">
-        <h1><IconCloud />OpenViệt Cloud</h1>
         <div className="ovf-file-search"><Input allowClear aria-label="Tìm theo tên tệp" prefix={<IconSearch />} placeholder="Tìm theo tên tệp" maxLength={200} value={query} onChange={refresh}/></div>
         <Button icon={<IconRefresh />} aria-label="Làm mới kho tệp" title="Làm mới kho tệp" onClick={() => refresh(query)} />
         {origin && <>
@@ -256,12 +255,11 @@ function Library({ token }: { token: string }) {
           {!files.length && <Empty description={query || kind ? 'Không tìm thấy tệp phù hợp.' : 'Chưa có tệp nào bạn có thể xem.'} />}
           {page?.next && <Button onClick={() => setBefore(page.next!)}>Xem thêm tệp</Button>}
         </>}
-    </div>
-  </section>;
+    </div>;
 }
 
 export function CloudPanel() {
   const { active } = useWorkHome();
   const { authToken, principal } = useWorkbench();
-  return active && authToken && principal ? <Library token={authToken} key={principal.tenant_id + ':' + principal.user_id} /> : null;
+  return active && authToken && principal ? <PersonalDrive member={principal.user_id} token={authToken} key={principal.tenant_id + ':' + principal.user_id}><Library token={authToken}/></PersonalDrive> : null;
 }

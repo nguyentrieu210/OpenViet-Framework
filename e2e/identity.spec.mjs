@@ -1001,6 +1001,7 @@ test("Cloud hands a file to GIS and resumes an interrupted WebP publication",asy
   });
   await startLogin(page,"/app");
   await page.getByRole("button",{name:"OpenVietCloud",exact:true}).click();
+  await page.getByRole("button",{name:"Tệp ứng dụng",exact:true}).click();
   const opened=page.waitForEvent("popup");
   page.once("dialog",dialog=>dialog.accept());
   await page.getByLabel("Chọn ảnh flycam").setInputFiles({name:"Field.tif",mimeType:"image/tiff",buffer:Buffer.alloc(17*1024**2,5)});
@@ -1050,6 +1051,7 @@ test("AI navigation opens the Framework Cloud page and supports scoped search, p
   await command.press("ArrowUp");
   await expect(command).toHaveValue("mở kho tệp dùng chung");
   await command.clear();
+  await button("Tệp ứng dụng").click();
   await expect(page.getByRole("button", { name: /^Report\.txt/ })).toBeVisible();
   await button("OpenVietCloud").click();
   await expect(page).toHaveURL(BASE_URL + "/cloud");

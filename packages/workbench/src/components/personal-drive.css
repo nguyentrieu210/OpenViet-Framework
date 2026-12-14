@@ -1,0 +1,45 @@
+.ov-drive {display:flex;flex-direction:column;overflow:hidden;font:14px/1.45 var(--ov-font)}
+.ov-drive > .ovf-bulletin:first-child {padding-bottom:0;flex:none}
+.ov-drive nav,.ov-path,.ov-drive-file,.ov-drive-info,.ov-drive-edit footer,.ov-drive nav button {display:flex;align-items:center;gap:8px}
+.ov-drive nav,.ov-path {overflow-x:auto;scrollbar-width:thin;white-space:nowrap}
+.ov-drive nav {border-bottom:1px solid var(--border-subtle);gap:14px}
+.ov-drive nav button,.ov-path button,.ov-drive-file {cursor:pointer;border:0;background:none;color:inherit;font:inherit;padding:0;text-align:left}
+.ov-drive nav button {padding:8px 4px;border-bottom:3px solid transparent;color:var(--text-muted);font-weight:500}
+.ov-drive nav button[aria-pressed=true] {border-color:var(--wb-active);color:var(--wb-active)}
+.ov-drive nav button:hover,.ov-path button:hover,.ov-drive-row:hover {background:var(--surface-hover)}
+.ov-drive-body,.ov-drive > .ovf-bulletin:nth-child(2) {flex:1;min-height:0;overflow:auto;scrollbar-width:thin;padding:0 clamp(12px,2cqw,30px) 12px}
+.ov-drive > .ovf-bulletin:nth-child(2) .ovf-cloud-tools {margin:12px 0}
+.ov-drive-body[data-drag=true] {background:var(--surface-selected);outline:2px dashed var(--wb-active);outline-offset:-6px}
+.ov-drive-body .ovf-cloud-filter {border-top:0}
+.ov-path {max-width:100%;font-weight:600;margin-right:6px}
+.ov-drive-row {display:grid;grid-template-columns:minmax(0,1fr) 105px 100px 86px 32px 32px;gap:6px;align-items:center;min-height:46px;border-bottom:1px solid var(--border-subtle)}
+.ov-drive-file {padding:6px;gap:12px;font-weight:500;min-width:0}
+.ov-drive-file span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ov-drive-file svg {flex:none;font-size:21px;color:var(--wb-active)}
+.ov-drive-file .folder {color:#cf8700}
+.ov-drive-row small,.ov-drive-row time,.ov-drive-info,.ov-drive-edit small {font-size:12px;color:var(--text-muted)}
+.ov-drive-row .arco-btn-text {color:var(--wb-active)}
+.ov-drive-info {padding:10px clamp(12px,2cqw,30px);border-top:1px solid var(--border-subtle);flex-wrap:wrap}
+.ov-drive-info span:last-child {margin-left:auto}
+.ov-drive-info meter {width:85px;accent-color:var(--wb-active)}
+.ov-drive-empty {display:grid;justify-items:center;gap:8px;color:var(--text-muted);margin:clamp(36px,13vh,140px) auto;text-align:center}
+.ov-drive-empty strong {color:var(--text-primary);font-size:17px}
+.ov-drive-empty svg {font-size:38px;padding:18px;border-radius:20px;background:var(--surface-selected);color:var(--wb-active);margin-bottom:6px}
+.ov-drive-edit {max-width:540px;margin:12px auto;padding:14px;display:grid;gap:10px;border:1px solid var(--border-subtle);background:var(--surface-card);border-radius:10px;overflow-wrap:anywhere}
+.ov-drive-edit :is(textarea,select,.control) {width:100%;padding:8px;border:1px solid var(--border-control);border-radius:6px;background:var(--surface-page);color:inherit;font:inherit;box-sizing:border-box;min-width:0}
+.ov-drive-edit footer {justify-content:flex-end}
+.ov-drive-body .wb-attachment-preview {margin:12px 0}
+.ov-drive > .ovf-bulletin:nth-child(2) .ovf-file-search {margin-right:auto}
+@container (max-width:740px) {
+ .ov-drive-row {grid-template-columns:minmax(0,1fr) 70px 32px 32px;gap:3px}
+ .ov-drive-row time,.ov-drive-row small:first-of-type {display:none}
+ .ov-drive nav {gap:10px;font-size:13px}
+ .ov-drive nav svg {display:none}
+ .ov-drive .ovf-cloud-tools .ovf-file-search {flex:1 1 100%;max-width:none}
+ .ov-drive-body .ov-path {width:100%}
+ .ov-drive-info meter {width:46px}
+ .ov-drive-info {font-size:11px;gap:4px}
+ .ov-drive .ovf-cloud-tools h1:first-child {width:auto;padding:0}
+ .ov-drive > .ovf-bulletin:first-child .ovf-file-search {order:5}
+ .ov-drive .ovf-cloud-tools .arco-btn {padding-inline:9px}
+}

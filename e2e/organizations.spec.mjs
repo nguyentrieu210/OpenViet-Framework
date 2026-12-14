@@ -1098,6 +1098,7 @@ test('Cloud filters loaded files, sorts, downloads and preserves pagination in a
     ? {items:items.slice(2)} : {items:items.slice(0,2),next:'more'}}));
   await page.route('**/api/attachments/b/download',route=>route.fulfill({body:'test',contentType:'application/pdf'}));
   await page.goto('/cloud');
+  await page.getByRole('button',{name:'Tệp ứng dụng',exact:true}).click();
   const rows = page.locator('.ovf-cloud-row');
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).not.toContainText('identity:');

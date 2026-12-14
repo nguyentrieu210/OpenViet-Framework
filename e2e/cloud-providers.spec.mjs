@@ -20,6 +20,7 @@ test("Cloud routes attachments and hands a copy to a ready GIS Server",async({pa
   expect(rejected.status()).toBe(400);
   await loginToWorkbench(page,process.env.OVF_E2E_TOKEN);
   await page.getByRole("button",{name:"OpenVietCloud",exact:true}).click();
+  await page.getByRole("button",{name:"Tệp ứng dụng",exact:true}).click();
   await page.getByRole("button",{name:"Tải lên",exact:true}).click();
   await page.getByPlaceholder(/Tìm tên hoặc mã phiếu/).fill(name);
   await page.locator(".ovf-upload").getByRole("button",{name:new RegExp(name)}).click();
@@ -63,6 +64,7 @@ test("Cloud routes attachments and hands a copy to a ready GIS Server",async({pa
   });
   await page.reload();
   await page.getByRole("button",{name:"OpenVietCloud",exact:true}).click();
+  await page.getByRole("button",{name:"Tệp ứng dụng",exact:true}).click();
   page.once("dialog",dialog=>dialog.accept());
   const popup=page.waitForEvent("popup");
   await page.locator(".ovf-cloud-row").filter({hasText:name}).getByText("Xuất bản bản đồ").click();

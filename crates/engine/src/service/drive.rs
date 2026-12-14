@@ -34,9 +34,7 @@ impl DocumentService {
                 if *size == data.len() as u64
                     && data.len() <= crate::blob::MAX_ATTACHMENT_BYTES
                     && *hash == crate::blob::sha256_hex(data) =>
-            {
-                ()
-            }
+            {}
             (Action::Upload { .. }, _) | (_, Some(_)) => {
                 return Err(EngineError::BadRequest("invalid upload".into()))
             }

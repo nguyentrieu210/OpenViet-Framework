@@ -5,11 +5,13 @@ export function AttachmentPreview({
   id,
   token,
   filename,
+  personal = false,
   onClose,
 }: {
   id: string;
   token: string;
   filename?: string;
+  personal?: boolean;
   onClose: () => void;
 }) {
   const [state, setState] = useState<{
@@ -26,10 +28,10 @@ export function AttachmentPreview({
     void (async () => {
       try {
         const res = await fetch(
-          "/api/attachments/" + encodeURIComponent(id) + "/download",
+          (personal ? "/api/cloud/drive/" : "/api/attachments/") + encodeURIComponent(id) + "/download",
           {
             headers: { Authorization: "Bearer " + token },
-            signal: controller.signal,
+            signal: controller.signal, redirect: "error", cache: "no-store",
           },
         );
         if (!res.ok)
@@ -46,7 +48,7 @@ export function AttachmentPreview({
       controller.abort();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [id, token]);
+  }, [id, token, personal]);
   const image =
     state &&
     [
