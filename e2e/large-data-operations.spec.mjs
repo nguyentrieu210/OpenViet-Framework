@@ -39,7 +39,8 @@ test('large import automatically uses durable operations and streams a complete 
   const palette = page.locator('dialog.command-dialog:not(.session-dialog)');
   await palette.locator('input').fill('Ghi chú');
   await palette.getByRole('option').filter({ hasText: 'Ghi chú' }).first().click();
-  await page.getByRole('tab', { name: 'Nhập CSV / XLSX', exact: true }).click();
+  await page.getByRole('button',{name:'Thao tác khác',exact:true}).click();
+  await page.getByRole('button',{name:'Nhập CSV / XLSX',exact:true}).click();
   const payload = 'title,content\n' + Array.from({ length: 6001 }, (_, i) => tag + '-' + i + ',' + 'x'.repeat(1024)).join('\n') + '\n,missing mandatory title';
   expect(Buffer.byteLength(payload)).toBeGreaterThan(5 * 1024 * 1024);
   await page.locator('.wb-import-panel input[type=file]').setInputFiles({ name: tag + '.csv', mimeType: 'text/csv', buffer: Buffer.from(payload) });

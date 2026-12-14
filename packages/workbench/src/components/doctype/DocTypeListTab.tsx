@@ -38,6 +38,7 @@ interface Props extends GridAccess {
   query: ListQuery;
   onQueryChange: (query: ListQuery) => void;
   preferenceKey: string;
+  revision:number;
   listLoading: boolean;
   listError: string;
   listResult: ListResult | null;
@@ -77,6 +78,7 @@ export function DocTypeListTab({
   query,
   onQueryChange,
   preferenceKey,
+  revision,
   listLoading,
   listError,
   listResult,
@@ -320,8 +322,9 @@ export function DocTypeListTab({
   const pages = Math.max(1, Math.ceil(total / query.limit));
   return (
     <>
-      <DocumentViews gridLocked={grid.locked} doc={doc} fields={listColumns} query={query} onOpenRecord={onOpenRecord} controls={configure=>
+      <DocumentViews {...access} revision={revision} gridLocked={grid.locked} doc={doc} fields={listColumns} query={query} onOpenRecord={onOpenRecord} controls={(picker,visual,configure)=>
       <div inert={grid.locked} className="wb-grid-toolbar" role="group" aria-label="Công cụ danh sách">
+        {picker}
         <label className="doc-search"><IconSearch aria-hidden="true"/>
         <input
           type="search"
@@ -418,7 +421,7 @@ export function DocTypeListTab({
           {filtered&&<button type="button" title="Xóa bộ lọc" aria-label="Xóa bộ lọc" className="doc-clear" onClick={()=>{
             setSearch('');update({q:'',filters:[],status:'all'});
           }}><IconClose/></button>}
-          <ListPopover label="Cột" trigger={<><IconList/>Cột</>}>
+          {!visual&&<ListPopover label="Cột" trigger={<><IconList/>Cột</>}>
             {()=>(
             <div className="wb-column-picker-content">
               <strong>Hiển thị cột</strong>
@@ -453,12 +456,12 @@ export function DocTypeListTab({
               </Button>
             </div>
             )}
-          </ListPopover>
+          </ListPopover>}
           {openPanels}
           <Button size="small" icon={<IconRefresh/>} title="Làm mới" aria-label="Làm mới" onClick={onRefresh} loading={listLoading}/>
           <ListPopover label="Thao tác khác" trigger={<IconMore/>}>
             {close=><div className="doc-more-actions">
-              <button type="button" onClick={()=>{close();void exportPage();}} disabled={listLoading||exporting||!rows.length}><IconDownload/>Xuất CSV trang này</button>
+              {!visual&&<button type="button" onClick={()=>{close();void exportPage();}} disabled={listLoading||exporting||!rows.length}><IconDownload/>Xuất CSV trang này</button>}
               <button type="button" onClick={()=>{close();void exportAll();}} disabled={exporting||!columns.length}><IconDownload/>Xuất tất cả</button>
               {listMenu?.(close)}
               {configure&&<button type="button" onClick={()=>{close();configure();}}><IconSettings/>Cấu hình chế độ xem</button>}

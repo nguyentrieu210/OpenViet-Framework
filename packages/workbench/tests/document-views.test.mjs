@@ -7,8 +7,30 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
     throw error;
   }
 }});
-const { viewChoices, calendarDate, zonedMidnight, monthWindow, dateWindowQueries, buildRecordTree } = await import("../src/documentViews.ts");
+const { displayViews, viewChoices, calendarDate, zonedMidnight, monthWindow, dateWindowQueries, buildRecordTree } = await import("../src/documentViews.ts");
 hooks.deregister();
+
+test("automatic views respect readable metadata and never replace a published configuration",()=>{
+  const doc={app:"demo",name:"Case",title_field:"secret"};
+  const fields=[
+    {field_type:"text",name:"subject"},{field_type:"text",name:"secret",mask_preview:true},
+    {field_type:"select",name:"priority",options:["A","B"]},
+    {field_type:"select",name:"status",options:["new","done"]},
+    {field_type:"date",name:"due_date"},{field_type:"datetime",name:"start_at"},
+    {field_type:"datetime",name:"end_at"},{field_type:"image",name:"photo"},
+  ];
+  const choices=displayViews(doc,fields,[]);
+  assert.deepEqual(choices.map(v=>v.label),["Kanban","Lịch","Thư viện ảnh"]);
+  assert.equal(choices[0].payload.status_field,"status");
+  assert.equal(choices[1].payload.start_field,"start_at");
+  assert.equal(choices[1].payload.end_field,"end_at");
+  assert.equal(choices[2].payload.image_field,"photo");
+  assert.ok(choices.every(v=>v.payload.title_field==="subject"));
+  const published={key:"board",payload:{...choices[0].payload,status_field:"priority",title:"Theo ưu tiên"}};
+  assert.deepEqual(displayViews(doc,fields,[published]).map(v=>v.key),["auto:calendar","auto:gallery","board"]);
+  assert.deepEqual(displayViews(doc,fields.slice(0,2),[published]),[]);
+  assert.deepEqual(displayViews(doc,[{name:"file",field_type:"attach"},{...fields.at(-1),mask_preview:true}],[]),[]);
+});
 
 test("view configuration only offers compatible visible metadata",()=>{
   const doc={app:"demo",name:"Task"};

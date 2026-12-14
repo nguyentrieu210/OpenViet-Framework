@@ -10,9 +10,9 @@ import {
   ScalarFieldControl,
   type AttachmentContext,
 } from "./ScalarFieldControl";
-import { fieldInputValue, fieldPayload, conditionsMatch } from "../fieldValues";
+import { fieldInputValue, fieldPayload, conditionsMatch, resolveField, type ChildRowValues } from "../fieldValues";
 
-export type ChildRowValues = Record<string, string | boolean>;
+export type {ChildRowValues} from "../fieldValues";
 export function createDefaultChildRow(doc: RegisteredDocType): ChildRowValues {
   return Object.fromEntries(
     doc.fields.map((f) => [
@@ -45,21 +45,6 @@ export function createSampleChildRow(doc: RegisteredDocType): ChildRowValues {
       row[f.name] = f.label + " mẫu";
   }
   return row;
-}
-export function childRowsToPayload(
-  doc: RegisteredDocType,
-  rows: ChildRowValues[],
-): Record<string, unknown>[] {
-  return rows.map((row) => {
-    const result: Record<string, unknown> = {};
-    for (const f of doc.fields) {
-      const value = row[f.name];
-      if (f.field_type === "boolean") result[f.name] = Boolean(value);
-      else if (typeof value === "string" && value !== "")
-        result[f.name] = fieldPayload(f, value);
-    }
-    return result;
-  });
 }
 interface Props {
   panel: string;
@@ -125,6 +110,8 @@ export function ChildTableEditor({
                 "Giá trị Có/Không không hợp lệ ở dòng " + (index + 1),
               );
             row[col.name] = ["true", "1", "Có"].includes(cell);
+          } else if (col.field_type==='datetime' && /(?:Z|[+-]\d\d:\d\d)$/i.test(cell)) {
+            row[col.name]=fieldInputValue(col,cell);
           } else row[col.name] = cell;
         });
         return row;
@@ -203,7 +190,7 @@ export function ChildTableEditor({
                         );
                       const highlighted = range?.name === col.name && index + 1 >= range.first && index + 1 <= range.last;
                       return (
-                        <td key={col.name} data-ai-selected={highlighted || undefined}>
+                        <td key={col.name} data-type={col.field_type} data-ai-selected={highlighted || undefined}>
                           {!visible ? (
                             <span>—</span>
                           ) : col.field_type === "boolean" ? (
@@ -219,16 +206,7 @@ export function ChildTableEditor({
                             />
                           ) : (
                             <ScalarFieldControl
-                              field={{
-                                ...col,
-                                required:
-                                  col.required ||
-                                  conditionsMatch(
-                                    col.required_when,
-                                    current,
-                                    childDoc.fields,
-                                  ),
-                              }}
+                              field={resolveField(col,current,childDoc.fields)}
                               id={id}
                               value={
                                 typeof row[col.name] === "string"

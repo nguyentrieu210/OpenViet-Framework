@@ -1,5 +1,5 @@
 import { principalRoles, principalHasRole } from "../../roles";
-import { fieldInputValue, fieldPayload } from "../../fieldValues";
+import { fieldInputValue, fieldPayload, childRowsToPayload, childRowValues } from "../../fieldValues";
 import type { MetadataRegistry } from "../../registries";
 import type {
   DocTypePermissionRule,
@@ -10,7 +10,6 @@ import type {
   RegisteredDocType,
 } from "../../types";
 import {
-  childRowsToPayload,
   createSampleChildRow,
   type ChildRowValues,
 } from "../ChildTableEditor";
@@ -68,18 +67,7 @@ export function recordToFormValues(
             string,
             unknown
           >;
-          const row: ChildRowValues = {};
-          for (const col of childDoc.fields) {
-            const cell = obj[col.name];
-            if (col.field_type === "boolean") {
-              row[col.name] = typeof cell === "boolean" ? cell : false;
-            } else if (cell !== undefined && cell !== null) {
-              row[col.name] = fieldInputValue(col, cell);
-            } else {
-              row[col.name] = "";
-            }
-          }
-          return row;
+          return childRowValues(childDoc,obj);
         });
       } else {
         values[field.name] = [];

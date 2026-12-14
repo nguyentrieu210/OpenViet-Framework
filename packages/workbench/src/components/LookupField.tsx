@@ -10,11 +10,12 @@ type Props = {
   value:string; options:Option[]; onChange:(value:string)=>void;
   label?:string; placeholder:string; required?:boolean; disabled?:boolean; readOnly?:boolean;
   id?:string; name?:string; className?:string; invalid?:boolean; describedBy?:string;
+  commitOnly?:boolean;onFinish?:()=>void;
   loading?:boolean; remote?:boolean; onSearch?:(text:string)=>void; allowText?:boolean;
 };
 
 export function LookupField({value,options,onChange,label,placeholder,required,disabled,readOnly,
-  id,name,className='control',invalid,describedBy,loading,remote,onSearch,allowText}:Props) {
+  id,name,className='control',invalid,describedBy,loading,remote,onSearch,allowText,commitOnly,onFinish}:Props) {
   const input=useRef<HTMLInputElement>(null);
   const popup=useRef<HTMLDivElement>(null);
   const listId=useId();
@@ -31,6 +32,7 @@ export function LookupField({value,options,onChange,label,placeholder,required,d
   function choose(option:Option){
     setRemember(option);
     onChange(option.value);
+    onFinish?.();
     setQuery(undefined);
   }
   useLayoutEffect(()=>{
@@ -69,11 +71,11 @@ export function LookupField({value,options,onChange,label,placeholder,required,d
       aria-activedescendant={open&&active>=0?listId+'-'+active:undefined}
       aria-invalid={invalid||undefined} aria-describedby={describedBy}
       placeholder={open&&visible?visible:placeholder} required={required && !(open && value)} disabled={disabled} readOnly={readOnly}
-      value={open?query:visible} onFocus={start} onClick={start} onBlur={()=>setQuery(undefined)}
+      value={open?query:visible} onFocus={start} onClick={start} onBlur={()=>{setQuery(undefined);onFinish?.();}}
       onChange={e=>{
         const text=e.target.value;
         setQuery(text);setIndex(0);onSearch?.(text);
-        onChange(allowText?text:'');
+        if(!commitOnly)onChange(allowText?text:'');
       }}
       onKeyDown={e=>{
         if(e.nativeEvent.isComposing)return;
@@ -84,7 +86,7 @@ export function LookupField({value,options,onChange,label,placeholder,required,d
         } else if(open && e.key==='Escape'){
           e.preventDefault();e.stopPropagation();setQuery(undefined);
           if(value!==original.current)onChange(original.current);
-          onSearch?.(original.current);
+          if(onFinish)onFinish();else onSearch?.(original.current);
         } else if(open && e.key==='Enter'){
           e.preventDefault();e.stopPropagation();
           if(!loading && rows[active])choose(rows[active]);

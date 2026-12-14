@@ -119,7 +119,7 @@ async function installIdentityFixture(page, options = {}) {
         },
         403,
       );
-    return json(route, options.portalOnly ? { ...PRINCIPAL, can_access_workbench: false } : PRINCIPAL);
+    return json(route, options.portalOnly ? { ...PRINCIPAL, can_access_workbench: false } : options.editor ? {...PRINCIPAL,roles:['editor'],capability_roles:['editor']} : PRINCIPAL);
   });
   await page.route(IDENTITY + "/authorize**", (route) => {
     const url = new URL(route.request().url());
@@ -649,6 +649,7 @@ test.describe("Identity live API", () => {
     test.skip(!ADMIN_TOKEN, "OVF_E2E_TOKEN must be provided by CI or caller");
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript(()=>localStorage.setItem('ovf:appearance:v1','light'));
     await page.goto("/login");
     await page.getByText("Đăng nhập phát triển", { exact: true }).click();
     await page
@@ -658,7 +659,6 @@ test.describe("Identity live API", () => {
       .getByRole("button", { name: "Xác minh và đăng nhập", exact: true })
       .click();
     await expect(page).toHaveURL(BASE_URL + "/");
-    await page.getByRole("button", { name: "Sáng", exact: true }).click();
     await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
     await page.getByRole("button", { name: "Ứng dụng của tôi", exact: true }).click();
     await expect(
@@ -724,7 +724,8 @@ test.describe("Identity live API", () => {
       .first()
       .click();
     await page.locator('input[name="category_code"]').fill("IDENTITY-UNSAVED");
-    // SPA navigation preserves the one mounted Dockview instance.
+    await page.keyboard.press('Escape');
+    // SPA navigation preserves the draft after dismissing its modal.
     await page
       .getByRole("button", { name: "Ứng dụng của tôi", exact: true })
       .click();
@@ -734,6 +735,10 @@ test.describe("Identity live API", () => {
     await page
       .getByRole("link", { name: "Mở không gian làm việc", exact: true })
       .click();
+    await expect(page.getByRole('region',{name:'Việc của tôi'})).toBeVisible();
+    await page.getByRole('button',{name:'Mở Demo App',exact:true}).click();
+    await page.locator('#workbench-nav').getByRole('button',{name:'Danh mục',exact:true}).click();
+    await page.getByRole('button',{name:'+ Tạo mới',exact:true}).first().click();
     await expect(page.locator('input[name="category_code"]')).toHaveValue(
       "IDENTITY-UNSAVED",
     );
@@ -831,7 +836,8 @@ test("AI navigation keeps a single sidebar across Framework and tenant applicati
   await installIdentityFixture(page);
   const respond = json => route => route.fulfill({ json });
   const doc = { app: "erp_core", name: "Ledger", label: "Sổ cái", version: 1,
-    fields: [{ name: "title", label: "Tiêu đề", field_type: "text", in_list_view: true }] };
+    fields: [{ name: "title", label: "Tiêu đề", field_type: "text", in_list_view: true },
+      { name: "notes", label: "Ghi chú", field_type: "text", in_list_view: true }] };
   await page.route("**/api/apps", respond([{ id: "erp_core", label: "OpenViet ERP", version: 1, dependencies: [], doctypes: [doc] }]));
   await page.route("**/api/doctypes", respond([doc]));
   await page.route("**/api/doctypes/erp_core/Ledger", respond(doc));
@@ -857,12 +863,12 @@ test("AI navigation keeps a single sidebar across Framework and tenant applicati
   await expect(page).toHaveURL(/\/app\?app=erp_core$/);
   await expect(page.getByRole("region", { name: "Không gian nghiệp vụ" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Trang chủ Framework" })).not.toBeVisible();
-  const ledger = page.locator(".dv-tab").filter({ hasText: "Sổ cái" });
+  const ledger = page.locator('.ovf-surface[data-workspace="doctype:erp_core:Ledger"]:visible');
   await expect(ledger).toHaveCount(0);
   await send("mo so cai");
   await expect(ledger).toBeVisible();
   await page.getByText("Cột", { exact: true }).click();
-  const column = page.locator(".wb-column-picker-content input[type=checkbox]").first();
+  const column = page.locator(".wb-column-picker-content").getByRole('checkbox',{name:'Tiêu đề',exact:true});
   await column.uncheck();
   await expect(column).not.toBeChecked();
   await page.getByText("Cột", { exact: true }).click();
@@ -1071,7 +1077,7 @@ test("AI navigation opens the Framework Cloud page and supports scoped search, p
 });
 
 test("Demo App keeps Framework home controls and draft on desktop and mobile", async ({page}) => {
-  await installIdentityFixture(page);
+  await installIdentityFixture(page,{editor:true});
   const respond = json => route => route.fulfill({json});
   const doc = { app:"demo", name:"Claim", label:"Đề nghị thanh toán", version:1,
     fields:[{name:"title",label:"Tiêu đề",field_type:"text",in_list_view:true}] };
@@ -1102,27 +1108,34 @@ test("Demo App keeps Framework home controls and draft on desktop and mobile", a
   const nav=page.locator("#workbench-nav");
   await nav.getByRole("button",{name:doc.label,exact:true}).click();
   await button("+ Tạo mới").first().click();
-  const field=page.locator('.ovf-surface:visible input[name="title"]:visible');
+  const field=page.locator('.doc-create-form input[name="title"]:visible');
+  const checkDraft=async()=>{
+    await button("+ Tạo mới").first().click();
+    await expect(field).toHaveValue("Nháp Demo");
+    await page.keyboard.press("Escape");
+    await expect(field).toHaveCount(0);
+  };
   await field.fill("Nháp Demo");
+  await page.keyboard.press("Escape");
   const account = page.locator(".session-pill");
   const dialog = page.getByRole("dialog",{name:"Tài khoản của tôi"});
   const appUrl = page.url();
   await account.click();
   await expect(dialog).toBeVisible();
   await expect(page).toHaveURL(appUrl);
-  await expect(field).toBeVisible();
+  await expect(field).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(account).toBeFocused();
-  await expect(field).toHaveValue("Nháp Demo");
+  await checkDraft();
   await button("Mở Việc của tôi").click();
   await expect(page.getByRole("region",{name:"Việc của tôi"})).toBeVisible();
   await button("Mở Demo App").click();
-  await expect(field).toHaveValue("Nháp Demo");
+  await checkDraft();
   await home.click();
   await expect(store).toBeVisible();
   await button("Truy cập Demo App").click();
-  await expect(field).toHaveValue("Nháp Demo");
+  await checkDraft();
   await page.setViewportSize({width:375,height:752});
   await expect(home).toBeInViewport();
   await account.click();
@@ -1130,11 +1143,11 @@ test("Demo App keeps Framework home controls and draft on desktop and mobile", a
   await expect(page).toHaveURL(appUrl);
   await page.goBack();
   await expect(dialog).toHaveCount(0);
-  await expect(field).toHaveValue("Nháp Demo");
+  await checkDraft();
   await home.click();
   await expect(store).toBeVisible();
   await button("Truy cập Demo App").click();
-  await expect(field).toHaveValue("Nháp Demo");
+  await checkDraft();
   await button("Menu điều hướng").click();
   await nav.getByRole("button",{name:"Trang chủ",exact:true}).click();
   await expect(store).toBeVisible();
@@ -1144,7 +1157,7 @@ test("Demo App keeps Framework home controls and draft on desktop and mobile", a
 test("Business workspaces share one shell and retain separate drafts during app and scope changes", async ({ page }) => {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await installIdentityFixture(page);
+  await installIdentityFixture(page,{editor:true});
   const respond = json => route => route.fulfill({ json });
   const docs = ["Ledger", "Personnel"].map((name, i) => ({
     app: "erp_core", name, label: i ? "Hồ sơ nhân viên" : "Sổ cái", version: 1,
@@ -1164,24 +1177,30 @@ test("Business workspaces share one shell and retain separate drafts during app 
   await startLogin(page, "/app");
   const button = name => page.getByRole("button", { name, exact: true });
   const dock = page.locator(".ovf-surface:visible");
-  const field = dock.locator('input[name="title"]:visible');
+  const field = page.locator('.doc-create-form input[name="title"]:visible');
   const nav = label => page.locator("#workbench-nav").getByRole("button", { name: label, exact: true });
   await button("Truy cập OpenViệt ERP").click();
   await nav("Sổ cái").click();
   await expect(dock).toHaveAttribute("data-workspace", "doctype:erp_core:Ledger");
   await button("+ Tạo mới").first().click();
   await field.fill("Nháp kế toán");
+  await page.keyboard.press('Escape');
   await nav("Hồ sơ nhân viên").click();
   await expect(dock).toHaveAttribute("data-workspace", "doctype:erp_core:Personnel");
   await expect(dock.getByRole("tab", { name: "Sổ cái" })).toHaveCount(0);
   await button("+ Tạo mới").first().click();
   await field.fill("Nháp nhân sự");
+  await page.keyboard.press('Escape');
   await button("Mở trang chủ").click();
   await expect(page.getByRole("region", { name: "Trang chủ Framework" })).toBeVisible();
   await button("Truy cập OpenViệt ERP").click();
+  await button("+ Tạo mới").first().click();
   await expect(field).toHaveValue("Nháp nhân sự");
+  await page.keyboard.press('Escape');
   await nav("Sổ cái").click();
+  await button("+ Tạo mới").first().click();
   await expect(field).toHaveValue("Nháp kế toán");
+  await page.keyboard.press('Escape');
   await expect(page.locator(".ovf-workbench")).toHaveCount(1);
   await expect(page.locator(".wb-activity")).toHaveCount(1);
   await expect(page.locator("#workbench-main")).toHaveCount(1);
@@ -1294,7 +1313,7 @@ test("AI connection and image review only send confirmed inputs and clear the ke
 });
 
 test("AI artifacts require confirmation, export only selected cells and revoke downloads", async ({ page }) => {
-  await installIdentityFixture(page);
+  await installIdentityFixture(page,{editor:true});
   const docs = [
     { app: "erp_core", name: "ExpenseClaim", label: "Phiếu chi", version: 1, fields: [
       { name: "title", label: "Tiêu đề", field_type: "text", in_list_view: true },
@@ -1331,7 +1350,7 @@ test("AI artifacts require confirmation, export only selected cells and revoke d
     await prompt.fill("tạo file " + format);
     await prompt.press("Enter");
     await expect(b("Tạo " + format)).toBeVisible();
-    if (format !== "CSV") await b("Hủy").click();
+    if (format !== "CSV") await page.getByRole("region",{name:"Trợ lý bảng"}).getByRole("button",{name:"Hủy",exact:true}).click();
   }
   expect(calls).toHaveLength(0);
   await b("Tạo CSV").click();

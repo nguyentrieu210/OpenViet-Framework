@@ -202,10 +202,18 @@ export function DataOperationsPanel() {
   }
   useEffect(() => {
     if (!canUse || !request?.nonce || handledRequest.current === request.nonce || !docs.some(d => d.app === request.app && d.name === request.doctype)) return;
-    handledRequest.current = request.nonce;
-    if (request.file) void stageFile(request.file, undefined, request);
-    else if (request.autoStart && request.kind !== 'import') void createReport(request);
-  }, [request, canUse, docs]);
+    const nonce=request.nonce;
+    // A Strict Mode effect replay aborts transfers on cleanup. Only consume the
+    // nonce once this mount has survived cleanup, in its original tenant.
+    let cancelled=false;
+    queueMicrotask(()=>{
+      if(cancelled || activeOwnerRef.current!==ownerKey || (request.ownerKey && request.ownerKey!==ownerKey))return;
+      handledRequest.current = nonce;
+      if (request.file) void stageFile(request.file, undefined, request);
+      else if (request.autoStart && request.kind !== 'import') void createReport(request);
+    });
+    return ()=>{cancelled=true;};
+  }, [request, canUse, docs, ownerKey]);
 
   function chosenMapping() {
     const chosen = Object.fromEntries(Object.entries(mapping).filter(([, value]) => value));

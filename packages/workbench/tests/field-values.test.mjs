@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   conditionsMatch as typedConditionsMatch,
+  childRowValues, childRowsToPayload, resolveField,
   fieldInputValue,
   fieldPayload,
 } from "../src/fieldValues.ts";
@@ -12,6 +13,19 @@ import {
   queryFieldName,
   queryParams,
 } from "../src/dataQuery.ts";
+test("child edits keep exact timestamps across row moves and share dynamic link targets",()=>{
+  const fields=[{name:'target',field_type:'text'},{name:'ref',field_type:'link',target_doctype:'@target'},
+    {name:'at',field_type:'datetime'},{name:'day',field_type:'date'},{name:'time',field_type:'time'}];
+  const first={target:'demo.Task',ref:'ref',at:'2026-05-12T11:23:00.123456789+07:00',day:'2026-05-12',time:'08:12:34'};
+  const row=childRowValues({fields},first);
+  const other=childRowValues({fields},{...first,at:'2026-08-12T00:00:00Z'});
+  assert.equal(resolveField(fields[1],row,fields).target_doctype,'demo.Task');
+  assert.equal(resolveField(fields[1],row,fields).dynamic_link,true);
+  const result=childRowsToPayload({fields},[other,{...row,ref:'updated'}]);
+  assert.deepEqual(result[1],{...first,ref:'updated'});
+  assert.equal(result[0].at,'2026-08-12T00:00:00Z');
+  assert.equal(childRowsToPayload({fields},[{...row,at:other.at}])[0].at,'2026-08-12T00:00:00.000Z');
+});
 const conditionsMatch = (conditions, values) =>
   typedConditionsMatch(conditions, values, [field("decimal")]);
 const field = (field_type) => ({ name: "amount", label: "Amount", field_type });

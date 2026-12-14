@@ -10,6 +10,14 @@
   width:min(740px,calc(100vw - 28px));max-width:none;max-height:min(900px,calc(100dvh - 36px));
 }
 .doc-dialog[open]{display:flex;flex-direction:column}
+.ovf-workbench .doc-dialog:has(.doc-table-tools) {
+  width:min(1120px,calc(100vw - 28px));display:grid;grid-template-columns:minmax(0,1fr) 356px;
+  grid-template-rows:auto minmax(0,1fr);height:min(760px,calc(100dvh - 36px));
+}
+.doc-dialog:has(.doc-table-tools)>header {grid-column:1/-1}
+.doc-dialog>.doc-dialog-body:has(>.doc-table-tools) {display:contents}
+.ovf-workbench .doc-dialog:has(.doc-table-tools) .doc-create-form {overflow:auto;min-height:0}
+.doc-dialog .doc-table-tools {grid-column:2;grid-row:2;min-height:0;border-left:1px solid var(--border-subtle)}
 .doc-dialog::backdrop{background:rgb(10 22 42 / 34%);backdrop-filter:blur(3px)}
 .doc-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:15px 19px 14px 24px;border-bottom:1px solid var(--border-subtle)}
 .doc-dialog>header h2{margin:0;font-size:19px;font-weight:650;letter-spacing:-.35px;color:inherit;overflow-wrap:anywhere}

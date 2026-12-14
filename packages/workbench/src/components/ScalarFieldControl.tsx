@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Alert, Button } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
 import type { AttachmentRecord, FieldMetadata } from "../types";
+import {LookupField} from './LookupField';
 import { LinkInput } from "./LinkInput";
 import { AttachmentPreview } from "./AttachmentPreview";
 
@@ -186,6 +187,7 @@ export function ScalarFieldControl(props: Props) {
     return (
       <LinkInput
         {...common}
+        label={field.label}
         value={value}
         targetDoc={
           field.target_doctype
@@ -202,6 +204,11 @@ export function ScalarFieldControl(props: Props) {
         onChange={onChange}
       />
     );
+  if (component.editor==="combobox" && (field.options?.length??0)>8)
+    return <LookupField id={id} name={field.name} className={common.className}
+      value={value} onChange={onChange} label={field.label} placeholder="Tìm và chọn…"
+      required={field.required} disabled={locked} invalid={hasError} describedBy={describedBy}
+      commitOnly options={(field.options??[]).map(o=>({value:o,label:optionLabel(parentApp,o)}))}/>;
   if (component.editor==="combobox")
     return (
       <select
@@ -210,7 +217,8 @@ export function ScalarFieldControl(props: Props) {
         value={value}
         onChange={(e) => onChange(e.target.value)}
       >
-        <option value="">-- Chọn --</option>
+        <option value="">Chọn…</option>
+        {value&&!field.options?.includes(value)&&<option disabled value={value}>{optionLabel(parentApp,value)}</option>}
         {(field.options ?? []).map((o) => (
           <option key={o} value={o}>
             {optionLabel(parentApp,o)}

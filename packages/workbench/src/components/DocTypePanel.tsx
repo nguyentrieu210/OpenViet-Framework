@@ -25,6 +25,7 @@ import type {
   ValidationError,
   ValidationResponse,
 } from "../types";
+import { SelectionProvider, DialogTableSlot } from "./TableAssistant";
 import { ChildTableEditor } from "./ChildTableEditor";
 import { AttachmentsSection } from "./AttachmentsSection";
 import { DataImportPanel } from "./DataImportPanel";
@@ -33,7 +34,7 @@ import { FormLayoutEditor, formLayoutUrl, type FormLayout } from "./FormLayoutEd
 import { responseJson } from "../dataQuery";
 import { DocumentPrintPreview } from "./DocumentPrintPreview";
 import { ScalarFieldControl } from "./ScalarFieldControl";
-import { conditionsMatch, fieldPayload, fieldInputValue } from "../fieldValues";
+import {resolveField, conditionsMatch, fieldPayload, fieldInputValue } from "../fieldValues";
 import {
   DocTypeAuditView,
   DocTypeSchemaView,
@@ -134,11 +135,11 @@ export function DocumentCreationProvider({children}:React.PropsWithChildren){
   useEffect(()=>{if(request&&!visible)setRequest(undefined);},[request,visible]);
   return <CreationContext.Provider value={open}>
     {children}
-    {request&&visible&&<DocumentContent params={{app:request.doc.app,name:request.doc.name,newRecord:true}}
+    {request&&visible&&<SelectionProvider><DocumentContent params={{app:request.doc.app,name:request.doc.name,newRecord:true}}
       creation={{drafts,close,saved:record=>{
         close('Đã tạo chứng từ mới'+(record.doc_no?' · '+record.doc_no:''));
         request.refresh?.();
-      }}}/>}
+      }}}/></SelectionProvider>}
     {notice&&<div className="doc-created" role="status">{notice}</div>}
   </CreationContext.Provider>;
 }
@@ -608,19 +609,9 @@ function DocumentContent(props:ContentProps) {
             ),
         )
         .map((field) => ({
-          ...field,
-          target_doctype: field.target_doctype?.startsWith("@")
-            ? String(conditionValues[field.target_doctype.slice(1)] ?? "") : field.target_doctype,
-          dynamic_link: field.target_doctype?.startsWith("@"),
+          ...resolveField(field,conditionValues,doc?.fields??[]),
           label: formLayout?.fields[field.name]?.label ?? field.label,
           section: formLayout?.fields[field.name]?.section ?? field.section,
-          required:
-            field.required ||
-            conditionsMatch(
-              field.required_when,
-              conditionValues,
-              doc?.fields ?? [],
-            ),
         })).sort((a,b) => (formLayout?.fields[a.name]?.position ?? 65536) - (formLayout?.fields[b.name]?.position ?? 65536)),
     [visibleFields, conditionValues, doc, formLayout],
   );
@@ -1462,6 +1453,7 @@ function DocumentContent(props:ContentProps) {
         {loadError&&<Alert type="error" content={loadError}/>}
         {editor}
       </div>
+      <DialogTableSlot/>
     </DocumentDialog>;
   }
 
@@ -1631,7 +1623,8 @@ function DocumentContent(props:ContentProps) {
               showDocNoColumn={showDocNoColumn}
               showWorkflowColumn={showWorkflowColumn}
               workflowStateLabel={workflowStateLabel}
-              onRefresh={() => void fetchList()}
+              revision={listRevision}
+              onRefresh={invalidateList}
               onCreateNew={createAllowed?createNew:undefined}
               onOpenRecord={openExistingRecord}
             />

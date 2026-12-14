@@ -7,6 +7,7 @@ import type { LinkOption, RegisteredDocType } from "../types";
 interface LinkInputProps {
   id: string;
   name: string;
+  label?:string;
   value: string;
   targetDoc?: RegisteredDocType;
   targetName?: string;
@@ -22,6 +23,7 @@ interface LinkInputProps {
 export function LinkInput({
   id,
   name,
+  label,
   value,
   targetDoc,
   targetName,
@@ -117,13 +119,14 @@ export function LinkInput({
 
   return (
     <div className="link-control-row">
-      <LookupField id={id} name={name} required={required} readOnly={readOnly} invalid={hasError}
+      <LookupField id={id} label={label} name={name} required={required} readOnly={readOnly} invalid={hasError}
         className={['control',compact?'child-cell-control':'',hasError?'is-invalid':''].join(' ')}
         describedBy={describedBy} value={value} allowText
         placeholder={`Tìm ${targetDoc?.label ?? targetName ?? 'bản ghi'}…`}
         options={options.map(opt=>({value:idOnly?opt.id:opt.value,label:opt.label||opt.value,
           hint:opt.value!==opt.id&&opt.value!==opt.label?opt.value:undefined}))}
         loading={loading} onSearch={canLookup?setSearch:undefined}
+        onFinish={()=>setSearch(undefined)}
         onChange={next=>{setOpenError('');onChange(next);}}/>
       {targetDoc && (
         <button

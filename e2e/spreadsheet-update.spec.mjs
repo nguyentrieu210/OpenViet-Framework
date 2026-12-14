@@ -17,7 +17,8 @@ test('spreadsheet update checks versions and writes to the same existing draft',
   const palette = page.locator('dialog.command-dialog:not(.session-dialog)');
   await palette.locator('input').fill('Danh mục');
   await palette.getByRole('option', { name: /Danh mục/ }).first().click();
-  await page.getByRole('tab', { name: 'Nhập CSV / XLSX', exact: true }).click();
+  await page.getByRole('button',{name:'Thao tác khác',exact:true}).click();
+  await page.getByRole('button',{name:'Nhập CSV / XLSX',exact:true}).click();
   const panel = page.locator('.wb-import-panel');
   await panel.getByRole('checkbox', { name: /Cập nhật bản nháp/ }).check();
   const [download] = await Promise.all([

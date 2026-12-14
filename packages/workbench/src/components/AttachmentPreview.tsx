@@ -15,6 +15,45 @@ export function AttachmentPreview({
   personal?: boolean;
   onClose: () => void;
 }) {
+  const {state,error,image}=useAttachmentPreview(id,token,personal);
+  return (
+    <section className="wb-attachment-preview" aria-label="Xem trước tệp">
+      <div className="panel-actions">
+        <strong>{filename || "Tệp đính kèm"}</strong>
+        <Button size="small" onClick={onClose}>
+          Đóng xem trước
+        </Button>
+        {state && (
+          <Button
+            size="small"
+            onClick={() => downloadBlob(state.blob, filename || id)}
+          >
+            Tải xuống
+          </Button>
+        )}
+      </div>
+      {error ? (
+        <Alert type="error" content={error} />
+      ) : !state ? (
+        <Spin />
+      ) : image ? (
+        <img src={state.url} alt={filename || "Ảnh đính kèm"} />
+      ) : state.type === "application/pdf" || /\.pdf$/i.test(filename ?? "") ? (
+        <PdfPreview key={state.url} blob={state.blob} />
+      ) : filename && /\.(txt|csv|tsv|md|json|docx|xlsx)$/i.test(filename) ? (
+        <TextPreview key={state.url} blob={state.blob} name={filename}/>
+      ) : ["video/mp4","video/webm","video/ogg"].includes(state.type) ? (
+        <video controls preload="metadata" src={state.url}/>
+      ) : ["audio/mpeg","audio/wav","audio/ogg"].includes(state.type) ? (
+        <audio controls preload="metadata" src={state.url}/>
+      ) : (
+        <p>Định dạng này có thể tải về để xem trong ứng dụng phù hợp.</p>
+      )}
+    </section>
+  );
+}
+
+export function useAttachmentPreview(id:string,token:string,personal=false) {
   const [state, setState] = useState<{
     url: string;
     type: string;
@@ -22,6 +61,7 @@ export function AttachmentPreview({
   } | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
+    if(!id){setState(null);setError("");return;}
     const controller = new AbortController();
     let url = "";
     setState(null);
@@ -59,39 +99,5 @@ export function AttachmentPreview({
       "image/gif",
       "image/avif",
     ].includes(state.type);
-  return (
-    <section className="wb-attachment-preview" aria-label="Xem trước tệp">
-      <div className="panel-actions">
-        <strong>{filename || "Tệp đính kèm"}</strong>
-        <Button size="small" onClick={onClose}>
-          Đóng xem trước
-        </Button>
-        {state && (
-          <Button
-            size="small"
-            onClick={() => downloadBlob(state.blob, filename || id)}
-          >
-            Tải xuống
-          </Button>
-        )}
-      </div>
-      {error ? (
-        <Alert type="error" content={error} />
-      ) : !state ? (
-        <Spin />
-      ) : image ? (
-        <img src={state.url} alt={filename || "Ảnh đính kèm"} />
-      ) : state.type === "application/pdf" || /\.pdf$/i.test(filename ?? "") ? (
-        <PdfPreview key={state.url} blob={state.blob} />
-      ) : filename && /\.(txt|csv|tsv|md|json|docx|xlsx)$/i.test(filename) ? (
-        <TextPreview key={state.url} blob={state.blob} name={filename}/>
-      ) : ["video/mp4","video/webm","video/ogg"].includes(state.type) ? (
-        <video controls preload="metadata" src={state.url}/>
-      ) : ["audio/mpeg","audio/wav","audio/ogg"].includes(state.type) ? (
-        <audio controls preload="metadata" src={state.url}/>
-      ) : (
-        <p>Định dạng này có thể tải về để xem trong ứng dụng phù hợp.</p>
-      )}
-    </section>
-  );
+  return {state,error,image};
 }

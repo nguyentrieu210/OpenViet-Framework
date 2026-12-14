@@ -107,10 +107,11 @@ async function fixture(page, options = {}) {
   return state;
 }
 
-async function demoOverview(page, viewer = false) {
+async function demoOverview(page, viewer = false, customize) {
   const state = await fixture(page);
   if (viewer) state.organizations[0].roles = ['viewer'];
   const manifest = JSON.parse(readFileSync(new URL('../examples/demo-app/app.json', import.meta.url), 'utf8'));
+  customize?.(manifest.doctypes.find(doc=>doc.name==='Task'));
   const docs = manifest.doctypes.map(doc => ({...doc, app:manifest.id}));
   const reply = json => route => route.fulfill({json});
   await page.route('**/api/apps', reply([manifest]));
@@ -133,8 +134,8 @@ async function demoOverview(page, viewer = false) {
   return page.getByRole('region',{name:'Không gian nghiệp vụ'});
 }
 
-async function demoTasks(page,viewer=false){
- const home=await demoOverview(page,viewer);
+async function demoTasks(page,viewer=false,customize){
+ const home=await demoOverview(page,viewer,customize);
  const rows=['Khảo sát hiện trạng vườn cây','Tổng hợp báo cáo tuần','Rà soát bản đồ địa chính','Xác nhận lịch họp đội kỹ thuật','Đối chiếu số liệu tháng 12','Chuẩn bị hồ sơ nghiệm thu'].map((subject,i)=>({
  id:'77777777-1111-4444-8888-00000000000'+i,doc_no:'TASK-00'+(19-i),app:'demo',doctype:'Task',status:i===2?'submitted':'draft',version:1,data:{subject,status:i===1?'done':'in_progress',priority:3,due_date:'2026-12-18',notes:'Kiểm tra hồ sơ trước khi gửi.'},created_at:'2026-12-12T00:00:00Z',updated_at:'2026-12-13T04:30:00Z'}));
  await page.route('**/api/docs/demo/Task**',r=>{
@@ -157,6 +158,99 @@ async function demoTasks(page,viewer=false){
  });
  return home;
 }
+
+test('Metadata inputs search long lists and save option keys, dates, times and link references',async({page})=>{
+  const home=await demoTasks(page,false,doc=>doc.fields.push(
+    {name:'district',field_type:'select',label:'Khu vực',options:['north','south','east','west','a','b','c','d','high']},
+    {name:'start_time',field_type:'time',label:'Giờ bắt đầu'},
+    {name:'meeting',field_type:'datetime',label:'Thời điểm họp'}));
+  const calls=[];
+  page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/api/docs/demo/Task'))calls.push(r.postDataJSON());});
+  await page.route('**/api/docs/demo/Category/lookup**',r=>r.fulfill({json:[{value:'FOR',id:TENANT_C,label:'Lâm nghiệp'}]}));
+  await home.getByRole('button',{name:'Công việc',exact:true}).click();
+  await page.getByRole('button',{name:'+ Tạo mới',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Tạo Công việc'});
+  await dialog.locator('[name=subject]').fill('Kiểm thử lựa chọn');
+  const district=dialog.getByRole('combobox',{name:'Khu vực'});
+  await district.fill('Cao');
+  await district.press('Enter');
+  await expect(district).toHaveValue('Cao');
+  await district.click();
+  await district.fill('north');
+  await district.press('Escape');
+  await expect(district).toHaveValue('Cao');
+  await dialog.locator('[name=due_date]').fill('2026-12-18');
+  await dialog.locator('[name=start_time]').fill('09:10:31');
+  await dialog.locator('[name=meeting]').fill('2026-12-18T09:10:31');
+  const link=dialog.locator('.link-control-row input').first();
+  await link.fill('Lam');
+  await dialog.getByRole('option',{name:/Lâm nghiệp/}).click();
+  await expect(link).toHaveValue('Lâm nghiệp');
+  const key=await link.getAttribute('name');
+  await dialog.getByRole('button',{name:'Lưu bản nháp'}).click();
+  await expect(dialog).toHaveCount(0);
+  const instant=await page.evaluate(()=>new Date('2026-12-18T09:10:31').toISOString());
+  expect(calls[0].data).toMatchObject({[key]:'FOR',district:'high',due_date:'2026-12-18',start_time:'09:10:31',meeting:instant});
+});
+
+test('Automatic views follow metadata, share filters and open details on the right',async({page})=>{
+  const home=await demoTasks(page);
+  const patches=[];
+  page.on('request',r=>{if(r.method()==='PATCH')patches.push(r.postDataJSON());});
+  await home.getByRole('button',{name:'Công việc',exact:true}).click();
+  const picker=page.getByLabel('Kiểu hiển thị',{exact:true});
+  await expect(picker.locator('option')).toHaveText(['Danh sách','Kanban','Lịch']);
+  await picker.selectOption({label:'Kanban'});
+  const card=page.locator('.wb-kanban article').filter({hasText:'Khảo sát hiện trạng'});
+  await expect(page.getByLabel('Chuyển cột Rà soát bản đồ địa chính')).toBeDisabled();
+  await expect(card.locator('select')).toHaveValue('in_progress');
+  await card.locator('select').selectOption('done');
+  await expect(page.locator('.wb-kanban-column[aria-label="Cột Hoàn thành"]')).toContainText('Khảo sát hiện trạng');
+  expect(patches).toEqual([{expected_version:1,data:{status:'done'}}]);
+  await card.getByRole('button').click();
+  const editor=page.locator('input[name=subject]:visible');
+  await expect(editor).toHaveValue('Khảo sát hiện trạng vườn cây');
+  await expect.poll(async()=> (await editor.boundingBox()).x).toBeGreaterThan((await picker.boundingBox()).x+250);
+  const search=page.getByLabel('Tìm tất cả bản ghi');
+  await search.fill('Khảo sát');
+  await search.press('Enter');
+  await expect(page.locator('.wb-kanban article')).toHaveCount(1);
+  await picker.selectOption({label:'Lịch'});
+  await page.getByLabel('Tháng hiển thị').fill('2026-12');
+  await expect(page.locator('.wb-calendar-day[aria-label="2026-12-18"] button')).toHaveText('Khảo sát hiện trạng vườn cây');
+  await picker.selectOption({label:'Danh sách'});
+  await expect(page.locator('.wb-data-grid tbody tr')).toHaveCount(1);
+  await expect(page.locator('.wb-data-grid tbody')).toContainText('Hoàn thành');
+});
+
+test('Automatic gallery uses only authenticated attachments and keeps viewer cards locked',async({page})=>{
+  const id='c0000000-1111-4444-8888-000000000001';
+  const home=await demoTasks(page,true,doc=>doc.fields.push({name:'photo',label:'Ảnh',field_type:'image'}));
+  let loaded=false;
+  await page.route('**/api/attachments/**/download',route=>{
+    expect(new URL(route.request().url()).pathname).toBe('/api/attachments/'+id+'/download');
+    expect(route.request().headers().authorization).toMatch(/^Bearer .+/);
+    loaded=true;
+    return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64')});
+  });
+  await page.route('**/api/docs/demo/Task?**',route=>{
+    const items=[id,'https://invalid.test/foreign.png',null].map((photo,i)=>({id:'task'+i,app:'demo',doctype:'Task',status:'draft',version:1,data:{subject:'Ảnh '+i,status:'open',photo}}));
+    return route.fulfill({json:{items,total:3}});
+  });
+  await home.getByRole('button',{name:'Công việc',exact:true}).click();
+  const picker=page.getByLabel('Kiểu hiển thị',{exact:true});
+  await picker.selectOption({label:'Kanban'});
+  await expect(page.locator('.wb-kanban article select:enabled')).toHaveCount(0);
+  await expect(page.locator('.wb-kanban article[draggable=false]')).toHaveCount(3);
+  await picker.selectOption({label:'Thư viện ảnh'});
+  const gallery=page.locator('.wb-record-gallery');
+  await expect(gallery.locator('img')).toHaveAttribute('src',/^blob:/);
+  expect(loaded).toBe(true);
+  await expect(gallery).toContainText('Ảnh không khả dụng');
+  await expect(gallery).toContainText('Chưa có ảnh');
+  await picker.selectOption({label:'Danh sách'});
+  await expect(gallery).toHaveCount(0);
+});
 
 test('Account appearance syncs to a fresh browser and colors the title bar',async({page,browser})=>{
   let stored=null;
@@ -2027,7 +2121,8 @@ test('Unified assistant routes local tools and remembers only selected Cloud con
   expect(JSON.stringify(sent[0])).not.toContain('Kiểm tra nội bộ');
   expect(JSON.stringify(memory)).not.toContain('Kiểm tra nội bộ');
   await expect.poll(()=>memory.history.length).toBe(1);
-  await page.reload();await open();
+  await page.reload();
+  await expect(rail).toBeVisible();
   await expect(rail.getByText('Đây là câu trả lời 1')).toBeVisible();
   await rail.getByLabel('Bộ nhớ',{exact:true}).click();
   await rail.getByLabel('Quên ghi chú 1').click();

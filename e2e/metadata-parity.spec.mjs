@@ -103,7 +103,8 @@ test('Studio publishes and evolves a computed DocType, then Workbench manages it
   await search.press('Enter');
   await expect(list.getByRole('cell',{name:'B03',exact:true})).toBeVisible();
   await list.getByLabel('Trạng thái',{exact:true}).selectOption('submitted');
-  await expect(list.locator('.wb-pagination')).toContainText('/ 0 bản ghi');
+  await expect(list.locator('.doc-empty')).toContainText('Không có bản ghi phù hợp.');
+  await expect(list.locator('.wb-pagination')).toHaveCount(0);
   await list.getByLabel('Trạng thái',{exact:true}).selectOption('draft');
   await expect(list.getByRole('cell',{name:'B03',exact:true})).toBeVisible();
   await button(list,'+ Tạo mới').last().click();

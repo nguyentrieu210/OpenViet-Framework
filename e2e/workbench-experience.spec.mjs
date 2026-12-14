@@ -337,9 +337,8 @@ test.describe("Workbench complete data experience", () => {
   }) => {
     await loginToWorkbench(page, TOKEN);
     await openDoc(page, importName);
-    await page
-      .getByRole("tab", { name: "Nhập CSV / XLSX", exact: true })
-      .click();
+    await page.getByRole('button',{name:'Thao tác khác',exact:true}).click();
+    await page.getByRole('button',{name:'Nhập CSV / XLSX',exact:true}).click();
     const csv =
       "source_code,total,email\nIMP1,12.50,valid@example.com\nIMP2,20.00,broken-email\nIMP3,30.00,\n";
     await page.locator(".wb-import-panel input[type=file]").setInputFiles({

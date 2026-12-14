@@ -78,10 +78,8 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
     const original = await (await originalResponse).json();
 
     await expect(page.getByText("Đã tạo chứng từ mới")).toBeVisible();
-    // Saving invalidates the hidden list. The count becomes authoritative on activation.
-    const listTab = page.getByRole("tab", { name: /^Danh sách/ }).first();
-    await listTab.click();
-    await expect(listTab).toHaveText(/Danh sách \(\d+\)/);
+    await expect(page.locator('.doc-create-form:visible')).toHaveCount(0);
+    await expect(page.locator('.wb-data-grid tbody')).toBeVisible();
     await expect(
       page.getByRole("cell", { name: code, exact: true }),
     ).toBeVisible();
