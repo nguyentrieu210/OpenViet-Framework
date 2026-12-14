@@ -1,5 +1,7 @@
 # Đơn hàng và kế toán trong ERP
 
+Trong **Quản trị doanh nghiệp**, chọn phân hệ và danh sách ở thanh bên. Bấm một dòng hoặc nhấn Enter để mở chi tiết bên phải. Chọn dòng khác để thay nội dung trong cùng khung. Nút **+ Tạo mới** mở biểu mẫu riêng. Khi xem bút toán, kiểm tra các dòng Nợ và Có trong khung chi tiết trước khi chọn **Ghi sổ**. Khung chi tiết kế toán đóng khi tải lại trang. Chỉ bút toán đã lưu mới có trong nhật ký.
+
 Mở **Mua hàng → Đơn mua hàng**, chọn đơn đã duyệt và bấm **Tạo phiếu nhập**. Giảm số lượng nếu nhận từng đợt. Sau khi lưu, gửi duyệt phiếu tại Kho. Dùng **Mở phiếu chờ** để tiếp tục phiếu hiện có. Từ phiếu nhập đã duyệt, **Tạo đơn bán** mang theo kho, hàng và số lượng. Nhập khách hàng, ngày giao và giá bán. Đơn bán đã duyệt có thao tác **Tạo phiếu xuất**.
 
 Số đơn nằm ở trường `reference`. Màn hình tính theo phiếu người dùng có quyền đọc, tối đa 100 phiếu mỗi đơn. Nếu kết quả thiếu trang hoặc có dòng không khớp, ứng dụng dừng và yêu cầu đối chiếu. Chỉ phiếu đã duyệt thay đổi tồn. Khi tạo phiếu từ đơn, ứng dụng đọc lại đơn, số đã thực hiện và tồn trước khi gửi. Đây là kiểm tra trước lúc tạo nháp, chưa phải khóa tồn giữa các giao dịch. API phiếu thủ công vẫn độc lập. Đơn giá chuyển từ đơn không thay cho phép tính giá vốn.

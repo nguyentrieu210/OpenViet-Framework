@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { palettes } from './identity/appearance';
 import type { WorkbenchTheme } from './preferences';
 import type { CommandRegistry } from './registries';
 import { safeIdentityUrl } from './identity/navigation';
@@ -30,6 +31,15 @@ function ServiceView({ id, title, origin, active, theme, onMenu, onPalette, bind
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
+  const [palette, setPalette] = useState(()=>document.documentElement.dataset.ovfPalette || 'classic');
+  useEffect(()=>{
+    const root = document.documentElement;
+    const update = () => setPalette(root.dataset.ovfPalette || 'classic');
+    const observer = new MutationObserver(update);
+    observer.observe(root,{attributes:true,attributeFilter:['data-ovf-palette']});
+    update();
+    return ()=>observer.disconnect();
+  },[]);
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
   const send = useCallback((data: object) => {
@@ -47,7 +57,7 @@ function ServiceView({ id, title, origin, active, theme, onMenu, onPalette, bind
       if (e.data.type === 'ready') {
         setReady(true);
         setFailed(false);
-        send({type:'state', active, theme});
+        send({type:'state', active, theme, palette});
       }
       if (!active) return;
       if (e.data.type === 'palette') onPalette();
@@ -62,9 +72,9 @@ function ServiceView({ id, title, origin, active, theme, onMenu, onPalette, bind
     };
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  }, [active, id, origin, theme, send, onMenu, onPalette]);
+  }, [active, id, origin, theme, palette, send, onMenu, onPalette]);
   useEffect(() => {
-    if (ready) send({type:'state', active, theme});
+    if (ready) send({type:'state', active, theme, palette});
     if (!active || !ready) return;
     const lifecycle=new AbortController();
     const map:MapRequest=(tool,cancel)=>new Promise((resolve,reject)=>{
@@ -86,7 +96,7 @@ function ServiceView({ id, title, origin, active, theme, onMenu, onPalette, bind
     });
     const release=bind(command => send({type:'command', command}),id==='openviet_gis'?map:undefined);
     return ()=>{release();lifecycle.abort();};
-  }, [active, ready, theme, send, bind,id,origin]);
+  }, [active, ready, theme, palette, send, bind,id,origin]);
   return <div className="ovf-service-view" hidden={!active} inert={!active}>
     {!ready && <section className="ovf-service-notice" role="status">
       {failed ? <>Không thể kết nối {title} trong Framework.
@@ -98,7 +108,7 @@ function ServiceView({ id, title, origin, active, theme, onMenu, onPalette, bind
       src={origin + '/__ovf/workspace'} referrerPolicy="no-referrer"
       sandbox="allow-scripts allow-forms allow-same-origin allow-downloads allow-modals allow-popups allow-popups-to-escape-sandbox"
       allow={id==='openviet_cad' ? 'fullscreen' : undefined}
-      onLoad={() => send({type:'state', active, theme})} />
+      onLoad={() => send({type:'state', active, theme, palette})} />
   </div>;
 }
 
@@ -186,8 +196,12 @@ export function useGuestControls(commands:CommandRegistry, selected:string | nul
     const post = (data:object) => parent.postMessage({protocol,id:host.id,...data},host.origin);
     const items:Item[] = commands.list().filter(c => action.test(c.id) && c.id !== 'workbench:reset-layout' &&
       (!c.id.startsWith('domain:') || c.id.startsWith('domain:' + workspace + ':'))).map(c => ({
-        id:c.id, title:c.id === 'workbench:session' ? 'Phiên ERP' : c.title,
-        selected:c.id === selected || c.id === 'workspace:' + workspace,
+        id:c.id, title:({
+          'workbench:session':'Phiên ERP', 'workbench:reports':'Báo cáo & Dashboard',
+          'workbench:notifications-jobs':'Thông báo', 'nav:overview':'Tổng quan',
+        } as Record<string,string>)[c.id] ?? c.title,
+        selected:c.id === selected || c.id === 'workspace:' + workspace ||
+          (selected?.startsWith('record:') === true && c.id === 'doctype:' + selected.split(':').slice(1,3).join(':')),
       }));
     if (host.id === 'openviet_gis') items.push({id:'workbench:session',title:'Phiên GIS',selected:false});
     const menu = () => post({type:'menu', items, reset:!resetDisabled});
@@ -196,6 +210,9 @@ export function useGuestControls(commands:CommandRegistry, selected:string | nul
       if (e.data.type === 'state') {
         const theme = e.data.theme;
         if (theme === 'dark' || theme === 'light' || theme === 'enterprise') setTheme(theme);
+        const color = e.data.palette;
+        if (color === 'classic') delete document.documentElement.dataset.ovfPalette;
+        else if (typeof color === 'string' && Object.hasOwn(palettes,color)) document.documentElement.dataset.ovfPalette=color;
         if (e.data.active) menu();
       }
       if (e.data.type !== 'command') return;

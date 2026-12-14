@@ -120,7 +120,7 @@ export function WorkbenchHeader({
           title={onOpenApps ? 'Ứng dụng của tôi' : 'Về trang tổng quan'}
           onClick={onOpenApps ?? onOverview}><ProductMark /></button>
         <strong className="brand" title={displayBrand(brandName)}><BrandName name={brandName} /></strong>
-        <span className="brand-meta" title={brandSubtitle}>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Framework' : framework ? displayBrand(brandSubtitle).replace(/^OpenViệt /, '') : 'Nghiệp vụ'}</span>
+        <span className="brand-meta" title={brandSubtitle}>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Framework' : framework ? displayBrand(brandSubtitle).replace(/^OpenViệt /, '') : brandSubtitle}</span>
         {framework && (onOpenOrganization ? <OrganizationMenu name={organizationName} manage={onOpenOrganization} /> :
         <button type="button" className="wh-org" onClick={onOpenApps} title="Chọn tổ chức" aria-label="Chọn tổ chức">
           <IconUserGroup /><span>{organizationName || 'Tổ chức'}</span><IconDown />
@@ -183,6 +183,7 @@ interface NavigationProps {
   extensions: readonly WorkbenchModuleExtension[];
   workspaces: readonly BusinessWorkspace[];
   currentWorkspace?: BusinessWorkspace;
+  productLabel?: string;
   services: Runtime[];
   serviceMenu?: {id:string; title:string; selected:boolean}[];
   filteredApps: { app: AppManifest; docs: RegisteredDocType[] }[];
@@ -195,13 +196,14 @@ interface NavigationProps {
 export function WorkbenchNavigation({
   mode, canUseStudio, preferences, onModeChange, onToggleSidebar, onSidebarWidth,
   mobileNavOpen, onCloseMobile, activePanelId, chat, assistantOpen, onCloseAssistant, commands, services, serviceMenu, extensions,
-  workspaces, currentWorkspace, filteredApps, sidebarQuery, onSidebarQuery, loading, bootError,
+  workspaces, currentWorkspace, productLabel, filteredApps, sidebarQuery, onSidebarQuery, loading, bootError,
 }: NavigationProps) {
   const { enabled, unread, storefront } = useWorkHome();
   const Navigation = currentWorkspace?.navigation;
   const { workspaceApp, metadata } = useWorkbench();
   const currentApp = workspaceApp && !workspaces.length && !serviceMenu && mode === 'business'
     ? metadata.getApps().find(app => app.id === workspaceApp) : undefined;
+  const navigationLabel = currentApp?.label || productLabel;
   const installed = commands.list().filter(command => command.id.startsWith('app:'));
   const section = React.useContext(StoreSectionContext);
   const exploring = !section || section.path === '/apps';
@@ -302,23 +304,23 @@ export function WorkbenchNavigation({
         </button>
       </aside>
       {mobileNavOpen && <button type="button" className="wb-mobile-scrim" aria-label="Đóng menu điều hướng" onClick={onCloseMobile} />}
-      <nav id="workbench-nav" data-application={currentApp?.id} aria-label="Phân hệ và DocType"
+      <nav id="workbench-nav" data-application={currentApp?.id ?? (productLabel ? workspaceApp || 'product' : undefined)} aria-label="Phân hệ và DocType"
         className={'sidebar' + (mobileNavOpen ? ' is-open' : '') + (preferences.sidebarCollapsed ? ' is-collapsed' : '')}
         style={{ '--wb-sidebar-width': preferences.sidebarWidth + 'px' } as React.CSSProperties}>
         <div className="wb-sidebar-heading">
-          <span>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Điều hướng' : currentApp?.label || 'Nghiệp vụ'}</span>
-          {(enabled || currentApp) && <button type="button" className="wb-icon-btn" aria-label="Tìm phân hệ" aria-expanded={filterOpen}
+          <span className={productLabel ? 'wb-product-label' : undefined}>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Điều hướng' : navigationLabel || 'Nghiệp vụ'}</span>
+          {(enabled || navigationLabel) && <button type="button" className="wb-icon-btn" aria-label="Tìm phân hệ" aria-expanded={filterOpen}
             onClick={() => { setFilterOpen(!filterOpen); onSidebarQuery(''); if (!filterOpen) requestAnimationFrame(() => searchRef.current?.focus()); }}><IconSearch /></button>}
           <button type="button" className="wb-mobile-close wb-icon-btn" aria-label="Đóng điều hướng" onClick={onCloseMobile}><IconClose /></button>
         </div>
         {mobileNavOpen && utilities}
         {canUseStudio && !storefront && (
           <div className="wb-mobile-modes" role="group" aria-label="Chế độ làm việc">
-            <button type="button" aria-pressed={mode === 'business'} onClick={() => openMode('business')}>Nghiệp vụ</button>
+            <button type="button" aria-pressed={mode === 'business'} onClick={() => openMode('business')}>{productLabel || 'Nghiệp vụ'}</button>
             <button type="button" aria-pressed={mode === 'studio'} onClick={() => openMode('studio')}>Studio</button>
           </div>
         )}
-        {((!enabled && !currentApp) || filterOpen || mobileNavOpen || sidebarQuery) && <search className="sidebar-search">
+        {((!enabled && !navigationLabel) || filterOpen || mobileNavOpen || sidebarQuery) && <search className="sidebar-search">
           <IconSearch aria-hidden="true" className="wb-search-icon" />
           <label htmlFor="sidebar-filter" className="visually-hidden">Lọc DocType trong thanh điều hướng</label>
           <input ref={searchRef} id="sidebar-filter" type="search" className="sidebar-filter-input"
@@ -354,7 +356,7 @@ export function WorkbenchNavigation({
               </button>)}
           </div>}
           {workspaces.length > 0 && mode === 'business' && <div className="nav-section ovf-business-list">
-            <div className="caption">Nghiệp vụ</div>
+            <div className="caption">Phân hệ</div>
             {workspaces.filter(item => !sidebarQuery || (item.title + ' ' + item.keywords?.join(' ')).toLowerCase().includes(sidebarQuery.trim().toLowerCase())).map(item => <button key={item.id} type="button" className={'nav-btn' + (item === currentWorkspace ? ' is-active' : '')}
               aria-current={item === currentWorkspace ? 'page' : undefined} onClick={() => commands.execute('workspace:' + item.id)}>
               {React.createElement(item.icon ?? IconApps, { className: "wb-nav-icon" })}<span className="nav-btn-label">{item.title}</span>

@@ -262,6 +262,7 @@ export function WorkbenchApp({
   );
   const mode: WorkbenchMode =
     preferences.mode === "studio" && canUseStudio ? "studio" : "business";
+  const businessDocuments = mode === 'business' && !!(isManaged || productHome || definition?.splitDocuments);
   const home = isManaged && !inBusiness && mode === "business";
   const { rows: services, retained, offline, loading: checkingServices } = useServiceApps(isManaged ? authToken : "");
   const showPalette = useCallback(() => setPaletteOpen(true), []);
@@ -649,7 +650,8 @@ export function WorkbenchApp({
   const focusDock = useCallback((key: string, api: DockviewApi) => {
     dockRef.current = api;
     setFocused(old => old?.api === api ? old : { key, api });
-    setActivePanelId(api.activePanel?.id ?? null);
+    const panel = api.activePanel;
+    setActivePanelId(panel?.params?.transient ? panel.params.detailFor : panel?.id ?? null);
   }, []);
   useEffect(() => {
     setSidebarQuery('');
@@ -691,7 +693,7 @@ export function WorkbenchApp({
       const doc = metadata.getDocType(app, name);
       const dock = dockRef.current;
       if (!doc || !dock) return;
-      if (definition?.splitDocuments || (mode === "business" && isManaged && !definition)) {
+      if (businessDocuments) {
         openDocType(doc);
         const list = dock.getPanel(panelIdForDocType(app,name));
         if (list && showDetail(dock,list.api,doc,{id:recordId})) return;
@@ -709,7 +711,7 @@ export function WorkbenchApp({
       setActivePanelId(id);
       setMobileNavOpen(false);
     },
-    [scope, initialDocType, ownerOf, definition, onWorkspace, metadata, selectBusiness, storefront, mode, isManaged, openDocType],
+    [scope, initialDocType, ownerOf, definition, onWorkspace, metadata, selectBusiness, storefront, businessDocuments, openDocType],
   );
 
   const openAssistant = useCallback(() => {
@@ -867,7 +869,7 @@ export function WorkbenchApp({
     }
     for (const item of workspaces) {
       reg.register({ id: 'workspace:' + item.id, title: item.title, keywords: item.keywords ?? [],
-        group: 'Nghiệp vụ', navigation: { label: item.title, examples: item.keywords ?? [] },
+        group: 'Phân hệ', navigation: { label: item.title, examples: item.keywords ?? [] },
         run: () => showWorkspace(item) });
       for (const panel of item.panels ?? []) {
         reg.register({ id: panelKey(item.id, panel.id), title: panel.title, group: item.title,
@@ -994,7 +996,7 @@ export function WorkbenchApp({
   // Keep page <title> synchronized with active tab
   useEffect(() => {
     if (!active) return;
-    const productName = displayBrand(brandName);
+    const productName = displayBrand(brandName) + (productHome ? ' · ' + brandSubtitle : '');
     if (storefront) { document.title = (storeTitle || "Trang chủ") + " | " + productName; return; }
     if (definition && activePanelId?.startsWith('domain:')) {
       const panel = definition.panels?.find(item => panelKey(definition.id, item.id) === activePanelId);
@@ -1060,7 +1062,7 @@ export function WorkbenchApp({
       const found = metadata.getDocType(parts[1], parts[2]);
       document.title = `${found?.label ?? parts[2]} | ${productName}`;
     }
-  }, [active, activePanelId, brandName, extensions, metadata, scope, definition, home, dockReady, storefront, storeTitle]);
+  }, [active, activePanelId, brandName, brandSubtitle, productHome, extensions, metadata, scope, definition, home, dockReady, storefront, storeTitle]);
 
   const entrySelectionRef = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -1185,7 +1187,7 @@ export function WorkbenchApp({
           {realtimeConnected ? "Đồng bộ trực tiếp" : principal ? "Đã đăng nhập" : "Chưa đăng nhập"}
         </>}
         aiScope={currentApiBase + '/' + layoutUserId}
-        dock={{ user: layoutUserId, surface, components: panelComponents, onFocus: focusDock }}
+        dock={{ businessDocuments, user: layoutUserId, surface, components: panelComponents, onFocus: focusDock }}
       >
         {!isManaged && (
           <SessionDialog

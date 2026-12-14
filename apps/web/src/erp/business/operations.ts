@@ -10,7 +10,7 @@ export const operations: BusinessApp[] = [
     documents: [{ app: 'payroll', name: 'PaySlip' }],
   },
   {
-    id: 'inventory', title: 'Kho', icon: IconStorage, splitDocuments: true, recordActions: MovementActions,
+    id: 'inventory', title: 'Kho', icon: IconStorage, recordActions: MovementActions,
     panels: [{ id: 'stock-balances', title: 'Tồn kho', component: StockBalances }],
     summary: 'Quản lý kho, hàng hóa, nhập và xuất vật tư.', keywords: ['inventory', 'Kho hàng', 'Hàng hóa và vật tư', 'Phiếu nhập xuất'],
     documents: [{ app: 'inventory', name: 'Warehouse' }, { app: 'inventory', name: 'Item' }, { app: 'inventory', name: 'StockMovement' }],
@@ -21,12 +21,12 @@ export const operations: BusinessApp[] = [
     documents: [{ app: 'crm', name: 'Customer' }, { app: 'crm', name: 'Opportunity' }, { app: 'crm', name: 'ContactLog' }],
   },
   {
-    id: 'purchasing', title: 'Mua hàng', icon: IconDownload, splitDocuments: true, recordActions: OrderActions,
+    id: 'purchasing', title: 'Mua hàng', icon: IconDownload, recordActions: OrderActions,
     summary: 'Quản lý nhà cung cấp, đơn mua và hạn giao hàng.', keywords: ['purchasing', 'Nhà cung cấp', 'Đơn mua hàng'],
     documents: [{ app: 'purchasing', name: 'Supplier' }, { app: 'purchasing', name: 'PurchaseOrder' }],
   },
   {
-    id: 'sales', title: 'Bán hàng', icon: IconUpload, splitDocuments: true, recordActions: OrderActions,
+    id: 'sales', title: 'Bán hàng', icon: IconUpload, recordActions: OrderActions,
     summary: 'Lập báo giá và đơn bán theo khách hàng, hàng hóa và kho.', keywords: ['sales', 'Báo giá', 'Đơn bán hàng'],
     documents: [{ app: 'sales', name: 'Quotation' }, { app: 'sales', name: 'SalesOrder' }],
   },

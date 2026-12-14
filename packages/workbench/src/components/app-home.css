@@ -125,6 +125,7 @@
 }
 .ovf-workbench .sidebar[data-application] .wb-sidebar-heading { padding:15px 14px 10px; font-size:16px; gap:6px; }
 .sidebar[data-application] .wb-sidebar-heading > span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.sidebar[data-application] .wb-sidebar-heading > .wb-product-label { white-space:normal; line-height:1.25; font-size:14px; }
 .sidebar[data-application] .wb-app-section { border-top:1px solid var(--border-subtle); padding-top:8px; margin-top:14px; }
 .sidebar[data-application] .wb-app-heading { color:var(--text-muted); font-size:13px; }
 .sidebar[data-application] .wb-doc-list { margin:0; padding:0; border:0; }

@@ -28,7 +28,7 @@ export default function ErpApp() {
     return () => window.removeEventListener('popstate', restore);
   }, []);
   useEffect(() => {
-    document.title = app && enabled?.includes(app) ? app.title + ' · OpenViet ERP' : 'OpenViet ERP';
+    document.title = app && enabled?.includes(app) ? app.title + ' · OpenViệt ERP · Quản trị doanh nghiệp' : 'OpenViệt ERP · Quản trị doanh nghiệp';
   }, [app, enabled]);
   const navigate = useCallback((id?: string) => {
     const url = appUrl(id);
@@ -46,8 +46,8 @@ export default function ErpApp() {
   return (
     <WorkbenchApp
       brandName="OpenViet ERP"
-      brandSubtitle="Nghiệp vụ"
-      overviewTitle="Ứng dụng ERP"
+      brandSubtitle="Quản trị doanh nghiệp"
+      overviewTitle="Quản trị doanh nghiệp"
       workspaces={enabled}
       productHome={AppDirectory}
       productRoute={route}

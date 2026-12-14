@@ -29,6 +29,8 @@ export {
 } from './registries';
 export * from './types';
 
+export {showToolDetail} from './components/doctype/recordDetail';
+export type {IDockviewPanelProps as WorkspacePanelProps} from 'dockview-react';
 export type { BusinessWorkspace, WorkspacePanel } from './WorkspaceDock';
 export { panelKey } from './registries';
 export { csvCell, downloadBlob } from './dataQuery';

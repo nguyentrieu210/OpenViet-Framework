@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useState } from 'react';
 import { Alert, Button, Tag } from '@arco-design/web-react';
-import { CurrencyField, LookupField, MoneyInput, useWorkbench } from '@openviet-framework/workbench';
+import { IconClose } from '@arco-design/web-react/icon';
+import { DocumentDialog, showToolDetail, type WorkspacePanelProps, CurrencyField, LookupField, MoneyInput, useWorkbench } from '@openviet-framework/workbench';
 import { Financial, JournalLines } from './Financial';
 import { classes } from './charts';
 import { ChartPicker } from './ChartPicker';
@@ -31,24 +32,48 @@ function localToday(): string {
 }
 
 type View = 'accounts' | 'journals' | 'trial-balance' | 'ledger' | 'financial';
-type AccountingViews = { toolbar: React.ReactNode; pages: Record<View, React.ReactNode> };
+type ListView = 'accounts' | 'journals';
+const RowContext = React.createContext<()=>void>(()=>{});
+function EntryRow({select,current,children}:React.PropsWithChildren<{select:()=>void;current:boolean}>) {
+  const open = React.useContext(RowContext);
+  return <tr className="erp-entry" data-current={current||undefined} tabIndex={0} onClick={()=>{select();open();}}
+    onKeyDown={event=>{
+      if(event.key==='Enter'||event.key===' '){event.preventDefault();select();open();}
+    }}>{children}</tr>;
+}
+type AccountingViews = { details: Partial<Record<View,React.ReactNode>>; toolbar: React.ReactNode; pages: Record<View, React.ReactNode> };
 const AccountingContext = React.createContext<AccountingViews | null>(null);
 
 export function AccountingToolbar() {
   return <>{React.useContext(AccountingContext)?.toolbar}</>;
 }
 
-export function AccountingPanel({ view }: { view: View }) {
+export function AccountingPanel({ view,api,params,containerApi }: WorkspacePanelProps & { view: View }) {
   const views = React.useContext(AccountingContext);
-  return <div className="panel">{views?.pages[view]}</div>;
+  const detail = views?.details[view];
+  useEffect(()=>{
+    if (params?.detailFor && !detail) api.close();
+  },[params?.detailFor,detail,api]);
+  if (params?.detailFor) return <aside className="panel erp-entry-detail" aria-label="Chi tiết">
+    <header><strong>{view==='accounts'?'Tài khoản':'Bút toán nhật ký'}</strong>
+      <button type="button" className="wb-icon-btn" aria-label="Đóng chi tiết" onClick={()=>api.close()}><IconClose/></button>
+    </header>
+    {detail}
+  </aside>;
+  return <RowContext.Provider value={()=>showToolDetail(containerApi,api)}>
+    <div className="panel">{views?.pages[view]}</div>
+  </RowContext.Provider>;
 }
 
-// All four movable panels use the same company, drafts and report revision.
+// Lists, detail panes and reports share the company and the current draft.
 export function AccountingProvider({ children }: React.PropsWithChildren) {
   const { health, authToken, principal, openSessionDialog } = useWorkbench();
   const baseId = useId();
   const canUse = Boolean(health?.documents_enabled && authToken && principal);
 
+  const [creating,create]=useState<ListView>();
+  const [selectedCode,selectCode]=useState('');
+  const [selectedJournal,selectJournal]=useState('');
   const [sme,setSme]=useState(false);
   const [company, setCompany] = useState('OVF-VN');
   const [busy, setBusy] = useState(false);
@@ -151,6 +176,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
+      create(undefined);
       setAcctCode('');
       setAcctName('');
       setFeedback({ type: 'success', text: `Đã tạo tài khoản ${body.code} — ${body.name}.` });
@@ -186,6 +212,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
+      create(undefined);
       setMemo('');
       setLines(DEFAULT_LINES);
       setFeedback({ type: 'success', text: 'Đã tạo bút toán nháp.' });
@@ -277,6 +304,8 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
         value={company}
         disabled={busy}
         onChange={(e) => {
+          selectCode('');
+          selectJournal('');
           setCompany(e.target.value);
           setSme(false);
           setLines(prev=>prev.map(row=>({...row,account_code:''})));
@@ -289,7 +318,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
       />
       {canUse && <ChartPicker sme={sme} setSme={setSme} key={company} company={company} accounts={accounts} busy={busy} setBusy={setBusy} reload={loadAccounts}/>}
     </div>
-    {feedback && <Alert type={feedback.type} className="panel-alert no-print" content={feedback.text} />}
+    {feedback && !creating && !reverseTarget && <Alert type={feedback.type} className="panel-alert no-print" content={feedback.text} />}
   </>;
   const login = (
         <Alert
@@ -304,46 +333,101 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
           }
         />
   );
+  const account = accounts.find(a=>a.code===selectedCode);
+  const journal = journals.find(je=>je.id===selectedJournal);
+  const details = !canUse ? {} : {
+    accounts:account && <>
+      <h3>{account.code} · {account.name}</h3>
+      <dl><dt>Công ty</dt><dd>{account.company_code}</dd>
+        <dt>Loại tài khoản</dt><dd>{classes[account.account_type]}</dd>
+        <dt>Tiền tệ</dt><dd>{account.currency}</dd>
+        <dt>Trạng thái</dt><dd>{account.is_active?'Đang dùng':'Ngưng'}</dd></dl>
+    </>,
+    journals:journal && <>
+      <h3>{journal.memo}</h3>
+      <p>{journal.entry_no || 'Chưa đánh số'} · {journal.posting_date} · {journal.currency}</p>
+      <JournalLines lines={journal.lines} currency={journal.currency} accounts={accounts}/>
+      <div className="panel-actions">
+        <strong>{{draft:'Nháp',posted:'Đã ghi sổ',reversed:'Đã đảo'}[journal.status]}</strong>
+      {journal.status === 'draft' && (
+        <Button
+          size="mini"
+          type="primary"
+          status="success"
+          loading={busy}
+          onClick={() => void handlePost(journal)}
+        >
+          Ghi sổ
+        </Button>
+      )}
+      {journal.status === 'posted' && (
+        <Button
+          size="mini"
+          status="danger"
+          loading={busy}
+          onClick={() => {
+            setReverseTarget(journal);
+            setReversalDate('');
+            setReverseReason('');
+            setFeedback(null);
+          }}
+        >
+          Đảo bút toán
+        </Button>
+      )}
+
+      </div>
+    </>,
+  };
+  const listHeader = (view:ListView,title:string) => <header className="erp-entry-tools">
+    <strong>{title}</strong>
+    <Button size="small" type="primary" disabled={busy} onClick={()=>{setFeedback(null);create(view);}}>+ Tạo mới</Button>
+  </header>;
+  const error = feedback?.type==='error' && <Alert type="error" content={feedback.text}/>;
   const pages: Record<View, React.ReactNode> = !canUse ? {
     accounts: login, journals: login, 'trial-balance': login, ledger: login, financial: login,
   } : {
     'accounts': <>
-      <form className="inline-create-bar no-print" onSubmit={handleCreateAccount}>
+      {listHeader('accounts','Hệ thống tài khoản')}
+      {creating==='accounts' && <DocumentDialog title="Tạo tài khoản kế toán" busy={busy} close={()=>create(undefined)}>
+      {error}
+      <form className="erp-account-form" onSubmit={handleCreateAccount}>
         <input
           className="control control-inline"
-          placeholder="Mã TK (vd: 111)"
+          aria-label="Mã tài khoản" placeholder="Mã TK (vd: 111)"
           value={acctCode}
           onChange={(e) => setAcctCode(e.target.value)}
           required
         />
         <input
           className="control control-inline"
-          placeholder="Tên tài khoản"
+          aria-label="Tên tài khoản" placeholder="Tên tài khoản"
           value={acctName}
           onChange={(e) => setAcctName(e.target.value)}
           required
         />
         <select
           className="control control-inline"
-          value={acctType}
+          aria-label="Loại tài khoản" value={acctType}
           onChange={(e) => setAcctType(e.target.value as AccountType)}
         >
-          <option value="asset">Tài sản (asset)</option>
-          <option value="liability">Nợ phải trả (liability)</option>
-          <option value="equity">Vốn CSH (equity)</option>
-          <option value="income">Doanh thu (income)</option>
-          <option value="expense">Chi phí (expense)</option>
+          <option value="asset">Tài sản</option>
+          <option value="liability">Nợ phải trả</option>
+          <option value="equity">Vốn chủ sở hữu</option>
+          <option value="income">Doanh thu</option>
+          <option value="expense">Chi phí</option>
           <option value="closing">Kết chuyển (911)</option>
         </select>
         <div style={{width:112}}><CurrencyField label="Tiền tệ tài khoản" value={acctCurrency} onChange={setAcctCurrency} required/></div>
         <Button htmlType="submit" type="primary" size="small" loading={busy}>
-          + Thêm TK (Admin)
+          Lưu tài khoản
         </Button>
       </form>
+      </DocumentDialog>}
 
       <div className="schema-table-wrap">
         <table className="schema-table">
-          <caption>Danh mục tài khoản công ty {company}</caption>
+          <caption className="visually-hidden">Danh mục tài khoản công ty {company}</caption>
           <thead>
             <tr>
               <th scope="col">Mã TK</th>
@@ -362,7 +446,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
               </tr>
             ) : (
               accounts.map((a) => (
-                <tr key={a.code}>
+                <EntryRow key={a.code} current={selectedCode===a.code} select={()=>selectCode(a.code)}>
                   <td>
                     <code>{a.code}</code>
                   </td>
@@ -372,7 +456,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
                   </td>
                   <td>{a.currency}</td>
                   <td>{a.is_active ? 'Đang dùng' : 'Ngưng'}</td>
-                </tr>
+                </EntryRow>
               ))
             )}
           </tbody>
@@ -381,9 +465,12 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
     </>,
 
     'journals': <>
-      <form className="metadata-form no-print" onSubmit={handleCreateJournal}>
+      {listHeader('journals','Bút toán nhật ký')}
+      {creating==='journals' && <DocumentDialog title="Tạo bút toán nháp" busy={busy} close={()=>create(undefined)}>
+      {error}
+      <form className="metadata-form erp-journal-form" onSubmit={handleCreateJournal}>
         <fieldset className="form-fieldset">
-          <legend className="form-legend">Tạo bút toán nháp (cân bằng Nợ = Có)</legend>
+          <legend className="form-legend">Tổng Nợ phải bằng tổng Có</legend>
           <div className="inline-create-bar">
             <label htmlFor={`${baseId}-posting-date`} className="field-label">
               Ngày ghi sổ
@@ -414,8 +501,8 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
               <thead>
                 <tr>
                   <th scope="col">Mã TK</th>
-                  <th scope="col">Nợ (Debit)</th>
-                  <th scope="col">Có (Credit)</th>
+                  <th scope="col">Nợ</th>
+                  <th scope="col">Có</th>
                   <th scope="col">Diễn giải dòng</th>
                 </tr>
               </thead>
@@ -477,7 +564,10 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
         </fieldset>
       </form>
 
+      </DocumentDialog>}
       {reverseTarget && (
+        <DocumentDialog title="Đảo bút toán" busy={busy} close={clearReversal}>
+        {error}
         <form className="metadata-form no-print" onSubmit={handleReverse}>
           <fieldset className="form-fieldset" disabled={busy}>
             <legend className="form-legend">
@@ -515,30 +605,30 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
             </div>
           </fieldset>
         </form>
+        </DocumentDialog>
       )}
 
-      <div className="schema-table-wrap" style={{ marginTop: 16 }}>
+      <div className="schema-table-wrap">
         <table className="schema-table">
-          <caption>Danh sách bút toán nhật ký ({company})</caption>
+          <caption className="visually-hidden">Danh sách bút toán nhật ký ({company})</caption>
           <thead>
             <tr>
               <th scope="col">Số chứng từ</th>
               <th scope="col">Ngày ghi sổ</th>
               <th scope="col">Diễn giải</th>
               <th scope="col">Trạng thái</th>
-              <th scope="col">Thao tác</th>
+              <th scope="col">Tiền tệ</th>
             </tr>
           </thead>
           <tbody>
+            {!journals.length && <tr><td colSpan={5} className="table-empty-cell">Chưa có bút toán.</td></tr>}
             {journals.map((je) => (
-              <tr key={je.id}>
+              <EntryRow key={je.id} current={selectedJournal===je.id} select={()=>selectJournal(je.id)}>
                 <td>
                   <code>{je.entry_no ?? 'Nháp'}</code>
                 </td>
                 <td>{je.posting_date}</td>
-                <td><details><summary>{je.memo} · {je.currency}</summary>
-                  <JournalLines lines={je.lines} currency={je.currency} accounts={accounts}/>
-                </details></td>
+                <td>{je.memo}</td>
                 <td>
                   <Tag
                     size="small"
@@ -553,35 +643,8 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
                     {{draft:'Nháp',posted:'Đã ghi sổ',reversed:'Đã đảo'}[je.status]}
                   </Tag>
                 </td>
-                <td>
-                  {je.status === 'draft' && (
-                    <Button
-                      size="mini"
-                      type="primary"
-                      status="success"
-                      loading={busy}
-                      onClick={() => void handlePost(je)}
-                    >
-                      Ghi sổ
-                    </Button>
-                  )}
-                  {je.status === 'posted' && (
-                    <Button
-                      size="mini"
-                      status="danger"
-                      loading={busy}
-                      onClick={() => {
-                        setReverseTarget(je);
-                        setReversalDate('');
-                        setReverseReason('');
-                        setFeedback(null);
-                      }}
-                    >
-                      Đảo bút toán
-                    </Button>
-                  )}
-                </td>
-              </tr>
+                <td>{je.currency}</td>
+              </EntryRow>
             ))}
           </tbody>
         </table>
@@ -593,5 +656,5 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
     ...reportPages,
   };
 
-  return <AccountingContext.Provider value={{ toolbar, pages }}>{children}</AccountingContext.Provider>;
+  return <AccountingContext.Provider value={{ toolbar, pages, details }}>{children}</AccountingContext.Provider>;
 }

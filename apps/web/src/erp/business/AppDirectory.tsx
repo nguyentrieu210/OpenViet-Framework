@@ -26,7 +26,7 @@ export function AppDirectory() {
     <div className="erp-catalog">
       <header>
         <Landscape />
-        <div><h1>Ứng dụng ERP</h1>
+        <div><h1>Quản trị doanh nghiệp</h1>
           <DirectoryTools query={query} onQuery={setQuery} list={list} onList={setList}
             onEnter={() => {
               const exact=shortcuts.filter(doc=>normalizeSearchText(doc.label)===needle);

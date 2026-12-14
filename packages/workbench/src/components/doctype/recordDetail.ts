@@ -18,7 +18,18 @@ export function detailOf(dock: DockviewApi, source: string) {
 const detailWidth = (width: number) => Math.min(540, Math.max(320, Math.round(width * .39)));
 
 export function showDetail(dock: DockviewApi, source: DockviewPanelApi, doc: RegisteredDocType, row: Pick<DocumentRecord, 'id'>) {
-  const id = ['record', doc.app, doc.name, row.id].join(':');
+  return openDetail(dock,source,['record',doc.app,doc.name,row.id].join(':'),'doctype',doc.label,
+    {app:doc.app,name:doc.name,recordId:row.id});
+}
+
+// A custom list owns its selection in memory. Never put row data in the layout.
+export function showToolDetail(dock: DockviewApi, source: DockviewPanelApi) {
+  const panel = dock.getPanel(source.id);
+  if (!panel || panel.params?.detailFor) return false;
+  return openDetail(dock,source,'detail:'+source.id,panel.view.contentComponent,'Chi tiết',{transient:true});
+}
+
+function openDetail(dock:DockviewApi,source:DockviewPanelApi,id:string,component:string,title:string,params:Record<string,unknown>) {
   const existing = dock.getPanel(id);
   const prior = detailOf(dock, source.id);
   if (prior && prior !== existing && panelEvents.get(prior.api)?.writing) return true;
@@ -41,10 +52,9 @@ export function showDetail(dock: DockviewApi, source: DockviewPanelApi, doc: Reg
     if (prior && prior !== existing) prior.api.close();
     return true;
   }
-  if (!prior && dock.width > 0 && dock.width < 600) return false;
+  if (component==='doctype' && !prior && dock.width > 0 && dock.width < 600) return false;
   dock.addPanel({
-    id, title: doc.label, component: 'doctype',
-    params: {app: doc.app, name: doc.name, recordId: row.id, detailFor: source.id},
+    id, title, component, params: {...params,detailFor:source.id},
     position: prior ? {referencePanel: prior.id, direction: 'within'} :
       {referencePanel: source.id, direction: 'right'},
     initialWidth: prior ? undefined : detailWidth(width),

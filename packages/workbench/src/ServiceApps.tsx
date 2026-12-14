@@ -14,7 +14,7 @@ const serviceIcons: Record<string, typeof IconApps> = {
   [gisServerId]: IconStorage,
 };
 export const serviceApps = [
-  { id: "openviet_erp", title: "OpenViet ERP", description: "Kế toán, nhân sự và duyệt chi", badge: "ERP" },
+  { id: "openviet_erp", title: "OpenViet ERP", description: "Quản trị doanh nghiệp", badge: "ERP" },
   { id: "openviet_gis", title: "OpenViet GIS", description: "Bản đồ, dự án và khảo sát", badge: "GIS" },
   { id: "openviet_cad", title: "OpenViet CAD", description: "Bản vẽ kỹ thuật và thiết kế CAD", badge: "CAD" },
   { id: "openviet_3d", title: "OpenViet 3D", description: "Mô hình và đám mây điểm từ khảo sát, flycam", badge: "3D" },

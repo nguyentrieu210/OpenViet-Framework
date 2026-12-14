@@ -76,13 +76,14 @@ interface Props {
   visible: boolean;
   home: boolean;
   framework?: boolean;
+  businessDocuments?: boolean;
   dark: boolean;
   components: Record<string, React.FunctionComponent<IDockviewPanelProps<any>>>;
   onFocus: (key: string, api: DockviewApi) => void;
 }
 
 /** Only this content region is retained when switching workspaces. The shell stays mounted once. */
-function WorkspaceDock({ surface, user, visible, home, framework, dark, components, onFocus }: Props) {
+function WorkspaceDock({ surface, user, visible, home, framework, businessDocuments, dark, components, onFocus }: Props) {
   const [api, setApi] = useState<DockviewApi>();
   const context = useWorkbench();
   const { storefront } = useWorkHome();
@@ -133,19 +134,17 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
       for(const group of api.groups){
         const panel=group.activePanel;
         const documentPanel=panel?.view.contentComponent==='doctype';
-        const singleTool=definition?.panels?.length===1 && panel?.id===panelKey(definition.id,definition.panels[0].id);
-        const hide=!context.studioMode && (definition
-          ? !!definition.splitDocuments && (documentPanel || (!!singleTool && group.panels.length===1))
-          : ((framework || !!app) && documentPanel) ||
-            (home && panel?.id==='overview') ||
-            (!!app && (panel?.id==='overview'||panel?.id==='reports')));
+        // These panels are all reachable from the same sidebar, including in embedded apps.
+        const tool=definition?.panels?.some(item=>panel?.id===panelKey(definition.id,item.id));
+        const hide=!!businessDocuments && (documentPanel || !!tool || !!panel?.params?.detailFor ||
+          panel?.id==='overview' || panel?.id==='reports');
         if(group.header.hidden!==hide)group.header.hidden=hide;
       }
     };
     sync();
     const subs=[api.onDidActivePanelChange(sync),api.onDidLayoutChange(sync)];
     return ()=>subs.forEach(s=>s.dispose());
-  },[api,app,definition,context.studioMode,framework,home]);
+  },[api,definition,businessDocuments]);
 
   useEffect(() => {
     if (!api) return;
@@ -171,7 +170,7 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
 
   return <div hidden={!visible} inert={!exposed} data-covered={storefront || undefined} className="ovf-surface" data-workspace={key}>
     <WorkbenchContext.Provider value={{ ...context, workspaceApp: app, workspace: definition, workspaceActive: exposed,
-      businessDocuments: !context.studioMode && (!!app || !!framework || !!definition?.splitDocuments) }}>
+      businessDocuments: !!businessDocuments }}>
       <SurfaceVisibility visible={exposed}><Provider><Selection>
         {Toolbar && <div role="toolbar" aria-label={definition.title} className="ovf-workspace-tools"><Toolbar /></div>}
         <DockviewReact className="ovf-dockview" theme={dark ? themeDark : themeLight}
@@ -190,9 +189,14 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
               dock.getPanel('work-detail')?.api.close();
               dock.getPanel('cloud')?.api.close();
               dock.getPanel('assistant')?.api.close();
+            }
+            if (saved && businessDocuments) {
+              for (const panel of [...dock.panels]) {
+                if (panel.params?.transient && panel.id.startsWith('detail:')) panel.api.close();
+              }
               // Restore a previously standalone record beside its list.
               const record = dock.activePanel;
-              if (!definition && !context.studioMode && record?.id.startsWith('record:') && !record.params?.detailFor) {
+              if (record?.id.startsWith('record:') && !record.params?.detailFor) {
                 const {app: appId, name, recordId} = record.params ?? {};
                 const doc = appId && name && context.metadata.getDocType(appId, name);
                 if (doc && !doc.is_child && recordId && record.id === ['record', appId, name, recordId].join(':')) {

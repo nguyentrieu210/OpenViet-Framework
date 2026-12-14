@@ -91,6 +91,7 @@ export function WorkbenchFrame({
       <div className="body">
         {active && !guest && <WorkbenchNavigation mode={mode} canUseStudio={canUseStudio}
           workspaces={workspaces} currentWorkspace={workspace} preferences={preferences}
+          productLabel={service === 'openviet_erp' ? 'Quản trị doanh nghiệp' : workspaces.length ? header.brandSubtitle : undefined}
           onModeChange={frame.setMode} onToggleSidebar={frame.toggleSidebar}
           onSidebarWidth={frame.setSidebarWidth} mobileNavOpen={mobileNavOpen} onCloseMobile={closeMobile}
           serviceMenu={service ? hosted?.menu.items : undefined}

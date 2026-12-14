@@ -10,6 +10,6 @@ export const gisExpenses: BusinessApp = {
   panels: [
     { id: 'gis-expenses', title: 'Liên kết dự án', component: GisExpensePanel },
     { id: 'survey-costs', title: 'Bản đồ chi phí', component: SurveyCostsPanel,
-      placement: { relativeTo: 'gis-expenses', direction: 'within' } },
+      initiallyClosed: true },
   ],
 };
