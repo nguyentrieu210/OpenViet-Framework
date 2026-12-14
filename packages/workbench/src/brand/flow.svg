@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 160" fill="none">
+  <defs>
+    <linearGradient id="mist" x2=".85" y2="1">
+      <stop stop-color="#61b5ff" stop-opacity="0"/>
+      <stop offset=".6" stop-color="#81ddff"/>
+      <stop offset="1" stop-color="#b1a0ff"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="172" y1="122" x2="266" y2="-6" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1522ac"/>
+      <stop offset=".34" stop-color="#005cf2"/>
+      <stop offset=".71" stop-color="#27d3fc"/>
+      <stop offset="1" stop-color="#8effdd"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="204" y1="84" x2="243" y2="136" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#67faff"/><stop offset=".42" stop-color="#00bcee"/><stop offset="1" stop-color="#246af5"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="136" y1="142" x2="213" y2="42" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#aca1ff"/><stop offset=".32" stop-color="#655bf9"/>
+      <stop offset=".7" stop-color="#2965ff"/><stop offset="1" stop-color="#6edbff"/>
+    </linearGradient>
+    <linearGradient id="silk" x1="110" y1="161" x2="147" y2="91" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#cecaff"/><stop offset=".65" stop-color="#80b5ff"/><stop offset="1" stop-color="#d2fdff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#mist)" d="M0 160C128 138 61 0 224 -12H326V180H0Z"/>
+  <path fill="url(#sea)" d="M62 158C185 147 152 -61 319 -14V184H62Z"/>
+  <path fill="url(#fold)" d="M154 120C207 152 201 7 314 26V181H130Z"/>
+  <path fill="url(#blue)" d="M5 171C112 126 108 33 167 48C213 60 201 194 314 62V193H5Z"/>
+  <path fill="url(#silk)" d="M-4 169C77 151 66 84 137 82C183 81 206 170 277 109L311 87V177Z"/>
+  <path stroke="#fff" stroke-opacity=".62" d="M-4 169C77 151 66 84 137 82C183 81 206 170 277 109L311 87M68 133C113 90 123 37 167 48C213 60 201 194 314 62M192 50Q241 -34 319 -14M212 90C237 53 259 17 314 26"/>
+</svg>

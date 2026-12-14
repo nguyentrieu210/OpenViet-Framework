@@ -14,15 +14,23 @@
 [data-theme=dark] .ovf-store-search:focus-within { border-bottom-color: #8ed0ff; }
 [data-theme=dark] .ovf-wordmark b { color: #8ed0ff; }
 .ovf-store-dialog {
-  --paper: #fff; --edge: #0002; --soft: #f5f5f5; --ink: #202020; --muted: #565656; --accent: #0067c0;
-  border: 1px solid var(--edge); border-radius: 12px; box-shadow: 0 18px 54px #0003, 0 2px 8px #0001;
+  --paper: #fff; --edge: #2436591c; --soft: #f5f7fb; --ink: #172338; --muted: #53627a; --accent: #125ad0;
+  --wash: linear-gradient(110deg, #eff5ff, #e1f4ff);
+  border: 1px solid var(--edge); border-radius: 18px; box-shadow: 0 32px 88px #09193838, 0 4px 16px #0c19331a;
+  scrollbar-width: thin; scrollbar-color: var(--edge) transparent;
   padding: 0; margin: auto; background: var(--paper); color: var(--ink); max-width: calc(100vw - 28px);
   width: 448px; max-height: calc(100dvh - 32px); overscroll-behavior: contain; overflow: auto;
 }
 .ovf-store-dialog[data-theme=dark] {
-  --paper: #2c2c2c; --edge: #ffffff24; --soft: #242424; --ink: #fff; --muted: #cecece; --accent: #8ecfff;
+  --paper: #22252c; --edge: #ffffff20; --soft: #1b1e25; --ink: #f5f7ff; --muted: #bac6d9; --accent: #8ac5ff;
+  --wash: linear-gradient(110deg, #253858, #163657);
 }
-.ovf-store-dialog::backdrop { background: rgb(0 0 0 / 38%); backdrop-filter: blur(5px); }
+.ovf-store-dialog::backdrop { background: rgb(10 20 39 / 34%); backdrop-filter: blur(9px);
+}
+.ovf-store-dialog[open] { animation: ovf-dialog-in .19s cubic-bezier(.2,.8,.25,1); }
+@keyframes ovf-dialog-in { from { opacity: 0; transform: translateY(7px) scale(.987); } }
+.ovf-store-dialog:not(.ovf-account) > .ovf-entry:has(.ovf-dialog-brand) {
+  background: radial-gradient(ellipse 90% 155px at 0 0, color-mix(in srgb,var(--accent) 8%,transparent),transparent), var(--paper); }
 .ovf-store-dialog > .ovf-entry {
   --entry-page: var(--paper); --entry-ink: var(--ink); --entry-muted: var(--muted); --entry-accent: var(--accent);
   --entry-line: var(--edge); --entry-soft: var(--soft); position: relative; min-height: auto; color: var(--ink);
@@ -33,13 +41,13 @@
   width: 100%; padding: 32px; animation: none;
 }
 .ovf-store-dialog .ovf-entry .ovf-dialog-close {
-  position: absolute; top: 9px; right: 9px; color: inherit; display: grid; place-items: center; width: 34px; height: 34px;
-  background: transparent; border: 0; border-radius: 5px; font-size: 16px; z-index: 1;
+  position: absolute; top: 13px; right: 13px; color: var(--muted); display: grid; place-items: center; width: 34px; height: 34px;
+  background: color-mix(in srgb,var(--muted) 8%,transparent); border: 0; border-radius: 50%; font-size: 16px; z-index: 1; cursor: pointer;
 }
 .ovf-store-dialog .ovf-entry .ovf-dialog-close:hover { background: #8882; }
 .ovf-dialog-brand { display: flex; gap: 8px; align-items: center; margin-bottom: 22px; font-size: 17px; font-weight: 650; }
 .ovf-dialog-brand img { width: 27px; height: 27px; }
-.ovf-store-dialog .ovf-entry h1 { color: var(--ink); font: 600 24px/32px var(--ov-font); letter-spacing: -.4px; }
+.ovf-store-dialog .ovf-entry h1 { color: var(--ink); font: 650 24px/32px var(--ov-font); letter-spacing: -.55px; }
 .ovf-store-dialog .ovf-entry h1 + p { color: var(--muted); font-size: 14px; line-height: 21px; margin-top: 6px; }
 .ovf-theme-options { margin-top: 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .ovf-theme-options button {

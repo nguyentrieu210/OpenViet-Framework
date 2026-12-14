@@ -216,6 +216,37 @@ test('onboarding dialog uses store theme and accepts only a local invitation lin
   expect(state.requests.every(r => !r.url.includes(token))).toBe(true);
 });
 
+test('account profile keeps identifiers private until expanded and fits narrow screens', async ({page}) => {
+  const state = await fixture(page);
+  const member = 'identity:' + 'a'.repeat(64);
+  state.organizations[0].user_id = member;
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {value: {
+      writeText: async value => { window.copiedSubject = value; },
+    }});
+  });
+  await page.goto('/account');
+  const dialog = page.getByRole('dialog', {name:'Tài khoản của tôi'});
+  await expect(dialog.getByText('Tổ chức Alpha')).toBeVisible();
+  await expect(dialog.getByText('Quản trị viên', {exact:true}).first()).toBeVisible();
+  await expect(dialog.getByText(member)).toBeHidden();
+  await expect(dialog.getByText(TENANT_A)).toBeHidden();
+  await dialog.getByRole('button', {name:'Sao chép mã'}).click();
+  await expect(dialog.getByText('Đã sao chép')).toBeVisible();
+  expect(await page.evaluate(() => window.copiedSubject)).toBe('organization-browser-user');
+  await dialog.getByText('Thông tin chi tiết').click();
+  await expect(dialog.getByText(member)).toBeVisible();
+  for (const width of [375, 320]) {
+    await page.setViewportSize({width, height:640});
+    await expect(dialog.getByRole('button', {name:'Vai trò', exact:true})).toBeInViewport();
+    await expect(dialog.getByRole('button', {name:'Đóng', exact:true})).toBeInViewport();
+    expect(await dialog.locator('.account-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await dialog.getByRole('button', {name:'Tổ chức', exact:true}).click();
+  await expect(dialog.getByLabel('Không gian tổ chức')).toBeVisible();
+});
+
 test('account without membership can return to setup and never loads admin lists', async ({page}) => {
   const state = await fixture(page, {pending:true});
   await page.goto('/account');

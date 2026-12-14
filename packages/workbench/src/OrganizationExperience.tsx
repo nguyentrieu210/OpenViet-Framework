@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { IconHome, IconPlus, IconRefresh, IconUserGroup, IconSafe, IconArrowRight } from '@arco-design/web-react/icon';
+import { IconHome, IconPlus, IconRefresh, IconUserGroup, IconSafe, IconArrowRight, IconCheckCircleFill } from '@arco-design/web-react/icon';
 import { useIdentity } from './identity/IdentityContext';
 import { afterOrganization, navigate, openStoreTool, safeReturnTo } from './identity/navigation';
 import { clearInvitation, organizationRequest, parseInvitation, rememberInvitation, type IdentityProfile, type OrganizationSessionResult } from './identity/organizations';
@@ -8,12 +8,13 @@ import { BrandName, ProductMark } from './components/ProductMark';
 import './organizations.css';
 import './organization-dialog.css';
 
-export function OrganizationDialog({ title, children, busy, wide = false, close }: {
-  title: string; children: React.ReactNode; busy?: boolean; wide?: boolean; close?: () => void;
+export function OrganizationDialog({ title, children, busy, navigation, close }: {
+  title: string; children: React.ReactNode; busy?: boolean; navigation?: React.ReactNode; close?: () => void;
 }) {
   const appearance = useAppearance();
   const id = React.useId();
-  return <StoreDialog label={id} theme={appearance?.theme} className={'ovf-org-modal' + (wide ? ' is-wide' : '')}
+  const brand = <div className="ovf-dialog-brand"><ProductMark /><BrandName name="OpenViệt Framework" /></div>;
+  return <StoreDialog label={id} theme={appearance?.theme} className={'ovf-org-modal' + (navigation ? ' ovf-account' : '')}
     onDismiss={() => {
       if (busy) return;
       if (close) close();
@@ -21,7 +22,7 @@ export function OrganizationDialog({ title, children, busy, wide = false, close 
       else navigate('/', {replace:true});
     }}>
     <section className="org-content">
-      {!close && <div className="ovf-dialog-brand"><ProductMark /><BrandName name="OpenViệt Framework" /></div>}
+      {navigation ? <aside className="account-sidebar">{brand}{navigation}</aside> : !close && brand}
       <h1 id={id} tabIndex={-1} data-initial-focus>{title}</h1>
       {children}
     </section>
@@ -30,9 +31,12 @@ export function OrganizationDialog({ title, children, busy, wide = false, close 
 
 export function ProfileLine({profile}: {profile: IdentityProfile}) {
   return <div className="org-profile">
-    <span className="org-avatar">{(profile.display_name || profile.email || 'O').trim().slice(0,1).toUpperCase()}</span>
-    <div><strong>{profile.display_name || 'OpenViệt ID'}</strong><span>{profile.email || profile.subject}</span></div>
-    {profile.email && <small className={profile.email_verified ? 'org-badge' : ''}>{profile.email_verified ? 'Đã xác minh' : 'Chưa xác minh'}</small>}
+    <span className="org-avatar" aria-hidden="true">{(profile.display_name?.trim() || profile.email || 'O').split(/\s+/).slice(-2).map(part => part[0]).join('').toUpperCase()}</span>
+    <div><strong>{profile.display_name?.trim() || 'OpenViệt ID'}</strong>
+      {profile.email && <><span>{profile.email}</span>
+        <small className={profile.email_verified ? 'org-badge' : ''}>{profile.email_verified ?
+          <><IconCheckCircleFill aria-hidden="true" /> Đã xác minh</> : 'Chưa xác minh'}</small></>}
+    </div>
   </div>;
 }
 

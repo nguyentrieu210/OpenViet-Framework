@@ -1,12 +1,16 @@
 import React, { useState } from 'react';
-import { IconCode, IconHome, IconPlus, IconSafe, IconUserGroup } from '@arco-design/web-react/icon';
+import { IconCode, IconHome, IconPlus, IconSafe, IconUserGroup, IconUser, IconEmail, IconLock, IconExport, IconIdcard, IconCopy, IconDown, IconLaunch } from '@arco-design/web-react/icon';
 import { useIdentity } from './identity/IdentityContext';
 import { navigate, openStoreTool, safeIdentityUrl } from './identity/navigation';
 import { principalHasRole } from './roles';
 import { OrganizationDialog, OrganizationSwitcher, ProfileLine, useOrganizations } from './OrganizationExperience';
 import { OrganizationDirectory, roleLabels, type DirectoryView } from './OrganizationDirectory';
+import './account.css';
 
 type View = 'profile' | 'organizations' | DirectoryView;
+
+const icons = {profile: IconUser, organizations: IconHome, members: IconUserGroup, invitations: IconEmail, roles: IconSafe};
+const describeRoles = (roles: string[]) => roles.map(key => roleLabels[key] || key).join(', ') || 'Chưa có';
 
 export function OrganizationAccount({children, initialView}: { children: React.ReactNode; initialView?: 'profile' | 'organizations' }) {
   const identity = useIdentity();
@@ -23,46 +27,72 @@ export function OrganizationAccount({children, initialView}: { children: React.R
   const recovery = safeIdentityUrl(identity.config?.password_reset_url);
   const inline = document.querySelector('meta[name="openviet-login"][content="inline"]');
   const [copy, setCopy] = useState('');
-  return <OrganizationDialog title="Tài khoản của tôi" wide>
-    {profile && <ProfileLine profile={profile} />}
-    {loading && <p role="status">Đang tải hồ sơ…</p>}
-    {error && <p role="alert">{error} <button type="button" onClick={reload}>Thử lại</button></p>}
+  React.useEffect(() => {
+    if (!copy) return;
+    const timer = window.setTimeout(() => setCopy(''), 2500);
+    return () => window.clearTimeout(timer);
+  }, [copy]);
+  const details = React.useRef<HTMLDetailsElement>(null);
+  const navigation = <>
     <nav className="org-tabs" aria-label="Quản lý tài khoản">
-      {tabs.map(([name, label]) => <button key={name} type="button" aria-pressed={name === view}
-        onClick={() => select(name)}>{label}</button>)}
+      {tabs.map(([name, label]) => {
+        const Icon = icons[name];
+        return <button key={name} type="button" aria-pressed={name === view} onClick={() => { setCopy(''); select(name); }}>
+          <Icon aria-hidden="true" />{label}
+        </button>;
+      })}
     </nav>
-    {view === 'profile' ? <>
-      {principal ? <dl className="ovf-entry-account-details org-details">
-        <div><dt>Tổ chức hiện tại</dt><dd>{current?.name} <code>{principal.tenant_id}</code></dd></div>
-        <div><dt>Vai trò</dt><dd>{principal.roles.map(key => roleLabels[key] || key).join(', ')}</dd></div>
-        <div><dt>Quyền cơ bản</dt><dd>{(principal.capability_roles ?? principal.roles).map(key => roleLabels[key] || key).join(', ')}</dd></div>
-        <div><dt>Mã thành viên</dt><dd>{principal.user_id}</dd></div>
-      </dl> : <div className="org-bar"><p>Chưa chọn tổ chức làm việc.</p>
-        <button className="ovf-entry-button" onClick={() => select('organizations')}><IconHome />Chọn tổ chức</button></div>}
-      {profile && <section className="org-verification">
-        <h2><IconSafe /> Danh tính xác thực</h2>
-        <p className="org-note">Dùng mã này khi quản trị viên mời bạn bằng mã danh tính.</p>
-        <div className="org-bar"><code>{profile.subject}</code>
-          <button type="button" onClick={async () => {
-            try { await navigator.clipboard.writeText(profile.subject); setCopy('Đã sao chép'); }
-            catch { setCopy('Chọn mã để sao chép thủ công'); }
-          }}>{copy || 'Sao chép mã'}</button>
-        </div>
-        <small>{profile.issuer}</small>
-      </section>}
-      {children}
-      <div className="org-footer">
-        {admin && <button type="button" onClick={() => navigate('/studio', {replace:true})}><IconCode /> Developer Studio</button>}
-        {provider && <a href={provider} target="_blank" rel="noreferrer">Quản lý tài khoản</a>}
-        {inline ? <button onClick={() => openStoreTool('/forgot-password?next=%2Faccount')}>Đặt lại mật khẩu</button>
-          : recovery && <a href={recovery} target="_blank" rel="noreferrer">Đặt lại mật khẩu</a>}
-        <button type="button" onClick={() => void identity.signOut()} disabled={identity.busy}>Đăng xuất</button>
-      </div>
-    </> : view === 'organizations' ? <>
-      {profile?.organizations.length ? <OrganizationSwitcher /> :
-        <div className="org-bar"><p>Bạn chưa tham gia tổ chức nào.</p>
-          <button className="ovf-entry-button" onClick={() => openStoreTool('/setup')}><IconPlus />Tạo tổ chức mới</button></div>}
-      <button className="org-action" onClick={() => openStoreTool('/invite')}><IconUserGroup /> Nhập mã lời mời</button>
-    </> : admin && <OrganizationDirectory key={view} view={view} organization={current?.name || principal?.tenant_id || ''} />}
+    <button type="button" className="account-signout" onClick={() => void identity.signOut()} disabled={identity.busy}>
+      <IconExport aria-hidden="true" />Đăng xuất
+    </button>
+  </>;
+  return <OrganizationDialog title="Tài khoản của tôi" navigation={navigation}>
+    <div className="account-body" key={view}>
+      {loading && <p role="status">Đang tải hồ sơ…</p>}
+      {error && <p role="alert">{error} <button type="button" onClick={reload}>Thử lại</button></p>}
+      {view === 'profile' ? <>
+        {profile && <ProfileLine profile={profile} />}
+        {principal ? <dl className="account-facts">
+          <div><dt><IconHome aria-hidden="true" />Tổ chức hiện tại</dt><dd>{current?.name || 'Chưa có tên'}</dd></div>
+          <div><dt><IconSafe aria-hidden="true" />Vai trò</dt><dd>{describeRoles(principal.roles)}</dd></div>
+        </dl> : <div className="org-bar"><p>Chưa chọn tổ chức làm việc.</p>
+          <button className="ovf-entry-button" onClick={() => select('organizations')}><IconHome />Chọn tổ chức</button></div>}
+        {(profile || principal) && <section className="account-identity">
+          <div>
+            <h2><IconIdcard aria-hidden="true" />Danh tính xác thực</h2>
+            {profile && <button type="button" className="account-copy" aria-live="polite" onClick={async () => {
+              try { await navigator.clipboard.writeText(profile.subject); setCopy('Đã sao chép'); }
+              catch {
+                if (details.current) details.current.open = true;
+                setCopy('Chép thủ công');
+              }
+            }}><IconCopy aria-hidden="true" />{copy || 'Sao chép mã'}</button>}
+          </div>
+          {profile && <p>Dùng mã danh tính để nhận lời mời vào tổ chức.</p>}
+          <details ref={details}>
+            <summary><IconDown aria-hidden="true" />Thông tin chi tiết</summary>
+            <dl className="ovf-entry-account-details">
+              {profile && <><div><dt>Mã danh tính</dt><dd><code>{profile.subject}</code></dd></div>
+                <div><dt>Nhà cung cấp</dt><dd>{profile.issuer}</dd></div></>}
+              {principal && <><div><dt>Mã tổ chức</dt><dd><code>{principal.tenant_id}</code></dd></div>
+                <div><dt>Mã thành viên</dt><dd><code>{principal.user_id}</code></dd></div>
+                <div><dt>Quyền cơ bản</dt><dd>{describeRoles(principal.capability_roles ?? principal.roles)}</dd></div></>}
+            </dl>
+          </details>
+        </section>}
+        {children}
+        {(inline || recovery || provider || admin) && <div className="account-actions">
+          {inline ? <button type="button" onClick={() => openStoreTool('/forgot-password?next=%2Faccount')}><IconLock />Đặt lại mật khẩu</button>
+            : recovery && <a href={recovery} target="_blank" rel="noreferrer"><IconLock />Đặt lại mật khẩu</a>}
+          {provider && <a href={provider} target="_blank" rel="noreferrer"><IconLaunch />Quản lý tài khoản</a>}
+          {admin && <button type="button" onClick={() => navigate('/studio', {replace:true})}><IconCode />Developer Studio</button>}
+        </div>}
+      </> : view === 'organizations' ? <>
+        {profile?.organizations.length ? <OrganizationSwitcher /> :
+          <div className="org-bar"><p>Bạn chưa tham gia tổ chức nào.</p>
+            <button className="ovf-entry-button" onClick={() => openStoreTool('/setup')}><IconPlus />Tạo tổ chức mới</button></div>}
+        <button className="org-action" onClick={() => openStoreTool('/invite')}><IconUserGroup /> Nhập mã lời mời</button>
+      </> : admin && <OrganizationDirectory key={view} view={view} organization={current?.name || principal?.tenant_id || ''} />}
+    </div>
   </OrganizationDialog>;
 }
