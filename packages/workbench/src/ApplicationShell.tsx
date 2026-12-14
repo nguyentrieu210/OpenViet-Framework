@@ -22,7 +22,8 @@ import { normalizeSearchText } from './registries';
 import type { AppManifest, NotificationRecord } from './types';
 import './application.css';
 import { OrganizationAccount } from './OrganizationAccount';
-import { useOrganizations, OrganizationSetup, InvitationAcceptance } from './OrganizationExperience';
+import { AccountPhoto, AccountPhotoContext } from './identity/AccountPhoto';
+import { useAccountProfile, OrganizationsContext, OrganizationSetup, InvitationAcceptance } from './OrganizationExperience';
 import { WebsiteBuilder, PublicPage, PublicWebForm, ExternalApps, PortalDocuments, Marketplace, PublicBlog } from './WebsiteExperience';
 import { useResource, type PublishedRoleWorkspace } from './websiteContent';
 
@@ -102,11 +103,11 @@ function PublicHeader({ brandName, pathname }: { brandName: string; pathname: st
         <Link href="/apps" aria-current={pathname === '/apps' ? 'page' : undefined}>Ứng dụng</Link>
         <Link href="/portal" aria-current={pathname === '/portal' ? 'page' : undefined}>Cổng cá nhân</Link>
         <Link href="/account" className="ovf-entry-avatar" aria-label="Tài khoản của tôi" aria-current={pathname === '/account' ? 'page' : undefined}>
-          <IconUser aria-hidden="true" />
+          <AccountPhoto><IconUser aria-hidden="true" /></AccountPhoto>
         </Link>
       </> : pending ? <>
         <Link href="/setup" aria-current={pathname === '/setup' ? 'page' : undefined}>Quyền truy cập</Link>
-        <Link href="/account" className="ovf-entry-avatar" aria-label="Tài khoản của tôi"><IconUser aria-hidden="true" /></Link>
+        <Link href="/account" className="ovf-entry-avatar" aria-label="Tài khoản của tôi"><AccountPhoto><IconUser aria-hidden="true" /></AccountPhoto></Link>
       </> : <>
         <Link href="/login" aria-current={pathname === '/login' ? 'page' : undefined}>Đăng nhập</Link>
         <Link href="/signup" className="ovf-entry-button is-small is-secondary" aria-current={pathname === '/signup' ? 'page' : undefined}>Đăng ký</Link>
@@ -397,7 +398,7 @@ function Account() {
     <section className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">TÀI KHOẢN</p><h1 tabIndex={-1}>Tài khoản của tôi</h1><p>Thông tin phiên làm việc và quyền truy cập hiện tại.</p></div></section>
     <div className="ovf-entry-account-grid">
       <section className="ovf-entry-account-card">
-        <div className="ovf-entry-profile"><span><IconUser aria-hidden="true" /></span><div><h2>{identity.principal?.user_id || 'Tài khoản đã xác thực'}</h2><p>{identity.status === 'pending' ? 'Đang chờ cấp quyền vào tổ chức' : 'Đã đăng nhập'}</p></div></div>
+        <div className="ovf-entry-profile"><span><AccountPhoto><IconUser aria-hidden="true" /></AccountPhoto></span><div><h2>{identity.principal?.user_id || 'Tài khoản đã xác thực'}</h2><p>{identity.status === 'pending' ? 'Đang chờ cấp quyền vào tổ chức' : 'Đã đăng nhập'}</p></div></div>
         {identity.principal ? <dl className="ovf-entry-account-details">
           <div><dt>Mã tài khoản</dt><dd>{identity.principal.user_id}</dd></div>
           <div><dt>Không gian tổ chức</dt><dd><code>{identity.principal.tenant_id}</code></dd></div>
@@ -562,7 +563,8 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     if (requestedWorkbench) openWorkspaceAccount(view);
     else openStoreTool(view === 'organizations' ? '/account?section=organizations' : '/account');
   }
-  const { profile } = useOrganizations(showWorkbench);
+  const account = useAccountProfile(signedIn && !publicMatch && !blogMatch);
+  const { profile } = account;
   const organization = profile?.organizations.find(org => org.tenant_id === identity.principal?.tenant_id);
   const principalKey = identity.status === 'authenticated' && identity.principal ? identity.principal.tenant_id + ':' + identity.principal.user_id : null;
   const workspace = workbenchQuery?.get('app') || '';
@@ -674,6 +676,8 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   }
 
   return <AppearanceProvider prompt={storefront}>
+    <OrganizationsContext.Provider value={account}>
+    <AccountPhotoContext.Provider value={profile?.avatar?.jpeg ?? null}>
     <StoreSectionContext.Provider value={section ? {
       path: section, title: PAGE_TITLES[section], content: sectionPath ? page : renderSection(section),
     } : null}>
@@ -707,6 +711,8 @@ function ApplicationExperience(props: WorkbenchAppProps) {
       <main id="ovf-entry-main" ref={mainRef} className="ovf-entry-main">{page}</main>
       <footer className="ovf-entry-footer"><span>{displayBrand(brandName)}</span><span>Không gian số cho tổ chức của bạn.</span></footer>
     </div>}
+    </AccountPhotoContext.Provider>
+    </OrganizationsContext.Provider>
   </AppearanceProvider>;
 }
 

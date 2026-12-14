@@ -5,6 +5,7 @@ import { navigate, openStoreTool, safeIdentityUrl } from './identity/navigation'
 import { principalHasRole } from './roles';
 import { OrganizationDialog, OrganizationSwitcher, ProfileLine, useOrganizations } from './OrganizationExperience';
 import { OrganizationDirectory, roleLabels, type DirectoryView } from './OrganizationDirectory';
+import { PhotoEditor } from './identity/PhotoEditor';
 import './account.css';
 
 type View = 'profile' | 'organizations' | DirectoryView;
@@ -13,6 +14,7 @@ const icons = {profile: IconUser, organizations: IconHome, members: IconUserGrou
 const describeRoles = (roles: string[]) => roles.map(key => roleLabels[key] || key).join(', ') || 'Chưa có';
 
 export function OrganizationAccount({children, initialView}: { children: React.ReactNode; initialView?: 'profile' | 'organizations' }) {
+  const [editingPhoto, setEditingPhoto] = useState(false);
   const identity = useIdentity();
   const { profile, loading, error, reload } = useOrganizations();
   const [selected, select] = useState<View>(() => initialView ??
@@ -37,7 +39,7 @@ export function OrganizationAccount({children, initialView}: { children: React.R
     <nav className="org-tabs" aria-label="Quản lý tài khoản">
       {tabs.map(([name, label]) => {
         const Icon = icons[name];
-        return <button key={name} type="button" aria-pressed={name === view} onClick={() => { setCopy(''); select(name); }}>
+        return <button key={name} type="button" aria-pressed={name === view} onClick={() => { setCopy(''); setEditingPhoto(false); select(name); }}>
           <Icon aria-hidden="true" />{label}
         </button>;
       })}
@@ -51,7 +53,8 @@ export function OrganizationAccount({children, initialView}: { children: React.R
       {loading && <p role="status">Đang tải hồ sơ…</p>}
       {error && <p role="alert">{error} <button type="button" onClick={reload}>Thử lại</button></p>}
       {view === 'profile' ? <>
-        {profile && <ProfileLine profile={profile} />}
+        {profile && <ProfileLine profile={profile} onEdit={() => setEditingPhoto(v => !v)} />}
+        {profile && editingPhoto && <PhotoEditor key={profile.subject} avatar={profile.avatar ?? {revision:0, jpeg:null}} close={() => setEditingPhoto(false)} />}
         {principal ? <dl className="account-facts">
           <div><dt><IconHome aria-hidden="true" />Tổ chức hiện tại</dt><dd>{current?.name || 'Chưa có tên'}</dd></div>
           <div><dt><IconSafe aria-hidden="true" />Vai trò</dt><dd>{describeRoles(principal.roles)}</dd></div>

@@ -1,3 +1,4 @@
+import { AccountPhoto } from '../identity/AccountPhoto';
 import './store-sections.css';
 import React, { useState } from 'react';
 import { ThemeButton, useAppearance } from './Appearance';
@@ -351,7 +352,7 @@ export function PublicStore({ brandName, signedIn, paused, needsOrganization, po
       </button>}
       <ThemeButton />
       <button type="button" aria-label={signedIn ? 'Tài khoản của tôi' : 'Đăng nhập'} onClick={() => request(signedIn ? '/account' : '/')}>
-        <IconUser /><span>{signedIn ? 'Tài khoản' : 'Đăng nhập'}</span>
+        <AccountPhoto><IconUser /></AccountPhoto><span>{signedIn ? 'Tài khoản' : 'Đăng nhập'}</span>
       </button></div>
     </header>
     <nav aria-label="Điều hướng chính">

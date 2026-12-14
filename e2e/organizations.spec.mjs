@@ -21,6 +21,7 @@ async function fixture(page, options = {}) {
   const source = SOURCE_TOKEN();
   const state = {
     organizations: options.pending ? [] : [org(TENANT_A, 'Tổ chức Alpha'), org(TENANT_B, 'Tổ chức Beta'), org(TENANT_C, 'Tổ chức đã ngừng', 'revoked')],
+    avatar: {revision:0, jpeg:null},
     requests: [], creates: [], sessions: new Map(), source, failedOnce: false, currentSessionRevoked: Boolean(options.revokedSession),
   };
   const rejectedSession = 'ovf_session_' + 'f'.repeat(64);
@@ -55,9 +56,16 @@ async function fixture(page, options = {}) {
       if (token === source && !options.pending) return reply(principal(state.organizations[0]));
       return reply({ error: 'identity_access_pending' }, 403);
     }
+    if (path === '/api/identity/avatar' && method === 'PUT') {
+      const input = request.postDataJSON();
+      if (token !== source) return reply({},401);
+      if (input.revision !== state.avatar.revision) return reply({},409);
+      state.avatar = {revision:input.revision+1,jpeg: input.action === 'remove' ? null : input.jpeg};
+      return reply(state.avatar);
+    }
     if (path === '/api/identity') {
       if (options.revokedSession && (token !== source || options.invalidSource)) return reply({ error: 'unauthorized' }, 401);
-      return reply({ issuer: 'https://identity.test', subject: 'organization-browser-user', email: 'member@example.test', email_verified: true, display_name: 'Người dùng thử', expires_at: EXPIRY(), organizations: state.organizations });
+      return reply({ avatar:state.avatar, issuer: 'https://identity.test', subject: 'organization-browser-user', email: 'member@example.test', email_verified: true, display_name: 'Người dùng thử', expires_at: EXPIRY(), organizations: state.organizations });
     }
     if (path === '/api/organizations' && method === 'POST') {
       const body = request.postDataJSON(); state.creates.push(body);
@@ -762,4 +770,59 @@ test('Website & Portal opens from My apps on mobile', async ({page}) => {
   await expect(page.getByRole('region',{name:'Soạn nội dung'})).toBeVisible();
   await page.goBack();
   await expect(tile).toBeVisible();
+});
+
+test('one account photo follows the user across home, Demo, refresh and organization switch', async ({page}) => {
+  const state = await fixture(page);
+  const pill = page.locator('.session-pill');
+  const dialog = page.getByRole('dialog', {name:'Tài khoản của tôi'});
+  const edit = dialog.getByRole('button', {name:'Đổi ảnh đại diện'});
+  const file = dialog.getByLabel('Tệp ảnh đại diện');
+  await page.goto('/');
+  await pill.click();
+  await edit.click();
+  await file.setInputFiles({name:'bad.png', mimeType:'image/png', buffer:Buffer.from('bad')});
+  await expect(dialog.getByText('Không đọc được ảnh này.', {exact:false})).toBeVisible();
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320; canvas.height = 240;
+    const ctx = canvas.getContext('2d');
+    const fill = ctx.createLinearGradient(0,0,320,240);
+    fill.addColorStop(0,'#093397'); fill.addColorStop(1,'#78e9ec');
+    ctx.fillStyle = fill; ctx.fillRect(0,0,320,240);
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(160,100,45,0,2*Math.PI); ctx.fill();
+    ctx.beginPath(); ctx.arc(160,245,88,0,2*Math.PI); ctx.fill();
+    return canvas.toDataURL().split(',')[1];
+  });
+  await file.setInputFiles({name:'photo.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+  await dialog.getByLabel('Thu phóng ảnh').press('ArrowRight');
+  await dialog.locator('canvas').press('ArrowLeft');
+  expect(state.avatar.jpeg).toBeNull();
+  await page.setViewportSize({width:360,height:740});
+  expect(await dialog.locator('.account-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await dialog.getByRole('button',{name:'Lưu ảnh'}).click();
+  await expect(edit.locator('img')).toBeVisible();
+  expect(await edit.locator('img').evaluate(async img => {await img.decode(); return [img.naturalWidth,img.naturalHeight];})).toEqual([256,256]);
+  const src = 'data:image/jpeg;base64,' + state.avatar.jpeg;
+  expect(src.startsWith('data:image/jpeg;base64,/9j/')).toBeTruthy();
+  await page.setViewportSize({width:1360,height:860});
+  await page.keyboard.press('Escape');
+  await expect(pill.locator('img')).toHaveAttribute('src',src);
+  await page.goto('/app?app=demo');
+  await expect(pill.locator('img')).toHaveAttribute('src',src);
+  await page.reload();
+  await expect(pill.locator('img')).toHaveAttribute('src',src);
+  await page.getByRole('button',{name:'Chọn tổ chức',exact:true}).click();
+  await page.getByLabel('Không gian tổ chức',{exact:true}).selectOption(TENANT_B);
+  await page.getByRole('button',{name:'Chuyển tổ chức',exact:true}).click();
+  await expect(page.locator('.wh-org')).toHaveText('Tổ chức Beta');
+  await expect(pill.locator('img')).toHaveAttribute('src',src);
+  await pill.click();
+  await edit.click();
+  await dialog.getByRole('button',{name:'Gỡ ảnh',exact:true}).click();
+  await dialog.getByRole('button',{name:'Xác nhận gỡ'}).click();
+  await expect(edit.locator('img')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(pill.locator('img')).toHaveCount(0);
+  expect(state.avatar).toEqual({revision:2,jpeg:null});
 });

@@ -1,5 +1,6 @@
+import { AccountPhoto } from './identity/AccountPhoto';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { IconHome, IconPlus, IconRefresh, IconUserGroup, IconSafe, IconArrowRight, IconCheckCircleFill } from '@arco-design/web-react/icon';
+import { IconCamera, IconHome, IconPlus, IconRefresh, IconUserGroup, IconSafe, IconArrowRight, IconCheckCircleFill } from '@arco-design/web-react/icon';
 import { useIdentity } from './identity/IdentityContext';
 import { afterOrganization, navigate, openStoreTool, safeReturnTo } from './identity/navigation';
 import { clearInvitation, organizationRequest, parseInvitation, rememberInvitation, type IdentityProfile, type OrganizationSessionResult } from './identity/organizations';
@@ -29,9 +30,13 @@ export function OrganizationDialog({ title, children, busy, navigation, close }:
   </StoreDialog>;
 }
 
-export function ProfileLine({profile}: {profile: IdentityProfile}) {
+export function ProfileLine({profile, onEdit}: {profile: IdentityProfile; onEdit?: () => void}) {
+  const face = <span className="org-avatar" aria-hidden="true"><AccountPhoto>{(profile.display_name?.trim() || profile.email || 'O').split(/\s+/).slice(-2).map(part => part[0]).join('').toUpperCase()}</AccountPhoto></span>;
   return <div className="org-profile">
-    <span className="org-avatar" aria-hidden="true">{(profile.display_name?.trim() || profile.email || 'O').split(/\s+/).slice(-2).map(part => part[0]).join('').toUpperCase()}</span>
+    {onEdit ? <button type="button" className="photo-trigger" onClick={onEdit}
+      title="Đổi ảnh đại diện" aria-label="Đổi ảnh đại diện">
+      {face}<span className="photo-camera"><IconCamera aria-hidden="true" /></span>
+    </button> : face}
     <div><strong>{profile.display_name?.trim() || 'OpenViệt ID'}</strong>
       {profile.email && <><span>{profile.email}</span>
         <small className={profile.email_verified ? 'org-badge' : ''}>{profile.email_verified ?
@@ -40,36 +45,63 @@ export function ProfileLine({profile}: {profile: IdentityProfile}) {
   </div>;
 }
 
-export function useOrganizations(enabled = true) {
+export const OrganizationsContext = React.createContext<ReturnType<typeof useAccountProfile> | null>(null);
+export function useOrganizations() {
+  const account = React.useContext(OrganizationsContext);
+  if (!account) throw new Error('Account profile provider missing');
+  return account;
+}
+
+export function useAccountProfile(enabled: boolean) {
   const identity = useIdentity();
-  const [profile, setProfile] = useState<IdentityProfile | null>(null);
+  const [loaded, setLoaded] = useState<{token: string; value: IdentityProfile} | null>(null);
+  const token = enabled && identity.config?.organizations_enabled ? identity.identityToken : '';
+  const profile = token && loaded?.token === token ? loaded.value : null;
+  const channel = useRef<BroadcastChannel | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision(v => v + 1), []);
   useEffect(() => {
-    if (!enabled) return;
+    if (!token) return;
     window.addEventListener('ovf:member-renamed', reload);
-    return () => window.removeEventListener('ovf:member-renamed', reload);
-  }, [enabled, reload]);
+    if (typeof BroadcastChannel === 'function') {
+      channel.current = new BroadcastChannel('ovf:account-photo');
+      channel.current.onmessage = reload;
+    }
+    return () => {
+      channel.current?.close();
+      channel.current = null;
+      window.removeEventListener('ovf:member-renamed', reload);
+    };
+  }, [token, reload]);
+  function applyAvatar(avatar: NonNullable<IdentityProfile['avatar']>) {
+    setLoaded(current => current?.token === token && (current.value.avatar?.revision ?? 0) <= avatar.revision
+      ? {token, value: {...current.value, avatar}} : current);
+    channel.current?.postMessage('refresh');
+  }
   useEffect(() => {
-    setProfile(null);
-    if (!enabled || !identity.identityToken || !identity.config?.organizations_enabled) return;
+    if (!token) { setLoaded(null); setLoading(false); setError(''); return; }
     const controller = new AbortController();
     setLoading(true); setError('');
-    void organizationRequest<IdentityProfile>(identity.identityToken, '/api/identity', { signal: controller.signal })
-      .then(value => { if (!controller.signal.aborted) setProfile(value); })
+    void organizationRequest<IdentityProfile>(token, '/api/identity', { signal: controller.signal })
+      .then(value => {
+        if (!controller.signal.aborted) setLoaded(current => {
+          const avatar = current?.token === token ? current.value.avatar : undefined;
+          return {token, value: avatar && avatar.revision > (value.avatar?.revision ?? 0) ? {...value, avatar} : value};
+        });
+      })
       .catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Không tải được tổ chức.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [enabled, identity.identityToken, identity.config?.organizations_enabled, revision]);
+  }, [token, identity.principal?.tenant_id, revision]);
   const principal = identity.principal;
   const current = principal && profile?.organizations.find(org => org.status === 'active' &&
     org.tenant_id === principal.tenant_id && org.user_id === principal.user_id);
   const memberName = current?.display_name?.trim();
   return {
     profile: profile && memberName ? { ...profile, display_name: memberName } : profile,
-    loading, error, reload,
+    loading, error, reload, applyAvatar,
   };
 }
 

@@ -1,3 +1,4 @@
+import { AccountPhoto } from '../identity/AccountPhoto';
 import { StoreSearch, StoreSectionContext } from './Store';
 import { serviceApps, serviceOrigin, type Runtime } from '../ServiceApps';
 import type { BusinessWorkspace } from '../WorkspaceDock';
@@ -153,7 +154,7 @@ export function WorkbenchHeader({
         </div>}
         <button type="button" className={'session-pill' + (authenticated ? ' is-authenticated' : '')}
           onClick={onSession} title={accountLabel} aria-label={accountLabel}>
-          <span className="wb-avatar">{accountName ? accountName.split(/\s+/).slice(-2).map(s => s[0]).join('').toUpperCase() : <IconUser aria-hidden="true" />}</span>
+          <span className="wb-avatar"><AccountPhoto>{accountName ? accountName.split(/\s+/).slice(-2).map(s => s[0]).join('').toUpperCase() : <IconUser aria-hidden="true" />}</AccountPhoto></span>
           <span className="wb-session-label">{accountName || accountLabel}</span>
           <IconDown aria-hidden="true" className="wb-session-chevron" />
         </button>

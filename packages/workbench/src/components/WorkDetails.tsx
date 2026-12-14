@@ -1,3 +1,4 @@
+import { AccountPhoto } from '../identity/AccountPhoto';
 import { useEffect, useState } from 'react';
 import { Button, Image, Tag } from '@arco-design/web-react';
 import { IconArrowRight, IconDownload, IconFile, IconLaunch } from '@arco-design/web-react/icon';
@@ -93,7 +94,7 @@ export function WorkDetails({ item }: { item: WorkItem }) {
     {/^-?\d+$/.test(amount) && <strong className="wh-money">{BigInt(amount).toLocaleString('vi-VN')} ₫</strong>}
     <Evidence files={files} token={authToken} />
     <dl>
-      <div><dt>Người gửi</dt><dd><span className="wb-avatar">{item.created_by.slice(0, 1).toUpperCase()}</span>{item.created_by}</dd></div>
+      <div><dt>Người gửi</dt><dd><span className="wb-avatar">{item.created_by === principal?.user_id ? <AccountPhoto>{item.created_by.slice(0, 1).toUpperCase()}</AccountPhoto> : item.created_by.slice(0, 1).toUpperCase()}</span>{item.created_by}</dd></div>
       {item.assignee_user_id && item.created_by !== item.assignee_user_id && item.created_by === principal?.user_id && <div><dt>Người nhận</dt><dd>{item.assignee_user_id}</dd></div>}
       {typeof department === 'string' && <div><dt>Phòng ban</dt><dd>{department}</dd></div>}
       <div><dt>Ngày gửi</dt><dd>{new Date(item.created_at).toLocaleDateString('vi-VN')}</dd></div>

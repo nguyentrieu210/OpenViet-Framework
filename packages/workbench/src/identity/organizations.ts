@@ -10,7 +10,9 @@ export interface OrganizationSummary {
   user_type: 'system' | 'website';
   can_access_workbench: boolean;
 }
+export interface AccountAvatar { revision: number; jpeg: string | null }
 export interface IdentityProfile {
+  avatar?: AccountAvatar;
   issuer: string;
   subject: string;
   email?: string | null;

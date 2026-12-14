@@ -1,3 +1,4 @@
+import { AccountPhoto } from './identity/AccountPhoto';
 import React, { useEffect, useState } from 'react';
 import { IconPlus, IconRefresh } from '@arco-design/web-react/icon';
 import { useIdentity } from './identity/IdentityContext';
@@ -62,6 +63,7 @@ export function OrganizationDirectory({view, organization}: {view:DirectoryView;
         view === 'invitations' ? 'Tìm theo người nhận hoặc trạng thái' : 'Tìm vai trò hoặc quyền'} value={filter} onChange={e => setFilter(e.target.value)} />
       <div className="org-list">
         {view === 'members' && members?.map(m => <article key={m.user_id}>
+          {m.user_id === own && <AccountPhoto />}
           <div><strong>{m.display_name}{m.user_id === own && ' (Bạn)'}</strong>
             <small>{m.email || m.user_id}</small>
             <span>{labels(m.roles)} · {m.user_type === 'website' ? 'Portal' : 'Nội bộ'} · {m.status === 'active' ? 'Hoạt động' : 'Tạm ngừng'}</span>
