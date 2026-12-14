@@ -81,7 +81,11 @@ async fn postgres_drive_blocks() {
     db.drive_write(&me, &edit(2, Action::Trash), None)
         .await
         .unwrap();
-    assert!(d.download(&other, id).await.is_err());
+    // Trash removes the grant, so neither object lookup nor the legacy
+    // fallback can provide a body. The owner also loses download access.
+    assert!(d.download(&other, id).await.unwrap().is_none());
+    assert!(db.drive_read(&other, id).await.is_err());
+    assert!(d.download(&me, id).await.is_err());
     db.drive_write(&me, &edit(3, Action::Purge), None)
         .await
         .unwrap();

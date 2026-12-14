@@ -8,11 +8,17 @@ Di chuyển, đưa vào thùng rác, khôi phục và xóa vĩnh viễn nhiều 
 
 Tệp tổ chức hiển thị các tệp mở cho cả tổ chức. Được chia sẻ chỉ hiện tệp người khác cấp riêng cho bạn. Quản trị viên có thể tìm người nhận trong danh bạ theo tên hoặc email. Tài khoản không có quyền xem danh bạ dùng mã thành viên. Bản xem nhanh PDF chạy trong trình duyệt. DOCX và XLSX chỉ hiển thị phần văn bản trích xuất.
 
-Tệp của tôi lưu trực tiếp theo tổ chức và chủ sở hữu. Chọn nhiều tệp hoặc kéo vào thư mục để tải. Giới hạn hiện tại là 5 MiB mỗi tệp, 500 mục và 250 MiB mỗi thành viên trong tổ chức, 5.000 mục và 2 GiB mỗi tổ chức. Thùng rác vẫn chiếm dung lượng. Chỉ xóa thư mục trống. Khôi phục về thư mục gốc riêng tư.
+Tệp của tôi lưu trực tiếp theo tổ chức và chủ sở hữu. Với kho đối tượng, giới hạn là 1 GiB mỗi tệp, 2 GiB mỗi thành viên trong tổ chức và 8 GiB mỗi tổ chức. Khi chỉ dùng PostgreSQL, các mức tương ứng là 5 MiB, 250 MiB và 2 GiB. Cả hai chế độ giới hạn 500 mục mỗi thành viên và 5.000 mục mỗi tổ chức. Thùng rác vẫn chiếm dung lượng. Chỉ xóa thư mục trống. Khôi phục về thư mục gốc riêng tư.
+
+Kho đối tượng nhận các phần 4 MiB theo thứ tự. Một phiên giữ trước dung lượng trong 24 giờ kể từ phần cuối cùng. Tạm dừng có hiệu lực sau phần đang gửi. Sau khi tải lại trang, chọn đúng tệp trong cùng thư mục và tài khoản trên cùng trình duyệt để tiếp tục. Cần cho phép bộ nhớ cục bộ để giữ mã phiên qua lần tải lại trang. Máy chủ kiểm tra mã băm SHA-256 của mỗi phần và chỉ công bố tệp khi đủ dữ liệu. Tệp trên 32 MiB cần tải xuống để mở.
 
 Chủ tệp có thể cấp quyền đọc cho cả tổ chức hoặc cho tối đa 32 thành viên bằng mã lấy ở Được chia sẻ. Thành viên được chia sẻ có thể tải xuống. Thu hồi không thể xóa bản đã tải về. Thư mục là riêng tư. Tệp ứng dụng dùng quyền của phiếu như trước.
 
-Migration 0033 lưu metadata và nội dung trong PostgreSQL có FORCE RLS. Sao lưu dữ liệu cá nhân bằng sao lưu đầy đủ cơ sở dữ liệu. Bản xuất tài liệu nghiệp vụ không chứa tệp cá nhân, hạn mức AI hay khóa.
+### Vận hành kho đối tượng
+
+Sau migration 0034, cấu hình một bucket riêng cho từng môi trường bằng `OVF_DRIVE_S3_ENDPOINT` (origin HTTPS hoặc `http://drive-store:3900` trên mạng nội bộ riêng), `OVF_DRIVE_S3_REGION`, `OVF_DRIVE_S3_BUCKET`, `OVF_DRIVE_S3_ACCESS_KEY` và `OVF_DRIVE_S3_SECRET_KEY`. Chỉ cấp quyền đọc, ghi và xóa trong bucket này. Không dùng chung bucket với tệp ứng dụng. Các phiên cũ có thể tiếp tục đọc tệp 0033.
+
+Sao lưu đầy đủ PostgreSQL trước khi bật `OVF_DRIVE_MIGRATE=1`. Tiến trình nền đọc lại và kiểm tra từng khối đã sao chép trước khi chuyển bản ghi sang kho đối tượng. Tác vụ dọn dẹp chạy theo tổ chức mỗi phút, gồm phiên bỏ dở quá 24 giờ và tệp đã xóa vĩnh viễn. Sau khi chuyển, cần sao lưu đồng bộ cả PostgreSQL, cấu hình và dữ liệu kho đối tượng. Tạm dừng các thao tác ghi và dọn dẹp trong khi chụp bản sao nhất quán. Khi khôi phục, dùng đúng bucket tương ứng và phiên bản API hỗ trợ 0034. Không tắt kho đối tượng khi còn tệp ngoài PostgreSQL. Bản xuất tài liệu nghiệp vụ không chứa tệp cá nhân, hạn mức AI hay khóa.
 
 ## Trò chuyện
 

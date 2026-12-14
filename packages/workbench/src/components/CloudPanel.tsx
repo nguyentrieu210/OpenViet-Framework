@@ -261,5 +261,5 @@ function Library({ token }: { token: string }) {
 export function CloudPanel() {
   const { active } = useWorkHome();
   const { authToken, principal } = useWorkbench();
-  return active && authToken && principal ? <PersonalDrive member={principal.user_id} token={authToken} key={principal.tenant_id + ':' + principal.user_id}><Library token={authToken}/></PersonalDrive> : null;
+  return active && authToken && principal ? <PersonalDrive tenant={principal.tenant_id} member={principal.user_id} token={authToken} key={principal.tenant_id + ':' + principal.user_id}><Library token={authToken}/></PersonalDrive> : null;
 }

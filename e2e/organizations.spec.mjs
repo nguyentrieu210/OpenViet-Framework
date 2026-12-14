@@ -1084,6 +1084,59 @@ test('AI stays on the right of Cloud and home without creating docks, including 
   await expect(page.locator('.ovf-dockview')).toHaveCount(0);
 });
 
+test('Cloud resumes verified file blocks after refresh, pause and an acknowledgement lost in transit',async({page})=>{
+  await fixture(page);
+  const bytes=Buffer.alloc(9*1024*1024,41);
+  const block=4194304;
+  const file={name:'Raster.tif',mimeType:'image/tiff',buffer:bytes};
+  const ops=[],parts=[],items=[];
+  let next=0,first=true,hold=true;
+  await page.route('**/api/cloud/drive**',async r=>{
+    const req=r.request(),path=new URL(req.url()).pathname;
+    if(req.method()==='GET')return r.fulfill({json:{items,max_bytes:1073741824,part_bytes:block,quota:2147483648,organization_quota:8589934592,
+      usage:{used:0,reserved:0,organization_used:0,organization_reserved:0,organization_count:0}}});
+    if(path.endsWith('/finish')){
+      expect(next).toBe(3);
+      items.push({id:ops[0],name:file.name,content_type:file.mimeType,size:bytes.length,owned:true,readers:[],parent:null,modified:new Date().toISOString(),revision:1});
+      return r.fulfill({status:204});
+    }
+    if(req.method()==='POST'){
+      const manifest=req.postDataJSON();
+      expect(manifest.hashes).toHaveLength(3);
+      expect(manifest.size).toBe(bytes.length);
+      ops.push(path.split('/').at(-1));
+      return r.fulfill({json:{next,complete:false}});
+    }
+    const i=Number(path.split('/').at(-1));
+    expect(i).toBe(next);
+    expect(req.postDataBuffer().equals(bytes.subarray(i*block,(i+1)*block))).toBe(true);
+    parts.push(i);next++;
+    if(first){first=false;return r.abort();}
+    while(hold)await new Promise(resolve=>setTimeout(resolve,40));
+    return r.fulfill({json:{next,complete:false}});
+  });
+  await page.goto('/cloud');
+  const btn=name=>page.getByRole('button',{name,exact:true});
+  const choose=async()=>{
+    await expect(btn('Tải lên')).toBeEnabled();
+    await page.getByLabel('Tải tệp trực tiếp').setInputFiles(file);
+  };
+  await expect(page.getByText('Tối đa 1 GiB mỗi tệp')).toBeVisible();
+  await choose();
+  await expect(page.getByText(/Đang kết nối lại/)).toBeVisible();
+  await page.reload();
+  await choose();
+  await expect.poll(()=>next).toBe(2);
+  try{await btn('Tạm dừng').click();}finally{hold=false;}
+  await expect(page.getByText(/Đã tạm dừng/)).toBeVisible();
+  expect(parts).toEqual([0,1]);
+  await btn('Tiếp tục').click();
+  await expect(btn(file.name)).toBeVisible();
+  expect(parts).toEqual([0,1,2]);
+  expect(new Set(ops).size).toBe(1);
+  expect(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('ovf:upload:')))).toEqual([]);
+});
+
 async function driveFixture(page){
   await fixture(page);
   const row=(id,name,fields={})=>({id,name,parent:null,folder:false,modified:'2026-12-12T18:10:02Z',content_type:'text/plain',readers:[],owned:true,size:12480,revision:1,trashed:false,organization:false,...fields});

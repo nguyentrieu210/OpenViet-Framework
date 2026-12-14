@@ -5,8 +5,9 @@ import { downloadBlob } from '../dataQuery';
 import { normalizeSearchText } from '../registries';
 import { DriveSearch } from './AssistantPanel';
 import { AttachmentPreview } from './AttachmentPreview';
-import { formatBytes } from './AttachmentsSection';
+
 import { ShareReaders } from './ShareReaders';
+import { clearResume, DriveError, sizeLabel, transferParts, type PendingFile, type Progress } from './driveTransfer';
 import './personal-drive.css';
 
 const tabs = [
@@ -18,13 +19,16 @@ type Item = {
   id:string; name:string; parent:string|null; folder:boolean; size:number; modified:string; revision:number;
   content_type:string; owned:boolean; organization:boolean; readers:string[]; trashed:boolean;
 };
-type Library = {items:Item[]; quota:number; max_bytes:number};
+type Library = {items:Item[]; quota:number; max_bytes:number;part_bytes?:number;organization_quota?:number;
+  usage?:{used:number;reserved:number;organization_used:number;organization_reserved:number;organization_count:number}};
 const actions = {folder:'Thư mục mới',rename:'Đổi tên',move:'Di chuyển',share:'Chia sẻ',trash:'Chuyển vào thùng rác',restore:'Khôi phục',purge:'Xóa vĩnh viễn'};
 type Action = keyof typeof actions;
 type Editor = {action:Action; rows:Item[]; parent?:string|null};
-type PendingFile = {file:File; operation:string; parent:string|null};
 const api = '/api/cloud/drive';
 const errors: Record<string,string> = {
+  'invalid file manifest':'Dung lượng hoặc thông tin tệp không hợp lệ.',
+  'block mismatch':'Nội dung tệp thay đổi khi đang tải lên. Chọn lại tệp gốc.',
+  'operation already used':'Phiên tải không còn phù hợp. Làm mới kho trước khi chọn lại tệp.',
   'drive quota exceeded':'Đã hết dung lượng hoặc đạt giới hạn số tệp.',
   'stale revision':'Tệp đã thay đổi. Làm mới trước khi thử lại.',
   'invalid member':'Không tìm thấy thành viên đang hoạt động trong tổ chức.',
@@ -34,9 +38,7 @@ const errors: Record<string,string> = {
   'folder not empty':'Hãy chuyển các tệp ra khỏi thư mục trước khi xóa.',
 };
 
-class DriveError extends Error {
-  constructor(message:string,readonly status:number){super(message);}
-}
+
 function kindOf(i:Item){
   if(i.folder)return 'folder';
   if(i.content_type.startsWith('image/'))return 'image';
@@ -47,10 +49,12 @@ function kindOf(i:Item){
   return 'other';
 }
 
-export function PersonalDrive({token, member, children}: React.PropsWithChildren<{token:string; member:string}>) {
+export function PersonalDrive({token, member, tenant, children}: React.PropsWithChildren<{token:string; member:string;tenant:string}>) {
   const [tab, setTab] = useState<Tab>('mine');
   const [folder, setFolder] = useState<string|null>(null);
   const [data, setData] = useState<Library>();
+  const [progress,setProgress]=useState<Progress>();
+  const paused=useRef(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -132,6 +136,7 @@ export function PersonalDrive({token, member, children}: React.PropsWithChildren
     const controller=new AbortController();
     request.current=controller;
     const {signal}=controller;
+    paused.current=false;setProgress(undefined);
     setBusy(title);setError('');inform('');
     let wrote=false;
     try{
@@ -150,7 +155,7 @@ export function PersonalDrive({token, member, children}: React.PropsWithChildren
       if(reload)setStale(true);
       if(wrote)setError(current=>[current,'Chưa cập nhật được danh sách. Hãy làm mới để kiểm tra trước khi gửi lại.'].filter(Boolean).join(' '));
       else setError(err instanceof DriveError?err.message:'Mất kết nối tới Cloud. Hãy làm mới danh sách.');
-    }finally{if(request.current===controller){request.current=null;setBusy('');}}
+    }finally{if(request.current===controller){request.current=null;setBusy('');setProgress(undefined);paused.current=false;}}
   }
   useEffect(()=>{
     void run('Đang mở kho tệp…');
@@ -176,22 +181,36 @@ export function PersonalDrive({token, member, children}: React.PropsWithChildren
         if(signal.aborted)return;
         const {file,operation,parent}=job;
         setBusy('Đang tải '+(i+1)+'/'+batch.length+' · '+file.name);
-        if(file.size>data.max_bytes){failures.push(file.name+' vượt '+formatBytes(data.max_bytes));continue;}
+        if(file.size>data.max_bytes){failures.push(file.name+' vượt '+sizeLabel(data.max_bytes));continue;}
         // Keep the operation ID with the original File until the server acknowledges it.
         const params=new URLSearchParams({operation});
         if(parent)params.set('parent',parent);
         try{
-          await call('?'+params,signal,{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream','x-filename-utf8':encodeURIComponent(file.name)},body:file});
+          if(data.part_bytes){
+            await transferParts(job,data.part_bytes,tenant+':'+member,call,signal,paused,setProgress);
+          }else await call('?'+params,signal,{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream','x-filename-utf8':encodeURIComponent(file.name)},body:file});
           count++;
         }catch(err){
-          if(err instanceof DriveError&&err.status<500)failures.push(file.name+' · '+err.message);
-          else uncertain.push(job);
+          if(err instanceof DriveError&&err.status<500&&![408,429].includes(err.status))failures.push(file.name+' · '+err.message);
+          else{
+            uncertain.push(job,...batch.slice(i+1));
+            break;
+          }
         }
       }
       if(signal.aborted)return;
-      setRetry(uncertain);setError(failures.slice(0,3).join(' · '));
+      setProgress(undefined);setRetry(uncertain);setError(failures.slice(0,3).join(' · '));
       if(count)inform('Đã tải '+count+' tệp vào '+pathOf(batch[0].parent)+'.');
       setFilter('');setQuery('');setSort('date');
+    });
+  }
+  function discard(){
+    void run('Đang hủy…',async signal=>{
+      for(const job of retry){
+        if(job.resumeKey)await call('/uploads/'+job.operation,signal,{method:'DELETE'});
+        clearResume(job);
+      }
+      setRetry([]);
     });
   }
   function open(action:Action,rows:Item[]=[],parent?:string|null){
@@ -247,12 +266,34 @@ export function PersonalDrive({token, member, children}: React.PropsWithChildren
   const pick = (row:Item) => {
     if(row.trashed)return open('restore',[row]);
     if(row.folder)return navigate('mine',row.id);
+    if(row.size>32*1024*1024){
+      setPreview(undefined);setEditor(undefined);inform('Tệp trên 32 MiB. Dùng nút tải xuống để mở trên máy.');root.current?.scrollTo(0,0);return;
+    }
     setEditor(undefined);setPreview(row);root.current?.scrollTo(0,0);
   };
   function download(row:Item){
     void run('Đang tải…',async signal=>{
-      const blob=await (await call('/'+row.id+'/download',signal)).blob();
-      if(!signal.aborted)downloadBlob(blob,row.name);
+      const picker=(window as Window & {showSaveFilePicker?:(options:{suggestedName:string})=>Promise<FileSystemFileHandle>}).showSaveFilePicker;
+      if(row.size>32*1024*1024&&picker){
+        try{
+          const handle=await picker.call(window,{suggestedName:row.name});
+          const result=await call('/'+row.id+'/download',signal);
+          if(!result.body)throw new Error('Missing body');
+          const file=await handle.createWritable();
+          let received=0;
+          await result.body.pipeThrough(new TransformStream<Uint8Array,Uint8Array>({
+            transform(chunk,controller){
+              received+=chunk.length;
+              controller.enqueue(chunk);
+              setBusy('Đang tải xuống '+Math.floor(received/row.size*100)+'%');
+            },
+            flush(){if(received!==row.size)throw Error('Incomplete download');}
+          })).pipeTo(file,{signal});
+        }catch(err){if(!(err instanceof DOMException&&err.name==='AbortError'))throw err;}
+      }else{
+        const blob=await (await call('/'+row.id+'/download',signal)).blob();
+        if(!signal.aborted)downloadBlob(blob,row.name);
+      }
     },false);
   }
   function dropTarget(parent:string|null){
@@ -313,7 +354,7 @@ export function PersonalDrive({token, member, children}: React.PropsWithChildren
         </button>
         <small className="ov-file-access">{row.trashed?'Đã xóa':row.organization?'Tổ chức':!row.owned?'Đã chia sẻ':row.readers.length?row.readers.length+' người':'Riêng tư'}</small>
         <time>{new Date(row.modified).toLocaleDateString('vi-VN')}</time>
-        <small className="ov-file-size">{row.folder?'':formatBytes(row.size)}</small>
+        <small className="ov-file-size">{row.folder?'':sizeLabel(row.size)}</small>
         {!row.trashed&&!row.folder?<Button type="text" disabled={!!busy} aria-label={'Tải xuống '+row.name} icon={<IconDownload/>} onClick={()=>download(row)}/>:<span/>}
         <Dropdown trigger="click" position="br" droplist={menu} disabled={locked}>
           <Button type="text" disabled={locked} icon={<IconMore/>} aria-label={'Thao tác với '+row.name}/>
@@ -368,12 +409,21 @@ export function PersonalDrive({token, member, children}: React.PropsWithChildren
           </button>)}</div>
       </div>
       {mine&&query.trim()&&<div className="ov-search-scope">Tìm trong toàn bộ kho cá nhân · Tải lên và tạo thư mục tại <b>{pathOf(folder)}</b></div>}
+      {progress&&<div className="ov-transfer">
+        <div><strong>{progress.stage} · {progress.percent}%</strong><span>{progress.name}</span></div>
+        <progress aria-label="Tiến độ tải tệp" max="100" value={progress.percent}/>
+        <Button size="small" onClick={()=>{
+          paused.current=!paused.current;
+          setProgress(p=>p&&({...p,paused:paused.current,stage:paused.current?'Đang tạm dừng':'Đang tiếp tục'}));
+        }}>{progress.paused?'Tiếp tục':'Tạm dừng'}</Button>
+        <small>Nếu tải lại trang, chọn lại đúng tệp tại thư mục này trong 24 giờ để tiếp tục.</small>
+      </div>}
       {error&&<Alert type="error" content={error}/>}
       {stale&&<Button size="small" disabled={!!busy} icon={<IconRefresh/>} onClick={refresh}>Tải lại danh sách</Button>}
       {retry.length>0&&!stale&&!busy&&<div className="ov-drive-retry">
         Chưa xác nhận được {retry.length} tệp trong {pathOf(retry[0].parent)}.
         <Button size="small" onClick={()=>transfer(retry)}>Thử tải lại</Button>
-        <Button size="small" onClick={()=>setRetry([])}>Bỏ qua</Button>
+        <Button size="small" onClick={discard}>Bỏ qua</Button>
       </div>}
       {notice&&<small role="status" className="ov-drive-notice">{notice}</small>}
       {editor&&<form key={JSON.stringify([editor.action,editor.rows.map(i=>i.id),editor.parent])} onSubmit={save} className="ov-drive-edit">
@@ -413,9 +463,18 @@ export function PersonalDrive({token, member, children}: React.PropsWithChildren
 
     </div>}
     {tab!=='apps' && data && <footer className="ov-drive-info">
-      <meter value={used} max={data.quota}/><span>{formatBytes(used)} / {data.quota / 1048576} MiB</span>
-      <span>{items.filter(i=>i.owned).length}/500 mục · Kể cả thùng rác</span>
-      <span>Tối đa {data.max_bytes / 1048576} MiB mỗi tệp</span>
+      <div title="Dung lượng tài khoản bao gồm cả thùng rác">
+        <meter value={used+(data.usage?.reserved??0)} max={data.quota}/>
+        <span>Cá nhân {sizeLabel(used)} / {sizeLabel(data.quota)}</span>
+        {!!data.usage?.reserved&&<span>Đang tải {sizeLabel(data.usage.reserved)}</span>}
+        <span>· {items.filter(i=>i.owned).length}/500 mục</span>
+      </div>
+      {data.usage&&data.organization_quota&&<div title={'Tổ chức · '+data.usage.organization_count+'/5.000 mục'}>
+        <meter value={data.usage.organization_used+data.usage.organization_reserved} max={data.organization_quota}/>
+        <span>Tổ chức {sizeLabel(data.usage.organization_used)} / {sizeLabel(data.organization_quota)}</span>
+        {!!data.usage.organization_reserved&&<span>Đang tải {sizeLabel(data.usage.organization_reserved)}</span>}
+      </div>}
+      <span>Tối đa {sizeLabel(data.max_bytes)} mỗi tệp</span>
     </footer>}
   </section>;
 }

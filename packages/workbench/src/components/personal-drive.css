@@ -20,7 +20,7 @@
 .ov-drive-row small,.ov-drive-row time,.ov-drive-info,.ov-drive-edit small {font-size:12px;color:var(--text-muted)}
 .ov-drive-row .arco-btn-text {color:var(--wb-active)}
 .ov-drive-info {padding:10px clamp(12px,2cqw,30px);border-top:1px solid var(--border-subtle);flex-wrap:wrap}
-.ov-drive-info span:last-child {margin-left:auto}
+.ov-drive-info > span:last-child {margin-left:auto}
 .ov-drive-info meter {width:85px;accent-color:var(--wb-active)}
 .ov-drive-empty {display:grid;justify-items:center;gap:8px;color:var(--text-muted);margin:clamp(36px,13vh,140px) auto;text-align:center}
 .ov-drive-empty strong {color:var(--text-primary);font-size:17px}
@@ -120,7 +120,7 @@
   .ov-drive-file {gap:7px;padding-inline:2px;font-size:13px}
   .ov-drive-file svg {padding:4px}
   .ov-drive .ov-drive-info {font-size:11px}
-  .ov-drive-info span:nth-child(3) {display:none}
+  .ov-drive-info > div span:last-child:not(:nth-child(2)) {display:none}
   .ov-drive-switch button {width:25px}
   .ov-multi {gap:1px}
   .ov-multi .arco-btn {font-size:12px;padding-inline:4px}
@@ -133,3 +133,14 @@
   .ov-drive-list[data-layout=grid] .ov-drive-file svg {font-size:30px}
   .ov-drive-list[data-layout=grid] .ov-file-size {font-size:10px}
 }
+
+
+.ov-drive-info>div,.ov-transfer,.ov-transfer>div {display:flex;gap:8px;align-items:center;min-width:0}
+.ov-drive-info>div {flex-wrap:wrap;margin-right:10px}
+.ov-transfer {flex-wrap:wrap;padding:12px 14px;background:var(--surface-page);border-radius:12px;margin-bottom:8px;font-size:13px}
+.ov-transfer>div {flex:1 1 180px}
+.ov-transfer strong {flex:none}
+.ov-transfer span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ov-transfer progress {flex:1 1 140px;max-width:100%;accent-color:var(--wb-active);height:10px}
+.ov-transfer small {flex-basis:100%;color:var(--text-muted)}
+@container(max-width:740px){.ov-drive-info > span:last-child {margin-left:0}.ov-drive-info>div {margin:0;gap:5px}}
