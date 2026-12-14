@@ -200,7 +200,7 @@ test("named role, owner-only access, Link scopes and document shares retain fiel
     await page
       .getByLabel("Người dùng áp dụng phạm vi", { exact: true })
       .fill("QA Scoped Viewer");
-    await page.getByRole("option",{name:/QA Scoped Viewer/}).click();
+    await page.locator('.ovf-lookup-menu:popover-open').getByRole("option",{name:/QA Scoped Viewer/}).click();
     await page
       .getByLabel("DocType áp dụng phạm vi", { exact: true })
       .selectOption("custom." + source);

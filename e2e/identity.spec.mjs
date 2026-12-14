@@ -92,6 +92,7 @@ async function installIdentityFixture(page, options = {}) {
   await page.route("**/api/ai/connection", route => json(route, {
     provider: "openai", model: "fixture", vision: false, can_connect: false, organization: false, personal: false,
   }));
+  await page.route("**/api/team-chat**", route => json(route, { rooms: [], people: [], messages: [] }));
   await page.route("**/api/work-inbox", route => json(route, []));
   await page.route("**/api/work-queue**", route => json(route, []));
   await page.route("**/api/notifications**", route => json(route, []));
