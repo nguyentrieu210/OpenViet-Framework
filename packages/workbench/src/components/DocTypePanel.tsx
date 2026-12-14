@@ -1,3 +1,4 @@
+import {DocumentDialog} from './doctype/DocumentOverlays';
 import { OpenPanels, recordNumbers } from './doctype/OpenPanels';
 import {canCreate,widget,stateNames} from './doctype/presentation';
 import {IconSave,IconPrinter,IconCopy,IconDelete,IconRefresh} from '@arco-design/web-react/icon';
@@ -82,7 +83,64 @@ export interface DocTypePanelParams {
   newRecord?: boolean;
 }
 
-export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
+type OpenCreation=(doc:RegisteredDocType,refresh?:()=>void)=>void;
+const CreationContext=React.createContext<OpenCreation|null>(null);
+export const useDocumentCreation=()=>React.useContext(CreationContext);
+
+type Creation={
+  drafts:Map<string,DraftSnapshot>;
+  close:(message?:string)=>void;
+  saved:(record:DocumentRecord)=>void;
+};
+
+// A single modal serves the overview, work queue and business lists. Its state is
+// separate from any open document, including an edited record of the same type.
+export function DocumentCreationProvider({children}:React.PropsWithChildren){
+  const {principal,permissions,health,authToken,workspaceApp,workspaceActive}=useWorkbench();
+  const identity=JSON.stringify([principal?.tenant_id,principal?.user_id]);
+  const drafts=useMemo(()=>new Map<string,DraftSnapshot>(),[identity]);
+  const [request,setRequest]=useState<{doc:RegisteredDocType;refresh?:()=>void;identity:string;scope?:string}>();
+  const [notice,setNotice]=useState('');
+  const open=useCallback<OpenCreation>((doc,refresh)=>{
+    if(!health?.documents_enabled||!authToken||!canCreate(doc,principal,permissions))return;
+    setNotice('');
+    setRequest({doc,refresh,identity,scope:workspaceApp});
+  },[identity,workspaceApp,health?.documents_enabled,authToken,principal,permissions]);
+  const close=(message='')=>{setRequest(undefined);setNotice(message);};
+  useEffect(()=>{
+    if(!notice)return;
+    const timer=setTimeout(()=>setNotice(''),3400);
+    return ()=>clearTimeout(timer);
+  },[notice]);
+  useEffect(()=>{
+    const warn=(e:BeforeUnloadEvent)=>{if(drafts.size){e.preventDefault();e.returnValue=true;}};
+    window.addEventListener('beforeunload',warn);
+    return ()=>window.removeEventListener('beforeunload',warn);
+  },[drafts]);
+  const visible=request&&request.identity===identity&&request.scope===workspaceApp&&workspaceActive!==false
+    &&!!authToken&&health?.documents_enabled&&canCreate(request.doc,principal,permissions);
+  useEffect(()=>{if(request&&!visible)setRequest(undefined);},[request,visible]);
+  return <CreationContext.Provider value={open}>
+    {children}
+    {request&&visible&&<DocumentContent params={{app:request.doc.app,name:request.doc.name,newRecord:true}}
+      creation={{drafts,close,saved:record=>{
+        close('Đã tạo chứng từ mới'+(record.doc_no?' · '+record.doc_no:''));
+        request.refresh?.();
+      }}}/>}
+    {notice&&<div className="doc-created" role="status">{notice}</div>}
+  </CreationContext.Provider>;
+}
+
+type PanelProps=IDockviewPanelProps<DocTypePanelParams>;
+export function DocTypePanel(props:PanelProps){
+  return <DocumentContent {...props}/>;
+}
+type ContentProps=(PanelProps & {creation?:never}) | {
+  creation:Creation;params:DocTypePanelParams;api?:never;containerApi?:never;
+};
+function DocumentContent(props:ContentProps) {
+  const creation=props.creation;
+  const openCreation=useDocumentCreation();
   const { app, name, recordId } = props.params;
   const {
     workspace,
@@ -98,12 +156,14 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   const RecordActions = workspace?.recordActions;
   const baseId = useId();
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
-  const draftKey=JSON.stringify([principal?.tenant_id,principal?.user_id,app,name,props.api.id]);
+  const editorRef=useRef<HTMLFormElement>(null);
+  const draftKey=JSON.stringify([principal?.tenant_id,principal?.user_id,app,name,props.api?.id??'create']);
   const drafts=useMemo(()=>{
+    if(creation)return creation.drafts;
     let current=pending.get(props.containerApi);
     if(!current){current=new Map();pending.set(props.containerApi,current);}
     return current;
-  },[props.containerApi]);
+  },[props.containerApi,creation?.drafts]);
   const [restored]=useState(()=>drafts.get(draftKey));
   const loadedRecordRef = useRef(restored&&recordId?app+":"+name+":"+recordId+":"+authToken:"");
 
@@ -152,7 +212,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     }
   }, [listPreferenceKey, loadedPreferenceKey]);
   useEffect(() => {
-    if (loadedPreferenceKey !== listPreferenceKey) return;
+    if (creation || loadedPreferenceKey !== listPreferenceKey) return;
     try {
       localStorage.setItem(listPreferenceKey, JSON.stringify(listQuery));
     } catch {
@@ -712,6 +772,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       }
 
       const saved = body as DocumentRecord;
+      if(creation){drafts.delete(draftKey);creation.saved(saved);return;}
       setActiveRecord(saved);
       setCopySource(null);
       setValues(recordToFormValues(doc, saved, metadata));
@@ -900,13 +961,14 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
   const discard=()=>!dirty||window.confirm('Phiếu có thay đổi chưa lưu. Bỏ các thay đổi này?');
   const createNew=()=>{
     if(busy||!createAllowed)return;
+    if(doc&&workspaceApp&&!studioMode&&openCreation){openCreation(doc,invalidateList);return;}
     if(!activeRecord&&dirty&&activeTab!=='form'){activateForm();return;}
     if(!discard())return;
     startNewDraft();
     activateForm();
   };
   React.useLayoutEffect(()=>{
-    if(!canUseDocs||!doc)return;
+    if(!canUseDocs||!doc||creation)return;
     const command=(e:KeyboardEvent)=>{
       if(e.defaultPrevented||e.isComposing||!props.api.isActive||!workspaceActive||
         !root.current?.getClientRects().length||root.current.closest('[hidden],[inert]')||
@@ -933,10 +995,11 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
     return ()=>window.removeEventListener('keydown',command);
   });
   useEffect(()=>{
+    if(creation)return;
     if(recordId&&activeRecord?.doc_no)recordNumbers.set(props.api,activeRecord.doc_no);
     return ()=>{recordNumbers.delete(props.api);};
   },[recordId,activeRecord?.doc_no,props.api]);
-  useEffect(()=>{
+  React.useLayoutEffect(()=>{
     if(!canUseDocs)return;
     if(dirty)drafts.set(draftKey,{activeRecord,copySource,values,idempotencyKey});
     else drafts.delete(draftKey);
@@ -986,6 +1049,338 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
       doc.workflow?.states.find((s) => s.name === stateName)?.label ?? stateName
     );
   };
+
+  const editor=<>
+          <div aria-live="polite" className="validation-live">
+            {feedback && (
+              <Alert
+                type={feedback.type}
+                className="panel-alert"
+                title={feedback.title}
+                content={feedback.text}
+              />
+            )}
+
+            {validationErrors.length > 0 && (
+              <div
+                ref={errorSummaryRef}
+                tabIndex={-1}
+                role="alert"
+                className="error-summary"
+              >
+                <strong>
+                  Kiểm tra lại {validationErrors.length} mục trước khi lưu
+                </strong>
+                <ul>
+                  {validationErrors.map((err, idx) => (
+                    <li key={`${err.field ?? "root"}-${err.code}-${idx}`}>
+                      {err.field?<button type="button" className="doc-jump" onClick={()=>document.getElementById(baseId+'-field-'+err.field?.split(/[.\[]/)[0])?.focus()}>{formFields.find(f=>f.name===err.field)?.label??err.field}</button>:"Phiếu"} ·{" "}
+                      {err.message}{" "}
+                      {studioMode&&<span className="mono-muted">({err.code})</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+
+          <form
+            ref={editorRef} className="metadata-form"
+            aria-label={creation?'Tạo '+doc.label:undefined} aria-labelledby={creation?undefined:headingId}
+            noValidate
+            onSubmit={handleSaveDocument}
+          >
+            {masked && masked.record === activeRecord && masked.identity === principal && masked.token === authToken &&
+              doc.fields.filter(f => f.mask_preview && hiddenFields.has(f.name) && masked.values[f.name]).map(f => (
+                <div className="form-fieldset" key={f.name}>
+                  <span>{f.label} · Đã che</span>{" "}
+                  <output aria-label={f.label + " đã che"}>{masked.values[f.name]}</output>
+                </div>
+              ))}
+            {sections.map((section) => (
+              <fieldset key={section.title} className="form-fieldset">
+                <legend className="form-legend">{section.title}</legend>
+                <div className="form-grid">
+                  {section.fields.map((field) => {
+                    const inputId = `${baseId}-field-${field.name}`;
+                    const descId = field.description
+                      ? `${inputId}-desc`
+                      : undefined;
+                    const errors = fieldErrorMap.get(field.name) ?? [];
+                    const errorId =
+                      errors.length > 0 ? `${inputId}-err` : undefined;
+                    const describedBy =
+                      [descId, errorId].filter(Boolean).join(" ") || undefined;
+                    const hasError = errors.length > 0;
+                    const value = values[field.name];
+                    const locked =
+                      isFormLocked ||
+                      field.read_only ||
+                      readonlyFields.has(field.name) ||
+                      conditionsMatch(
+                        field.read_only_when,
+                        conditionValues,
+                        doc.fields,
+                      ) ||
+                      conditionsMatch(
+                        field.read_only_when,
+                        activeRecord?.data ?? {},
+                        doc.fields,
+                      );
+
+                    if (widget(field).editor === "children") {
+                      const childDoc = field.child_doctype
+                        ? metadata.resolveLinkTarget(
+                            doc.app,
+                            field.child_doctype,
+                          )
+                        : undefined;
+                      const rows = Array.isArray(value) ? value : [];
+                      return (
+                        <div
+                          key={field.name}
+                          className="field-group field-group-wide"
+                        >
+                          <div className="field-label-row">
+                            <span className="field-label">
+                              {field.label}
+                              {field.required && (
+                                <span
+                                  className="required-mark"
+                                  aria-hidden="true"
+                                >
+                                  {" "}
+                                  *
+                                </span>
+                              )}
+                            </span>
+                            <span className="field-type-badge">
+                              table ({field.child_doctype})
+                            </span>
+                          </div>
+                          {field.description && (
+                            <p id={descId} className="field-hint">
+                              {field.description}
+                            </p>
+                          )}
+                          {childDoc ? (
+                            <ChildTableEditor
+                              key={activeRecord?.id ?? "new"}
+                              panel={props.api?.id??'create:'+app+':'+name}
+                              baseId={baseId}
+                              parentApp={doc.app}
+                              field={field}
+                              childDoc={childDoc}
+                              attachment={{
+                                app: doc.app,
+                                doctype: doc.name,
+                                documentId: activeRecord?.id,
+                              }}
+                              rows={rows}
+                              locked={locked}
+                              fieldErrorMap={fieldErrorMap}
+                              onChange={(nextRows, clearedPath) =>
+                                updateField(field.name, nextRows, clearedPath)
+                              }
+                            />
+                          ) : (
+                            <Alert
+                              type="warning"
+                              content={`Không tìm thấy child DocType: ${field.child_doctype}`}
+                            />
+                          )}
+                          {hasError && (
+                            <p id={errorId} className="field-error">
+                              {errors.map((err) => err.message).join("; ")}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    if (widget(field).editor === "check") {
+                      return (
+                        <div
+                          key={field.name}
+                          className="field-group field-group-checkbox"
+                        >
+                          <div className="checkbox-row">
+                            <input
+                              id={inputId}
+                              name={field.name}
+                              type="checkbox"
+                              checked={Boolean(value)}
+                              disabled={locked}
+                              aria-invalid={hasError || undefined}
+                              aria-describedby={describedBy}
+                              onChange={(ev) =>
+                                updateField(field.name, ev.target.checked)
+                              }
+                            />
+                            <label htmlFor={inputId} className="checkbox-label">
+                              {field.label}
+                              {field.required && (
+                                <span
+                                  className="required-mark"
+                                  aria-hidden="true"
+                                >
+                                  {" "}
+                                  *
+                                </span>
+                              )}
+                            </label>
+                          </div>
+                          {field.description && (
+                            <p id={descId} className="field-hint">
+                              {field.description}
+                            </p>
+                          )}
+                          {hasError && (
+                            <p id={errorId} className="field-error">
+                              {errors.map((err) => err.message).join("; ")}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={field.name}
+                        className={
+                          widget(field).wide
+                            ? "field-group field-group-wide"
+                            : "field-group"
+                        }
+                      >
+                        <div className="field-label-row">
+                          <label htmlFor={inputId} className="field-label">
+                            {field.label}
+                            {field.required && (
+                              <span
+                                className="required-mark"
+                                aria-hidden="true"
+                              >
+                                {" "}
+                                *
+                              </span>
+                            )}
+                          </label>
+                          <span className="field-type-badge">
+                            {field.field_type}
+                            {field.scale !== undefined
+                              ? `(${field.scale})`
+                              : ""}
+                            {field.unique ? " · unique" : ""}
+                            {field.read_only ? " · chỉ đọc" : ""}
+                          </span>
+                        </div>
+
+                        {field.description && (
+                          <p id={descId} className="field-hint">
+                            {field.description}
+                          </p>
+                        )}
+
+                        <ScalarFieldControl
+                          field={field}
+                          id={inputId}
+                          value={typeof value === "string" ? value : ""}
+                          locked={locked}
+                          hasError={hasError}
+                          describedBy={describedBy}
+                          parentApp={doc.app}
+                          attachment={{
+                            app: doc.app,
+                            doctype: doc.name,
+                            documentId: activeRecord?.id,
+                          }}
+                          onChange={(next) => updateField(field.name, next)}
+                        />
+
+                        {hasError && (
+                          <p id={errorId} className="field-error">
+                            {errors.map((err) => err.message).join("; ")}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            ))}
+
+            <div className="form-actions">
+              {creation&&<Button htmlType="button" disabled={busy} onClick={()=>{
+                if(!discard())return;
+                drafts.delete(draftKey);creation.close();
+              }}>Hủy</Button>}
+              {canUseDocs && !isFormLocked && (
+                <Button icon={<IconSave/>} htmlType="submit" type="primary" title="Lưu (Ctrl + S)" loading={busy}>
+                  {activeRecord ? "Cập nhật bản nháp" : "Lưu bản nháp"}
+                </Button>
+              )}
+              {!creation && (studioMode || !canUseDocs) && (
+                <Button
+                  htmlType={canUseDocs ? "button" : "submit"}
+                  type={canUseDocs ? "secondary" : "primary"}
+                  loading={busy}
+                  onClick={
+                    canUseDocs
+                      ? () => void handleStatelessValidate()
+                      : undefined
+                  }
+                >
+                  Kiểm định phía máy chủ
+                </Button>
+              )}
+              {!creation && !isFormLocked && (
+                <>
+                  {(studioMode || !canUseDocs) && (
+                    <Button
+                      htmlType="button"
+                      onClick={() => {
+                        setValues(buildSampleValues(doc, metadata));
+                        setValidationErrors([]);
+                        setFeedback(null);
+                      }}
+                    >
+                      Điền dữ liệu mẫu
+                    </Button>
+                  )}
+                  <Button
+                    htmlType="button" disabled={busy} icon={<IconRefresh/>}
+                    onClick={() => {
+                      if(!discard())return;
+                      setValues(
+                        activeRecord
+                          ? recordToFormValues(doc, activeRecord, metadata)
+                          : buildInitialValues(doc),
+                      );
+                      setCopySource(null);
+                      setValidationErrors([]);
+                      setFeedback(null);
+                      setLastPayload(null);
+                    }}
+                  >
+                    Đặt lại biểu mẫu
+                  </Button>
+                </>
+              )}
+            </div>
+          </form>
+
+  </>;
+  if(creation){
+    return <DocumentDialog title={'Tạo '+doc.label} busy={busy}
+      close={()=>creation.close(dirty?'Đã giữ bản nháp trong phiên này':'')}
+      save={()=>editorRef.current?.requestSubmit()}>
+      <div className="panel document-panel doc-create-form">
+        {loadError&&<Alert type="error" content={loadError}/>}
+        {editor}
+      </div>
+    </DocumentDialog>;
+  }
 
   return (
     <div ref={root} className="panel document-panel" data-section={activeTab} aria-labelledby={headingId}>
@@ -1109,7 +1504,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
           </Tabs.TabPane>
         )}
 
-        {(!canUseDocs || activeRecord || recordId || createAllowed || studioMode) && <Tabs.TabPane
+        {(!canUseDocs || activeRecord || recordId || props.params.newRecord || copySource || (!workspaceApp && createAllowed) || studioMode) && <Tabs.TabPane
           key="form"
           title={
             activeRecord
@@ -1266,321 +1661,7 @@ export function DocTypePanel(props: IDockviewPanelProps<DocTypePanelParams>) {
             />
           )}
 
-          <div aria-live="polite" className="validation-live">
-            {feedback && (
-              <Alert
-                type={feedback.type}
-                className="panel-alert"
-                title={feedback.title}
-                content={feedback.text}
-              />
-            )}
-
-            {validationErrors.length > 0 && (
-              <div
-                ref={errorSummaryRef}
-                tabIndex={-1}
-                role="alert"
-                className="error-summary"
-              >
-                <strong>
-                  Kiểm tra lại {validationErrors.length} mục trước khi lưu
-                </strong>
-                <ul>
-                  {validationErrors.map((err, idx) => (
-                    <li key={`${err.field ?? "root"}-${err.code}-${idx}`}>
-                      {err.field?<button type="button" className="doc-jump" onClick={()=>document.getElementById(baseId+'-field-'+err.field?.split(/[.\[]/)[0])?.focus()}>{formFields.find(f=>f.name===err.field)?.label??err.field}</button>:"Phiếu"} ·{" "}
-                      {err.message}{" "}
-                      {studioMode&&<span className="mono-muted">({err.code})</span>}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-
-          <form
-            className="metadata-form"
-            aria-labelledby={headingId}
-            noValidate
-            onSubmit={handleSaveDocument}
-          >
-            {masked && masked.record === activeRecord && masked.identity === principal && masked.token === authToken &&
-              doc.fields.filter(f => f.mask_preview && hiddenFields.has(f.name) && masked.values[f.name]).map(f => (
-                <div className="form-fieldset" key={f.name}>
-                  <span>{f.label} · Đã che</span>{" "}
-                  <output aria-label={f.label + " đã che"}>{masked.values[f.name]}</output>
-                </div>
-              ))}
-            {sections.map((section) => (
-              <fieldset key={section.title} className="form-fieldset">
-                <legend className="form-legend">{section.title}</legend>
-                <div className="form-grid">
-                  {section.fields.map((field) => {
-                    const inputId = `${baseId}-field-${field.name}`;
-                    const descId = field.description
-                      ? `${inputId}-desc`
-                      : undefined;
-                    const errors = fieldErrorMap.get(field.name) ?? [];
-                    const errorId =
-                      errors.length > 0 ? `${inputId}-err` : undefined;
-                    const describedBy =
-                      [descId, errorId].filter(Boolean).join(" ") || undefined;
-                    const hasError = errors.length > 0;
-                    const value = values[field.name];
-                    const locked =
-                      isFormLocked ||
-                      field.read_only ||
-                      readonlyFields.has(field.name) ||
-                      conditionsMatch(
-                        field.read_only_when,
-                        conditionValues,
-                        doc.fields,
-                      ) ||
-                      conditionsMatch(
-                        field.read_only_when,
-                        activeRecord?.data ?? {},
-                        doc.fields,
-                      );
-
-                    if (widget(field).editor === "children") {
-                      const childDoc = field.child_doctype
-                        ? metadata.resolveLinkTarget(
-                            doc.app,
-                            field.child_doctype,
-                          )
-                        : undefined;
-                      const rows = Array.isArray(value) ? value : [];
-                      return (
-                        <div
-                          key={field.name}
-                          className="field-group field-group-wide"
-                        >
-                          <div className="field-label-row">
-                            <span className="field-label">
-                              {field.label}
-                              {field.required && (
-                                <span
-                                  className="required-mark"
-                                  aria-hidden="true"
-                                >
-                                  {" "}
-                                  *
-                                </span>
-                              )}
-                            </span>
-                            <span className="field-type-badge">
-                              table ({field.child_doctype})
-                            </span>
-                          </div>
-                          {field.description && (
-                            <p id={descId} className="field-hint">
-                              {field.description}
-                            </p>
-                          )}
-                          {childDoc ? (
-                            <ChildTableEditor
-                              key={activeRecord?.id ?? "new"}
-                              panel={props.api.id}
-                              baseId={baseId}
-                              parentApp={doc.app}
-                              field={field}
-                              childDoc={childDoc}
-                              attachment={{
-                                app: doc.app,
-                                doctype: doc.name,
-                                documentId: activeRecord?.id,
-                              }}
-                              rows={rows}
-                              locked={locked}
-                              fieldErrorMap={fieldErrorMap}
-                              onChange={(nextRows, clearedPath) =>
-                                updateField(field.name, nextRows, clearedPath)
-                              }
-                            />
-                          ) : (
-                            <Alert
-                              type="warning"
-                              content={`Không tìm thấy child DocType: ${field.child_doctype}`}
-                            />
-                          )}
-                          {hasError && (
-                            <p id={errorId} className="field-error">
-                              {errors.map((err) => err.message).join("; ")}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    }
-
-                    if (widget(field).editor === "check") {
-                      return (
-                        <div
-                          key={field.name}
-                          className="field-group field-group-checkbox"
-                        >
-                          <div className="checkbox-row">
-                            <input
-                              id={inputId}
-                              name={field.name}
-                              type="checkbox"
-                              checked={Boolean(value)}
-                              disabled={locked}
-                              aria-invalid={hasError || undefined}
-                              aria-describedby={describedBy}
-                              onChange={(ev) =>
-                                updateField(field.name, ev.target.checked)
-                              }
-                            />
-                            <label htmlFor={inputId} className="checkbox-label">
-                              {field.label}
-                              {field.required && (
-                                <span
-                                  className="required-mark"
-                                  aria-hidden="true"
-                                >
-                                  {" "}
-                                  *
-                                </span>
-                              )}
-                            </label>
-                          </div>
-                          {field.description && (
-                            <p id={descId} className="field-hint">
-                              {field.description}
-                            </p>
-                          )}
-                          {hasError && (
-                            <p id={errorId} className="field-error">
-                              {errors.map((err) => err.message).join("; ")}
-                            </p>
-                          )}
-                        </div>
-                      );
-                    }
-
-                    return (
-                      <div
-                        key={field.name}
-                        className={
-                          widget(field).wide
-                            ? "field-group field-group-wide"
-                            : "field-group"
-                        }
-                      >
-                        <div className="field-label-row">
-                          <label htmlFor={inputId} className="field-label">
-                            {field.label}
-                            {field.required && (
-                              <span
-                                className="required-mark"
-                                aria-hidden="true"
-                              >
-                                {" "}
-                                *
-                              </span>
-                            )}
-                          </label>
-                          <span className="field-type-badge">
-                            {field.field_type}
-                            {field.scale !== undefined
-                              ? `(${field.scale})`
-                              : ""}
-                            {field.unique ? " · unique" : ""}
-                            {field.read_only ? " · chỉ đọc" : ""}
-                          </span>
-                        </div>
-
-                        {field.description && (
-                          <p id={descId} className="field-hint">
-                            {field.description}
-                          </p>
-                        )}
-
-                        <ScalarFieldControl
-                          field={field}
-                          id={inputId}
-                          value={typeof value === "string" ? value : ""}
-                          locked={locked}
-                          hasError={hasError}
-                          describedBy={describedBy}
-                          parentApp={doc.app}
-                          attachment={{
-                            app: doc.app,
-                            doctype: doc.name,
-                            documentId: activeRecord?.id,
-                          }}
-                          onChange={(next) => updateField(field.name, next)}
-                        />
-
-                        {hasError && (
-                          <p id={errorId} className="field-error">
-                            {errors.map((err) => err.message).join("; ")}
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </fieldset>
-            ))}
-
-            <div className="form-actions">
-              {canUseDocs && !isFormLocked && (
-                <Button icon={<IconSave/>} htmlType="submit" type="primary" title="Lưu (Ctrl + S)" loading={busy}>
-                  {activeRecord ? "Cập nhật bản nháp" : "Lưu bản nháp"}
-                </Button>
-              )}
-              {(studioMode || !canUseDocs) && (
-                <Button
-                  htmlType={canUseDocs ? "button" : "submit"}
-                  type={canUseDocs ? "secondary" : "primary"}
-                  loading={busy}
-                  onClick={
-                    canUseDocs
-                      ? () => void handleStatelessValidate()
-                      : undefined
-                  }
-                >
-                  Kiểm định phía máy chủ
-                </Button>
-              )}
-              {!isFormLocked && (
-                <>
-                  {(studioMode || !canUseDocs) && (
-                    <Button
-                      htmlType="button"
-                      onClick={() => {
-                        setValues(buildSampleValues(doc, metadata));
-                        setValidationErrors([]);
-                        setFeedback(null);
-                      }}
-                    >
-                      Điền dữ liệu mẫu
-                    </Button>
-                  )}
-                  <Button
-                    htmlType="button" disabled={busy} icon={<IconRefresh/>}
-                    onClick={() => {
-                      if(!discard())return;
-                      setValues(
-                        activeRecord
-                          ? recordToFormValues(doc, activeRecord, metadata)
-                          : buildInitialValues(doc),
-                      );
-                      setCopySource(null);
-                      setValidationErrors([]);
-                      setFeedback(null);
-                      setLastPayload(null);
-                    }}
-                  >
-                    Đặt lại biểu mẫu
-                  </Button>
-                </>
-              )}
-            </div>
-          </form>
-
+          {editor}
           {studioMode && lastPayload && (
             <details className="payload-preview">
               <summary>JSON payload gửi gần nhất</summary>

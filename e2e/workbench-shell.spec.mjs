@@ -188,7 +188,8 @@ test.describe("Enterprise workbench shell", () => {
     await page.getByRole("button", { name: "Mặc định", exact: true }).click();
     await page.getByText("Cột", { exact: true }).click();
     const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: "CSV", exact: true }).click();
+    await page.getByRole("button", { name: "Thao tác khác", exact: true }).click();
+    await page.getByRole("button", { name: "Xuất CSV trang này", exact: true }).click();
     expect((await download).suggestedFilename()).toMatch(/Category-page.csv$/);
     await page.context().clearCookies();
     await page.evaluate(() => sessionStorage.clear());

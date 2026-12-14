@@ -66,6 +66,7 @@ export function OpenPanels({dock}:{dock:DockviewApi}){
         <button type="button" aria-pressed={p===dock.activePanel} onClick={()=>run(()=>p.api.setActive())}>
           {p===dock.activePanel?<IconCheck/>:<IconCopy/>}<span>{panelLabel(p)}</span>
         </button>
+        {dock.panels.length>1&&p.id==='reports'&&<button type="button" aria-label={'Đóng '+panelLabel(p)} onClick={()=>run(()=>p.api.close())}><IconClose/></button>}
         {dock.panels.length>1&&(p.id.startsWith("record:")||p.id.startsWith("new:"))&&<button type="button" aria-label={'Đóng '+panelLabel(p)} onClick={()=>run(()=>close(p))}><IconClose/></button>}
       </div>)}
       {other.flatMap(([key,{api}])=>api.panels.map(p=>

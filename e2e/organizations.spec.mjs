@@ -152,6 +152,81 @@ async function demoTasks(page,viewer=false){
  return home;
 }
 
+test('Compact grid centers the first action and keeps filters, views and configuration out of the table',async({page})=>{
+  const home=await demoOverview(page);
+  await home.getByRole('button',{name:'Công việc',exact:true}).click();
+  const button=name=>page.getByRole('button',{name,exact:true});
+  const empty=page.locator('.doc-empty');
+  await expect(empty).toBeVisible();
+  for(const width of [1360,390]){
+    await page.setViewportSize({width,height:800});
+    expect(await empty.evaluate(el=>{
+      const children=[...el.children].map(child=>child.getBoundingClientRect());
+      const grid=el.closest('table').getBoundingClientRect();
+      return Math.abs((grid.left+grid.right-Math.min(...children.map(r=>r.left))-Math.max(...children.map(r=>r.right)))/2);
+    })).toBeLessThan(5);
+  }
+  await button('Tạo bản ghi đầu tiên').click();
+  const dialog=page.getByRole('dialog',{name:'Tạo Công việc'});
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button',{name:'Lưu bản nháp'})).toBeInViewport();
+  await dialog.locator('[name="subject"]').fill('Phiếu đang nhập');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await button('+ Tạo mới').click();
+  await expect(dialog.locator('[name="subject"]')).toHaveValue('Phiếu đang nhập');
+  page.once('dialog',confirm=>confirm.accept());
+  await button('Hủy').click();
+  await expect(dialog).toHaveCount(0);
+  await page.setViewportSize({width:1360,height:800});
+  const top=(await empty.boundingBox()).y;
+  await button('Lọc').click();
+  await button('+ Điều kiện').click();
+  await expect(page.getByLabel('Giá trị lọc 1')).toBeVisible();
+  expect((await empty.boundingBox()).y).toBe(top);
+  await button('Đã lưu').click();
+  await expect(page.getByLabel('Giá trị lọc 1')).toBeHidden();
+  await page.getByLabel('Tên chế độ xem',{exact:true}).fill('Của tôi');
+  await button('Lưu chế độ xem').click();
+  await expect(button('Của tôi')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await button('Thao tác khác').click();
+  await button('Cấu hình chế độ xem').click();
+  await expect(page.getByRole('dialog',{name:'Cấu hình chế độ xem'})).toBeVisible();
+  await expect(page.getByLabel('Mã cấu hình')).toBeHidden();
+  await expect(page.getByRole('combobox',{name:'Ngày bắt đầu',exact:true})).toHaveValue('due_date');
+  await expect(page.getByRole('combobox',{name:'Loại chế độ xem'}).locator('option')).toHaveText(['Lịch','Kanban']);
+  await page.getByText('Nâng cao',{exact:true}).click();
+  await expect(page.getByLabel('Mã cấu hình')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(button('Tạo bản ghi đầu tiên')).toBeVisible();
+  await page.locator('#workbench-nav').getByRole('button',{name:'Danh mục',exact:true}).click();
+  await button('Thao tác khác').click();
+  await expect(button('Cấu hình chế độ xem')).toHaveCount(0);
+});
+
+test('Modal saves once and leaves the list search intact',async({page})=>{
+  const home=await demoTasks(page);
+  const calls=[];
+  page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/api/docs/demo/Task'))calls.push(r.postDataJSON());});
+  await home.getByRole('button',{name:'Công việc',exact:true}).click();
+  const search=page.getByRole('searchbox',{name:'Tìm tất cả bản ghi'});
+  await search.fill('Khảo sát');
+  await search.press('Enter');
+  await expect(page.locator('.wb-data-grid tbody tr')).toHaveCount(1);
+  const url=page.url();
+  await page.getByRole('button',{name:'+ Tạo mới',exact:true}).click();
+  const modal=page.getByRole('dialog',{name:'Tạo Công việc'});
+  await modal.locator('input[name="subject"]').fill('Tài liệu cho nhóm');
+  await modal.getByRole('button',{name:'Lưu bản nháp'}).click();
+  await expect(modal).toHaveCount(0);
+  await expect(search).toHaveValue('Khảo sát');
+  await expect(page.locator('.wb-data-grid tbody tr')).toHaveCount(1);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].data.subject).toBe('Tài liệu cho nhóm');
+  await expect(page).toHaveURL(url);
+});
+
 test('Document workbench shares metadata, shortcuts and a compact grid',async({page})=>{
   const home=await demoTasks(page);
   await home.getByRole('button',{name:'Công việc',exact:true}).click();
@@ -199,11 +274,15 @@ test('Document workbench shares metadata, shortcuts and a compact grid',async({p
   expect((await saved).postDataJSON()).toMatchObject({expected_version:1,data:{subject:'Bản thử chưa lưu',status:'in_progress'}});
   await expect(page.locator('.doc-dirty:visible')).toHaveCount(0);
   await input.press('Alt+n');
-  await expect(input).toHaveValue('');
-  await input.fill('Phiếu mới');
-  await page.locator('select[name="status"]:visible').selectOption('open');
-  await input.press('Control+s');
-  await expect(page.getByText('Đã tạo chứng từ mới')).toBeVisible();
+  const modal=page.getByRole('dialog',{name:'Tạo Công việc'});
+  const fresh=modal.locator('input[name="subject"]');
+  await expect(fresh).toHaveValue('');
+  await fresh.fill('Phiếu mới');
+  await modal.locator('select[name="status"]').selectOption('open');
+  await fresh.press('Control+s');
+  await expect(page.getByText(/Đã tạo chứng từ mới/)).toBeVisible();
+  await expect(modal).toHaveCount(0);
+  await expect(input).toHaveValue('Bản thử chưa lưu');
 });
 
 test('Document workbench changes sections on small screens and respects read-only access',async({page})=>{
@@ -267,12 +346,14 @@ test('Demo overview uses the app catalog and reopens one quick-create draft', as
     await page.getByRole('menuitem',{name:'Ghi chú',exact:true}).click();
   };
   await quickCreate();
-  const field = page.locator('.ovf-surface:visible input[name="title"]:visible');
+  const field = page.locator('.doc-dialog[open] input[name="title"]:visible');
   await field.fill('Bản nháp cá nhân');
+  await page.keyboard.press('Escape');
   await nav.getByRole('button',{name:'Tổng quan',exact:true}).click();
   await quickCreate();
   await expect(field).toHaveValue('Bản nháp cá nhân');
-  await expect(page.locator('.ovf-surface:visible .dv-tab').filter({hasText:'Tạo Ghi chú'})).toHaveCount(1);
+  await expect(page.locator('.ovf-surface:visible .dv-tab').filter({hasText:'Tạo Ghi chú'})).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await nav.getByRole('button',{name:'Công việc',exact:true}).click();
   await expect(page).toHaveURL(/app=demo&doctype=Task$/);
   await nav.getByRole('button',{name:'Tổng quan',exact:true}).click();
@@ -1653,18 +1734,25 @@ test('Cloud leaves an application draft intact and AI remains contextual inside 
   const overview = await demoOverview(page);
   await overview.getByRole('button',{name:'Tạo mới',exact:true}).click();
   await page.getByRole('menuitem',{name:'Ghi chú',exact:true}).click();
-  const draft = page.locator('.ovf-surface:visible input[name="title"]:visible');
+  const draft = page.locator('.doc-dialog[open] input[name="title"]:visible');
   await draft.fill('Chưa lưu');
+  await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'OpenVietCloud',exact:true}).click();
   await expect(page).toHaveURL(/\/cloud$/);
   await expect(page.locator('.dv-tab:visible')).toHaveCount(0);
   await expect(page.locator('.ovf-dockview')).toHaveCount(1);
   await page.goBack();
-  await expect(draft).toHaveValue('Chưa lưu');
+  const resume=async()=>{
+    await overview.getByRole('button',{name:'Tạo mới',exact:true}).click();
+    await page.getByRole('menuitem',{name:'Ghi chú',exact:true}).click();
+    await expect(draft).toHaveValue('Chưa lưu');
+  };
+  await resume();
+  await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'OpenViet AI',exact:true}).click();
   await expect(page).toHaveURL(/app=demo/);
   await expect(page.getByLabel('Nhập lệnh AI')).toBeVisible();
-  await expect(draft).toHaveValue('Chưa lưu');
+  await resume();
 });
 
 test('Gateway chat shows prompts immediately, stops in flight and confirms a multi-step proposal locally',async({page})=>{

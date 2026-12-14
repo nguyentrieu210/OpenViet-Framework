@@ -516,6 +516,18 @@
   }
 }
 
+.ovf-workbench .wb-report-builder .report-criteria {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(208px,100%),1fr));
+  gap:12px;
+  margin:0 0 14px;
+}
+.wb-report-builder .report-criteria label{display:grid;gap:5px;min-width:0}
+.wb-report-builder .report-criteria .control{min-width:0;width:100%}
+.wb-report-builder .panel-title-row{justify-content:space-between;gap:12px;flex-wrap:wrap}
+.wb-report-builder .inline-create-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-block:14px}
+.wb-report-builder .inline-create-bar input{flex:1;min-width:140px}
+
 .command-search-status {
   padding: 0 16px;
   font-size: 12px;

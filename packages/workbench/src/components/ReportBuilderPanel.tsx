@@ -1,3 +1,7 @@
+import type {IDockviewPanelProps} from 'dockview-react';
+import {IconMore} from '@arco-design/web-react/icon';
+import {ListPopover} from './doctype/DocumentOverlays';
+import {OpenPanels} from './doctype/OpenPanels';
 import { openDataOperations } from "../dataOperations";
 import React, {
   useCallback,
@@ -21,14 +25,14 @@ import { FilterEditor } from "./FilterEditor";
 import { ReportResultView } from "./ReportResultView";
 import { ReportDashboard } from "./ReportDashboard";
 
-export function ReportBuilderPanel() {
+export function ReportBuilderPanel({containerApi}:IDockviewPanelProps) {
   const {
     metadata,
     health,
     authToken,
     principal,
     permissions,
-    openSessionDialog,
+    openSessionDialog,workspaceApp,studioMode,workspace,
   } = useWorkbench();
   const docs = useMemo(
     () => metadata.getDocTypes().filter((d) => !d.is_child),
@@ -242,13 +246,12 @@ export function ReportBuilderPanel() {
     });
   }
   return (
-    <section className="panel">
+    <section className="panel wb-report-builder">
       <div className="panel-title-row">
         <div>
-          <h1 className="panel-h1">Report & Dashboard Builder</h1>
+          <h1 className="panel-h1">Báo cáo & Dashboard</h1>
           <p className="panel-subtitle">
-            Lọc dữ liệu, tổng hợp nhiều chỉ tiêu và ghép các báo cáo thành
-            dashboard.
+            Chọn nguồn dữ liệu rồi chạy báo cáo. Chọn “Nhóm theo” để đếm hoặc tính tổng từng nhóm.
           </p>
         </div>
         <div className="panel-actions">
@@ -261,16 +264,21 @@ export function ReportBuilderPanel() {
           >
             Chạy báo cáo
           </Button>
+          <ListPopover label="Tùy chọn báo cáo" trigger={<IconMore/>}>
+            {close=><div className="doc-more-actions">
           <Button
             size="small"
             disabled={!canUse}
             loading={exporting}
-            onClick={() => void exportCsv()}
+            onClick={() => {close(); void exportCsv();}}
           >
             Xuất CSV đầy đủ
           </Button>
-          <Button disabled={!canUse || loading} onClick={() => openDataOperations({ kind: "report", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id })}>Chạy báo cáo nền</Button>
-          <Button disabled={!canUse || exporting} onClick={() => openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id })}>Xuất CSV lớn</Button>
+          <Button disabled={!canUse || loading} onClick={() => {close();openDataOperations({ kind: "report", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id });}}>Chạy báo cáo nền</Button>
+          <Button disabled={!canUse || exporting} onClick={() => {close();openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id });}}>Xuất CSV lớn</Button>
+            </div>}
+          </ListPopover>
+          {workspaceApp&&!studioMode&&!workspace&&<OpenPanels dock={containerApi}/>}
         </div>
       </div>
       {!canUse && (
@@ -286,9 +294,9 @@ export function ReportBuilderPanel() {
       )}
       <Tabs activeTab={activeTab} onChange={setActiveTab}>
         <Tabs.TabPane key="report" title="Thiết kế báo cáo">
-          <div className="form-grid">
+          <div className="form-grid report-criteria">
             <label>
-              DocType
+              Nguồn dữ liệu
               <select
                 className="control"
                 aria-label="DocType báo cáo"
@@ -310,7 +318,7 @@ export function ReportBuilderPanel() {
                     key={d.app + "." + d.name}
                     value={d.app + "." + d.name}
                   >
-                    {d.label} ({d.app}.{d.name})
+                    {d.label}{docs.some(other=>other!==d&&other.label===d.label)?' ('+d.app+')':''}
                   </option>
                 ))}
               </select>
@@ -576,7 +584,7 @@ export function ReportBuilderPanel() {
           )}
           {result && !loading && (
             <>
-              <ReportResultView result={result} chart={chart} />
+              <ReportResultView result={result} chart={chart} labels={new Map(fields.map(field=>[queryFieldName(field.name),field.label]))} />
               <div className="wb-pagination">
                 <span>Tổng bản ghi: {result.total_records}</span>
                 <label>

@@ -3,9 +3,11 @@ import { displayValue } from "../dataQuery";
 export function ReportResultView({
   result,
   chart = "table",
+  labels,
 }: {
   result: ReportResult;
   chart?: string;
+  labels?: ReadonlyMap<string,string>;
 }) {
   const finite = result.chart_series
     .map((p) => Number(p.value))
@@ -68,7 +70,7 @@ export function ReportResultView({
           <thead>
             <tr>
               {result.columns.map((column) => (
-                <th key={column}>{column}</th>
+                <th key={column}>{labels?.get(column)??column}</th>
               ))}
             </tr>
           </thead>

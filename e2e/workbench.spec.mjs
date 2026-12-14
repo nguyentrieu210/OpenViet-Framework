@@ -137,7 +137,7 @@ test.describe("OpenViet-Framework Workbench E2E", () => {
       .getByRole("button", { name: /Báo cáo & Dashboard/ })
       .click();
     await expect(
-      page.getByRole("heading", { name: /Report & Dashboard Builder/ }).first(),
+      page.getByRole("heading", { name: /Báo cáo & Dashboard/ }).first(),
     ).toBeVisible();
     await page
       .getByLabel("DocType báo cáo", { exact: true })

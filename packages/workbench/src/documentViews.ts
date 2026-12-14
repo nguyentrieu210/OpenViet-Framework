@@ -1,5 +1,5 @@
 import { queryFieldName, type DataFilter } from "./dataQuery";
-import type { DocumentRecord, FieldMetadata } from "./types";
+import type { DocumentRecord, FieldMetadata, RegisteredDocType } from "./types";
 export type SpecialView = "calendar" | "kanban" | "gantt" | "tree";
 export interface ViewConfig {
   title: string; app: string; doctype: string; view: SpecialView; title_field: string;
@@ -87,4 +87,19 @@ export function buildRecordTree(records: DocumentRecord[], config: ViewConfig): 
     if (parent && !node.cycle) parent.children.push(node); else roots.push(node);
   }
   return roots;
+}
+
+// Use only fields that the current user may read. Mirror the server's view prerequisites.
+export function viewChoices(doc: Pick<RegisteredDocType,'app'|'name'>,fields: FieldMetadata[]) {
+  const titles=fields.filter(f=>!['json','geolocation','table','attach','image'].includes(f.field_type));
+  const dates=fields.filter(f=>['date','datetime'].includes(f.field_type));
+  const periods=dates.filter(f=>dates.some(end=>end.name!==f.name&&end.field_type===f.field_type));
+  const statuses=fields.filter(f=>f.field_type==='select'&&f.options?.length);
+  const parents=fields.filter(f=>f.field_type==='link'&&(f.target_doctype===doc.name||f.target_doctype===doc.app+'.'+doc.name));
+  const types:SpecialView[]=[];
+  if(dates.length)types.push('calendar');
+  if(statuses.length)types.push('kanban');
+  if(periods.length)types.push('gantt');
+  if(parents.length)types.push('tree');
+  return {titles,dates,periods,statuses,parents,types};
 }

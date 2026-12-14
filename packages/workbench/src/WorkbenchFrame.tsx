@@ -1,3 +1,4 @@
+import {DocumentCreationProvider} from './components/DocTypePanel';
 import { TeamChat } from './components/TeamChat';
 import { Fragment, useState, type ComponentProps, type ReactNode } from 'react';
 import { useGuestControls, type useServiceWorkspaces } from './ServiceWorkspace';
@@ -66,7 +67,7 @@ export function WorkbenchFrame({
       framework={!!assistantRail} dark={preferences.theme === 'dark'} />
   </>;
   const Selection = assistantRail ? SelectionProvider : Fragment;
-  const content = <Selection>
+  const content = <Selection><DocumentCreationProvider>
     <main id={active ? 'workbench-main' : undefined} className="workspace" data-service={service} tabIndex={-1}>
       {storefront && !frameworkPage && <Store paused={storePaused} query={storeQuery} setQuery={setStoreQuery} actions={actions} installed={metadata.getApps()} adminToken={principalHasRole(principal, 'admin') ? authToken : undefined} />}
       {toolbar && <div className="ovf-workspace-tools" role="toolbar" aria-label={header.brandName}>{toolbar}</div>}
@@ -76,7 +77,7 @@ export function WorkbenchFrame({
     {active && !guest && assistantRail && <AssistantRail rail={assistantRail} />}
     {chatEnabled && assistantRail && principal && <TeamChat key={aiScope} rail={assistantRail} token={authToken}
       user={principal.user_id} organization={organizationName} setCount={setChatCount}/>}
-  </Selection>;
+  </DocumentCreationProvider></Selection>;
   return (
     <div className="shell ovf-workbench" data-theme={preferences.theme} data-mode={mode}
       data-home={home || !!workspaceApp || !!workspaces.length || undefined} data-app-scope={workspaceApp}>

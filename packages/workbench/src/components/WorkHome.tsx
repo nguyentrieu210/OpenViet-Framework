@@ -1,3 +1,4 @@
+import {useDocumentCreation} from './DocTypePanel';
 import {canCreate} from './doctype/presentation';
 import { StoreSectionContext } from './Store';
 import React, { createContext, useContext, useEffect, useState } from 'react';
@@ -188,28 +189,6 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
     setLayout(next);
     if (enabled) arrange(next, true);
   }
-  const pendingCreate = React.useRef<RegisteredDocType | undefined>(undefined);
-  useEffect(() => {
-    if (!active || !enabled) pendingCreate.current = undefined;
-    if (!pendingCreate.current || storefront || !dock) return;
-    const doc = pendingCreate.current;
-    pendingCreate.current = undefined;
-    create(doc);
-  }, [active, enabled, storefront, dock]);
-  function create(doc: RegisteredDocType) {
-    if (workPage) {
-      pendingCreate.current = doc;
-      changePage?.(false);
-      return;
-    }
-    if (!dock) return;
-    const id = 'new:' + doc.app + ':' + doc.name;
-    const existing = dock.getPanel(id);
-    if (existing) return existing.api.setActive();
-    dock.addPanel({ id, title: 'Tạo ' + doc.label, component: 'doctype',
-      params: { app: doc.app, name: doc.name, newRecord: true },
-      position: dock.getPanel('overview') ? { referencePanel: 'overview', direction: 'within' } : undefined });
-  }
   function reopen(id: string) {
     const [kind, app, name, record] = id.split(':');
     if (kind === 'record') openDocument?.(app, name, record);
@@ -236,7 +215,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
     else detail();
   }
   return { notifications, notificationError, refreshNotifications, framework, enabled, active, layout, storefront, storeQuery, setStoreQuery, choose, backToList, toggleDetail, narrow, tab, setTab, query, setQuery, filter, setFilter, unread, recent, reopen,
-    refresh: () => setRevision(v => v + 1), revision, create, rows, appName, appItems: items.filter(item => item.app === workspaceApp),
+    refresh: () => setRevision(v => v + 1), revision, rows, appName, appItems: items.filter(item => item.app === workspaceApp),
     loading: result?.sent !== sent, error: result?.error, current: rows.find(row => row.id === selected) || rows[0],
     select: (id: string) => { setSelected(id); if (workPage) return; if (dock?.hasMaximizedGroup()) dock.exitMaximizedGroup(); detail(); } };
 }
@@ -292,11 +271,12 @@ export function RecentWork() {
 
 export function CreateMenu({ documents }: { documents?: RegisteredDocType[] }) {
   const { metadata, permissions, principal } = useWorkbench();
-  const { create } = useWorkHome();
+  const create=useDocumentCreation();
+  const {refresh}=useWorkHome();
   const docs = (documents ?? metadata.getDocTypes()).filter(doc=>canCreate(doc,principal,permissions));
-  if (!docs.length) return null;
+  if (!docs.length||!create) return null;
   return <Dropdown trigger="click" position={documents ? 'bl' : 'br'} droplist={
-    <Menu style={{ maxHeight: '50vh', overflowY: 'auto' }} onClickMenuItem={index => create(docs[Number(index)])}>
+    <Menu style={{ maxHeight: '50vh', overflowY: 'auto' }} onClickMenuItem={index => create(docs[Number(index)],refresh)}>
       {docs.map((doc, index) => <Menu.Item key={String(index)}>{doc.label}</Menu.Item>)}
     </Menu>}>
     <Button type="primary" icon={<IconPlus />}>Tạo mới <IconDown /></Button>

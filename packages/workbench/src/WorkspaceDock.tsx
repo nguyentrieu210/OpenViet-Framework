@@ -116,7 +116,7 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
       for(const group of api.groups){
         const panel=group.activePanel;
         const hide=!!app && !definition && !context.studioMode &&
-          (panel?.view.contentComponent==='doctype'||panel?.id==='overview');
+          (panel?.view.contentComponent==='doctype'||panel?.id==='overview'||panel?.id==='reports');
         if(group.header.hidden!==hide)group.header.hidden=hide;
       }
     };

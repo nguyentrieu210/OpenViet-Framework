@@ -7,8 +7,21 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
     throw error;
   }
 }});
-const { calendarDate, zonedMidnight, monthWindow, dateWindowQueries, buildRecordTree } = await import("../src/documentViews.ts");
+const { viewChoices, calendarDate, zonedMidnight, monthWindow, dateWindowQueries, buildRecordTree } = await import("../src/documentViews.ts");
 hooks.deregister();
+
+test("view configuration only offers compatible visible metadata",()=>{
+  const doc={app:"demo",name:"Task"};
+  const fields=[{name:"label",field_type:"text"},{name:"category",field_type:"link",target_doctype:"Category"}];
+  const available=()=>viewChoices(doc,fields).types;
+  assert.deepEqual(available(),[]);
+  fields.push({name:"start",field_type:"date"},{name:"updated",field_type:"datetime"});
+  assert.deepEqual(available(),["calendar"]);
+  fields.push({name:"end",field_type:"date"},{name:"state",field_type:"select",options:["a","b"]});
+  assert.deepEqual(available(),["calendar","kanban","gantt"]);
+  fields.push({name:"parent",field_type:"link",target_doctype:"demo.Task"});
+  assert.deepEqual(available(),["calendar","kanban","gantt","tree"]);
+});
 const config = { start_field: "start", end_field: "end", timezone: "America/New_York", identity_field: "", parent_field: "parent" };
 test("date fields never shift timezone and datetime instants follow configured zone", () => {
   assert.equal(calendarDate("2026-03-08", { field_type: "date" }, "America/New_York"), "2026-03-08");

@@ -98,7 +98,9 @@ test.describe("Published CMS and configured views", () => {
   });
   test("calendar pages all rows, Kanban persists, Gantt/tree open record and server creates PDF", async ({ page, request }) => {
     await loginToWorkbench(page, TOKEN); await openDoc(page);
-    await page.getByText("Cấu hình chế độ xem", { exact: true }).click();
+    await page.getByRole("button",{name:"Thao tác khác",exact:true}).click();
+    await page.getByRole("button",{name:"Cấu hình chế độ xem",exact:true}).click();
+    await page.locator(".wb-view-editor summary").click();
     await page.getByLabel("Mã cấu hình", { exact: true }).fill("qa-calendar-" + suffix);
     await page.locator(".wb-view-editor").getByLabel("Tên chế độ xem", { exact: true }).fill("Calendar " + suffix);
     await page.locator(".wb-view-editor").getByRole("combobox", { name: "Trường tiêu đề", exact: true }).selectOption("title");

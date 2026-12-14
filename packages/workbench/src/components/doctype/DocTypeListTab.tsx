@@ -1,7 +1,8 @@
+import {ListPopover} from './DocumentOverlays';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Spin, Tag } from "@arco-design/web-react";
 import {
-  IconDown,IconMore,IconEye,IconLaunch,IconCopy,IconEdit,IconSearch,IconClose,IconLineHeight,
+  IconFilter,IconSettings,IconDown,IconMore,IconEye,IconLaunch,IconCopy,IconEdit,IconSearch,IconClose,IconLineHeight,
   IconUp,
   IconList,
   IconDownload,
@@ -96,6 +97,7 @@ export function DocTypeListTab({
       : defaultColumns;
   });
   const [search, setSearch] = useState(query.q);
+  const [savedTab,setSavedTab]=useState(false);
   const [viewName, setViewName] = useState("");
   const [saved, setSaved] = useState<SavedView[]>(() => {
     const raw = readStorage<unknown>(preferenceKey + ":views", []);
@@ -299,6 +301,7 @@ export function DocTypeListTab({
   const pages = Math.max(1, Math.ceil(total / query.limit));
   return (
     <>
+      <DocumentViews doc={doc} fields={listColumns} query={query} onOpenRecord={onOpenRecord} controls={configure=>
       <div className="wb-grid-toolbar" role="group" aria-label="Công cụ danh sách">
         <label className="doc-search"><IconSearch aria-hidden="true"/>
         <input
@@ -330,11 +333,74 @@ export function DocTypeListTab({
           <option value="cancelled">Đã hủy</option>
         </select>
         <div className="wb-grid-tools">
-          <details className="wb-column-picker" onBlur={e=>{if(e.relatedTarget instanceof Node&&!e.currentTarget.contains(e.relatedTarget))e.currentTarget.open=false;}}
-           onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}>
-            <summary>
-              <IconList aria-hidden="true" /> Cột
-            </summary>
+
+          <ListPopover label="Lọc" wide trigger={<><IconFilter/>Lọc{query.filters.length>0&&<b>{query.filters.length}</b>}</>} onOpen={()=>setSavedTab(false)}>
+            {close=><>
+              <div className="doc-filter-tabs">
+                <button type="button" aria-pressed={!savedTab} onClick={()=>setSavedTab(false)}>Bộ lọc</button>
+                <button type="button" aria-pressed={savedTab} onClick={()=>setSavedTab(true)}>Đã lưu{saved.length?' ('+saved.length+')':''}</button>
+              </div>
+              <div hidden={savedTab}>
+                <FilterEditor embedded app={doc.app} fields={listColumns} value={query.filters}
+                  onApply={filters=>{update({filters});close();}}/>
+              </div>
+              <div hidden={!savedTab}>
+          <div className="wb-filter-body">
+            <div className="panel-actions">
+              <input
+                className="control"
+                aria-label="Tên chế độ xem"
+                placeholder="Tên chế độ xem"
+                maxLength={80}
+                value={viewName}
+                onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)saveView();}}
+                onChange={(e) => setViewName(e.target.value)}
+              />
+              <Button
+                size="small"
+                disabled={!viewName.trim()}
+                onClick={saveView}
+              >
+                Lưu chế độ xem
+              </Button>
+            </div>
+            {saved.map((view) => (
+              <div className="wb-saved-view" key={view.name}>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    close();
+                    onQueryChange(normalizeListQuery(view.query));
+                    setSelectedColumns(
+                      view.columns.filter((n) =>
+                        listColumns.some((f) => f.name === n),
+                      ),
+                    );
+                  }}
+                >
+                  {view.name}
+                </Button>
+                <Button
+                  size="mini"
+                  status="danger"
+                  aria-label={"Xóa chế độ xem " + view.name}
+                  onClick={() =>
+                    storeViews(saved.filter((v) => v.name !== view.name))
+                  }
+                >
+                  Xóa
+                </Button>
+              </div>
+            ))}
+          </div>
+              </div>
+            </>}
+          </ListPopover>
+          {filtered&&<button type="button" title="Xóa bộ lọc" aria-label="Xóa bộ lọc" className="doc-clear" onClick={()=>{
+            setSearch('');update({q:'',filters:[],status:'all'});
+          }}><IconClose/></button>}
+          <ListPopover label="Cột" trigger={<><IconList/>Cột</>}>
+            {()=>(
             <div className="wb-column-picker-content">
               <strong>Hiển thị cột</strong>
               {listColumns.map((col) => (
@@ -364,104 +430,21 @@ export function DocTypeListTab({
                 Mặc định
               </Button>
             </div>
-          </details>
-          <Button
-            size="small"
-            icon={<IconDownload />}
-            onClick={() => void exportPage()}
-            disabled={listLoading || exporting || !rows.length}
-            title="Xuất trang đang xem"
-          >
-            CSV
-          </Button>
-          <Button
-            size="small"
-            onClick={() => void exportAll()}
-            loading={exporting}
-            disabled={!columns.length}
-          >
-            Xuất tất cả
-          </Button>
-          <Button
-            size="small"
-            icon={<IconRefresh />}
-            onClick={onRefresh}
-            loading={listLoading}
-          >
-            Làm mới
-          </Button>
+            )}
+          </ListPopover>
+          <Button size="small" icon={<IconRefresh/>} title="Làm mới" aria-label="Làm mới" onClick={onRefresh} loading={listLoading}/>
+          <ListPopover label="Thao tác khác" trigger={<IconMore/>}>
+            {close=><div className="doc-more-actions">
+              <button type="button" onClick={()=>{close();void exportPage();}} disabled={listLoading||exporting||!rows.length}><IconDownload/>Xuất CSV trang này</button>
+              <button type="button" onClick={()=>{close();void exportAll();}} disabled={exporting||!columns.length}><IconDownload/>Xuất tất cả</button>
+              {configure&&<button type="button" onClick={()=>{close();configure();}}><IconSettings/>Cấu hình chế độ xem</button>}
+            </div>}
+          </ListPopover>
           {onCreateNew&&<Button size="small" type="primary" title="Tạo mới (Alt + N)" onClick={onCreateNew}>
             + Tạo mới
           </Button>}
         </div>
-      </div>
-      <DocumentViews doc={doc} fields={listColumns} query={query} onOpenRecord={onOpenRecord} controls={<>
-      <div className="wb-query-controls">
-        <FilterEditor
-          app={doc.app}
-          fields={listColumns}
-          value={query.filters}
-          onApply={(filters) => update({ filters })}
-        />
-        <details className="wb-filter-editor">
-          <summary>Chế độ xem đã lưu</summary>
-          <div className="wb-filter-body">
-            <div className="panel-actions">
-              <input
-                className="control"
-                aria-label="Tên chế độ xem"
-                placeholder="Tên chế độ xem"
-                maxLength={80}
-                value={viewName}
-                onChange={(e) => setViewName(e.target.value)}
-              />
-              <Button
-                size="small"
-                disabled={!viewName.trim()}
-                onClick={saveView}
-              >
-                Lưu chế độ xem
-              </Button>
-            </div>
-            {saved.map((view) => (
-              <div className="wb-saved-view" key={view.name}>
-                <Button
-                  size="small"
-                  onClick={() => {
-                    onQueryChange(normalizeListQuery(view.query));
-                    setSelectedColumns(
-                      view.columns.filter((n) =>
-                        listColumns.some((f) => f.name === n),
-                      ),
-                    );
-                  }}
-                >
-                  {view.name}
-                </Button>
-                <Button
-                  size="mini"
-                  status="danger"
-                  aria-label={"Xóa chế độ xem " + view.name}
-                  onClick={() =>
-                    storeViews(saved.filter((v) => v.name !== view.name))
-                  }
-                >
-                  Xóa
-                </Button>
-              </div>
-            ))}
-            {!saved.length && (
-              <p className="mono-muted">
-                Lưu bộ lọc, sắp xếp và cột cho lần làm việc sau trên trình duyệt
-                này.
-              </p>
-            )}
-          </div>
-        </details>
-        {filtered&&<button type="button" className="doc-clear" onClick={()=>{
-          setSearch('');update({q:'',filters:[],status:'all'});
-        }}><IconClose/>Xóa bộ lọc</button>}
-      </div></>}>
+      </div>}>
       {(listError || error) && (
         <Alert
           type="error"
@@ -509,7 +492,7 @@ export function DocTypeListTab({
         </div>
       ) : (
         <div className="schema-table-wrap" aria-busy={listLoading}>
-          <div className="doc-mobile-sort">
+          {total>0&&<div className="doc-mobile-sort">
             <label>Sắp xếp
               <select value={query.sort_by} onChange={event=>sort(event.target.value)}>
                 <option value="updated_at">Cập nhật</option>
@@ -521,7 +504,7 @@ export function DocTypeListTab({
             <button type="button" onClick={()=>sort(query.sort_by)}>
               {query.sort_dir==="asc"?<><IconUp/>Tăng dần</>:<><IconDown/>Giảm dần</>}
             </button>
-          </div>
+          </div>}
           <table className="schema-table wb-data-grid" data-compact={density}>
             <caption className="visually-hidden">
               {doc.label}
@@ -586,9 +569,11 @@ export function DocTypeListTab({
             <tbody ref={rowButtons}>
               {!rows.length ? (
                 <tr>
-                  <td colSpan={columns.length + 6} className="table-empty-cell">
-                    {listError?'Không tải được danh sách.':filtered?'Không có bản ghi phù hợp.':'Chưa có bản ghi.'}
+                  <td colSpan={columns.length + 3 + Number(showDocNoColumn) + Number(showWorkflowColumn) + Number(!!studioMode)} className="table-empty-cell">
+                    <div className="doc-empty"><span>
+                    {listError?'Không tải được danh sách.':filtered?'Không có bản ghi phù hợp.':'Chưa có bản ghi.'}</span>
                     {!filtered&&!listError&&onCreateNew&&<button className="doc-clear" onClick={onCreateNew}>Tạo bản ghi đầu tiên</button>}
+                    </div>
                   </td>
                 </tr>
               ) : (
@@ -645,7 +630,7 @@ export function DocTypeListTab({
           </table>
         </div>
       )}
-      <div className="wb-pagination" aria-label="Phân trang">
+      {total>0&&<div className="wb-pagination" aria-label="Phân trang">
         <span aria-live="polite">
           {total ? query.offset + 1 : 0}–
           {Math.min(query.offset + rows.length, total)} / {total} bản ghi
@@ -705,7 +690,7 @@ export function DocTypeListTab({
         >
           Cuối
         </Button>
-      </div>
+      </div>}
       </DocumentViews>
     </>
   );

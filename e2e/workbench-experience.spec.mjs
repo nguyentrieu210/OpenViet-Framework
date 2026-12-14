@@ -194,10 +194,9 @@ test.describe("Workbench complete data experience", () => {
     ).toBeVisible();
     await search.fill("");
     await expect(pagination).toContainText("/ 1005 bản ghi");
-    const filter = page
-      .locator(".wb-filter-editor")
-      .filter({ has: page.locator("summary").filter({ hasText: /^Bộ lọc/ }) });
-    await filter.locator("summary").click();
+    const openFilter=()=>page.getByRole("button",{name:"Lọc",exact:true}).click();
+    const filter=page.getByRole("dialog",{name:"Lọc",exact:true});
+    await openFilter();
     await filter
       .getByRole("button", { name: "+ Điều kiện", exact: true })
       .click();
@@ -212,15 +211,18 @@ test.describe("Workbench complete data experience", () => {
     await expect(page.locator(".wb-data-grid tbody tr").first()).toContainText(
       "QA1000",
     );
+    await openFilter();
     await filter
       .getByLabel("Trường lọc 1", { exact: true })
       .selectOption("data.status");
     await filter.getByLabel("Giá trị lọc 1", { exact: true }).fill("closed");
     await filter.getByRole("button", { name: "Áp dụng bộ lọc" }).click();
     await expect(pagination).toContainText("/ 502 bản ghi");
+    await openFilter();
     await filter.getByRole("button", { name: "Xóa bộ lọc" }).click();
     await expect(pagination).toContainText("/ 1005 bản ghi");
     const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button",{name:"Thao tác khác",exact:true}).click();
     await page
       .getByRole("button", { name: "Xuất tất cả", exact: true })
       .click();

@@ -37,11 +37,13 @@ const drafts = (filters: DataFilter[]): Draft[] =>
 export function FilterEditor({
   fields,
   app="",
+  embedded=false,
   value,
   onApply,
 }: {
   fields: FieldMetadata[];
   app?: string;
+  embedded?: boolean;
   value: DataFilter[];
   onApply: (filters: DataFilter[]) => void;
 }) {
@@ -72,11 +74,9 @@ export function FilterEditor({
       setError(String(e));
     }
   }
-  return (
-    <details className="wb-filter-editor">
-      <summary>Bộ lọc{value.length ? " (" + value.length + ")" : ""}</summary>
+  const body=(
       <div className="wb-filter-body">
-        <p className="mono-muted">Bản ghi phải thỏa tất cả điều kiện.</p>
+        {rows.length>1&&<p>Khớp tất cả điều kiện</p>}
         {rows.map((row, index) => {
           const field = fields.find(
             (f) => f.name === metadataFieldName(row.field),
@@ -206,10 +206,10 @@ export function FilterEditor({
           >
             + Điều kiện
           </Button>
-          <Button size="small" type="primary" onClick={apply}>
+          <Button size="small" type="primary" disabled={!rows.length&&!value.length} onClick={apply}>
             Áp dụng bộ lọc
           </Button>
-          <Button
+          {(rows.length>0||value.length>0)&&<Button
             size="small"
             onClick={() => {
               setRows([]);
@@ -218,9 +218,11 @@ export function FilterEditor({
             }}
           >
             Xóa bộ lọc
-          </Button>
+          </Button>}
         </div>
       </div>
-    </details>
   );
+  return embedded?body:<details className="wb-filter-editor">
+    <summary>Bộ lọc{value.length ? " (" + value.length + ")" : ""}</summary>{body}
+  </details>;
 }

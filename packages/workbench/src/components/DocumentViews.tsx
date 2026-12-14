@@ -1,3 +1,4 @@
+import {DocumentDialog} from './doctype/DocumentOverlays';
 import React, { useEffect, useMemo, useState } from "react";
 import { Alert, Button } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
@@ -5,18 +6,44 @@ import { principalHasRole } from "../roles";
 import { displayValue, queryParams, type ListQuery } from "../dataQuery";
 import { request } from "../websiteContent";
 import type { DocumentRecord, FieldMetadata, ListResult, RegisteredDocType } from "../types";
-import { buildRecordTree, calendarDate, dateWindowQueries, dayNumber, monthWindow, VIEW_LABELS, VIEW_TIMEZONES, type PublishedView, type SpecialView, type TreeNode, type ViewConfig } from "../documentViews";
+import { viewChoices, buildRecordTree, calendarDate, dateWindowQueries, dayNumber, monthWindow, VIEW_LABELS, VIEW_TIMEZONES, type PublishedView, type SpecialView, type TreeNode, type ViewConfig } from "../documentViews";
 import "../documentViews.css";
 const MAX_VIEW_RECORDS = 2000;
-function emptyConfig(doc: RegisteredDocType): ViewConfig {
-  return { title: "", app: doc.app, doctype: doc.name, view: "calendar", title_field: doc.title_field || doc.fields.find(f => ["text", "select"].includes(f.field_type))?.name || "", start_field: "", end_field: "", status_field: "", parent_field: "", identity_field: "", progress_field: "", timezone: "Asia/Ho_Chi_Minh" };
+function emptyConfig(doc: RegisteredDocType,fields:FieldMetadata[],view?:SpecialView): ViewConfig {
+  const {types,titles,dates,periods,statuses,parents}=viewChoices(doc,fields);
+  const kind=view??types[0]??'calendar';
+  const start=kind==='gantt'?periods[0]:kind==='calendar'?dates[0]:undefined;
+  return {
+    title:'', app:doc.app, doctype:doc.name, view:kind,
+    title_field:(titles.find(f=>f.name===doc.title_field)??titles.find(f=>f.field_type==='text')??titles[0])?.name??'',
+    start_field:start?.name??'',
+    end_field:kind==='gantt'?periods.find(f=>f.field_type===start?.field_type&&f!==start)?.name??'':'',
+    status_field:kind==='kanban'?statuses[0]?.name??'':'',
+    parent_field:kind==='tree'?parents[0]?.name??'':'',
+    identity_field:'',progress_field:'',timezone:'Asia/Ho_Chi_Minh'
+  };
 }
-function ViewEditor({ doc, fields, configs, onSaved }: { doc: RegisteredDocType; fields: FieldMetadata[]; configs: PublishedView[]; onSaved: (config: PublishedView) => void }) {
+function ViewEditor({ doc, fields, configs, onSaved,close }: { close:()=>void; doc: RegisteredDocType; fields: FieldMetadata[]; configs: PublishedView[]; onSaved: (config: PublishedView) => void }) {
   const { authToken } = useWorkbench();
-  const [config, setConfig] = useState(() => emptyConfig(doc)); const [key, setKey] = useState(""); const [version, setVersion] = useState<number | null>(null);
+  const {types,titles,dates,periods,statuses,parents}=viewChoices(doc,fields);
+  const [config, setConfig] = useState(() => !types.length&&configs[0]?configs[0].payload:emptyConfig(doc,fields));
+  const [key, setKey] = useState(()=> !types.length&&configs[0]?configs[0].key:'view-'+crypto.randomUUID()); const [version, setVersion] = useState<number | null>(!types.length&&configs[0]?configs[0].version:null);
   const [busy, setBusy] = useState(false); const [error, setError] = useState("");
   const update = (patch: Partial<ViewConfig>) => setConfig(old => ({ ...old, ...patch }));
-  const picker = (name: keyof ViewConfig, label: string, allowed: FieldMetadata[]) => <label>{label}<select className="control" value={String(config[name])} onChange={e => update({ [name]: e.target.value })}><option value="">Chọn…</option>{allowed.map(field => <option key={field.name} value={field.name}>{field.label}</option>)}</select></label>;
+  const start=dates.find(field=>field.name===config.start_field);
+  const ends=dates.filter(field=>field.field_type===start?.field_type&&field!==start);
+  const allowed=types.includes(config.view)&&titles.some(f=>f.name===config.title_field)&&(
+    config.view==='kanban'?statuses.some(f=>f.name===config.status_field):
+    config.view==='tree'?parents.some(f=>f.name===config.parent_field):
+    !!start&&(!config.end_field?config.view==='calendar':ends.some(f=>f.name===config.end_field))
+  );
+  const picker = (name: keyof ViewConfig, label: string, allowed: FieldMetadata[]) => <label>{label}<select className="control" value={String(config[name])} onChange={e => {
+    const next=e.target.value;
+    if(name!=='start_field'){update({[name]:next});return;}
+    const options=dates.filter(f=>f.name!==next&&f.field_type===dates.find(d=>d.name===next)?.field_type);
+    update({start_field:next,end_field:options.some(f=>f.name===config.end_field)?config.end_field:
+      config.view==='gantt'?options[0]?.name??'':''});
+  }}><option value="">Chọn…</option>{allowed.map(field => <option key={field.name} value={field.name}>{field.label}</option>)}</select></label>;
   async function save(publish = true) {
     setBusy(true); setError("");
     try {
@@ -24,34 +51,61 @@ function ViewEditor({ doc, fields, configs, onSaved }: { doc: RegisteredDocType;
       setVersion(row.version); onSaved(publish ? { ...row, payload: config } : { ...row, payload: config, withdrawn: true } as PublishedView);
     } catch (e) { setError(String(e)); } finally { setBusy(false); }
   }
-  return <details className="wb-view-editor"><summary>Cấu hình chế độ xem</summary><p>Cấu hình được xuất bản cho thành viên có quyền đọc loại dữ liệu này. Dữ liệu và mọi thao tác vẫn kiểm tra quyền trên máy chủ.</p>
+  return <DocumentDialog title="Cấu hình chế độ xem" busy={busy} close={close}><div className="wb-view-editor">
     {error && <Alert type="error" content={error} />}
-    <label>Mở cấu hình<select className="control" value={version === null ? "" : key} onChange={e => { const row = configs.find(c => c.key === e.target.value); if (row) { setConfig(row.payload); setKey(row.key); setVersion(row.version); } else { setConfig(emptyConfig(doc)); setKey(""); setVersion(null); } }}><option value="">Tạo mới</option>{configs.map(row => <option key={row.key} value={row.key}>{row.payload.title}</option>)}</select></label>
+    {!!configs.length&&<label>Mở cấu hình<select className="control" value={version===null?'':key} onChange={e=>{
+      const row=configs.find(item=>item.key===e.target.value);
+      setConfig(row?.payload??emptyConfig(doc,fields));
+      setKey(row?.key??'view-'+crypto.randomUUID());
+      setVersion(row?.version??null);setError('');
+    }}>
+      {!!types.length&&<option value="">Tạo mới</option>}
+      {configs.map(row=><option key={row.key} value={row.key}>{row.payload.title}</option>)}
+    </select></label>}
     <div className="form-grid">
-      <label>Mã cấu hình<input className="control" value={key} disabled={version !== null} onChange={e => setKey(e.target.value)} placeholder="cong-viec-theo-lich" maxLength={80} /></label>
-      <label>Tên chế độ xem<input className="control" value={config.title} onChange={e => update({ title: e.target.value })} maxLength={200} /></label>
-      <label>Loại chế độ xem<select className="control" value={config.view} onChange={e => update({ view: e.target.value as SpecialView })}>{Object.entries(VIEW_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-      {picker("title_field", "Trường tiêu đề", fields.filter(f => !["json", "geolocation", "table", "attach", "image"].includes(f.field_type)))}
-      {["calendar", "gantt"].includes(config.view) && <>
-        {picker("start_field", "Ngày bắt đầu", fields.filter(f => ["date", "datetime"].includes(f.field_type)))}
-        {picker("end_field", "Ngày kết thúc", fields.filter(f => ["date", "datetime"].includes(f.field_type)))}
-        <label>Múi giờ<select className="control" value={config.timezone} onChange={e => update({ timezone: e.target.value })}>{VIEW_TIMEZONES.map(zone => <option key={zone}>{zone}</option>)}</select></label>
-        {config.view === "gantt" && picker("progress_field", "Tiến độ 0–100 (tùy chọn)", fields.filter(f => ["decimal", "integer"].includes(f.field_type)))}
-      </>}
-      {config.view === "kanban" && picker("status_field", "Trường cột Kanban", fields.filter(f => f.field_type === "select" && f.options?.length))}
-      {config.view === "tree" && <>
-        {picker("parent_field", "Trường cha (Link đến cùng DocType)", fields.filter(f => f.field_type === "link"))}
-        {picker("identity_field", "Khóa cha bổ sung (UUID và số chứng từ luôn được dùng)", fields.filter(f => f.unique))}
-      </>}
-    </div><div className="panel-actions"><Button type="primary" loading={busy} disabled={!key || !config.title} onClick={() => void save()}>Lưu và xuất bản chế độ xem</Button>{version !== null && <Button status="danger" disabled={busy} onClick={() => void save(false)}>Ngừng chia sẻ chế độ xem</Button>}</div>
-  </details>;
+      <label>Tên chế độ xem<input className="control" value={config.title} onChange={e=>update({title:e.target.value})}
+        placeholder={VIEW_LABELS[config.view]+' · '+doc.label} maxLength={120}/></label>
+      <label>Loại chế độ xem<select className="control" value={config.view} onChange={e=>{
+        const fresh=emptyConfig(doc,fields,e.target.value as SpecialView);
+        setConfig({...fresh,title:config.title,title_field:config.title_field||fresh.title_field});
+      }}>
+        {!types.includes(config.view)&&<option disabled value={config.view}>Không còn phù hợp</option>}
+        {types.map(view=><option key={view} value={view}>{VIEW_LABELS[view]}</option>)}
+      </select></label>
+      {picker('title_field','Trường tiêu đề',titles)}
+      {config.view==='calendar'&&picker('start_field','Ngày bắt đầu',dates)}
+      {config.view==='gantt'&&picker('start_field','Ngày bắt đầu',periods)}
+      {config.view==='gantt'&&picker('end_field','Ngày kết thúc',ends)}
+      {config.view==='kanban'&&picker('status_field','Trường cột Kanban',statuses)}
+      {config.view==='tree'&&picker('parent_field','Trường cha',parents)}
+    </div>
+    <details className="doc-view-extras">
+      <summary>Nâng cao</summary>
+      <div className="form-grid">
+        <label>Mã cấu hình<input className="control" value={key} disabled={version!==null} onChange={e=>setKey(e.target.value)} maxLength={80}/></label>
+        {['calendar','gantt'].includes(config.view)&&<label>Múi giờ<select className="control" value={config.timezone} onChange={e=>update({timezone:e.target.value})}>
+          {VIEW_TIMEZONES.map(zone=><option key={zone}>{zone}</option>)}
+        </select></label>}
+        {config.view==='calendar'&&!!ends.length&&picker('end_field','Ngày kết thúc',ends)}
+        {config.view==='gantt'&&picker('progress_field','Tiến độ 0–100',fields.filter(f=>['decimal','integer'].includes(f.field_type)))}
+        {config.view==='tree'&&picker('identity_field','Khóa cha bổ sung',fields.filter(f=>f.unique))}
+      </div>
+    </details>
+    <p>Người có quyền đọc {doc.label} sẽ thấy chế độ xem này sau khi xuất bản.</p>
+    <div className="panel-actions">
+      {version!==null&&<Button status="danger" disabled={busy} onClick={()=>void save(false)}>Ngừng chia sẻ chế độ xem</Button>}
+      <Button disabled={busy} onClick={close}>Hủy</Button>
+      <Button type="primary" aria-label="Lưu và xuất bản chế độ xem" loading={busy} disabled={!key.trim()||!config.title.trim()||!allowed} onClick={()=>void save()}>Xuất bản</Button>
+    </div>
+  </div></DocumentDialog>;
 }
-export function DocumentViews({ doc, fields, query, onOpenRecord, children,controls }: { controls?:React.ReactNode; doc: RegisteredDocType; fields: FieldMetadata[]; query: ListQuery; onOpenRecord: (record: DocumentRecord) => void; children: React.ReactNode }) {
+export function DocumentViews({ doc, fields, query, onOpenRecord, children,controls }: { controls:(configure?:(()=>void))=>React.ReactNode; doc: RegisteredDocType; fields: FieldMetadata[]; query: ListQuery; onOpenRecord: (record: DocumentRecord) => void; children: React.ReactNode }) {
   const { authToken, principal, lastRealtimeEvent } = useWorkbench();
   const [configs, setConfigs] = useState<PublishedView[]>([]); const [selected, setSelected] = useState("");
   const [records, setRecords] = useState<DocumentRecord[]>([]); const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [notice, setNotice] = useState("");
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7)); const [revision, setRevision] = useState(0); const [moving, setMoving] = useState("");
-  const admin = principalHasRole(principal, "admin");
+  const [editing,setEditing]=useState(false);
+  const admin = principalHasRole(principal, "admin")&&(configs.length>0||viewChoices(doc,fields).types.length>0);
   useEffect(() => {
     const abort = new AbortController();
     void request<PublishedView[]>("/api/member-content/doctype_view", authToken, { signal: abort.signal })
@@ -110,12 +164,13 @@ export function DocumentViews({ doc, fields, query, onOpenRecord, children,contr
   const roots = useMemo(() => config?.view === "tree" ? buildRecordTree(records, config) : [], [config, records]);
   const tree = (nodes: TreeNode[], depth = 0): React.ReactNode => <ul>{nodes.map(node => <li key={node.record.id}>{node.children.length && depth < 40 ? <details open={depth < 2}><summary><button type="button" onClick={event => { event.preventDefault(); onOpenRecord(node.record); }}>{title(node.record)}</button> <small>{node.children.length} nhánh</small></summary>{tree(node.children, depth + 1)}</details> : <button type="button" onClick={() => onOpenRecord(node.record)}>{title(node.record)}</button>}{node.cycle && <small className="wb-view-warning">Liên kết cha tạo vòng lặp</small>}{node.orphan && <small className="wb-view-warning">Cha không nằm trong kết quả được phép xem</small>}{depth >= 40 && node.children.length > 0 && <small>Nhánh sâu hơn: mở bản ghi để xem liên kết cha/con.</small>}</li>)}</ul>;
   return <section className="wb-document-views">
-    <div className="doc-views-line">{controls}<div className="wb-view-toolbar">{configs.length>0 && <label>Kiểu hiển thị<select className="control control-inline" aria-label="Kiểu hiển thị" value={selected} onChange={e => { setSelected(e.target.value); setError(""); setNotice(""); }}><option value="">Bảng</option>{configs.map(row => <option key={row.key} value={row.key}>{VIEW_LABELS[row.payload.view]} · {row.payload.title}</option>)}</select></label>}
+    {controls(admin?()=>setEditing(true):undefined)}
+    {configs.length>0&&<div className="doc-views-line"><div className="wb-view-toolbar">{configs.length>0 && <label>Kiểu hiển thị<select className="control control-inline" aria-label="Kiểu hiển thị" value={selected} onChange={e => { setSelected(e.target.value); setError(""); setNotice(""); }}><option value="">Bảng</option>{configs.map(row => <option key={row.key} value={row.key}>{VIEW_LABELS[row.payload.view]} · {row.payload.title}</option>)}</select></label>}
       {config && ["calendar", "gantt"].includes(config.view) && <label>Tháng hiển thị<input className="control control-inline" type="month" value={month} onChange={e => { if (/^\d{4}-\d{2}$/.test(e.target.value)) setMonth(e.target.value); }} /><small>{config.timezone}; ngày kết thúc được hiển thị bao gồm ngày đó.</small></label>}
       {config && <Button loading={busy} onClick={() => setRevision(n => n + 1)}>Làm mới chế độ xem</Button>}
     </div>
-    {admin && <ViewEditor doc={doc} fields={fields} configs={configs} onSaved={row => { const withdrawn = "withdrawn" in row; setConfigs(old => [...old.filter(c => c.key !== row.key), ...(withdrawn ? [] : [row])]); setSelected(withdrawn ? "" : row.key); }} />}
-    </div>
+    </div>}
+    {admin && editing && <ViewEditor close={()=>setEditing(false)} doc={doc} fields={fields} configs={configs} onSaved={row => { setEditing(false);const withdrawn = "withdrawn" in row; setConfigs(old => [...old.filter(c => c.key !== row.key), ...(withdrawn ? [] : [row])]); setSelected(withdrawn ? "" : row.key); }} />}
     {!config ? children : !visibleConfig ? <Alert type="warning" content="Chế độ xem sử dụng trường bạn không được phép đọc. Chọn bảng hoặc một cấu hình khác." /> : <>
       {error && <Alert type="error" content={error} />}{notice && <Alert type="success" content={notice} />}
       {busy ? <p role="status">Đang tải toàn bộ kết quả của chế độ xem…</p> : !error && <>
