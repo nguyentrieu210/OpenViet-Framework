@@ -17,7 +17,7 @@ export function detailOf(dock: DockviewApi, source: string) {
 
 const detailWidth = (width: number) => Math.min(540, Math.max(320, Math.round(width * .39)));
 
-export function showDetail(dock: DockviewApi, source: DockviewPanelApi, doc: RegisteredDocType, row: DocumentRecord) {
+export function showDetail(dock: DockviewApi, source: DockviewPanelApi, doc: RegisteredDocType, row: Pick<DocumentRecord, 'id'>) {
   const id = ['record', doc.app, doc.name, row.id].join(':');
   const existing = dock.getPanel(id);
   const prior = detailOf(dock, source.id);

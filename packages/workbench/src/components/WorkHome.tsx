@@ -164,6 +164,11 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
       return () => media.removeEventListener('change', arrangeAssistant);
     }
     if (storefront) return;
+    if (changePage && /^(record|doctype):/.test(activePanelId ?? '')) {
+      dock.getPanel('work-detail')?.api.close();
+      dock.getPanel('work-recent')?.api.close();
+      return;
+    }
     const sync = () => {
       if (!dock.width || printing()) return;
       const wide = split(dock);
@@ -181,7 +186,7 @@ function useHome(enabled: boolean, dock: DockviewApi | null, active: boolean, re
     const observer = new ResizeObserver(sync);
     if (workspace) observer.observe(workspace);
     return () => observer.disconnect();
-  }, [dock, enabled, active, layout, reset, storefront]);
+  }, [dock, enabled, active, layout, reset, storefront, !!changePage, activePanelId]);
 
   function choose(next: Layout) {
     if (next === 'home' || storefront || !enabled) changePage?.(next === 'home');

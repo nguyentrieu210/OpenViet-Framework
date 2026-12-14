@@ -1,3 +1,4 @@
+import type { AccountAppearance } from './appearance';
 import type { PrincipalInfo } from '../types';
 
 export const DISPLAY_NAME_LIMIT = 200;
@@ -18,6 +19,7 @@ export interface OrganizationSummary {
 export interface AccountAvatar { revision: number; jpeg: string | null }
 export interface AccountName { revision: number; display_name: string }
 export interface IdentityProfile {
+  appearance?: AccountAppearance | null;
   account_name?: AccountName | null;
   avatar?: AccountAvatar;
   issuer: string;
@@ -52,8 +54,8 @@ class UnconfirmedProfileWrite extends Error {}
 
 // Only these revision-checked writes are safe to replay. Keep the identical
 // serialized body (including JPEG bytes) so a committed retry is a no-op.
-export async function saveProfile<T extends AccountName | AccountAvatar>(
-  token: string, path: '/api/identity/name' | '/api/identity/avatar' | `/api/identity/avatar?revision=${number}`,
+export async function saveProfile<T extends AccountName | AccountAvatar | AccountAppearance>(
+  token: string, path: '/api/identity/appearance' | '/api/identity/name' | '/api/identity/avatar' | `/api/identity/avatar?revision=${number}`,
   init: RequestInit & {body: string | Blob; method:'POST' | 'PUT'},
 ): Promise<T> {
   const send = () => organizationRequest<T>(token, path, {...init, signal: AbortSignal.timeout(20000)});
@@ -83,17 +85,19 @@ export async function organizationRequest<T>(token: string, path: string, init: 
   if (response.status === 204 && !path.startsWith('/api/identity/')) return undefined as T;
   const body = await response.json().catch(() => null) as { message?: string } | null;
   if (path.startsWith('/api/identity/')) {
+    const appearance = path === '/api/identity/appearance';
     const photo = path.startsWith('/api/identity/avatar');
     if (response.status === 401) throw new Error('Phiên đã hết hạn. Hãy đăng nhập lại.');
     if (response.status === 409) throw new ProfileConflict('Hồ sơ đã thay đổi. Hãy kiểm tra lại trước khi lưu.');
     if (response.status === 413) throw new Error('Ảnh quá lớn để lưu. Hãy chọn ảnh khác. (413)');
     if (response.status === 429) throw new Error('Đã lưu quá nhiều lần. Vui lòng thử lại sau một phút. (429)');
     const valid = body && typeof body === 'object' && 'revision' in body && Number.isSafeInteger(body.revision)
-      && (photo ? 'jpeg' in body && (body.jpeg === null || typeof body.jpeg === 'string')
+      && (appearance ? 'theme' in body && 'palette' in body && typeof body.theme === 'string' && typeof body.palette === 'string'
+        : photo ? 'jpeg' in body && (body.jpeg === null || typeof body.jpeg === 'string')
         : 'display_name' in body && typeof body.display_name === 'string');
     if (!response.ok || !valid) {
       if (response.status === 400 && body?.message) throw new Error(body.message);
-      const message = `Chưa xác nhận được thay đổi ${photo ? 'ảnh đại diện' : 'tên hiển thị'} (HTTP ${response.status}). Hãy thử lại.`;
+      const message = `Chưa xác nhận được thay đổi ${appearance ? 'giao diện' : photo ? 'ảnh đại diện' : 'tên hiển thị'} (HTTP ${response.status}). Hãy thử lại.`;
       if (response.ok || response.status >= 500) throw new UnconfirmedProfileWrite(message);
       throw new Error(message);
     }

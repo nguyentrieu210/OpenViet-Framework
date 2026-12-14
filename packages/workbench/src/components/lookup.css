@@ -1,0 +1,11 @@
+.ovf-lookup {position:relative;min-width:0;width:100%;flex:1}
+.ovf-workbench .ovf-lookup input.control {width:100%;padding-right:30px;text-overflow:ellipsis}
+.ovf-lookup>svg {position:absolute;right:10px;top:50%;transform:translateY(-50%);color:var(--text-muted);pointer-events:none}
+.ovf-lookup-menu {position:fixed;margin:0;inset:auto;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;
+  background:var(--surface-card);color:var(--text-primary);border:1px solid var(--border-subtle);border-radius:9px;
+  box-shadow:0 6px 22px #06142d26;padding:4px;font:13px/18px var(--ov-font)}
+.ovf-lookup-menu [role=option] {cursor:pointer;display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:6px}
+.ovf-lookup-menu [role=option] span {flex:1;overflow-wrap:anywhere}
+.ovf-lookup-menu [role=option][data-active],.ovf-lookup-menu [role=option]:hover {background:var(--surface-selected);color:var(--brand-accent)}
+.ovf-lookup-menu small {font-size:12px;color:var(--text-muted);display:block;padding:4px 6px}
+.ovf-lookup-menu [role=option] small {padding:0}

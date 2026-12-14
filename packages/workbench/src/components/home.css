@@ -65,10 +65,3 @@
 .ovf-section [data-ovf-service] .ovf-site-actions:not(:empty) { margin-top: 10px; }
 .ovf-section [data-ovf-service] .ovf-package-digest { overflow-wrap: anywhere; }
 .ovf-section [data-ovf-service] details { font-size: 13px; }
-@container store-page (min-width: 920px) {
-  .ovf-section [data-tool="/portal"] .ovf-entry-dashboard {
-    display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px;
-  }
-  .ovf-section [data-tool="/portal"] .ovf-entry-dashboard > * { margin: 0; min-width: 0; }
-  .ovf-section [data-tool="/portal"] .ovf-entry-dashboard > :is(.ovf-entry-page-heading,.ovf-site-portal) { grid-column: 1/-1; }
-}

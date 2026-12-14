@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import {MemberLookup} from './LookupField';
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Tag } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
 import { principalHasRole } from "../roles";
@@ -48,7 +49,6 @@ export function DocumentActivityPanel({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const loadRequest = useRef(0);
-  const datalist = useId();
   const endpoint =
     "/api/docs/" +
     encodeURIComponent(app) +
@@ -99,6 +99,7 @@ export function DocumentActivityPanel({
   }, [authToken, principal]);
   async function submit(e: React.FormEvent, action = kind) {
     e.preventDefault();
+    if(busy || (action==='assignment' && !assignee.trim()))return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -149,9 +150,7 @@ export function DocumentActivityPanel({
               onClick={()=>setAssigning(!assigning)}>{assigning?<IconClose/>:<IconPlus/>}</button>}
           </div>
           {canAssign && assigning && <form onSubmit={e=>void submit(e,'assignment')}>
-            <input className="control" list={datalist} aria-label="Người nhận việc" placeholder="Người nhận việc" required
-              value={assignee} onChange={e=>setAssignee(e.target.value)}/>
-            <datalist id={datalist}>{users.map(u=><option key={u.user_id} value={u.user_id}>{u.display_name}</option>)}</datalist>
+            <MemberLookup users={users} label="Người nhận việc" value={assignee} onChange={setAssignee} disabled={busy}/>
             <textarea className="control" rows={2} aria-label="Nội dung giao việc" placeholder="Nội dung giao việc" required
               maxLength={4000} value={assignment} onChange={e=>setAssignment(e.target.value)}/>
             <Button size="small" htmlType="submit" type="primary" disabled={busy||!assignment.trim()||!assignee.trim()}>Xác nhận giao việc</Button>
@@ -164,7 +163,7 @@ export function DocumentActivityPanel({
         {error && <Alert type="error" content={error}/>}
         {notice && <Alert type="success" closable content={notice} onClose={()=>setNotice('')}/>}
         <form onSubmit={e=>void submit(e,'comment')}>
-          <textarea className="control" aria-label="Nội dung trao đổi" rows={2} placeholder="Viết bình luận…"
+          <textarea className="control" aria-label="Nội dung trao đổi" rows={1} placeholder="Viết bình luận…"
             value={body} maxLength={4000} onChange={e=>setBody(e.target.value)}
             onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&body.trim()&&!busy)e.currentTarget.form?.requestSubmit();}}/>
           <button type="submit" aria-label="Gửi bình luận" title="Gửi bình luận (Ctrl + Enter)" disabled={!body.trim()||busy}><IconSend/></button>
@@ -210,22 +209,7 @@ export function DocumentActivityPanel({
           </select>
           {kind === "assignment" && (
             <>
-              <input
-                className="control"
-                list={datalist}
-                aria-label="Người nhận việc"
-                placeholder="Mã người nhận"
-                required
-                value={assignee}
-                onChange={(e) => setAssignee(e.target.value)}
-              />
-              <datalist id={datalist}>
-                {users.map((u) => (
-                  <option key={u.user_id} value={u.user_id}>
-                    {u.display_name}
-                  </option>
-                ))}
-              </datalist>
+              <MemberLookup users={users} label="Người nhận việc" value={assignee} onChange={setAssignee} disabled={busy}/>
             </>
           )}
         </div>

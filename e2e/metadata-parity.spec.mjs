@@ -111,7 +111,7 @@ test('Studio publishes and evolves a computed DocType, then Workbench manages it
   const input = key => form.locator('[id$="-field-'+key+'"]');
   await input('code').fill('A01');
   await input('group_id').fill('TOOLS');
-  await expect(form.locator('datalist option[value="TOOLS"]')).toHaveCount(1);
+  await form.locator('.ovf-lookup-menu [role=option]:visible').first().click();
   await input('qty').fill('3');
   await input('price').fill('12.25');
   await input('note').fill('Tổng hợp');

@@ -1,4 +1,4 @@
-import {reconcileDetails} from './components/doctype/recordDetail';
+import {reconcileDetails, showDetail} from './components/doctype/recordDetail';
 import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { SelectionProvider } from './components/TableAssistant';
 import { DockviewReact, themeDark, themeLight, type DockviewApi, type IDockviewPanelProps } from 'dockview-react';
@@ -128,15 +128,16 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
     const sync=()=>{
       for(const group of api.groups){
         const panel=group.activePanel;
-        const hide=!!app && !definition && !context.studioMode &&
-          (panel?.view.contentComponent==='doctype'||panel?.id==='overview'||panel?.id==='reports');
+        const hide=!context.studioMode && !definition && (
+          ((framework || !!app) && panel?.view.contentComponent==='doctype') ||
+          (!!app && (panel?.id==='overview'||panel?.id==='reports')));
         if(group.header.hidden!==hide)group.header.hidden=hide;
       }
     };
     sync();
     const subs=[api.onDidActivePanelChange(sync),api.onDidLayoutChange(sync)];
     return ()=>subs.forEach(s=>s.dispose());
-  },[api,app,definition,context.studioMode]);
+  },[api,app,definition,context.studioMode,framework]);
 
   useEffect(() => {
     if (!api) return;
@@ -161,7 +162,8 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
   }, [api, key, user]);
 
   return <div hidden={!visible} inert={!exposed} data-covered={storefront || undefined} className="ovf-surface" data-workspace={key}>
-    <WorkbenchContext.Provider value={{ ...context, workspaceApp: app, workspace: definition, workspaceActive: exposed }}>
+    <WorkbenchContext.Provider value={{ ...context, workspaceApp: app, workspace: definition, workspaceActive: exposed,
+      businessDocuments: !context.studioMode && (!!app || !!framework) }}>
       <SurfaceVisibility visible={exposed}><Provider><Selection>
         {Toolbar && <div role="toolbar" aria-label={definition.title} className="ovf-workspace-tools"><Toolbar /></div>}
         <DockviewReact className="ovf-dockview" theme={dark ? themeDark : themeLight}
@@ -179,6 +181,20 @@ function WorkspaceDock({ surface, user, visible, home, framework, dark, componen
             if (saved && framework) {
               dock.getPanel('cloud')?.api.close();
               dock.getPanel('assistant')?.api.close();
+              // Restore a previously standalone record beside its list.
+              const record = dock.activePanel;
+              if (!definition && !context.studioMode && record?.id.startsWith('record:') && !record.params?.detailFor) {
+                const {app: appId, name, recordId} = record.params ?? {};
+                const doc = appId && name && context.metadata.getDocType(appId, name);
+                if (doc && !doc.is_child && recordId && record.id === ['record', appId, name, recordId].join(':')) {
+                  const id = panelIdForDocType(appId, name);
+                  const list = dock.getPanel(id) ?? dock.addPanel({
+                    id, component: 'doctype', title: doc.label, params: {app: appId, name},
+                    position: {referencePanel: record.id, direction: 'within'},
+                  });
+                  showDetail(dock, list.api, doc, {id: recordId});
+                }
+              }
             }
             if (!dock.panels.length) initializeSurface(dock, surface);
             const overview = dock.getPanel('overview');

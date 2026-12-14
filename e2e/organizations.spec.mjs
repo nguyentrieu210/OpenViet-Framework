@@ -158,6 +158,66 @@ async function demoTasks(page,viewer=false){
  return home;
 }
 
+test('Account appearance syncs to a fresh browser and colors the title bar',async({page,browser})=>{
+  let stored=null;
+  async function device(tab){
+    const state=await fixture(tab);
+    await tab.route('**/api/identity',route=>route.fulfill({json:{issuer:'https://identity.test',subject:'organization-browser-user',email_verified:true,organizations:state.organizations,appearance:stored}}));
+    await tab.route('**/api/identity/appearance',async route=>{
+      const req=route.request();
+      expect(req.headers().authorization).toBe('Bearer '+state.source);
+      const data=req.postDataJSON();
+      expect(Object.keys(data).sort()).toEqual(['palette','revision','theme']);
+      expect(data.revision).toBe(stored?.revision??0);
+      stored={...data,revision:data.revision+1};
+      await route.fulfill({json:stored});
+    });
+    await tab.goto('/');
+    await expect(tab.locator('.ovf-workbench')).toBeVisible();
+  }
+  await device(page);
+  await expect.poll(()=>stored?.revision).toBe(1);
+  await page.getByRole('button',{name:'Màu chủ đề',exact:true}).click();
+  await page.getByRole('button',{name:'Hồng phấn'}).click();
+  await page.getByRole('button',{name:'Tối',exact:true}).click();
+  await expect.poll(()=>stored?.theme).toBe('dark');
+  expect(stored.palette).toBe('rose');
+  await expect(page.locator('meta[name=theme-color]')).not.toHaveAttribute('content','#102b3b');
+  const other=await browser.newPage();
+  try{
+    await device(other);
+    await expect(other.locator('.ovf-workbench')).toHaveAttribute('data-theme','dark');
+    await expect(other.locator('html')).toHaveAttribute('data-ovf-palette','rose');
+    await expect(other.locator('meta[name=theme-color]')).toHaveAttribute('content',await page.locator('meta[name=theme-color]').getAttribute('content'));
+    await other.reload();
+    await expect(other.locator('html')).toHaveAttribute('data-ovf-palette','rose');
+  }finally{await other.close();}
+});
+
+test('Document workbench opens Framework lists and deep links in a single right detail',async({page})=>{
+  await demoTasks(page);
+  await page.route('**/api/work-queue?sent=false',r=>r.fulfill({json:[]}));
+  await page.goto('/app?view=workspace');
+  await page.getByRole('button',{name:'Mở thanh điều hướng'}).click();
+  const nav=page.locator('#workbench-nav');
+  const tasks=nav.getByRole('button',{name:'Công việc',exact:true});
+  await expect(nav).toBeVisible();
+  if(!await tasks.isVisible()) await nav.getByRole('button',{name:/Demo App/}).first().click();
+  await tasks.click();
+  const grid=page.locator('.wb-data-grid:visible');
+  const detail=page.locator('.document-panel[data-detail]:visible');
+  await grid.locator('.doc-subject').first().click();
+  await expect(detail.locator('input[name=subject]')).toHaveValue(/Khảo sát/);
+  await expect(tasks).toHaveAttribute('aria-current','page');
+  await expect(page.locator('.document-panel .arco-tabs-header-nav:visible,.dv-tab:visible')).toHaveCount(0);
+  await page.goto('/app?app=demo&doctype=Task&record=77777777-1111-4444-8888-000000000001');
+  await expect(detail.locator('input[name=subject]')).toHaveValue('Tổng hợp báo cáo tuần');
+  await expect(grid).toBeVisible();
+  await page.reload();
+  await expect(detail).toHaveCount(1);
+  await expect(grid).toBeVisible();
+});
+
 test('Grid editing sends only the changed field, supports Tab and Escape and skips locked rows',async({page})=>{
   const home=await demoTasks(page);
   const patches=[];
@@ -362,8 +422,7 @@ test('Document workbench moves an existing category into the right group and kee
   const input=page.locator('input[name=category_code]:visible');
   await expect(grid).toContainText('Test');
   const button=name=>detail.getByRole('button',{name,exact:true});
-  await grid.locator('tbody tr').press('Shift+F10');
-  await page.getByRole('menuitem',{name:/Mở riêng/}).click();
+  await grid.locator('.doc-subject').first().click();
   await expect(input).toHaveValue('Test');
   await page.locator('input[name=category_name]:visible').fill('Nội dung đã nhập');
   await nav.click();
@@ -438,8 +497,12 @@ test('Document workbench keeps one right detail, separates record actions and pr
   await expect(detail.getByRole('group',{name:'Thao tác phiếu'})).toBeVisible();
   await expect(button('Xóa bản nháp')).toBeVisible();
   await expect(button('Đính kèm tệp')).toBeVisible();
+  await page.route('**/api/team-chat?directory=true',r=>r.fulfill({json:{people:[{user_id:'identity:opaque-member-key',name:'Nguyễn An'}]}}));
   await button('Giao việc').click();
-  await expect(detail.getByLabel('Người nhận việc')).toBeVisible();
+  const member=detail.getByLabel('Người nhận việc');
+  await member.fill('nguyen');
+  await detail.getByRole('option',{name:'Nguyễn An'}).click();
+  await expect(member).toHaveValue('Nguyễn An');
   await expect(detail.getByLabel('Nội dung trao đổi')).toBeVisible();
   await expect(button('Nhập CSV / XLSX')).toHaveCount(0);
   await detail.getByText('Lịch sử thay đổi',{exact:true}).click();
@@ -540,13 +603,11 @@ test('Document workbench opens a second record without a redundant tab bar',asyn
   const home=await demoTasks(page);
   await home.getByRole('button',{name:'Công việc',exact:true}).click();
   const row=page.locator('.wb-data-grid tbody tr[tabindex="0"]:visible').first();
-  await row.press('Shift+F10');
-  await page.getByRole('menuitem',{name:/Mở riêng/}).click();
+  await row.locator('.doc-subject').click();
   await expect(page.locator('input[name="subject"]:visible')).toHaveValue('Khảo sát hiện trạng vườn cây');
   await expect(page.locator('.dv-tab:visible')).toHaveCount(0);
   await page.locator('input[name="subject"]:visible').fill('Nội dung vừa sửa');
-  await page.setViewportSize({width:390,height:640});
-  await expect(page.getByRole('button',{name:'Cập nhật bản nháp'})).toBeInViewport({ratio:1});
+  await expect(page.locator('.document-panel[data-detail]').getByRole('button',{name:'Lưu',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'Phiếu đang mở và bố cục'}).click();
   const dialog=page.getByRole('dialog',{name:'Phiếu đang mở'});
   await expect(dialog).toContainText('TASK-0019');

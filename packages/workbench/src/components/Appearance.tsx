@@ -1,3 +1,4 @@
+import { palettes, useAccountAppearance, type Palette, type AppearanceAccount } from '../identity/appearance';
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { IconCheck, IconClose, IconDownload, IconMoon, IconSun } from '@arco-design/web-react/icon';
 import type { WorkbenchTheme } from '../preferences';
@@ -13,11 +14,6 @@ function savedTheme(): WorkbenchTheme | undefined {
   } catch { /* Private browsing may block persistence. */ }
 }
 
-const palettes = {
-  classic: 'Mặc định', rose: 'Hồng phấn', iris: 'Tử đinh hương', sky: 'Thiên thanh',
-  mint: 'Bạc hà', amber: 'Nắng mật ong', dusk: 'Hoàng hôn',
-};
-type Palette = keyof typeof palettes;
 const paletteKey = 'ovf:palette:v1';
 function savedPalette(): Palette {
   try {
@@ -105,33 +101,63 @@ function useInstallFramework() {
   </div>;
 }
 
-export function AppearanceProvider({ children, prompt }: { children: ReactNode; prompt: boolean }) {
+export function AppearanceProvider({ children, prompt, account, token }: {
+  children: ReactNode; prompt: boolean; account: AppearanceAccount; token:string;
+}) {
   const installButton = useInstallFramework();
-  const [theme, setTheme] = useState(savedTheme);
-  const [palette, setPalette] = useState(savedPalette);
+  const [guestTheme, setGuestTheme] = useState(savedTheme);
+  const [guestPalette, setGuestPalette] = useState(savedPalette);
   const [editing, setEditing] = useState(false);
   const openColors=useCallback(()=>setEditing(true),[]);
+  const {selection,save,error,retry,discard}=useAccountAppearance(token,account,{theme:guestTheme,palette:guestPalette});
+  const system = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  const theme = token ? selection?.theme ?? guestTheme ?? system : guestTheme;
+  const palette = token ? selection?.palette ?? guestPalette : guestPalette;
   useLayoutEffect(()=>{
     const root=document.documentElement;
     if(palette==='classic') delete root.dataset.ovfPalette;
     else root.dataset.ovfPalette=palette;
-    try { localStorage.setItem(paletteKey,palette); } catch { /* Session only. */ }
+    // Installed PWA chrome takes a solid color. Match the leading stop of the header.
+    const meta=document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    const dark=(theme??system)==='dark';
+    const hue = getComputedStyle(root).getPropertyValue('--hue-a').trim();
+    if (meta) {
+      const base=dark?[25,26,34]:[255,255,255];
+      const ratio=dark ? .20 : .32;
+      meta.content=palette==='classic'||!/^#[\da-f]{6}$/i.test(hue) ? (dark?'#232324':'#f3f3f3') :
+        '#'+base.map((v,i)=>Math.round(v*(1-ratio)+parseInt(hue.slice(1+i*2,3+i*2),16)*ratio)
+          .toString(16).padStart(2,'0')).join('');
+    }
     return ()=>{delete root.dataset.ovfPalette;};
-  },[palette]);
+  },[theme,palette,system]);
   const choose = useCallback((next: WorkbenchTheme) => {
-    setTheme(next);
+    if (token) save({theme:next,palette});
+    else {
+      setGuestTheme(next);
+      try { localStorage.setItem(key,next); } catch { /* Session only. */ }
+    }
     setEditing(false);
-    try { localStorage.setItem(key, next); } catch { /* Use the current session. */ }
-  }, []);
+  }, [token,save,palette]);
+  const setPalette=(next:Palette)=>{
+    if(token) save({theme:theme??system,palette:next});
+    else {
+      setGuestPalette(next);
+      try {localStorage.setItem(paletteKey,next);} catch { /* Session only. */ }
+    }
+  };
   const appearance = useMemo(() => ({theme, choose, palette, openColors}), [theme, choose, palette, openColors]);
-  const system = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  const warning=error && <div className="ovf-theme-warning" role="alert">{error}
+    <button type="button" onClick={retry}>Thử lại</button>
+    <button type="button" onClick={discard}>Bỏ thay đổi</button>
+  </div>;
   return <Context.Provider value={appearance}>
     {children}
+    {!editing && warning}
     {((prompt && !theme) || editing) && <StoreDialog label="ovf-appearance-title" theme={theme??system} onDismiss={() => theme ? setEditing(false) : choose(system)}>
       <section className="ovf-appearance">
         <div className="ovf-dialog-brand"><ProductMark /><BrandName name="OpenViệt" /></div>
         <h1 id="ovf-appearance-title">Chọn giao diện</h1>
-        <p>Chọn cách hiển thị OpenViệt trên thiết bị này.</p>
+        <p>{token?'Giao diện được đồng bộ theo tài khoản OpenViệt ID.':'Chọn cách hiển thị OpenViệt trên thiết bị này.'}</p>
         <div className="ovf-theme-options">
           {(['light','dark'] as const).map(value => <button key={value} type="button" data-preview={value}
             aria-pressed={value===theme} data-initial-focus={value === (theme??system) || undefined} onClick={() => choose(value)}>
@@ -150,6 +176,7 @@ export function AppearanceProvider({ children, prompt }: { children: ReactNode; 
               {color===palette && <IconCheck/>}
             </button>)}</div>
         </div>
+        {warning}
         {installButton}
       </section>
       {editing ? <div className="ovf-dialog-note"><button type="button" className="ovf-finish" onClick={()=>setEditing(false)}>Xong</button></div> :

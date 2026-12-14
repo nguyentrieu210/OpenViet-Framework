@@ -199,7 +199,8 @@ test("named role, owner-only access, Link scopes and document shares retain fiel
     ).toHaveCount(1);
     await page
       .getByLabel("Người dùng áp dụng phạm vi", { exact: true })
-      .selectOption(viewer);
+      .fill("QA Scoped Viewer");
+    await page.getByRole("option",{name:/QA Scoped Viewer/}).click();
     await page
       .getByLabel("DocType áp dụng phạm vi", { exact: true })
       .selectOption("custom." + source);
@@ -249,7 +250,8 @@ test("named role, owner-only access, Link scopes and document shares retain fiel
     await shares.locator("summary").click();
     await shares
       .getByLabel("Người nhận chia sẻ", { exact: true })
-      .selectOption(viewer);
+      .fill("QA Scoped Viewer");
+    await shares.getByRole("option",{name:/QA Scoped Viewer/}).click();
     await shares
       .getByRole("button", { name: "Lưu chia sẻ", exact: true })
       .click();

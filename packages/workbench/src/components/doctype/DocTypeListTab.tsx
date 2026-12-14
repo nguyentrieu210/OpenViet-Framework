@@ -4,7 +4,7 @@ import {ListPopover} from './DocumentOverlays';
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Spin, Tag } from "@arco-design/web-react";
 import {
-  IconFilter,IconSettings,IconDown,IconMore,IconEye,IconLaunch,IconCopy,IconEdit,IconSearch,IconClose,IconLineHeight,
+  IconFilter,IconSettings,IconDown,IconMore,IconEye,IconCopy,IconEdit,IconSearch,IconClose,IconLineHeight,
   IconUp,
   IconList,
   IconDownload,
@@ -149,7 +149,6 @@ export function DocTypeListTab({
   const [peek,inspect]=useState(false);
   const menu=useRef<HTMLDivElement>(null);
   const origin=useRef<HTMLButtonElement|null>(null);
-  const {openDocument}=useWorkbench();
   const rowButtons=useRef<HTMLTableSectionElement>(null);
   const names = columns.map(col => col.name);
   const dragged = useRef('');
@@ -503,8 +502,6 @@ export function DocTypeListTab({
             el.style.top=Math.max(8,Math.min(parseFloat(el.style.top),innerHeight-400))+'px';
             requestAnimationFrame(()=>el.querySelector('button')?.focus());
           }}><IconEye/>Xem nhanh</button>
-          {openDocument&&<button type="button" role="menuitem" onClick={()=>{closeMenu();openDocument(doc.app,doc.name,target.id);}}>
-            <IconLaunch/>Mở riêng trong Workbench</button>}
           {target.doc_no&&<button type="button" role="menuitem" onClick={async()=>{
             closeMenu();setNotice('');setError('');
             try{await navigator.clipboard.writeText(target.doc_no!);setNotice('Đã sao chép mã phiếu.');}

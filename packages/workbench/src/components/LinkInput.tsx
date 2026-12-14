@@ -1,4 +1,5 @@
-import { useEffect, useId, useState } from "react";
+import {LookupField} from './LookupField';
+import { useEffect, useState } from "react";
 import { useWorkbench } from "../WorkbenchContext";
 import { panelIdForDocType } from "../registries";
 import type { LinkOption, RegisteredDocType } from "../types";
@@ -34,9 +35,9 @@ export function LinkInput({
 }: LinkInputProps) {
   const { commands, health, authToken, principal, openDocument } =
     useWorkbench();
-  const listId = useId();
+  const [search,setSearch]=useState<string>();
+  const [loading,setLoading]=useState(false);
   const [options, setOptions] = useState<LinkOption[]>([]);
-  const [touched, setTouched] = useState(false);
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState("");
   async function openReference() {
@@ -82,17 +83,18 @@ export function LinkInput({
     targetDoc &&
       health?.documents_enabled &&
       authToken &&
-      principal &&
-      !readOnly,
+      principal,
   );
 
   useEffect(() => {
-    if (!canLookup || !targetDoc || !touched) return;
+    if (!canLookup || !targetDoc || (search===undefined&&!value)) return;
+    const query=search??value;
+    setLoading(true);
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       const qs = new URLSearchParams({ limit: "20" });
-      if (value.trim()) {
-        qs.set("q", value.trim());
+      if (query.trim()) {
+        qs.set("q", query.trim());
       }
       fetch(
         `/api/docs/${encodeURIComponent(targetDoc.app)}/${encodeURIComponent(targetDoc.name)}/lookup?${qs.toString()}`,
@@ -102,58 +104,27 @@ export function LinkInput({
         },
       )
         .then((res) => (res.ok ? (res.json() as Promise<LinkOption[]>) : []))
-        .then((items) => setOptions(items))
-        .catch(() => {
-          // Ignore abort / lookup failures silently.
-        });
+        .then(items=>{if(!controller.signal.aborted)setOptions(Array.isArray(items)?items:[]);})
+        .catch(()=>{if(!controller.signal.aborted)setOptions([]);})
+        .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     }, 180);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [canLookup, targetDoc, authToken, value, touched]);
+  }, [canLookup, targetDoc, authToken, value, search]);
 
   return (
     <div className="link-control-row">
-      <input
-        id={id}
-        name={name}
-        type="text"
-        list={canLookup ? listId : undefined}
-        className={
-          compact
-            ? hasError
-              ? "control child-cell-control is-invalid"
-              : "control child-cell-control"
-            : hasError
-              ? "control is-invalid"
-              : "control"
-        }
-        required={required}
-        readOnly={readOnly}
-        autoCorrect="off"
-        autoCapitalize="none"
-        spellCheck={false}
-        aria-invalid={hasError || undefined}
-        aria-describedby={describedBy}
-        placeholder={`Mã ${targetDoc?.label ?? targetName ?? ""}`}
-        value={value}
-        onFocus={() => setTouched(true)}
-        onChange={(ev) => {
-          setTouched(true);
-          onChange(ev.target.value);
-        }}
-      />
-      {canLookup && (
-        <datalist id={listId}>
-          {options.map((opt) => (
-            <option key={opt.id} value={idOnly ? opt.id : opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </datalist>
-      )}
+      <LookupField id={id} name={name} required={required} readOnly={readOnly} invalid={hasError}
+        className={['control',compact?'child-cell-control':'',hasError?'is-invalid':''].join(' ')}
+        describedBy={describedBy} value={value} allowText
+        placeholder={`Tìm ${targetDoc?.label ?? targetName ?? 'bản ghi'}…`}
+        options={options.map(opt=>({value:idOnly?opt.id:opt.value,label:opt.label||opt.value,
+          hint:opt.value!==opt.id&&opt.value!==opt.label?opt.value:undefined}))}
+        loading={loading} onSearch={canLookup?setSearch:undefined}
+        onChange={next=>{setOpenError('');onChange(next);}}/>
       {targetDoc && (
         <button
           type="button"

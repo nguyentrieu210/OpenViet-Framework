@@ -28,6 +28,7 @@ export interface WorkbenchContextValue {
   overviewTitle: string;
   overviewSubtitle: string;
   studioMode?: boolean;
+  businessDocuments?: boolean;
   realtimeConnected: boolean;
   lastRealtimeEvent: RealtimeEvent | null;
   openDocument?: (app: string, doctype: string, id: string) => void;

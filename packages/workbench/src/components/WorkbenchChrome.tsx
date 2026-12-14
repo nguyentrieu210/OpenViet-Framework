@@ -250,9 +250,11 @@ export function WorkbenchNavigation({
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
   }, [mobileNavOpen, onCloseMobile]);
+  const selectedPanel=activePanelId?.startsWith('record:')
+    ? 'doctype:'+activePanelId.split(':').slice(1,3).join(':') : activePanelId;
   const navButton = (id: string, command: string, label: string, Icon: IconComponent) => (
-    <button key={id} type="button" className={'nav-btn' + (activePanelId === id ? ' is-active' : '')}
-      aria-current={activePanelId === id ? 'page' : undefined} title={label}
+    <button key={id} type="button" className={'nav-btn' + (selectedPanel === id ? ' is-active' : '')}
+      aria-current={selectedPanel === id ? 'page' : undefined} title={label}
       onClick={() => { onCloseMobile(); commands.execute(command); }}>
       <Icon aria-hidden="true" className="wb-nav-icon" /><span className="nav-btn-label">{label}</span>
       {(enabled || inApp) && id === 'notifications-jobs' && unread > 0 && <b className="wh-count">{unread}</b>}

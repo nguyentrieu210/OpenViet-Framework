@@ -65,8 +65,8 @@ const pending=new WeakMap<object, Map<string,DraftSnapshot>>();
 export function hasDocumentDrafts(dock:object){return !!pending.get(dock)?.size;}
 // Compact navigation reads the exact same permitted panes as the desktop strip.
 function DocumentSections({children,tools,label,...props}:React.ComponentProps<typeof Tabs> & {tools:React.ReactNode;label:string}) {
-  const {workspaceApp,studioMode}=useWorkbench();
-  if (workspaceApp && !studioMode) {
+  const {businessDocuments}=useWorkbench();
+  if (businessDocuments) {
     // Keep the same permissions as Studio, without exposing its tab strip.
     let content: React.ReactNode;
     React.Children.forEach(children,child=>{
@@ -163,9 +163,9 @@ function DocumentContent(props:ContentProps) {
     permissions,
     lastRealtimeEvent,
     openSessionDialog,
-    workspaceApp,workspaceActive=true,studioMode,
+    workspaceApp,workspaceActive=true,studioMode,businessDocuments,
   } = useWorkbench();
-  const compactApp = !!workspaceApp && !studioMode && !creation;
+  const compactApp = !!businessDocuments && !creation;
   const detailFor = props.params.detailFor;
   const [previewId,setPreviewId] = useState<string>();
   const [,notifyDraft] = React.useReducer((n:number)=>n+1,0);
@@ -1005,7 +1005,7 @@ function DocumentContent(props:ContentProps) {
   const discard=()=>!dirty||window.confirm('Phiếu có thay đổi chưa lưu. Bỏ các thay đổi này?');
   const createNew=()=>{
     if(busy||!createAllowed)return;
-    if(doc&&workspaceApp&&!studioMode&&openCreation){openCreation(doc,invalidateList);return;}
+    if(doc&&compactApp&&openCreation){openCreation(doc,invalidateList);return;}
     if(!activeRecord&&dirty&&activeTab!=='form'){activateForm();return;}
     if(!discard())return;
     startNewDraft();

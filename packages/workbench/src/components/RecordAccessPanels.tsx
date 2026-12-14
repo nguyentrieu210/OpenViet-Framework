@@ -1,3 +1,4 @@
+import {MemberLookup} from './LookupField';
 import {
   useCallback,
   useEffect,
@@ -66,17 +67,6 @@ export function useTenantDirectory(enabled: boolean, includeInactive = false) {
     return () => controller.abort();
   }, [authToken, enabled, includeInactive]);
   return { users, error };
-}
-function UserOptions({ users }: { users: TenantUserRecord[] }) {
-  return (
-    <>
-      {users.map((user) => (
-        <option key={user.user_id} value={user.user_id}>
-          {user.display_name} ({user.user_id})
-        </option>
-      ))}
-    </>
-  );
 }
 
 export function DataScopesPanel() {
@@ -228,16 +218,7 @@ export function DataScopesPanel() {
           <div className="form-grid">
             <label>
               Người dùng
-              <select
-                className="control"
-                aria-label="Người dùng áp dụng phạm vi"
-                value={user}
-                required
-                onChange={(e) => setUser(e.target.value)}
-              >
-                <option value="">Chọn người dùng</option>
-                <UserOptions users={users} />
-              </select>
+              <MemberLookup users={users} label="Người dùng áp dụng phạm vi" value={user} onChange={setUser} disabled={busy}/>
             </label>
             <label>
               DocType
@@ -540,18 +521,7 @@ export function DocumentSharesPanel({
         <div className="form-grid">
           <label>
             Người nhận
-            {admin ? <select
-              className="control"
-              aria-label="Người nhận chia sẻ"
-              value={user}
-              required
-              disabled={busy}
-              onChange={(e) => setUser(e.target.value)}
-            >
-              <option value="">Chọn thành viên</option>
-              <UserOptions users={users} />
-            </select> : <input className="control" aria-label="Người nhận chia sẻ" placeholder="Mã người dùng nội bộ"
-              value={user} required disabled={busy} onChange={e => setUser(e.target.value)} />}
+            <MemberLookup users={users} label="Người nhận chia sẻ" value={user} onChange={setUser} disabled={busy}/>
           </label>
           <label>
             Hết hạn (giờ địa phương)
@@ -600,7 +570,7 @@ export function DocumentSharesPanel({
               <tr key={row.key}>
                 <td>
                   {users.find((u) => u.user_id === row.user_id)?.display_name ??
-                    row.user_id}
+                    (row.user_id.startsWith('identity:')?'Thành viên':row.user_id)}
                 </td>
                 <td>
                   {row.expires_at

@@ -145,7 +145,7 @@
 [data-ovf-palette] .ovf-public-store {background:linear-gradient(165deg,var(--tint-1),var(--tint-2) 56%,var(--tint-3))}
 [data-ovf-palette] :is(.ovf-public-store,.ovf-workbench[data-home]) :is(.ovf-store,.ovf-store-content,.ovf-framework-page),
 [data-ovf-palette] .ovf-workbench[data-home] .document-panel {background:var(--tint-page)}
-[data-ovf-palette] .ovf-workbench[data-home] .doc-detail-header {background:var(--tint-ribbon);border-radius:8px;padding:6px 8px;margin-top:0}
+[data-ovf-palette] .ovf-workbench[data-home] .doc-detail-header {background:var(--tint-ribbon)}
 [data-ovf-palette] .ovf-workbench[data-home] .doc-detail-head {background:transparent}
 [data-ovf-palette] .ovf-workbench[data-home] .wb-data-grid {background:var(--surface-card)}
 [data-ovf-palette] .ovf-workbench[data-home] .wb-data-grid th {background:var(--tint-2)}
@@ -175,3 +175,25 @@
   background:var(--ov-selection)
 }
 [data-ovf-palette] :is(button,a,input,textarea,select,[tabindex]):focus-visible {outline-color:var(--ov-accent)}
+
+/* Shared business header, signed-in and guest wordmarks, and high-contrast selection. */
+.ovf-workbench[data-home] .topbar .brand-meta,
+.ovf-public-store>header .ovf-wordmark-framework {
+  font:600 14px/20px var(--ov-font);color:inherit;opacity:1;letter-spacing:-.2px
+}
+.ovf-workbench[data-home] .topbar .topbar-left {align-items:center;gap:6px}
+.ovf-workbench[data-home] .topbar .wh-org {
+  border-left-color:color-mix(in srgb,currentColor 34%,transparent);font-weight:550;min-height:22px
+}
+.ovf-workbench[data-home] .sidebar .nav-btn {font-size:13px}
+.ovf-workbench[data-home] .sidebar .nav-btn.is-active {
+  background:var(--ov-action);color:var(--ov-on-action);font-weight:650;box-shadow:none
+}
+.ovf-workbench[data-home] .sidebar .nav-btn.is-active .wb-nav-icon {color:inherit}
+.ovf-workbench[data-home] .sidebar .nav-btn:not(.is-active):hover {background:var(--surface-card);color:var(--text-primary)}
+.ovf-theme-warning {display:flex;align-items:center;gap:8px;padding:10px;color:var(--ink,var(--text-primary));font:13px/18px var(--ov-font)}
+.ovf-theme-warning button {border:0;border-radius:6px;cursor:pointer;padding:6px 9px;background:var(--ov-action);color:white}
+.ovf-theme-warning[role=alert]:not(.ovf-appearance *) {
+  position:fixed;right:18px;bottom:30px;z-index:5000;background:var(--surface-card);
+  border:1px solid var(--border-subtle);box-shadow:0 6px 22px #06142d26;border-radius:10px
+}

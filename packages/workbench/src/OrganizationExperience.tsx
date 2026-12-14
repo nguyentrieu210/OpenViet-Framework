@@ -77,10 +77,11 @@ export function useAccountProfile(enabled: boolean) {
       channel.current = null;
     };
   }, [token, reload]);
-  function updateProfile(change: Pick<IdentityProfile, 'account_name' | 'avatar'>) {
+  function updateProfile(change: Pick<IdentityProfile, 'account_name' | 'avatar' | 'appearance'>) {
     setLoaded(current => {
       if (!current || current.token !== token) return current;
       const previous = current.value;
+      if (change.appearance && change.appearance.revision < (previous.appearance?.revision ?? 0)) return current;
       if (change.avatar && change.avatar.revision < (previous.avatar?.revision ?? 0)) return current;
       if (change.account_name && change.account_name.revision < (previous.account_name?.revision ?? 0)) return current;
       return {token, value: {...previous, ...change}};
@@ -95,6 +96,7 @@ export function useAccountProfile(enabled: boolean) {
       .then(value => {
         if (!controller.signal.aborted) setLoaded(current => {
           const previous = current?.token === token ? current.value : undefined;
+          if (previous?.appearance && previous.appearance.revision > (value.appearance?.revision ?? 0)) value.appearance = previous.appearance;
           if (previous?.avatar && previous.avatar.revision > (value.avatar?.revision ?? 0)) value.avatar = previous.avatar;
           if (previous?.account_name && previous.account_name.revision > (value.account_name?.revision ?? 0)) value.account_name = previous.account_name;
           return {token, value};
@@ -108,6 +110,7 @@ export function useAccountProfile(enabled: boolean) {
   return {
     profile: profile && accountName ? { ...profile, display_name: accountName } : profile,
     loading, error, reload,
+    applyAppearance: (appearance: NonNullable<IdentityProfile['appearance']>) => updateProfile({appearance}),
     applyAvatar: (avatar: NonNullable<IdentityProfile['avatar']>) => updateProfile({avatar}),
     applyName: (name: NonNullable<IdentityProfile['account_name']>) => updateProfile({account_name:name}),
   };

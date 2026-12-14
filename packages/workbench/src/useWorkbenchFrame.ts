@@ -50,7 +50,7 @@ export function useWorkbenchFrame({
     if (!navKey) setPreferences(prev => ({ ...prev, sidebarWidth, sidebarCollapsed }));
     else {
       setBusinessNav(prev => ({ ...prev, [navKey]: { sidebarWidth, sidebarCollapsed } }));
-      savePreferences(preferenceScope + ':' + navKey, { ...preferences, sidebarWidth, sidebarCollapsed });
+      savePreferences(preferenceScope + ':' + navKey, { ...preferences, sidebarWidth, sidebarCollapsed }, isManaged);
     }
   };
   const toggleSidebar = () => changeNav(preferences.sidebarWidth, !preferences.sidebarCollapsed);
@@ -63,8 +63,8 @@ export function useWorkbenchFrame({
   }, [entryMode, setMode]);
 
   useEffect(() => {
-    savePreferences(preferenceScope, shellPreferences);
-  }, [preferenceScope, shellPreferences]);
+    savePreferences(preferenceScope, shellPreferences, isManaged);
+  }, [preferenceScope, shellPreferences, isManaged]);
 
   useEffect(() => {
     if (!active) return;

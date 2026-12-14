@@ -41,9 +41,9 @@ export function readPreferences(brand: string, managed = false, collapsed = fals
   }
 }
 
-export function savePreferences(brand: string, prefs: WorkbenchPreferences): void {
+export function savePreferences(brand: string, prefs: WorkbenchPreferences, managed = false): void {
   try {
-    window.localStorage.setItem(preferenceKey(brand), JSON.stringify(prefs));
+    window.localStorage.setItem(preferenceKey(brand), JSON.stringify(managed ? { ...prefs, theme: undefined } : prefs));
   } catch {
     // Restricted storage must not prevent normal workbench use.
   }

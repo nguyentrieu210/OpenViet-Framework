@@ -4,6 +4,7 @@ import { displayBrand } from "./components/ProductMark";
 import { DataOperationsPanel } from "./components/DataOperationsPanel";
 import "./advanced.css";
 import { CloudPanel } from "./components/CloudPanel";
+import { showDetail } from "./components/doctype/recordDetail";
 import { initializeSurface, type Surface, type BusinessWorkspace, type WorkspacePanel } from "./WorkspaceDock";
 import { AssistantPanel } from "./components/AssistantPanel";
 import { registerPanelCommands } from "./panelCommands";
@@ -695,6 +696,11 @@ export function WorkbenchApp({
       const doc = metadata.getDocType(app, name);
       const dock = dockRef.current;
       if (!doc || !dock) return;
+      if (mode === "business" && isManaged && !definition) {
+        openDocType(doc);
+        const list = dock.getPanel(panelIdForDocType(app,name));
+        if (list && showDetail(dock,list.api,doc,{id:recordId})) return;
+      }
       const id = "record:" + app + ":" + name + ":" + recordId;
       const existing = dock.getPanel(id);
       if (existing) existing.api.setActive();
@@ -708,7 +714,7 @@ export function WorkbenchApp({
       setActivePanelId(id);
       setMobileNavOpen(false);
     },
-    [scope, initialDocType, ownerOf, definition, onWorkspace, metadata, selectBusiness, storefront],
+    [scope, initialDocType, ownerOf, definition, onWorkspace, metadata, selectBusiness, storefront, mode, isManaged, openDocType],
   );
 
   const openAssistant = useCallback(() => {

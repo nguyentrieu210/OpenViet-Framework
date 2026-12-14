@@ -460,9 +460,9 @@ function WorkInbox() {
 
   return <section className="ovf-entry-notification-section" aria-labelledby="ovf-work-inbox-title">
     <div className="ovf-entry-section-heading">
-      <h2 id="ovf-work-inbox-title">Hộp việc</h2>
-      <button type="button" className="ovf-entry-text-button" disabled={loading} onClick={() => setReload((value) => value + 1)}>
-        <IconRefresh aria-hidden="true" /> Làm mới hộp việc
+      <h2 id="ovf-work-inbox-title"><IconList aria-hidden/>Hộp việc</h2>
+      <button type="button" className="ovf-entry-text-button" disabled={loading} title="Làm mới hộp việc" aria-label="Làm mới hộp việc" onClick={() => setReload((value) => value + 1)}>
+        <IconRefresh aria-hidden="true" />
       </button>
     </div>
     {loading && <Busy label="Đang tải việc được giao…" />}
@@ -512,18 +512,20 @@ function Portal() {
     finally { setSaving(null); }
   }, [identity.token]);
   const shown = onlyUnread ? notifications.filter((item) => !item.is_read) : notifications;
-  return <div className="ovf-entry-dashboard">
+  return <div className="ovf-entry-dashboard ovf-personal">
     <section className="ovf-entry-page-heading"><div><h1 tabIndex={-1}>Cổng cá nhân</h1></div>{identity.principal?.can_access_workbench === false ? <Link href="/account" className="ovf-entry-button is-secondary">Tài khoản của tôi</Link> : null}</section>
+    <div className="personal-tasks">
     <WorkInbox key={identity.principal?.tenant_id + ':' + identity.principal?.user_id} />
     {identity.principal?.can_access_workbench !== false && <EcosystemWorkItems
       key={'gis:' + identity.principal?.tenant_id + ':' + identity.principal?.user_id} token={identity.token} />}
     <PortalDocuments />
+    </div>
     <section className="ovf-entry-notification-section" aria-labelledby="ovf-notification-title">
-      <div className="ovf-entry-section-heading"><div><h2 id="ovf-notification-title">Thông báo của tôi</h2><p>Hiển thị tối đa 50 thông báo gần nhất.</p></div>
-        <div className="ovf-entry-notification-actions"><label><input type="checkbox" checked={onlyUnread} onChange={(event) => setOnlyUnread(event.target.checked)} /> Chưa đọc</label><button type="button" className="ovf-entry-text-button" disabled={loading} onClick={() => setReload((value) => value + 1)}><IconRefresh aria-hidden="true" /> Làm mới</button></div>
+      <div className="ovf-entry-section-heading"><div><h2 id="ovf-notification-title" title="50 thông báo gần nhất"><IconNotification aria-hidden/>Thông báo của tôi</h2></div>
+        <div className="ovf-entry-notification-actions"><label><input type="checkbox" checked={onlyUnread} onChange={(event) => setOnlyUnread(event.target.checked)} /> Chưa đọc</label><button type="button" className="ovf-entry-text-button" disabled={loading} aria-label="Làm mới" title="Làm mới thông báo" onClick={() => setReload((value) => value + 1)}><IconRefresh aria-hidden="true" /></button></div>
       </div>
       {error && <Notice error>{error}</Notice>}
-      {loading ? <Busy label="Đang tải thông báo…" /> : !error && shown.length === 0 ? <div className="ovf-entry-empty"><IconNotification aria-hidden="true" /><h3>{onlyUnread ? 'Không có thông báo chưa đọc' : 'Bạn chưa có thông báo'}</h3><p>Các thông báo được gửi cho tài khoản của bạn sẽ xuất hiện tại đây.</p></div> :
+      {loading ? <Busy label="Đang tải thông báo…" /> : !error && shown.length === 0 ? <div className="ovf-entry-empty"><h3>{onlyUnread ? 'Không có thông báo chưa đọc' : 'Bạn chưa có thông báo'}</h3></div> :
         <ul className="ovf-entry-notification-list">{shown.map((item) => {
           const timestamp = new Date(item.created_at);
           return <li key={item.id} className={item.is_read ? '' : 'is-unread'}>
@@ -686,7 +688,8 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     page = <section className="ovf-entry-status-page"><p className="ovf-entry-eyebrow">404</p><h1 tabIndex={-1}>Không tìm thấy trang</h1><p className="ovf-entry-subtitle">Đường dẫn này không có trong ứng dụng.</p><Link href="/" className="ovf-entry-button">Về trang chủ<IconArrowRight aria-hidden="true" /></Link></section>;
   }
 
-  return <AppearanceProvider prompt={storefront}>
+  return <AppearanceProvider prompt={storefront} account={account}
+    token={signedIn && identity.config?.organizations_enabled ? identity.identityToken : ''}>
     <OrganizationsContext.Provider value={account}>
     <AccountPhotoContext.Provider value={profile?.avatar?.jpeg ?? null}>
     <StoreSectionContext.Provider value={utility && utility !== 'assistant' ? {path:returnTo, title:PAGE_TITLES[returnTo], content:null} : section ? {

@@ -1,6 +1,7 @@
 import {createContext,useContext,useEffect,useRef,useState} from 'react';
 import type {DockviewApi} from 'dockview-react';
 import {IconCheck, IconClose,IconCopy,IconFullscreen,IconUndo,IconQuestionCircle} from '@arco-design/web-react/icon';
+import {showDetail} from './recordDetail';
 import {useWorkbench} from '../../WorkbenchContext';
 
 // Keep record labels out of persisted Dockview JSON.
@@ -15,7 +16,7 @@ type ClosedPanel={id:string; title:string; component:string; params?:Record<stri
 const closedPanels=new WeakMap<DockviewApi,ClosedPanel[]>();
 export const PanelDirectory=createContext(new Map<string,{app:string;api:DockviewApi}>());
 export function OpenPanels({dock}:{dock:DockviewApi}){
-  const {commands,workspaceApp}=useWorkbench();
+  const {commands,workspaceApp,metadata}=useWorkbench();
   const directory=useContext(PanelDirectory);
   const other=[...directory.entries()].filter(([,entry])=>entry.app===workspaceApp&&entry.api!==dock);
   const history=(closedPanels.get(dock)??[]).filter(entry=>!dock.getPanel(entry.id));
@@ -28,8 +29,13 @@ export function OpenPanels({dock}:{dock:DockviewApi}){
     const [last,...rest]=history;
     closedPanels.set(dock,rest);
     const {detailFor, ...params} = last.params ?? {};
-    dock.addPanel({...last, params, position: typeof detailFor==='string' && dock.getPanel(detailFor)
-      ? {referencePanel:detailFor,direction:'within'} : undefined});
+    const source=typeof detailFor==='string'?dock.getPanel(detailFor):undefined;
+    const doc=metadata.getDocType(String(params.app),String(params.name));
+    if (source && doc && typeof params.recordId==='string') {
+      source.api.setActive();
+      if(showDetail(dock,source.api,doc,{id:params.recordId}))return;
+    }
+    dock.addPanel({...last, params});
   }
   const selectPanel=(key:string,api:DockviewApi,id:string)=>{
     if(key.startsWith('app:'))commands.execute('nav:overview');

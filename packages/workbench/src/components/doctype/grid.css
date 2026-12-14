@@ -1,6 +1,39 @@
 .document-panel :is(.doc-grid-check,.doc-mobile-sort) input[type=checkbox] {
   width:15px;height:15px;margin:0;vertical-align:middle;accent-color:var(--doc-accent);cursor:pointer
 }
+
+/* A single inset for the editor, tools and activity, independent of viewport size. */
+.ovf-workbench .document-panel[data-compact-app][data-detail] {padding:0 12px 10px}
+.document-panel[data-detail] .doc-detail-header {
+  top:0;padding:5px 12px;margin:0 -12px 8px;border-radius:0;border-color:var(--border-control)
+}
+.document-panel[data-detail] .doc-detail-head .arco-btn {min-height:28px;height:28px}
+.document-panel[data-detail] .metadata-form .form-fieldset {padding:0;background:transparent;border-radius:0}
+.document-panel[data-detail] .metadata-form .form-grid {gap:7px 10px}
+.document-panel[data-detail] .metadata-form .control:not(textarea) {
+  height:31px;min-height:31px;border:1px solid var(--border-control);border-radius:6px;background:var(--surface-card)
+}
+.document-panel[data-detail] .metadata-form .control:focus {border-color:var(--brand-accent)}
+.document-panel[data-detail] .metadata-form .control.is-invalid {border-color:var(--danger)}
+.document-panel[data-detail] .field-group-checkbox .checkbox-row {padding:3px 0}
+.document-panel[data-detail] .doc-flow {gap:8px}
+.document-panel[data-detail] .doc-flow-line {min-height:28px;gap:6px}
+.document-panel[data-detail] .doc-flow-line button {height:26px;width:26px;min-height:26px}
+.document-panel[data-detail] .doc-flow aside {padding-block:3px}
+.document-panel[data-detail] .doc-flow aside form {justify-items:stretch}
+.document-panel[data-detail] .doc-flow aside form button[type=submit] {justify-self:end}
+.document-panel[data-detail] .doc-flow .wb-access-panel summary {padding-block:0;font-weight:550}
+.document-panel[data-detail] .doc-conversation form {margin-bottom:5px}
+.document-panel[data-detail] .doc-conversation textarea.control {
+  min-height:36px;padding:7px 36px 7px 10px;line-height:20px;border-color:var(--border-control);
+  background:var(--surface-card);field-sizing:content;max-height:138px;resize:none;display:block
+}
+.document-panel[data-detail] .doc-conversation form button {right:4px;bottom:4px}
+.document-panel[data-detail] .doc-conversation li {padding-bottom:7px}
+.document-panel[data-detail] .doc-conversation li:last-child {padding-bottom:2px}
+.document-panel[data-detail] .doc-conversation time {float:right;font-size:12px}
+.document-panel[data-detail] .doc-version-log {margin-top:8px;padding:6px 0;font-size:13px}
+.document-panel[data-detail] .doc-version-log summary {color:var(--text-primary);font-weight:550}
 .document-panel .wb-data-grid .doc-grid-check {width:36px;padding-inline:10px;text-align:center;cursor:default}
 .document-panel .wb-data-grid tbody tr[data-selected] td {background:var(--surface-selected)}
 .document-panel .wb-data-grid th[draggable=true] {cursor:grab}

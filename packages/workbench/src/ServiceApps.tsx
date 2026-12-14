@@ -38,7 +38,7 @@ const phases = {
 type Props = {
   token: string;
   catalog?: Release[]; admin?: boolean; installed?: string[];
-  query?: string; refresh?: () => void; storeAppId?: string;
+  check?:number; query?: string; refresh?: () => void; storeAppId?: string;
 };
 
 // The docked App Manager can be hosted outside ApplicationShell. Use the active
@@ -94,11 +94,11 @@ export function useServiceApps(token: string, revision = 0) {
   return { rows: offline ? [] : rows, retained: rows, offline, loading };
 }
 
-export function ServiceApps({token, catalog, admin, installed, query, refresh, storeAppId}: Props) {
+export function ServiceApps({token, catalog, admin, installed, query, refresh, storeAppId, check}: Props) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
-  const { rows, offline } = useServiceApps(token, revision);
+  const { rows, offline } = useServiceApps(token, revision+(check??0));
 
   async function change(release: Release, disable: boolean) {
     if (busy) return;
@@ -141,8 +141,8 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh, s
     && (!query || (a.title + " " + a.id).toLowerCase().includes(query))));
   if (!visible.length) return null;
   return <section className="ovf-entry-app-section" aria-label="Ứng dụng OpenViet">
-    <div className="ovf-entry-section-heading"><h2>Ứng dụng OpenViet</h2>
-      {admin && <button onClick={() => setRevision(n => n + 1)}>Kiểm tra dịch vụ</button>}</div>
+    <div className="ovf-entry-section-heading"><h2>Ứng dụng OpenViệt</h2>
+      {admin && check===undefined && <button onClick={() => setRevision(n => n + 1)}>Kiểm tra dịch vụ</button>}</div>
     {(error || offline) && <p role="alert" className="ovf-site-error">{error || "Không đọc được trạng thái dịch vụ."}</p>}
     <div className="ovf-entry-app-grid">{visible.map(app => {
       const Icon = serviceIcons[app.id] || IconApps;
@@ -153,7 +153,7 @@ export function ServiceApps({token, catalog, admin, installed, query, refresh, s
       return <article className="ovf-entry-app-card" key={app.id} data-ovf-service={app.id}>
         <span className="ovf-entry-app-icon" data-product={app.id} aria-hidden="true"><Icon /></span>
         <h3>{app.title}</h3><p>{app.description}</p>
-        <p role="status">{row ? (!row.enabled && row.status === "stopped" && !installed?.includes(app.id) ? "Chưa cài" : phases[row.status]) :
+        <p role="status" data-ready={row?.enabled && row.status==='ready'}>{row ? (!row.enabled && row.status === "stopped" && !installed?.includes(app.id) ? "Chưa cài" : phases[row.status]) :
           "Chưa cấu hình"}</p>
         {admin && release && <details><summary>Gói đã ký · v{release.version}</summary>
           <p>Cho phép đăng ký ứng dụng và khởi động dịch vụ đã duyệt trên máy chủ.</p>

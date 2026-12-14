@@ -1,3 +1,4 @@
+import {IconFolder as PortalFolder} from '@arco-design/web-react/icon';
 import React, { useCallback, useEffect, useState, useId } from 'react';
 import { useIdentity } from './identity/IdentityContext';
 import { normalizeSearchText } from './registries';
@@ -290,7 +291,7 @@ export function PortalDocuments() {
     const timer = window.setTimeout(() => void request<{ items: DocumentRecord[]; total: number }>(`/api/docs/${encodeURIComponent(chosen.payload.app || '')}/${encodeURIComponent(chosen.payload.doctype || '')}?${new URLSearchParams({ limit: '20', offset: String(offset), q: query })}`, identity.token, { signal: controller.signal }).then((data) => { if (!controller.signal.aborted) { setItems(data.items); setTotal(data.total); } }).catch((err) => { if (!controller.signal.aborted) setError(String(err.message)); }).finally(() => { if (!controller.signal.aborted) setBusy(false); }), 200);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [chosen, identity.token, offset, query]);
-  return <section className="ovf-site-portal"><h2>Dữ liệu dành cho bạn</h2><Feedback error={collections.error || error} loading={collections.loading} />
+  return <section className="ovf-site-portal"><h2><PortalFolder aria-hidden/>Dữ liệu dành cho bạn</h2><Feedback error={collections.error || error} loading={collections.loading} />
     {!collections.loading && !collections.data?.length ? <p>Chưa có danh mục được chia sẻ cho tài khoản của bạn.</p> : <>
       <div className="ovf-site-toolbar"><label>Danh mục<select value={activeKey} onChange={(event) => { setSelected(event.target.value); setOffset(0); }} >{collections.data?.map((item) => <option key={item.key} value={item.key}>{item.payload.title}</option>)}</select></label><label>Tìm dữ liệu<input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setOffset(0); }} /></label></div>
       <p>{chosen?.payload.description}</p><Feedback loading={busy} />

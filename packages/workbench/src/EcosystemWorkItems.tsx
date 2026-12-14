@@ -1,3 +1,4 @@
+import {IconLocation, IconRefresh} from '@arco-design/web-react/icon';
 import { useState } from 'react';
 import { useResource } from './websiteContent';
 
@@ -41,11 +42,11 @@ export function EcosystemWorkItems({ token }: { token: string }) {
   const list = items.data || [];
   return <section className="ovf-entry-notification-section" aria-labelledby="ovf-ecosystem-work-title">
     <div className="ovf-entry-section-heading">
-      <h2 id="ovf-ecosystem-work-title">Việc khảo sát GIS</h2>
-      <button type="button" className="ovf-entry-text-button" disabled={items.loading} onClick={() => {
+      <h2 id="ovf-ecosystem-work-title"><IconLocation aria-hidden/>Việc khảo sát GIS</h2>
+      <button type="button" className="ovf-entry-text-button" disabled={items.loading} aria-label="Làm mới việc khảo sát" title="Làm mới việc khảo sát" onClick={() => {
         setSelected(null);
         items.refresh();
-      }}>Làm mới việc khảo sát</button>
+      }}><IconRefresh aria-hidden/></button>
     </div>
     {items.loading && <p role="status">Đang tải việc khảo sát…</p>}
     {items.error && <p role="alert">Không tải được việc khảo sát. Vui lòng thử lại.</p>}
