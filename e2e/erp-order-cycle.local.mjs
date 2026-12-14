@@ -105,6 +105,8 @@ test('Orders, approved stock, accounting templates, amounts and inventory units'
  await expect(page.locator('.brand-meta')).toHaveText('Quản trị doanh nghiệp');
  await expect(page.locator('#workbench-nav .wb-sidebar-heading')).toContainText('Quản trị doanh nghiệp');
  await expect(page.locator('.ovf-surface:visible .dv-tab:visible')).toHaveCount(0);
+ const company=page.getByRole('combobox',{name:'Công ty',exact:true});
+ await expect(company).toHaveCount(0);
  await btn('Chọn chế độ kế toán',page).click();
  const dialog=page.getByRole('dialog',{name:'Chọn chế độ kế toán'});
  const tt=dialog.getByRole('combobox',{name:'Thông tư'});
@@ -185,7 +187,7 @@ test('Orders, approved stock, accounting templates, amounts and inventory units'
    {account_code:'511',credit:'1750000.75',debit:'0'},
  ]},201);
  await commit(revenue.id);
- const openReport=()=>page.getByText('Báo cáo tài chính',{exact:true}).first().click();
+ const openReport=()=>page.locator('#workbench-nav').getByRole('button',{name:'Báo cáo tài chính',exact:true}).click();
  await openReport();
  const reportView=page.locator('.erp-financial:visible');
  const profit=reportView.getByRole('row').filter({hasText:'Lợi nhuận sau thuế'});
@@ -219,6 +221,57 @@ test('Orders, approved stock, accounting templates, amounts and inventory units'
  await shot('position.png');
  await btn('Đối chiếu tài khoản',reportView).click();
  await expect(reportView.getByRole('row').filter({hasText:'911'}).getByRole('cell').last()).toHaveText('0,00');
+ const scope=page.getByLabel('Phạm vi báo cáo');
+ await expect(scope).toHaveCount(0);
+ await btn('Quản lý công ty',page).click();
+ const editor=page.getByRole('dialog',{name:'Quản lý công ty'});
+ await btn('+ Thêm công ty',editor).click();
+ await editor.getByLabel('Mã công ty').fill('SUB');
+ await editor.getByLabel('Tên công ty').fill('Công ty con');
+ await editor.getByLabel('Công ty mẹ').selectOption('OVF-VN');
+ await shot('company-tree.png');
+ await btn('Lưu công ty',editor).click();
+ await expect(company).toHaveValue('OVF-VN');
+ for(const [code,account_type] of [['111','asset'],['511','income']]){
+   const result=await request.post('/api/accounting/accounts',{headers:{Authorization:'Bearer '+author},
+     data:{company_code:'SUB',code,account_type,name:code,currency:'USD'}});
+   expect(result.status()).toBe(201);
+ }
+ const child=await writeJournal('',{...data,company_code:'SUB',memo:'Bán nội bộ',lines:[
+    {account_code:'111',debit:'100',credit:'0'},{account_code:'511',debit:'0',credit:'100'}]},201);
+ await writeJournal('/'+child.id+'/post',{company_code:'SUB',expected_version:1},200);
+ await company.selectOption('SUB');
+ await openReport();
+ await expect(profit).toContainText('100,00');
+ await page.reload();
+ await expect(company).toHaveValue('SUB');
+ await openReport();
+ await expect(profit).toContainText('100,00');
+ await expect(scope).toHaveCount(0);
+ await company.selectOption('OVF-VN');
+ await openReport();
+ await expect(profit).toContainText('500.000,25');
+ await scope.selectOption('group');
+ await expect(reportView).toContainText('Hợp nhất nội bộ · 2 công ty');
+ await expect(profit).toContainText('500.100,25');
+ await expect(btn('Kết chuyển 911',reportView)).toHaveCount(0);
+ await btn('Điều chỉnh và loại trừ (0)',reportView).click();
+ const adjust=page.getByRole('dialog',{name:'Điều chỉnh và loại trừ'});
+ await btn('+ Thêm điều chỉnh',adjust).click();
+ await adjust.getByRole('combobox').first().selectOption('511');
+ await adjust.getByRole('combobox').last().selectOption('642');
+ await adjust.getByLabel('Số tiền').fill('100');
+ await adjust.getByLabel('Lý do').fill('Loại trừ dịch vụ nội bộ');
+ await shot('group-sheet.png');
+ await btn('Lưu điều chỉnh',adjust).click();
+ await expect(reportView).toContainText('Điều chỉnh và loại trừ (1)');
+ await expect(reportView.getByRole('row').filter({hasText:'Doanh thu bán hàng'})).toContainText('1.750.000,75');
+ await shot('group-report.png');
+ await page.reload();
+ await openReport();
+ await expect(scope).toHaveValue('single');
+ await scope.selectOption('group');
+ await expect(reportView).toContainText('Điều chỉnh và loại trừ (1)');
  await page.goto('/?app=inventory');
  await page.getByText('Hàng hóa và vật tư',{exact:true}).first().click();
  await page.getByRole('button',{name:/Tạo mới/}).first().click();

@@ -1,0 +1,16 @@
+.erp-company.control {width:auto;min-width:125px;max-width:245px}
+.erp-companies {display:grid;grid-template-columns:minmax(175px,2fr) 3fr;min-height:290px}
+.erp-tree {display:flex;flex-direction:column;gap:4px;border-right:1px solid var(--border-subtle);padding:14px;max-height:50vh;overflow:auto}
+.erp-tree button[aria-current]{background:transparent;color:inherit;border:none;text-align:left;padding:9px;border-radius:7px;cursor:pointer;font:inherit;overflow-wrap:anywhere}
+.erp-tree button[aria-current=true],.erp-tree button[aria-current]:hover {background:var(--surface-selected);color:var(--wb-active)}
+.erp-companies form,.erp-consolidation {display:grid;gap:14px;padding:18px 22px}
+.erp-companies label {display:grid;gap:5px;font-weight:600}
+.erp-companies .control {width:100%;font-weight:400}
+.erp-companies small,.erp-consolidation small {font-size:12px;color:var(--text-muted)}
+.erp-companies [role=alert],.erp-consolidation [role=alert]{color:var(--danger)}
+.erp-companies form button {justify-self:end}
+.erp-adjustment {display:grid;grid-template-columns:1fr 1fr 1.5fr 2fr auto;gap:6px;align-items:end}
+.erp-adjustment .control,.erp-adjustment label {width:100%;min-width:0}
+.erp-consolidation footer {display:flex;gap:8px;align-items:center;justify-content:space-between}
+.erp-group-info {padding:10px 12px;background:var(--surface-selected);border-radius:8px;margin-top:8px;line-height:1.55;overflow-wrap:anywhere}
+.erp-group-info button {margin-left:10px}

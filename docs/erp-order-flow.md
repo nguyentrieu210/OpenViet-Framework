@@ -1,5 +1,17 @@
 # Đơn hàng và kế toán trong ERP
 
+## Chọn công ty và xem báo cáo nhóm
+
+Trong **Kế toán & Sổ cái**, quản trị viên mở nút bánh răng **Quản lý công ty** để đặt tên cho mã sổ hiện có, thêm công ty hoặc chọn công ty mẹ. Mã cũ giữ nguyên. Khi có một sổ, ERP tự chọn sổ đó. Khi có nhiều sổ, bộ chọn hiển thị theo cây và ghi nhớ lựa chọn trong phiên của tab theo tổ chức và người dùng. Vai trò kế toán hiện áp dụng theo tổ chức.
+
+Chọn công ty mẹ rồi vào **Báo cáo tài chính → Hợp nhất** để xem nhóm theo cơ cấu hiện tại. Mỗi công ty được tính một lần. Rà soát các mã tài khoản dùng chung trước khi tổng hợp. Hệ thống từ chối gộp một mã có loại tài khoản khác nhau. Chọn đúng đồng tiền cần xem. Chưa có quy đổi tự động.
+
+Ấn **Điều chỉnh và loại trừ** để kiểm tra bảng làm việc. Quản trị viên nhập từng cặp Nợ và Có cùng số tiền và lý do. Lưu tạo phiên bản riêng cho công ty mẹ, kỳ báo cáo và loại tiền, giữ nguyên sổ từng công ty. Không tự chuyển điều chỉnh của kỳ trước hay của nhóm con. Khi danh sách thành viên nhóm thay đổi phải soát xét lại phạm vi và các bút toán.
+
+Đây là báo cáo nội bộ rút gọn. Chưa xử lý lịch sử mua bán công ty, lợi thế thương mại, phân bổ lợi ích không kiểm soát hay toàn bộ biểu mẫu và thuyết minh theo [hướng dẫn của Bộ Tài chính](https://www.mof.gov.vn/tin-tuc-tai-chinh/tin-chinh-sach-tai-chinh/quy-dinh-moi-ve-phuong-phap-lap-va-trinh-bay-bao-cao-tai-chinh-hop-nhat).
+
+## Thao tác chứng từ
+
 Trong **Quản trị doanh nghiệp**, chọn phân hệ và danh sách ở thanh bên. Bấm một dòng hoặc nhấn Enter để mở chi tiết bên phải. Chọn dòng khác để thay nội dung trong cùng khung. Nút **+ Tạo mới** mở biểu mẫu riêng. Khi xem bút toán, kiểm tra các dòng Nợ và Có trong khung chi tiết trước khi chọn **Ghi sổ**. Khung chi tiết kế toán đóng khi tải lại trang. Chỉ bút toán đã lưu mới có trong nhật ký.
 
 Mở **Mua hàng → Đơn mua hàng**, chọn đơn đã duyệt và bấm **Tạo phiếu nhập**. Giảm số lượng nếu nhận từng đợt. Sau khi lưu, gửi duyệt phiếu tại Kho. Dùng **Mở phiếu chờ** để tiếp tục phiếu hiện có. Từ phiếu nhập đã duyệt, **Tạo đơn bán** mang theo kho, hàng và số lượng. Nhập khách hàng, ngày giao và giá bán. Đơn bán đã duyệt có thao tác **Tạo phiếu xuất**.

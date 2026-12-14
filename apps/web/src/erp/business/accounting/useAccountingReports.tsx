@@ -21,7 +21,13 @@ export function useAccountingReport<T>(url: string | null, token: string, revisi
           headers: { Authorization: `Bearer ${token}` },
           signal: controller.signal,
         });
-        if (!response.ok) throw new Error(`Không tải được báo cáo (HTTP ${response.status}).`);
+        if (!response.ok) {
+          if (url.startsWith('/api/accounting/reports/group?') && [409,422].includes(response.status)){
+            const problem=await response.json().catch(()=>null);
+            if(typeof problem?.message==='string')throw new Error(problem.message);
+          }
+          throw new Error(`Không tải được báo cáo (HTTP ${response.status}).`);
+        }
         const data = (await response.json()) as T;
         if (!controller.signal.aborted) setResult({ url, token, revision, data });
       } catch (error) {

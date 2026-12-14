@@ -72,6 +72,7 @@ async function serve(app) {
         ]},
         '/api/docs/inventory/Item':{items:[{data:{code:'A1',description_vi:'Vật tư A',uom:'kg'}}]},
         '/api/marketplace/service-apps':services,
+        '/api/accounting/companies':[{code:'OVF-VN',name:'OVF-VN',parent:null,version:0}],
         '/api/accounting/accounts':[],'/api/accounting/journals':[],
       };
       if (path.startsWith('/api/accounting/') && !data[path]) return json({message:'Chưa có dữ liệu báo cáo'},404);

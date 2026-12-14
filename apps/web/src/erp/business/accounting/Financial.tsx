@@ -1,18 +1,21 @@
 import {useState} from 'react';
 import {Button} from '@arco-design/web-react';
 import {IconDownload,IconRefresh} from '@arco-design/web-react/icon';
-import {csvCell,DocumentDialog,downloadBlob,formatMoney,panelKey,principalHasRole,useWorkbench} from '@openviet-framework/workbench';
+import {GroupSheet,type GroupData} from './GroupSheet';
+import type {Company} from './Companies';
+import {CurrencyField,csvCell,DocumentDialog,downloadBlob,formatMoney,panelKey,principalHasRole,useWorkbench} from '@openviet-framework/workbench';
 import {useAccountingReport} from './useAccountingReports';
 import type {AccountRecord,JournalEntryRecord,JournalLineRecord} from './types';
 import './financial.css';
 
 type Line=Omit<JournalLineRecord,'line_no'>;
-type Report={
+type Report=GroupData & {
   company_code:string;currency:string;entries:number;from:string;to:string;
   income:Record<string,string>;position:Record<string,string>;warning:string|null;
   closing:Line[];breakdown:{code:string;name:string;activity:string;ending:string}[];
 };
 type Props={
+  companies:Company[];
   sme:boolean;setSme:(value:boolean)=>void;
   company:string;accounts:AccountRecord[];journals:JournalEntryRecord[];revision:number;
   busy:boolean;setBusy:(flag:boolean)=>void;reload:()=>Promise<void>;
@@ -55,11 +58,16 @@ function sameDraft(je:JournalEntryRecord,report:Report) {
     });
 }
 
-export function Financial({sme,setSme,company,accounts,journals,revision,busy,setBusy,reload}:Props) {
+export function Financial({companies,sme,setSme,company,accounts,journals,revision,busy,setBusy,reload}:Props) {
   const {authToken,principal,commands}=useWorkbench();
   const currencies=[...new Set(accounts.filter(a=>a.company_code===company).map(a=>a.currency))].sort();
   const [unit,select]=useState('');
-  const currency=currencies.includes(unit)?unit:currencies.includes('VND')?'VND':currencies[0];
+  const [consolidate,toggle]=useState(false);
+  const hasChildren=companies.some(c=>c.parent===company);
+  const group=hasChildren&&consolidate;
+  const defaultUnit=currencies.includes('VND')?'VND':currencies[0];
+  const [groupUnit,changeGroupUnit]=useState('');
+  const currency=group?groupUnit:currencies.includes(unit)?unit:defaultUnit;
   const [from,start]=useState(()=>day().slice(0,4)+'-01-01');
   const [to,end]=useState(day);
   const [tab,switchTab]=useState(0);
@@ -67,24 +75,31 @@ export function Financial({sme,setSme,company,accounts,journals,revision,busy,se
   const [review,show]=useState(false);
   const [error,notify]=useState('');
   const valid=currency && from && to && from<=to;
-  const url=valid?'/api/accounting/reports/financial?'+new URLSearchParams({company,currency,from,to}):null;
+  const url=valid?'/api/accounting/reports/'+(group?'group':'financial')+'?'+new URLSearchParams({company,currency,from,to}):null;
   const response=useAccountingReport<Report>(url,authToken,revision+refresh+accounts.length);
   const result=response?.data;
   const canCreate=['admin','editor'].some(role=>principalHasRole(principal,role));
-  const drafted=!!result && journals.some(je=>sameDraft(je,result));
+  const drafted=!group && !!result && journals.some(je=>sameDraft(je,result));
   const values=tab===0?result?.income:result?.position;
   const rows=tab===0?income(sme):position;
-  const preview=result && result.closing.length>0 && !drafted;
+  const preview=!group && result && result.closing.length>0 && !drafted;
   function download(r:Report) {
     const lines=[
-      ['Báo cáo nội bộ',tabs[tab],company,currency,from,to,tab===0?(sme?'TT133':'TT99'):''],
+      [group?(r.sheet?.version?'Hợp nhất nội bộ':'Tổng cộng trước loại trừ'):'Báo cáo riêng',tabs[tab],company,currency,from,to,tab===0?(sme?'TT133':'TT99'):''],
       ...(tab===2?[['Mã','Tài khoản','Phát sinh thuần trước kết chuyển','Dư cuối kỳ'],
         ...r.breakdown.map(b=>[b.code,b.name,b.activity,b.ending])]:
         [['Mã','Chỉ tiêu','Số tiền'],...rows.map(([code,name,key])=>[code,name,values![key]])]),
     ];
     if(r.income.unmapped!=='0')lines.push(['Cần đối chiếu các tài khoản chưa phân loại',r.income.unmapped]);
-    const csv=lines.map((row,i)=>row.map((value,j)=>csvCell(value,i>1&&j>=2?'decimal':undefined)).join(',')).join('\r\n');
-    downloadBlob(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'}),'bao-cao-'+to+'-'+currency+'.csv');
+    const end=lines.length;
+    if(r.sheet){
+      lines.push(['Cơ cấu hiện tại',...r.sheet.members],['Phiên bản điều chỉnh',String(r.sheet.version)],
+        ['Nợ','Có','Số tiền','Lý do'],...r.sheet.adjustments.map(a=>[a.debit,a.credit,a.amount,a.reason]));
+      if(r.other_currencies)lines.push(['Có phát sinh loại tiền khác chưa được quy đổi']);
+      if(!r.sheet.version)lines.push(['Chưa rà soát loại trừ nội bộ']);
+    }
+    const csv=lines.map((row,i)=>row.map((value,j)=>csvCell(value,i>1&&i<end&&j>=2?'decimal':undefined)).join(',')).join('\r\n');
+    downloadBlob(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'}),(group?'hop-nhat-':'bao-cao-')+company+'-'+to+'-'+currency+'.csv');
   }
   async function save(r:Report) {
     if(!canCreate||busy||drafted||!r.closing.length)return;
@@ -105,21 +120,32 @@ export function Financial({sme,setSme,company,accounts,journals,revision,busy,se
   return <section className="erp-financial">
     <header>
       <strong>Báo cáo nội bộ</strong>
+      {hasChildren&&<select aria-label="Phạm vi báo cáo" value={group?'group':'single'}
+        onChange={e=>{changeGroupUnit(currency||'VND');toggle(e.target.value==='group');show(false);}}>
+        <option value="single">Riêng công ty</option><option value="group">Hợp nhất</option>
+      </select>}
       <select aria-label="Mẫu đối chiếu" value={sme?'133':'99'} onChange={e=>setSme(e.target.value==='133')}>
         <option value="99">TT99 · DN</option><option value="133">TT133 · DNNVV</option>
       </select>
       <label>Từ <input type="date" value={from} onChange={e=>start(e.target.value)}/></label>
       <label>Đến <input type="date" value={to} onChange={e=>end(e.target.value)}/></label>
+      {group?<div style={{width:108}}><CurrencyField label="Loại tiền hợp nhất" value={currency} onChange={changeGroupUnit}/></div>:
       <select value={currency??''} aria-label="Loại tiền báo cáo" onChange={e=>select(e.target.value)}>
         {currencies.map(c=><option key={c}>{c}</option>)}
-      </select>
+      </select>}
       <Button size="small" aria-label="Cập nhật báo cáo tài chính" icon={<IconRefresh/>} onClick={()=>{retry(i=>i+1);void reload();}}/>
-      <Button size="small" disabled={!result} icon={<IconDownload/>} onClick={()=>result&&download(result)}>CSV</Button>
+      <Button size="small" disabled={!result||result.scope_changed} icon={<IconDownload/>} onClick={()=>result&&download(result)}>CSV</Button>
       {drafted?<Button size="small" onClick={()=>commands.execute(panelKey('accounting','journals'))}>Mở nhật ký</Button>:
         preview&&canCreate&&<Button size="small" type="primary" onClick={()=>{notify('');show(true);}}>Kết chuyển 911</Button>}
     </header>
     <nav>{tabs.map((name,i)=><button key={i} aria-pressed={i===tab} onClick={()=>switchTab(i)}>{name}</button>)}</nav>
-    {!currency?<p>Thêm tài khoản cho công ty để xem báo cáo.</p>:
+    {group&&url&&result?.sheet&&<>
+      <GroupSheet sheet={result.sheet} companies={companies} codes={result.codes??[]} currency={currency}
+        from={from} to={to} url={url} refresh={()=>retry(i=>i+1)}/>
+      {result.other_currencies&&<p role="alert">Còn giao dịch bằng tiền khác chưa quy đổi. Số liệu chỉ gồm {currency}.</p>}
+    </>}
+    {result?.scope_changed?<p role="alert">Cơ cấu đã đổi. Kiểm tra và lưu lại điều chỉnh trước khi xem kết quả.</p>:
+    !currency?<p>{group?'Chọn loại tiền hợp nhất.':'Thêm tài khoản cho công ty để xem báo cáo.'}</p>:
       !valid?<p role="alert">Kiểm tra ngày bắt đầu và kết thúc.</p>:response?.error?<p role="alert">{response.error}</p>:
       !result?<p>Đang đọc sổ cái…</p>:!result.entries?<p>Chưa có bút toán đã ghi sổ đến ngày này.</p>:<>
       {tab===0 && <div className="erp-income-totals">

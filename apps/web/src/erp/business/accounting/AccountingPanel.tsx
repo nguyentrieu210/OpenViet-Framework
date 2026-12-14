@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useState } from 'react';
 import { Alert, Button, Tag } from '@arco-design/web-react';
 import { IconClose } from '@arco-design/web-react/icon';
 import { DocumentDialog, showToolDetail, type WorkspacePanelProps, CurrencyField, LookupField, MoneyInput, useWorkbench } from '@openviet-framework/workbench';
+import {Companies,useCompanies} from './Companies';
 import { Financial, JournalLines } from './Financial';
 import { classes } from './charts';
 import { ChartPicker } from './ChartPicker';
@@ -67,15 +68,26 @@ export function AccountingPanel({ view,api,params,containerApi }: WorkspacePanel
 
 // Lists, detail panes and reports share the company and the current draft.
 export function AccountingProvider({ children }: React.PropsWithChildren) {
-  const { health, authToken, principal, openSessionDialog } = useWorkbench();
-  const baseId = useId();
-  const canUse = Boolean(health?.documents_enabled && authToken && principal);
+  const {health,authToken,principal}=useWorkbench();
+  const enabled=!!(health?.documents_enabled&&authToken&&principal);
+  return <CompanyScope key={JSON.stringify([principal?.tenant_id,principal?.user_id])} token={enabled?authToken:''}>{children}</CompanyScope>;
+}
+
+function CompanyScope({children,token}:React.PropsWithChildren<{token:string}>){
+  const directory=useCompanies(token);
+  return <CompanyBooks key={directory.current?.code??''} directory={directory}>{children}</CompanyBooks>;
+}
+
+function CompanyBooks({children,directory}:React.PropsWithChildren<{directory:ReturnType<typeof useCompanies>}>){
+  const {authToken, principal,openSessionDialog,health}=useWorkbench();
+  const baseId=useId();
+  const company=directory.current?.code??'';
+  const canUse=!!(company && authToken && principal);
 
   const [creating,create]=useState<ListView>();
   const [selectedCode,selectCode]=useState('');
   const [selectedJournal,selectJournal]=useState('');
   const [sme,setSme]=useState(false);
-  const [company, setCompany] = useState('OVF-VN');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
@@ -105,7 +117,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
   const [reversalDate, setReversalDate] = useState('');
   const [reverseReason, setReverseReason] = useState('');
 
-  const { reportPages, refreshReports, clearLedgerAccount } = useAccountingReports({
+  const { reportPages, refreshReports } = useAccountingReports({
     baseId, company, accounts, token: canUse ? authToken : '',
     onError: (text) => setFeedback({ type: 'error', text }),
   });
@@ -295,32 +307,17 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
   const toolbar = <>
     <strong>Kế toán & Sổ cái</strong>
     <div className="list-filters no-print">
-      <label htmlFor={`${baseId}-company`} className="field-label">
-        Công ty:
-      </label>
-      <input
-        id={`${baseId}-company`}
-        className="control control-inline"
-        value={company}
-        disabled={busy}
-        onChange={(e) => {
-          selectCode('');
-          selectJournal('');
-          setCompany(e.target.value);
-          setSme(false);
-          setLines(prev=>prev.map(row=>({...row,account_code:''})));
-          setAccounts([]);
-          setJournals([]);
-          clearLedgerAccount();
-          clearReversal();
-          setFeedback(null);
-        }}
-      />
+      <Companies directory={directory} busy={busy} canLeave={()=>{
+        const draft=acctName||acctCode||memo||lines.some(row=>row.account_code||row.debit||row.credit||row.description);
+        return !draft||window.confirm('Biểu mẫu chưa lưu sẽ bị xóa khi đổi công ty hoặc lưu cơ cấu. Tiếp tục?');
+      }}/>
       {canUse && <ChartPicker sme={sme} setSme={setSme} key={company} company={company} accounts={accounts} busy={busy} setBusy={setBusy} reload={loadAccounts}/>}
     </div>
     {feedback && !creating && !reverseTarget && <Alert type={feedback.type} className="panel-alert no-print" content={feedback.text} />}
   </>;
-  const login = (
+  const login = authToken && principal && health?.documents_enabled ?
+    (directory.failed?<Alert type="error" content="Không tải được công ty được phép truy cập." action={<Button onClick={directory.reload}>Thử lại</Button>}/>:
+      <p role="status">Đang tải sổ kế toán…</p>) : (
         <Alert
           type="info"
           content="Đăng nhập để sử dụng kế toán. Nếu tính năng chưa được bật, hãy liên hệ quản trị viên."
@@ -651,7 +648,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
       </div>
     </>,
 
-    financial:<Financial sme={sme} setSme={setSme} key={company} company={company} accounts={accounts} revision={revision}
+    financial:<Financial companies={directory.rows} sme={sme} setSme={setSme} key={company} company={company} accounts={accounts} revision={revision}
       journals={journals} reload={loadJournals} busy={busy} setBusy={setBusy}/>,
     ...reportPages,
   };
