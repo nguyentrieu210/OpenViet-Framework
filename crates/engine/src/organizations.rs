@@ -155,8 +155,28 @@ impl IdentityAvatar {
     }
 }
 
+#[derive(Clone, Serialize, sqlx::FromRow)]
+pub struct AccountName {
+    pub revision: i64,
+    pub display_name: String,
+}
+
+impl AccountName {
+    pub(crate) fn change(previous: Option<Self>, revision: i64, display_name: String) -> Result<Self> {
+        if let Some(name) = previous.as_ref().filter(|v| v.display_name == display_name) {
+            return Ok(name.clone());
+        }
+        if previous.map_or(0, |n| n.revision) != revision {
+            return Err(crate::EngineError::Conflict("account name changed".into()));
+        }
+        Ok(Self { revision: revision + 1, display_name })
+    }
+}
+
 #[async_trait]
 pub trait OrganizationStore: Send + Sync {
+    async fn account_name(&self, key: &str) -> Result<Option<AccountName>>;
+    async fn set_account_name(&self, key: &str, revision: i64, name: String) -> Result<AccountName>;
     async fn identity_avatar(&self, key: &str) -> Result<IdentityAvatar>;
     async fn update_identity_avatar(
         &self, key: &str, revision: i64, jpeg: Option<Vec<u8>>,

@@ -33,6 +33,7 @@ struct MemoryState {
         BTreeMap<(String, Uuid), crate::organizations::OrganizationMembership>,
     organization_creations: BTreeMap<(String, String), crate::organizations::OrganizationCreation>,
     avatars: BTreeMap<String, crate::organizations::IdentityAvatar>,
+    account_names: BTreeMap<String, crate::organizations::AccountName>,
     organization_invitations: BTreeMap<String, crate::organizations::OrganizationInvitation>,
     organization_sessions: BTreeMap<String, crate::organizations::OrganizationSession>,
     marketplace_entitlements: BTreeMap<(Uuid, String), crate::marketplace::Entitlement>,
@@ -2748,13 +2749,9 @@ impl DocumentStore for MemoryDocumentStore {
         tenant_id: Uuid,
         user_id: &str,
     ) -> Result<Option<TenantUserRecord>> {
-        Ok(self
-            .state
-            .read()
-            .await
-            .tenant_users
-            .get(&(tenant_id, user_id.to_string()))
-            .cloned())
+        let state = self.state.read().await;
+        Ok(state.tenant_users.get(&(tenant_id, user_id.to_string()))
+            .map(|user| organizations::directory_user(&state, user)))
     }
 
     async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>> {
@@ -2763,7 +2760,7 @@ impl DocumentStore for MemoryDocumentStore {
             .tenant_users
             .values()
             .filter(|u| u.tenant_id == tenant_id)
-            .cloned()
+            .map(|user| organizations::directory_user(&guard, user))
             .collect();
         list.sort_by(|a, b| a.user_id.cmp(&b.user_id));
         Ok(list)

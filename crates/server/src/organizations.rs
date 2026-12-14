@@ -78,13 +78,31 @@ pub(crate) async fn me(
     let verified = identity(runtime, &headers).await?;
     let organizations = runtime.service.list_organizations(&verified).await?;
     let avatar = runtime.service.identity_avatar(&verified).await?;
+    let name = runtime.service.account_name(&verified).await?;
+    let display = name.as_ref().map(|n| n.display_name.as_str()).or(verified.display_name());
     Ok(private_json(
         json!({"issuer":verified.issuer(),"subject":verified.subject(),"email":verified.email(),"email_verified":verified.email_verified(),
         "avatar":avatar_json(avatar),
-        "display_name":verified.display_name(),"expires_at":verified.expires_at(),"organizations":organizations}),
+        "account_name":name,"display_name":display,"expires_at":verified.expires_at(),"organizations":organizations}),
         StatusCode::OK,
     ))
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NameInput {
+    revision: i64,
+    display_name: String,
+}
+
+pub(crate) async fn save_name(
+    State(state): State<AppState>, headers: HeaderMap, Json(input): Json<NameInput>,
+) -> Result<Response, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let owner = identity(runtime, &headers).await?;
+    let name = runtime.service.set_account_name(&owner, input.revision, &input.display_name).await?;
+    Ok(private_json(json!(name), StatusCode::OK))
+}
+
 fn avatar_json(avatar: ovf_engine::organizations::IdentityAvatar) -> Value {
     json!({"revision":avatar.revision,"jpeg":avatar.jpeg.map(|data| STANDARD.encode(data))})
 }
@@ -96,11 +114,10 @@ pub(crate) enum AvatarInput {
     Remove { revision: i64 },
 }
 
-fn clean_avatar(encoded: String) -> Result<Vec<u8>, ApiError> {
+fn clean_avatar(bytes: &[u8]) -> Result<Vec<u8>, ApiError> {
     use image::{ImageFormat, ImageReader};
     use std::io::Cursor;
-    let bad = || ovf_engine::EngineError::BadRequest("Expected a 256px square JPEG".into());
-    let bytes = STANDARD.decode(encoded).map_err(|_| bad())?;
+    let bad = || ovf_engine::EngineError::BadRequest("Không đọc được ảnh đại diện. Hãy chọn ảnh khác.".into());
     let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(256);
@@ -118,6 +135,29 @@ fn clean_avatar(encoded: String) -> Result<Vec<u8>, ApiError> {
     Ok(jpeg)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PhotoQuery {
+    revision: i64,
+}
+
+pub(crate) async fn upload_photo(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<PhotoQuery>,
+    bytes: axum::body::Bytes,
+) -> Result<Response, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let owner = identity(runtime, &headers).await?;
+    if headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) != Some("image/jpeg") {
+        return Err(ovf_engine::EngineError::BadRequest("Cần gửi ảnh JPEG.".into()).into());
+    }
+    let clean = tokio::task::spawn_blocking(move || clean_avatar(&bytes)).await
+        .map_err(|_| ovf_engine::EngineError::Internal("avatar processing failed".into()))??;
+    let avatar = runtime.service.update_identity_avatar(&owner, query.revision, Some(clean)).await?;
+    Ok(private_json(avatar_json(avatar), StatusCode::OK))
+}
+
 pub(crate) async fn update_avatar(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -127,7 +167,8 @@ pub(crate) async fn update_avatar(
     let verified = identity(runtime, &headers).await?;
     let (revision, jpeg) = match input {
         AvatarInput::Upload { revision, jpeg } => {
-            let clean = tokio::task::spawn_blocking(move || clean_avatar(jpeg)).await
+            let bytes = STANDARD.decode(jpeg).map_err(|_| ovf_engine::EngineError::BadRequest("Ảnh không hợp lệ.".into()))?;
+            let clean = tokio::task::spawn_blocking(move || clean_avatar(&bytes)).await
                 .map_err(|_| ovf_engine::EngineError::Internal("avatar processing failed".into()))??;
             (revision, Some(clean))
         }

@@ -28,6 +28,23 @@ fn valid_secret(token: &str, prefix: &str) -> bool {
         .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 impl DocumentService {
+    pub async fn account_name(&self, identity: &VerifiedIdentity) -> Result<Option<AccountName>> {
+        identity.require_live()?;
+        self.store.account_name(identity.identity_key()).await
+    }
+
+    pub async fn set_account_name(
+        &self, identity: &VerifiedIdentity, revision: i64, name: &str,
+    ) -> Result<AccountName> {
+        identity.require_live()?;
+        let clean = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if clean.is_empty() || clean.chars().count() > 100 || clean.starts_with("identity:")
+            || name.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
+            return Err(EngineError::BadRequest("Tên hiển thị cần từ 1 đến 100 ký tự hợp lệ.".into()));
+        }
+        self.store.set_account_name(identity.identity_key(), revision, clean).await
+    }
+
     pub async fn identity_avatar(&self, identity: &VerifiedIdentity) -> Result<IdentityAvatar> {
         identity.require_live()?;
         self.store.identity_avatar(identity.identity_key()).await

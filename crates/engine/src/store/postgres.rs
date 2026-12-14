@@ -3163,7 +3163,7 @@ impl DocumentStore for PgDocumentStore {
         user_id: &str,
     ) -> Result<Option<TenantUserRecord>> {
         let mut tx = self.scoped(tenant_id).await?;
-        let row=sqlx::query_as::<_,PgTenantUserRow>("SELECT tenant_id,user_id,display_name,email,roles,status,user_type,updated_by,updated_at FROM ovf.tenant_user WHERE tenant_id=$1 AND user_id=$2")
+        let row=sqlx::query_as::<_,PgTenantUserRow>(&format!("{DIRECTORY_USER_SQL} AND u.user_id=$2"))
             .bind(tenant_id).bind(user_id).fetch_optional(&mut *tx).await?;
         tx.commit().await?;
         Ok(row.map(TenantUserRecord::from))
@@ -3172,10 +3172,7 @@ impl DocumentStore for PgDocumentStore {
     async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>> {
         let mut tx = self.scoped(tenant_id).await?;
         let rows: Vec<PgTenantUserRow> = sqlx::query_as(
-            "SELECT tenant_id, user_id, display_name, email, roles, status, user_type, updated_by, updated_at
-             FROM ovf.tenant_user
-             WHERE tenant_id=$1
-             ORDER BY user_id ASC",
+            &format!("{DIRECTORY_USER_SQL} ORDER BY u.user_id ASC"),
         )
         .bind(tenant_id)
         .fetch_all(&mut *tx)
@@ -3593,6 +3590,15 @@ impl From<PgJobRow> for BackgroundJobRecord {
         }
     }
 }
+
+const DIRECTORY_USER_SQL: &str =
+    "SELECT u.tenant_id,u.user_id,COALESCE(n.display_name,u.display_name) AS display_name,
+            u.email,u.roles,u.status,u.user_type,u.updated_by,u.updated_at
+       FROM ovf.tenant_user u
+       LEFT JOIN ovf.identity_membership m ON m.tenant_id=u.tenant_id AND m.user_id=u.user_id
+            AND m.status='active' AND u.status='active'
+       LEFT JOIN ovf.account_name n ON n.identity_key=m.identity_key
+      WHERE u.tenant_id=$1";
 
 #[derive(sqlx::FromRow)]
 struct PgTenantUserRow {

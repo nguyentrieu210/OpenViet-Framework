@@ -142,8 +142,30 @@ pub(super) fn directory_admin(state: &MemoryState, tenant: Uuid, user: &str) -> 
         })
 }
 
+pub(super) fn directory_user(state: &MemoryState, user: &TenantUserRecord) -> TenantUserRecord {
+    let mut result = user.clone();
+    if user.status == "active" && !state.account_names.is_empty() {
+        let name = state.organization_memberships.values()
+            .find(|m| m.tenant_id == user.tenant_id && m.user_id == user.user_id && m.status == "active")
+            .and_then(|m| state.account_names.get(&m.identity_key));
+        if let Some(name) = name {
+            result.display_name.clone_from(&name.display_name);
+        }
+    }
+    result
+}
+
 #[async_trait]
 impl OrganizationStore for MemoryDocumentStore {
+    async fn account_name(&self, key: &str) -> Result<Option<AccountName>> {
+        Ok(self.state.read().await.account_names.get(key).cloned())
+    }
+    async fn set_account_name(&self, key: &str, revision: i64, name: String) -> Result<AccountName> {
+        let mut state = self.state.write().await;
+        let next = AccountName::change(state.account_names.get(key).cloned(), revision, name)?;
+        state.account_names.insert(key.into(), next.clone());
+        Ok(next)
+    }
     async fn identity_avatar(&self, key: &str) -> Result<IdentityAvatar> {
         Ok(self.state.read().await.avatars.get(key).cloned().unwrap_or_default())
     }

@@ -86,6 +86,27 @@ async fn request(
     )
 }
 #[tokio::test]
+async fn name_is_self_service_and_bound_to_the_verified_account() {
+    let app = router();
+    let owner = "owner-identity-fixture";
+    let path = "/api/identity/name";
+    let input = json!({"display_name":"Lê Mai","revision":0});
+    assert_eq!(request(&app, "POST", path, "invalid", input.clone()).await.0, StatusCode::UNAUTHORIZED);
+    let foreign = json!({"display_name":"Lê Mai","revision":0,"user_id":"other"});
+    assert_eq!(request(&app, "POST", path, owner, foreign).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    for invalid in ["  ", "A\nB", "identity:other", &"x".repeat(101)] {
+        let body = json!({"display_name":invalid,"revision":0});
+        assert_eq!(request(&app, "POST", path, owner, body).await.0, StatusCode::BAD_REQUEST);
+    }
+    let (_, saved) = request(&app, "POST", path, owner, input.clone()).await;
+    assert_eq!(saved, json!({"display_name":"Lê Mai","revision":1}));
+    assert_eq!(request(&app, "POST", path, owner, input).await.1, saved);
+    let (_, me) = request(&app, "GET", "/api/identity", owner, Value::Null).await;
+    assert_eq!(me["account_name"], saved);
+    assert_eq!(me["display_name"], "Lê Mai");
+}
+
+#[tokio::test]
 async fn avatar_is_private_revisioned_and_shared_by_organization_sessions() {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     let app = router();
@@ -101,6 +122,10 @@ async fn avatar_is_private_revisioned_and_shared_by_organization_sessions() {
     let (status, avatar) = request(&app, "PUT", path, owner, input.clone()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(avatar["revision"], 1);
+    let photo = Request::builder().method("POST").uri("/api/identity/avatar?revision=1")
+        .header("authorization", format!("Bearer {owner}")).header("content-type", "image/jpeg")
+        .body(Body::from(STANDARD.decode(input["jpeg"].as_str().unwrap()).unwrap())).unwrap();
+    assert_eq!(app.clone().oneshot(photo).await.unwrap().status(), StatusCode::OK);
     let stored = STANDARD.decode(avatar["jpeg"].as_str().unwrap()).unwrap();
     assert!(!stored.ends_with(b"extra-private-data"));
     assert_eq!(request(&app, "PUT", path, owner, input).await.1, avatar);

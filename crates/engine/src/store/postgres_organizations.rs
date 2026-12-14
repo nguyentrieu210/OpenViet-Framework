@@ -135,8 +135,33 @@ async fn read_avatar(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<Id
         .bind(key).fetch_optional(&mut **tx).await?.unwrap_or_default())
 }
 
+async fn read_name(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<Option<AccountName>> {
+    Ok(sqlx::query_as("SELECT revision,display_name FROM ovf.account_name WHERE identity_key=$1")
+        .bind(key).fetch_optional(&mut **tx).await?)
+}
+
 #[async_trait]
 impl OrganizationStore for PgDocumentStore {
+    async fn account_name(&self, key: &str) -> Result<Option<AccountName>> {
+        let mut tx = self.pool.begin().await?;
+        identity_context(&mut tx, key).await?;
+        let name = read_name(&mut tx, key).await?;
+        tx.commit().await?;
+        Ok(name)
+    }
+    async fn set_account_name(&self, key: &str, revision: i64, name: String) -> Result<AccountName> {
+        let mut tx = self.pool.begin().await?;
+        identity_context(&mut tx, key).await?;
+        lock_identity(&mut tx, key).await?;
+        let previous = read_name(&mut tx, key).await?;
+        let next = AccountName::change(previous, revision, name)?;
+        sqlx::query("INSERT INTO ovf.account_name(identity_key,revision,display_name) VALUES($1,$2,$3)
+                     ON CONFLICT(identity_key) DO UPDATE SET revision=excluded.revision,display_name=excluded.display_name
+                     WHERE ovf.account_name.revision < excluded.revision")
+            .bind(key).bind(next.revision).bind(&next.display_name).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(next)
+    }
     async fn identity_avatar(&self, key: &str) -> Result<IdentityAvatar> {
         let mut tx = self.pool.begin().await?;
         identity_context(&mut tx, key).await?;

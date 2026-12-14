@@ -112,6 +112,15 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
         .create_organization(&owner, input("Organization B"))
         .await
         .unwrap();
+    let name = service.set_account_name(&owner, 0, "  Mây   Trần ").await.unwrap();
+    assert_eq!(name.display_name, "Mây Trần");
+    assert!(service.account_name(&applicant).await.unwrap().is_none());
+    assert!(matches!(service.set_account_name(&owner, 0, "Other").await, Err(EngineError::Conflict(_))));
+    for org in service.list_organizations(&owner).await.unwrap() {
+        assert_eq!(org.display_name.as_deref(), Some("Mây Trần"));
+        let users = store.list_tenant_users(org.tenant_id).await.unwrap();
+        assert_eq!(users[0].display_name, "Mây Trần");
+    }
     let own_note = service
         .create(
             &a.principal,
@@ -454,6 +463,7 @@ async fn postgres_organization_memberships_sessions_and_rls() {
     for table in [
         "identity_membership",
         "identity_avatar",
+        "account_name",
         "organization_invitation",
         "organization_session",
         "organization_creation",
