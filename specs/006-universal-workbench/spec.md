@@ -17,6 +17,8 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 - Each visited workspace keeps its Dockview instance and draft state for the current signed-in session. Switching applications or business areas restores the active tab and split layout. Changing tenant or account discards the mounted workspaces.
 - The signed-in Framework shell keeps one assistant on the right across home, Cloud and application workspaces. It can collapse and becomes a drawer on narrow screens. Table tools remain bound to the active form. The Cloud library and application marketplace are pages within the shell. Opening either retains visited workspaces and does not create utility tabs.
 - A document opens as a tab in its owning workspace. Rail actions, the command palette and assistant use the same registered destinations.
+- The authenticated assistant uses one input for navigation, scoped read-only work summaries, explicit memory and chat. Only current registered navigation targets may be opened. Model output is text and cannot execute commands. Local lookups and commands stay out of model context and chat archives.
+- Saved notes and optional recent Cloud chat history are encrypted and isolated by verified account, tenant and member. External API keys cannot access memory. Personal providers never receive Cloud history or notes. Clearing a conversation preserves explicit notes, which can be removed individually.
 - Layout persistence is scoped by tenant, user, application and workspace. Draft values stay in memory and are excluded from layout storage.
 
 ## Panel and tab invariants

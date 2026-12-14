@@ -1,5 +1,6 @@
 // Public text gateway. The private 9Router dashboard and its master credential stay on loopback.
 import { createServer } from 'node:http';
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
@@ -34,7 +35,50 @@ function payload(value,personal) {
     max_tokens:Number.isInteger(max_tokens)&&max_tokens>0?Math.min(max_tokens,1024):1024};
 }
 
-export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel=''}) {
+// Memory is available only to signed-in members. Never use the global quota
+// identity alone as a storage key, or accept a client-selected tenant.
+function memoryStore(db,key) {
+  if(!key)return;
+  if(key.length!==32)throw Error('Invalid memory key');
+  db.exec('CREATE TABLE IF NOT EXISTS assistant_memory (scope TEXT PRIMARY KEY, revision TEXT NOT NULL, data BLOB NOT NULL)');
+  const get=db.prepare('SELECT revision,data FROM assistant_memory WHERE scope=?');
+  const create=db.prepare('INSERT OR IGNORE INTO assistant_memory(scope,revision,data) VALUES (?,?,?)');
+  const update=db.prepare('UPDATE assistant_memory SET revision=?,data=? WHERE scope=? AND revision=?');
+  const remove=db.prepare('DELETE FROM assistant_memory WHERE scope=? AND revision=?');
+  const valid=(s,max)=>typeof s==='string' && s.trim() && s.length<=max;
+  const empty={notes:[],history:[],saveHistory:false,revision:''};
+  return (scope,input)=>{
+    if(!input){
+      const row=get.get(scope);
+      if(!row)return empty;
+      const {revision,data}=row;
+      const cipher=createDecipheriv('aes-256-gcm',key,data.subarray(0,12));
+      cipher.setAAD(Buffer.from(scope+revision));
+      cipher.setAuthTag(data.subarray(12,28));
+      return {...JSON.parse(Buffer.concat([cipher.update(data.subarray(28)),cipher.final()]).toString()),revision};
+    }
+    const {revision:old,notes,saveHistory,history}=input;
+    if(typeof old!=='string'||typeof saveHistory!=='boolean'||!Array.isArray(notes)||notes.length>10||
+      !notes.every(note=>valid(note,300))||!Array.isArray(history)||history.length>(saveHistory?8:0)||
+      !history.every(turn=>valid(turn?.text,6000)&&valid(turn?.message,12000)))fail(400,'invalid_memory');
+    const clean={notes,saveHistory,history:history.map(({text,message})=>({text,message}))};
+    const bytes=Buffer.from(JSON.stringify(clean));
+    if(bytes.length>48000)fail(413,'size_limit');
+    if(!notes.length&&!saveHistory){
+      if(old?!remove.run(scope,old).changes:get.get(scope))fail(409,'memory_conflict');
+      return empty;
+    }
+    const revision=randomUUID(), iv=randomBytes(12);
+    const cipher=createCipheriv('aes-256-gcm',key,iv);
+    cipher.setAAD(Buffer.from(scope+revision));
+    const encrypted=Buffer.concat([cipher.update(bytes),cipher.final()]);
+    const data=Buffer.concat([iv,cipher.getAuthTag(),encrypted]);
+    if(!(old?update.run(revision,data,scope,old):create.run(scope,revision,data)).changes)fail(409,'memory_conflict');
+    return {...clean,revision};
+  };
+}
+
+export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel='',memoryKey}) {
   // Without instructions some providers inject their own CLI persona and model name.
   const instructions=[
     'Bạn là OpenViệt AI, trợ lý trò chuyện trong OpenViệt Framework. Trả lời bằng ngôn ngữ của người dùng.',
@@ -45,6 +89,7 @@ export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel=''
   const db=new DatabaseSync(database);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS daily (account TEXT, day TEXT, used INTEGER NOT NULL, PRIMARY KEY (account,day))');
   const count=db.prepare('SELECT used FROM daily WHERE account=? AND day=?');
+  const memory=memoryStore(db,memoryKey);
   const reserve=db.prepare('INSERT INTO daily VALUES(?,?,1) ON CONFLICT(account,day) DO UPDATE SET used=used+1 WHERE used<? RETURNING used');
   const refund=db.prepare('UPDATE daily SET used=used-1 WHERE account=? AND day=? AND used>0');
   db.prepare("DELETE FROM daily WHERE day<date('now','-35 days')").run();
@@ -64,13 +109,27 @@ export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel=''
     try {
       const path=req.method+' '+req.url;
       const personal=path==='POST /router/personal';
-      if(!['GET /router/v1/models','GET /router/account','POST /router/v1/chat/completions','POST /router/personal'].includes(path))fail(404,'not_found');
+      if(!['GET /router/v1/models','GET /router/account','POST /router/v1/chat/completions','POST /router/personal','GET /router/memory','PUT /router/memory'].includes(path))fail(404,'not_found');
       const auth=req.headers.authorization||'';
       if(!/^Bearer [^\s]+$/.test(auth))fail(401,'login_required');
       const verification=await http(access,settings(auth,10000));
       if(!verification.ok) {await verification.body?.cancel();fail(verification.status>=500?503:401,'access_denied');}
       const {account,external,issued}=await json(verification.body,4096);
       if(!/^[a-f0-9]{64}$/.test(account)||typeof external!=='boolean')fail(403,'access_denied');
+      if(req.url==='/router/memory'){
+        if(external)fail(403,'framework_login_required');
+        if(!memory)fail(503,'memory_unavailable');
+        const me=await http('http://127.0.0.1:29442/api/auth/me',settings(auth,10000));
+        if(!me.ok){await me.body?.cancel();fail(403,'access_denied');}
+        const {tenant_id,user_id,can_access_workbench}=await json(me.body,65536);
+        if(!tenant_id||!user_id||can_access_workbench!==true)fail(403,'access_denied');
+        const scope=JSON.stringify([account,tenant_id,user_id]);
+        if(req.method==='GET')return send(200,memory(scope));
+        if(!req.headers['content-type']?.startsWith('application/json'))fail(415,'json_required');
+        const value=await json(req,50000);
+        if(!value||typeof value!=='object')fail(400,'invalid_memory');
+        return send(200,memory(scope,value));
+      }
       const day=date.format(now());
       const remaining=()=>LIMIT-(count.get(account,day)?.used||0);
       if(path==='GET /router/account')return send(200,{limit:LIMIT,remaining:remaining(),day,issued,ready:await available(),model:FREE,providers:[...providers.keys()]});
@@ -114,5 +173,6 @@ export function gateway({database,key,http=fetch,now=()=>new Date(),freeModel=''
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   const key=readFileSync(process.env.CREDENTIALS_DIRECTORY+'/router.key','utf8').trim();
   if(!key)throw Error('No router credential');
-  gateway({key,database:process.env.STATE_DIRECTORY+'/quota.sqlite',freeModel:process.env.OV_AI_FREE_MODEL?.trim()}).listen(29458,'127.0.0.1');
+  const memoryKey=process.env.OV_AI_MEMORY==='1'?readFileSync(process.env.CREDENTIALS_DIRECTORY+'/memory.key'):undefined;
+  gateway({key,database:process.env.STATE_DIRECTORY+'/quota.sqlite',freeModel:process.env.OV_AI_FREE_MODEL?.trim(),memoryKey}).listen(29458,'127.0.0.1');
 }

@@ -1,15 +1,27 @@
-.ov-chat-modes {display:flex;padding:0 12px 10px;gap:4px}
-.ov-chat-modes button {flex:1;border:0;background:none;font:inherit;color:var(--text-muted);cursor:pointer;padding:6px;border-radius:7px}
-.ov-chat-modes button[aria-pressed=true] {font-weight:600;background:var(--surface-selected);color:var(--wb-active)}
-.ov-gw-controls {margin:0 12px;max-height:46%;overflow:auto;scrollbar-width:thin;background:var(--surface-page);border-radius:10px;padding:10px}
-.ov-gw-controls>div {display:flex;align-items:center}
+.ov-gw-controls {
+  margin:0 12px; max-height:44%; overflow:auto; flex-shrink:0; scrollbar-width:thin;
+  padding:6px 9px; border-radius:11px; background:var(--surface-page);
+}
+.ov-gw-controls > div:first-child,.ov-gw-controls .ov-note {display:flex;align-items:center;gap:3px}
+.ov-gw-controls button[aria-expanded=true] {background:var(--surface-selected);color:var(--wb-active)}
 .ov-gw-controls fieldset {border:0;margin:0;padding:0;min-width:0}
-.ov-gw-controls :is(input,select) {width:100%;min-width:0;box-sizing:border-box;font:inherit;background:var(--surface-card);color:inherit;border:1px solid var(--border-subtle);padding:6px;border-radius:6px;margin:3px 0}
-.ov-gw-controls small {margin-block:5px}
+.ov-gw-controls :is(input:not([type=checkbox]),select) {width:100%;min-width:0;box-sizing:border-box;font:inherit;background:var(--surface-card);color:inherit;border:1px solid var(--border-subtle);padding:6px;border-radius:6px;margin:3px 0}
+.ov-gw-controls > div:first-child select {font-weight:600;background:transparent;border:0;padding:3px 0;cursor:pointer}
+.ov-gw-controls option {background:var(--surface-card);color:var(--text-primary)}
+.ov-gw-controls small {margin-block:4px}
 .ov-gw-controls summary {color:var(--wb-active);cursor:pointer;font-size:13px}
 .ov-gw-controls code {font-size:12px}
-.ov-gateway .ovf-ai-scroll h2 {font-size:18px;margin:6px 0}
-.ov-gateway p {white-space:pre-wrap;overflow-wrap:anywhere}
-.ov-gateway p[data-role=user] {border-radius:12px 12px 2px 12px;padding:8px 12px;margin-left:auto;max-width:88%;width:fit-content;background:var(--surface-selected)}
-.ov-gateway [role=alert] {color:rgb(var(--danger-6))}
-.ovf-assistant-rail .ov-gateway {container-type:normal}
+.ov-gw-controls section {padding-top:8px;margin-top:8px;border-top:1px solid var(--border-subtle)}
+.ov-gw-controls .ov-note {justify-content:space-between; padding:5px 8px;border-radius:8px;background:var(--surface-card);margin:6px 0;font-size:13px}
+.ov-gw-controls label {display:flex;align-items:center;gap:6px;font-size:13px;margin:8px 0}
+.ov-gw-controls input[type=checkbox] {accent-color:var(--brand-accent)}
+.ovf-ai .ovf-ai-turn p {white-space:pre-wrap;overflow-wrap:anywhere}
+.ovf-ai-history [role=alert] {color:rgb(var(--danger-6))}
+.ov-ai-examples {display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
+.ovf-ai .ov-ai-examples button:not(.arco-btn) {color:var(--wb-active);background:var(--surface-selected);padding:5px 9px;border-radius:15px;font-size:12px;font-weight:500}
+.ovf-ai .ov-ai-examples button:hover {box-shadow:inset 0 0 0 1px currentColor}
+.ov-gw-controls + .ovf-ai-connection {flex-shrink:0;margin-top:4px;max-height:35%;overflow:auto}
+.ov-gw-controls + .ovf-ai-connection:not(:has(.ovf-ai-settings)) {background:none;border:none;padding-block:2px}
+.ovf-ai .ovf-ai-compose {flex-shrink:0}
+.ovf-ai .ovf-ai-turn {margin-bottom:18px}
+@media(max-height:640px){.ov-gw-controls:has(section,fieldset:not([hidden])) {max-height:28%}.ovf-ai .ovf-ai-matches {max-height:18%}}

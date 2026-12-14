@@ -80,7 +80,7 @@ export function ConnectionBar({ table = false }: { table?: boolean }) {
           {(['organization', 'personal'] as const).map(s => <option key={s} value={s} disabled={!status?.[s]}>
             OpenAI · {labels[s]}</option>)}
         </select> :
-        <span>{busy === 'GET' ? 'Đang kiểm tra…' : connected ? 'OpenAI · ' + status?.model : 'Trên thiết bị'}</span>}
+        <span>{table ? 'Trên thiết bị' : 'Ảnh và bảng'}</span>}
       <Button size="small" type="text" icon={open ? <IconClose /> : <IconSettings />} aria-expanded={open}
         aria-label="Kết nối AI" onClick={() => show(!open)}>{open ? 'Đóng' : connected ? 'Quản lý' : 'Kết nối AI'}</Button>
     </div>

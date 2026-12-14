@@ -1,6 +1,53 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {gateway} from './gateway.mjs';
+import {randomBytes} from 'node:crypto';
+import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+
+test('Encrypted memory survives restart, isolates memberships and rejects untrusted writes',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'ov-memory-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const database=join(dir,'test.sqlite'),memoryKey=randomBytes(32);
+  const http=async(url,{headers})=>{
+    const token=headers.authorization.slice(7);
+    if(url.endsWith('/access'))return Response.json({account:(token==='other'?'b':'a').repeat(64),external:token==='external'});
+    assert(url.endsWith('/auth/me'));
+    return Response.json({tenant_id:token==='tenant2'?'beta':'alpha',user_id:'u',can_access_workbench:token!=='denied'});
+  };
+  async function start(){
+    const server=gateway({database,memoryKey,key:'fixture',http});
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    return server;
+  }
+  let s=await start();
+  const request=(token,input)=>fetch('http://127.0.0.1:'+s.address().port+'/router/memory',{
+    method:input?'PUT':'GET',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(input)});
+  const read=async token=>(await request(token)).json();
+  const empty={notes:[],history:[],saveHistory:false,revision:''};
+  const draft={...empty,notes:['private fixture'],saveHistory:true,history:[{text:'Question',message:'Answer'}]};
+  const close=()=>new Promise(resolve=>s.close(resolve));
+  try {
+    assert.equal((await request('external')).status,403);
+    assert.equal((await request('external',draft)).status,403);
+    assert.equal((await request('denied')).status,403);
+    assert.equal((await request('member',{...draft,saveHistory:false})).status,400);
+    assert.equal((await request('member',{...draft,notes:['a'.repeat(301)]})).status,400);
+    assert.equal((await request('member',draft)).status,200);
+    assert.equal((await request('member',draft)).status,409);
+    assert.deepEqual(await read('tenant2'),empty);
+    assert.deepEqual(await read('other'),empty);
+    await close();
+    assert(!readFileSync(database).includes('private fixture'));
+    s=await start();
+    const saved=await read('member');
+    assert.deepEqual({...saved,revision:''},draft);
+    assert.equal((await request('member',{...empty,revision:saved.revision})).status,200);
+    assert.deepEqual(await read('member'),empty);
+    assert.equal((await request('member',saved)).status,409);
+  } finally {await close();}
+});
 
 test('Cloud supplies a default identity without overriding custom instructions or personal chat',async t=>{
   const sent=[];

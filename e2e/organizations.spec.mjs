@@ -1143,14 +1143,14 @@ test('Gateway chat separates free and personal requests and never stores a perso
   await fixture(page);
   const sent=[];
   await page.route('**/router/**',r=>{
+    if(r.request().url().endsWith('memory'))return r.fulfill({json:{notes:[],history:[],saveHistory:false,revision:''}});
     if(r.request().url().endsWith('account'))return r.fulfill({json:{limit:100,remaining:100,ready:true,issued:false}});
     sent.push(r.request().postDataJSON());
     return r.fulfill({json:{choices:[{message:{content:'Đã trả lời '+sent.length}}]},headers:{'X-RateLimit-Remaining':'99'}});
   });
   await page.goto('/');
   await page.getByRole('button',{name:'OpenViet AI',exact:true}).click();
-  await page.getByRole('button',{name:'Trò chuyện',exact:true}).click();
-  const field=page.getByLabel('Câu hỏi AI',{exact:true});
+  const field=page.getByLabel('Nhập lệnh AI',{exact:true});
   await expect(page.getByText(/Còn 100\/100/)).toBeVisible();
   await field.fill('Câu hỏi miễn phí');await field.press('Enter');
   await expect(page.getByText(/Còn 99\/100/)).toBeVisible();
@@ -1165,6 +1165,60 @@ test('Gateway chat separates free and personal requests and never stores a perso
   await page.getByLabel('Nhà cung cấp AI').selectOption('gemini');
   await expect(page.getByLabel('Khóa API nhà cung cấp')).toHaveValue('');
   expect(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).not.toContain('fixture-key');
+});
+
+test('Unified assistant routes local tools and remembers only selected Cloud context across reloads',async({page})=>{
+  await fixture(page);
+  let memory={notes:[],history:[],revision:'',saveHistory:false};
+  const sent=[];
+  await page.route('**/api/cloud/drive',r=>r.fulfill({json:{items:[],quota:50000,max_bytes:500}}));
+  await page.route('**/api/work-queue?sent=false',r=>r.fulfill({json:[
+    {id:'todo',doc_no:'T-001',body:'Kiểm tra nội bộ',status:'draft',due_date:'2023-04-15'},
+    {id:'done',doc_no:'T-002',body:'Đã xong',status:'submitted'},
+  ]}));
+  await page.route('**/router/**',r=>{
+    const req=r.request();
+    if(req.url().endsWith('/account'))return r.fulfill({json:{limit:100,remaining:100,ready:true}});
+    if(req.url().endsWith('/memory')){
+      if(req.method()==='PUT')memory={...req.postDataJSON(),revision:'next'};
+      return r.fulfill({json:memory});
+    }
+    sent.push(req.postDataJSON());
+    return r.fulfill({json:{choices:[{message:{content:'Đây là câu trả lời '+sent.length}}]}});
+  });
+  const open=()=>page.getByRole('button',{name:'OpenViet AI',exact:true}).click();
+  await page.goto('/');await open();
+  const rail=page.locator('.ovf-assistant-rail');
+  const field=rail.getByLabel('Nhập lệnh AI');
+  const submit=async text=>{await field.fill(text);await field.press('Enter');await expect(field).toHaveValue('');};
+  await expect(rail.getByRole('textbox')).toHaveCount(1);
+  await expect(rail.getByText('Lệnh nhanh')).toHaveCount(0);
+  await submit('Tóm tắt việc cần xử lý');
+  await expect(rail.getByText(/1 việc cần xử lý · 1 quá hạn/)).toContainText('Kiểm tra nội bộ');
+  await submit('Mở Cloud rồi tìm tệp dự toán.xlsx');
+  await expect(page.getByPlaceholder('Tìm theo tên tệp')).toHaveValue('dự toán.xlsx');
+  await submit('Ghi nhớ: Gọi tôi là Triệu');
+  await expect(rail.getByText(/Đã ghi nhớ/)).toBeVisible();
+  expect(sent).toHaveLength(0);
+  await rail.getByLabel('Bộ nhớ',{exact:true}).click();
+  await rail.getByLabel('Lưu 8 lượt chat gần nhất').click();
+  await expect(rail.getByLabel('Lưu 8 lượt chat gần nhất')).toBeChecked();
+  await submit('Giải thích Cloud là gì?');
+  await expect(rail.getByText('Đây là câu trả lời 1')).toBeVisible();
+  expect(JSON.stringify(sent[0])).toContain('Gọi tôi là Triệu');
+  expect(JSON.stringify(sent[0])).not.toContain('dự toán.xlsx');
+  expect(JSON.stringify(sent[0])).not.toContain('Kiểm tra nội bộ');
+  expect(JSON.stringify(memory)).not.toContain('Kiểm tra nội bộ');
+  await expect.poll(()=>memory.history.length).toBe(1);
+  await page.reload();await open();
+  await expect(rail.getByText('Đây là câu trả lời 1')).toBeVisible();
+  await rail.getByLabel('Bộ nhớ',{exact:true}).click();
+  await rail.getByLabel('Quên ghi chú 1').click();
+  await expect.poll(()=>memory.notes.length).toBe(0);
+  await rail.getByLabel('Xóa trò chuyện').click();
+  await expect.poll(()=>memory.history.length).toBe(0);
+  await submit('Bạn biết gì về tôi?');
+  expect(sent[1].messages).toEqual([{role:'user',content:'Bạn biết gì về tôi?'}]);
 });
 
 test('Cloud filters loaded files, sorts, downloads and preserves pagination in a small viewport', async ({page}) => {

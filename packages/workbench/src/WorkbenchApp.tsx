@@ -837,6 +837,8 @@ export function WorkbenchApp({
         const group = serviceApps.find(item => item.id === serviceId)!.title;
         for (const item of serviceMenu.items) local.register({
           id: 'service:' + item.id, title: item.title, group, keywords: [serviceId, item.id],
+          navigation: /^(workspace:|domain:|doctype:|workbench:reports$)/.test(item.id)
+            ? { label:item.title, examples:[] } : undefined,
           run: () => { setMobileNavOpen(false); sendService(item.id); },
         });
         if (serviceMenu.reset) local.register({id:'workbench:reset-layout', title:'Đặt lại bố cục', group,

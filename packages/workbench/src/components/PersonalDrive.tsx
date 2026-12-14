@@ -3,6 +3,7 @@ import { Button, Input, Alert, Dropdown, Menu } from '@arco-design/web-react';
 import { IconCloud, IconFile, IconFilePdf, IconFileImage, IconFolder, IconUpload, IconRefresh, IconSearch, IconDownload, IconPlus, IconMore, IconDelete, IconShareAlt, IconClockCircle, IconApps, IconUserGroup, IconUser } from '@arco-design/web-react/icon';
 import { downloadBlob } from '../dataQuery';
 import { normalizeSearchText } from '../registries';
+import { DriveSearch } from './AssistantPanel';
 import { AttachmentPreview } from './AttachmentPreview';
 import { formatBytes } from './AttachmentsSection';
 import './personal-drive.css';
@@ -37,6 +38,13 @@ export function PersonalDrive({token, member, children}: React.PropsWithChildren
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
+  const assistant=React.useContext(DriveSearch);
+  useEffect(()=>{
+    if(!assistant.query)return;
+    navigate('mine');
+    setQuery(assistant.query.text);
+    assistant.search();
+  },[assistant.query,assistant.search]);
   const [sort, setSort] = useState('date');
   const [filter, setFilter] = useState('');
   const [editor, setEditor] = useState<Editor>();

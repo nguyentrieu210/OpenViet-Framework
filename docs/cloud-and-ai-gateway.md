@@ -10,9 +10,17 @@ Migration 0033 lưu metadata và nội dung trong PostgreSQL có FORCE RLS. Sao 
 
 ## Trò chuyện
 
-Mở AI, chọn Trò chuyện. OpenViệt Cloud dùng 9Router cục bộ với một combo đặt tên chính xác `openviet-free`. Người vận hành kết nối nhà cung cấp và chọn model trong combo. Chỉ bật model được phép cung cấp cho thành viên. Trước khi có combo, dịch vụ báo chờ kết nối. Không tự chuyển sang model tính phí khác.
+Mở AI và nhập trực tiếp vào ô chung. “Mở Cloud”, “Tìm tệp dự toán”, “Tìm việc khảo sát”, “Tóm tắt việc” và “Có bao nhiêu thông báo chưa đọc?” dùng lệnh và quyền của phiên hiện tại. Trợ lý xử lý các thao tác này trên thiết bị, chỉ truy vấn dịch vụ Framework khi cần dữ liệu. Kết quả cục bộ không được đưa vào ngữ cảnh gửi cho mô hình. Lệnh mơ hồ có thể chọn lại bằng tên hoặc số thứ tự. Phản hồi từ mô hình không được thực thi như lệnh.
+
+Các câu hỏi thông thường đi đến nguồn đang chọn. OpenViệt Cloud dùng 9Router cục bộ với một combo đặt tên chính xác `openviet-free`. Người vận hành kết nối nhà cung cấp và chọn model trong combo. Chỉ bật model được phép cung cấp cho thành viên. Trước khi có combo, dịch vụ báo chờ kết nối. Không tự chuyển sang model tính phí khác.
 
 Chọn API cá nhân để dùng khóa và mã model riêng. Chỉ gửi hội thoại văn bản đang hiển thị tới nhà cung cấp đã chọn qua máy chủ. Không lưu khóa chat cá nhân trong trình duyệt hay cơ sở dữ liệu. Trợ lý bảng có cấu hình riêng theo docs/table-ai.md. Không chuyển tiếp lệnh MCP hoặc công cụ GIS.
+
+## Bộ nhớ
+
+Trong OpenViệt Cloud, nhập “Ghi nhớ: Tôi thích câu trả lời ngắn” để lưu một ghi chú. Mỗi thành viên có tối đa 10 ghi chú, mỗi ghi chú tối đa 300 ký tự. Nội dung được gửi cùng câu hỏi Cloud. Dùng nút Bộ nhớ để xem và quên từng mục. Không ghi thông tin bí mật vào hội thoại. Ghi chú độc lập với nút Xóa trò chuyện.
+
+Lưu lịch sử mặc định tắt. Nếu bật, hệ thống lưu tối đa 8 cặp hỏi đáp gần nhất trong giới hạn dung lượng. Tắt để xóa bản lưu trên máy chủ. Xóa trò chuyện để bỏ cả ngữ cảnh phiên. Bản nháp, lệnh điều hướng, tệp ảnh, khóa và hội thoại nguồn cá nhân không thuộc bộ nhớ. Khóa API ngoài không có quyền đọc hoặc ghi bộ nhớ. API ngoài không tự nhận ghi chú.
 
 ## API
 
@@ -21,6 +29,8 @@ Tạo khóa từ AI → Trò chuyện → API cho ứng dụng ngoài. Sao chép
 Mỗi tài khoản có 100 lượt trả lời miễn phí mỗi ngày, dùng chung cho chat và API ngoài. Hạn mức được đặt lại lúc 0 giờ Việt Nam. SQLite giữ số lượt theo mã băm tài khoản. Giao dịch đặt trước lượt và hoàn khi nhà cung cấp báo lỗi. Sự cố tiến trình giữa lúc xử lý có thể giữ lượt đã đặt. Khóa ngoài gắn với tổ chức nơi cấp, chỉ dùng cho gateway khi thành viên còn hoạt động. Không dùng khóa AI để truy cập nghiệp vụ.
 
 ## Vận hành
+
+Bật bộ nhớ bằng một khóa ngẫu nhiên 32 byte dạng nhị phân, chỉ root được đọc, đặt ngoài kho mã nguồn. Dùng cấu hình bổ sung systemd trong `deploy/ai-gateway/memory.conf`. Phải giữ khóa riêng khi sao lưu hoặc chuyển máy. Mất khóa sẽ không thể đọc lại dữ liệu đã mã hóa. Không tạo lại khóa khi nâng cấp. Nếu chưa bật, API bộ nhớ trả 503, các chức năng khác vẫn dùng được.
 
 Khi tin nhắn không có vai trò `system`, gateway thêm hướng dẫn giới thiệu OpenViệt AI cho gói miễn phí. Với combo chỉ có một model, đặt `OV_AI_FREE_MODEL` trong dịch vụ gateway theo đúng mã model đã kiểm tra trên 9Router. Cập nhật biến và khởi động lại dịch vụ khi đổi model. Để trống nếu combo có nhiều model hoặc chưa xác định được phiên bản. Biến này chỉ dùng cho lời giới thiệu. 9Router quyết định định tuyến qua `openviet-free`.
 

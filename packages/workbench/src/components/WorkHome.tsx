@@ -318,6 +318,7 @@ function WorkList({ onSelect }: { onSelect?: () => void }) {
   const home = useWorkHome();
   const { metadata } = useWorkbench();
   const [search, setSearch] = useState(Boolean(home.query));
+  React.useEffect(()=>{if(home.query)setSearch(true);},[home.query]);
   const [filter, setFilter] = useState(Boolean(home.filter));
   const today = dayKey(new Date());
   const groups = new Map<string, WorkItem[]>();
