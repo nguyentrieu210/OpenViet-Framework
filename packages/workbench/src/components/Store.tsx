@@ -1,3 +1,4 @@
+import { FRAMEWORK_PAGES } from '../identity/navigation';
 import { AccountPhoto } from '../identity/AccountPhoto';
 import './store-sections.css';
 import React, { useState } from 'react';
@@ -293,7 +294,7 @@ export function Store({ query, setQuery, actions, installed = [], adminToken, re
       const target = id === 'openviet_flycam' ? 'cloud' : id;
       const next = target === 'website' ? '/website'
         : target === 'framework' || target === 'work' ? '/app?view=workspace'
-        : target === 'cloud' || target === 'assistant' ? '/app?view=workspace&panel=' + target
+        : target === 'cloud' || target === 'assistant' ? FRAMEWORK_PAGES[target]
         : '/app?app=' + encodeURIComponent(target);
       launches.set(id, () => (request ?? navigate)(next));
     }

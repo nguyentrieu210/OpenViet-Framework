@@ -70,13 +70,14 @@ interface Props {
   user: string;
   visible: boolean;
   home: boolean;
+  framework?: boolean;
   dark: boolean;
   components: Record<string, React.FunctionComponent<IDockviewPanelProps<any>>>;
   onFocus: (key: string, api: DockviewApi) => void;
 }
 
 /** Only this content region is retained when switching workspaces. The shell stays mounted once. */
-function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus }: Props) {
+function WorkspaceDock({ surface, user, visible, home, framework, dark, components, onFocus }: Props) {
   const [api, setApi] = useState<DockviewApi>();
   const context = useWorkbench();
   const { storefront } = useWorkHome();
@@ -84,6 +85,7 @@ function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus
   const { definition, app, key } = surface;
   const Toolbar = definition?.toolbar;
   const Provider = definition?.provider ?? React.Fragment;
+  const Selection = framework ? React.Fragment : SelectionProvider;
   const registry = useMemo(() => {
     const map: Props['components'] = { ...components, overview: app || definition ? AppHome : components.overview ?? HomePanel };
     if (definition) for (const panel of definition.panels ?? []) map[panelKey(definition.id, panel.id)] = panel.component;
@@ -113,7 +115,7 @@ function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus
 
   return <div hidden={!visible} inert={!exposed} data-covered={storefront || undefined} className="ovf-surface" data-workspace={key}>
     <WorkbenchContext.Provider value={{ ...context, workspaceApp: app, workspace: definition, workspaceActive: exposed }}>
-      <SurfaceVisibility visible={exposed}><Provider><SelectionProvider>
+      <SurfaceVisibility visible={exposed}><Provider><Selection>
         {Toolbar && <div role="toolbar" aria-label={definition.title} className="ovf-workspace-tools"><Toolbar /></div>}
         <DockviewReact className="ovf-dockview" theme={dark ? themeDark : themeLight}
           components={registry} defaultTabComponent={WorkbenchTab}
@@ -126,12 +128,17 @@ function WorkspaceDock({ surface, user, visible, home, dark, components, onFocus
               try { dock.fromJSON(saved); }
               catch { clearPersistedLayout(key, user); dock.clear(); }
             }
+            // Migrate obsolete utility tabs without resetting document positions.
+            if (saved && framework) {
+              dock.getPanel('cloud')?.api.close();
+              dock.getPanel('assistant')?.api.close();
+            }
             if (!dock.panels.length) initializeSurface(dock, surface);
             const overview = dock.getPanel('overview');
             if (app && !definition && overview?.title === 'Nghiệp vụ') overview.api.setTitle('Tổng quan');
             setApi(dock);
           }} />
-      </SelectionProvider></Provider></SurfaceVisibility>
+      </Selection></Provider></SurfaceVisibility>
     </WorkbenchContext.Provider>
   </div>;
 }

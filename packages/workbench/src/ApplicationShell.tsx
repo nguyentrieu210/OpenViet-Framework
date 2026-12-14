@@ -16,7 +16,7 @@ import {
 import { AssistantSession } from './components/AssistantPanel';
 import { WorkbenchApp, type WorkbenchAppProps } from './WorkbenchApp';
 import { IdentityProvider, useIdentity } from './identity/IdentityContext';
-import { STORE_SECTIONS, loginDestination, navigate, openStoreTool, openWorkspaceAccount, pendingDestination, safeIdentityUrl, safeReturnTo, useLocation } from './identity/navigation';
+import { FRAMEWORK_PAGES, frameworkPage, STORE_SECTIONS, loginDestination, navigate, openStoreTool, openWorkspaceAccount, pendingDestination, safeIdentityUrl, safeReturnTo, useLocation } from './identity/navigation';
 import { rememberInvitation } from './identity/organizations';
 import { normalizeSearchText } from './registries';
 import type { AppManifest, NotificationRecord } from './types';
@@ -29,9 +29,11 @@ import { useResource, type PublishedRoleWorkspace } from './websiteContent';
 
 export type ApplicationShellProps = WorkbenchAppProps;
 
-const PRIVATE_ROUTES = new Set(['/invite', '/apps', '/app', '/studio', '/account', '/portal', '/setup', '/website', '/marketplace', '/admin']);
+const PRIVATE_ROUTES = new Set([...Object.values(FRAMEWORK_PAGES), '/invite', '/apps', '/app', '/studio', '/account', '/portal', '/setup', '/website', '/marketplace', '/admin']);
 const PAGE_TITLES: Record<string, string> = {
   '/': 'Trang chủ',
+  '/ai': 'OpenViệt AI',
+  '/cloud': 'OpenViệt Cloud',
   '/login': 'Đăng nhập',
   '/signup': 'Tạo tài khoản',
   '/forgot-password': 'Khôi phục mật khẩu',
@@ -339,8 +341,8 @@ function MyApps() {
   const filtered = identity.principal?.can_access_workbench === false ? [] : apps.filter(app => normalizeSearchText(app.label + ' ' + app.id).includes(needle));
   const builtins = [
     {id:'work', title:'Việc của tôi', label:'Mở không gian làm việc', description:'Phiếu cần xử lý và việc đã gửi', href:'/app?view=workspace', icon:<IconList />},
-    {id:'cloud', title:'OpenViệt Cloud', description:'Tệp và thư mục dùng chung', href:'/app?view=workspace&panel=cloud', icon:<IconCloud />},
-    {id:'assistant', title:'OpenViệt AI', description:'Trợ lý ứng dụng và dữ liệu', href:'/app?view=workspace&panel=assistant', icon:<IconRobot />},
+    {id:'cloud', title:'OpenViệt Cloud', description:'Tệp và thư mục dùng chung', href:FRAMEWORK_PAGES.cloud, icon:<IconCloud />},
+    {id:'assistant', title:'OpenViệt AI', description:'Trợ lý ứng dụng và dữ liệu', href:FRAMEWORK_PAGES.assistant, icon:<IconRobot />},
     ...((identity.principal?.roles.includes('admin') || identity.principal?.capability_roles?.includes('admin'))
       ? [{id:websiteProduct.id, title:websiteProduct.title, description:websiteProduct.caption, href:'/website', icon:<IconPublic />, label:'Mở Website & Portal'}] : []),
   ].filter(item => identity.principal?.can_access_workbench !== false && !apps.some(app => app.id === item.id) &&
@@ -540,7 +542,8 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const canAccessWorkbench = identity.principal?.can_access_workbench !== false;
   const publicMatch = pathname.match(/^\/(site|forms)\/([0-9a-f-]{36})\/([a-z0-9][a-z0-9_-]{0,79})$/i);
   const blogMatch = pathname.match(/^\/blog\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/([a-z0-9][a-z0-9_-]{0,79}))?$/i);
-  const requestedWorkbench = pathname === '/app' || pathname === '/studio' || pathname === '/admin';
+  const utility = frameworkPage(returnTo);
+  const requestedWorkbench = !!utility || pathname === '/app' || pathname === '/studio' || pathname === '/admin';
   const storefront = pathname === '/';
   const legacyHome = pathname === '/catalog' || (pathname === '/app' && returnTo === '/' && identity.status === 'authenticated' && canAccessWorkbench);
   const authScreen = ['/login', '/signup', '/forgot-password', '/verify-email'].includes(pathname);
@@ -549,7 +552,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     (!!identity.config?.organizations_enabled && (pathname === '/setup' || pathname === '/account')));
   const toolScreen = !organizationScreen && !authScreen && !storefront && !legacyHome && !blogMatch && !publicMatch &&
     (STORE_SECTIONS.has(pathname) || pathname === '/account' || pathname === '/setup' ||
-      (requestedWorkbench && (identity.status !== 'authenticated' || !canAccessWorkbench || (pathname !== '/app' && !isAdmin))) ||
+      (requestedWorkbench && (identity.status !== 'authenticated' || !canAccessWorkbench || (!utility && pathname !== '/app' && !isAdmin))) ||
       (!privateRoute && pathname !== '/auth/callback') || (pathname === '/auth/callback' && !!identity.error));
   const sectionPath = identity.status === 'authenticated' ? (STORE_SECTIONS.has(pathname) ? pathname : canAccessWorkbench ? homeView || '' : '') : '';
   const section = sectionPath || (organizationScreen && identity.status === 'authenticated' &&
@@ -557,7 +560,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const overlay = authScreen || organizationScreen || (toolScreen && !sectionPath);
   const keepHome = overlay && (!!section || !!history.state?.fromHome) && identity.status === 'authenticated' && canAccessWorkbench;
   const showWorkbench = identity.status === 'authenticated' && canAccessWorkbench && !legacyHome &&
-    (storefront || !!section || keepHome || pathname === '/app' || (requestedWorkbench && isAdmin));
+    (storefront || !!utility || !!section || keepHome || pathname === '/app' || (requestedWorkbench && isAdmin));
   const accountView = requestedWorkbench && showWorkbench && !overlay ? workspaceAccount : undefined;
   function openAccount(view: 'profile' | 'organizations') {
     if (requestedWorkbench) openWorkspaceAccount(view);
@@ -569,8 +572,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const principalKey = identity.status === 'authenticated' && identity.principal ? identity.principal.tenant_id + ':' + identity.principal.user_id : null;
   const workspace = workbenchQuery?.get('app') || '';
   const [openedWorkbench, setOpenedWorkbench] = useState<string | null>(null);
-  const [assistantTarget, setAssistantTarget] = useState<string>();
-  function switchWorkspace(app = '', doc?: string, record?: string, assistant?: boolean) {
+  function switchWorkspace(app = '', doc?: string, record?: string) {
     if (!app) {
       navigate('/');
       return;
@@ -579,10 +581,15 @@ function ApplicationExperience(props: WorkbenchAppProps) {
     params.set('app', app);
     if (doc) params.set('doctype', doc);
     if (record) params.set('record', record);
-    setAssistantTarget(assistant && window.innerWidth > 768 ? app : undefined);
     navigate('/app?' + params);
   }
   const mainRef = useRef<HTMLElement>(null);
+
+  // Retire old panel URLs without adding another browser history entry.
+  useEffect(() => {
+    if (utility && identity.status === 'authenticated' && canAccessWorkbench && (utility === 'assistant' || pathname + search !== returnTo))
+      navigate(utility === 'assistant' ? '/' : returnTo, {replace:true});
+  }, [utility, identity.status, canAccessWorkbench, pathname, search, returnTo]);
 
   // Old bookmarks and explicit post-login destinations use the same home controls.
   useEffect(() => {
@@ -597,7 +604,6 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   useEffect(() => {
     if (!principalKey) setOpenedWorkbench(null);
     else if (showWorkbench) setOpenedWorkbench(principalKey);
-    setAssistantTarget(undefined);
   }, [showWorkbench, principalKey, workspace, search]);
 
   useEffect(() => {
@@ -678,7 +684,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   return <AppearanceProvider prompt={storefront}>
     <OrganizationsContext.Provider value={account}>
     <AccountPhotoContext.Provider value={profile?.avatar?.jpeg ?? null}>
-    <StoreSectionContext.Provider value={section ? {
+    <StoreSectionContext.Provider value={utility === 'cloud' ? {path:returnTo, title:PAGE_TITLES[returnTo], content:null} : section ? {
       path: section, title: PAGE_TITLES[section], content: sectionPath ? page : renderSection(section),
     } : null}>
     {principalKey && (showWorkbench || openedWorkbench === principalKey) && identity.principal && identity.config && identity.health &&
@@ -688,11 +694,16 @@ function ApplicationExperience(props: WorkbenchAppProps) {
             organizationName={organization?.name} displayName={profile?.display_name || undefined}
             managedSession={{ token: identity.token, principal: identity.principal, config: identity.config, health: identity.health }}
             active={showWorkbench} entryMode={!showWorkbench ? undefined : pathname === '/studio' || pathname === '/admin' ? 'studio' : 'business'}
-            initialAppId={workspace || undefined} onWorkspace={switchWorkspace} showAssistant={showWorkbench && assistantTarget === workspace}
-            initialPanel={workbenchQuery?.get('panel') || undefined}
+            initialAppId={workspace || undefined} onWorkspace={switchWorkspace} showAssistant={showWorkbench && utility === 'assistant'}
+            frameworkPage={utility === 'cloud' ? utility : undefined}
             initialDocType={workbenchQuery?.get('doctype') || undefined}
             initialRecordId={workbenchQuery?.get('record') || undefined}
-            storefront={storefront || !!section || keepHome} storePaused={keepHome || (!!section && section !== '/apps')} storeTitle={PAGE_TITLES[section]} onChangePage={(store, panel) => navigate(store ? '/' : '/app?view=workspace' + (panel ? '&panel=' + panel : ''))}
+            storefront={storefront || !!section || !!utility || keepHome} storePaused={keepHome || (!!section && section !== '/apps')}
+            storeTitle={PAGE_TITLES[utility ? returnTo : section]}
+            onChangePage={(store, target) => {
+              if (target === 'marketplace') navigate('/', {homeView:'/marketplace'});
+              else navigate(target ? FRAMEWORK_PAGES[target] : store ? '/' : '/app?view=workspace');
+            }}
             onOpenApps={() => navigate('/', {homeView: '/apps'})}
             onOpenOrganization={identity.config?.organizations_enabled ? () => openAccount('organizations') : undefined}
             onOpenAccount={() => openAccount('profile')} />

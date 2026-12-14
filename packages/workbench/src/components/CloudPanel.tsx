@@ -162,7 +162,7 @@ function Library({ token }: { token: string }) {
   }, [activePanelId, before]);
   return <section className="ovf-welcome" aria-label="Kho tệp dùng chung">
     <div className="ovf-bulletin">
-      <header className="ovf-app-title"><IconCloud /><div><h1>OpenVietCloud</h1><p>Kho tệp dùng chung · Theo quyền đọc phiếu</p></div></header>
+      <header className="ovf-app-title"><IconCloud /><div><h1>OpenViệt Cloud</h1><p>Tệp đính kèm từ các phiếu bạn được phép xem</p></div></header>
       <div className="ovf-cloud-tools">
         <Input allowClear prefix={<IconSearch />} placeholder="Tìm theo tên tệp" maxLength={200} value={query} onChange={refresh}/>
         <Button icon={<IconRefresh />} aria-label="Làm mới kho tệp" onClick={() => refresh(query)} />

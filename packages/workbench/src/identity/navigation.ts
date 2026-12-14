@@ -2,7 +2,12 @@ import { useEffect, useState } from 'react';
 
 export const STORE_SECTIONS = new Set(['/apps', '/portal', '/website', '/marketplace']);
 const NAVIGATION_EVENT = 'ovf:navigation';
-const RETURN_PATHS = new Set(['/invite', '/apps', '/app', '/studio', '/account', '/portal', '/setup', '/website', '/marketplace', '/admin']);
+export const FRAMEWORK_PAGES = { assistant: '/ai', cloud: '/cloud' } as const;
+export type FrameworkPage = keyof typeof FRAMEWORK_PAGES;
+export function frameworkPage(path: string): FrameworkPage | undefined {
+  return path === FRAMEWORK_PAGES.assistant ? 'assistant' : path === FRAMEWORK_PAGES.cloud ? 'cloud' : undefined;
+}
+const RETURN_PATHS = new Set([...Object.values(FRAMEWORK_PAGES), '/invite', '/apps', '/app', '/studio', '/account', '/portal', '/setup', '/website', '/marketplace', '/admin']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FORM_SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const METADATA_IDENTIFIER = /^[a-zA-Z][a-zA-Z0-9_]{0,99}$/;
@@ -52,7 +57,7 @@ export function safeReturnTo(value?: string | null): string {
       if (app !== undefined || views.length !== 1 || views[0] !== 'workspace') return '/';
       const [panel, extraPanel] = url.searchParams.getAll('panel');
       return extraPanel === undefined && (panel === 'assistant' || panel === 'cloud')
-        ? '/app?view=workspace&panel=' + panel : '/app?view=workspace';
+        ? FRAMEWORK_PAGES[panel] : '/app?view=workspace';
     }
     const query = new URLSearchParams({ app });
     if (url.pathname === '/app') {
@@ -75,19 +80,19 @@ export function loginDestination(next: string | null, canAccessWorkbench = true)
   return target === '/' && !canAccessWorkbench ? '/portal' : target;
 }
 
-// Only an explicit app/document link should continue into a workspace after onboarding.
+// Only an explicit app, document or Framework page link should continue into a workspace after onboarding.
 export function pendingDestination(next: string | null | undefined, organizations: boolean): string {
   const target = safeReturnTo(next);
   if (target === '/invite' || target === '/account') return target;
   if (!organizations) return '/setup';
   if (target === '/') return '/';
-  return target.startsWith('/app?') ? '/setup?next=' + encodeURIComponent(target) : '/setup';
+  return target.startsWith('/app?') || frameworkPage(target) ? '/setup?next=' + encodeURIComponent(target) : '/setup';
 }
 
 export function afterOrganization(canAccessWorkbench: boolean): string {
   if (!canAccessWorkbench) return '/portal';
   const target = safeReturnTo(new URLSearchParams(location.search).get('next'));
-  return target.startsWith('/app?') ? target : '/';
+  return target.startsWith('/app?') || frameworkPage(target) ? target : '/';
 }
 
 export function navigate(path: string, options: { replace?: boolean; storeDialog?: boolean; homeView?: string } = {}): void {

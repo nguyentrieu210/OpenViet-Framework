@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from 'react';
+import { Fragment, type ComponentProps, type ReactNode } from 'react';
 import { useGuestControls, type useServiceWorkspaces } from './ServiceWorkspace';
 import { useWorkbench } from './WorkbenchContext';
 import type { useWorkbenchFrame } from './useWorkbenchFrame';
@@ -8,6 +8,10 @@ import { principalHasRole } from './roles';
 import { Store } from './components/Store';
 import { LayoutPicker, useWorkHome } from './components/WorkHome';
 import { CommandPalette } from './components/CommandPalette';
+import { AssistantRail, type useAssistantRail } from './components/AssistantRail';
+import { SelectionProvider } from './components/TableAssistant';
+import { CloudPanel } from './components/CloudPanel';
+import './framework-pages.css';
 import { AIConnectionProvider } from './components/AIConnection';
 
 type FrameProps = {storePaused?:boolean} & Pick<ComponentProps<typeof WorkbenchHeader>,
@@ -23,6 +27,8 @@ type FrameProps = {storePaused?:boolean} & Pick<ComponentProps<typeof WorkbenchH
   summary?: ReactNode;
   detail?: ReactNode;
   aiScope?: string;
+  frameworkPage?: 'cloud';
+  assistantRail?: ReturnType<typeof useAssistantRail>;
   dock: Omit<ComponentProps<typeof WorkspaceStack>, 'visible' | 'dark' | 'home'>;
   hosted?: ReturnType<typeof useServiceWorkspaces>;
   toolbar?: ReactNode;
@@ -34,7 +40,7 @@ type FrameProps = {storePaused?:boolean} & Pick<ComponentProps<typeof WorkbenchH
 export function WorkbenchFrame({
   frame, active = true, home = false, storePaused, mode, canUseStudio = false,
   services = [], filteredApps = [], loading = false, bootError = '',
-  online, status, summary, detail, aiScope, dock, toolbar, placeholder, hosted, children, ...header
+  online, status, summary, detail, aiScope, frameworkPage, assistantRail, dock, toolbar, placeholder, hosted, children, ...header
 }: FrameProps) {
   const {
     commands, metadata, activePanelId, workspaceApp, workspace, workspaces = [], extensions = [],
@@ -48,7 +54,23 @@ export function WorkbenchFrame({
   if (storefront) for (const item of commands.list()) {
     if (item.id.startsWith('app:') || ['nav:work', 'nav:cloud', 'nav:assistant'].includes(item.id)) actions.set(item.id.slice(4), () => commands.execute(item.id));
   }
-  const stack = <WorkspaceStack {...dock} visible={active && !service} home={home} dark={preferences.theme === 'dark'} />;
+  const stack = <>
+    {frameworkPage && <div className="ovf-framework-page" data-page={frameworkPage}>
+      <CloudPanel />
+    </div>}
+    <WorkspaceStack {...dock} visible={active && !service && !storefront} home={home}
+      framework={!!assistantRail} dark={preferences.theme === 'dark'} />
+  </>;
+  const Selection = assistantRail ? SelectionProvider : Fragment;
+  const content = <Selection>
+    <main id={active ? 'workbench-main' : undefined} className="workspace" data-service={service} tabIndex={-1}>
+      {storefront && !frameworkPage && <Store paused={storePaused} query={storeQuery} setQuery={setStoreQuery} actions={actions} installed={metadata.getApps()} adminToken={principalHasRole(principal, 'admin') ? authToken : undefined} />}
+      {toolbar && <div className="ovf-workspace-tools" role="toolbar" aria-label={header.brandName}>{toolbar}</div>}
+      {placeholder ?? stack}
+      {hosted?.views}
+    </main>
+    {active && !guest && assistantRail && <AssistantRail rail={assistantRail} />}
+  </Selection>;
   return (
     <div className="shell ovf-workbench" data-theme={preferences.theme} data-mode={mode}
       data-home={home || !!workspaceApp || !!workspaces.length || undefined} data-app-scope={workspaceApp}>
@@ -65,15 +87,11 @@ export function WorkbenchFrame({
           onModeChange={frame.setMode} onToggleSidebar={frame.toggleSidebar}
           onSidebarWidth={frame.setSidebarWidth} mobileNavOpen={mobileNavOpen} onCloseMobile={closeMobile}
           serviceMenu={service ? hosted?.menu.items : undefined}
-          activePanelId={storefront ? null : activePanelId} commands={commands} services={services} extensions={extensions}
+          assistantOpen={assistantRail?.visible}
+          activePanelId={frameworkPage ?? (storefront ? null : activePanelId)} commands={commands} services={services} extensions={extensions}
           filteredApps={filteredApps} sidebarQuery={frame.sidebarQuery} onSidebarQuery={frame.setSidebarQuery}
           loading={loading} bootError={bootError} />}
-        <main id={active ? 'workbench-main' : undefined} className="workspace" data-service={service} tabIndex={-1}>
-          {storefront && <Store paused={storePaused} query={storeQuery} setQuery={setStoreQuery} actions={actions} installed={metadata.getApps()} adminToken={principalHasRole(principal, 'admin') ? authToken : undefined} />}
-          {toolbar && <div className="ovf-workspace-tools" role="toolbar" aria-label={header.brandName}>{toolbar}</div>}
-          {placeholder ?? (aiScope ? <AIConnectionProvider key={aiScope}>{stack}</AIConnectionProvider> : stack)}
-          {hosted?.views}
-        </main>
+        {aiScope ? <AIConnectionProvider key={aiScope}>{content}</AIConnectionProvider> : content}
       </div>
       {!service && !storefront && <footer className="statusbar">
         <span className="wb-status-main">

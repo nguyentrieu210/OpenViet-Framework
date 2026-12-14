@@ -822,7 +822,7 @@ test("My work opens the selected document, filters assignments and restores the 
   expect(errors).toEqual([]);
 });
 
-test("AI navigation switches by intent, uses ready tenant services and keeps a single Dockview tab", async ({ page }) => {
+test("AI navigation keeps a single sidebar across Framework and tenant applications", async ({ page }) => {
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await installIdentityFixture(page);
@@ -847,6 +847,8 @@ test("AI navigation switches by intent, uses ready tenant services and keeps a s
   await button("OpenViet AI").click();
   const input = page.getByRole("textbox", { name: "Nhập lệnh AI" });
   await expect(input).toBeFocused();
+  await expect(page).toHaveURL(BASE_URL + "/");
+  await expect(page.locator(".dv-tab:visible")).toHaveCount(0);
   const send = async text => { await input.fill(text); await input.press("Enter"); };
   await send("cho tôi xem bảng lương nhân viên");
   await expect(page).toHaveURL(/\/app\?app=erp_core$/);
@@ -864,7 +866,8 @@ test("AI navigation switches by intent, uses ready tenant services and keeps a s
   await send("mo so cai");
   await expect(ledger).toHaveCount(1);
   await button("OpenViet AI").click();
-  await expect(page.locator(".ovf-surface:not([hidden]) .dv-tab").filter({ hasText: "OpenViet AI" })).toHaveCount(1);
+  await expect(page.locator(".dv-tab").filter({ hasText: "OpenViet AI" })).toHaveCount(0);
+  await expect(page.locator(".ovf-assistant-rail:visible")).toHaveCount(1);
   await send("mở ERP hoặc GIS");
   await expect(page.getByText("Bạn muốn mở mục nào?")).toBeVisible();
   await send("xóa hóa đơn ERP");
@@ -882,6 +885,7 @@ test("AI navigation switches by intent, uses ready tenant services and keeps a s
   await send("tôi muốn xem bản đồ địa chính");
   await expect(page).toHaveURL(BASE_URL + "/app?app=openviet_gis");
   await expect(page.locator('iframe[title="OpenViet GIS"]')).toHaveAttribute("src", "https://gis.example.test/__ovf/workspace");
+  await expect(input).toBeVisible();
   expect(page.context().pages()).toHaveLength(1);
   await button("Mở trang chủ").click();
   await expect(page).toHaveURL(BASE_URL + "/");
@@ -1009,7 +1013,7 @@ test("Cloud hands a file to GIS and resumes an interrupted WebP publication",asy
   await expect(popup.locator("#layers")).toContainText("82 ô ảnh");
 });
 
-test("AI navigation opens one shared Cloud tab and supports scoped search, preview and upload", async ({ page }) => {
+test("AI navigation opens the Framework Cloud page and supports scoped search, preview and upload", async ({ page }) => {
   await installIdentityFixture(page);
   await page.route("**/api/cloud/providers",route=>route.fulfill({json:[]}));
   for (const path of ["custom-doctypes", "permissions**", "doctypes", "marketplace/service-apps"]) {
@@ -1038,7 +1042,9 @@ test("AI navigation opens one shared Cloud tab and supports scoped search, previ
   await command.press("Enter");
   await expect(page.getByRole("button", { name: /^Report\.txt/ })).toBeVisible();
   await button("OpenVietCloud").click();
-  await expect(page.locator(".dv-tab").filter({ hasText: "OpenVietCloud" })).toHaveCount(1);
+  await expect(page).toHaveURL(BASE_URL + "/cloud");
+  await expect(page.getByRole("heading", { name: "OpenViệt Cloud" })).toBeVisible();
+  await expect(page.locator(".dv-tab:visible")).toHaveCount(0);
   await page.getByPlaceholder("Tìm theo tên tệp").fill("no-such-file");
   await expect(page.getByText("Không tìm thấy tệp phù hợp.")).toBeVisible();
   await page.getByPlaceholder("Tìm theo tên tệp").fill("Report");
@@ -1374,8 +1380,9 @@ test("guest Cloud selection survives sign-in without opening the library", async
   await page.goto("/");
   await page.getByRole("button", {name:"Truy cập OpenViệt Cloud", exact:true}).click();
   await page.getByRole("button", {name:"Tiếp tục đăng nhập", exact:true}).click();
-  await expect(page).toHaveURL(BASE_URL + "/app?view=workspace&panel=cloud");
-  await expect(page.locator(".dv-tab").filter({hasText:/OpenVi.t\s*Cloud/})).toHaveCount(1);
+  await expect(page).toHaveURL(BASE_URL + "/cloud");
+  await expect(page.getByRole("region", {name: "Kho tệp dùng chung"})).toBeVisible();
+  await expect(page.locator(".ovf-dockview")).toHaveCount(0);
 });
 
 test("guest Website selection goes through login and enforces the viewer role", async ({page}) => {

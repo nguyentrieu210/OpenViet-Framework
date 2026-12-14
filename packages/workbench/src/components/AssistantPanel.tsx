@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@arco-design/web-react';
 import { IconApps, IconCloud, IconFolder, IconFile, IconArrowRight, IconArrowUp, IconDelete, IconLaunch, IconRobot } from '@arco-design/web-react/icon';
+import { StoreSectionContext } from './Store';
 import { useWorkbench } from '../WorkbenchContext';
 import { trainNavigator, type Destination } from '../navigationModel';
 import { useWorkHome } from './WorkHome';
@@ -26,9 +27,10 @@ export function AssistantSession({ children }: React.PropsWithChildren) {
   return <Conversation.Provider value={useConversation()}>{children}</Conversation.Provider>;
 }
 
-export function AssistantPanel() {
+export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
   const { commands, activePanelId, workspace, workspaceApp, metadata } = useWorkbench();
   const { active } = useWorkHome();
+  const section = React.useContext(StoreSectionContext);
   const table = useTableSlot();
   const images = useImages();
   const photo = images.items.length > 0;
@@ -38,8 +40,8 @@ export function AssistantPanel() {
   const input = useRef<HTMLTextAreaElement>(null);
   const history = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (active && activePanelId === 'assistant') input.current?.focus();
-  }, [activePanelId, active, !!table]);
+    if (active && !rail && activePanelId === 'assistant') input.current?.focus({preventScroll:true});
+  }, [activePanelId, active, rail, !!table]);
   useEffect(() => {
     if (history.current) history.current.scrollTop = history.current.scrollHeight;
   }, [turns]);
@@ -79,7 +81,7 @@ export function AssistantPanel() {
     ...nearby.filter(inWorkspace),
     ...nearby.filter(t => !inWorkspace(t)).slice(0, workspace ? 1 : 3),
     ...targets.filter(t => t.id.startsWith('app:') && t.id !== 'app:' + workspaceApp),
-    ...targets.filter(t => t.id === 'nav:cloud' || t.id === 'workbench:reports' || t.id === 'workbench:notifications-jobs'),
+    ...targets.filter(t => (t.id === 'nav:cloud' && section?.path !== '/cloud') || t.id === 'workbench:reports' || t.id === 'workbench:notifications-jobs'),
     ...targets.filter(t => t.id.startsWith('doctype:')),
   ].slice(0, 5);
   const scope = workspace?.title || metadata.getApps().find(app => app.id === workspaceApp)?.label;
@@ -89,7 +91,7 @@ export function AssistantPanel() {
   function option(item: Destination) {
     const Glyph = item.id === 'nav:cloud' ? IconCloud : item.id.startsWith('app:') ? IconApps
       : item.id.startsWith('workspace:') ? IconFolder : IconFile;
-    return <button type="button" className="ovf-ai-option" key={item.id} onClick={() => open('Mở ' + item.label, item)}>
+    return <button type="button" className="ovf-ai-option" aria-label={rail ? "Đi tới " + item.label + " bằng AI" : undefined} key={item.id} onClick={() => open('Mở ' + item.label, item)}>
       <Glyph /><span>{item.label}{ambiguous(item.label) && <small>{item.group}</small>}</span>
       {item.external ? <IconLaunch aria-label="Tab mới" /> : <IconArrowRight />}
     </button>;
@@ -98,7 +100,7 @@ export function AssistantPanel() {
   if (!active) return null;
   if (table) return table;
   return <section className="ovf-ai" aria-label="Trợ lý điều hướng" {...(!photo && images.handlers)}>
-    <header className="ovf-ai-head"><span><IconRobot /> {scope || "Điều hướng ứng dụng"}</span>
+    <header className="ovf-ai-head">{!rail && <span><IconRobot /> {scope || "Điều hướng ứng dụng"}</span>}
       {turns.length > 0 && <Button type="text" icon={<IconDelete />} aria-label="Xóa lịch sử lệnh"
         onClick={() => { setTurns([]); input.current?.focus(); }} />}
     </header>
@@ -107,6 +109,7 @@ export function AssistantPanel() {
     {photo ? <div className="ovf-ai-scroll"><RemoteTable images={images} /></div> : <>
     <div className="ovf-ai-history ovf-ai-scroll" ref={history} role="log" aria-live="polite">
       {!turns.length && <>
+        {scope && rail && <small>{scope}</small>}
         <h2>Bạn muốn mở gì?</h2>
         <p>Gõ “Mở {example}” hoặc chọn bên dưới.</p>
         <div className="ovf-ai-options">{suggestions.map(option)}</div>

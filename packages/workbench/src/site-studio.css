@@ -104,7 +104,11 @@
   @container editor (max-width: 420px) {
     & .ovf-site-form-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
   }
-  @container store-page (max-width: 990px) {
+  @container store-page (min-width: 930px) and (max-width: 1020px) {
+    & [data-visual=true][data-preview=false] { grid-template-columns: 210px minmax(0, 1.15fr) minmax(0, 1fr); }
+    & .ovf-site-editor, & .site-proof { padding-inline: 14px; }
+  }
+  @container store-page (width < 930px) {
     & [data-visual=true] { grid-template-columns: 216px minmax(0, 1fr); }
     & [data-preview=false] .site-proof { display: none; }
   }

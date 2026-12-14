@@ -27,7 +27,7 @@ function useSelection() {
 }
 const Selection = createContext<ReturnType<typeof useSelection> | null>(null);
 
-// One destination per Dockview. Keep the draft and all editor callbacks in the source form.
+// The visible table owns its draft and callbacks. Only its tools render in the shared assistant.
 export function SelectionProvider({ children }: React.PropsWithChildren) {
   return <Selection.Provider value={useSelection()}>{children}</Selection.Provider>;
 }

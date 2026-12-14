@@ -516,7 +516,7 @@ test('organization creation keeps an explicitly requested workspace and drops un
   await page.goto('/app?view=workspace&panel=cloud&discard=extra');
   await page.getByLabel('Tên tổ chức', {exact:true}).fill('Công ty thử');
   await page.getByRole('button',{name:'Tạo tổ chức và bắt đầu'}).click();
-  await expect(page).toHaveURL(new URL('/app?view=workspace&panel=cloud',page.url()).href);
+  await expect(page).toHaveURL(new URL('/cloud',page.url()).href);
 });
 
 test('Store keeps the same home and search while library, marketplace, website and portal share the main surface', async ({page}) => {
@@ -1016,4 +1016,72 @@ test('dark home keeps the selected rail item legible and the whole AI artwork al
     expect(img[1]).toBeLessThanOrEqual(h);
     expect(Math.abs(img[0] - img[1]*2)).toBeLessThanOrEqual(2);
   }
+});
+
+test('AI stays on the right of Cloud and home without creating docks, including old links and reload', async ({page}) => {
+  await fixture(page);
+  await page.route('**/api/cloud/files**', route => route.fulfill({json:{items:[]}}));
+  await page.goto('/');
+  const button = name => page.getByRole('button',{name,exact:true});
+  const input = page.getByLabel('Nhập lệnh AI');
+  const rail = page.getByRole('complementary',{name:'OpenViệt AI'});
+  await expect(rail).toBeVisible();
+  await expect(page.locator('.ovf-store')).toBeVisible();
+  await expect(input).not.toBeFocused();
+  await button('Thu gọn trợ lý').click();
+  await expect(rail).not.toBeVisible();
+  await button('Truy cập OpenViệt AI').click();
+  await expect(page).toHaveURL(new URL('/',page.url()).href);
+  await expect(input).toBeFocused();
+  await expect(button('OpenViet AI')).toHaveAttribute('aria-expanded','true');
+  await expect(page.locator('.ovf-workbench')).toHaveCount(1);
+  await expect(page.locator('.ovf-dockview')).toHaveCount(0);
+  await input.fill('Bản nháp trợ lý');
+  await button('OpenVietCloud').click();
+  await expect(page).toHaveURL(/\/cloud$/);
+  await expect(button('OpenVietCloud')).toHaveAttribute('aria-pressed','true');
+  await expect(page.getByRole('heading',{name:'OpenViệt Cloud'})).toBeVisible();
+  await expect(page.locator('.ovf-dockview')).toHaveCount(0);
+  await expect(input).toHaveValue('Bản nháp trợ lý');
+  const [main,side] = await Promise.all([page.locator('#workbench-main').boundingBox(),rail.boundingBox()]);
+  expect(main.x + main.width).toBeLessThanOrEqual(side.x + 1);
+  await page.getByPlaceholder('Tìm theo tên tệp').fill('Dự án');
+  await button('OpenVietCloud').click();
+  await expect(page.getByPlaceholder('Tìm theo tên tệp')).toHaveValue('Dự án');
+  await page.goBack();
+  await expect(input).toHaveValue('Bản nháp trợ lý');
+  await page.goForward();
+  await expect(page).toHaveURL(/\/cloud$/);
+  await page.reload();
+  await expect(page.getByRole('region',{name:'Kho tệp dùng chung'})).toBeVisible();
+  await button('Tài khoản của tôi').click();
+  await expect(page.getByRole('dialog',{name:'Tài khoản của tôi'})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(/\/cloud$/);
+  await page.goto('/app?view=workspace&panel=assistant');
+  await expect(page).toHaveURL(new URL('/',page.url()).href);
+  await expect(input).toBeVisible();
+  await expect(page.locator('.ovf-dockview')).toHaveCount(0);
+  await button('Mở trang chủ').click();
+  await expect(page.getByRole('region',{name:'Trang chủ Framework'})).toBeVisible();
+  await button('Mở Việc của tôi').click();
+  await expect(page.locator('.ovf-dockview:visible')).toHaveCount(1);
+});
+
+test('Cloud leaves an application draft intact and AI remains contextual inside the app', async ({page}) => {
+  const overview = await demoOverview(page);
+  await overview.getByRole('button',{name:'Tạo mới',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Ghi chú',exact:true}).click();
+  const draft = page.locator('.ovf-surface:visible input[name="title"]:visible');
+  await draft.fill('Chưa lưu');
+  await page.getByRole('button',{name:'OpenVietCloud',exact:true}).click();
+  await expect(page).toHaveURL(/\/cloud$/);
+  await expect(page.locator('.dv-tab:visible')).toHaveCount(0);
+  await expect(page.locator('.ovf-dockview')).toHaveCount(1);
+  await page.goBack();
+  await expect(draft).toHaveValue('Chưa lưu');
+  await page.getByRole('button',{name:'OpenViet AI',exact:true}).click();
+  await expect(page).toHaveURL(/app=demo/);
+  await expect(page.getByLabel('Nhập lệnh AI')).toBeVisible();
+  await expect(draft).toHaveValue('Chưa lưu');
 });

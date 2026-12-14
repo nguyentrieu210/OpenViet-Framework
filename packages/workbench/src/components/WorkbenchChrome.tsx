@@ -166,6 +166,7 @@ export function WorkbenchHeader({
 }
 
 interface NavigationProps {
+  assistantOpen?: boolean;
   mode: WorkbenchMode;
   canUseStudio: boolean;
   preferences: WorkbenchPreferences;
@@ -191,7 +192,7 @@ interface NavigationProps {
 
 export function WorkbenchNavigation({
   mode, canUseStudio, preferences, onModeChange, onToggleSidebar, onSidebarWidth,
-  mobileNavOpen, onCloseMobile, activePanelId, commands, services, serviceMenu, extensions,
+  mobileNavOpen, onCloseMobile, activePanelId, assistantOpen, commands, services, serviceMenu, extensions,
   workspaces, currentWorkspace, filteredApps, sidebarQuery, onSidebarQuery, loading, bootError,
 }: NavigationProps) {
   const { enabled, unread, layout: dockLayout, storefront } = useWorkHome();
@@ -214,7 +215,7 @@ export function WorkbenchNavigation({
       <IconCloud /><span>Cloud</span>
     </button>}
     <button type="button" aria-label="OpenViet AI" title="OpenViệt AI · Gõ lệnh chuyển ứng dụng"
-      aria-pressed={activePanelId === 'assistant'} onClick={() => commands.execute('nav:assistant')}>
+      aria-expanded={assistantOpen} aria-pressed={assistantOpen === undefined ? activePanelId === 'assistant' : undefined} onClick={() => commands.execute('nav:assistant')}>
       <IconRobot /><span>AI</span>
     </button>
 
@@ -391,7 +392,7 @@ export function WorkbenchNavigation({
               </div>
             );
           })}
-          {enabled && canUseStudio && navButton('platform-admin', 'workbench:platform-admin', 'Quản lý ứng dụng', IconSettings)}
+          {enabled && canUseStudio && navButton('marketplace', 'application:marketplace', 'Quản lý ứng dụng', IconSettings)}
           {!loading && !serviceMenu && !workspaces.length && sidebarQuery.trim() && filteredApps.length === 0 && (
             <div className="sidebar-status">Không tìm thấy phân hệ phù hợp.</div>
           )}

@@ -1,0 +1,75 @@
+.ovf-framework-page {
+  height: 100%; min-width: 0; position: relative; overflow: hidden;
+  background: var(--surface-page); color: var(--text-primary);
+  font: 14px/1.5 var(--ov-font);
+}
+.ovf-framework-page .ovf-welcome { background: transparent; }
+.ovf-framework-page .ovf-bulletin { max-width: 1160px; margin: auto; padding: clamp(12px,3cqw,38px); }
+.ovf-framework-page .ovf-app-title {
+  position: relative; isolation: isolate; overflow: hidden; background: #072559;
+  padding: clamp(18px,3cqw,36px); border: 0; border-radius: 16px; min-height: 96px; color: white;
+}
+.ovf-framework-page .ovf-app-title::before {
+  content: ''; position: absolute; inset: 0 0 0 auto; z-index: -1; height: 100%; aspect-ratio: 2.75;
+  background: url('./brand/responsive/storage-960.webp') right center / 100% auto no-repeat;
+  mask-image: linear-gradient(90deg, transparent, black 47%);
+}
+.ovf-framework-page .ovf-app-title > svg { display: none; }
+.ovf-framework-page .ovf-app-title h1 { font-size: clamp(23px, 4cqw, 34px); line-height: 1.2; letter-spacing: -.7px; }
+.ovf-framework-page .ovf-app-title p { color: #e2edff; max-width: 39ch; margin-top: 7px; }
+.ovf-framework-page .ovf-cloud-tools { margin-block: 22px; }
+.ovf-framework-page .ovf-cloud-tools :is(.arco-input-wrapper,.arco-btn) { border-radius: 8px; min-height: 38px; }
+.ovf-framework-page .ovf-cloud-row { padding: 14px; border-radius: 10px; }
+.ovf-framework-page .ovf-cloud-row small { font-size: 12px; font-weight: 400; }
+@container (max-width: 640px) {
+  .ovf-framework-page .ovf-app-title::before { max-width: 98%; background-size: cover; mask-image: linear-gradient(90deg, transparent 15%, black 62%); }
+  .ovf-framework-page .ovf-app-title > div { width: 58%; }
+  .ovf-framework-page .ovf-app-title p { font-size: 12px; line-height: 1.45; }
+  .ovf-framework-page .ovf-cloud-tools { margin-block: 14px; gap: 6px; }
+}
+.ovf-assistant-rail {
+  position: relative; flex: 0 0 clamp(310px, 23vw, 392px);
+  min-height: 0; min-width: 0; display: flex; flex-direction: column;
+  background: var(--surface-card); color: var(--text-primary); border-left: 1px solid var(--border-subtle);
+  font: 14px/1.5 var(--ov-font);
+}
+.ovf-assistant-rail[hidden] { display: none; }
+.ovf-assistant-rail > header {
+  padding: 12px 14px 10px 18px; display: flex; align-items: center; justify-content: space-between;
+}
+.ovf-assistant-rail > header strong {
+  display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 650; letter-spacing: -.45px;
+}
+.ovf-assistant-rail > header strong::before {
+  content: ''; width: 32px; height: 32px; border-radius: 50%;
+  background: #030315 url('./brand/responsive/intelligence-240.webp') 84% 29% / 224% auto;
+}
+.ovf-assistant-rail > header button {
+  display: grid; place-items: center; height: 30px; width: 30px;
+  border: none; border-radius: 7px; background: transparent; color: var(--text-muted); cursor: pointer;
+}
+.ovf-assistant-rail > header button:hover { background: var(--surface-hover); color: var(--text-primary); }
+.ovf-assistant-rail > .ovf-ai { height: auto; flex: 1; container-type: inline-size; }
+.ovf-assistant-rail > .ovf-ai:has(> .ovf-ai-head) { container-type: normal; }
+.ovf-assistant-rail .ovf-ai-head {
+  position: absolute; right: 48px; top: 13px; padding: 0; min-height: 0; border: 0;
+}
+.ovf-assistant-rail .ovf-ai-connection { margin: 0 12px; border-radius: 10px; }
+.ovf-assistant-rail .ovf-ai-history h2 { font-size: 19px; letter-spacing: -.4px; }
+.ovf-assistant-rail .ovf-ai-history > small { font-weight: 600; color: var(--brand-accent); margin-bottom: 6px; }
+.ovf-assistant-rail .ovf-ai-options { gap: 8px; }
+.ovf-assistant-rail .ovf-ai .ovf-ai-option { border-radius: 10px; padding: 10px 12px; }
+.ovf-assistant-rail .ovf-ai-option svg:first-child { padding: 6px; background: var(--surface-selected); border-radius: 8px; box-sizing: content-box; }
+.ovf-assistant-rail .ovf-ai-compose {
+  background: var(--surface-card); border-radius: 14px; padding: 12px;
+  margin: 6px 12px 14px; box-shadow: 0 3px 14px #1028500b;
+}
+.ovf-assistant-rail .ovf-ai-compose:focus-within { box-shadow: 0 0 0 2px var(--surface-selected); }
+.ovf-assistant-rail .ovf-ai-compose footer { flex-wrap: wrap; }
+[data-theme=dark] .ovf-assistant-rail .arco-btn-text { color: var(--wb-active); }
+@media (max-width: 1099px) {
+  .ovf-assistant-rail {
+    position: absolute; inset: 0 0 0 auto; z-index: 35; width: min(384px, 91vw);
+    box-shadow: -10px 0 32px #0002; border-radius: 14px 0 0 14px;
+  }
+}

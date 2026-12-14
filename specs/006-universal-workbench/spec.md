@@ -15,6 +15,7 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 - The shell owns the shared navigation rail and Dockview host. Each installed application can declare independent business workspaces with its own panels, document types, initial split positions, toolbar, navigation and state provider.
 - Only trusted application bundles register components. Server metadata identifies documents and available applications.
 - Each visited workspace keeps its Dockview instance and draft state for the current signed-in session. Switching applications or business areas restores the active tab and split layout. Changing tenant or account discards the mounted workspaces.
+- The signed-in Framework shell keeps one assistant on the right across home, Cloud and application workspaces. It can collapse and becomes a drawer on narrow screens. Table tools remain bound to the active form. The Cloud library and application marketplace are pages within the shell. Opening either retains visited workspaces and does not create utility tabs.
 - A document opens as a tab in its owning workspace. Rail actions, the command palette and assistant use the same registered destinations.
 - Layout persistence is scoped by tenant, user, application and workspace. Draft values stay in memory and are excluded from layout storage.
 
