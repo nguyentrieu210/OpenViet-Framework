@@ -1,3 +1,7 @@
+import {useLayoutEffect} from 'react';
+import {useWorkbench} from '../WorkbenchContext';
+import {matchingActions,type GisAction} from './commands';
+import {locate} from './locator';
 import {ToolRows} from './ToolRows';
 import {useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import type {DockviewApi} from 'dockview-react';
@@ -60,7 +64,7 @@ function Welcome(){
   </main>;
 }
 
-type Action={title:string;glyph:Glyph;run:()=>void;off?:boolean;key?:string};
+type Action=GisAction & {glyph:Glyph};
 function Menus({items,sourceHref}:{sourceHref:string;items:Record<string,Action[]>}){
   const ref=useRef<HTMLElement>(null);
   const [menu,open]=useState('');
@@ -81,8 +85,8 @@ function Menus({items,sourceHref}:{sourceHref:string;items:Record<string,Action[
   }}>
     {Object.entries(items).map(([name,list])=><div key={name} onMouseEnter={()=>{if(menu)open(name)}}>
       <button aria-haspopup="menu" aria-expanded={name===menu} onClick={()=>open(menu===name?'':name)}>{name}</button>
-      {name===menu&&<div role="menu" aria-label={name} className="ovg-menu">{list.map(({title,glyph,run,off,key})=>
-        <button role="menuitem" key={title} disabled={off} onClick={()=>{open('');run()}}>
+      {name===menu&&<div role="menu" aria-label={name} className="ovg-menu">{list.map(({id,title,glyph,run,off,key})=>
+        <button role="menuitem" key={id} data-command={'gis:'+id} disabled={off} onClick={()=>{open('');run()}}>
           <ToolIcon name={glyph}/>{title}{key&&<small>{key}</small>}
         </button>)}
         {name==='Trợ giúp'&&<a role="menuitem" download href={sourceHref} title="Mã nguồn dịch vụ GIS · AGPL" onClick={()=>open('')}>
@@ -94,18 +98,19 @@ function Menus({items,sourceHref}:{sourceHref:string;items:Record<string,Action[
 }
 
 function Strip({actions}:{actions:Action[]}){
-  return <div className="ovg-strip">{actions.map(({title,glyph,run,off,key})=>
-    <button key={title} disabled={off} aria-label={title} title={title+(key?' · '+key:'')} onClick={run}><ToolIcon name={glyph}/></button>)}</div>;
+  return <div className="ovg-strip">{actions.map(({id,title,glyph,run,off,key})=>
+    <button key={id} data-command={'gis:'+id} disabled={off} aria-label={title} title={title+(key?' · '+key:'')} onClick={run}><ToolIcon name={glyph}/></button>)}</div>;
 }
 
-type Props={dock?:DockviewApi;projects:GisProject[];select:(id:string)=>void;sourceHref:string;reset?:()=>void;children:ReactNode};
-export function Desktop({dock,projects,select,sourceHref,reset,children}:Props){
+type Props={active:boolean;dock?:DockviewApi;projects:GisProject[];select:(id:string)=>void;sourceHref:string;reset?:()=>void;children:ReactNode};
+export function Desktop({active,dock,projects,select,sourceHref,reset,children}:Props){
+  const {commands}=useWorkbench();
   const m=useGis(), {projectId,organizationId}=m.scope;
   const [mode,show]=useState<'project'|'layer'|'tools'|'help'|'layouts'>();
   const library=m.reviewKey&&m.reviewKey+':layouts';
   const {focus,restore,toggle,chrome,change}=useGisLayout(dock,m.reviewKey);
   const full=focus==='canvas';
-  const layoutAction:Action={title:'Bố cục làm việc',glyph:'panel',off:!dock||!library||!!m.failure,
+  const layoutAction:Action={id:'workspace.layout',title:'Bố cục làm việc',glyph:'panel',off:!dock||!library||!!m.failure,
     run:()=>{restore();show('layouts')}};
   const last=useRef({key:'',id:''});
   const locked=m.busy||m.doc.working||!!m.doc.pending;
@@ -114,6 +119,7 @@ export function Desktop({dock,projects,select,sourceHref,reset,children}:Props){
   const go=(id:string)=>{if(!locked&&(!m.doc.dirty||confirm('Bỏ thay đổi hiển thị chưa lưu?')))select(id)};
   const create=()=>show('project');
   const panel=(id:Panel,glyph:Glyph,title?:string,key?:string):Action=>({
+    id:id==='table'?'view.attributes':id==='temporal'?'map.temporal':id==='compare'?'map.compare':id==='snapping'?'edit.snap':'view.'+id,
     title:title??tabs.find(t=>t.id===id)!.title,glyph,run:()=>m.open(id),key,
     off:!!m.failure||(!projectId&&(id==='digitizing'||!homeLayout.panels?.some(t=>t.id===id)))
   });
@@ -122,54 +128,64 @@ export function Desktop({dock,projects,select,sourceHref,reset,children}:Props){
   const browser=panel('browser','database');
   const options=panel('project','options');
   const file:Action[]=[
-    {title:'Dự án mới',glyph:'new',run:create,off:locked||m.doc.dirty},
-    {title:'Mở dự án',glyph:'open',run:()=>!projectId?m.open('map'):go('home'),off:locked},
-    {title:'Lưu bản đồ',glyph:'save',key:'Ctrl+S',run:m.doc.save,off:blocked||!m.doc.allowed||!m.doc.base||m.doc.conflict||!m.doc.dirty},
+    {id:'project.new',title:'Dự án mới',glyph:'new',run:create,off:locked||m.doc.dirty},
+    {id:'project.open',title:'Mở dự án',glyph:'open',run:()=>!projectId?m.open('map'):go('home'),off:locked},
+    {id:'map.save_configuration',title:'Lưu bản đồ',glyph:'save',key:'Ctrl+S',run:m.doc.save,off:blocked||!m.doc.allowed||!m.doc.base||m.doc.conflict||!m.doc.dirty},
     options,
-    {title:'Làm mới dữ liệu',glyph:'refresh',run:()=>idle?go('home'):m.refresh(),off:locked||m.loading||m.doc.dirty},
+    {id:'layer.refresh',title:'Làm mới dữ liệu',glyph:'refresh',run:()=>idle?go('home'):m.refresh(),off:locked||m.loading||m.doc.dirty},
   ];
   const row=m.layer;
   const layers:Action[]=[
-    {title:'Lớp mới',glyph:'layer',run:()=>show('layer'),off:blocked||m.doc.dirty||!m.doc.allowed},
-    {title:'Thông tin lớp hiện tại',glyph:'style',off:!row?.meta.readable||blocked,run:()=>{if(row)m.showProperties(row.meta.id)}},
+    {id:'layer.manage',title:'Lớp mới',glyph:'layer',run:()=>show('layer'),off:blocked||m.doc.dirty||!m.doc.allowed},
+    {id:'layer.properties',title:'Thông tin lớp hiện tại',glyph:'style',off:!row?.meta.readable||blocked,run:()=>{if(row)m.showProperties(row.meta.id)}},
   ];
   const edit:Action[]=[
-    {title:'Vẽ đối tượng',glyph:'draw',off:blocked||!row?.visible||!row.meta.canCreate||row.pending||!!row.error||
+    {id:row?.meta.geometryType==='Polygon'?'edit.add_polygon':row?.meta.geometryType==='LineString'?'edit.add_line':'edit.add_point',title:'Vẽ đối tượng',glyph:'draw',off:blocked||!row?.visible||!row.meta.canCreate||row.pending||!!row.error||
       !['Point','LineString','Polygon'].includes(row.meta.geometryType),
       run:()=>{if(row){m.draw(row.meta.geometryType as GisEditMode);m.open('map')}}},
-    {title:'Sửa đỉnh đối tượng',glyph:'edit',off:blocked||!row?.visible||!row.meta.canGeometry||!m.feature||!editableDraft(m.feature.geometry),
+    {id:'edit.vertex',title:'Sửa đỉnh đối tượng',glyph:'edit',off:blocked||!row?.visible||!row.meta.canGeometry||!m.feature||!editableDraft(m.feature.geometry),
       run:()=>{m.draw('edit');m.open('map')}},
-    {title:'Xóa đối tượng đang chọn',glyph:'delete',off:blocked||!row?.visible||!row.meta.canDelete||!m.feature||m.selection.length>1,
+    {id:'edit.delete',title:'Xóa đối tượng đang chọn',glyph:'delete',off:blocked||!row?.visible||!row.meta.canDelete||!m.feature||m.selection.length>1,
       run:()=>{if(m.feature)m.prepare('remove',m.feature)}},
-    {title:'Bỏ chọn đối tượng',glyph:'clear',off:blocked||(!m.selection.length&&!m.feature),run:()=>m.pick([],'replace')},
+    {id:'map.clear_selection',title:'Bỏ chọn đối tượng',glyph:'clear',off:blocked||(!m.selection.length&&!m.feature),run:()=>m.pick([],'replace')},
   ];
-  const tools:Action={title:'Công cụ PostGIS',glyph:'processing',off:blocked,run:()=>show('tools')};
-  const settings:Action={title:'Khôi phục bố cục QGIS',glyph:'panel',off:!reset||locked||m.doc.dirty,run:()=>{restore();change({...chromeOptions(),bands:undefined});reset?.()}};
-  const help:Action={title:'Hướng dẫn GIS',glyph:'info',run:()=>show('help')};
+  const tools:Action={id:'workspace.processing',title:'Công cụ PostGIS',glyph:'processing',off:blocked,run:()=>show('tools')};
+  const settings:Action={id:'layout.reset',title:'Khôi phục bố cục QGIS',glyph:'panel',off:!reset||locked||m.doc.dirty,run:()=>{restore();change({...chromeOptions(),bands:undefined});reset?.()}};
+  const help:Action={id:'help.gis',title:'Hướng dẫn GIS',glyph:'info',run:()=>show('help')};
   const close=()=>show(undefined);
   const panels=[panel('map','fit',projectId?'Bản đồ':'Trang dự án'),panel('layers','layer'),browser,
     panel('digitizing','locate'),panel('details','list'),panel('legend','style'),objects,table,panel('compare','panel'),panel('temporal','fit'),panel('style','style'),
-    {title:focus==='panels'?'Hiện lại các khung':'Ẩn các khung',key:'F7',glyph:'panel',run:()=>toggle('panels'),off:!dock||idle},
-    {title:full?'Thoát chế độ chỉ bản đồ':'Chỉ bản đồ',key:'F8',glyph:'fit',run:()=>toggle('canvas'),off:!dock||idle}
+    {id:'view.toggle_panels',title:focus==='panels'?'Hiện lại các khung':'Ẩn các khung',key:'F7',glyph:'panel',run:()=>toggle('panels'),off:!dock||idle},
+    {id:'view.canvas',title:full?'Thoát chế độ chỉ bản đồ':'Chỉ bản đồ',key:'F8',glyph:'fit',run:()=>toggle('canvas'),off:!dock||idle}
   ] satisfies Action[];
+  const items={'Dự án':file,'Biên tập':edit,'Xem':panels,'Lớp':[...layers,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,settings],
+          'Cơ sở dữ liệu':[browser,table,tools],'Xử lý':[tools],'Trợ giúp':[help]};
+  useLayoutEffect(()=>{
+    if(!active)return;
+    const actions=[...new Map(Object.values(items).flat().map(a=>[a.id,a])).values()];
+    return commands.mount('gis.desktop',query=>[
+      ...matchingActions(actions,query),
+      ...(!blocked?locate(m,query):[]),
+    ]);
+  });
   const cartography=useContext(SpatialTools)?.cartography;
   const globe=m.alternate&&!m.busy;
   const frame=useRef<HTMLElement>(null);
   useEffect(()=>{
     const handler=(e:KeyboardEvent)=>{
-      if(!projectId||!frame.current?.getClientRects().length||frame.current.closest('[inert]')||e.defaultPrevented||
+      if(!active||!projectId||!frame.current?.getClientRects().length||frame.current.closest('[inert]')||e.defaultPrevented||
         e.isComposing||document.querySelector('dialog[open]')||e.target instanceof HTMLElement&&e.target.closest('input,select,textarea,[contenteditable]'))return;
       if(!e.altKey&&!e.ctrlKey&&!e.metaKey&&(e.key==='F7'||e.key==='F8')){
-        e.preventDefault();if(!e.repeat)toggle(e.key==='F7'?'panels':'canvas');
+        e.preventDefault();if(!e.repeat)commands.execute(e.key==='F7'?'gis:view.toggle_panels':'gis:view.canvas');
       }
-      if(e.key==='F6'){e.preventDefault();table.run()}
-      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();if(!file[2].off)file[2].run()}
+      if(e.key==='F6'){e.preventDefault();commands.execute('gis:view.attributes')}
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();commands.execute('gis:map.save_configuration')}
     };
     window.addEventListener('keydown',handler);
     return ()=>window.removeEventListener('keydown',handler);
   });
   const trouble=m.doc.problem||m.doc.pending||m.doc.conflict;
-  return <DesktopContext.Provider value={{projects,select:go,create,locked}}>
+  return <DesktopContext.Provider value={{commands:active&&projectId&&!m.failure?commands:undefined,projects,select:go,create,locked}}>
     <header ref={frame} className="ovg-desktop" data-focus={focus} data-icons={chrome.icons}
       onContextMenu={e=>{
         if(!layoutAction.off&&!(e.target as Element).closest('input,select,textarea,a,[role=menu]')){
@@ -177,8 +193,7 @@ export function Desktop({dock,projects,select,sourceHref,reset,children}:Props){
         }
       }}>
       <div className="ovg-command-line">
-        <Menus sourceHref={sourceHref} items={{'Dự án':file,'Biên tập':edit,'Xem':panels,'Lớp':[...layers,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,settings],
-          'Cơ sở dữ liệu':[browser,table,tools],'Xử lý':[tools],'Trợ giúp':[help]}}/>
+        <Menus sourceHref={sourceHref} items={items}/>
         {focus&&<button className="ovg-restore" onClick={restore}>Hiện lại bố cục · {full?'F8':'F7'}</button>}
         {!!projectId&&<select aria-label="Dự án" disabled={locked} value={projectId} onChange={e=>go(e.target.value)}>
           {projects.map(p=><option key={p.id} value={p.id}>{p.name}{m.doc.dirty&&p.id===projectId?' *':''}</option>)}

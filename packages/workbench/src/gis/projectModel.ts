@@ -191,6 +191,12 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   },[snapKey,snapping]);
   return { ...data,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
+    locate(coordinates:[number,number]){
+      if(busy)return;
+      switchView(false);
+      open('map');
+      frame({geometry:{type:'Point',coordinates}});
+    },
     activate(id:string,reveal=true) {
       if (busy) return;
       const target=layers.find(row=>row.meta.id===id);

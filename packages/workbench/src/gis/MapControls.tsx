@@ -1,13 +1,14 @@
+import {useMapCommands,type GisAction} from './commands';
 import type {ReactNode} from 'react';
 import {IconDragArrow,IconFullscreen,IconScan,IconStorage} from '@arco-design/web-react/icon';
 import {ToolIcon,type Glyph} from './ToolIcon';
 import type {MapTool} from './GisMap';
 import './controls.css';
 
-export function MapAction({name, hint, pressed, disabled, run, children}: {
-  name: string; hint?: string; pressed?: boolean; disabled?: boolean; run: () => void; children: ReactNode;
+export function MapAction({command,name, hint, pressed, disabled, run, children}: {
+  command?:string; name: string; hint?: string; pressed?: boolean; disabled?: boolean; run: () => void; children: ReactNode;
 }) {
-  return <button type="button" aria-label={name} title={hint ?? name} aria-pressed={pressed}
+  return <button type="button" data-command={command} aria-label={name} title={hint ?? name} aria-pressed={pressed}
     disabled={disabled} onClick={run}>{children}</button>;
 }
 
@@ -24,30 +25,42 @@ type Props = {
   globe?:boolean;mode?:unknown;hasLayer:boolean;visible:boolean;
   table?:boolean;tableHint?:string;toggleTable:()=>void;busy:boolean;
 };
+type DesktopTool=GisAction & {glyph:Glyph;pressed?:boolean;hint?:string};
+function DesktopMapTools(p:Props){
+  const {busy}=p;
+  const tool=(title:string,glyph:Glyph,mode:MapTool,id:string,off=false,hint=title):DesktopTool=>({
+    id:'map.'+id,title,glyph,hint,pressed:!busy&&p.tool===mode,off:busy||off,
+    run:()=>p.setTool(p.tool===mode?'select':mode),
+  });
+  const groups:Record<string,DesktopTool[]>={
+    'Điều hướng':[
+      tool('Di chuyển bản đồ','pan','pan','navigation'),
+      tool('Phóng theo khung','box','zoomBox','zoom_box',false,'Kéo khung để phóng hoặc nhấn vào vị trí muốn phóng'),
+      {id:'map.zoom_extent',title:'Toàn bản đồ',glyph:'fit',run:p.fit,off:busy},
+      {id:'map.zoom_layer',title:'Vừa lớp hiện tại',glyph:'layerFit',run:p.fitLayer,off:busy||!p.visible},
+    ],
+    'Chọn và nhận diện':[
+      tool('Chọn đối tượng','select','select','select'),
+      tool('Chọn hình chữ nhật','rect','rect','rect',!p.visible,'Quét chọn · Shift thêm, Alt loại'),
+      tool('Chọn đa giác','poly','poly','poly',!p.visible,'Khoanh vùng · Enter để chọn'),
+      tool('Nhận diện tất cả lớp','identify','identify','identify',!p.hasLayer),
+    ],
+    'Đo':[
+      tool('Đo khoảng cách','distance','distance','measure_distance'),
+      tool('Đo diện tích','area','area','measure_area'),
+    ],
+  };
+  useMapCommands('gis.tools',Object.values(groups).flat());
+  return <>{Object.entries(groups).map(([label,actions])=>
+    <div key={label} role="group" aria-label={label}>
+      {actions.map(({id,title,hint,pressed,off,run,glyph})=>
+        <MapAction key={id} command={'gis:'+id} name={title} hint={hint} pressed={pressed} disabled={off}
+          run={run}><ToolIcon name={glyph}/></MapAction>)}
+    </div>)}</>;
+}
 export function MapControls(p:Props){
   const busy=p.busy;
-  if(p.desktop){
-    const tool=(name:string,icon:Glyph,id:MapTool,off=false,hint=name)=><MapAction name={name}
-      hint={hint} pressed={!busy&&p.tool===id} disabled={busy||off}
-      run={()=>p.setTool(p.tool===id?'select':id)}><ToolIcon name={icon}/></MapAction>;
-    return <>
-      <div role="group" aria-label="Điều hướng">
-        {tool('Di chuyển bản đồ','pan','pan')}
-        {tool('Phóng theo khung','box','zoomBox',false,'Kéo khung để phóng hoặc nhấn vào vị trí muốn phóng')}
-        <MapAction name="Toàn bản đồ" run={p.fit} disabled={busy}><ToolIcon name="fit"/></MapAction>
-        <MapAction name="Vừa lớp hiện tại" run={p.fitLayer} disabled={busy||!p.visible}><ToolIcon name="layerFit"/></MapAction>
-      </div>
-      <div role="group" aria-label="Chọn và nhận diện">
-        {tool('Chọn đối tượng','select','select')}
-        {tool('Chọn hình chữ nhật','rect','rect',!p.visible,'Quét chọn · Shift thêm, Alt loại')}
-        {tool('Chọn đa giác','poly','poly',!p.visible,'Khoanh vùng · Enter để chọn')}
-        {tool('Nhận diện tất cả lớp','identify','identify',!p.hasLayer)}
-      </div>
-      <div role="group" aria-label="Đo">
-        {tool('Đo khoảng cách','distance','distance')}
-        {tool('Đo diện tích','area','area')}
-      </div></>;
-  }
+  if(p.desktop)return <DesktopMapTools {...p}/>;
   return <>
     {!p.globe && <div role="group" aria-label="Điều hướng">
       <MapAction name="Di chuyển bản đồ" disabled={busy} pressed={!p.mode && p.tool==='pan'} run={()=>p.setTool('pan')}><IconDragArrow /></MapAction>

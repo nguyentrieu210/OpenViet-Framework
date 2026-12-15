@@ -121,7 +121,7 @@ function Workspace({active,dark,bind,catalog,client,user,expire,select}:Props&{
   const sourceHref='/gis/source.tar.gz?v='+encodeURIComponent(sourceVersion||new URL(import.meta.url).pathname.split('/').pop()||'dev');
   return <ProjectContext.Provider value={m}>
       {m.properties&&<LayerProperties key={m.properties}/> }
-    <Desktop dock={dock} projects={projects} select={select} sourceHref={sourceHref}
+    <Desktop active={active} dock={dock} projects={projects} select={select} sourceHref={sourceHref}
       reset={dock?()=>{dock.clear();initializeSurface(dock,surface);}:undefined}>
       {m.failure?<div className="gis-empty" role="alert">{m.failure} <button onClick={m.refresh}>Thử lại</button></div>:
         <WorkspaceStack surface={surface} user={user} visible={active} home={false} dark={dark} components={components} onFocus={focus}/>}

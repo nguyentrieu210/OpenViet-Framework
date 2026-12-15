@@ -133,6 +133,15 @@ Tệp, HTTP, hộp thư và thiết bị giả trong dev. Khóa duy nhất theo 
 - [ ] T083 [US9] FR-081 EXT-10 Đối chiếu kiểm tra manifest đối tác, module house_numbering, mã QR và kênh plugin QGIS. Đặt ca chạy tại `e2e/parity/EXT-10.mjs` và kết quả tại `docs/qa/gis/EXT-10.md`. | check: EXT-10
 - [ ] T084 [US9] FR-082 EXT-11 Đối chiếu mở lại dự án lớn PostGIS, nạp theo vùng và mức zoom, hủy phản hồi cũ, giảm chi tiết nhưng giữ hình gốc khi biên tập. Đặt ca chạy tại `e2e/parity/EXT-11.mjs` và kết quả tại `docs/qa/gis/EXT-11.md`. | check: EXT-11
 - [ ] T085 [US9] FR-083 EXT-12 Đối chiếu xem trang trợ giúp, giới thiệu, tải PWA, chẩn đoán đã lọc dữ liệu riêng tư và liên kết cũ từ desktop. Đặt ca chạy tại `e2e/parity/EXT-12.mjs` và kết quả tại `docs/qa/gis/EXT-12.md`. | check: EXT-12
+## Sửa sai lệch đã tái hiện trên df6db6f
+
+- [ ] T087 [US1] FR-001 FR-003 Chạy hai ca bằng Chromium cô lập trên bundle vừa dựng, dùng chung fixture tại `e2e/parity/session.mjs`, `scripts/verify-gis.mjs`, `docs/spec-gate.md`. | check: SHELL-01 SHELL-03
+- [ ] T088 [US1] FR-003 Ngăn gửi tọa độ sang tìm chứng từ và thu hồi kết quả khi đóng workspace trong `packages/workbench/src/registries.ts`, `packages/workbench/src/components/CommandPalette.tsx`, `packages/workbench/tests/gis-commands.test.mjs`. | check: SHELL-03
+- [ ] T089 [US1] FR-001 Gắn ID và dùng chung điều kiện khả dụng ở `packages/workbench/src/gis/Desktop.tsx`, `packages/workbench/src/gis/desktopContext.ts`, `packages/workbench/src/gis/OnlineGis.tsx`, `packages/workbench/src/gis/MapControls.tsx`, `packages/workbench/src/gis/Navigation.tsx`, `packages/workbench/src/gis/commands.ts`. | check: SHELL-01
+- [ ] T090 [US1] FR-003 Khôi phục truy vấn lớp, đối tượng đã nạp và tọa độ trong `packages/workbench/src/gis/locator.ts`, `packages/workbench/src/gis/projectModel.ts`. | check: SHELL-03
+
+- [ ] T091 [US1] FR-001 FR-003 Nối nút lịch sử còn thiếu EDITHISTORY trong `packages/workbench/src/gis/EditHistory.tsx` và đối chiếu alias đã nối. | check: SHELL-03
+
 ## Nghiệm thu
 - [ ] T086 FR-001 Tổng hợp `docs/qa/gis/acceptance.md`, chặn công bố tương đương khi thiếu ca, có kết quả chặn hoặc chưa so dữ liệu. | check: all cases
 

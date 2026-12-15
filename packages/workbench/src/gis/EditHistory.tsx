@@ -1,3 +1,4 @@
+import {useMapCommands} from './commands';
 import {useEffect,useId,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {IconClose,IconHistory,IconRefresh,IconUndo,IconRedo} from '@arco-design/web-react/icon';
@@ -39,11 +40,14 @@ export function EditHistory(){
   const m=useGis();
   const [open,toggle]=useState(false);
   const layer=m.layer;
+  const action={id:'edit.history',title:'Lịch sử chỉnh sửa lớp',run:()=>toggle(true),
+    off:!layer?.meta.readable||m.busy||m.loading||m.doc.working||!!m.doc.pending};
+  useMapCommands('gis.history',[action]);
   if(!layer?.meta.readable)return null;
   return <>
-    <button type="button" className="ovg-log-trigger" aria-label="Lịch sử chỉnh sửa lớp"
-      title={'Lịch sử chỉnh sửa · '+layer.meta.name} disabled={m.busy||m.loading||m.doc.working||!!m.doc.pending}
-      onClick={()=>toggle(true)}><IconHistory/>Lịch sử</button>
+    <button type="button" className="ovg-log-trigger" aria-label={action.title} data-command={'gis:'+action.id}
+      title={'Lịch sử chỉnh sửa · '+layer.meta.name} disabled={action.off}
+      onClick={action.run}><IconHistory/>Lịch sử</button>
     {open&&createPortal(<Journal key={layer.meta.id} layer={layer.meta} close={()=>toggle(false)}/>,document.body)}
   </>;
 }

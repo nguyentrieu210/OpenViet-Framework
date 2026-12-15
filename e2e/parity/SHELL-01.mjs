@@ -1,0 +1,32 @@
+import test from 'node:test';
+import {expect} from '@playwright/test';
+import {session} from './session.mjs';
+
+test('SHELL-01 · shared action identity and permissions',async t=>{
+  const {page,button,find,open,service}=await session(t);
+  const tool=button('Lớp mới');
+  const menu=page.getByRole('menuitem',{name:'Lớp mới'});
+  await expect(tool).toBeEnabled();
+  await expect(tool).toHaveAttribute('data-command','gis:layer.manage');
+  await button('Lớp').click();
+  await expect(menu).toHaveAttribute('data-command','gis:layer.manage');
+  await menu.click();
+  const dialog=page.locator('dialog[open]');
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect((await find('newlayer')).first()).toHaveAttribute('data-command','gis:layer.manage');
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.command-search-wrap')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  service.readOnly=true;
+  service.layers[0].wire.capabilities.find(c=>c.name==='edit').actor_authorized=false;
+  await open();
+  await expect(tool).toBeDisabled();
+  await button('Lớp').click();
+  await expect(menu).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(await find('newlayer')).toHaveCount(0);
+  await expect(await find('Vẽ đối tượng')).toHaveCount(0);
+  await expect((await find('ATTR')).first()).toHaveAttribute('data-command','gis:view.attributes');
+});

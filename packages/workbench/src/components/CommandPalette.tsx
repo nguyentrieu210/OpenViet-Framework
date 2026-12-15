@@ -34,7 +34,9 @@ export function CommandPalette({
   studioMode = false,
 }: CommandPaletteProps) {
   const documentFetch = useDocumentFetch();
-  const { authToken, principal, openDocument,moduleSettings } = useWorkbench();
+  const { authToken, principal, openDocument,moduleSettings,workspaceApp,queryMap } = useWorkbench();
+  const gis = workspaceApp==='openviet_gis' || !!queryMap;
+  const revision = React.useSyncExternalStore(commands.subscribe,commands.snapshot);
   const [documents, setDocuments] = useState<DocumentSearchResponse | null>(
     null,
   );
@@ -49,16 +51,16 @@ export function CommandPalette({
   const [selectedIndex, setSelectedIndex] = useState(0);
 
   const commandResults = useMemo(
-    () =>
+    () => !open ? [] :
       commands
         .search(query)
         .filter((cmd) => studioMode || !isStudioCommand(cmd.id)),
-    [commands, query, studioMode],
+    [commands, open, query, studioMode, revision],
   );
   const results = useMemo<WorkbenchCommand[]>(
     () => [
       ...commandResults,
-      ...(documents?.items ?? []).filter(doc=>moduleAllowsDocument(moduleSettings,doc.app,doc.doctype)).map((doc) => ({
+      ...(gis ? [] : documents?.items ?? []).filter(doc=>moduleAllowsDocument(moduleSettings,doc.app,doc.doctype)).map((doc) => ({
         id: `document:${doc.app}:${doc.doctype}:${doc.id}`,
         title: doc.title || doc.doc_no || doc.id,
         subtitle: [doc.app, doc.doctype, doc.doc_no]
@@ -69,7 +71,7 @@ export function CommandPalette({
         run: () => openDocument?.(doc.app, doc.doctype, doc.id),
       })),
     ],
-    [commandResults, documents, openDocument,moduleSettings],
+    [commandResults, gis, documents, openDocument,moduleSettings],
   );
 
   useEffect(() => {
@@ -77,7 +79,7 @@ export function CommandPalette({
     setSearchError("");
     const needle = query.trim();
     if (
-      !open ||
+      gis || !open ||
       !authToken ||
       !principal ||
       !openDocument ||
@@ -112,7 +114,7 @@ export function CommandPalette({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, open, authToken, principal, openDocument,documentFetch]);
+  }, [gis, query, open, authToken, principal, openDocument,documentFetch]);
 
   useEffect(() => {
     if (selectedIndex >= results.length) setSelectedIndex(0);
@@ -121,6 +123,10 @@ export function CommandPalette({
   useEffect(() => {
     setSelectedIndex(0);
   }, [query, open]);
+
+  useEffect(()=>{
+    if(open)document.getElementById(listboxId+'-opt-'+selectedIndex)?.scrollIntoView({block:'nearest'});
+  },[open,selectedIndex,listboxId,query]);
 
   // Synchronize native modal <dialog> with open prop via showModal() / close()
   useEffect(() => {
@@ -217,6 +223,8 @@ export function CommandPalette({
       className="command-dialog"
       aria-labelledby={titleId}
       onClose={() => {
+        // A previous close event may arrive after Ctrl+K has reopened it.
+        if (dialogRef.current?.open) return;
         if (dialogRef.current) {
           dialogRef.current.returnValue = "";
         }
@@ -226,7 +234,7 @@ export function CommandPalette({
     >
       <div className="command-dialog-header">
         <h1 id={titleId} className="command-dialog-title">
-          Bảng lệnh Workbench
+          {gis?'Bảng lệnh GIS':'Bảng lệnh Workbench'}
         </h1>
         <button
           type="button"
@@ -240,7 +248,7 @@ export function CommandPalette({
 
       <search className="command-search-wrap">
         <label htmlFor={`${listboxId}-input`} className="visually-hidden">
-          Tìm DocType, lệnh hoặc chứng từ
+          {gis?'Tìm lệnh, lớp, đối tượng hoặc tọa độ':'Tìm DocType, lệnh hoặc chứng từ'}
         </label>
         <input
           ref={inputRef}
@@ -250,7 +258,7 @@ export function CommandPalette({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Nhập tên DocType, lệnh hoặc tìm chứng từ (từ 2 ký tự)..."
+          placeholder={gis?'Tìm lệnh, lớp, đối tượng hoặc nhập xy: 108.5, 11.7':'Nhập tên DocType, lệnh hoặc tìm chứng từ (từ 2 ký tự)...'}
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="none"
@@ -263,6 +271,7 @@ export function CommandPalette({
       </search>
 
       <div className="command-search-status" role="status" aria-live="polite">
+        {gis && <span>Tìm trong các lớp đã tải · Dùng lớp:, đối tượng: hoặc xy: kinh độ, vĩ độ</span>}
         {searching && <span>Đang tìm chứng từ được phép truy cập…</span>}
         {searchError && <span>Không tìm được chứng từ: {searchError}</span>}
         {!searching && documents?.has_more && (
@@ -284,7 +293,7 @@ export function CommandPalette({
       >
         {results.length === 0 ? (
           <li className="command-empty">
-            Không tìm thấy lệnh, DocType hoặc chứng từ phù hợp.
+            {gis?'Không có kết quả trong phạm vi hiện tại.':'Không tìm thấy lệnh, DocType hoặc chứng từ phù hợp.'}
           </li>
         ) : (
           results.map((cmd, idx) => {
@@ -293,7 +302,7 @@ export function CommandPalette({
               <li
                 key={cmd.id}
                 id={`${listboxId}-opt-${idx}`}
-                role="option"
+                role="option" data-command={cmd.id}
                 aria-selected={isSelected}
                 className={
                   isSelected ? "command-item is-active" : "command-item"

@@ -1,3 +1,4 @@
+import {useMapCommands,type GisAction} from './commands';
 import {useEffect,useState} from 'react';
 import {ToolIcon,type Glyph} from './ToolIcon';
 import type {MapView} from './mapGeometry';
@@ -36,16 +37,19 @@ export function Navigation({current,restore,stable,zoom,locating,locate,grid,tog
     const i=effective.i+delta;
     if(effective.rows[i]){set({...effective,i});restore(effective.rows[i]);}
   };
-  const button=(title:string,glyph:Glyph,run:()=>void,disabled=false,pressed?:boolean)=>
-    <button type="button" title={title} aria-label={title} onClick={run} disabled={disabled}
-      aria-pressed={pressed}><ToolIcon name={glyph}/></button>;
+  const actions:(GisAction & {glyph:Glyph;pressed?:boolean})[]=[
+    {id:'map.zoom_in',title:'Phóng to',glyph:'zoomIn',run:()=>step(.5)},
+    {id:'map.zoom_out',title:'Thu nhỏ',glyph:'zoomOut',run:()=>step(2)},
+    {id:'map.previous',title:'Góc nhìn trước',glyph:'previous',run:()=>go(-1),off:!stable||effective.i<1},
+    {id:'map.next',title:'Góc nhìn sau',glyph:'next',run:()=>go(1),off:!stable||effective.i+1>=effective.rows.length},
+    {id:'map.zoom_selection',title:'Đến đối tượng',glyph:'selectionFit',run:focus,off:!selected},
+    {id:'map.grid',title:'Lưới tọa độ',glyph:'grid',run:toggle,pressed:grid},
+    {id:'map.locate',title:'Nhập tọa độ',glyph:'locate',run:locate,pressed:locating},
+  ];
+  useMapCommands('gis.navigation',actions);
   return <div className="ovg-strip" role="group" aria-label="Góc nhìn bản đồ">
-    {button('Phóng to','zoomIn',()=>step(.5))}
-    {button('Thu nhỏ','zoomOut',()=>step(2))}
-    {button('Góc nhìn trước','previous',()=>go(-1),!stable||effective.i<1)}
-    {button('Góc nhìn sau','next',()=>go(1),!stable||effective.i+1>=effective.rows.length)}
-    {button('Đến đối tượng','selectionFit',focus,!selected)}
-    {button('Lưới tọa độ','grid',toggle,false,grid)}
-    {button('Nhập tọa độ','locate',locate,false,locating)}
+    {actions.map(({id,title,glyph,run,off,pressed})=>
+      <button key={id} data-command={'gis:'+id} type="button" title={title} aria-label={title}
+        onClick={run} disabled={off} aria-pressed={pressed}><ToolIcon name={glyph}/></button>)}
   </div>;
 }

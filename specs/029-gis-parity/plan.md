@@ -15,4 +15,4 @@ Dùng một Framework React + Dockview, GIS online dùng API cùng origin, Rust 
 
 Chạy bộ kiểm tra danh mục rồi bộ đã giao. Đầu vào là trang dev cục bộ, hai tổ chức giả, nguồn PostGIS dev và nguồn ngoài mô phỏng. Kết quả theo mục có trạng thái thiếu, một phần, qua dev, chặn hoặc đạt đối chiếu. Đánh giá trực tiếp QGIS tách khỏi số test React. Kiểm tra release chỉ đọc sau khi có quyền riêng. Không dùng máy chủ thật để chạy test.
 
-Verification: node scripts/verify-gis-parity.mjs
+Verification: node scripts/verify-gis.mjs
