@@ -11,6 +11,9 @@ const page=<path fill={paper} d="M4 2H15L20 7V22H4ZM15 2V8H20"/>;
 const vertices=<>{patch}{square(1,4)}{square(12,1)}{square(18,8)}{square(15,18)}{square(3,16)}</>;
 const add=<><circle cx="17.5" cy="17.5" r="6" fill={leaf}/><path stroke="white" d="M14 17.5H21M17.5 14V21" strokeWidth="2"/></>;
 const glyphs={
+  split:<>{patch}<path d="M15 1 8 23" stroke={paper} strokeWidth="4"/><path d="M15 1 8 23" stroke={red} strokeDasharray="3 1"/></>,
+  merge:<><path d="M2 6L14 2V8L22 6V19L10 22V16L2 18Z" fill={leaf}/><path d="M6 11H17M9 8L6 11L9 14M14 8L17 11L14 14" stroke={paper}/></>,
+  topology:<>{vertices}<path d="M5 17L11 22L22 8" stroke={red} strokeWidth="2.4" fill="none"/></>,
   new:page,
   open:<><path d="M2 20V4H10L12 7H21V20Z" fill="#eaae39"/><path d="M2 20L5 10H23L20 20Z" fill={sun}/></>,
   save:<><path fill={blue} d="M2 2H18L22 6V22H2Z"/><path d="M6 2V10H17V2M5 22V13H19V22Z" fill={paper}/><path d="M14 4V8M8 16H16M8 19H16"/></>,

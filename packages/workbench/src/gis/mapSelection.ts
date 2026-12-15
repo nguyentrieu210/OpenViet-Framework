@@ -16,14 +16,14 @@ export function combineSelection(before:Target[],hits:Target[],mode:Change) {
 
 const side=([a,b]:XY,[c,d]:XY,[x,y]:XY)=>(c-a)*(y-b)-(d-b)*(x-a);
 const within=([x,y]:XY,[a,b]:XY,[c,d]:XY)=>x>=Math.min(a,c)&&x<=Math.max(a,c)&&y>=Math.min(b,d)&&y<=Math.max(b,d);
-function touches(a:XY,b:XY,c:XY,d:XY){
+export function touches(a:XY,b:XY,c:XY,d:XY){
   const ac=side(a,b,c),ad=side(a,b,d),ca=side(c,d,a),cb=side(c,d,b);
   if(ac===0&&within(c,a,b)||ad===0&&within(d,a,b)||ca===0&&within(a,c,d)||cb===0&&within(b,c,d))return true;
   return ac*ad<0&&ca*cb<0;
 }
 
 // Closed or open rings. Boundary contact is a hit, including a hole's rim.
-function inside(p:XY,ring:XY[]){
+export function inside(p:XY,ring:XY[]){
   let odd=false;
   for(let i=0,j=ring.length-1;i<ring.length;j=i++){
     const a=ring[j],b=ring[i];

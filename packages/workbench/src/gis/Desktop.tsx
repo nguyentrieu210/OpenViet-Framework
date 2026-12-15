@@ -13,6 +13,8 @@ import {chromeOptions,defaultBands} from './layoutProfiles';
 import {createPortal} from 'react-dom';
 import {IconPublic} from '@arco-design/web-react/icon';
 import {ToolIcon,type Glyph} from './ToolIcon';
+import {captions,enabled,type Mode} from './geometryPlan';
+import {GeometryReview} from './GeometryReview';
 import {EditHistory} from './EditHistory';
 import {SpatialTools} from '../SpatialTools';
 import type {Panel} from './projectModel';
@@ -160,6 +162,18 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
       run:()=>{if(m.feature)m.prepare('remove',m.feature)}},
     {id:'map.clear_selection',title:'Bỏ chọn đối tượng',glyph:'clear',off:blocked||(!m.selection.length&&!m.feature),run:()=>m.pick([],'replace')},
   ];
+  const picked=new Set(m.selection.map(hit=>hit.featureId));
+  const current=row?.features.filter(f=>picked.has(f.id))??[];
+  const coherent=m.selection.length===0||m.selection.every(hit=>hit.layerId===row?.meta.id)&&current.length===m.selection.length;
+  const targets=picked.size?current:m.feature?[m.feature]:[];
+  const shapeActions=(Object.keys(captions) as Mode[]).map((kind):Action=>{
+    const read=kind==='topology';
+    const ready=row?.visible&&!row.pending&&!row.error&&!blocked&&!m.doc.dirty&&
+      (read||coherent&&m.doc.allowed&&!m.prefs.get(row.meta.id)?.locked)&&enabled(kind,row.meta,targets);
+    return {id:'edit.'+(kind==='delete'?'delete_batch':kind),title:captions[kind],
+      glyph:kind==='merge'||kind==='split'||kind==='topology'?kind:kind==='delete'?'delete':'edit',
+      off:!ready,run:()=>{if(ready&&row)m.beginShapes({layer:row.meta,kind,rows:read?[]:targets})}};
+  });
   const tools:Action={id:'workspace.processing',title:'Công cụ PostGIS',glyph:'processing',off:blocked,run:()=>show('tools')};
   const settings:Action={id:'layout.reset',title:'Khôi phục bố cục QGIS',glyph:'panel',off:!reset||locked||m.doc.dirty,run:()=>{restore();change({...chromeOptions(),bands:undefined,palettes:undefined});reset?.()}};
   const help:Action={id:'help.gis',title:'Hướng dẫn GIS',glyph:'info',run:()=>show('help')};
@@ -200,8 +214,8 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
         {palettes:[{ids:(chrome.bands??defaultBands).flat(),x:.16,y:.15,width:540}]})}
   ];
   const sources:Action={id:'layer.sources',title:'Quản lý nguồn dữ liệu',glyph:'database',run:()=>show('sources'),off:blocked};
-  const items={'Dự án':file,'Biên tập':edit,'Xem':panels,'Lớp':[...layers,sources,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,preferences,settings],
-          'Cơ sở dữ liệu':[browser,sources,table,tools],'Xử lý':[tools],'Trợ giúp':[help]};
+  const items={'Dự án':file,'Biên tập':[...edit,...shapeActions],'Xem':panels,'Lớp':[...layers,sources,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,preferences,settings],
+          'Cơ sở dữ liệu':[browser,sources,table,tools],'Xử lý':[tools,shapeActions.find(a=>a.id==='edit.topology')!],'Trợ giúp':[help]};
   for(const list of Object.values(items)){
     for(const a of list)a.key=keys[bindingId(a.id)]||undefined;
   }
@@ -254,7 +268,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
         map:projectId?<div ref={m.mountTools}/>:<fieldset disabled className="ov-local-gis-tools">
           <MapControls desktop tool="select" setTool={()=>{}} busy hasLayer={false} visible={false}
             fit={()=>{}} fitLayer={()=>{}} toggleTable={()=>{}}/></fieldset>,
-        layers:<Strip actions={[...layers,browser]}/>,edit:<Strip actions={edit}/>,
+        layers:<Strip actions={[...layers,browser]}/>,edit:<Strip actions={[...edit,...shapeActions.filter(a=>['split','merge','topology'].includes(a.glyph))]}/>,
         table:<Strip actions={[table,objects]}/>,tools:<Strip actions={[tools,settings]}/>,
         history:projectId?<EditHistory/>:null
       }}>
@@ -269,6 +283,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
     {(mode==='project'||mode==='layer')&&createPortal(<CreateDialog mode={mode} client={m.gis}
       organizationId={organizationId} projectId={projectId||undefined} disabled={locked||m.doc.dirty}
       onCreated={id=>id===projectId?m.refresh():select(id)} close={close} onExpired={m.expire}/>,document.body)}
+    {m.shapeWork&&!m.drawing&&<GeometryReview work={m.shapeWork}/>}
     {mode==='sources'&&createPortal(<SourceManager close={close}/>,document.body)}
     {mode==='tools'&&createPortal(<Toolbox scope={m.scope} expire={m.expire} last={last} close={close}/>,document.body)}
     {mode==='layouts'&&dock&&library&&<LayoutLibrary storageKey={library} dock={dock}

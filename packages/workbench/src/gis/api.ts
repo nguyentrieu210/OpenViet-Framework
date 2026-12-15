@@ -272,6 +272,12 @@ function checkedJob(scope:GisScope,raw:unknown,plan?:ProcessPlan):Job{
   return job;
 }
 
+export type ShapeOperation={kind:'create';id:string;geometry:GisGeometry;properties:Row}|
+  {kind:'update';id:string;geometry:GisGeometry}|{kind:'delete';id:string};
+function matchesShapes(row:LayerChange,ops:ShapeOperation[]){
+  const expected=new Map(ops.map(o=>[o.id,o.kind]));
+  return row.operations.length===ops.length&&row.operations.every(op=>expected.get(op.feature)===op.kind&&expected.delete(op.feature));
+}
 export type ChangeOperation={
   feature:string;kind:'create'|'update'|'delete';before:Row|null;after:Row|null;
   beforeGeometry:Row|null;afterGeometry:Row|null;
@@ -749,6 +755,85 @@ export class GisClient {
       }
       throw e;
     }
+  }
+  async topologyErrors(layer:GisLayer,signal:AbortSignal){
+    if(!layer.readable)throw new GisError(403,'Không có quyền xem lớp.');
+    const result=object(await this.request(projectPath(layer)+'/sources/'+uuid(layer.sourceId)+'/topology-errors',signal));
+    check(result.source_id===layer.sourceId);
+    if(pin(result.content_revision)!==layer.contentRevision)throw new GisError(409,messages[409]);
+    const rules=items(result.rules).map(r=>{
+      check(typeof r.count==='number'&&Number.isInteger(r.count)&&r.count>=0&&r.count<=200&&typeof r.truncated==='boolean');
+      return {id:text(r.id),kind:text(r.kind),count:r.count,truncated:r.truncated};
+    });
+    const byId=new Map(rules.map(r=>[r.id,r]));
+    check(byId.size===rules.length);
+    const counts=new Map<string,number>();
+    const geometry=(value:unknown):GisGeometry=>{
+      const o=object(value);
+      check(Array.isArray(o.coordinates));return {type:text(o.type),coordinates:o.coordinates};
+    };
+    const issues=items(result.items).map(r=>{
+      const rule=text(r.rule),kind=text(r.kind);
+      check(byId.get(rule)?.kind===kind);
+      counts.set(rule,(counts.get(rule)??0)+1);
+      const fix=r.fix===null?null:object(r.fix);
+      const id=r.feature_id===null?null:featureId(r.feature_id);
+      const fixId=fix?featureId(fix.feature_id):null;
+      if(fix)check(fixId===(kind==='must_not_overlap'?r.other:id)&&object(fix.geometry).type===layer.geometryType);
+      return {id,fixId,rule,kind,other:r.other===null?null:featureId(r.other),
+        location:r.geometry===null?null:geometry(r.geometry),fix:fix?geometry(fix.geometry):null};
+    });
+    check(rules.every(r=>(counts.get(r.id)??0)===r.count));
+    return {rules,issues};
+  }
+  async geometryPreview(layer:GisLayer,action:'split'|'merge',ids:string[],blade:number[][],signal:AbortSignal){
+    if(!layer.readable||!layer.canGeometry||layer.nativeCrs!==4326||
+      (action==='split'?!layer.canCreate:!layer.canDelete))throw new GisError(403,'Không được chỉnh hình trên lớp này.');
+    if(new Set(ids).size!==ids.length||ids.length>16||!['Polygon','LineString'].includes(layer.geometryType)||
+      (action==='split'?ids.length!==1||blade.length<2||blade.length>64:ids.length<2||blade.length!==0)||
+      blade.some(p=>p.length!==2||!p.every(Number.isFinite)||Math.abs(p[0])>180||Math.abs(p[1])>90))
+      throw new GisError(422,'Kiểm tra tập chọn hoặc đường cắt (2–64 đỉnh).');
+    const row=object(await this.request(projectPath(layer)+'/layers/'+uuid(layer.id)+'/geometry-preview',signal,{
+      action,feature_ids:ids.map(featureId),content_revision:pin(layer.contentRevision),
+      schema_revision:pin(layer.schemaRevision),blade,
+    }));
+    check(row.source_id===layer.sourceId&&row.content_revision===layer.contentRevision);
+    const shapes=items(row.geometries);
+    check(action==='split'?shapes.length>=2&&shapes.length<=16:shapes.length===1);
+    return shapes.map(g=>{
+      check(g.type===layer.geometryType&&Array.isArray(g.coordinates));
+      return {type:layer.geometryType,coordinates:g.coordinates};
+    });
+  }
+  async saveGeometryPlan(layer:GisLayer,ops:ShapeOperation[],operation:string,summary:string,signal:AbortSignal){
+    if(!layer.readable||!layer.editable||layer.nativeCrs!==4326)throw new GisError(403,'Không thể ghi hình học.');
+    if(!ops.length||ops.length>2000||new Set(ops.map(op=>op.id)).size!==ops.length)
+      throw new GisError(422,'Chọn từ 1 đến 2.000 đối tượng khác nhau.');
+    const operations=ops.map(op=>{
+      const feature_id=featureId(op.id);
+      if(op.kind==='delete'&&layer.canDelete)return {feature_id,op_type:'delete'};
+      if(op.kind!=='delete'&&op.geometry.type===layer.geometryType){
+        if(op.kind==='update'&&layer.canGeometry)return {feature_id,op_type:'update',geometry:op.geometry};
+        if(op.kind==='create'&&layer.canCreate){
+          check(layer.fields.every(f=>Object.hasOwn(op.properties,f.id))&&Object.keys(op.properties).length===layer.fields.length);
+          return {feature_id,op_type:'create',geometry:op.geometry,properties:op.properties};
+        }
+      }
+      throw new GisError(403,'Quyền biên tập hoặc kiểu hình không phù hợp.');
+    });
+    if(new TextEncoder().encode(JSON.stringify(operations)).length>8*1024*1024-2048)
+      throw new GisError(422,'Giao dịch vượt 8 MiB.');
+    const receipt=await this.commit(layer,layer,uuid(operation),operations,signal,summary);
+    const row=checkedChange(layer,receipt,true);
+    check(row.summary===summary&&matchesShapes(row,ops));
+  }
+  async geometryReceipt(layer:GisLayer,ops:ShapeOperation[],operation:string,signal:AbortSignal){
+    const list=(await this.editHistory(layer,signal)).filter(r=>r.operation===operation);
+    if(!list.length)return false;
+    check(list.length===1&&list[0].base===layer.contentRevision&&!list[0].reverts);
+    const row=await this.changeDetails(layer,list[0],signal);
+    check(row.base===layer.contentRevision&&!row.reverts&&matchesShapes(row,ops));
+    return true;
   }
   async editHistory(layer:GisLayer,signal?:AbortSignal){
     requireChange(layer);

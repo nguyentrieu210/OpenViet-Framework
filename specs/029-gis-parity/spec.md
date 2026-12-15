@@ -119,8 +119,8 @@ QGIS 3.44, chương 7, 8, 12. Hai người sửa hai đa giác chung cạnh và 
 - **FR-037** EDIT-02 — Vẽ điểm, đường và vùng. Thêm, sửa, di chuyển, xóa đỉnh bằng chuột và nhập số rồi xem lại tọa độ đã lưu.
 - **FR-038** EDIT-03 — Bật sửa, tạo nháp, chuyển dự án, lưu hoặc hủy. Mất phản hồi lúc lưu phải đối soát trước khi gửi lại. Khóa bản nháp, tra mã thao tác và kiểm dự án, lớp nguồn, phiên bản, kiểu thao tác, mã đối tượng cùng nội dung. Không tìm được trong 200 giao dịch gần nhất không đủ để kết luận chưa ghi.
 - **FR-039** EDIT-04 — Bắt dính đỉnh, cạnh, giao điểm, trung điểm và nét đang vẽ. Thử lớp ẩn, sai số px và mét khi nghiêng bản đồ.
-- **FR-040** EDIT-05 — Phát hiện tự cắt, chồng, khe hở, đầu treo và biên chung. Xem trước sửa, cần duyệt và cho hoàn tác toàn bộ.
-- **FR-041** EDIT-06 — Chia, ghép, sửa vòng trong, đa phần và xóa tập chọn. Kiểm diện tích, ID, thuộc tính và rollback khi lỗi.
+- **FR-040** EDIT-05 — Phát hiện tự cắt, chồng, khe hở, đầu treo và biên chung. Xem trước sửa, cần duyệt và cho hoàn tác toàn bộ. Phân biệt lớp chưa có quy tắc với lớp đã kiểm và không tìm thấy lỗi. Ghi rõ giới hạn kết quả. Không sửa lớp khác bằng đề xuất cũ.
+- **FR-041** EDIT-06 — Chia, ghép, sửa vòng trong, đa phần và xóa tập chọn. Kiểm diện tích, ID, thuộc tính và rollback khi lỗi. Vẽ đường cắt ngay trên bản đồ, không ghi trước khi xác nhận. Xem trước 2–16 phần hoặc một hình sau ghép. Chọn đối tượng giữ mã và thuộc tính khi ghép. Ghi mọi thay đổi trong một giao dịch ghim phiên bản.
 - **FR-042** EDIT-07 — Khóa XY, tọa độ tương đối, góc, dài, song song, vuông góc và đường dựng. Kiểm đơn vị, Undo, Redo và thoát không mất công cụ.
 - **FR-043** EDIT-08 — Hai phiên sửa cùng phiên bản. Từ chối ghi đè, đối soát biên nhận và tách hoàn tác đỉnh khỏi hoàn tác dữ liệu. Kiểm EWKB cả khi đảo kết quả tính trường và sửa thuộc tính từ biểu mẫu.
 - **FR-044** EDIT-09 — So chiều dài, diện tích và phương vị với hình chuẩn QGIS cùng ellipsoid, đơn vị, CRS và chế độ phẳng hay trắc địa.
