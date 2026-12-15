@@ -2,7 +2,7 @@ import {useMapCommands} from './commands';
 import {useEffect,useId,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {IconClose,IconHistory,IconRefresh,IconUndo,IconRedo} from '@arco-design/web-react/icon';
-import {GisError,isReversal,reversalMode,type ChangeOperation,type GisLayer,type LayerChange} from './api';
+import {GisError,isReversal,isTableChange,reversalMode,type ChangeOperation,type GisLayer,type LayerChange} from './api';
 import {useGis} from './projectModel';
 import {describe} from './useProject';
 import './editHistory.css';
@@ -11,6 +11,7 @@ const verb={create:'Thêm',update:'Sửa',delete:'Xóa'};
 const show=(value:unknown)=>value===undefined?'—':value===null?'Trống':value===''?'“”':
   typeof value==='object'?JSON.stringify(value):String(value);
 function summary(row:LayerChange){
+  if(isTableChange(row)&&/^(UNDO|REDO)_TABLE · /.test(row.summary))return reversalMode(row)==='REDO'?'Hoàn tác thuộc tính':'Làm lại thuộc tính';
   if(row.reverts)return reversalMode(row)==='REDO'?'Hoàn tác':'Làm lại';
   return row.summary&&row.summary!=='Feature edit'?row.summary:'Chỉnh sửa dữ liệu';
 }
@@ -66,7 +67,8 @@ function Journal({layer,close}:{layer:GisLayer;close:()=>void}){
   const [stale,conflict]=useState(false);
   const head=rows[0];
   const mismatch=stale||!!head&&head.result!==layer.contentRevision;
-  const editable=layer.editable&&doc.allowed&&!busy&&!mismatch;
+  const table=head&&isTableChange(head);
+  const editable=layer.editable&&doc.allowed&&!busy&&!mismatch&&(!table||layer.canAttributes);
   const redo=head&&reversalMode(head)==='REDO';
   const action=redo?'Làm lại':'Hoàn tác';
   function sync(){
@@ -160,7 +162,7 @@ function Journal({layer,close}:{layer:GisLayer;close:()=>void}){
         mismatch?<><span>Phiên bản lớp đã thay đổi. Tải lại để đối chiếu.</span><button onClick={sync}>Tải lại lớp</button></>:
         pending?<><span>Chưa xác nhận được kết quả.</span><button onClick={verify}>Kiểm tra kết quả</button>
           <button onClick={reverse}>Gửi lại cùng mã</button></>:
-        confirm&&entry&&editable?<><span>{action} {entry.count} thao tác của {entry.actor}? Thay đổi áp dụng cho cả dự án.</span>
+        confirm&&entry&&editable?<><span>{action} {entry.count} thao tác của {entry.actor}? {table?'Ghi lại thuộc tính bằng giao dịch mới, giữ nguyên hình học.':'Thay đổi áp dụng cho cả dự án.'}</span>
           <button onClick={()=>ask(false)}>Hủy</button>
           <button className="ovg-confirm" onClick={reverse}>Xác nhận {action.toLowerCase()}</button></>:
         <><span>{!editable?'Chỉ xem lịch sử':entry&&entry.id!==head?.id?'Chỉ có thể đảo lần chỉnh sửa mới nhất.':'Mỗi lần thay đổi đều được ghi vào lịch sử.'}</span>

@@ -16,7 +16,7 @@ import { describe, gis as defaultClient, useProject } from './useProject';
 
 export type Panel = 'map' | 'layers' | 'details' | 'style' | 'table' | 'browser' | 'legend' | 'digitizing' | 'objects' | 'project' | 'compare' | 'temporal' | 'snapping';
 export type Write = 'save' | 'move' | 'add' | 'remove';
-type Draft = { feature:GisFeature; action: Write; operation:string; changes:Record<string,string> };
+type Draft = { awaiting?:GisFeature; feature:GisFeature; action: Write; operation:string; changes:Record<string,string> };
 export function label(feature:GisFeature) {
   return String(feature.properties.name ?? Object.values(feature.properties).find(v => typeof v === 'string' && v.trim()) ?? feature.id);
 }
@@ -236,6 +236,35 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       prepare('add',{type:'Feature',id:crypto.randomUUID(),geometry:value,properties});
     }
   }
+  function finishWrite(action:Write,target:GisFeature,layerId:string,verified:boolean){
+    if(desktop&&(action==='add'||action==='move')&&target.geometry)frame({geometry:target.geometry});
+    edit(null);stale(false);warn('');
+    if(action==='add')open('details');
+    select(action==='remove'?null:{layerId,featureId:target.id});
+    report(verified?'Đã xác nhận giao dịch trong lịch sử.':action==='remove'?'Đã xóa đối tượng.':'Đã lưu thay đổi.');
+    data.refresh();
+  }
+  async function verifyWrite(){
+    if(request.current||!draft?.awaiting||!layer)return;
+    const controller=new AbortController(),{signal}=controller;
+    request.current=controller;setSaving(true);warn('');
+    try{
+      const confirmed=await gis.featureReceipt(layer.meta,draft.operation,draft.action,draft.awaiting,signal);
+      if(signal.aborted)return;
+      if(confirmed)finishWrite(draft.action,draft.awaiting,layer.meta.id,true);
+      else warn('Chưa tìm thấy giao dịch trong 200 lần ghi gần nhất. Bản nháp vẫn được giữ. Chưa gửi lại.');
+    }catch(error){
+      if(signal.aborted)return;
+      if(error instanceof GisError&&error.status===401)return expire();
+      if(error instanceof GisError&&[403,404].includes(error.status)){
+        edit(null);stale(false);data.revokeWindow(layer.meta.id);data.refresh();return;
+      }
+      warn(describe(error));
+    }finally{
+      request.current=null;
+      if(!signal.aborted)setSaving(false);
+    }
+  }
   async function submit(values:Record<string,unknown>) {
     if (request.current || !draft || !layer || conflict || prefs.get(layer.meta.id)?.locked) return;
     const {action,feature:source,operation} = draft;
@@ -247,18 +276,20 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       if (action === 'remove') await gis.remove(scope,layer.meta,target.id,operation,controller.signal);
       else await gis[action](scope,layer.meta,target,operation,controller.signal);
       if (controller.signal.aborted) return;
-      if(desktop&&(action==='add'||action==='move')&&target.geometry)frame({geometry:target.geometry});
-      edit(null);
-      if(action==='add')open('details');
-      select(action==='remove' ? null : {layerId:layer.meta.id,featureId:target.id});
-      report(action==='remove' ? 'Đã xóa đối tượng.' : 'Đã lưu thay đổi.');
-      data.refresh();
+      finishWrite(action,target,layer.meta.id,false);
     } catch(error) {
       if (controller.signal.aborted) return;
       if (error instanceof GisError && error.status===401) return expire();
       // A lost receipt is not a failed edit. Don't send a second mutation.
-      stale(!(error instanceof GisError) || ![400,422].includes(error.status));
-      warn(describe(error));
+      const status=error instanceof GisError?error.status:0;
+      if(status===403||status===404){
+        edit(null);stale(false);data.revokeWindow(layer.meta.id);data.refresh();return;
+      }
+      const uncertain=!status||status>=500||status===408;
+      if(uncertain)edit({...draft,awaiting:target});
+      else if(status===400||status===422)edit({...draft,operation:crypto.randomUUID()});
+      stale(status!==400&&status!==422);
+      warn(uncertain?'Chưa nhận được biên nhận. Kiểm tra lịch sử trước khi bỏ bản nháp.':describe(error));
     } finally {
       request.current=null;
       if (!controller.signal.aborted) setSaving(false);
@@ -274,7 +305,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
   return { ...data,exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
-    choose, selectRows, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
+    choose, selectRows, refresh, cancel, draft, edit, saving, submit, verifyWrite, warning, notice, conflict,
     locate(coordinates:[number,number]){
       if(busy)return;
       switchView(false);

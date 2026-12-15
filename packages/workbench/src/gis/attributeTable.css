@@ -15,3 +15,13 @@
 .ovg-online .ovg-query dt{color:var(--text-secondary)}
 .ovg-online .ovg-query dd{margin:3px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .ovg-online .ovg-query [role=alert]{display:block;margin:5px;color:var(--danger,var(--text-primary))}
+
+.ovg-sheet .ovg-col{display:grid;grid-template-columns:minmax(0,1fr) 80px 28px 28px;align-items:center;gap:6px;padding:4px 0;border-bottom:1px solid var(--border-subtle)}
+.ovg-sheet .ovg-col label{display:flex;align-items:center;gap:6px}
+.ovg-sheet .ovg-col button{padding:4px}
+.ovg-sheet input:not([type=checkbox]){font:inherit;color:inherit;background:var(--surface-raised);border:1px solid var(--border-control);padding:6px 8px;border-radius:5px;min-width:0}
+.ovg-sheet .ovg-insert{flex-wrap:wrap;gap:3px}
+.ovg-sheet [role=alert]{white-space:pre-line}
+.ovg-sheet .ovg-calc-body>label{margin:6px 0}
+.ovg-query-grid :is(td,th){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ovg-online .ovg-query-grid tr button{background:transparent}

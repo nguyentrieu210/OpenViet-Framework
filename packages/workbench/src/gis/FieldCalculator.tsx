@@ -17,7 +17,7 @@ const groups=[
 ];
 type Scope='chosen'|'listed'|'all';
 type Receipt={input:CalculationInput;value:FieldPreview};
-export function FieldCalculator({selected}:{selected:string[]}){
+export function FieldCalculator({selected,listed}:{selected:string[];listed?:string[]}){
   const m=useGis(),row=m.layer;
   const [open,toggle]=useState(false);
   const [notice,notify]=useState('');
@@ -26,12 +26,12 @@ export function FieldCalculator({selected}:{selected:string[]}){
     {notice&&<span role="status">{notice}</span>}
     <button type="button" className="ovg-calc-start" disabled={m.busy||row.pending||m.loading||m.doc.working||!!m.doc.pending}
       onClick={()=>{notify('');toggle(true);}}><i aria-hidden="true">ƒx</i>Tính trường</button>
-    {open&&createPortal(<Editor layer={row.meta} selected={selected} listed={m.rows.map(f=>f.id)}
+    {open&&createPortal(<Editor layer={row.meta} selected={selected} listed={listed??m.rows.map(f=>f.id)} page={!!listed}
       close={()=>toggle(false)} done={notify}/>,document.body)}
   </>;
 }
 
-function Editor({layer,selected,listed,close,done}:{layer:GisLayer;selected:string[];listed:string[];close:()=>void;done:(s:string)=>void}){
+function Editor({layer,selected,listed,page,close,done}:{page:boolean;layer:GisLayer;selected:string[];listed:string[];close:()=>void;done:(s:string)=>void}){
   const {gis,refresh,choose,expire,filter}=useGis();
   const dialog=useRef<HTMLDialogElement>(null),area=useRef<HTMLTextAreaElement>(null);
   const request=useRef<AbortController|null>(null);
@@ -48,7 +48,9 @@ function Editor({layer,selected,listed,close,done}:{layer:GisLayer;selected:stri
   const ids=scope==='all'?null:scope==='chosen'?selected:listed;
   const invalid=ids!==null&&(!ids.length||ids.length>20000);
   const locked=!!busy||uncertain||conflict;
-  const result=preview?.value;
+  const sameIds=preview&&(ids===null?preview.input.ids===null:
+    preview.input.ids?.length===ids.length&&ids.every((id,i)=>preview.input.ids?.[i]===id));
+  const result=sameIds?preview?.value:undefined;
   const writable=result&&result.changed>0&&!result.failed;
   useEffect(()=>{
     const el=dialog.current!;
@@ -91,7 +93,7 @@ function Editor({layer,selected,listed,close,done}:{layer:GisLayer;selected:stri
   }
   async function run(mode:'preview'|'apply'|'verify'){
     if(request.current||conflict||invalid||!field||!expression.trim())return;
-    if(mode==='apply'&&(!preview||!writable||uncertain))return;
+    if(mode==='apply'&&(!preview||!sameIds||!writable||uncertain))return;
     if(mode==='verify'&&(!preview||!uncertain))return;
     const task=new AbortController();
     request.current=task;
@@ -137,7 +139,7 @@ function Editor({layer,selected,listed,close,done}:{layer:GisLayer;selected:stri
       <fieldset disabled={locked}>
         <label>Phạm vi<select value={scope} onChange={e=>{reset();setScope(e.target.value as Scope);}}>
           <option value="chosen" disabled={!selected.length}>Đã chọn trong lớp ({count(selected.length)})</option>
-          <option value="listed">{filter.trim()?'Kết quả lọc đã tải':'Các dòng đã tải'} ({count(listed.length)})</option>
+          <option value="listed">{page?'Trang truy vấn':filter.trim()?'Kết quả lọc đã tải':'Các dòng đã tải'} ({count(listed.length)})</option>
           <option value="all">Toàn lớp trên máy chủ</option>
         </select></label>
         <label>Trường nhận kết quả<select value={field} onChange={e=>{reset();setField(e.target.value);}}>

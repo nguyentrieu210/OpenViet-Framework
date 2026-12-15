@@ -1,5 +1,6 @@
 import {useLayoutEffect,useRef,useState} from 'react';
 import {GisError,type AttributeOptions} from './api';
+import {useTableTools} from './TableTools';
 import {useGis} from './projectModel';
 import {collectIds,combineIds,condition,formatAttribute,modes,originals,rectangle,type QueryMode,type Result} from './attributeQuery';
 import './attributeTable.css';
@@ -24,6 +25,7 @@ export function AttributeTable({back}:{back:()=>void}){
   const selectionKey=JSON.stringify([...selected].sort());
   const suspended=m.busy||m.loading||!row.visible||!layer.readable;
   const locked=pending||suspended;
+  const tools=useTableTools(page,selected,locked);
   const active=page?.rows[index];
   const nullOp=op==='null'||op==='present';
   const flag=current?.type==='boolean';
@@ -151,23 +153,25 @@ export function AttributeTable({back}:{back:()=>void}){
         </select>
         <button disabled={locked} onClick={apply}>Áp dụng</button>
         <button disabled={locked||!selected.size} onClick={()=>m.selectRows(layer.id,new Set(),[])}>Bỏ chọn ({selected.size})</button>
+        {tools.actions}
       </div>
       {!page.total?<p>Không có kết quả.</p>:detail&&active?<article>
         <div className="ovg-query-actions">
           <button disabled={!index} onClick={()=>move(index-1)}>Dòng trước</button>
-          {mark(active.id)}{open(active.id)}
+          {mark(active.id)}{open(active.id)}{tools.edit(active)}
           <button disabled={index+1===page.rows.length} onClick={()=>move(index+1)}>Dòng sau</button>
         </div>
-        <dl>{layer.fields.map(f=><div key={f.id}><dt>{f.name}</dt><dd>{formatAttribute(active.properties[f.id])}</dd></div>)}</dl>
-      </article>:<table>
-        <thead><tr><th aria-label="Chọn"/>{[{name:'Mã',id:''},...layer.fields].map(f=><th key={f.id}
+        <dl>{tools.visible.map(f=><div key={f.id}><dt>{f.name}</dt><dd>{formatAttribute(active.properties[f.id])}</dd></div>)}{tools.virtual&&<div><dt>{tools.virtual.title}</dt><dd>{tools.virtual.value(active)}</dd></div>}</dl>
+      </article>:<table className="ovg-query-grid">
+        <thead><tr><th aria-label="Chọn"/>{[{name:'Mã',id:'',width:145},...tools.visible].map(f=><th key={f.id} style={{minWidth:f.width,width:f.width}}
           aria-sort={order.sort===f.id?(order.descending?'descending':'ascending'):'none'}>
           <button disabled={locked} onClick={()=>changeOrder(f.id)}>{f.name}{order.sort===f.id&&(order.descending?' ↓':' ↑')}</button>
-        </th>)}</tr></thead>
+        </th>)}{tools.virtual&&<th title="Trường ảo">ƒx {tools.virtual.title}</th>}</tr></thead>
         <tbody>{page.rows.map((r,i)=><tr key={r.id} data-picked={selected.has(r.id)} data-active={r.id===m.feature?.id}
           onClick={e=>{move(i);if(!locked&&!(e.target as Element).closest('input,button')&&!window.getSelection()?.toString())pick(r.id,true)}}>
-          <td>{mark(r.id)}</td><td>{open(r.id)}</td>
-          {layer.fields.map(f=><td key={f.id}>{formatAttribute(r.properties[f.id])}</td>)}
+          <td>{mark(r.id)}</td><td>{tools.edit(r)}{open(r.id)}</td>
+          {tools.visible.map(f=><td key={f.id} style={{maxWidth:f.width}} title={formatAttribute(r.properties[f.id])}>{formatAttribute(r.properties[f.id])}</td>)}
+          {tools.virtual&&<td>{tools.virtual.value(r)}</td>}
         </tr>)}</tbody>
       </table>}
     </>}

@@ -280,7 +280,16 @@ export type LayerChange=GisScope&{
   sourceId:string;id:string;operation:string;actor:string;when:string;summary:string;
   count:number;base:string;result:string;reverts:string|null;operations:ChangeOperation[];
 };
+// E03 revert in 277af6fb reconstructs geometry from rounded GeoJSON. A
+// table restore is an ordinary attribute commit, never a native reversal.
+const tableEdit='Sửa bảng thuộc tính';
+const tableRestore=/^(UNDO_TABLE|REDO_TABLE) · [a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+export function isTableChange(row:LayerChange){
+  return !row.reverts&&(row.summary===tableEdit||row.summary==='Sửa thuộc tính'||
+    row.summary.startsWith('Tính trường ')||tableRestore.test(row.summary));
+}
 export function reversalMode(entry:LayerChange){
+  if(isTableChange(entry))return entry.summary.startsWith('UNDO_TABLE · ')?'REDO':'UNDO';
   return entry.reverts && entry.summary!=='REDO · '+entry.reverts ? 'REDO' : 'UNDO';
 }
 function checkedChange(layer:GisLayer,row:Row,detail=false):LayerChange{
@@ -306,8 +315,10 @@ function checkedChange(layer:GisLayer,row:Row,detail=false):LayerChange{
 }
 export function isReversal(row:LayerChange,prior:LayerChange,operation:string){
   return row.organizationId===prior.organizationId&&row.projectId===prior.projectId&&row.sourceId===prior.sourceId
-    &&row.id!==prior.id&&row.reverts===prior.id&&row.operation===operation&&row.base===prior.result
-    &&row.count===prior.count&&row.summary===reversalMode(prior)+' · '+prior.id;
+    &&row.id!==prior.id&&row.operation===operation&&row.base===prior.result&&row.count===prior.count
+    &&(isTableChange(prior)
+      ? !row.reverts&&row.summary===reversalMode(prior)+'_TABLE · '+prior.id
+      : row.reverts===prior.id&&row.summary===reversalMode(prior)+' · '+prior.id);
 }
 function requireChange(layer:GisLayer,row?:LayerChange){
   if(!layer.readable)throw new GisError(403,'Không thể đọc lịch sử lớp này.');
@@ -752,31 +763,97 @@ export class GisClient {
     check(row.id===entry.id&&row.operation===entry.operation&&row.count===entry.count&&row.result===entry.result);
     return row;
   }
+  // A missing receipt (including a write outside the history window) is
+  // inconclusive. Reconciliation never sends another mutation.
+  async featureReceipt(layer:GisLayer,operation:string,action:'add'|'move'|'save'|'remove',target:GisFeature,signal?:AbortSignal){
+    const candidates=(await this.editHistory(layer,signal)).filter(r=>r.operation===operation);
+    if(!candidates.length)return false;
+    const [entry]=candidates;
+    check(entry.projectId===layer.projectId&&entry.organizationId===layer.organizationId&&entry.sourceId===layer.sourceId);
+    check(candidates.length===1&&entry.count===1&&!entry.reverts&&entry.base===layer.contentRevision);
+    const full=await this.changeDetails(layer,entry,signal);
+    check(!full.reverts&&full.base===entry.base&&full.summary===entry.summary);
+    const [op]=full.operations;
+    check(op.feature===target.id&&op.kind===(action==='add'?'create':action==='remove'?'delete':'update'));
+    if(action==='save'||action==='add'){
+      const values=op.after;
+      check(values&&Object.keys(values).length===Object.keys(target.properties).length
+        &&Object.entries(target.properties).every(([k,v])=>Object.hasOwn(values,k)&&values[k]===v));
+    }
+    if(action==='move'||action==='add'){
+      // GET history rounds GeoJSON to nine decimal places. Only compare
+      // against this view, never use its coordinates for a write.
+      const same=(a:unknown,b:unknown):boolean=>Array.isArray(a)
+        ?Array.isArray(b)&&b.length===a.length&&a.every((x,i)=>same(x,b[i]))
+        :typeof a==='number'&&typeof b==='number'&&Math.abs(a-b)<=1e-9;
+      check(target.geometry&&op.afterGeometry?.type===target.geometry.type
+        &&same(target.geometry.coordinates,op.afterGeometry.coordinates));
+    }
+    if(action==='remove')check(!op.after&&!op.afterGeometry);
+    return true;
+  }
   async reverse(layer:GisLayer,entry:LayerChange,operation:string,signal?:AbortSignal){
     requireChange(layer,entry);
     if(!layer.editable)throw new GisError(403,'Bạn không có quyền sửa lớp này.');
     if(entry.result!==layer.contentRevision)throw new GisError(409,messages[409]);
+    if(isTableChange(entry)){
+      if(!layer.canAttributes)throw new GisError(403,'Không có quyền sửa thuộc tính.');
+      const full=await this.changeDetails(layer,entry,signal);
+      check(full.base===entry.base&&full.summary===entry.summary&&!full.reverts);
+      const updates=full.operations.map(op=>{
+        if(op.kind!=='update'||!op.before||!op.after||
+            JSON.stringify(op.beforeGeometry)!==JSON.stringify(op.afterGeometry))
+          throw new GisError(422,'Giao dịch có thay đổi ngoài bảng thuộc tính.');
+        return {id:op.feature,properties:op.before};
+      });
+      const summary=reversalMode(entry)+'_TABLE · '+uuid(entry.id);
+      const receipt=await this.commit(layer,layer,uuid(operation),this.attributeOps(layer,updates),signal,summary);
+      const row=checkedChange(layer,receipt,true);
+      check(isReversal(row,entry,operation));
+      return row;
+    }
     const path=projectPath(layer)+'/changesets/'+uuid(entry.id)+'/revert';
     const payload={operation_id:uuid(operation),summary:reversalMode(entry)+' · '+entry.id};
     const row=checkedChange(layer,object(await this.request(path,signal,payload)),true);
     check(isReversal(row,entry,operation));
     return row;
   }
-  private async commit(scope: GisScope, layer: GisLayer, operationId: string, operation: Row, signal?: AbortSignal) {
+  private async commit(scope: GisScope, layer: GisLayer, operationId: string, operation: Row|Row[], signal?: AbortSignal, summary?:string) {
+    const operations=Array.isArray(operation)?operation:[operation];
+    const first=operations[0];
     requireScope(scope, layer);
     if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(operationId)) throw new GisError(422, 'Mã thao tác không hợp lệ.');
     const response = object(await this.request(projectPath(scope) + '/sources/' + uuid(layer.sourceId) +
       '/changesets', signal, {
       operation_id: operationId, base_content_revision: pin(layer.contentRevision),
-      base_schema_revision: pin(layer.schemaRevision), operations: [operation],
-      summary: operation.op_type==='create'?'Thêm đối tượng':operation.op_type==='delete'?'Xóa đối tượng':
-        operation.geometry?'Sửa hình học':'Sửa thuộc tính',
+      base_schema_revision: pin(layer.schemaRevision), operations,
+      summary: summary??(first.op_type==='create'?'Thêm đối tượng':first.op_type==='delete'?'Xóa đối tượng':
+        first.geometry?'Sửa hình học':'Sửa thuộc tính'),
     }));
     scoped(response, scope);
     uuid(response.id);
-    check(response.operation_count === 1 && response.operation_id === operationId && response.source_id === layer.sourceId &&
+    check(response.operation_count === operations.length && response.operation_id === operationId && response.source_id === layer.sourceId &&
       response.base_content_revision === layer.contentRevision && response.status === 'committed');
     pin(response.resulting_content_revision);
+    return response;
+  }
+  async updateAttributes(scope:GisScope,layer:GisLayer,rows:{id:string;properties:Row}[],operationId:string,signal:AbortSignal){
+    await this.commit(scope,layer,operationId,this.attributeOps(layer,rows),signal,tableEdit);
+  }
+  private attributeOps(layer:GisLayer,rows:{id:string;properties:Row}[]){
+    if(!layer.canAttributes||!layer.readable)throw new GisError(403,'Không có quyền sửa thuộc tính.');
+    if(!rows.length||rows.length>2000||new Set(rows.map(r=>r.id)).size!==rows.length)
+      throw new GisError(422,'Cần 1 đến 2.000 mã đối tượng khác nhau.');
+    const operations=rows.map(({id,properties})=>{
+      if(Object.keys(properties).length!==layer.fields.length||layer.fields.some(f=>!Object.hasOwn(properties,f.id)
+        ||(properties[f.id]===null?!f.nullable:!['string','number','boolean'].includes(typeof properties[f.id]))
+        ||typeof properties[f.id]==='number'&&!Number.isFinite(properties[f.id])))
+          throw new GisError(422,'#'+id+' · Thuộc tính không khớp với lớp.');
+      return {op_type:'update',feature_id:featureId(id),properties};
+    });
+    if(new TextEncoder().encode(JSON.stringify(operations)).length>8*1024*1024-2048)
+      throw new GisError(422,'Giao dịch vượt 8 MiB. Hãy chọn ít dòng hơn.');
+    return operations;
   }
   async save(scope: GisScope, layer: GisLayer, feature: GisFeature, operationId: string, signal?: AbortSignal) {
     if (!layer.canAttributes) throw new GisError(403, 'Bạn không thể sửa thuộc tính lớp này.');

@@ -111,7 +111,7 @@ export function MapPanel() {
     {tileError&&!globe&&<div className="ovg-tile-error" role="status">Không tải được ảnh Google. Đã chuyển về nền tổng quan.
       <button type="button" onClick={()=>m.change(m.unavailable)}>Thử lại ảnh</button> <button type="button" onClick={()=>failed(false)}>Đóng</button></div>}
     {visible.length>0&&!globe&&<div className="ovg-picked">
-      <span>Đã chọn {visible.length}</span>
+      <span>Đã chọn {visible.length}{new Set(visible.map(p=>p.layerId)).size>1?' · '+new Set(visible.map(p=>p.layerId)).size+' lớp':''}</span>
       <select aria-label="Đối tượng đã chọn" disabled={m.busy}
         value={m.selected&&marked.has(targetKey(m.selected))?targetKey(m.selected):''}
         onChange={e=>m.choose(visible.find(f=>targetKey(f)===e.target.value)??null,true)}>
@@ -319,7 +319,9 @@ function DraftForm({modal=false}:{modal?:boolean}){
       {m.warning && <p role="alert">{m.warning}</p>}
       </div>
       <div className="gis-actions">
-        {m.conflict ? <button type="button" onClick={m.refresh}>Tải lại dữ liệu</button> :
+        {draft.awaiting&&<button type="button" className="gis-primary" disabled={m.saving} onClick={m.verifyWrite}>
+          {m.saving?'Đang đối soát…':'Kiểm tra giao dịch'}</button>}
+        {m.conflict ? <button type="button" disabled={m.saving} onClick={m.refresh}>Tải lại dữ liệu</button> :
           <button type="submit" className={draft.action==='remove'?'gis-danger':'gis-primary'} disabled={m.saving}>
             {m.saving?'Đang lưu…':draft.action==='remove'?'Xác nhận xóa':'Lưu thay đổi'}</button>}
         <button type="button" disabled={m.saving} onClick={()=>{m.cancel(); error('');}}>Hủy</button>

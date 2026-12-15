@@ -42,6 +42,11 @@ Người dùng mở GIS từ Framework, làm việc trực tuyến trên dự á
 - TABLE-03.a Theo query-selection.ts, thay, thêm, trừ, giao và đảo trong phạm vi lớp. Giới hạn 5.000 ID, không ghi nhận tập chọn dở. Kiểm thử mẫu rỗng, thay đổi phạm vi giữa hai trang, lỗi quyền. Truy vấn vị trí phải ghim phiên bản lớp tham chiếu. Không dùng hình của truy vấn làm bản gốc để biên tập.
 - TABLE-04.a Dùng cùng kết quả ở dạng hàng và dạng phiếu, hiển thị đủ nhãn trường theo schema, tách biệt chuỗi rỗng, số 0, false và NULL. Không đoán liên kết hay mở URL từ dữ liệu tự do.
 
+- TABLE-05.a Theo ovg-storage editing/mod.rs, không chia giao dịch thường khi vượt 2.000 thao tác. Mỗi dòng có FID duy nhất và bộ thuộc tính đủ trường, không gửi hình khi chỉ sửa thuộc tính. Đối chiếu quyền lớp, khóa cá nhân và hai phiên bản. Trước khi ghi phải có xem trước, thông báo lỗi theo mã dòng. Nếu mất biên nhận, giữ nguyên mã và nội dung, cấm tự gửi lượt mới.
+- TABLE-06.a Phân biệt thay đổi lưu trên nguồn, cột ảo và giá trị tính thử. Khi đổi tập chọn hoặc phiên bản thì bỏ xem trước cũ. Không tạo cột vật lý nếu máy chủ chưa hỗ trợ đổi schema.
+- TABLE-07.a Theo table-columns.ts mốc 0c49d376, ràng buộc cột theo schema, không trùng, rộng 70–600 px. Chỉ dùng trường được phép, tránh công thức từ văn bản khi chép sang bảng tính, giữ số âm dạng số. Nhớ cấu hình tách theo tài khoản, dự án và lớp.
+- TABLE-08.a Phân biệt trang, tập chọn và toàn lớp. Không gọi thống kê trang là toàn nguồn. Thử đối tượng chồng ở ba lớp, giá trị NULL, tập rỗng, thu hồi quyền và đổi phiên bản giữa các trang.
+
 ## Quy tắc chấp nhận chung
 
 1. Mỗi ca có fixture tổng hợp, vai trò, thao tác mở, kết quả, điều kiện thất bại, số phiên bản, mã kiểm thử, ảnh trước và sau hoặc số đo, SHA đã chạy. So với bản cũ hoặc bản ghi tham chiếu và kết quả QGIS cùng đầu vào. Khi chưa có chuẩn, ghi thiếu bằng chứng. Tuyệt đối không đánh dấu đạt chỉ vì có một nút, endpoint, tài liệu hay test giả.
@@ -101,7 +106,7 @@ QGIS 3.44, chương 8, 9, 12. Nguồn lớn hơn ba trang có ID trùng tên, gi
 - **FR-029** TABLE-02 — Tìm bản ghi chỉ có ở trang cuối. Sắp xếp, tổng số, lọc ký tự có dấu và null phải đúng toàn nguồn.
 - **FR-030** TABLE-03 — Thử thêm, trừ, giao, đảo chọn theo hình, biểu thức và vị trí, kể cả trường hợp rỗng.
 - **FR-031** TABLE-04 — Đổi bảng sang biểu mẫu theo schema. Ngày, liên kết, enum, số 0, null và chuỗi trống phải phân biệt.
-- **FR-032** TABLE-05 — Sửa ô và sửa nhiều dòng. Một dòng sai phải trả lỗi đúng hàng, không ghi nửa lô. Thử xung đột hai người.
+- **FR-032** TABLE-05 — Sửa ô và sửa nhiều dòng. Một dòng sai phải trả lỗi đúng hàng, không ghi nửa lô. Thử xung đột hai người. Khi khôi phục thuộc tính của bảng, hình học EWKB phải giữ nguyên từng byte, kể cả sau khi làm lại. Đọc lại giao dịch theo lớp và phiên bản, chỉ ghi giá trị thuộc tính bằng giao dịch mới có tham chiếu. Từ chối khi thiếu trường, quyền, thay đổi hình hoặc phiên bản cũ.
 - **FR-033** TABLE-06 — Công thức xem trước, trường mới và trường ảo. So tập chọn với toàn lớp, kiểm tra phiên bản và hoàn tác.
 - **FR-034** TABLE-07 — Sao chép, dán và xuất tập chọn, nhớ độ rộng, cột ẩn và thứ tự theo người dùng. Không xuất trường bị cấm.
 - **FR-035** TABLE-08 — Nhận diện đối tượng chồng ở ba lớp. Đối chiếu số lượng và thống kê mẫu với toàn nguồn, ghi rõ phạm vi.
@@ -112,12 +117,12 @@ QGIS 3.44, chương 7, 8, 12. Hai người sửa hai đa giác chung cạnh và 
 
 - **FR-036** EDIT-01 — Kéo, lăn, zoom khung, vừa lớp, vừa tập chọn, lùi và tiến. Giữ Space khi vẽ rồi nhả phải giữ đỉnh và công cụ, bỏ qua ô nhập và IME.
 - **FR-037** EDIT-02 — Vẽ điểm, đường và vùng. Thêm, sửa, di chuyển, xóa đỉnh bằng chuột và nhập số rồi xem lại tọa độ đã lưu.
-- **FR-038** EDIT-03 — Bật sửa, tạo nháp, chuyển dự án, lưu hoặc hủy. Mất phản hồi lúc lưu phải đối soát trước khi gửi lại.
+- **FR-038** EDIT-03 — Bật sửa, tạo nháp, chuyển dự án, lưu hoặc hủy. Mất phản hồi lúc lưu phải đối soát trước khi gửi lại. Khóa bản nháp, tra mã thao tác và kiểm dự án, lớp nguồn, phiên bản, kiểu thao tác, mã đối tượng cùng nội dung. Không tìm được trong 200 giao dịch gần nhất không đủ để kết luận chưa ghi.
 - **FR-039** EDIT-04 — Bắt dính đỉnh, cạnh, giao điểm, trung điểm và nét đang vẽ. Thử lớp ẩn, sai số px và mét khi nghiêng bản đồ.
 - **FR-040** EDIT-05 — Phát hiện tự cắt, chồng, khe hở, đầu treo và biên chung. Xem trước sửa, cần duyệt và cho hoàn tác toàn bộ.
 - **FR-041** EDIT-06 — Chia, ghép, sửa vòng trong, đa phần và xóa tập chọn. Kiểm diện tích, ID, thuộc tính và rollback khi lỗi.
 - **FR-042** EDIT-07 — Khóa XY, tọa độ tương đối, góc, dài, song song, vuông góc và đường dựng. Kiểm đơn vị, Undo, Redo và thoát không mất công cụ.
-- **FR-043** EDIT-08 — Hai phiên sửa cùng phiên bản. Từ chối ghi đè, đối soát biên nhận và tách hoàn tác đỉnh khỏi hoàn tác dữ liệu.
+- **FR-043** EDIT-08 — Hai phiên sửa cùng phiên bản. Từ chối ghi đè, đối soát biên nhận và tách hoàn tác đỉnh khỏi hoàn tác dữ liệu. Kiểm EWKB cả khi đảo kết quả tính trường và sửa thuộc tính từ biểu mẫu.
 - **FR-044** EDIT-09 — So chiều dài, diện tích và phương vị với hình chuẩn QGIS cùng ellipsoid, đơn vị, CRS và chế độ phẳng hay trắc địa.
 
 ## US6 · Xử lý không gian và raster · P2
