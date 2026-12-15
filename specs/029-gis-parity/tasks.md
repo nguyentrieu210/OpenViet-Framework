@@ -161,6 +161,12 @@ Tệp, HTTP, hộp thư và thiết bị giả trong dev. Khóa duy nhất theo 
 
 - [ ] T106 [US1] FR-007 Kiểm tra góc xoay và nghiêng giữ sau F5, chủ động đặt lại góc trước ca đồng bộ bản đồ tại `e2e/spatial-tools.local.mjs`. | check: SHELL-07
 
+- [ ] T107 [US2] FR-011 Kiểm tra trang nguồn, lọc lớp, lấy quyền mới khi thả vào bản đồ, hủy khi nguồn hoặc dự án thay đổi tại `packages/workbench/src/gis/LayerDock.tsx`, `packages/workbench/src/gis/projectModel.ts`, `packages/workbench/src/gis/useProject.ts`, `packages/workbench/src/gis/Panels.tsx`, `packages/workbench/src/gis/api.ts`, `packages/workbench/src/gis/sourceCatalog.ts`, `packages/workbench/src/gis/desktop.css`, `packages/workbench/tests/gis-source-catalog.test.mjs`. | check: DOCK-03
+- [ ] T108 [US2] FR-012 Trình quản lý kết nối dự án, chọn lớp PostGIS và xem mẫu tọa độ theo CRS, nạp có hủy, truy vấn kết nối đã duyệt tại `packages/workbench/src/gis/Desktop.tsx`, `packages/workbench/src/gis/commands.ts`, `packages/workbench/src/gis/SourceManager.tsx`, `packages/workbench/src/gis/sourceManager.css`, `packages/workbench/src/gis/sourcePreview.ts`, `packages/workbench/src/gis/api.ts`, `packages/workbench/tests/gis-source-preview.test.mjs`. | check: DOCK-04
+- [ ] T109 [US2] FR-013 Kiểm tra tập chọn nhóm nhiều cấp và thứ tự khi kéo thả, đổi tên và mở lại tại `packages/workbench/src/gis/ProjectLayers.tsx`, `packages/workbench/src/gis/LayerActions.tsx`, `packages/workbench/src/gis/layerTree.ts`. | check: DOCK-05
+
+- [ ] T110 [US2] FR-012 Áp dụng CRS hiển thị vừa chọn sau khi nạp thành công, giữ hệ gốc của lớp tại `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/src/gis/MapReadout.tsx`, `packages/workbench/src/gis/Panels.tsx`, `packages/workbench/src/gis/projectModel.ts`. | check: DOCK-04
+
 ## Nghiệm thu
 - [ ] T086 FR-001 Tổng hợp `docs/qa/gis/acceptance.md`, chặn công bố tương đương khi thiếu ca, có kết quả chặn hoặc chưa so dữ liệu. | check: all cases
 

@@ -19,6 +19,7 @@ import type {BusinessWorkspace} from '../WorkspaceDock';
 import {DesktopContext} from './desktopContext';
 import {useGis} from './projectModel';
 import {definition,tabs} from './projectPanels';
+import {SourceManager} from './SourceManager';
 import {CreateDialog} from './ProjectTools';
 import {Toolbox} from './ProjectProcessing';
 import type {GisProject} from './api';
@@ -108,7 +109,7 @@ type Props={active:boolean;dock?:DockviewApi;projects:GisProject[];select:(id:st
 export function Desktop({active,dock,projects,select,sourceHref,reset,children}:Props){
   const {commands}=useWorkbench();
   const m=useGis(), {projectId,organizationId}=m.scope;
-  const [mode,show]=useState<'project'|'layer'|'tools'|'help'|'layouts'>();
+  const [mode,show]=useState<'project'|'layer'|'tools'|'help'|'layouts'|'sources'>();
   const library=m.reviewKey&&m.reviewKey+':layouts';
   const {focus,restore,toggle,chrome,change}=useGisLayout(dock,m.reviewKey);
   const full=focus==='canvas';
@@ -190,8 +191,9 @@ export function Desktop({active,dock,projects,select,sourceHref,reset,children}:
         {palettes:undefined,project:true,layers:true}:
         {palettes:[{ids:(chrome.bands??defaultBands).flat(),x:.16,y:.15,width:540}]})}
   ] satisfies Action[];
-  const items={'Dự án':file,'Biên tập':edit,'Xem':panels,'Lớp':[...layers,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,settings],
-          'Cơ sở dữ liệu':[browser,table,tools],'Xử lý':[tools],'Trợ giúp':[help]};
+  const sources:Action={id:'layer.sources',title:'Quản lý nguồn dữ liệu',glyph:'database',run:()=>show('sources'),off:blocked};
+  const items={'Dự án':file,'Biên tập':edit,'Xem':panels,'Lớp':[...layers,sources,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,settings],
+          'Cơ sở dữ liệu':[browser,sources,table,tools],'Xử lý':[tools],'Trợ giúp':[help]};
   useLayoutEffect(()=>{
     if(!active)return;
     const actions=[...new Map(Object.values(items).flat().map(a=>[a.id,a])).values()];
@@ -256,6 +258,7 @@ export function Desktop({active,dock,projects,select,sourceHref,reset,children}:
     {(mode==='project'||mode==='layer')&&createPortal(<CreateDialog mode={mode} client={m.gis}
       organizationId={organizationId} projectId={projectId||undefined} disabled={locked||m.doc.dirty}
       onCreated={id=>id===projectId?m.refresh():select(id)} close={close} onExpired={m.expire}/>,document.body)}
+    {mode==='sources'&&createPortal(<SourceManager close={close}/>,document.body)}
     {mode==='tools'&&createPortal(<Toolbox scope={m.scope} expire={m.expire} last={last} close={close}/>,document.body)}
     {mode==='layouts'&&dock&&library&&<LayoutLibrary storageKey={library} dock={dock}
       tools={projectId?onlineLayout.panels!:homeLayout.panels!} locked={locked||m.doc.dirty||m.loading}

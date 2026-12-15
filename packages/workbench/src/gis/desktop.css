@@ -343,3 +343,17 @@
 .ovg-presets [data-layout=analysis] i:nth-child(2),.ovg-presets [data-layout=map] i:nth-child(2){grid-row:span 2}
 .ovg-presets [data-layout=analysis]::after{content:'';grid-column:3;grid-row:2;background:var(--text-muted);opacity:.42;border-radius:2px}
 .ovg-presets [data-layout=map] i:last-child{display:none}
+
+.ovg-source-entry {display:flex;align-items:center;gap:3px}
+.ovg-browser .ovg-source-entry button {padding:2px 4px;min-height:24px;background:transparent;border:0}
+.ovg-browser .ovg-source-entry button:first-child {flex:1;justify-content:flex-start;min-width:0}
+.ovg-browser .ovg-source-entry button[draggable=true] {cursor:grab}
+.ovg-source-entry button span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ovg-source-entry svg {flex:none}
+.ovg-online .ovg-project-map {position:relative}
+.ovg-project-map>.ovg-drop-source,.ovg-project-map>.ovg-source-status {
+  position:absolute;z-index:12;padding:6px 12px;background:var(--surface-card);color:var(--text-primary);
+  border:1px solid var(--border-subtle);border-radius:4px;left:50%;transform:translateX(-50%);top:12px
+}
+.ovg-project-map>.ovg-drop-source {top:45%;pointer-events:none;border:2px dashed var(--wb-active);font-size:14px}
+.ovg-project-map>.ovg-source-status button {margin-left:8px;color:var(--wb-active)}

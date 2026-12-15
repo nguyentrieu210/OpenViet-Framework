@@ -5,6 +5,7 @@ import {SpatialTools} from '../SpatialTools';
 import {BasemapPicker} from './cartography';
 import { Suspense,useContext,useState,useMemo,useEffect } from 'react';
 import { IconDelete, IconEdit, IconLocation, IconPlus, IconSearch } from '@arco-design/web-react/icon';
+import {sourceMime} from './sourceCatalog';
 import {LayerTree} from './ProjectLayers';
 import {EditHistory} from './EditHistory';
 import {MapControls} from './MapControls';
@@ -69,7 +70,31 @@ export function MapPanel() {
         toggleTable={()=>m.open('table')}/>
       <span role="status" title="Phép phân tích trong Công cụ PostGIS áp dụng cho toàn lớp">{incomplete?'Chỉ chọn phần đã tải':''}</span>
     </div>;
-  return <div ref={m.desktop?m.mountCanvas:undefined} className="ovg-project-map" data-globe={globe}>
+  const [overSource,highlight]=useState(false);
+  useEffect(()=>{
+    const end=()=>highlight(false);
+    window.addEventListener('dragend',end);
+    return ()=>window.removeEventListener('dragend',end);
+  },[]);
+  const accepts=(e:React.DragEvent)=>!!m.transfer.current&&e.dataTransfer.types.includes(sourceMime)&&
+    !m.busy&&!m.loading&&!m.doc.pending&&!m.doc.working&&workspaceActive;
+  return <div ref={m.desktop?m.mountCanvas:undefined} className="ovg-project-map" data-globe={globe}
+    onDragOver={e=>{
+      if(!accepts(e))return;
+      e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect='copy';highlight(true);
+    }} onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))highlight(false)}}
+    onDrop={e=>{
+      highlight(false);
+      const item=m.transfer.current;
+      if(!item||!accepts(e)||item.nonce!==e.dataTransfer.getData(sourceMime))return;
+      e.preventDefault();e.stopPropagation();m.transfer.current=null;
+      void m.openSource(item.id);
+    }}>
+    {overSource&&<div className="ovg-drop-source">Thả để mở lớp trên bản đồ</div>}
+    {(m.sourceError||m.progress)&&<div className="ovg-source-status" role={m.sourceError?'alert':'status'}>
+      {m.sourceError||m.progress}
+      <button onClick={m.stopSource}>{m.progress?'Hủy tải':'Đóng'}</button>
+    </div>}
     {m.desktop&&Globe&&<div className="ovg-mode" role="group" aria-label="Chế độ bản đồ">
       <button type="button" aria-pressed={!globe} onClick={()=>switchView(false)}>2D</button>
       <button type="button" aria-pressed={globe} disabled={m.busy} onClick={()=>switchView(true)}><IconPublic/>Địa cầu</button>
@@ -92,7 +117,7 @@ export function MapPanel() {
       <Globe active={!!workspaceActive} layers={m.mapLayers} grid={grid} selected={m.selected}
         choose={target=>pick(target?[target]:[],'replace')} center={m.doc.live.current?.center??[107,16]} focusKey={m.zoom}/>
     </Suspense>}
-    <GisMap resumeKey={m.desktop&&m.reviewKey&&m.scope.projectId&&m.doc.base&&!m.loading&&!m.failure&&
+    <GisMap crsRequest={m.crsRequest} resumeKey={m.desktop&&m.reviewKey&&m.scope.projectId&&m.doc.base&&!m.loading&&!m.failure&&
       (!m.layers.length||m.layers.some(r=>r.meta.readable))?m.reviewKey+':resume-v1':undefined}
       renderScope={scope} progress={progress} preference={m.reviewKey?m.reviewKey+":crs":undefined} snapPolicy={m.snapping} onSnapping={value=>m.setSnapping(prev=>({...prev,enabled:value}))}
       configureSnap={()=>m.open('snapping')} frame={m.savedGeometry} navigation={globe?null:m.navigation} digitizingHost={m.digitizing} grid={{visible:grid,change:showGrid}} imagery={imagery}

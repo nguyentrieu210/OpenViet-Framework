@@ -1,10 +1,11 @@
+import {collectSources,sourceMime} from './sourceCatalog';
 import {indicators} from './LayerRowTools';
 import {DesktopContext} from './desktopContext';
 import {BasemapPicker} from './cartography';
 import {SpatialTools} from '../SpatialTools';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {IconSearch,IconBranch,IconStorage,IconFolder,IconDown,IconRight,IconLocation,IconRefresh,IconPlus,IconFolderAdd,IconEye,IconEyeInvisible,IconExpand,IconShrink} from '@arco-design/web-react/icon';
+import {IconInfoCircle,IconSearch,IconBranch,IconStorage,IconFolder,IconDown,IconRight,IconLocation,IconRefresh,IconPlus,IconFolderAdd,IconEye,IconEyeInvisible,IconExpand,IconShrink} from '@arco-design/web-react/icon';
 import {GisError,type GisClient} from './api';
 import {useGis} from './projectModel';
 import {describe,type LayerState} from './useProject';
@@ -80,29 +81,39 @@ function SourceBrowser({back}:{back:()=>void}){
   const [busy,wait]=useState(false);
   const [error,warn]=useState('');
   const task=useRef<AbortController|null>(null);
-  const seen=useRef(new Set<string>());
+  const collect=useRef(collectSources());
   const query=normalizeSearchText(filter);
   async function load(after:string|null){
     task.current?.abort();
     const controller=new AbortController();
     task.current=controller;wait(true);warn('');
-    if(!after){seen.current.clear();setRows([]);cursor(null);}
+    if(!after){collect.current=collectSources();setRows([]);cursor(null);}
     try{
       const page=await m.gis.projectSources(m.scope,after,controller.signal);
       if(controller.signal.aborted)return;
-      if(page.next&&seen.current.has(page.next))throw new GisError(502,'Không thể đọc tiếp danh mục nguồn.');
-      if(page.next)seen.current.add(page.next);
-      setRows(prior=>after?[...prior,...page.sources]:page.sources);
+      const ready=collect.current(page);
+      setRows(prior=>after?[...prior,...ready]:ready);
       cursor(page.next);
     }catch(e){
       if(controller.signal.aborted)return;
       if(e instanceof GisError&&e.status===401){m.expire();return;}
       if(e instanceof GisError&&e.status===403){setRows([]);cursor(null);}
-      warn(describe(e));
+      warn(e instanceof Error?e.message:describe(e));
     }finally{if(!controller.signal.aborted)wait(false);}
   }
   useEffect(()=>{void load(null);return ()=>task.current?.abort();},[m.scope.organizationId,m.scope.projectId,m.revision]);
-  const matching=rows.filter(s=>normalizeSearchText(s.name).includes(query));
+  const readable=m.layers.filter(row=>row.meta.readable);
+  const bySource=new Map<string,LayerState[]>();
+  for(const row of readable){
+    const id=row.meta.sourceId;
+    if(!bySource.has(id))bySource.set(id,[]);
+    bySource.get(id)!.push(row);
+  }
+  const layersFor=(id:string)=>bySource.get(id)??[];
+  const matching=rows.filter(s=>!query||normalizeSearchText([s.name,s.geometry,'EPSG:'+s.crs,
+    ...s.fields.map(f=>f.name),...layersFor(s.id).flatMap(r=>[r.meta.name,m.prefs.get(r.meta.id)?.alias])].join(' ')).includes(query));
+  const locked=m.busy||m.loading||m.doc.working||!!m.doc.pending;
+  useEffect(()=>()=>{m.transfer.current=null},[m.transfer]);
   return <div className="ovg-catalog">
     <div className="ovg-browser-head">
       <input type="search" aria-label="Tìm nguồn" placeholder="Lọc nguồn PostGIS…" value={filter}
@@ -112,12 +123,31 @@ function SourceBrowser({back}:{back:()=>void}){
     {busy&&<p role="status">Đang đọc danh mục…</p>}
     {error&&<p role="alert">{error}</p>}
     {!busy&&!error&&!matching.length&&<p>{query?'Không tìm thấy nguồn phù hợp.':'Dự án chưa có nguồn dữ liệu.'}</p>}
-    {matching.map(s=><details key={s.id}>
+    {matching.map(s=><details key={s.id} open={query?true:undefined}>
       <summary aria-label={s.name}>{s.name}</summary>
       <small>{[s.geometry,s.crs?'EPSG:'+s.crs:'',s.count!==null?s.count+' đối tượng':''].filter(Boolean).join(' · ')}</small>
       {s.state!=='ready'&&<p>Nguồn chưa sẵn sàng.</p>}
-      {m.layers.filter(r=>r.meta.sourceId===s.id&&r.meta.readable).map(r=><button type="button" key={r.meta.id}
-        disabled={m.busy||m.doc.working||!!m.doc.pending} onClick={()=>{m.activate(r.meta.id);back();}}><Swatch row={r}/>Mở lớp {r.meta.name}</button>)}
+      {layersFor(s.id).map(r=>{
+        const id=r.meta.id;
+        const disabled=locked||s.state!=='ready'||!r.meta.processable||r.pending;
+        return <div className="ovg-source-entry" key={id}>
+          <button type="button" disabled={disabled} draggable={!disabled}
+            title="Kéo lên bản đồ hoặc nhấp để mở lớp"
+            onDragStart={e=>{
+              if(disabled){e.preventDefault();return}
+              const nonce=crypto.randomUUID();
+              m.transfer.current={id,nonce};
+              e.dataTransfer.effectAllowed='copy';
+              e.dataTransfer.setData(sourceMime,nonce);
+            }}
+            onDragEnd={()=>{m.transfer.current=null}}
+            onClick={async()=>{if(await m.openSource(id))back()}}>
+            <Swatch row={r}/><span>Mở lớp {r.meta.name}</span>
+          </button>
+          <button type="button" title="Xem thông tin lớp" aria-label={'Thông tin nguồn '+r.meta.name}
+            disabled={locked} onClick={()=>m.showProperties(id)}><IconInfoCircle/></button>
+        </div>;
+      })}
       {s.fields.map(f=><div key={f.id} className="ovg-src-field">{f.name}<small>{f.type}</small></div>)}
     </details>)}
     {next&&<button disabled={busy} onClick={()=>void load(next)}>Tải thêm nguồn</button>}

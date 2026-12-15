@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {sameSource} from './sourceCatalog';
 import {preferences,personalLayer,type LayerPreference} from './layerPreferences';
 import {matchesRule,rulesFor,labelField,labelStyle,type LabelStyle} from './mapLabels';
 import {snapOptions} from './snapOptions';
@@ -98,7 +99,52 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   const [savedGeometry,frame]=useState<{geometry:GisGeometry}|undefined>();
   const [conflict, stale] = useState(false);
   const request = useRef<AbortController|null>(null);
-  const busy = Boolean(saving || draft || drawing);
+  const [crsRequest,setDisplayCrs]=useState<{code:number}>();
+  const transfer=useRef<{id:string;nonce:string}|null>(null);
+  const opening=useRef<AbortController|null>(null);
+  const [progress,showProgress]=useState('');
+  const [sourceError,failSource]=useState('');
+  const blocked=!!(saving||draft||drawing||data.doc.pending||data.doc.working||data.loading||data.failure);
+  const busy = Boolean(saving || draft || drawing || progress);
+  const stopSource=()=>{
+    opening.current?.abort();opening.current=null;
+    showProgress('');failSource('');
+  };
+  useEffect(()=>{
+    transfer.current=null;
+    return ()=>{opening.current?.abort();opening.current=null};
+  },[data.revision]);
+  useEffect(()=>{if(blocked&&opening.current)stopSource()},[blocked]);
+  async function openSource(id:string,signal?:AbortSignal){
+    const row=data.layers.find(r=>r.meta.id===id);
+    if(!row?.meta.readable||!row.meta.processable||row.pending||blocked||signal?.aborted||opening.current)return false;
+    const ctrl=new AbortController();
+    opening.current=ctrl;
+    signal?.addEventListener('abort',stopSource,{once:true});
+    failSource('');showProgress('Đang kiểm tra quyền…');
+    try{
+      const meta=await gis.resolveSource(scope,id,ctrl.signal);
+      if(ctrl.signal.aborted)return false;
+      if(!sameSource(row.meta,meta))throw new GisError(409,'Nguồn đã thay đổi. Làm mới dữ liệu trước khi mở.');
+      showProgress('Đang tải '+meta.name+'…');
+      const page=await gis.features(scope,meta,undefined,ctrl.signal);
+      if(ctrl.signal.aborted||!data.attachSource(meta,page))return false;
+      setPicks([]);select(null);search('');switchView(false);open('map');
+      if(page.features.length)fitLayer(n=>n+1);
+      return true;
+    }catch(error){
+      if(!ctrl.signal.aborted){
+        if(error instanceof GisError&&error.code==='LAYER_READ_REVOKED'){
+          setPicks([]);select(null);search('');data.refresh();failSource(describe(error));
+        }else if(error instanceof GisError&&[401,403].includes(error.status))expire();
+        else failSource(describe(error));
+      }
+      return false;
+    }finally{
+      signal?.removeEventListener('abort',stopSource);
+      if(opening.current===ctrl){opening.current=null;showProgress('')}
+    }
+  }
   const feature = layer?.meta.id === selected?.layerId
     ? layer?.features.find(f=>f.id===selected?.featureId) : undefined;
   const rows = useMemo(() => {
@@ -119,7 +165,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
 
   useEffect(()=>()=>request.current?.abort(),[]);
   useEffect(()=>{
-    if (!busy) return;
+    if (!busy||opening.current) return;
     const leave = (event:BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
     window.addEventListener('beforeunload',leave);
     return ()=>window.removeEventListener('beforeunload',leave);
@@ -155,6 +201,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     draw(null); edit(null); warn(''); stale(false); report(''); data.refresh();
   }
   function cancel() {
+    stopSource();
     if (saving) return;
     draw(null); edit(null); warn(''); stale(false);
   }
@@ -207,7 +254,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   useEffect(()=>{
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
-  return { ...data,layers,layer,prefs,changePref,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
     locate(coordinates:[number,number]){
       if(busy)return;

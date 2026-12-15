@@ -1,0 +1,40 @@
+import test from 'node:test';
+import {expect} from '@playwright/test';
+import {session} from './session.mjs';
+
+test('DOCK-05 · three-level groups, partial parent, multi-drag and project reload',async t=>{
+  const {page,button,service}=await session(t);
+  const third=structuredClone(service.layers[0]);
+  third.wire.id=third.wire.id.replace(/4$/,'7');
+  third.wire.source.id=third.wire.source_id=third.wire.source.id.replace(/4$/,'7');
+  third.wire.name=third.wire.source.name='Đích';
+  service.layers.push(third);
+  await page.reload();
+  const name=title=>page.locator('[data-tree-layer][title="'+title+'"]');
+  const a=name('Điểm khảo sát'),b=name('Ranh giới'),c=name('Đích');
+  const apply=async text=>{
+    const dlg=page.getByRole('dialog');
+    await dlg.getByLabel('Đường dẫn nhóm').fill(text);
+    await dlg.getByRole('button',{name:'Áp dụng'}).click();
+  };
+  await expect(c).toBeEnabled();
+  await a.click();await b.click({modifiers:['Control']});
+  await button('Gộp 2 lớp đã chọn').click();
+  await apply('Rừng / Năm 1 / Đợt A');
+  await page.getByLabel('Hiển thị Ranh giới',{exact:true}).uncheck();
+  const check=name=>page.getByLabel('Hiển thị nhóm '+name,{exact:true});
+  for(const path of ['Rừng','Rừng/Năm 1','Rừng/Năm 1/Đợt A'])await expect(check(path)).toHaveJSProperty('indeterminate',true);
+  await page.locator('[data-tree-group="Rừng"]').press('F2');
+  await apply('Rừng mới');
+  await expect(check('Rừng mới/Năm 1/Đợt A')).toHaveJSProperty('indeterminate',true);
+  await a.click();await b.click({modifiers:['Control']});
+  await a.dragTo(c);
+  const names=page.locator('[data-tree-layer] strong');
+  await expect(names).toHaveText(['Đích','Điểm khảo sát','Ranh giới']);
+  await button('Lưu bản đồ').click();
+  await expect(page.locator('.gis-status')).toContainText('Đã lưu bản đồ');
+  await page.reload();
+  await expect(names).toHaveText(['Đích','Điểm khảo sát','Ranh giới']);
+  await expect(check('Rừng mới')).toHaveJSProperty('indeterminate',true);
+  await expect(page.locator('.ovg-count')).toHaveText(['2','2','1']);
+});

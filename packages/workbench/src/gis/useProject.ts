@@ -2,7 +2,7 @@ import {patchStyle,type StylePatch} from './mapLabels';
 import {moveLayers} from './layerTree';
 import { useEffect, useRef, useState } from 'react';
 import {applyReferences,useMapDocument} from './useMapDocument';
-import { type ProjectReference, GisClient, GisError, type GisFeature, type GisLayer, type GisScope } from './api';
+import { type ProjectReference, GisClient, GisError, type GisFeaturePage, type GisFeature, type GisLayer, type GisScope } from './api';
 
 const defaultClient = new GisClient();
 export { defaultClient as gis };
@@ -139,6 +139,16 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
   }
   return {
     layer, layers, setActive, show, loading, failure, refresh, revision, doc,
+    attachSource:(meta:GisLayer,page:GisFeaturePage)=>{
+      const row=layers.find(r=>r.meta.id===meta.id);
+      if(!row||row.pending||doc.pending||doc.working)return false;
+      if(!row.visible)doc.changed();
+      const keep=!row.error&&row.features.length>page.features.length;
+      patch(meta.id,{meta,visible:true,ref:include(row),pending:false,error:undefined,
+        features:keep?row.features:page.features,next:keep?row.next:page.next});
+      setActive(meta.id);
+      return true;
+    },
     applyLayer:(next:LayerState)=>{
       if(doc.pending||doc.working)return;
       const row=layers.find(r=>r.meta.id===next.meta.id);

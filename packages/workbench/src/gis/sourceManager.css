@@ -1,0 +1,27 @@
+.gis-panel.ovg-source-manager {width:min(920px,94vw);height:min(610px,90vh)}
+.ovg-source-main {display:grid;grid-template-columns:264px minmax(0,1fr);min-height:0}
+.ovg-source-main aside {display:flex;flex-direction:column;padding:10px;gap:8px;min-height:0;background:var(--surface-raised);border-right:1px solid var(--border-subtle)}
+.ovg-source-tabs {display:flex;gap:4px}
+.ovg-source-tabs button {flex:1 1 auto;gap:6px}
+.ovg-source-main :is(input,select) {box-sizing:border-box;border-radius:5px;min-height:30px;border:1px solid var(--border-control);padding:4px 7px;font:inherit;background:var(--surface-card);color:inherit}
+.ovg-source-main :is(input,select):focus-visible {outline:1px solid var(--brand-accent)}
+.ovg-source-list {overflow:auto}
+.ovg-source-list button {width:100%;display:flex;flex-direction:column;align-items:stretch;text-align:left;gap:4px;padding:8px}
+.ovg-source-main aside button {border:0;background:transparent}
+.ovg-source-main aside button:hover {background:var(--surface-selected)}
+.ovg-source-main aside button[aria-pressed=true] {box-shadow:inset 3px 0 var(--brand-accent);background:var(--surface-selected);color:var(--text-primary)}
+.ovg-source-main strong,.ovg-source-list small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ovg-source-main section {display:flex;flex-direction:column;gap:10px;padding:14px 16px;overflow:auto}
+.ovg-source-main section label,.ovg-source-title {display:flex;align-items:center;gap:10px}
+.ovg-source-title strong {flex:1;font-size:15px}
+.ovg-source-main section select {flex:1;min-width:0}
+.ovg-source-main :is(small,p) {color:var(--text-secondary);overflow-wrap:anywhere}
+.ovg-sample {display:flex;flex-direction:column;gap:6px;flex:1;min-height:0}
+.ovg-sample img {max-height:320px;object-fit:contain}
+.ovg-source-map {flex:1 0 184px;min-height:184px}
+.ovg-source-map .ovg-map {height:100%}
+.ovg-source-table {min-height:0;max-height:142px;overflow:auto}
+.ovg-source-table table {width:100%;font-size:12px}
+.ovg-source-table th {position:sticky;top:0;background:var(--surface-raised)}
+.ovg-source-table :is(th,td) {padding:4px 8px;text-align:left;max-width:210px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ovg-source-table td:last-child {font-variant-numeric:tabular-nums}

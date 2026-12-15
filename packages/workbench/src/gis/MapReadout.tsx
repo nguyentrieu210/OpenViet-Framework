@@ -37,8 +37,8 @@ type Display={
   denominator:number;magnitude:number;changeMagnifier:(percent:number)=>void;
   locked:boolean;toggleLock:()=>void;paused:boolean;toggleRender:()=>void;canPause:boolean;progress:string;
 };
-export function MapReadout({display,preference,view,size,pointer,bearing,pitch=0,rotate,snapping,setSnapping,change}:{
-  display?:Display;preference?:string;view:MapView;size:MapSize;pointer:XY;bearing:number;pitch?:number;rotate:(v:number)=>void;
+export function MapReadout({crsRequest,display,preference,view,size,pointer,bearing,pitch=0,rotate,snapping,setSnapping,change}:{
+  crsRequest?:{code:number};display?:Display;preference?:string;view:MapView;size:MapSize;pointer:XY;bearing:number;pitch?:number;rotate:(v:number)=>void;
   snapping:boolean;setSnapping:(v:boolean)=>void;change:(v:MapView)=>void;
 }){
   const position=useRef<HTMLInputElement>(null);
@@ -71,6 +71,11 @@ export function MapReadout({display,preference,view,size,pointer,bearing,pitch=0
     save(next);setPicking(false);
     if(preference)try{localStorage.setItem(preference,JSON.stringify(next))}catch{/* unavailable */}
   }
+  useEffect(()=>{
+    if(!crsRequest)return;
+    const next=catalog.find(c=>c.code===crsRequest.code);
+    if(next)select(next);
+  },[crsRequest]);
   useEffect(()=>{
     if(crs.code===4326)return;
     let active=true;

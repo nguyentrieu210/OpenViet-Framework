@@ -1,6 +1,8 @@
 // OpenVietGIS api-rust v1. Cookies remain on the GIS origin. Layer pins describe
 // the source snapshot, not a single feature or the order of a map's layers.
 export type GisScope = { organizationId: string; projectId: string };
+export type ProviderSource=GisScope&{id:string;name:string;layer:string;protocol:string;codes:number[];generation:number};
+export type ProviderSample={crs:number;attribution:string;license:string;image?:string;features:GisFeature[]};
 export type GisOrganization = { id: string; name: string };
 export type GisProject = { id: string; name: string };
 export type GisField = { id: string; name: string; type: string; nullable: boolean };
@@ -460,6 +462,49 @@ export class GisClient {
   async layers(scope: GisScope, signal?: AbortSignal): Promise<GisLayer[]> {
     return (await this.catalog(scope,signal)).layers;
   }
+  async connections(scope:GisScope,signal:AbortSignal):Promise<ProviderSource[]>{
+    const data=object(await this.request(projectPath(scope)+'/external-sources',signal));
+    const connections=items(data.items);
+    const ids=new Set<string>();
+    return connections.flatMap(row=>{
+      scoped(row,scope);
+      if(row.lifecycle!=='active'||row.read_only!==true)return [];
+      const id=uuid(row.id);
+      check(!ids.has(id)&&Array.isArray(row.crs_codes)&&row.crs_codes.every(c=>Number.isInteger(c)&&c>0));
+      ids.add(id);
+      return [{...scope,id,name:text(row.name),layer:text(row.layer_identifier),protocol:text(row.protocol),
+        codes:row.crs_codes as number[],generation:revision(row.cache_generation)}];
+    });
+  }
+  async previewConnection(scope:GisScope,source:ProviderSource,signal:AbortSignal):Promise<ProviderSample>{
+    check(scope.organizationId===source.organizationId&&scope.projectId===source.projectId);
+    const entry=object(await this.request(projectPath(scope)+'/external-sources/'+uuid(source.id)+'/preview',signal,{}));
+    check(entry.connection_id===source.id&&entry.cache_generation===source.generation&&entry.scope==='operator_approved_sample'&&
+      entry.availability==='available'&&entry.layer_identifier===source.layer&&typeof entry.crs==='number'&&source.codes.includes(entry.crs));
+    const base={crs:entry.crs,attribution:text(entry.attribution),license:text(entry.license_text)};
+    if(typeof entry.image_png_base64==='string'){
+      const png=entry.image_png_base64;
+      check(png.length<12_000_000&&png.startsWith('iVBORw0KGgo')&&/^[A-Za-z0-9+/]+={0,2}$/.test(png));
+      return {...base,features:[],image:'data:image/png;base64,'+png};
+    }
+    const fc=object(entry.feature_collection);
+    check(entry.crs===4326&&fc.type==='FeatureCollection');
+    const features=items(fc.features).map((f,index):GisFeature=>{
+      check(f.type==='Feature');
+      const shape=f.geometry==null?null:object(f.geometry);
+      if(shape)check(Array.isArray(shape.coordinates));
+      return {type:'Feature',id:String(index+1),properties:object(f.properties??{}),
+        geometry:shape?{type:text(shape.type),coordinates:shape.coordinates}:null};
+    });
+    return {...base,features};
+  }
+  async resolveSource(scope:GisScope,id:string,signal:AbortSignal){
+    // A probe must not overwrite the session's loaded access snapshot.
+    const result=await new GisClient(this.send).layers(scope,signal);
+    const current=result.find(r=>r.id===id);
+    if(!current?.readable)throw new GisError(403,'Không còn quyền đọc lớp đã chọn.','LAYER_READ_REVOKED');
+    return current;
+  }
   async projectSources(scope:GisScope,after:string|null,signal?:AbortSignal){
     const path=projectPath(scope)+'/spatial/sources?limit=100'+(after?'&after_id='+uuid(after):'');
     const page=object(await this.request(path,signal));
@@ -467,7 +512,7 @@ export class GisClient {
     const sources=items(page.items).map(row=>{
       scoped(row,scope);
       const schema=object(row.schema);
-      return {id:uuid(row.id),name:text(row.name),kind:text(row.kind),state:text(row.validation_state),
+      return {active:row.lifecycle==='active',id:uuid(row.id),name:text(row.name),kind:text(row.kind),state:text(row.validation_state),
         geometry:typeof schema.geometry_family==='string'?schema.geometry_family:'',
         count:typeof row.feature_count==='number'?row.feature_count:null,
         crs:row.stored_crs==null?null:String(object(row.stored_crs).code??''),
