@@ -116,6 +116,8 @@ function Workspace({active,dark,bind,catalog,client,user,expire,select}:Props&{
       return run(m,tool);
     });
   },[active,project,dock,bind,run,m]);
+  const sourceVersion=document.querySelector<HTMLMetaElement>('meta[name="openviet-gis-source"]')?.content;
+  const sourceHref='/gis/source.tar.gz?v='+encodeURIComponent(sourceVersion||new URL(import.meta.url).pathname.split('/').pop()||'dev');
   const busy=m.busy||m.doc.working||!!m.doc.pending;
   return <ProjectContext.Provider value={m}>
     <div role="toolbar" aria-label="Dự án GIS" className="ovg-online-tools">
@@ -132,7 +134,7 @@ function Workspace({active,dark,bind,catalog,client,user,expire,select}:Props&{
         {m.busy&&<button className="gis-cancel" disabled={m.saving} onClick={m.cancel}>Hủy thao tác</button>}
       </>}
       <span className="gis-status" aria-live="polite">{m.saving?'Đang lưu…':m.loading?'Đang tải…':m.notice || (m.busy?'Đang chỉnh sửa':'')}</span>
-      <a href="/gis/source.tar.gz" title="Mã nguồn dịch vụ GIS · AGPL" download>PostGIS</a>
+      <a href={sourceHref} title="Mã nguồn dịch vụ GIS · AGPL" download>PostGIS</a>
     </div>
     {!project?<div className="gis-empty" role="status">Chọn “Dự án mới” để bắt đầu bản đồ đầu tiên.</div>:
       m.failure?<div className="gis-empty" role="alert">{m.failure} <button onClick={m.refresh}>Thử lại</button></div>:

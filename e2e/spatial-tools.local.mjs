@@ -484,6 +484,7 @@ try{
   await expect(online.getByRole('button',{name:'Dự án mới',exact:true})).toBeVisible();
   assert.equal(online.frames().length,1);
   const onlineButton=name=>online.getByRole('button',{name,exact:true});
+  await expect(online.locator('a[download][title*="AGPL"]')).toHaveAttribute('href',/^\/gis\/source\.tar\.gz\?v=.+/);
   const survey=online.locator('.gis-layer button[title="Điểm khảo sát"]');
   const boundary=online.locator('.gis-layer button[title="Ranh giới"]');
   await survey.dragTo(boundary);
