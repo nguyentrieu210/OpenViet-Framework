@@ -1,3 +1,4 @@
+import {AttributeTable} from './AttributeTable';
 import {useWindowLayers} from './useWindowLayers';
 import {createPortal} from 'react-dom';
 import {geometryText} from './LiveMeasurements';
@@ -197,8 +198,10 @@ function Features(){
 export function TablePanel() {
   const m=useGis(), row=m.layer;
   const [sort,order]=useState({id:'',asc:true});
+  const [whole,showWhole]=useState(false);
   if (!row?.visible) return <p className="gis-empty">Chọn một lớp đang hiển thị.</p>;
   const selection=new Set(m.selection.filter(p=>p.layerId===row.meta.id).map(p=>p.featureId));
+  if(whole)return <AttributeTable key={JSON.stringify([m.scope,m.revision,row.meta.id,row.meta.contentRevision,row.meta.schemaRevision])} back={()=>showWhole(false)}/>;
   const selected=m.rows.filter(f=>selection.has(f.id));
   const selectionComplete=!!m.rows.length&&selected.length===m.rows.length;
   const mark=(items:GisFeature[],on:boolean)=>m.pick(items.map(f=>({layerId:row.meta.id,featureId:f.id})),on?'add':'remove',true);
@@ -207,6 +210,7 @@ export function TablePanel() {
   const data=[...m.rows].sort((a,b)=>display(value(a)).localeCompare(display(value(b)),'vi',{numeric:true})*(sort.asc ? 1:-1));
   return <div className="gis-panel ovg-table">
     <div className="gis-section"><strong>{row.meta.name}</strong><span>{data.length} đối tượng đã tải{selection.size>0?' · Đã chọn '+selection.size:''}</span>
+      <button disabled={m.busy||!row.meta.readable} onClick={()=>{m.search('');showWhole(true)}}>Truy vấn toàn lớp</button>
       <FieldCalculator key={row.meta.id} selected={[...selection]}/></div>
     <Search/>
     <table><thead><tr><th className="ovg-tick">

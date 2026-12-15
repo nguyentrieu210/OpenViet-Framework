@@ -37,6 +37,11 @@ Người dùng mở GIS từ Framework, làm việc trực tuyến trên dự á
 - COLLAB-07.a Enter mở đúng lệnh đầu tiên sau khi thu hẹp kết quả. Bỏ qua phím khi bộ gõ IME đang ghép chữ. Kiểm EDITHISTORY và thoát bằng Esc.
 - COLLAB-08.b Kiểm riêng thời gian khung khi kéo màn hình lớn với ảnh giả lập và dự phòng SVG. Khi nghỉ phải trả lại độ phân giải gốc, không làm thay đổi tọa độ.
 
+- TABLE-01.a Ghim tổ chức, dự án, lớp, nguồn và hai phiên bản khi đổi trang. Đổi lớp hoặc thu hồi quyền hủy đọc dở. Bỏ chọn lớp hiện tại phải giữ tập chọn của lớp khác.
+- TABLE-02.a Đối chiếu AttributeServerQuery, table-query và query-filters của 0c49d376 với queries/mod.rs. Truy vấn thuộc tính không tải hình, phân trang 100 hàng, yêu cầu dấu nhận diện truy vấn từ trang thứ hai, đối chiếu tổng số, ID, schema, hướng sắp xếp và null. Phân biệt rõ tìm nhanh trong phần đã tải và truy vấn toàn lớp.
+- TABLE-03.a Theo query-selection.ts, thay, thêm, trừ, giao và đảo trong phạm vi lớp. Giới hạn 5.000 ID, không ghi nhận tập chọn dở. Kiểm thử mẫu rỗng, thay đổi phạm vi giữa hai trang, lỗi quyền. Truy vấn vị trí phải ghim phiên bản lớp tham chiếu. Không dùng hình của truy vấn làm bản gốc để biên tập.
+- TABLE-04.a Dùng cùng kết quả ở dạng hàng và dạng phiếu, hiển thị đủ nhãn trường theo schema, tách biệt chuỗi rỗng, số 0, false và NULL. Không đoán liên kết hay mở URL từ dữ liệu tự do.
+
 ## Quy tắc chấp nhận chung
 
 1. Mỗi ca có fixture tổng hợp, vai trò, thao tác mở, kết quả, điều kiện thất bại, số phiên bản, mã kiểm thử, ảnh trước và sau hoặc số đo, SHA đã chạy. So với bản cũ hoặc bản ghi tham chiếu và kết quả QGIS cùng đầu vào. Khi chưa có chuẩn, ghi thiếu bằng chứng. Tuyệt đối không đánh dấu đạt chỉ vì có một nút, endpoint, tài liệu hay test giả.

@@ -17,6 +17,12 @@ export type GisLayer = GisScope & {
   canGeometry: boolean; canAttributes: boolean; geometryType: string; nativeCrs: number;
   fields: GisField[]; featureCount: number | null;
 };
+export type AttributeOptions={
+  sort?:string;descending?:boolean;offset?:number;fingerprint?:string;
+  filter?:{field:string;op:string;value:boolean|string|number};
+  spatial?:{predicate:string;reference_layer_id?:string;crs_code?:number;geometry?:GisGeometry};
+  reference?:GisLayer;
+};
 export type GisGeometry = { type: string; coordinates: unknown };
 export type GisFeature = {
   type: 'Feature'; id: string; geometry: GisGeometry | null;
@@ -567,6 +573,51 @@ export class GisClient {
       cursors.add(after);
     } while (after);
     return {layers,edit};
+  }
+  async attributePage(scope:GisScope,layer:GisLayer,options:AttributeOptions,signal:AbortSignal){
+    const {base}=readQuery(scope,layer);
+    const {filter,spatial,sort,descending,offset=0,fingerprint,reference}=options;
+    const limit=100;
+    check(Number.isSafeInteger(offset)&&offset>=0&&offset<=50000&&offset%limit===0);
+    check(!offset||fingerprint);
+    if(sort)check(layer.fields.some(f=>f.id===sort));
+    if(filter)check(layer.fields.some(f=>f.id===filter.field));
+    if(reference){
+      requireScope(scope,reference);
+      check(reference.readable&&reference.id===spatial?.reference_layer_id);
+    }else check(!spatial?.reference_layer_id);
+    const page=object(await this.request(base+'/query',signal,{
+      attribute_only:!spatial,attribute_filter:filter,spatial_filter:spatial,
+      expected_content_revision:pin(layer.contentRevision),expected_schema_revision:pin(layer.schemaRevision),
+      expected_query_fingerprint:fingerprint?pin(fingerprint):undefined,limit,offset,
+      sort_field:sort||undefined,sort_direction:descending?'desc':'asc',
+    }));
+    const matches=(p:Row,l:GisLayer)=>p.layer_id===l.id&&p.source_id===l.sourceId&&
+      p.schema_revision===l.schemaRevision&&p.content_revision===l.contentRevision&&p.stored_crs===l.nativeCrs;
+    const hash=pin(page.query_fingerprint);
+    check(matches(page,layer)&&(!fingerprint||hash===fingerprint));
+    check(reference?matches(object(page.reference_pin),reference):page.reference_pin==null);
+    check(spatial?page.attribute_only!==true:page.attribute_only===true);
+    const total=page.total_count;
+    check(typeof total==='number'&&Number.isSafeInteger(total)&&total>=offset&&total<=50000);
+    const rows=items(page.items),keys=page.selection_feature_ids;
+    check(page.limit===limit&&page.offset===offset&&rows.length===Math.min(limit,total-offset)
+      &&page.has_more===(offset+rows.length<total));
+    check(Array.isArray(keys)&&keys.length===rows.length&&new Set(keys).size===keys.length);
+    const result=rows.map((row,i)=>{
+      const id=featureId(row.feature_id),properties=object(row.attributes);
+      check(id===keys[i]&&Object.keys(properties).length===layer.fields.length);
+      for(const field of layer.fields){
+        const value=properties[field.id];
+        check(Object.hasOwn(properties,field.id)&&(value===null?field.nullable:
+          typeof value==='string'||typeof value==='boolean'||typeof value==='number'&&Number.isFinite(value)));
+      }
+      if(spatial)check(object(row.geometry).type===layer.geometryType);
+      else check(row.geometry===null);
+      // Query rows cannot be used as map geometry or sent as edits.
+      return {id,properties};
+    });
+    return {rows:result,total,offset,fingerprint:hash,more:page.has_more===true};
   }
   async displayExtent(scope:GisScope,layer:GisLayer,signal:AbortSignal){
     const {base,pins}=readQuery(scope,layer);

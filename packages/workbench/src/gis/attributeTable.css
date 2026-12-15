@@ -1,0 +1,17 @@
+.ovg-online .ovg-query :is(form,.ovg-query-actions) {
+  display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:4px 0;
+  border-bottom:1px solid var(--border-subtle);
+}
+.ovg-online .ovg-query :is(button,select,input:not([type=checkbox])) {
+  font:inherit;color:inherit;border:1px solid var(--border-subtle);
+  min-height:24px;border-radius:3px;padding:2px 6px;background:var(--surface-card);width:auto;max-width:220px;
+}
+.ovg-online .ovg-query [type=checkbox]{width:14px;height:14px;vertical-align:middle}
+.ovg-online .ovg-query button:not(:disabled):hover,.ovg-online .ovg-query button[aria-pressed=true]{background:var(--wb-tabbar)}
+.ovg-online .ovg-query button:disabled{opacity:.55}
+.ovg-online .ovg-query tr button{border:0;background:none}
+.ovg-online .ovg-query :is(output,strong){padding-inline:5px;font-variant-numeric:tabular-nums}
+.ovg-online .ovg-query dl{display:grid;gap:4px 12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin:6px}
+.ovg-online .ovg-query dt{color:var(--text-secondary)}
+.ovg-online .ovg-query dd{margin:3px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.ovg-online .ovg-query [role=alert]{display:block;margin:5px;color:var(--danger,var(--text-primary))}

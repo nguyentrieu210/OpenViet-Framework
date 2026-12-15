@@ -195,6 +195,14 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       select(here.find(p=>p.featureId===feature?.id)??here[0]??null);
     }else choose(next[0]??null);
   }
+  function selectRows(layerId:string,ids:Set<string>,loaded:GisFeature[],center?:string){
+    if(busy||!layer?.visible||!layer.meta.readable||layer.meta.id!==layerId)return;
+    if(loaded.length)data.rememberOriginals(new Map([[layerId,loaded]]));
+    const targets=[...ids].map(featureId=>({layerId,featureId}));
+    setPicks(previous=>previous.filter(p=>p.layerId!==layerId).concat(targets));
+    if(center)choose({layerId,featureId:center},true);
+    else select(targets.find(t=>t.featureId===selected?.featureId)??targets[0]??null);
+  }
   function choose(target:GisSelection|null, center=false) {
     if (busy) return;
     if(!target)setPicks([]);
@@ -266,7 +274,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
   return { ...data,exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
-    choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
+    choose, selectRows, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
     locate(coordinates:[number,number]){
       if(busy)return;
       switchView(false);
