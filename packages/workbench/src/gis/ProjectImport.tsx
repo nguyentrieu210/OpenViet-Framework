@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {IconClose,IconUpload} from '@arco-design/web-react/icon';
 import {useGis} from './projectModel';
-import {initial,inspect,confirmation,type Report,type Settings} from './projectTransfer';
+import {initial,inspect,confirmation,pendingSource,reopenSource,reserveSource,clearSource,type PendingSource,type Report,type Settings} from './projectTransfer';
 import './projectImport.css';
 
 type Intent=ReturnType<typeof confirmation>;
@@ -11,7 +11,19 @@ export default function ProjectImport({title,close}:{title:string;close:()=>void
   const [settings,set]=useState(initial),[approved,approve]=useState<string[]>([]);
   const [busy,wait]=useState(''),[error,warn]=useState(''),[retry,remember]=useState<Intent>();
   const [finished,finish]=useState('');
-  const locked=!!busy||!m.doc.allowed||m.doc.dirty||m.doc.working||m.loading;
+  const key=m.reviewKey?m.reviewKey+':pending-import':'';
+  const [pending,track]=useState<PendingSource|null|undefined>(()=>{
+    try{return pendingSource(key,sessionStorage)}catch{return null}
+  });
+  function release(){
+    if(busy||pending===undefined||!key||!confirm('Đã kiểm tra danh mục dự án và chắc chắn muốn bỏ mã theo dõi? Nếu nhập lại, lớp có thể bị tạo trùng.'))return;
+    try{
+      if(pending)clearSource(key,sessionStorage,pending);
+      else sessionStorage.removeItem(key);
+      close();
+    }catch{warn('Không bỏ được mã. Kiểm tra lại bộ nhớ của phiên.')}
+  }
+  const locked=!!busy||pending===null||!m.doc.allowed||m.doc.dirty||m.doc.working||m.loading;
   useEffect(()=>{ref.current?.showModal();return ()=>task.current?.abort()},[]);
   const stale=!!preview&&Object.keys(settings).some(key=>settings[key as keyof Settings]!==preview.settings[key as keyof Settings]);
   const update=(key:keyof Settings,value:string)=>{approve([]);warn('');set({...settings,[key]:value})};
@@ -24,9 +36,10 @@ export default function ProjectImport({title,close}:{title:string;close:()=>void
   }
   function checkSource(){
     const input=preview??file;
-    if(!input)return;
+    if(!input&&!pending)return;
     void run('Đang kiểm tra nguồn…',async signal=>{
-      const report=await inspect(m.gis,m.scope,input,settings,signal);
+      const report=input?await inspect(m.gis,m.scope,input,settings,signal):
+        await reopenSource(m.gis,m.scope,pending!,signal);
       if(signal.aborted)return;
       review(report);set(report.settings);approve([]);
     });
@@ -34,14 +47,17 @@ export default function ProjectImport({title,close}:{title:string;close:()=>void
   function save(){
     if(!preview||stale||finished)return;
     void run('Đang nhập vào PostGIS…',async signal=>{
-      const intent=retry??confirmation(preview,name,approved,crypto.randomUUID());
+      const intent=retry??confirmation(preview,name,approved,pending?.operation??crypto.randomUUID());
       if(!(await m.gis.rights(m.scope,signal)).edit)throw Error('Quyền nhập đã thay đổi.');
       if(signal.aborted)return;
-      remember(intent);
+      const saved=await reserveSource(key,sessionStorage,preview,intent,pending??undefined);
+      if(signal.aborted)return;
+      track(saved);remember(intent);
       const result=await m.gis.confirmSource(m.scope,intent,signal);
       if(signal.aborted)return;
       remember(undefined);
       if(!result.layer){finish('Tác vụ '+result.id+' · '+result.status+'. Kiểm tra trạng thái trước khi nhập lại.');return}
+      clearSource(key,sessionStorage,saved);track(undefined);
       finish('Đã tạo lớp '+result.layer.name+' trong danh mục nguồn · '+(result.layer.featureCount??'—')+' đối tượng.');
       m.refresh();
     });
@@ -55,12 +71,14 @@ export default function ProjectImport({title,close}:{title:string;close:()=>void
     <section>
       <strong>Dự án · {title}</strong>
       {finished?<p role="status">{finished}</p>:<>
+        {pending===null?<p role="alert">Không đọc được mã nhập của phiên. Kiểm tra danh mục lớp trước khi nhập.</p>:pending&&!retry&&
+          <p role="status">Lần nhập trước chưa được xác minh. Kiểm tra lại nguồn, nhập đúng tên lớp và thông số cũ để gửi cùng mã. <code>{pending.operation}</code></p>}
         <fieldset disabled={locked||!!retry}>
-          {!preview?<><label>Nguồn dữ liệu<input type="file" accept=".geojson,.json,.gpkg,.zip"
+          {!preview?pending!==undefined?null:<><label>Nguồn dữ liệu<input type="file" accept=".geojson,.json,.gpkg,.zip"
             onChange={e=>{const f=e.currentTarget.files?.[0];pick(f);rename(f?.name.replace(/\.[^.]+$/,'').slice(0,200)??'');warn('')}}/></label>
             <small>GeoJSON, GeoPackage hoặc Shapefile ZIP · dưới 8 MiB. Tải lên sẽ lưu tệp nguồn trong dự án. Chỉ tạo lớp sau khi xác nhận.</small></>:
             <>
-              <div className="ovg-transfer-row"><span>{file?.name}</span><button onClick={()=>{pick(undefined);review(undefined);set(initial);approve([]);warn('')}}>Chọn tệp khác</button></div>
+              {!pending&&<div className="ovg-transfer-row"><span>{file?.name}</span><button onClick={()=>{pick(undefined);review(undefined);set(initial);approve([]);warn('')}}>Chọn tệp khác</button></div>}
               <div className="ovg-transfer-grid">
                 <label>Lớp trong tệp<select value={settings.member} onChange={e=>update('member',e.target.value)}>
                   <option value="">Chọn lớp…</option>{preview.members.map(item=><option key={item.name} disabled={!item.enabled} value={item.name}>{item.name} · {item.type} {item.dims} · {item.count}{item.crs?' · EPSG:'+item.crs:''}</option>)}
@@ -89,8 +107,9 @@ export default function ProjectImport({title,close}:{title:string;close:()=>void
     </section>
     <footer>{busy&&<small role="status">{busy}</small>}<button disabled={!!busy} onClick={dismiss}>{finished?'Đóng':'Hủy'}</button>
       {!finished&&<>
-        {!retry&&<button className={preview?'':'gis-primary'} disabled={locked||!file} onClick={checkSource}>{preview?'Kiểm tra lại':'Tải lên và kiểm tra'}</button>}
-        {preview&&<button className="gis-primary" disabled={locked||!canSave} onClick={save}>{retry?'Gửi lại cùng mã':'Xác nhận nhập lớp'}</button>}
+        {pending!==undefined&&<button disabled={!!busy||!key} onClick={release}>Bỏ mã theo dõi</button>}
+        {!retry&&pending!==null&&<button className={preview?'':'gis-primary'} disabled={locked||(!file&&!pending)} onClick={checkSource}>{preview?'Kiểm tra lại':pending?'Xem lại nguồn':'Tải lên và kiểm tra'}</button>}
+        {preview&&<button className="gis-primary" disabled={locked||!canSave} onClick={save}>{pending?'Gửi lại cùng mã':'Xác nhận nhập lớp'}</button>}
       </>}
     </footer>
   </dialog>;

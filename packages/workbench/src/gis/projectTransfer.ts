@@ -73,3 +73,51 @@ export function confirmation(r:Report,name:string,approved:string[],operation:st
   return {...options(r.id,r.settings),operation_id:operation,source_name:name.trim(),layer_name:name.trim(),
     approved_conversions:required,inspection_fingerprint:r.fingerprint};
 }
+
+type ImportIntent=ReturnType<typeof confirmation>;
+export type PendingSource={id:string;file:FilePin;operation:string;digest:string};
+const guid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const hex=/^[a-f0-9]{64}$/;
+const damaged='Chưa đọc được mã nhập. Hãy kiểm tra danh mục lớp trước khi tiếp tục.';
+export function pendingSource(key:string,storage:Storage):PendingSource|undefined{
+  requireValue(key,damaged);
+  const raw=storage.getItem(key);
+  if(raw===null)return;
+  try{
+    const r=obj(JSON.parse(raw)),f=obj(r.file);
+    const id=str(r.id),operation=str(r.operation),digest=str(r.digest);
+    const file={size:count(f.size),format:str(f.format),sha:str(f.sha)};
+    requireValue(guid.test(id)&&guid.test(operation)&&hex.test(digest)&&hex.test(file.sha)&&
+      file.size>0&&file.size<=8*1024*1024-8192&&['geopackage','geojson','shapefile_zip'].includes(file.format));
+    return {id,file,operation,digest};
+  }catch{throw Error(damaged)}
+}
+export async function reopenSource(client:GisClient,scope:GisScope,pending:PendingSource,signal:AbortSignal){
+  requireValue((await client.rights(scope,signal)).edit,'Quyền nhập đã thay đổi.');
+  const data=await client.inspectSource(scope,{source_asset_id:pending.id},signal);
+  return report(scope,data,pending.file,initial,pending.id);
+}
+export async function reserveSource(key:string,storage:Storage,r:Report,intent:ImportIntent,expected?:PendingSource){
+  requireValue(key&&guid.test(intent.operation_id)&&intent.source_asset_id===r.id&&r.fingerprint===intent.inspection_fingerprint);
+  // Keep a digest, never the name, conversion choices or field values.
+  const {size,sha,format}=r.file;
+  const body=new TextEncoder().encode(JSON.stringify([key,size,sha,format,intent]));
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',body)),v=>v.toString(16).padStart(2,'0')).join('');
+  const previous=pendingSource(key,storage);
+  if(expected||previous){
+    requireValue(expected&&previous&&previous.operation===expected.operation&&previous.id===r.id&&
+      previous.operation===intent.operation_id&&previous.digest===expected.digest&&previous.digest===digest&&
+      previous.file.sha===sha&&previous.file.format===format&&previous.file.size===size,
+      'Yêu cầu khác lần trước. Kiểm tra lại tên lớp, hệ tọa độ và chuyển đổi.');
+    return previous;
+  }
+  const receipt={id:r.id,operation:intent.operation_id,file:{size,sha,format},digest};
+  storage.setItem(key,JSON.stringify(receipt));
+  requireValue(pendingSource(key,storage)?.digest===digest,damaged);
+  return receipt;
+}
+export function clearSource(key:string,storage:Storage,previous:PendingSource){
+  const now=pendingSource(key,storage);
+  requireValue(now?.operation===previous.operation&&now?.digest===previous.digest,damaged);
+  storage.removeItem(key);
+}

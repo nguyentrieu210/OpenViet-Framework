@@ -6,4 +6,8 @@ Trên i7 với gateway thử, API Rust và PostGIS độc lập, Chromium tạo 
 
 T150 EXPORT gọi hộp thoại xuất dùng chung. Xem SHELL-01 để kiểm khi thay đổi quyền.
 
-T153 Đối chiếu transfer/ImportLayerSelect và hợp đồng imports của Rust. Chọn tệp không tự gửi, kiểm lại sau chọn lớp, từ chối khi thiếu chấp thuận, mất biên nhận dùng lại operation_id và dữ liệu gốc trong cùng hộp thoại. Tải lên lưu tài sản trong dự án kể cả khi hủy nhập. Giới hạn 8 MiB gồm multipart. Chưa khôi phục thao tác sau khi đóng hộp thoại hoặc F5. Chưa nghiệm thu tất cả mã hóa, CRS, Z/M, dữ liệu lỗi và phiên thật.
+T153 Đối chiếu transfer/ImportLayerSelect và hợp đồng imports của Rust. Chọn tệp không tự gửi, kiểm lại sau chọn lớp, từ chối khi thiếu chấp thuận, mất biên nhận dùng lại operation_id và dữ liệu gốc trong cùng hộp thoại. Tải lên lưu tài sản trong dự án kể cả khi hủy nhập. Giới hạn 8 MiB gồm multipart. Ở mốc 9b9297b chưa khôi phục thao tác sau khi đóng hộp thoại hoặc F5. Chưa nghiệm thu tất cả mã hóa, CRS, Z/M, dữ liệu lỗi và phiên thật.
+
+Mốc 9b9297b với gateway 729bcfd5 trên i7 và mẫu tổng hợp. Xuất và nhập lại đủ GeoJSON, GeoPackage, SHP ZIP. Mỗi lớp có một Polygon, EPSG:4326 và giữ Thửa 1. Thử lại cùng yêu cầu, cả ba cùng trả mã tác vụ ban đầu. Tra cứu không dấu trên API Rust trả 3 lớp và 3 đối tượng, đọc lại được ba hình gốc. Chưa dùng dữ liệu thật.
+
+T154 Kiểm F5 khi mất biên nhận, xem lại tài sản trên máy chủ, yêu cầu chọn lại lớp và phê duyệt chuyển đổi, không cho đổi tên trước khi gửi lại cùng mã. Chỉ trong phiên tab đang mở. Không khôi phục sau đóng tab, xóa dữ liệu trình duyệt hoặc chuyển thiết bị.

@@ -67,3 +67,28 @@ test('missing or changed import receipt cannot be treated as publication',async(
     {id,kind:'import',operation_id:crypto.randomUUID(),source_asset_id:id,project_id:scope.projectId,organization_id:scope.organizationId,status:'succeeded'}));
   await assert.rejects(client.confirmSource(scope,payload,new AbortController().signal));
 });
+
+test('import recovery pins the exact intent and refuses empty, corrupt, replaced or unavailable storage',async()=>{
+  const {pendingSource,reserveSource,clearSource,reopenSource}=await import('../src/gis/projectTransfer.ts');
+  const map=new Map(),store={getItem:key=>map.get(key)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
+  const row=report(scope,wire,pin,initial),operation=crypto.randomUUID();
+  const name='Tên riêng không lưu',body=confirmation(row,name,['CRS'],operation);
+  const saved=await reserveSource('a',store,row,body);
+  assert.equal(saved.operation,operation);
+  assert.ok(!store.getItem('a').includes(name)&&!store.getItem('a').includes('CRS')&&!store.getItem('a').includes('Đất'));
+  assert.equal(pendingSource('b',store),undefined);
+  await assert.rejects(reserveSource('a',store,row,body));
+  await assert.rejects(reserveSource('b',store,row,body,saved));
+  await assert.rejects(reserveSource('a',store,row,{...body,layer_name:'Khác'},saved));
+  await assert.rejects(reserveSource('a',store,row,{...body,target_crs:3857},saved));
+  await assert.rejects(reserveSource('a',store,row,{...body,operation_id:crypto.randomUUID()},saved));
+  await assert.rejects(reserveSource('b',{...store,setItem:()=>{}},row,body));
+  await assert.rejects(reopenSource({rights:async()=>({edit:false})},scope,saved,new AbortController().signal));
+  const restored=await reopenSource({rights:async()=>({edit:true}),inspectSource:async(s,d)=>{
+    assert.deepEqual(d,{source_asset_id:id});return wire;
+  }},scope,saved,new AbortController().signal);
+  assert.deepEqual(await reserveSource('a',store,restored,body,pendingSource('a',store)),saved);
+  assert.throws(()=>clearSource('a',store,{...saved,operation:crypto.randomUUID()}));
+  clearSource('a',store,saved);assert.equal(pendingSource('a',store),undefined);
+  store.setItem('a','broken');assert.throws(()=>pendingSource('a',store));
+});
