@@ -12,6 +12,7 @@ const aliases:Record<string,string[]>={
   'layer.sources':['data source manager','dsm','connections'],
   'layer.manage':['newlayer','add layer','new layer'], 'layer.properties':['layer properties'],
   'view.layers':['layers'], 'view.browser':['browser'], 'view.attributes':['attr','attribute table'],
+  'view.points3d':['las','laz','copc','point cloud','mesh'],
   'view.scene':['3d','3d map view','terrain','dem'],'view.drawingRef':['cad','dxf','xref'],
   'view.style':['style'], 'view.legend':['legend'], 'map.compare':['mapview'], 'map.temporal':['temporal'], 'edit.history':['edithistory','history'],
   'edit.add_point':['point'], 'edit.add_line':['line'], 'edit.add_polygon':['polygon'],

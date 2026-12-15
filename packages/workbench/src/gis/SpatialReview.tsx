@@ -12,6 +12,12 @@ export function FieldPanel(props:IDockviewPanelProps){
   if(!visible||m.loading||m.failure)return null;
   return <Suspense fallback={<p role="status">Đang mở khung…</p>}><Field/></Suspense>;
 }
+const CloudScene=lazy(()=>import('./CloudScene'));
+export function PointsPanel(props:IDockviewPanelProps){
+  const m=useGis(),visible=useVisible(props);
+  if(!visible||m.loading||m.failure)return null;
+  return <section className="ovg-spatial-review"><Suspense fallback={<p>Đang mở dữ liệu 3D…</p>}><CloudScene/></Suspense></section>;
+}
 const Scene=lazy(()=>import('./TerrainScene'));
 const Reference=lazy(()=>import('./CadReference'));
 function Review({props,scene}:{props:IDockviewPanelProps;scene:boolean}){

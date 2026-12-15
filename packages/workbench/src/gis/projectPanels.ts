@@ -3,7 +3,7 @@ import type {DockviewApi} from 'dockview-react';
 import type {BusinessWorkspace,WorkspacePanel} from '../WorkspaceDock';
 import {fitSides,dockTitle,sideSlot,browserHeight,restHeight} from './DockTool';
 import {SnapPanel} from './SnapPanel';
-import {CadPanel,ScenePanel,FieldPanel} from './SpatialReview';
+import {CadPanel,ScenePanel,FieldPanel,PointsPanel} from './SpatialReview';
 import {ComparePanel,TemporalPanel} from './ReviewPanels';
 import {ProjectOptions} from './MapDocumentPanel';
 import {StylePanel} from './LayerProperties';
@@ -28,6 +28,7 @@ export const tabs = [
   {id:'snapping',title:'Thiết lập bắt dính',component:SnapPanel,icon:IconSettings,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:300}},
   {id:'field',title:'Khảo sát và dẫn đường',component:FieldPanel,icon:IconLocation,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:330}},
   {id:'scene',title:'Cảnh 3D',component:ScenePanel,icon:IconLocation,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:490}},
+  {id:'points3d',title:'Đám mây điểm và lưới',component:PointsPanel,icon:IconLocation,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:490}},
   {id:'drawingRef',title:'Tham chiếu CAD',component:CadPanel,icon:IconFolder,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:490}},
   {id:'compare',title:'Bản đồ so sánh',component:ComparePanel,icon:IconLocation,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:470}},
   {id:'temporal',title:'Bản đồ theo thời gian',component:TemporalPanel,icon:IconLocation,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:470}},
@@ -55,11 +56,11 @@ export function showPanel(dock:DockviewApi|null|undefined,id:Panel,compact=false
   const tree=attached('layers','browser','objects');
   const lower=attached('legend','digitizing');
   const right=attached('details','style','project','snapping','field');
-  const review=attached('compare','temporal','scene','drawingRef');
+  const review=attached('compare','temporal','scene','drawingRef','points3d');
   if(id==='layers'||id==='browser'||id==='objects'||id==='digitizing'||id==='legend'){
     placement=sideSlot(dock,id);
   }else if((id==='details'||id==='style'||id==='snapping'||id==='field'||id==='project')&&right)placement={relativeTo:right,direction:'within'};
-  else if((id==='compare'||id==='temporal'||id==='scene'||id==='drawingRef')&&review)placement={relativeTo:review,direction:'within'};
+  else if((id==='compare'||id==='temporal'||id==='scene'||id==='drawingRef'||id==='points3d')&&review)placement={relativeTo:review,direction:'within'};
   else if(id==='map'){
     if(attached('table'))placement={relativeTo:'table',direction:'above'};
     else if(right||review)placement={relativeTo:(right||review)!,direction:'left'};

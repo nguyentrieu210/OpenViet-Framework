@@ -134,7 +134,7 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
     if(fileTool?.id==='openviet_gis')keepFiles(true);
   },[dual,fileTool?.id]);
   const [incoming,setIncoming]=useState<File>();
-  const canMap=!online&&tools.some(tool=>tool.id==='openviet_gis');
+  const canMap=tools.some(tool=>tool.id==='openviet_gis');
   useEffect(()=>{if(!canMap)setIncoming(undefined);},[canMap]);
   const current = scope && (isServiceApp(scope) || fileTool || (spatial && scope==='openviet_flycam')) ? scope : undefined;
   // Standalone services cannot be framed. Resolve only a ready origin for the verified tenant.

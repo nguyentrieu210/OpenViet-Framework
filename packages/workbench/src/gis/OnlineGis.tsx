@@ -5,7 +5,7 @@ import {LayerExport} from './LayerExport';
 import {LayerProperties} from './LayerProperties';
 import {openDigitizing} from './projectPanels';
 import {useSideStack} from './DockTool';
-import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import type {DockviewApi} from 'dockview-react';
 import {useWorkbench} from '../WorkbenchContext';
 import {WorkspaceStack,initializeSurface} from '../WorkspaceDock';
@@ -21,7 +21,8 @@ import './gis.css';
 import './online.css';
 
 export type Bind=(send:(command:string)=>void,map?:MapRequest)=>()=>void;
-type Props={active:boolean;dark:boolean;bind:Bind};
+const FlightImport=lazy(()=>import('./FlightImport'));
+type Props={active:boolean;dark:boolean;bind:Bind;incoming?:File;consumed?:()=>void};
 type Catalog={owner:string;org:string;projects:GisProject[];project:string};
 const components={};
 
@@ -130,7 +131,7 @@ export default function OnlineGis(props:Props){
   </section>;
 }
 
-function Workspace({active,connected,dark,bind,catalog,client,user,expire,select}:Props&{
+function Workspace({active,connected,incoming,consumed,dark,bind,catalog,client,user,expire,select}:Props&{
   connected:boolean;catalog:Catalog;client:GisClient;user:string;expire:()=>void;select:(id:string)=>void;
 }){
   const {org,project,projects}=catalog;
@@ -151,6 +152,8 @@ function Workspace({active,connected,dark,bind,catalog,client,user,expire,select
   const sourceVersion=document.querySelector<HTMLMetaElement>('meta[name="openviet-gis-source"]')?.content;
   const sourceHref='/gis/source.tar.gz?v='+encodeURIComponent(sourceVersion||new URL(import.meta.url).pathname.split('/').pop()||'dev');
   return <ProjectContext.Provider value={m}>
+      {active&&incoming&&consumed&&!!project&&!m.loading&&!m.busy&&!m.failure&&!m.doc.working&&!m.doc.pending&&!m.doc.dirty&&
+        <Suspense fallback={null}><FlightImport projects={projects} select={select} file={incoming} close={consumed} project={projects.find(v=>v.id===project)?.name??'Dự án hiện tại'}/></Suspense>}
       {m.modalDraft&&m.layer&&<FeatureDialog/>}
       {m.exportId&&<LayerExport key={m.exportId}/>}
       {m.properties&&<LayerProperties key={m.properties}/> }

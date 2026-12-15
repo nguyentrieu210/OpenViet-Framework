@@ -57,7 +57,7 @@ export function SpatialView({tool,active,onPalette,online,dark,bind,...transfer}
   const View=tool.id==='openviet_gis'?tools.gis:tool.id==='openviet_flycam'?tools.flycam:null;
   return <div className="ovf-service-view" data-tool={tool.id} hidden={!active} inert={!active}>
     <ToolBoundary><Suspense fallback={<div className="ovf-service-notice" role="status">Đang mở {tool.title}…</div>}>
-      {online ? <OnlineGis active={active} dark={dark} bind={bind}/> : View ? <View active={active} {...transfer} onCloud={()=>navigate('/cloud?tab=apps')} /> :
+      {online ? <OnlineGis incoming={transfer.incoming} consumed={transfer.consumed} active={active} dark={dark} bind={bind}/> : View ? <View active={active} {...transfer} onCloud={()=>navigate('/cloud?tab=apps')} /> :
         <FileFrame active={active} id={tool.id} title={tool.title} onPalette={onPalette}/>}
     </Suspense></ToolBoundary>
   </div>;

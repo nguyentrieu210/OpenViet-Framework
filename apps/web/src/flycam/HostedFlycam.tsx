@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy,Suspense,useEffect, useRef, useState } from 'react';
 import { Button } from '@arco-design/web-react';
 import { IconCloud, IconDownload, IconImage, IconLocation, IconClose, IconLeft, IconRight } from '@arco-design/web-react/icon';
 import { downloadBlob } from '@openviet-framework/workbench';
 import { photoPoints, readPhoto, type Photo } from './photos';
 import './flycam.css';
 
+const SurveyReport=lazy(()=>import('./SurveyReport'));
 function Preview({ photo }: { photo: Photo }) {
   const { file, position } = photo;
   const [url, setUrl] = useState('');
@@ -32,6 +33,7 @@ function Preview({ photo }: { photo: Photo }) {
 }
 
 export default function HostedFlycam({ active, onCloud, onMap }: {active: boolean; onCloud: () => void; onMap?:(file:File)=>void}) {
+  const [report,review]=useState(false);
   const input = useRef<HTMLInputElement>(null);
   const batch = useRef(0);
   const [photos, setPhotos] = useState<Photo[]>([]);
@@ -85,6 +87,7 @@ export default function HostedFlycam({ active, onCloud, onMap }: {active: boolea
       <span role="status">{pending ? 'Còn ' + pending + ' ảnh đang đọc…' : notice}</span>
       <Button icon={<IconCloud />} onClick={onCloud}>Tệp ứng dụng</Button>
       {current && <>
+        <Button disabled={!!pending} onClick={()=>review(true)}>Kiểm tra ảnh bay</Button>
         <Button icon={<IconDownload />} disabled={!count || !!pending} onClick={save}
           title="Chỉ xuất điểm chụp có GPS và thông tin ảnh">Xuất GeoJSON ({count})</Button>
         {onMap && <Button icon={<IconLocation />} disabled={!count || !!pending}
@@ -92,6 +95,7 @@ export default function HostedFlycam({ active, onCloud, onMap }: {active: boolea
         {choose}
       </>}
     </div>
+    {current&&report&&<Suspense fallback={null}><SurveyReport photos={photos} selected={selected} select={select} close={()=>review(false)}/></Suspense>}
     {current ? <div className="ov-fly-main">
       <aside>
         <div className="ov-fly-tools">

@@ -19,7 +19,7 @@ import type { GisSelection, GisEditMode } from './GisMap';
 import { normalizeSearchText } from '../registries';
 import { describe, gis as defaultClient, useProject } from './useProject';
 
-export type Panel = 'map' | 'layers' | 'details' | 'style' | 'table' | 'browser' | 'legend' | 'digitizing' | 'objects' | 'project' | 'compare' | 'scene' | 'drawingRef' | 'temporal' | 'snapping' | 'field';
+export type Panel = 'map' | 'layers' | 'details' | 'style' | 'table' | 'browser' | 'legend' | 'digitizing' | 'objects' | 'project' | 'compare' | 'scene' | 'drawingRef' | 'points3d' | 'temporal' | 'snapping' | 'field';
 export type Write = 'save' | 'move' | 'add' | 'remove';
 type Draft = { awaiting?:GisFeature; feature:GisFeature; action: Write; operation:string; changes:Record<string,string> };
 export function label(feature:GisFeature) {

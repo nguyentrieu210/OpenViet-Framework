@@ -9,3 +9,4 @@ export {transferParts, clearResume, DriveError, sizeLabel, type PendingFile, typ
 export {loadPersistedLayout, savePersistedLayout, clearPersistedLayout} from '../layout';
 export {combineSelection,targetKey,type Change as SelectionChange} from './mapSelection';
 export {MapControls, MapAction, MapShape} from './MapControls';
+export {fit as fitImage,sha as hashImage} from './controlPoints';

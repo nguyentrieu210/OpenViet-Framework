@@ -274,6 +274,9 @@ importers:
       html2canvas-pro:
         specifier: 2.6.6
         version: 2.6.6
+      laz-perf:
+        specifier: 0.0.7
+        version: 0.0.7
       maplibre-gl:
         specifier: 6.18.0
         version: 6.18.0
@@ -1044,6 +1047,9 @@ packages:
 
   kdbush@4.1.0:
     resolution: {integrity: sha512-e9vurzrXJQrFX6ckpHP3bvj5l+9CnYzkxDNnNQ1h2QTqdWsUAJgXiKdGNcOa1EY85dU8KbQ+z/FdQdB7P+9yfQ==}
+
+  laz-perf@0.0.7:
+    resolution: {integrity: sha512-2xRqm/f/2UqDS5qqkjOyDb6uVIjkVw6SGmQlMoTQliVWkZhPfIbUJTubUl3mTloaWqKcjlS/urmP1CYoxelsEg==}
 
   lodash@4.18.1:
     resolution: {integrity: sha512-dMInicTPVE8d1e5otfwmmjlxkZoUpiVLwyeTdUsi/Caj/gfzzblBcCE5sRHV/AsjuCmxWrte2TNGSYuCeCq+0Q==}
@@ -2122,6 +2128,8 @@ snapshots:
   jsts@2.7.1: {}
 
   kdbush@4.1.0: {}
+
+  laz-perf@0.0.7: {}
 
   lodash@4.18.1: {}
 

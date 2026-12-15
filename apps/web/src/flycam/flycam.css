@@ -40,3 +40,20 @@
 .ov-fly-image { min-height: 0; flex: 1; display: flex; align-items: center; justify-content: center; padding: 12px }
 .ov-fly-image img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px }
 .ov-fly figcaption { display: grid; gap: 2px; padding: 12px 16px; overflow-wrap: anywhere; border-top: 1px solid var(--border-subtle); background: var(--surface-card) }
+
+.ov-fly-report{width:min(1200px,94vw);padding:0;border:1px solid var(--border-subtle);border-radius:10px;background:var(--surface-card);color:var(--text-primary);font-size:13px}
+.ov-fly-report::backdrop{background:#0d1f3570}
+.ov-fly-report>header{display:flex;align-items:center;gap:10px;padding:10px}
+.ov-fly-report>header strong{margin-right:auto}
+.ov-fly-report>div{display:grid;height:min(700px,80vh);grid-template-columns:220px minmax(0,1fr) 236px}
+.ov-fly-report aside,.ov-fly-report form{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px;overflow:auto}
+.ov-fly-report form{padding:0;flex:none}
+.ov-fly-report :is(button,input,select){font:inherit;background:var(--surface-raised);color:inherit;padding:6px;border:1px solid var(--border-subtle);border-radius:5px;min-width:0}
+.ov-fly-report button{cursor:pointer;overflow-wrap:anywhere}
+.ov-fly-report button:disabled{opacity:.48}
+.ov-fly-report button[aria-pressed=true]{box-shadow:inset 3px 0 var(--brand-accent);background:var(--surface-selected)}
+.ov-fly-report small{display:block}
+.ov-fly-report section{display:grid;place-items:center;background:#16202b;overflow:hidden}
+.ov-fly-report section>div{position:relative;max-width:100%;max-height:100%}
+.ov-fly-report section img{display:block;max-width:100%;max-height:min(700px,80vh);cursor:crosshair}
+.ov-fly-report i{position:absolute;transform:translate(-50%,-50%);pointer-events:none;width:11px;height:11px;border-radius:50%;border:2px solid white;box-shadow:0 0 0 2px #192637;background:#e34040}
