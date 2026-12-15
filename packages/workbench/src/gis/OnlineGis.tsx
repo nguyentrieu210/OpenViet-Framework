@@ -1,3 +1,4 @@
+import {useSideStack} from './DockTool';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import type {DockviewApi} from 'dockview-react';
 import {useWorkbench} from '../WorkbenchContext';
@@ -106,6 +107,7 @@ function Workspace({active,dark,bind,catalog,client,user,expire,select}:Props&{
   const focus=useCallback((_:string,d:DockviewApi)=>attach(d),[]);
   const open=useCallback((id:Panel)=>showPanel(dock,id),[dock]);
   const m=useProjectModel(scope,expire,open,client,user);
+  useSideStack(dock,surface.key+':'+ user,m.sketching,m.digitizing);
   const [run]=useState(mapTools);
   useEffect(()=>{
     if(active&&project&&dock)return bind(()=>{},async(tool,signal)=>{

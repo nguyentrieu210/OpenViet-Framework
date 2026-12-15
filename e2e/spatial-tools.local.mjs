@@ -531,7 +531,53 @@ try{
       }
     }
     await expect(digitizing.locator('input')).toHaveCount(0);
+    const sources=online.locator('.ovg-browser');
+    await expect(sources).toBeVisible();
+    await expect(sources.getByText('Dự án hiện tại')).toHaveCount(0);
+    await expect(sources.locator('summary')).toHaveCount(2);
+    await sources.getByLabel('Tìm nguồn').fill('diem');
+    await expect(sources.locator('summary')).toHaveCount(1);
+    await sources.locator('summary').click();
+    await expect(sources).toContainText('EPSG:4326');
+    await sources.getByLabel('Tìm nguồn').clear();
+    await sources.locator('summary').first().click();
     const box=async locator=>{const b=await locator.boundingBox();assert.ok(b);return b};
+    const stack=async()=>{
+      const a=await box(sources),b=await box(layerDock),c=await box(digitizing);
+      assert.ok(a.y+a.height<=b.y&&b.y+b.height<=c.y);
+      assert.ok(b.height>a.height&&a.height>c.height&&c.height<=40);
+      assert.equal(a.width,b.width);assert.equal(b.width,c.width);
+      return [a.height,b.height,c.height];
+    };
+    const initial=await stack();
+    const scale=online.getByLabel('Mẫu số tỷ lệ');
+    const originScale=await scale.inputValue();
+    await onlineButton('Phóng to').click();
+    await onlineButton('Góc nhìn trước').click();
+    await expect(scale).toHaveValue(originScale);
+    await onlineButton('Góc nhìn sau').click();
+    await expect.poll(async()=>Number(await scale.inputValue())).toBeLessThan(Number(originScale));
+    await onlineButton('Góc nhìn trước').click();
+    const sourceTitle=online.locator('.ovg-dock-title').filter({hasText:'Trình duyệt'});
+    const joined=online.locator('.dv-tabs-container').filter({hasText:'Lớp dữ liệu'});
+    await sourceTitle.dragTo(layerDock,{sourcePosition:{x:20,y:11}});
+    await expect(joined).toContainText('Trình duyệt');
+    await online.reload();
+    await expect(joined).toContainText('Trình duyệt');
+    // Simulate an existing pre-split tab pair, then let the first-run migration handle it.
+    await online.evaluate(()=>{
+      for(const key of Object.keys(localStorage))if(key.endsWith(':split-sources'))localStorage.removeItem(key);
+    });
+    await online.reload();
+    await expect(layerDock).toBeVisible();
+    await expect(sources).toBeVisible();
+    await expect.poll(stack).toEqual(initial);
+    console.log('Quick zoom history, dock drag, user layout reload and old tab migration passed.');
+    for(const tool of ['Trình duyệt','Số hóa nâng cao','Lớp dữ liệu']){
+      await onlineButton('Tách khung '+tool).click();
+      await onlineButton('Gắn lại '+tool).click();
+      await expect.poll(stack).toEqual(initial);
+    }
     const sash=await box(online.locator('.dv-sash.dv-enabled').first());
     await online.mouse.move(sash.x+2,sash.y+105);
     await online.mouse.down();
@@ -552,6 +598,7 @@ try{
     await online.locator('.ovf-dock-tab').filter({hasText:'Thuộc tính'}).locator('button').last().click();
     await expect(inspect).toHaveCount(0);
     await expect.poll(async()=>(await box(layerDock)).width).toEqual(sidebar.width);
+    await stack();
     const full=await box(primary),corner=await box(mode);
     assert.equal(full.x,split.x);
     assert.ok(full.width>=split.width+right.width);
@@ -653,9 +700,11 @@ try{
         await expect(map).toBeVisible();
         assert.ok((await map.boundingBox()).x>250);
       }
-      const top=online.locator('.ovg-dock-tool').filter({has:online.locator('.ovg-browser,.ovg-layer-dock')}).first();
+      const top=online.locator('.ovg-browser');
       await expect.poll(async()=>Math.abs((await lower.boundingBox()).height-baseHeight)).toBeLessThanOrEqual(1);
       assert.equal((await top.boundingBox()).x,(await lower.boundingBox()).x);
+      const a=await top.boundingBox(),b=await online.locator('.ovg-layer-dock').boundingBox(),c=await lower.boundingBox();
+      assert.ok(a.y+a.height<=b.y&&b.y+b.height<=c.y&&b.height>a.height);
       await onlineButton('Khôi phục bố cục QGIS').click();
       await expect(online.locator('.ovg-layer-dock')).toBeVisible();
     }
@@ -710,6 +759,7 @@ try{
   }
   await onlineButton('Đo khoảng cách').click();
   const constraints=online.locator('.ovg-advanced');
+  await expect.poll(async()=>(await constraints.boundingBox()).height).toBeGreaterThan(135);
   await constraints.getByLabel('X',{exact:true}).fill('108,44');
   await constraints.getByLabel('Y',{exact:true}).fill('11.941');
   await onlineButton('Thêm đỉnh theo thông số').click();
@@ -852,7 +902,7 @@ try{
   const upper=await online.locator('.ovg-layer-dock').boundingBox();
   const lower=await constraints.boundingBox();
   const strip=await online.locator('.ovf-dock-tab').filter({hasText:'Trình duyệt'}).first().boundingBox();
-  assert.ok(strip.y>=upper.y+upper.height-1 && strip.y<lower.y);
+  assert.ok(strip.y<upper.y && upper.y+upper.height<=lower.y);
   await expect(online.locator('.ovg-labels')).toContainText('Mốc A');
   await onlineButton('Thông tin lớp Điểm khảo sát').click();
   await expect(online.getByLabel('Độ đậm',{exact:true})).toHaveValue('99');

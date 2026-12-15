@@ -79,6 +79,9 @@ export function gisFixture() {
       return out({ permissions: state.readOnly ? ['project.read'] : ['project.read', 'project.edit'] });
     }
     const visible = layers.filter(l => l.wire.project_id === current.id);
+    if(path===projectPath+'/spatial/sources'&&method==='GET'){
+      return out({...scope,items:visible.map(l=>l.wire.source),next_after_id:null});
+    }
     const root = projectPath + '/map';
     if(path===root || path.startsWith(root+'/')){
       if(!maps.has(current.id))maps.set(current.id,{

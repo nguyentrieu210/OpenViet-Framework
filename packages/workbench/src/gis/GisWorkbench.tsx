@@ -1,3 +1,4 @@
+import {useSideStack} from './DockTool';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { IconRefresh } from '@arco-design/web-react/icon';
 import type { DockviewApi } from 'dockview-react';
@@ -117,6 +118,7 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
     return () => { narrow.removeEventListener('change', sync); subscription.dispose(); };
   }, [dock, compact]);
   const m=useProjectModel(scope,expire,open,undefined,undefined,user.id);
+  useSideStack(dock,surface.key+':'+ user.id,m.sketching,m.digitizing);
   useMapAssistant(m,!!project&&!!dock&&!signingOut);
   const commands=useMemo(()=>{
     const registry=new CommandRegistry();

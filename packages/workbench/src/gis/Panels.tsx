@@ -34,6 +34,11 @@ export function MapPanel() {
       : layer.features.map(f=>f.id===feature.id ? feature : f)};
   });
   const [tool,setTool]=useState<MapTool>('select');
+  const sketching=!globe&&(!!m.drawing||tool==='distance'||tool==='area');
+  useEffect(()=>{
+    m.setSketching(sketching);
+    return ()=>m.setSketching(false);
+  },[sketching,m.setSketching]);
   const [fit,fitAll]=useState(0),[setFit,fitSelection]=useState(0);
   const {selection:visible,pick}=m;
   const index=useMemo(()=>{
@@ -127,7 +132,7 @@ function Search() {
 
 export function LayersPanel() {
   const m=useGis();
-  return <section className="gis-panel ovg-layer-dock" aria-label="Quản lý lớp">{!m.desktop&&<div className="ovg-pane-name">Lớp dữ liệu</div>}<LayerTree/>{!m.desktop&&<Features/>}</section>;
+  return <section className="gis-panel ovg-layer-dock" aria-label="Quản lý lớp"><LayerTree/>{!m.desktop&&<Features/>}</section>;
 }
 
 export function ObjectsPanel(){

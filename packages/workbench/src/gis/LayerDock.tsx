@@ -33,23 +33,21 @@ export function Legend(){
 type Sources=Awaited<ReturnType<GisClient['projectSources']>>['sources'];
 export function BrowserPanel(){
   const m=useGis();
-  const [expanded,expand]=useState(false);
+  const [expanded,expand]=useState(true);
   const [filter,search]=useState('');
   const desktop=useContext(DesktopContext);
   const maps=useContext(SpatialTools)?.cartography;
   const [list,setList]=useState(!m.scope.projectId);
   const [xyz,setXYZ]=useState(false);
-  const [project,toggle]=useState(true);
+
   const query=normalizeSearchText(filter);
-  const rows=m.layers.filter(r=>r.meta.readable&&normalizeSearchText(r.meta.name).includes(query));
+
   return <section className="gis-panel ovg-catalog ovg-browser" aria-label="Trình duyệt dữ liệu">
-    {!m.desktop&&<div className="ovg-pane-name">Trình duyệt</div>}
-    <div className="ovg-browser-head">
-      <input type="search" placeholder="Lọc dự án và lớp…" aria-label="Tìm trong dự án GIS" value={filter}
-        onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')search('');}}/>
-      <button disabled={m.busy||m.loading||m.doc.dirty||m.doc.working||!!m.doc.pending} title="Làm mới dự án" aria-label="Làm mới dự án" onClick={()=>m.scope.projectId?m.refresh():desktop?.select("home")}><IconRefresh/></button>
-    </div>
-    {desktop&&<>
+    {!m.scope.projectId&&desktop&&<>
+      <div className="ovg-browser-head">
+        <input type="search" placeholder="Lọc dự án…" aria-label="Tìm trong dự án GIS" value={filter}
+          onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')search('');}}/>
+      </div>
       <button className="ovg-browser-root" aria-expanded={list||!!query} onClick={()=>setList(!list)}>
         {list||query?<IconDown/>:<IconRight/>}<IconFolder/>Dự án trong tổ chức</button>
       {(list||query)&&<div className="ovg-browser-branch">
@@ -59,24 +57,16 @@ export function BrowserPanel(){
         {!query&&<button disabled={desktop.locked||m.doc.dirty} onClick={desktop.create}><IconPlus/>Thêm dự án</button>}
       </div>}
     </>}
-    {!!m.scope.projectId&&<><button className="ovg-browser-root" aria-expanded={project} onClick={()=>toggle(!project)}>
-      {project?<IconDown/>:<IconRight/>}<IconFolder/>Dự án hiện tại</button>
-    {project&&<div className="ovg-browser-branch">
-      <button aria-label="Đến bản đồ dự án" disabled={!!query} onClick={()=>m.open('map')}><IconLocation/>Bản đồ</button>
-      {rows.map(r=><button key={r.meta.id} disabled={m.busy||m.doc.working||!!m.doc.pending}
-        onClick={()=>{m.activate(r.meta.id);m.open('layers')}} aria-label={'Đến lớp '+r.meta.name} title={'Đến lớp '+r.meta.name}>
-        <Swatch row={r}/><span>{r.meta.name}</span></button>)}
-      {query&&!rows.length&&<small>Không có lớp phù hợp.</small>}
-    </div>}
-    </>}
-    <button className="ovg-browser-root" disabled={!m.scope.projectId} title={m.scope.projectId?'Nguồn dữ liệu dự án':'Mở dự án để xem các nguồn PostGIS'} aria-expanded={expanded} onClick={()=>expand(!expanded)}>
+    {!!m.scope.projectId&&<>
+    <button className="ovg-browser-root" title="Nguồn dữ liệu dự án" aria-expanded={expanded} onClick={()=>expand(!expanded)}>
       {expanded?<IconDown/>:<IconRight/>}<IconStorage/>PostGIS</button>
     {expanded&&<SourceBrowser back={()=>m.open('layers')}/>}
     {maps&&<>
-      <button className="ovg-browser-root" disabled={!m.scope.projectId} aria-expanded={xyz} onClick={()=>setXYZ(!xyz)}>
+      <button className="ovg-browser-root" aria-expanded={xyz} onClick={()=>setXYZ(!xyz)}>
         {xyz?<IconDown/>:<IconRight/>}<IconBranch/>XYZ Tiles</button>
       {xyz&&<div className="ovg-browser-branch"><BasemapPicker label="Nền từ trình duyệt" value={m.terrain}
         change={v=>{m.change(v);m.failed(false);m.switchView(false);m.open('map')}}/></div>}
+    </>}
     </>}
   </section>;
 }
@@ -113,14 +103,16 @@ function SourceBrowser({back}:{back:()=>void}){
   useEffect(()=>{void load(null);return ()=>task.current?.abort();},[m.scope.organizationId,m.scope.projectId,m.revision]);
   const matching=rows.filter(s=>normalizeSearchText(s.name).includes(query));
   return <div className="ovg-catalog">
-    <h3>Nguồn dữ liệu <small>{rows.length}</small>
-      <button aria-label="Làm mới nguồn" title="Làm mới nguồn" disabled={busy} onClick={()=>void load(null)}><IconRefresh/></button></h3>
-    {rows.length>3&&<input type="search" aria-label="Tìm nguồn" placeholder="Tìm nguồn đã tải…" value={filter} onChange={e=>search(e.target.value)}/>}
+    <div className="ovg-browser-head">
+      <input type="search" aria-label="Tìm nguồn" placeholder="Lọc nguồn PostGIS…" value={filter}
+        onKeyDown={e=>{if(e.key==='Escape')search('')}} onChange={e=>search(e.target.value)}/>
+      <button aria-label="Làm mới nguồn" title="Làm mới nguồn" disabled={busy} onClick={()=>void load(null)}><IconRefresh/></button>
+    </div>
     {busy&&<p role="status">Đang đọc danh mục…</p>}
     {error&&<p role="alert">{error}</p>}
     {!busy&&!error&&!matching.length&&<p>{query?'Không tìm thấy nguồn phù hợp.':'Dự án chưa có nguồn dữ liệu.'}</p>}
     {matching.map(s=><details key={s.id}>
-      <summary>{s.name}</summary>
+      <summary aria-label={s.name}>{s.name}</summary>
       <small>{[s.geometry,s.crs?'EPSG:'+s.crs:'',s.count!==null?s.count+' đối tượng':''].filter(Boolean).join(' · ')}</small>
       {s.state!=='ready'&&<p>Nguồn chưa sẵn sàng.</p>}
       {m.layers.filter(r=>r.meta.sourceId===s.id&&r.meta.readable).map(r=><button type="button" key={r.meta.id}

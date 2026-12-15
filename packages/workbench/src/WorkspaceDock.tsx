@@ -15,6 +15,8 @@ import type { WorkbenchModuleExtension } from './WorkbenchApp';
 export interface WorkspacePanel extends WorkbenchModuleExtension {
   /** Defaults to a tab in the first group. References an earlier panel in this workspace. */
   placement?: { relativeTo: string; direction: 'within' | 'left' | 'right' | 'above' | 'below'; size?: number };
+  dockTitle?: React.ComponentType<import('dockview-react').IDockviewPanelHeaderProps>;
+  minimumHeight?: number;
   initiallyClosed?: boolean;
   initiallyActive?: boolean;
   hideSingleTab?: boolean;
@@ -65,6 +67,7 @@ export function initializeSurface(dock: DockviewApi, surface: Surface) {
       const created=dock.addPanel({
         id: key, component: key, title: panel.title, inactive: dock.panels.length > 0 && !panel.initiallyActive,
         position: anchor ? { referencePanel: anchor, direction } : undefined,
+        minimumHeight:panel.minimumHeight,
         initialWidth: horizontal ? placement?.size : undefined,
         initialHeight: direction === 'above' || direction === 'below' ? placement?.size : undefined,
       });

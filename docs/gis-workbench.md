@@ -2,7 +2,7 @@
 
 Cổng OpenViet, ERP và GIS dùng chung `WorkbenchFrame` của Framework. Khung này chứa thanh trên, điều hướng, bảng lệnh, cài đặt giao diện và thanh trạng thái. GIS cung cấp bộ chọn tổ chức, dự án và công cụ tạo lớp trong vùng làm việc. Mở tài khoản ở góc trên bên phải để đăng xuất.
 
-Framework tạo một Dockview cho không gian GIS. **Lớp dữ liệu** và **Trình duyệt** dùng chung nhóm tab ở mép dưới bên trái. **Số hóa nâng cao** nằm trong khung độc lập bên dưới. **Thuộc tính** mở bên phải khi chọn đối tượng. **Bảng dữ liệu** mở dưới bản đồ. Có thể kéo tab để đổi vị trí và kéo đường phân cách để chỉnh kích thước. Bố cục mới được lưu riêng theo tài khoản, tổ chức và dự án. Dùng **Thiết lập → Khôi phục bố cục QGIS** để về mặc định.
+Framework tạo một Dockview cho không gian GIS. **Trình duyệt** nằm trên cùng bên trái. Bên dưới là **Lớp dữ liệu**, luôn nhìn thấy khi duyệt nguồn. **Số hóa nâng cao** mặc định giữ một hàng công cụ khi nghỉ, mở thêm chỗ nhập thông số khi vẽ hoặc đo. Kéo tiêu đề để tách hoặc ghép các khung. Khi chuyển từ bố cục mặc định cũ, lần đầu mở dự án sẽ tách hai tab Trình duyệt và Lớp. Các bố cục đã đặt tên vẫn giữ cấu hình riêng. **Thuộc tính** mở bên phải khi chọn đối tượng. **Bảng dữ liệu** mở dưới bản đồ. Có thể kéo tab để đổi vị trí và kéo đường phân cách để chỉnh kích thước. Bố cục mới được lưu riêng theo tài khoản, tổ chức và dự án. Dùng **Thiết lập → Khôi phục bố cục QGIS** để về mặc định.
 
 ## GIS tích hợp trong Framework
 

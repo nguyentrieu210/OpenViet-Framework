@@ -20,13 +20,10 @@ import type {GisProject} from './api';
 import type {GisEditMode} from './GisMap';
 import {editableDraft} from './mapGeometry';
 import {MapControls} from './MapControls';
-import {dockTool} from './DockTool';
 import './desktop.css';
 
-const desktopTabs=tabs.map(t=>t.id==='layers'||t.id==='browser'||t.id==='digitizing'
-  ?{...t,component:dockTool(t.id,t.component),hideSingleTab:true}:t);
-export const onlineLayout:BusinessWorkspace={...definition,canvasPanel:'map',panels:desktopTabs.map(t=>t.id==='details'?{...t,initiallyClosed:true}:t.id==='map'?{...t,hideSingleTab:true}:t)};
-export const homeLayout:BusinessWorkspace={...definition,canvasPanel:'map',panels:desktopTabs.slice(0,4).map(t=>
+export const onlineLayout:BusinessWorkspace={...definition,canvasPanel:'map',panels:tabs.map(t=>t.id==='details'?{...t,initiallyClosed:true}:t.id==='map'?{...t,hideSingleTab:true}:t)};
+export const homeLayout:BusinessWorkspace={...definition,canvasPanel:'map',panels:tabs.slice(0,4).map(t=>
   t.id==='map'?{...t,title:'Dự án',component:Welcome,hideSingleTab:true}:t.id==='browser'?{...t,initiallyActive:true}:t)};
 
 function Welcome(){

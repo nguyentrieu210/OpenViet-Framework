@@ -51,6 +51,8 @@ const PANEL_ICONS: Record<string, IconComponent> = Object.fromEntries(
 export function WorkbenchTab(props: IDockviewPanelHeaderProps) {
   const {workspace}=useWorkbench();
   const entry=workspace?.panels?.find(panel=>panelKey(workspace.id,panel.id)===props.api.id);
+  const Header=entry?.dockTitle;
+  if(Header)return <Header {...props}/>;
   const contributed=entry?.icon;
   const TabIcon = contributed ?? (props.api.id === 'cloud' ? IconCloud : props.api.id === 'assistant' ? IconRobot : PANEL_ICONS[props.api.id] ?? IconFile);
   return (

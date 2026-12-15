@@ -161,19 +161,31 @@
 .ovg-online .ovg-advanced .ovg-constraint-tools {padding-bottom:2px;border-bottom:1px solid var(--border-subtle)}
 .ovg-online .ovg-advanced label {grid-template-columns:36px auto}
 .ovg-online .ovg-advanced small{padding-left:36px;font-size:11px}
-.ovg-dock-tool{height:100%;display:grid;grid-template-rows:22px minmax(0,1fr);background:var(--surface-card);color:var(--text-primary);font-size:12px}
 .ovg-dock-title{display:flex;align-items:center;padding:0 2px 0 6px;gap:1px;font-weight:500;
  background:var(--wb-tabbar);border-bottom:1px solid var(--border-subtle);user-select:none}
 .ovg-dock-title button{font:inherit;font-size:12px;display:grid;place-items:center;width:18px;height:18px;min-height:0;
  background:none;color:var(--text-secondary);border:none;border-radius:2px;padding:0;cursor:pointer}
 .ovg-dock-title button:first-of-type{margin-left:auto}
 .ovg-dock-title button:hover{color:var(--text-primary);background:var(--surface-selected)}
-.ovg-dock-tool>.ovg-advanced{background:var(--surface-card)}
-.ovg-dock-tool .ovg-advanced p{margin:0;padding:10px 3px;line-height:1.5}
-.ovg-online .dv-tab:has(.ovg-tool-tab){padding-inline:9px;font-size:12px;font-weight:400;border-top:0;border-right:1px solid var(--border-control)}
-.ovg-online .dv-tab.dv-active-tab:has(.ovg-tool-tab){box-shadow:inset 0 -2px var(--wb-active);color:var(--text-primary)}
-.ovg-online .ovg-tool-tab :is(.ovf-tab-icon,.dv-default-tab-action){display:none}
-.ovg-online .ovg-tool-tab .dv-default-tab{gap:0;padding:0}
+.ovf-dockview .dv-tab:has(.ovg-dock-title){border-top:none;padding:0;font-size:12px}
+.ovf-dockview .dv-single-tab:has(.ovg-dock-title)>.dv-void-container{flex:0;width:0}
+.ovf-dockview .dv-single-tab:has(.ovg-dock-title)>.dv-scrollable,
+.ovf-dockview .dv-single-tab:has(.ovg-dock-title) .dv-tabs-container,
+.ovf-dockview .dv-single-tab:has(.ovg-dock-title) .dv-react-part{width:100%;flex:1;min-width:0}
+.ovf-dockview .dv-tab:only-child:has(.ovg-dock-title){max-width:none;flex:1}
+.ovf-dockview .dv-tab:only-child .ovg-dock-title{background:var(--wb-tabbar)}
+.ovf-dockview .dv-tab:not(:only-child).dv-active-tab .ovg-dock-title{box-shadow:inset 0 -2px var(--wb-active)}
+.ovf-dockview .dv-tab .ovg-dock-title{color:var(--text-primary);background:inherit;padding-inline:7px 3px;gap:2px;cursor:grab;white-space:nowrap;border:0}
+.ovf-dockview .dv-tab .ovg-dock-title:active{cursor:grabbing}
+.ovf-dockview .dv-tab:not(:only-child) .ovg-dock-title button:first-of-type{margin-left:4px}
+.ovg-browser>.ovg-catalog{margin:1px 2px 3px 9px;border-left:1px solid var(--border-subtle);padding-left:10px}
+.ovg-browser>.ovg-catalog details{padding:2px 0;border:0;line-height:18px}
+.ovg-browser>.ovg-catalog summary{font-weight:400;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ovg-browser>.ovg-catalog summary::marker{color:var(--text-secondary)}
+.ovg-browser>.ovg-catalog summary:hover{background:var(--surface-selected)}
+.ovg-browser>.ovg-catalog details[open]{background:var(--surface-raised);padding:3px 5px}
+.ovg-browser>.ovg-catalog .ovg-browser-head{margin:1px 0 2px}
+.ovg-browser>.ovg-catalog p{margin:4px;color:var(--text-secondary)}
 .ovg-project-map>.ovg-mode{position:absolute;inset:auto 0 0 auto;display:flex;align-items:center;justify-content:center;z-index:3;
  height:27px;width:116px;gap:1px;background:var(--surface-card);border-top:1px solid var(--border-control);border-left:1px solid var(--border-control)}
 .ovg-project-map>.ovg-mode button{display:inline-flex;align-items:center;justify-content:center;gap:4px;cursor:pointer;

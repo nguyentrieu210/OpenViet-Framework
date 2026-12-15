@@ -110,6 +110,6 @@ export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle
       </div>
       <small role={warning?'alert':undefined}>{warning||(!locks.picking&&segment&&offset&&!relation
         ?segment.distance.toFixed(2)+' m · '+segment.azimuth.toFixed(2)+'°':hint)}</small>
-    </>:<p>Chọn công cụ vẽ hoặc đo để nhập thông số.</p>}
+    </>:null}
   </form>;
 }

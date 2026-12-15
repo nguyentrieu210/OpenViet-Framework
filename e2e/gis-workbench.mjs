@@ -87,13 +87,13 @@ try {
   const layerPane=page.locator('.ovg-layer-dock');
   await click('Trình duyệt');
   await expect(browserPane).toBeVisible();
-  await expect(layerPane).not.toBeVisible();
+  await expect(layerPane).toBeVisible();
   const top=await browserPane.boundingBox(),bottom=await page.locator('.ovg-advanced').boundingBox();
   expect(top.y+top.height).toBeLessThanOrEqual(bottom.y);
   expect(Math.abs(top.x-bottom.x)).toBeLessThan(2);
   await click('Lớp dữ liệu');
   await expect(layerPane).toBeVisible();
-  await expect(browserPane).not.toBeVisible();
+  await expect(browserPane).toBeVisible();
   if(await page.getByRole('button',{name:'Tùy chọn bản đồ'}).getAttribute('aria-expanded')==='false')await click('Tùy chọn bản đồ');
   await click('Chú giải');
   await expect(page.locator('.ovg-legend')).toContainText('Điểm khảo sát');

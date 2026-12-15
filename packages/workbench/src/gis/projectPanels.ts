@@ -1,6 +1,7 @@
 import {IconLocation,IconStorage,IconBranch,IconInfoCircle,IconPalette,IconFolder,IconList,IconSettings} from '@arco-design/web-react/icon';
 import type {DockviewApi} from 'dockview-react';
 import type {BusinessWorkspace,WorkspacePanel} from '../WorkspaceDock';
+import {fitSides,dockTitle,sideSlot,browserHeight,restHeight} from './DockTool';
 import {SnapPanel} from './SnapPanel';
 import {ComparePanel,TemporalPanel} from './ReviewPanels';
 import {ProjectOptions} from './MapDocumentPanel';
@@ -13,9 +14,9 @@ import type {Panel} from './projectModel';
 // Placement is shared by first launch, layout reset and reopening a closed tool.
 export const tabs = [
   {id:'map',title:'Bản đồ',component:MapPanel,icon:IconLocation},
-  {id:'layers',title:'Lớp dữ liệu',component:LayersPanel,icon:IconBranch,tabEdge:'bottom',placement:{relativeTo:'map',direction:'left',size:300}},
-  {id:'browser',title:'Trình duyệt',component:BrowserPanel,icon:IconFolder,tabEdge:'bottom',placement:{relativeTo:'layers',direction:'within'}},
-  {id:'digitizing',title:'Số hóa nâng cao',component:DigitizingPanel,icon:IconLocation,placement:{relativeTo:'layers',direction:'below',size:176}},
+  {id:'layers',title:'Lớp dữ liệu',component:LayersPanel,icon:IconBranch,dockTitle:dockTitle('layers'),placement:{relativeTo:'map',direction:'left',size:300}},
+  {id:'browser',title:'Trình duyệt',component:BrowserPanel,icon:IconFolder,dockTitle:dockTitle('browser'),placement:{relativeTo:'layers',direction:'above',size:browserHeight}},
+  {id:'digitizing',title:'Số hóa nâng cao',component:DigitizingPanel,icon:IconLocation,dockTitle:dockTitle('digitizing'),minimumHeight:restHeight,placement:{relativeTo:'layers',direction:'below',size:restHeight}},
   {id:'details',title:'Thuộc tính',component:DetailsPanel,icon:IconInfoCircle,placement:{relativeTo:'map',direction:'right',size:288}},
   {id:'legend',title:'Chú giải',component:Legend,icon:IconPalette,initiallyClosed:true,placement:{relativeTo:'layers',direction:'below',size:180}},
   {id:'table',title:'Bảng dữ liệu',component:TablePanel,icon:IconStorage,initiallyClosed:true,placement:{relativeTo:'map',direction:'below',size:246}},
@@ -25,7 +26,7 @@ export const tabs = [
   {id:'compare',title:'Bản đồ so sánh',component:ComparePanel,icon:IconLocation,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:470}},
   {id:'temporal',title:'Bản đồ theo thời gian',component:TemporalPanel,icon:IconLocation,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:470}},
 ] as const satisfies readonly WorkspacePanel[];
-export const definition:BusinessWorkspace={id:'openviet_gis',title:'OpenViet GIS',panels:tabs,desktopSplit:true};
+export const definition:BusinessWorkspace={id:'openviet_gis',title:'OpenViet GIS',panels:tabs,desktopSplit:true,canvasPanel:'map'};
 export const gisSurface=(org:string,project:string)=>'gis:desktop-3:'+org+':'+project;
 
 export function showPanel(dock:DockviewApi|null|undefined,id:Panel,compact=false){
@@ -44,16 +45,8 @@ export function showPanel(dock:DockviewApi|null|undefined,id:Panel,compact=false
   const lower=attached('legend','digitizing');
   const right=attached('details','project','snapping');
   const review=attached('compare','temporal');
-  const leftSide={relativeTo:'map',direction:'left' as const,size:300};
-  if(id==='layers'||id==='browser'||id==='objects'){
-    if(tree)placement={relativeTo:tree,direction:'within'};
-    else if(lower)placement={relativeTo:lower,direction:'above',
-      size:Math.max(110,find(lower)!.api.height-(lower==='digitizing'?176:180))};
-    else placement=leftSide;
-  }else if(id==='digitizing'||id==='legend'){
-    if(id==='legend'&&attached('digitizing'))placement={relativeTo:'digitizing',direction:'above',size:180};
-    else if(lower||tree)placement={relativeTo:(lower||tree)!,direction:'below',size:id==='digitizing'?176:180};
-    else placement=leftSide;
+  if(id==='layers'||id==='browser'||id==='objects'||id==='digitizing'||id==='legend'){
+    placement=sideSlot(dock,id);
   }else if((id==='details'||id==='snapping'||id==='project')&&right)placement={relativeTo:right,direction:'within'};
   else if((id==='compare'||id==='temporal')&&review)placement={relativeTo:review,direction:'within'};
   else if(id==='map'){
@@ -64,8 +57,10 @@ export function showPanel(dock:DockviewApi|null|undefined,id:Panel,compact=false
   const anchor=placement&&find(placement.relativeTo);
   const direction=compact||window.innerWidth<=768?'within':placement?.direction??'within';
   const created=dock.addPanel({id:key(id),component:key(id),title:item.title,
+    minimumHeight:item.minimumHeight,
     position:anchor?{referencePanel:anchor,direction}:undefined,
     initialHeight:direction==='above'||direction==='below'?placement?.size:undefined,
     initialWidth:direction==='left'||direction==='right'?placement?.size:undefined});
+  if(!compact&&direction!=='within'&&['browser','layers','digitizing','legend'].includes(id))fitSides(dock);
   if(item.tabEdge&&!compact)created.group.api.setHeaderPosition(item.tabEdge);
 }
