@@ -175,6 +175,12 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
       const next=enforceGroups(layers,activeId,paths);
       if(next.some((r,i)=>r!==layers[i])){doc.changed();apply(next)}
     },
+    importPresentation:(next:LayerState[])=>{
+      if(!doc.allowed||doc.dirty||!doc.base||doc.conflict||doc.working||loading||next.length!==layers.length)return false;
+      if(next.some(r=>!layers.some(l=>l.meta.id===r.meta.id&&l.meta.readable&&l.meta.canExport&&l.meta.sourceId===r.meta.sourceId
+        &&l.meta.schemaRevision===r.meta.schemaRevision&&l.meta.contentRevision===r.meta.contentRevision)))return false;
+      apply(next);doc.changed();return true;
+    },
     applyTheme:(theme:Theme)=>{
       if(doc.pending||doc.working||loading)return false;
       const next=restoreTheme(layers,theme);

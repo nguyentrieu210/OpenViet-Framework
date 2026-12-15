@@ -12,3 +12,13 @@
 .ovg-revisions>div {border-top:1px solid var(--border-subtle);padding:7px 0}
 .ovg-revisions small {display:block}
 .ovg-doc p {margin:6px 2px}
+
+.ovg-doc-options{min-width:0}
+.ovg-project-crs,.ovg-qgis-project{padding-block:6px;border-top:1px solid var(--border-subtle);min-width:0;overflow-wrap:anywhere}
+.ovg-qgis-project summary{cursor:pointer;font-weight:600}
+.ovg-doc-options :is(label,small){display:block}
+.ovg-doc-options :is(input,select){display:block;width:100%;max-width:100%;box-sizing:border-box;margin:5px 0;padding:4px;font:inherit;color:inherit;background:var(--surface-card);border:1px solid var(--border-control);border-radius:4px}
+.ovg-doc-options section>div,.ovg-qgis-project>div{display:flex;gap:6px;flex-wrap:wrap;padding:6px 0}
+.ovg-qgis-project ul{padding-inline-start:16px}
+.ovg-qgis-project i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-inline-end:5px}
+.ovg-qgis-project [role=alert]{color:var(--danger)}

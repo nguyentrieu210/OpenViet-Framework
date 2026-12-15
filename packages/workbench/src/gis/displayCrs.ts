@@ -21,6 +21,12 @@ export const catalog:Crs[]=[
     name:'VN-2000 / TM-3 '+Math.floor(meridian)+'°'+String(meridian%1*60).padStart(2,'0')+'′'
   }))
 ];
+// The storage service also accepts geographic VN-2000 for exchange.
+export const exchange:Crs[]=[...catalog,{code:4756,vn:true,name:'VN-2000 · Kinh độ, vĩ độ'}];
+export function projectCode(layers:{display?:Record<string,unknown>}[]){
+  const code=layers.find(r=>catalog.some(c=>c.code===r.display?.projectCrs))?.display?.projectCrs;
+  return typeof code==='number'?code:4326;
+}
 export function searchCrs(query:string){
   const key=(s:string)=>s.toLowerCase().normalize('NFD').replace(/đ/g,'d').replace(/[^a-z0-9]/g,'');
   const terms=query.trim().split(/\s+/).map(key);
@@ -35,6 +41,7 @@ export function outside(c:Crs,[lon,lat]:number[]){
 // PROJ uses coordinate-frame rotations for EPSG:6960. The proj4js towgs84
 // parameter uses the position-vector convention, so reverse all three signs.
 export async function conversion(c:Crs){
+  if(c.code===4326)return (p:[number,number]):[number,number]=>[...p];
   const {default:proj4}=await import('proj4');
   const shift=c.vn?' +towgs84=-191.90441429,-39.30318279,-111.45032835,0.00928836,-0.01975479,0.00427372,0.252906278':' +datum=WGS84';
   const dest=c.code===3857?'EPSG:3857':'+proj=tmerc +lat_0=0 +lon_0='+c.meridian+

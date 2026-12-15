@@ -1,3 +1,4 @@
+import {ProjectCrs,QgisExchange} from './QgisExchange';
 import {useState} from 'react';
 import {IconDown, IconUp, IconHistory, IconRefresh, IconSave} from '@arco-design/web-react/icon';
 import {useGis} from './projectModel';
@@ -34,6 +35,8 @@ export function MapDocumentPanel(){
         <button type="button" aria-label="Đưa lớp lên" disabled={blocked||index<=0} onClick={()=>m.reorder(m.layer!.meta.id,-1)}><IconUp/></button>
         <button type="button" aria-label="Đưa lớp xuống" disabled={blocked||index<0||index>=m.layers.length-1} onClick={()=>m.reorder(m.layer!.meta.id,1)}><IconDown/></button>
       </div>
+      <ProjectCrs/>
+      {m.desktop&&<QgisExchange/>}
       {viewpoint && <button type="button" disabled={locked} onClick={()=>doc.locate(viewpoint)}>Về góc nhìn đã lưu</button>}
       {doc.allowed && <div>
         <button type="button" disabled={blocked} aria-pressed={doc.intent.mode==='set'} onClick={()=>doc.setView('set')}>Lấy góc nhìn</button>

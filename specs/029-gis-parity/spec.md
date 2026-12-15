@@ -211,3 +211,9 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 - Xem trước tệp QML, SLD, mẫu nội bộ. Báo nội dung bị bỏ qua và đơn vị trước khi thay đổi. Đối chiếu bằng trình đọc độc lập. Từ chối XML có thực thể, sai loại hình học và giá trị sai phạm vi. Tránh kèm thuộc tính riêng khi xuất kiểu.
 - Dùng quan hệ cùng dự án, có quyền đọc, cùng phiên bản. Chỉ nối khóa không rỗng, tách kết quả đã tải và toàn bộ. Không ghi dữ liệu nguồn khi cấu hình. Dùng chung biểu mẫu khi mở từ bản đồ và bảng, giữ ràng buộc bắt buộc.
 - Cho xem mô tả, biểu đồ theo trường, chú thích khi trỏ và hành động nội bộ có kiểm tra quyền. Không cho chạy lệnh hoặc URL lấy từ dữ liệu. Lưu theo phiên bản bản đồ, kiểm tra F5 và thu hồi quyền.
+
+### US7 · Hệ tọa độ và trao đổi dự án QGIS
+
+- Mốc 0c49d376 crs-display.ts có 24 lựa chọn hiển thị. Hợp đồng 277af6fb crs.rs bổ sung EPSG:4756 cho trao đổi. Phân biệt tọa độ lưu, hiển thị con trỏ, mặc định dự án và đầu ra. Không thay tọa độ gốc khi đổi cách đọc. Đối chiếu trực tiếp PROJ với cùng phép biến đổi EPSG:6960, kiểm tra ngoài múi.
+- Chọn hệ đầu ra cho GeoPackage và Shapefile. Chỉ gửi mã cho dịch vụ Rust. Khi đổi đích phải hủy bản xem trước cũ. Kiểm tra quyền, mã hệ, dấu vân tay, thông báo, tệp thực và checksum. Không mở quyền ghi hình học ngoài hợp đồng.
+- Đối chiếu QgisBindingManager và connectors/bindings. Tách trao đổi cấu hình QGS/QGZ không kèm dữ liệu với liên kết dịch vụ hai chiều. Kiểm tra dự án, tổ chức và revision. Cấm gửi thông tin xác thực, truy cập URI lạ, chạy macro hoặc nạp dữ liệu ngoài dự án. Xem phần không tương thích trước khi áp dụng. Mở qua PyQGIS độc lập. Không ghi nhận đồng bộ hai chiều nếu mới trao đổi tệp.

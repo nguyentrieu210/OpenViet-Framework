@@ -66,7 +66,7 @@ function kml(g:GisGeometry|null){
 }
 export const formats={geojson:'GeoJSON',gpkg:'GeoPackage',zip:'Shapefile ZIP',csv:'CSV · WKT',kml:'KML',gpx:'GPX',dxf:'DXF · XY'};
 export type Format=keyof typeof formats;
-export function encode(format:Format,features:GisFeature[],fields:string[]){
+export function encode(format:Format,features:GisFeature[],fields:string[],project?:(p:XY)=>XY){
   const doc='<?xml version="1.0" encoding="UTF-8"?>';
   if(format==='geojson')return new Blob([JSON.stringify({type:'FeatureCollection',features})],{type:'application/geo+json'});
   if(format==='csv'){
@@ -97,8 +97,11 @@ export function encode(format:Format,features:GisFeature[],fields:string[]){
     return new Blob([doc,'<gpx version="1.1" creator="OpenVietGIS" xmlns="http://www.topografix.com/GPX/1/1">',...waypoints,...tracks,'</gpx>'],{type:'application/gpx+xml'});
   }
   if(format!=='dxf')throw Error('Định dạng cần xác nhận trên máy chủ.');
-  const pairs=['0','SECTION','2','ENTITIES'];
-  const vertex=(kind:string,[x,y]:XY)=>pairs.push('0',kind,'8','0','10',String(x),'20',String(y),'30','0');
+  const pairs=project?['0','SECTION','2','HEADER','9','$INSUNITS','70','6','0','ENDSEC','0','SECTION','2','ENTITIES']:['0','SECTION','2','ENTITIES'];
+  const vertex=(kind:string,p:XY)=>{
+    const [x,y]=project?project(p):p;
+    pairs.push('0',kind,'8','0','10',String(x),'20',String(y),'30','0');
+  };
   for(const {shape} of shapes){
     for(const p of shape.points)vertex('POINT',p);
     function poly(path:XY[],closed:boolean){

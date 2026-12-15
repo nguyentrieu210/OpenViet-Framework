@@ -37,8 +37,8 @@ type Display={
   denominator:number;magnitude:number;changeMagnifier:(percent:number)=>void;
   locked:boolean;toggleLock:()=>void;paused:boolean;toggleRender:()=>void;canPause:boolean;progress:string;
 };
-export function MapReadout({crsRequest,display,preference,view,size,pointer,bearing,pitch=0,rotate,snapping,setSnapping,change}:{
-  crsRequest?:{code:number};display?:Display;preference?:string;view:MapView;size:MapSize;pointer:XY;bearing:number;pitch?:number;rotate:(v:number)=>void;
+export function MapReadout({projectCrs,crsRequest,display,preference,view,size,pointer,bearing,pitch=0,rotate,snapping,setSnapping,change}:{
+  projectCrs?:number;crsRequest?:{code:number};display?:Display;preference?:string;view:MapView;size:MapSize;pointer:XY;bearing:number;pitch?:number;rotate:(v:number)=>void;
   snapping:boolean;setSnapping:(v:boolean)=>void;change:(v:MapView)=>void;
 }){
   const position=useRef<HTMLInputElement>(null);
@@ -61,7 +61,7 @@ export function MapReadout({crsRequest,display,preference,view,size,pointer,bear
       return Array.isArray(ids)?ids.filter(id=>catalog.some(c=>c.code===id)).slice(0,5):[];
     }catch{return []}
   });
-  const crs=catalog.find(c=>c.code===recent[0])??catalog[0];
+  const crs=catalog.find(c=>c.code===(recent[0]??projectCrs))??catalog[0];
   const [sexagesimal,toggle]=useState(false);
   const [convert,setConvert]=useState<{code:number;run?:Awaited<ReturnType<typeof conversion>>}>();
   const [entry,setEntry]=useState<string>();

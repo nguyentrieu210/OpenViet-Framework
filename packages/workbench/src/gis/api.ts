@@ -792,10 +792,11 @@ export class GisClient {
     check(next === null || (next !== after && features.at(-1)?.id === next));
     return { features, next };
   }
-  async planExport(layer:GisLayer,format:'geopackage'|'shapefile_zip',signal:AbortSignal){
+  async planExport(layer:GisLayer,format:'geopackage'|'shapefile_zip',signal:AbortSignal,output=layer.nativeCrs){
+    check(Number.isSafeInteger(output)&&output>0);
     check(layer.canExport);
     const input={layer_id:layer.id,content_revision:layer.contentRevision,schema_revision:layer.schemaRevision,
-      output_format:format,output_crs:layer.nativeCrs};
+      output_format:format,output_crs:output};
     const p=object(await this.request(projectPath(layer)+'/exports/preview',signal,input));
     check(Object.entries(input).every(([k,v])=>p[k]===v)&&p.source_id===layer.sourceId&&
       p.feature_count===layer.featureCount&&p.confirmable===true&&p.source_crs===layer.nativeCrs);

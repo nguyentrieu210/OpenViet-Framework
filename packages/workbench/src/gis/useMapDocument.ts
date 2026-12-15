@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
+import {catalog,projectCode} from './displayCrs';
 import {GisError,type GisClient,type GisScope,type ProjectMap,type MapChange,type ProjectConfig,
   type ProjectViewpoint,type ProjectReference,type ProjectRevision,type ViewIntent} from './api';
 import type {LayerState} from './useProject';
@@ -41,6 +42,7 @@ function layerReferences(rows:LayerState[],source:ProjectConfig):ProjectReferenc
 
 export function useMapDocument(client:GisClient,scope:GisScope,rows:LayerState[],expired:()=>void,
   apply:(rows:LayerState[])=>void, resetCatalog:()=>void) {
+  const [projectCrs,setProjectCrs]=useState(4326);
   const [base,setBase]=useState<ProjectMap>();
   const [allowed,allow]=useState(false);
   const [problem,fail]=useState('');
@@ -80,6 +82,7 @@ export function useMapDocument(client:GisClient,scope:GisScope,rows:LayerState[]
   useEffect(()=>()=>op.current?.abort(),[]);
 
   function initialize(map:ProjectMap){
+    setProjectCrs(projectCode(map.config.layers));
     setBase(map);fail('');block(false);mark(false);retain(undefined);report('');
     chooseView({mode:'preserve'});history([]);page(null);
     locate(map.config.default_viewpoint);
@@ -119,6 +122,7 @@ export function useMapDocument(client:GisClient,scope:GisScope,rows:LayerState[]
     const {view,base,layers}=change;
     const config:ProjectConfig={basemap:'grid',layers,default_viewpoint:view.mode==='preserve'
       ?base.config.default_viewpoint:view.mode==='set'?view.value:null};
+    setProjectCrs(projectCode(config.layers));
     setBase({...base,config,revision});apply(applyReferences(rows,config));
     report('Đã lưu bản đồ · v'+revision);
     block(false);mark(false);retain(undefined);chooseView({mode:'preserve'});history([]);page(null);
@@ -134,10 +138,21 @@ export function useMapDocument(client:GisClient,scope:GisScope,rows:LayerState[]
       fail('Chưa xác minh được lần lưu. Có thể kiểm tra lại hoặc gửi đúng yêu cầu cũ.');
     }
   }
+  function selectProjectCrs(code:number){
+    if(!allowed||!base||working||pending||conflict||!catalog.some(c=>c.code===code))return;
+    setProjectCrs(code);mark(true);report('');
+  }
+  function references(){
+    const refs=layerReferences(rows,base!.config);
+    if(!refs.length&&projectCrs!==projectCode(base!.config.layers))
+      throw Error('Cần một lớp để lưu hệ tọa độ dự án.');
+    if(projectCrs===4326&&!refs.some(l=>l.display?.projectCrs!==undefined))return refs;
+    return refs.map(l=>({...l,display:{...l.display,projectCrs}}));
+  }
   function save(){
     if(!base||!allowed||conflict||op.current)return;
     void run(async signal=>{
-      const change=pending??{base,operation:crypto.randomUUID(),layers:layerReferences(rows,base.config),view:intent};
+      const change=pending??{base,operation:crypto.randomUUID(),layers:references(),view:intent};
       try{
         const revision=await client.saveMap(scope,change,signal);
         signal.throwIfAborted();
@@ -175,6 +190,7 @@ export function useMapDocument(client:GisClient,scope:GisScope,rows:LayerState[]
     }
     if(!window.confirm('Áp dụng cấu hình v'+row.revision+' vào bản nháp? Dữ liệu đối tượng giữ nguyên.'))return;
     const view=row.config.default_viewpoint;
+    setProjectCrs(projectCode(row.config.layers));
     apply(applyReferences(rows,row.config));locate(view);
     chooseView(view?{mode:'set',value:view}:{mode:'clear'});
     mark(true);fail('');report('Đang xem bản nháp v'+row.revision+'. Bấm lưu để tạo phiên bản mới.');
@@ -188,7 +204,7 @@ export function useMapDocument(client:GisClient,scope:GisScope,rows:LayerState[]
       report('');fail('');
     }catch(error){note(error)}
   }
-  return {live,subscribe,base,allowed,allow,working,dirty,conflict,pending,problem,notice,revisions,next,intent,camera,fit,track,
+  return {projectCrs,selectProjectCrs,live,subscribe,base,allowed,allow,working,dirty,conflict,pending,problem,notice,revisions,next,intent,camera,fit,track,
     initialize,note,save,reload,list,restore,setView,locate,discard,
     verify:()=>{if(pending)void run(signal=>checkReceipt(pending,signal))},
     changed:()=>{if(allowed&&base){mark(true);report('')}},

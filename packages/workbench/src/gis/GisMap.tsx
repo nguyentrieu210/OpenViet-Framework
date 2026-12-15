@@ -73,6 +73,7 @@ export interface GisMapProps {
   grid?: {visible:boolean; change:(visible:boolean)=>void};
   imagery?:boolean;
   onCenter?: (position:XY,resolution:number,bearing:number,pitch:number)=>void;
+  projectCrs?:number;
   crsRequest?:{code:number};
   resumeKey?:string;
   restoreCamera?: {center:XY;resolution:number;bearing:number;pitch?:number};
@@ -212,7 +213,7 @@ const PaintedScene=memo(function PaintedScene({children}:{paused:boolean;childre
 },(_,next)=>next.paused);
 
 export function GisMap({
-  onViewport,crsRequest,resumeKey,renderScope,progress,preference,navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
+  onViewport,projectCrs,crsRequest,resumeKey,renderScope,progress,preference,navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
   snapPolicy,onSnapping,configureSnap,review, fitSource, tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
 }: GisMapProps) {
   const canvas = useRef<SVGSVGElement>(null);
@@ -1019,7 +1020,7 @@ export function GisMap({
       <span className="ovg-map-scale" style={{ width: area.pixels }}>{area.text}</span>
       {!imagery && backdrop && <span className="ovg-attrib">Nền tổng quan · Natural Earth</span>}
       {skipped > 0 && <span role="status">{skipped} không hiển thị</span>}
-      {review?<span>{review==='source'?'Xem trước':'Chỉ đọc · WGS 84'}</span>:<MapReadout crsRequest={crsRequest} key={preference} preference={preference} {...{view,size,pointer,bearing,pitch,rotate,snapping,setSnapping}} change={setManualView}
+      {review?<span>{review==='source'?'Xem trước':'Chỉ đọc · WGS 84'}</span>:<MapReadout projectCrs={projectCrs} crsRequest={crsRequest} key={preference} preference={preference} {...{view,size,pointer,bearing,pitch,rotate,snapping,setSnapping}} change={setManualView}
         display={renderScope===undefined?undefined:{denominator,magnitude,changeMagnifier,
           locked:locked!==undefined,toggleLock,paused,toggleRender,canPause:canPause&&!moving,
           progress:progress||(surface.status==='loading'?'Đang khởi tạo bản đồ':'')}}/>}

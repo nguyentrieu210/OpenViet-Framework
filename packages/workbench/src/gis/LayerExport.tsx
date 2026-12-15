@@ -1,6 +1,7 @@
 import {useLayoutEffect,useRef,useState,useId} from 'react';
 import {createPortal} from 'react-dom';
 import {IconClose,IconDownload} from '@arco-design/web-react/icon';
+import {catalog,exchange,outside,conversion} from './displayCrs';
 import {GisError,type GisClient} from './api';
 import {useGis} from './projectModel';
 import {checkSource,collectFeatures,encode,formats,type Format} from './layerExport';
@@ -18,6 +19,8 @@ export function LayerExport(){
     const hits=m.selection.length?m.selection:m.selected?[m.selected]:[];
     return new Set(hits.filter(p=>p.layerId===m.exportId).map(p=>p.featureId));
   });
+  const [output,destination]=useState(layer?.nativeCrs??4326);
+  const [drawing,units]=useState(4326);
   const [only,limit]=useState(false);
   const [fields,set]=useState(()=>layer?.fields.map(f=>f.id)??[]);
   const [plan,preview]=useState<Plan|null>(null);
@@ -41,17 +44,28 @@ export function LayerExport(){
       let blob:Blob;
       if(binary){
         if(!plan){
-          const p=await m.gis.planExport(layer,format==='gpkg'?'geopackage':'shapefile_zip',signal);
+          const p=await m.gis.planExport(layer,format==='gpkg'?'geopackage':'shapefile_zip',signal,output);
           signal.throwIfAborted();
           preview(p);return;
         }
+        if(plan.input.output_crs!==output)throw Error('Cần xem trước với hệ đầu ra vừa chọn.');
         if(!approved&&plan.notices.some(n=>n.required))return;
         progress('Đang tạo tệp…');
         blob=await m.gis.binaryExport(layer,plan,signal);
       }else{
         const features=await collectFeatures(m.gis,layer,only?selected:null,fields,signal,n=>progress('Đã đọc '+n+' đối tượng'));
         signal.throwIfAborted();
-        blob=encode(format,features,fields);
+        if(format==='dxf'&&drawing!==4326){
+          const crs=catalog.find(c=>c.code===drawing)!;
+          const transform=await conversion(crs);
+          signal.throwIfAborted();
+          blob=encode(format,features,fields,p=>{
+            if(outside(crs,p))throw Error('Đối tượng nằm ngoài múi chiếu. Chọn hệ khác.');
+            const [x,y]=transform(p);
+            if(!Number.isFinite(x)||!Number.isFinite(y))throw Error('Không thể chuyển tọa độ.');
+            return [x,y];
+          });
+        }else blob=encode(format,features,fields);
       }
       await checkSource(m.gis,layer,signal);
       signal.throwIfAborted();
@@ -80,12 +94,15 @@ export function LayerExport(){
             change(e.target.value as Format);preview(null);approve(false);warn('');
           }}>{Object.entries(formats).map(([key,text])=><option key={key} value={key}>{text}</option>)}</select></label>
           <label className="gis-field">Tên tệp (.{format})<input required maxLength={120} value={name} onChange={e=>rename(e.target.value)}/></label>
-          {binary?<p>Máy chủ tạo tệp cho toàn lớp · EPSG:{layer.nativeCrs}. Kiểm tra trường dữ liệu trước khi xác nhận.</p>:<>
+          {(binary||format==='dxf')&&<label className="gis-field">Hệ tọa độ đầu ra<select value={binary?output:drawing} onChange={e=>{
+            (binary?destination:units)(Number(e.target.value));preview(null);approve(false);warn('');
+          }}>{(binary?exchange:catalog).map(c=><option key={c.code} value={c.code}>EPSG:{c.code} · {c.name}{c.code===layer.nativeCrs?' · Gốc':''}{c.code===m.doc.projectCrs?' · Dự án':''}</option>)}</select></label>}
+          {binary?<p>Máy chủ tạo tệp cho toàn lớp · EPSG:{layer.nativeCrs} → EPSG:{output}. Kiểm tra trường dữ liệu trước khi xác nhận.</p>:<>
             <label className="gis-field">Phạm vi<select value={only?'selected':'all'} onChange={e=>limit(e.target.value==='selected')}>
               <option value="all">Toàn bộ lớp</option>
               <option value="selected" disabled={!selected.size}>Đang chọn ({selected.size})</option>
             </select></label>
-            <p>WGS 84 · EPSG:4326{format==='dxf'?' · Chỉ hình học XY theo độ, vùng xuất thành đường khép kín.':
+            <p>{format==='dxf'?'EPSG:'+drawing+' · XY theo '+(drawing===4326?'độ':'mét')+', vùng xuất thành đường khép kín.':'WGS 84 · EPSG:4326'}{format==='dxf'?'':
               format==='gpx'?' · Chỉ điểm, đường và tên.':format==='csv'?' · UTF-8, hình học WKT.':''}</p>
             {format!=='gpx'&&format!=='dxf'&&<details><summary>Trường thuộc tính ({fields.length}/{layer.fields.length})</summary>
               <div className="ovg-export-options">{layer.fields.map(f=><label key={f.id}><input type="checkbox"
