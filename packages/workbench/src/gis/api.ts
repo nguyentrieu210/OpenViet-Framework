@@ -212,7 +212,7 @@ function references(value:unknown):ProjectReference[] {
     return result;
   });
 }
-function configuration(value:unknown):ProjectConfig {
+export function configuration(value:unknown):ProjectConfig {
   const {layers,basemap,default_viewpoint}=object(value);
   check(basemap==='grid');
   return {layers:references(layers),basemap,default_viewpoint:default_viewpoint===null?null:viewpoint(default_viewpoint)};
@@ -1214,6 +1214,14 @@ export class GisClient {
     await this.commit(scope, layer, operationId, {
       op_type: 'update', feature_id: featureId(feature.id), properties: feature.properties,
     }, signal);
+  }
+  async restoreRows(scope:GisScope,layer:GisLayer,rows:GisFeature[],signal:AbortSignal){
+    check(layer.canCreate&&layer.nativeCrs===4326&&layer.featureCount===0&&rows.length>0&&rows.length<=2000);
+    const ops=rows.map(f=>{
+      check(f.geometry?.type===layer.geometryType);
+      return {op_type:'create',feature_id:featureId(f.id),properties:f.properties,geometry:f.geometry};
+    });
+    return this.commit(scope,layer,crypto.randomUUID(),ops,signal,'Khôi phục lớp từ bản sao');
   }
   async add(scope: GisScope, layer: GisLayer, feature: GisFeature, operationId: string, signal?: AbortSignal) {
     if (!layer.canCreate || layer.nativeCrs !== 4326) throw new GisError(403, 'Không thể thêm đối tượng trên lớp này.');

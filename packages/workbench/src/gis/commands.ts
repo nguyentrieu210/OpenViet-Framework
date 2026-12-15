@@ -4,6 +4,7 @@ import {normalizeSearchText,type WorkbenchCommand} from '../registries';
 
 export type GisAction={id:string;title:string;run:()=>void;off?:boolean;key?:string};
 const aliases:Record<string,string[]>={
+  'project.archive':['backup','restore','cloud'],
   'project.new':['new project'], 'project.open':['open','open project'],
   'map.save_configuration':['save','save map'], 'layer.refresh':['reload','refresh'],
   'view.field':['gps','survey','field','route','bookmark','tìm đường','địa chỉ','dấu trang'],

@@ -34,6 +34,7 @@ import type {GisEditMode} from './GisMap';
 import {editableDraft} from './mapGeometry';
 import {MapControls} from './MapControls';
 import './desktop.css';
+const ProjectArchive=lazy(()=>import('./ProjectArchive'));
 const PluginManager=lazy(()=>import('./PluginManager'));
 const PrintStudio=lazy(()=>import('./PrintStudio'));
 
@@ -121,7 +122,7 @@ type Props={preferenceScope:string;active:boolean;dock?:DockviewApi;projects:Gis
 export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,reset,children}:Props){
   const {commands}=useWorkbench();
   const m=useGis(), {projectId,organizationId}=m.scope;
-  const [mode,show]=useState<'project'|'layer'|'tools'|'raster'|'paper'|'help'|'layouts'|'sources'|'plugins'|'preferences'>();
+  const [mode,show]=useState<'project'|'layer'|'tools'|'raster'|'paper'|'help'|'layouts'|'sources'|'plugins'|'archive'|'preferences'>();
   const profile=useGisPreferences('ovf:gis:preferences:v1:'+preferenceScope);
   const {keys,color}=profile.settings;
   const preferences:Action={id:'workspace.preferences',title:'Phím tắt và giao diện',glyph:'options',run:()=>show('preferences')};
@@ -222,7 +223,8 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
         {palettes:[{ids:(chrome.bands??defaultBands).flat(),x:.16,y:.15,width:540}]})}
   ];
   const sources:Action={id:'layer.sources',title:'Quản lý nguồn dữ liệu',glyph:'database',run:()=>show('sources'),off:blocked};
-  const items={'Dự án':file,'Biên tập':[...edit,...shapeActions],'Xem':panels,'Lớp':[...layers,sources,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,preferences,settings],
+  const archive:Action={id:'project.archive',title:'Sao lưu và khôi phục',glyph:'database',run:()=>show('archive'),off:blocked||m.doc.dirty};
+  const items={'Dự án':[...file,archive],'Biên tập':[...edit,...shapeActions],'Xem':panels,'Lớp':[...layers,sources,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,preferences,settings],
           'Cơ sở dữ liệu':[browser,sources,table,tools],'Xử lý':[tools,raster,plugins,shapeActions.find(a=>a.id==='edit.topology')!],'Trợ giúp':[help]};
   for(const list of Object.values(items)){
     for(const a of list)a.key=keys[bindingId(a.id)]||undefined;
@@ -292,6 +294,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
       organizationId={organizationId} projectId={projectId||undefined} disabled={locked||m.doc.dirty}
       onCreated={id=>id===projectId?m.refresh():select(id)} close={close} onExpired={m.expire}/>,document.body)}
     {m.shapeWork&&!m.drawing&&<GeometryReview work={m.shapeWork}/>}
+    {mode==='archive'&&createPortal(<Suspense fallback={null}><ProjectArchive close={close} select={select} title={projects.find(p=>p.id===projectId)?.name??'Dự án'}/></Suspense>,document.body)}
     {mode==='plugins'&&createPortal(<Suspense fallback={null}><PluginManager close={close}/></Suspense>,document.body)}
     {mode==='sources'&&createPortal(<SourceManager close={close}/>,document.body)}
     {mode==='paper'&&createPortal(<Suspense fallback={<p role="status">Đang mở bố cục…</p>}><PrintStudio key={m.scope.projectId} close={close}/></Suspense>,document.body)}
