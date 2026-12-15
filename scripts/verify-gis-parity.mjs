@@ -1,3 +1,4 @@
+import {inspect,summary,requireEvidence} from './gis-evidence.mjs';
 import {execFileSync} from 'node:child_process';
 import {existsSync,readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
@@ -19,6 +20,14 @@ for(const [alias,id] of Object.entries(inventory.bridge)){
   assert.ok(rows.some(r=>terms(r[3]).includes(id)&&terms(r[4]).includes(alias)),alias);
 }
 assert.deepEqual(rows.map(r=>r[1]).sort(),[...spec.matchAll(/\*\*(FR-\d+)\*\*/g)].map(m=>m[1]).sort());
+const records=inspect();
+assert.deepEqual(records.map(r=>r.id).sort(),[...ids].sort());
+const acceptance=read('docs/qa/gis/acceptance.md');
+for(const r of records){
+  assert.ok(!['MISSING','INVALID','INCOMPLETE'].includes(r.status),r.id+' '+r.status);
+  assert.ok(acceptance.includes('['+r.id+']('+r.id+'.md)'),r.id);
+}
+console.log(summary(records));
 const cases=[];
 for(const [id,fr,status,,,owner] of rows){
   assert.ok(['B','P','U'].includes(status),id);
@@ -39,6 +48,6 @@ for(const timed of [false,true]){
 }
 if(process.argv.includes('--accept')){
   assert.equal(cases.length,rows.length,'Missing paired tests');
-  for(const id of ids)assert.match(read('docs/qa/gis/'+id+'.md'),/^Result: PASS$/m,id);
+  requireEvidence(records);
   console.log('Evidence available for manual review');
 }

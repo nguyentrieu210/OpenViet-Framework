@@ -1,3 +1,4 @@
+import {inspect,summary,requireEvidence} from './gis-evidence.mjs';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {readFileSync,writeFileSync,existsSync,lstatSync,rmSync} from 'node:fs';
 import {resolve,relative,dirname,isAbsolute,sep} from 'node:path';
@@ -95,19 +96,39 @@ function committed(scope){
   const files=[...new Set(scope.tasks.flatMap(t=>t.paths))];
   return !git('ls-files','--others','--exclude-standard','-z','--',...files);
 }
+const gis=scope=>scope.dir==='specs/029-gis-parity';
+function gaps(scope){
+  if(!gis(scope))return '';
+  const rows=inspect(root);
+  const related=rows.filter(r=>scope.ids.includes(r.task));
+  return ' '+summary(scope.ids.includes('T086')||!related.length?rows:related);
+}
+function checkFollowup(scope,status,note){
+  if(!gis(scope))return;
+  if(status==='done'&&scope.ids.includes('T086'))requireEvidence(inspect(root));
+  if(status==='next'){
+    const ids=[...new Set(note.match(/\bT\d{3,}\b/g)||[])];
+    if(!ids.length)deny('Ghi mã nhiệm vụ tiếp theo.'+gaps(scope));
+    load(scope.dir,ids);
+  }
+}
 function beforeReport(){
   if(event.stop_hook_active||!existsSync(state))return;
   const scope=active();
-  if(blocked(scope)||committed(scope))return;
+  if(blocked(scope))return;
+  if(reviewed(scope))checkFollowup(scope,'done','');
+  if(committed(scope))return;
   if(reviewed(scope)&&scope.proof.fingerprint===staged(scope))return;
-  if(pending(scope))return block(policy+pending(scope)+' Đối chiếu và chuyển sang cụm tiếp theo bằng start sau khi ghi commit.');
-  if(scope.proof)return block(policy+' Đối chiếu lại cả đợt vừa kiểm, chọn cụm tiếp theo trong spec. Dùng review next để ghi công việc tiếp theo, chỉ review done khi đã hết việc được giao.');
-  block(policy+' '+scope.dir+' '+scope.ids.join(' '));
+  const guide=policy+gaps(scope);
+  if(pending(scope))return block(guide+pending(scope)+' Đối chiếu và chuyển sang cụm tiếp theo bằng start sau khi ghi commit.');
+  if(scope.proof)return block(guide+' Đối chiếu lại cả đợt vừa kiểm, chọn cụm tiếp theo trong spec. Dùng review next để ghi công việc tiếp theo, chỉ review done khi đã hết việc được giao.');
+  block(guide+' '+scope.dir+' '+scope.ids.join(' '));
 }
 function run(){
   if(mode==='finish'){
     if(!existsSync(state))return;
     const scope=active();
+    if(!blocked(scope)&&reviewed(scope))checkFollowup(scope,'done','');
     if(!blocked(scope)&&!committed(scope))deny('Còn việc hoặc chưa ghi đúng bản đã kiểm. Giữ trạng thái để tiếp tục.'+pending(scope));
     rmSync(state,{force:true});return;
   }
@@ -120,8 +141,9 @@ function run(){
     if(stop)return beforeReport();
     if(event.hook_event_name==='PreToolUse')return tools();
     const scope=active();
-    if(event.hook_event_name==='UserPromptSubmit')return context(policy+pending(scope));
-    return context(policy+pending(scope)+' '+scope.dir+' only. '+scope.tasks.map(t=>t.summary+' | check: '+t.check).join('\n'));
+    const guide=policy+pending(scope)+gaps(scope);
+    if(event.hook_event_name==='UserPromptSubmit')return context(guide);
+    return context(guide+' '+scope.dir+' only. '+scope.tasks.map(t=>t.summary+' | check: '+t.check).join('\n'));
   }
   const scope=active();
   if(mode==='review'){
@@ -130,6 +152,7 @@ function run(){
     if(!['ready','blocked','next','done'].includes(status)||note.length<20)deny('review ready|blocked|next|done <specific findings and remaining work>');
     if(status==='next'||status==='done'){
       if(!scope.proof||scope.proof.fingerprint!==staged(scope))deny('Review the verified tree before committing');
+      checkFollowup(scope,status,note);
       writeFileSync(state,JSON.stringify({...scope,followup:{status,note,fingerprint:scope.proof.fingerprint}}));
       return;
     }
@@ -138,7 +161,7 @@ function run(){
     writeFileSync(state,JSON.stringify({...scope,proof:null,followup:null,review:{status,note,head,fingerprint}}));
     return;
   }
-  if(mode==='status'){console.log(scope.tasks,scope.review,scope.followup);return}
+  if(mode==='status'){console.log(scope.tasks,scope.review,scope.followup,gaps(scope));return}
   const fingerprint=staged(scope);
   if(mode==='verify'){
     if(scope.review?.status!=='ready'||scope.review.fingerprint!==fingerprint)deny(policy);
@@ -156,6 +179,7 @@ function run(){
   }
   if(mode!=='commit'||scope.proof?.fingerprint!==fingerprint)deny('Run node scripts/spec-gate.mjs verify <test command> on this staged tree');
   if(scope.followup?.fingerprint!==fingerprint)deny('Review remaining work with review next or review done');
+  checkFollowup(scope,scope.followup.status,scope.followup.note);
   console.log('Verified '+scope.dir+' '+scope.ids.join(','));
 }
 function context(additionalContext){

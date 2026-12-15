@@ -1,0 +1,99 @@
+# Hồ sơ nghiệm thu GIS desktop
+
+Chưa đủ bằng chứng để công bố ngang frontend cũ và QGIS. Bảng này dẫn đến từng hồ sơ hiện hành. Đọc dòng `Result` của hồ sơ để biết mức kiểm chứng. Lệnh `node scripts/spec-gate.mjs status` tổng hợp hồ sơ theo nhiệm vụ. Khi rà toàn bộ, chọn T086.
+
+Mốc rà trong môi trường riêng trên i7 có 83 bộ thử và 83 hồ sơ DEV. Mã đối chiếu cũ là 0c49d376. Dữ liệu đều do bộ thử tạo. Các ca Chromium có mô phỏng dịch vụ. Một số luồng đã chạy thêm với PostGIS thật ở dev như xử lý vùng, lịch sử, khôi phục dự án và nạp điểm ảnh bay. Đây chưa phải kiểm chứng dữ liệu thực tế của khách hàng.
+
+QGIS 3.44.16 đọc được QGS và QGZ cấu hình, mỗi tệp có hai lớp bộ nhớ trống EPSG:5899. GeoPackage EPSG:9210 có hai đối tượng, khoảng cách tới điểm kiểm là 0 m. So 72 phép chiếu cùng tham số với PROJ cho sai khác dưới 0,01 m. Phép so số này không chứng nhận độ chính xác khảo sát.
+
+## Các việc còn mở
+
+- Đối chiếu từng lệnh, bí danh, bố cục, bàn phím và quyền trên cùng kịch bản desktop. Đo kéo và đổi mức ở ba độ phân giải, tách GPU phần mềm với GPU tham chiếu.
+- So từng kiểu hình, quy tắc ký hiệu, đầu ra xử lý, cấu trúc tệp, bản in và sai số trên cùng đầu vào. Kiểm tra tình huống mất quyền, xung đột và mất mạng.
+- Với ảnh bay và dữ liệu 3D, cần ảnh thực đã cấp phép, dựng ảnh trực giao, DSM và đọc phân cấp theo vùng. Đánh giá riêng các thiết bị, bộ cung cấp và plugin chưa có trên host web.
+
+| Mã và hồ sơ | Yêu cầu | Kiểm tra | Phạm vi |
+|---|---|---|---|
+| [SHELL-01](SHELL-01.md) | FR-001 | [Ca thử](../../../e2e/parity/SHELL-01.mjs) | Một lệnh trên các bề mặt GIS |
+| [SHELL-02](SHELL-02.md) | FR-002 | [Ca thử](../../../e2e/parity/SHELL-02.mjs) | Sắp xếp thanh công cụ |
+| [SHELL-03](SHELL-03.md) | FR-003 | [Ca thử](../../../e2e/parity/SHELL-03.mjs) | Tìm kiếm trong dự án |
+| [SHELL-04](SHELL-04.md) | FR-004 | [Ca thử](../../../e2e/parity/SHELL-04.mjs) | Thanh trạng thái bản đồ 2D |
+| [SHELL-05](SHELL-05.md) | FR-005 | [Ca thử](../../../e2e/parity/SHELL-05.mjs) | Phím tắt và giao diện GIS |
+| [SHELL-06](SHELL-06.md) | FR-006 | [Ca thử](../../../e2e/parity/SHELL-06.mjs) | Tập trung bản đồ và toàn màn hình |
+| [SHELL-07](SHELL-07.md) | FR-007 | [Ca thử](../../../e2e/parity/SHELL-07.mjs) | Khôi phục dự án |
+| [SHELL-08](SHELL-08.md) | FR-008 | [Ca thử](../../../e2e/parity/SHELL-08.mjs) | Ranh giới phiên GIS |
+| [DOCK-01](DOCK-01.md) | FR-009 | [Ca thử](../../../e2e/parity/DOCK-01.mjs) | Kích thước các cạnh |
+| [DOCK-02](DOCK-02.md) | FR-010 | [Ca thử](../../../e2e/parity/DOCK-02.mjs) | Ghép tab, cửa sổ nổi và hồ sơ bố cục |
+| [DOCK-03](DOCK-03.md) | FR-011 | [Ca thử](../../../e2e/parity/DOCK-03.mjs) | Trình duyệt PostGIS |
+| [DOCK-04](DOCK-04.md) | FR-012 | [Ca thử](../../../e2e/parity/DOCK-04.mjs) | Quản lý nguồn |
+| [DOCK-05](DOCK-05.md) | FR-013 | [Ca thử](../../../e2e/parity/DOCK-05.mjs) | Nhóm lớp nhiều cấp |
+| [DOCK-06](DOCK-06.md) | FR-014 | [Ca thử](../../../e2e/parity/DOCK-06.mjs) | Thao tác trên dòng lớp |
+| [DOCK-07](DOCK-07.md) | FR-015 | [Ca thử](../../../e2e/parity/DOCK-07.mjs) | Chú giải và bộ lọc cây |
+| [DOCK-08](DOCK-08.md) | FR-016 | [Ca thử](../../../e2e/parity/DOCK-08.mjs) | Chủ đề bản đồ và nhóm độc quyền |
+| [DOCK-09](DOCK-09.md) | FR-017 | [Ca thử](../../../e2e/parity/DOCK-09.mjs) | Thứ tự vẽ và camera khung phụ |
+| [DOCK-10](DOCK-10.md) | FR-018 | [Ca thử](../../../e2e/parity/DOCK-10.mjs) | Gỡ lớp và vòng đời nguồn |
+| [STYLE-01](STYLE-01.md) | FR-019 | [Ca thử](../../../e2e/parity/STYLE-01.mjs) | Hộp thoại Thuộc tính lớp |
+| [STYLE-02](STYLE-02.md) | FR-020 | [Ca thử](../../../e2e/parity/STYLE-02.mjs) | Ký hiệu lớp và chú giải |
+| [STYLE-03](STYLE-03.md) | FR-021 | [Ca thử](../../../e2e/parity/STYLE-03.mjs) | Kiểu lớp và biểu thức |
+| [STYLE-04](STYLE-04.md) | FR-022 | [Ca thử](../../../e2e/parity/STYLE-04.mjs) | Kiểu lớp và biểu thức |
+| [STYLE-05](STYLE-05.md) | FR-023 | [Ca thử](../../../e2e/parity/STYLE-05.mjs) | Kiểu lớp và biểu thức |
+| [STYLE-06](STYLE-06.md) | FR-024 | [Ca thử](../../../e2e/parity/STYLE-06.mjs) | Thuộc tính lớp |
+| [STYLE-07](STYLE-07.md) | FR-025 | [Ca thử](../../../e2e/parity/STYLE-07.mjs) | Thuộc tính lớp |
+| [STYLE-08](STYLE-08.md) | FR-026 | [Ca thử](../../../e2e/parity/STYLE-08.mjs) | Thuộc tính lớp |
+| [STYLE-09](STYLE-09.md) | FR-027 | [Ca thử](../../../e2e/parity/STYLE-09.mjs) | Kiểu lớp và biểu thức |
+| [TABLE-01](TABLE-01.md) | FR-028 | [Ca thử](../../../e2e/parity/TABLE-01.mjs) | Bảng thuộc tính |
+| [TABLE-02](TABLE-02.md) | FR-029 | [Ca thử](../../../e2e/parity/TABLE-02.mjs) | Bảng thuộc tính |
+| [TABLE-03](TABLE-03.md) | FR-030 | [Ca thử](../../../e2e/parity/TABLE-03.mjs) | Bảng thuộc tính |
+| [TABLE-04](TABLE-04.md) | FR-031 | [Ca thử](../../../e2e/parity/TABLE-04.mjs) | Bảng thuộc tính |
+| [TABLE-05](TABLE-05.md) | FR-032 | [Ca thử](../../../e2e/parity/TABLE-05.mjs) | Bảng thuộc tính |
+| [TABLE-06](TABLE-06.md) | FR-033 | [Ca thử](../../../e2e/parity/TABLE-06.mjs) | Bảng thuộc tính |
+| [TABLE-07](TABLE-07.md) | FR-034 | [Ca thử](../../../e2e/parity/TABLE-07.mjs) | Bảng thuộc tính |
+| [TABLE-08](TABLE-08.md) | FR-035 | [Ca thử](../../../e2e/parity/TABLE-08.mjs) | Bảng thuộc tính |
+| [EDIT-01](EDIT-01.md) | FR-036 | [Ca thử](../../../e2e/parity/EDIT-01.mjs) | Điều hướng |
+| [EDIT-02](EDIT-02.md) | FR-037 | [Ca thử](../../../e2e/parity/EDIT-02.mjs) | Result: DEV |
+| [EDIT-03](EDIT-03.md) | FR-038 | [Ca thử](../../../e2e/parity/EDIT-03.mjs) | Bản nháp và biên nhận |
+| [EDIT-04](EDIT-04.md) | FR-039 | [Ca thử](../../../e2e/parity/EDIT-04.mjs) | Bắt dính |
+| [EDIT-05](EDIT-05.md) | FR-040 | [Ca thử](../../../e2e/parity/EDIT-05.mjs) | Quy tắc hình học |
+| [EDIT-06](EDIT-06.md) | FR-041 | [Ca thử](../../../e2e/parity/EDIT-06.mjs) | Biên tập nhiều hình |
+| [EDIT-07](EDIT-07.md) | FR-042 | [Ca thử](../../../e2e/parity/EDIT-07.mjs) | Số hóa |
+| [EDIT-08](EDIT-08.md) | FR-043 | [Ca thử](../../../e2e/parity/EDIT-08.mjs) | Xung đột và đối soát |
+| [EDIT-09](EDIT-09.md) | FR-044 | [Ca thử](../../../e2e/parity/EDIT-09.mjs) | Result: DEV |
+| [PROC-01](PROC-01.md) | FR-045 | [Ca thử](../../../e2e/parity/PROC-01.mjs) | Xử lý không gian |
+| [PROC-02](PROC-02.md) | FR-046 | [Ca thử](../../../e2e/parity/PROC-02.mjs) | Xử lý không gian |
+| [PROC-03](PROC-03.md) | FR-047 | [Ca thử](../../../e2e/parity/PROC-03.mjs) | Xử lý không gian |
+| [PROC-04](PROC-04.md) | FR-048 | [Ca thử](../../../e2e/parity/PROC-04.mjs) | Xử lý không gian |
+| [PROC-05](PROC-05.md) | FR-049 | [Ca thử](../../../e2e/parity/PROC-05.mjs) | Xử lý không gian |
+| [PROC-06](PROC-06.md) | FR-050 | [Ca thử](../../../e2e/parity/PROC-06.mjs) | Mô hình xử lý vector |
+| [PROC-07](PROC-07.md) | FR-051 | [Ca thử](../../../e2e/parity/PROC-07.mjs) | Hiển thị raster |
+| [PROC-08](PROC-08.md) | FR-052 | [Ca thử](../../../e2e/parity/PROC-08.mjs) | Xử lý raster |
+| [PROC-09](PROC-09.md) | FR-053 | [Ca thử](../../../e2e/parity/PROC-09.mjs) | Điểm khống chế |
+| [PROC-10](PROC-10.md) | FR-054 | [Ca thử](../../../e2e/parity/PROC-10.mjs) | GIS desktop |
+| [OUTPUT-01](OUTPUT-01.md) | FR-055 | [Ca thử](../../../e2e/parity/OUTPUT-01.mjs) | GIS desktop |
+| [OUTPUT-02](OUTPUT-02.md) | FR-056 | [Ca thử](../../../e2e/parity/OUTPUT-02.mjs) | GIS desktop |
+| [OUTPUT-03](OUTPUT-03.md) | FR-057 | [Ca thử](../../../e2e/parity/OUTPUT-03.mjs) | GIS desktop |
+| [OUTPUT-04](OUTPUT-04.md) | FR-058 | [Ca thử](../../../e2e/parity/OUTPUT-04.mjs) | GIS desktop |
+| [OUTPUT-05](OUTPUT-05.md) | FR-059 | [Ca thử](../../../e2e/parity/OUTPUT-05.mjs) | GIS desktop |
+| [OUTPUT-06](OUTPUT-06.md) | FR-060 | [Ca thử](../../../e2e/parity/OUTPUT-06.mjs) | Trao đổi hệ tọa độ và dự án |
+| [OUTPUT-07](OUTPUT-07.md) | FR-061 | [Ca thử](../../../e2e/parity/OUTPUT-07.mjs) | Result: DEV |
+| [OUTPUT-08](OUTPUT-08.md) | FR-062 | [Ca thử](../../../e2e/parity/OUTPUT-08.mjs) | Trao đổi hệ tọa độ và dự án |
+| [COLLAB-01](COLLAB-01.md) | FR-063 | [Ca thử](../../../e2e/parity/COLLAB-01.mjs) | Cảnh 3D |
+| [COLLAB-02](COLLAB-02.md) | FR-064 | [Ca thử](../../../e2e/parity/COLLAB-02.mjs) | Tham chiếu CAD |
+| [COLLAB-03](COLLAB-03.md) | FR-065 | [Ca thử](../../../e2e/parity/COLLAB-03.mjs) | Giữ không gian làm việc |
+| [COLLAB-04](COLLAB-04.md) | FR-066 | [Ca thử](../../../e2e/parity/COLLAB-04.mjs) | Xem trước thay đổi trong trợ lý |
+| [COLLAB-05](COLLAB-05.md) | FR-067 | [Ca thử](../../../e2e/parity/COLLAB-05.mjs) | Trao đổi theo đối tượng |
+| [COLLAB-06](COLLAB-06.md) | FR-068 | [Ca thử](../../../e2e/parity/COLLAB-06.mjs) | Quản lý tiện ích chính thức |
+| [COLLAB-07](COLLAB-07.md) | FR-069 | [Ca thử](../../../e2e/parity/COLLAB-07.mjs) | Bảng lệnh |
+| [COLLAB-08](COLLAB-08.md) | FR-070 | [Ca thử](../../../e2e/parity/COLLAB-08.mjs) | Đo khi kéo |
+| [COLLAB-09](COLLAB-09.md) | FR-071 | [Ca thử](../../../e2e/parity/COLLAB-09.mjs) | Mất kết nối khi sửa |
+| [EXT-01](EXT-01.md) | FR-072 | [Ca thử](../../../e2e/parity/EXT-01.mjs) | Khôi phục lớp vector |
+| [EXT-02](EXT-02.md) | FR-073 | [Ca thử](../../../e2e/parity/EXT-02.mjs) | Khảo sát và ERP |
+| [EXT-03](EXT-03.md) | FR-074 | [Ca thử](../../../e2e/parity/EXT-03.mjs) | Kiểm tra bộ ảnh |
+| [EXT-04](EXT-04.md) | FR-075 | [Ca thử](../../../e2e/parity/EXT-04.mjs) | Công bố và kết nối |
+| [EXT-05](EXT-05.md) | FR-076 | [Ca thử](../../../e2e/parity/EXT-05.mjs) | Liên kết vào dự án |
+| [EXT-06](EXT-06.md) | FR-077 | [Ca thử](../../../e2e/parity/EXT-06.mjs) | Kho bản sao Cloud |
+| [EXT-07](EXT-07.md) | FR-078 | [Ca thử](../../../e2e/parity/EXT-07.mjs) | Tuyến và dấu trang |
+| [EXT-08](EXT-08.md) | FR-079 | [Ca thử](../../../e2e/parity/EXT-08.mjs) | Đám mây điểm và lưới |
+| [EXT-09](EXT-09.md) | FR-080 | [Ca thử](../../../e2e/parity/EXT-09.mjs) | Bộ cung cấp |
+| [EXT-10](EXT-10.md) | FR-081 | [Ca thử](../../../e2e/parity/EXT-10.mjs) | Số nhà và đối tác |
+| [EXT-11](EXT-11.md) | FR-082 | [Ca thử](../../../e2e/parity/EXT-11.mjs) | Đọc theo vùng |
+| [EXT-12](EXT-12.md) | FR-083 | [Ca thử](../../../e2e/parity/EXT-12.mjs) | Hướng dẫn GIS |

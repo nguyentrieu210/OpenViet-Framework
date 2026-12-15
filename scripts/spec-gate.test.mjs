@@ -72,4 +72,33 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
   file('other','external');git('add','other');assert.equal(verify(),1);
   file('specs/test/tasks.md','- [ ] T001 FR-001 `other` | check: fixture');
   assert.equal(patch('*** Update File: other'),'deny');
+  const d='specs/029-gis-parity';
+  for(const folder of [d,'docs/qa/gis','e2e/parity'])mkdirSync(join(cwd,folder),{recursive:true});
+  file(d+'/spec.md','- **FR-001** SHELL-01 — Sample');
+  file(d+'/plan.md','Verification: node check.mjs');
+  file(d+'/tasks.md','- [ ] T003 [US1] FR-001 SHELL-01 `source` | check: fixture\n- [ ] T086 FR-001 `source` | check: all');
+  git('restore','--staged','other');
+  const report='docs/qa/gis/SHELL-01.md';
+  const setup=()=>{
+    assert.equal(run(['start',d,'T086']).status,0);
+    assert.equal(review('ready'),0);assert.equal(verify(),0);
+  };
+  setup();
+  assert.match(hook('SessionStart').hookSpecificOutput.additionalContext,/MISSING.*SHELL-01 \(T003\)/);
+  assert.equal(review('done'),1);assert.equal(review('next'),1);
+  assert.equal(run(['review','next','T999 missing followup task must fail']).status,1);
+  assert.equal(run(['review','next','T003 check shell command aliases and permissions']).status,0);
+  assert.match(hook('SubagentStop').reason,/T003 check shell/);
+  file('e2e/parity/SHELL-01.mjs','fixture');
+  for(const [data,key] of [['Result: DEV','DEV'],['Result: PASS\nResult: DEV','INVALID'],['Result: PASS','INCOMPLETE']]){
+    file(report,data);
+    assert.match(hook('UserPromptSubmit').hookSpecificOutput.additionalContext,new RegExp(key));
+    assert.equal(review('done'),1);
+  }
+  rmSync(join(cwd,report));symlinkSync(join(cwd,'source'),join(cwd,report));
+  assert.match(hook('Stop').reason,/Invalid evidence file/);
+  rmSync(join(cwd,report));
+  file(report,['Result: PASS','Commit: '+'a'.repeat(40),'Fixture: demo','Role: editor','Reference: legacy','QGIS: 3.44','Metrics: demo','Failures: none'].join('\n'));
+  setup();assert.equal(review('done'),0);
+  assert.equal(hook('Stop').decision,undefined);
 });
