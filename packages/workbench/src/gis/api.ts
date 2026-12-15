@@ -236,6 +236,51 @@ function checkedJob(scope:GisScope,raw:unknown,plan?:ProcessPlan):Job{
   return job;
 }
 
+export type ChangeOperation={
+  feature:string;kind:'create'|'update'|'delete';before:Row|null;after:Row|null;
+  beforeGeometry:Row|null;afterGeometry:Row|null;
+};
+export type LayerChange=GisScope&{
+  sourceId:string;id:string;operation:string;actor:string;when:string;summary:string;
+  count:number;base:string;result:string;reverts:string|null;operations:ChangeOperation[];
+};
+export function reversalMode(entry:LayerChange){
+  return entry.reverts && entry.summary!=='REDO · '+entry.reverts ? 'REDO' : 'UNDO';
+}
+function checkedChange(layer:GisLayer,row:Row,detail=false):LayerChange{
+  scoped(row,layer);
+  check(row.source_id===layer.sourceId);
+  const reverts=row.reverted_from_changeset_id===null?null:uuid(row.reverted_from_changeset_id);
+  check(row.status===(reverts?'reverted':'committed'));
+  const count=Number(row.operation_count);
+  check(count===row.operation_count&&Number.isSafeInteger(count)&&count>0);
+  const when=text(row.created_at);
+  check(Number.isFinite(Date.parse(when))&&typeof row.summary==='string');
+  const nullable=(v:unknown)=>v===null?null:object(v);
+  const operations=items(row.operations).map((op,index):ChangeOperation=>{
+    const kind=op.op_type;
+    check(op.ordinal===index&&(kind==='create'||kind==='delete'||kind==='update'));
+    return {kind,feature:featureId(op.feature_id),before:nullable(op.before_properties),
+      after:nullable(op.after_properties),beforeGeometry:nullable(op.before_geometry),afterGeometry:nullable(op.after_geometry)};
+  });
+  check(operations.length===(detail?count:0));
+  return {organizationId:layer.organizationId,projectId:layer.projectId,sourceId:layer.sourceId,
+    id:uuid(row.id),operation:text(row.operation_id),actor:text(row.actor_display_snapshot),when,
+    summary:row.summary,count,base:pin(row.base_content_revision),result:pin(row.resulting_content_revision),reverts,operations};
+}
+export function isReversal(row:LayerChange,prior:LayerChange,operation:string){
+  return row.organizationId===prior.organizationId&&row.projectId===prior.projectId&&row.sourceId===prior.sourceId
+    &&row.id!==prior.id&&row.reverts===prior.id&&row.operation===operation&&row.base===prior.result
+    &&row.count===prior.count&&row.summary===reversalMode(prior)+' · '+prior.id;
+}
+function requireChange(layer:GisLayer,row?:LayerChange){
+  if(!layer.readable)throw new GisError(403,'Không thể đọc lịch sử lớp này.');
+  if(row){
+    requireScope(row,layer);
+    check(row.sourceId===layer.sourceId);
+  }
+}
+
 export class GisClient {
   private readonly send: typeof fetch;
   constructor(send: typeof fetch = globalThis.fetch.bind(globalThis)) {
@@ -413,6 +458,29 @@ export class GisClient {
     check(next === null || (next !== after && features.at(-1)?.id === next));
     return { features, next };
   }
+  async editHistory(layer:GisLayer,signal?:AbortSignal){
+    requireChange(layer);
+    const path=projectPath(layer)+'/sources/'+uuid(layer.sourceId)+'/changesets?limit=200';
+    const result=items(object(await this.request(path,signal)).items).map(r=>checkedChange(layer,r));
+    check(result.length<=200&&new Set(result.map(r=>r.id)).size===result.length);
+    return result;
+  }
+  async changeDetails(layer:GisLayer,entry:LayerChange,signal?:AbortSignal){
+    requireChange(layer,entry);
+    const row=checkedChange(layer,object(await this.request(projectPath(layer)+'/changesets/'+uuid(entry.id),signal)),true);
+    check(row.id===entry.id&&row.operation===entry.operation&&row.count===entry.count&&row.result===entry.result);
+    return row;
+  }
+  async reverse(layer:GisLayer,entry:LayerChange,operation:string,signal?:AbortSignal){
+    requireChange(layer,entry);
+    if(!layer.editable)throw new GisError(403,'Bạn không có quyền sửa lớp này.');
+    if(entry.result!==layer.contentRevision)throw new GisError(409,messages[409]);
+    const path=projectPath(layer)+'/changesets/'+uuid(entry.id)+'/revert';
+    const payload={operation_id:uuid(operation),summary:reversalMode(entry)+' · '+entry.id};
+    const row=checkedChange(layer,object(await this.request(path,signal,payload)),true);
+    check(isReversal(row,entry,operation));
+    return row;
+  }
   private async commit(scope: GisScope, layer: GisLayer, operationId: string, operation: Row, signal?: AbortSignal) {
     requireScope(scope, layer);
     if (!/^[a-zA-Z0-9_.:-]{1,128}$/.test(operationId)) throw new GisError(422, 'Mã thao tác không hợp lệ.');
@@ -420,6 +488,8 @@ export class GisClient {
       '/changesets', signal, {
       operation_id: operationId, base_content_revision: pin(layer.contentRevision),
       base_schema_revision: pin(layer.schemaRevision), operations: [operation],
+      summary: operation.op_type==='create'?'Thêm đối tượng':operation.op_type==='delete'?'Xóa đối tượng':
+        operation.geometry?'Sửa hình học':'Sửa thuộc tính',
     }));
     scoped(response, scope);
     uuid(response.id);

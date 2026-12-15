@@ -5,6 +5,7 @@ import {BasemapPicker,type Terrain} from './cartography';
 import { Suspense,useContext,useState,useMemo,useEffect } from 'react';
 import { IconDelete, IconEdit, IconLocation, IconPlus, IconSearch } from '@arco-design/web-react/icon';
 import {LayerSettings,LayerTree} from './ProjectLayers';
+import {EditHistory} from './EditHistory';
 import {MapDocumentPanel} from './MapDocumentPanel';
 import {MapControls} from './MapControls';
 import {combineSelection,targetKey,type Change} from './mapSelection';
@@ -133,7 +134,7 @@ export function LayersPanel() {
   const layer=m.layer;
   return <section className="gis-panel">
     <MapDocumentPanel/>
-    <div className="gis-section"><strong>Lớp bản đồ</strong><span>{m.layers.length}</span></div>
+    <div className="gis-section"><strong>Lớp bản đồ</strong><span>{m.layers.length}</span><EditHistory/></div>
     {!m.layers.length && <p>{m.loading ? 'Đang tải các lớp…' : m.failure || 'Chưa có lớp dữ liệu.'}</p>}
     <LayerTree/>
     {layer?.visible && <>

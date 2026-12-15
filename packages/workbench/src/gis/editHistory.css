@@ -1,0 +1,32 @@
+.gis-panel .ovg-log-trigger {padding:4px 6px;gap:4px;font-size:12px;border:0;background:transparent;color:var(--text-muted)}
+.ovg-journal {width:min(850px,90vw);height:min(580px,85vh);padding:0;border:1px solid var(--border-subtle);color:var(--text-primary);background:var(--surface-card);border-radius:12px;box-shadow:0 18px 64px #10243738;font:13px/1.45 var(--ov-font,system-ui,sans-serif)}
+.ovg-journal[open] {display:flex;flex-direction:column}
+.ovg-journal::backdrop {background:#10243766}
+.ovg-journal header,.ovg-journal footer {display:flex;align-items:center;gap:8px;padding:10px 16px}
+.ovg-journal header {border-bottom:1px solid var(--border-subtle)}
+.ovg-journal footer {border-top:1px solid var(--border-subtle);min-height:37px}
+.ovg-journal h2,.ovg-journal footer span {flex:1;min-width:0;overflow-wrap:anywhere}
+.ovg-journal h2,.ovg-journal h3 {margin:0;font-size:15px;color:inherit}
+.ovg-journal button {display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;background:transparent;color:inherit;font:inherit;padding:7px;border-radius:6px;border:1px solid transparent}
+.ovg-journal button:hover:not(:disabled) {background:var(--surface-hover)}
+.ovg-journal button:disabled {opacity:.65;cursor:default}
+.ovg-journal button:focus-visible {outline:2px solid var(--wb-active);outline-offset:-2px}
+.ovg-journal footer button {padding:6px 12px;border-color:var(--border-control)}
+.ovg-journal .ovg-confirm,.ovg-journal .ovg-confirm:hover:not(:disabled) {background:var(--wb-active);color:var(--surface-card)}
+.ovg-journal footer span,.ovg-journal time,.ovg-journal small,.ovg-journal section p {font-size:12px;color:var(--text-muted)}
+.ovg-journal p[role=alert] {margin:6px 16px;color:var(--danger)}
+.ovg-log-body {display:grid;grid-template-columns:230px 1fr;flex:1;min-height:0;overflow:hidden}
+.ovg-log-list {background:var(--surface-raised);padding:6px;border-right:1px solid var(--border-subtle);overflow:auto}
+.ovg-log-list button {display:grid;width:100%;gap:2px;text-align:left;justify-content:stretch;overflow-wrap:anywhere;padding:9px 10px}
+.ovg-log-list strong {display:flex;gap:5px;justify-content:space-between;align-items:center}
+.ovg-log-list small {font-size:11px;font-weight:400;white-space:nowrap}
+.ovg-log-list button[aria-pressed=true] {background:var(--surface-selected);color:var(--wb-active)}
+.ovg-log-body section {overflow:auto;overflow-wrap:anywhere;padding:16px}
+.ovg-log-body p {margin:4px 0 14px}
+.ovg-log-body article {border-top:1px solid var(--border-subtle);padding:12px 0}
+.ovg-log-body code {color:var(--text-muted);font-size:11px}
+.ovg-log-body table {border-collapse:collapse;width:100%;table-layout:fixed;text-align:left;margin:10px 0}
+.ovg-log-body th,.ovg-log-body td {padding:6px 8px;border-bottom:1px solid var(--border-subtle);vertical-align:top;white-space:pre-wrap}
+.ovg-log-body th {font-size:12px;background:var(--surface-raised)}
+.ovg-log-body summary {cursor:pointer;color:var(--wb-active);margin:8px 0}
+.ovg-log-body pre {font-size:12px;white-space:pre-wrap;max-height:135px;overflow:auto;margin:0}

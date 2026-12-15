@@ -18,6 +18,12 @@ API `/gis/api/v1/` cùng nguồn đi qua dịch vụ phiên riêng trên máy ch
 - Chọn **Địa cầu** để xem các đối tượng đã tải trên cầu. Số hóa diễn ra trên mặt phẳng 2D. Khởi động thao tác sửa từ địa cầu sẽ đưa bản đồ về 2D.
 - Nền 2D mặc định dùng dữ liệu tổng quan Natural Earth. Lựa chọn Google Hybrid hoặc Google Satellite dùng nguồn ảnh cũ không chính thức, gửi tọa độ ô ảnh đến Google khi người dùng chọn. Nếu ảnh lỗi, bản đồ quay về nền tổng quan. Lựa chọn này chỉ có hiệu lực trong phiên xem. Cấu hình bản đồ trên máy chủ giữ giá trị `grid`.
 
+### Lịch sử dữ liệu PostGIS
+
+Chọn một lớp rồi nhấn **Lịch sử** trong bảng lớp. Cửa sổ hiển thị tối đa 200 lần chỉnh sửa gần nhất của nguồn. Chọn một lần để xem người thao tác, thời điểm, giá trị trước và sau. Mở **Hình học** để so sánh tọa độ theo hệ gốc của lớp. Lịch sử cấu hình bản đồ được quản lý riêng.
+
+Nếu có quyền sửa và phiên bản lớp còn khớp, chọn lần mới nhất rồi bấm **Hoàn tác** hoặc **Làm lại**. Xem số thao tác trước khi xác nhận. Máy chủ ghi một thay đổi mới cho cả dự án và giữ lại lịch sử cũ. Nếu kết nối bị ngắt khi ghi, chọn **Kiểm tra kết quả**. Chỉ dùng **Gửi lại cùng mã** khi cần gửi lại yêu cầu cũ. Nếu có người khác vừa sửa lớp, bấm **Tải lại lớp** để xem dữ liệu mới nhất.
+
 ## Cấu hình dịch vụ độc lập
 
 Khi triển khai dịch vụ độc lập, ERP và GIS có bản dựng web và phiên API riêng. Máy chủ OpenVietGIS quản lý phiên OpenViet ID, tổ chức, quyền dự án, CSRF, lớp và dữ liệu không gian. Người dùng vào `/app`, chọn tổ chức và dự án. Liên kết chi phí khảo sát từ ERP có dạng `/app/organizations/{organization_id}/projects/{project_id}/map`. Nếu không có quyền hoặc mã dự án sai, màn hình báo lỗi và không tự mở bản đồ khác.

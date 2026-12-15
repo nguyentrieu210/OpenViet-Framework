@@ -208,6 +208,36 @@ try {
   await click('Tải lại dữ liệu');
   await expect(button('Mốc B')).toBeVisible();
   expect(fixture.writes.map(w => w.operations[0].op_type)).toEqual(['update', 'update', 'create', 'delete']);
+  const log=page.locator('.ovg-journal');
+  let attempts=0;
+  const source=pointLayer.wire.source;
+  const last={organization_id:pointLayer.wire.organization_id,project_id:pointLayer.wire.project_id,
+    source_id:source.id,id:'00000000-0000-4000-8000-000000000104',operation_id:fixture.writes.at(-1).operation_id,
+    status:'committed',base_content_revision:'b'.repeat(64),resulting_content_revision:source.content_revision,
+    created_at:'2026-12-15T08:00:00Z',operation_count:1,summary:'Xóa đối tượng',actor_display_snapshot:'An',
+    reverted_from_changeset_id:null,operations:[]};
+  await page.route('**/sources/*/changesets?limit=200',r=>r.fulfill({json:{items:[last]}}));
+  await page.route('**/changesets/'+last.id,r=>r.fulfill({json:{...last,operations:[
+    {ordinal:0,feature_id:'marker_c',op_type:'delete',before_properties:fixture.writes[2].operations[0].properties,
+      after_properties:null,before_geometry:fixture.writes[2].operations[0].geometry,after_geometry:null}
+  ]}}));
+  await page.route('**/changesets/'+last.id+'/revert',r=>{
+    attempts++;
+    return r.fulfill({status:409,json:{code:'STALE_CONTENT_REVISION'}});
+  });
+  await click('Lịch sử chỉnh sửa lớp');
+  await expect(log.locator('table')).toContainText('Mốc C');
+  await log.getByText('Hình học · EPSG:4326').click();
+  await expect(log.locator('pre').first()).toContainText('108.44');
+  await log.getByRole('button',{name:'Hoàn tác',exact:true}).click();
+  await log.getByRole('button',{name:'Hủy',exact:true}).click();
+  expect(attempts).toBe(0);
+  await log.getByRole('button',{name:'Hoàn tác',exact:true}).click();
+  await click('Xác nhận hoàn tác');
+  await expect(log.getByRole('alert')).toContainText('đã thay đổi');
+  await click('Tải lại lớp');
+  await expect(log).toHaveCount(0);
+  expect(attempts).toBe(1);
   await click('Dự án mới');
   await page.getByLabel('Tên dự án').fill('Đo đạc mới');
   await click('Tạo dự án');
@@ -238,6 +268,11 @@ try {
   await click('Mốc B');
   await expect(button('Sửa thuộc tính')).toHaveCount(0);
   await expect(button('Lưu bản đồ')).toHaveCount(0);
+  await click('Lịch sử chỉnh sửa lớp');
+  await expect(log).toContainText('Chỉ xem lịch sử');
+  await expect(log.getByRole('button',{name:'Hoàn tác',exact:true})).toHaveCount(0);
+  await click('Đóng lịch sử');
+  console.log('PASS edit history detail, conflict guard and read-only view');
   await page.setViewportSize({width: 390, height: 844});
   const mapWidth = async () => (await page.getByTestId('gis-map-canvas').boundingBox())?.width ?? 0;
   await click('Menu điều hướng');
