@@ -113,6 +113,17 @@ function checkFollowup(scope,status,note){
     load(scope.dir,ids);
   }
 }
+function brief(scope){
+  const verified=scope.proof?.tree;
+  let phase='Rà toàn bộ phạm vi, viết mã và ca thử cho cả cụm trước khi chạy kiểm tra.';
+  if(blocked(scope))phase='Đang vướng điều kiện đã ghi. Kiểm tra điều kiện trước khi tiếp tục.';
+  else if(pending(scope))phase=git('rev-parse','HEAD^{tree}')===verified?
+    'Đã ghi bản đã kiểm. Đọc lại yêu cầu, chọn task tiếp theo bằng start và làm trọn cụm.':
+    'Đối chiếu cây đã kiểm trước khi ghi commit và chuyển cụm.';
+  else if(verified)phase=reviewed(scope)?'Đối chiếu lần cuối với phạm vi được giao.':
+    'Đã kiểm cả đợt. Rà thiếu sót có thể tái hiện và ghi review next trước khi chuyển cụm.';
+  return [policy,scope.dir+' '+scope.ids.join(' '),phase,pending(scope),gaps(scope)].filter(Boolean).join('\n');
+}
 function beforeReport(){
   if(event.stop_hook_active||!existsSync(state))return;
   const scope=active();
@@ -142,11 +153,12 @@ function run(){
     if(stop)return beforeReport();
     if(event.hook_event_name==='PreToolUse')return tools();
     const scope=active();
-    const guide=policy+pending(scope)+gaps(scope);
+    const guide=brief(scope);
     if(event.hook_event_name==='UserPromptSubmit')return context(guide);
     return context(guide+' '+scope.dir+' only. '+scope.tasks.map(t=>t.summary+' | check: '+t.check).join('\n'));
   }
   const scope=active();
+  if(mode==='brief'){console.log(brief(scope));return}
   if(mode==='review'){
     const [status,...words]=args;
     const note=words.join(' ').trim();
@@ -154,7 +166,10 @@ function run(){
     if(status==='next'||status==='done'){
       if(!scope.proof||scope.proof.fingerprint!==staged(scope))deny('Review the verified tree before committing');
       checkFollowup(scope,status,note);
-      writeFileSync(state,JSON.stringify({...scope,followup:{status,note,fingerprint:scope.proof.fingerprint}}));
+      const updated={...scope,followup:{status,note,fingerprint:scope.proof.fingerprint}};
+      const guide=status==='next'?brief(updated):'';
+      writeFileSync(state,JSON.stringify(updated));
+      if(guide)console.log(guide);
       return;
     }
     const head=git('rev-parse','HEAD');
@@ -175,7 +190,10 @@ function run(){
     if(result.status!==0)deny('Verification failed');
     const current=active();
     if(current.review?.fingerprint!==fingerprint||staged(current)!==fingerprint)deny('Checked content changed');
-    writeFileSync(state,JSON.stringify({...scope,followup:null,proof:{fingerprint,runner:args[0],tree:git('write-tree')}}));
+    const checked={...scope,followup:null,proof:{fingerprint,runner:args[0],tree:git('write-tree')}};
+    const guide=brief(checked);
+    writeFileSync(state,JSON.stringify(checked));
+    console.log(guide);
     return;
   }
   if(mode!=='commit'||scope.proof?.fingerprint!==fingerprint)deny('Run node scripts/spec-gate.mjs verify <test command> on this staged tree');

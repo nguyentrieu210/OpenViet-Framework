@@ -38,3 +38,28 @@ test('DOCK-05 · three-level groups, partial parent, multi-drag and project relo
   await expect(check('Rừng mới')).toHaveJSProperty('indeterminate',true);
   await expect(page.locator('.ovg-count')).toHaveText(['2','2','1']);
 });
+
+test('DOCK-05 · identically named siblings keep independent state after save and reload',async t=>{
+  const {page,button,service}=await session(t);
+  const [a,b]=service.layers;
+  b.wire.name=b.wire.source.name=a.wire.name;
+  await page.reload();
+  const item=r=>page.locator('[data-tree-layer="'+r.wire.id+'"]');
+  await item(a).click();
+  await item(b).click({modifiers:['Control']});
+  await button('Gộp 2 lớp đã chọn').click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByLabel('Đường dẫn nhóm').fill('Khảo sát / Cao nguyên / Hiện trường');
+  await dialog.getByRole('button',{name:'Áp dụng'}).click();
+  const labels=page.getByLabel('Hiển thị Điểm khảo sát',{exact:true});
+  await expect(labels).toHaveCount(2);
+  await labels.last().uncheck();
+  await button('Lưu bản đồ').click();
+  await expect(page.locator('.gis-status')).toContainText('Đã lưu bản đồ');
+  await page.reload();
+  await expect(page.getByLabel('Hiển thị nhóm Khảo sát/Cao nguyên/Hiện trường',{exact:true})).toHaveJSProperty('indeterminate',true);
+  await expect(labels.first()).toBeChecked();
+  await expect(labels.last()).not.toBeChecked();
+  await expect(page.locator('[data-tree-layer]').first()).toHaveAttribute('data-tree-layer',a.wire.id);
+  await expect(page.locator('[data-tree-layer]').last()).toHaveAttribute('data-tree-layer',b.wire.id);
+});

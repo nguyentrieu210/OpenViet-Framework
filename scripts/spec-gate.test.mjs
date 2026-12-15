@@ -52,6 +52,7 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
   file('check.mjs','process.exit(0)');assert.equal(verify(),0);assert.equal(commit(),1);
   assert.equal(hook('Stop').decision,'block');assert.equal(review('next'),0);assert.equal(commit(),0);
   assert.equal(run(['finish']).status,1);
+  assert.match(run(['brief']).stdout,/Đối chiếu cây đã kiểm/);
   for(const name of ['Stop','SubagentStop']){
     const output=hook(name);
     assert.equal(output.decision,'block');
@@ -87,7 +88,14 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
   assert.match(hook('SessionStart').hookSpecificOutput.additionalContext,/MISSING.*SHELL-01 \(T003\)/);
   assert.equal(review('done'),1);assert.equal(review('next'),1);
   assert.equal(run(['review','next','T999 missing followup task must fail']).status,1);
-  assert.equal(run(['review','next','T003 check shell command aliases and permissions']).status,0);
+  const brief=()=>run(['brief']).stdout;
+  assert.match(brief(),/Đã kiểm cả đợt/);
+  const next=run(['review','next','T003 check shell command aliases and permissions']);
+  assert.equal(next.status,0);
+  assert.equal(next.stdout,brief());
+  assert.match(next.stdout,/SHELL-01 MISSING/);
+  assert.match(next.stdout,/T003 check shell/);
+  assert.match(next.stdout,/Đối chiếu cây đã kiểm/);
   assert.match(hook('SubagentStop').reason,/T003 check shell/);
   for(const event of ['UserPromptSubmit','SessionStart','SubagentStart','Stop','SubagentStop']){
     const h=hook(event);

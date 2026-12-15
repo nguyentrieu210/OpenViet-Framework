@@ -32,3 +32,22 @@ test('SHELL-03 · GIS aliases, loaded features and coordinates stay in the activ
   await page.locator('.gis-layer').filter({hasText:'Điểm khảo sát'}).locator('input[type=checkbox]').uncheck();
   await expect(await find('đối tượng: Mốc A')).toHaveCount(0);
 });
+
+test('SHELL-03 · find personal titles and original names without selecting a sibling',async t=>{
+  const {page,find,service}=await session(t);
+  const id=service.layers[1].wire.id;
+  const target=page.locator('[data-tree-layer="'+id+'"]');
+  await target.press('F2');
+  const input=page.getByLabel('Tên hiển thị riêng',{exact:true});
+  await input.fill('Rừng nguyên sinh');
+  await input.press('Enter');
+  await page.reload();
+  await expect(target).toHaveText(/Rừng nguyên sinh/);
+  for(const query of ['lớp: rung nguyen sinh','layer: ranh gioi']){
+    const hit=(await find(query)).first();
+    await expect(hit).toHaveAttribute('data-command','gis:locator.layer.'+id);
+    await expect(hit).toContainText('Rừng nguyên sinh');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.gis-layer[data-active=true] strong')).toHaveText('Rừng nguyên sinh');
+  }
+});

@@ -1,3 +1,4 @@
+import {displayTitles} from './layerPreferences';
 import {normalizeSearchText,type WorkbenchCommand} from '../registries';
 import type {useGis} from './projectModel';
 
@@ -30,12 +31,20 @@ export function locate(m:Model,query:string):WorkbenchCommand[]{
     const normalized=normalizeSearchText(value);
     return words.every(word=>normalized.includes(word));
   };
-  const allowed=new Map(m.layers.filter(row=>row.meta.readable&&!row.pending&&!row.error&&
-    row.meta.projectId===m.scope.projectId&&row.meta.organizationId===m.scope.organizationId)
-    .map(row=>[row.meta.id,row.meta]));
+  const readable=m.layers.filter(row=>row.meta.readable&&
+    row.meta.projectId===m.scope.projectId&&row.meta.organizationId===m.scope.organizationId);
+  const titles=displayTitles(readable.map(r=>r.meta),m.prefs);
+  const allowed=new Map(readable.filter(row=>!row.pending&&!row.error).map(row=>[row.meta.id,row.meta]));
   if(prefix?.[1]!=='doi tuong'&&prefix?.[1]!=='feature'){
-    for(const layer of allowed.values()){
-      if(match(layer.name))add('layer.'+layer.id,layer.name,'Lớp dữ liệu',()=>{
+    const candidates=[...allowed.values()];
+    const exact=(layer:typeof candidates[number])=>normalizeSearchText(layer.name)===term||
+      normalizeSearchText(m.prefs.get(layer.id)?.alias??'')===term;
+    // Rank full names before partial matches, including beyond the 12-row cap.
+    const ordered=term?candidates.filter(exact).concat(candidates.filter(layer=>!exact(layer))):candidates;
+    for(const layer of ordered){
+      const alias=m.prefs.get(layer.id)?.alias;
+      if(match(layer.name)||(alias&&match(alias)))add('layer.'+layer.id,titles.get(layer.id)!,
+        alias&&alias!==layer.name?'Lớp dữ liệu · '+layer.name:'Lớp dữ liệu',()=>{
         m.activate(layer.id,false);
         m.open('layers');
       });
@@ -51,7 +60,7 @@ export function locate(m:Model,query:string):WorkbenchCommand[]{
         .filter(value=>typeof value==='string'||typeof value==='number');
       if(!match([feature.id,...fields].join(' ')))continue;
       const title=fields.find(value=>typeof value==='string'&&value.trim());
-      add('feature.'+layer.id+'.'+feature.id,String(title||feature.id),layer.name,()=>{
+      add('feature.'+layer.id+'.'+feature.id,String(title||feature.id),titles.get(layer.id)!,()=>{
         m.switchView(false);
         m.choose({layerId:layer.id,featureId:feature.id},true);
       });

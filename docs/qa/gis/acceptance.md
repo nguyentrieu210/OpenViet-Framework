@@ -12,6 +12,8 @@ Mốc 7751967 đã qua 139 ca chức năng và lưu hai chế độ gom cụm, b
 
 Mốc 2ee03ea đã kiểm trực tiếp trên QGIS 3.44.16 với 14 tệp kiểu điểm, 12 tệp kiểu đường và 16 tệp kiểu vùng. Sau khi sửa bảy trường hợp hiển thị sai, cả 42 phép đối chiếu ký hiệu đều đạt. Chưa so mọi hiệu ứng hay kết quả từng pixel.
 
+Mốc a4561f3 qua 98 ca đơn vị, 144 ca chức năng, một ca hiệu năng và luồng PostGIS dev riêng. Lệnh EXPORT, MODELER, UNDO và REDO được thử theo ngữ cảnh của từng công cụ.
+
 ## Các việc còn mở
 
 - Đối chiếu từng lệnh, bí danh, bố cục, bàn phím và quyền trên cùng kịch bản desktop. Đo kéo và đổi mức ở ba độ phân giải, tách GPU phần mềm với GPU tham chiếu.

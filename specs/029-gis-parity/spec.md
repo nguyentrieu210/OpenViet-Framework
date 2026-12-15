@@ -294,3 +294,14 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 - OUTPUT-07.c EXPORT mở hộp thoại xuất của lớp đang chọn. Áp dụng đúng quyền lớp và xác minh lại trước khi tải. Không tự tải, tự chọn lớp khác hoặc tự mở bản sao cục bộ.
 - PROC-06.a MODELER mở thẳng phần Mô hình sau khi đọc danh mục thuật toán được cấp. Không chạy mô hình tự động. Giữ cách mở danh mục công cụ hiện có.
 - EDIT-08.b UNDO và REDO trên bản đồ chỉ lùi hoặc tiến một bước của hình đang vẽ, đo hoặc sửa. Giữ nguyên thao tác Ctrl+Z trên ô nhập, lệnh lịch sử dữ liệu và xác nhận riêng. Không gửi lệnh ghi từ việc hoàn tác bản nháp.
+
+## Phân biệt lớp và đối chiếu desktop
+
+- STYLE-01.a Hai lớp cùng tên phải nhận diện được ngay trên tiêu đề bằng tên hiển thị và vị trí khi trùng. Thông tin nguồn vẫn hiện tên gốc và mã lớp. Áp dụng, Hủy, Esc và mở lại bám theo ID kể cả khi đổi lựa chọn. Đóng bằng bàn phím từ cây trả focus về đúng dòng.
+- STYLE-01.b Phân biệt quyền ghi kiểu của bản đồ và quyền sửa hình học. Phiên chỉ đọc được xem trước kiểu, không chuyển nhóm, không ghi máy chủ, không báo đã lưu. Khi tải lại, kiểu gốc vẫn còn.
+- DOCK-01.a Đối chiếu thay đổi bề rộng cây khi mở tắt bảng kiểu mười lần và cách mở thuộc tính qua cây trong QGIS Desktop 3.44 và Framework, ghi riêng cách mở bằng chuột và phím. DOCK-05 lưu danh tính từng lớp khi các lớp trùng tên ở cùng nhóm.
+
+## Tên lớp trong tìm kiếm và bàn giao qua hook
+
+- SHELL-03.b Trong một dự án, tìm lớp bằng tên gốc hoặc tên riêng, có hoặc không dấu. Nếu trùng tên hiển thị thì phân biệt bằng vị trí trong số các lớp cùng tên được đọc. Kết quả đối tượng ghi đúng tên hiển thị của lớp. Không đưa lớp ngoài dự án, mất quyền, đang tải hoặc lỗi vào kết quả.
+- FR-001 Khi phiên dùng MCP không nạp hook Codex, gate vẫn phải đưa ra hướng nghiên cứu sau kiểm tra, chỉ rõ việc kế tiếp trước và sau commit để phiên sau tra cứu lại. Không tự thực thi nội dung bàn giao.

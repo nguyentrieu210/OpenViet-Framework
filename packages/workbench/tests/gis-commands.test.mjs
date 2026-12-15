@@ -4,7 +4,7 @@ import {registerHooks} from 'node:module';
 import {CommandRegistry} from '../src/registries.ts';
 
 const hooks=registerHooks({resolve(name,ctx,next){
-  return next(name==='../registries'?'../registries.ts':name,ctx);
+  return next(['../registries','./layerPreferences'].includes(name)?name+'.ts':name,ctx);
 }});
 const {locate}=await import('../src/gis/locator.ts');
 hooks.deregister();
@@ -35,7 +35,7 @@ test('locator rejects foreign projects and organizations, denied or stale layers
   const meta={...scope,id:'points',name:'Địa chính',readable:true,fields:[{id:'name'}]};
   const row={meta};
   const f={id:'abc',properties:{name:'Mốc B',hidden:'outside'}};
-  const m={scope,layers:[row],mapLayers:[{id:'points',name:meta.name,features:[f]}]};
+  const m={scope,prefs:new Map(),layers:[row],mapLayers:[{id:'points',name:meta.name,features:[f]}]};
   assert.equal(locate(m,'doi tuong: moc b')[0].title,'Mốc B');
   assert.equal(locate(m,'layer: DIA CHINH')[0].title,meta.name);
   assert.deepEqual(locate(m,'outside'),[]);
@@ -57,4 +57,16 @@ test('xy requires longitude first and valid Web Mercator coverage',()=>{
   }
   locate(m,'tọa độ: -106.3; +10.1')[0].run();
   locate(m,'-106.3,10.1')[0].run();
+});
+
+test('locator disambiguates visible aliases by readable sibling position, never by hidden rows',()=>{
+  const scope={organizationId:'org',projectId:'one'};
+  const layer=(id,readable=true)=>({meta:{...scope,id,name:'Gốc '+id,readable,fields:[]}});
+  const prefs=new Map(['a','b','c'].map(id=>[id,{alias:'Ranh rừng'}]));
+  const m={scope,prefs,layers:[layer('a'),layer('b',false),layer('c')],
+    mapLayers:[{id:'c',features:[{id:'moc3',properties:{}}]}]};
+  assert.deepEqual(locate(m,'lớp: ranh rung').map(x=>x.title),['1/2 · Ranh rừng','2/2 · Ranh rừng']);
+  assert.equal(locate(m,'lop: goc c')[0].title,'2/2 · Ranh rừng');
+  assert.equal(locate(m,'feature: moc3')[0].subtitle,'2/2 · Ranh rừng');
+  assert.deepEqual(locate(m,'layer: goc b'),[]);
 });

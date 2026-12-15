@@ -1,3 +1,4 @@
+import {displayTitles} from './layerPreferences';
 import {useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {IconClose,IconInfoCircle,IconStorage,IconPalette,IconList,IconTags,IconFilter,IconEye} from '@arco-design/web-react/icon';
@@ -52,7 +53,7 @@ function GroupInput({value,set}:{value:string;set:(path:string)=>void}){
   const list=useId();
   const groups=[...new Set(m.layers.flatMap(r=>r.meta.readable&&r.ref?.group?[r.ref.group]:[]))];
   return <>
-    <input type="text" value={value} list={list} aria-label="Nhóm lớp" placeholder="Nhóm / nhóm con"
+    <input type="text" disabled={!m.doc.allowed} value={value} list={list} aria-label="Nhóm lớp" placeholder="Nhóm / nhóm con"
       onChange={e=>set(e.target.value)}/>
     <datalist id={list}>{groups.map(s=><option key={s} value={s}/>)}</datalist>
   </>;
@@ -90,7 +91,7 @@ export function StylePanel(){
   const [group,setGroup]=useState('');
   useEffect(()=>setGroup(row?.ref?.group??''),[row?.meta.id,row?.ref?.group,m.doc.base]);
   if(!row?.meta.readable)return <p className="gis-empty">Chọn một lớp để chỉnh kiểu.</p>;
-  const clean=cleanPath(group),bad=!!clean&&invalidPath(clean);
+  const clean=m.doc.allowed?cleanPath(group):row.ref?.group??'',bad=!!clean&&invalidPath(clean);
   const apply=(patch:StylePatch)=>m.restyle([row.meta.id],patch);
   return <section className="gis-panel ovg-quick-style" aria-label="Chỉnh nhanh kiểu lớp">
     <div className="gis-section"><Swatch row={row}/><strong>{row.meta.name}</strong>
@@ -114,7 +115,7 @@ export function LayerProperties(){
   const m=useGis();
   const row=m.layers.find(l=>l.meta.id===m.properties&&l.meta.readable);
   useEffect(()=>{if(!row)m.showProperties('')},[row,m.showProperties]);
-  return row?<PropertiesDialog row={row}/>:null;
+  return row?<PropertiesDialog key={row.meta.id} row={row}/>:null;
 }
 
 function PropertiesDialog({row}:{row:LayerState}){
@@ -125,6 +126,7 @@ function PropertiesDialog({row}:{row:LayerState}){
   const [group,setGroup]=useState(row.ref?.group??'');
   const [applied,notify]=useState(false);
   const {meta}=row;
+  const title=displayTitles(m.layers.filter(r=>r.meta.readable).map(r=>r.meta),m.prefs).get(meta.id)??meta.name;
   const rule=rulesFor(pending);
   const clean=cleanPath(group),bad=!!clean&&invalidPath(clean)?invalid:
     rule.minZoom>rule.maxZoom?'Zoom tối thiểu phải nhỏ hơn hoặc bằng zoom tối đa.':'';
@@ -152,7 +154,7 @@ function PropertiesDialog({row}:{row:LayerState}){
       ['Đối tượng đã tải',row.features.length+' / '+(meta.featureCount??'—')],['Quyền dữ liệu',meta.editable?'Có quyền sửa':'Chỉ đọc']];
   return createPortal(<dialog ref={dialog} className="gis-panel ovg-layer-dialog" aria-labelledby={id}
     onCancel={e=>{e.preventDefault();close()}}>
-    <header><Swatch row={pending}/><h2 id={id}>Thuộc tính lớp · {meta.name}</h2>
+    <header><Swatch row={pending}/><h2 id={id}>Thuộc tính lớp · {title}</h2>
       <button type="button" onClick={close} aria-label="Đóng thuộc tính lớp"><IconClose/></button></header>
     <div className="ovg-property-body">
       <nav aria-label="Mục thuộc tính lớp">{pages.map(([title,Icon])=>
@@ -177,7 +179,7 @@ function PropertiesDialog({row}:{row:LayerState}){
       </section>
     </div>
     <footer>
-      <small role={bad?'alert':'status'}>{bad?bad:applied?'Đã áp dụng vào bản đồ.':m.doc.allowed?'Lưu bản đồ để ghi thay đổi vào dự án.':'Chỉ xem trước trong phiên này.'}</small>
+      <small role={bad?'alert':'status'}>{bad||(!m.doc.allowed?'Chỉ xem trước trong phiên này.':applied?'Đã áp dụng vào bản đồ.':'Lưu bản đồ để ghi thay đổi vào dự án.')}</small>
       <button disabled={locked||!!bad||!dirty} onClick={()=>commit(false)}>Áp dụng</button>
       <button disabled={locked||!!bad} className="gis-primary" onClick={()=>commit(true)}>OK</button>
       <button onClick={close}>Hủy</button>

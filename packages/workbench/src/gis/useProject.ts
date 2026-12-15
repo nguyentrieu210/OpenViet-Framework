@@ -211,6 +211,7 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
       if(doc.pending||doc.working)return;
       const row=layers.find(r=>r.meta.id===next.meta.id);
       if(!row?.meta.readable||row===next)return;
+      if(!doc.allowed&&(row.ref?.group??'')!==(next.ref?.group??''))return;
       doc.changed();setLayers(current=>enforceGroups(current.map(r=>r.meta.id===row.meta.id?{...r,ref:next.ref,color:next.color}:r),row.meta.id,exclusivePaths(current)));
     },
     restyle:(ids:string[],change:StylePatch)=>{

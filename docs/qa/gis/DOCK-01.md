@@ -15,4 +15,4 @@ Ca e2e/parity/DOCK-01.mjs trên Chromium dùng dữ liệu mô phỏng. Kéo mé
 
 Ca thứ hai kiểm đường chỉ khi kéo, phím Esc giữ kích thước và focus, mũi tên 20 px, Shift 5 px, Home, End, nhấp đúp, F5, cạnh trên và dưới. Đặt trái 295 px, phải 320 px, mở bảng cao 251 px rồi tải lại. Tăng cạnh phải tối đa và thu viewport về 1024 × 560. Giữ cột trái 295 px và đo khung bản đồ còn ít nhất 259 × 180 px, có thể kéo ngược bằng phím.
 
-Chưa kiểm màn hình vật lý khác DPI hoặc đối chiếu trực tiếp với QGIS 3.44.
+QGIS Desktop 3.44.16-Solothurn dưới Xvfb, cửa sổ 1440 × 900. Đo cột Layers trước và sau từng lần mở và đóng LayerStyling ở bên phải. Cả 21 lần đo đều là 294 px, lệch 0 px. So sánh độ lệch thay vì ép hai ứng dụng dùng cùng chiều rộng. Chưa kiểm màn hình vật lý khác DPI.
