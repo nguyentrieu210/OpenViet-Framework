@@ -174,6 +174,7 @@ export interface DocumentRecord {
   workflow_state?: string;
   required_role?: string;
   workflow_rule_version?: number;
+  approval_chain?: {version:number;reviewers:string[];completed:number};
   version: number;
   idempotency_key?: string;
   created_by: string;

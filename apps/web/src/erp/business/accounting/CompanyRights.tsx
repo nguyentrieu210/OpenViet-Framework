@@ -1,10 +1,11 @@
+import {UnitPicker,type Grant} from './ApprovalSettings';
 import {useState} from 'react';
 import {Button} from '@arco-design/web-react';
 import {useWorkbench,type TenantUserRecord} from '@openviet-framework/workbench';
 import {useAccountingReport} from './useAccountingReports';
 import type {Company} from './Companies';
 
-type Rights={version:number;companies:Record<string,string>};
+type Rights={version:number;units:Record<string,Grant>;companies:Record<string,string>};
 export function CompanyRights({rows,close,busy,setBusy}:{rows:Company[];close:()=>void;busy:boolean;setBusy:(next:boolean)=>void}){
   const {authToken}=useWorkbench();
   const users=useAccountingReport<TenantUserRecord[]>('/api/admin/users',authToken,0);
@@ -34,22 +35,30 @@ export function CompanyRights({rows,close,busy,setBusy}:{rows:Company[];close:()
         {members.map(m=><option key={m.user_id} value={m.user_id}>{m.display_name}{m.email?' · '+m.email:''}</option>)}
       </select></label>
       <small>Mỗi công ty cần cấp riêng. Thành viên chỉ được lập phiếu hoặc phê duyệt nếu tổ chức đã cấp quyền tương ứng.</small>
-      {rights?rows.map(row=><label className="erp-grant" key={row.code}><span>{row.name} {row.name!==row.code&&'· '+row.code}</span>
+      {rights?rows.map(row=><div key={row.code}><label className="erp-grant"><span>{row.name} {row.name!==row.code&&'· '+row.code}</span>
         <select aria-label={'Quyền tại '+row.code} className="control" value={Object.prototype.hasOwnProperty.call(rights.companies,row.code)?rights.companies[row.code]:rows.length===1&&!rights.version&&!draft?'implicit':''}
           disabled={busy} onChange={e=>{
             const companies={...rights.companies,[row.code]:e.target.value};
-            if(!e.target.value)delete companies[row.code];
-            edit({...rights,companies});
+            const units={...rights.units};
+            if(!e.target.value){delete companies[row.code];delete units[row.code];}
+            edit({...rights,companies,units});
           }}>
           {rows.length===1&&!rights.version&&!draft&&<option disabled value="implicit">Theo tổ chức</option>}
           <option value="">Không truy cập</option>
           <option value="viewer">Chỉ xem</option><option value="accountant">Kế toán · lập phiếu</option>
           <option value="director">Giám đốc · phê duyệt</option>
         </select>
-      </label>):result?.error?<p role="alert">Không tải được quyền.</p>:<p role="status">Đang tải quyền…</p>}
+      </label>
+      {Object.prototype.hasOwnProperty.call(rights.companies,row.code)&&<UnitPicker key={member.user_id+row.code} code={row.code} value={rights.units?.[row.code]} disabled={busy}
+        onChange={next=>{
+          const units={...rights.units};
+          if(next)units[row.code]=next;else delete units[row.code];
+          edit({...rights,units});
+        }}/>}
+      </div>):result?.error?<p role="alert">Không tải được quyền.</p>:<p role="status">Đang tải quyền…</p>}
       {error&&<p role="alert">{error}</p>}
       <footer><Button disabled={busy} onClick={reset}>Tải lại</Button>
-        <Button type="primary" disabled={!draft} loading={busy} onClick={save}>Lưu quyền</Button></footer>
+        <Button type="primary" disabled={!draft||Object.values(draft.units??{}).some(unit=>!unit.departments.length&&!unit.branches.length)} loading={busy} onClick={save}>Lưu quyền</Button></footer>
     </>}
   </div>;
 }

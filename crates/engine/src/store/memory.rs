@@ -525,6 +525,7 @@ impl MemoryDocumentStore {
             workflow_state: params.initial_workflow_state,
             required_role: None,
             workflow_rule_version: None,
+            approval_chain: None,
             version: 1,
             idempotency_key: params.idempotency_key.clone(),
             created_by: params.actor_id.clone(),
@@ -1533,6 +1534,7 @@ impl DocumentStore for MemoryDocumentStore {
         updated.workflow_state = Some(params.next_workflow_state);
         updated.required_role = params.next_required_role;
         updated.workflow_rule_version = params.next_rule_version;
+        updated.approval_chain = params.approval_chain;
         updated.version += 1;
         updated.updated_by = params.actor_id.clone();
         updated.updated_at = now;
@@ -1571,6 +1573,7 @@ impl DocumentStore for MemoryDocumentStore {
                 "status": state_to_str(updated.status),
                 "workflow_state": updated.workflow_state,
                 "required_role": updated.required_role,
+                "approval_step": updated.approval_chain.as_ref().map(|c| c.completed),
                 "action": audit_action,
                 "comment": params.comment,
                 "actor_id": params.actor_id,

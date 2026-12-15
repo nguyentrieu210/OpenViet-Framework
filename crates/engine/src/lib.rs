@@ -1,4 +1,5 @@
 pub mod archives;
+pub mod approval;
 pub mod auth;
 pub mod authz;
 pub mod backup;
@@ -183,6 +184,34 @@ mod tests {
             .unwrap();
         assert_eq!(cancelled.status, DocumentState::Cancelled);
         assert_eq!(store.outbox_events(tenant_a).await.len(), 5);
+    }
+
+    #[tokio::test]
+    async fn sequential_amount_route_keeps_reviewers_and_finalizes_once() {
+        use crate::approval::{ApprovalLevel, ApprovalRule};
+        let (service, _) = test_service();
+        let tenant = Uuid::new_v4();
+        let actor = |id:&str| Principal::from_verified(tenant,id.into(),[Role::Admin]).unwrap();
+        let level = |minimum:&str,reviewer:&str| ApprovalLevel{minimum:minimum.into(),reviewer:reviewer.into()};
+        let rule = ApprovalRule { app:"demo".into(),doctype:"ApprovalRequest".into(),amount_field:"amount".into(),version:4,levels:vec![level("0","bob"),level("10000000","carol")] };
+        assert_eq!(rule.route(&json!({"amount":"9999999.999999"}),"alice","alice").unwrap().unwrap().reviewers.len(),1);
+        assert!(rule.route(&json!({"amount":"10000000"}),"carol","alice").is_err());
+        let creator=actor("alice").with_product_rules(vec![],vec![rule]);
+        service.create(&creator,"demo","Category",json!({"category_code":"ENG","category_name":"Engineering","active":true}),None).await.unwrap();
+        let doc=service.create(&creator,"demo","ApprovalRequest",json!({
+            "category":"ENG","request_date":"2026-12-08","priority":"high","amount":"10000000",
+            "items":[{"item_type":"hardware","description":"PC","qty":1,"amount":"10000000"}],"summary":"Approval"
+        }),None).await.unwrap();
+        let act = async |who:&Principal,v,action:&str| service.execute_workflow(who,"demo","ApprovalRequest",doc.id,v,action,None).await;
+        let pending=act(&creator,1,"request_approval").await.unwrap();
+        assert_eq!(pending.approval_chain.unwrap().reviewers,["bob","carol"]);
+        assert!(act(&actor("carol"),2,"approve").await.is_err());
+        let partial=act(&actor("bob"),2,"approve").await.unwrap();
+        assert!(partial.submitted_at.is_none());
+        assert_eq!(partial.workflow_state.as_deref(),Some("pending_approval"));
+        assert!(act(&actor("bob"),3,"approve").await.is_err());
+        assert!(act(&actor("carol"),2,"approve").await.is_err());
+        assert!(act(&actor("carol"),3,"approve").await.unwrap().submitted_at.is_some());
     }
 
     #[tokio::test]

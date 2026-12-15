@@ -1713,6 +1713,9 @@ function DocumentContent(props:ContentProps) {
                     Quy trình: {workflowStateLabel(activeRecord.workflow_state)}
                   </Tag>
                 )}
+                {activeRecord.approval_chain && <Tag title={'Quy trình v'+activeRecord.approval_chain.version}>
+                  {activeRecord.workflow_state==='pending_approval'?'Chờ duyệt cấp '+(activeRecord.approval_chain.completed+1):'Đã duyệt '+activeRecord.approval_chain.completed}/{activeRecord.approval_chain.reviewers.length}
+                </Tag>}
                 {activeRecord.required_role && (
                   <Tag color="gold">
                     Cấp duyệt: {activeRecord.required_role}

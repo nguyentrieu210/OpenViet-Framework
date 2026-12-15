@@ -419,7 +419,7 @@ impl PreparedDocumentQuery {
                 .iter()
                 .find(|field| field.name == scope.field)
                 .ok_or(EngineError::Denied)?;
-            if metadata.field_type != FieldType::Link
+            if !matches!(metadata.field_type, FieldType::Link | FieldType::Text)
                 || scope.allowed_values.is_empty()
                 || scope.allowed_values.len() > 100
             {

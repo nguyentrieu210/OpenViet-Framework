@@ -22,6 +22,11 @@ fn actor_can_execute_transition(
     if tr.forbid_creator && actor.user_id() == doc.created_by {
         return false;
     }
+    if matches!(tr.action.as_str(), "approve" | "reject")
+        && doc.approval_chain.as_ref().is_some_and(|chain| !chain.can_review(actor.user_id()))
+    {
+        return false;
+    }
     let actor_roles = actor.role_names();
     let has_allowed = tr
         .allowed_roles
@@ -146,9 +151,14 @@ impl DocumentService {
                 {
                     continue;
                 }
+                let review = record.approval_chain.as_ref().filter(|_| tr.action == "approve");
+                let target = if review.is_some_and(|c| c.more_after_this()) {
+                    wf.state(current_wf).ok_or(EngineError::Denied)?
+                } else { target };
                 actions.push(AvailableAction {
                     action: tr.action.clone(),
-                    label: tr.label.clone(),
+                    label: review.map_or_else(|| tr.label.clone(), |c|
+                        format!("Duyệt cấp {}/{}", c.completed + 1, c.reviewers.len())),
                     to_state: target.name.clone(),
                     to_state_label: target.label.clone(),
                     target_doc_status: target.doc_status,
@@ -266,14 +276,37 @@ impl DocumentService {
             )));
         }
 
+        let initial_name = wf.initial_state().map(|s| s.name.as_str()).unwrap_or("");
+        let leaving_initial = current_wf == initial_name;
+        let mut chain = record.approval_chain.clone();
+        let mut intermediate = false;
+        if leaving_initial && action == "request_approval" {
+            chain = actor.approval_rules.iter()
+                .find(|rule| rule.app == app && rule.doctype == doctype)
+                .map(|rule| rule.route(&record.data, &record.created_by, actor.user_id()))
+                .transpose()?.flatten();
+        } else if target_state.name == initial_name {
+            chain = None;
+        } else if let Some(review) = &mut chain {
+            if action == "approve" {
+                intermediate = review.more_after_this();
+                review.completed += 1;
+            } else if target_state.doc_status == DocumentState::Submitted {
+                return Err(EngineError::Denied);
+            }
+        }
+        // A partial approval is audited like any other workflow action, but cannot
+        // submit stock, run submit hooks, or release the draft for editing.
+        let target_state = if intermediate {
+            wf.state(&current_wf).ok_or(EngineError::Denied)?
+        } else { target_state };
+
         let change = Change { actor, app: &registered.app, doctype: &registered.metadata.name, data: &record.data, previous: Some(&record) };
         self.before_change(Before::Workflow, &change)?;
         if target_state.doc_status != DocumentState::Cancelled {
             self.before_change(Before::Validate, &change)?;
         }
         // Re-validate full document before requesting approval or entering submitted state
-        let initial_name = wf.initial_state().map(|s| s.name.as_str()).unwrap_or("");
-        let leaving_initial = current_wf == initial_name;
         if leaving_initial || target_state.doc_status == DocumentState::Submitted {
             self.active_registry(&custom_reg)
                 .validate_document(&registered.app, &registered.metadata.name, &record.data)
@@ -414,6 +447,7 @@ impl DocumentService {
                 next_doc_status: target_state.doc_status,
                 next_required_role,
                 next_rule_version,
+                approval_chain: chain,
                 action: transition.action.clone(),
                 comment: cleaned_comment,
                 actor_id: actor.user_id().to_string(),

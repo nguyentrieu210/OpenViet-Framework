@@ -1,3 +1,4 @@
+import {ApprovalSettings} from './ApprovalSettings';
 import {CompanyRights} from './CompanyRights';
 import {createContext,useContext,useLayoutEffect,useState} from 'react';
 import {Button} from '@arco-design/web-react';
@@ -91,7 +92,7 @@ export function Companies({directory,busy,canLeave}:{directory:Directory;busy:bo
 function Editor({directory,close}:{directory:Directory;close:()=>void}){
   const {authToken}=useWorkbench();
   const {current,rows}=directory;
-  const [rights,setRights]=useState(false);
+  const [tab,setTab]=useState<'tree'|'rights'|'policy'>('tree');
   const [editing,edit]=useState<Company|undefined>(current);
   const [code,setCode]=useState(current.code);
   const [name,setName]=useState(current.name);
@@ -117,10 +118,11 @@ function Editor({directory,close}:{directory:Directory;close:()=>void}){
   }
   return <DocumentDialog title="Quản lý công ty" busy={saving} close={close}>
     <div className="erp-company-tabs">
-      <Button size="small" disabled={saving} type={!rights?'primary':'secondary'} onClick={()=>setRights(false)}>Cơ cấu</Button>
-      <Button size="small" disabled={saving} type={rights?'primary':'secondary'} onClick={()=>setRights(true)}>Phân quyền</Button>
+      <Button size="small" disabled={saving} type={tab==='tree'?'primary':'secondary'} onClick={()=>setTab('tree')}>Cơ cấu</Button>
+      <Button size="small" disabled={saving} type={tab==='rights'?'primary':'secondary'} onClick={()=>setTab('rights')}>Phân quyền</Button>
+      <Button size="small" disabled={saving} type={tab==='policy'?'primary':'secondary'} onClick={()=>setTab('policy')}>Duyệt theo giá trị</Button>
     </div>
-    {rights?<CompanyRights rows={rows} busy={saving} setBusy={save} close={close}/>:<div className="erp-companies">
+    {tab==='policy'?<ApprovalSettings company={editing?.code??current.code} rows={rows} busy={saving} setBusy={save} close={close}/>:tab==='rights'?<CompanyRights rows={rows} busy={saving} setBusy={save} close={close}/>:<div className="erp-companies">
       <div className="erp-tree">
         <Button size="small" disabled={saving} onClick={()=>pick()}>+ Thêm công ty</Button>
         {rows.map(row=><button key={row.code} type="button" disabled={saving} aria-current={row.code===editing?.code}

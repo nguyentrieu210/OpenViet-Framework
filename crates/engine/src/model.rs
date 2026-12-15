@@ -21,6 +21,8 @@ pub struct DocumentRecord {
     pub required_role: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workflow_rule_version: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_chain: Option<crate::approval::ApprovalChain>,
     pub version: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,

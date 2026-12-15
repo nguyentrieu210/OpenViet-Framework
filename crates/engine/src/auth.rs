@@ -73,6 +73,8 @@ pub struct Principal {
     record_scopes: Vec<crate::platform::RecordScope>,
     #[serde(skip)]
     shared_read_document_ids: BTreeSet<Uuid>,
+    #[serde(skip)]
+    pub(crate) approval_rules: Vec<crate::approval::ApprovalRule>,
 }
 
 impl Principal {
@@ -99,6 +101,7 @@ impl Principal {
             user_type: "system".into(),
             record_scopes: Vec::new(),
             shared_read_document_ids: BTreeSet::new(),
+            approval_rules: Vec::new(),
         })
     }
 
@@ -140,6 +143,13 @@ impl Principal {
 
     pub fn capability_role_names(&self) -> Vec<&'static str> {
         self.roles.iter().map(|r| r.as_str()).collect()
+    }
+
+    /// An embedding service may add restrictions but cannot erase directory restrictions.
+    pub fn with_product_rules(mut self, scopes: Vec<crate::platform::RecordScope>, rules: Vec<crate::approval::ApprovalRule>) -> Self {
+        self.record_scopes.extend(scopes);
+        self.approval_rules = rules;
+        self
     }
 
     pub fn record_scopes(&self) -> &[crate::platform::RecordScope] {
@@ -201,6 +211,7 @@ impl Principal {
             user_type: "system".into(),
             record_scopes: Vec::new(),
             shared_read_document_ids: BTreeSet::new(),
+            approval_rules: Vec::new(),
         }
     }
 }

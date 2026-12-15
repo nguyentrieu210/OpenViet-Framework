@@ -257,6 +257,7 @@ pub struct WorkflowTransitionParams {
     pub next_doc_status: DocumentState,
     pub next_required_role: Option<String>,
     pub next_rule_version: Option<i32>,
+    pub approval_chain: Option<crate::approval::ApprovalChain>,
     pub action: String,
     pub comment: Option<String>,
     pub actor_id: String,

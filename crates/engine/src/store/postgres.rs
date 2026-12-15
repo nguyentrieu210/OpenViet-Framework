@@ -36,7 +36,7 @@ use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Transaction};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
-const DOC_COLS: &str = "tenant_id, id, doc_no, app, doctype, doctype_version, data, status, workflow_state, required_role, workflow_rule_version, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at";
+const DOC_COLS: &str = "tenant_id, id, doc_no, app, doctype, doctype_version, data, status, workflow_state, required_role, workflow_rule_version, approval_chain, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at";
 
 async fn resolve_unique_link(
     tx: &mut Transaction<'_, Postgres>, tenant: Uuid, app: &str, doctype: &str, raw: &str,
@@ -131,6 +131,7 @@ struct PgDocumentRow {
     workflow_state: Option<String>,
     required_role: Option<String>,
     workflow_rule_version: Option<i32>,
+    approval_chain: Option<sqlx::types::Json<crate::approval::ApprovalChain>>,
     version: i64,
     idempotency_key: Option<String>,
     created_by: String,
@@ -169,6 +170,7 @@ impl TryFrom<PgDocumentRow> for DocumentRecord {
             workflow_state: row.workflow_state,
             required_role: row.required_role,
             workflow_rule_version: row.workflow_rule_version,
+            approval_chain: row.approval_chain.map(|v|v.0),
             version: row.version,
             idempotency_key: row.idempotency_key,
             created_by: row.created_by,
@@ -931,6 +933,7 @@ impl PgDocumentStore {
             "status": doc.status,
             "workflow_state": doc.workflow_state,
             "required_role": doc.required_role,
+            "approval_step": doc.approval_chain.as_ref().map(|c| c.completed),
             "action": action,
             "comment": comment,
             "actor_id": actor_id,
@@ -1597,6 +1600,7 @@ impl DocumentStore for PgDocumentStore {
                  workflow_state=$6,
                  required_role=$7,
                  workflow_rule_version=$8,
+                 approval_chain=$12,
                  version=version+1,
                  updated_by=$9,
                  updated_at=now(),
@@ -1617,6 +1621,7 @@ impl DocumentStore for PgDocumentStore {
             .bind(&params.actor_id)
             .bind(set_submitted)
             .bind(set_cancelled)
+            .bind(params.approval_chain.as_ref().map(sqlx::types::Json))
             .fetch_one(&mut *tx)
             .await?;
 

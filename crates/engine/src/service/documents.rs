@@ -229,6 +229,12 @@ impl DocumentService {
                         continue;
                     }
                     let (target_app, target_dt) = target.split_once('.').unwrap_or((app, target));
+                    if actor.record_scopes().iter().any(|s| s.app == target_app && s.doctype == target_dt) {
+                        let id = self.store.unique_link_target(tenant_id, target_app, target_dt, val)
+                            .await?.ok_or(EngineError::Denied)?;
+                        let linked = self.store.read(tenant_id, target_app, target_dt, id).await?;
+                        actor.check_record_scopes(target_app, target_dt, &linked.data)?;
+                    }
                     let found = if field.unique {
                         match self.store.unique_link_target(tenant_id, target_app, target_dt, val).await? {
                             Some(id) => {
