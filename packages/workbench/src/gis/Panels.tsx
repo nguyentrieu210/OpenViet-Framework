@@ -196,7 +196,7 @@ function Field({field}:{field:GisField}) {
     {['boolean','bool'].includes(field.type)
       ? <select required={!field.nullable} value={current} onChange={e=>update(e.target.value)}>
         <option value="">Chọn giá trị</option><option value="true">Có</option><option value="false">Không</option></select>
-      : <input value={current} required={required} onChange={e=>update(e.target.value)}/>}
+      : <input value={current} placeholder={field.type==='timestamp'?'2026-12-15T08:00:00+07:00':undefined} required={required} onChange={e=>update(e.target.value)}/>}
   </label>;
 }
 

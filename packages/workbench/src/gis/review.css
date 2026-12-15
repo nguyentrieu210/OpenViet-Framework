@@ -1,0 +1,20 @@
+.ovg-review-panel,.ovg-review-map{display:flex;flex-direction:column;gap:5px;min-width:0;color:var(--text-primary);background:var(--surface-card);font-size:12px}
+.ovg-review-panel{padding:6px;height:100%;box-sizing:border-box;overflow:auto}
+.ovg-review-map{flex:1;min-height:250px}
+.ovg-review-map>.ovg-map{flex:1 0 180px;min-height:180px;border-radius:0}
+.ovg-review-panel details{max-height:160px;overflow:auto;flex:none}
+.ovg-review-panel summary{padding:4px;cursor:pointer}
+.ovg-review-tools,.ovg-review-panel label{display:flex;align-items:center;gap:5px;min-width:0}
+.ovg-review-tools{flex-wrap:wrap;min-height:26px;flex:none}
+.ovg-review-tools label{margin-right:auto;overflow-wrap:anywhere}
+.ovg-review-panel :is(input,button,select):not(.ovg-map *){font:inherit;accent-color:var(--wb-active);min-width:0;color:inherit}
+.ovg-review-panel :is(select,button,input:not([type=range],[type=checkbox])):not(.ovg-map *){border:1px solid var(--border-control);background:var(--surface-page);height:25px;padding:1px 6px;border-radius:3px}
+.ovg-review-panel :is(select,button):not(.ovg-map *){cursor:pointer}
+.ovg-review-panel button:is(:enabled:hover,[aria-pressed=true]):not(.ovg-map *){background:var(--surface-selected);color:var(--wb-active)}
+.ovg-review-panel button:disabled:not(.ovg-map *){opacity:.45;cursor:default}
+.ovg-review-panel :is(input[type=range],select){flex:1}
+.ovg-review-panel p{margin:4px;color:var(--text-secondary)}
+.ovg-review-panel output{font-variant-numeric:tabular-nums;color:var(--text-secondary)}
+.ovg-period{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:5px}
+.ovg-period label{display:grid;gap:2px}
+.ovg-review-panel .ovg-map .ovg-map-status{justify-content:space-between}

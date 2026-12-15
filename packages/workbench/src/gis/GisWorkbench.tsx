@@ -116,7 +116,7 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
     const subscription = dock.onDidActivePanelChange(sync);
     return () => { narrow.removeEventListener('change', sync); subscription.dispose(); };
   }, [dock, compact]);
-  const m=useProjectModel(scope,expire,open);
+  const m=useProjectModel(scope,expire,open,undefined,undefined,user.id);
   useMapAssistant(m,!!project&&!!dock&&!signingOut);
   const commands=useMemo(()=>{
     const registry=new CommandRegistry();

@@ -6,7 +6,19 @@ Ngày rà mã 15/12/2026. **Chưa đủ căn cứ để công bố hai bản tư
 
 - Đã kiểm tra trên môi trường riêng với PostgreSQL/PostGIS các thao tác mở, tạo dự án, quản lý cây lớp, đọc nguồn, đổi thứ tự, vẽ và lưu đối tượng, chọn vùng, tính trường, đối soát khi mất phản hồi và hoàn tác. Xem hướng dẫn tại [GIS Workbench](gis-workbench.md).
 - Khung bản đồ chính có điều khiển phóng theo khung, chuyển góc nhìn, lưới, xoay và nghiêng. Bố cục dùng nhóm tab cây lớp bên trái, số hóa riêng bên dưới, thuộc tính bên phải, bảng bên dưới bản đồ. Dữ liệu điều hướng và góc nhìn tức thời không được ghi vào dự án cho đến khi người dùng lưu cấu hình.
-- Bảng gốc bên dưới phản ánh mốc kiểm kê. Đối chiếu mã `SecondaryMapView` và `TemporalMapView` cho thấy vẫn cần khung so sánh chỉ đọc có thứ tự lớp riêng và phát dữ liệu theo khoảng thời gian. Các lệnh này chưa được thay thế bằng nút đổi giữa 2D và địa cầu.
+- Bản đồ so sánh và bản đồ theo thời gian mở từ **Xem**. Các khung chỉ đọc có thể theo góc nhìn bản đồ chính. [Hướng dẫn thao tác](gis-workbench.md) phân biệt phạm vi hiển thị và toàn bộ lớp.
+- Đối chiếu thêm [bố cục QGIS 3.44](https://docs.qgis.org/3.44/en/docs/user_manual/introduction/qgis_gui.html) và [khung bản đồ 2D, bộ điều khiển thời gian](https://docs.qgis.org/3.44/en/docs/user_manual/map_views/map_view.html) theo ảnh giao diện desktop. Bảng sau chỉ xét GIS tích hợp trong Framework. Mốc 162 bí danh phía dưới là của frontend OpenVietGIS cũ.
+
+| Khu vực | Đã có đường thao tác | Còn thiếu hoặc chưa xác minh |
+|---|---|---|
+| Cửa sổ chính | Menu, hai hàng công cụ, thanh trạng thái và bản đồ trong một Workbench | Kéo riêng từng dải công cụ, cấu hình phím tắt, tìm lệnh GIS và tìm vị trí theo tọa độ từ cùng một ô |
+| Khung làm việc | Lớp và Trình duyệt cùng nhóm tab dưới. Khung số hóa riêng. Tách, gắn, đóng và mở lại qua Xem. Bảng dưới bản đồ, thuộc tính bên phải. | Khôi phục vị trí cửa sổ nổi qua nhiều màn hình, bố cục có tên, ẩn và bật hàng loạt khung |
+| Điều hướng | Phóng, thu, xoay, nghiêng, góc nhìn trước và sau, tỷ lệ, đọc tọa độ và thước tỷ lệ | Dấu trang theo dự án, đồng bộ tâm và tỷ lệ độc lập, khóa tỷ lệ, hiển thị phạm vi nhìn của cửa sổ khác |
+| Bản đồ bổ sung | Một khung so sánh vector, một khung thời gian, có đồng bộ một chiều | Nhiều bản đồ cùng loại, chủ đề hiển thị, liên kết hai chiều và kết xuất hoạt ảnh |
+| Dữ liệu theo thời gian | Xem ngày UTC và khoảng tùy chọn trên một lớp vector có trường thời điểm | Nhiều lớp, raster, bộ lọc trực tiếp trên bản đồ chính và xuất khung |
+| Biên tập | Vẽ và sửa hình đơn, bắt dính, nhập X/Y hoặc d/α, lịch sử, kiểm tra phiên bản | Ràng buộc song song, vuông góc, khóa tham số, sửa hình nhiều phần và topo liên lớp |
+| Nguồn, xử lý và xuất bản | Dự án PostgreSQL/PostGIS, cây nguồn theo quyền, công cụ xử lý toàn lớp do dịch vụ cung cấp | Đối chiếu từng nhà cung cấp dữ liệu, thuật toán, mô hình xử lý, raster, mesh, địa hình, in và atlas theo danh sách bên dưới |
+| Mở rộng | Có đăng ký khung trong Framework | Kiểm chứng quyền, cài và gỡ plugin GIS theo dự án. Chưa có cơ chế chạy plugin desktop QGIS trong trình duyệt |
 
 ## Mốc đối chiếu
 
@@ -69,7 +81,7 @@ Script in JSON gồm đường dẫn đầy đủ, số tệp theo thư mục, �
 | DIST AREA END ESC SNAP OSNAP | Có cơ bản | `mapMeasure.ts` đo gần đúng trên mặt cầu. `mapSnap.ts` tìm đỉnh trước cạnh trong Web Mercator. Kiểm tra phạm vi lớp được phép bắt dính và độ sai khác với số đo hệ phẳng. |
 | IDENTIFYALL SELRECT SELPOLY DESELECT | Một phần | Chế độ tệp có nhận diện nhiều lớp tại một điểm, quét khung và đa giác trên lớp hiện tại. Shift thêm, Alt loại. Bảng thuộc tính đánh dấu theo cặp mã lớp và đối tượng. Cần kiểm tra tương đương trên nguồn máy chủ và lệnh bàn phím. |
 | BASE WMS TILES | Một phần | `Overview`, `GoogleTiles` cho nền có lựa chọn. Tách quyền nguồn ngoài, kiểm tra vùng nhìn bị gửi đi. Chưa có đủ WMS, WMTS, vector tiles theo lớp và chính sách bộ nhớ đệm. |
-| MAPVIEW TEMPORAL | Thiếu | `SecondaryMapView`, `TemporalMapView` cũ có so sánh và điều khiển thời gian. Địa cầu mới không thay thế hai công cụ này. |
+| MAPVIEW TEMPORAL | Một phần | ReviewPanels và timeSeries cho phép xem vector độc lập, sắp xếp, ẩn lớp, theo góc nhìn, xem từng ngày UTC hoặc khoảng thời gian. Còn thiếu chuỗi raster và nhiều cửa sổ cùng loại. |
 | STYLE LABEL | Một phần | `LayerStyle` có màu, kích thước, độ mờ, nhãn trường. Thiếu quy tắc ký hiệu, phân lớp theo giá trị, biểu đồ, nhãn theo biểu thức, xung đột và nhập/xuất kiểu từ `symbology/`. |
 | ATTR ATTR_EDIT ATTR_FORM SCHEMA QUERY | Một phần | `AttributeTable`, `Panels`. Tìm, lọc, sửa ô, thêm trường cục bộ và ghi theo metadata máy chủ. Cần mẫu nhập, quan hệ, ràng buộc, truy vấn không gian và phân trang toàn nguồn. |
 | BULK CALC JOIN STATS | Một phần | Nút ƒx trong bảng tệp có gán hàng loạt, sao chép trường, tính số, thống kê nhóm và xuất CSV. Dự án PostGIS dùng FieldCalculator với chọn theo lớp, tính thử và ghi giao dịch qua API field-calculation. Còn thiếu ghép bảng theo khóa và thống kê nhóm trên toàn nguồn trực tuyến. |

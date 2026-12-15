@@ -181,3 +181,12 @@
 .ovg-project-map>.ovg-mode button:is(:enabled:hover,[aria-pressed=true]){background:var(--surface-selected);color:var(--wb-active)}
 .ovg-project-map>.ovg-mode button:disabled{opacity:.45;cursor:default}
 .ovg-project-map>.ovg-mode~.ovg-map .ovg-map-status{margin-right:116px}
+
+/* Keep the editable scale and rotation accessible beside another map. */
+@container (max-width: 870px) {
+  .ovg-online .ovg-project-map .ovg-map-status :is(.ovg-engine,.ovg-map-scale){display:none}
+  .ovg-online .ovg-project-map .ovg-map-status{gap:4px;padding-inline:3px}
+  .ovg-online .ovg-project-map .ovg-map-status .ovg-magnet{font-size:0;gap:0}
+  .ovg-online .ovg-project-map .ovg-map-status select{max-width:78px}
+  .ovg-online .ovg-project-map .ovg-map-status .ovg-map-position{min-width:90px}
+}

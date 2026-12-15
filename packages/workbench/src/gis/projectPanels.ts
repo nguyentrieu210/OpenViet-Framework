@@ -1,6 +1,7 @@
 import {IconLocation,IconStorage,IconBranch,IconInfoCircle,IconPalette,IconFolder,IconList,IconSettings} from '@arco-design/web-react/icon';
 import type {DockviewApi} from 'dockview-react';
 import type {BusinessWorkspace,WorkspacePanel} from '../WorkspaceDock';
+import {ComparePanel,TemporalPanel} from './ReviewPanels';
 import {ProjectOptions} from './MapDocumentPanel';
 import {DigitizingPanel} from './DigitizingPanel';
 import {panelKey} from '../registries';
@@ -19,6 +20,8 @@ export const tabs = [
   {id:'table',title:'Bảng dữ liệu',component:TablePanel,icon:IconStorage,initiallyClosed:true,placement:{relativeTo:'map',direction:'below',size:246}},
   {id:'objects',title:'Đối tượng',component:ObjectsPanel,icon:IconList,initiallyClosed:true,placement:{relativeTo:'layers',direction:'within'}},
   {id:'project',title:'Cấu hình dự án',component:ProjectOptions,icon:IconSettings,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:310}},
+  {id:'compare',title:'Bản đồ so sánh',component:ComparePanel,icon:IconLocation,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:470}},
+  {id:'temporal',title:'Bản đồ theo thời gian',component:TemporalPanel,icon:IconLocation,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:470}},
 ] as const satisfies readonly WorkspacePanel[];
 export const definition:BusinessWorkspace={id:'openviet_gis',title:'OpenViet GIS',panels:tabs,desktopSplit:true};
 export const gisSurface=(org:string,project:string)=>'gis:desktop-3:'+org+':'+project;
@@ -31,7 +34,9 @@ export function showPanel(dock:DockviewApi|null|undefined,id:Panel,compact=false
   if(panel){panel.api.setActive();return;}
   const item:WorkspacePanel=tabs.find(t=>t.id===id)!;
   let placement=item.placement;
-  if(id==='objects'&&!find('layers'))placement=find('browser')?{relativeTo:'browser',direction:'within'}:{relativeTo:'map',direction:'left',size:300};
+  if(id==='compare'&&find('temporal'))placement={relativeTo:'temporal',direction:'within'};
+  else if(id==='temporal'&&find('compare'))placement={relativeTo:'compare',direction:'within'};
+  else if(id==='objects'&&!find('layers'))placement=find('browser')?{relativeTo:'browser',direction:'within'}:{relativeTo:'map',direction:'left',size:300};
   else if(id==='project'&&find('details'))placement={relativeTo:'details',direction:'within'};
   else if(id==='details'&&find('project'))placement={relativeTo:'project',direction:'within'};
   else if(id==='layers'&&find('browser'))placement={relativeTo:'browser',direction:'within'};

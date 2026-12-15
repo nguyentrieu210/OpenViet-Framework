@@ -5,7 +5,7 @@ import type {LayerState} from './useProject';
 
 // Old MapLibre project zoom is based on a 512 px world at zoom zero.
 const initialResolution=2*Math.PI*6378137/512;
-type Camera={center:[number,number];resolution:number;bearing:number;pitch:number};
+export type Camera={center:[number,number];resolution:number;bearing:number;pitch:number};
 const cameraFor=(v:ProjectViewpoint):Camera=>({center:[v.longitude,v.latitude],resolution:initialResolution/2**v.zoom,bearing:v.bearing,pitch:v.pitch});
 function capture({center:[longitude,latitude],resolution,bearing,pitch}:Camera):ProjectViewpoint {
   const zoom=Math.log2(initialResolution/resolution);
@@ -56,8 +56,15 @@ export function useMapDocument(client:GisClient,scope:GisScope,rows:LayerState[]
   const [fit,reset]=useState(0);
   const live=useRef<Camera|null>(null);
   const op=useRef<AbortController|null>(null);
+  const observers=useRef(new Set<(camera:Camera)=>void>());
+  const subscribe=useCallback((fn:(camera:Camera)=>void)=>{
+    observers.current.add(fn);
+    if(live.current)fn(live.current);
+    return ()=>{observers.current.delete(fn)};
+  },[]);
   const track=useCallback((center:[number,number],resolution:number,bearing:number,pitch=0)=>{
     live.current={center,resolution,bearing,pitch};
+    for(const observer of observers.current)observer(live.current);
   },[]);
   function locate(view:ProjectViewpoint|null){
     position(view?cameraFor(view):undefined);
@@ -181,7 +188,7 @@ export function useMapDocument(client:GisClient,scope:GisScope,rows:LayerState[]
       report('');fail('');
     }catch(error){note(error)}
   }
-  return {live,base,allowed,allow,working,dirty,conflict,pending,problem,notice,revisions,next,intent,camera,fit,track,
+  return {live,subscribe,base,allowed,allow,working,dirty,conflict,pending,problem,notice,revisions,next,intent,camera,fit,track,
     initialize,note,save,reload,list,restore,setView,locate,discard,
     verify:()=>{if(pending)void run(signal=>checkReceipt(pending,signal))},
     changed:()=>{if(allowed&&base){mark(true);report('')}},

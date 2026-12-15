@@ -79,7 +79,7 @@ function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
   scoped(source, scope);
   check(row.source_id === source.id && source.schema_revision === schema.schema_revision);
   const caps = items(row.capabilities);
-  const can = (key: string) => caps.some(c => c.name === key && c.available === true && c.actor_authorized === true);
+  const can = (key: string) => caps.some(c => c.name === key && c.available === true && c.actor_authorized === true && c.technical_supported !== false);
   const actions = row.access_actions;
   const allowed = (name: string) => projectEdit && (actions === undefined || (Array.isArray(actions) && actions.includes(name)));
   const nativeCrs = source.stored_crs == null ? 0 : Number(object(source.stored_crs).code);

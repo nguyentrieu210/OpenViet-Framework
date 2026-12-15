@@ -141,7 +141,7 @@ export function Desktop({projects,select,sourceHref,reset,children}:Props){
   const help:Action={title:'Hướng dẫn GIS',glyph:'info',run:()=>show('help')};
   const close=()=>show(undefined);
   const panels=[panel('map','fit',projectId?'Bản đồ':'Trang dự án'),panel('layers','layer'),browser,
-    panel('digitizing','locate'),panel('details','list'),panel('legend','style'),objects,table];
+    panel('digitizing','locate'),panel('details','list'),panel('legend','style'),objects,table,panel('compare','panel'),panel('temporal','fit')];
   const cartography=useContext(SpatialTools)?.cartography;
   const globe=m.alternate&&!m.busy;
   const frame=useRef<HTMLElement>(null);

@@ -29,6 +29,8 @@ export type GisMapLayer = {
 };
 export type MapTool = 'zoomBox' | 'rect' | 'poly' | 'identify' | 'select' | 'pan' | 'distance' | 'area';
 export interface GisMapProps {
+  review?:'compare'|'temporal';
+  fitSource?:GisMapLayer['features'];
   navigation?:HTMLDivElement|null;
   frame?:{geometry:GisGeometry};
   digitizingHost?:HTMLDivElement|null;
@@ -181,7 +183,7 @@ function CoordinateInput({ initial, drawing, replacing, onAccept, onClose }: {
 
 export function GisMap({
   navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
-  tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
+  review, fitSource, tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
 }: GisMapProps) {
   const canvas = useRef<SVGSVGElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -221,7 +223,8 @@ export function GisMap({
     return { features, skipped };
   }, [layers,topLayerFirst]);
   const chosen = features.find(f => equal(f.ref, selected));
-  const fitted = useMemo(() => fitShapes(features.map(f => f.shape), size, bearing), [features, size, bearing]);
+  const extent=useMemo(()=>fitSource?.flatMap(f=>readShape(f.geometry)??[]),[fitSource]);
+  const fitted = useMemo(() => fitShapes(extent??features.map(f => f.shape), size, bearing), [extent,features, size, bearing]);
   const view = manualView ?? fitted;
   useLayoutEffect(()=>{onCenter?.(unproject(view.center),view.resolution,bearing,pitch)},[onCenter,view,bearing,pitch]);
   const plane=useMemo(()=>mapPlane(size,bearing,pitch),[size,bearing,pitch]);
@@ -600,8 +603,8 @@ export function GisMap({
       </g>
     </svg></div>
     <div className="ovg-surface" ref={surface.host} data-engine={surface.status} aria-hidden="true"/>
-    <svg data-pitch={pitch} data-bearing={bearing} onContextMenu={e=>e.preventDefault()} className="ovg-map-canvas" ref={canvas} data-testid="gis-map-canvas" tabIndex={0}
-      aria-label="Bản đồ. Mũi tên để di chuyển, cộng trừ để thu phóng, Page Up và Page Down chọn đối tượng hoặc đỉnh. Enter thêm hoặc dời đỉnh đến tâm."
+    <svg data-pitch={pitch} data-bearing={bearing} onContextMenu={e=>e.preventDefault()} className="ovg-map-canvas" ref={canvas} data-testid={review?'gis-'+review+'-canvas':'gis-map-canvas'} tabIndex={0}
+      aria-label={review?'Bản đồ chỉ đọc':"Bản đồ. Mũi tên để di chuyển, cộng trừ để thu phóng, Page Up và Page Down chọn đối tượng hoặc đỉnh. Enter thêm hoặc dời đỉnh đến tâm."}
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onEnd}
       onPointerCancel={onEnd} onLostPointerCapture={onEnd} onPointerLeave={() => setCursor(null)} onKeyDown={onKey}>
       <g>
@@ -641,7 +644,7 @@ export function GisMap({
       <button type="button" title="Vừa bản đồ" aria-label="Vừa bản đồ" onClick={() => setManualView(null)}>
         <svg viewBox="0 0 20 20" aria-hidden><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg>
       </button>
-      <button type="button" title="Đến đối tượng" aria-label="Đến đối tượng" disabled={!chosen}
+      {!review&&<><button type="button" title="Đến đối tượng" aria-label="Đến đối tượng" disabled={!chosen}
         onClick={() => chosen && setManualView(fitShapes([chosen.shape], size, bearing))}>
         <svg viewBox="0 0 20 20" aria-hidden><circle cx="10" cy="10" r="6"/><path d="M10 1v5m0 8v5M1 10h5m8 0h5"/><circle cx="10" cy="10" r="1"/></svg>
       </button>
@@ -650,7 +653,7 @@ export function GisMap({
       </button>
       <button type="button" title="Nhập tọa độ" aria-label="Nhập tọa độ" aria-expanded={locating} onClick={() => setLocating(!locating)}>
         <svg viewBox="0 0 20 20" aria-hidden><path d="M16 8c0 4-6 10-6 10S4 12 4 8a6 6 0 1 1 12 0Z"/><circle cx="10" cy="8" r="2"/></svg>
-      </button>
+      </button></>}
     </div>}
     {locating && <CoordinateInput initial={vertices[focusIndex] ?? unproject(view.center)} drawing={!!kind && !disabled} replacing={focusIndex >= 0}
       onClose={closeLocator} onAccept={(p, draw) => {
@@ -706,7 +709,7 @@ export function GisMap({
       <span className="ovg-map-scale" style={{ width: area.pixels }}>{area.text}</span>
       {!imagery && backdrop && <span className="ovg-attrib">Nền tổng quan · Natural Earth</span>}
       {skipped > 0 && <span role="status">{skipped} không hiển thị</span>}
-      <MapReadout {...{view,size,pointer,bearing,pitch,rotate,snapping,setSnapping}} change={setManualView}/>
+      {review?<span>Chỉ đọc · WGS 84</span>:<MapReadout {...{view,size,pointer,bearing,pitch,rotate,snapping,setSnapping}} change={setManualView}/>}
     </div>
   </div>;
 }

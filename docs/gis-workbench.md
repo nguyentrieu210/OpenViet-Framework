@@ -14,6 +14,13 @@ API `/gis/api/v1/` cùng nguồn đi qua dịch vụ phiên riêng trên máy ch
 
 Mở GIS lần đầu để xem các dự án được cấp quyền. Dự án đã mở trong phiên được đưa lên đầu. **Dự án trống** mở hộp tạo dự án. Khi tải lại, GIS mở lại dự án đang chọn nếu vẫn có quyền. Nút **Mở dự án** đưa về danh sách. Dùng **Xem** để mở lại một khung đã đóng.
 
+### So sánh và xem theo thời gian
+
+- **Xem → Bản đồ so sánh** mở khung bên phải với các đối tượng đã tải và đang hiển thị. Mở **Thứ tự lớp** để đổi thứ tự hoặc ẩn lớp riêng trong khung đó. Khi bản đồ chính đang lọc hoặc mới tải một phần lớp, khung này chỉ so sánh phần đang thấy.
+- **Xem → Bản đồ theo thời gian** đọc toàn bộ một lớp có trường **Thời điểm**, kể cả khi lớp đang ẩn trên bản đồ chính. Dữ liệu phải đủ số lượng và đúng phiên bản. Nhập giá trị có múi giờ, chẳng hạn `2026-12-15T01:00:00+07:00`. Giá trị này thuộc ngày 14/12 theo UTC. Dùng thanh trượt hoặc **Phát** để duyệt những ngày có dữ liệu.
+- **Khoảng tùy chọn** nhận thời điểm bắt đầu và kết thúc kèm múi giờ, bước theo phút, trường kết thúc tùy chọn. Mỗi khung tính cả đầu và loại trừ cuối. Sự kiện kéo dài xuất hiện ở mọi khung có giao nhau. Các dòng thiếu thời điểm hợp lệ được đếm riêng. Giới hạn 5.000 khung, mỗi bước từ 1 phút đến 366 ngày.
+- Cả hai khung chỉ đọc vector, dùng nền tổng quan nội bộ. Chọn **Lấy góc nhìn chính** để căn một lần hoặc **Theo bản đồ chính** để theo tâm, tỷ lệ, xoay và nghiêng khi bản đồ chính đổi góc nhìn. Tùy chọn trên trình duyệt tách theo tài khoản, tổ chức, dự án và công cụ. Chỉ lưu mã lớp, thứ tự, trạng thái ẩn, đồng bộ và góc nhìn. Giới hạn 100 lớp, 5.000 đối tượng và 200.000 đỉnh cho một khung.
+
 ### Bản đồ dự án
 
 - Chuyển **2D / Địa cầu** ở góc phải dưới bản đồ. Vào **Trợ giúp → Mã nguồn GIS (AGPL)** để tải mã nguồn dịch vụ.

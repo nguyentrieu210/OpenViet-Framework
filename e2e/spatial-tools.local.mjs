@@ -462,6 +462,12 @@ try{
   });
   let provisioned=false,revoked=false;
   const service=gisFixture();
+  const events=service.layers[0];
+  events.wire.source.schema={...events.wire.source.schema,fields:[...events.wire.source.schema.fields,
+    {field_id:'seen',name:'Ghi nhận',type:'timestamp',nullable:true,ordinal:1}]};
+  events.items[0].attributes.seen='2026-12-01T08:00:00+07:00';
+  events.items[1].attributes.seen='2026-12-02T01:00:00Z';
+
   await online.route('**/gis/api/v1/**',async route=>{
     const req=route.request();
     const path=new URL(req.url()).pathname.slice('/gis/api/v1'.length);
@@ -565,6 +571,48 @@ try{
   await expect(online.locator('.gis-layer')).toHaveCount(1);
   await onlineButton('Lọc cây lớp').click();
   await baseLayer.selectOption('off');
+  {
+    const openView=async name=>{
+      await onlineButton('Xem').click();
+      await online.getByRole('menuitem',{name,exact:true}).click();
+    };
+    await openView('Bản đồ so sánh');
+    const review=online.locator('.ovg-review-panel');
+    const compare=online.getByTestId('gis-compare-canvas');
+    await expect(compare).toBeVisible();
+    await expect(review.locator('output')).toContainText('2 lớp · 3 đối tượng');
+    await review.locator('summary').click();
+    await review.getByRole('button',{name:'Đưa lên Ranh giới'}).click();
+    await expect(review.locator('details label').first()).toHaveText('Ranh giới');
+    await review.getByLabel('Ranh giới',{exact:true}).uncheck();
+    await expect(review.locator('output')).toContainText('1 lớp · 2 đối tượng');
+    await expect(online.locator('.gis-layer input[type=checkbox]:checked')).toHaveCount(2);
+    await expect(online.locator('.gis-layer strong').first()).toHaveText('Điểm khảo sát');
+    await review.getByLabel('Theo bản đồ chính').check();
+    const main=online.getByTestId('gis-map-canvas');
+    await main.press('Shift+ArrowUp');
+    await expect(compare).toHaveAttribute('data-pitch','5');
+    await review.getByLabel('Theo bản đồ chính').uncheck();
+    await main.press('Shift+ArrowDown');
+    await expect(main).toHaveAttribute('data-pitch','0');
+    await expect(compare).toHaveAttribute('data-pitch','5');
+    await openView('Bản đồ theo thời gian');
+    const temporal=online.getByTestId('gis-temporal-canvas');
+    await expect(temporal).toBeVisible();
+    await expect(review).toContainText('2026-12-01 UTC · 1/2 đối tượng');
+    await review.getByRole('button',{name:'Phát',exact:true}).click();
+    await expect(review).toContainText('2026-12-02 UTC · 1/2 đối tượng');
+    await review.getByRole('button',{name:'Khoảng tùy chọn'}).click();
+    await review.getByLabel('Bước (phút)').fill('2880');
+    await expect(review).toContainText('2/2 đối tượng');
+    await review.getByLabel('Đến (loại trừ)').fill('2026-12-02T01:00:00Z');
+    await expect(review).toContainText('1/2 đối tượng');
+    await openView('Bản đồ so sánh');
+    await expect(review.locator('output')).toContainText('1 lớp · 2 đối tượng');
+    await onlineButton('Khôi phục bố cục QGIS').click();
+    await expect(review).toHaveCount(0);
+    console.log('Independent layer order, visibility, camera follow and complete UTC playback passed.');
+  }
   await onlineButton('Đo khoảng cách').click();
   const constraints=online.locator('.ovg-advanced');
   await constraints.getByLabel('X',{exact:true}).fill('108,44');
