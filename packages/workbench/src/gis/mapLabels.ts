@@ -65,6 +65,7 @@ export function glyph(row:LayerState){
 }
 
 export type StylePatch={
+  density?:import('./density').Density|null;
   glyph?:string|null;
   profile?:import('./layerProfiles').Profile;
   symbols?:import('./styleRules').Renderer|null;labelExpression?:string;
@@ -86,6 +87,10 @@ export function patchStyle(row:LayerState,change:StylePatch):LayerState{
     changed=true;
   }
   const display={...old?.display};
+  if(change.density!==undefined){
+    if(change.density)display.density=change.density;else delete display.density;
+    changed=true;
+  }
   if(change.glyph!==undefined){
     const v=change.glyph;
     if(v!==null&&!validGlyph(row.meta.geometryType,v))return row;

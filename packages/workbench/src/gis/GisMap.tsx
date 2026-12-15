@@ -1,3 +1,4 @@
+import {groupPoints,weightOf,type Density} from './density';
 import {hatch,marker,spacing} from './symbolGeometry';
 import {Hatch} from './SymbolKey';
 import {useId} from 'react';
@@ -41,7 +42,7 @@ export type GisMapLayer = {
   selectable?: boolean;
   bounds?:WindowBounds;
   preview?:WindowFeature[];
-  style?: {glyph?:string;outline?:string;opacity?:number; width?:number; radius?:number; label?:string; labels?:LabelStyle;minZoom?:number;maxZoom?:number};
+  style?: {density?:Density;heatWeight?:number;glyph?:string;outline?:string;opacity?:number; width?:number; radius?:number; label?:string; labels?:LabelStyle;minZoom?:number;maxZoom?:number};
   features: { id: string; properties?: Record<string, unknown>; geometry: GisGeometry | null }[];
 };
 export type MapTool = 'zoomBox' | 'rect' | 'poly' | 'identify' | 'select' | 'pan' | 'distance' | 'area';
@@ -286,6 +287,9 @@ export function GisMap({
       if (layer.visible === false) return [];
       const color = layer.color && /^#[0-9a-f]{6}$/i.test(layer.color) ? layer.color : gisPalette[i % gisPalette.length];
       const records=layer.preview?.length?layer.features.concat(layer.preview):layer.features;
+      const d=layer.style?.density;
+      const field=d?.mode==='heat'?d.weight:'';
+      const maximum=field?records.reduce((n,f)=>Math.max(n,f.properties&&Object.hasOwn(f.properties,field)?weightOf(f.properties[field]):0),0):1;
       return records.flatMap((feature,index) => {
         const preview=index>=layer.features.length;
         const shape = readShape(feature.geometry);
@@ -298,7 +302,9 @@ export function GisMap({
         const caption=!preview&&layer.textFor?layer.textFor(props):value!==null && typeof value!=='object' ? String(value).slice(0,96) : '';
         const valueTip=!preview&&layer.tip&&Object.hasOwn(props,layer.tip)?props[layer.tip]:null;
         const tip=valueTip!=null&&typeof valueTip!=='object'?String(valueTip).trim().slice(0,160):'';
-        return [{ preview, tip, style:paint?{...layer.style,...paint}:layer.style, caption, ref: { layerId: layer.id, featureId: feature.id }, shape, color:paint?.color??tint, label: layer.name, geometry: feature.geometry }];
+        const computed=paint?{...layer.style,...paint}:layer.style;
+        const style=field?{...computed,heatWeight:maximum&&Object.hasOwn(props,field)?weightOf(props[field])/maximum:0}:computed;
+        return [{ preview, tip, style, caption, ref: { layerId: layer.id, featureId: feature.id }, shape, color:paint?.color??tint, label: layer.name, geometry: feature.geometry }];
       });
     });
     // Paint fills before strokes and symbols so a survey point inside a
@@ -376,7 +382,12 @@ export function GisMap({
   const rawPosition = cursor ? fromScreen(plane.ground(cursor), view, size) : unproject(view.center);
   const editing = editMode === 'edit';
   const normal=useMemo(()=>editing?features.filter(f=>!equal(f.ref,selected)):features,[features,editing,selected?.layerId,selected?.featureId]);
-  const surface=useMapSurface(normal,view,size,bearing,pitch,paused,moving||space);
+  const level=Math.floor(Math.log2(2*Math.PI*6378137/512/view.resolution));
+  const display=useMemo(()=>{
+    if(editMode)return {visible:normal.map(f=>f.style?.density?{...f,style:{...f.style,density:undefined}}:f),bubbles:[]};
+    return normal.some(f=>f.style?.density?.mode==='cluster')?groupPoints(normal,level):{visible:normal,bubbles:[]};
+  },[normal,level,editMode]);
+  const surface=useMapSurface(display.visible,view,size,bearing,pitch,paused,moving||space);
   const source = useMemo(() => editing && chosen ? editableDraft(chosen.geometry) : null,
     [editing, chosen]);
   const picking=!editMode&&!!onPick&&(tool==='rect'||tool==='poly'||tool==='identify');
@@ -845,7 +856,8 @@ export function GisMap({
   const labels=useMemo(()=>{
     const result:React.ReactNode[]=[];
     const occupied:Parameters<typeof placeLabel>[0]=[];
-    const candidates=features.filter(f=>f.caption&&(!f.style?.labels?.labelSelectedOnly||
+    const candidates=(surface.active?display.visible:features).filter(f=>f.caption&&
+      (!surface.active||f.style?.density?.mode!=='heat')&&(!f.style?.labels?.labelSelectedOnly||
       equal(selected,f.ref)||marked?.has(targetKey(f.ref))));
     if(!candidates.length)return result;
     // Stable priority sort keeps the upper layer first when priorities tie.
@@ -871,7 +883,7 @@ export function GisMap({
       if(result.length===350)break;
     }
     return result;
-  },[features,view,size,plane,selected,marked,magnitude]);
+  },[features,display.visible,surface.active,view,size,plane,selected,marked,magnitude]);
   const draftPath = useMemo(() => pathData(vertices,screen), [vertices,view,size,plane]);
   return <div className="ovg-map" data-tool={tool} data-drawing={drawing} data-moving={moving} data-space={space||undefined}>
     {digitizingHost&&createPortal(<DigitizingForm key={(editMode??tool)+chosenId}
@@ -931,6 +943,27 @@ export function GisMap({
       </g>}
       </g>
       <g className="ovg-labels">{labels}</g>
+      {surface.active&&display.bubbles.map(b=>{
+        const [x,y]=screen(b.position);
+        if(x<-35||x>size.width+35||y<-35||y>size.height+35)return null;
+        const enabled=!space&&!disabled&&!moving&&(!tool||tool==='select'||tool==='pan');
+        const focusCluster=()=>{
+          if(!enabled)return;
+          setManualView({...zoomAt(view,size,center,level>=b.limit ? .5 : .25),center:project(b.position)});
+          setCursor(null);
+          canvas.current?.focus({preventScroll:true});
+        };
+        return <g key={b.id} transform={'translate('+x+' '+y+')'} role="button" tabIndex={enabled?0:-1}
+          aria-label={'Phóng tới cụm '+b.count+' điểm'} aria-disabled={!enabled} pointerEvents={enabled?'auto':'none'}
+          style={{cursor:enabled?'zoom-in':undefined}}
+          onPointerDown={e=>{if(e.button===0)e.stopPropagation()}}
+          onPointerUp={e=>{if(e.button===0)e.stopPropagation()}}
+          onClick={e=>{e.stopPropagation();focusCluster()}}
+          onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();focusCluster()}}}>
+          <circle r={Math.max(16,String(b.count).length*4+6)} fill="#1257aa" stroke="white" strokeWidth={2}/>
+          <text fontSize="12" fontWeight="bold" fill="white" dominantBaseline="central" textAnchor="middle">{b.count}</text>
+        </g>;
+      })}
       {kind&&!space&&!moving&&<LiveMeasurements kind={kind} anchor={anchor} vertices={vertices}
         pointer={guide} screen={screen} size={size}/>}
       {picking&&tool==='poly'&&region.length>0&&<g pointerEvents="none">

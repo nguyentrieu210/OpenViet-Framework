@@ -25,6 +25,7 @@ test('STYLE-06 · inspect each style, explicit apply, XML guard, QML, SLD and te
     }else await dlg.getByRole('button',{name,exact:true}).click();
   };
   const marker=dlg.getByLabel('Mẫu điểm',{exact:true});
+  const points=dlg.getByLabel('Hiển thị điểm',{exact:true});
   await color.fill('#6a3388');
   await select('Trao đổi kiểu');
   const file=dlg.getByLabel('Chọn tệp kiểu'),accept=button('Dùng kiểu này');
@@ -34,7 +35,7 @@ test('STYLE-06 · inspect each style, explicit apply, XML guard, QML, SLD and te
   await expect(accept).toHaveCount(0);
   for(const [title,ext] of [['QML','qml'],['SLD','sld'],['Mẫu OpenViệt','ovstyle']]){
     if(ext==='ovstyle'){
-      await select('Ký hiệu');await marker.selectOption('gnss');await select('Trao đổi kiểu');
+      await select('Ký hiệu');await marker.selectOption('gnss');await points.selectOption('cluster');await select('Trao đổi kiểu');
     }
     await select(title);
     await expect(dlg.locator('.ovg-style-io aside')).toContainText('ky-hieu.'+ext);
@@ -45,14 +46,17 @@ test('STYLE-06 · inspect each style, explicit apply, XML guard, QML, SLD and te
     if(ext==='ovstyle'){
       const tpl=JSON.parse(data);
       assert.equal(tpl.glyph,'gnss');
+      assert.equal(tpl.density.mode,'cluster');
+      await upload('invalid.ovstyle',Buffer.from(JSON.stringify({...tpl,density:{...tpl.density,radius:999}})));
+      await expect(dlg.locator('.ovg-style-io [role=alert]')).toContainText('trọng số');
       await upload('bad.ovstyle',Buffer.from(JSON.stringify({...tpl,glyph:'url(#fake)'})));
       await expect(dlg.locator('.ovg-style-io [role=alert]')).toContainText('không phù hợp');
     }
-    await select('Ký hiệu');await color.fill('#123456');await marker.selectOption('circle');
+    await select('Ký hiệu');await color.fill('#123456');await marker.selectOption('circle');await points.selectOption('single');
     await select('Trao đổi kiểu');await upload('ov.'+ext,data);
     await accept.click();await select('Ký hiệu');
     await expect(color).toHaveValue('#6a3388');
-    if(ext==='ovstyle')await expect(marker).toHaveValue('gnss');
+    if(ext==='ovstyle'){await expect(marker).toHaveValue('gnss');await expect(points).toHaveValue('cluster');}
     await select('Trao đổi kiểu');
   }
   await select('Ký hiệu');

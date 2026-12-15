@@ -140,3 +140,61 @@ test('STYLE-03 · line dash is removed when reverting the layer to solid',async 
     await expect(page.locator('.ovg-surface').first()).toHaveAttribute('data-engine','maplibre');
   }
 });
+
+import {density,groupPoints,weightOf} from '../../packages/workbench/src/gis/density.ts';
+
+test('STYLE-03 · point grouping respects source, thresholds, partial MultiPoints and numeric weights',()=>{
+  const row={meta:{geometryType:'MultiPoint',readable:true,fields:[{id:'v',type:'decimal'}]}};
+  const d={mode:'cluster',radius:40,limit:14,minimum:2};
+  const heat={mode:'heat',intensity:2,radius:20,weight:'v'};
+  assert.deepEqual(density(row,heat),heat);
+  for(const invalid of [{...heat,weight:'missing'},{...heat,intensity:Infinity},{...d,limit:22},{...d,radius:1},{...d,minimum:1}]){
+    assert.equal(density(row,invalid),undefined);
+  }
+  assert.equal(density({...row,meta:{...row.meta,readable:false}},d),undefined);
+  assert.deepEqual([null,'-2',-1,0,true,'2.5',Infinity,'9px',4].map(weightOf),[0,0,0,0,0,2.5,0,0,4]);
+  const point=(layerId,...points)=>({ref:{layerId},style:{density:d},shape:{points}});
+  const items=[point('a',[106,10],[109,10]),point('b',[106,10]),point('a',[106.0001,10])];
+  const result=groupPoints(items,14);
+  assert.equal(result.bubbles.length,1);
+  assert.equal(result.bubbles[0].count,2);
+  assert.deepEqual(result.visible[0].geometry,{type:'MultiPoint',coordinates:[[109,10]]});
+  assert.equal(result.visible[1],items[1]);
+  assert.equal(items[0].shape.points.length,2);
+  assert.equal(groupPoints(items,15).visible,items);
+  d.minimum=3;
+  assert.equal(groupPoints(items,14).visible,items);
+});
+
+test('STYLE-03 · saved clusters zoom in, heatmap reuses the source and falls back to individual points',async t=>{
+  const {page,button,service}=await session(t);
+  const [a,b]=service.layers[0].items;
+  b.geometry.coordinates=[...a.geometry.coordinates];
+  await page.reload();
+  const dlg=page.locator('.ovg-layer-dialog'),surface=page.locator('.ovg-surface').first();
+  const choose=async mode=>{
+    await page.locator('[data-tree-layer]').first().dblclick();
+    await dlg.getByRole('button',{name:'Ký hiệu',exact:true}).click();
+    await dlg.getByLabel('Hiển thị điểm',{exact:true}).selectOption(mode);
+    if(mode==='cluster')await dlg.getByLabel('Gom đến mức zoom',{exact:true}).press('End');
+    else await dlg.getByLabel('Cường độ',{exact:true}).press('ArrowRight');
+    await dlg.getByRole('button',{name:'OK',exact:true}).click();
+  };
+  await choose('cluster');
+  await button('Lưu bản đồ').click();
+  await expect(page.locator('.gis-status')).toContainText('Đã lưu bản đồ');
+  await page.reload();
+  await expect(surface).toHaveAttribute('data-engine','maplibre');
+  const cluster=button('Phóng tới cụm 2 điểm'),canvas=page.getByTestId('gis-map-canvas');
+  await expect(cluster).toBeVisible();
+  const before=Number(await canvas.getAttribute('data-resolution'));
+  await cluster.click();
+  await expect.poll(async()=>Number(await canvas.getAttribute('data-resolution'))).toBeLessThan(before);
+  await choose('heat');
+  await expect(cluster).toHaveCount(0);
+  await expect(page.locator('.gis-layer .ovg-rule').first()).toContainText('Nhiệt');
+  await expect(surface).toHaveAttribute('data-engine','maplibre');
+  await surface.evaluate(el=>el.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+  await expect(surface).toHaveAttribute('data-engine','svg');
+  await expect(page.locator('.ovg-map-feature[data-feature-id]')).toHaveCount(3);
+});

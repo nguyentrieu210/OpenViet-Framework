@@ -1,3 +1,4 @@
+import {density} from './density';
 import {IconEdit,IconLock,IconMore,IconUnlock} from '@arco-design/web-react/icon';
 import {useRef} from 'react';
 import type {GisEditMode} from './GisMap';
@@ -9,7 +10,8 @@ import type {LayerState} from './useProject';
 export function indicators(row:LayerState){
   const {minZoom,maxZoom,filterField}=rulesFor(row);
   const opacity=row.ref?.style?.opacity??1;
-  return [opacity<1?Math.round(opacity*100)+'%':'',minZoom>0||maxZoom<22?'Z'+minZoom+'–'+maxZoom:'',
+  const d=density(row);
+  return [d?.mode==='cluster'?'Cụm · đã tải':d?.mode==='heat'?'Nhiệt · đã tải':'',opacity<1?Math.round(opacity*100)+'%':'',minZoom>0||maxZoom<22?'Z'+minZoom+'–'+maxZoom:'',
     filterField?'Lọc':'' ].filter(Boolean).join(' · ');
 }
 

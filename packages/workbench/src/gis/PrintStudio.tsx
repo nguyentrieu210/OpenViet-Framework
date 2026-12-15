@@ -200,6 +200,7 @@ export default function PrintStudio({close}:{close:()=>void}){
           {j+1} · {kinds[i.kind]} {i.locked?' · khóa':''}</button>)}
         <small>Shift để chọn nhiều mục</small>
         <b>Lớp có quyền xuất</b>
+        {ink.some(r=>r.view?.style?.density)&&<small>Bản in dùng từng điểm gốc thay cho cụm và mật độ.</small>}
         {layers.map(l=><label key={l.meta.id}><input type="checkbox" checked={!omit.includes(l.meta.id)}
           onChange={e=>exclude(e.target.checked?omit.filter(id=>id!==l.meta.id):[...omit,l.meta.id])}/>{l.meta.name}</label>)}
       </div>

@@ -274,3 +274,9 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 - DOCK-07.b Cây lớp, bảng chú giải, bản đồ và bản in thể hiện cùng kiểu. Khi chuyển sang dự phòng SVG vẫn nhận ra hình, khoảng gạch và họa tiết.
 - STYLE-06.a Chỉ nhận tên mẫu thuộc đúng họ, không lấy URL, biểu thức hay đường vẽ từ dữ liệu người dùng. Giữ mẫu trong tài liệu OpenViệt. Cảnh báo khi xuất định dạng trao đổi chưa hỗ trợ và không tuyên bố QML hoặc SLD bảo toàn ký hiệu.
 - OUTPUT-03.b Áp dụng cùng mẫu hình và kiểu nét cho khung chính và chú giải. Họa tiết không tô lỗ đa giác. Mẫu chuẩn toàn lớp của máy chủ có quy tắc trình bày riêng.
+
+## Điểm dày trên bản đồ 2D
+
+- STYLE-03.c Trên lớp điểm, chọn điểm đơn, gom cụm hoặc bản đồ nhiệt. Chỉ dùng đối tượng trong phạm vi đã tải, tuân theo điều kiện lọc. Cho đặt bán kính, số điểm tối thiểu và ngưỡng zoom để tách cụm. Nhấn cụm để xem gần hơn. Không tạo, ghi, xóa hay dùng mã cụm thay cho mã đối tượng.
+- STYLE-03.d Với bản đồ nhiệt, chỉnh cường độ, bán kính và trường số dùng làm trọng số. Loại giá trị thiếu, âm hoặc sai kiểu khi dùng trường. Trở lại điểm đơn khi chỉnh sửa hoặc khi mất WebGL. Chế độ này thể hiện mật độ tương đối của mẫu hiển thị. Không dùng làm kết quả phân tích KDE.
+- STYLE-06.b Giữ lựa chọn qua F5 và mẫu OpenViệt, giới hạn tham số và kiểm tên trường khi áp dụng. Báo rõ khi kết quả xuất hoặc bố cục in chỉ hiển thị điểm nguồn.

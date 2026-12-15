@@ -1,5 +1,6 @@
 import type {LayerState} from './useProject';
 import type {StylePatch} from './mapLabels';
+import {density} from './density';
 import {glyph,validGlyph,labelField,labelStyle} from './mapLabels';
 import {categoryId,classesFor,numericField,type Classes} from './classification';
 import {renderer,rulePlan,swatch} from './styleRules';
@@ -47,13 +48,14 @@ function sldSymbol(type:string,{color,opacity,width,radius}:Snapshot){
 function model(row:LayerState){
   const style=base(row),classes=classesFor(row),symbols=renderer(row);
   const source=row.ref?.display;
-  return {version:1,geometry:shape(row),style,classes,symbols,glyph:glyph(row),label:labelField(row)??'',labels:labelStyle(source),
+  return {version:1,geometry:shape(row),style,classes,symbols,density:density(row),glyph:glyph(row),label:labelField(row)??'',labels:labelStyle(source),
     hidden:source?.labelHidden===true,expression:typeof source?.labelExpression==='string'?source.labelExpression:''};
 }
 export function encode(row:LayerState,format:Format){
   if(!row.meta.readable)fail('Không thể đọc lớp.');
   const m=model(row),{style,classes:c}=m,type=group(row),warnings:string[]=[];
   if(format==='ovstyle')return {text:limit(JSON.stringify(m)),warnings};
+  if(m.density)warnings.push('QML và SLD hiển thị từng điểm gốc. Dùng mẫu OpenViệt để giữ mật độ.');
   if(m.glyph)warnings.push('Dùng ký hiệu mặc định khi xuất QML hoặc SLD. Mẫu OpenViệt giữ kiểu đã chọn.');
   if(m.symbols)warnings.push('Không kèm quy tắc, nét phụ hoặc biểu thức ghi đè.');
   if(m.label||m.expression)warnings.push('Không kèm nhãn. Dùng mẫu OpenViệt để giữ nhãn.');
@@ -98,6 +100,8 @@ export function encode(row:LayerState,format:Format){
 function readTemplate(raw:string,row:LayerState):Preview{
   const o=JSON.parse(raw);
   if(o?.version!==1||o.geometry!==shape(row)||!o.style)fail('Mẫu khác loại hình học hoặc phiên bản.');
+  const mode=o.density===undefined?null:density(row,o.density);
+  if(mode===undefined)fail('Chế độ hiển thị điểm hoặc trường trọng số không hợp lệ.');
   if(o.glyph!==undefined&&!validGlyph(row.meta.geometryType,o.glyph))fail('Ký hiệu không phù hợp với kiểu hình học.');
   const s=o.style,style={color:clean(s.color),radius:range(s.radius,2,20),width:range(s.width,1,12),opacity:range(s.opacity,0,1)};
   const current={...row,ref:{layer_id:row.meta.id,visible:true,style,display:{classes:o.classes,symbols:o.symbols}}};
@@ -111,7 +115,7 @@ function readTemplate(raw:string,row:LayerState):Preview{
   const fields=row.meta.fields.map(f=>f.id);
   if(typeof o.label!=='string'||o.label&&!fields.includes(o.label)||typeof o.expression!=='string')fail('Trường nhãn không khớp.');
   if(o.expression)formula(o.expression,fields,false);
-  return {style,patch:{...style,glyph:o.glyph??null,classes:classes??null,symbols:symbols??null,labels:labelStyle(o.labels??{}),
+  return {style,patch:{...style,density:mode,glyph:o.glyph??null,classes:classes??null,symbols:symbols??null,labels:labelStyle(o.labels??{}),
     field:o.label,labelExpression:o.expression,hidden:o.hidden===true},warnings:['Thay cả ký hiệu và nhãn của lớp.']};
 }
 function parseSymbol(node:Element,qgis:boolean,kind:string,initial:Snapshot,warnings:Set<string>){
@@ -226,5 +230,5 @@ export function decode(text:string,row:LayerState):Preview{
       warnings.add('Mọi nhóm dùng kích thước và độ đậm của nhóm đầu.');
   }
   if(renderer(row))warnings.add('Bỏ quy tắc cũ của lớp.');
-  return {style,patch:{...style,glyph:null,classes,symbols:null},warnings:[...warnings]};
+  return {style,patch:{...style,density:null,glyph:null,classes,symbols:null},warnings:[...warnings]};
 }

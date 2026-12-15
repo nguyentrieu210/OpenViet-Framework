@@ -27,7 +27,7 @@ function batches(items:Item[]){
     if(!last||last.items[0].ref.layerId!==f.ref.layerId){
       const id=f.ref.layerId,n=seen.get(id)??0;
       seen.set(id,n+1);
-      last={key:JSON.stringify([id,n,f.style?.glyph]),items:[]};
+      last={key:JSON.stringify([id,n,f.style?.glyph,f.style?.density,f.style?.density?.mode==='heat'?f.style.opacity:null]),items:[]};
       groups.push(last);
     }
     last.items.push(f);
@@ -36,11 +36,17 @@ function batches(items:Item[]){
 }
 function data(rows:Item[]){
   return {type:'FeatureCollection' as const,features:rows.map((r,i)=>({
-    type:'Feature' as const,id:i,properties:{tint:r.color,outline:r.style?.outline??'#ffffff',width:r.style?.width??2,radius:r.style?.radius??5,opacity:r.style?.opacity??1},geometry:r.geometry!
+    type:'Feature' as const,id:i,properties:{weight:r.style?.heatWeight??1,tint:r.color,outline:r.style?.outline??'#ffffff',width:r.style?.width??2,radius:r.style?.radius??5,opacity:r.style?.opacity??1},geometry:r.geometry!
   }))};
 }
 function paint(source:string,item:Item,map:MapLibre):LayerSpecification[]{
   const kind=item.geometry?.type??'',glyph=item.style?.glyph??'';
+  const mode=item.style?.density;
+  if(mode?.mode==='heat')return [{id:source+'-heat',source,type:'heatmap',
+    paint:{'heatmap-radius':mode.radius,'heatmap-intensity':mode.intensity,
+      'heatmap-weight':['get','weight'],'heatmap-opacity':item.style?.opacity??1,
+      'heatmap-color':['interpolate',['linear'],['heatmap-density'],0,'rgba(0,78,180,0)',
+        .15,'#2976d9',.4,'#1ddcca',.65,'#fae149',.82,'#ff8732',1,'#d51345']}}];
   const point=kind.endsWith('Point')&&marker(glyph);
   const fill=kind.endsWith('Polygon')&&hatch(glyph);
   const pattern=kind.endsWith('LineString')?dash(glyph):undefined;
@@ -117,7 +123,7 @@ export function mountSurface(host:HTMLDivElement,fail:()=>void,ready:()=>void){
         map.addSource(id,{type:'geojson',data:geo(),maxzoom:22,tolerance:0.375,buffer:96});
       }else if(current.rows.length!==items.length||items.some((item,i)=>{
         const prior=current.rows[i];
-        return item.geometry!==prior.geometry||item.color!==prior.color||item.style?.outline!==prior.style?.outline||
+        return item.style?.heatWeight!==prior.style?.heatWeight||item.geometry!==prior.geometry||item.color!==prior.color||item.style?.outline!==prior.style?.outline||
           item.style?.radius!==prior.style?.radius||item.style?.width!==prior.style?.width||item.style?.opacity!==prior.style?.opacity;
       })){
         const source=map.getSource<GeoJSONSource>(id);

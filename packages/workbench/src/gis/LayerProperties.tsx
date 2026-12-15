@@ -7,6 +7,7 @@ import {cleanPath,invalidPath} from './layerTree';
 import {glyph,glyphOptions,patchStyle,rulesFor,matchesRule,type StylePatch} from './mapLabels';
 import {Swatch} from './LayerDock';
 import {ProfileEditor} from './LayerProfiles';
+import {DensityEditor} from './DensityEditor';
 import {StyleExchange} from './StyleExchange';
 import {RuleEditor} from './RuleEditor';
 import {LabelEditor} from './LabelEditor';
@@ -26,6 +27,7 @@ function SymbolEditor({row,apply}:Editor){
   const controls=([['opacity','Độ đậm',0,100],['width','Nét vẽ',1,12],['radius','Bán kính',2,20]] as const)
     .filter(([key])=>key==='opacity'||(key==='radius')===row.meta.geometryType.endsWith('Point'));
   return <>
+    <DensityEditor row={row} apply={apply}/>
     <label>{choice.label}<select aria-label={choice.label} value={glyph(row)??choice.base}
       onChange={e=>apply({glyph:e.target.value})}>
       {Object.entries(choice.options).map(([k,v])=><option key={k} value={k}>{v}</option>)}

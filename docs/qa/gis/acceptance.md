@@ -6,6 +6,8 @@ Mốc rà trong môi trường riêng trên i7 có 83 bộ thử và 83 hồ sơ
 
 QGIS 3.44.16 đọc được QGS và QGZ cấu hình, mỗi tệp có hai lớp bộ nhớ trống EPSG:5899. GeoPackage EPSG:9210 có hai đối tượng, khoảng cách tới điểm kiểm là 0 m. So 72 phép chiếu cùng tham số với PROJ cho sai khác dưới 0,01 m. Phép so số này không chứng nhận độ chính xác khảo sát.
 
+Trên bản 5f26120, ba lượt mỗi cỡ 1280, 1440, 1920 trong Chromium dùng SwiftShader có p95 cao nhất 29,7 ms. Đây là số đo môi trường mô phỏng, chưa đo GPU máy người dùng và dịch vụ ảnh vệ tinh thật.
+
 ## Các việc còn mở
 
 - Đối chiếu từng lệnh, bí danh, bố cục, bàn phím và quyền trên cùng kịch bản desktop. Đo kéo và đổi mức ở ba độ phân giải, tách GPU phần mềm với GPU tham chiếu.

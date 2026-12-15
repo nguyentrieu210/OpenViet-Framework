@@ -9,3 +9,5 @@ Chạy bằng `node scripts/verify-gis.mjs` trong vùng dev trên i7. Dữ liệ
 T145 kiểm màu quy tắc sau F5 và ghi chú khi kích thước lấy từ thuộc tính. Ký hiệu mẫu thể hiện quy tắc gốc. Không suy ra mọi đối tượng có cùng kích thước hay màu.
 
 T147 đối chiếu danh mục symbology/symbols.ts ở 0c49d376. Thử lưu và khôi phục điểm thoi, lưới chéo, nét gạch chấm, khôi phục nét liền và SVG khi mất WebGL. Chưa so từng pixel của mọi hình với QGIS.
+
+Kiểm cụm khác lớp, MultiPoint, ngưỡng zoom, trọng số, lưu và tải lại, phóng vào cụm, đổi sang bản đồ nhiệt và mất WebGL. Chỉ tính mẫu đã tải. Cần so ảnh thực riêng.
