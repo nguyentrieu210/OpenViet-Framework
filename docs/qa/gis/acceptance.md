@@ -18,6 +18,8 @@ Mốc a8dec76 qua 103 ca đơn vị, 150 ca chức năng và một bài đo hi�
 
 Mốc ab59806 qua 104 ca đơn vị, 150 ca chức năng và bài đo ngắn. QGIS 3.44.16 đối chiếu mã đối tượng, chữ có dấu, hình và EPSG:4326 trên ba tệp GeoJSON, GeoPackage, SHP ZIP. Với GeoPackage bốn lớp, PostGIS dev lưu hai lớp XY đổi hệ 4326 → 3857 và 3857 → 4326, đọc lại OV-75, số 17, Thửa Đất và null. Hai lớp PointZ và PointM nằm ngoài tập nhập được. Chưa hỗ trợ lưu Z/M.
 
+Mốc 6ea0e38 có cùng tệp web đã dựng với ab59806. Trong Chromium trên i7 với ảnh mô phỏng, ba lần kéo 10 giây ở mỗi chiều rộng 1280, 1440 và 1920 px có p95 cao nhất lần lượt 28,6 ms, 29 ms và 28,1 ms. Không ghi nhận khung trống theo bộ lấy mẫu. Chưa có số đo GPU vật lý và ảnh Google thật.
+
 ## Các việc còn mở
 
 - Đối chiếu từng lệnh, bí danh, bố cục, bàn phím và quyền trên cùng kịch bản desktop. Đo kéo và đổi mức ở ba độ phân giải, tách GPU phần mềm với GPU tham chiếu.

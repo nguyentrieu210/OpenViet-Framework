@@ -324,3 +324,10 @@ Khi chọn lớp khác trong cùng nguồn phải xóa tham số, kết quả v�
 ### Tiếp tục nghiên cứu sau khi chọn nhóm (FR-001, FR-009)
 
 Từ commit vừa kiểm, khi start đúng nhóm, giữ một ghi chú bàn giao qua việc chọn lại nhiệm vụ cùng cụm sau khi mở rộng spec. Không truyền sang spec khác, nhóm không liên quan hoặc phiên bản khác. Không tái sử dụng quyền sửa, trạng thái kiểm hoặc kết quả cũ. Chỉ coi ghi chú là dữ liệu tham khảo. Trước báo cáo, cung cấp cho phiên và agent các mã lệnh, bí danh, đường dẫn tham chiếu cũ phù hợp trong ma trận, hồ sơ và ca thử. Nếu thiếu hoặc sai liên kết thì báo phải rà. Đối chiếu thử với DOCK-01 và các lệnh cửa sổ. Không tự thực thi mã từ ma trận.
+
+### Cửa sổ trạng thái và nhiều màn hình desktop (FR-009, FR-010)
+
+- DOCK-01.b Đối chiếu OpenVietGis 0c49d376, DesktopDetachedEntry.tsx và DesktopDisplayControl.tsx. Xem và Ctrl+K cùng dùng window.detach_overview, window.close_detached và window.move_display. Mở đúng một cửa sổ phụ chỉ đọc, đồng bộ tên dự án, chế độ 2D hoặc địa cầu, trạng thái công việc. Không tạo phiên sửa, chuyển token, dữ liệu đối tượng hoặc mở ứng dụng thứ hai. Đổi tài khoản, tổ chức, dự án, rời GIS hay mất quyền thì hủy cả yêu cầu đang mở và đóng cửa sổ cũ.
+- DOCK-02.b Không tự xin quyền màn hình. Sau thao tác rõ ràng, liệt kê màn hình hiện tại và khả dụng, làm mới khi thay đổi, chặn đích đã tháo hoặc đổi. Dùng toàn màn hình GIS trên màn hình đích khi trình duyệt cho phép, kiểm tra nơi hiển thị và chỉ báo thành công sau khi xác minh. Thoát trở về cùng dự án với bố cục, vùng chọn và bản nháp. Phân biệt với chuyển cửa sổ hệ điều hành, nêu rõ dự phòng và giới hạn. Kiểm từ chối, API vắng mặt, phiên cũ và thao tác lặp.
+
+- DOCK-02.c Chromium 141 với hai màn hình ảo có thể nhận yêu cầu toàn màn hình nhưng vẫn ở đích cũ. Cho chọn di chuyển cửa sổ GIS hiện có bằng moveTo, mặc định cách này trong ứng dụng độc lập. Không đổi kích thước hoặc tạo tab để lách quyền. Chờ cả khi sự kiện đổi màn hình đến trễ. Nếu đích thay đổi, quá hạn hoặc trình duyệt bỏ qua, giữ nguyên dự án và báo cách thử khác. Kiểm riêng bằng cửa sổ thử được phép di chuyển và trình duyệt chặn thao tác.

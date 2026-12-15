@@ -16,3 +16,7 @@ Ca e2e/parity/DOCK-01.mjs trên Chromium dùng dữ liệu mô phỏng. Kéo mé
 Ca thứ hai kiểm đường chỉ khi kéo, phím Esc giữ kích thước và focus, mũi tên 20 px, Shift 5 px, Home, End, nhấp đúp, F5, cạnh trên và dưới. Đặt trái 295 px, phải 320 px, mở bảng cao 251 px rồi tải lại. Tăng cạnh phải tối đa và thu viewport về 1024 × 560. Giữ cột trái 295 px và đo khung bản đồ còn ít nhất 259 × 180 px, có thể kéo ngược bằng phím.
 
 QGIS Desktop 3.44.16-Solothurn dưới Xvfb, cửa sổ 1440 × 900. Đo cột Layers trước và sau từng lần mở và đóng LayerStyling ở bên phải. Cả 21 lần đo đều là 294 px, lệch 0 px. So sánh độ lệch thay vì ép hai ứng dụng dùng cùng chiều rộng. Chưa kiểm màn hình vật lý khác DPI.
+
+T157 · Đối chiếu thêm desktop/DesktopDetachedEntry.tsx ở 0c49d376. Tách trạng thái giới hạn tên, chế độ xem và trạng thái công việc. Mô phỏng cửa sổ chỉ đọc qua document riêng trong Chromium, đóng bằng lệnh, đổi dự án trong khi chờ và sau khi mở. Không tự mở cửa sổ, không lưu thông tin vào URL. Kiểm riêng hỗ trợ PiP của từng host. Khi không hỗ trợ, hiển thị trạng thái tại cửa sổ chính.
+
+Chromium 141 trên i7, nguồn mô phỏng. Ca bổ sung yêu cầu PiP thật, kiểm tra đổi chế độ và đóng khi quyền đọc dự án bị thu hồi.

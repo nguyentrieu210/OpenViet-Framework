@@ -17,7 +17,7 @@ Từng dòng liên kết yêu cầu trong [SPEC 029](../specs/029-gis-parity/spe
 | SHELL-06 | FR-006 | B | — | — | DockTool.tsx | apps/frontend/src/LiveApp.tsx |
 | SHELL-07 | FR-007 | P | project.new project.open project.close map.save_configuration map.saved_view | OPEN SAVE VIEW | useMapDocument.ts | apps/frontend/src/LiveApp.tsx |
 | SHELL-08 | FR-008 | P | help.diagnostics | OPS | OnlineGis.tsx | apps/frontend/src/LiveApp.tsx |
-| DOCK-01 | FR-009 | P | window.move_display window.detach_overview window.close_detached | — | DockTool.tsx | apps/frontend/dock-sizing.test.mjs |
+| DOCK-01 | FR-009 | P | window.move_display window.detach_overview window.close_detached | — | DisplayTools.tsx | apps/frontend/src/desktop/DesktopDisplayControl.tsx |
 | DOCK-02 | FR-010 | B | — | — | layoutProfiles.ts | packages/ui-react/src/workbench/chrome-preferences.ts |
 | DOCK-03 | FR-011 | P | view.browser layer.refresh | RELOAD | LayerDock.tsx | apps/frontend/src/CatalogManager.tsx |
 | DOCK-04 | FR-012 | P | layer.manage | ADD LA LAYER NEWLAYER | ProjectTools.tsx | apps/frontend/src/DsmPanes.tsx |

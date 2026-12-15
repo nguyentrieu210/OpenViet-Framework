@@ -116,3 +116,87 @@ test('DOCK-01 · preview and cancel drag, keyboard steps and fixed opposite edge
   await right.press('ArrowRight');
   await expect.poll(async()=>(await map.boundingBox()).width).toBeGreaterThanOrEqual(279);
 });
+
+test('DOCK-01 · overview follows the active project without a second editor and closes on leaving',async t=>{
+  const {page,button,find,service}=await session(t);
+  const card=page.locator('.ovg-status-window');
+  const command=async id=>{
+    await button('Xem').click();
+    await page.locator('[data-command="gis:window.'+id+'"][role=menuitem]').click();
+  };
+  const width=async()=>(await page.locator('.ovg-layer-dock').boundingBox()).width;
+  const before=await width();
+  await page.evaluate(()=>Object.defineProperty(window,'documentPictureInPicture',{value:undefined,configurable:true}));
+  await command('detach_overview');
+  await expect(card).toContainText(service.projects[0].name);
+  await expect(card).toContainText('2D');
+  await expect(card.locator('input,textarea,canvas,a')).toHaveCount(0);
+  await button('Địa cầu').click();
+  await expect(card).toContainText('Địa cầu');
+  await button('2D').click();
+  await expect(card).toContainText('2D');
+  await (await find('window.close_detached')).first().click();
+  await expect(card).toHaveCount(0);
+  await page.evaluate(()=>{
+    const iframe=document.createElement('iframe');
+    iframe.hidden=true;document.body.append(iframe);
+    const child=iframe.contentWindow;
+    window.closedOverview=0;
+    child.close=()=>{window.closedOverview++;child.dispatchEvent(new Event('pagehide'))};
+    Object.defineProperty(window,'documentPictureInPicture',{configurable:true,value:{requestWindow:async()=>child}});
+  });
+  await (await find('window.detach_overview')).first().click();
+  const summary=page.frameLocator('iframe[hidden]').last().locator('aside');
+  await expect(summary).toContainText(service.projects[0].name);
+  await expect(summary.locator('input,textarea,canvas,script,a')).toHaveCount(0);
+  assert.equal((await summary.innerText()).includes(service.projects[0].id),false);
+  await command('close_detached');
+  await expect(summary).toHaveCount(0);
+  await command('detach_overview');
+  await expect(summary).toContainText('Chỉ đọc');
+  assert.equal(await width(),before);
+  await page.locator('.ovg-desktop nav').getByRole('button',{name:'Dự án',exact:true}).click();
+  await page.locator('[data-command="gis:project.open"][role=menuitem]').click();
+  await expect(page.locator('.ovg-welcome')).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>window.closedOverview)).toBe(2);
+  await expect(summary).toHaveCount(0);
+});
+
+test('DOCK-01 · late overview response cannot display the previous project',async t=>{
+  const {page,button,find}=await session(t);
+  await page.evaluate(()=>{
+    Object.defineProperty(window,'documentPictureInPicture',{value:{requestWindow:()=>new Promise(resolve=>{
+      window.deliver=()=>resolve({close:()=>{window.discarded=true}});
+    })}});
+  });
+  await (await find('window.detach_overview')).first().click();
+  await page.locator('.ovg-desktop nav').getByRole('button',{name:'Dự án',exact:true}).click();
+  await page.locator('[data-command="gis:project.open"][role=menuitem]').click();
+  await expect(page.locator('.ovg-welcome')).toBeVisible();
+  await page.evaluate(()=>window.deliver());
+  await expect.poll(()=>page.evaluate(()=>window.discarded)).toBe(true);
+  await expect(page.locator('.ovg-status-window')).toHaveCount(0);
+});
+
+test('DOCK-01 · actual Chromium picture-in-picture contains only a synchronized status card',async t=>{
+  const {page,button,service}=await session(t);
+  const command=async id=>{
+    await button('Xem').click();
+    await page.locator('[data-command="gis:window.'+id+'"][role=menuitem]').click();
+  };
+  await command('detach_overview');
+  const summary=()=>page.evaluate(()=>window.documentPictureInPicture.window?.document.body.innerText);
+  await expect.poll(summary).toContain(service.projects[0].name);
+  assert.equal(await page.evaluate(()=>documentPictureInPicture.window.document.querySelectorAll('script,input,iframe,a,canvas,textarea,form').length),0);
+  await button('Địa cầu').click();
+  await expect.poll(summary).toContain('Địa cầu');
+  await button('2D').click();
+  await expect.poll(summary).toContain('2D');
+  await command('close_detached');
+  await expect.poll(summary).toBeUndefined();
+  await command('detach_overview');
+  await expect.poll(summary).toContain(service.projects[0].name);
+  service.projects.splice(0);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect.poll(summary).toBeUndefined();
+});

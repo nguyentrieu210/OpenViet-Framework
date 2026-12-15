@@ -1,3 +1,4 @@
+import {useDisplayTools} from './DisplayTools';
 import {Help} from './Help';
 import {GisPreferences,useGisPreferences} from './GisPreferences';
 import {bindingId,combo,owner} from './shortcuts';
@@ -220,6 +221,14 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
       else if(!document.fullscreenElement)await host.requestFullscreen();
     }catch{warnScreen(true)}
   }
+  const currentProject=projects.find(p=>p.id===projectId);
+  const displayKey=active&&!idle&&currentProject?m.reviewKey:undefined;
+  const displays=useDisplayTools(displayKey,frame,{
+    project:currentProject?.name??'',mode:m.alternate&&!m.busy?'Địa cầu':'2D',
+    status:!m.connected?'Mất kết nối':m.doc.conflict?'Có xung đột':m.doc.problem||m.doc.pending?'Kiểm tra bản lưu':
+      m.saving||m.doc.working?'Đang đồng bộ':m.loading?'Đang tải':m.busy||m.sketching?'Đang chỉnh sửa':
+      m.doc.dirty?'Chưa lưu bản đồ':m.doc.allowed?'Sẵn sàng':'Chỉ đọc'
+  });
   const panels:Action[]=[panel('map','fit',projectId?'Bản đồ':'Trang dự án'),panel('layers','layer'),browser,
     panel('digitizing','locate'),panel('details','list'),panel('legend','style'),objects,table,panel('compare','panel'),panel('temporal','fit'),panel('style','style'),
     panel('scene','fit'),panel('points3d','fit'),panel('drawingRef','panel'),panel('field','locate'),
@@ -227,6 +236,9 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
     {id:'view.canvas',title:full?'Thoát chế độ chỉ bản đồ':'Chỉ bản đồ',glyph:'fit',run:()=>toggle('canvas'),off:!dock||idle},
     {id:'view.fullscreen',title:fullscreen?'Thoát toàn màn hình':'Toàn màn hình GIS',
       glyph:'fit',run:()=>void screen(),off:!document.fullscreenEnabled},
+    {id:'window.move_display',title:'Chuyển màn hình GIS…',glyph:'fit',run:displays.pick,off:!displayKey||locked||fullscreen},
+    {id:'window.detach_overview',title:'Tách cửa sổ trạng thái',glyph:'panel',run:displays.open,off:!displayKey||displays.showing},
+    {id:'window.close_detached',title:'Đóng cửa sổ trạng thái',glyph:'panel',run:displays.close,off:!displays.showing},
     {id:'view.float_tools',title:chrome.palettes?.length?'Gắn lại các cụm công cụ':'Tách thanh công cụ nổi',
       glyph:'panel',off:!m.canvasHost,run:()=>change(chrome.palettes?.length?
         {palettes:undefined,project:true,layers:true}:
@@ -302,6 +314,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
       </ToolRows>
     </header>
     {children}
+    {displays.content}
     {(mode==='project'||mode==='layer')&&createPortal(<CreateDialog mode={mode} client={m.gis}
       organizationId={organizationId} projectId={projectId||undefined} disabled={locked||m.doc.dirty}
       onCreated={id=>id===projectId?m.refresh():select(id)} close={close} onExpired={m.expire}/>,document.body)}

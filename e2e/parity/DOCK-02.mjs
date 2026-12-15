@@ -122,3 +122,107 @@ test('DOCK-02 · built-in layouts keep the selected point and camera, with a sep
   const canvas=await box(map);
   assert.ok((await box(details)).x>=canvas.x+canvas.width);
 });
+
+test('DOCK-02 · explicit authorization, unplugged and ignored targets, switch and exit',async t=>{
+  const {page,button,find}=await session(t);
+  await page.evaluate(()=>{
+    const home={left:0,top:0,width:1440,height:900,label:'A',isPrimary:true};
+    const other={left:1440,top:0,width:1920,height:1080,label:'B',isPrimary:false};
+    const details=Object.assign(new EventTarget(),{screens:[home,other],currentScreen:home});
+    const state=window.displayFixture={calls:0,requests:0,details,home,other};
+    Object.defineProperty(window,'getScreenDetails',{configurable:true,value:async()=>{
+      if(++state.calls===1)throw Error('denied');
+      return details;
+    }});
+    const main=document.querySelector('.ovg-online');
+    const fullscreen=main.requestFullscreen.bind(main);
+    main.requestFullscreen=async({screen})=>{
+      if(screen!==other)throw Error('wrong display');
+      if(++state.requests===2)setTimeout(()=>{details.currentScreen=screen},180);
+      await fullscreen();
+    };
+  });
+  const picker=page.getByRole('dialog',{name:'Chuyển màn hình GIS'});
+  const command=async()=>{await (await find('window.move_display')).first().click();await expect(picker).toBeVisible()};
+  const read=k=>page.evaluate(key=>window.displayFixture[key],k);
+  const current=picker.getByRole('button',{name:/Hiện tại/});
+  const second=picker.getByRole('button',{name:/1920/});
+  const canvas=page.getByTestId('gis-map-canvas');
+  const center=await canvas.getAttribute('data-center');
+  await command();
+  assert.equal(await read('calls'),0);
+  await button('Xem danh sách màn hình').click();
+  await expect(picker).toContainText('Kiểm tra quyền');
+  await button('Xem danh sách màn hình').click();
+  await expect(current).toBeDisabled();
+  await page.evaluate(()=>{const {details,home}=window.displayFixture;details.screens=[home]});
+  await second.click();
+  await expect(second).toHaveCount(0);
+  assert.equal(await read('requests'),0);
+  await page.evaluate(()=>{
+    const {details,other}=window.displayFixture;
+    details.screens.push(other);details.dispatchEvent(new Event('screenschange'));
+  });
+  await second.click();
+  await expect(picker).toContainText('Chưa xác nhận được');
+  assert.equal(await page.evaluate(()=>!!document.fullscreenElement),false);
+  await second.click();
+  await expect(picker).toHaveCount(0);
+  assert.equal(await read('requests'),2);
+  await expect.poll(()=>page.evaluate(()=>document.fullscreenElement?.matches('.ovg-online'))).toBe(true);
+  await button('Thoát toàn màn hình').click();
+  await expect.poll(()=>page.evaluate(()=>!!document.fullscreenElement)).toBe(false);
+  await expect(canvas).toHaveAttribute('data-center',center);
+  await page.evaluate(()=>{
+    const {details,home,other}=window.displayFixture;
+    details.currentScreen=home;
+    Object.assign(other,{availLeft:-1920,availTop:40});
+    window.moveTo=(x,y)=>{
+      window.displayFixture.position=[x,y];
+      setTimeout(()=>{details.currentScreen=other},160);
+    };
+  });
+  await command();
+  await button('Xem danh sách màn hình').click();
+  await picker.getByLabel('Cách chuyển').selectOption('move');
+  await second.click();
+  await expect(picker).toHaveCount(0);
+  assert.deepEqual(await read('position'),[-1920,40]);
+  assert.equal(await read('requests'),2);
+  await expect(canvas).toHaveAttribute('data-center',center);
+  await page.evaluate(()=>Object.defineProperty(window,'getScreenDetails',{value:undefined}));
+  await command();
+  await expect(picker).toContainText('Trình duyệt chưa hỗ trợ');
+  await page.keyboard.press('Escape');
+  await expect(picker).toHaveCount(0);
+});
+
+test('DOCK-02 · Chromium actually moves one allowed GIS window between virtual displays',async t=>{
+  const {page,button}=await session(t,{twoDisplays:true});
+  const browser=await page.context().browser().newBrowserCDPSession();
+  const client=await page.context().newCDPSession(page);
+  const {targetId,browserContextId}=(await client.send('Target.getTargetInfo')).targetInfo;
+  await browser.send('Browser.grantPermissions',{browserContextId,origin:new URL(page.url()).origin,permissions:['windowManagement']});
+  const bounds=async()=> (await browser.send('Browser.getWindowForTarget',{targetId})).bounds;
+  const before=await bounds();
+  const map=page.getByTestId('gis-map-canvas');
+  const center=await map.getAttribute('data-center');
+  for(const x of [1920,0]){
+    await button('Xem').click();
+    await page.getByRole('menuitem',{name:'Chuyển màn hình GIS…'}).click();
+    const d=page.getByRole('dialog',{name:'Chuyển màn hình GIS'});
+    await button('Xem danh sách màn hình').click();
+    await d.getByLabel('Cách chuyển').selectOption('move');
+    const screens=d.locator('.ovg-screen-list button');
+    await expect(screens).toHaveCount(2);
+    await d.locator('.ovg-screen-list button:enabled').click();
+    await expect(d).toHaveCount(0);
+    await expect.poll(async()=>(await bounds()).left).toBe(x);
+    const after=await bounds();
+    assert.equal(after.width,before.width);
+    assert.equal(after.height,before.height);
+    await expect(map).toHaveAttribute('data-center',center);
+    assert.equal(await page.evaluate(async()=>(await window.getScreenDetails()).currentScreen.left),x);
+    console.log('GIS display',x,after.width,after.height);
+  }
+});
