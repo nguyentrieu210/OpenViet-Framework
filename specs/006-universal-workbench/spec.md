@@ -82,6 +82,12 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 - `/portal` displays and marks the current user's actual notifications through the existing authorized API; it does not confer new access to documents. Studio presentation remains administrator-only and server permissions remain authoritative.
 - This experience represents one verified active tenant. Tenant selection, self-service company creation, public Web Forms and a Website Builder require their own server-backed capabilities and must not be simulated with client-supplied tenant identifiers.
 
+## Managed GIS projects
+
+- A ready, trusted GIS service and an enabled file tool can coexist under a single GIS entry. Keep both workspaces mounted during mode switches. Flycam handoff selects files and never writes to a managed project.
+- Save project presentation separately from feature changes. Check the expected revision and operation receipt, retain drafts on conflict and require an explicit save to restore a historical configuration as a new revision.
+- A configured owner identity key restricts one-time GIS setup to the active verified OpenViet ID principal matching the exact issuer and subject. Keep the tenant grant, expiration and explicit account confirmation checks.
+
 ## Local spatial files
 
 - A host with the bundled spatial tools can offer GIS, CAD, 3D and Flycam to authenticated workbench members. A tenant service entry takes precedence, including when it is stopped or awaiting setup. Only enable the local tools after receiving a valid service inventory.

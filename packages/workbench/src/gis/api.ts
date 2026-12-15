@@ -121,14 +121,74 @@ const messages: Record<number, string> = {
   429: 'Quá nhiều yêu cầu GIS. Vui lòng thử lại sau.',
 };
 
+// Project display state has its own revision, independent of feature changesets.
+export type ProjectViewpoint = {
+  longitude:number; latitude:number; zoom:number; bearing:number; pitch:number; crs:4326;
+};
+export type ProjectReference = {
+  layer_id:string; visible:boolean; group?:string; display?:Row;
+  style:{color:string;opacity:number;width:number;radius:number};
+};
+export type ProjectConfig = {layers:ProjectReference[];basemap:'grid';default_viewpoint:ProjectViewpoint|null};
+export type ProjectMap = GisScope & {id:string;revision:number;config:ProjectConfig};
+export type ProjectRevision = {revision:number;actor:string;when:string;config:ProjectConfig};
+export type ViewIntent = {mode:'preserve'|'clear'}|{mode:'set';value:ProjectViewpoint};
+export type MapChange = {base:ProjectMap;operation:string;layers:ProjectReference[];view:ViewIntent};
+
+function inRange(n:unknown,min:number,max:number): asserts n is number {
+  check(typeof n==='number' && Number.isFinite(n) && n>=min && n<=max);
+}
+function revision(value:unknown) {
+  check(typeof value==='number' && Number.isSafeInteger(value) && value>=0);
+  return value;
+}
+function viewpoint(value:unknown):ProjectViewpoint {
+  const {longitude,latitude,zoom,bearing,pitch,crs}=object(value);
+  inRange(longitude,-180,180);inRange(latitude,-85.05112878,85.05112878);inRange(zoom,0,22);
+  inRange(bearing,-180,180);inRange(pitch,0,60);check(crs===4326);
+  return {longitude,latitude,zoom,bearing,pitch,crs};
+}
+function references(value:unknown):ProjectReference[] {
+  const rows=items(value);
+  const seen=new Set<string>();
+  check(rows.length<=32);
+  return rows.map(row=>{
+    const layer_id=uuid(row.layer_id), {visible,group,display}=row;
+    check(!seen.has(layer_id) && typeof visible==='boolean');
+    seen.add(layer_id);
+    const {color,opacity,width,radius}=object(row.style);
+    check(typeof color==='string' && /^#[\da-f]{6}$/i.test(color));
+    inRange(opacity,0,1);inRange(width,1,12);inRange(radius,2,20);
+    const result:ProjectReference={layer_id,visible,style:{color,opacity,width,radius}};
+    if(group!==undefined){
+      check(typeof group==='string' && group.length>0 && Array.from(group).length<=200 && group.split('/').length<=4);
+      result.group=group;
+    }
+    // Preserve opaque display rules as data. Do not spread them into the renderer.
+    if(display!==undefined)result.display=object(display);
+    return result;
+  });
+}
+function configuration(value:unknown):ProjectConfig {
+  const {layers,basemap,default_viewpoint}=object(value);
+  check(basemap==='grid');
+  return {layers:references(layers),basemap,default_viewpoint:default_viewpoint===null?null:viewpoint(default_viewpoint)};
+}
+function receipt(value:unknown,change:MapChange) {
+  const result=object(value);
+  check(result.map_id===uuid(change.base.id) && result.operation_id===uuid(change.operation)
+    && revision(result.configuration_revision)===change.base.revision+1);
+  return result.configuration_revision as number;
+}
+
 export class GisClient {
   private readonly send: typeof fetch;
   constructor(send: typeof fetch = globalThis.fetch.bind(globalThis)) {
     this.send = send;
   }
-  private async request(path: string, signal?: AbortSignal, body?: Row): Promise<unknown> {
+  private async request(path: string, signal?: AbortSignal, body?: Row, write:'POST'|'PUT'='POST'): Promise<unknown> {
     const headers: Record<string, string> = { Accept: 'application/json' };
-    const method = body ? 'POST' : 'GET';
+    const method = body ? write : 'GET';
     const payload = body && JSON.stringify(body);
     if (body) {
       const csrf = object(await this.request('/auth/csrf', signal));
@@ -198,7 +258,44 @@ export class GisClient {
     check(result.operation_id === operationId);
     return { layerId: uuid(result.layer_id), sourceId: uuid(result.source_id) };
   }
+  async readMap(scope:GisScope,signal?:AbortSignal):Promise<ProjectMap>{
+    const data=object(await this.request(projectPath(scope)+'/map',signal));
+    scoped(data,scope);
+    return {...scope,id:uuid(data.map_id),revision:revision(data.configuration_revision),config:configuration(data.configuration)};
+  }
+  async saveMap(scope:GisScope,change:MapChange,signal?:AbortSignal){
+    const {base,operation,layers,view}=change;
+    check(base.projectId===scope.projectId && base.organizationId===scope.organizationId);
+    check(view.mode==='set'||view.mode==='clear'||view.mode==='preserve');
+    const payload={operation_id:uuid(operation),expected_revision:revision(base.revision),basemap:'grid',
+      layers:references(layers),default_viewpoint:view.mode==='set'?{mode:'set',value:viewpoint(view.value)}:{mode:view.mode}};
+    const result=await this.request(projectPath(scope)+'/map',signal,payload,'PUT');
+    return receipt(result,change);
+  }
+  async mapReceipt(scope:GisScope,change:MapChange,signal?:AbortSignal){
+    check(change.base.projectId===scope.projectId && change.base.organizationId===scope.organizationId);
+    return receipt(await this.request(projectPath(scope)+'/map/operations/'+uuid(change.operation),signal),change);
+  }
+  async mapHistory(scope:GisScope,id:string,after:number,signal?:AbortSignal){
+    const query='?limit=20'+(after?'&after_revision='+revision(after):'');
+    const result=object(await this.request(projectPath(scope)+'/map/history'+query,signal));
+    let last=after||Infinity;
+    const revisions:ProjectRevision[]=items(result.items).map(row=>{
+      const n=revision(row.configuration_revision);
+      check(row.map_id===uuid(id) && row.prior_revision===n-1 && n>0 && n<last);
+      last=n;
+      const when=text(row.created_at);
+      check(Number.isFinite(Date.parse(when)));
+      return {revision:n,actor:text(row.actor_display_snapshot),when,config:configuration(row.after_configuration)};
+    });
+    const next=result.next_after_revision;
+    check(next===null || (revisions.length>0 && next===last));
+    return {revisions,next};
+  }
   async layers(scope: GisScope, signal?: AbortSignal): Promise<GisLayer[]> {
+    return (await this.catalog(scope,signal)).layers;
+  }
+  async catalog(scope: GisScope, signal?: AbortSignal) {
     const base = projectPath(scope);
     const permissions = object(await this.request('/organizations/' + scope.organizationId +
       '/effective-permissions?project_id=' + scope.projectId, signal));
@@ -214,7 +311,7 @@ export class GisClient {
       check(!after || !cursors.has(after));
       cursors.add(after);
     } while (after);
-    return layers;
+    return {layers,edit};
   }
   async features(scope: GisScope, layer: GisLayer, after?: string, signal?: AbortSignal): Promise<GisFeaturePage> {
     requireScope(scope, layer);

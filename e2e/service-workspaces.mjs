@@ -87,6 +87,8 @@ async function serve(app) {
       if (standalone && app === 'framework' && file === 'index.html') {
         return res.end(data.toString().replace('<head>', '<head><meta name="openviet-workspaces" content="standalone">'));
       }
+      if(app==='framework' && file==='index.html')
+        return res.end(data.toString().replace('<head>', '<head><meta name="openviet-spatial" content="local">'));
       res.end(data);
     } catch { res.writeHead(404).end(); }
   });
@@ -169,6 +171,23 @@ try {
   const field = map.getByLabel(/^Tên/);
   await field.fill('Bản nháp khảo sát');
   await shot('GIS');
+  const mode=page.getByRole('group',{name:'Nguồn GIS'});
+  const files=mode.getByRole('button',{name:'Tệp',exact:true});
+  const projects=mode.getByRole('button',{name:'Dự án',exact:true});
+  await expect(projects).toHaveAttribute('aria-pressed','true');
+  await files.click();
+  await expect(field).toBeHidden();
+  const local=page.locator('[data-tool=openviet_gis]');
+  await local.locator('input[type=file]').setInputFiles({name:'Thử.csv',mimeType:'text/csv',buffer:Buffer.from('lon,lat,name\n105,10,Mốc')});
+  await expect(local.locator('.ld-name')).toContainText('Thử.csv');
+  await projects.click();
+  await expect(field).toHaveValue('Bản nháp khảo sát');
+  await files.click();
+  await expect(local.locator('.ld-name')).toContainText('Thử.csv');
+  await projects.click();
+  await expect(field).toHaveValue('Bản nháp khảo sát');
+  console.log('PASS project and file mode retain independent state');
+
   await expect(page.locator('iframe:visible')).toHaveCount(1);
   await expect(page.locator('iframe')).toHaveCount(2);
   await click('Mở OpenViet CAD');

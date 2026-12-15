@@ -59,6 +59,7 @@ export function WorkbenchTab(props: IDockviewPanelHeaderProps) {
 }
 
 interface ChromeProps {
+  sourcePicker?: React.ReactNode;
   brandName: string;
   displayName?: string;
   organizationName?: string;
@@ -81,7 +82,7 @@ interface ChromeProps {
 }
 
 export function WorkbenchHeader({
-  brandName, brandSubtitle, organizationName, displayName, showNotifications, mode, preferences, onThemeChange, mobileNavOpen, onToggleMobile,
+  sourcePicker, brandName, brandSubtitle, organizationName, displayName, showNotifications, mode, preferences, onThemeChange, mobileNavOpen, onToggleMobile,
   sessionLabel, authenticated, onSession, onOpenApps, onOpenOrganization, onOverview, onPalette, onReset, resetDisabled,
 }: ChromeProps) {
   const appearance = useAppearance();
@@ -128,6 +129,7 @@ export function WorkbenchHeader({
         <button type="button" className="wh-org" onClick={onOpenApps} title="Chọn tổ chức" aria-label="Chọn tổ chức">
           <IconUserGroup /><span>{organizationName || 'Tổ chức'}</span><IconDown />
         </button>)}
+        {sourcePicker}
       </div>
       {storefront ? <StoreSearch query={storeQuery} onChange={setStoreQuery} /> : <button type="button" className="palette-trigger" aria-label="Tìm kiếm và bảng lệnh" onClick={onPalette}>
         <IconSearch aria-hidden="true" />

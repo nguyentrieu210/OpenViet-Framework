@@ -53,6 +53,10 @@ export function validate(site, {provisioning = false} = {}) {
       assert(apps.includes(id));
       validateMultipart(site,id,target);
       if (id === "openviet_gis" || id === gisServer) {
+        if (target.ownerIdentityKey !== undefined) {
+          assert(typeof target.ownerIdentityKey === 'string' && /^[a-f0-9]{64}$/.test(target.ownerIdentityKey),
+            "Invalid Framework GIS owner identity key");
+        }
         const setup = target.setupPort;
         assert(Number.isInteger(setup) && setup >= 1024 && setup <= 65535 && !ports.has(setup));
         ports.add(setup);

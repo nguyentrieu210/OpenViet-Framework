@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { IconDelete, IconEdit, IconLocation, IconPlus, IconSearch } from '@arco-design/web-react/icon';
+import {MapDocumentPanel} from './MapDocumentPanel';
 import { GisMap, type GisEditMode } from './GisMap';
 import { editableDraft } from './mapGeometry';
 import { fieldValue, label, useGis } from './projectModel';
@@ -16,9 +17,9 @@ export function MapPanel() {
     return {...layer,features:m.draft.action==='add' ? [...layer.features,feature]
       : layer.features.map(f=>f.id===feature.id ? feature : f)};
   });
-  return <GisMap layers={layers} selected={m.draft && m.layer ? {layerId:m.layer.meta.id,featureId:m.draft.feature.id} : m.selected}
+  return <GisMap layers={layers} topLayerFirst onCenter={m.doc.track} restoreCamera={m.doc.camera} selected={m.draft && m.layer ? {layerId:m.layer.meta.id,featureId:m.draft.feature.id} : m.selected}
     editMode={m.drawing} onSelect={target=>m.choose(target)} onCancel={m.cancel} onApply={m.geometry}
-    fitKey={m.revision+':'+m.loading} fitSelectionKey={m.zoom} disabled={m.saving || !!m.draft}/>;
+    fitKey={m.doc.fit} fitSelectionKey={m.zoom} disabled={m.saving || !!m.draft}/>;
 }
 
 function More() {
@@ -58,15 +59,16 @@ export function LayersPanel() {
   const m=useGis();
   const layer=m.layer;
   return <section className="gis-panel">
+    <MapDocumentPanel/>
     <div className="gis-section"><strong>Lớp bản đồ</strong><span>{m.layers.length}</span></div>
     {!m.layers.length && <p>{m.loading ? 'Đang tải các lớp…' : m.failure || 'Chưa có lớp dữ liệu.'}</p>}
     {m.layers.map(row=><div key={row.meta.id} className="gis-layer" data-active={layer===row}>
-      <input type="checkbox" aria-label={'Hiển thị '+row.meta.name} disabled={!row.meta.readable || m.busy}
+      <input type="checkbox" aria-label={'Hiển thị '+row.meta.name} disabled={!row.meta.readable || m.busy || m.doc.working || !!m.doc.pending}
         checked={row.visible} onChange={e=>{ if(e.target.checked) m.activate(row.meta.id);
           else {m.show(row,false); if(layer===row)m.choose(null);} }}/>
-      <input type="color" aria-label={'Màu '+row.meta.name} value={row.color} onChange={e=>m.paint(row.meta.id,e.target.value)}/>
-      <button disabled={m.busy} onClick={()=>m.activate(row.meta.id)} title={row.meta.name}>
-        <strong>{row.meta.name}</strong>
+      <input type="color" disabled={m.doc.working||!!m.doc.pending||!row.meta.readable} aria-label={'Màu '+row.meta.name} value={row.color} onChange={e=>m.paint(row.meta.id,e.target.value)}/>
+      <button disabled={m.busy||m.doc.working||!!m.doc.pending} onClick={()=>m.activate(row.meta.id)} title={row.meta.name}>
+        {row.ref?.group && <small>{row.ref.group}</small>}<strong>{row.meta.name}</strong>
         <small>{!row.meta.readable ? 'Không thể đọc' : [kinds[row.meta.geometryType] || row.meta.geometryType,
           row.meta.featureCount, row.meta.editable ? '' : 'Chỉ đọc'].filter(v=>v!==null && v!=='').join(' · ')}</small>
       </button>

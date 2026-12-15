@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { GisClient, GisError, type GisFeature, type GisLayer, type GisScope } from './api';
+import {applyReferences,useMapDocument} from './useMapDocument';
+import { type ProjectReference, GisClient, GisError, type GisFeature, type GisLayer, type GisScope } from './api';
 
 export const gis = new GisClient();
 export const describe = (e: unknown) => e instanceof GisError ? e.message : 'Không tải được dữ liệu GIS.';
@@ -7,7 +8,7 @@ export const colors = ['#096ec8','#009579','#c06a14','#9059bd','#be4668','#3485a
 
 export type LayerState = {
   meta: GisLayer; features: GisFeature[]; next?: string | null;
-  visible: boolean; pending: boolean; error?: string; color: string;
+  visible: boolean; pending: boolean; error?: string; color: string; ref?: ProjectReference;
 };
 
 export function useProject(scope: GisScope, expired: () => void) {
@@ -17,7 +18,7 @@ export function useProject(scope: GisScope, expired: () => void) {
   const [failure, setFailure] = useState('');
   const [activeId, setActive] = useState('');
   const task = useRef<AbortController | null>(null);
-  const last = useRef(new Map<string, Pick<LayerState, 'visible' | 'color'>>());
+  const last = useRef(new Map<string, Pick<LayerState, 'visible' | 'color' | 'ref'>>());
   const layer = layers.find(l => l.meta.id === activeId);
   function patch(id: string, update: Partial<LayerState>) {
     setLayers(rows => rows.map(row => row.meta.id === id ? { ...row, ...update } : row));
@@ -36,6 +37,27 @@ export function useProject(scope: GisScope, expired: () => void) {
       patch(meta.id, {pending:false, error:describe(error)});
     }
   }
+  function apply(rows:LayerState[]){
+    // Map saves may complete after a feature page arrived. Only update presentation.
+    setLayers(current=>{
+      const byId=new Map(current.map(r=>[r.meta.id,r]));
+      return rows.flatMap(({meta,ref,visible,color})=>{
+        const fresh=byId.get(meta.id);
+        return fresh?[{...fresh,ref,visible,color}]:[];
+      });
+    });
+    setActive(id=>rows.find(row=>row.visible&&row.meta.id===id)?.meta.id ??
+      rows.find(row=>row.visible)?.meta.id ?? rows[0]?.meta.id ?? '');
+    const controller=task.current;
+    if(!controller||controller.signal.aborted)return;
+    const queue=rows.filter(row=>row.visible&&!row.pending&&row.next===undefined);
+    for(const row of queue)patch(row.meta.id,{pending:true});
+    void Promise.all(Array.from({length:Math.min(4,queue.length)},async()=>{
+      while(queue.length&&!controller.signal.aborted)await load(queue.shift()!,controller);
+    }));
+  }
+  const catalogDefaults=useRef<LayerState[]>([]);
+  const doc=useMapDocument(gis,scope,layers,expired,apply,()=>apply(catalogDefaults.current));
   useEffect(() => {
     if (!scope.projectId) { setLoading(false); return; }
     const controller = new AbortController();
@@ -45,14 +67,39 @@ export function useProject(scope: GisScope, expired: () => void) {
     setLayers([]);
     void (async () => {
       try {
-        const catalog = await gis.layers(scope, controller.signal);
+        const {layers:catalog,edit}=await gis.catalog(scope,controller.signal);
+        if(controller.signal.aborted)return;
+        doc.allow(edit);
+        let map;
+        if(revision===0){
+          try{
+            map=await gis.readMap(scope,controller.signal);
+            if(controller.signal.aborted)return;
+            doc.initialize(map);
+          }catch(error){
+            if(controller.signal.aborted)return;
+            if(error instanceof GisError && error.status===401)throw error;
+            if(error instanceof GisError && error.status===403)throw error;
+            doc.note(error);
+          }
+        }
         if (controller.signal.aborted) return;
+        let initial=0;
+        catalogDefaults.current=catalog.map((meta,index)=>({
+          meta,visible:meta.readable && ++initial<=4,pending:false,features:[],color:colors[index % colors.length]
+        }));
         let count = 0;
-        const rows: LayerState[] = catalog.map((meta, index) => {
+        let rows: LayerState[] = catalog.map((meta, index) => {
           const previous = last.current.get(meta.id);
           const visible = meta.readable && (previous?.visible ?? ++count <= 4);
-          return {meta, visible, pending:visible, features:[], color:previous?.color ?? colors[index % colors.length]};
+          return {meta, visible, pending:visible, ref:previous?.ref, features:[], color:previous?.color ?? colors[index % colors.length]};
         });
+        if(map?.revision){
+          rows=applyReferences(rows,map.config).map(row=>({...row,pending:row.visible}));
+        }else if(revision){
+          const order=new Map([...last.current.keys()].map((key,i)=>[key,i]));
+          rows.sort((a,b)=>(order.get(a.meta.id)??Infinity)-(order.get(b.meta.id)??Infinity));
+        }
         setLayers(rows);
         setActive(id => rows.find(r => r.meta.id === id && r.visible)?.meta.id
           ?? rows.find(r => r.visible)?.meta.id ?? rows[0]?.meta.id ?? '');
@@ -72,19 +119,35 @@ export function useProject(scope: GisScope, expired: () => void) {
     return () => controller.abort();
   }, [scope.organizationId, scope.projectId, revision]);
 
+  function include(row:LayerState):ProjectReference{
+    return row.ref??{layer_id:row.meta.id,visible:row.visible,style:{color:row.color,opacity:1,width:2,radius:5}};
+  }
   function show(row: LayerState, visible: boolean) {
     if (!row.meta.readable) return;
-    patch(row.meta.id, {visible});
+    if(doc.pending||doc.working)return;
+    doc.changed();
+    patch(row.meta.id, {visible,ref:include(row)});
     if (visible && row.next === undefined && !row.pending && task.current) void load(row, task.current);
   }
   function refresh() {
-    last.current = new Map(layers.map(l => [l.meta.id,{visible:l.visible,color:l.color}]));
+    last.current = new Map(layers.map(l => [l.meta.id,{visible:l.visible,color:l.color,ref:l.ref}]));
     task.current?.abort();
     setRevision(n => n+1);
   }
   return {
-    layer, layers, setActive, show, loading, failure, refresh, revision,
-    paint: (id:string, color:string) => patch(id, {color}),
+    layer, layers, setActive, show, loading, failure, refresh, revision, doc,
+    paint: (id:string, color:string) => {
+      const row=layers.find(l=>l.meta.id===id);
+      if(row?.meta.readable&&!doc.pending&&!doc.working){doc.changed();patch(id,{color,ref:include(row)})}
+    },
+    reorder: (id:string,offset:number) => {
+      if(doc.pending||doc.working)return;
+      const index=layers.findIndex(r=>r.meta.id===id),target=index+offset;
+      if(index<0||target<0||target>=layers.length)return;
+      const next=layers.slice();
+      [next[index],next[target]]=[next[target],next[index]];
+      doc.changed();setLayers(next);
+    },
     more: (row:LayerState) => { if (task.current && !row.pending) void load(row, task.current); },
   };
 }

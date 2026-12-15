@@ -163,3 +163,57 @@ test('foreign response context, invalid receipt and CSRF failure cannot be treat
     if (problem === 'csrf') assert.equal(state.writes.length, 0);
   }
 });
+
+test('shared project maps use CSRF PUT, a separate revision, exact intent replay and descending history',async()=>{
+  const {scope,client,state,calls}=setup();
+  const base=await client.readMap(scope);
+  assert.equal(base.revision,0);
+  const [layer]=await client.layers(scope);
+  const item={layer_id:layer.id,visible:true,style:{opacity:.65,width:1,radius:6,color:'#ffaadd'},
+    group:'Xã/Điểm',display:{renderer:'unique',values:['A','B']}};
+  const view={mode:'set',value:{longitude:108.3,latitude:21,zoom:13,bearing:-16,pitch:32,crs:4326}};
+  const change={base,layers:[item],operation:crypto.randomUUID(),view};
+  assert.equal(await client.saveMap(scope,change),1);
+  assert.equal(calls.at(-1).method,'PUT');
+  assert.equal(calls.at(-2).url,'/api/v1/auth/csrf');
+  assert.equal(await client.saveMap(scope,change),1);
+  assert.equal(await client.mapReceipt(scope,change),1);
+  await assert.rejects(client.saveMap(scope,{...change,operation:crypto.randomUUID()}),status(409));
+  const next=await client.readMap(scope);
+  assert.deepEqual(next.config.layers,[item]);
+  assert.deepEqual(next.config.default_viewpoint,view.value);
+  const hide={base:next,operation:crypto.randomUUID(),layers:[{...item,visible:false}],view:{mode:'preserve'}};
+  state.loseReceipt=true;
+  await assert.rejects(client.saveMap(scope,hide),status(503));
+  assert.equal(await client.mapReceipt(scope,hide),2);
+  const page=await client.mapHistory(scope,next.id,0);
+  assert.deepEqual(page.revisions.map(x=>x.revision),[2,1]);
+  assert.equal(page.next,null);
+  assert.deepEqual(page.revisions[0].config.default_viewpoint,view.value);
+  assert.deepEqual((await client.mapHistory(scope,next.id,2)).revisions.map(x=>x.revision),[1]);
+  assert.equal(state.writes.length,0);
+  state.readOnly=true;
+  assert.equal((await client.catalog(scope)).edit,false);
+  await assert.rejects(client.saveMap(scope,hide),status(403));
+});
+
+test('map reads, retries, receipts and history reject wrong scope, malformed data or partial acknowledgements',async()=>{
+  let corrupt='';
+  const {scope,client,calls}=setup(({json},url)=>{
+    if(corrupt==='scope'&&url.endsWith('/map'))json.organization_id='foreign';
+    if(corrupt==='layers'&&url.endsWith('/map'))json.configuration.layers=[{visible:1}];
+    if(corrupt==='receipt'&&json?.operation_id)json.configuration_revision=42;
+    if(corrupt==='history'&&json?.items)json.items[0].map_id='foreign';
+  });
+  const base=await client.readMap(scope);
+  const op={base,operation:crypto.randomUUID(),layers:[],view:{mode:'clear'}};
+  const count=calls.length;
+  await assert.rejects(client.saveMap({...scope,projectId:scope.organizationId},op),status(502));
+  assert.equal(calls.length,count);
+  corrupt='receipt';
+  await assert.rejects(client.saveMap(scope,op),status(502));
+  await assert.rejects(client.mapReceipt(scope,op),status(502));
+  corrupt='history';
+  await assert.rejects(client.mapHistory(scope,base.id,0),status(502));
+  for(corrupt of ['scope','layers'])await assert.rejects(client.readMap(scope),status(502));
+});

@@ -6,12 +6,19 @@ Framework tạo một Dockview cho không gian GIS. Bản đồ, lớp dữ li�
 
 ERP và GIS vẫn có bản dựng web và phiên API riêng. Máy chủ OpenVietGIS quản lý phiên OpenViet ID, tổ chức, quyền dự án, CSRF, lớp và dữ liệu không gian. Người dùng vào `/app`, chọn tổ chức và dự án. Liên kết chi phí khảo sát từ ERP có dạng `/app/organizations/{organization_id}/projects/{project_id}/map`. Nếu không có quyền hoặc mã dự án sai, màn hình báo lỗi và không tự mở bản đồ khác.
 
+## Chọn nguồn dữ liệu
+
+Khi tổ chức đã bật dịch vụ GIS và Framework có công cụ tệp, thanh trên hiển thị **Dự án** và **Tệp**. Chuyển qua lại giữ nguyên hai vùng làm việc trong phiên. Tệp điểm chụp từ Flycam mở trong **Tệp**. Muốn giữ một bản sao cá nhân, nhấn Ctrl+S rồi lưu tệp .ovgis lên Cloud. Không có thao tác tự nhập dữ liệu vào dự án của tổ chức.
+
 ## Làm việc trên bản đồ
 
 1. Chọn **Dự án mới** nếu tài khoản được phép. Tạo **Lớp mới** với hình học điểm, đường hoặc vùng. Đặt tên và khai báo thuộc tính. Máy chủ quyết định quyền ghi.
 2. Chọn lớp để bật hiển thị, đổi màu, chọn một đối tượng hoặc di chuyển đến vị trí của nó. Dùng **Vừa bản đồ** để xem toàn bộ phần dữ liệu đã tải. Bấm Ctrl+K để tìm lệnh hoặc mở lại bảng đã đóng.
 3. Trong **Thuộc tính**, thêm đối tượng bằng chuột hoặc nhập tọa độ WGS 84. Áp dụng hình học rồi điền thuộc tính và lưu. Chỉ có thể sửa hình học đơn được hỗ trợ trên nguồn EPSG:4326. Xóa cần xác nhận. Khi người khác đã cập nhật dữ liệu, đối chiếu thay đổi trước khi xác nhận bỏ bản nháp để tải lại.
 4. **Bảng dữ liệu** sắp xếp và tìm trong phần đã tải. Mỗi lượt đọc tối đa 500 đối tượng mỗi lớp. Dùng **Tải thêm đối tượng** để mở rộng kết quả. Ban đầu bật tối đa bốn lớp đọc được. Không dùng số hiển thị để suy ra tổng toàn dự án.
+
+5. Trong **Bản đồ**, sắp xếp lớp và chọn **Lấy góc nhìn** nếu muốn đặt vị trí mở mặc định. Nhấn **Lưu** để ghi một phiên bản cấu hình. Lệnh này giữ riêng dữ liệu đối tượng. Dùng **Lịch sử bản đồ** và **Áp dụng** để xem trước cấu hình cũ, sau đó lưu thành phiên bản mới.
+6. Nếu có người lưu trước, bản nháp được giữ để đối chiếu. **Tải lại cấu hình** sẽ yêu cầu xác nhận bỏ thay đổi. Nếu mất kết nối khi lưu, dùng **Kiểm tra lần lưu** trước. **Gửi lại yêu cầu cũ** giữ nguyên mã thao tác và phiên bản ban đầu.
 
 Đây là giao diện vector. Chưa bao gồm nền ảnh trực giao, biên tập topo nâng cao, quản lý quyền tổ chức, quy trình đồng ý của bên thứ ba hoặc bộ công cụ QGIS. Không gửi tọa độ đến dịch vụ bản đồ bên ngoài.
 

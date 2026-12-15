@@ -64,6 +64,7 @@ export async function prepare(site, root) {
       await write(join(root,"private",key+".json"),secrets);
       bindings.push({tenant:tenant.id,app:id,digest:signed.digest,origin:tenant[id].origin});
       if(id==="openviet_gis"||id===gisServer)setup.push({app:id,frameworkOrigin:site.frameworkOrigin,storageOrigin:tenant[id].multipart?.endpoint,tenant:tenant.id,name:tenant.name,port:tenant[id].port,setupPort:tenant[id].setupPort,
+        ownerIdentityKey:tenant[id].ownerIdentityKey,issuer:site.oidc.issuer,
         origin:tenant[id].origin,digest:signed.digest,bootstrap:secrets.bootstrap});
     }
   }

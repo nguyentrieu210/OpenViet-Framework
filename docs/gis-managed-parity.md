@@ -21,7 +21,7 @@ Giữ một điểm vào **GIS** trên thanh ứng dụng. Tái sử dụng bả
 | Bản cài đang khởi tạo, dừng hoặc lỗi | Bản cài vẫn giữ mã ứng dụng GIS. Không mở một công cụ tệp khác dưới cùng mã để lách trạng thái đó. Khi chưa xác minh được danh sách lần đầu cũng không suy ra rằng dịch vụ chưa cài. |
 | `openviet_gis_server` | Bản cài riêng cho phát hành bản đồ và ảnh, có quyền, dữ liệu, client đăng nhập và ảnh web riêng. Không dùng làm điểm vào dự án GIS. |
 
-**Khoảng trống trải nghiệm.** Khi có bản cài quản lý, đường chuyển tệp Flycam vào công cụ cục bộ cùng mã sẽ không còn được chọn. Muốn giữ cả hai, cần thêm lựa chọn **Tệp trên máy** trong cùng vùng GIS khi đủ điều kiện, tách bộ nhớ tệp khỏi nguồn dự án. Không tải tệp lên chỉ vì mở bản đồ hoặc đăng nhập. Khi thay đổi bản cài trong phiên cần cảnh báo về bản nháp cục bộ trước khi chuyển và dỡ công cụ. Dữ liệu quản lý phải được gỡ ngay khi mất quyền.
+**Chọn nguồn.** Khi dịch vụ sẵn sàng và công cụ tệp được phép, người dùng có thể chuyển giữa **Dự án** và **Tệp**. Hai vùng giữ trạng thái riêng. Flycam chuyển tệp trực tiếp sang **Tệp**. Cần tiếp tục kiểm tra khi thu hồi quyền giữa phiên và khi thay bản cài.
 
 Căn cứ tại [ServiceApps.tsx](../packages/workbench/src/ServiceApps.tsx), [ServiceWorkspace.tsx](../packages/workbench/src/ServiceWorkspace.tsx), [App.tsx](../apps/web/src/App.tsx), [HostedGis.tsx](../apps/web/src/gis/HostedGis.tsx) và [SPEC 006](../specs/006-universal-workbench/spec.md).
 
@@ -48,6 +48,7 @@ Mọi đường dẫn dưới đây có tiền tố `/api/v1`. Ký hiệu `O` l�
 | GET `/auth/csrf`, POST `/auth/logout` | Mỗi yêu cầu ghi của client lấy CSRF mới, gửi `X-OpenVietGIS-CSRF`. Đăng xuất GIS kết thúc phiên GIS. | `identity.rs`, `tenancy.rs` |
 | GET hoặc POST `O/projects`, GET `O/effective-permissions?project_id=…` | Lọc dự án đang hoạt động đúng tổ chức. Kiểm tra `project.edit` trước khi cho sửa. Quyền tạo dự án phải do máy chủ quyết định riêng. | `tenancy.rs` |
 | GET `P/layers?limit=100&after_id=…` | Đối chiếu tổ chức, dự án, nguồn, sơ đồ và quyền `feature_read`, `edit`. Mỗi quyền cần khả dụng và được cấp cho người đang đăng nhập. Vòng lặp phân trang từ chối con trỏ lặp. | `catalog.rs` |
+| GET và PUT `P/map`, GET `P/map/operations/{operation_id}`, GET `P/map/history` | Đối chiếu tổ chức, dự án, phiên bản và mã thao tác. Giữ nháp khi xung đột. Áp dụng bản cũ thành nháp, chỉ ghi khi xác nhận lưu. | `catalog.rs` |
 | POST `P/layers/manual` | `operation_id` dạng UUID, tên, `geometry_family`, các trường. Kiểm tra lại mã thao tác cùng ID lớp và nguồn trả về. | `catalog_write.rs` |
 | GET `P/layers/{layer_id}/features` | Gắn `content_revision`, `schema_revision`, `response_crs=4326`, `include_geometry=true`, `limit=500`, tùy chọn `after_feature_id`. Chỉ nhận đúng ngữ cảnh lớp, nguồn, phiên bản và CRS. | `catalog.rs` |
 | POST `P/sources/{source_id}/changesets` | Gửi `operation_id`, `base_content_revision`, `base_schema_revision` và một thao tác tạo, sửa hoặc xóa. Đối chiếu mã biên nhận, ngữ cảnh, mã thao tác, số thao tác, nguồn, phiên bản cơ sở, trạng thái `committed` và phiên bản kết quả. | `editing.rs` |
@@ -74,7 +75,7 @@ Quyền chỉnh sửa được tách thành `create`, `geometry`, `attributes`, 
 
 | Năng lực cần khôi phục | Điểm đối chiếu ở OpenVietGIS `rebuild` | Việc cần làm |
 | --- | --- | --- |
-| Chọn dự án, lưu bản đồ và lịch sử | `apps/frontend/src/project-data.ts`, `ProjectOpenDialog.tsx`, `packages/client-sdk/src/maps.ts`, `catalog.rs` với GET/PUT `P/map`, GET `P/map/history` | Nối bản đồ đã lưu với phiên bản, quyền ghi và xử lý xung đột. Hiện nạp lớp chưa chứng minh đã tải bố cục, nhãn và kiểu từ dự án. |
+| Chọn dự án, lưu bản đồ và lịch sử | `apps/frontend/src/project-data.ts`, `ProjectOpenDialog.tsx`, `packages/client-sdk/src/maps.ts`, `catalog.rs` với GET/PUT `P/map`, GET `P/map/history` | Đã nối thứ tự, màu, lớp ẩn, góc nhìn, phiên bản và xung đột. Cần đối chiếu nhãn và kiểu nâng cao. |
 | Nguồn và truy vấn lớn | `source-browser.ts`, `packages/client-sdk/src/spatial.ts`, `P/spatial/sources`, POST `P/layers/{layer_id}/query` và `P/saved-queries` | Nối quản lý nguồn, truy vấn trên máy chủ và phân trang. Phân biệt kết quả một trang với toàn nguồn, áp quyền trước khi tổng hợp hoặc xuất. |
 | Quyền theo lớp, nhóm và vùng | `gis_access.rs` với `P/access/mine`, `P/access/rules`, `P/access/regions/mine` | Kiểm thử đọc, sửa, xuất và thu hồi ở API. Không chuyển trực tiếp vai trò Framework thành quyền sửa dự án. |
 | Đồng bộ và lịch sử chỉnh sửa | `editing.rs`, `managed_sync.rs`, `packages/client-sdk/src/managed-sync.ts` | Bộ định tuyến có phiên, bootstrap, delta, sự kiện và biên nhận dưới `P/integration-hub/managed` cho luồng QGIS. Cần kiểm tra loại client, quyền, cơ chế tiếp tục và thứ tự thay đổi trước khi tái dùng cho web. Việc tải lại sau khi ghi trong `projectModel` chưa phải đồng bộ liên tục. |
@@ -86,6 +87,10 @@ Quyền chỉnh sửa được tách thành `create`, `geometry`, `attributes`, 
 2. Dùng chung lớp hiển thị trong gói GIS và chế độ tệp. Tách mô hình dữ liệu quản lý khỏi `HostedGis`, đưa ID, trạng thái trang và quyền vào các bảng chi tiết. Cùng một dự án phải giữ đúng lựa chọn khi chuyển ứng dụng.
 3. Bật tạo lớp và ghi đối tượng sau khi kiểm thử xung đột và thu hồi quyền. Nối truy vấn, xuất và lưu kiểu hiển thị bằng quyền riêng của từng chức năng.
 4. Kiểm tra hợp đồng của luồng sự kiện, thao tác ngoại tuyến và tác vụ nền riêng trước khi bật. Chỉ tuyên bố khôi phục chức năng đã qua kiểm thử trên nguồn tương ứng.
+
+## Kết quả trên môi trường riêng
+
+Chromium và API Rust GIS cùng PostGIS thử đã tạo lớp và điểm, mở lại bản đồ ở phiên khác, giữ nháp khi ghi đồng thời và khôi phục cấu hình v1 thành v3. Dữ liệu điểm vẫn còn. Nhà cung cấp OIDC dùng danh tính mô phỏng. Tài khoản trùng tên nhưng khác mã định danh, mã khởi tạo dùng lại và người ngoài tổ chức đều bị từ chối. Cần xác nhận đăng nhập thực tế với OpenViệt ID và phạm vi truy cập tại cổng dịch vụ trước khi mở cho tổ chức.
 
 ## Kiểm thử chấp nhận
 

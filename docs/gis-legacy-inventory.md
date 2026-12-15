@@ -57,7 +57,7 @@ Script in JSON gồm đường dẫn đầy đủ, số tệp theo thư mục, �
 
 | Bí danh | Mức hiện tại | Bằng chứng và phần cần làm |
 |---|---|---|
-| OPEN SAVE VIEW HISTORY RELOAD WORKSPACE | Một phần | Chọn dự án máy chủ, mở tệp, đổi bố cục. `GisSpace.tsx` lưu Dockview, `localProject.ts` hỗ trợ dự án .ovgis. Cần phân biệt lưu cấu hình bản đồ, khôi phục góc nhìn, tải lại nguồn và bảo toàn nháp. |
+| OPEN SAVE VIEW HISTORY RELOAD WORKSPACE | Một phần | Chọn dự án máy chủ, mở tệp, đổi bố cục. `GisSpace.tsx` lưu Dockview, `localProject.ts` hỗ trợ dự án .ovgis. `useMapDocument.ts` lưu cấu hình và góc nhìn, kiểm tra biên nhận và khôi phục phiên bản. Cần kiểm tra tải lại nguồn và phục hồi nháp ngoại tuyến. |
 | LA ADD LAYER LAYERS NEWLAYER HIDE SHOW UP DOWN | Có cơ bản | `LayerDock`, `HostedGis`, `ProjectTools`. Tổ chức lớp, nhóm, đổi thứ tự và tạo lớp. Cần kiểm tra quyền theo nguồn, khóa, tỷ lệ hiển thị và lưu cấu hình. |
 | ZE ZL ZS ZI ZO ZOOM PAN MAPPAN MAPSELECT CLR | Có cơ bản | `GisToolbar`, `GisMap`, `MapReadout`. Thử tâm thu phóng, vừa lớp, vừa đối tượng, góc xoay, hướng bắc, bàn phím và khôi phục góc nhìn. |
 | DIST AREA END ESC SNAP OSNAP | Có cơ bản | `mapMeasure.ts` đo gần đúng trên mặt cầu. `mapSnap.ts` tìm đỉnh trước cạnh trong Web Mercator. Kiểm tra phạm vi lớp được phép bắt dính và độ sai khác với số đo hệ phẳng. |

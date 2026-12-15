@@ -120,9 +120,20 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
   const spatial=useContext(SpatialTools);
   const local=useMemo(()=>spatial && !standalone && verified
     ? spatialTools.filter(tool=>!rows.some(row=>row.app_id===tool.id)) : [],[spatial,verified,rows]);
-  const fileTool=local.find(tool=>tool.id===scope);
+  const gisRow=rows.find(row=>row.app_id==='openviet_gis');
+  const gisOrigin=gisRow&&serviceOrigin(gisRow);
+  const dual=!!(spatial&&!standalone&&verified&&gisOrigin&&safeOrigin(gisOrigin));
+  const [files,setFilesMode]=useState(false);
+  const [openedFiles,keepFiles]=useState(false);
+  const tools=dual?spatialTools.filter(t=>t.id==='openviet_gis'||local.includes(t)):local;
+  const showFiles=dual&&files;
+  const fileTool=tools.find(tool=>tool.id===scope&&(tool.id!=='openviet_gis'||!dual||showFiles));
+  useEffect(()=>{
+    if(!dual)setFilesMode(false);
+    if(fileTool?.id==='openviet_gis')keepFiles(true);
+  },[dual,fileTool?.id]);
   const [incoming,setIncoming]=useState<File>();
-  const canMap=local.some(tool=>tool.id==='openviet_gis');
+  const canMap=tools.some(tool=>tool.id==='openviet_gis');
   useEffect(()=>{if(!canMap)setIncoming(undefined);},[canMap]);
   const current = scope && (isServiceApp(scope) || fileTool || (spatial && scope==='openviet_flycam')) ? scope : undefined;
   // Standalone services cannot be framed. Resolve only a ready origin for the verified tenant.
@@ -152,17 +163,23 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
     const origin = row && serviceOrigin(row);
     return origin && safeOrigin(origin) ? [{ ...product, origin }] : [];
   });
+  const modePicker=dual&&current==='openviet_gis'&&<div className="ovf-gis-mode" role="group" aria-label="Nguồn GIS">
+    <button type="button" aria-pressed={!showFiles} onClick={()=>setFilesMode(false)}>Dự án</button>
+    <button type="button" aria-pressed={showFiles} onClick={()=>{keepFiles(true);setFilesMode(true)}}>Tệp</button>
+  </div>;
   const views = <>
-    {local.map(tool=>(current===tool.id || visited.includes(tool.id)) &&
+    {tools.map(tool=>(current===tool.id || visited.includes(tool.id)) &&
+      (tool.id!=='openviet_gis'||!dual||openedFiles) &&
       <SpatialView key={tool.id} tool={tool}
         onFlycam={tool.id==='openviet_gis' && local.some(t=>t.id==='openviet_flycam')
           ? ()=>navigate('/app?app=openviet_flycam') : undefined}
         incoming={tool.id==='openviet_gis'?incoming:undefined} consumed={()=>setIncoming(undefined)}
         onMap={tool.id==='openviet_flycam' && canMap ? file=>{
+          if(dual){keepFiles(true);setFilesMode(true)}
           setIncoming(file);
           navigate('/app?app=openviet_gis');
         }:undefined}
-        active={active && current===tool.id} onPalette={onPalette}/>)}
+        active={active && fileTool?.id===tool.id} onPalette={onPalette}/>)}
     {current && !fileTool && (loading || offline || (!available.some(item => item.id === current) && !(destination && safeOrigin(destination)))) &&
       <section className="ovf-service-notice" role="status">{loading ? 'Đang mở ứng dụng…' : offline ? 'Chưa kiểm tra được trạng thái dịch vụ.' : 'Ứng dụng chưa sẵn sàng cho tổ chức này.'}</section>}
     {!standalone && current && !loading && !offline && destination && safeOrigin(destination) &&
@@ -170,9 +187,9 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
         Mở {serviceApps.find(row=>row.id===current)?.title} trong thẻ mới</a></section>}
     {available.map(({id, title, origin}) => (current === id || visited.includes(id)) &&
       <ServiceView key={id + origin} {...{id, title, origin, theme, bind, onPalette}}
-        active={active && current === id && !offline} onMenu={setMenu} />)}
+        active={active && current === id && !fileTool && !offline} onMenu={setMenu} />)}
   </>;
-  return {current, menu, views, run,queryMap,local,fileTool};
+  return {current, menu:fileTool?emptyMenu:menu, views, run,queryMap,local,fileTool,modePicker};
 }
 
 const Parent = createContext<{origin:string; id:string} | null>(null);

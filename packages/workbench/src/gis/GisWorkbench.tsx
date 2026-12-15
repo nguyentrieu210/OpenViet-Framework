@@ -154,20 +154,24 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
     return registry;
   },[open,dock,surface,user.id,m.busy,m.failure,project,org,navigate,closeMobile]);
   const total=m.mapLayers.reduce((n,l)=>n+l.features.length,0);
-  const dirty=m.busy || signingOut;
+  const dirty=m.busy || signingOut || m.doc.working || m.doc.dirty;
+  const leave=(organization:string,target?:string)=>{
+    if(m.doc.dirty&&!window.confirm('Rời dự án và bỏ thay đổi hiển thị chưa lưu?'))return;
+    navigate(organization,target);
+  };
   const title=projects.find(p=>p.id===project)?.name;
   useEffect(()=>{document.title=title ? title+' · OpenViet GIS':'OpenViet GIS';},[title]);
   const toolbar = <>
     <div className="gis-scopes">
-      <select aria-label="Tổ chức" disabled={dirty || !organizations.length} value={org} onChange={e=>navigate(e.target.value)}>
+      <select aria-label="Tổ chức" disabled={m.busy||signingOut||m.doc.working||!organizations.length} value={org} onChange={e=>leave(e.target.value)}>
         {organizations.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select>
-      <select aria-label="Dự án" disabled={dirty || !projects.length} value={project} onChange={e=>navigate(org,e.target.value)}>
+      <select aria-label="Dự án" disabled={m.busy||signingOut||m.doc.working||!projects.length} value={project} onChange={e=>leave(org,e.target.value)}>
         {!project && <option value="">Chọn dự án</option>}
         {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
     </div>
     {org && <ProjectTools key={org+project} organizationId={org} projectId={project||undefined} disabled={dirty}
       onExpired={expire} onCreated={id=>id===project ? m.refresh():navigate(org,id)}/>}
-    {project && <button className="gis-reload" type="button" disabled={m.saving || m.loading}
+    {project && <button className="gis-reload" type="button" disabled={m.saving || m.loading || m.doc.working || !!m.doc.pending}
       aria-label="Tải lại" title="Tải lại" onClick={m.refresh}><IconRefresh /></button>}
     {m.busy && <button className="gis-cancel" type="button" disabled={m.saving} onClick={m.cancel}>Hủy thao tác</button>}
   </>;
@@ -200,6 +204,7 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
               catch(e) { setError(describe(e)); setSigningOut(false); }
             }}>
             <strong>{user.name}</strong> · OpenViet ID
+            {m.doc.dirty && <p>Lưu hoặc tải lại cấu hình bản đồ trước khi đăng xuất.</p>}
             {m.busy && <p>Hoàn tất hoặc hủy chỉnh sửa trước khi đăng xuất.</p>}
             {logoutError && <p role="alert">{logoutError}</p>}
           </Modal>

@@ -999,3 +999,7 @@ dialog.command-dialog::backdrop {
 .ovf-service-view[hidden], .ovf-service-view iframe[hidden] { display:none !important; }
 .ovf-service-view iframe:not([hidden]) { display:block; }
 .ovf-service-notice { display:flex; gap:12px; align-items:center; justify-content:center; flex-wrap:wrap; padding:32px; }
+.ovf-gis-mode {display:inline-flex;flex:none;gap:2px;padding:2px;border:1px solid var(--border-subtle);background:var(--surface-raised);border-radius:7px;-webkit-app-region:no-drag}
+.ovf-gis-mode button {font:inherit;font-size:12px;font-weight:500;padding:4px 9px;color:var(--text-primary);border:none;background:transparent;border-radius:5px;cursor:pointer}
+.ovf-gis-mode button:hover {background:var(--surface-hover)}
+.ovf-gis-mode button[aria-pressed=true] {color:var(--wb-active);background:var(--surface-selected);font-weight:650}

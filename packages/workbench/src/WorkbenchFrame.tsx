@@ -119,7 +119,7 @@ export function WorkbenchFrame({
     <div className="shell ovf-workbench" data-theme={preferences.theme} data-mode={mode}
       data-home={home || !!workspaceApp || !!workspaces.length || undefined} data-app-scope={workspaceApp}>
       <a href="#workbench-main" className="skip-link visually-hidden">Chuyển tới không gian làm việc</a>
-      {active && !guest && <WorkbenchHeader {...header} mode={mode}
+      {active && !guest && <WorkbenchHeader {...header} mode={mode} sourcePicker={hosted?.modePicker}
         organizationName={organizationName} displayName={displayName || principal?.user_id}
         preferences={preferences} onThemeChange={frame.setTheme}
         mobileNavOpen={mobileNavOpen} onToggleMobile={() => setMobileNavOpen(prev => !prev)}

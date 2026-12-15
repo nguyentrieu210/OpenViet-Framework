@@ -1,5 +1,6 @@
 // Run as a dedicated unprivileged user, never with Docker access.
 // The GIS TLS ingress proxies exactly /__ovf/setup to this loopback listener.
+import { createHash } from 'node:crypto';
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -83,6 +84,19 @@ export function server(cfg) {
       };
       const me=await call("me");
       if(!user||me.id!==user||me.identity_provider!=="rauthy")return send(403);
+      // Optional installation pin for a pre-verified owner. Match the exact Rauthy
+      // issuer/subject tuple from the authenticated server, never a name or typed email.
+      if(cfg.ownerIdentityKey!==undefined){
+        if(typeof cfg.issuer!=='string'||!cfg.issuer||typeof cfg.ownerIdentityKey!=='string'||
+          !/^[a-f0-9]{64}$/.test(cfg.ownerIdentityKey)||me.status!=='active')return send(403);
+        const links=await call("me/identity-links");
+        if(!Array.isArray(links))return send(403);
+        const matching=links.filter(link=>link.issuer===cfg.issuer);
+        if(matching.length!==1||matching[0].email_verified!==true||
+          typeof matching[0].subject!=='string'||!matching[0].subject)return send(403);
+        const identity=createHash('sha256').update(JSON.stringify([cfg.issuer,matching[0].subject])).digest('hex');
+        if(identity!==cfg.ownerIdentityKey)return send(403);
+      }
       const csrf=await call("auth/csrf");
       const lease=await json(cfg.prefix);
       if(!valid(lease)||Date.now()/1000-lease.issued_at>15||lease.enabled!==true||

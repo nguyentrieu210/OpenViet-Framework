@@ -52,8 +52,8 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       .some(value=>normalizeSearchText(String(value ?? '')).includes(key)));
   },[filter,layer,searchField]);
   const mapLayers = useMemo(() => layers.filter(row=>row.visible).map(row=>({
-    id:row.meta.id, name:row.meta.name, color:row.color, features:filteredMap && !busy && layer===row ? rows : row.features,
-  })).reverse(),[layers,layer,rows,filteredMap,busy]);
+    id:row.meta.id, name:row.meta.name, color:row.color, style:row.ref?.style, features:filteredMap && !busy && layer===row ? rows : row.features,
+  })),[layers,layer,rows,filteredMap,busy]);
 
   useEffect(()=>()=>request.current?.abort(),[]);
   useEffect(()=>{

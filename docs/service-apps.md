@@ -32,6 +32,10 @@ Tạo ảnh trên Linux amd64. CAD được biên dịch riêng từ [OpenVietCA
 
 Cả hai dịch vụ chỉ cung cấp tệp tĩnh. Bảo vệ tên miền riêng bằng proxy xác thực OpenViet ID theo tổ chức trước khi mở cổng. Chúng không nhận token của Framework. Việc dừng dịch vụ không xóa bản sao đã lưu trong trình duyệt. Dùng [GIS Workbench của Framework](gis-workbench.md) để dựng ảnh web cho GIS. Giữ riêng ảnh proxy của GIS Server.
 
+## Giới hạn tài khoản khởi tạo GIS
+
+Trong cấu hình riêng của tổ chức, đặt `openviet_gis.ownerIdentityKey` bằng `identity_key` của chủ sở hữu đã xác minh trong Framework. Kiểm tra lại tư cách chủ sở hữu và vai trò quản trị đang hoạt động trước khi cấp yêu cầu. Giữ giá trị này ngoài Git và gói web. Nếu bật giới hạn, tài khoản GIS phải đang hoạt động và có đúng một liên kết đã xác minh email từ issuer đã cấu hình. Máy chủ đối chiếu cặp issuer và subject với khóa chủ sở hữu. Yêu cầu một lần và bước xác nhận tài khoản vẫn bắt buộc. Giới hạn này chỉ áp dụng khi khởi tạo. Cổng truy cập và GIS phải kiểm tra thành viên và quyền cho các phiên tiếp theo.
+
 ## Chuẩn bị máy chủ một lần
 
 Dùng Linux, Node 22, Docker Compose v2 có `--wait`, một tiến trình API Framework và một tiến trình điều phối trên cùng máy. Dùng PostgreSQL cho Framework khi triển khai thật. Không gắn Docker socket, thư mục private hay khóa của GIS vào API Framework. Chỉ triển khai ở máy chủ mới hoặc đã chuẩn bị phương án gộp kho gói. Overlay bên dưới thay đường dẫn kho gói và danh sách khóa tin cậy. Với kho hiện hữu, giữ gói cũ và hợp nhất các khóa công khai được phép trong thư mục public trước khi áp dụng, giữ openviet_site ở vị trí đầu tiên.
