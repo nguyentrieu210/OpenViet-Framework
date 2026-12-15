@@ -22,3 +22,6 @@
 .ovg-transfer-row select{max-width:140px}
 .ovg-transfer .ovg-transfer-hit{padding:8px 10px;text-align:left;height:auto;white-space:normal}
 .ovg-transfer .ovg-transfer-hit span:last-child,.ovg-transfer-row button{white-space:nowrap}
+.ovg-transfer .ovg-import-fields{width:100%;table-layout:fixed;border-collapse:collapse;margin-top:6px;font-size:12px}
+.ovg-import-fields :is(th,td){text-align:left;padding:5px 6px;vertical-align:top;overflow-wrap:anywhere;border-bottom:1px solid var(--border-subtle)}
+.ovg-import-fields code{white-space:normal}

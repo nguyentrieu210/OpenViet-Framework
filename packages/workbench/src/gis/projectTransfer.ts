@@ -41,11 +41,16 @@ export function report(scope:GisScope,data:Wire,file:FilePin,settings:Settings,p
   const findings=list(r.findings).map(f=>({level:str(f.severity),code:str(f.code),message:str(f.message)}));
   const conversions=list(r.conversions).map(c=>({code:str(c.code),message:str(c.message),required:bool(c.requires_approval),
     fields:Array.isArray(c.affected_fields)?c.affected_fields.map(str):[]}));
-  const fields=list(r.fields).map(f=>({name:str(f.name),type:str(f.type),source:String(f.source_name??f.name),nullable:bool(f.nullable)}));
+  const fields=list(r.fields).map(f=>({id:str(f.field_id),name:str(f.name),type:str(f.type),source:String(f.source_name??f.name),nullable:bool(f.nullable)}));
+  requireValue(new Set(fields.map(f=>f.id)).size===fields.length);
+  const selected=members.find(m=>m.name===member);
+  const xy=r.dimensions==='XY'&&selected?.dims==='XY';
+  if(selected?.enabled&&!xy) findings.push({level:'error',code:'UNSUPPORTED_DIMENSIONS',
+    message:'Chỉ nhập được lớp XY. Hãy kiểm tra số chiều của dữ liệu gốc.'});
   const source=code(r.resolved_source_crs),target=code(r.target_crs);
   const needSource=bool(r.requires_crs_resolution),needEncoding=bool(r.requires_encoding_resolution);
   const ready=bool(r.confirmable)&&!bool(r.requires_member_selection)&&!needSource&&!needEncoding&&!!source&&!!target&&
-    members.some(m=>m.name===member&&m.enabled)&&!findings.some(f=>f.level==='error');
+    xy&&selected?.enabled===true&&!findings.some(f=>f.level==='error');
   if(ready)requireValue((!settings.source||source===epsg(settings.source))&&(!settings.target||target===epsg(settings.target)));
   return {id,file,scope,settings:{...settings,member},fingerprint,fields,members,member,source,target,needSource,needEncoding,
     encoding:String(r.resolved_encoding??''),ready,findings,conversions,count:count(r.feature_count),sample:bool(r.sample_only),

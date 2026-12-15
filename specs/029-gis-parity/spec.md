@@ -316,3 +316,7 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 
 - OUTPUT-07.f Trước khi gửi xác nhận ghi, giữ mã thao tác, mã tài sản, định dạng, số byte, SHA-256 và dấu xác minh yêu cầu theo tài khoản, tổ chức, dự án trong phiên của tab. Không lưu tệp, tên, nội dung trường, khóa truy cập hoặc quyền chấp thuận. Nếu không giữ được mã thì không gửi.
 - OUTPUT-07.g Sau F5 hoặc mở lại hộp thoại, yêu cầu người dùng xem lại nguồn trên máy chủ. Không tự tải lại tệp hay gửi xác nhận. Khi đã rà lại tên, tham số và chuyển đổi, chỉ cho gửi cùng mã nếu đúng yêu cầu cũ và vẫn có quyền. Hủy hộp thoại không bỏ mã. Muốn quên mã người dùng phải xác nhận đã đối chiếu danh mục. Chỉ tự xóa mã khi biên nhận chứng minh đã xuất bản thành công cho đúng thao tác, lớp và nguồn. Chặn nhật ký hỏng hoặc bị thay đổi.
+
+### Nhập nguồn nhiều lớp và kiểm tra trước khi chuyển hệ (FR-061, FR-062)
+
+Khi chọn lớp khác trong cùng nguồn phải xóa tham số, kết quả và phê duyệt dành riêng cho lớp cũ. Chỉ dùng hệ tọa độ và mã hóa do kiểm tra của lớp đã chọn trả lại. Trước khi ghi, hiển thị tên trường gốc, mã chuẩn, loại dữ liệu, khả năng để trống và hệ nguồn → đích. Không âm thầm bỏ Z/M. Với hợp đồng XY, từ chối xác nhận khi số chiều chưa rõ hoặc không tương thích. Kiểm tra với nguồn nhiều lớp tự tạo bằng GDAL và đọc lại tệp xuất bằng QGIS, đối chiếu riêng mã gốc với mã nội bộ của nhà cung cấp.

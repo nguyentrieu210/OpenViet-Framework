@@ -11,3 +11,5 @@ T153 Đối chiếu transfer/ImportLayerSelect và hợp đồng imports của R
 Mốc 9b9297b với gateway 729bcfd5 trên i7 và mẫu tổng hợp. Xuất và nhập lại đủ GeoJSON, GeoPackage, SHP ZIP. Mỗi lớp có một Polygon, EPSG:4326 và giữ Thửa 1. Thử lại cùng yêu cầu, cả ba cùng trả mã tác vụ ban đầu. Tra cứu không dấu trên API Rust trả 3 lớp và 3 đối tượng, đọc lại được ba hình gốc. Chưa dùng dữ liệu thật.
 
 T154 Kiểm F5 khi mất biên nhận, xem lại tài sản trên máy chủ, yêu cầu chọn lại lớp và phê duyệt chuyển đổi, không cho đổi tên trước khi gửi lại cùng mã. Chỉ trong phiên tab đang mở. Không khôi phục sau đóng tab, xóa dữ liệu trình duyệt hoặc chuyển thiết bị.
+
+T155 · Chuẩn bị ba tệp xuất cùng tên map47 trong thư mục mẫu riêng. Chạy python3 scripts/check-gis-transfer.py <thư mục>/map47 <thư mục trống>/inspection.gpkg trong QGIS 3.44.16. Đối chiếu ID theo id, ovg_feature_id và OVG_FID thay vì fid tự sinh. Kiểm hình học, tên và CRS. Với inspection.gpkg phải có hai lớp XY, một XYZ và một XYM. Chỉ xác nhận hai lớp XY. Đọc lại riêng từng lớp qua mã OV-75, so chữ có dấu, số nguyên, null, hệ lưu và tọa độ sau đổi hệ. Lớp có Z/M đang bị từ chối, chưa hỗ trợ lưu các chiều này.

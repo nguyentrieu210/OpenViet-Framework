@@ -26,7 +26,7 @@ export default function ProjectImport({title,close}:{title:string;close:()=>void
   const locked=!!busy||pending===null||!m.doc.allowed||m.doc.dirty||m.doc.working||m.loading;
   useEffect(()=>{ref.current?.showModal();return ()=>task.current?.abort()},[]);
   const stale=!!preview&&Object.keys(settings).some(key=>settings[key as keyof Settings]!==preview.settings[key as keyof Settings]);
-  const update=(key:keyof Settings,value:string)=>{approve([]);warn('');set({...settings,[key]:value})};
+  const update=(key:keyof Settings,value:string)=>{approve([]);warn('');set(key==='member'?{...initial,member:value}:{...settings,[key]:value})};
   async function run(message:string,work:(signal:AbortSignal)=>Promise<void>){
     if(locked||task.current)return;
     const ctl=new AbortController();task.current=ctl;wait(message);warn('');
@@ -62,6 +62,8 @@ export default function ProjectImport({title,close}:{title:string;close:()=>void
       m.refresh();
     });
   }
+  const choice=preview?.members.find(item=>item.name===settings.member);
+  const detected=choice?.crs??(!stale&&preview?.source?preview.source:undefined);
   const needed=preview?.conversions.filter(c=>c.required).map(c=>c.code)??[];
   const canSave=!!preview?.ready&&!stale&&!!name.trim()&&needed.every(c=>approved.includes(c));
   const dismiss=()=>{if(!busy&&(!retry||confirm('Chưa xác minh được kết quả. Hãy kiểm tra danh mục lớp trước khi nhập lại. Đóng hộp thoại?')))close()};
@@ -84,16 +86,21 @@ export default function ProjectImport({title,close}:{title:string;close:()=>void
                   <option value="">Chọn lớp…</option>{preview.members.map(item=><option key={item.name} disabled={!item.enabled} value={item.name}>{item.name} · {item.type} {item.dims} · {item.count}{item.crs?' · EPSG:'+item.crs:''}</option>)}
                 </select></label>
                 <label>Tên lớp mới<input value={name} maxLength={200} onChange={e=>rename(e.target.value)}/></label>
-                <label>EPSG nguồn<input value={settings.source} placeholder={String(preview.source??'Cần chỉ định')} onChange={e=>update('source',e.target.value)}/></label>
-                <label>EPSG lưu trữ<input value={settings.target} placeholder={String(preview.target??'Theo nguồn')} onChange={e=>update('target',e.target.value)}/></label>
-                {(preview.file.format==='shapefile_zip'||preview.needEncoding)&&<label>Mã hóa<input value={settings.encoding} placeholder={preview.encoding||'Ví dụ UTF-8'} onChange={e=>update('encoding',e.target.value)}/></label>}
+                <label>EPSG nguồn<input value={settings.source} placeholder={String(detected??'Cần chỉ định')} onChange={e=>update('source',e.target.value)}/></label>
+                <label>EPSG lưu trữ<input value={settings.target} placeholder={String((!stale&&preview.target)||'Theo nguồn')} onChange={e=>update('target',e.target.value)}/></label>
+                {(preview.file.format==='shapefile_zip'||preview.needEncoding)&&<label>Mã hóa<input value={settings.encoding} placeholder={(!stale&&preview.encoding)||'Ví dụ UTF-8'} onChange={e=>update('encoding',e.target.value)}/></label>}
               </div>
               {preview.members.filter(x=>!x.enabled).map(x=><small key={x.name}>{x.name} · {x.reason||'Chưa hỗ trợ'}</small>)}
-              {stale?<small>Thông số đã đổi. Kiểm tra lại trước khi nhập.</small>:<>
+              {!settings.member&&preview.members.some(item=>item.enabled)?<small>Chọn một lớp rồi bấm Kiểm tra lại để xem thông tin trước khi nhập.</small>:stale?<small>Thông số đã đổi. Kiểm tra lại trước khi nhập.</small>:<>
                 <strong>{preview.type} {preview.dims} · {preview.count} đối tượng · {preview.fields.length} trường{preview.sample?' · Chỉ kiểm tra mẫu':''}</strong>
-                <details><summary>Cấu trúc trường dữ liệu</summary>
-                  {preview.fields.map((f,i)=><div key={i}>{f.source===f.name?f.name:f.source+' → '+f.name} · {f.type}{f.nullable?'':' · bắt buộc'}</div>)}
-                </details>
+                {preview.source&&preview.target?<small>EPSG:{preview.source} → EPSG:{preview.target}{preview.encoding?' · '+preview.encoding:''}</small>:null}
+                {preview.fields.length>0&&<details><summary>Cấu trúc trường dữ liệu</summary>
+                  <table aria-label="Ánh xạ trường" className="ovg-import-fields">
+                    <thead><tr><th scope="col">Trường gốc</th><th scope="col">Mã lưu</th><th scope="col">Kiểu</th><th scope="col">Cho phép trống</th></tr></thead>
+                    <tbody>{preview.fields.map(f=><tr key={f.id}><td>{f.source}</td><td><code>{f.id}</code></td><td>{f.type}</td><td>{f.nullable?'Có':'Không'}</td></tr>)}</tbody>
+                  </table>
+                </details>}
+                {preview.ready&&<small>Mã đối tượng thiếu, trùng hoặc không hợp lệ có thể được cấp lại. Tệp gốc vẫn nằm trong dự án.</small>}
                 {preview.findings.map((f,i)=><p key={i} role={f.level==='error'?'alert':undefined}>{f.code} · {f.message}</p>)}
                 {preview.conversions.map((c,i)=><label className="ovg-transfer-note" key={i}>{c.required&&<input type="checkbox" checked={approved.includes(c.code)}
                   onChange={e=>approve(e.target.checked?[...approved,c.code]:approved.filter(a=>a!==c.code))}/>}{c.required?'Chấp thuận · ':''}{c.message}{c.fields.length?' · '+c.fields.join(', '):''}</label>)}

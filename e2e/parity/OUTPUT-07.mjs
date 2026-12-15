@@ -68,11 +68,12 @@ test('OUTPUT-07 · inspect explicitly, require fresh parameters and approvals, r
     }
     const selected=step==='inspect'?req.postDataJSON().selected_member:null;
     return route.fulfill({json:{asset,inspection:{
-      asset_sha256:sha,detected_format:asset.detected_format,members:[{name:'A',eligible:true,feature_count:3},
-        {name:'B',eligible:true,feature_count:4},{name:'C',eligible:false,feature_count:0,reason:'Sai kiểu'}],
+      asset_sha256:sha,detected_format:asset.detected_format,members:[{name:'A',eligible:true,dimensions:'XY',detected_crs:3857,feature_count:3},
+        {name:'B',eligible:true,dimensions:'XY',detected_crs:9210,feature_count:4},{name:'C',eligible:false,feature_count:0,reason:'Sai kiểu'}],
       selected_member:selected,requires_member_selection:!selected,requires_crs_resolution:false,
       requires_encoding_resolution:false,resolved_source_crs:9210,target_crs:4326,feature_count:selected?4:0,
-      fields:[],findings:[],sample_only:false,conversions:[{code:'CRS',message:'Đổi hệ',requires_approval:true}],
+      dimensions:selected?'XY':null,fields:selected?[{name:'Mã điểm',field_id:'M_i_m',type:'text',nullable:true}]:[],
+      findings:[],sample_only:false,conversions:[{code:'CRS',message:'Đổi hệ',requires_approval:true}],
       confirmable:!!selected,inspection_fingerprint:(selected?'c':'a').repeat(64)
     }}});
   });
@@ -83,10 +84,22 @@ test('OUTPUT-07 · inspect explicitly, require fresh parameters and approvals, r
   assert.deepEqual(calls,[]);
   await button('Tải lên và kiểm tra').click();
   await expect(d).toContainText('Sai kiểu');
-  await d.getByLabel('Lớp trong tệp').selectOption('B');
+  const input=label=>d.getByLabel(label);
+  await input('Lớp trong tệp').selectOption('A');
+  await input('EPSG nguồn').fill('3857');
+  await input('EPSG lưu trữ').fill('32648');
+  await input('Lớp trong tệp').selectOption('B');
+  await expect(input('EPSG nguồn')).toHaveValue('');
+  await expect(input('EPSG nguồn')).toHaveAttribute('placeholder','9210');
+  await expect(input('EPSG lưu trữ')).toHaveValue('');
   await expect(button('Xác nhận nhập lớp')).toBeDisabled();
   await button('Kiểm tra lại').click();
   await expect(d).toContainText('4 đối tượng');
+  await expect(d).toContainText('EPSG:9210 → EPSG:4326');
+  await d.getByText('Cấu trúc trường dữ liệu').click();
+  const mapping=d.getByRole('table',{name:'Ánh xạ trường'});
+  await expect(mapping.getByRole('columnheader')).toHaveText(['Trường gốc','Mã lưu','Kiểu','Cho phép trống']);
+  await expect(mapping.locator('tbody').getByRole('cell')).toHaveText(['Mã điểm','M_i_m','text','Có']);
   await expect(button('Xác nhận nhập lớp')).toBeDisabled();
   await d.getByRole('checkbox').check();
   await button('Xác nhận nhập lớp').click();

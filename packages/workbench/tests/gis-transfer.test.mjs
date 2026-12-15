@@ -9,7 +9,7 @@ const pin={size:780,sha:'a'.repeat(64),format:'geopackage'};
 const wire={
   asset:{id,organization_id:scope.organizationId,project_id:scope.projectId,byte_size:780,sha256:pin.sha,detected_format:pin.format},
   inspection:{asset_sha256:pin.sha,detected_format:pin.format,inspection_fingerprint:'b'.repeat(64),
-    members:[{name:'Đất',eligible:true,feature_count:3}],selected_member:'Đất',
+    dimensions:'XY',members:[{name:'Đất',dimensions:'XY',eligible:true,feature_count:3}],selected_member:'Đất',
     resolved_source_crs:9210,target_crs:4326,feature_count:3,fields:[],sample_only:false,
     confirmable:true,requires_member_selection:false,requires_encoding_resolution:false,requires_crs_resolution:false,
     findings:[],conversions:[{code:'CRS',message:'Chiếu lại',requires_approval:true}]}
@@ -91,4 +91,19 @@ test('import recovery pins the exact intent and refuses empty, corrupt, replaced
   assert.throws(()=>clearSource('a',store,{...saved,operation:crypto.randomUUID()}));
   clearSource('a',store,saved);assert.equal(pendingSource('a',store),undefined);
   store.setItem('a','broken');assert.throws(()=>pendingSource('a',store));
+});
+
+test('multi-layer import retains canonical field ids and refuses inconsistent dimensions',()=>{
+  const f={field_id:'M_i_m',name:'Mã điểm',source_name:'Mã điểm',type:'text',nullable:true};
+  const checked=(patch)=>report(scope,{...wire,inspection:{...wire.inspection,fields:[f],...patch}},pin,initial);
+  assert.equal(checked({}).fields[0].id,'M_i_m');
+  assert.equal(checked({}).fields[0].source,'Mã điểm');
+  assert.throws(()=>checked({fields:[f,f]}));
+  assert.throws(()=>checked({fields:[{...f,field_id:null}]}));
+  for(const dimensions of ['XYZ','XYM','XYZM',null,undefined]){
+    for(const plan of [checked({dimensions}),checked({members:[{...wire.inspection.members[0],dimensions}]})]){
+      assert.equal(plan.ready,false);
+      assert.throws(()=>confirmation(plan,'Tên',['CRS'],id));
+    }
+  }
 });

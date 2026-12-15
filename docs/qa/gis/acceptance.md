@@ -14,6 +14,8 @@ Mốc 2ee03ea đã kiểm trực tiếp trên QGIS 3.44.16 với 14 tệp kiểu
 
 Mốc a4561f3 qua 98 ca đơn vị, 144 ca chức năng, một ca hiệu năng và luồng PostGIS dev riêng. Lệnh EXPORT, MODELER, UNDO và REDO được thử theo ngữ cảnh của từng công cụ.
 
+Mốc a8dec76 qua 103 ca đơn vị, 150 ca chức năng và một bài đo hiệu năng. Đã mô phỏng tải lại trang khi mất phản hồi. Trong PostGIS dev, gửi lại cùng thao tác cho GeoJSON, GeoPackage và Shapefile ZIP nhận lại cùng biên nhận. Chưa mô phỏng mất phản hồi với phiên đăng nhập thật.
+
 ## Các việc còn mở
 
 - Đối chiếu từng lệnh, bí danh, bố cục, bàn phím và quyền trên cùng kịch bản desktop. Đo kéo và đổi mức ở ba độ phân giải, tách GPU phần mềm với GPU tham chiếu.
