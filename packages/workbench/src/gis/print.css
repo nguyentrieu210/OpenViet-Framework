@@ -1,0 +1,26 @@
+@font-face{font-family:'OVG Paper';src:url('../../../../crates/server/assets/fonts/DejaVuSans.ttf') format('truetype');font-display:swap}
+.ovg-print-preview>div>svg{font-family:'OVG Paper',sans-serif}
+.ovg-create.ovg-paper{width:min(1420px,96vw);max-width:96vw;max-height:96vh;font-size:13px;color:var(--text-primary);background:var(--surface-card)}
+.ovg-paper header h2{font-size:16px}
+.ovg-paper fieldset.ovg-paper-body{grid-template-columns:220px minmax(0,1fr) 285px;height:min(76vh,900px);gap:0}
+.ovg-paper .ovg-inspector{display:grid;gap:7px;align-content:start;overflow:auto;padding:12px;min-width:0}
+.ovg-paper .ovg-inspector b{margin-top:7px;padding:5px 0;border-bottom:1px solid var(--border-subtle)}
+.ovg-paper .ovg-inspector :is(input,textarea,select,button){min-width:0;max-width:100%;font-size:12px;padding:3px 6px;height:29px;box-sizing:border-box}
+.ovg-paper .ovg-inspector :is(select,textarea,input:not([type=checkbox])){width:100%}
+.ovg-paper .ovg-inspector>button{text-align:left;overflow:hidden;text-overflow:ellipsis}
+.ovg-paper .ovg-inspector textarea{height:64px;color:inherit;background:var(--surface-page);border:1px solid var(--border-control)}
+.ovg-paper .ovg-inspector :is(label,div),.ovg-board>div:not(.ovg-print-preview){display:flex;gap:5px;align-items:center}
+.ovg-paper .ovg-fields{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.ovg-fields :is(textarea,small){grid-column:1/-1}
+.ovg-paper details summary{cursor:pointer;padding:6px 0}
+.ovg-paper details p{margin:6px 0;color:var(--text-secondary)}
+.ovg-board{display:grid;grid-template-rows:auto minmax(0,1fr) auto;place-items:center;gap:8px;background:var(--color-fill-2);padding:10px;overflow:auto}
+.ovg-print-preview{position:relative;box-shadow:0 2px 14px #14273c29;background:white}
+.ovg-print-preview>div,.ovg-print-preview>div>svg{width:100%;height:100%;display:block}
+.ovg-paper .ovg-print-preview>button{position:absolute;border-radius:0;padding:0;background:transparent!important;border:none;cursor:move;touch-action:none;min-height:0;min-width:0}
+.ovg-paper .ovg-print-preview>button:is(:hover,[data-chosen=true]){outline:1.5px dashed var(--wb-active,#0878ba)}
+.ovg-guides{position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(#4888b92b 1px,transparent 1px),linear-gradient(90deg,#4888b92b 1px,transparent 1px)}
+.ovg-paper :is([role=alert],[role=status]){overflow-wrap:anywhere;max-height:8vh;overflow:auto}
+.ovg-paper [role=alert]{color:rgb(var(--danger-6,188,37,57))}
+.ovg-paper .ovg-inspector :is(input,button,select){min-height:0}
+.ovg-paper .ovg-inspector input[type=checkbox]{width:14px;height:14px}

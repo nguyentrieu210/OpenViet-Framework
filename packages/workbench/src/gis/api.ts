@@ -1,3 +1,7 @@
+import type {Sheet} from './printPlan';
+function readSheet(row:Row):Sheet{
+  return {id:uuid(row.id),name:text(row.name),revision:revision(row.revision),document:object(row.document) as Sheet['document']};
+}
 import type {Model,Step,Link} from './processingModel';
 // OpenVietGIS api-rust v1. Cookies remain on the GIS origin. Layer pins describe
 // the source snapshot, not a single feature or the order of a map's layers.
@@ -469,6 +473,42 @@ export class GisClient {
     }));
     check(result.operation_id === operationId);
     return { layerId: uuid(result.layer_id), sourceId: uuid(result.source_id) };
+  }
+  async sheets(scope:GisScope,signal:AbortSignal){
+    const response=object(await this.request(projectPath(scope)+'/cartography/designer',signal));
+    return items(response.items).map(readSheet);
+  }
+  async saveSheet(scope:GisScope,page:Sheet,signal:AbortSignal){
+    const {name,document,id}=page;
+    const saved=readSheet(object(await this.request(projectPath(scope)+'/cartography/designer'+(id?'/'+uuid(id):''),signal,
+      {name:name.trim(),document,...(id?{revision:revision(page.revision)}:{})},id?'PUT':'POST')));
+    check(!id||saved.id===id&&saved.revision===page.revision+1);
+    return saved;
+  }
+  async standardPrint(scope:GisScope,page:Sheet,layers:GisLayer[],format:'pdf'|'png',signal:AbortSignal){
+    check(layers.length>0&&layers.length<=20);
+    const base=projectPath(scope)+'/cartography/';
+    const {paper,landscape,dpi}=page.document;
+    const input={name:page.name.trim(),title:page.name.trim(),paper_size:paper,orientation:landscape?'landscape':'portrait',
+      crs_code:3857,layer_ids:layers.map(l=>{requireScope(scope,l);check(l.canExport);return uuid(l.id)})};
+    const layout=uuid(object(await this.request(base+'layouts',signal,input)).id);
+    const path=base+'layouts/'+layout+'/exports';
+    const body={output_format:format,dpi};
+    const preview=object(await this.request(path+'/preview',signal,body));
+    const fingerprint=pin(preview.revision_fingerprint);
+    const meta=object(await this.request(path,signal,{...body,expected_revision_fingerprint:fingerprint}));
+    const digest=pin(meta.sha256);
+    check(meta.layout_id===layout&&meta.output_format===format&&meta.dpi===dpi);
+    const mime=format==='pdf'?'application/pdf':'image/png';
+    const res=await this.send('/api/v1'+base+'exports/'+uuid(meta.id)+'/download',{
+      method:'GET',headers:{Accept:mime},cache:'no-store',credentials:'same-origin',signal,mode:'same-origin',redirect:'error'});
+    if(!res.ok)throw new GisError(res.status,'Không thể nhận bản in.');
+    check(res.headers.get('content-type')===mime&&res.headers.get('x-content-sha256')===digest);
+    const bytes=await res.arrayBuffer();
+    check(bytes.byteLength===meta.byte_size&&bytes.byteLength<=64*1024*1024);
+    const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+    check(actual===digest);
+    return {file:new Blob([bytes],{type:mime}),scale:revision(meta.scale_denominator),note:text(meta.scale_accuracy_note),digest};
   }
   async rasters(scope:GisScope,signal:AbortSignal){
     const row=object(await this.request(projectPath(scope)+'/raster/layers',signal));

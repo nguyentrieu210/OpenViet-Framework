@@ -1,0 +1,118 @@
+import {project,unproject,readShape,type XY} from './mapGeometry';
+import type {GisFeature} from './api';
+import {size,valid,scale,groundScale,world,clamp,type Item,type Ink,type Page} from './printPlan';
+
+const esc=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'');
+const n=(v:number)=>+v.toFixed(4);
+const rad=Math.PI/180;
+const turn=([x,y]:XY,a:number):XY=>[x*Math.cos(a)-y*Math.sin(a),x*Math.sin(a)+y*Math.cos(a)];
+const point=([x,y]:XY)=>n(x)+','+n(y);
+export type PrintOptions={title:string;index:number;total:number;feature?:GisFeature;transparent?:boolean;crs:3857|4326;crop?:Item};
+function shape(f:GisFeature){
+  const s=readShape(f.geometry);
+  if(!s)throw Error('Hình học chưa hỗ trợ trong bản in.');
+  return s;
+}
+export function vertexCount(layers:Ink[]){
+  let count=0;
+  for(const layer of layers)for(const f of layer.features){
+    if(!f.geometry)continue;
+    const s=shape(f);
+    count+=s.points.length;
+    for(const line of s.lines)count+=line.length;
+    for(const poly of s.polygons)for(const r of poly)count+=r.length;
+    if(count>200000)throw Error('Vượt 200.000 đỉnh cho bản in.');
+  }
+  return count;
+}
+export function fitted(item:Item,f:GisFeature){
+  const s=shape(f),c=item.camera!;
+  let x=Infinity,y=Infinity,right=-Infinity,bottom=-Infinity;
+  const a=c.bearing*rad;
+  for(const v of [...s.points,...s.lines.flat(),...s.polygons.flat(2)]){
+    const [u,w]=turn(project(v),a);
+    x=Math.min(x,u);y=Math.min(y,w);right=Math.max(right,u);bottom=Math.max(bottom,w);
+  }
+  if(!Number.isFinite(x)||Math.max(right-x,bottom-y)>world/2)throw Error('Vùng phủ quá rộng hoặc thiếu hình học.');
+  const [lng,lat]=unproject(turn([(x+right)/2,(y+bottom)/2],-a));
+  const span=1.3*Math.max(right-x,(bottom-y)*item.w/item.h);
+  const zoom=span?clamp(Math.log2(world*c.reference_width/(512*span)),0,22):18;
+  return {...item,camera:{...c,lng,lat,zoom}};
+}
+function frame(i:Item,layers:Ink[],crs:number){
+  const c=i.camera!,a=c.bearing*rad;
+  const [cx,cy]=project([c.lng,c.lat]),step=world*c.reference_width/(512*2**c.zoom*i.w);
+  const xy=(p:XY):XY=>{
+    const [x,y]=project(p);
+    const [u,v]=turn([x-cx,y-cy],a);
+    return [i.w/2+u/step,i.h/2-v/step];
+  };
+  const path=(line:XY[])=>'M'+line.map(v=>point(xy(v))).join('L');
+  let content='';
+  for(const l of layers.slice().reverse()){
+    const color=/^#[\da-f]{6}$/i.test(l.color)?l.color:'#157899';
+    content+='<g stroke="'+color+'" stroke-width=".38" fill="'+color+'" stroke-linejoin="round">';
+    for(const f of l.features){
+      if(!f.geometry)continue;
+      const s=shape(f);
+      for(const v of s.points){
+        const [x,y]=xy(v);
+        content+='<circle cx="'+n(x)+'" cy="'+n(y)+'" r="1.25" stroke="white"/>';
+      }
+      for(const line of s.lines)content+='<path d="'+path(line)+'" fill="none"/>';
+      for(const poly of s.polygons)content+='<path d="'+poly.map(r=>path(r)+'Z').join('')+'" fill-opacity=".26" fill-rule="evenodd"/>';
+    }
+    content+='</g>';
+  }
+  if(i.grid){
+    for(let axis=0;axis<2;axis++)for(let j=1;j<=4;j++){
+      const u=i.w*j/5,v=i.h*j/5;
+      const [x,y]=turn([(axis?0:u)-i.w/2,i.h/2-(axis?v:0)],-a);
+      const p:XY=[cx+x*step,cy+y*step];
+      const label=crs===4326?unproject(p)[axis].toFixed(5)+'°':Math.round(p[axis])+' m';
+      content+='<path d="'+(axis?'M0,'+v+'h'+i.w:'M'+u+',0v'+i.h)+'" stroke="#5b7382" stroke-opacity=".55" stroke-width=".15"/>'+
+        '<text x="'+(axis?1:u+1)+'" y="'+(axis?v-1:4)+'" font-size="2.8">'+label+'</text>';
+    }
+  }
+  return content;
+}
+function ruler(i:Item,denom:number){
+  const max=(i.w-3)*denom/1000;
+  const pow=10**Math.floor(Math.log10(max));
+  const metres=([5,2,1].find(v=>v*pow<=max)??1)*pow;
+  const left=1,unit=metres*1000/denom/4;
+  return '<g transform="translate('+left+' 0)">'+Array.from({length:4},(_,j)=>
+    '<rect x="'+unit*j+'" y="1" width="'+unit+'" height="2" fill="'+(j%2?'white':i.color)+'" stroke="'+i.color+'" stroke-width=".25"/>').join('')+
+    '<text y="'+(4+i.font_size)+'">0 · '+(metres>=1000?n(metres/1000)+' km':n(metres)+' m')+'</text></g>';
+}
+export function picture(p:Page,layers:Ink[],opt:PrintOptions){
+  if(!valid(p))throw Error('Khổ giấy hoặc vật phẩm không hợp lệ.');
+  const [pw,ph]=size(p);
+  const {x,y,w,h}=opt.crop??{x:0,y:0,w:pw,h:ph};
+  const primary=p.items.find(i=>i.camera)!;
+  const first=opt.feature?fitted(primary,opt.feature):primary;
+  const fields:Record<string,string>={title:opt.title,page:String(opt.index+1),pages:String(opt.total),
+    crs:'EPSG:3857',grid_crs:'EPSG:'+opt.crs,ground_scale:String(Math.round(groundScale(first))),scale:String(Math.round(scale(first))),date:new Date().toLocaleDateString('vi-VN')};
+  let svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'mm" height="'+h+'mm" viewBox="'+[x,y,w,h].join(' ')+'" font-family="DejaVu Sans, sans-serif">';
+  if(!opt.transparent)svg+='<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" fill="white"/>';
+  for(const original of p.items){
+    const i=original===primary?first:original;
+    const linked=i.map_id===first.id?first:p.items.find(m=>m.id===i.map_id);
+    svg+='<svg x="'+i.x+'" y="'+i.y+'" width="'+i.w+'" height="'+i.h+'" overflow="hidden" fill="'+i.color+'" font-size="'+i.font_size+'">';
+    if(i.kind==='map')svg+=frame(i,layers,opt.crs);
+    if(i.kind==='text')svg+=i.text.split('\n').map((t,j)=>'<text x=".4" y="'+(1.25*j+1)*i.font_size+'">'+esc(t.replace(/\{(title|page|pages|crs|grid_crs|scale|ground_scale|date)\}/g,(_,k)=>fields[k]))+'</text>').join('');
+    if(i.kind==='legend'){
+      svg+='<rect width="100%" height="100%" fill="white" opacity=".88"/>';
+      layers.forEach((l,j)=>{
+        const y=(j+1)*(i.font_size+2);
+        const color=/^#[\da-f]{6}$/i.test(l.color)?l.color:'#157899';
+        svg+='<rect x="2" y="'+(y-3)+'" width="5" height="3" fill="'+color+'"/><text x="9" y="'+y+'">'+esc(l.meta.name)+'</text>';
+      });
+    }
+    if(i.kind==='north'&&linked)svg+='<g transform="translate('+i.w/2+' '+i.h/2+') rotate('+(-linked.camera!.bearing)+') scale('+Math.min(i.w,i.h)/20+')"><path d="M0,-4L4,7L0,4L-4,7Z"/><text font-size="4" y="-5" text-anchor="middle">N</text></g>';
+    if(i.kind==='scale'&&linked)svg+=ruler(i,scale(linked));
+    if(i.border||i.kind==='rect')svg+='<rect x=".15" y=".15" width="'+(i.w-.3)+'" height="'+(i.h-.3)+'" fill="none" stroke="'+i.color+'" stroke-width=".3"/>';
+    svg+='</svg>';
+  }
+  return svg+'</svg>';
+}

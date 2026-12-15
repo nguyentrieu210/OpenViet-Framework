@@ -191,3 +191,9 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 ### FR-051 đến FR-053 · Raster và khống chế
 
 Đối chiếu raster/ProjectRaster.tsx, raster-params.ts, georeference-contract.ts và vector-georeference.ts tại 0c49d376. Cùng tổ chức và dự án như bản đồ. Tính qua worker máy chủ, ưu tiên mã raster dự án. Không chuyển khóa qua URL ô ảnh, giữ kiểm tra CSRF và giới hạn 8 MiB của gateway cả yêu cầu. Chỉ gửi sau khi xác nhận. Ô ảnh NoData giữ trong suốt, ảnh chỉ hiển thị trên bản đồ phẳng. Nắn GeoTIFF kiểm SHA-256 hai chiều, xem sai số từng GCP rồi chọn lưu. Nắn XY trên đối tượng được chọn chỉ ghi sau xem trước, xác minh lại lớp và quyền, giữ thuộc tính và mã.
+
+### Đối chiếu US6–7 sau e88fccd
+
+- 0c49d376 LayoutDesigner, layout-history, layout-atlas và raster-temporal-plan. Phân biệt trang thiết kế và bản in chuẩn của máy chủ 277af6fb. Đơn vị mm, 1–4 khung, tối đa 40 mục, 80 bước hoàn tác, 50 trang atlas. Thay đổi tỷ lệ, lưới hoặc hướng của từng khung phải tác động đúng phần tử nối với nó. Kiểm tra cả lớp rỗng và chuỗi tiếng Việt có dấu.
+- Lưu từng trang theo revision của designer, không ghi đè khi xung đột. Bản xem và bản tải không lấy phần dữ liệu cắt theo viewport làm toàn lớp. Tách rõ bản in chuẩn theo dấu phiên bản máy chủ và bản thiết kế vector theo trang. Chặn tải khi thay nguồn hoặc mất quyền. Không tự đưa ảnh nền của bên thứ ba vào tệp.
+- Tốc độ và múi giờ hiển thị độc lập với mốc UTC. Chuỗi raster cần mốc người dùng chọn, cùng hệ tọa độ, loại xử lý và số kênh. Không dùng ngày tạo làm thời gian quan sát. Chưa được tính đạt mesh hay đám mây điểm nếu thiếu nguồn kiểm chứng.

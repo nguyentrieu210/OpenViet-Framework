@@ -10,6 +10,7 @@ import {axes,followCamera,groupVisibility,inOrder,restoreTheme,shift,snapshot,ty
 import type {LayerState} from './useProject';
 import type {Camera} from './useMapDocument';
 import {completeSeries,eligible,maxRows,timeline,type Period} from './timeSeries';
+import {Clock,FrameExport,RasterPlayback} from './FrameControls';
 import './review.css';
 
 function budget(layers:GisMapLayer[]){
@@ -184,12 +185,15 @@ export function ComparePanel(props:IDockviewPanelProps){
 
 export function TemporalPanel(props:IDockviewPanelProps){
   const m=useGis(),active=useVisible(props);
+  const [raster,switchTo]=useState(false);
   const choices=m.layers.filter(l=>eligible(l.meta));
   const [choice,choose]=useState(()=>m.layer?.meta.id??'');
   const row=choices.find(l=>l.meta.id===choice)??choices[0];
   if(!active||m.loading)return null;
   return <section className="ovg-review-panel">
-    {!row?<p>Chọn dự án có lớp chứa thuộc tính kiểu Thời điểm.</p>:<>
+    <div className="ovg-review-tools"><button aria-pressed={!raster} onClick={()=>switchTo(false)}>Vector</button>
+      <button aria-pressed={raster} onClick={()=>switchTo(true)}>Chuỗi raster</button></div>
+    {raster?<RasterPlayback key={m.scope.projectId}/>:!row?<p>Chọn dự án có lớp chứa thuộc tính kiểu Thời điểm.</p>:<>
       <label>Lớp thời gian<select value={row.meta.id} onChange={e=>choose(e.target.value)}>
         {choices.map(({meta})=><option key={meta.id} value={meta.id}>{meta.name}</option>)}
       </select></label>
@@ -228,7 +232,7 @@ function Playback({rows,row}:{rows:GisFeature[];row:LayerState}){
   const [field,pick]=useState(fields[0].id);
   const [period,configure]=useState<Period>();
   const [index,seek]=useState(0);
-  const [playing,play]=useState(false);
+  const [playing,play]=useState(false),[speed,rate]=useState(1);
   const result=useMemo(()=>{
     try{return {plan:timeline(rows,field,period)}}
     catch(e){return {problem:e instanceof Error?e.message:'Khoảng xem không hợp lệ.'}}
@@ -240,9 +244,9 @@ function Playback({rows,row}:{rows:GisFeature[];row:LayerState}){
   useEffect(()=>{
     if(!playing)return;
     if(index>=last){play(false);return}
-    const timer=window.setTimeout(()=>seek(index+1),800);
+    const timer=window.setTimeout(()=>seek(index+1),800/speed);
     return ()=>window.clearTimeout(timer);
-  },[playing,index,last]);
+  },[playing,index,last,speed]);
   const go=(i:number)=>{play(false);seek(i)};
   function custom(){
     if(period){configure(undefined);return}
@@ -278,6 +282,10 @@ function Playback({rows,row}:{rows:GisFeature[];row:LayerState}){
       </div>
       <output>{at!==undefined&&(period?iso(at)+' – '+iso(Math.min(at+period.minutes*60000,Date.parse(period.until))):iso(at).slice(0,10)+' UTC')} · {shown.length}/{rows.length} đối tượng
         {!!plan?.invalid&&' · '+plan.invalid+' mốc không hợp lệ'}</output>
+      {at!==undefined&&plan&&<>
+        <Clock speed={speed} rate={rate} at={at}/>
+        <FrameExport row={row} all={rows} frames={plan.frames} at={plan.at} pause={()=>play(false)}/>
+      </>}
       <ReviewMap series={rows} scope={'temporal:'+row.meta.id} layers={layers}/>
     </>}
   </>;

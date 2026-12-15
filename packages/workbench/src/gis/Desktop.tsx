@@ -25,6 +25,7 @@ import {useGis} from './projectModel';
 import {definition,tabs} from './projectPanels';
 import {SourceManager} from './SourceManager';
 import {CreateDialog} from './ProjectTools';
+import {lazy,Suspense} from 'react';
 import {RasterStudio} from './RasterStudio';
 import {Toolbox} from './ProjectProcessing';
 import type {GisProject} from './api';
@@ -32,6 +33,7 @@ import type {GisEditMode} from './GisMap';
 import {editableDraft} from './mapGeometry';
 import {MapControls} from './MapControls';
 import './desktop.css';
+const PrintStudio=lazy(()=>import('./PrintStudio'));
 
 export const onlineLayout:BusinessWorkspace={...definition,canvasPanel:'map',panels:tabs.map(t=>t.id==='details'?{...t,initiallyClosed:true}:t.id==='map'?{...t,hideSingleTab:true}:t)};
 export const homeLayout:BusinessWorkspace={...definition,canvasPanel:'map',panels:tabs.slice(0,4).map(t=>
@@ -117,7 +119,7 @@ type Props={preferenceScope:string;active:boolean;dock?:DockviewApi;projects:Gis
 export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,reset,children}:Props){
   const {commands}=useWorkbench();
   const m=useGis(), {projectId,organizationId}=m.scope;
-  const [mode,show]=useState<'project'|'layer'|'tools'|'raster'|'help'|'layouts'|'sources'|'preferences'>();
+  const [mode,show]=useState<'project'|'layer'|'tools'|'raster'|'paper'|'help'|'layouts'|'sources'|'preferences'>();
   const profile=useGisPreferences('ovf:gis:preferences:v1:'+preferenceScope);
   const {keys,color}=profile.settings;
   const preferences:Action={id:'workspace.preferences',title:'Phím tắt và giao diện',glyph:'options',run:()=>show('preferences')};
@@ -144,6 +146,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
     {id:'project.new',title:'Dự án mới',glyph:'new',run:create,off:locked||m.doc.dirty},
     {id:'project.open',title:'Mở dự án',glyph:'open',run:()=>!projectId?m.open('map'):go('home'),off:locked},
     {id:'map.save_configuration',title:'Lưu bản đồ',glyph:'save',run:m.doc.save,off:blocked||!m.doc.allowed||!m.doc.base||m.doc.conflict||!m.doc.dirty},
+    {id:'project.print',title:'Bố cục in',glyph:'panel',run:()=>show('paper'),off:blocked},
     options,
     {id:'layer.refresh',title:'Làm mới dữ liệu',glyph:'refresh',run:()=>idle?go('home'):m.refresh(),off:locked||m.loading||m.doc.dirty},
   ];
@@ -286,6 +289,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
       onCreated={id=>id===projectId?m.refresh():select(id)} close={close} onExpired={m.expire}/>,document.body)}
     {m.shapeWork&&!m.drawing&&<GeometryReview work={m.shapeWork}/>}
     {mode==='sources'&&createPortal(<SourceManager close={close}/>,document.body)}
+    {mode==='paper'&&createPortal(<Suspense fallback={<p role="status">Đang mở bố cục…</p>}><PrintStudio key={m.scope.projectId} close={close}/></Suspense>,document.body)}
     {mode==='raster'&&createPortal(<RasterStudio close={close}/>,document.body)}
     {mode==='tools'&&createPortal(<Toolbox scope={m.scope} expire={m.expire} close={close}/>,document.body)}
     {mode==='layouts'&&dock&&library&&<LayoutLibrary storageKey={library} dock={dock}
