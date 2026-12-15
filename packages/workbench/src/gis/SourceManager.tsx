@@ -60,11 +60,11 @@ export function SourceManager({close}:{close:()=>void}){
   const [busy,wait]=useState('');
   const [error,warn]=useState('');
   const op=useRef<AbortController|null>(null);
-  const layer=!external?m.layers.find(r=>r.meta.id===id&&r.meta.readable):undefined;
+  const layer=!external?m.catalogLayers.find(r=>r.meta.id===id&&r.meta.readable):undefined;
   const remote=external?connections.find(r=>r.id===id):undefined;
   const key=normalizeSearchText(query);
   const rows=external?connections.map(c=>({id:c.id,name:c.name,detail:c.protocol.toUpperCase()+' · '+c.layer})):
-    m.layers.filter(r=>r.meta.readable).map(r=>({id:r.meta.id,name:r.meta.name,
+    m.catalogLayers.filter(r=>r.meta.readable).map(r=>({id:r.meta.id,name:r.meta.name,
       detail:geometryName(r.meta.geometryType)+' · EPSG:'+r.meta.nativeCrs+' · '+(r.meta.featureCount??'—')}));
   const matches=rows.filter(r=>normalizeSearchText(r.name+' '+r.detail).includes(key));
   function cancel(){

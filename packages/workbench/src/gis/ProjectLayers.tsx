@@ -3,7 +3,7 @@ import {classesFor} from './classification';
 import {LayerRowTools,LayerAlias,indicators} from './LayerRowTools';
 import {BatchStyle} from './LabelEditor';
 import {groupPlan,belongs,invalidPath,pickLayers,treeRows,type GroupEdit} from './layerTree';
-import {TreeActions,GroupDialog,type TreeMenu} from './LayerActions';
+import {TreeActions,GroupDialog,DetachDialog,type TreeMenu} from './LayerActions';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {IconDown,IconFolder,IconSearch,IconSettings} from '@arco-design/web-react/icon';
 import {normalizeSearchText} from '../registries';
@@ -58,10 +58,11 @@ export function LayerTree(){
   const ids=visible.map(r=>r.meta.id);
   const [picked,pick]=useState<Set<string>>();
   const anchor=useRef('');
+  const [removing,detach]=useState<string[]>();
   const [dialog,edit]=useState<GroupEdit>();
   const [solo,remember]=useState<Set<string>>();
   const clear=()=>{pick(undefined);anchor.current=''};
-  useEffect(()=>{clear();edit(undefined);remember(undefined)},[m.revision,m.doc.base]);
+  useEffect(()=>{clear();detach(undefined);edit(undefined);remember(undefined)},[m.revision,m.doc.base]);
   useEffect(()=>{clear()},[filter,state]);
   const selected=ids.filter(id=>picked?.has(id));
   const active=m.layer?.meta.id;
@@ -156,8 +157,11 @@ export function LayerTree(){
   }
   return <>
     {dropError&&<p role="alert">{dropError} <button type="button" onClick={()=>report('')}>Đóng</button></p>}
-    {menu&&!locked&&<TreeActions menu={menu} close={()=>openMenu(undefined)} edit={edit} filtered={filtered}
+    {menu&&!locked&&<TreeActions detach={detach} menu={menu} close={()=>openMenu(undefined)} edit={edit} filtered={filtered}
       rename={rename} isolate={isolate} restore={solo?restore:undefined}/>}
+    {removing&&!locked&&<DetachDialog ids={removing} close={applied=>{
+      detach(undefined);if(applied){clear();remember(undefined)}
+    }}/>}
     {dialog&&!locked&&<GroupDialog action={dialog} groups={[...groups.keys()]} close={()=>edit(undefined)} apply={changeGroup}/>}
     {m.scope.projectId?<LayerTools selected={batch.length} group={()=>edit({kind:'assign',ids:batch})} filter={searching} toggleFilter={()=>{setSearching(!searching);search('');setState('all')}} locked={locked} groups={filtered?[]:[...groups.keys()]} toggle={toggle}/>:<p>Mở dự án để quản lý lớp.</p>}
     {batch.length>1&&<BatchStyle ids={batch} locked={locked}/>}

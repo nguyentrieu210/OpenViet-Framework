@@ -108,7 +108,7 @@ function SourceBrowser({back}:{back:()=>void}){
     }finally{if(!controller.signal.aborted)wait(false);}
   }
   useEffect(()=>{void load(null);return ()=>task.current?.abort();},[m.scope.organizationId,m.scope.projectId,m.revision]);
-  const readable=m.layers.filter(row=>row.meta.readable);
+  const readable=m.catalogLayers.filter(row=>row.meta.readable);
   const bySource=new Map<string,LayerState[]>();
   for(const row of readable){
     const id=row.meta.sourceId;
@@ -148,10 +148,10 @@ function SourceBrowser({back}:{back:()=>void}){
             }}
             onDragEnd={()=>{m.transfer.current=null}}
             onClick={async()=>{if(await m.openSource(id))back()}}>
-            <Swatch row={r}/><span>Mở lớp {r.meta.name}</span>
+            <Swatch row={r}/><span>{r.outside?'Thêm lại lớp ':'Mở lớp '}{r.meta.name}</span>
           </button>
           <button type="button" title="Xem thông tin lớp" aria-label={'Thông tin nguồn '+r.meta.name}
-            disabled={locked} onClick={()=>m.showProperties(id)}><IconInfoCircle/></button>
+            disabled={locked||r.outside} onClick={()=>m.showProperties(id)}><IconInfoCircle/></button>
         </div>;
       })}
       {s.fields.map(f=><div key={f.id} className="ovg-src-field">{f.name}<small>{f.type}</small></div>)}
@@ -184,8 +184,10 @@ export function LayerTools({locked,groups,toggle,filter,toggleFilter,selected,gr
     </div>
     {themes&&!!readable.length&&<ThemeControls close={()=>toggleThemes(false)}/>}
     {!m.layers.length&&<div className="ovg-no-layers">
-      <IconBranch/><strong>{m.loading?'Đang tải lớp…':m.failure||'Chưa có lớp dữ liệu'}</strong>
-      {!m.loading&&!m.failure&&m.doc.allowed&&<button type="button" disabled={addBlocked} onClick={()=>setCreate(true)}><IconPlus/>Tạo lớp đầu tiên</button>}
+      <IconBranch/><strong>{m.loading?'Đang tải lớp…':m.failure||(m.catalogLayers.length?'Bản đồ chưa có lớp':'Chưa có lớp dữ liệu')}</strong>
+      {!m.loading&&!m.failure&&(m.catalogLayers.length>0?
+        <button type="button" disabled={locked} onClick={()=>m.open('browser')}><IconStorage/>Chọn lớp từ PostGIS</button>:
+        m.doc.allowed&&<button type="button" disabled={addBlocked} onClick={()=>setCreate(true)}><IconPlus/>Tạo lớp đầu tiên</button>)}
     </div>}
     {create&&createPortal(<CreateDialog client={m.gis} {...m.scope} mode="layer" disabled={addBlocked}
       onCreated={()=>m.refresh()} onExpired={m.expire} close={()=>setCreate(false)}/>,document.body)}

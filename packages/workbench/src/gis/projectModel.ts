@@ -130,7 +130,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   },[data.revision]);
   useEffect(()=>{if(blocked&&opening.current)stopSource()},[blocked]);
   async function openSource(id:string,signal?:AbortSignal){
-    const row=data.layers.find(r=>r.meta.id===id);
+    const row=data.catalogLayers.find(r=>r.meta.id===id);
     if(!row?.meta.readable||!row.meta.processable||row.pending||blocked||signal?.aborted||opening.current)return false;
     const ctrl=new AbortController();
     opening.current=ctrl;

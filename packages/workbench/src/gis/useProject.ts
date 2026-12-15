@@ -1,7 +1,7 @@
 import {enforceGroups,exclusivePaths,remapGroups,restoreTheme,type Theme} from './mapThemes';
 import {patchStyle,type StylePatch} from './mapLabels';
 import {moveLayers} from './layerTree';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {applyReferences,useMapDocument} from './useMapDocument';
 import { type ProjectReference, GisClient, GisError, type GisFeaturePage, type GisFeature, type GisLayer, type GisScope } from './api';
 
@@ -12,17 +12,18 @@ export const colors = ['#096ec8','#009579','#c06a14','#9059bd','#be4668','#3485a
 
 export type LayerState = {
   meta: GisLayer; features: GisFeature[]; next?: string | null;
-  visible: boolean; pending: boolean; error?: string; color: string; ref?: ProjectReference;
+  outside?: boolean; visible: boolean; pending: boolean; error?: string; color: string; ref?: ProjectReference;
 };
 
 export function useProject(scope: GisScope, expired: () => void, gis = defaultClient) {
-  const [layers, setLayers] = useState<LayerState[]>([]);
+  const [catalogLayers, setLayers] = useState<LayerState[]>([]);
+  const layers=useMemo(()=>catalogLayers.filter(row=>!row.outside),[catalogLayers]);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState('');
   const [activeId, setActive] = useState('');
   const task = useRef<AbortController | null>(null);
-  const last = useRef(new Map<string, Pick<LayerState, 'visible' | 'color' | 'ref'>>());
+  const last = useRef(new Map<string, Pick<LayerState, 'visible' | 'color' | 'ref' | 'outside'>>());
   const layer = layers.find(l => l.meta.id === activeId);
   function patch(id: string, update: Partial<LayerState>) {
     setLayers(rows => rows.map(row => row.meta.id === id ? { ...row, ...update } : row));
@@ -51,13 +52,15 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
     // Map saves may complete after a feature page arrived. Only update presentation.
     setLayers(current=>{
       const byId=new Map(current.map(r=>[r.meta.id,r]));
-      return rows.flatMap(({meta,ref,visible,color})=>{
+      const ordered=rows.flatMap(({meta,ref,visible,color,outside})=>{
         const fresh=byId.get(meta.id);
-        return fresh?[{...fresh,ref,visible,color}]:[];
+        byId.delete(meta.id);
+        return fresh?[{...fresh,ref,visible:visible&&fresh.meta.readable,color,outside}]:[];
       });
+      return [...ordered,...byId.values()];
     });
     setActive(id=>rows.find(row=>row.visible&&row.meta.id===id)?.meta.id ??
-      rows.find(row=>row.visible)?.meta.id ?? rows[0]?.meta.id ?? '');
+      rows.find(row=>row.visible)?.meta.id ?? rows.find(r=>!r.outside)?.meta.id ?? '');
     const controller=task.current;
     if(!controller||controller.signal.aborted)return;
     const queue=rows.filter(row=>row.visible&&!row.pending&&row.next===undefined);
@@ -67,7 +70,7 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
     }));
   }
   const catalogDefaults=useRef<LayerState[]>([]);
-  const doc=useMapDocument(gis,scope,layers,expired,apply,()=>apply(catalogDefaults.current));
+  const doc=useMapDocument(gis,scope,catalogLayers,expired,apply,()=>apply(catalogDefaults.current));
   useEffect(() => {
     if (!scope.projectId) { setLoading(false); return; }
     const controller = new AbortController();
@@ -102,7 +105,7 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
         let rows: LayerState[] = catalog.map((meta, index) => {
           const previous = last.current.get(meta.id);
           const visible = meta.readable && (previous?.visible ?? ++count <= 4);
-          return {meta, visible, pending:visible, ref:previous?.ref, features:[], color:previous?.color ?? colors[index % colors.length]};
+          return {meta, visible, pending:visible, outside:previous?.outside, ref:previous?.ref, features:[], color:previous?.color ?? colors[index % colors.length]};
         });
         if(map?.revision){
           rows=applyReferences(rows,map.config).map(row=>({...row,pending:row.visible}));
@@ -113,7 +116,7 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
         rows=enforceGroups(rows).map(r=>({...r,pending:r.visible}));
         setLayers(rows);
         setActive(id => rows.find(r => r.meta.id === id && r.visible)?.meta.id
-          ?? rows.find(r => r.visible)?.meta.id ?? rows[0]?.meta.id ?? '');
+          ?? rows.find(r => r.visible)?.meta.id ?? rows.find(r=>!r.outside)?.meta.id ?? '');
         // Limit in-flight page requests even when reopening many visible layers.
         const queue = rows.filter(row => row.visible);
         await Promise.all(Array.from({length: Math.min(4, queue.length)}, async () => {
@@ -141,12 +144,12 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
     if (visible && row.next === undefined && !row.pending && task.current) void load(row, task.current);
   }
   function refresh() {
-    last.current = new Map(layers.map(l => [l.meta.id,{visible:l.visible,color:l.color,ref:l.ref}]));
+    last.current = new Map(catalogLayers.map(l => [l.meta.id,{outside:l.outside,visible:l.visible,color:l.color,ref:l.ref}]));
     task.current?.abort();
     setRevision(n => n+1);
   }
   return {
-    layer, layers, setActive, show, loading, failure, refresh, revision, doc,
+    layer, layers, catalogLayers, setActive, show, loading, failure, refresh, revision, doc,
     exclusive:exclusivePaths(layers),
     toggleExclusive:(path:string)=>{
       if(!doc.allowed||doc.pending||doc.working||!path)return;
@@ -163,12 +166,20 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
       if(rows.some((r,i)=>r!==layers[i])){doc.changed();apply(rows)}
       return true;
     },
+    detach:(ids:Set<string>)=>{
+      if(!doc.allowed||!doc.base||doc.pending||doc.working||doc.conflict||loading||!ids.size)return false;
+      const selected=layers.filter(r=>ids.has(r.meta.id)&&r.meta.processable);
+      if(selected.length!==ids.size)return false;
+      doc.changed();
+      apply(layers.map(r=>ids.has(r.meta.id)?{...r,outside:true,visible:false,ref:undefined}:r));
+      return true;
+    },
     attachSource:(meta:GisLayer,page:GisFeaturePage)=>{
-      const row=layers.find(r=>r.meta.id===meta.id);
+      const row=catalogLayers.find(r=>r.meta.id===meta.id);
       if(!row||row.pending||doc.pending||doc.working)return false;
       if(!row.visible)doc.changed();
-      const keep=!row.error&&row.features.length>page.features.length;
-      setLayers(current=>enforceGroups(current.map(r=>r.meta.id===meta.id?{...r,meta,visible:true,ref:include(r),pending:false,error:undefined,
+      const keep=!row.outside&&!row.error&&row.features.length>page.features.length;
+      setLayers(current=>enforceGroups(current.map(r=>r.meta.id===meta.id?{...r,meta,outside:false,visible:true,ref:include(r),pending:false,error:undefined,
         features:keep?row.features:page.features,next:keep?row.next:page.next}:r),meta.id));
       setActive(meta.id);
       return true;
@@ -229,7 +240,7 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
       if(index<0||target<0||target>=layers.length)return;
       const next=layers.slice();
       next.splice(target,0,...next.splice(index,1));
-      doc.changed();setLayers(next);
+      doc.changed();apply(next);
     },
     more: (row:LayerState) => { if (task.current && !row.pending) void load(row, task.current); },
   };

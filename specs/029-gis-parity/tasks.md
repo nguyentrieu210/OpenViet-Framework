@@ -171,6 +171,8 @@ Tệp, HTTP, hộp thư và thiết bị giả trong dev. Khóa duy nhất theo 
 
 - [ ] T112 [US2] FR-016 FR-017 Tách chủ đề lớp, nhóm độc quyền, thứ tự vẽ và từng trục camera. Tái hiện tại ccefede, ẩn Ranh giới làm mất lớp phụ, chưa có chọn chủ đề hoặc theo từng trục. Sửa `packages/workbench/src/gis/mapThemes.ts`, `packages/workbench/src/gis/useMapThemes.ts`, `packages/workbench/src/gis/ThemeControls.tsx`, `packages/workbench/src/gis/themes.css`, `packages/workbench/src/gis/projectModel.ts`, `packages/workbench/src/gis/useProject.ts`, `packages/workbench/src/gis/LayerDock.tsx`, `packages/workbench/src/gis/LayerActions.tsx`, `packages/workbench/src/gis/ProjectLayers.tsx`, `packages/workbench/src/gis/ReviewPanels.tsx`, `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/tests/gis-themes.test.mjs`. | check: DOCK-08 DOCK-09
 
+- [ ] T113 [US2] FR-018 Trên df4b04f menu lớp thiếu gỡ tham chiếu khỏi bản đồ. Tách cây khỏi danh mục, xác nhận trước khi sửa bản nháp, lưu phiên bản và mở lại qua PostGIS trong `packages/workbench/src/gis/useProject.ts`, `packages/workbench/src/gis/useMapDocument.ts`, `packages/workbench/src/gis/projectModel.ts`, `packages/workbench/src/gis/LayerActions.tsx`, `packages/workbench/src/gis/ProjectLayers.tsx`, `packages/workbench/src/gis/LayerDock.tsx`, `packages/workbench/src/gis/SourceManager.tsx`. | check: DOCK-10
+
 ## Nghiệm thu
 - [ ] T086 FR-001 Tổng hợp `docs/qa/gis/acceptance.md`, chặn công bố tương đương khi thiếu ca, có kết quả chặn hoặc chưa so dữ liệu. | check: all cases
 

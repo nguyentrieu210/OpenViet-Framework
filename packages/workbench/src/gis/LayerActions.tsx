@@ -1,17 +1,17 @@
 import {useId,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {IconEye,IconEyeInvisible,IconFolderAdd,IconExpand,IconStorage,IconSettings,
-  IconCopy,IconPalette,IconEdit,IconList,IconFolder,IconRefresh,IconUp,IconDown} from '@arco-design/web-react/icon';
+  IconMinusCircle,IconCopy,IconPalette,IconEdit,IconList,IconFolder,IconRefresh,IconUp,IconDown} from '@arco-design/web-react/icon';
 import {labelStyle} from './mapLabels';
 import {groupPlan,type GroupEdit} from './layerTree';
 import {useGis} from './projectModel';
 
 export type TreeMenu={x:number;y:number;anchor:HTMLElement;ids:string[];row?:string;path?:string};
 type Action={title:string;run:()=>void;icon:typeof IconEye;off?:boolean;divider?:boolean};
-type Props={rename:(id:string)=>void;menu:TreeMenu;close:()=>void;edit:(action:GroupEdit)=>void;filtered:boolean;
+type Props={detach:(ids:string[])=>void;rename:(id:string)=>void;menu:TreeMenu;close:()=>void;edit:(action:GroupEdit)=>void;filtered:boolean;
   isolate:(ids:string[])=>void;restore?:()=>void};
 
-export function TreeActions({rename,menu,close,edit,filtered,isolate,restore}:Props){
+export function TreeActions({detach,rename,menu,close,edit,filtered,isolate,restore}:Props){
   const m=useGis();
   const ref=useRef<HTMLDivElement>(null);
   const {path,ids,anchor,x,y}=menu;
@@ -71,6 +71,11 @@ export function TreeActions({rename,menu,close,edit,filtered,isolate,restore}:Pr
   if(restore)actions.push({title:'Khôi phục hiển thị',icon:IconRefresh,run:restore});
   if(layer&&ids.length===1)actions.push({title:'Sao chép kiểu nhãn',icon:IconCopy,divider:true,run:()=>m.copyLabel(labelStyle(layer.ref?.display))});
   if(m.copiedLabel&&!(filtered&&path))actions.push({title:'Dán kiểu nhãn',icon:IconPalette,run:()=>m.restyle(ids,{labels:m.copiedLabel})});
+  if(m.desktop&&!path)actions.push({
+    title:ids.length>1?'Gỡ '+ids.length+' lớp khỏi bản đồ…':'Gỡ lớp khỏi bản đồ…',
+    icon:IconMinusCircle,divider:true,off:!writable||!m.doc.base||m.doc.conflict||rows.some(r=>!r.meta.processable),
+    run:()=>detach(ids)
+  });
   if(path){
     actions.push(
       {title:m.exclusive.has(path)?'Cho hiện nhiều lớp':'Chỉ hiện một lớp trong nhóm',icon:IconEye,divider:true,off:!writable,run:()=>m.toggleExclusive(path)},
@@ -133,6 +138,34 @@ export function GroupDialog({action,close,groups,apply}:{action:GroupEdit;close:
       {message&&<p role="alert">{message}</p>}
       <div className="ovg-create-actions"><button type="button" onClick={close}>Hủy</button>
         <button type="submit" disabled={input&&!value.trim()}>Áp dụng</button></div>
+    </form>
+  </dialog>,document.body);
+}
+
+export function DetachDialog({ids,close}:{ids:string[];close:(applied:boolean)=>void}){
+  const m=useGis();
+  const dialog=useRef<HTMLDialogElement>(null);
+  const title=useId();
+  const names=m.layers.filter(r=>ids.includes(r.meta.id)).map(r=>r.meta.name);
+  useLayoutEffect(()=>{
+    const el=dialog.current!;
+    el.showModal();
+    return ()=>el.close();
+  },[]);
+  return createPortal(<dialog className="ovg-create ovg-edit-group" ref={dialog} aria-labelledby={title}
+    onCancel={e=>{e.preventDefault();close(false)}}>
+    <form onSubmit={e=>{
+      e.preventDefault();
+      if(!m.busy&&m.detach(new Set(ids))){m.choose(null);m.search('');close(true)}
+    }}>
+      <h2 id={title}>Gỡ {ids.length>1?ids.length+' ':''}lớp khỏi bản đồ?</h2>
+      <strong style={{overflowWrap:'anywhere',maxHeight:128,overflowY:'auto'}}>{names.join(' · ')}</strong>
+      <span>Nguồn PostGIS và các đối tượng vẫn được giữ nguyên. Bạn có thể thêm lại lớp từ Trình duyệt.</span>
+      <span>Chọn “Lưu bản đồ” để áp dụng thay đổi cho cả dự án.</span>
+      <div className="ovg-create-actions">
+        <button type="button" onClick={()=>close(false)}>Hủy</button>
+        <button type="submit" disabled={!m.doc.allowed||m.doc.conflict||names.length!==ids.length}>Gỡ khỏi bản đồ</button>
+      </div>
     </form>
   </dialog>,document.body);
 }

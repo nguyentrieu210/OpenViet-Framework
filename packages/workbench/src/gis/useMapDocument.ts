@@ -22,16 +22,16 @@ export function applyReferences(rows:LayerState[],config:ProjectConfig){
     const row=available.get(ref.layer_id);
     if(!row)continue;
     available.delete(ref.layer_id);
-    result.push({...row,visible:row.meta.readable&&ref.visible,color:ref.style.color,ref});
+    result.push({...row,outside:false,visible:row.meta.readable&&ref.visible,color:ref.style.color,ref});
   }
-  return result.concat([...available.values()].map(r=>({...r,visible:false,ref:undefined})));
+  return result.concat([...available.values()].map(r=>({...r,outside:true,visible:false,ref:undefined})));
 }
 
 function layerReferences(rows:LayerState[],source:ProjectConfig):ProjectReference[]{
   if(source.layers.some(ref=>!rows.some(r=>r.meta.id===ref.layer_id && r.meta.readable)))
     throw Error('Không đọc được đủ lớp trong bản đã lưu. Tải lại trước khi lưu để tránh mất cấu hình.');
   // Do not add the entire catalog to an existing map. Retain hidden map layers.
-  const result=rows.filter(r=>r.meta.readable&&(r.ref||r.visible)).reverse().map(r=>({
+  const result=rows.filter(r=>!r.outside&&r.meta.readable&&(r.ref||r.visible)).reverse().map(r=>({
     ...r.ref,layer_id:r.meta.id,visible:r.visible,
     style:{opacity:1,width:2,radius:5,...r.ref?.style,color:r.color}
   }));
