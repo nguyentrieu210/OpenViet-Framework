@@ -1,10 +1,18 @@
 import type {SerializedDockview} from 'dockview-react';
 
 type Tool={id:string;title:string;hideSingleTab?:boolean;tabEdge?:string};
-export type Chrome={project:boolean;layers:boolean;icons:'small'|'medium'|'large'};
+export type Band='file'|'view'|'map'|'layers'|'edit'|'table'|'tools'|'history';
+export const defaultBands:Band[][]=[['file','view','map'],['layers','edit','table','tools','history']];
+function validBands(value:unknown):value is Band[][]{
+  if(!Array.isArray(value)||value.length!==2||!value.every(v=>Array.isArray(v)&&v.length<=8))return false;
+  const ids=value.flat();
+  return ids.length===8&&new Set(ids).size===8&&ids.every(id=>defaultBands.flat().includes(id));
+}
+export type Chrome={bands?:Band[][];project:boolean;layers:boolean;icons:'small'|'medium'|'large'};
 export type Profile={version:1;layout:SerializedDockview;chrome:Chrome};
 export type Named={name:string;profile:Profile};
 export const chromeOptions=(value?:Partial<Chrome>):Chrome=>({
+  ...(validBands(value?.bands)?{bands:value.bands}:{}),
   project:value?.project!==false,layers:value?.layers!==false,
   icons:value?.icons==='small'||value?.icons==='large'?value.icons:'medium'
 });

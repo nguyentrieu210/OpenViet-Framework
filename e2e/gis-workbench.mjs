@@ -88,7 +88,8 @@ try {
   await click('Trình duyệt');
   await expect(browserPane).toBeVisible();
   await expect(layerPane).toBeVisible();
-  const top=await browserPane.boundingBox(),bottom=await page.locator('.ovg-advanced').boundingBox();
+  await expect(page.locator('.ovg-advanced')).toHaveCount(0);
+  const top=await browserPane.boundingBox(),bottom=await layerPane.boundingBox();
   expect(top.y+top.height).toBeLessThanOrEqual(bottom.y);
   expect(Math.abs(top.x-bottom.x)).toBeLessThan(2);
   await click('Lớp dữ liệu');

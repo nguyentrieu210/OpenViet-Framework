@@ -19,23 +19,28 @@ export async function checkMapLibre(browser,origin,expect){
     await expect(canvas.locator('.ovg-map-feature')).toHaveCount(0);
     await expect.poll(()=>workers.some(url=>url.startsWith(origin+'/assets/maplibre-gl-worker'))).toBe(true);
     // Check the actual WebGL output, without any of the SVG interaction overlays.
-    const pixel=()=>host.locator('canvas').evaluate(el=>{
-      const gl=el.getContext('webgl2');
-      const data=new Uint8Array(4);
-      return new Promise(resolve=>{
-        let n=0;
-        function read(){
-          gl.readPixels(Math.floor(el.width/2),Math.floor(el.height/2),1,1,gl.RGBA,gl.UNSIGNED_BYTE,data);
-          if(data[3]||n++>15)resolve(data[3]);else requestAnimationFrame(read);
-        }
-        requestAnimationFrame(read);
+    // Sample composited pixels. A WebGL drawing buffer may already have been
+    // cleared when a later animation frame calls readPixels().
+    const pixel=async()=>{
+      const box=await host.locator('canvas').boundingBox();
+      const bytes=await p.screenshot({
+        clip:{x:Math.floor(box.x+box.width/2)-1,y:Math.floor(box.y+box.height/2)-1,width:3,height:3},
+        style:'.ovg-map .ovg-surface{background:black!important}.ovg-map>:not(.ovg-surface){visibility:hidden!important}'
       });
-    });
+      return p.evaluate(async png=>{
+        const img=new Image();img.src='data:image/png;base64,'+png;await img.decode();
+        const ctx=document.createElement('canvas').getContext('2d');
+        ctx.drawImage(img,0,0);
+        const rgb=ctx.getImageData(1,1,1,1).data;
+        return Math.max(...rgb.slice(0,3));
+      },bytes.toString('base64'));
+    };
     const center=async()=>{
       const box=await canvas.boundingBox();
       return {x:box.width/2,y:box.height/2};
     };
-    await expect.poll(async()=>{await canvas.press(']');return pixel()},{timeout:10000}).toBeGreaterThan(0);
+    await canvas.press(']');
+    await expect.poll(pixel,{timeout:10000}).toBeGreaterThan(0);
     await canvas.click({position:await center()});
     await expect(p.getByTestId('gis-local-properties')).toContainText('Trạm 1');
     await p.getByRole('button',{name:'Bỏ chọn',exact:true}).click();

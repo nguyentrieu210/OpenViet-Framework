@@ -2,7 +2,7 @@ import type { GisGeometry } from './api';
 
 export type XY = [number, number];
 export type MapView = { center: XY; resolution: number };
-export type MapSize = { width: number; height: number };
+export type MapSize = { width: number; height: number; footprint?: XY[] };
 export type DrawKind = 'Point' | 'LineString' | 'Polygon';
 export type Shape = { points: XY[]; lines: XY[][]; polygons: XY[][][] };
 export type Draft = { kind: DrawKind; vertices: XY[] };
@@ -240,6 +240,16 @@ export function mapPlane({width,height}:MapSize,bearing:number,pitch:number){
   const c=Math.abs(Math.cos(bearing*rad)),s=Math.abs(Math.sin(bearing*rad));
   const far=1/(cos-sin/3);
   const w=width*cos*far,h=height*far;
-  const cover={width:w*c+h*s,height:h*c+w*s};
-  return {screen,ground,cover,distance};
+  // The SVG viewport clips *after* the inner map rotation and before CSS pitch.
+  // The source extent is in north-up pixels, while the clip plane faces the viewer.
+  const frame={width:w,height:h};
+  const cover:MapSize={width:w*c+h*s,height:h*c+w*s};
+  if(pitch||bearing){
+    const corners:XY[]=[[0,0],[width,0],[width,height],[0,height]];
+    cover.footprint=corners.map(point=>{
+      const [x,y]=ground(point);
+      return [x+(cover.width-width)/2,y+(cover.height-height)/2];
+    });
+  }
+  return {screen,ground,cover,frame,distance};
 }

@@ -499,12 +499,95 @@ try{
   await onlineButton('Dự án mới').click();
   await online.keyboard.press('Escape');
   await online.locator('.ovg-welcome button').filter({hasText:'Địa chính Đà Lạt'}).click();
-  await expect(online.locator('.ovg-advanced')).toBeVisible();
+  await expect(online.locator('.ovg-layer-dock')).toBeVisible();
+  await expect(online.locator('.ovg-advanced')).toHaveCount(0);
+  const openDigitizer=async()=>{
+    await onlineButton('Xem').click();
+    await online.getByRole('menuitem',{name:'Số hóa nâng cao',exact:true}).click();
+    await expect(online.locator('.ovg-advanced')).toBeVisible();
+  };
+  await openDigitizer();
   await expect(online.locator('.ovg-layer-dock')).toBeVisible();
   const baseLayer=online.getByLabel('Bản đồ nền 2D');
   await expect(baseLayer).toHaveValue('google-satellite');
   await expect(online.getByTestId('gis-google-tiles').locator('image[data-loaded]').first()).toHaveAttribute('href',/lyrs=s/);
   await expect(onlineButton('Lưới tọa độ')).toHaveAttribute('aria-pressed','false');
+  {
+    const canvas=online.getByTestId('gis-map-canvas'),angle=online.getByLabel('Góc xoay bản đồ');
+    const tiles=online.getByTestId('gis-google-tiles');
+    await angle.fill('89.4');await angle.press('Enter');
+    for(let i=0;i<4;i++)await canvas.press('Shift+ArrowUp');
+    await expect(canvas).toHaveAttribute('data-pitch','20');
+    await expect(tiles.locator('image:not([data-loaded])')).toHaveCount(0);
+    const box=await canvas.boundingBox();
+    const snap=await online.screenshot({clip:box});
+    const colors=await online.evaluate(async data=>{
+      const img=new Image();img.src='data:image/png;base64,'+data;await img.decode();
+      const el=document.createElement('canvas');el.width=img.width;el.height=img.height;
+      const ctx=el.getContext('2d');ctx.drawImage(img,0,0);
+      return [.26,.5,.85].flatMap(y=>[.025,.975].map(x=>Array.from(ctx.getImageData(el.width*x,el.height*y,1,1).data).slice(0,3)));
+    },snap.toString('base64'));
+    console.log('Satellite edge samples',JSON.stringify(colors),'tiles',await tiles.locator('image').count());
+    await online.mouse.move(box.x+box.width*.4,box.y+box.height*.5);
+    await canvas.focus();
+    await online.keyboard.down('Space');
+    await expect(online.locator('.ovg-map[data-space]')).toHaveCount(1);
+    await online.mouse.move(box.x+box.width*.6,box.y+box.height*.5,{steps:4});
+    await online.keyboard.up('Space');
+    await expect(online.locator('.ovg-map[data-space]')).toHaveCount(0);
+    // Stall every new level. The loaded, geometrically aligned level must
+    // remain in the DOM until its replacement has painted, in both directions.
+    for(const factor of [.35,1/.35]){
+      const sample=tiles.locator('image[data-loaded]').first();
+      const original=await sample.elementHandle();
+      let resume;
+      const gate=new Promise(r=>resume=r);
+      const hold=async r=>{await gate;await r.fulfill({body:image,contentType:'image/jpeg'})};
+      await online.route('https://mt0.google.com/**',hold);
+      const scale=online.getByLabel('Mẫu số tỷ lệ');
+      try{
+        await scale.fill(String(Math.round(Number(await scale.inputValue())*factor)));
+        await scale.press('Enter');
+        const prev=online.getByTestId('gis-previous-tiles');
+        await expect(prev.locator('image[data-loaded]').first()).toBeVisible();
+        assert.ok(await original.evaluate(el=>el.isConnected&&el.closest('[data-testid]').dataset.testid==='gis-previous-tiles'));
+        await expect(tiles.locator('image[data-loaded]')).toHaveCount(0);
+      }finally{resume();await online.unroute('https://mt0.google.com/**',hold)}
+      await expect(online.getByTestId('gis-previous-tiles')).toHaveCount(0);
+      await expect(sample).toBeVisible();
+    }
+    console.log('Zoom in and out retain loaded imagery during stalled tile requests.');
+    const first=online.getByRole('toolbar',{name:'Dự án GIS'}).locator('[data-band]').first();
+    await onlineButton('Di chuyển cụm Biên tập').dragTo(first,{targetPosition:{x:3,y:6}});
+    await expect(first).toHaveAttribute('data-band','edit');
+    await online.reload();
+    await expect(first).toHaveAttribute('data-band','edit');
+    await onlineButton('Khôi phục bố cục QGIS').click();
+    await expect(first).toHaveAttribute('data-band','file');
+    await openDigitizer();
+    assert.ok(colors.every(rgb=>Math.max(...rgb)<50),'Satellite imagery covers both edges of the pitched plane');
+  }
+  {
+    const chooser=onlineButton('Hệ tọa độ hiển thị'),unit=onlineButton('Độ phút giây');
+    const coords=online.getByLabel('Giá trị tọa độ');
+    await online.getByLabel('Hiển thị tọa độ').selectOption('center');
+    const original=await coords.inputValue();
+    await unit.click();
+    await expect(coords).toHaveValue(/°.*′/);
+    await chooser.click();
+    const dialog=online.getByRole('dialog',{name:'Hệ tọa độ hiển thị'});
+    await dialog.getByLabel('Tìm hệ tọa độ').fill('dong nai');
+    await dialog.getByRole('button',{name:/5899/}).dblclick();
+    await expect(coords).toHaveValue(/ m$/);
+    await expect(unit).toHaveCount(0);
+    await chooser.click();
+    await dialog.getByLabel('Tìm hệ tọa độ').fill('EPSG:4326');
+    await dialog.getByRole('button',{name:'Áp dụng'}).click();
+    await unit.click();
+    await expect(coords).toHaveValue(original);
+    await online.getByLabel('Hiển thị tọa độ').selectOption('cursor');
+    console.log('CRS search, projected metres and geographic DMS preserve camera.');
+  }
   await expect(online.locator('.ovg-layer-dock .gis-search,.ovg-layer-dock .gis-list,.ovg-project-map .ovg-map-tools,.ovg-layer-dock .ovg-doc')).toHaveCount(0);
   {
     // Each command occupies one row. A long menu must never paint across the toolbar.
@@ -586,8 +669,8 @@ try{
     await expect.poll(async()=>(await box(layerDock)).width).toBeLessThan(245);
     const sidebar=await box(layerDock),bottom=await box(digitizing);
     assert.ok(sidebar.width<245&&sidebar.width>225);
-    await onlineButton('Thông tin lớp Điểm khảo sát').click();
-    const inspect=online.locator('.gis-inspect');
+    await onlineButton('Kiểu lớp Điểm khảo sát').click();
+    const inspect=online.locator('.ovg-quick-style');
     await expect(inspect).toBeVisible();
     const right=await box(inspect);
     await online.setViewportSize({width:1440,height:870});
@@ -595,7 +678,7 @@ try{
     await expect.poll(async()=>(await box(inspect)).width).toEqual(right.width);
     assert.equal((await box(digitizing)).height,bottom.height);
     const split=await box(primary);
-    await online.locator('.ovf-dock-tab').filter({hasText:'Thuộc tính'}).locator('button').last().click();
+    await online.locator('.ovf-dock-tab').filter({hasText:'Kiểu lớp'}).locator('button').last().click();
     await expect(inspect).toHaveCount(0);
     await expect.poll(async()=>(await box(layerDock)).width).toEqual(sidebar.width);
     await stack();
@@ -614,6 +697,7 @@ try{
     console.log('GIS menu bounds, stable left and lower splitters, reattach and map mode placement passed.');
   }
   {
+    await openDigitizer();
     const left=online.locator('.ovg-layer-dock'),lower=online.locator('.ovg-advanced');
     const map=online.locator('.ovg-project-map');
     const bar=online.getByRole('toolbar',{name:'Dự án GIS'});
@@ -682,7 +766,8 @@ try{
     await library.getByLabel('Cỡ biểu tượng').selectOption('medium');
     await library.getByLabel('Đóng thư viện').click();
     await onlineButton('Khôi phục bố cục QGIS').click();
-    await expect(onlineButton('Tách khung Số hóa nâng cao')).toBeVisible();
+    await expect(onlineButton('Tách khung Số hóa nâng cao')).toHaveCount(0);
+    await openDigitizer();
     await expect(bar).toBeVisible();
     console.log('Panel visibility, toolbar options, portable layouts and floating groups passed.');
   }
@@ -707,6 +792,7 @@ try{
       assert.ok(a.y+a.height<=b.y&&b.y+b.height<=c.y&&b.height>a.height);
       await onlineButton('Khôi phục bố cục QGIS').click();
       await expect(online.locator('.ovg-layer-dock')).toBeVisible();
+      if(first!=='Lớp dữ liệu')await openDigitizer();
     }
     console.log('Three different reopen orders preserve center canvas and lower tool height.');
   }
@@ -759,6 +845,7 @@ try{
   }
   await onlineButton('Đo khoảng cách').click();
   const constraints=online.locator('.ovg-advanced');
+  await expect(constraints).toBeVisible();
   await expect.poll(async()=>(await constraints.boundingBox()).height).toBeGreaterThan(135);
   await constraints.getByLabel('X',{exact:true}).fill('108,44');
   await constraints.getByLabel('Y',{exact:true}).fill('11.941');
@@ -873,16 +960,54 @@ try{
   await expect(online.getByTestId('gis-measurement')).toContainText('Chọn thêm 1 điểm');
   await onlineButton('Kết thúc').click();
   await onlineButton('Bảng thuộc tính').click();
+  await expect(constraints).toHaveCount(0);
   await onlineButton('Khôi phục bố cục QGIS').click();
   await expect(online.locator('.ovg-project-map')).toHaveCount(1);
   const survey=online.locator('.gis-layer button[title="Điểm khảo sát"]');
   const boundary=online.locator('.gis-layer button[title="Ranh giới"]');
+  {
+    const props=online.getByRole('dialog',{name:'Thuộc tính lớp · Điểm khảo sát'});
+    const cmd=name=>props.getByRole('button',{name,exact:true});
+    await survey.dblclick();
+    await expect(props.locator('nav button')).toHaveCount(7);
+    await expect(online.locator('.ovg-quick-style')).toHaveCount(0);
+    await cmd('Bộ lọc').click();
+    await props.getByLabel('Trường lọc').selectOption('name');
+    await props.getByLabel('Điều kiện lọc').selectOption('contains');
+    await props.getByLabel('Giá trị lọc').fill('Mốc A');
+    await expect(props).toContainText('1 / 2');
+    await cmd('Áp dụng').click();
+    await props.getByLabel('Giá trị lọc').fill('Mốc B');
+    await cmd('Hủy').click();
+    await expect(props).toHaveCount(0);
+    await survey.press('Alt+Enter');
+    await cmd('Bộ lọc').click();
+    await expect(props.getByLabel('Giá trị lọc')).toHaveValue('Mốc A');
+    await cmd('Xóa bộ lọc').click();
+    await cmd('OK').click();
+    await expect(props).toHaveCount(0);
+  }
   await survey.dragTo(boundary);
   await expect(online.locator('.gis-layer strong').first()).toHaveText('Ranh giới');
   await survey.press('Alt+ArrowUp');
   await expect(online.locator('.gis-layer strong').first()).toHaveText('Điểm khảo sát');
-  await onlineButton('Thông tin lớp Điểm khảo sát').click();
+  await onlineButton('Kiểu lớp Điểm khảo sát').click();
   await online.getByLabel('Trường nhãn').selectOption('name');
+  await online.locator('.ovg-label-design summary').click();
+  await online.getByLabel('Cỡ chữ',{exact:true}).press('ArrowRight');
+  await online.getByLabel('Ưu tiên',{exact:true}).press('End');
+  await online.getByLabel('Màu chữ',{exact:true}).fill('#7531ac');
+  await online.getByLabel('Nền nhãn',{exact:true}).check();
+  const caption=online.locator('.ovg-labels text').filter({hasText:'Mốc A'});
+  await expect(caption).toHaveAttribute('font-size','13');
+  await expect(caption).toHaveAttribute('fill','#7531ac');
+  await expect(online.locator('.ovg-labels rect').first()).toBeVisible();
+  await onlineButton('Hiện nhãn').click();
+  await expect(caption).toHaveCount(0);
+  await expect(online.getByLabel('Trường nhãn')).toHaveValue('name');
+  await onlineButton('Hiện nhãn').click();
+  await expect(caption).toBeVisible();
+  await online.locator('.ovg-label-design summary').click();
   await online.getByLabel('Độ đậm',{exact:true}).press('ArrowLeft');
   await online.getByLabel('Nhóm lớp',{exact:true}).fill('Địa chính / Mốc');
   await online.locator('.ovg-group-input button').click();
@@ -900,11 +1025,11 @@ try{
   await online.reload();
   await expect(group).toBeChecked();
   const upper=await online.locator('.ovg-layer-dock').boundingBox();
-  const lower=await constraints.boundingBox();
+  await expect(constraints).toHaveCount(0);
   const strip=await online.locator('.ovf-dock-tab').filter({hasText:'Trình duyệt'}).first().boundingBox();
-  assert.ok(strip.y<upper.y && upper.y+upper.height<=lower.y);
+  assert.ok(strip.y<upper.y);
   await expect(online.locator('.ovg-labels')).toContainText('Mốc A');
-  await onlineButton('Thông tin lớp Điểm khảo sát').click();
+  await onlineButton('Kiểu lớp Điểm khảo sát').click();
   await expect(online.getByLabel('Độ đậm',{exact:true})).toHaveValue('99');
   await expect(online.getByLabel('Trường nhãn')).toHaveValue('name');
   await expect(baseLayer).toHaveValue('off');
@@ -918,6 +1043,29 @@ try{
       if(text!==undefined)await dialog.getByLabel('Đường dẫn nhóm').fill(text);
       await dialog.getByRole('button',{name:'Áp dụng'}).click();
     };
+    await a.click();
+    await b.click({modifiers:['Control']});
+    await onlineButton('Kiểu lớp Điểm khảo sát').click();
+    await online.locator('.ovg-label-design summary').click();
+    await expect(online.getByLabel('Ưu tiên',{exact:true})).toHaveValue('10');
+    await onlineButton('Sao chép kiểu nhãn').click();
+    await a.click();
+    await b.click({modifiers:['Control']});
+    await onlineButton('Bật / tắt nhãn hàng loạt').click();
+    await expect(caption).toHaveCount(0);
+    await onlineButton('Bật / tắt nhãn hàng loạt').click();
+    await expect(caption).toBeVisible();
+    await onlineButton('Ký hiệu hàng loạt').click();
+    await online.getByLabel('Độ đậm nhóm',{exact:true}).press('Home');
+    await online.getByLabel('Độ đậm nhóm',{exact:true}).press('End');
+    await online.getByLabel('Bán kính nhóm',{exact:true}).press('ArrowRight');
+    await onlineButton('Dán kiểu nhãn cho 2 lớp').click();
+    await onlineButton('Ký hiệu hàng loạt').click();
+    await onlineButton('Kiểu lớp Ranh giới').click();
+    await expect(online.getByLabel('Trường nhãn')).toHaveValue('');
+    await online.locator('.ovg-label-design summary').click();
+    await expect(online.getByLabel('Màu chữ',{exact:true})).toHaveValue('#7531ac');
+    await expect(online.getByLabel('Nền nhãn',{exact:true})).toBeChecked();
     await a.click();
     await b.click({modifiers:['Control']});
     await expect(onlineButton('Gộp 2 lớp đã chọn')).toBeEnabled();
@@ -980,6 +1128,15 @@ try{
     await expect(online.locator('.gis-status')).toContainText('Đã lưu bản đồ · v2');
     await online.reload();
     await expect(heading('Đợt 1')).toContainText('2/2');
+    await expect(caption).toHaveAttribute('fill','#7531ac');
+    await onlineButton('Kiểu lớp Điểm khảo sát').click();
+    await expect(online.getByLabel('Độ đậm',{exact:true})).toHaveValue('100');
+    await expect(online.getByLabel('Bán kính',{exact:true})).toHaveValue('5.5');
+    await onlineButton('Kiểu lớp Ranh giới').click();
+    await online.locator('.ovg-label-design summary').click();
+    await expect(online.getByLabel('Màu chữ',{exact:true})).toHaveValue('#7531ac');
+    await expect(online.getByLabel('Trường nhãn')).toHaveValue('');
+    console.log('Label formatting, visibility, symbol and batch paste with separate label fields persisted.');
     await onlineButton('Xem').click();
     await item('Chú giải').click();
     const entries=online.locator('.ovg-legend>button');

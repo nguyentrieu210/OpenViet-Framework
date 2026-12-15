@@ -5,6 +5,7 @@ import {fitSides,dockTitle,sideSlot,browserHeight,restHeight} from './DockTool';
 import {SnapPanel} from './SnapPanel';
 import {ComparePanel,TemporalPanel} from './ReviewPanels';
 import {ProjectOptions} from './MapDocumentPanel';
+import {StylePanel} from './LayerProperties';
 import {DigitizingPanel} from './DigitizingPanel';
 import {panelKey} from '../registries';
 import {MapPanel, ObjectsPanel, LayersPanel, DetailsPanel, TablePanel} from './Panels';
@@ -16,8 +17,9 @@ export const tabs = [
   {id:'map',title:'Bản đồ',component:MapPanel,icon:IconLocation},
   {id:'layers',title:'Lớp dữ liệu',component:LayersPanel,icon:IconBranch,dockTitle:dockTitle('layers'),placement:{relativeTo:'map',direction:'left',size:300}},
   {id:'browser',title:'Trình duyệt',component:BrowserPanel,icon:IconFolder,dockTitle:dockTitle('browser'),placement:{relativeTo:'layers',direction:'above',size:browserHeight}},
-  {id:'digitizing',title:'Số hóa nâng cao',component:DigitizingPanel,icon:IconLocation,dockTitle:dockTitle('digitizing'),minimumHeight:restHeight,placement:{relativeTo:'layers',direction:'below',size:restHeight}},
+  {id:'digitizing',title:'Số hóa nâng cao',component:DigitizingPanel,initiallyClosed:true,icon:IconLocation,dockTitle:dockTitle('digitizing'),minimumHeight:restHeight,placement:{relativeTo:'layers',direction:'below',size:restHeight}},
   {id:'details',title:'Thuộc tính',component:DetailsPanel,icon:IconInfoCircle,placement:{relativeTo:'map',direction:'right',size:288}},
+  {id:'style',title:'Kiểu lớp',component:StylePanel,icon:IconPalette,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:300}},
   {id:'legend',title:'Chú giải',component:Legend,icon:IconPalette,initiallyClosed:true,placement:{relativeTo:'layers',direction:'below',size:180}},
   {id:'table',title:'Bảng dữ liệu',component:TablePanel,icon:IconStorage,initiallyClosed:true,placement:{relativeTo:'map',direction:'below',size:246}},
   {id:'objects',title:'Đối tượng',component:ObjectsPanel,icon:IconList,initiallyClosed:true,placement:{relativeTo:'layers',direction:'within'}},
@@ -29,13 +31,18 @@ export const tabs = [
 export const definition:BusinessWorkspace={id:'openviet_gis',title:'OpenViet GIS',panels:tabs,desktopSplit:true,canvasPanel:'map'};
 export const gisSurface=(org:string,project:string)=>'gis:desktop-3:'+org+':'+project;
 
-export function showPanel(dock:DockviewApi|null|undefined,id:Panel,compact=false){
+export function openDigitizing(dock:DockviewApi){showPanel(dock,'digitizing',false,true)}
+
+export function showPanel(dock:DockviewApi|null|undefined,id:Panel,compact=false,temporary=false){
   if(!dock)return;
   if(id!=='map'&&dock.hasMaximizedGroup())dock.exitMaximizedGroup();
   const key=(p:string)=>panelKey(definition.id,p);
   const find=(p:string)=>dock.getPanel(key(p));
   const panel=find(id);
-  if(panel){panel.api.setActive();return;}
+  if(panel){
+    if(id==='digitizing'&&!temporary)panel.api.updateParameters({digitizingMode:'manual'});
+    panel.api.setActive();return;
+  }
   const item:WorkspacePanel=tabs.find(t=>t.id===id)!;
   let placement=item.placement;
   // Only anchor new splits to attached groups. A floating layer tree or a
@@ -43,11 +50,11 @@ export function showPanel(dock:DockviewApi|null|undefined,id:Panel,compact=false
   const attached=(...ids:string[])=>ids.find(p=>find(p)?.api.location.type==='grid');
   const tree=attached('layers','browser','objects');
   const lower=attached('legend','digitizing');
-  const right=attached('details','project','snapping');
+  const right=attached('details','style','project','snapping');
   const review=attached('compare','temporal');
   if(id==='layers'||id==='browser'||id==='objects'||id==='digitizing'||id==='legend'){
     placement=sideSlot(dock,id);
-  }else if((id==='details'||id==='snapping'||id==='project')&&right)placement={relativeTo:right,direction:'within'};
+  }else if((id==='details'||id==='style'||id==='snapping'||id==='project')&&right)placement={relativeTo:right,direction:'within'};
   else if((id==='compare'||id==='temporal')&&review)placement={relativeTo:review,direction:'within'};
   else if(id==='map'){
     if(attached('table'))placement={relativeTo:'table',direction:'above'};
@@ -58,6 +65,7 @@ export function showPanel(dock:DockviewApi|null|undefined,id:Panel,compact=false
   const direction=compact||window.innerWidth<=768?'within':placement?.direction??'within';
   const created=dock.addPanel({id:key(id),component:key(id),title:item.title,
     minimumHeight:item.minimumHeight,
+    params:id==='digitizing'?{digitizingMode:temporary?'auto':'manual'}:undefined,
     position:anchor?{referencePanel:anchor,direction}:undefined,
     initialHeight:direction==='above'||direction==='below'?placement?.size:undefined,
     initialWidth:direction==='left'||direction==='right'?placement?.size:undefined});

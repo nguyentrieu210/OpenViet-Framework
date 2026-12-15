@@ -95,7 +95,7 @@ export function dockTitle(tool:Tool){
   };
 }
 
-export function useSideStack(dock:DockviewApi|null|undefined,scope:string,active:boolean,host:HTMLElement|null){
+export function useSideStack(dock:DockviewApi|null|undefined,scope:string,active:boolean,host:HTMLElement|null,openTemporary:(dock:DockviewApi)=>void){
   useLayoutEffect(()=>{
     if(!dock)return;
     let preserve=false;
@@ -131,6 +131,32 @@ export function useSideStack(dock:DockviewApi|null|undefined,scope:string,active
       localStorage.setItem(flag,'1');
     }catch{/* Optional browser storage. */}
   },[dock,scope]);
+  // Old default layouts persisted the disabled tools in their own bottom split.
+  // Migrate that split once. Explicit tabs, floating tools and named layouts survive.
+  useLayoutEffect(()=>{
+    if(!dock||window.innerWidth<=768)return;
+    const tool=dock.getPanel(key('digitizing'));
+    const flag=scope+':context-digitizing';
+    try{
+      if(!localStorage.getItem(flag)){
+        const old=tool&&!tool.params?.digitizingMode&&tool.group.panels.length===1&&column(dock).bottom===tool.group;
+        if(old&&!active&&dock.panels.length>1)tool.api.close();
+        localStorage.setItem(flag,'1');
+      }
+    }catch{/* Private storage may be unavailable. */}
+  },[dock,scope]);
+  useLayoutEffect(()=>{
+    if(!dock||window.innerWidth<=768)return;
+    const existing=dock.getPanel(key('digitizing'));
+    if(!active){
+      if(existing?.params?.digitizingMode==='auto'&&dock.panels.length>1)existing.api.close();
+      return;
+    }
+    if(existing||dock.hasMaximizedGroup()||!['layers','browser','objects','legend'].some(id=>dock.getPanel(key(id))?.api.location.type==='grid'))return;
+    const previous=dock.activePanel;
+    openTemporary(dock);
+    previous?.api.setActive();
+  },[dock,active,openTemporary]);
   useLayoutEffect(()=>{
     if(!dock||!host)return;
     const panel=dock.getPanel(key('digitizing'));

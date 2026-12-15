@@ -1,3 +1,5 @@
+import {LayerProperties} from './LayerProperties';
+import {openDigitizing} from './projectPanels';
 import {useSideStack} from './DockTool';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { IconRefresh } from '@arco-design/web-react/icon';
@@ -118,7 +120,7 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
     return () => { narrow.removeEventListener('change', sync); subscription.dispose(); };
   }, [dock, compact]);
   const m=useProjectModel(scope,expire,open,undefined,undefined,user.id);
-  useSideStack(dock,surface.key+':'+ user.id,m.sketching,m.digitizing);
+  useSideStack(dock,surface.key+':'+ user.id,m.sketching,m.digitizing,openDigitizing);
   useMapAssistant(m,!!project&&!!dock&&!signingOut);
   const commands=useMemo(()=>{
     const registry=new CommandRegistry();
@@ -177,6 +179,7 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
   }}>
     <HomeProvider enabled={false} active dock={null} chooseLayout={null}>
       <ProjectContext.Provider value={m}>
+      {m.properties&&<LayerProperties key={m.properties}/> }
         <WorkbenchFrame frame={frame} mode="business" brandName={definition.title} brandSubtitle="Bản đồ"
           authenticated sessionLabel={user.name} resetDisabled={dirty || !!placeholder || !dock}
           dock={{user:user.id, surface, components:panelComponents, onFocus}}

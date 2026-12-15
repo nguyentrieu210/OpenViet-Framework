@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {createPortal} from 'react-dom';
+import {anchorFor,placeLabel,labelStyle,type LabelStyle} from './mapLabels';
 import {Navigation} from './Navigation';
 import {constrain,constrained,edgeDirection,type Locks} from './sketchConstraints';
 import {DigitizingForm,type InputHandle} from './DigitizingPanel';
@@ -26,11 +27,12 @@ export type GisMapLayer = {
   name: string;
   color?: string;
   visible?: boolean;
-  style?: {opacity?:number; width?:number; radius?:number; label?:string};
+  style?: {opacity?:number; width?:number; radius?:number; label?:string; labels?:LabelStyle;minZoom?:number;maxZoom?:number};
   features: { id: string; properties?: Record<string, unknown>; geometry: GisGeometry | null }[];
 };
 export type MapTool = 'zoomBox' | 'rect' | 'poly' | 'identify' | 'select' | 'pan' | 'distance' | 'area';
 export interface GisMapProps {
+  preference?:string;
   snapPolicy?:SnapOptions;
   onSnapping?:(enabled:boolean)=>void;
   configureSnap?:()=>void;
@@ -187,7 +189,7 @@ function CoordinateInput({ initial, drawing, replacing, onAccept, onClose }: {
 }
 
 export function GisMap({
-  navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
+  preference,navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
   snapPolicy,onSnapping,configureSnap,review, fitSource, tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
 }: GisMapProps) {
   const canvas = useRef<SVGSVGElement>(null);
@@ -209,11 +211,31 @@ export function GisMap({
   const [lockWarning,warnLock]=useState('');
   const [focusIndex, setFocusIndex] = useState(-1);
   const [moving, setMoving] = useState(false);
+  const [space,setSpace]=useState(false);
+  const spaceStart=useRef<{pixel:XY;view:MapView}|null>(null);
+  useEffect(()=>{
+    const release=()=>{spaceStart.current=null;setSpace(false)};
+    const up=(e:globalThis.KeyboardEvent)=>{if(e.code==='Space'||e.key===' ')release()};
+    const down=(e:globalThis.KeyboardEvent)=>{
+      const node=canvas.current;
+      if(!node||disabled||e.isComposing||e.defaultPrevented||e.ctrlKey||e.altKey||e.metaKey||
+        (e.code!=='Space'&&e.key!==' ')||!node.getClientRects().length||node.closest('[inert]')||
+        document.querySelector('dialog[open]')||drag.current)return;
+      if(e.target!==node&&(!node.matches(':hover')||
+        (e.target instanceof Element&&e.target.closest('input,select,textarea,[contenteditable],button,[role=button]'))))return;
+      e.preventDefault();
+      if(!e.repeat)setSpace(true);
+    };
+    window.addEventListener('keydown',down);window.addEventListener('keyup',up);
+    window.addEventListener('blur',release);
+    return ()=>{window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',release)};
+  },[disabled]);
+  useEffect(()=>{if(disabled){setSpace(false);spaceStart.current=null}},[disabled]);
   const [localGrid,setLocalGrid]=useState(true);
   const showGrid=grid?.visible ?? localGrid;
   const setShowGrid=grid?.change ?? setLocalGrid;
   const [locating, setLocating] = useState(false);
-  const { features, skipped } = useMemo(() => {
+  const { features:loaded, skipped } = useMemo(() => {
     let skipped = 0;
     const features = (topLayerFirst ? layers.slice().reverse() : layers).flatMap((layer, i) => {
       if (layer.visible === false) return [];
@@ -233,13 +255,18 @@ export function GisMap({
     if (!topLayerFirst) features.sort((a, b) => order(a.shape) - order(b.shape));
     return { features, skipped };
   }, [layers,topLayerFirst]);
-  const chosen = features.find(f => equal(f.ref, selected));
+  const chosen = loaded.find(f => equal(f.ref, selected));
   const extent=useMemo(()=>fitSource?.flatMap(f=>readShape(f.geometry)??[]),[fitSource]);
-  const fitted = useMemo(() => fitShapes(extent??features.map(f => f.shape), size, bearing), [extent,features, size, bearing]);
-  const view = manualView ?? fitted;
+  const view = useMemo(() => manualView ?? fitShapes(extent??loaded.map(f => f.shape), size, bearing),
+    [manualView,extent,loaded,size,bearing]);
+  const zoom=Math.max(0,Math.min(22,Math.log2(2*Math.PI*6378137/512/view.resolution)));
+  const zoomLimited=useMemo(()=>loaded.some(f=>(f.style?.minZoom??0)>0||(f.style?.maxZoom??22)<22),[loaded]);
+  const features=useMemo(()=>!zoomLimited?loaded:loaded.filter(f=>
+    (zoom>=(f.style?.minZoom??0)&&zoom<=(f.style?.maxZoom??22))||(editMode&&equal(selected,f.ref))
+  ),[loaded,zoomLimited,zoom,editMode,selected]);
   useLayoutEffect(()=>{onCenter?.(unproject(view.center),view.resolution,bearing,pitch)},[onCenter,view,bearing,pitch]);
   const plane=useMemo(()=>mapPlane(size,bearing,pitch),[size,bearing,pitch]);
-  const {cover}=plane;
+  const {cover,frame:groundFrame}=plane;
   const backdrop = background?.(view, cover, bearing);
   const rotate = (value:number) => {
     setManualView(view);
@@ -349,7 +376,7 @@ export function GisMap({
 
   useLayoutEffect(() => {
     if (!fitLayerKey || !activeLayerId) return;
-    const shapes = features.filter(f => f.ref.layerId === activeLayerId).map(f => f.shape);
+    const shapes = loaded.filter(f => f.ref.layerId === activeLayerId).map(f => f.shape);
     if (shapes.length) {
       setManualView(fitShapes(shapes, latest.current.size, bearing));
       setCursor(null);
@@ -456,7 +483,8 @@ export function GisMap({
   }
   function onDown(event: PointerEvent<SVGSVGElement>) {
     if (disabled || !event.isPrimary || event.button>2 || drag.current) return;
-    const gesture = event.button===2 || (!picking&&event.ctrlKey) ? 'turn' : event.button===1 ? 'pan' :
+    spaceStart.current=null;
+    const gesture = space ? 'pan' : event.button===2 || (!picking&&event.ctrlKey) ? 'turn' : event.button===1 ? 'pan' :
       picking ? (tool==='rect'?'pick':'normal') : event.shiftKey||tool==='zoomBox' ? 'box' : 'normal';
     event.preventDefault();
     setLocating(false);
@@ -475,6 +503,12 @@ export function GisMap({
     const p = positionOf(event.currentTarget, event);
     setCursor(p);
     const current = drag.current;
+    if(space&&!current){
+      const start=spaceStart.current??={pixel:p,view};
+      const a=plane.ground(start.pixel),b=plane.ground(p);
+      setManualView(pan(start.view,b[0]-a[0],b[1]-a[1]));
+      return;
+    }
     if (!current || event.pointerId !== current.id) return;
     const dx = p[0] - current.start[0], dy = p[1] - current.start[1];
     if (!current.moved && Math.hypot(dx, dy) < 3) return;
@@ -642,26 +676,37 @@ export function GisMap({
   }, [view, size, plane, features, selected, marked, editing, kind, surface.active]);
   // Keep labels upright in screen space and suppress overlaps, with the top layer first.
   const labels=useMemo(()=>{
-    const occupied=new Set<string>();
     const result:React.ReactNode[]=[];
-    for(let i=features.length-1;i>=0&&result.length<350;i--){
-      const f=features[i];
-      if(!f.caption)continue;
-      const shape=f.shape;
-      const part=shape.lines[0] ?? shape.polygons[0]?.[0];
-      const anchor=shape.points[0] ?? part?.[Math.floor(part.length/2)];
+    const occupied:Parameters<typeof placeLabel>[0]=[];
+    const candidates=features.filter(f=>f.caption&&(!f.style?.labels?.labelSelectedOnly||
+      equal(selected,f.ref)||marked?.has(targetKey(f.ref))));
+    if(!candidates.length)return result;
+    // Stable priority sort keeps the upper layer first when priorities tie.
+    candidates.reverse().sort((a,b)=>(b.style?.labels?.labelPriority??5)-(a.style?.labels?.labelPriority??5));
+    const measure=document.createElement('canvas').getContext('2d');
+    const family=canvas.current?getComputedStyle(canvas.current).fontFamily:'sans-serif';
+    for(const f of candidates){
+      const style=f.style?.labels??labelStyle();
+      const anchor=anchorFor(f.shape,screen,size,style.labelPartial);
       if(!anchor)continue;
-      const [x,y]=screen(anchor);
-      if(x<0||x>size.width||y<0||y>size.height)continue;
-      const cell=Math.floor(x/112)+':'+Math.floor(y/24);
-      if(occupied.has(cell))continue;
-      occupied.add(cell);
-      result.push(<text key={i} x={x+(f.style?.radius??5)+5} y={y+4}>{f.caption}</text>);
+      const px=style.labelSize;
+      if(measure)measure.font='600 '+px+'px '+family;
+      const width=Math.ceil(measure?.measureText(f.caption).width??f.caption.length*px)+10;
+      const height=Math.ceil(px*1.3)+4;
+      const box=placeLabel(occupied,size,anchor,f.shape.points.length?(f.style?.radius??5):0,width,height);
+      if(!box)continue;
+      const {x,y}=box;
+      result.push(<g key={targetKey(f.ref)} data-label-layer={f.ref.layerId}>
+        {style.labelBackground&&<rect x={x+1} y={y+1} width={width-2} height={height-2} rx={3} fill="white" fillOpacity=".93" stroke="none"/>}
+        <text x={x+5} y={y+height/2} dominantBaseline="central" fontSize={px} fontFamily={family}
+          fill={style.labelColor}>{f.caption}</text>
+      </g>);
+      if(result.length===350)break;
     }
     return result;
-  },[features,view,size,plane]);
+  },[features,view,size,plane,selected,marked]);
   const draftPath = useMemo(() => pathData(vertices,screen), [vertices,view,size,plane]);
-  return <div className="ovg-map" data-tool={tool} data-drawing={drawing} data-moving={moving}>
+  return <div className="ovg-map" data-tool={tool} data-drawing={drawing} data-moving={moving} data-space={space||undefined}>
     {digitizingHost&&createPortal(<DigitizingForm key={(editMode??tool)+chosenId}
       enabled={!!kind&&drawing&&!disabled} previous={kind==='Point'?undefined:previous} prior={prior}
       configureSnap={configureSnap} controls={controls} locks={locks} lock={next=>{lock(next);warnLock('')}} warning={lockWarning} redo={redo.length&&!disabled?redoStep:undefined}
@@ -670,10 +715,10 @@ export function GisMap({
       undo={undo.length&&!disabled?undoStep:undefined}
       add={raw=>{const p=resolvePoint(raw);if(!p)return;addVertex(p);setManualView({center:project(p),resolution:Math.min(view.resolution,10)});setCursor(null);}}/>,digitizingHost)}
     <div className="ovg-ground"><svg className="ovg-backdrop" aria-hidden="true" style={pitch?{
-      width:cover.width,height:cover.height,left:(size.width-cover.width)/2,top:(size.height-cover.height)/2,
+      width:groundFrame.width,height:groundFrame.height,left:(size.width-groundFrame.width)/2,top:(size.height-groundFrame.height)/2,
       transform:'perspective('+plane.distance+'px) rotateX('+pitch+'deg)'
     }:undefined}>
-      <g transform={pitch?`rotate(${-bearing} ${cover.width/2} ${cover.height/2})`:`rotate(${-bearing} ${center[0]} ${center[1]}) translate(${(size.width-cover.width)/2} ${(size.height-cover.height)/2})`}>
+      <g transform={`rotate(${-bearing} ${groundFrame.width/2} ${groundFrame.height/2}) translate(${(groundFrame.width-cover.width)/2} ${(groundFrame.height-cover.height)/2})`}>
         {backdrop}
         {showGrid && <MapGrid view={view} size={cover} />}
       </g>
@@ -682,7 +727,7 @@ export function GisMap({
     <svg data-pitch={pitch} data-bearing={bearing} onContextMenu={e=>e.preventDefault()} className="ovg-map-canvas" ref={canvas} data-testid={review?'gis-'+review+'-canvas':'gis-map-canvas'} tabIndex={0}
       aria-label={review?'Bản đồ chỉ đọc':"Bản đồ. Mũi tên để di chuyển, cộng trừ để thu phóng, Page Up và Page Down chọn đối tượng hoặc đỉnh. Enter thêm hoặc dời đỉnh đến tâm."}
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onEnd}
-      onPointerCancel={onEnd} onLostPointerCapture={onEnd} onPointerLeave={() => setCursor(null)} onKeyDown={onKey}>
+      onPointerCancel={onEnd} onLostPointerCapture={onEnd} onPointerLeave={() => {setCursor(null);spaceStart.current=null}} onKeyDown={onKey}>
       <g>
       {base}
       {drawing&&cursor&&!moving&&preview&&origin&&kind!=='Point'&&!choosing&&isPosition(pointer)&&
@@ -790,7 +835,7 @@ export function GisMap({
       <span className="ovg-map-scale" style={{ width: area.pixels }}>{area.text}</span>
       {!imagery && backdrop && <span className="ovg-attrib">Nền tổng quan · Natural Earth</span>}
       {skipped > 0 && <span role="status">{skipped} không hiển thị</span>}
-      {review?<span>Chỉ đọc · WGS 84</span>:<MapReadout {...{view,size,pointer,bearing,pitch,rotate,snapping,setSnapping}} change={setManualView}/>}
+      {review?<span>Chỉ đọc · WGS 84</span>:<MapReadout key={preference} preference={preference} {...{view,size,pointer,bearing,pitch,rotate,snapping,setSnapping}} change={setManualView}/>}
     </div>
   </div>;
 }

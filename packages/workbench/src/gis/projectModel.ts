@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {matchesRule,rulesFor,labelField,labelStyle,type LabelStyle} from './mapLabels';
 import {snapOptions} from './snapOptions';
 import {instant} from './timeSeries';
 import type {Terrain} from './cartography';
@@ -8,7 +9,7 @@ import type { GisSelection, GisEditMode } from './GisMap';
 import { normalizeSearchText } from '../registries';
 import { describe, gis as defaultClient, useProject } from './useProject';
 
-export type Panel = 'map' | 'layers' | 'details' | 'table' | 'browser' | 'legend' | 'digitizing' | 'objects' | 'project' | 'compare' | 'temporal' | 'snapping';
+export type Panel = 'map' | 'layers' | 'details' | 'style' | 'table' | 'browser' | 'legend' | 'digitizing' | 'objects' | 'project' | 'compare' | 'temporal' | 'snapping';
 export type Write = 'save' | 'move' | 'add' | 'remove';
 type Draft = { feature:GisFeature; action: Write; operation:string; changes:Record<string,string> };
 export function label(feature:GisFeature) {
@@ -57,7 +58,8 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   const [sketching,setSketching]=useState(false);
   const [digitizing,mountDigitizing]=useState<HTMLDivElement|null>(null);
   const [mapTools,mountTools]=useState<HTMLDivElement|null>(null);
-  const [inspected,inspect]=useState('');
+  const [copiedLabel,copyLabel]=useState<LabelStyle>();
+  const [properties,showProperties]=useState('');
   const [selected, select] = useState<GisSelection|null>(null);
   const [picks,setPicks]=useState<GisSelection[]>([]);
   useEffect(()=>setPicks([]),[data.revision]);
@@ -87,12 +89,15 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       ? [f.properties[searchField]] : [f.id,...Object.values(f.properties)])
       .some(value=>normalizeSearchText(String(value ?? '')).includes(key)));
   },[filter,layer,searchField]);
-  const mapLayers = useMemo(() => layers.filter(row=>row.visible).map(row=>({
+  const mapLayers = useMemo(() => layers.filter(row=>row.visible).map(row=>{
+    const rule=rulesFor(row);
+    const items=filteredMap && !busy && layer===row ? rows : row.features;
+    return {
     id:row.meta.id, name:row.meta.name, color:row.color, visible:row.visible,
-    style:{...row.ref?.style,label:row.ref?.display?.labelHidden===true ? undefined :
-      row.meta.fields.find(f=>f.id===row.ref?.display?.labelField)?.id},
-    features:filteredMap && !busy && layer===row ? rows : row.features,
-  })),[layers,layer,rows,filteredMap,busy]);
+    style:{...row.ref?.style,minZoom:rule.minZoom,maxZoom:rule.maxZoom,label:row.ref?.display?.labelHidden===true ? undefined :
+      labelField(row),labels:labelStyle(row.ref?.display)},
+    features:rule.filterField?items.filter(f=>matchesRule(f.properties,rule)):items,
+  }}),[layers,layer,rows,filteredMap,busy]);
 
   useEffect(()=>()=>request.current?.abort(),[]);
   useEffect(()=>{
@@ -184,13 +189,13 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   useEffect(()=>{
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
-  return { ...data,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, inspected, inspect, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
-    activate(id:string) {
+    activate(id:string,reveal=true) {
       if (busy) return;
       const target=layers.find(row=>row.meta.id===id);
       if (!target) return;
-      if (!target.visible) data.show(target,true);
+      if (reveal&&!target.visible) data.show(target,true);
       setPicks([]); select(null); search(''); data.setActive(id);
     },
   };

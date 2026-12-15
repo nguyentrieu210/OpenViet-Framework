@@ -2,6 +2,8 @@
 
 Ngày rà mã 15/12/2026. **Chưa đủ căn cứ để công bố hai bản tương đương.** Phần đã có nhiều nhất là bản đồ vector, cây lớp, bảng thuộc tính và số hóa cơ bản. Các việc cần ưu tiên là giữ đúng dự án và quyền khi đi từ Framework sang GIS, bảo vệ bản nháp khi ghi đồng thời và kiểm tra đường đi từ nhập dữ liệu đến xuất lại. Phân tích raster, bố cục in, chuyển hệ tọa độ, đồng bộ ngoại tuyến và cộng tác theo đối tượng còn khoảng cách lớn.
 
+Xem [SPEC 029](../specs/029-gis-parity/spec.md) và [sổ đối chiếu từng mã](gis-command-audit.md) cho vòng rà sau e2c838c. Các bảng lịch sử bên dưới ghi nhận theo thời điểm kiểm kê.
+
 ## Cập nhật ngày 15/12/2026 cho GIS tích hợp
 
 - Đã kiểm tra trên môi trường riêng với PostgreSQL/PostGIS các thao tác mở, tạo dự án, quản lý cây lớp, đọc nguồn, đổi thứ tự, vẽ và lưu đối tượng, chọn vùng, tính trường, đối soát khi mất phản hồi và hoàn tác. Xem hướng dẫn tại [GIS Workbench](gis-workbench.md).
@@ -12,10 +14,10 @@ Ngày rà mã 15/12/2026. **Chưa đủ căn cứ để công bố hai bản tư
 
 | Khu vực | Đã có đường thao tác | Còn thiếu hoặc chưa xác minh |
 |---|---|---|
-| Cửa sổ chính | Menu, hai hàng công cụ bật tắt riêng và ba cỡ biểu tượng, thanh trạng thái và bản đồ trong một Workbench | Kéo riêng từng dải công cụ, cấu hình phím tắt, tìm lệnh GIS và tìm vị trí theo tọa độ từ cùng một ô |
-| Khung làm việc | Trình duyệt nguồn, cây lớp và số hóa cùng hiện ở ba khung độc lập. Kéo tiêu đề để ghép tab. Tách, gắn, đóng và mở lại qua Xem. Bảng dưới bản đồ, thuộc tính bên phải. F7 và F8 tạm ẩn khung, thanh công cụ. Lưu theo tên, đổi tên, cập nhật, nhập và xuất bố cục. | Khôi phục vị trí cửa sổ nổi qua nhiều màn hình, đồng bộ với máy chủ cho toàn bộ khung. API cũ tại `apps/api-rust/src/workbench_layout.rs` chỉ chấp nhận tập khung cố định. |
-| Cây lớp | Đối chiếu `QgisWorkspace.tsx` và `layer-tree.ts` tại mốc 0c49d376. Chọn nhiều lớp, gộp nhóm, đổi tên nhánh, tách nhóm, đổi thứ tự theo lô, cô lập và khôi phục hiển thị, menu chuột phải và bàn phím | Chế độ loại trừ trong nhóm, chỉnh kiểu hàng loạt, quản lý thứ tự vẽ riêng, đổi tên lớp nguồn và sao chép quy tắc nhãn |
-| Điều hướng | Phóng, thu, xoay, nghiêng, góc nhìn trước và sau, tỷ lệ, đọc tọa độ và thước tỷ lệ | Dấu trang theo dự án, đồng bộ tâm và tỷ lệ độc lập, khóa tỷ lệ, hiển thị phạm vi nhìn của cửa sổ khác |
+| Cửa sổ chính | Menu, hai hàng công cụ kéo được từng cụm và bật tắt riêng và ba cỡ biểu tượng, thanh trạng thái và bản đồ trong một Workbench | Cấu hình phím tắt, tìm lệnh GIS và tìm vị trí theo tọa độ từ cùng một ô |
+| Khung làm việc | Trình duyệt nguồn, cây lớp và số hóa là ba khung độc lập. Số hóa tự mở theo thao tác hoặc mở tay. Kéo tiêu đề để ghép tab. Tách, gắn, đóng và mở lại qua Xem. Bảng dưới bản đồ, thuộc tính bên phải. F7 và F8 tạm ẩn khung, thanh công cụ. Lưu theo tên, đổi tên, cập nhật, nhập và xuất bố cục. | Khôi phục vị trí cửa sổ nổi qua nhiều màn hình, đồng bộ với máy chủ cho toàn bộ khung. API cũ tại `apps/api-rust/src/workbench_layout.rs` chỉ chấp nhận tập khung cố định. |
+| Cây lớp | Đối chiếu `QgisWorkspace.tsx` và `layer-tree.ts` tại mốc 0c49d376. Chọn nhiều lớp, gộp nhóm, đổi tên nhánh, tách nhóm, đổi thứ tự theo lô, cô lập và khôi phục hiển thị, sao chép kiểu nhãn, chỉnh kiểu theo nhóm, menu chuột phải và bàn phím | Chế độ loại trừ trong nhóm, quản lý thứ tự vẽ riêng và đổi tên lớp nguồn |
+| Điều hướng | Phóng, thu, xoay, nghiêng, góc nhìn trước và sau, tỷ lệ, đọc tọa độ theo 24 lựa chọn với DMS riêng và thước tỷ lệ | Dấu trang theo dự án, đồng bộ tâm và tỷ lệ độc lập, khóa tỷ lệ, hiển thị phạm vi nhìn của cửa sổ khác |
 | Bản đồ bổ sung | Một khung so sánh vector, một khung thời gian, có đồng bộ một chiều | Nhiều bản đồ cùng loại, chủ đề hiển thị, liên kết hai chiều và kết xuất hoạt ảnh |
 | Dữ liệu theo thời gian | Xem ngày UTC và khoảng tùy chọn trên một lớp vector có trường thời điểm | Nhiều lớp, raster, bộ lọc trực tiếp trên bản đồ chính và xuất khung |
 | Biên tập | Vẽ và sửa hình đơn, khóa X/Y hoặc d/α, bước góc, song song và vuông góc theo cạnh chuẩn, hoàn tác và làm lại đỉnh, lịch sử, kiểm tra phiên bản | Hệ tọa độ phẳng tùy chọn, tọa độ tương đối, đường dựng, sửa hình nhiều phần và topo liên lớp |

@@ -112,3 +112,25 @@
 .ovg-layer-dock .ovg-doc {padding:2px 0}
 .gis-panel.ovg-layer-dock .ovg-doc-bar button {padding:2px 4px;border-radius:2px;min-height:23px;height:24px}
 .ovg-layer-dock .ovg-doc-bar .gis-primary {background:transparent;color:var(--wb-active);border:0}
+
+.ovg-label-source,.ovg-label-copy,.ovg-batch-strip,.ovg-batch-settings label>span{display:flex;align-items:center;gap:4px}
+.ovg-label-source select,.ovg-label-copy button,.ovg-batch-settings input[type=range]{flex:1;min-width:0}
+.ovg-layer-editor .ovg-label-flag{display:flex;align-items:center;gap:7px}
+.ovg-layer-editor .ovg-label-flag input{width:14px;height:14px}
+.ovg-label-design summary{cursor:pointer}
+.ovg-label-design summary span{float:right;background:white;border-radius:3px;padding:0 5px;font-weight:600}
+.ovg-label-options,.ovg-batch-settings{display:grid;gap:6px;margin-top:7px}
+.gis-panel .ovg-label-source button,.gis-panel .ovg-batch-strip button{
+  display:grid;place-items:center;flex:none;width:26px;height:24px;padding:0;border:0;background:none;font-size:14px}
+.gis-panel :is(.ovg-label-source,.ovg-batch-strip) button:is([aria-pressed=true],[aria-expanded=true],:hover:not(:disabled)){
+  background:var(--surface-selected);color:var(--wb-active)}
+.gis-panel .ovg-batch-strip button[aria-pressed=mixed]{box-shadow:inset 0 -2px var(--wb-active)}
+.ovg-layer-dock fieldset.ovg-batch{
+  border:0;border-bottom:1px solid var(--border-subtle);margin:0;padding:3px 5px;min-width:0;
+  background:var(--surface-raised);font-size:12px;accent-color:var(--wb-active)}
+.ovg-batch-strip b{margin-right:auto;font-weight:600}
+.ovg-batch-settings{margin-bottom:5px}
+.ovg-batch-settings label{display:grid;grid-template-columns:86px minmax(0,1fr);gap:4px;align-items:center}
+.ovg-batch-settings output{font-size:11px;min-width:36px;text-align:right;font-variant-numeric:tabular-nums}
+.ovg-label-options input[type=color],.ovg-batch-settings input[type=color]{width:36px;height:23px;min-width:0;padding:1px;cursor:pointer}
+.gis-panel :is(.ovg-label-copy,.ovg-batch-settings) button{font-size:12px;padding:3px 6px;min-height:24px}

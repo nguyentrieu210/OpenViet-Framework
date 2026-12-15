@@ -1,0 +1,150 @@
+# SPEC 029 — Đối chiếu và phục hồi GIS desktop
+
+## Đích nghiệm thu
+
+Người dùng mở GIS từ Framework, làm việc trực tuyến trên dự án PostgreSQL/PostGIS tại cùng tên miền, thao tác được bằng chuột và bàn phím như các luồng desktop tham chiếu. Giữ lựa chọn của người dùng về Google Satellite mặc định, chuyển 2D/Địa cầu ở góc dưới phải, modal thuộc tính lớp và một Workbench. Di động thuộc phần mở rộng riêng.
+
+## Nguồn và cách giải quyết khác biệt
+
+- [Mã OpenVietGis ngay trước khi gỡ](https://github.com/nguyentrieu210/OpenVietGis/tree/0c49d37605ae85cf94e8fbc891e78a1c77313043/apps/frontend/src), cây a8ab79edb3a27e5d6c5854e18a8deb1b111409da. LiveApp là điểm vào. ProjectDesk đã nghỉ chỉ là tài liệu lịch sử.
+- [Ma trận 71 tiêu chí](https://github.com/nguyentrieu210/OpenVietGis/blob/0c49d37605ae85cf94e8fbc891e78a1c77313043/tests/fixtures/legacy-qgis/feature-matrix.md) và [QGIS Desktop 3.44](https://docs.qgis.org/3.44/en/docs/user_manual/index.html). Giữ mã cũ, đánh giá lại từ đầu. Chương 27 là tài liệu tham khảo. Các chương 1–26 được phân công bên dưới.
+- [SPEC 084–103 cũ](https://github.com/nguyentrieu210/OpenVietGis/tree/0c49d37605ae85cf94e8fbc891e78a1c77313043/specs) dùng để rà hành vi. Ưu tiên yêu cầu chủ sản phẩm và SPEC 005, 006, 019, 022, 027 của Framework khi khác nền tảng. Giữ OpenViệt ID, OIDC, PKCE, MFA và phân quyền bên máy chủ. Không dựng hệ danh tính thứ hai.
+- Hành vi QGIS cần host native, Python, thiết bị hoặc nhà cung cấp ngoài được ghi riêng là thiếu, có chặn hoặc có phương án tương đương đã kiểm chứng. Không xóa khỏi danh sách chỉ vì trình duyệt thiếu API. Cấm biến gói plugin thành mã tùy ý trong phiên người dùng.
+- Mỗi lệnh, bí danh và biến thể quyền là một ca chạy riêng. Những cụm có nhiều thuật toán, định dạng, kiểu hình hoặc nhà cung cấp phải tách kết quả từng mục. Bổ sung cả chức năng phát hiện khi chạy với vai trò và plugin khác. Ma trận lịch sử không phải danh mục đầy đủ mọi phiên bản QGIS.
+
+## Quy tắc chấp nhận chung
+
+1. Mỗi ca có fixture tổng hợp, vai trò, thao tác mở, kết quả, điều kiện thất bại, số phiên bản, mã kiểm thử, ảnh trước và sau hoặc số đo, SHA đã chạy. So với bản cũ hoặc bản ghi tham chiếu và kết quả QGIS cùng đầu vào. Khi chưa có chuẩn, ghi thiếu bằng chứng. Tuyệt đối không đánh dấu đạt chỉ vì có một nút, endpoint, tài liệu hay test giả.
+2. Từng thao tác ghi thử quyền đọc, quyền ghi, bị thu hồi, xung đột, ngắt mạng và tải lại. Hủy phải giữ dữ liệu gốc. Hai tab không nhân đôi giao dịch. Đóng hoặc đổi tổ chức xóa dữ liệu cũ khỏi giao diện. Lỗi dịch vụ không tự mở bản tệp.
+3. Cấu hình cá nhân tách khỏi dữ liệu dự án. Khi bỏ một công cụ, trả focus và giữ camera, vùng chọn và bản nháp. Hai theme chính cùng một theme màu phải đọc được trên desktop.
+4. Mục tiêu kỹ thuật đề xuất cho fixture nội bộ là p95 thời gian khung hình tối đa 33 ms khi kéo sau làm nóng trên máy tham chiếu, 0 khung trắng khi đổi mức cùng nguồn đã có ảnh, không tăng vô hạn số lớp ảnh hoặc worker. Đo tối thiểu 3 lượt, mỗi lượt 10 giây. Ghi CPU, GPU, trình duyệt và chế độ tăng tốc. Tách độ trễ mạng khỏi vẽ.
+5. Fixture hình học phải giữ ID, số phần, vòng, null, đơn vị và hệ tọa độ. Công bố ngưỡng sai số trước mỗi phép so. Dung sai so phép chiếu số với PROJ cùng phép biến đổi là 0,01 m ở điểm kiểm, tách khỏi độ chính xác khảo sát. So raster theo lưới, NoData, extent, giá trị và đơn vị.
+6. Phát hiện thêm tính năng ngoài ma trận tạo một yêu cầu có mã và phép thử trước khi triển khai. Không tự thay đổi định nghĩa đạt hoặc bỏ mục khó.
+
+## US1 · Khung ứng dụng và điều hướng · P1
+
+QGIS 3.44, chương 1, 2, 3, 5, 8, 21. Phân quyền đọc và ghi ở hai dự án. Thử menu, phím và bảng lệnh khi dự án đang tải, rỗng, có dữ liệu và vừa mất quyền.
+
+- **FR-001** SHELL-01 — Dùng cùng một mã lệnh từ menu, toolbar và tìm kiếm. Đổi vai trò phải khóa cả ba đường.
+- **FR-002** SHELL-02 — Kéo từng cụm giữa hai hàng, tắt một hàng, F5 và đặt lại. Trạng thái và vị trí khớp, dùng được chỉ bằng phím.
+- **FR-003** SHELL-03 — Ctrl+K tìm tên có dấu, tiếng Anh, bí danh, lớp, đối tượng và tọa độ. Truy vấn không trả dữ liệu dự án khác.
+- **FR-004** SHELL-04 — Đổi con trỏ, tâm, phạm vi, EPSG, DMS, tỷ lệ, phóng đại %, góc và Render. Bật lại Render giữ nguyên tâm và lựa chọn. Báo tải và lỗi.
+- **FR-005** SHELL-05 — Hai tài khoản có cấu hình phím, màu và thanh riêng. Báo trùng phím, cho đặt lại từng mục.
+- **FR-006** SHELL-06 — F7, F8 và toàn màn hình chỉ ẩn phần đã chọn. Quay lại phải giữ nháp và focus.
+- **FR-007** SHELL-07 — Mở, tạo, đóng, F5 và khôi phục dự án có camera, công cụ và quyền hiện hành. Xác nhận nháp trước đổi dự án.
+- **FR-008** SHELL-08 — Thử dự án rỗng, mất mạng, hết phiên và thu hồi quyền. Retry giới hạn, bảo toàn nháp hợp lệ, từ chối dữ liệu cũ sau đổi tổ chức.
+
+## US2 · Dockview, Browser và cây lớp · P1
+
+QGIS 3.44, chương 3, 4, 7, 11. Mở ở 1440×870 và 1920×1080, kéo trái về 236 px, bật AI, thay DPI rồi đóng phải. Đo từng cạnh và focus trước, sau và sau F5.
+
+- **FR-009** DOCK-01 — Trình duyệt trên trái, Lớp dưới trái, số hóa theo ngữ cảnh, bảng dưới giữa, kiểu hoặc chi tiết bên phải. Đóng phải 10 lần chỉ đổi bề rộng bản đồ, lệch trái ≤1 px.
+- **FR-010** DOCK-02 — Ghép tab, tách nổi, kéo cạnh, đặt tên, nhập, xuất, đổi và đặt lại. F5 và thu nhỏ cửa sổ không mất bản đồ, không có khung ngoài tầm với.
+- **FR-011** DOCK-03 — Duyệt theo quyền, lọc, xem metadata, kéo lớp từ Browser vào canvas. Mất quyền trong lúc kéo phải hủy.
+- **FR-012** DOCK-04 — Trình quản lý nguồn mở kết nối, chọn lớp và CRS, xem trước, theo dõi nạp. Thử nguồn sai thông tin và nguồn chỉ đọc.
+- **FR-013** DOCK-05 — Nhóm ba cấp, trạng thái chọn một phần, kéo nhiều lớp, đổi tên nhóm cha. Đóng mở dự án giữ thứ tự và số đối tượng.
+- **FR-014** DOCK-06 — Ctrl, Shift, Shift+F10, F2 và menu chuột phải tác động đúng tập chọn, kể cả khi lọc và thu nhóm.
+- **FR-015** DOCK-07 — Chú giải theo màu, ký hiệu và tỷ lệ. Lọc cây không được ẩn hình trên bản đồ.
+- **FR-016** DOCK-08 — Lưu hai chủ đề, áp dụng độc lập từng cửa sổ, nhóm độc quyền chỉ hiện một lớp. Xóa chủ đề không xóa lớp.
+- **FR-017** DOCK-09 — Tách thứ tự vẽ khỏi cây và đồng bộ từng phần camera. Đổi thứ tự ở khung phụ không sửa bản chính.
+- **FR-018** DOCK-10 — Phân biệt gỡ lớp khỏi dự án và xóa nguồn. Hủy giữ nguyên, bên đọc bị từ chối, bên ghi phải xác nhận tác động.
+
+## US3 · Ký hiệu, nhãn và thuộc tính lớp · P1
+
+QGIS 3.44, chương 9, 10, 12. Hai lớp cùng tên, khác ID. Điểm trùng, đường gấp và đa giác có lỗ. Trường rỗng, số 0, null và tiếng Việt. So ảnh 1× và 2×.
+
+- **FR-019** STYLE-01 — Bấm đơn chọn, đúp hoặc Alt+Enter mở dialog bảy mục. Áp dụng rồi Hủy giữ lần đã áp dụng. Thuộc tính đối tượng độc lập.
+- **FR-020** STYLE-02 — Thử biểu tượng đơn, phân loại có null và chia khoảng ở điểm biên. Đếm từng lớp màu và so chú giải sau F5.
+- **FR-021** STYLE-03 — Hai quy tắc giao nhau và ký hiệu nhiều lớp theo thuộc tính. Kiểm tra thứ tự và giá trị mặc định khi trường rỗng.
+- **FR-022** STYLE-04 — Nhãn điểm, đường, vùng có lỗ. Đổi biểu thức, đệm, độ ưu tiên, xử lý va chạm và dán kiểu giữ nguyên trường đích.
+- **FR-023** STYLE-05 — Dùng chung bộ dựng biểu thức có kiểu. Xem trước một hàng null, một lỗi kiểu và một phép tính hợp lệ. Không thực thi mã tùy ý.
+- **FR-024** STYLE-06 — Nhập rồi xuất QML, SLD và mẫu dùng lại. So từng thuộc tính, liệt kê phần mất trước khi lưu.
+- **FR-025** STYLE-07 — Join một-nhiều, biểu mẫu quan hệ và trường bắt buộc phải áp dụng khi sửa từ bảng lẫn bản đồ.
+- **FR-026** STYLE-08 — Xem mô tả, nguồn, biểu đồ, tooltip và hành động. Từ chối hành động thiếu quyền hoặc đích không hợp lệ.
+- **FR-027** STYLE-09 — Bánh răng chỉ mở Kiểu lớp bên phải. Đổi màu, lọc và phạm vi zoom, xem trước, lưu và tải lại đúng lớp.
+
+## US4 · Bảng thuộc tính và truy vấn · P1
+
+QGIS 3.44, chương 8, 9, 12. Nguồn lớn hơn ba trang có ID trùng tên, giá trị null, ngày sát nửa đêm và một trường bị giới hạn. So kết quả với truy vấn tham chiếu được cấp quyền.
+
+- **FR-028** TABLE-01 — Chọn trên bản đồ rồi chuyển trang bảng và quay lại, giữ đúng ID theo lớp và phiên bản, bỏ chọn ở một nơi cập nhật nơi kia.
+- **FR-029** TABLE-02 — Tìm bản ghi chỉ có ở trang cuối. Sắp xếp, tổng số, lọc ký tự có dấu và null phải đúng toàn nguồn.
+- **FR-030** TABLE-03 — Thử thêm, trừ, giao, đảo chọn theo hình, biểu thức và vị trí, kể cả trường hợp rỗng.
+- **FR-031** TABLE-04 — Đổi bảng sang biểu mẫu theo schema. Ngày, liên kết, enum, số 0, null và chuỗi trống phải phân biệt.
+- **FR-032** TABLE-05 — Sửa ô và sửa nhiều dòng. Một dòng sai phải trả lỗi đúng hàng, không ghi nửa lô. Thử xung đột hai người.
+- **FR-033** TABLE-06 — Công thức xem trước, trường mới và trường ảo. So tập chọn với toàn lớp, kiểm tra phiên bản và hoàn tác.
+- **FR-034** TABLE-07 — Sao chép, dán và xuất tập chọn, nhớ độ rộng, cột ẩn và thứ tự theo người dùng. Không xuất trường bị cấm.
+- **FR-035** TABLE-08 — Nhận diện đối tượng chồng ở ba lớp. Đối chiếu số lượng và thống kê mẫu với toàn nguồn, ghi rõ phạm vi.
+
+## US5 · Tương tác, số hóa và lịch sử · P1
+
+QGIS 3.44, chương 7, 8, 12. Hai người sửa hai đa giác chung cạnh và một đối tượng có lỗ. Chặn một phản hồi ghi thành công rồi kết nối lại. So hình theo ID và phiên bản.
+
+- **FR-036** EDIT-01 — Kéo, lăn, zoom khung, vừa lớp, vừa tập chọn, lùi và tiến. Giữ Space khi vẽ rồi nhả phải giữ đỉnh và công cụ, bỏ qua ô nhập và IME.
+- **FR-037** EDIT-02 — Vẽ điểm, đường và vùng. Thêm, sửa, di chuyển, xóa đỉnh bằng chuột và nhập số rồi xem lại tọa độ đã lưu.
+- **FR-038** EDIT-03 — Bật sửa, tạo nháp, chuyển dự án, lưu hoặc hủy. Mất phản hồi lúc lưu phải đối soát trước khi gửi lại.
+- **FR-039** EDIT-04 — Bắt dính đỉnh, cạnh, giao điểm, trung điểm và nét đang vẽ. Thử lớp ẩn, sai số px và mét khi nghiêng bản đồ.
+- **FR-040** EDIT-05 — Phát hiện tự cắt, chồng, khe hở, đầu treo và biên chung. Xem trước sửa, cần duyệt và cho hoàn tác toàn bộ.
+- **FR-041** EDIT-06 — Chia, ghép, sửa vòng trong, đa phần và xóa tập chọn. Kiểm diện tích, ID, thuộc tính và rollback khi lỗi.
+- **FR-042** EDIT-07 — Khóa XY, tọa độ tương đối, góc, dài, song song, vuông góc và đường dựng. Kiểm đơn vị, Undo, Redo và thoát không mất công cụ.
+- **FR-043** EDIT-08 — Hai phiên sửa cùng phiên bản. Từ chối ghi đè, đối soát biên nhận và tách hoàn tác đỉnh khỏi hoàn tác dữ liệu.
+- **FR-044** EDIT-09 — So chiều dài, diện tích và phương vị với hình chuẩn QGIS cùng ellipsoid, đơn vị, CRS và chế độ phẳng hay trắc địa.
+
+## US6 · Xử lý không gian và raster · P2
+
+QGIS 3.44, chương 13, 14, 16, 22, 23, 24. Điểm đồng vị, đoạn tự cắt, vùng rỗng, DEM dốc đều và lưới NoData. Mỗi thuật toán có ca thành công, sai đầu vào và hủy. So kết quả số với chuẩn đã ghim.
+
+- **FR-045** PROC-01 — Tìm thuật toán và nhà cung cấp theo quyền, lưu yêu thích, xem gần đây và trợ giúp. Không hiện lệnh không chạy được.
+- **FR-046** PROC-02 — Kiểm kiểu nguồn, CRS, phạm vi, tên đầu ra, xem trước và chạy lại. Sai tham số phải chặn trước khi ghi.
+- **FR-047** PROC-03 — Thử mọi bí danh được gắn trên bộ điểm, đường, vùng, lỗ và hình rỗng. So số hàng, ID, kiểu, diện tích và sai số với oracle độc lập.
+- **FR-048** PROC-04 — Giao tác vụ có ID. Xem tiến độ, hủy giữa chừng, F5 rồi thử lại sau mất phản hồi. Chỉ tạo một đầu ra.
+- **FR-049** PROC-05 — Chạy lô ba nguồn, một lỗi. Xem trạng thái riêng, chạy lại đúng mục lỗi không nhân bản đầu ra đã có.
+- **FR-050** PROC-06 — Dựng sơ đồ có nhánh và tham số, từ chối vòng lặp, lưu phiên bản và chạy sau khi mở lại.
+- **FR-051** PROC-07 — Nạp raster nhiều băng, đọc metadata, chọn RGB, palette, min/max và NoData. So màu tại điểm kiểm soát.
+- **FR-052** PROC-08 — Kiểm từng phép tính raster và địa hình bằng lưới có NoData, lỗ, biên và khác độ phân giải. Đầu ra lưu nguồn, CRS và kích thước ô.
+- **FR-053** PROC-09 — Nắn ảnh và vector bằng điểm khống chế. So sai số dư từng điểm, loại điểm ngoại lệ có xác nhận, kiểm tra vị trí sau mở lại.
+- **FR-054** PROC-10 — Phát chuỗi theo UTC và múi hiển thị, đổi tốc độ và xuất khung. Thử vector, raster, mesh và đám mây điểm với khoảng trống thời gian.
+
+## US7 · Bố cục in, nhập xuất và trao đổi · P2
+
+QGIS 3.44, chương 2, 6, 11, 18, 19. Hồ sơ có dấu, tỷ lệ 1/1000, A4 dọc và A3 ngang, hai lớp khác CRS, hai trang atlas. Mở bản xuất trong trình đọc độc lập và đo kích thước vật lý.
+
+- **FR-055** OUTPUT-01 — Quản lý nhiều bố cục, trang và khung bản đồ độc lập. Khóa tỷ lệ, đổi khổ dọc ngang, lưu và tải lại.
+- **FR-056** OUTPUT-02 — Bảng thuộc tính vật phẩm theo lựa chọn. Căn lề, phân bố, đường dẫn, khóa, nhóm và hoàn tác khôi phục chính xác vị trí.
+- **FR-057** OUTPUT-03 — Thước tỷ lệ, hướng Bắc, lưới, chú giải và nhãn động cập nhật đúng khung khi xoay hoặc đổi CRS.
+- **FR-058** OUTPUT-04 — Atlas theo từng đối tượng. Kiểm thứ tự, lọc, trang rỗng, tiêu đề Unicode và tổng trang của báo cáo ghép.
+- **FR-059** OUTPUT-05 — Xuất PDF, PNG và SVG cùng tỷ lệ. So khổ, DPI, nhúng font Việt, nền trong và phần cắt với bản xem trước.
+- **FR-060** OUTPUT-06 — Tách CRS lưu, dự án và hiển thị. So 24 lựa chọn với PROJ, thử ngoài múi, không dịch hai lần khi ghi VN-2000, thử chuyển lớp.
+- **FR-061** OUTPUT-07 — Đọc và ghi GeoJSON, GeoPackage, SHP ZIP, CSV, KML, GPX, DXF và GeoTIFF trên nguồn được phép. So ID, kiểu, null, dấu, CRS, Z/M.
+- **FR-062** OUTPUT-08 — Mở liên kết từ QGIS, trao đổi QGS/QGZ, QML và phản hồi xung đột hai chiều. Báo mục không hỗ trợ, không âm thầm làm mất dữ liệu.
+
+## US8 · Liên ứng dụng và làm việc nhóm · P2
+
+QGIS 3.44, chương 3, 7, 14, 16, 17, 20, 21, 25. Hai tài khoản, hai tổ chức. Chuyển workspace khi đang soạn, ngắt kết nối rồi thu hồi quyền. Đếm sự kiện và kiểm tra không có dữ liệu chéo.
+
+- **FR-063** COLLAB-01 — Đồng bộ camera và lựa chọn 2D–3D bằng đúng CRS, thử địa hình, vật thể khuất và trả về góc cũ.
+- **FR-064** COLLAB-02 — Mở tham chiếu CAD hai chiều, đổi bản vẽ, model/layout, kiểm đơn vị và phiên bản trước ghi. Đối chiếu từng lệnh hình học.
+- **FR-065** COLLAB-03 — Chuyển GIS, CAD, 3D trong một shell, giữ dự án, tab, nháp và đúng tổ chức. Không tạo Dockview lồng cho Framework.
+- **FR-066** COLLAB-04 — AI nêu lớp, phạm vi, phiên bản, xem trước và xin xác nhận ghi. Hủy hoặc F5 không chạy lại lệnh.
+- **FR-067** COLLAB-05 — Gửi bình luận, giao và duyệt theo đối tượng. Hai phiên không mất nháp, không trùng tin, người bị gỡ quyền ngừng nhận.
+- **FR-068** COLLAB-06 — Cài, cấp quyền, nâng cấp, tắt và gỡ plugin. Registry loại bỏ lệnh và dock, dự án khác không thấy plugin riêng.
+- **FR-069** COLLAB-07 — Kiểm tab, focus sau đóng, Esc, IME, thay kéo bằng phím và độ tương phản với giao diện sáng, tối, màu.
+- **FR-070** COLLAB-08 — Đo thời gian đến ảnh đầu, p95 khi kéo và số ô tải ở 1280, 1440, 1920. Test xoay 89,4°, nghiêng 20°, hai chiều zoom chậm và mất WebGL.
+- **FR-071** COLLAB-09 — Ngắt mạng khi có nháp. Khôi phục, đối soát phiên bản và quyền trước đồng bộ. Không tự chuyển sang dự án cục bộ.
+
+## US9 · Phạm vi cũ ngoài 71 tiêu chí · P2
+
+QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. Tệp, HTTP, hộp thư và thiết bị giả trong dev. Khóa duy nhất theo tác vụ. Nguồn có quyền, bị chặn, hết hạn và ngắt giữa chừng. Kiểm đầu ra bằng trình đọc độc lập.
+
+- **FR-072** EXT-01 — Sao lưu kèm phiên bản và quyền, phục hồi vào dự án khác, tệp hỏng phải rollback, không can thiệp dữ liệu thật.
+- **FR-073** EXT-02 — Thu khảo sát và GPS, nối phiếu chi ERP bằng đúng tổ chức và dự án. Thử GPS không tín hiệu, ngoài miền và đọc lại.
+- **FR-074** EXT-03 — Flycam từ EXIF, GCP, ảnh trùng và thiếu tọa độ tới ảnh trực giao, DSM, mesh và báo cáo. So CRS và điểm kiểm độc lập.
+- **FR-075** EXT-04 — Kết nối WMS, WMTS, WFS, WCS, OGC API, XYZ, vector tile và xuất bản GIS Server. Thử phân trang, thứ tự trục, thu hồi khóa.
+- **FR-076** EXT-05 — Kiểm kiến trúc tài khoản, mở từ link cũ, lời mời, OAuth, hết hạn, MFA, đổi vai trò, phân vùng tổ chức và lỗi 401/403.
+- **FR-077** EXT-06 — Mở Cloud, sao chép dự án, cấp chia sẻ và gỡ chia sẻ. Kiểm quyền từng nguồn, checksum, phiên bản và link hết hạn.
+- **FR-078** EXT-07 — Tìm địa chỉ, dẫn đường, mạng lưới một chiều và dấu trang. Kiểm điểm không có đường, lưu cảnh và mở lại.
+- **FR-079** EXT-08 — Nạp LAS, LAZ, COPC, EPT, mesh NetCDF và 3D Tiles. Lấy theo vùng và cấp chi tiết, hủy yêu cầu thừa và đo trần bộ nhớ.
+- **FR-080** EXT-09 — Kết nối bộ cung cấp GRASS, GDAL và thuật toán tích hợp. Kiểm kê từng ID theo phiên bản, đối chiếu tham số, đầu ra và trường hợp provider vắng.
+- **FR-081** EXT-10 — Kiểm tra manifest đối tác, module house_numbering, mã QR và kênh plugin QGIS. Thử kích hoạt theo tổ chức, gỡ quyền và tắt nóng.
+- **FR-082** EXT-11 — Mở lại dự án lớn PostGIS, nạp theo vùng và mức zoom, hủy phản hồi cũ, giảm chi tiết nhưng giữ hình gốc khi biên tập.
+- **FR-083** EXT-12 — Xem trang trợ giúp, giới thiệu, tải PWA, chẩn đoán đã lọc dữ liệu riêng tư và liên kết cũ từ desktop. Không tạo trang chủ thứ hai.

@@ -1,0 +1,170 @@
+import type {MapSize,Shape,XY} from './mapGeometry';
+import type {LayerState} from './useProject';
+
+export type LabelStyle={
+  labelSize:number;labelColor:string;labelPriority:number;labelBackground:boolean;
+  labelSelectedOnly:boolean;labelPartial:boolean;
+};
+// Display is an extensible server document. Only these scalar properties may enter SVG.
+export function labelStyle(display:Record<string,unknown>={}):LabelStyle{
+  const {labelSize:size,labelColor:color,labelPriority:priority}=display;
+  return {
+    labelSize:typeof size==='number'&&Number.isInteger(size)&&size>=8&&size<=32?size:12,
+    labelPriority:typeof priority==='number'&&Number.isInteger(priority)&&priority>=0&&priority<=10?priority:5,
+    labelColor:typeof color==='string'&&/^#[\da-f]{6}$/i.test(color)?color:'#142638',
+    labelBackground:display.labelBackground===true,labelSelectedOnly:display.labelSelectedOnly===true,
+    labelPartial:display.labelPartial===true
+  };
+}
+export function labelField(row:LayerState){
+  return row.meta.fields.find(f=>f.id===row.ref?.display?.labelField)?.id;
+}
+
+export type DisplayRules={
+  filterField:string;filterOp:'equals'|'contains'|'not_equals'|'not_empty';filterValue:string;
+  minZoom:number;maxZoom:number;
+};
+export function rulesFor(row:LayerState):DisplayRules{
+  const {filterField,filterOp,filterValue,minZoom,maxZoom}=row.ref?.display??{};
+  return {
+    filterField:row.meta.fields.find(f=>f.id===filterField)?.id??'',
+    filterOp:filterOp==='contains'||filterOp==='not_equals'||filterOp==='not_empty'?filterOp:'equals',
+    filterValue:typeof filterValue==='string'?filterValue:'',
+    minZoom:typeof minZoom==='number'&&minZoom>=0&&minZoom<=21?minZoom:0,
+    maxZoom:typeof maxZoom==='number'&&maxZoom>=1&&maxZoom<=22?maxZoom:22
+  };
+}
+export function matchesRule(properties:Record<string,unknown>,rule:DisplayRules){
+  const key=rule.filterField;
+  if(!key)return true;
+  const actual=Object.hasOwn(properties,key)?properties[key]:null;
+  const value=String(actual??'').toLocaleLowerCase('vi');
+  const expected=rule.filterValue.toLocaleLowerCase('vi');
+  switch(rule.filterOp){
+    case 'contains':return value.includes(expected);
+    case 'not_equals':return value!==expected;
+    case 'not_empty':return !!value.trim();
+    default:return value===expected;
+  }
+}
+export type StylePatch={
+  rules?:Partial<DisplayRules>;
+  field?:string;group?:string;labels?:Partial<LabelStyle>;hidden?:boolean;color?:string;opacity?:number;radius?:number;width?:number;
+};
+export function patchStyle(row:LayerState,change:StylePatch):LayerState{
+  if(!row.meta.readable)return row;
+  const old=row.ref;
+  const style={opacity:1,width:2,radius:5,...old?.style,color:row.color};
+  const point=row.meta.geometryType.endsWith('Point');
+  let changed=false;
+  for(const key of ['opacity','radius','width','color'] as const){
+    const next=change[key];
+    if(next===undefined||next===style[key]||key==='width'&&point||key==='radius'&&!point)continue;
+    if(key==='color')style.color=change.color!;
+    else style[key]=change[key]!;
+    changed=true;
+  }
+  const display={...old?.display};
+  if(change.field!==undefined&&(!change.field||row.meta.fields.some(f=>f.id===change.field))&&
+      (display.labelField!==change.field||display.labelHidden!==!change.field)){
+    display.labelField=change.field;display.labelHidden=!change.field;changed=true;
+  }
+  if(change.rules)for(const [key,val] of Object.entries(change.rules)){
+    if(display[key]!==val){display[key]=val;changed=true}
+  }
+  const labels={...change.labels};
+  if(change.hidden!==undefined&&labelField(row)&&change.hidden!==(display.labelHidden===true)){
+    display.labelHidden=change.hidden;changed=true;
+  }
+  if(Object.keys(labels).length){
+    const before=labelStyle(display),after=labelStyle({...before,...labels});
+    for(const key of Object.keys(after) as (keyof LabelStyle)[]){
+      if(before[key]!==after[key]){display[key]=after[key];changed=true}
+    }
+  }
+  const regroup=change.group!==undefined&&(old?.group??'')!==change.group;
+  if(!changed&&!regroup)return row;
+  const ref={layer_id:row.meta.id,visible:row.visible,...old,style};
+  if(regroup){if(change.group)ref.group=change.group;else delete ref.group}
+  if(Object.keys(display).length)ref.display=display;
+  return {...row,ref,color:style.color};
+}
+
+// Pick an interior span of the polygon in screen space. Even-odd crossings
+// exclude holes. Sample around the centre first, then the outside bands.
+function polygonAnchor(rings:XY[][],size:MapSize,partial:boolean){
+  let lo=Infinity,hi=-Infinity;
+  for(const [,y] of rings[0]??[]){lo=Math.min(y,lo);hi=Math.max(y,hi)}
+  if(partial){lo=Math.max(lo,0);hi=Math.min(hi,size.height)}
+  if(!(hi>lo))return;
+  let best:{point:XY;score:number}|undefined;
+  for(const t of [.5,.35,.65,.2,.8,.05,.95]){
+    const y=lo+(hi-lo)*t;
+    const xs:number[]=[];
+    for(const ring of rings){
+      for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+        const [x1,y1]=ring[j],[x2,y2]=ring[i];
+        if((y1>y)!==(y2>y))xs.push(x1+(x2-x1)*(y-y1)/(y2-y1));
+      }
+    }
+    xs.sort((a,b)=>a-b);
+    for(let i=1;i<xs.length;i+=2){
+      const a=partial?Math.max(xs[i-1],0):xs[i-1],b=partial?Math.min(xs[i],size.width):xs[i];
+      const score=(b-a)*(1-Math.abs(t-.5));
+      if(score>0&&score>(best?.score??0))best={point:[(a+b)/2,y],score};
+    }
+  }
+  return best;
+}
+
+function lineAnchor(line:XY[],size:MapSize,partial:boolean){
+  let length=0;
+  const segments:{x:number;y:number;dx:number;dy:number;len:number}[]=[];
+  for(let i=1;i<line.length;i++){
+    const [x,y]=line[i-1],dx=line[i][0]-x,dy=line[i][1]-y;
+    let start=0,end=1;
+    if(partial){
+      for(const [v,d,max] of [[x,dx,size.width],[y,dy,size.height]]){
+        if(d===0){if(v<0||v>max)end=0;continue}
+        const a=-v/d,b=(max-v)/d;
+        start=Math.max(start,Math.min(a,b));end=Math.min(end,Math.max(a,b));
+      }
+    }
+    const len=Math.hypot(dx,dy)*(end-start);
+    if(len>0){
+      segments.push({x:x+dx*start,y:y+dy*start,dx:dx*(end-start),dy:dy*(end-start),len});
+      length+=len;
+    }
+  }
+  let offset=length/2;
+  for(const s of segments){
+    if(offset<=s.len)return {point:[s.x+offset*s.dx/s.len,s.y+offset*s.dy/s.len] as XY,score:length};
+    offset-=s.len;
+  }
+}
+
+export function anchorFor(shape:Shape,screen:(p:XY)=>XY,size:MapSize,partial:boolean):XY|undefined{
+  const inside=([x,y]:XY)=>x>=0&&x<=size.width&&y>=0&&y<=size.height;
+  for(const p of shape.points){const xy=screen(p);if(inside(xy))return xy}
+  let best:{point:XY;score:number}|undefined;
+  function consider(next:typeof best){
+    if(next&&inside(next.point)&&next.score>(best?.score??0))best=next;
+  }
+  for(const line of shape.lines)consider(lineAnchor(line.map(screen),size,partial));
+  for(const rings of shape.polygons)consider(polygonAnchor(rings.map(r=>r.map(screen)),size,partial));
+  return best?.point;
+}
+
+type Box={x:number;y:number;width:number;height:number};
+export function placeLabel(occupied:Box[],size:MapSize,[x,y]:XY,radius:number,width:number,height:number){
+  const candidates=radius>0?
+    [[x+radius+4,y-height/2],[x-radius-4-width,y-height/2],[x-width/2,y-radius-4-height],[x-width/2,y+radius+4]]:
+    [[x-width/2,y-height/2]];
+  for(const [left,top] of candidates){
+    if(left<0||top<0||left+width>size.width||top+height>size.height)continue;
+    if(occupied.some(b=>left+width>b.x&&left<b.x+b.width&&top+height>b.y&&top<b.y+b.height))continue;
+    const box={x:left,y:top,width,height};
+    occupied.push(box);
+    return box;
+  }
+}

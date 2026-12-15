@@ -1,3 +1,4 @@
+import {ToolRows} from './ToolRows';
 import {useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import type {DockviewApi} from 'dockview-react';
 import {LayoutLibrary} from './LayoutLibrary';
@@ -114,7 +115,7 @@ export function Desktop({dock,projects,select,sourceHref,reset,children}:Props){
   const create=()=>show('project');
   const panel=(id:Panel,glyph:Glyph,title?:string,key?:string):Action=>({
     title:title??tabs.find(t=>t.id===id)!.title,glyph,run:()=>m.open(id),key,
-    off:!!m.failure||(!projectId&&!homeLayout.panels?.some(t=>t.id===id))
+    off:!!m.failure||(!projectId&&(id==='digitizing'||!homeLayout.panels?.some(t=>t.id===id)))
   });
   const objects=panel('objects','list','Danh sách đối tượng');
   const table=panel('table','table','Bảng thuộc tính','F6');
@@ -130,7 +131,7 @@ export function Desktop({dock,projects,select,sourceHref,reset,children}:Props){
   const row=m.layer;
   const layers:Action[]=[
     {title:'Lớp mới',glyph:'layer',run:()=>show('layer'),off:blocked||m.doc.dirty||!m.doc.allowed},
-    {title:'Thông tin lớp hiện tại',glyph:'style',off:!row?.meta.readable||blocked,run:()=>{if(row){m.inspect(row.meta.id);m.open('details')}}},
+    {title:'Thông tin lớp hiện tại',glyph:'style',off:!row?.meta.readable||blocked,run:()=>{if(row)m.showProperties(row.meta.id)}},
   ];
   const edit:Action[]=[
     {title:'Vẽ đối tượng',glyph:'draw',off:blocked||!row?.visible||!row.meta.canCreate||row.pending||!!row.error||
@@ -143,11 +144,11 @@ export function Desktop({dock,projects,select,sourceHref,reset,children}:Props){
     {title:'Bỏ chọn đối tượng',glyph:'clear',off:blocked||(!m.selection.length&&!m.feature),run:()=>m.pick([],'replace')},
   ];
   const tools:Action={title:'Công cụ PostGIS',glyph:'processing',off:blocked,run:()=>show('tools')};
-  const settings:Action={title:'Khôi phục bố cục QGIS',glyph:'panel',off:!reset||locked||m.doc.dirty,run:()=>{restore();change(chromeOptions());reset?.()}};
+  const settings:Action={title:'Khôi phục bố cục QGIS',glyph:'panel',off:!reset||locked||m.doc.dirty,run:()=>{restore();change({...chromeOptions(),bands:undefined});reset?.()}};
   const help:Action={title:'Hướng dẫn GIS',glyph:'info',run:()=>show('help')};
   const close=()=>show(undefined);
   const panels=[panel('map','fit',projectId?'Bản đồ':'Trang dự án'),panel('layers','layer'),browser,
-    panel('digitizing','locate'),panel('details','list'),panel('legend','style'),objects,table,panel('compare','panel'),panel('temporal','fit'),
+    panel('digitizing','locate'),panel('details','list'),panel('legend','style'),objects,table,panel('compare','panel'),panel('temporal','fit'),panel('style','style'),
     {title:focus==='panels'?'Hiện lại các khung':'Ẩn các khung',key:'F7',glyph:'panel',run:()=>toggle('panels'),off:!dock||idle},
     {title:full?'Thoát chế độ chỉ bản đồ':'Chỉ bản đồ',key:'F8',glyph:'fit',run:()=>toggle('canvas'),off:!dock||idle}
   ] satisfies Action[];
@@ -183,25 +184,22 @@ export function Desktop({dock,projects,select,sourceHref,reset,children}:Props){
           {projects.map(p=><option key={p.id} value={p.id}>{p.name}{m.doc.dirty&&p.id===projectId?' *':''}</option>)}
         </select>}
       </div>
-      <div hidden={full||!chrome.project} className="ovg-tools-row" role="toolbar" aria-label="Dự án GIS">
-        <Strip actions={file}/>
-        <div ref={m.mountNavigation}/>
-        <div ref={m.mountTools}/>
-        {!projectId&&<fieldset disabled className="ov-local-gis-tools">
+      <ToolRows hidden={full} change={change} chrome={chrome} parts={{
+        file:<Strip actions={file}/>,
+        view:projectId?<div ref={m.mountNavigation}/>:null,
+        map:projectId?<div ref={m.mountTools}/>:<fieldset disabled className="ov-local-gis-tools">
           <MapControls desktop tool="select" setTool={()=>{}} busy hasLayer={false} visible={false}
-            fit={()=>{}} fitLayer={()=>{}} toggleTable={()=>{}}/></fieldset>}
-      </div>
-      <div hidden={full||!chrome.layers} className="ovg-tools-row" role="toolbar" aria-label="Lớp và số hóa">
-        <Strip actions={[...layers,browser]}/><Strip actions={edit}/>
-        <Strip actions={[table,objects]}/>
-        <Strip actions={[tools,settings]}/>
-        {!!projectId&&<EditHistory/>}
+            fit={()=>{}} fitLayer={()=>{}} toggleTable={()=>{}}/></fieldset>,
+        layers:<Strip actions={[...layers,browser]}/>,edit:<Strip actions={edit}/>,
+        table:<Strip actions={[table,objects]}/>,tools:<Strip actions={[tools,settings]}/>,
+        history:projectId?<EditHistory/>:null
+      }}>
         {m.busy&&<button disabled={m.saving} onClick={m.cancel}>Hủy thao tác</button>}
         {m.doc.working?<span role="status" className="gis-status">{m.doc.pending?'Đang kiểm tra bản lưu…':m.doc.dirty?'Đang đồng bộ bản đồ…':'Đang đọc bản đồ…'}</span>:
          trouble?<button className="ovg-review" onClick={options.run}>Kiểm tra bản lưu</button>:
           <span className="gis-status" aria-live="polite">{m.saving?'Đang lưu…':m.loading?'Đang tải…':m.notice || m.doc.notice || (m.busy?'Đang chỉnh sửa':'')}</span>}
         {projectId&&cartography&&!globe&&<BasemapPicker value={m.terrain} change={m.change}/>}
-      </div>
+      </ToolRows>
     </header>
     {children}
     {(mode==='project'||mode==='layer')&&createPortal(<CreateDialog mode={mode} client={m.gis}
@@ -210,7 +208,7 @@ export function Desktop({dock,projects,select,sourceHref,reset,children}:Props){
     {mode==='tools'&&createPortal(<Toolbox scope={m.scope} expire={m.expire} last={last} close={close}/>,document.body)}
     {mode==='layouts'&&dock&&library&&<LayoutLibrary storageKey={library} dock={dock}
       tools={projectId?onlineLayout.panels!:homeLayout.panels!} locked={locked||m.doc.dirty||m.loading}
-      chrome={chrome} applyChrome={change} close={close}/>}
+      chrome={chrome} applyChrome={value=>change({bands:undefined,...value})} close={close}/>}
     {mode==='help'&&<Help close={close}/>}
   </DesktopContext.Provider>;
 }

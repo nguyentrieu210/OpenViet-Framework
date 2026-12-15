@@ -1,7 +1,8 @@
 import {useId,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {IconEye,IconEyeInvisible,IconFolderAdd,IconExpand,IconStorage,IconSettings,
-  IconEdit,IconList,IconFolder,IconRefresh,IconUp,IconDown} from '@arco-design/web-react/icon';
+  IconCopy,IconPalette,IconEdit,IconList,IconFolder,IconRefresh,IconUp,IconDown} from '@arco-design/web-react/icon';
+import {labelStyle} from './mapLabels';
 import {groupPlan,type GroupEdit} from './layerTree';
 import {useGis} from './projectModel';
 
@@ -56,7 +57,8 @@ export function TreeActions({menu,close,edit,filtered,isolate,restore}:Props){
         run:()=>{m.activate(id);m.open('map');m.fitLayer(n=>n+1)}},
       {title:'Bảng thuộc tính',icon:IconStorage,run:()=>{m.activate(id);m.open('table')}},
       ...(m.desktop?[{title:'Danh sách đối tượng',icon:IconList,run:()=>{m.activate(id);m.open('objects')}}]:[]),
-      {title:'Thuộc tính và ký hiệu',icon:IconSettings,run:()=>{m.activate(id);m.inspect(id);m.open('details')}}
+      {title:'Kiểu lớp',icon:IconPalette,run:()=>{m.activate(id,false);m.open('style')}},
+      {title:'Thuộc tính lớp…',icon:IconSettings,run:()=>m.showProperties(id)}
     );
   }
   const name=path?'nhóm':ids.length>1?ids.length+' lớp':'lớp';
@@ -66,6 +68,8 @@ export function TreeActions({menu,close,edit,filtered,isolate,restore}:Props){
     if(m.layers.some(r=>r.meta.readable&&!selected.has(r.meta.id)))actions.push({title:'Chỉ hiện '+name+' này',icon:IconEye,run:()=>isolate(ids)});
   }
   if(restore)actions.push({title:'Khôi phục hiển thị',icon:IconRefresh,run:restore});
+  if(layer&&ids.length===1)actions.push({title:'Sao chép kiểu nhãn',icon:IconCopy,divider:true,run:()=>m.copyLabel(labelStyle(layer.ref?.display))});
+  if(m.copiedLabel&&!(filtered&&path))actions.push({title:'Dán kiểu nhãn',icon:IconPalette,run:()=>m.restyle(ids,{labels:m.copiedLabel})});
   if(path){
     actions.push(
       {title:'Đổi tên nhóm',icon:IconEdit,divider:true,off:!writable,run:()=>edit({kind:'rename',from:path,ids})},

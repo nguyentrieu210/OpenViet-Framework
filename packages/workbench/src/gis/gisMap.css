@@ -229,3 +229,25 @@
 
 .ovg-guide-edge,.ovg-locked-point{pointer-events:none;stroke:#f8b813;stroke-width:4;fill:none;filter:drop-shadow(0 0 1px #183140)}
 .ovg-locked-point{fill:#fff;stroke-width:2}
+
+.ovg-map[data-space=true] :is(.ovg-map-canvas,.ovg-map-feature,.ovg-map-draft circle){cursor:grab}
+
+.ovg-map-status .ovg-unit{font:inherit;color:inherit;border:0;background:transparent;white-space:nowrap;cursor:pointer;padding:2px 4px}
+.ovg-map-status .ovg-unit:hover,.ovg-map-status .ovg-unit[aria-pressed=true]{background:var(--surface-selected);color:var(--wb-active)}
+.ovg-map .ovg-map-status input.ovg-map-position{width:190px;text-align:center;padding-inline:3px;font-variant-numeric:tabular-nums}
+.ovg-crs{margin:auto;width:min(540px,90vw);height:min(560px,88vh);background:var(--surface-card);color:var(--text-primary);border:1px solid var(--border-control);padding:16px;border-radius:10px;box-shadow:0 16px 55px #07173244;font:13px/1.45 var(--ov-font,sans-serif)}
+.ovg-crs[open]{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto auto;gap:10px}
+.ovg-crs::backdrop{background:#07173250}
+.ovg-crs :is(header,footer){display:flex;align-items:center;gap:8px}
+.ovg-crs header{font-size:16px;justify-content:space-between}
+.ovg-crs footer{justify-content:flex-end}
+.ovg-crs :is(input,button){color:inherit;font:inherit;background:transparent;padding:6px 9px;border:1px solid var(--border-control);border-radius:5px}
+.ovg-crs button{cursor:pointer}
+.ovg-crs>div{overflow:auto;border-block:1px solid var(--border-control)}
+.ovg-crs>div button{width:100%;display:grid;grid-template-columns:1fr auto;text-align:left;border:none}
+.ovg-crs small{grid-column:1/-1}
+.ovg-crs :is(h4,p){margin:5px 0}
+.ovg-crs h4{color:var(--text-secondary);font-size:12px}
+.ovg-crs button:is(:hover,[aria-pressed=true]){background:var(--surface-selected);color:var(--wb-active)}
+.ovg-crs footer button:last-child{color:var(--surface-card);background:var(--wb-active)}
+.ovg-crs button:disabled{opacity:.5;cursor:default}

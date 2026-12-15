@@ -1,6 +1,7 @@
-import {groupPlan,belongs,cleanPath,invalidPath,pickLayers,treeRows,type GroupEdit} from './layerTree';
+import {BatchStyle} from './LabelEditor';
+import {groupPlan,belongs,invalidPath,pickLayers,treeRows,type GroupEdit} from './layerTree';
 import {TreeActions,GroupDialog,type TreeMenu} from './LayerActions';
-import {useEffect,useId,useMemo,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {IconDown,IconFolder,IconSearch,IconSettings} from '@arco-design/web-react/icon';
 import {normalizeSearchText} from '../registries';
 import {useGis} from './projectModel';
@@ -10,7 +11,6 @@ import {MapDocumentPanel} from './MapDocumentPanel';
 import './projectLayers.css';
 
 const kinds:Record<string,string>={Point:'Điểm',LineString:'Đường',Polygon:'Vùng'};
-const types:Record<string,string>={text:'Văn bản',boolean:'Có/không',integer:'Số nguyên',float:'Số thực',date:'Ngày',datetime:'Ngày giờ'};
 const inGroup=(row:LayerState,path:string)=>row.ref?.group===path||row.ref?.group?.startsWith(path+'/');
 export function LayerTree(){
   const [state,setState]=useState('all');
@@ -60,7 +60,7 @@ export function LayerTree(){
   function select(id:string,e:{ctrlKey:boolean;metaKey:boolean;shiftKey:boolean}){
     const multi=e.ctrlKey||e.metaKey;
     if(!multi&&!e.shiftKey){
-      clear();anchor.current=id;m.activate(id);return;
+      clear();anchor.current=id;m.activate(id,false);return;
     }
     const next=pickLayers(ids,new Set(batch),anchor.current||active||'',id,e.shiftKey,multi);
     if(!e.shiftKey)anchor.current=id;
@@ -88,6 +88,7 @@ export function LayerTree(){
     if(other)m.orderLayers(set,other.meta.id,dir>0);
   }
   function key(e:React.KeyboardEvent<HTMLButtonElement>,row?:string,path?:string){
+    if(row&&e.key==='Enter'&&e.altKey){e.preventDefault();m.showProperties(row);return}
     if(e.key==='ContextMenu'||e.key==='F10'&&e.shiftKey){context(e,row,path);return}
     if(e.key==='Escape'){clear();return}
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){
@@ -140,6 +141,7 @@ export function LayerTree(){
       restore={solo?()=>{m.choose(null);m.visibility(solo);remember(undefined)}:undefined}/>}
     {dialog&&!locked&&<GroupDialog action={dialog} groups={[...groups.keys()]} close={()=>edit(undefined)} apply={changeGroup}/>}
     {m.scope.projectId?<LayerTools selected={batch.length} group={()=>edit({kind:'assign',ids:batch})} filter={searching} toggleFilter={()=>{setSearching(!searching);search('');setState('all')}} locked={locked} groups={filtered?[]:[...groups.keys()]} toggle={toggle}/>:<p>Mở dự án để quản lý lớp.</p>}
+    {batch.length>1&&<BatchStyle ids={batch} locked={locked}/>}
     {m.layers.length>0&&(!m.desktop||searching)&&<div className="gis-search"><IconSearch/><input type="search" aria-label="Tìm lớp" placeholder="Tìm lớp hoặc nhóm…" value={filter}
       onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Escape'){search('');setState('all');setSearching(false)}}}/>
       <select aria-label="Lọc lớp" value={state} onChange={e=>setState(e.target.value)}>
@@ -204,10 +206,10 @@ export function LayerTree(){
           {m.desktop&&<button className="ovg-count" aria-label={'Xem đối tượng lớp '+row.meta.name} title="Danh sách đối tượng"
             disabled={locked||!row.meta.readable} onClick={()=>{clear();m.activate(row.meta.id);m.open('objects')}}>
             {row.meta.featureCount??row.features.length}</button>}
-          <button disabled={locked||!row.meta.readable} onDoubleClick={e=>{if(!e.shiftKey&&!e.ctrlKey&&!e.metaKey){m.inspect(row.meta.id);m.open('details')}}}
+          <button disabled={locked||!row.meta.readable} onDoubleClick={e=>{if(!e.shiftKey&&!e.ctrlKey&&!e.metaKey){m.showProperties(row.meta.id)}}}
             data-tree-layer={row.meta.id} aria-pressed={batch.includes(row.meta.id)}
             onClick={e=>select(row.meta.id,e)} title={row.meta.name}
-            draggable={!locked&&!filtered} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Shift+F10 Control+A"
+            draggable={!locked&&!filtered} aria-keyshortcuts="Alt+Enter Alt+ArrowUp Alt+ArrowDown Shift+F10 Control+A"
             aria-description="Ctrl hoặc Shift để chọn nhiều lớp. Kéo hoặc dùng Alt và mũi tên để đổi thứ tự."
             onDragStart={e=>dragStart(e,targets(row.meta.id))} onDragEnd={endDrag}
             onKeyDown={e=>key(e,row.meta.id)}>
@@ -215,8 +217,8 @@ export function LayerTree(){
             <small>{!row.meta.readable?'Không thể đọc':[kinds[row.meta.geometryType]||row.meta.geometryType,
               row.meta.featureCount,row.meta.editable?'':'Chỉ đọc'].filter(v=>v!==null&&v!=='').join(' · ')}</small>
           </button>
-          <button className="ovg-layer-settings" aria-label={'Thông tin lớp '+row.meta.name} title="Thông tin và ký hiệu lớp"
-            disabled={locked||!row.meta.readable} onClick={()=>{clear();m.activate(row.meta.id);m.inspect(row.meta.id);m.open('details')}}>
+          <button className="ovg-layer-settings" aria-label={'Kiểu lớp '+row.meta.name} title="Chỉnh nhanh kiểu lớp"
+            disabled={locked||!row.meta.readable} onClick={()=>{clear();m.activate(row.meta.id,false);m.open('style')}}>
             <IconSettings/>
           </button>
         </div>}
@@ -225,55 +227,4 @@ export function LayerTree(){
     })}
     {!m.desktop&&<MapDocumentPanel/>}
   </>;
-}
-
-export function LayerSettings({row}:{row:LayerState}){
-  const m=useGis();
-  const {meta,ref}=row;
-  const [group,setGroup]=useState(ref?.group??'');
-  useEffect(()=>setGroup(ref?.group??''),[ref?.group,m.doc.base]);
-  const list=useId();
-  const clean=cleanPath(group);
-  const invalid=!!clean&&invalidPath(clean);
-  const label=meta.fields.find(f=>f.id===ref?.display?.labelField)?.id??'';
-  const groups=[...new Set(m.layers.flatMap(r=>r.ref?.group?[r.ref.group]:[]))];
-  const style=ref?.style??{opacity:1,width:2,radius:5};
-  const controls=([['opacity','Độ đậm',0,100],['width','Nét vẽ',1,12],['radius','Bán kính',2,20]] as const)
-    .filter(([key])=>key==='opacity'||(key==='radius')===meta.geometryType.endsWith('Point'));
-  return <div className="ovg-layer-editor">
-    <button type="button" className="ovg-properties" aria-expanded={m.inspected===meta.id}
-      onClick={()=>m.inspect(m.inspected===meta.id?'':meta.id)}><IconDown/>Thông tin và ký hiệu lớp</button>
-    {m.inspected===meta.id&&<>
-      <fieldset disabled={m.loading||m.busy||m.doc.working||!!m.doc.pending}>
-        <label>Nhóm<span className="ovg-group-input"><input type="text" value={group} list={list} aria-label="Nhóm lớp"
-          placeholder="Nhóm / nhóm con" onChange={e=>setGroup(e.target.value)}
-          onKeyDown={e=>{if(e.key==='Enter'&&!invalid)m.configure(row,{group:clean});}}/>
-          <datalist id={list}>{groups.map(s=><option key={s} value={s}/>)}</datalist>
-          <button type="button" disabled={invalid||clean===(ref?.group??'')} onClick={()=>m.configure(row,{group:clean})}>Áp dụng</button></span></label>
-        {invalid&&<small role="alert">Tối đa 4 cấp và 200 ký tự. Không để trống tên nhóm.</small>}
-        <label>Nhãn<select aria-label="Trường nhãn" value={ref?.display?.labelHidden===true?'':label}
-          onChange={e=>m.configure(row,{label:e.target.value})}>
-          <option value="">Tắt nhãn</option>
-          {meta.fields.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
-        </select></label>
-        {controls.map(([key,name,min,max])=>{
-          const value=key==='opacity'?Math.round(style[key]*100):style[key];
-          return <label key={key}>{name}<span className="ovg-style-slider">
-            <input type="range" aria-label={name} min={min} max={max} value={value} step={key==='opacity'?1:0.5}
-              onChange={e=>m.configure(row,{style:{[key]:Number(e.target.value)/(key==='opacity'?100:1)}})}/>
-            <output>{value}{key==='opacity'?'%':' px'}</output>
-          </span></label>;
-        })}
-        <small>{m.doc.allowed?'Lưu bản đồ để chia sẻ kiểu hiển thị.':'Chỉ xem trước trong phiên này.'}</small>
-      </fieldset>
-      <details><summary>Cấu trúc thuộc tính ({meta.fields.length})</summary>
-        <dl>{meta.fields.map(f=><div key={f.id}><dt>{f.name}</dt><dd>{types[f.type]??f.type}{f.nullable?'':' · Bắt buộc'}</dd></div>)}</dl>
-      </details>
-      <details><summary>Nguồn dữ liệu</summary>
-        <dl>{[['Hệ tọa độ','EPSG:'+meta.nativeCrs],['Đã tải',row.features.length+' / '+(meta.featureCount??'—')],
-          ['Mã lớp',meta.id],['Mã nguồn',meta.sourceId],['Phiên bản',meta.contentRevision],['Cấu trúc',meta.schemaRevision]].map(([k,v])=>
-          <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-      </details>
-    </>}
-  </div>;
 }

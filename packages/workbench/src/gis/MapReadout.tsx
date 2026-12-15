@@ -1,4 +1,6 @@
-import {useState} from 'react';
+import {catalog,conversion,outside,type Crs} from './displayCrs';
+import {CrsPicker} from './CrsPicker';
+import {useState,useEffect} from 'react';
 import {fromScreen, isPosition, project, mapPlane, unproject, type MapView, type MapSize, type XY} from './mapGeometry';
 
 function Numeric({name,value,apply,unit}:{name:string;value:number;apply:(n:number)=>void;unit?:string}){
@@ -29,18 +31,48 @@ function dms(value:number){
   const seconds=Math.round(Math.abs(value)*3600);
   return Math.floor(seconds/3600)+'°'+Math.floor(seconds%3600/60)+'′'+seconds%60+'″';
 }
-export function MapReadout({view,size,pointer,bearing,pitch=0,rotate,snapping,setSnapping,change}:{
-  view:MapView;size:MapSize;pointer:XY;bearing:number;pitch?:number;rotate:(v:number)=>void;
+export function MapReadout({preference,view,size,pointer,bearing,pitch=0,rotate,snapping,setSnapping,change}:{
+  preference?:string;view:MapView;size:MapSize;pointer:XY;bearing:number;pitch?:number;rotate:(v:number)=>void;
   snapping:boolean;setSnapping:(v:boolean)=>void;change:(v:MapView)=>void;
 }){
-  const [format,setFormat]=useState('degrees');
+  const [picking,setPicking]=useState(false);
+  const [recent,save]=useState<number[]>(()=>{
+    if(!preference)return [];
+    try{
+      const ids=JSON.parse(localStorage.getItem(preference)??'[]');
+      return Array.isArray(ids)?ids.filter(id=>catalog.some(c=>c.code===id)).slice(0,5):[];
+    }catch{return []}
+  });
+  const crs=catalog.find(c=>c.code===recent[0])??catalog[0];
+  const [sexagesimal,toggle]=useState(false);
+  const [convert,setConvert]=useState<{code:number;run?:Awaited<ReturnType<typeof conversion>>}>();
+  const [entry,setEntry]=useState<string>();
+  const decimal=crs.code===4326&&!sexagesimal;
+  function select(c:Crs){
+    const next=[c.code,...recent.filter(id=>id!==c.code)].slice(0,5);
+    save(next);setPicking(false);
+    if(preference)try{localStorage.setItem(preference,JSON.stringify(next))}catch{/* unavailable */}
+  }
+  useEffect(()=>{
+    if(crs.code===4326)return;
+    let active=true;
+    conversion(crs).then(run=>{if(active)setConvert({code:crs.code,run})},
+      ()=>{if(active)setConvert({code:crs.code})});
+    return ()=>{active=false};
+  },[crs]);
+
   const [mode,setMode]=useState('cursor');
   const center=unproject(view.center);
   const scale=Math.cos(center[1]*Math.PI/180)*view.resolution*96/.0254;
   const show=(p:XY)=>{
     if(!isPosition(p))return '—';
-    if(format==='mercator')return project(p).map(n=>n.toFixed(1)).join(', ');
-    if(format==='dms')return dms(p[0])+(p[0]<0?'W':'E')+' '+dms(p[1])+(p[1]<0?'S':'N');
+    if(crs.code!==4326){
+      if(outside(crs,p))return 'Ngoài múi chiếu đã chọn';
+      if(convert?.code!==crs.code)return 'Đang đổi hệ…';
+      if(!convert.run)return 'Chưa tải được phép chiếu';
+      return convert.run(p).map(n=>n.toFixed(2)).join(', ')+' m';
+    }
+    if(sexagesimal)return dms(p[0])+(p[0]<0?'W':'E')+' '+dms(p[1])+(p[1]<0?'S':'N');
     return p.map(n=>n.toFixed(6)).join(', ');
   };
   function extent(){
@@ -60,10 +92,22 @@ export function MapReadout({view,size,pointer,bearing,pitch=0,rotate,snapping,se
     <select aria-label="Hiển thị tọa độ" value={mode} onChange={e=>setMode(e.target.value)}>
       <option value="cursor">Con trỏ</option><option value="center">Tâm</option><option value="extent">Phạm vi</option>
     </select>
-    <span className="ovg-map-position" title={text}>{text}</span>
-    <select aria-label="Hệ tọa độ hiển thị" value={format} onChange={e=>setFormat(e.target.value)}>
-      <option value="degrees">WGS 84</option><option value="dms">Độ phút giây</option><option value="mercator">EPSG:3857</option>
-    </select>
+    <input className="ovg-map-position" aria-label="Giá trị tọa độ" title={text}
+      readOnly={!decimal||mode==='extent'} value={entry??text} onChange={e=>setEntry(e.target.value)}
+      onFocus={e=>{setEntry(text);e.currentTarget.select()}} onBlur={()=>setEntry(undefined)}
+      onKeyDown={e=>{
+        if(e.key==='Escape')e.currentTarget.blur();
+        if(e.key!=='Enter'||e.currentTarget.readOnly)return;
+        const raw=e.currentTarget.value.trim().split(/[,\s]+/);
+        const p=raw.map(Number) as XY;
+        if(raw.length===2&&raw.every(Boolean)&&isPosition(p))change({...view,center:project(p)});
+        e.currentTarget.blur();
+      }}/>
+    {crs.code===4326&&<button type="button" aria-label="Độ phút giây" title="Đổi độ thập phân và độ phút giây"
+      className="ovg-unit" aria-pressed={sexagesimal} onClick={()=>toggle(!sexagesimal)}>{sexagesimal?'DMS':'0.0°'}</button>}
+    <button type="button" aria-label="Hệ tọa độ hiển thị" title={crs.name} className="ovg-unit"
+      onClick={()=>setPicking(true)}>EPSG:{crs.code}</button>
+    {picking&&<CrsPicker current={crs} recent={recent} choose={select} close={()=>setPicking(false)}/>}
     <span title="Tỷ lệ gần đúng tại tâm · 96 dpi">1 ∶</span>
     <Numeric name="Mẫu số tỷ lệ" value={Math.max(1,Math.round(scale))} apply={n=>{
       if(n>0)change({...view,resolution:Math.min(500000,Math.max(.005,view.resolution*n/scale))});

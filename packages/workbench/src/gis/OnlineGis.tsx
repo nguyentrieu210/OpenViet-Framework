@@ -1,3 +1,5 @@
+import {LayerProperties} from './LayerProperties';
+import {openDigitizing} from './projectPanels';
 import {useSideStack} from './DockTool';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import type {DockviewApi} from 'dockview-react';
@@ -107,7 +109,7 @@ function Workspace({active,dark,bind,catalog,client,user,expire,select}:Props&{
   const focus=useCallback((_:string,d:DockviewApi)=>attach(d),[]);
   const open=useCallback((id:Panel)=>showPanel(dock,id),[dock]);
   const m=useProjectModel(scope,expire,open,client,user);
-  useSideStack(dock,surface.key+':'+ user,m.sketching,m.digitizing);
+  useSideStack(dock,surface.key+':'+ user,m.sketching,m.digitizing,openDigitizing);
   const [run]=useState(mapTools);
   useEffect(()=>{
     if(active&&project&&dock)return bind(()=>{},async(tool,signal)=>{
@@ -118,6 +120,7 @@ function Workspace({active,dark,bind,catalog,client,user,expire,select}:Props&{
   const sourceVersion=document.querySelector<HTMLMetaElement>('meta[name="openviet-gis-source"]')?.content;
   const sourceHref='/gis/source.tar.gz?v='+encodeURIComponent(sourceVersion||new URL(import.meta.url).pathname.split('/').pop()||'dev');
   return <ProjectContext.Provider value={m}>
+      {m.properties&&<LayerProperties key={m.properties}/> }
     <Desktop dock={dock} projects={projects} select={select} sourceHref={sourceHref}
       reset={dock?()=>{dock.clear();initializeSurface(dock,surface);}:undefined}>
       {m.failure?<div className="gis-empty" role="alert">{m.failure} <button onClick={m.refresh}>Thử lại</button></div>:

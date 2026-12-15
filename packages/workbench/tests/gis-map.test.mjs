@@ -81,6 +81,10 @@ test('Pitch and rotation preserve picking, cursor zoom and ground extent',()=>{
       for(const x of [0,120,size.width])for(const y of [0,200,size.height]){
         const ground=plane.ground([x,y]);
         near(plane.screen(ground),[x,y]);
+        const dx=ground[0]-size.width/2,dy=ground[1]-size.height/2;
+        const a=bearing*Math.PI/180;
+        assert.ok(Math.abs(dx*Math.cos(a)+dy*Math.sin(a))<=plane.frame.width/2+1e-7);
+        assert.ok(Math.abs(dy*Math.cos(a)-dx*Math.sin(a))<=plane.frame.height/2+1e-7);
         assert.ok(Math.abs(ground[0]-size.width/2)<=plane.cover.width/2+1e-7);
         assert.ok(Math.abs(ground[1]-size.height/2)<=plane.cover.height/2+1e-7);
         const coordinate=fromScreen(ground,view,size);

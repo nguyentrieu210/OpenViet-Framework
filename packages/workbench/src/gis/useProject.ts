@@ -1,3 +1,4 @@
+import {patchStyle,type StylePatch} from './mapLabels';
 import {moveLayers} from './layerTree';
 import { useEffect, useRef, useState } from 'react';
 import {applyReferences,useMapDocument} from './useMapDocument';
@@ -138,19 +139,19 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
   }
   return {
     layer, layers, setActive, show, loading, failure, refresh, revision, doc,
-    configure:(row:LayerState,changes:{style?:Partial<Pick<ProjectReference['style'],'opacity'|'width'|'radius'>>;label?:string;group?:string})=>{
-      if(!row.meta.readable||doc.pending||doc.working)return;
-      const ref={...include(row)};
-      if(changes.style)ref.style={...ref.style,...changes.style};
-      if(changes.label!==undefined){
-        if(changes.label&&!row.meta.fields.some(f=>f.id===changes.label))return;
-        ref.display={...ref.display,labelField:changes.label,labelHidden:!changes.label};
-      }
-      if(changes.group!==undefined){
-        if(changes.group)ref.group=changes.group;
-        else delete ref.group;
-      }
-      doc.changed();patch(row.meta.id,{ref});
+    applyLayer:(next:LayerState)=>{
+      if(doc.pending||doc.working)return;
+      const row=layers.find(r=>r.meta.id===next.meta.id);
+      if(!row?.meta.readable||row===next)return;
+      doc.changed();patch(row.meta.id,{ref:next.ref,color:next.color});
+    },
+    restyle:(ids:string[],change:StylePatch)=>{
+      if(doc.pending||doc.working||!ids.length)return;
+      const selected=new Set(ids);
+      const update=(r:LayerState)=>selected.has(r.meta.id)?patchStyle(r,change):r;
+      if(!layers.some(r=>update(r)!==r))return;
+      doc.changed();
+      setLayers(current=>current.map(update));
     },
     regroup:(paths:Map<string,string>)=>{
       if(!doc.allowed||doc.pending||doc.working||!paths.size)return;

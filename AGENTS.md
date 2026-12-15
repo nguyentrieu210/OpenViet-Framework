@@ -9,3 +9,9 @@
 - Frappe/ERPNext/HRMS are reference systems for behavior. Do not copy or mechanically translate upstream code without checking license obligations and recording provenance.
 - No secrets, customer data or copied production databases in this public repository. Keep existing OpenVietGIS, Lotus and Finance AI independent.
 - Verify the full assigned scope before reporting completion; distinguish implemented behavior, passing tests and unimplemented work.
+
+## Spec scope for agents
+
+- Follow docs/spec-gate.md in this checkout. Read the assigned spec, plan and task before writing. Without an assignment stay read-only. Limit edits to the task's listed files. Report a missing prerequisite or a new gap as a separate task.
+- Use node scripts/spec-gate.mjs status to check scope. Hand the same restrictions to any authorized subagent in its own checkout. A task does not authorize deployment, touching production data or changing another agent's scope.
+- Stage only the assigned files. Run the plan's Verification command through the gate, then recheck the staged tree before committing through Git or an API. Record real checks and unresolved gaps. A catalog entry is not a passing acceptance test.

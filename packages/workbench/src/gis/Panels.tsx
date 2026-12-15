@@ -5,7 +5,7 @@ import {SpatialTools} from '../SpatialTools';
 import {BasemapPicker} from './cartography';
 import { Suspense,useContext,useState,useMemo,useEffect } from 'react';
 import { IconDelete, IconEdit, IconLocation, IconPlus, IconSearch } from '@arco-design/web-react/icon';
-import {LayerSettings,LayerTree} from './ProjectLayers';
+import {LayerTree} from './ProjectLayers';
 import {EditHistory} from './EditHistory';
 import {MapControls} from './MapControls';
 import {FieldCalculator} from './FieldCalculator';
@@ -85,7 +85,7 @@ export function MapPanel() {
       <Globe active={!!workspaceActive} layers={m.mapLayers} grid={grid} selected={m.selected}
         choose={target=>pick(target?[target]:[],'replace')} center={m.doc.live.current?.center??[107,16]} focusKey={m.zoom}/>
     </Suspense>}
-    <GisMap snapPolicy={m.snapping} onSnapping={value=>m.setSnapping(prev=>({...prev,enabled:value}))}
+    <GisMap preference={m.reviewKey?m.reviewKey+":crs":undefined} snapPolicy={m.snapping} onSnapping={value=>m.setSnapping(prev=>({...prev,enabled:value}))}
       configureSnap={()=>m.open('snapping')} frame={m.savedGeometry} navigation={globe?null:m.navigation} digitizingHost={m.digitizing} grid={{visible:grid,change:showGrid}} imagery={imagery}
       background={!workspaceActive||!Background||m.loading||terrain==='off'||globe?undefined:(view,size,bearing)=>
         <Suspense fallback={null}><Background view={view} size={size} bearing={bearing} source={terrain}
@@ -216,7 +216,6 @@ export function DetailsPanel() {
   return <section className="gis-panel gis-inspect">
     <div className="gis-section"><strong>{meta.name}</strong></div>
     <p>{kinds[meta.geometryType] || meta.geometryType} · EPSG:{meta.nativeCrs} · {meta.editable ? 'Có quyền sửa' : 'Chỉ đọc'}</p>
-    {!m.busy && <LayerSettings key={meta.id} row={row}/>}
     {!draft && !m.drawing && meta.canCreate && drawable && <button disabled={row.pending || !!row.error}
       onClick={()=>{m.draw(meta.geometryType as GisEditMode); m.open('map');}}><IconPlus/> Thêm đối tượng</button>}
     {m.drawing && <button onClick={m.cancel}>Hủy vẽ</button>}
