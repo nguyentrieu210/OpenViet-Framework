@@ -329,7 +329,7 @@ export function WorkbenchNavigation({
             placeholder="Tìm phân hệ..." autoComplete="off" spellCheck={false}
             value={sidebarQuery} onChange={(e) => onSidebarQuery(e.target.value)} onKeyDown={event => { if (event.key === 'Escape' && sidebarQuery) { event.stopPropagation(); onSidebarQuery(''); } }} />
         </search>}
-        <div className="wb-nav-scroll">
+        <div className="wb-nav-scroll" data-workspaces={workspaces.length>0 && mode==='business' || undefined}>
           <div className="nav-section">
             <div className="caption">{mode === 'studio' ? 'Công cụ nền tảng' : 'Không gian'}</div>
             {inApp && (!currentApp || mobileNavOpen) && navButton('framework', 'nav:framework', 'Trang chủ', IconHome)}
@@ -357,13 +357,14 @@ export function WorkbenchNavigation({
                   {className:'wb-nav-icon'})}<span className="nav-btn-label">{item.title}</span>
               </button>)}
           </div>}
+          {workspaces.length > 0 && mode === 'business' && <div className="caption">Phân hệ</div>}
           {workspaces.length > 0 && mode === 'business' && <div className="nav-section ovf-business-list">
-            <div className="caption">Phân hệ</div>
-            {workspaces.filter(item => !sidebarQuery || (item.title + ' ' + item.keywords?.join(' ')).toLowerCase().includes(sidebarQuery.trim().toLowerCase())).map(item => <button key={item.id} type="button" className={'nav-btn' + (item === currentWorkspace ? ' is-active' : '')}
+            {workspaces.filter(item => !sidebarQuery || (item.title + ' ' + item.keywords?.join(' ')).toLowerCase().includes(sidebarQuery.trim().toLowerCase())).map(item => <button key={item.id} title={item.title} type="button" className={'nav-btn' + (item === currentWorkspace ? ' is-active' : '')}
               aria-current={item === currentWorkspace ? 'page' : undefined} onClick={() => commands.execute('workspace:' + item.id)}>
               {React.createElement(item.icon ?? IconApps, { className: "wb-nav-icon" })}<span className="nav-btn-label">{item.title}</span>
             </button>)}
           </div>}
+          <div className="wb-workspace-items" key={currentWorkspace?.id??'default'}>
           {currentWorkspace && (Navigation ? <Navigation /> : !!currentWorkspace.panels?.length && <div className="nav-section">
             <div className="caption">{currentWorkspace.title}</div>
             {currentWorkspace.panels?.map(panel => {
@@ -408,6 +409,7 @@ export function WorkbenchNavigation({
           {!loading && !serviceMenu && !workspaces.length && sidebarQuery.trim() && filteredApps.length === 0 && (
             <div className="sidebar-status">Không tìm thấy phân hệ phù hợp.</div>
           )}
+          </div>
         </div>
       </nav>
       {!preferences.sidebarCollapsed && (

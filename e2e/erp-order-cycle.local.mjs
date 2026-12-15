@@ -1,6 +1,56 @@
 import {test,expect} from '@playwright/test';
 import {isolatedQaUser} from './helpers.mjs';
 
+test('Module list stays anchored and payroll previews the full formula chain',async({page,request})=>{
+ const tenant=crypto.randomUUID(),token=isolatedQaUser('payroll-tester',tenant,'admin').token;
+ await page.setViewportSize({width:1330,height:740});
+ await page.addInitScript(t=>{sessionStorage.setItem('ovf:session:token',t);localStorage.setItem('ovf:appearance:v1','light')},token);
+ const problems=[];page.on('pageerror',e=>problems.push(e.message));
+ const res=await request.post('/api/docs/erp_core/Employee',{headers:{Authorization:'Bearer '+token,'Idempotency-Key':crypto.randomUUID()},
+   data:{data:{employee_code:'E01',full_name:'Nhân viên A',employment_type:'full_time',active:true}}});
+ expect(res.status()).toBe(201);
+ await page.goto('/?app=people');
+ const nav=page.locator('#workbench-nav');
+ const modules=nav.locator('.ovf-business-list');
+ await expect(modules).toBeVisible();
+ await expect(nav.getByText('Nhân viên',{exact:true}).first()).toBeVisible();
+ await page.waitForTimeout(450);
+ for(const title of ['Tài sản cố định','Chấm công và nghỉ phép','Kho','Tiền lương']){
+   const button=modules.getByRole('button',{name:title,exact:true});
+   await button.evaluate(n=>n.scrollIntoView({block:'nearest',behavior:'instant'}));
+   await page.waitForTimeout(100);
+   const before=await button.boundingBox();
+   const scroll=await modules.evaluate(n=>n.scrollTop);
+   await button.click();
+   await expect(button).toHaveAttribute('aria-current','page');
+   await page.waitForTimeout(350);
+   expect(Math.abs((await button.boundingBox()).y-before.y)).toBeLessThan(1);
+   expect(await modules.evaluate(n=>n.scrollTop)).toBe(scroll);
+ }
+ await page.screenshot({path:test.info().outputPath('stable-nav.png')});
+ await nav.getByText('Phiếu lương',{exact:true}).click();
+ await page.getByRole('button',{name:/Tạo mới/}).first().click();
+ const form=page.locator('.doc-create-form:visible'),field=name=>form.locator('[name="'+name+'"]');
+ await expect(form).toBeVisible();
+ await page.waitForTimeout(400);
+ await page.screenshot({path:test.info().outputPath('salary-open.png')});
+ await expect(field('employee')).toHaveAttribute('aria-expanded','false');
+ await expect(form.getByText('Có thể dùng giá trị vừa nhập')).toHaveCount(0);
+ await field('employee').fill('E01');
+ await form.getByRole('option',{name:/Nhân viên A/}).first().click();
+ await field('period').fill('2026-12-01');
+ await field('basis').selectOption('Ngày');
+ await field('units').fill('22.5');
+ for(const [id,amount] of [['rate','300000'],['allowance','500000'],['deduction','200000']]){
+   await field(id).fill(amount);await field(id).blur();
+ }
+ await page.screenshot({path:test.info().outputPath('salary.png')});
+ await expect(field('net')).toHaveValue('7.050.000');
+ await expect(field('gross')).toHaveValue('7.250.000');
+ await expect(field('base')).toHaveValue('6.750.000');
+ expect(problems).toEqual([]);
+});
+
 test('Journal filters keep source identifiers out of the visible memo',async({page})=>{
  const tenant=crypto.randomUUID(),token=isolatedQaUser('ledger-user',tenant,'admin').token;
  await page.addInitScript(t=>{sessionStorage.setItem('ovf:session:token',t);localStorage.setItem('ovf:appearance:v1','light')},token);

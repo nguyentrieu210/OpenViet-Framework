@@ -29,6 +29,7 @@ export function LookupField({value,options,onChange,label,placeholder,required,d
   const match=normalizeSearchText(query??'');
   const rows=remote || onSearch ? options : options.filter(o=>normalizeSearchText(o.label+' '+(o.hint??'')+' '+o.value+' '+(o.aliases??'')).includes(match));
   const active=Math.min(index,rows.length-1);
+  const showMenu=open && (rows.length>0 || !!query?.trim());
   function choose(option:Option){
     setRemember(option);
     onChange(option.value);
@@ -38,7 +39,7 @@ export function LookupField({value,options,onChange,label,placeholder,required,d
   useLayoutEffect(()=>{
     const node=popup.current;
     const field=input.current;
-    if(!node || !field || !open)return;
+    if(!node || !field || !showMenu)return;
     const position=()=>{
       const box=field.getBoundingClientRect();
       const above=innerHeight-box.bottom<190 && box.top>innerHeight-box.bottom;
@@ -58,8 +59,15 @@ export function LookupField({value,options,onChange,label,placeholder,required,d
       window.removeEventListener('scroll',position,true);
       window.removeEventListener('resize',position);
     };
-  },[open]);
-  useEffect(()=>{if(open)popup.current?.querySelector('[data-active]')?.scrollIntoView({block:'nearest'});},[open,active]);
+  },[showMenu]);
+  useEffect(()=>{
+    const box=popup.current;
+    const item=box?.querySelector<HTMLElement>('[data-active]');
+    if(!showMenu||!box||!item)return;
+    if(item.offsetTop<box.scrollTop)box.scrollTop=item.offsetTop;
+    else if(item.offsetTop+item.offsetHeight>box.scrollTop+box.clientHeight)
+      box.scrollTop=item.offsetTop+item.offsetHeight-box.clientHeight;
+  },[showMenu,active]);
   const start=()=>{
     if(disabled||readOnly||open)return;
     original.current=value;
@@ -67,11 +75,15 @@ export function LookupField({value,options,onChange,label,placeholder,required,d
   };
   return <div className="ovf-lookup">
     <input ref={input} id={id} name={name} className={className} type="text" autoComplete="off" spellCheck={false}
-      role="combobox" aria-label={label} aria-expanded={open} aria-controls={listId} aria-autocomplete="list"
+      role="combobox" aria-label={label} aria-expanded={showMenu} aria-controls={listId} aria-autocomplete="list"
       aria-activedescendant={open&&active>=0?listId+'-'+active:undefined}
       aria-invalid={invalid||undefined} aria-describedby={describedBy}
       placeholder={open&&visible?visible:placeholder} required={required && !(open && value)} disabled={disabled} readOnly={readOnly}
-      value={open?query:visible} onFocus={start} onClick={start} onBlur={()=>{setQuery(undefined);onFinish?.();}}
+      value={open?query:visible} onFocus={e=>{
+        // Programmatic initial focus should not cover the next row of a new form.
+        if(allowText && onSearch && e.currentTarget.closest('.doc-create-form'))original.current=value;
+        else start();
+      }} onClick={start} onBlur={()=>{setQuery(undefined);onFinish?.();}}
       onChange={e=>{
         const text=e.target.value;
         setQuery(text);setIndex(0);onSearch?.(text);
@@ -96,7 +108,7 @@ export function LookupField({value,options,onChange,label,placeholder,required,d
     {!readOnly && (open?<IconSearch/>:<IconDown/>)}
     <div id={listId} ref={popup} popover="manual" role="listbox" className="ovf-lookup-menu"
       onMouseDown={e=>e.preventDefault()}>
-      {loading ? <small>Đang tìm…</small> : !rows.length ? <small>{allowText?'Có thể dùng giá trị vừa nhập':'Không tìm thấy kết quả'}</small> :
+      {loading ? <small>Đang tìm…</small> : !rows.length ? <small>{allowText&&!onSearch?'Dùng giá trị vừa nhập':'Không tìm thấy kết quả'}</small> :
         rows.map((row,i)=><div role="option" key={row.value} id={listId+'-'+i} data-active={i===active||undefined}
           aria-selected={row.value===value} onClick={()=>choose(row)}>
           <span>{row.label}</span>{row.hint && <small>{row.hint}</small>}{row.value===value && <IconCheck/>}

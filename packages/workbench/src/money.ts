@@ -36,6 +36,20 @@ export function previewProduct(a:unknown,b:unknown) {
   return (n<0n?'-':'')+(scale?digits.slice(0,-scale)+'.'+digits.slice(-scale):digits);
 }
 
+export function previewFormula(left:unknown,right:unknown,op:string){
+  if(op==='multiply')return previewProduct(left,right);
+  if((op!=='add'&&op!=='subtract')||typeof left!=='string'||typeof right!=='string'||
+      ![left,right].every(s=>/^[+-]?\d{1,70}(?:\.\d{1,56})?$/.test(s)))return '';
+  const scale=Math.max(left.split('.')[1]?.length??0,right.split('.')[1]?.length??0);
+  function exact(s:string){
+    const [units,fraction='']=s.split('.');
+    return BigInt(units+fraction.padEnd(scale,'0'));
+  }
+  const n=exact(left)+(op==='add'?exact(right):-exact(right));
+  const digits=String(n<0n?-n:n).padStart(scale+1,'0');
+  return (n<0n?'-':'')+(scale?digits.slice(0,-scale)+'.'+digits.slice(-scale):digits);
+}
+
 // Accept pasted Vietnamese display values and plain API decimals. For ambiguous
 // single dots followed by three digits use the same grouping as the visible field.
 export function parseMoney(text:string) {

@@ -316,7 +316,7 @@ export function ScalarFieldControl(props: Props) {
             ? "numeric"
             : undefined
       }
-      placeholder={field.field_type === "decimal" ? "125000.50" : undefined}
+      placeholder={field.field_type === "decimal" ? "0" : undefined}
       onChange={(e) => onChange(e.target.value)}
     />
   );

@@ -9,6 +9,11 @@ export const operations: BusinessApp[] = [
     id: 'payroll', title: 'Tiền lương', icon: IconBook,
     summary: 'Tính lương theo số công, đơn giá, phụ cấp và khấu trừ.', keywords: ['payroll', 'Phiếu lương'],
     documents: [{ app: 'payroll', name: 'PaySlip' }],
+    formGroups:{'payroll.PaySlip':[
+      {title:'Nhân viên và kỳ lương',fields:['employee','department','period','basis']},
+      {title:'Tính lương',fields:['units','rate','allowance','deduction']},
+      {title:'Tạm tính',fields:['base','gross','net'],summary:true},
+    ]},
   },
   {
     id: 'inventory', title: 'Kho', icon: IconStorage, recordActions: MovementActions,

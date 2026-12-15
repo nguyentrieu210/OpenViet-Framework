@@ -1,5 +1,5 @@
 import {detailOf, panelEvents, showDetail} from './doctype/recordDetail';
-import {moneyCurrency,previewProduct} from '../money';
+import {moneyCurrency,previewFormula} from '../money';
 import {DocumentDialog} from './doctype/DocumentOverlays';
 import { OpenPanels, recordNumbers } from './doctype/OpenPanels';
 import {canCreate,widget,stateNames} from './doctype/presentation';
@@ -610,6 +610,12 @@ function DocumentContent(props:ContentProps) {
       ),
     [doc, values, activeRecord],
   );
+  const groups=workspace?.formGroups?.[app+'.'+name];
+  const fieldOrder=useMemo(()=>groups?.flatMap(g=>g.fields)??[],[groups]);
+  const position=(field:string)=>{
+    const index=fieldOrder.indexOf(field);
+    return formLayout?.fields[field]?.position ?? (index<0?65536:index);
+  };
   const formFields = useMemo(
     () =>
       visibleFields
@@ -625,9 +631,9 @@ function DocumentContent(props:ContentProps) {
         .map((field) => ({
           ...resolveField(field,conditionValues,doc?.fields??[]),
           label: formLayout?.fields[field.name]?.label ?? field.label,
-          section: formLayout?.fields[field.name]?.section ?? field.section,
-        })).sort((a,b) => (formLayout?.fields[a.name]?.position ?? 65536) - (formLayout?.fields[b.name]?.position ?? 65536)),
-    [visibleFields, conditionValues, doc, formLayout],
+          section: formLayout?.fields[field.name]?.section ?? groups?.find(g=>g.fields.includes(field.name))?.title ?? field.section,
+        })).sort((a,b) => position(a.name) - position(b.name)),
+    [visibleFields, conditionValues, doc, formLayout, groups, fieldOrder],
   );
   const sections = useMemo(
     () => groupFieldsBySection(formFields),
@@ -1007,6 +1013,17 @@ function DocumentContent(props:ContentProps) {
     : {},[doc,activeRecord,metadata,source]);
   const dirty=!!doc&&(!!copySource||Object.keys(pristine).some(key=>
     JSON.stringify(pristine[key])!==JSON.stringify(values[key]??pristine[key])));
+  const calculated=useMemo(()=>{
+    if(activeRecord&&!dirty)return values;
+    const result={...values};
+    for(const rule of doc?.formulas??[]){
+      const f=formFields.find(x=>x.name===rule.target);
+      if(!f?.read_only || !moneyCurrency(f)|| !['multiply','add','subtract'].includes(rule.operator))continue;
+      if(!formFields.some(x=>x.name===rule.left)||!formFields.some(x=>x.name===rule.right))continue;
+      result[rule.target]=previewFormula(result[rule.left],result[rule.right],rule.operator);
+    }
+    return result;
+  },[activeRecord,dirty,values,doc,formFields]);
   const createAllowed=!!doc&&canCreate(doc,principal,permissions);
   const activateForm=()=>{
     setActiveTab('form');
@@ -1200,7 +1217,8 @@ function DocumentContent(props:ContentProps) {
                 </div>
               ))}
             {sections.map((section) => (
-              <fieldset key={section.title} className="form-fieldset">
+              <fieldset key={section.title} className="form-fieldset"
+                data-summary={groups?.some(g=>g.title===section.title&&g.summary) || undefined}>
                 <legend className={sideEditor && sections.length===1 ? 'visually-hidden':'form-legend'}>{section.title}</legend>
                 <div className="form-grid">
                   {section.fields.map((field) => {
@@ -1214,9 +1232,7 @@ function DocumentContent(props:ContentProps) {
                     const describedBy =
                       [descId, errorId].filter(Boolean).join(" ") || undefined;
                     const hasError = errors.length > 0;
-                    const product=field.read_only && moneyCurrency(field) && (!activeRecord||dirty)
-                      ?doc.formulas?.find(rule=>rule.target===field.name&&rule.operator==='multiply'):undefined;
-                    const value=product?previewProduct(values[product.left],values[product.right]):values[field.name];
+                    const value=calculated[field.name];
                     const locked =
                       isFormLocked || source?.locked?.includes(field.name) ||
                       field.read_only ||
@@ -1472,7 +1488,7 @@ function DocumentContent(props:ContentProps) {
     return <DocumentDialog title={source?.title??'Tạo '+doc.label} busy={busy}
       close={()=>creation.close(dirty?'Đã giữ bản nháp trong phiên này':'')}
       save={()=>editorRef.current?.requestSubmit()}>
-      <div className="panel document-panel doc-create-form">
+      <div className="panel document-panel doc-create-form" data-grouped={!!groups||undefined}>
         {loadError&&<Alert type="error" content={loadError}/>}
         {editor}
       </div>

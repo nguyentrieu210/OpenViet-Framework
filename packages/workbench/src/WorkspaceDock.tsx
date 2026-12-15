@@ -21,6 +21,8 @@ export interface WorkspacePanel extends WorkbenchModuleExtension {
 
 /** Trusted UI contributed by the application bundle. No executable code comes from metadata. */
 export interface BusinessWorkspace {
+  /** Per-document presentation defaults. Published field overrides take precedence. */
+  formGroups?: Record<string, readonly {title:string; fields:readonly string[]; summary?:boolean}[]>;
   id: string;
   title: string;
   keywords?: string[];
