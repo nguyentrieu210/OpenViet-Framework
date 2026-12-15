@@ -1,4 +1,5 @@
 import {useEffect,useMemo,useRef,useState,type PointerEvent} from 'react';
+import {displaySet,symbolLegend} from './symbolLegend';
 import {GisError} from './api';
 import {mapViewLayer,useGis} from './projectModel';
 import {arrange,atlas,confirmPins,element,initial,kinds,lens,loadInk,papers,position,scale,groundScale,size,valid,
@@ -28,7 +29,7 @@ export default function PrintStudio({close}:{close:()=>void}){
   const chosen=p.items.filter(i=>ids.includes(i.id)),item=chosen.at(-1);
   const cover=ink.find(l=>l.meta.id===source);
   const mode=!!cover;
-  const layers=m.layers.filter(l=>l.meta.canExport&&l.visible);
+  const layers=m.layers.filter(l=>l.meta.readable&&l.meta.canExport&&l.visible);
   async function work(fn:(signal:AbortSignal)=>Promise<void>){
     request.current?.abort();const c=new AbortController();request.current=c;
     spin(true);fail('');tell('');
@@ -40,7 +41,12 @@ export default function PrintStudio({close}:{close:()=>void}){
     draw([]);pick('');
     const all=await m.gis.sheets(m.scope,signal);
     signal.throwIfAborted();list(all);if(!all.some(r=>r.id===library))browse('');
-    const next=await loadInk(m.gis,m.scope,layers.filter(l=>!omit.includes(l.meta.id)).map(l=>({meta:l.meta,color:l.color,view:mapViewLayer(l,[])})),signal);
+    const selected=layers.filter(l=>!omit.includes(l.meta.id));
+    const loaded=await loadInk(m.gis,m.scope,selected.map(l=>({meta:l.meta,color:l.color})),signal);
+    const next=loaded.map((layer,index)=>{
+      const row=displaySet({...selected[index],features:layer.features});
+      return {...layer,features:row.features,view:mapViewLayer(row,[]),legend:symbolLegend(row)};
+    });
     vertexCount(next);signal.throwIfAborted();draw(next);seek(0);
   });
   useEffect(()=>{
@@ -275,7 +281,7 @@ export default function PrintStudio({close}:{close:()=>void}){
         <label><input type="checkbox" checked={clear} onChange={e=>transparent(e.target.checked)}/>Nền trong SVG, PNG</label>
         <label><input type="checkbox" disabled={chosen.length!==1} checked={!!cut} onChange={e=>trim(e.target.checked)}/>Cắt theo mục chọn</label>
         <details><summary>In chuẩn trên máy chủ</summary>
-          <p>Tạo mẫu mới theo phạm vi toàn lớp, tỷ lệ tự động. Mẫu này có bố cục riêng.</p>
+          <p>Mẫu riêng dùng toàn bộ lớp, kể cả đối tượng đã lọc khỏi bản đồ. Tỷ lệ tự động.</p>
           <div>{(['pdf','png'] as const).map(ext=><button key={ext} disabled={!m.doc.allowed||!ink.length||!s.name.trim()||mode||!!cut}
             onClick={()=>output('server-'+ext as 'server-pdf'|'server-png')}>Tạo {ext.toUpperCase()}</button>)}</div></details>
         <small>Lưu theo từng trang. Nhóm, khóa tỷ lệ, lưới căn và atlas dùng trong phiên.</small>

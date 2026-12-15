@@ -5,3 +5,5 @@ Result: DEV
 Lưới đơn vị độ hoặc mét trên khung Web Mercator. Thử hướng Bắc và hoàn tác. Chưa xác nhận lưới tọa độ địa phương.
 
 Đối chiếu 0c49d376 và hợp đồng 277af6fb. Ca tại e2e/parity/OUTPUT-03.mjs dùng dữ liệu tổng hợp trong vùng dev trên i7. Cần đối chiếu riêng với QGIS trước khi nghiệm thu.
+
+T145 đối chiếu cartography/layout-legend.test.ts ở 0c49d376. Ca mới lọc hai điểm còn một, kiểm màu, số trang atlas, nhãn vùng và thay đổi mức zoom ở khung chính. Chưa so mọi ký hiệu, họa tiết hoặc kiểu nét với QGIS. In chuẩn trên máy chủ vẫn dùng toàn lớp.

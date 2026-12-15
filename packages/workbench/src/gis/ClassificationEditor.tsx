@@ -1,5 +1,5 @@
 import {useMemo,useState} from 'react';
-import {renderer,counts} from './styleRules';
+import {displaySet,symbolLegend} from './symbolLegend';
 import {classesFor,distribution,generate,numericField,type Classes} from './classification';
 import type {StylePatch} from './mapLabels';
 import type {LayerState} from './useProject';
@@ -57,19 +57,21 @@ export function ClassificationEditor({row,apply}:{row:LayerState;apply:(patch:St
 }
 
 export function ClassLegend({row,indent=0}:{row:LayerState;indent?:number}){
-  const data=useMemo(()=>{
-    const spec=renderer(row);
-    if(spec?.rules.length)return counts(row,spec);
-    const c=classesFor(row);
-    return c?distribution(row,c):[];
-  },[row]);
-  if(!data.length)return null;
+  const {entries,variable}=useMemo(()=>symbolLegend(displaySet(row)),[row]);
+  if(!entries.length)return null;
+  const partial=row.next||row.meta.featureCount!==row.features.length;
+  const note=[partial?'Mẫu đã tải':'',variable?'Ký hiệu thay đổi theo dữ liệu':''].filter(Boolean).join(' · ');
   return <div className="ovg-classes ovg-class-legend" role="list" aria-label={'Chú giải '+row.meta.name}
-    style={{marginLeft:indent+20}} title="Số lượng trong các đối tượng đã tải">
-    {data.map(({name,count,color},i)=>i===data.length-1&&!count?null:
-      <div role="listitem" key={i} data-color={color}>
-        <i data-shape={row.meta.geometryType} style={{color,opacity:row.ref?.style?.opacity??1}}/>
+    style={{marginLeft:indent+20}} title="Đếm theo bộ lọc hiển thị trên dữ liệu đã tải">
+    {note&&<em>{note}</em>}
+    {entries.map(({name,count,color,outline,opacity,size},i)=>{
+      const point=row.meta.geometryType.endsWith('Point'),line=row.meta.geometryType.endsWith('LineString');
+      const diameter=Math.min(16,Math.max(6,size*2));
+      return <div role="listitem" key={i} data-color={color}>
+        <i data-shape={row.meta.geometryType} style={{color,opacity,borderColor:outline,
+          width:point?diameter:undefined,height:point?diameter:line?Math.min(9,size):undefined}}/>
         <span title={name}>{name}</span><small>{count}</small>
-      </div>)}
+      </div>;
+    })}
   </div>;
 }

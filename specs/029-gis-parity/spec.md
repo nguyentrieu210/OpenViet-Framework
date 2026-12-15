@@ -260,3 +260,10 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 
 - FR-001.c Trước khi kết luận, phiên tổng hợp T086 đọc ma trận, từng ca thử và từng hồ sơ. Phân biệt chưa có, đang thử, bị chặn và đã có đối chiếu. Chỉ ghi đủ khi từng tiêu chí có một kết quả đạt kèm mốc mã, dữ liệu, đối chiếu tham chiếu và số đo. Không lấy số bộ thử thay cho mức tương đương.
 - FR-001.d Mỗi lần tiếp tục, đưa các mã thiếu bằng chứng vào ngữ cảnh theo đúng nhóm. Giao việc tiếp theo bằng mã nhiệm vụ có thật và ghi phát hiện, giữ trạng thái qua commit và phiên mới. Tôn trọng yêu cầu đổi phạm vi hoặc dừng. Chỉ gợi ý đọc và đối chiếu, tuyệt đối không chạy lệnh từ ghi chú.
+
+## Chú giải và dữ liệu trong bố cục in
+
+- DOCK-07.a Cây lớp và bảng chú giải đếm theo đối tượng đã nạp thỏa điều kiện hiển thị. Khi chỉ có một phần dữ liệu phải ghi rõ. Tìm tên trong cây không tác động đến nội dung in.
+- STYLE-03.a Ký hiệu phân loại hoặc theo quy tắc có tên, hình, màu, độ mờ và đường viền. Ghi rõ mẫu có giá trị biến đổi theo dữ liệu. Kiểm quy tắc trùng nhau, lỗi biểu thức và giá trị mặc định.
+- OUTPUT-03.a Bố cục tùy chỉnh áp dụng cùng điều kiện lọc trước khi tạo atlas và dựng hình. Kiểm phạm vi zoom riêng từng khung, chú giải theo khung chính và nhãn nằm trong vùng, tránh lỗ. Cảnh báo nếu chú giải vượt khung. Mẫu chuẩn toàn lớp phải nói rõ phạm vi, tránh nhầm với bản đang xem. Không đổi quyền xuất hoặc dữ liệu nguồn.
+- COLLAB-08.c Khi kéo khung lớn trên máy kết xuất bằng phần mềm, giới hạn điểm ảnh vector theo diện tích. Không hạ độ phân giải nền hay chữ. Kiểm tra cả hai chiều bộ đệm và trả nguyên kích thước ngay khi ngừng kéo.

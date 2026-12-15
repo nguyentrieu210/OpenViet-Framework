@@ -30,3 +30,11 @@ test('DOCK-07 · display rules, legend and collapsed group selection',async t=>{
   await page.getByTestId('gis-map-canvas').click();
   await expect(page.locator('.ovg-selection path').first()).toBeVisible();
 });
+
+import {anchorFor} from '../../packages/workbench/src/gis/mapLabels.ts';
+test('DOCK-07 · polygon anchor stays on the surface, outside interior rings',()=>{
+  const ring=(lo,hi)=>[[lo,lo],[lo,hi],[hi,hi],[hi,lo],[lo,lo]];
+  const [x,y]=anchorFor({points:[],lines:[],polygons:[[ring(0,100),ring(20,80)]]},p=>p,{width:100,height:100},false);
+  expect(x>0&&x<100&&y>0&&y<100).toBeTruthy();
+  expect(x>20&&x<80&&y>20&&y<80).toBeFalsy();
+});

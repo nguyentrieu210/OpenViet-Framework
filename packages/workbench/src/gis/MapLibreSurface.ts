@@ -76,6 +76,9 @@ export function mountSurface(host:HTMLDivElement,fail:()=>void,ready:()=>void){
     canvasContextAttributes:{antialias:true,alpha:true}
   });
   let reduced=false;
+  const gl=map.getCanvas().getContext('webgl2');
+  const info=gl?.getExtension('WEBGL_debug_renderer_info');
+  const software=!!gl&&!!info&&/swiftshader|llvmpipe|softpipe|software rasterizer/i.test(String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)));
   const report=()=>{if(!disposed)fail()};
   map.on('error',report);
   map.on('webglcontextlost',report);
@@ -130,7 +133,8 @@ export function mountSurface(host:HTMLDivElement,fail:()=>void,ready:()=>void){
       if(!size.width||!size.height)return;
       // Only the vector framebuffer uses a lower pixel budget while dragging.
       // Keep the CSS viewport, hit testing, imagery, text and document geometry exact.
-      const ratio=Math.max(.65,Math.sqrt(550000/(size.width*size.height)));
+      const area=size.width*size.height;
+      const ratio=software&&area>900000?Math.max(.48,Math.sqrt(350000/area)):Math.max(.65,Math.sqrt(550000/area));
       if(moving&&ratio<window.devicePixelRatio){
         if(Math.abs(map.getPixelRatio()-ratio)>.001)map.setPixelRatio(ratio);
         reduced=true;

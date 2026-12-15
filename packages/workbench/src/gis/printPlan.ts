@@ -9,7 +9,7 @@ export type Item={id:string;kind:Kind;x:number;y:number;w:number;h:number;text:s
   color:string;border:boolean;grid:boolean;locked?:boolean;camera:Lens|null;map_id:string|null};
 export type Page={version:1;paper:keyof typeof papers;landscape:boolean;dpi:150|300;items:Item[]};
 export type Sheet={id:string;revision:number;name:string;document:Page};
-export type Ink={meta:GisLayer;color:string;view?:import('./GisMap').GisMapLayer;features:GisFeature[]};
+export type Ink={legend?:ReturnType<typeof import('./symbolLegend').symbolLegend>;meta:GisLayer;color:string;view?:import('./GisMap').GisMapLayer;features:GisFeature[]};
 export const world=Math.PI*2*6378137;
 export const clamp=(n:number,min:number,max:number)=>Math.min(max,Math.max(min,n));
 export function size(p:Page){

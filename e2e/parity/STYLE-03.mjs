@@ -38,6 +38,8 @@ test('STYLE-03 · first matching rule, fallback, data-driven radius and persiste
   await button('Lưu bản đồ').click();
   await expect(page.locator('.gis-status')).toContainText('Đã lưu bản đồ');
   await page.reload();
+  await expect(list.locator('em')).toContainText('Ký hiệu thay đổi theo dữ liệu');
+  await expect(list.locator('i').first()).toHaveCSS('color','rgb(171, 205, 239)');
   await expect(list.locator('span')).toHaveText(['Riêng A','Có tên','Mặc định']);
   await expect(list.locator('small')).toHaveText(['1','1','1']);
   const surface=page.locator('.ovg-surface').first();

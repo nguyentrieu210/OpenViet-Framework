@@ -66,14 +66,14 @@ function DisplayOptions({row,apply:edit,page}:Editor&{page:'quick'|'Bộ lọc'|
             </select></label>
             {rule.filterOp!=='not_empty'&&<label>Giá trị lọc<input type="text" disabled={!rule.filterField} maxLength={256}
               value={rule.filterValue} onChange={e=>edit({rules:{filterValue:e.target.value}})}/></label>}
-            <p>{row.features.filter(f=>matchesRule(f.properties,rule)).length} / {row.features.length} đối tượng đã tải phù hợp. Bộ lọc chỉ thay đổi hiển thị trên bản đồ.</p>
+            <p>{row.features.filter(f=>matchesRule(f.properties,rule)).length} / {row.features.length} đối tượng đã tải phù hợp. Áp dụng cho bản đồ và bố cục in tùy chỉnh. Dữ liệu nguồn giữ nguyên.</p>
             <button disabled={!rule.filterField} onClick={()=>edit({rules:{filterField:'',filterValue:'',filterOp:'equals'}})}>Xóa bộ lọc</button>
           </>}
           {page!=='Bộ lọc'&&<>
             {([['minZoom','Zoom tối thiểu',0,21],['maxZoom','Zoom tối đa',1,22]] as const).map(([key,title,min,max])=>
               <label key={key}>{title}<span className="ovg-style-slider"><input type="range" min={min} max={max} value={rule[key]}
                 aria-label={title} onChange={e=>{const value=Number(e.target.value);edit({rules:{[key]:value,...(page==='quick'?key==='minZoom'?{maxZoom:Math.max(rule.maxZoom,value)}:{minZoom:Math.min(rule.minZoom,value)}:{})}})}}/><output>{rule[key]}</output></span></label>)}
-            <p>Lớp chỉ hiện trên bản đồ 2D trong khoảng zoom đã chọn.</p>
+            <p>Áp dụng cho bản đồ 2D và từng khung in tùy chỉnh.</p>
             <button onClick={()=>edit({rules:{minZoom:0,maxZoom:22}})}>Hiện ở mọi mức zoom</button>
           </>}
   </>;

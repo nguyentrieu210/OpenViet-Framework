@@ -1,3 +1,4 @@
+import {anchorFor} from './mapLabels';
 import {project,unproject,readShape,type XY} from './mapGeometry';
 import type {GisFeature} from './api';
 import {size,valid,scale,groundScale,world,clamp,type Item,type Ink,type Page} from './printPlan';
@@ -39,6 +40,44 @@ export function fitted(item:Item,f:GisFeature){
   const zoom=span?clamp(Math.log2(world*c.reference_width/(512*span)),0,22):18;
   return {...item,camera:{...c,lng,lat,zoom}};
 }
+function atZoom(l:Ink,zoom:number){
+  const style=l.view?.style;
+  const max=style?.maxZoom??22;
+  return zoom>=(style?.minZoom??0)&&(max===22||zoom<=max);
+}
+function legend(i:Item,layers:Ink[],zoom:number){
+  const rows:{title:string;icon?:string;bold?:boolean}[]=[];
+  for(const l of layers){
+    if(!atZoom(l,zoom))continue;
+    const icon=(tint:string,opacity:number,outline?:string,size=2)=>{
+      const fill=/^#[\da-f]{6}$/i.test(tint)?tint:'#157899';
+      const stroke=outline&&/^#[\da-f]{6}$/i.test(outline)?outline:fill;
+      const attrs=' opacity="'+clamp(opacity,0,1)+'" fill="'+fill+'" stroke="'+stroke+'"';
+      if(l.meta.geometryType.endsWith('Point'))return '<circle cx="4.5" cy="-1.3" r="'+clamp(size*.25,.8,2)+'"'+attrs+' stroke-width=".3"/>';
+      if(l.meta.geometryType.endsWith('LineString'))return '<path d="M2 0L7 -3"'+attrs+' stroke-width="'+clamp(size*.19,.2,2)+'"/><path d="M2 0L7 -3" stroke="'+fill+'" opacity="'+opacity+'" stroke-width="'+clamp(size*.15,.15,1.5)+'"/>';
+      return '<rect x="2" y="-3" width="5" height="3"'+attrs+' fill-opacity=".3" stroke-width=".4"/>';
+    };
+    const entries=l.legend?.entries.filter(e=>e.count)??[];
+    const point=l.meta.geometryType.endsWith('Point'),style=l.view?.style;
+    rows.push({title:l.meta.name+(l.legend?.variable?' *':''),bold:!!entries.length,
+      icon:entries.length?undefined:icon(l.color,style?.opacity??1,style?.outline,point?style?.radius??5:style?.width)});
+    for(const e of entries)rows.push({title:e.name,icon:icon(e.color,e.opacity,e.outline,e.size)});
+    if(l.legend?.variable)rows.push({title:'* Theo dữ liệu'});
+  }
+  const step=Math.max(5,i.font_size+2),capacity=Math.floor(i.h/step);
+  const overflow=rows.length>capacity;
+  let svg='<rect width="100%" height="100%" fill="white" opacity=".88"/>';
+  for(const [k,r] of rows.slice(0,Math.max(0,capacity-(overflow?1:0))).entries()){
+    const x=r.icon?9:2;
+    const limit=Math.max(1,Math.floor((i.w-x-1)/(.61*i.font_size)));
+    const chars=Array.from(r.title);
+    const title=chars.length>limit?chars.slice(0,limit-1).join('')+'…':r.title;
+    svg+='<g transform="translate(0 '+((k+1)*step-1)+')">'+(r.icon??'')+
+      '<text x="'+x+'" y="0" font-weight="'+(r.bold?600:400)+'">'+esc(title)+'</text></g>';
+  }
+  if(overflow)svg+='<text x="2" y="'+(i.h-1)+'" font-size="2.5">… Còn ký hiệu</text>';
+  return svg;
+}
 function frame(i:Item,layers:Ink[],crs:number){
   const c=i.camera!,a=c.bearing*rad;
   const [cx,cy]=project([c.lng,c.lat]),step=world*c.reference_width/(512*2**c.zoom*i.w);
@@ -50,6 +89,7 @@ function frame(i:Item,layers:Ink[],crs:number){
   const path=(line:XY[])=>'M'+line.map(v=>point(xy(v))).join('L');
   let content='';
   for(const l of layers.slice().reverse()){
+    if(!atZoom(l,c.zoom))continue;
     const base=/^#[\da-f]{6}$/i.test(l.color)?l.color:'#157899';
     for(const f of l.features){
       if(!f.geometry)continue;
@@ -70,10 +110,16 @@ function frame(i:Item,layers:Ink[],crs:number){
       content+='</g>';
       const key=l.view?.style?.label;
       const label=l.view?.textFor?.(f.properties)??(key&&Object.hasOwn(f.properties,key)?f.properties[key]:null);
-      const xy0=s.points[0]??s.lines[0]?.[Math.floor(s.lines[0].length/2)];
-      if(xy0&&label!=null&&typeof label!=='object'&&!l.view?.style?.labels?.labelSelectedOnly){
-        const [x,y]=xy(xy0);
-        content+='<text x="'+n(x+radius+1)+'" y="'+n(y)+'" font-size="3.4">'+esc(String(label).slice(0,96))+'</text>';
+      const labels=l.view?.style?.labels;
+      if(label!=null&&typeof label!=='object'&&!labels?.labelSelectedOnly){
+        const anchor=anchorFor(s,xy,{width:i.w,height:i.h},labels?.labelPartial??false);
+        if(anchor){
+          const [x,y]=anchor,isPoint=s.points.length>0;
+          const fill=labels?.labelColor??'#142638';
+          const backdrop=labels?.labelBackground?' paint-order="stroke" stroke="white" stroke-width="1"':'';
+          content+='<text x="'+n(x+(isPoint?radius+1:0))+'" y="'+n(y)+'" text-anchor="'+(isPoint?'start':'middle')+
+            '" fill="'+fill+'" font-size="'+n((labels?.labelSize??12)*.28)+'"'+backdrop+'>'+esc(String(label).slice(0,96))+'</text>';
+        }
       }
     }
   }
@@ -114,14 +160,7 @@ export function picture(p:Page,layers:Ink[],opt:PrintOptions){
     svg+='<svg x="'+i.x+'" y="'+i.y+'" width="'+i.w+'" height="'+i.h+'" overflow="hidden" fill="'+i.color+'" font-size="'+i.font_size+'">';
     if(i.kind==='map')svg+=frame(i,layers,opt.crs);
     if(i.kind==='text')svg+=i.text.split('\n').map((t,j)=>'<text x=".4" y="'+(1.25*j+1)*i.font_size+'">'+esc(t.replace(/\{(title|page|pages|crs|grid_crs|scale|ground_scale|date)\}/g,(_,k)=>fields[k]))+'</text>').join('');
-    if(i.kind==='legend'){
-      svg+='<rect width="100%" height="100%" fill="white" opacity=".88"/>';
-      layers.forEach((l,j)=>{
-        const y=(j+1)*(i.font_size+2);
-        const color=/^#[\da-f]{6}$/i.test(l.color)?l.color:'#157899';
-        svg+='<rect x="2" y="'+(y-3)+'" width="5" height="3" fill="'+color+'"/><text x="9" y="'+y+'">'+esc(l.meta.name)+'</text>';
-      });
-    }
+    if(i.kind==='legend')svg+=legend(i,layers,first.camera!.zoom);
     if(i.kind==='north'&&linked)svg+='<g transform="translate('+i.w/2+' '+i.h/2+') rotate('+(-linked.camera!.bearing)+') scale('+Math.min(i.w,i.h)/20+')"><path d="M0,-4L4,7L0,4L-4,7Z"/><text font-size="4" y="-5" text-anchor="middle">N</text></g>';
     if(i.kind==='scale'&&linked)svg+=ruler(i,scale(linked));
     if(i.border||i.kind==='rect')svg+='<rect x=".15" y=".15" width="'+(i.w-.3)+'" height="'+(i.h-.3)+'" fill="none" stroke="'+i.color+'" stroke-width=".3"/>';
