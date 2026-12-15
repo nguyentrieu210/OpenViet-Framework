@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import { principalHasRole } from "../roles";
 import { useEffect, useState } from "react";
 import { Alert, Button, Spin } from "@arco-design/web-react";
@@ -80,6 +81,7 @@ function WidgetView({
   report: SavedReport;
   refresh: number;
 }) {
+  const documentFetch = useDocumentFetch();
   const { authToken } = useWorkbench();
   const [result, setResult] = useState<ReportResult | null>(null);
   const [error, setError] = useState("");
@@ -89,7 +91,7 @@ function WidgetView({
     setLoading(true);
     setError("");
     void runDashboardQuery(controller.signal, () =>
-      fetch("/api/reports/run", {
+      documentFetch("/api/reports/run", {
         method: "POST",
         headers: {
           Authorization: "Bearer " + authToken,
@@ -139,9 +141,10 @@ export function ReportDashboard({
   reports: SavedReport[];
   onOpen: (report: SavedReport) => void;
 }) {
-  const { principal, authToken } = useWorkbench();
+  const documentFetch = useDocumentFetch();
+  const { principal, authToken,documentScope } = useWorkbench();
   const key =
-    "ovf:dashboard:v1:" + principal?.tenant_id + ":" + principal?.user_id;
+    "ovf:dashboard:v1:" + (documentScope ? encodeURIComponent(documentScope)+":" : "") + principal?.tenant_id + ":" + principal?.user_id;
   const [widgets, setWidgets] = useState<Widget[]>(() =>
     readPersonalWidgets(key),
   );
@@ -157,7 +160,7 @@ export function ReportDashboard({
   const admin = principalHasRole(principal, "admin");
   useEffect(() => {
     const controller = new AbortController();
-    void fetch("/api/member-content/dashboard", {
+    void documentFetch("/api/member-content/dashboard", {
       headers: { Authorization: "Bearer " + authToken },
       signal: controller.signal,
     })
@@ -203,7 +206,7 @@ export function ReportDashboard({
       };
       const prior = teams.find((t) => t.key === key);
       const saved = await responseJson<TeamDashboard>(
-        await fetch("/api/site-content/dashboard/" + key, {
+        await documentFetch("/api/site-content/dashboard/" + key, {
           method: "PUT",
           headers: {
             Authorization: "Bearer " + authToken,

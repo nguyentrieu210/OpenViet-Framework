@@ -1,8 +1,9 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import type {IDockviewPanelProps} from 'dockview-react';
 import {IconMore} from '@arco-design/web-react/icon';
 import {ListPopover} from './doctype/DocumentOverlays';
 import {OpenPanels} from './doctype/OpenPanels';
-import { openDataOperations } from "../dataOperations";
+import { openDataOperations, operationOwner } from "../dataOperations";
 import React, {
   useCallback,
   useEffect,
@@ -26,13 +27,14 @@ import { ReportResultView } from "./ReportResultView";
 import { ReportDashboard } from "./ReportDashboard";
 
 export function ReportBuilderPanel({containerApi}:IDockviewPanelProps) {
+  const documentFetch = useDocumentFetch();
   const {
     metadata,
     health,
     authToken,
     principal,
     permissions,
-    openSessionDialog,workspaceApp,studioMode,workspace,
+    openSessionDialog,workspaceApp,studioMode,workspace,documentScope,
   } = useWorkbench();
   const docs = useMemo(
     () => metadata.getDocTypes().filter((d) => !d.is_child),
@@ -95,7 +97,7 @@ export function ReportBuilderPanel({containerApi}:IDockviewPanelProps) {
     try {
       setSaved(
         await responseJson<SavedReport[]>(
-          await fetch("/api/reports", {
+          await documentFetch("/api/reports", {
             headers: { Authorization: "Bearer " + authToken },
           }),
         ),
@@ -122,7 +124,7 @@ export function ReportBuilderPanel({containerApi}:IDockviewPanelProps) {
     setNotice("");
     try {
       const data = await responseJson<ReportResult>(
-        await fetch("/api/reports/run", {
+        await documentFetch("/api/reports/run", {
           method: "POST",
           headers: {
             Authorization: "Bearer " + authToken,
@@ -136,7 +138,7 @@ export function ReportBuilderPanel({containerApi}:IDockviewPanelProps) {
       if (requestId === requestRef.current) {
         if (/report exceeds|100000 records|32 MiB/i.test(String(e))) {
           setNotice("Báo cáo vượt phạm vi xử lý nhanh; đã chuyển sang tác vụ chạy nền.");
-          openDataOperations({ kind: "report", app: next.app, doctype: next.doctype, query: next, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
+          openDataOperations({ kind: "report", app: next.app, doctype: next.doctype, query: next, autoStart: true, ownerKey: operationOwner(principal, documentScope) });
         } else setError(String(e));
       }
     } finally {
@@ -147,7 +149,7 @@ export function ReportBuilderPanel({containerApi}:IDockviewPanelProps) {
     setExporting(true);
     setError("");
     try {
-      const res = await fetch("/api/reports/export.csv", {
+      const res = await documentFetch("/api/reports/export.csv", {
         method: "POST",
         headers: {
           Authorization: "Bearer " + authToken,
@@ -165,7 +167,7 @@ export function ReportBuilderPanel({containerApi}:IDockviewPanelProps) {
       );
     } catch (e) {
       if (/report exceeds|100000 records|32 MiB/i.test(String(e))) {
-        openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
+        openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: operationOwner(principal, documentScope) });
       } else setError(String(e));
     } finally {
       setExporting(false);
@@ -178,7 +180,7 @@ export function ReportBuilderPanel({containerApi}:IDockviewPanelProps) {
     setError("");
     try {
       const savedReport = await responseJson<SavedReport>(
-        await fetch("/api/reports", {
+        await documentFetch("/api/reports", {
           method: "PUT",
           headers: {
             Authorization: "Bearer " + authToken,
@@ -228,7 +230,7 @@ export function ReportBuilderPanel({containerApi}:IDockviewPanelProps) {
   async function remove(report: SavedReport) {
     if (!window.confirm("Xóa báo cáo đã lưu " + report.label + "?")) return;
     try {
-      const res = await fetch("/api/reports/" + report.id, {
+      const res = await documentFetch("/api/reports/" + report.id, {
         method: "DELETE",
         headers: { Authorization: "Bearer " + authToken },
       });
@@ -274,8 +276,8 @@ export function ReportBuilderPanel({containerApi}:IDockviewPanelProps) {
           >
             Xuất CSV đầy đủ
           </Button>
-          <Button disabled={!canUse || loading} onClick={() => {close();openDataOperations({ kind: "report", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id });}}>Chạy báo cáo nền</Button>
-          <Button disabled={!canUse || exporting} onClick={() => {close();openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id });}}>Xuất CSV lớn</Button>
+          <Button disabled={!canUse || loading} onClick={() => {close();openDataOperations({ kind: "report", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: operationOwner(principal, documentScope) });}}>Chạy báo cáo nền</Button>
+          <Button disabled={!canUse || exporting} onClick={() => {close();openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: operationOwner(principal, documentScope) });}}>Xuất CSV lớn</Button>
             </div>}
           </ListPopover>
           {workspaceApp&&!studioMode&&!workspace&&<OpenPanels dock={containerApi}/>}

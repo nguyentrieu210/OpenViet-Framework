@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import { useEffect, useMemo, useState } from 'react';
 import {useCompanyDirectory} from '../accounting/Companies';
 import { useWorkbench } from '@openviet-framework/workbench';
@@ -81,7 +82,7 @@ function CostMap({ catalog, selected, select }: {
 }
 
 async function get<T>(token:string,path:string,signal:AbortSignal):Promise<T> {
-  const r=await fetch('/api/erp/survey-expenses'+(path.startsWith('?')?'':'/')+path,{signal,cache:'no-store',
+  const r=await erpFetch('/api/erp/survey-expenses'+(path.startsWith('?')?'':'/')+path,{signal,cache:'no-store',
     headers:{Authorization:'Bearer '+token},redirect:'error'});
   if (r.status===403||r.status===401) throw new Error('Bạn không có quyền xem báo cáo này.');
   if(!r.ok) throw new Error('Không tải được dữ liệu. Mã HTTP '+r.status+'.');
@@ -115,7 +116,7 @@ function Claims({token,projectId,company,changed}:{token:string;projectId:string
     if(busy||!window.confirm(labels[action]+' · '+vnd(claim.amount_vnd)+' · '+claim.id+'?'))return;
     lock(true);fail('');
     try{
-      const r=await fetch('/api/erp/survey-expenses/'+encodeURIComponent(claim.id)+'/actions',{
+      const r=await erpFetch('/api/erp/survey-expenses/'+encodeURIComponent(claim.id)+'/actions',{
         method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
         body:JSON.stringify({action,expected_version:claim.version}),
       });

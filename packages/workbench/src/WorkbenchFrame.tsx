@@ -2,7 +2,7 @@ import {DocumentCreationProvider} from './components/DocTypePanel';
 import { TeamChat } from './components/TeamChat';
 import { Fragment, useState, type ComponentProps, type ReactNode } from 'react';
 import { useGuestControls, type useServiceWorkspaces } from './ServiceWorkspace';
-import { useWorkbench } from './WorkbenchContext';
+import { WorkbenchContext, useWorkbench, type WorkbenchContextValue } from './WorkbenchContext';
 import type { useWorkbenchFrame } from './useWorkbenchFrame';
 import { WorkspaceStack } from './WorkspaceDock';
 import { WorkbenchHeader, WorkbenchNavigation } from './components/WorkbenchChrome';
@@ -21,6 +21,9 @@ type FrameProps = {storePaused?:boolean} & Pick<ComponentProps<typeof WorkbenchH
 > & Partial<Pick<ComponentProps<typeof WorkbenchNavigation>,
   'canUseStudio' | 'services' | 'filteredApps' | 'loading' | 'bootError'
 >> & {
+  erp?: ReturnType<typeof import('./HostedErp').useHostedErp>;
+  baseMetadata?:WorkbenchContextValue['metadata'];
+  basePermissions?:WorkbenchContextValue['permissions'];
   frame: ReturnType<typeof useWorkbenchFrame>;
   active?: boolean;
   home?: boolean;
@@ -40,7 +43,7 @@ type FrameProps = {storePaused?:boolean} & Pick<ComponentProps<typeof WorkbenchH
 
 /** Products supply a workspace and a session adapter. Framework owns the entire outer frame. */
 export function WorkbenchFrame({
-  frame, active = true, home = false, storePaused, mode, canUseStudio = false,
+  erp,baseMetadata,basePermissions,frame, active = true, home = false, storePaused, mode, canUseStudio = false,
   services = [], filteredApps = [], loading = false, bootError = '',
   online, status, summary, detail, aiScope, frameworkPage, assistantRail, dock, toolbar, placeholder, hosted, children, ...header
 }: FrameProps) {
@@ -59,12 +62,36 @@ export function WorkbenchFrame({
   if (storefront) for (const item of commands.list()) {
     if (item.id.startsWith('app:') || ['nav:work', 'nav:cloud', 'nav:assistant'].includes(item.id)) actions.set(item.id.slice(4), () => commands.execute(item.id));
   }
+  const context=useWorkbench();
+  const ProductBoundary=erp?.product?.boundary;
+  const CompanyTools=erp?.product?.tools;
+  const visible=active && !service && !storefront;
   const stack = <>
     {frameworkPage && <div className="ovf-framework-page" data-page={frameworkPage}>
       {frameworkPage === 'work' ? <WorkPage /> : <CloudPanel />}
     </div>}
-    <WorkspaceStack {...dock} visible={active && !service && !storefront} home={home}
-      framework={!!assistantRail} dark={preferences.theme === 'dark'} />
+    <WorkbenchContext.Provider value={{...context,documentScope:undefined,metadata:baseMetadata??metadata,permissions:basePermissions??context.permissions,
+        lastRealtimeEvent:erp?.active?null:context.lastRealtimeEvent}}>
+      <WorkspaceStack {...dock} visible={visible && !erp?.active} home={home}
+        framework={!!assistantRail} dark={preferences.theme === 'dark'} />
+    </WorkbenchContext.Provider>
+    {erp?.active && erp.failure && <div className="ovf-service-notice" role="alert">Không mở được ERP cho tài khoản này.
+      <button type="button" onClick={erp.retry}>Thử lại</button></div>}
+    {erp?.active && !erp.failure && !ProductBoundary && <div className="ovf-service-notice" role="status">Đang mở ERP…</div>}
+    {ProductBoundary && erp?.product && <div className="ovf-product-surfaces" hidden={!erp.active} inert={!erp.active}>
+      <WorkbenchContext.Provider value={{...context,principal:erp.product.principal,metadata:erp.metadata,
+        workspaceApp:'openviet_erp',documentScope:'erp/'+erp.company,workspaces:erp.product.workspaces,permissions:erp.permissions,
+        workspaceActive:visible && erp.active,lastRealtimeEvent:erp.active?context.lastRealtimeEvent:null}}>
+        <ProductBoundary onScope={erp.onScope}>
+          {erp.ready ? <DocumentCreationProvider>
+            {erp?.active && CompanyTools && workspace?.id!=='accounting' &&
+              <div className="ovf-workspace-tools" role="toolbar" aria-label="Công ty"><CompanyTools /></div>}
+            <WorkspaceStack {...dock} user={dock.user+'/'+erp.company} appHome={erp.product.home}
+              visible={visible && erp.active} home={false} framework dark={preferences.theme==='dark'} />
+          </DocumentCreationProvider> : !erp.failure && <div role="status">Đang tải phân hệ…</div>}
+        </ProductBoundary>
+      </WorkbenchContext.Provider>
+    </div>}
   </>;
   const Selection = assistantRail ? SelectionProvider : Fragment;
   const content = <Selection><DocumentCreationProvider>
@@ -91,7 +118,7 @@ export function WorkbenchFrame({
       <div className="body">
         {active && !guest && <WorkbenchNavigation mode={mode} canUseStudio={canUseStudio}
           workspaces={workspaces} currentWorkspace={workspace} preferences={preferences}
-          productLabel={service === 'openviet_erp' ? 'Quản trị doanh nghiệp' : workspaces.length ? header.brandSubtitle : undefined}
+          productLabel={erp?.active || service === 'openviet_erp' ? 'Quản trị doanh nghiệp' : workspaces.length ? header.brandSubtitle : undefined}
           onModeChange={frame.setMode} onToggleSidebar={frame.toggleSidebar}
           onSidebarWidth={frame.setSidebarWidth} mobileNavOpen={mobileNavOpen} onCloseMobile={closeMobile}
           serviceMenu={service ? hosted?.menu.items : undefined}

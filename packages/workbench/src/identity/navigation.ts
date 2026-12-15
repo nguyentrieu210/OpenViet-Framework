@@ -60,6 +60,8 @@ export function safeReturnTo(value?: string | null): string {
         ? FRAMEWORK_PAGES[panel] : '/app?view=workspace';
     }
     const query = new URLSearchParams({ app });
+    const modules=url.searchParams.getAll('module');
+    if(app==='openviet_erp' && modules.length===1 && /^[a-z][a-z0-9_-]{0,63}$/.test(modules[0])) query.set('module',modules[0]);
     if (url.pathname === '/app') {
       const [doctype, extraDocType] = url.searchParams.getAll('doctype');
       const [record, extraRecord] = url.searchParams.getAll('record');

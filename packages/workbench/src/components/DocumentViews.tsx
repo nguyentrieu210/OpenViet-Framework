@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import {DocumentDialog} from './doctype/DocumentOverlays';
 import React, { useEffect, useMemo, useState } from "react";
 import {IconDown} from "@arco-design/web-react/icon";
@@ -15,6 +16,7 @@ import { displayViews, emptyConfig, viewChoices, buildRecordTree, calendarDate, 
 import "../documentViews.css";
 const MAX_VIEW_RECORDS = 2000;
 function ViewEditor({ doc, fields, configs, onSaved,close }: { close:()=>void; doc: RegisteredDocType; fields: FieldMetadata[]; configs: PublishedView[]; onSaved: (config: PublishedView) => void }) {
+  const documentFetch = useDocumentFetch();
   const { authToken } = useWorkbench();
   const {types,titles,dates,periods,statuses,parents}=viewChoices(doc,fields);
   const [config, setConfig] = useState(() => !types.length&&configs[0]?configs[0].payload:emptyConfig(doc,fields));
@@ -38,7 +40,7 @@ function ViewEditor({ doc, fields, configs, onSaved,close }: { close:()=>void; d
   async function save(publish = true) {
     setBusy(true); setError("");
     try {
-      const row = await request<PublishedView>("/api/site-content/doctype_view/" + encodeURIComponent(key), authToken, { method: "PUT", body: JSON.stringify({ expected_version: version, payload: config, publish }) });
+      const row = await request<PublishedView>("/api/site-content/doctype_view/" + encodeURIComponent(key), authToken, { method: "PUT", body: JSON.stringify({ expected_version: version, payload: config, publish }) }, documentFetch);
       setVersion(row.version); onSaved(publish ? { ...row, payload: config } : { ...row, payload: config, withdrawn: true } as PublishedView);
     } catch (e) { setError(String(e)); } finally { setBusy(false); }
   }
@@ -102,6 +104,7 @@ interface ViewProps extends GridAccess {
 }
 export function DocumentViews({ doc, fields, query, onOpenRecord, children,controls,gridLocked,revision,
   readonlyFields,canUpdateRow,onGridSaved,onGridLock }:ViewProps) {
+  const documentFetch = useDocumentFetch();
   const { authToken, principal, lastRealtimeEvent } = useWorkbench();
   const [configs, setConfigs] = useState<PublishedView[]>([]); const [selected, setSelected] = useState("");
   const [records, setRecords] = useState<DocumentRecord[]>([]); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
@@ -110,7 +113,7 @@ export function DocumentViews({ doc, fields, query, onOpenRecord, children,contr
   const admin = principalHasRole(principal, "admin")&&(configs.length>0||viewChoices(doc,fields).types.length>0);
   useEffect(() => {
     const abort = new AbortController();
-    void request<PublishedView[]>("/api/member-content/doctype_view", authToken, { signal: abort.signal })
+    void request<PublishedView[]>("/api/member-content/doctype_view", authToken, { signal: abort.signal }, documentFetch)
       .then(rows => { if (!abort.signal.aborted) setConfigs(rows.filter(row => row.payload.app === doc.app && row.payload.doctype === doc.name)); })
       .catch(e => { if (!abort.signal.aborted) setError(String(e)); });
     return () => abort.abort();
@@ -134,7 +137,7 @@ export function DocumentViews({ doc, fields, query, onOpenRecord, children,contr
         let offset = 0;
         while (true) {
           const params = queryParams({ ...current, filters: [...current.filters, ...filters], limit: 100, offset });
-          const page = await request<ListResult>("/api/docs/" + encodeURIComponent(doc.app) + "/" + encodeURIComponent(doc.name) + "?" + params, authToken, { signal: controller.signal });
+          const page = await request<ListResult>("/api/docs/" + encodeURIComponent(doc.app) + "/" + encodeURIComponent(doc.name) + "?" + params, authToken, { signal: controller.signal }, documentFetch);
           if (page.total > MAX_VIEW_RECORDS) throw new Error("Kết quả vượt 2.000 bản ghi cho chế độ xem trực quan. Thu hẹp bộ lọc hoặc tháng hiển thị; chưa hiển thị một phần dữ liệu.");
           for (const row of page.items) found.set(row.id, row);
           if (found.size > MAX_VIEW_RECORDS) throw new Error("Kết quả vượt 2.000 bản ghi. Hãy thu hẹp bộ lọc.");
@@ -162,7 +165,7 @@ export function DocumentViews({ doc, fields, query, onOpenRecord, children,contr
     pending.current=controller;
     setMoving(row.id);onGridLock(true);
     try{
-      const result=await patchCell(row,status.name,change.value,authToken,controller.signal);
+      const result=await patchCell(row,status.name,change.value,authToken,controller.signal, documentFetch);
       if(controller.signal.aborted)return;
       if(result.saved)onGridSaved([result.saved]);
       else setMoveError(result.error);

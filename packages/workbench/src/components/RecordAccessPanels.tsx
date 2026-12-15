@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import {MemberLookup} from './LookupField';
 import {
   useCallback,
@@ -40,6 +41,7 @@ interface DocumentShare {
   updated_at: string;
 }
 export function useTenantDirectory(enabled: boolean, includeInactive = false) {
+  const documentFetch = useDocumentFetch();
   const { authToken } = useWorkbench();
   const [users, setUsers] = useState<TenantUserRecord[]>([]);
   const [error, setError] = useState("");
@@ -50,7 +52,7 @@ export function useTenantDirectory(enabled: boolean, includeInactive = false) {
     }
     const controller = new AbortController();
     setError("");
-    void fetch("/api/admin/users", {
+    void documentFetch("/api/admin/users", {
       headers: { Authorization: "Bearer " + authToken },
       signal: controller.signal,
     })
@@ -70,6 +72,7 @@ export function useTenantDirectory(enabled: boolean, includeInactive = false) {
 }
 
 export function DataScopesPanel() {
+  const documentFetch = useDocumentFetch();
   const { authToken, principal, metadata } = useWorkbench();
   const admin = principalHasRole(principal, "admin");
   const { users, error: directoryError } = useTenantDirectory(admin);
@@ -120,7 +123,7 @@ export function DataScopesPanel() {
     }
     try {
       const result = await responseJson<DataScope[]>(
-        await fetch(
+        await documentFetch(
           "/api/admin/data-scopes?" + new URLSearchParams({ user_id: user }),
           { headers: { Authorization: "Bearer " + authToken } },
         ),
@@ -177,7 +180,7 @@ export function DataScopesPanel() {
       if (!payload.allowed_values.length)
         throw new Error("Chọn ít nhất một giá trị liên kết.");
       await responseJson(
-        await fetch("/api/admin/data-scopes", {
+        await documentFetch("/api/admin/data-scopes", {
           method: "POST",
           headers: {
             Authorization: "Bearer " + authToken,
@@ -393,6 +396,7 @@ export function DocumentSharesPanel({
   doctype: string;
   id: string;
 }) {
+  const documentFetch = useDocumentFetch();
   const { authToken, principal, permissions } = useWorkbench();
   const admin = principalHasRole(principal, "admin");
   const canShare = admin || (principal?.user_id === owner && principal.user_type !== "website" &&
@@ -420,7 +424,7 @@ export function DocumentSharesPanel({
     try {
       setRows(
         await responseJson<DocumentShare[]>(
-          await fetch(endpoint, {
+          await documentFetch(endpoint, {
             headers: { Authorization: "Bearer " + authToken },
           }),
         ),
@@ -468,7 +472,7 @@ export function DocumentSharesPanel({
       )
         throw new Error("Thời hạn chia sẻ phải ở tương lai.");
       await responseJson(
-        await fetch(endpoint, {
+        await documentFetch(endpoint, {
           method: "POST",
           headers: {
             Authorization: "Bearer " + authToken,

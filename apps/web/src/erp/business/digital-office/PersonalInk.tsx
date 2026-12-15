@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@arco-design/web-react';
 import { useWorkbench } from '@openviet-framework/workbench';
@@ -42,7 +43,7 @@ export function PersonalInk({ token, busy, onChange }: Props) {
     setWorking(true);
     setMessage('');
     try {
-      const response = await fetch('/api/erp/digital-office/me/signature', {
+      const response = await erpFetch('/api/erp/digital-office/me/signature', {
         method, cache: 'no-store', redirect: 'error', signal,
         headers: { Authorization: 'Bearer ' + token, ...(method === 'PUT' ? { 'Content-Type': 'application/json' } : {}) },
         body: method === 'PUT' ? JSON.stringify({ ink: draft }) : undefined,

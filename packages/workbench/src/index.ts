@@ -4,7 +4,7 @@ export { AppTile, DirectoryTools } from './components/AppDirectory';
 export { ApplicationShell } from './ApplicationShell';
 export { IdentityProvider, useIdentity, type IdentityContextValue } from './identity/IdentityContext';
 export {
-  apiUrl, bindDocumentCompany,
+  apiUrl, bindDocumentCompany, erpFetch, hostedErp,
   getApiBaseUrl,
   installApiBaseUrlInterceptor,
   setApiBaseUrl,
@@ -45,6 +45,5 @@ export { formatMoney } from './money';
 export { canCreate } from './components/doctype/presentation';
 export { showDetail, detailOf } from './components/doctype/recordDetail';
 
-export { HostedWorkbench } from './HostedWorkbench';
 export { WorkspaceGuest, useWorkspaceParent } from './ServiceWorkspace';
 export { isWorkspaceCallback } from './oidc';

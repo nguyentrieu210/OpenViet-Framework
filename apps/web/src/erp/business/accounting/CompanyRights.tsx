@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import {UnitPicker,type Grant} from './ApprovalSettings';
 import {useState} from 'react';
 import {Button} from '@arco-design/web-react';
@@ -22,7 +23,7 @@ export function CompanyRights({rows,close,busy,setBusy}:{rows:Company[];close:()
     if(!draft||!url||busy)return;
     setBusy(true);
     try{
-      const res=await fetch(url,{method:'PUT',headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify(draft)});
+      const res=await erpFetch(url,{method:'PUT',headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify(draft)});
       if(!res.ok)throw Error(res.status===409?'Quyền vừa thay đổi. Tải lại trước khi lưu.':'Không lưu được quyền công ty.');
       close();
     }catch(err){setError(String(err));}finally{setBusy(false);}

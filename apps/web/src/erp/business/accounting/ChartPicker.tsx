@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import {useEffect,useRef,useState} from 'react';
 import {Button} from '@arco-design/web-react';
 import {CurrencyField,DocumentDialog,normalizeSearchText,principalHasRole,useWorkbench} from '@openviet-framework/workbench';
@@ -52,7 +53,7 @@ function Picker({setSme,company,accounts,busy,setBusy,reload,close,regime,choose
       for(const row of chosen){
         if(!current.current)return;
         notify('Đang thêm '+row.code+' · '+count+'/'+chosen.length);
-        const result=await fetch('/api/accounting/accounts',{method:'POST',headers,signal:AbortSignal.timeout(15000),
+        const result=await erpFetch('/api/accounting/accounts',{method:'POST',headers,signal:AbortSignal.timeout(15000),
           body:JSON.stringify({company_code:company,code:row.code,name:row.name,account_type:row.type,currency})});
         if(!result.ok)throw Error(result.status===409?'Mã '+row.code+' đã tồn tại.':
           result.status===403?'Bạn chưa có quyền tạo tài khoản.':'Không tạo được mã '+row.code+' (HTTP '+result.status+').');

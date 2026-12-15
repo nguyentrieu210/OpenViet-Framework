@@ -9,7 +9,8 @@ import { ThemeButton, useAppearance } from './Appearance';
 import { modulePresentation } from './modulePresentation';
 import { useWorkHome } from './WorkHome';
 import { ProductMark, BrandName, displayBrand } from './ProductMark';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import './workspaceNavigation.css';
 import {
   IconApps, IconHome, IconCode, IconMenuFold, IconMenuUnfold, IconSearch,
   IconSettings, IconNotification, IconDown, IconRight, IconUser, IconFile,
@@ -195,6 +196,22 @@ interface NavigationProps {
   bootError: string;
 }
 
+// Keep each list's offset in this signed-in shell. A filtered list is temporary.
+function useNavigationScroll(key: string | undefined, filtered: boolean, collapsed: boolean) {
+  const offsets = useRef(new Map<string, number>());
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!key || collapsed || !ref.current) return;
+    ref.current.scrollTop = filtered ? 0 : offsets.current.get(key) ?? 0;
+  }, [key, filtered, collapsed]);
+  const onScroll = ({ currentTarget }: React.UIEvent<HTMLDivElement>) => {
+    if (key && !filtered && !collapsed && currentTarget.clientHeight) {
+      offsets.current.set(key, currentTarget.scrollTop);
+    }
+  };
+  return { ref, onScroll };
+}
+
 export function WorkbenchNavigation({
   mode, canUseStudio, preferences, onModeChange, onToggleSidebar, onSidebarWidth,
   mobileNavOpen, onCloseMobile, activePanelId, chat, assistantOpen, onCloseAssistant, commands, services, serviceMenu, extensions,
@@ -206,6 +223,10 @@ export function WorkbenchNavigation({
   const currentApp = workspaceApp && !workspaces.length && !serviceMenu && mode === 'business'
     ? metadata.getApps().find(app => app.id === workspaceApp) : undefined;
   const navigationLabel = currentApp?.label || productLabel;
+  const moduleKey = workspaces.length && mode === 'business' ? workspaceApp || 'product' : undefined;
+  const itemKey = moduleKey && JSON.stringify([moduleKey, currentWorkspace?.id]);
+  const moduleScroll = useNavigationScroll(moduleKey, !!sidebarQuery, preferences.sidebarCollapsed);
+  const itemScroll = useNavigationScroll(itemKey, !!sidebarQuery, preferences.sidebarCollapsed);
   const installed = commands.list().filter(command => command.id.startsWith('app:'));
   const section = React.useContext(StoreSectionContext);
   const exploring = !section || section.path === '/apps';
@@ -310,7 +331,7 @@ export function WorkbenchNavigation({
         className={'sidebar' + (mobileNavOpen ? ' is-open' : '') + (preferences.sidebarCollapsed ? ' is-collapsed' : '')}
         style={{ '--wb-sidebar-width': preferences.sidebarWidth + 'px' } as React.CSSProperties}>
         <div className="wb-sidebar-heading">
-          <span className={productLabel ? 'wb-product-label' : undefined}>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Điều hướng' : navigationLabel || 'Nghiệp vụ'}</span>
+          <span className={productLabel ? 'wb-product-label' : undefined} title={navigationLabel}>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Điều hướng' : navigationLabel || 'Nghiệp vụ'}</span>
           {(enabled || navigationLabel) && <button type="button" className="wb-icon-btn" aria-label="Tìm phân hệ" aria-expanded={filterOpen}
             onClick={() => { setFilterOpen(!filterOpen); onSidebarQuery(''); if (!filterOpen) requestAnimationFrame(() => searchRef.current?.focus()); }}><IconSearch /></button>}
           <button type="button" className="wb-mobile-close wb-icon-btn" aria-label="Đóng điều hướng" onClick={onCloseMobile}><IconClose /></button>
@@ -329,10 +350,10 @@ export function WorkbenchNavigation({
             placeholder="Tìm phân hệ..." autoComplete="off" spellCheck={false}
             value={sidebarQuery} onChange={(e) => onSidebarQuery(e.target.value)} onKeyDown={event => { if (event.key === 'Escape' && sidebarQuery) { event.stopPropagation(); onSidebarQuery(''); } }} />
         </search>}
-        <div className="wb-nav-scroll" data-workspaces={workspaces.length>0 && mode==='business' || undefined}>
+        <div className="wb-nav-scroll" data-workspaces={moduleKey ? true : undefined}>
           <div className="nav-section">
             <div className="caption">{mode === 'studio' ? 'Công cụ nền tảng' : 'Không gian'}</div>
-            {inApp && (!currentApp || mobileNavOpen) && navButton('framework', 'nav:framework', 'Trang chủ', IconHome)}
+            {inApp && ((!currentApp && !workspaces.length) || mobileNavOpen) && navButton('framework', 'nav:framework', 'Trang chủ', IconHome)}
             {mode === 'studio' && navButton('overview', 'nav:overview', 'Tổng quan', IconHome)}
             {enabled ? <>
               {([
@@ -357,14 +378,14 @@ export function WorkbenchNavigation({
                   {className:'wb-nav-icon'})}<span className="nav-btn-label">{item.title}</span>
               </button>)}
           </div>}
-          {workspaces.length > 0 && mode === 'business' && <div className="caption">Phân hệ</div>}
-          {workspaces.length > 0 && mode === 'business' && <div className="nav-section ovf-business-list">
+          {moduleKey && <div className="caption">Phân hệ</div>}
+          {moduleKey && <div {...moduleScroll} className="nav-section ovf-business-list">
             {workspaces.filter(item => !sidebarQuery || (item.title + ' ' + item.keywords?.join(' ')).toLowerCase().includes(sidebarQuery.trim().toLowerCase())).map(item => <button key={item.id} title={item.title} type="button" className={'nav-btn' + (item === currentWorkspace ? ' is-active' : '')}
               aria-current={item === currentWorkspace ? 'page' : undefined} onClick={() => commands.execute('workspace:' + item.id)}>
               {React.createElement(item.icon ?? IconApps, { className: "wb-nav-icon" })}<span className="nav-btn-label">{item.title}</span>
             </button>)}
           </div>}
-          <div className="wb-workspace-items" key={currentWorkspace?.id??'default'}>
+          <div {...itemScroll} className="wb-workspace-items" key={itemKey ?? 'default'}>
           {currentWorkspace && (Navigation ? <Navigation /> : !!currentWorkspace.panels?.length && <div className="nav-section">
             <div className="caption">{currentWorkspace.title}</div>
             {currentWorkspace.panels?.map(panel => {

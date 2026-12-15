@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../../WorkbenchContext';
 import {useGridEditing, type GridAccess} from './GridEditing';
 import {moveColumn, visibleColumns} from './grid';
 import {ListPopover} from './DocumentOverlays';
@@ -93,6 +94,7 @@ export function DocTypeListTab({
   previewId, openPanels, listMenu,
   ...access
 }: Props) {
+  const documentFetch = useDocumentFetch();
   const { authToken } = useWorkbench();
   const defaultColumns = listColumns.some((f) => f.in_list_view)
     ? listColumns.filter((f) => f.in_list_view).map((f) => f.name)
@@ -232,7 +234,7 @@ export function DocTypeListTab({
     setExporting(true);
     setError("");
     try {
-      const response = await fetch(`/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/export/page`, {
+      const response = await documentFetch(`/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/export/page`, {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + authToken, 'Content-Type': 'application/json' },
         body: JSON.stringify(subset.map(row => row.id)),
@@ -274,7 +276,7 @@ export function DocTypeListTab({
     setExporting(true);
     setError("");
     try {
-      const res = await fetch("/api/reports/export.csv", {
+      const res = await documentFetch("/api/reports/export.csv", {
         method: "POST",
         headers: {
           Authorization: "Bearer " + authToken,

@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import {LookupField} from './LookupField';
 import { useEffect, useState } from "react";
 import { useWorkbench } from "../WorkbenchContext";
@@ -35,6 +36,7 @@ export function LinkInput({
   compact,
   onChange,
 }: LinkInputProps) {
+  const documentFetch = useDocumentFetch();
   const { commands, health, authToken, principal, openDocument } =
     useWorkbench();
   const [search,setSearch]=useState<string>();
@@ -56,7 +58,7 @@ export function LinkInput({
       );
       if (!option) {
         const params = new URLSearchParams({ q: value, limit: "20" });
-        const res = await fetch(
+        const res = await documentFetch(
           "/api/docs/" +
             encodeURIComponent(targetDoc.app) +
             "/" +
@@ -98,7 +100,7 @@ export function LinkInput({
       if (query.trim()) {
         qs.set("q", query.trim());
       }
-      fetch(
+      documentFetch(
         `/api/docs/${encodeURIComponent(targetDoc.app)}/${encodeURIComponent(targetDoc.name)}/lookup?${qs.toString()}`,
         {
           signal: controller.signal,

@@ -1,0 +1,10 @@
+/* Changing the active row's weight must not reflow the two navigation lists. */
+.ovf-workbench .sidebar[data-application] .wb-sidebar-heading > .wb-product-label,
+.sidebar[data-application] .wb-nav-scroll[data-workspaces] .nav-btn .nav-btn-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sidebar[data-application] .wb-sidebar-heading > .wb-icon-btn {
+  flex: none;
+}

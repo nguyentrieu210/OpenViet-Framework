@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import React, { useCallback, useEffect, useId, useState } from 'react';
 import { Alert, Button, Tag } from '@arco-design/web-react';
 import { IconClose, IconRefresh } from '@arco-design/web-react/icon';
@@ -125,7 +126,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
 
   const loadAccounts = useCallback(async (signal?: AbortSignal) => {
     if (!canUse) return;
-    const res = await fetch(
+    const res = await erpFetch(
       `/api/accounting/accounts?company=${encodeURIComponent(company)}`,
       { headers: { Authorization: `Bearer ${authToken}` }, signal }
     );
@@ -137,7 +138,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
 
   const loadJournals = useCallback(async (signal?: AbortSignal) => {
     if (!canUse) return;
-    const res = await fetch(
+    const res = await erpFetch(
       `/api/accounting/journals?company=${encodeURIComponent(company)}`,
       { headers: { Authorization: `Bearer ${authToken}` }, signal }
     );
@@ -181,7 +182,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await fetch('/api/accounting/accounts', {
+      const res = await erpFetch('/api/accounting/accounts', {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({
@@ -212,7 +213,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await fetch('/api/accounting/journals', {
+      const res = await erpFetch('/api/accounting/journals', {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({
@@ -247,7 +248,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await fetch(`/api/accounting/journals/${encodeURIComponent(je.id)}/post`, {
+      const res = await erpFetch(`/api/accounting/journals/${encodeURIComponent(je.id)}/post`, {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({ company_code: company, expected_version: je.version }),
@@ -283,7 +284,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await fetch(`/api/accounting/journals/${encodeURIComponent(journal.id)}/reverse`, {
+      const res = await erpFetch(`/api/accounting/journals/${encodeURIComponent(journal.id)}/reverse`, {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({

@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CommandRegistry, WorkbenchCommand } from "../registries";
 import { isStudioCommand } from "../preferences";
@@ -31,6 +32,7 @@ export function CommandPalette({
   commands,
   studioMode = false,
 }: CommandPaletteProps) {
+  const documentFetch = useDocumentFetch();
   const { authToken, principal, openDocument } = useWorkbench();
   const [documents, setDocuments] = useState<DocumentSearchResponse | null>(
     null,
@@ -86,7 +88,7 @@ export function CommandPalette({
     const controller = new AbortController();
     setSearching(true);
     const timer = window.setTimeout(() => {
-      void fetch(
+      void documentFetch(
         "/api/search?" +
           new URLSearchParams({ q: needle.slice(0, 200), limit: "20" }),
         {
@@ -109,7 +111,7 @@ export function CommandPalette({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, open, authToken, principal, openDocument]);
+  }, [query, open, authToken, principal, openDocument,documentFetch]);
 
   useEffect(() => {
     if (selectedIndex >= results.length) setSelectedIndex(0);

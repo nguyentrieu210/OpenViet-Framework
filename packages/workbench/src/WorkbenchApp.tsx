@@ -1,3 +1,6 @@
+import {useHostedErp, type LoadErp} from './HostedErp';
+import {navigate} from './identity/navigation';
+import {erpFetch} from './api';
 import { useAssistantRail } from "./components/AssistantRail";
 import type { FrameworkPage } from "./identity/navigation";
 import { displayBrand } from "./components/ProductMark";
@@ -111,6 +114,8 @@ export interface WorkbenchAppProps {
   onChangePage?: (store: boolean, target?: FrameworkPage | 'marketplace') => void;
   onOpenAccount?: () => void;
   entryMode?: WorkbenchMode;
+  loadErp?: LoadErp;
+  initialModule?: string;
   initialAppId?: string;
   frameworkPage?: Exclude<FrameworkPage, 'assistant'>;
   initialDocType?: string;
@@ -165,7 +170,7 @@ export function WorkbenchApp({
   onChangePage,
   onOpenAccount,
   entryMode,
-  initialAppId,
+  loadErp, initialModule, initialAppId,
   frameworkPage,
   initialDocType,
   initialRecordId,
@@ -230,33 +235,41 @@ export function WorkbenchApp({
     useState<RealtimeEvent | null>(null);
 
   const [activePanelId, setActivePanelId] = useState<string | null>("overview");
+  const erp=useHostedErp(loadErp,scope,authToken,principal);
   const namespace = scope || '';
   const catalogOwner = currentApiBase + '/' + layoutUserId + (storageKey ? '/'+storageKey : '');
   const catalog = tenantApps?.owner === catalogOwner ? tenantApps.apps : baseApps;
-  const workspaces = !isManaged ? productWorkspaces : scope && catalog.some(app => app.id === scope)
+  const workspaces = erp.active ? erp.product?.workspaces ?? NO_WORKSPACES : !isManaged ? productWorkspaces : scope && catalog.some(app => app.id === scope)
     ? applicationWorkspaces?.[scope] ?? NO_WORKSPACES : NO_WORKSPACES;
-  const business = selections[namespace];
+  const selected=selections[namespace];
+  const business=erp.active ? (initialModule ? selected?.id===initialModule ? selected : {id:initialModule} : undefined) : selected;
+  const lastModule=useRef<string|undefined>(undefined);
+  useEffect(()=>{ if(erp.active) lastModule.current=initialModule },[erp.active,initialModule]);
   const sharedAssistant = isManaged && !!onChangePage;
   const assistantRail = useAssistantRail(sharedAssistant && principal ? currentApiBase + '/' + layoutUserId : '');
   const openRail = assistantRail.open;
   const handled = useRef(new WeakSet<Selection>());
   const selectBusiness = useCallback((item?: Selection) => {
     setSelections(prev => ({ ...prev, [namespace]: item }));
-    if (!isManaged) productRoute?.navigate(item?.id);
+    if (erp.active) {
+      const params=new URLSearchParams({app:'openviet_erp'});
+      if(item)params.set('module',item.id);
+      navigate('/app?'+params);
+    } else if (!isManaged) productRoute?.navigate(item?.id);
     setMobileNavOpen(false);
-    if (scope && initialDocType && onWorkspace) onWorkspace(scope);
-  }, [namespace, scope, initialDocType, onWorkspace, isManaged, productRoute]);
+    if (!erp.active && scope && initialDocType && onWorkspace) onWorkspace(scope);
+  }, [namespace, scope, initialDocType, onWorkspace, isManaged, productRoute,erp.active]);
   useEffect(() => {
     if (isManaged || !productRoute || loading) return;
     const id = productRoute.id;
     setSelections(prev => prev['']?.id === id ? prev : { ...prev, '': id ? { id } : undefined });
   }, [isManaged, productRoute, loading]);
-  const definition = initialDocType ? undefined : workspaces.find(item => item.id === business?.id);
+  const definition = initialDocType && !erp.active ? undefined : workspaces.find(item => item.id === business?.id);
   const inBusiness = Boolean(definition || scope);
   const preferenceScope = isManaged ? brandName + ":" + layoutUserId : brandName;
   const frame = useWorkbenchFrame({
     preferenceScope,
-    navKey: isManaged && storefront ? ':storefront' : definition ? namespace + ':business:' + definition.id : scope,
+    navKey: isManaged && storefront ? ':storefront' : scope || (productWorkspaces.length ? 'business' : undefined),
     active, isManaged, lightDefault: isManaged || productWorkspaces.length > 0, entryMode,
   });
   const { preferences, sidebarQuery, setSidebarQuery, setMobileNavOpen, setPaletteOpen, sessionOpen, setSessionOpen } = frame;
@@ -273,7 +286,7 @@ export function WorkbenchApp({
   const home = isManaged && !inBusiness && mode === "business";
   const { rows: services, retained, offline, loading: checkingServices } = useServiceApps(isManaged ? authToken : "");
   const showPalette = useCallback(() => setPaletteOpen(true), []);
-  const hosted = useServiceWorkspaces(retained, scope, active, preferences.theme, showPalette, offline, checkingServices);
+  const hosted = useServiceWorkspaces(retained, erp.active ? undefined : scope, active, preferences.theme, showPalette, offline, checkingServices);
   const { current: serviceId, menu: serviceMenu, run: sendService } = hosted;
   const panelComponents = useMemo(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -437,7 +450,7 @@ export function WorkbenchApp({
   },[ProductBoundary, storageKey, refreshCustomDocTypes, refreshPermissions]);
 
   useEffect(() => {
-    if (!scopeReady || !active || !health?.documents_enabled || !authToken || !principal) {
+    if (!scopeReady || (erp.active && !erp.ready) || !active || !health?.documents_enabled || !authToken || !principal) {
       setRealtimeConnected(false);
       return;
     }
@@ -447,7 +460,7 @@ export function WorkbenchApp({
     let timer: number | undefined;
     const connect = async () => {
       try {
-        const res = await fetch("/api/events", {
+        const res = await (erp.active?erpFetch:fetch)("/api/events", {
           signal: controller.signal,
           headers: {
             Authorization: "Bearer " + authToken,
@@ -503,7 +516,7 @@ export function WorkbenchApp({
       window.clearTimeout(timer);
       setRealtimeConnected(false);
     };
-  }, [active, health?.documents_enabled, authToken, principal, scopeReady, storageKey]);
+  }, [active, health?.documents_enabled, authToken, principal, scopeReady, storageKey,erp.active,erp.ready,erp.company]);
 
   const openPanel = useCallback(
     (id: string, title: string, component: string) => {
@@ -624,7 +637,7 @@ export function WorkbenchApp({
 
   const scopedApps = canLoadTenantApps && tenantApps?.owner === catalogOwner ? tenantApps.apps : null;
 
-  const apps = useMemo<AppManifest[]>(() => {
+  const frameworkApps = useMemo<AppManifest[]>(() => {
     const catalog = scopedApps ?? baseApps;
     if (customDoctypes.length === 0) return catalog;
     return [
@@ -640,27 +653,28 @@ export function WorkbenchApp({
     ];
   }, [baseApps, customDoctypes, scopedApps]);
 
-  const doctypes = useMemo<RegisteredDocType[]>(
+  const frameworkDocs = useMemo<RegisteredDocType[]>(
     () => [...(scopedApps?.flatMap((app) => app.doctypes.map((doc) => ({ ...doc, app: app.id }))) ?? baseDoctypes), ...customDoctypes],
     [baseDoctypes, customDoctypes, scopedApps],
   );
 
-  const metadata = useMemo(
-    () => new MetadataRegistry(apps, doctypes),
-    [apps, doctypes],
-  );
+  const frameworkMetadata=useMemo(()=>new MetadataRegistry(frameworkApps,frameworkDocs),[frameworkApps,frameworkDocs]);
+  const metadata=erp.active?erp.metadata:frameworkMetadata;
+  const apps=erp.active?erp.apps:frameworkApps;
+  const doctypes=erp.active?erp.docs:frameworkDocs;
   const surface = useMemo<Surface>(() => {
     if (definition) {
       const doc = definition.documents?.map(row => metadata.getDocType(row.app, row.name)).find(row => row && !row.is_child);
       return { key: (scope ? 'app:' + scope + ':' : '') + 'business:' + definition.id, app: scope, definition, document: doc };
     }
     if (!scope) return { key: 'default' };
-    const doc = initialDocType && metadata.getDocType(scope, initialDocType);
+    const doc = !erp.active && initialDocType && metadata.getDocType(scope, initialDocType);
     if (doc && !doc.is_child) return { key: panelIdForDocType(scope, doc.name), app: scope, document: doc };
     return { key: 'app:' + scope, app: scope };
   }, [definition, scope, initialDocType, metadata]);
   const workspaceId = surface.key;
-  const dockReady = focused?.key === workspaceId ? focused.api : null;
+  const dockReady = (!erp.active || erp.ready) && focused?.key === workspaceId ? focused.api : null;
+  useEffect(()=>{if(erp.active && !erp.ready){dockRef.current=null;setFocused(undefined);setActivePanelId(null)}},[erp.active,erp.ready]);
   // Only an explicit Overview command should override the tab restored for this app.
   const pendingOverview = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -689,7 +703,7 @@ export function WorkbenchApp({
 
   const resetLayout = useCallback(() => {
     if (!dockReady) return;
-    clearPersistedLayout(workspaceId, layoutUserIdRef.current);
+    clearPersistedLayout(workspaceId, layoutUserIdRef.current+(erp.active?'/'+erp.company:''));
     if (home) {
       chooseLayout.current?.("work");
     } else {
@@ -697,7 +711,7 @@ export function WorkbenchApp({
       initializeSurface(dockReady, surface);
     }
     setMobileNavOpen(false);
-  }, [home, dockReady, openOverview, surface, workspaceId]);
+  }, [home, dockReady, openOverview, surface, workspaceId,erp.active,erp.company]);
 
   const ownerOf = useCallback((app: string, name: string) => workspaces.find(item =>
     item.documents?.some(doc => doc.app === app && doc.name === name)), [workspaces]);
@@ -711,7 +725,7 @@ export function WorkbenchApp({
       // A list opened from the global palette already owns this record's tab.
       // Keep its unsaved draft in place instead of creating a second list in a new dock.
       const hasList = !storefront && dockRef.current?.getPanel(panelIdForDocType(app, name));
-      if (!owner && !hasList && (scope !== app || initialDocType !== name) && onWorkspace) {
+      if (!erp.active && !owner && !hasList && (scope !== app || initialDocType !== name) && onWorkspace) {
         onWorkspace(app, name, recordId);
         return;
       }
@@ -849,12 +863,17 @@ export function WorkbenchApp({
         const row = services.find(item => item.app_id === service.id);
         const origin = row && serviceOrigin(row);
         const internal = isWorkspaceService(service.id) && !!onWorkspace;
-        if (!origin && !(internal && checkingServices && storefront)) continue;
+        if (!(erp.available && service.id==='openviet_erp') && !origin && !(internal && checkingServices && storefront)) continue;
         reg.register({
           id: "app:" + service.id, title: service.title, group: "Ứng dụng", keywords: [service.badge],
           navigation: { label: service.title, external: !internal, examples: appExamples(service.title, service.id) },
           run: () => {
-            if (internal) { setMobileNavOpen(false); onWorkspace(service.id); }
+            if (internal) {
+              setMobileNavOpen(false);
+              if (erp.available && service.id==='openviet_erp' && lastModule.current)
+                navigate('/app?'+new URLSearchParams({app:service.id,module:lastModule.current}));
+              else onWorkspace(service.id);
+            }
             else window.open(origin, "_blank", "noopener,noreferrer");
           },
         });
@@ -876,9 +895,9 @@ export function WorkbenchApp({
           keywords:['layout'], run:()=>sendService('workbench:reset-layout')});
         return local;
       }
-      for (const app of apps) {
-        if (isServiceApp(app.id)) continue;
-        const first = doctypes.find(doc => doc.app === app.id && !doc.is_child);
+      for (const app of frameworkApps) {
+        if (isServiceApp(app.id) || (erp.available && app.id==='erp_core')) continue;
+        const first = frameworkDocs.find(doc => doc.app === app.id && !doc.is_child);
         if (!first || serviceApps.some(service => service.title === app.label && services.some(row => row.app_id === service.id))) continue;
         reg.register({
           id: "app:" + app.id, title: app.label, group: "Ứng dụng", keywords: [app.id],
@@ -921,7 +940,7 @@ export function WorkbenchApp({
         run: () => {
           const owner = ownerOf(doc.app, doc.name);
           if (owner && owner !== definition) selectBusiness({ id: owner.id, app: doc.app, doc: doc.name });
-          else if (!owner && (scope || frameworkPage) && (scope !== doc.app || initialDocType !== doc.name) && onWorkspace)
+          else if (!erp.active && !owner && (scope || frameworkPage) && (scope !== doc.app || initialDocType !== doc.name) && onWorkspace)
             onWorkspace(doc.app, doc.name);
           else openDocType(doc);
         },
@@ -1000,7 +1019,7 @@ export function WorkbenchApp({
     openSession,
     workspaces, showWorkspace, definition, ownerOf, lastDocument, initialDocType, selectBusiness, selections,
     home, scope, onWorkspace, onOpenApps, openAssistant, onChangePage, storefront, frameworkPage, canUseStudio, services,
-    serviceId, serviceMenu, sendService, checkingServices,
+    serviceId, serviceMenu, sendService, checkingServices, erp.available,frameworkApps,frameworkDocs,
   ]);
 
   useEffect(() => {
@@ -1012,16 +1031,16 @@ export function WorkbenchApp({
   }, [active, scope, storefront, dockReady, commands]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || (erp.active && !erp.ready)) return;
     const openDataOperations = () => commands.execute("workbench:data-operations");
     window.addEventListener("ovf:open-data-operations", openDataOperations);
     return () => window.removeEventListener("ovf:open-data-operations", openDataOperations);
-  }, [active, commands]);
+  }, [active, commands, erp.active,erp.ready]);
 
   // Keep page <title> synchronized with active tab
   useEffect(() => {
     if (!active) return;
-    const productName = displayBrand(brandName) + (productHome ? ' · ' + brandSubtitle : '');
+    const productName = (erp.active?'OpenViệt ERP':displayBrand(brandName)) + (productHome ? ' · ' + brandSubtitle : '');
     if (storefront) { document.title = (storeTitle || "Trang chủ") + " | " + productName; return; }
     if (definition && activePanelId?.startsWith('domain:')) {
       const panel = definition.panels?.find(item => panelKey(definition.id, item.id) === activePanelId);
@@ -1139,10 +1158,11 @@ export function WorkbenchApp({
       .filter(entry => entry.docs.length > 0 || (!needle && !workspaces.length));
   }, [scope, definition, ownerOf, workspaces, mode, apps, metadata, sidebarQuery]);
 
-  const workspaceTitle = scope ? metadata.getApps().find(app => app.id === scope)?.label : undefined;
+  const workspaceTitle = erp.active ? 'ERP' : scope ? metadata.getApps().find(app => app.id === scope)?.label : undefined;
   const contextValue = useMemo(
     () => ({
       queryMap: serviceId==="openviet_gis"?hosted.queryMap:undefined,
+      documentScope:erp.active ? "erp/"+erp.company : undefined,
       workspaceApp: scope, workspace: definition, workspaces, workspaceActive: active, organizationName, displayName,
       metadata,
       commands,
@@ -1151,7 +1171,7 @@ export function WorkbenchApp({
       authToken,
       principal,
       authError,
-      permissions,
+      permissions:erp.active ? erp.permissions : permissions,
       extensions,
       overviewTitle,
       overviewSubtitle,
@@ -1165,7 +1185,7 @@ export function WorkbenchApp({
       refreshPermissions,
     }),
     [
-      active, definition, scope, workspaces, organizationName, displayName, serviceId, hosted.queryMap,
+      active, definition, scope, workspaces, organizationName, displayName, serviceId, hosted.queryMap,erp.active,erp.permissions,erp.company,
       metadata,
       commands,
       health,
@@ -1188,7 +1208,7 @@ export function WorkbenchApp({
   );
 
   const content = (
-      <WorkbenchFrame
+      <WorkbenchFrame erp={erp} baseMetadata={frameworkMetadata} basePermissions={permissions}
         toolbar={ProductTools && principal ? <ProductTools/> : undefined}
         showNotifications={showNotifications}
         assistantRail={sharedAssistant ? assistantRail : undefined}
@@ -1198,7 +1218,7 @@ export function WorkbenchApp({
         sessionLabel={principal ? principal.user_id + " (" + principal.roles[0] + ")"
           : health?.documents_enabled ? "Đăng nhập" : "Phiên làm việc"}
         authenticated={Boolean(principal)} onOpenApps={onOpenApps} onOpenOrganization={onOpenOrganization}
-        canUseStudio={canUseStudio && !inBusiness} services={services}
+        canUseStudio={canUseStudio && !inBusiness} services={erp.available?services.filter(row=>row.app_id!=='openviet_erp'):services}
         filteredApps={serviceId ? [] : filteredApps} loading={loading} bootError={bootError}
         online={health?.status === "ok"}
         status={bootError ? "Mất kết nối" : loading ? "Đang kết nối" : health?.status === "ok" ? "Đã kết nối" : "Chưa sẵn sàng"}

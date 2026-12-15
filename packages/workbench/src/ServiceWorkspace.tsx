@@ -121,7 +121,7 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
     ? rows.find(row => row.app_id === current) : undefined;
   const destination = external && serviceOrigin(external);
   useEffect(() => {
-    if (active && !loading && !offline && destination && safeOrigin(destination)) window.location.replace(destination);
+    if (standalone && active && !loading && !offline && destination && safeOrigin(destination)) window.location.replace(destination);
   }, [active, loading, offline, destination]);
   const [visited, setVisited] = useState<string[]>([]);
   const [menu, setMenu] = useState<Menu>(emptyMenu);
@@ -146,6 +146,9 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
   const views = <>
     {current && (loading || offline || (!available.some(item => item.id === current) && !(destination && safeOrigin(destination)))) &&
       <section className="ovf-service-notice" role="status">{loading ? 'Đang mở ứng dụng…' : offline ? 'Chưa kiểm tra được trạng thái dịch vụ.' : 'Ứng dụng chưa sẵn sàng cho tổ chức này.'}</section>}
+    {!standalone && current && !loading && !offline && destination && safeOrigin(destination) &&
+      <section className="ovf-service-notice"><a href={destination} target="_blank" rel="noopener noreferrer">
+        Mở {serviceApps.find(row=>row.id===current)?.title} trong thẻ mới</a></section>}
     {available.map(({id, title, origin}) => (current === id || visited.includes(id)) &&
       <ServiceView key={id + origin} {...{id, title, origin, theme, bind, onPalette}}
         active={active && current === id && !offline} onMenu={setMenu} />)}

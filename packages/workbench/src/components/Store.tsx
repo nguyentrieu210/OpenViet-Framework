@@ -1,3 +1,4 @@
+import {hostedErp} from '../api';
 import { FRAMEWORK_PAGES, frameworkPage } from '../identity/navigation';
 import { AccountPhoto } from '../identity/AccountPhoto';
 import './store-sections.css';
@@ -296,11 +297,9 @@ export function Store({ query, setQuery, actions, installed = [], adminToken, re
     }
   }
   for (const id of launches.keys()) {
-    if (isWorkspaceFrontendDisabled(id) && !(localErp && id === 'openviet_erp')) launches.delete(id);
+    if (isWorkspaceFrontendDisabled(id) && !((localErp || hostedErp) && id === 'openviet_erp')) launches.delete(id);
   }
-  if (actions && document.querySelector('meta[name="openviet-erp"][content="hosted"]')) {
-    launches.set('openviet_erp', () => window.location.assign('/erp/'));
-  }
+
   const openSelected = selected && launches.get(selected.id);
   return <StoreDirectoryContext.Provider value={{...directory,select}}>
     {actions && section?.path !== '/website' && (!selected || (section && !mine)) && <HomeNav admin={!!adminToken} />}

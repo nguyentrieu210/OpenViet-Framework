@@ -188,6 +188,9 @@ body,
 .wb-mobile-scrim { display: none; }
 .workspace { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .workspace:has(> .ovf-workspace-tools) { display: flex; flex-direction: column; }
+.ovf-product-surfaces:not([hidden]) {display:flex;flex-direction:column;min-width:0;min-height:0;height:100%}
+.ovf-product-surfaces[hidden] {display:none!important}
+.ovf-product-surfaces > .ovf-workspace-tools ~ .ovf-surface,
 .workspace > .ovf-workspace-tools ~ .ovf-surface { flex: 1; min-height: 0; height: auto; }
 .ovf-surface { display: flex; flex-direction: column; height: 100%; min-width: 0; }
 .workspace:has(> .ovf-store) { position: relative; }

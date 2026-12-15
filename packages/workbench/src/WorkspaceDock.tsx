@@ -73,6 +73,7 @@ export function initializeSurface(dock: DockviewApi, surface: Surface) {
 }
 
 interface Props {
+  appHome?: React.FunctionComponent;
   surface: Surface;
   user: string;
   visible: boolean;
@@ -85,7 +86,7 @@ interface Props {
 }
 
 /** Only this content region is retained when switching workspaces. The shell stays mounted once. */
-function WorkspaceDock({ surface, user, visible, home, framework, businessDocuments, dark, components, onFocus }: Props) {
+function WorkspaceDock({ appHome, surface, user, visible, home, framework, businessDocuments, dark, components, onFocus }: Props) {
   const [api, setApi] = useState<DockviewApi>();
   const context = useWorkbench();
   const { storefront } = useWorkHome();
@@ -101,12 +102,12 @@ function WorkspaceDock({ surface, user, visible, home, framework, businessDocume
   const Provider = definition?.provider ?? React.Fragment;
   const Selection = framework ? React.Fragment : SelectionProvider;
   const registry = useMemo(() => {
-    const map: Props['components'] = { ...components, overview: app || definition ? AppHome : components.overview ?? HomePanel };
+    const map: Props['components'] = { ...components, overview: appHome && !definition ? appHome : app || definition ? AppHome : components.overview ?? HomePanel };
     // Accept old layouts long enough to retire their utility panes on restore.
     if (framework) for (const key of ['work-recent','work-detail']) map[key] = () => null;
     if (definition) for (const panel of definition.panels ?? []) map[panelKey(definition.id, panel.id)] = panel.component;
     return map;
-  }, [components, definition, app, framework]);
+  }, [components, definition, app, framework,appHome]);
 
   useLayoutEffect(() => {
     if (!api || !visible) return;

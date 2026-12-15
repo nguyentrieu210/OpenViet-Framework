@@ -9,7 +9,7 @@ export function AppDirectory() {
   const [list, setList] = useState(false);
   const needle = normalizeSearchText(query);
   const matches = (value: string) => normalizeSearchText(value).includes(needle);
-  const enabled = ERP_WORKSPACES.filter(app => workspaces?.includes(app));
+  const enabled = ERP_WORKSPACES.filter(app=>workspaces?.some(item=>item.id===app.id));
   const shortcuts = needle ? enabled.flatMap(app => (app.documents ?? []).flatMap(({app:scope,name})=>{
     const doc=metadata.getDocType(scope,name);
     if(!doc || doc.is_child || !matches([doc.label,doc.name,app.title].join(' '))) return [];

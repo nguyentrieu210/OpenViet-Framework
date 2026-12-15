@@ -3,9 +3,11 @@ export async function fetchWithRateLimitRetry(
   input: RequestInfo | URL,
   init: RequestInit = {},
   onWait?: (seconds: number) => void,
+  send: typeof fetch = fetch,
 ): Promise<Response> {
   for (let attempt = 0; ; attempt += 1) {
-    const response = await fetch(input, init);
+    init.signal?.throwIfAborted();
+    const response = await send(input, init);
     if (response.status !== 429 || attempt >= 4) return response;
     const raw = response.headers.get('Retry-After');
     const numeric = raw === null ? NaN : Number(raw);

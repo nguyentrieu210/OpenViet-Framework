@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import { CurrencyField,UnitField } from './ReferenceFields';
 import { MoneyInput } from './MoneyInput';
 import { moneyCurrency } from '../money';
@@ -35,6 +36,7 @@ function AttachmentInput({
   attachment,
   onChange,
 }: Props) {
+  const documentFetch = useDocumentFetch();
   const { authToken } = useWorkbench();
   const [files, setFiles] = useState<AttachmentRecord[]>([]);
   const [error, setError] = useState("");
@@ -52,7 +54,7 @@ function AttachmentInput({
   useEffect(() => {
     if (!base) return;
     const controller = new AbortController();
-    void fetch(base, {
+    void documentFetch(base, {
       headers: { Authorization: "Bearer " + authToken },
       signal: controller.signal,
     })
@@ -71,7 +73,7 @@ function AttachmentInput({
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(base, {
+      const res = await documentFetch(base, {
         method: "POST",
         headers: {
           Authorization: "Bearer " + authToken,

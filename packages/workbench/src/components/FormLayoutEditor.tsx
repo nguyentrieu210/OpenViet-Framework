@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import React, { useEffect, useState } from "react";
 import { Alert, Button } from "@arco-design/web-react";
 import { responseJson } from "../dataQuery";
@@ -21,6 +22,7 @@ export function FormLayoutEditor({ doc, layout, token, onSaved }: {
   token: string;
   onSaved: (layout: FormLayout) => void;
 }) {
+  const documentFetch = useDocumentFetch();
   const [fields, setFields] = useState(layout.fields);
   const [code, setCode] = useState("");
   const [label, setLabel] = useState("");
@@ -38,7 +40,7 @@ export function FormLayoutEditor({ doc, layout, token, onSaved }: {
       const sanitized = Object.fromEntries(Object.entries(fields).map(([name, field]) => [
         name, { position: field.position, label: field.label?.trim() || null, section: field.section?.trim() || null },
       ]));
-      const response = await fetch(formLayoutUrl(doc.app, doc.name), {
+      const response = await documentFetch(formLayoutUrl(doc.app, doc.name), {
         method: "PUT",
         headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
         body: JSON.stringify({ expected_revision: layout.revision, schema_version: layout.schema_version, fields: sanitized,

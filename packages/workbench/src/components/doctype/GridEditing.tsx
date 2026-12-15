@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../../WorkbenchContext';
 import {useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
 import {Button} from '@arco-design/web-react';
 import {IconCheck, IconClose, IconDownload, IconEdit} from '@arco-design/web-react/icon';
@@ -31,6 +32,7 @@ export function useGridEditing({
   doc, fields, rows, queryKey, disabled, exporting, exportSelected,
   readonlyFields, canUpdateRow, onGridLock, onGridSaved,
 }: Options) {
+  const documentFetch = useDocumentFetch();
   const {authToken} = useWorkbench();
   const controlId = useId();
   const anchor = useRef('');
@@ -135,7 +137,7 @@ export function useGridEditing({
         const {row, value} = change;
         setProgress('Đang lưu ' + (i + 1) + '/' + writes.length);
         const result = stopped || stopRequested.current ? {error: 'Chưa gửi.'} :
-          await patchCell(row, field.name, value, authToken, controller.signal)
+          await patchCell(row, field.name, value, authToken, controller.signal, documentFetch)
             .catch(() => ({error: 'Mất kết nối. Kiểm tra lại trước khi thử lại.', stop: true}));
         if (controller.signal.aborted) return;
         if ('saved' in result && result.saved) saved.push(result.saved);

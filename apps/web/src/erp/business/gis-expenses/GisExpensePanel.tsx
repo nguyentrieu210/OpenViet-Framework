@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import './gis-expense.css';
 import { useEffect, useState } from 'react';
 import { Alert, Button } from '@arco-design/web-react';
@@ -82,7 +83,7 @@ function referencePath(expenseId: string): string {
 async function request<T>(token: string, path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   headers.set('Authorization', 'Bearer ' + token);
-  const response = await fetch(path, { ...options, headers });
+  const response = await erpFetch(path, { ...options, headers });
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const message = body && typeof body === 'object' && 'message' in body ? body.message : null;

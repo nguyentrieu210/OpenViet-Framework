@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import {ApprovalSettings} from './ApprovalSettings';
 import {CompanyRights} from './CompanyRights';
 import {createContext,useContext,useLayoutEffect,useState} from 'react';
@@ -109,7 +110,7 @@ function Editor({directory,close}:{directory:Directory;close:()=>void}){
     if(saving)return;
     save(true);notify('');
     try{
-      const response=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},
+      const response=await erpFetch(url,{method:'POST',headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},
         body:JSON.stringify({code:code.trim(),name:name.trim(),parent:parent||null,expected_version:editing?.version??null})});
       const data=await response.json();
       if(!response.ok)throw Error(data.message||'Không thể lưu công ty.');

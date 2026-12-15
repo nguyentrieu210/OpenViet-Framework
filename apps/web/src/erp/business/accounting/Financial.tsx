@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import {useState} from 'react';
 import {Button} from '@arco-design/web-react';
 import {IconDownload,IconRefresh} from '@arco-design/web-react/icon';
@@ -105,7 +106,7 @@ export function Financial({companies,sme,setSme,company,accounts,journals,revisi
     if(!canCreate||busy||drafted||!r.closing.length)return;
     setBusy(true);notify('');
     try{
-      const res=await fetch('/api/accounting/journals',{method:'POST',signal:AbortSignal.timeout(20000),
+      const res=await erpFetch('/api/accounting/journals',{method:'POST',signal:AbortSignal.timeout(20000),
         headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json',
           'Idempotency-Key':['close',r.currency,r.to,r.entries].join(':')},
         body:JSON.stringify({company_code:r.company_code,currency:r.currency,posting_date:r.to,

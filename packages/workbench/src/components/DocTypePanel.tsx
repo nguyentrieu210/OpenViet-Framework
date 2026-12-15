@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import {detailOf, panelEvents, showDetail} from './doctype/recordDetail';
 import {moneyCurrency,previewFormula} from '../money';
 import {DocumentDialog} from './doctype/DocumentOverlays';
@@ -163,6 +164,7 @@ type ContentProps=(PanelProps & {creation?:never}) | {
   creation:Creation;params:DocTypePanelParams;api?:never;containerApi?:never;
 };
 function DocumentContent(props:ContentProps) {
+  const documentFetch = useDocumentFetch();
   const creation=props.creation;
   const source=creation?.source;
   const validation=useRef<AbortController|null>(null);
@@ -178,7 +180,7 @@ function DocumentContent(props:ContentProps) {
     permissions,
     lastRealtimeEvent,
     openSessionDialog,
-    workspaceApp,workspaceActive=true,studioMode,businessDocuments,
+    documentScope,workspaceApp,workspaceActive=true,studioMode,businessDocuments,
   } = useWorkbench();
   const compactApp = !!businessDocuments && !creation;
   const detailFor = props.params.detailFor;
@@ -217,7 +219,7 @@ function DocumentContent(props:ContentProps) {
 
   // List view state
   const listPreferenceKey =
-    "ovf:list:v2:" +
+    "ovf:list:v2:" + (documentScope ? encodeURIComponent(documentScope)+":" : "") +
     (principal?.tenant_id ?? "anonymous") +
     ":" +
     (principal?.user_id ?? "") +
@@ -305,7 +307,7 @@ function DocumentContent(props:ContentProps) {
       app === "custom"
         ? "/api/custom-doctypes"
         : `/api/doctypes/${encodeURIComponent(app)}/${encodeURIComponent(name)}`;
-    void fetch(path, {
+    void documentFetch(path, {
       signal: controller.signal,
       ...(authToken
         ? { headers: { Authorization: "Bearer " + authToken } }
@@ -347,7 +349,7 @@ function DocumentContent(props:ContentProps) {
     if (loadedRecordRef.current === key) return;
     const controller = new AbortController();
     setBusy(true);
-    void fetch(
+    void documentFetch(
       "/api/docs/" +
         encodeURIComponent(app) +
         "/" +
@@ -404,7 +406,7 @@ function DocumentContent(props:ContentProps) {
     setListError("");
     try {
       const qs = queryParams(listQuery);
-      const res = await fetch(
+      const res = await documentFetch(
         `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(name)}?${qs.toString()}`,
         { headers: { Authorization: `Bearer ${authToken}` }, signal: controller.signal },
       );
@@ -478,7 +480,7 @@ function DocumentContent(props:ContentProps) {
       setAuditLoading(true);
       setAuditError("");
       try {
-        const res = await fetch(
+        const res = await documentFetch(
           `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(name)}/${encodeURIComponent(recordId)}/audit`,
           { headers: { Authorization: `Bearer ${authToken}` } },
         );
@@ -505,7 +507,7 @@ function DocumentContent(props:ContentProps) {
         return;
       }
       try {
-        const res = await fetch(
+        const res = await documentFetch(
           `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(name)}/${encodeURIComponent(recordId)}/actions`,
           { headers: { Authorization: `Bearer ${authToken}` } },
         );
@@ -559,7 +561,7 @@ function DocumentContent(props:ContentProps) {
         !doc?.fields.some(f => f.mask_preview && hiddenFields.has(f.name))) return;
     const controller = new AbortController();
     const path = [doc.app, doc.name, activeRecord.id].map(encodeURIComponent).join("/");
-    void fetch("/api/docs/" + path + "/masked-values", {
+    void documentFetch("/api/docs/" + path + "/masked-values", {
       headers: { Authorization: "Bearer " + authToken },
       cache: "no-store",
       signal: controller.signal,
@@ -581,7 +583,7 @@ function DocumentContent(props:ContentProps) {
   useEffect(() => {
     if (!canUseDocs || !doc?.version) return;
     const controller = new AbortController();
-    void fetch(formLayoutUrl(app, name), { headers: { Authorization: "Bearer " + authToken }, signal: controller.signal })
+    void documentFetch(formLayoutUrl(app, name), { headers: { Authorization: "Bearer " + authToken }, signal: controller.signal })
       .then(responseJson<FormLayout>)
       .then(layout => { if (!controller.signal.aborted) { setFormLayout(layout); setFormLayoutError(""); } })
       .catch(error => { if (!controller.signal.aborted) { setFormLayout(null); setFormLayoutError(String(error)); } });
@@ -734,7 +736,7 @@ function DocumentContent(props:ContentProps) {
     setValidationErrors([]);
 
     try {
-      const res = await fetch(
+      const res = await documentFetch(
         `/api/doctypes/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/validate`,
         {
           method: "POST",
@@ -795,7 +797,7 @@ function DocumentContent(props:ContentProps) {
         }
         const documents = `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}`;
         const target = copySource ? `${documents}/${encodeURIComponent(copySource.id)}/${copySource.operation}` : documents;
-        res = await fetch(
+        res = await documentFetch(
           target,
           {
             method: "POST",
@@ -804,7 +806,7 @@ function DocumentContent(props:ContentProps) {
           },
         );
       } else {
-        res = await fetch(
+        res = await documentFetch(
           `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/${encodeURIComponent(activeRecord.id)}`,
           {
             method: "PATCH",
@@ -874,7 +876,7 @@ function DocumentContent(props:ContentProps) {
     setBusy(true);
     try {
       const path = [doc.app, doc.name, activeRecord.id].map(encodeURIComponent).join("/");
-      const res = await fetch("/api/docs/" + path + "?expected_version=" + activeRecord.version, {
+      const res = await documentFetch("/api/docs/" + path + "?expected_version=" + activeRecord.version, {
         method: "DELETE", headers: authHeaders(),
       });
       if (!res.ok) {
@@ -904,7 +906,7 @@ function DocumentContent(props:ContentProps) {
     setFeedback(null);
     setValidationErrors([]);
     try {
-      const res = await fetch(
+      const res = await documentFetch(
         `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/${encodeURIComponent(activeRecord.id)}/${action}`,
         {
           method: "POST",
@@ -961,7 +963,7 @@ function DocumentContent(props:ContentProps) {
     setFeedback(null);
     setValidationErrors([]);
     try {
-      const res = await fetch(
+      const res = await documentFetch(
         `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/${encodeURIComponent(activeRecord.id)}/workflow`,
         {
           method: "POST",

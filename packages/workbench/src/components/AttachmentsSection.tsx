@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import React, { useCallback, useEffect, useState } from "react";
 import { Alert, Button, Spin } from "@arco-design/web-react";
 import type { AttachmentRecord } from "../types";
@@ -25,6 +26,7 @@ export function AttachmentsSection({
   authToken,
   compact,
 }: AttachmentsSectionProps) {
+  const documentFetch = useDocumentFetch();
   const [items, setItems] = useState<AttachmentRecord[]>([]);
   const [preview, setPreview] = useState<AttachmentRecord | null>(null);
   const [loading, setLoading] = useState(false);
@@ -35,7 +37,7 @@ export function AttachmentsSection({
     setLoading(true);
     setError("");
     try {
-      const res = await fetch(
+      const res = await documentFetch(
         `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(doctype)}/${documentId}/attachments`,
         { headers: { Authorization: `Bearer ${authToken}` } },
       );
@@ -60,7 +62,7 @@ export function AttachmentsSection({
     setUploading(true);
     setError("");
     try {
-      const res = await fetch(
+      const res = await documentFetch(
         `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(doctype)}/${documentId}/attachments`,
         {
           method: "POST",
@@ -85,7 +87,7 @@ export function AttachmentsSection({
   const handleDownload = async (att: AttachmentRecord) => {
     setError("");
     try {
-      const res = await fetch(`/api/attachments/${att.id}/download`, {
+      const res = await documentFetch(`/api/attachments/${att.id}/download`, {
         headers: { Authorization: `Bearer ${authToken}` },
       });
       if (!res.ok) throw new Error(`Không tải được tệp (HTTP ${res.status})`);
@@ -104,7 +106,7 @@ export function AttachmentsSection({
   const handleDelete = async (att: AttachmentRecord) => {
     setError("");
     try {
-      const res = await fetch(`/api/attachments/${att.id}`, {
+      const res = await documentFetch(`/api/attachments/${att.id}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${authToken}` },
       });

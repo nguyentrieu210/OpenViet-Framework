@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@arco-design/web-react';
@@ -52,7 +53,7 @@ function SignatureButton({ record, token }: { record: DocumentRecord; token: str
   const proof = receipt?.proof;
 
   async function request(path: string, body?: object, signal?: AbortSignal) {
-    const response = await fetch(path, {
+    const response = await erpFetch(path, {
       method: body ? 'POST' : 'GET', cache: 'no-store', signal, redirect: 'error',
       headers: { Authorization: 'Bearer ' + token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body && JSON.stringify(body),

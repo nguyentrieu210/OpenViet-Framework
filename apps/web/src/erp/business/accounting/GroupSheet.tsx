@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import {useState} from 'react';
 import {Button} from '@arco-design/web-react';
 import {IconDelete} from '@arco-design/web-react/icon';
@@ -22,7 +23,7 @@ export function GroupSheet({sheet,codes,currency,companies,from,to,url,refresh}:
     if(busy||!admin)return;
     saving(true);notify('');
     try{
-      const res=await fetch(url,{method:'POST',headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},
+      const res=await erpFetch(url,{method:'POST',headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},
         body:JSON.stringify({...sheet,adjustments:rows})});
       if(!res.ok)throw Error((await res.json()).message||'Không thể lưu điều chỉnh.');
       show(false);refresh();

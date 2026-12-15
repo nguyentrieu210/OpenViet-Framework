@@ -12,6 +12,8 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 
 ## Business workspaces
 
+- With co-hosted ERP the Framework launcher, navigation rail and palette open the same managed application. Registered ERP modules share the resized sidebar and keep their document surfaces. Legacy ERP links resolve inside the signed-in shell. Company selection scopes ERP documents, reports and transfers. Framework utilities and other applications keep their own API while hidden panels remain mounted.
+
 - The shell owns the shared navigation rail and Dockview host. Each installed application can declare independent business workspaces with its own panels, document types, initial split positions, toolbar, navigation and state provider.
 - Only trusted application bundles register components. Server metadata identifies documents and available applications.
 - Each visited workspace keeps its Dockview instance and draft state for the current signed-in session. Switching applications or business areas restores the active tab and split layout. Changing tenant or account discards the mounted workspaces.

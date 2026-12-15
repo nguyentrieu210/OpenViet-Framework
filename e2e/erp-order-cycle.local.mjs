@@ -1,4 +1,4 @@
-import {test,expect} from '@playwright/test';
+import {test,expect,entry,hosted} from './erp-fixture.mjs';
 import {isolatedQaUser} from './helpers.mjs';
 
 test('Module list stays anchored and payroll previews the full formula chain',async({page,request})=>{
@@ -9,7 +9,7 @@ test('Module list stays anchored and payroll previews the full formula chain',as
  const res=await request.post('/api/docs/erp_core/Employee',{headers:{Authorization:'Bearer '+token,'Idempotency-Key':crypto.randomUUID()},
    data:{data:{employee_code:'E01',full_name:'Nhân viên A',employment_type:'full_time',active:true}}});
  expect(res.status()).toBe(201);
- await page.goto('/?app=people');
+ await page.goto(entry+'people');
  const nav=page.locator('#workbench-nav');
  const modules=nav.locator('.ovf-business-list');
  await expect(modules).toBeVisible();
@@ -61,7 +61,7 @@ test('Journal filters keep source identifiers out of the visible memo',async({pa
      .map((account_code,n)=>({line_no:n+1,account_code,debit:n%2?'0':'1500',credit:n%2?'1500':'0'}))
  }));
  await page.route('**/api/accounting/journals?*',route=>route.fulfill({json:rows}));
- await page.goto('/?app=accounting');
+ await page.goto(entry+'accounting');
  await page.locator('#workbench-nav').getByRole('button',{name:'Bút toán nhật ký',exact:true}).click();
  const list=page.getByRole('table',{name:/Danh sách bút toán nhật ký/});
  await expect(list).toContainText('PO-840');
@@ -97,7 +97,7 @@ test('Period stock and ledger reconcile decimal balances in the selected company
    await route.fulfill({json:{tenant_id:tenant,currency_totals:[],grand_debit:null,grand_credit:null,balanced:true,company_code:params.get('company'),as_of:params.get('as_of'),
      rows:[a,{...a,account_code:'156',net_balance:'2.75'},{...a,account_code:'USD1',currency:'USD'}]}});
  });
- await page.goto('/?app=inventory');
+ await page.goto(entry+'inventory');
  await page.getByText('Nhập xuất tồn',{exact:true}).first().click();
  const period=page.locator('.erp-stock-period:visible');
  await expect(period).toContainText('LOT-01');
@@ -107,7 +107,7 @@ test('Period stock and ledger reconcile decimal balances in the selected company
  await expect(period).toContainText('Giá vốn xuất');
  await period.getByLabel('Cảnh báo lô').selectOption('soon');
  await expect(period).toContainText('Không có lô phù hợp');
- await page.goto('/?app=accounting');
+ await page.goto(entry+'accounting');
  await page.locator('#workbench-nav').getByRole('button',{name:'Đối chiếu kho và sổ cái',exact:true}).click();
  await expect(period.getByRole('checkbox')).toHaveCount(2);
  await period.getByLabel(/152 ·/).check();
@@ -153,7 +153,7 @@ test('Orders, approved stock, accounting templates, amounts and inventory units'
  const btn=(name,scope=panel)=>scope.getByRole('button',{name,exact:true});
  const field=name=>form.locator('[name="'+name+'"]');
  const openOrder=async(app,title,number)=>{
-   await page.goto('/?app='+app);
+   await page.goto(entry+app);
    await page.getByText(title,{exact:true}).first().click({timeout:5000});
    await page.getByText(number,{exact:true}).first().click();
    await expect(panel).toHaveCount(1);
@@ -278,8 +278,8 @@ test('Orders, approved stock, accounting templates, amounts and inventory units'
  await panel.locator('.erp-order-stock summary').click();
  await panel.getByRole('button',{name:new RegExp(out.doc_no)}).click();
  await journalUi(out,false);
- await page.goto('/?app=accounting');
- await expect(page.locator('.brand-meta')).toHaveText('Quản trị doanh nghiệp');
+ await page.goto(entry+'accounting');
+ await expect(page.locator('.brand-meta')).toHaveText(hosted?'ERP':'Quản trị doanh nghiệp');
  await expect(page.locator('#workbench-nav .wb-sidebar-heading')).toContainText('Quản trị doanh nghiệp');
  await expect(page.locator('.ovf-surface:visible .dv-tab:visible')).toHaveCount(0);
  const company=page.getByRole('combobox',{name:'Công ty',exact:true});
@@ -482,7 +482,7 @@ test('Orders, approved stock, accounting templates, amounts and inventory units'
  await seed('erp_core/JobTitle',{job_title_code:'KTT',job_title_name:'Kế toán trưởng'});
  expect(JSON.stringify(await check(documents,member,null,200))).toContain('Kho công ty con');
  expect(JSON.stringify(await check(documents,author,'OVF-VN',200))).not.toContain('Kho công ty con');
- await page.goto('/?app=people');
+ await page.goto(entry+'people');
  await expect(company).toHaveValue('OVF-VN');
  await company.selectOption('SUB');
  await expect(company).toHaveValue('SUB');
@@ -494,7 +494,7 @@ test('Orders, approved stock, accounting templates, amounts and inventory units'
  const revoke=await request.put('/api/erp/company-rights?user=tester-branch',{headers:auth(author),data:{version:1,companies:{}}});
  expect(revoke.ok()).toBeTruthy();
  await check(documents,member,'SUB',403);
- await page.goto('/?app=inventory');
+ await page.goto(entry+'inventory');
  await page.getByText('Hàng hóa và vật tư',{exact:true}).first().click();
  await page.getByRole('button',{name:/Tạo mới/}).first().click();
  await field('uom').fill('ky');
@@ -534,7 +534,7 @@ test('Unit grants and sequential approvals use the authenticated company',async(
  const wh=code=>({code,name_vi:'Kho '+code,location:'Việt Nam',department:code});
  for(const code of ['DA','DB','DC'])await create('inventory/Warehouse',wh(code));
  await page.addInitScript(t=>{sessionStorage.setItem('ovf:session:token',t);localStorage.setItem('ovf:appearance:v1','light')},admin);
- await page.goto('/?app=people');
+ await page.goto(entry+'people');
  const button=name=>page.getByRole('button',{name,exact:true});
  const dialog=page.getByRole('dialog',{name:'Quản lý công ty'});
  await button('Quản lý công ty').click();

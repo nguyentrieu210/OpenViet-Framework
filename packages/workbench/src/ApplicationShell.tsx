@@ -521,12 +521,6 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const organization = profile?.organizations.find(org => org.tenant_id === identity.principal?.tenant_id);
   const principalKey = identity.status === 'authenticated' && identity.principal ? identity.principal.tenant_id + ':' + identity.principal.user_id : null;
   const workspace = workbenchQuery?.get('app') || '';
-  useEffect(() => {
-    if (workspace === 'openviet_erp' && canAccessWorkbench && identity.status === 'authenticated'
-        && document.querySelector('meta[name="openviet-erp"][content="hosted"]')) {
-      window.location.replace('/erp/');
-    }
-  }, [workspace, canAccessWorkbench, identity.status]);
   const [openedWorkbench, setOpenedWorkbench] = useState<string | null>(null);
   function switchWorkspace(app = '', doc?: string, record?: string) {
     if (!app) {
@@ -651,7 +645,7 @@ function ApplicationExperience(props: WorkbenchAppProps) {
             organizationName={organization?.name} displayName={profile?.display_name || undefined}
             managedSession={{ token: identity.token, principal: identity.principal, config: identity.config, health: identity.health }}
             active={showWorkbench} entryMode={!showWorkbench ? undefined : pathname === '/studio' || pathname === '/admin' ? 'studio' : 'business'}
-            initialAppId={workspace || undefined} onWorkspace={switchWorkspace} showAssistant={showWorkbench && utility === 'assistant'}
+            initialModule={workbenchQuery?.get('module') || undefined} initialAppId={workspace || undefined} onWorkspace={switchWorkspace} showAssistant={showWorkbench && utility === 'assistant'}
             frameworkPage={utility === 'assistant' ? undefined : utility}
             initialDocType={workbenchQuery?.get('doctype') || undefined}
             initialRecordId={workbenchQuery?.get('record') || undefined}

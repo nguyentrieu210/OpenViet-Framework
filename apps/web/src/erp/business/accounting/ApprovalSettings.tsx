@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import {useState} from 'react';
 import {Button} from '@arco-design/web-react';
 import {MoneyInput, useWorkbench, type TenantUserRecord} from '@openviet-framework/workbench';
@@ -73,7 +74,7 @@ export function ApprovalSettings({company,rows,busy,setBusy,close}:{company:stri
     if(!draft||busy)return;
     setBusy(true);notify('');
     try{
-      const response=await fetch(url,{method:'PUT',headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify(draft)});
+      const response=await erpFetch(url,{method:'PUT',headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify(draft)});
       if(!response.ok){
         const detail=await response.json().catch(()=>null);
         throw Error(response.status===409?'Quy trình đã thay đổi. Hãy tải lại.':detail?.message||'Không lưu được quy trình.');

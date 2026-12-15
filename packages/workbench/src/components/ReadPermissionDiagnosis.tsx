@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import { LookupField, MemberLookup } from './LookupField';
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Alert, Button } from "@arco-design/web-react";
@@ -33,6 +34,7 @@ export function ReadPermissionDiagnosis({
 }: {
   docTypes: RegisteredDocType[];
 }) {
+  const documentFetch = useDocumentFetch();
   const { authToken } = useWorkbench();
   const { users, error: directoryError } = useTenantDirectory(true, true);
   const [docKey, setDocKey] = useState("");
@@ -65,7 +67,7 @@ export function ReadPermissionDiagnosis({
     const controller = new AbortController();
     const search = new URLSearchParams({ q: query, limit: "20" });
     const timer = window.setTimeout(() => {
-      void fetch(
+      void documentFetch(
         `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(doctype)}/lookup?${search}`,
         {
           headers: { Authorization: `Bearer ${authToken}` },
@@ -96,7 +98,7 @@ export function ReadPermissionDiagnosis({
     setError("");
     setResult(null);
     try {
-      const response = await fetch("/api/admin/permissions/read-diagnosis", {
+      const response = await documentFetch("/api/admin/permissions/read-diagnosis", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${authToken}`,

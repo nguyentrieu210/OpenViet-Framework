@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import { useEffect, useState } from 'react';
 import { Alert, Button, Spin, Tag } from '@arco-design/web-react';
 import type { AccountLedgerReport, AccountRecord, TrialBalanceReport } from './types';
@@ -17,7 +18,7 @@ export function useAccountingReport<T>(url: string | null, token: string, revisi
 
     async function loadReport(url: string) {
       try {
-        const response = await fetch(url, {
+        const response = await erpFetch(url, {
           headers: { Authorization: `Bearer ${token}` },
           signal: controller.signal,
         });
@@ -81,7 +82,7 @@ export function useAccountingReports({ baseId, company, accounts, token, onError
   async function handleExportCsv(reportUrl: string, filename: string) {
     if (!token) return;
     try {
-      const res = await fetch(`${reportUrl}&format=csv`, {
+      const res = await erpFetch(`${reportUrl}&format=csv`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error(`Xuất CSV thất bại (HTTP ${res.status}).`);

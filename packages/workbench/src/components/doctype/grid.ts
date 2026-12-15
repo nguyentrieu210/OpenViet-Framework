@@ -43,9 +43,9 @@ export function cellChange(field: FieldMetadata, fields: FieldMetadata[], row: D
   return {changed: (old ?? null) !== value, value};
 }
 
-export async function patchCell(row: DocumentRecord, name: string, value: unknown, token: string, signal: AbortSignal) {
+export async function patchCell(row: DocumentRecord, name: string, value: unknown, token: string, signal: AbortSignal, send:typeof fetch = fetch) {
   const url = '/api/docs/' + [row.app, row.doctype, row.id].map(encodeURIComponent).join('/');
-  const response = await fetch(url, {
+  const response = await send(url, {
     method: 'PATCH', signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
     headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
     body: JSON.stringify({expected_version: row.version, data: {[name]: value}}),

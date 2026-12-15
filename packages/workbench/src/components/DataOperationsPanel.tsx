@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Tag } from '@arco-design/web-react';
-import { useWorkbench } from '../WorkbenchContext';
+import { useDocumentFetch, useWorkbench } from '../WorkbenchContext';
 import { responseJson, displayValue } from '../dataQuery';
 import { normalizeSearchText } from '../registries';
-import { pendingDataOperation, type DataOperationRequest, type DataOperationKind } from '../dataOperations';
+import { claimDataOperation, operationOwner, pendingDataOperation, type DataOperationRequest, type DataOperationKind } from '../dataOperations';
 import { beginFileDownload, saveResponseToFile, type WritableFileTarget } from '../downloads';
 import { fetchWithRateLimitRetry } from '../transferRequest';
 import { WorkbookUtcOffset } from './WorkbookUtcOffset';
@@ -36,11 +36,11 @@ const keyFor = (app: string, name: string) => app + '::' + name;
 const bytesText = (bytes: number) => (bytes / 1024 / 1024).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' MiB';
 
 export function DataOperationsPanel() {
-  const { authToken, principal, metadata, health } = useWorkbench();
+  const { authToken, principal, metadata, health, documentScope, workspaceActive = true } = useWorkbench();
+  const documentFetch = useDocumentFetch();
   const docs = useMemo(() => metadata.getDocTypes().filter(doc => !doc.is_child), [metadata]);
-  const ownerKey = principal?.tenant_id + ":" + principal?.user_id;
-  const pending = pendingDataOperation();
-  const initial = pending?.ownerKey && pending.ownerKey !== ownerKey ? null : pending;
+  const ownerKey = operationOwner(principal, documentScope);
+  const initial = pendingDataOperation(ownerKey);
   const [request, setRequest] = useState<DataOperationRequest | null>(initial);
   const [kind, setKind] = useState<DataOperationKind>(initial?.kind ?? 'import');
   const [docKey, setDocKey] = useState(initial ? keyFor(initial.app, initial.doctype) : '');
@@ -78,13 +78,26 @@ export function DataOperationsPanel() {
   const eligible = targetDoc?.fields.filter(f => !f.read_only) ?? [];
   const headers = useCallback(() => ({ Authorization: 'Bearer ' + authToken }), [authToken]);
   const waitNotice = useCallback((seconds: number) => setNotice('Máy chủ đang điều tiết tải. Tự thử lại sau ' + Math.ceil(seconds) + ' giây.'), []);
+  const lifetime = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    return () => controller.abort();
+  }, [ownerKey, authToken]);
+  const transfer = useCallback((path: string, init: RequestInit) => {
+    const bound = lifetime.current;
+    if (activeOwnerRef.current !== ownerKey || !bound || bound.signal.aborted)
+      throw new DOMException('Phiên doanh nghiệp đã đổi', 'AbortError');
+    const signal = init.signal ? AbortSignal.any([init.signal, bound.signal]) : bound.signal;
+    return fetchWithRateLimitRetry(path, { ...init, signal }, waitNotice, documentFetch);
+  }, [documentFetch, waitNotice, ownerKey]);
   const api = useCallback(async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
-    const value = await responseJson<T>(await fetchWithRateLimitRetry('/api/data-operations' + path, {
+    const value = await responseJson<T>(await transfer('/api/data-operations' + path, {
       ...init, headers: { ...headers(), ...init.headers },
-    }, waitNotice));
+    }));
     if (activeOwnerRef.current !== ownerKey) throw new DOMException('Phiên doanh nghiệp đã đổi', 'AbortError');
     return value;
-  }, [headers, waitNotice, ownerKey]);
+  }, [headers, transfer, ownerKey]);
   const refresh = useCallback(async () => {
     if (!canUse) return;
     const rows = await api<Operation[]>('');
@@ -98,14 +111,14 @@ export function DataOperationsPanel() {
   useEffect(() => {
     const open = (event: Event) => {
       const next = (event as CustomEvent<DataOperationRequest | null>).detail;
-      if (!next || next.ownerKey && next.ownerKey !== ownerKey) return;
+      if (!workspaceActive || !next || next.ownerKey !== ownerKey) return;
       setRequest(next); setKind(next.kind); setDocKey(keyFor(next.app, next.doctype)); setQuery(next.query);
       setSelectedId(null); setPreview(null); setPreviewId(null); setResult(null); setPage(0);
       setSampleValidation(null); setError(''); setNotice('');
     };
     window.addEventListener('ovf:open-data-operations', open);
     return () => window.removeEventListener('ovf:open-data-operations', open);
-  }, [ownerKey]);
+  }, [ownerKey, workspaceActive]);
   useEffect(() => {
     if (!canUse) return;
     void api<Limits>('/limits').then(setLimits).catch(e => setError(String(e)));
@@ -201,19 +214,19 @@ export function DataOperationsPanel() {
     } catch (e) { setError(String(e)); } finally { setBusy(false); }
   }
   useEffect(() => {
-    if (!canUse || !request?.nonce || handledRequest.current === request.nonce || !docs.some(d => d.app === request.app && d.name === request.doctype)) return;
+    if (!workspaceActive || !canUse || !request?.nonce || handledRequest.current === request.nonce || !docs.some(d => d.app === request.app && d.name === request.doctype)) return;
     const nonce=request.nonce;
     // A Strict Mode effect replay aborts transfers on cleanup. Only consume the
     // nonce once this mount has survived cleanup, in its original tenant.
     let cancelled=false;
     queueMicrotask(()=>{
-      if(cancelled || activeOwnerRef.current!==ownerKey || (request.ownerKey && request.ownerKey!==ownerKey))return;
+      if(cancelled || activeOwnerRef.current!==ownerKey || !claimDataOperation(ownerKey,nonce))return;
       handledRequest.current = nonce;
       if (request.file) void stageFile(request.file, undefined, request);
       else if (request.autoStart && request.kind !== 'import') void createReport(request);
     });
     return ()=>{cancelled=true;};
-  }, [request, canUse, docs, ownerKey]);
+  }, [request, canUse, docs, ownerKey, workspaceActive]);
 
   function chosenMapping() {
     const chosen = Object.fromEntries(Object.entries(mapping).filter(([, value]) => value));
@@ -226,9 +239,9 @@ export function DataOperationsPanel() {
     setBusy(true); setError('');
     try {
       const body = { batch_id: selected.id, rows: preview.rows, mapping: chosenMapping(), source_utc_offset: sourceUtcOffset };
-      const sample = await responseJson<SampleValidation>(await fetchWithRateLimitRetry('/api/docs/' + encodeURIComponent(selected.app) + '/' + encodeURIComponent(selected.doctype) + '/import/preview', {
+      const sample = await responseJson<SampleValidation>(await transfer('/api/docs/' + encodeURIComponent(selected.app) + '/' + encodeURIComponent(selected.doctype) + '/import/preview', {
         method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-      }, waitNotice));
+      }));
       setSampleValidation(sample);
     } catch (e) { setError(String(e)); } finally { setBusy(false); }
   }
@@ -248,7 +261,7 @@ export function DataOperationsPanel() {
     if (!selected) return;
     setBusy(true); setError('');
     try {
-      const response = await fetchWithRateLimitRetry('/api/data-operations/' + selected.id, { method: 'DELETE', headers: headers() }, waitNotice);
+      const response = await transfer('/api/data-operations/' + selected.id, { method: 'DELETE', headers: headers() });
       if (!response.ok) await responseJson(response);
       setOperations(old => old.filter(op => op.id !== selected.id)); setSelectedId(null); setResult(null); setPreview(null);
     } catch (e) { setError(String(e)); } finally { setBusy(false); }
@@ -268,7 +281,7 @@ export function DataOperationsPanel() {
       target = await beginFileDownload(filename);
       setBusy(true); setTransferBytes(0); setTransferTotal(null);
       const controller = new AbortController(); abortRef.current = controller;
-      const response = await fetchWithRateLimitRetry('/api/data-operations/' + selected.id + '/download?artifact=' + artifact, { headers: headers(), signal: controller.signal }, waitNotice);
+      const response = await transfer('/api/data-operations/' + selected.id + '/download?artifact=' + artifact, { headers: headers(), signal: controller.signal });
       await saveResponseToFile(response, filename, target, (bytes, total) => { setTransferBytes(bytes); setTransferTotal(total); });
       setNotice('Đã tải đủ tệp kết quả.');
     } catch (e) {

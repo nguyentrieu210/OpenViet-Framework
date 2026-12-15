@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import { apiUrl, csvCell, downloadBlob, type ListResult } from '@openviet-framework/workbench';
 
 export type Pair = {warehouse: string; item: string};
@@ -31,7 +32,7 @@ export function exportStock(rows:Balance[]) {
 }
 
 export async function get(path:string,token:string,signal:AbortSignal) {
-  const response=await fetch(apiUrl(path),{
+  const response=await erpFetch(apiUrl(path),{
     signal:AbortSignal.any([signal,AbortSignal.timeout(20000)]),cache:'no-store',headers:{Authorization:'Bearer '+token},
   });
   if(response.status===401) throw Error('Phiên đăng nhập đã hết hạn.');

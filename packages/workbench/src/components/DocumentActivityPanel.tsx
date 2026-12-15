@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import {MemberLookup} from './LookupField';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Tag } from "@arco-design/web-react";
@@ -37,6 +38,7 @@ export function DocumentActivityPanel({
   history?: React.ReactNode;
   version?: number;
 }) {
+  const documentFetch = useDocumentFetch();
   const { authToken, principal, lastRealtimeEvent, displayName } = useWorkbench();
   const [items, setItems] = useState<Activity[]>([]);
   const [body, setBody] = useState("");
@@ -65,7 +67,7 @@ export function DocumentActivityPanel({
     setError("");
     try {
       const entries = await responseJson<Activity[]>(
-        await fetch(endpoint + "/timeline", {
+        await documentFetch(endpoint + "/timeline", {
           headers: { Authorization: "Bearer " + authToken },
         }),
       );
@@ -88,7 +90,7 @@ export function DocumentActivityPanel({
   useEffect(() => {
     if (!principalHasRole(principal, "admin")) return;
     const controller = new AbortController();
-    void fetch("/api/admin/users", {
+    void documentFetch("/api/admin/users", {
       headers: { Authorization: "Bearer " + authToken },
       signal: controller.signal,
     })
@@ -105,7 +107,7 @@ export function DocumentActivityPanel({
     setNotice("");
     try {
       await responseJson(
-        await fetch(endpoint + "/activity", {
+        await documentFetch(endpoint + "/activity", {
           method: "POST",
           headers: {
             Authorization: "Bearer " + authToken,

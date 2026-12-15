@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import { principalHasRole } from "../roles";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -38,6 +39,7 @@ export function DocumentPrintPreview({
   fields: FieldMetadata[];
   onClose: () => void;
 }) {
+  const documentFetch = useDocumentFetch();
   const { metadata, authToken, principal } = useWorkbench();
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -70,7 +72,7 @@ export function DocumentPrintPreview({
   useEffect(() => {
     const controller = new AbortController();
     setSource(null);
-    void fetch(endpoint + '/print-source', {
+    void documentFetch(endpoint + '/print-source', {
       headers: { Authorization: 'Bearer ' + authToken }, signal: controller.signal,
     }).then(response => responseJson<DocumentRecord>(response)).then(value => {
       if (!controller.signal.aborted) setSource(value);
@@ -81,7 +83,7 @@ export function DocumentPrintPreview({
   }, [endpoint, authToken]);
   useEffect(() => {
     const controller = new AbortController();
-    void fetch("/api/member-content/print_format", {
+    void documentFetch("/api/member-content/print_format", {
       headers: { Authorization: "Bearer " + authToken },
       signal: controller.signal,
     })
@@ -141,7 +143,7 @@ export function DocumentPrintPreview({
         footer,
       };
       const saved = await responseJson<Template>(
-        await fetch("/api/site-content/print_format/" + key, {
+        await documentFetch("/api/site-content/print_format/" + key, {
           method: "PUT",
           headers: {
             Authorization: "Bearer " + authToken,
@@ -169,7 +171,7 @@ export function DocumentPrintPreview({
   async function downloadServerPdf() {
     setBusy(true); setError(""); setNotice("");
     try {
-      const response = await fetch(endpoint + '/print.pdf', {
+      const response = await documentFetch(endpoint + '/print.pdf', {
         method: "POST",
         headers: { Authorization: "Bearer " + authToken, "Content-Type": "application/json" },
         body: JSON.stringify({ format_key: templateKey || undefined, expected_version: source?.version,
@@ -183,7 +185,7 @@ export function DocumentPrintPreview({
   async function printBrowser() {
     setBusy(true); setError(''); setNotice('');
     try {
-      const latest = await responseJson<DocumentRecord>(await fetch(endpoint + '/print-source', {
+      const latest = await responseJson<DocumentRecord>(await documentFetch(endpoint + '/print-source', {
         headers: { Authorization: 'Bearer ' + authToken },
       }));
       if (!source || latest.version !== source.version || JSON.stringify(latest.data) !== JSON.stringify(source.data)) {

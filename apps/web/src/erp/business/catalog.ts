@@ -1,3 +1,4 @@
+import {hostedErp} from '@openviet-framework/workbench';
 import { accounting } from './accounting';
 import { attendance } from './attendance';
 import { digitalOffice } from './digital-office';
@@ -10,8 +11,9 @@ export const ERP_WORKSPACES = [accounting, people, attendance, expenses, gisExpe
 
 export function appUrl(id?: string) {
   const url = new URL(window.location.href);
-  if (id) url.searchParams.set('app', id);
-  else url.searchParams.delete('app');
+  const key=hostedErp?'module':'app';
+  if (id) url.searchParams.set(key, id);
+  else url.searchParams.delete(key);
   return url;
 }
 

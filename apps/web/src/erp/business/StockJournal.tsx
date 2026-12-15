@@ -1,3 +1,4 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import {useEffect,useRef,useState} from 'react';
 import {Button} from '@arco-design/web-react';
 import {IconBook,IconRefresh} from '@arco-design/web-react/icon';
@@ -72,7 +73,7 @@ function JournalAction({company,record}:{company:string;record:DocumentRecord}){
     try{
       const url=preview?path+'?'+new URLSearchParams({company}):action==='draft'?path:
         '/api/accounting/journals/'+encodeURIComponent(journal!.id)+'/post';
-      const response=await fetch(url,{method:preview?'GET':'POST',cache:'no-store',
+      const response=await erpFetch(url,{method:preview?'GET':'POST',cache:'no-store',
         headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},
         body:preview?undefined:JSON.stringify(action==='draft'?{company,source:plan!.source,accounts:mapping}:
           {company_code:company,expected_version:journal!.version}),

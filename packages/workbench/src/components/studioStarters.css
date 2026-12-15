@@ -1,3 +1,3 @@
 .studio-starters {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:14px;font-size:13px}
 .studio-starters strong {margin-right:4px}
-.studio-starters span {padding:5px 9px;border-radius:6px;background:var(--surface-selected);color:var(--brand-accent);font-weight:600}
+.studio-starters > span {padding:5px 9px;border-radius:6px;background:var(--surface-selected);color:var(--brand-accent);font-weight:600}

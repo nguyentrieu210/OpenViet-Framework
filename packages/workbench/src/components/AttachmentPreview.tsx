@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../WorkbenchContext';
 import { useEffect, useState } from "react";
 import { Alert, Button, Spin } from "@arco-design/web-react";
 import { PdfPreview, TextPreview } from "./CloudPreview";
@@ -54,6 +55,7 @@ export function AttachmentPreview({
 }
 
 export function useAttachmentPreview(id:string,token:string,personal=false) {
+  const documentFetch = useDocumentFetch();
   const [state, setState] = useState<{
     url: string;
     type: string;
@@ -68,7 +70,7 @@ export function useAttachmentPreview(id:string,token:string,personal=false) {
     setError("");
     void (async () => {
       try {
-        const res = await fetch(
+        const res = await documentFetch(
           (personal ? "/api/cloud/drive/" : "/api/attachments/") + encodeURIComponent(id) + "/download",
           {
             headers: { Authorization: "Bearer " + token },

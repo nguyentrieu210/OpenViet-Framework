@@ -1,12 +1,20 @@
 import React from 'react';
-import { ApplicationShell, WorkspaceGuest, isWorkspaceCallback } from '@openviet-framework/workbench';
+import { hostedErp, ApplicationShell, WorkspaceGuest, isWorkspaceCallback } from '@openviet-framework/workbench';
+
+const loadErp = async (ids:string[]) => (await import('./erp/registration')).registerErp(ids);
+if (hostedErp && location.pathname === '/erp/') {
+  const module = new URLSearchParams(location.search).get('app');
+  const params=new URLSearchParams({app:'openviet_erp'});
+  if (module && /^[a-z][a-z0-9_-]{0,63}$/.test(module)) params.set('module',module);
+  history.replaceState(null,'','/app?'+params);
+}
 
 // Deployment profile only. Neither URL parameters nor stored preferences can change the shell.
 const Product = import.meta.env.MODE === 'gis'
   ? React.lazy(() => import('@openviet-framework/workbench/gis'))
   : import.meta.env.MODE === 'erp'
   ? React.lazy(() => import('./erp/ErpApp'))
-  : ApplicationShell;
+  : () => <ApplicationShell loadErp={hostedErp ? loadErp : undefined} />;
 
 const guest = window.parent !== window && location.pathname === '/__ovf/workspace'
   && (import.meta.env.MODE === 'gis' || import.meta.env.MODE === 'erp');

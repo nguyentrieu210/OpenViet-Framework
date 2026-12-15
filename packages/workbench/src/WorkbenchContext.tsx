@@ -1,3 +1,4 @@
+import {erpFetch,hostedErp} from './api';
 import type { WorkbenchModuleExtension } from "./WorkbenchApp";
 import { createContext, useContext } from "react";
 import type { CommandRegistry, MetadataRegistry } from "./registries";
@@ -11,6 +12,7 @@ import type {
 export interface WorkbenchContextValue {
   queryMap?: import('./assistantTools').MapRequest;
   workspaceApp?: string;
+  documentScope?: string;
   workspace?: import('./WorkspaceDock').BusinessWorkspace;
   workspaces?: readonly import('./WorkspaceDock').BusinessWorkspace[];
   workspaceActive?: boolean;
@@ -50,4 +52,10 @@ export function useWorkbench(): WorkbenchContextValue {
     );
   }
   return ctx;
+}
+
+// Bind to the owning document surface, never to the current browser URL.
+export function useDocumentFetch():typeof fetch {
+  const context=useContext(WorkbenchContext);
+  return hostedErp && context?.workspaceApp==='openviet_erp' ? erpFetch : fetch;
 }
