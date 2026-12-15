@@ -995,10 +995,34 @@ try{
   await expect(online.locator('.ov-globe canvas')).toBeVisible();
   await onlineButton('2D').click();
   await expect(baseLayer).toHaveValue('google-satellite');
+  // One broken cell must not clear all of the satellite images.
+  await baseLayer.selectOption('off');
+  let missing='';
+  await online.route('https://mt0.google.com/**',r=>{
+    missing||=r.request().url();
+    return missing===r.request().url()?r.fulfill({status:503}):r.fulfill({body:image,contentType:'image/jpeg'});
+  });
+  await baseLayer.selectOption('google-satellite');
+  const tileGroup=online.getByTestId('gis-google-tiles');
+  const parent=tileGroup.locator('image[data-loaded][data-depth="1"]').first();
+  await expect(parent).toBeVisible();
+  const [x,y,z]=missing.match(/&x=(\d+)&y=(\d+)&z=(\d+)/).slice(1).map(Number);
+  await expect(parent).toHaveAttribute('href','https://mt0.google.com/vt/lyrs=s&x='+Math.floor(x/2)+'&y='+Math.floor(y/2)+'&z='+(z-1));
+  await expect(parent.locator('..')).toHaveAttribute('viewBox',[x%2,y%2,1,1].join(' '));
+  await expect(tileGroup.locator('image[data-loaded][data-depth="0"]').first()).toBeVisible();
+  await expect(baseLayer).toHaveValue('google-satellite');
+  await expect(online.locator('.ovg-tile-error')).toHaveCount(0);
+  console.log('Satellite tile recovery preserves neighbors and crops the exact parent quadrant.');
   await online.route('https://mt0.google.com/**',r=>r.fulfill({status:503}));
   await baseLayer.selectOption('google-hybrid');
   await expect(baseLayer).toHaveValue('local');
   await expect(online.locator('.ovg-tile-error')).toBeVisible();
+  await online.unroute('https://mt0.google.com/**');
+  await online.route('https://mt0.google.com/**',r=>r.fulfill({body:image,contentType:'image/jpeg'}));
+  await onlineButton('Thử lại ảnh').click();
+  await expect(baseLayer).toHaveValue('google-hybrid');
+  await expect(tileGroup.locator('image[data-loaded]').first()).toBeVisible();
+  await expect(online.locator('.ovg-tile-error')).toHaveCount(0);
   console.log('Online GIS tree, label and style round trip, globe and basemap fallback passed.');
   revoked=true;
   await online.evaluate(()=>window.dispatchEvent(new Event('focus')));
