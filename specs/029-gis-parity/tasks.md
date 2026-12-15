@@ -146,6 +146,10 @@ Tệp, HTTP, hộp thư và thiết bị giả trong dev. Khóa duy nhất theo 
 - [ ] T093 [US1] FR-002 Kiểm tra trạng thái thanh nổi trong `packages/workbench/src/gis/layoutProfiles.ts`, `packages/workbench/tests/gis-layout-profiles.test.mjs`. | check: SHELL-02
 - [ ] T094 [US1] FR-006 FR-002 Khóa focus khung bị che, giữ nháp, bật toàn màn hình GIS và khôi phục cấu hình thanh ở `packages/workbench/src/gis/useGisLayout.ts`, `packages/workbench/src/gis/Desktop.tsx`, `packages/workbench/src/gis/commands.ts`. | check: SHELL-06
 
+- [ ] T095 [US1] FR-004 Đưa tỷ lệ danh nghĩa, khóa tỷ lệ và phóng đại ký hiệu, nhãn, con trỏ vào `packages/workbench/src/gis/displayScale.ts`, `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/src/gis/Navigation.tsx`, `packages/workbench/tests/gis-display-scale.test.mjs`. | check: SHELL-04
+- [ ] T096 [US1] FR-004 Ngừng cập nhật khung hình, giữ khung cuối, báo tiến độ và lỗi theo lớp, nguồn ảnh trong `packages/workbench/src/gis/useMapSurface.ts`, `packages/workbench/src/gis/Panels.tsx`, `packages/workbench/src/gis/cartography.tsx`, `apps/web/src/gis/ProjectBackground.tsx`, `apps/web/src/gis/GoogleTiles.tsx`. | check: SHELL-04
+- [ ] T097 [US1] FR-004 Thêm nút Render, tỷ lệ, phóng đại và thu gọn thanh khi mở AI cùng dock phải trong `packages/workbench/src/gis/MapReadout.tsx`, `packages/workbench/src/gis/gisMap.css`, `packages/workbench/src/gis/desktop.css`. | check: SHELL-04
+
 ## Nghiệm thu
 - [ ] T086 FR-001 Tổng hợp `docs/qa/gis/acceptance.md`, chặn công bố tương đương khi thiếu ca, có kết quả chặn hoặc chưa so dữ liệu. | check: all cases
 

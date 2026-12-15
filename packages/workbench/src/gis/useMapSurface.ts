@@ -3,7 +3,7 @@ import type {mountSurface} from './MapLibreSurface';
 import type {MapSize,MapView} from './mapGeometry';
 type Surface=ReturnType<typeof mountSurface>;
 
-export function useMapSurface(items:Parameters<Surface['draw']>[0],view:MapView,size:MapSize,bearing:number,pitch:number){
+export function useMapSurface(items:Parameters<Surface['draw']>[0],view:MapView,size:MapSize,bearing:number,pitch:number,paused=false){
   const host=useRef<HTMLDivElement>(null);
   const [surface,setSurface]=useState<Surface>();
   const [ready,setReady]=useState(false);
@@ -28,13 +28,13 @@ export function useMapSurface(items:Parameters<Surface['draw']>[0],view:MapView,
     };
   },[awake,failed]);
   useLayoutEffect(()=>{
-    if(!awake||failed||!surface)return;
+    if(paused||!awake||failed||!surface)return;
     try{surface.camera(view,size,bearing,pitch)}catch{fail(true)}
-  },[surface,view,size,bearing,pitch,awake,failed]);
+  },[surface,view,size,bearing,pitch,awake,failed,paused]);
   useLayoutEffect(()=>{
-    if(!awake||failed||!surface)return;
+    if(paused||!awake||failed||!surface)return;
     try{surface.draw(items)}catch{fail(true)}
-  },[surface,items,awake,failed]);
+  },[surface,items,awake,failed,paused]);
   const supported=view.resolution<=2*Math.PI*6378137/128;
   const active=!!surface&&ready&&awake&&supported&&!failed;
   return {host,active,hit:active?surface.hit:null,status:failed||!supported?'svg':active?'maplibre':'loading'};

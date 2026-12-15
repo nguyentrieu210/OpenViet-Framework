@@ -1,0 +1,11 @@
+# SHELL-04 · Thanh trạng thái bản đồ 2D
+
+Result: DEV
+
+Đối chiếu OpenVietGis 0c49d376, apps/frontend/src/QgisWorkspace.tsx, phần qgis-status-controls. Bản cũ dùng mức zoom gốc để đổi độ phóng đại, ẩn canvas khi bỏ Render. Framework c0df85a đã có tọa độ, tỷ lệ và xoay. Chưa có khóa, phóng đại và Render.
+
+Áp dụng quy tắc [QGIS 3.44, thanh trạng thái](https://docs.qgis.org/3.44/en/docs/user_manual/introduction/qgis_gui.html#control-the-map-canvas) cho độ phóng đại và khóa tỷ lệ. Khi [tạm dừng vẽ](https://docs.qgis.org/3.44/en/docs/user_manual/map_views/map_view.html#suspending-rendering), giữ cảnh gần nhất đến khi bật lại. Đổi phạm vi quyền hoặc chuyển sang vẽ, đo hay sửa sẽ bỏ tạm dừng.
+
+- packages/workbench/tests/gis-display-scale.test.mjs kiểm giới hạn 10–1000%, tâm, tỷ lệ danh nghĩa theo vĩ độ, giá trị sai và giới hạn độ phân giải. Dùng 96 CSS dpi tại tâm. Thước khoảng cách luôn theo mét thực trên pixel.
+- e2e/parity/SHELL-04.mjs trên Chromium với MapLibre và dữ liệu mô phỏng kiểm con trỏ, tâm, phạm vi, DMS, EPSG:3857, tỷ lệ 1∶5000, ký hiệu điểm khi phóng đại 200%, khóa rồi zoom lên 400%, xoay khi ngừng vẽ và giữ lựa chọn khi bật lại. Mô phỏng trì hoãn và mất toàn bộ ô ảnh. Mở AI và Thuộc tính cùng lúc, đo tràn và đổi góc từ menu thu gọn.
+- Cần so trực tiếp với QGIS 3.44 trên cùng dữ liệu và rà nhãn, nét vẽ, mức zoom cực trị, nguồn ảnh thật. Render giữ cảnh hiện tại trong React và tạm dừng cập nhật camera, dữ liệu MapLibre. Các yêu cầu đã gửi có thể hoàn tất. Không áp dụng cho chế độ Địa cầu.

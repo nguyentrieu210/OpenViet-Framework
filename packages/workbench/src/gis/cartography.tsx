@@ -10,7 +10,7 @@ export type GlobeProps={
 };
 export type Cartography={
   globe:ComponentType<GlobeProps>;
-  background:ComponentType<{view:MapView;size:MapSize;bearing:number;source:Terrain;failed:()=>void}>;
+  background:ComponentType<{view:MapView;size:MapSize;bearing:number;source:Terrain;progress?:(value:string)=>void;failed:()=>void}>;
 };
 export function BasemapPicker({label='Bản đồ nền 2D',value,change}:{label?:string;value:Terrain;change:(v:Terrain)=>void}){
   return <select aria-label={label} title="Chọn Google để tải ảnh vùng đang xem từ Google."

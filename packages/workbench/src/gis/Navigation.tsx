@@ -3,9 +3,9 @@ import {useEffect,useState} from 'react';
 import {ToolIcon,type Glyph} from './ToolIcon';
 import type {MapView} from './mapGeometry';
 
-type View={view:MapView;bearing:number;pitch:number};
+type View={view:MapView;magnitude:number;bearing:number;pitch:number};
 function same(a:View,b:View){
-  return a.bearing===b.bearing&&a.pitch===b.pitch&&a.view.resolution===b.view.resolution&&
+  return a.magnitude===b.magnitude&&a.bearing===b.bearing&&a.pitch===b.pitch&&a.view.resolution===b.view.resolution&&
     a.view.center[0]===b.view.center[0]&&a.view.center[1]===b.view.center[1];
 }
 type History={rows:View[];i:number};
@@ -25,7 +25,7 @@ export function Navigation({current,restore,stable,zoom,locating,locate,grid,tog
     if(!stable)return;
     const timer=setTimeout(()=>set(old=>include(old,current)),220);
     return ()=>clearTimeout(timer);
-  },[view.center[0],view.center[1],view.resolution,bearing,pitch,stable]);
+  },[view.center[0],view.center[1],view.resolution,bearing,pitch,current.magnitude,stable]);
   // Keep wheel and pan coalescing, but make navigation commands see a
   // pending viewpoint immediately, even within the 220 ms debounce window.
   const effective=stable?include(history,current):history;

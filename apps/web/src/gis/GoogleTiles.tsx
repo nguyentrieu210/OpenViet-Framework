@@ -54,8 +54,8 @@ const Tile=memo(function Tile({source,col,row,zoom,x,y,size,settled}:{
 
 type Frame={source:Google;z:number;ox:number;oy:number;tiles:ReactElement[];key:string};
 
-export function GoogleTiles({view,size,source,failed}:{
-  view:MapView;size:MapSize;source:Google;failed:()=>void;
+export function GoogleTiles({view,size,source,progress,failed}:{
+  view:MapView;size:MapSize;source:Google;progress?:(value:string)=>void;failed:()=>void;
 }){
   const world=2*Math.PI*6378137;
   const z=Math.max(0,Math.min(20,Math.floor(Math.log2(world/256/view.resolution))));
@@ -77,7 +77,14 @@ export function GoogleTiles({view,size,source,failed}:{
   const check=useRef<number|undefined>(undefined);
   // Re-evaluate the mounted viewport only. A stale error from a previous zoom
   // must not replace a healthy basemap. Allow rapid navigation to settle.
+  const pending=useRef<number|undefined>(undefined);
   const settled=useCallback(()=>{
+    if(progress&&pending.current===undefined)pending.current=requestAnimationFrame(()=>{
+      pending.current=undefined;
+      const root=container.current;
+      if(root?.isConnected)progress(root.querySelector('image:not([data-loaded]):not([data-missing])')
+        ?'Đang tải ảnh':root.querySelector('image[data-missing]')?'Thiếu ô ảnh':'');
+    });
     window.clearTimeout(check.current);
     const active=container.current;
     if(active?.querySelector('image[data-loaded]')&&!active.querySelector('image:not([data-loaded])')){
@@ -89,7 +96,7 @@ export function GoogleTiles({view,size,source,failed}:{
       const root=container.current;
       if(root?.isConnected&&root.querySelector('image[data-missing]')&&!root.querySelector('image:not([data-missing])'))last.current();
     },300);
-  },[]);
+  },[progress]);
   // Clip requests against the convex footprint, not its large enclosing box.
   // A small margin keeps the next tile ready during a drag.
   const edges=size.footprint?.map(([x,y],i,points)=>{
@@ -109,7 +116,11 @@ export function GoogleTiles({view,size,source,failed}:{
   useLayoutEffect(()=>{
     current.current={source,z,ox,oy,tiles,key};
     settled();
-    return ()=>window.clearTimeout(check.current);
+    return ()=>{
+      window.clearTimeout(check.current);
+      if(pending.current!==undefined)cancelAnimationFrame(pending.current);
+      pending.current=undefined;
+    };
   },[key,settled]);
   function paint(level:number,baseX:number,baseY:number,items:ReactElement[],active:boolean){
     const step=world/(2**level)/view.resolution;

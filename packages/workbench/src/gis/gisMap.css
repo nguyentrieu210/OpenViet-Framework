@@ -251,3 +251,34 @@
 .ovg-crs button:is(:hover,[aria-pressed=true]){background:var(--surface-selected);color:var(--wb-active)}
 .ovg-crs footer button:last-child{color:var(--surface-card);background:var(--wb-active)}
 .ovg-crs button:disabled{opacity:.5;cursor:default}
+
+.ovg-held{position:absolute;inset:0 0 27px;display:flex;justify-content:center;align-items:flex-start;padding:12px;z-index:6;cursor:default}
+.ovg-map .ovg-held button,.ovg-readout-options,.ovg-map-status .ovg-progress{
+  background:var(--surface-card);color:var(--text-primary);border:1px solid var(--border-control);
+  padding:5px 10px;border-radius:5px;box-shadow:0 3px 13px #1113
+}
+.ovg-map .ovg-held button{cursor:pointer}
+.ovg-map-status .ovg-progress{position:absolute;bottom:34px;left:8px;pointer-events:none;font-size:11px}
+.ovg-map-status .ovg-number[data-unit] input{width:49px}
+.ovg-map-status :is(.ovg-lock,.ovg-render){display:flex;align-items:center;gap:4px;cursor:pointer}
+.ovg-map-status .ovg-render input{width:13px;height:13px;accent-color:var(--wb-active);margin:0}
+.ovg-map-status .ovg-readout-options:popover-open{margin:0;inset:auto;display:grid;grid-template-columns:auto auto;gap:9px 12px;padding:12px;align-items:center;font-size:12px}
+.ovg-map-status .ovg-readout-options .ovg-lock{grid-column:1/-1;justify-content:center}
+.ovg-map .ovg-map-status .ovg-readout-options .ovg-magnet{font-size:12px;margin:0;gap:4px}
+.ovg-map-status .ovg-readout-options .ovg-number input{width:66px}
+.ovg-map-status .ovg-readout-options select{width:100%}
+.ovg-map .ovg-map-status:has(.ovg-render){gap:5px}
+.ovg-map .ovg-map-status:has(.ovg-render) input.ovg-map-position{flex:0 1 200px;min-width:0}
+.ovg-map .ovg-map-status:has(.ovg-readout-options) input.ovg-map-position{flex:1;max-width:none}
+@container (max-width: 1200px){
+  .ovg-map .ovg-map-status:has(.ovg-render) .ovg-attrib{display:none}
+}
+@container (max-width: 1050px){
+  .ovg-map .ovg-map-status:has(.ovg-render) :is(.ovg-engine,.ovg-map-scale){display:none}
+  .ovg-map .ovg-map-status:has(.ovg-render)>.ovg-magnet{font-size:0;gap:0}
+}
+@container (max-width: 450px){
+  .ovg-map .ovg-map-status .ovg-progress[role=status]{right:auto;top:auto;bottom:34px}
+  .ovg-map .ovg-map-status:has(.ovg-render) {gap:3px}
+  .ovg-map .ovg-map-status>.ovg-number input{width:66px}
+}

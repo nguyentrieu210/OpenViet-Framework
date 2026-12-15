@@ -27,12 +27,19 @@ export function MapPanel() {
   const globe=!!Globe&&alternate&&!m.busy;
   const imagery=terrain.startsWith('google-')&&!globe;
   useEffect(()=>{if(m.busy)switchView(false);},[m.busy]);
-  const layers = m.mapLayers.map(layer=>{
+  const [tiles,reportTiles]=useState('');
+  const progress=tileError?'Lỗi ảnh nền':m.layers.some(l=>l.visible&&l.error)?'Lỗi tải lớp':
+    m.loading||m.layers.some(l=>l.visible&&l.pending)?'Đang tải lớp':imagery?tiles:'';
+  // Discard the retained scene when switching projects or losing read access.
+  const scope=m.desktop&&workspaceActive&&!globe
+    ?JSON.stringify([m.reviewKey,...m.layers.filter(l=>l.meta.readable&&!l.error).map(l=>l.meta.id).sort()])
+    :undefined;
+  const layers = useMemo(()=>m.mapLayers.map(layer=>{
     if (!m.draft || m.layer?.meta.id !== layer.id) return layer;
     const feature = m.draft.feature;
     return {...layer,features:m.draft.action==='add' ? [...layer.features,feature]
       : layer.features.map(f=>f.id===feature.id ? feature : f)};
-  });
+  }),[m.mapLayers,m.draft,m.layer]);
   const [tool,setTool]=useState<MapTool>('select');
   const sketching=!globe&&(!!m.drawing||tool==='distance'||tool==='area');
   useEffect(()=>{
@@ -85,10 +92,10 @@ export function MapPanel() {
       <Globe active={!!workspaceActive} layers={m.mapLayers} grid={grid} selected={m.selected}
         choose={target=>pick(target?[target]:[],'replace')} center={m.doc.live.current?.center??[107,16]} focusKey={m.zoom}/>
     </Suspense>}
-    <GisMap preference={m.reviewKey?m.reviewKey+":crs":undefined} snapPolicy={m.snapping} onSnapping={value=>m.setSnapping(prev=>({...prev,enabled:value}))}
+    <GisMap renderScope={scope} progress={progress} preference={m.reviewKey?m.reviewKey+":crs":undefined} snapPolicy={m.snapping} onSnapping={value=>m.setSnapping(prev=>({...prev,enabled:value}))}
       configureSnap={()=>m.open('snapping')} frame={m.savedGeometry} navigation={globe?null:m.navigation} digitizingHost={m.digitizing} grid={{visible:grid,change:showGrid}} imagery={imagery}
       background={!workspaceActive||!Background||m.loading||terrain==='off'||globe?undefined:(view,size,bearing)=>
-        <Suspense fallback={null}><Background view={view} size={size} bearing={bearing} source={terrain}
+        <Suspense fallback={null}><Background progress={m.desktop?reportTiles:undefined} view={view} size={size} bearing={bearing} source={terrain}
           failed={()=>m.fallback(terrain)}/></Suspense>}
       tool={tool} onToolChange={setTool} activeLayerId={m.layer?.meta.id}
     fitLayerKey={m.layerFit} fitSetKey={setFit} onPick={pick} marked={marked} layers={layers} topLayerFirst onCenter={m.doc.track} restoreCamera={m.doc.camera} selected={m.draft && m.layer ? {layerId:m.layer.meta.id,featureId:m.draft.feature.id} : m.selected}
