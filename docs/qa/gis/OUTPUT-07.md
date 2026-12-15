@@ -5,3 +5,5 @@ Ca e2e/parity/OUTPUT-07.mjs dùng Chromium và dữ liệu giả. So ExportDialo
 Trên i7 với gateway thử, API Rust và PostGIS độc lập, Chromium tạo polygon, tải ba tệp. QGIS 3.44.16 đọc GeoJSON 307 byte, GeoPackage 57 344 byte và SHP ZIP 986 byte thành một đối tượng mỗi tệp, tên Thửa 1, EPSG:4326. QgsGeometry.isGeosEqual xác nhận cùng hình học. Kích thước chỉ là số đo của mẫu. CSV, GPX, KML và DXF có kiểm tra nội dung trong trình duyệt, chưa có kiểm tra đọc lại độc lập.
 
 T150 EXPORT gọi hộp thoại xuất dùng chung. Xem SHELL-01 để kiểm khi thay đổi quyền.
+
+T153 Đối chiếu transfer/ImportLayerSelect và hợp đồng imports của Rust. Chọn tệp không tự gửi, kiểm lại sau chọn lớp, từ chối khi thiếu chấp thuận, mất biên nhận dùng lại operation_id và dữ liệu gốc trong cùng hộp thoại. Tải lên lưu tài sản trong dự án kể cả khi hủy nhập. Giới hạn 8 MiB gồm multipart. Chưa khôi phục thao tác sau khi đóng hộp thoại hoặc F5. Chưa nghiệm thu tất cả mã hóa, CRS, Z/M, dữ liệu lỗi và phiên thật.

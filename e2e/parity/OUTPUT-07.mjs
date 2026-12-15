@@ -44,3 +44,62 @@ test('OUTPUT-07 · current selection, full pinned pages, empty and revoked layer
   await page.reload();await tree.press('Shift+F10');
   await expect(action).toBeDisabled();
 });
+
+test('OUTPUT-07 · inspect explicitly, require fresh parameters and approvals, replay only the same operation',async t=>{
+  const {page,find,service}=await session(t);
+  const {organization_id,project_id}=service.layers[0].wire;
+  const {createHash,randomUUID}=await import('node:crypto');
+  const bytes=Buffer.from('fixture'),sha=createHash('sha256').update(bytes).digest('hex');
+  const asset={id:randomUUID(),organization_id,project_id,detected_format:'geopackage',byte_size:bytes.length,sha256:sha};
+  const calls=[],posts=[];
+  await page.route('**/imports/*',async route=>{
+    const req=route.request(),step=req.url().split('/').pop();
+    calls.push(step);
+    assert.ok(req.headers()['x-openvietgis-csrf']);
+    if(step==='confirm'){
+      posts.push(req.postDataJSON());
+      if(posts.length===1)return route.abort();
+      const original=service.layers[0].wire;
+      const copy=structuredClone(service.layers[0]);
+      copy.wire.id=randomUUID();copy.wire.source.id=copy.wire.source_id=randomUUID();
+      copy.wire.name=posts[0].layer_name;service.layers.push(copy);
+      return route.fulfill({json:{...posts[0],id:randomUUID(),kind:'import',organization_id:original.organization_id,project_id,
+        status:'succeeded',target_layer_id:copy.wire.id,target_source_id:copy.wire.source_id}});
+    }
+    const selected=step==='inspect'?req.postDataJSON().selected_member:null;
+    return route.fulfill({json:{asset,inspection:{
+      asset_sha256:sha,detected_format:asset.detected_format,members:[{name:'A',eligible:true,feature_count:3},
+        {name:'B',eligible:true,feature_count:4},{name:'C',eligible:false,feature_count:0,reason:'Sai kiểu'}],
+      selected_member:selected,requires_member_selection:!selected,requires_crs_resolution:false,
+      requires_encoding_resolution:false,resolved_source_crs:9210,target_crs:4326,feature_count:selected?4:0,
+      fields:[],findings:[],sample_only:false,conversions:[{code:'CRS',message:'Đổi hệ',requires_approval:true}],
+      confirmable:!!selected,inspection_fingerprint:(selected?'c':'a').repeat(64)
+    }}});
+  });
+  await (await find('IMPORT')).first().click();
+  const d=page.getByRole('dialog',{name:'Nhập lớp vào PostGIS'});
+  const button=name=>d.getByRole('button',{name,exact:true});
+  await d.locator('input[type=file]').setInputFiles({name:'Mẫu.gpkg',mimeType:'application/geopackage+sqlite3',buffer:bytes});
+  assert.deepEqual(calls,[]);
+  await button('Tải lên và kiểm tra').click();
+  await expect(d).toContainText('Sai kiểu');
+  await d.getByLabel('Lớp trong tệp').selectOption('B');
+  await expect(button('Xác nhận nhập lớp')).toBeDisabled();
+  await button('Kiểm tra lại').click();
+  await expect(d).toContainText('4 đối tượng');
+  await expect(button('Xác nhận nhập lớp')).toBeDisabled();
+  await d.getByRole('checkbox').check();
+  await button('Xác nhận nhập lớp').click();
+  await button('Gửi lại cùng mã').click();
+  await expect(d).toContainText('Đã tạo lớp Mẫu');
+  assert.deepEqual(calls,['upload','inspect','confirm','confirm']);
+  assert.deepEqual(posts[0],posts[1]);
+  assert.equal(posts[0].inspection_fingerprint,'c'.repeat(64));
+  assert.deepEqual(posts[0].approved_conversions,['CRS']);
+  assert.equal(posts[0].selected_member,'B');
+  await button('Đóng').click();
+  service.readOnly=true;
+  await page.reload();
+  await expect(page.locator('[data-tree-layer]').first()).toBeVisible();
+  await expect((await find('IMPORT')).filter({hasText:'Nhập lớp vào PostGIS'})).toHaveCount(0);
+});

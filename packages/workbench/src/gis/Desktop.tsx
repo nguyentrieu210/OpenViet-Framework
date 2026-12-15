@@ -35,6 +35,8 @@ import type {GisEditMode} from './GisMap';
 import {editableDraft} from './mapGeometry';
 import {MapControls} from './MapControls';
 import './desktop.css';
+const ProjectImport=lazy(()=>import('./ProjectImport'));
+const ProjectLocator=lazy(()=>import('./ProjectLocator'));
 const ProjectArchive=lazy(()=>import('./ProjectArchive'));
 const PluginManager=lazy(()=>import('./PluginManager'));
 const PrintStudio=lazy(()=>import('./PrintStudio'));
@@ -124,7 +126,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   const {commands}=useWorkbench();
   const m=useGis(), {projectId,organizationId}=m.scope;
   const [steps,publishSteps]=useState<SketchSteps>();
-  const [mode,show]=useState<'model'|'project'|'layer'|'tools'|'raster'|'paper'|'help'|'layouts'|'sources'|'plugins'|'archive'|'preferences'>();
+  const [mode,show]=useState<'import'|'locate'|'model'|'project'|'layer'|'tools'|'raster'|'paper'|'help'|'layouts'|'sources'|'plugins'|'archive'|'preferences'>();
   const profile=useGisPreferences('ovf:gis:preferences:v1:'+preferenceScope);
   const {keys,color}=profile.settings;
   const preferences:Action={id:'workspace.preferences',title:'Phím tắt và giao diện',glyph:'options',run:()=>show('preferences')};
@@ -230,10 +232,12 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
         {palettes:undefined,project:true,layers:true}:
         {palettes:[{ids:(chrome.bands??defaultBands).flat(),x:.16,y:.15,width:540}]})}
   ];
+  const transfer:Action={id:'layer.import',title:'Nhập lớp vào PostGIS',glyph:'layer',run:()=>show('import'),off:blocked||!m.doc.allowed||m.doc.dirty};
+  const locateProject:Action={id:'project.locate',title:'Tìm trong dự án',glyph:'layerFit',run:()=>show('locate'),off:blocked};
   const sources:Action={id:'layer.sources',title:'Quản lý nguồn dữ liệu',glyph:'database',run:()=>show('sources'),off:blocked};
   const archive:Action={id:'project.archive',title:'Sao lưu và khôi phục',glyph:'database',run:()=>show('archive'),off:blocked||m.doc.dirty};
-  const items={'Dự án':[...file,archive],'Biên tập':[...edit,...stepActions,...shapeActions],'Xem':panels,'Lớp':[...layers,sources,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,preferences,settings],
-          'Cơ sở dữ liệu':[browser,sources,table,tools],'Xử lý':[tools,modeler,raster,plugins,shapeActions.find(a=>a.id==='edit.topology')!],'Trợ giúp':[help]};
+  const items={'Dự án':[...file,archive],'Biên tập':[...edit,...stepActions,...shapeActions],'Xem':panels,'Lớp':[...layers,transfer,sources,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,preferences,settings],
+          'Cơ sở dữ liệu':[locateProject,browser,sources,table,tools],'Xử lý':[tools,modeler,raster,plugins,shapeActions.find(a=>a.id==='edit.topology')!],'Trợ giúp':[help]};
   for(const list of Object.values(items)){
     for(const a of list)a.key=keys[bindingId(a.id)]||undefined;
   }
@@ -302,6 +306,10 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
       organizationId={organizationId} projectId={projectId||undefined} disabled={locked||m.doc.dirty}
       onCreated={id=>id===projectId?m.refresh():select(id)} close={close} onExpired={m.expire}/>,document.body)}
     {m.shapeWork&&!m.drawing&&<GeometryReview work={m.shapeWork}/>}
+    {(mode==='import'||mode==='locate')&&projectId&&createPortal(<Suspense fallback={null}>
+      {mode==='import'?<ProjectImport key={projectId} close={close} title={projects.find(p=>p.id===projectId)?.name??'Dự án'}/>:
+        <ProjectLocator key={projectId} close={close} title={projects.find(p=>p.id===projectId)?.name??'Dự án'}/>}
+    </Suspense>,document.body)}
     {mode==='archive'&&createPortal(<Suspense fallback={null}><ProjectArchive close={close} select={select} title={projects.find(p=>p.id===projectId)?.name??'Dự án'}/></Suspense>,document.body)}
     {mode==='plugins'&&createPortal(<Suspense fallback={null}><PluginManager close={close}/></Suspense>,document.body)}
     {mode==='sources'&&createPortal(<SourceManager close={close}/>,document.body)}

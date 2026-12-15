@@ -19,6 +19,7 @@ export type GisManualLayer = {
   fields: GisField[];
 };
 export type GisLayer = GisScope & {
+  revision?:number;
   id: string; name: string; sourceId: string; contentRevision: string; schemaRevision: string;
   readable: boolean; canExport?:boolean; windowSource?:boolean; processable:boolean; editable: boolean; canCreate: boolean; canDelete: boolean;
   canGeometry: boolean; canAttributes: boolean; geometryType: string; nativeCrs: number;
@@ -131,6 +132,7 @@ function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
   const canAttributes = edit && allowed('attributes');
   return {
     ...scope, id: uuid(row.id), sourceId: uuid(source.id), name: text(row.name),
+    revision:row.layer_revision==null?undefined:revision(row.layer_revision),
     geometryType: text(schema.geometry_family), nativeCrs,
     // ovg-storage viewport::render_snapshot accepts fewer sources than the feature catalog.
     windowSource:schema.dimensions==='XY'&&['reference_fixture','imported_file','derived_processing'].includes(String(source.kind))
@@ -525,6 +527,55 @@ export class GisClient {
   async cadReference(scope:GisScope,id:string,v:number,signal:AbortSignal,georef?:Row){
     check(Number.isSafeInteger(v)&&v>0&&v<=2147483647);
     return this.request(projectPath(scope)+'/cad/documents/'+uuid(id)+'/versions/'+v+'/reference',signal,georef?{georef}:{});
+  }
+  async lookup(scope:GisScope,query:string,kind:'all'|'feature'|'layer',signal:AbortSignal){
+    const q=query.trim();
+    if(Array.from(q).length<2||Array.from(q).length>120||q.split(/\s+/).length>8||
+      /[\x00-\x1f\x7f]/.test(q)||!/[\p{L}\p{N}]/u.test(q))throw new GisError(400,'Nhập 2–120 ký tự, tối đa 8 từ.');
+    const args=new URLSearchParams({q,kind}).toString().replaceAll('.','%2E');
+    const [user,page,current]=await Promise.all([this.session(signal),
+      this.request(projectPath(scope)+'/navigation/locator?'+args,signal).then(object),this.catalog(scope,signal)]);
+    scoped(page,scope);
+    check(page.account_id===user.id&&typeof page.truncated==='boolean');
+    const seen=new Set<string>();
+    const hits=items(page.items).map(row=>{
+      const meta=current.layers.find(l=>l.id===row.layer_id);
+      if(!meta?.readable||!meta.processable||meta.name!==row.layer_name||meta.revision!==row.layer_revision||
+        meta.sourceId!==row.source_id||meta.contentRevision!==row.content_revision||meta.schemaRevision!==row.schema_revision)
+        throw new GisError(409,'Lớp đã thay đổi hoặc quyền đọc đã hết. Hãy tìm lại.');
+      check((row.kind==='layer'||row.kind==='feature')&&(kind==='all'||row.kind===kind));
+      const id=row.kind==='feature'?featureId(row.feature_id):null;
+      const key=meta.id+':'+(id??'');
+      check(!seen.has(key));seen.add(key);
+      return {meta,id,key,label:text(row.label)};
+    });
+    check(hits.filter(h=>h.id).length<=30&&hits.filter(h=>!h.id).length<=30);
+    return {hits,truncated:page.truncated};
+  }
+  async uploadSource(scope:GisScope,file:File,signal:AbortSignal){
+    if(!file.size||file.size>8*1024*1024-8192||!(/\.(?:geojson|json|gpkg|zip)$/i.test(file.name)))
+      throw new GisError(422,'Chọn GeoJSON, GeoPackage hoặc Shapefile ZIP dưới 8 MiB.');
+    const csrf=object(await this.request('/auth/csrf',signal));
+    const form=new FormData();form.set('file',file);
+    const res=await this.send('/api/v1'+projectPath(scope)+'/imports/upload',{
+      headers:{Accept:'application/json','X-OpenVietGIS-CSRF':text(csrf.token)},method:'POST',
+      cache:'no-store',mode:'same-origin',credentials:'same-origin',redirect:'error',signal,body:form});
+    if(!res.ok)throw new GisError(res.status,res.status===422?'Không đọc được dữ liệu. Kiểm tra định dạng hoặc cấu trúc tệp.':
+      messages[res.status]??'Không xác minh được lần tải lên.');
+    return object(await res.json());
+  }
+  async inspectSource(scope:GisScope,data:Row,signal:AbortSignal){
+    return object(await this.request(projectPath(scope)+'/imports/inspect',signal,data));
+  }
+  async confirmSource(scope:GisScope,data:Row,signal:AbortSignal){
+    const job=object(await this.request(projectPath(scope)+'/imports/confirm',signal,data));
+    scoped(job,scope);
+    check(job.kind==='import'&&job.operation_id===uuid(data.operation_id)&&job.source_asset_id===uuid(data.source_asset_id));
+    const id=uuid(job.id);
+    if(job.status!=='succeeded')return {id,status:text(job.status),layer:null};
+    const layer=(await this.catalog(scope,signal)).layers.find(l=>l.id===job.target_layer_id);
+    check(layer?.readable&&layer.sourceId===uuid(job.target_source_id)&&layer.name===data.layer_name);
+    return {id,status:'succeeded',layer};
   }
   async uploadDrawing(scope:GisScope,file:File,signal:AbortSignal,existing?:{id:string;version:number}){
     check(file.size>0&&file.size<=8*1024*1024-8192&&/\.dxf$/i.test(file.name));

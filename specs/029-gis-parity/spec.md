@@ -305,3 +305,9 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 
 - SHELL-03.b Trong một dự án, tìm lớp bằng tên gốc hoặc tên riêng, có hoặc không dấu. Nếu trùng tên hiển thị thì phân biệt bằng vị trí trong số các lớp cùng tên được đọc. Kết quả đối tượng ghi đúng tên hiển thị của lớp. Không đưa lớp ngoài dự án, mất quyền, đang tải hoặc lỗi vào kết quả.
 - FR-001 Khi phiên dùng MCP không nạp hook Codex, gate vẫn phải đưa ra hướng nghiên cứu sau kiểm tra, chỉ rõ việc kế tiếp trước và sau commit để phiên sau tra cứu lại. Không tự thực thi nội dung bàn giao.
+
+## Nạp nguồn vào dự án trực tuyến và tra cứu trên máy chủ
+
+- OUTPUT-07.d Từ menu Lớp hoặc Ctrl+K, người có quyền sửa được chọn GeoJSON, GeoPackage hoặc Shapefile ZIP để tải lên vùng nguồn của dự án. Bước này lưu tài sản gốc khi người dùng yêu cầu. Không tự tạo lớp, tự đổi dự án hoặc mở một bản đồ khác. Giới hạn theo gateway 8 MiB kể cả multipart. Kiểm byte, SHA-256, định dạng nhận diện, tổ chức, dự án và ID nguồn.
+- OUTPUT-07.e Trước khi nhập, hiển thị thành viên hợp lệ và lý do từ chối, hệ tọa độ, mã hóa, trường, số đối tượng, kiểu hình học, mức kiểm tra và các cảnh báo. Khi thay tham số phải kiểm tra lại, yêu cầu người dùng chấp thuận chuyển đổi bắt buộc trên đúng bản kiểm tra. Từ chối kết quả cũ, thiếu quyền hoặc sai nguồn. Hiển thị rõ tình trạng mất biên nhận, chỉ thử lại cùng thao tác. Sau thành công, đối chiếu lớp trong danh mục, giữ nguyên bản đồ đang mở.
+- SHELL-03.c Khi cần tra cứu ngoài phạm vi đã tải, người dùng yêu cầu riêng. Chỉ gửi từ khóa cho dự án đang mở qua dịch vụ cùng tên miền. Xác minh chủ thể, lớp, nguồn, quyền và phiên bản theo kết quả. Hủy yêu cầu cũ, không thay thế kết quả hiện thời bằng phản hồi trễ và không tự làm mất điều kiện lọc đang sử dụng.

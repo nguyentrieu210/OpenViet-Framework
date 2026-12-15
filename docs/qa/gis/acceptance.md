@@ -105,3 +105,5 @@ Mốc a4561f3 qua 98 ca đơn vị, 144 ca chức năng, một ca hiệu năng v
 | [EXT-10](EXT-10.md) | FR-081 | [Ca thử](../../../e2e/parity/EXT-10.mjs) | Số nhà và đối tác |
 | [EXT-11](EXT-11.md) | FR-082 | [Ca thử](../../../e2e/parity/EXT-11.mjs) | Đọc theo vùng |
 | [EXT-12](EXT-12.md) | FR-083 | [Ca thử](../../../e2e/parity/EXT-12.mjs) | Hướng dẫn GIS |
+
+Mốc 2a863fe đã qua 99 ca đơn vị, 148 ca chức năng, một ca hiệu năng và luồng PostGIS dev riêng. Ca Mốc A sau F5 từng vượt 5 giây khi chạy đồng thời và qua khi chạy riêng cùng mã, chưa xác định nguyên nhân. Thực đo QGIS Desktop 3.44.16 xem DOCK-01 và STYLE-01.

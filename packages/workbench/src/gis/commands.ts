@@ -4,6 +4,8 @@ import {normalizeSearchText,type WorkbenchCommand} from '../registries';
 
 export type GisAction={id:string;title:string;run:()=>void;off?:boolean;key?:string};
 const aliases:Record<string,string[]>={
+  'layer.import':['import','nhập dữ liệu','geopackage','shapefile'],
+  'project.locate':['locator','search project','tìm toàn dự án'],
   'layer.export_geojson':['export','export layer','geojson','save features as','xuất lớp'],
   'workspace.modeler':['modeler','graphical modeler','model designer','sơ đồ xử lý'],
   'edit.undo':['undo'],'edit.redo':['redo'],'edit.delete':['erase','delete feature'],

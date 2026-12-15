@@ -1,0 +1,24 @@
+.ovg-transfer.gis-panel{margin:auto;padding:0;width:min(680px,94vw);max-height:86vh;border:1px solid var(--border-control);border-radius:10px;background:var(--surface-card);color:var(--text-primary);box-shadow:0 18px 60px #07173240;overflow:hidden;font:13px var(--ov-font,sans-serif)}
+.ovg-transfer[open]{display:flex;flex-direction:column}
+.ovg-transfer::backdrop{background:#0d162d55}
+.ovg-transfer header,.ovg-transfer footer,.ovg-transfer-row,.ovg-transfer .ovg-transfer-hit{display:flex;align-items:center;gap:10px}
+.ovg-transfer header,.ovg-transfer footer{padding:10px 16px}
+.ovg-transfer header{border-bottom:1px solid var(--border-subtle)}
+.ovg-transfer header h2{font-size:15px;flex:1;margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ovg-transfer section,.ovg-transfer fieldset,.ovg-transfer label{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere}
+.ovg-transfer section{padding:14px 16px;overflow:auto;gap:12px;min-height:0}
+.ovg-transfer fieldset{margin:0;padding:0;border:0;gap:12px}
+.ovg-transfer .ovg-transfer-note{display:flex;align-items:center}
+.ovg-transfer label{gap:4px}
+.ovg-transfer label :is(input:not([type=checkbox]),select),.ovg-transfer-row input{box-sizing:border-box;width:100%;min-width:0}
+.ovg-transfer .ovg-transfer-note input{width:auto}
+.ovg-transfer .ovg-transfer-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+.ovg-transfer small{display:block;color:var(--text-secondary);font-size:12px;line-height:1.5}
+.ovg-transfer :is(p,form){margin:0}
+.ovg-transfer [role=alert]{color:var(--danger)}
+.ovg-transfer footer{justify-content:flex-end;border-top:1px solid var(--border-subtle);background:var(--surface-raised)}
+.ovg-transfer footer small{margin-right:auto}
+.ovg-transfer .ovg-transfer-hit,.ovg-transfer-row{justify-content:space-between}
+.ovg-transfer-row select{max-width:140px}
+.ovg-transfer .ovg-transfer-hit{padding:8px 10px;text-align:left;height:auto;white-space:normal}
+.ovg-transfer .ovg-transfer-hit span:last-child,.ovg-transfer-row button{white-space:nowrap}

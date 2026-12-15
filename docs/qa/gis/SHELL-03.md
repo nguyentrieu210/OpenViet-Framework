@@ -11,3 +11,5 @@ Giới hạn hiện tại là các lớp đã nạp. Chỉ tìm đối tượng 
 T150 Kiểm tra PLUGIN, SURVEY, PLOT và LA. Ca SHELL-01 kiểm quyền EXPORT. MODELER ở PROC-06. UNDO và REDO ở EDIT-02. Còn thiếu tìm kiếm lớp chưa tải và một số bí danh.
 
 T152 Kiểm Ctrl+K sau F5 bằng tên riêng không dấu và tên gốc, trùng tên, chọn theo ID và loại tên riêng của lớp bị thu quyền. Chỉ tra cứu dữ liệu đã nạp.
+
+T153 LOCATOR theo yêu cầu gửi tìm kiếm tới dự án hiện tại. Kiểm chủ tài khoản, phiên bản, lớp mất quyền, kết quả cũ về sau, giới hạn và hủy. Lệnh Đến vị trí dùng hình gốc để đặt khung và giữ lớp đang ẩn. Không tự đổi lựa chọn. Phạm vi máy chủ theo danh mục và reference_features được phép truy cập.

@@ -51,3 +51,33 @@ test('SHELL-03 · find personal titles and original names without selecting a si
     await expect(page.locator('.gis-layer[data-active=true] strong')).toHaveText('Rừng nguyên sinh');
   }
 });
+
+test('SHELL-03 · server search is explicit, late results ignored, context and limits visible',async t=>{
+  const {page,find,service}=await session(t);
+  const layer=service.layers[0].wire;
+  let calls=0;
+  await page.route('**/navigation/locator?*',async route=>{
+    ++calls;
+    const term=new URL(route.request().url()).searchParams.get('q');
+    if(term==='cũ')await new Promise(r=>setTimeout(r,250));
+    await route.fulfill({json:{account_id:service.respond('/api/v1/me').json.id,organization_id:layer.organization_id,
+      project_id:layer.project_id,truncated:true,items:[{kind:'feature',layer_id:layer.id,layer_name:layer.name,
+        layer_revision:layer.layer_revision,source_id:layer.source_id,schema_revision:layer.source.schema_revision,
+        content_revision:layer.source.content_revision,feature_id:'sample',label:'Kết quả '+term}]}}).catch(()=>{});
+  });
+  await (await find('LOCATOR')).first().click();
+  const dialog=page.getByRole('dialog',{name:'Tìm trong dự án'});
+  const input=dialog.getByLabel('Từ khóa dự án');
+  await input.fill('cũ');
+  expect(calls).toBe(0);
+  await input.press('Enter');
+  await expect.poll(()=>calls).toBe(1);
+  await input.fill('mới');
+  await input.press('Enter');
+  await expect(dialog).toContainText('Kết quả mới');
+  await expect(dialog).toContainText('thu hẹp');
+  await page.waitForTimeout(300);
+  await expect(dialog).not.toContainText('Kết quả cũ');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
