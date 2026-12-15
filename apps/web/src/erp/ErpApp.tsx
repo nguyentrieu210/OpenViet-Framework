@@ -53,8 +53,15 @@ export default function ErpApp() {
   }, [embedded]);
   const route = useMemo(() => ({ id: app && enabled?.includes(app) ? app.id : undefined, navigate }), [app, enabled, navigate]);
 
+  const workspaces = useMemo(() => {
+    if (!enabled || enabled.some(item => item.id === 'inventory')) return enabled;
+    return enabled.map(item => item.id === 'accounting'
+      ? {...item, panels:item.panels?.filter(panel => panel.id !== 'stock-ledger')}
+      : item);
+  }, [enabled]);
+
   if (error) return <main role="alert">Không tải được danh sách ứng dụng ERP. <button onClick={() => window.location.reload()}>Thử lại</button></main>;
-  if (!enabled) return <main role="status">Đang tải ứng dụng ERP…</main>;
+  if (!workspaces) return <main role="status">Đang tải ứng dụng ERP…</main>;
 
   const Workspace = hosted ? HostedWorkbench : WorkbenchApp;
   return (
@@ -62,7 +69,7 @@ export default function ErpApp() {
       brandName="OpenViet ERP"
       brandSubtitle="Quản trị doanh nghiệp"
       overviewTitle="Quản trị doanh nghiệp"
-      workspaces={enabled}
+      workspaces={workspaces}
       productHome={AppDirectory}
       productBoundary={CompanyBoundary}
       productTools={route.id==='accounting'?undefined:CompanyTools}

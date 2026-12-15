@@ -41,6 +41,7 @@ function Reconcile({data,company,revision}:{data:Period;company:string;revision:
   if(result?.error)return <p role="alert">Không đọc được bảng cân đối phát sinh. {result.error}</p>;
   if(!result?.data)return <p role="status">Đang tải số dư sổ cái…</p>;
   const trial=result.data;
+  if(!trial.balanced)return <p role="alert">Bảng cân đối phát sinh chưa cân. Hãy kiểm tra sổ trước khi đối chiếu.</p>;
   if(trial.company_code!==company || trial.as_of!==data.to || trial.tenant_id!==principal?.tenant_id)
     return <p role="alert">Không trùng công ty, tổ chức hoặc ngày chốt sổ.</p>;
   const accounts=trial.rows.filter(r=>r.currency==='VND' && r.account_type==='asset');
@@ -106,7 +107,7 @@ function Report({api,ledger=false}:Props & {ledger?:boolean}) {
       <div role="group" aria-label="Chỉ tiêu">{['Số lượng','Giá trị (₫)'].map((s,i)=>
         <button key={s} aria-pressed={amounts===!!i} onClick={()=>switchMode(!!i)}>{s}</button>)}</div>
     </div>
-    {!valid?<p role="alert">Chọn ngày bắt đầu không sau ngày kết thúc.</p>:result?.error?<p role="alert">{result.error}</p>:
+    {data && (data.from!==from || data.to!==to) ? <p role="alert">Kỳ báo cáo không hợp lệ.</p> : !valid?<p role="alert">Chọn ngày bắt đầu không sau ngày kết thúc.</p>:result?.error?<p role="alert">{result.error}</p>:
     !data?<p role="status">Đang tổng hợp…</p>:<>
       {ledger && company && <Reconcile key={company} data={data} company={company} revision={revision}/>}
       {data.value===null && <strong role="alert">Có lô từng âm kho. Chưa thể tính đủ giá vốn và tổng giá trị tồn.</strong>}
