@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 export async function checkRenewal(browser,origin,principal,points) {
   const page=await browser.newPage({viewport:{width:1440,height:870}});
   const issuer=origin+'/auth/v1/',clientId='example',binding='b'.repeat(43);
-  let nonce,attempts=0,issued=0,clock,error;
+  let nonce,attempts=0,issued=0,clock=Date.now(),error;
   const fulfill=(route,json,status=200)=>route.fulfill({status,json});
   await page.clock.install();
   await page.route('**/*',async route=>{

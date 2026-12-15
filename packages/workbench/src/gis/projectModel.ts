@@ -1,11 +1,12 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type {Terrain} from './cartography';
 import { GisError, type GisFeature, type GisField, type GisGeometry, type GisScope } from './api';
 import {combineSelection,targetKey,type Change} from './mapSelection';
 import type { GisSelection, GisEditMode } from './GisMap';
 import { normalizeSearchText } from '../registries';
 import { describe, gis as defaultClient, useProject } from './useProject';
 
-export type Panel = 'map' | 'layers' | 'details' | 'table';
+export type Panel = 'map' | 'layers' | 'details' | 'table' | 'browser' | 'legend' | 'digitizing';
 export type Write = 'save' | 'move' | 'add' | 'remove';
 type Draft = { feature:GisFeature; action: Write; operation:string; changes:Record<string,string> };
 export function label(feature:GisFeature) {
@@ -27,6 +28,11 @@ export function fieldValue(field:GisField, text:string) {
 export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)=>void, gis = defaultClient) {
   const data = useProject(scope, expire, gis);
   const {layer, layers} = data;
+  const [terrain,change]=useState<Terrain>('local');
+  const [tileError,failed]=useState(false);
+  const [alternate,switchView]=useState(false);
+  const [digitizing,mountDigitizing]=useState<HTMLDivElement|null>(null);
+  const [mapTools,mountTools]=useState<HTMLDivElement|null>(null);
   const [inspected,inspect]=useState('');
   const [selected, select] = useState<GisSelection|null>(null);
   const [picks,setPicks]=useState<GisSelection[]>([]);
@@ -143,7 +149,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     }
   }
 
-  return { ...data,scope,layerFit,fitLayer,selection, pick, gis, expire, inspected, inspect, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,scope,terrain,change,tileError,failed,alternate,switchView,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, inspected, inspect, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
     activate(id:string) {
       if (busy) return;

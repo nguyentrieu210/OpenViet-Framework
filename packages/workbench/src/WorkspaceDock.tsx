@@ -16,6 +16,9 @@ export interface WorkspacePanel extends WorkbenchModuleExtension {
   /** Defaults to a tab in the first group. References an earlier panel in this workspace. */
   placement?: { relativeTo: string; direction: 'within' | 'left' | 'right' | 'above' | 'below'; size?: number };
   initiallyClosed?: boolean;
+  initiallyActive?: boolean;
+  hideSingleTab?: boolean;
+  tabEdge?: 'top'|'bottom';
   icon?: typeof import('@arco-design/web-react/icon').IconHome;
 }
 
@@ -31,6 +34,8 @@ export interface BusinessWorkspace {
   documents?: readonly { app: string; name: string }[];
   /** Use the Framework list, creation dialog and right-hand document editor. */
   splitDocuments?: boolean;
+  /** Keep desktop split panes on short screens. */
+  desktopSplit?: boolean;
   provider?: React.ComponentType<React.PropsWithChildren>;
   toolbar?: React.ComponentType;
   navigation?: React.ComponentType;
@@ -52,15 +57,16 @@ export function initializeSurface(dock: DockviewApi, surface: Surface) {
       const key = panelKey(definition.id, panel.id);
       const placement = panel.placement;
       const anchor = placement && dock.getPanel(panelKey(definition.id, placement.relativeTo));
-      const tight = window.innerWidth <= 768 || (dock.width > 0 && dock.width < 730) || (dock.height > 0 && dock.height < 620);
+      const tight = window.innerWidth <= 768 || (dock.width > 0 && dock.width < 730) || (!definition.desktopSplit && dock.height > 0 && dock.height < 620);
       const direction = tight ? 'within' : placement?.direction ?? 'within';
       const horizontal = direction === 'left' || direction === 'right';
-      dock.addPanel({
-        id: key, component: key, title: panel.title, inactive: dock.panels.length > 0,
+      const created=dock.addPanel({
+        id: key, component: key, title: panel.title, inactive: dock.panels.length > 0 && !panel.initiallyActive,
         position: anchor ? { referencePanel: anchor, direction } : undefined,
         initialWidth: horizontal ? placement?.size : undefined,
         initialHeight: direction === 'above' || direction === 'below' ? placement?.size : undefined,
       });
+      if(!tight&&panel.tabEdge)created.group.api.setHeaderPosition(panel.tabEdge);
     }
     if (opened.length) return;
   }
@@ -139,7 +145,8 @@ function WorkspaceDock({ appHome, surface, user, visible, home, framework, busin
         const documentPanel=panel?.view.contentComponent==='doctype';
         // These panels are all reachable from the same sidebar, including in embedded apps.
         const tool=definition?.panels?.some(item=>panel?.id===panelKey(definition.id,item.id));
-        const hide=!!businessDocuments && (documentPanel || !!tool || !!panel?.params?.detailFor ||
+        const hideSingle=group.panels.length===1 && definition?.panels?.some(item=>item.hideSingleTab&&panel?.id===panelKey(definition.id,item.id));
+        const hide=!!hideSingle || !!businessDocuments && (documentPanel || !!tool || !!panel?.params?.detailFor ||
           panel?.id==='overview' || panel?.id==='reports');
         if(group.header.hidden!==hide)group.header.hidden=hide;
       }

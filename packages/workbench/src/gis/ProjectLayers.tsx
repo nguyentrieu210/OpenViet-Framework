@@ -3,21 +3,21 @@ import {IconDown,IconFolder,IconSearch,IconSettings} from '@arco-design/web-reac
 import {normalizeSearchText} from '../registries';
 import {useGis} from './projectModel';
 import type {LayerState} from './useProject';
-import {DockTabs,SourceBrowser,Legend,LayerTools,Swatch,type TabProps} from './LayerDock';
+import {LayerTools,Swatch} from './LayerDock';
 import {MapDocumentPanel} from './MapDocumentPanel';
 import './projectLayers.css';
 
 const kinds:Record<string,string>={Point:'Điểm',LineString:'Đường',Polygon:'Vùng'};
 const types:Record<string,string>={text:'Văn bản',boolean:'Có/không',integer:'Số nguyên',float:'Số thực',date:'Ngày',datetime:'Ngày giờ'};
 const inGroup=(row:LayerState,path:string)=>row.ref?.group===path||row.ref?.group?.startsWith(path+'/');
-export function LayerTree({tab,setTab}:TabProps){
+export function LayerTree(){
   const [state,setState]=useState('all');
   const [menu,openMenu]=useState('');
   const m=useGis();
   const [filter,search]=useState('');
   const [closed,toggle]=useState<Set<string>>(new Set());
   const query=normalizeSearchText(filter);
-  useEffect(()=>{openMenu('');},[tab,m.revision,filter,state]);
+  useEffect(()=>{openMenu('');},[m.revision,filter,state]);
   const dragged=useRef('');
   const [over,highlight]=useState('');
   const groups=useMemo(()=>{
@@ -39,9 +39,7 @@ export function LayerTree({tab,setTab}:TabProps){
   const locked=m.loading||m.busy||m.doc.working||!!m.doc.pending;
   const hidden=(path:string)=>!filtered&&closed.has(path);
   return <>
-    <DockTabs tab={tab} setTab={setTab}/>
-    {tab==='browser'?<SourceBrowser back={()=>setTab('layers')}/>:tab==='legend'?<Legend/>:<>
-    <LayerTools locked={locked} groups={filtered?[]:[...groups.keys()]} toggle={toggle}/>
+    {m.scope.projectId?<LayerTools locked={locked} groups={filtered?[]:[...groups.keys()]} toggle={toggle}/>:<p>Mở dự án để quản lý lớp.</p>}
     {m.layers.length>0&&<div className="gis-search"><IconSearch/><input type="search" aria-label="Tìm lớp" placeholder="Tìm lớp hoặc nhóm…" value={filter}
       onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')search('')}}/>
       <select aria-label="Lọc lớp" value={state} onChange={e=>setState(e.target.value)}>
@@ -114,8 +112,7 @@ export function LayerTree({tab,setTab}:TabProps){
         </div>}
       </div>;
     })}
-    </>}
-    <div hidden={tab!=='layers'}><MapDocumentPanel/></div>
+    <MapDocumentPanel/>
   </>;
 }
 

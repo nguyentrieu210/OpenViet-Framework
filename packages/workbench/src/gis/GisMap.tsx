@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {createPortal} from 'react-dom';
+import {DigitizingForm} from './DigitizingPanel';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { GisGeometry } from './api';
 import {
@@ -26,6 +28,7 @@ export type GisMapLayer = {
 };
 export type MapTool = 'rect' | 'poly' | 'identify' | 'select' | 'pan' | 'distance' | 'area';
 export interface GisMapProps {
+  digitizingHost?:HTMLDivElement|null;
   layers: GisMapLayer[];
   selected?: GisSelection | null;
   marked?:ReadonlySet<string>;
@@ -171,7 +174,7 @@ function CoordinateInput({ initial, drawing, replacing, onAccept, onClose }: {
 }
 
 export function GisMap({
-  layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
+  digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
   tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
 }: GisMapProps) {
   const canvas = useRef<SVGSVGElement>(null);
@@ -562,6 +565,11 @@ export function GisMap({
   },[features,view,size,plane]);
   const draftPath = useMemo(() => pathData(vertices,screen), [vertices,view,size,plane]);
   return <div className="ovg-map" data-tool={tool} data-drawing={drawing} data-moving={moving}>
+    {digitizingHost&&createPortal(<DigitizingForm key={(editMode??tool)+chosenId}
+      enabled={!!kind&&drawing&&!disabled} previous={vertices[focusIndex<0?vertices.length-1:focusIndex]}
+      pointer={pointer} snap={snapping} toggle={()=>setSnapping(v=>!v)}
+      undo={undo.length&&!disabled?undoStep:undefined}
+      add={p=>{addVertex(p);setManualView({center:project(p),resolution:Math.min(view.resolution,10)});setCursor(null);}}/>,digitizingHost)}
     <div className="ovg-ground"><svg className="ovg-backdrop" aria-hidden="true" style={pitch?{
       width:cover.width,height:cover.height,left:(size.width-cover.width)/2,top:(size.height-cover.height)/2,
       transform:'perspective('+plane.distance+'px) rotateX('+pitch+'deg)'

@@ -41,7 +41,7 @@ export function ProjectProcessing(props:Props){
     {visible&&createPortal(<Toolbox last={last} {...props} close={()=>show(false)}/>,document.body)}
   </div>;
 }
-function Toolbox({scope,expire,close,last}:Props&{close:()=>void;last:{current:{key:string;id:string}}}){
+export function Toolbox({scope,expire,close,last}:Props&{close:()=>void;last:{current:{key:string;id:string}}}){
   const m=useGis();
   const {gis}=m;
   const dialog=useRef<HTMLDialogElement>(null);

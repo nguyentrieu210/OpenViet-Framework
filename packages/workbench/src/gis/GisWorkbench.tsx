@@ -14,7 +14,7 @@ import { clearPersistedLayout } from '../layout';
 import { GisError, type GisOrganization, type GisProject, type GisScope } from './api';
 import { describe, gis } from './useProject';
 import { useProjectModel, ProjectContext, type Panel } from './projectModel';
-import { definition, tabs } from './projectPanels';
+import { definition, tabs, gisSurface, showPanel } from './projectPanels';
 import { ProjectTools } from './ProjectTools';
 import { ProjectProcessing } from './ProjectProcessing';
 import './gis.css';
@@ -91,19 +91,11 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
   const [logoutError,setError]=useState('');
   // Keep this key stable while resizing so the mounted panels retain any edits.
   const [compact] = useState(() => window.matchMedia('(max-width: 768px)').matches);
-  const surface=useMemo(()=>({key:'gis:'+org+':'+project+(compact ? ':mobile' : ''),definition}),[org,project,compact]);
+  const surface=useMemo(()=>({key:gisSurface(org,project)+(compact ? ':mobile' : ''),definition}),[org,project,compact]);
   const onFocus=useCallback((_:string,api:DockviewApi)=>{attach(api);change(api.activePanel?.id ?? null);},[]);
   const open=useCallback((id:Panel)=>{
     closeMobile();
-    if(!dock)return;
-    const key=panelKey(definition.id,id);
-    const panel=dock.getPanel(key);
-    if(panel){panel.api.setActive();return;}
-    const item=tabs.find(t=>t.id===id)!;
-    const map=dock.getPanel(panelKey(definition.id,'map'));
-    const direction=compact || window.innerWidth<900 ? 'within' : id==='details'?'right':id==='layers'?'left':'within';
-    dock.addPanel({id:key,component:key,title:item.title,
-      position:map ? {referencePanel:map,direction}:undefined,initialWidth:direction==='within'?undefined:275});
+    showPanel(dock,id,compact);
   },[dock,closeMobile,compact]);
   useEffect(() => {
     if (!dock || compact) return;

@@ -1,17 +1,15 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import type {DockviewApi} from 'dockview-react';
 import {useWorkbench} from '../WorkbenchContext';
-import {WorkspaceStack} from '../WorkspaceDock';
-import {panelKey} from '../registries';
+import {WorkspaceStack,initializeSurface} from '../WorkspaceDock';
+import {Desktop,homeLayout,onlineLayout} from './Desktop';
 import {safeTool,type MapRequest} from '../assistantTools';
 import {mapTools} from './assistant';
 import {GisError,type GisClient,type GisProject} from './api';
 import {frameworkGis} from './frameworkGis';
 import {describe} from './useProject';
 import {ProjectContext,useProjectModel,type Panel} from './projectModel';
-import {definition,tabs} from './projectPanels';
-import {ProjectTools} from './ProjectTools';
-import {ProjectProcessing} from './ProjectProcessing';
+import {gisSurface,showPanel} from './projectPanels';
 import './gis.css';
 import './online.css';
 
@@ -49,14 +47,23 @@ export default function OnlineGis(props:Props){
       if(probe){warn('');return;}
       const projects=await api.client.projects(org,signal);
       if(signal.aborted)return;
-      if(id&&!projects.some(p=>p.id===id))throw new GisError(403,'Không tìm thấy dự án trong tổ chức.');
-      let project=id;
+      const home=id==='home';
+      if(id&&!home&&!projects.some(p=>p.id===id))throw new GisError(403,'Không tìm thấy dự án trong tổ chức.');
+      let project=home?'':id;
       try{
         const last=sessionStorage.getItem(lastProject);
-        if(!project&&last&&projects.some(p=>p.id===last))project=last;
-        if(project)sessionStorage.setItem(lastProject,project);
+        if(home)sessionStorage.removeItem(lastProject);
+        if(!home&&!project&&last&&projects.some(p=>p.id===last))project=last;
+        if(project){
+          sessionStorage.setItem(lastProject,project);
+          const recent=[project,...(sessionStorage.getItem(lastProject+':recent')||'').split(',').filter(p=>p&&p!==project)];
+          sessionStorage.setItem(lastProject+':recent',recent.slice(0,20).join(','));
+        }
+        const order=(sessionStorage.getItem(lastProject+':recent')||'').split(',');
+        const rank=(p:GisProject)=>order.includes(p.id)?order.indexOf(p.id):order.length;
+        projects.sort((a,b)=>rank(a)-rank(b));
       }catch{/* Storage can be disabled. */}
-      setCatalog({org,projects,project:project||projects[0]?.id||''});
+      setCatalog({org,projects,project});
     }catch(e){
       if(signal.aborted)return;
       if(e instanceof GisError && [401,403].includes(e.status)){setCatalog(undefined);setSetup(false);}
@@ -94,20 +101,10 @@ function Workspace({active,dark,bind,catalog,client,user,expire,select}:Props&{
 }){
   const {org,project,projects}=catalog;
   const scope=useMemo(()=>({organizationId:org,projectId:project}),[org,project]);
-  const surface=useMemo(()=>({key:'gis:'+org+':'+project,definition}),[org,project]);
+  const surface=useMemo(()=>({key:gisSurface(org,project),definition:project?onlineLayout:homeLayout}),[org,project]);
   const [dock,attach]=useState<DockviewApi>();
   const focus=useCallback((_:string,d:DockviewApi)=>attach(d),[]);
-  const open=useCallback((id:Panel)=>{
-    if(!dock)return;
-    const key=panelKey(definition.id,id);
-    const existing=dock.getPanel(key);
-    if(existing){existing.api.setActive();return;}
-    const item=tabs.find(t=>t.id===id)!;
-    const map=dock.getPanel(panelKey(definition.id,'map'));
-    const direction=id==='details'?'right':id==='layers'?'left':'within';
-    dock.addPanel({id:key,component:key,title:item.title,position:map?{referencePanel:map,direction}:undefined,
-      initialWidth:direction==='within'?undefined:275});
-  },[dock]);
+  const open=useCallback((id:Panel)=>showPanel(dock,id),[dock]);
   const m=useProjectModel(scope,expire,open,client);
   const [run]=useState(mapTools);
   useEffect(()=>{
@@ -118,26 +115,11 @@ function Workspace({active,dark,bind,catalog,client,user,expire,select}:Props&{
   },[active,project,dock,bind,run,m]);
   const sourceVersion=document.querySelector<HTMLMetaElement>('meta[name="openviet-gis-source"]')?.content;
   const sourceHref='/gis/source.tar.gz?v='+encodeURIComponent(sourceVersion||new URL(import.meta.url).pathname.split('/').pop()||'dev');
-  const busy=m.busy||m.doc.working||!!m.doc.pending;
   return <ProjectContext.Provider value={m}>
-    <div role="toolbar" aria-label="Dự án GIS" className="ovg-online-tools">
-      {project&&<div className="gis-scopes"><select aria-label="Dự án" value={project} disabled={busy}
-        onChange={e=>{if(!m.doc.dirty||confirm('Bỏ thay đổi hiển thị chưa lưu?'))select(e.target.value);}}>
-        {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
-      </select></div>}
-      <ProjectTools client={client} organizationId={org} projectId={project||undefined} disabled={busy||m.doc.dirty}
-        onCreated={id=>id===project?m.refresh():select(id)} onExpired={expire}/>
-      {project&&!m.failure&&<>
-        <ProjectProcessing scope={scope} expire={expire}/>
-        <div className="ovg-project-tools">{tabs.map(({id,icon:Icon,title})=>
-          <button key={id} type="button" title={title} aria-label={title} onClick={()=>open(id)}><Icon/></button>)}</div>
-        {m.busy&&<button className="gis-cancel" disabled={m.saving} onClick={m.cancel}>Hủy thao tác</button>}
-      </>}
-      <span className="gis-status" aria-live="polite">{m.saving?'Đang lưu…':m.loading?'Đang tải…':m.notice || (m.busy?'Đang chỉnh sửa':'')}</span>
-      <a href={sourceHref} title="Mã nguồn dịch vụ GIS · AGPL" download>PostGIS</a>
-    </div>
-    {!project?<div className="gis-empty" role="status">Chọn “Dự án mới” để bắt đầu bản đồ đầu tiên.</div>:
-      m.failure?<div className="gis-empty" role="alert">{m.failure} <button onClick={m.refresh}>Thử lại</button></div>:
-      <WorkspaceStack surface={surface} user={user} visible={active} home={false} dark={dark} components={components} onFocus={focus}/>}
+    <Desktop projects={projects} select={select} sourceHref={sourceHref}
+      reset={dock?()=>{dock.clear();initializeSurface(dock,surface);}:undefined}>
+      {m.failure?<div className="gis-empty" role="alert">{m.failure} <button onClick={m.refresh}>Thử lại</button></div>:
+        <WorkspaceStack surface={surface} user={user} visible={active} home={false} dark={dark} components={components} onFocus={focus}/>}
+    </Desktop>
   </ProjectContext.Provider>;
 }

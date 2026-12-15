@@ -2,17 +2,23 @@
 
 Cổng OpenViet, ERP và GIS dùng chung `WorkbenchFrame` của Framework. Khung này chứa thanh trên, điều hướng, bảng lệnh, cài đặt giao diện và thanh trạng thái. GIS cung cấp bộ chọn tổ chức, dự án và công cụ tạo lớp trong vùng làm việc. Mở tài khoản ở góc trên bên phải để đăng xuất.
 
-Framework tạo một Dockview cho không gian GIS. Bản đồ, lớp dữ liệu, thuộc tính và bảng dữ liệu là các bảng ngang cấp trong Dockview đó. Bố cục được lưu theo người dùng, tổ chức và dự án. Điện thoại dùng bố cục tab riêng. Để khôi phục bố cục mặc định, mở **Cài đặt giao diện** rồi chọn **Đặt lại bố cục** sau khi lưu hoặc hủy chỉnh sửa.
+Framework tạo một Dockview cho không gian GIS. **Lớp dữ liệu** và **Trình duyệt** dùng chung nhóm tab ở mép dưới bên trái. **Số hóa nâng cao** nằm trong khung độc lập bên dưới. **Thuộc tính** mở bên phải khi chọn đối tượng. **Bảng dữ liệu** mở dưới bản đồ. Có thể kéo tab để đổi vị trí và kéo đường phân cách để chỉnh kích thước. Bố cục mới được lưu riêng theo tài khoản, tổ chức và dự án. Dùng **Thiết lập → Khôi phục bố cục QGIS** để về mặc định.
 
 ## GIS tích hợp trong Framework
 
 Ở tổ chức được khai báo bằng meta `openviet-gis` và không có dịch vụ GIS độc lập, mở `/app?app=openviet_gis` để chọn dự án hoặc tạo dự án đầu tiên. Framework dùng một thanh điều hướng và một Dockview. Người dùng không cần mở tệp, đăng nhập thêm hoặc đổi tên miền. Lần đầu, chủ tổ chức đã xác minh bấm **Kích hoạt GIS**. Khi truy cập bị từ chối, giao diện dừng tại thông báo quyền. Tệp Flycam không tự tải lên.
 
-API `/gis/api/v1/` cùng nguồn đi qua dịch vụ phiên riêng trên máy chủ. Dịch vụ kiểm tra phiên tổ chức Framework mỗi yêu cầu, giới hạn tổ chức bằng cấu hình máy chủ và dùng danh tính OpenViệt ID đã xác minh để lấy phiên GIS nội bộ. Quyền thành viên và quyền dự án GIS vẫn được kiểm tra riêng. Mã phiên GIS và khóa kích hoạt ở phía máy chủ. Tạo lớp và cập nhật đối tượng ghi vào PostgreSQL/PostGIS. Nút **Lưu** trong bảng lớp ghi cấu hình bản đồ. Trình duyệt chỉ nhớ mã dự án đã chọn trong phiên theo tài khoản và tổ chức.
+API `/gis/api/v1/` cùng nguồn đi qua dịch vụ phiên riêng trên máy chủ. Dịch vụ kiểm tra phiên tổ chức Framework mỗi yêu cầu, giới hạn tổ chức bằng cấu hình máy chủ và dùng danh tính OpenViệt ID đã xác minh để lấy phiên GIS nội bộ. Quyền thành viên và quyền dự án GIS vẫn được kiểm tra riêng. Mã phiên GIS và khóa kích hoạt ở phía máy chủ. Tạo lớp và cập nhật đối tượng ghi vào PostgreSQL/PostGIS. Nút **Lưu** trong bảng lớp ghi cấu hình bản đồ. Trình duyệt nhớ tối đa 20 mã dự án gần đây trong phiên theo tài khoản và tổ chức.
+
+### Màn hình dự án
+
+Mở GIS lần đầu để xem các dự án được cấp quyền. Dự án đã mở trong phiên được đưa lên đầu. **Dự án trống** mở hộp tạo dự án. Khi tải lại, GIS mở lại dự án đang chọn nếu vẫn có quyền. Nút **Mở dự án** đưa về danh sách. Dùng **Xem** để mở lại một khung đã đóng.
 
 ### Bản đồ dự án
 
-- Trong **Lớp dữ liệu**, chọn **Lớp** để tổ chức dữ liệu. Nếu dự án trống, bấm **Tạo lớp đầu tiên**. **Trình duyệt** đọc các nguồn PostGIS của dự án theo quyền, mỗi lần tối đa 100 nguồn. Mở tên nguồn để xem trường, hệ tọa độ và các lớp đã liên kết. **Chú giải** hiển thị ký hiệu từng lớp đang bật.
+- Khi vẽ hoặc đo, dùng **Số hóa nâng cao** để nhập kinh độ X và vĩ độ Y theo EPSG:4326. Sau đỉnh đầu tiên, chọn **d / α** để nhập khoảng cách theo mét và phương vị tính theo chiều kim đồng hồ từ hướng Bắc. Khoảng cách được tính gần đúng trên mặt cầu.
+
+- Mở **Lớp dữ liệu** để tổ chức dữ liệu. Nếu dự án trống, bấm **Tạo lớp đầu tiên**. **Trình duyệt** đọc các nguồn PostGIS của dự án theo quyền, mỗi lần tối đa 100 nguồn. Mở tên nguồn để xem trường, hệ tọa độ và các lớp đã liên kết. **Chú giải** hiển thị ký hiệu từng lớp đang bật.
 - Giữ chuột phải, kéo ngang để xoay, kéo lên để nghiêng và kéo xuống để hạ góc. Dùng Shift + ↑ hoặc ↓ để chỉnh từng 5°. Nút **3D** dưới la bàn chuyển nhanh giữa góc phẳng và 45°. Góc tối đa là 60°. Phép chiếu phối cảnh trên mặt phẳng Mercator giữ nguyên các lớp, không dựng địa hình cao độ. Để lưu góc nhìn cho dự án, chọn **Tùy chọn bản đồ**, **Lấy góc nhìn** và **Lưu**.
 
 - Trong **Lớp dữ liệu**, kéo tên lớp lên hoặc xuống để đổi thứ tự vẽ. Dùng Alt và phím mũi tên lên hoặc xuống khi tên lớp có tiêu điểm. Hàng đầu tiên vẽ trên cùng. Tìm theo tên, nhóm, kiểu hình học hoặc lọc theo trạng thái hiển thị và quyền sửa. Thanh công cụ cho phép tạo lớp, đặt nhóm, ẩn hiện và thu gọn cây. Bấm chuột phải vào lớp để phóng tới phần đã tải, mở bảng thuộc tính hoặc chỉnh ký hiệu.

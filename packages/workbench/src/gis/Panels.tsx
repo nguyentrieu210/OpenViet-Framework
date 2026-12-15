@@ -1,7 +1,8 @@
+import {createPortal} from 'react-dom';
 import {IconPublic} from '@arco-design/web-react/icon';
 import {useWorkbench} from '../WorkbenchContext';
 import {SpatialTools} from '../SpatialTools';
-import {BasemapPicker,type Terrain} from './cartography';
+import {BasemapPicker} from './cartography';
 import { Suspense,useContext,useState,useMemo,useEffect } from 'react';
 import { IconDelete, IconEdit, IconLocation, IconPlus, IconSearch } from '@arco-design/web-react/icon';
 import {LayerSettings,LayerTree} from './ProjectLayers';
@@ -21,10 +22,8 @@ export function MapPanel() {
   const m = useGis();
   const {workspaceActive}=useWorkbench();
   const {globe:Globe,background:Background}=useContext(SpatialTools)?.cartography??{};
-  const [terrain,change]=useState<Terrain>('local');
-  const [tileError,failed]=useState(false);
+  const {terrain,change,tileError,failed,alternate,switchView}=m;
   const [grid,showGrid]=useState(true);
-  const [alternate,switchView]=useState(false);
   const globe=!!Globe&&alternate&&!m.busy;
   const imagery=terrain.startsWith('google-')&&!globe;
   useEffect(()=>{if(m.busy)switchView(false);},[m.busy]);
@@ -46,8 +45,7 @@ export function MapPanel() {
   const marked=new Set(visible.map(targetKey));
   const incomplete=m.layers.some(l=>l.visible&&(l.pending||l.next||l.error));
   useEffect(()=>{if(m.busy)setTool('select')},[m.busy]);
-  return <div className="ovg-project-map" data-globe={globe}>
-    <div role="toolbar" aria-label="Công cụ bản đồ" className="ov-local-gis-tools">
+  const tools=<div role="toolbar" aria-label="Công cụ bản đồ" className="ov-local-gis-tools">
       {Globe&&Background&&<div role="group" aria-label="Chế độ bản đồ">
         <button type="button" aria-pressed={!globe} onClick={()=>switchView(false)}>2D</button>
         <button type="button" aria-pressed={globe} disabled={m.busy} onClick={()=>switchView(true)}><IconPublic/>Địa cầu</button>
@@ -58,7 +56,9 @@ export function MapPanel() {
         visible={!!m.layer?.visible} fit={()=>fitAll(n=>n+1)} fitLayer={()=>m.fitLayer(n=>n+1)}
         toggleTable={()=>m.open('table')}/>
       <span role="status" title="Phép phân tích trong Công cụ PostGIS áp dụng cho toàn lớp">{incomplete?'Chỉ chọn phần đã tải':''}</span>
-    </div>
+    </div>;
+  return <div className="ovg-project-map" data-globe={globe}>
+    {m.mapTools?createPortal(tools,m.mapTools):tools}
     {tileError&&!globe&&<div className="ovg-tile-error" role="status">Không tải được ảnh Google. Đã chuyển về nền tổng quan.
       <button type="button" onClick={()=>failed(false)}>Đóng</button></div>}
     {visible.length>0&&!globe&&<div className="ovg-picked">
@@ -76,7 +76,7 @@ export function MapPanel() {
       <Globe active={!!workspaceActive} layers={m.mapLayers} grid={grid} selected={m.selected}
         choose={target=>pick(target?[target]:[],'replace')} center={m.doc.live.current?.center??[107,16]} focusKey={m.zoom}/>
     </Suspense>}
-    <GisMap grid={{visible:grid,change:showGrid}} imagery={imagery}
+    <GisMap digitizingHost={m.digitizing} grid={{visible:grid,change:showGrid}} imagery={imagery}
       background={!workspaceActive||!Background||terrain==='off'||globe?undefined:(view,size,bearing)=>
         <Suspense fallback={null}><Background view={view} size={size} bearing={bearing} source={terrain}
           failed={()=>{change('local');failed(true);}}/></Suspense>}
@@ -121,12 +121,12 @@ function Search() {
 }
 
 export function LayersPanel() {
-  const m=useGis();
-  const layer=m.layer;
-  const [tab,setTab]=useState('layers');
-  return <section className="gis-panel ovg-layer-dock" aria-label="Quản lý lớp">
-    <LayerTree tab={tab} setTab={setTab}/>
-    {tab==='layers'&&layer?.visible && <>
+  return <section className="gis-panel ovg-layer-dock" aria-label="Quản lý lớp"><div className="ovg-pane-name">Lớp dữ liệu</div><LayerTree/><Features/></section>;
+}
+
+function Features(){
+  const m=useGis(),layer=m.layer;
+  return <div className="ovg-inspect-list">{layer?.visible && <>
       <div className="gis-section"><strong>Đối tượng</strong><span>{m.rows.length} / {layer.meta.featureCount ?? layer.features.length}</span><EditHistory/></div>
       <Search/>
       {!m.rows.length && !layer.pending && !layer.error && <p>{m.filter ? 'Không có kết quả trong trang đã tải.' : 'Lớp chưa có đối tượng.'}</p>}
@@ -134,8 +134,7 @@ export function LayersPanel() {
         aria-pressed={m.feature?.id===f.id} onClick={()=>m.choose({layerId:layer.meta.id, featureId:f.id},true)}>
         <IconLocation style={{color:layer.color}}/><span>{label(f)}</span></button>)}</div>
       <More/>
-    </>}
-  </section>;
+    </>}</div>;
 }
 
 export function TablePanel() {
