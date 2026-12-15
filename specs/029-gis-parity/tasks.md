@@ -142,6 +142,10 @@ Tệp, HTTP, hộp thư và thiết bị giả trong dev. Khóa duy nhất theo 
 
 - [ ] T091 [US1] FR-001 FR-003 Nối nút lịch sử còn thiếu EDITHISTORY trong `packages/workbench/src/gis/EditHistory.tsx` và đối chiếu alias đã nối. | check: SHELL-03
 
+- [ ] T092 [US1] FR-002 Giữ lịch sử khi chuyển thanh, tách/ghép cụm bằng tay và phím, xử lý phần tràn và bám theo khung bản đồ trong `packages/workbench/src/gis/ToolRows.tsx`, `packages/workbench/src/gis/ToolPalette.tsx`, `packages/workbench/src/gis/Panels.tsx`, `packages/workbench/src/gis/projectModel.ts`, `packages/workbench/src/gis/desktop.css`. | check: SHELL-02
+- [ ] T093 [US1] FR-002 Kiểm tra trạng thái thanh nổi trong `packages/workbench/src/gis/layoutProfiles.ts`, `packages/workbench/tests/gis-layout-profiles.test.mjs`. | check: SHELL-02
+- [ ] T094 [US1] FR-006 FR-002 Khóa focus khung bị che, giữ nháp, bật toàn màn hình GIS và khôi phục cấu hình thanh ở `packages/workbench/src/gis/useGisLayout.ts`, `packages/workbench/src/gis/Desktop.tsx`, `packages/workbench/src/gis/commands.ts`. | check: SHELL-06
+
 ## Nghiệm thu
 - [ ] T086 FR-001 Tổng hợp `docs/qa/gis/acceptance.md`, chặn công bố tương đương khi thiếu ca, có kết quả chặn hoặc chưa so dữ liệu. | check: all cases
 

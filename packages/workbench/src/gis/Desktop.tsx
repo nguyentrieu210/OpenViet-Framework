@@ -7,7 +7,7 @@ import {useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import type {DockviewApi} from 'dockview-react';
 import {LayoutLibrary} from './LayoutLibrary';
 import {useGisLayout} from './useGisLayout';
-import {chromeOptions} from './layoutProfiles';
+import {chromeOptions,defaultBands} from './layoutProfiles';
 import {createPortal} from 'react-dom';
 import {IconPublic} from '@arco-design/web-react/icon';
 import {ToolIcon,type Glyph} from './ToolIcon';
@@ -54,7 +54,9 @@ function Welcome(){
           </g>
         </svg>
         <span><strong>Xoay và nghiêng ngay trên bản đồ 2D</strong>
-          <p>Giữ chuột phải, kéo ngang để xoay hoặc kéo dọc để nghiêng. Nhấn 3D trên la bàn để đổi góc nhìn.</p>
+          <p>Kéo tay nắm chấm giữa hai hàng hoặc thả lên bản đồ để tách nổi. Khi tay nắm được chọn, dùng phím mũi tên để di chuyển, Enter để tách hoặc gắn lại.</p>
+    <p>F7 ẩn các khung bên. F8 chỉ hiện bản đồ. Shift+F11 bật hoặc thoát toàn màn hình GIS.</p>
+    <p>Giữ chuột phải, kéo ngang để xoay hoặc kéo dọc để nghiêng. Nhấn 3D trên la bàn để đổi góc nhìn.</p>
         </span>
       </article></div>
     </section>
@@ -150,13 +152,43 @@ export function Desktop({active,dock,projects,select,sourceHref,reset,children}:
     {id:'map.clear_selection',title:'Bỏ chọn đối tượng',glyph:'clear',off:blocked||(!m.selection.length&&!m.feature),run:()=>m.pick([],'replace')},
   ];
   const tools:Action={id:'workspace.processing',title:'Công cụ PostGIS',glyph:'processing',off:blocked,run:()=>show('tools')};
-  const settings:Action={id:'layout.reset',title:'Khôi phục bố cục QGIS',glyph:'panel',off:!reset||locked||m.doc.dirty,run:()=>{restore();change({...chromeOptions(),bands:undefined});reset?.()}};
+  const settings:Action={id:'layout.reset',title:'Khôi phục bố cục QGIS',glyph:'panel',off:!reset||locked||m.doc.dirty,run:()=>{restore();change({...chromeOptions(),bands:undefined,palettes:undefined});reset?.()}};
   const help:Action={id:'help.gis',title:'Hướng dẫn GIS',glyph:'info',run:()=>show('help')};
   const close=()=>show(undefined);
+  const frame=useRef<HTMLElement>(null);
+  const [fullscreen,setFullscreen]=useState(false);
+  const [screenError,warnScreen]=useState(false);
+  useEffect(()=>{
+    const host=frame.current?.closest('.ovg-online');
+    const sync=()=>setFullscreen(!!host&&document.fullscreenElement===host);
+    sync();
+    document.addEventListener('fullscreenchange',sync);
+    return ()=>document.removeEventListener('fullscreenchange',sync);
+  },[]);
+  useEffect(()=>{
+    if(!active&&fullscreen&&document.fullscreenElement===frame.current?.closest('.ovg-online')){
+      void document.exitFullscreen().catch(()=>warnScreen(true));
+    }
+  },[active,fullscreen]);
+  async function screen(){
+    const host=frame.current?.closest<HTMLElement>('.ovg-online');
+    if(!host)return;
+    warnScreen(false);
+    try{
+      if(document.fullscreenElement===host)await document.exitFullscreen();
+      else if(!document.fullscreenElement)await host.requestFullscreen();
+    }catch{warnScreen(true)}
+  }
   const panels=[panel('map','fit',projectId?'Bản đồ':'Trang dự án'),panel('layers','layer'),browser,
     panel('digitizing','locate'),panel('details','list'),panel('legend','style'),objects,table,panel('compare','panel'),panel('temporal','fit'),panel('style','style'),
     {id:'view.toggle_panels',title:focus==='panels'?'Hiện lại các khung':'Ẩn các khung',key:'F7',glyph:'panel',run:()=>toggle('panels'),off:!dock||idle},
-    {id:'view.canvas',title:full?'Thoát chế độ chỉ bản đồ':'Chỉ bản đồ',key:'F8',glyph:'fit',run:()=>toggle('canvas'),off:!dock||idle}
+    {id:'view.canvas',title:full?'Thoát chế độ chỉ bản đồ':'Chỉ bản đồ',key:'F8',glyph:'fit',run:()=>toggle('canvas'),off:!dock||idle},
+    {id:'view.fullscreen',title:fullscreen?'Thoát toàn màn hình':'Toàn màn hình GIS',key:'Shift+F11',
+      glyph:'fit',run:()=>void screen(),off:!document.fullscreenEnabled},
+    {id:'view.float_tools',title:chrome.palettes?.length?'Gắn lại các cụm công cụ':'Tách thanh công cụ nổi',
+      glyph:'panel',off:!m.canvasHost,run:()=>change(chrome.palettes?.length?
+        {palettes:undefined,project:true,layers:true}:
+        {palettes:[{ids:(chrome.bands??defaultBands).flat(),x:.16,y:.15,width:540}]})}
   ] satisfies Action[];
   const items={'Dự án':file,'Biên tập':edit,'Xem':panels,'Lớp':[...layers,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,settings],
           'Cơ sở dữ liệu':[browser,table,tools],'Xử lý':[tools],'Trợ giúp':[help]};
@@ -170,13 +202,15 @@ export function Desktop({active,dock,projects,select,sourceHref,reset,children}:
   });
   const cartography=useContext(SpatialTools)?.cartography;
   const globe=m.alternate&&!m.busy;
-  const frame=useRef<HTMLElement>(null);
   useEffect(()=>{
     const handler=(e:KeyboardEvent)=>{
       if(!active||!projectId||!frame.current?.getClientRects().length||frame.current.closest('[inert]')||e.defaultPrevented||
         e.isComposing||document.querySelector('dialog[open]')||e.target instanceof HTMLElement&&e.target.closest('input,select,textarea,[contenteditable]'))return;
       if(!e.altKey&&!e.ctrlKey&&!e.metaKey&&(e.key==='F7'||e.key==='F8')){
         e.preventDefault();if(!e.repeat)commands.execute(e.key==='F7'?'gis:view.toggle_panels':'gis:view.canvas');
+      }
+      if(e.key==='F11'&&e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey){
+        e.preventDefault();if(!e.repeat)commands.execute('gis:view.fullscreen');
       }
       if(e.key==='F6'){e.preventDefault();commands.execute('gis:view.attributes')}
       if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();commands.execute('gis:map.save_configuration')}
@@ -194,12 +228,14 @@ export function Desktop({active,dock,projects,select,sourceHref,reset,children}:
       }}>
       <div className="ovg-command-line">
         <Menus sourceHref={sourceHref} items={items}/>
+        {fullscreen&&<button className="ovg-restore" onClick={screen}>Thoát toàn màn hình</button>}
+        {screenError&&<button role="alert" onClick={()=>warnScreen(false)}>Không bật được toàn màn hình · Đóng</button>}
         {focus&&<button className="ovg-restore" onClick={restore}>Hiện lại bố cục · {full?'F8':'F7'}</button>}
         {!!projectId&&<select aria-label="Dự án" disabled={locked} value={projectId} onChange={e=>go(e.target.value)}>
           {projects.map(p=><option key={p.id} value={p.id}>{p.name}{m.doc.dirty&&p.id===projectId?' *':''}</option>)}
         </select>}
       </div>
-      <ToolRows hidden={full} change={change} chrome={chrome} parts={{
+      <ToolRows host={m.canvasHost} hidden={full} change={change} chrome={chrome} parts={{
         file:<Strip actions={file}/>,
         view:projectId?<div ref={m.mountNavigation}/>:null,
         map:projectId?<div ref={m.mountTools}/>:<fieldset disabled className="ov-local-gis-tools">
@@ -223,7 +259,7 @@ export function Desktop({active,dock,projects,select,sourceHref,reset,children}:
     {mode==='tools'&&createPortal(<Toolbox scope={m.scope} expire={m.expire} last={last} close={close}/>,document.body)}
     {mode==='layouts'&&dock&&library&&<LayoutLibrary storageKey={library} dock={dock}
       tools={projectId?onlineLayout.panels!:homeLayout.panels!} locked={locked||m.doc.dirty||m.loading}
-      chrome={chrome} applyChrome={value=>change({bands:undefined,...value})} close={close}/>}
+      chrome={chrome} applyChrome={value=>change({bands:undefined,palettes:undefined,...value})} close={close}/>}
     {mode==='help'&&<Help close={close}/>}
   </DesktopContext.Provider>;
 }

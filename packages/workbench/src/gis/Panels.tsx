@@ -62,7 +62,7 @@ export function MapPanel() {
         toggleTable={()=>m.open('table')}/>
       <span role="status" title="Phép phân tích trong Công cụ PostGIS áp dụng cho toàn lớp">{incomplete?'Chỉ chọn phần đã tải':''}</span>
     </div>;
-  return <div className="ovg-project-map" data-globe={globe}>
+  return <div ref={m.desktop?m.mountCanvas:undefined} className="ovg-project-map" data-globe={globe}>
     {m.desktop&&Globe&&<div className="ovg-mode" role="group" aria-label="Chế độ bản đồ">
       <button type="button" aria-pressed={!globe} onClick={()=>switchView(false)}>2D</button>
       <button type="button" aria-pressed={globe} disabled={m.busy} onClick={()=>switchView(true)}><IconPublic/>Địa cầu</button>

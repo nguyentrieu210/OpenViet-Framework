@@ -1,0 +1,37 @@
+import test from 'node:test';
+import {expect} from '@playwright/test';
+import {session} from './session.mjs';
+
+test('SHELL-06 · F7, F8 and GIS fullscreen preserve drafts, focus and dock state',async t=>{
+  const {page,button}=await session(t);
+  const left=button('Tách khung Lớp dữ liệu');
+  const tools=page.getByRole('toolbar',{name:'Dự án GIS'});
+  const canvas=page.getByTestId('gis-map-canvas');
+  const map=page.locator('.ovg-project-map');
+  const width=(await map.boundingBox()).width;
+  await left.press('F7');
+  await expect(canvas).toBeFocused();
+  await expect(tools).toBeVisible();
+  await expect.poll(async()=>(await map.boundingBox()).width).toBeGreaterThan(width);
+  await page.keyboard.press('F7');
+  await expect(left).toBeFocused();
+  await expect.poll(async()=>(await map.boundingBox()).width).toBe(width);
+  await button('Vẽ đối tượng').click();
+  await canvas.click({position:{x:234,y:211}});
+  await expect(canvas.locator('[data-vertex-index]')).toHaveCount(1);
+  await canvas.press('F8');
+  await expect(tools).toBeHidden();
+  await expect(canvas).toBeFocused();
+  await page.keyboard.press('Shift+F11');
+  const full=()=>page.evaluate(()=>document.fullscreenElement?.matches('.ovg-online')??false);
+  await expect.poll(full).toBe(true);
+  await expect(tools).toBeHidden();
+  await button('Thoát toàn màn hình').click();
+  await expect.poll(full).toBe(false);
+  await expect(tools).toBeHidden();
+  await page.keyboard.press('F8');
+  await expect(tools).toBeVisible();
+  await expect(canvas.locator('[data-vertex-index]')).toHaveCount(1);
+  await expect(canvas).toBeFocused();
+  await expect.poll(async()=>(await map.boundingBox()).width).toBe(width);
+});

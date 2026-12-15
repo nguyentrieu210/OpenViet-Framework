@@ -8,10 +8,31 @@ function validBands(value:unknown):value is Band[][]{
   const ids=value.flat();
   return ids.length===8&&new Set(ids).size===8&&ids.every(id=>defaultBands.flat().includes(id));
 }
-export type Chrome={bands?:Band[][];project:boolean;layers:boolean;icons:'small'|'medium'|'large'};
+export type Palette={ids:Band[];x:number;y:number;width?:number;height?:number};
+function palettes(value:unknown):{palettes?:Palette[]}{
+  if(!Array.isArray(value)||!value.length||value.length>8)return {};
+  const seen=new Set<Band>(),result:Palette[]=[];
+  for(const item of value){
+    if(!item||!Number.isFinite(item.x)||!Number.isFinite(item.y)||
+      !Array.isArray(item.ids)||!item.ids.length||item.ids.length>8)return {};
+    const ids:Band[]=[];
+    for(const id of item.ids){
+      if(!defaultBands.flat().includes(id)||seen.has(id))return {};
+      ids.push(id);seen.add(id);
+    }
+    const ratio=(n:number)=>Math.max(0,Math.min(1,n));
+    result.push({ids,x:ratio(item.x),y:ratio(item.y),
+      ...(Number.isFinite(item.width)?{width:Math.max(136,Math.min(1600,item.width))}:{}),
+      ...(Number.isFinite(item.height)?{height:Math.max(68,Math.min(600,item.height))}:{}),
+    });
+  }
+  return {palettes:result};
+}
+export type Chrome={palettes?:Palette[];bands?:Band[][];project:boolean;layers:boolean;icons:'small'|'medium'|'large'};
 export type Profile={version:1;layout:SerializedDockview;chrome:Chrome};
 export type Named={name:string;profile:Profile};
 export const chromeOptions=(value?:Partial<Chrome>):Chrome=>({
+  ...palettes(value?.palettes),
   ...(validBands(value?.bands)?{bands:value.bands}:{}),
   project:value?.project!==false,layers:value?.layers!==false,
   icons:value?.icons==='small'||value?.icons==='large'?value.icons:'medium'

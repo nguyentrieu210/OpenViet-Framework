@@ -18,7 +18,7 @@ const aliases:Record<string,string[]>={
   'map.zoom_selection':['zs','zoom selection'], 'map.zoom_box':['zoom box'],
   'map.grid':['grid'], 'map.locate':['coordinates'], 'map.identify':['identify','identifyall'],
   'map.select':['select','mapselect'], 'map.rect':['rectangle'], 'map.poly':['polygon selection'],
-  'workspace.processing':['processing','postgis','toolbox'], 'workspace.layout':['layout'],
+  'workspace.processing':['processing','postgis','toolbox'], 'workspace.layout':['layout'], 'view.fullscreen':['fullscreen','full screen'],
 };
 export function matchingActions(actions:GisAction[],query:string):WorkbenchCommand[]{
   const term=normalizeSearchText(query);

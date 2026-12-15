@@ -47,3 +47,12 @@ test('chrome preferences contain only two booleans and a known icon size',()=>{
   assert.deepEqual(readLibrary(null,tools),[]);
   assert.throws(()=>readLibrary('[{}]',tools));
 });
+test('toolbar palettes are bounded, unique and contain only known groups',()=>{
+  const item={ids:['map'],x:1.5,y:-1,width:9000,height:0,unsafe:true};
+  const from=(...palettes)=>chromeOptions({palettes}).palettes;
+  assert.deepEqual(from(item),[{ids:['map'],x:1,y:0,width:1600,height:68}]);
+  for(const value of [[item,item],[{...item,x:NaN}],[{...item,ids:['untrusted']}],[null]]){
+    assert.equal(from(...value),undefined);
+  }
+  assert.deepEqual(from(item,{ids:['layers'],x:.2,y:.3})[1],{ids:['layers'],x:.2,y:.3});
+});
