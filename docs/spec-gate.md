@@ -17,8 +17,8 @@ node scripts/spec-gate.mjs verify node scripts/verify-gis.mjs
 # Đọc kết quả, đối chiếu toàn bộ yêu cầu và lên cụm kế tiếp nếu còn việc
 node scripts/spec-gate.mjs review next "Còn những ca được giao trong spec, chuyển sang đợt tiếp theo."
 node scripts/spec-gate.mjs commit
-# Sau khi ghi commit
-node scripts/spec-gate.mjs finish
+# Sau commit, chuyển ngay sang nhóm tiếp theo bằng start.
+# Chỉ dùng finish sau khi đã chọn done và ghi đúng commit cuối.
 ```
 
 Mỗi dòng task có mã T, ít nhất một FR hoặc SC có trong spec, đường dẫn tệp chính xác giữa dấu backtick và hậu tố `| check: tên phép kiểm`. Kế hoạch nêu một lệnh Verification dùng đối số đơn giản. Agent đọc lệnh trước khi chạy. Gate so khớp đối số, không tự chạy chuỗi lệnh trong Markdown. Đổi hồ sơ, tệp đã stage, HEAD hoặc sửa lại cùng tệp sau test đều buộc xác nhận lại. Gộp task chỉ khi tích hợp các phần được giao trong cùng phiên. Không tự thêm phạm vi để vượt lỗi.
@@ -36,3 +36,5 @@ Thay ghi chú ví dụ bằng kết quả cụ thể. Còn thiếu trong phạm 
 SessionStart, SubagentStart và UserPromptSubmit truyền quy tắc cho phiên đã nạp hook. PreToolUse lọc các lệnh test và build thường gặp. Stop và SubagentStop khi còn task chưa kiểm xong yêu cầu rà tiếp, bỏ qua lần lặp đã có stop_hook_active để tránh vòng lặp vô hạn. Không tự tạo quyền, không ngăn lệnh dừng của người dùng. Hook cần được tin cậy tại nơi chạy Codex. Checkout khác, lệnh từ xa hoặc chương trình gọi gián tiếp có thể không đi qua hook. Bước verify của gate vẫn yêu cầu review đúng cây.
 
 Sau kiểm thử, `review next` ghi cụm tiếp theo và vẫn yêu cầu tiếp tục ở Stop. Chuyển sang cụm đó bằng `start` sau khi ghi commit. Không dùng `finish` giữa các đợt còn việc. Chỉ dùng `review done` kèm bằng chứng thay cho `review next` khi đã rà hết việc được giao. Ghi chú là dữ liệu trạng thái, không được thực thi làm lệnh.
+
+Sau review next, phiên mới và agent con nhận lại ghi chú bàn giao để đối chiếu. Ghi chú không cấp quyền. Gate từ chối finish khi còn đợt tiếp, khi chưa ghi đúng cây đã kiểm hoặc khi có thay đổi mới trong phạm vi. Nếu bị chặn, ghi rõ lý do bằng review blocked. Người dùng có thể ngắt phiên bất cứ lúc nào.

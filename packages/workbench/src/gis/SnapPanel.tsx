@@ -28,8 +28,13 @@ export function SnapPanel(){
       <option value="all">Các lớp đang hiện</option><option value="active">Lớp hiện tại</option><option value="selected">Chọn từng lớp</option>
     </select></label>
     <label>Điểm bắt<select value={target} onChange={e=>update({target:e.target.value as SnapOptions['target']})}>
-      <option value="both">Ưu tiên đỉnh, sau đó cạnh</option><option value="vertex">Chỉ đỉnh</option><option value="edge">Chỉ cạnh</option>
+      <option value="smart">Thông minh</option><option value="both">Ưu tiên đỉnh, sau đó cạnh</option><option value="vertex">Chỉ đỉnh</option><option value="edge">Chỉ cạnh</option>
+      <option value="midpoint">Trung điểm</option><option value="intersection">Giao điểm</option>
+      <option value="perpendicular">Chân vuông góc</option>
     </select></label>
+    <label><input type="checkbox" checked={!!options.draft} onChange={e=>update({draft:e.target.checked})}/>Bắt vào nét đang vẽ</label>
+    {target==='perpendicular'&&<small>Đặt đỉnh đầu rồi trỏ gần chân vuông góc trên cạnh cần bắt.</small>}
+    {target==='smart'&&<small>Ưu tiên đỉnh, trung điểm, giao điểm và chân vuông góc trước cạnh.</small>}
     <label>Đơn vị<select value={unit} onChange={e=>update({unit:e.target.value as SnapOptions['unit']})}>
       <option value="pixel">Pixel màn hình</option><option value="mercator">Mét chiếu EPSG:3857</option>
     </select></label>

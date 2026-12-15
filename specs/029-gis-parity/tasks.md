@@ -181,7 +181,14 @@ Tệp, HTTP, hộp thư và thiết bị giả trong dev. Khóa duy nhất theo 
 
 - [ ] T117 [US1] FR-001 Hook chưa gom đợt, chưa rà thiếu trước báo cáo. Cập nhật quy trình cho phiên và agent theo yêu cầu chủ dự án. `.codex/hooks.json`, `AGENTS.md`, `docs/spec-gate.md`, `scripts/spec-gate.mjs`, `scripts/spec-gate.test.mjs`, `scripts/verify-gis.mjs`. | check: spec-gate
 
+- [ ] T118 [US5] FR-039 FR-042 Tại 1f69138 chỉ có đỉnh và cạnh, thiếu ΔX/ΔY. Bổ sung bắt dính, nhập tương đối và đường dựng. `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/src/gis/mapSnap.ts`, `packages/workbench/src/gis/snapOptions.ts`, `packages/workbench/src/gis/SnapPanel.tsx`, `packages/workbench/src/gis/DigitizingPanel.tsx`, `packages/workbench/src/gis/sketchConstraints.ts`, `packages/workbench/src/gis/drawing.css`, `packages/workbench/src/gis/LiveMeasurements.tsx`. | check: EDIT-04 EDIT-07
+
+- [ ] T119 [US8] FR-070 Chạy phép đo tách khỏi các trình duyệt đồng thời để tránh sai số tại `scripts/verify-gis-parity.mjs`. | check: COLLAB-08
+
 ## Nghiệm thu
 - [ ] T086 FR-001 Tổng hợp `docs/qa/gis/acceptance.md`, chặn công bố tương đương khi thiếu ca, có kết quả chặn hoặc chưa so dữ liệu. | check: all cases
 
 T001 → T002 → US1 và US2 là lát cắt đầu. Sau đó tuân theo các phụ thuộc trong plan.md. Ví dụ US3 và US4 có thể đo riêng sau khi khóa fixture. Mỗi task T003–T085 chạy độc lập theo mã dòng. Các task này kiểm tra trước, chưa cấp quyền viết lại module. Khi lệch phải thêm task sửa có đường dẫn đích và chạy lại chính ca đó. T086 sau toàn bộ ca.
+
+- [ ] T120 [US1] FR-001 Cổng kết thúc cho phép xóa trạng thái dù đã chọn đợt kế tiếp. Giữ ghi chú qua phiên, ngăn kết thúc nhầm. `scripts/spec-gate.mjs`, `scripts/spec-gate.test.mjs`, `docs/spec-gate.md`. | check: spec-gate
+- [ ] T121 [US8] FR-070 Giới hạn số trình duyệt đồng thời lúc đo ở máy chủ dùng chung. `scripts/verify-gis-parity.mjs`. | check: COLLAB-08

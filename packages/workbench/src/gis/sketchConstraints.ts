@@ -11,6 +11,12 @@ export type Locks={
 };
 export const constrained=(c:Locks)=>c.x!=null||c.y!=null||c.distance!=null||c.azimuth!=null||!!c.direction;
 export const decimal=(raw:string)=>/^[+-]?(?:\d+[.,]?\d*|[.,]\d+)$/.test(raw.trim())?Number(raw.replace(',','.')):NaN;
+export function relativeXY(origin:XY,dx:number,dy:number):XY|null{
+  if(!isPosition(origin)||!Number.isFinite(dx)||!Number.isFinite(dy))return null;
+  const [x,y]=project(origin);
+  const point=unproject([x+dx,y+dy]);
+  return isPosition(point)?point:null;
+}
 export function validLock(key:'x'|'y'|'distance'|'azimuth',value:number){
   if(!Number.isFinite(value))return false;
   switch(key){

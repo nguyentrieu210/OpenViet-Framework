@@ -2,6 +2,7 @@ import type {GisGeometry} from './api';
 import {readShape,type XY,type DrawKind,type MapSize,finishDraft} from './mapGeometry';
 import {simpleRegion} from './mapSelection';
 import {measurePath,distanceText,areaText} from './mapMeasure';
+import {inverse} from './sketchConstraints';
 import './drawing.css';
 
 const coord=([x,y]:XY)=>x.toFixed(6)+'°, '+y.toFixed(6)+'°';
@@ -24,12 +25,6 @@ export function validSketch(kind:DrawKind,vertices:XY[]){
   if(!geometry||kind!=='Polygon')return geometry;
   const ring=(geometry.coordinates as XY[][])[0].slice(0,-1);
   return simpleRegion(ring,Infinity,0)?geometry:null;
-}
-function direction([x,y]:XY,[u,v]:XY){
-  const r=Math.PI/180,delta=(u-x)*r;
-  const east=Math.sin(delta)*Math.cos(v*r);
-  const north=Math.cos(y*r)*Math.sin(v*r)-Math.sin(y*r)*Math.cos(v*r)*Math.cos(delta);
-  return ((Math.atan2(east,north)/r+360)%360).toFixed(1)+'°';
 }
 type Props={kind:DrawKind;vertices:XY[];anchor:number;pointer?:XY;screen:(p:XY)=>XY;size:MapSize};
 export function LiveMeasurements({kind,vertices,anchor,pointer,screen,size}:Props){
@@ -65,7 +60,7 @@ export function LiveMeasurements({kind,vertices,anchor,pointer,screen,size}:Prop
     const valid=!closed||!!validSketch(kind,path);
     const mid=pixels.reduce(([a,b],[u,v])=>[a+u/path.length,b+v/path.length],[0,0] as XY);
     if(closed)add('area',mid[0],mid[1],valid?(preview?'Dự kiến ≈ ':'≈ ')+areaText(value.squareMetres):'Kiểm tra đường bao',true);
-    if(preview&&start)add('next',x,y-30,'+ '+distanceText(measurePath([start,preview],false).metres)+' · '+direction(start,preview),true);
+    if(preview&&start)add('next',x,y-30,'+ '+distanceText(measurePath([start,preview],false).metres)+' · '+inverse(start,preview).azimuth.toFixed(1)+'°',true);
     if(!polygon)add('total',x,y+28,'Dài ≈ '+distanceText(value.metres),true);
     for(let i=1;i<path.length+Number(closed)&&boxes.length<32;i++){
       const j=i%path.length;

@@ -1,0 +1,7 @@
+# COLLAB-08 · Đo khi kéo
+
+Result: DEV
+
+Đặt OVF_PERF_FULL=1 cho đợt kiểm chứng. Bộ đo chạy riêng sau khi các ca song song đóng. Kích thước cửa sổ 1280×800, 1440×900 và 1920×1080. Sau khi nạp dự án, xoay 89,4° và nghiêng 20°, làm nóng 500 ms rồi kéo 3 lượt 10 giây mỗi kích thước. Mặc định chỉ kiểm tra nhanh luồng đo.
+
+Nhật ký GIS load ghi thời gian từ đầu điều hướng đến khung có ô đã nạp, kích thước vùng bản đồ, CPU, trình duyệt và GPU. GIS drag ghi số yêu cầu ô mới, số khung, thời gian p95 và lớn nhất (ms), số khung thiếu ô đã nạp trong DOM. Dữ liệu giả lập, ảnh tổng hợp và chuyển động lập trình theo requestAnimationFrame. Không suy ra độ trễ mạng thật hay việc GPU đã vẽ đủ mọi pixel. Kết hợp kiểm tra đổi mức trong spatial-tools.local. Sau lượt cuối, chủ động làm mất ngữ cảnh WebGL, kiểm tra SVG còn dữ liệu, giữ tâm và di chuyển được. Cần đối chiếu trên GPU tham chiếu.

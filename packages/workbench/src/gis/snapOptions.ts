@@ -1,7 +1,8 @@
 export type SnapOptions={
   enabled:boolean;
   scope:'all'|'active'|'selected';
-  target:'both'|'vertex'|'edge';
+  target:'both'|'vertex'|'edge'|'smart'|'intersection'|'midpoint'|'perpendicular';
+  draft?:boolean;
   unit:'pixel'|'mercator';
   pixel:number;
   mercator:number;
@@ -24,7 +25,8 @@ export function snapOptions(input?:Partial<SnapOptions>|null):SnapOptions{
   }
   return {enabled:input?.enabled===true,
     scope:input?.scope==='active'||input?.scope==='selected'?input.scope:'all',
-    target:input?.target==='vertex'||input?.target==='edge'?input.target:'both',
+    draft:input?.draft===true,
+    target:input?.target&&['vertex','edge','midpoint','intersection','smart','perpendicular'].includes(input.target)?input.target:'both',
     unit:input?.unit==='mercator'?'mercator':'pixel',
     pixel:tolerance('pixel',input?.pixel)??10,mercator:tolerance('mercator',input?.mercator)??10,
     selected:Array.isArray(input?.selected)?[...new Set(input.selected.filter(key))]:[],perLayer};

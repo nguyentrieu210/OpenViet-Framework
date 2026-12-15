@@ -16,7 +16,7 @@ import {
 } from './mapGeometry';
 import { areaText, distanceText, measurePath } from './mapMeasure';
 import {layerTolerance,type SnapOptions} from './snapOptions';
-import {buildSnapIndex} from './mapSnap';
+import {buildSnapIndex,draftIndex} from './mapSnap';
 import {identify,overlaps,rectangle,simpleRegion,targetKey,type Change} from './mapSelection';
 import {useMapSurface} from './useMapSurface';
 import {MapReadout} from './MapReadout';
@@ -235,6 +235,7 @@ export function GisMap({
   const [focusIndex, setFocusIndex] = useState(-1);
   const [moving, setMoving] = useState(false);
   const [finished,freeze]=useState(false);
+  const [construction,setConstruction]=useState(false);
   const [finishError,explain]=useState('');
   const lastPixel=useRef<XY|null>(null);
   const [space,setSpace]=useState(false);
@@ -378,13 +379,23 @@ export function GisMap({
   const previous=vertices[anchor],prior=vertices[anchor-1];
   const choosing=!!locks.picking;
   const snap = useMemo(()=>(snapping||choosing) && drawing ? buildSnapIndex(features) : null, [snapping,choosing,drawing,features]);
-  const match=(position:XY)=>{
+  const handle=drag.current?.index??-1;
+  const baseline=handle<0?vertices:drag.current!.before;
+  const origin=handle<0?previous:baseline[handle-1];
+  const includeDraft=!!snap&&!!snapPolicy?.draft&&!choosing&&kind!=='Point'&&!finished;
+  const draftTree=useMemo(()=>includeDraft?draftIndex(baseline,activeLayerId??'',handle<0?anchor:handle,handle>=0):undefined,
+    [includeDraft,baseline,activeLayerId,handle,anchor]);
+  const match=(position:XY,index=handle,before=baseline)=>{
+
     if(!snap||!isPosition(position))return null;
     const exclude=editing&&!choosing?selected??undefined:undefined;
     if(!snapPolicy&&!choosing)return snap(position,view.resolution*10,exclude);
+    const draft=!includeDraft?undefined:index===handle&&before===baseline?draftTree:
+      draftIndex(before,activeLayerId??'',index<0?anchor:index,index>=0);
+    const from=index<0?previous:before[index-1];
     const mode=choosing?'edge':snapPolicy!.target;
     const tolerance=(layer:string)=>choosing?10:layerTolerance(snapPolicy!,layer,activeLayerId);
-    if(!choosing&&snapPolicy?.unit==='mercator')return snap(position,1000,exclude,{mode,tolerance});
+    if(!choosing&&snapPolicy?.unit==='mercator')return snap(position,1000,exclude,{mode,tolerance,draft,origin:from});
     // Index in projected metres, compare exact distances in screen pixels even when tilted.
     const cursor=screen(position),ground=(p:XY)=>fromScreen(plane.ground(p),view,size);
     const [x,y]=plane.ground(cursor),radius=choosing?10:25;
@@ -393,12 +404,10 @@ export function GisMap({
       const [u,v]=plane.ground([cursor[0]+dx,cursor[1]+dy]);
       limit=Math.max(limit,Math.hypot(x-u,y-v)*view.resolution);
     }
-    return snap(position,limit,exclude,{mode,tolerance,pixels:{screen,ground,cursor}});
+    return snap(position,limit,exclude,{mode,tolerance,draft,origin:from,pixels:{screen,ground,cursor}});
   };
   const hitSnap = cursor && !moving && !space && !finished ? match(rawPosition) : null;
   const free=hitSnap?.position??rawPosition;
-  const handle=drag.current?.index??-1;
-  const origin=handle<0?previous:drag.current?.before[handle-1];
   const preview=choosing?free:constrain(free,locks,origin,handle<0?prior:drag.current?.before[handle-2]);
   const pointer=preview??free;
   const hasLock=constrained(locks);
@@ -410,7 +419,7 @@ export function GisMap({
   }
   function inputPoint(p:XY, baseline:MapView,index=-1,before=vertices) {
     const raw = fromScreen(plane.ground(p), baseline, size);
-    return resolvePoint(match(raw)?.position ?? raw,index,before);
+    return resolvePoint(match(raw,index,before)?.position ?? raw,index,before);
   }
   const measurement = useMemo(() => measuring ? measurePath(vertices, tool === 'area') : null, [measuring, vertices, tool]);
   const complete = useMemo(() => kind ? validSketch(kind,vertices) : null, [kind, vertices]);
@@ -427,6 +436,7 @@ export function GisMap({
     if(measuring)freeze(true);
     else onApply?.(complete);
   }
+  useEffect(()=>setConstruction(false),[tool,editMode,activeLayerId,selected?.layerId,selected?.featureId]);
   const chosenId = editing ? JSON.stringify([selected?.layerId, selected?.featureId]) : '';
   const latest = useRef({ size, view, chosen, source, bearing, plane, locked });
   useLayoutEffect(() => { latest.current = { size, view, chosen, source, bearing, plane, locked }; });
@@ -819,7 +829,7 @@ export function GisMap({
   return <div className="ovg-map" data-tool={tool} data-drawing={drawing} data-moving={moving} data-space={space||undefined}>
     {digitizingHost&&createPortal(<DigitizingForm key={(editMode??tool)+chosenId}
       enabled={!!kind&&drawing&&!disabled&&!finished} previous={kind==='Point'?undefined:previous} prior={prior}
-      configureSnap={configureSnap} controls={controls} locks={locks} lock={next=>{lock(next);warnLock('')}} warning={lockWarning} redo={redo.length&&!disabled?redoStep:undefined}
+      construction={construction} setConstruction={setConstruction} configureSnap={configureSnap} controls={controls} locks={locks} lock={next=>{lock(next);warnLock('')}} warning={lockWarning} redo={redo.length&&!disabled?redoStep:undefined}
       focusMap={()=>canvas.current?.focus({preventScroll:true})}
       pointer={pointer} snap={snapping} toggle={()=>setSnapping(!snapping)}
       undo={undo.length&&!disabled?undoStep:undefined}
@@ -842,6 +852,14 @@ export function GisMap({
       onPointerCancel={onEnd} onLostPointerCapture={onEnd} onPointerLeave={() => {setCursor(null);lastPixel.current=null;spaceStart.current=null}} onKeyDown={onKey}>
       <g>
       {base}
+      {guide&&origin&&construction&&kind!=='Point'&&(()=>{
+        const [x,y]=screen(origin),[u,v]=screen(guide);
+        const length=Math.hypot(u-x,v-y);
+        if(length<1)return null;
+        const scale=(Math.hypot(size.width,size.height)+Math.hypot(x,y))/length;
+        const dx=(u-x)*scale,dy=(v-y)*scale;
+        return <line className="ovg-construction" x1={x-dx} y1={y-dy} x2={x+dx} y2={y+dy}/>;
+      })()}
       {guide&&origin&&kind!=='Point'&&
         <path className="ovg-map-guide" d={pathData([origin,pointer,
           ...(kind==='Polygon'&&vertices.length>1&&focusIndex<0&&handle<0?[vertices[0]]:[])],screen)} />}
@@ -857,7 +875,13 @@ export function GisMap({
         })}
         <path className="ovg-map-cross" d={`M${center[0] - 9} ${center[1]}h18M${center[0]} ${center[1] - 9}v18`} />
       </g>}
-      {hitSnap && pointer===free && <circle className="ovg-snap" data-kind={hitSnap.kind} cx={screen(pointer)[0]} cy={screen(pointer)[1]} r="7"/>}
+      {hitSnap && pointer===free && <g transform={'translate('+screen(pointer).join(' ')+')'} pointerEvents="none">
+        <circle className="ovg-snap" data-kind={hitSnap.kind} r="8"/>
+        <path className="ovg-snap-symbol" d={{
+          vertex:'M-3 -3h6v6h-6Z',edge:'M-4 3L4 -3',midpoint:'M-4 3L0 -4L4 3Z',
+          perpendicular:'M-4 -5V4H5M-4 0H0V4',intersection:'M-4 -4L4 4M4 -4L-4 4'
+        }[hitSnap.kind]}/>
+      </g>}
       </g>
       <g className="ovg-labels">{labels}</g>
       {kind&&!space&&!moving&&<LiveMeasurements kind={kind} anchor={anchor} vertices={vertices}

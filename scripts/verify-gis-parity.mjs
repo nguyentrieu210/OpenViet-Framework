@@ -32,7 +32,11 @@ for(const [id,fr,status,,,owner] of rows){
 }
 console.log('Spec inventory',rows.length,'requirements',original.rows.length,'reference rows',inventory.counts);
 console.log('Dedicated comparison suites present:',cases.length,'of',rows.length);
-if(cases.length)execFileSync(process.execPath,['--test',...cases],{stdio:'inherit'});
+// Run the frame sampler alone, after the functional browsers have closed.
+for(const timed of [false,true]){
+  const group=cases.filter(file=>file.endsWith('/COLLAB-08.mjs')===timed);
+  if(group.length)execFileSync(process.execPath,['--test','--test-concurrency=4',...group],{stdio:'inherit'});
+}
 if(process.argv.includes('--accept')){
   assert.equal(cases.length,rows.length,'Missing paired tests');
   for(const id of ids)assert.match(read('docs/qa/gis/'+id+'.md'),/^Result: PASS$/m,id);

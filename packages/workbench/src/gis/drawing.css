@@ -38,3 +38,10 @@ dialog.gis-panel.ovg-data-dialog{
 .ovg-data-dialog details{margin-top:12px}
 .ovg-data-dialog summary{cursor:pointer}
 .ovg-data-dialog .gis-actions [role=status]{margin-right:auto;color:var(--text-muted)}
+
+.ovg-map-canvas .ovg-construction{pointer-events:none;stroke:#099dba;stroke-width:1.5;stroke-dasharray:8 4;filter:drop-shadow(0 0 1px white)}
+.ovg-map-canvas .ovg-snap{fill:white;stroke-width:1.8}
+.ovg-map-canvas .ovg-snap-symbol{fill:none;stroke:#9b0068;stroke-width:1.6;stroke-linejoin:round}
+.ovg-online .ovg-advanced .ovg-constraint-tools{gap:1px}
+.ovg-online .ovg-advanced .ovg-constraint-tools button{min-width:21px;padding-inline:3px}
+.ovg-online .ovg-advanced .ovg-constraint-row button{padding-inline:3px}

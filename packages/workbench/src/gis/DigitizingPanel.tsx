@@ -1,7 +1,7 @@
 import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
 import {IconLocation,IconSettings,IconUndo,IconRedo,IconCheck,IconLock,IconUnlock,IconClose} from '@arco-design/web-react/icon';
 import {isPosition,type XY} from './mapGeometry';
-import {along,constrained,decimal,inverse,validLock,type Direction,type Locks} from './sketchConstraints';
+import {along,relativeXY,constrained,decimal,inverse,validLock,type Direction,type Locks} from './sketchConstraints';
 import {useGis} from './projectModel';
 
 export function DigitizingPanel(){
@@ -13,26 +13,28 @@ export function DigitizingPanel(){
 type Key='x'|'y'|'distance'|'azimuth';
 const names:Record<Key,string>={x:'X',y:'Y',distance:'d (m)',azimuth:'α (°)'};
 export type InputHandle={focus:(key:string)=>void};
-type Input={enabled:boolean;previous?:XY;prior?:XY;add:(p:XY)=>void;undo?:()=>void;redo?:()=>void;
+type Input={construction?:boolean;setConstruction?:(value:boolean)=>void;enabled:boolean;previous?:XY;prior?:XY;add:(p:XY)=>void;undo?:()=>void;redo?:()=>void;
   snap:boolean;toggle:()=>void;pointer:XY;locks?:Locks;lock?:(value:Locks)=>void;warning?:string;
   configureSnap?:()=>void;controls?:Ref<InputHandle>;focusMap?:()=>void};
 
 export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle,pointer,
-  locks={},lock=()=>{},warning,controls,focusMap,configureSnap}:Input){
+  construction,setConstruction,locks={},lock=()=>{},warning,controls,focusMap,configureSnap}:Input){
+  const [relative,setRelative]=useState(false);
   const [polar,setPolar]=useState(false);
   const [values,setValues]=useState<Partial<Record<Key,string>>>({});
   const [requested,request]=useState<Key>();
   const form=useRef<HTMLFormElement>(null);
   const offset=!!previous&&polar;
+  const delta=!!previous&&relative&&!polar;
   const keys:Key[]=offset?['distance','azimuth']:['x','y'];
   const value=(key:Key)=>values[key]??(locks[key]!=null?String(locks[key]):'');
   const read=(key:Key)=>decimal(value(key));
   const segment=previous&&inverse(previous,pointer);
-  const point:XY=offset?along(previous,read('distance'),read('azimuth')):[read('x'),read('y')];
-  const valid=enabled&&!locks.picking&&isPosition(point)&&keys.every(k=>validLock(k,read(k)));
+  const point:XY=delta?(relativeXY(previous,read('x'),read('y'))??[NaN,NaN]):offset?along(previous,read('distance'),read('azimuth')):[read('x'),read('y')];
+  const valid=enabled&&!locks.picking&&isPosition(point)&&(delta?read('x')!==0||read('y')!==0:keys.every(k=>validLock(k,read(k))));
   const clear=()=>{setValues({});lock({})};
-  const mode=(next:boolean)=>{
-    if(next!==offset){clear();setPolar(next)}
+  const mode=(next:boolean,shift=false)=>{
+    if(next!==offset||shift!==delta){clear();setPolar(next);setRelative(shift)}
   };
   useImperativeHandle(controls,()=>({focus(key){
     const k=key==='d'?'distance':key==='a'?'azimuth':key==='x'?'x':'y';
@@ -45,8 +47,8 @@ export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle
     const input=form.current?.querySelector<HTMLInputElement>('input[name="'+requested+'"]');
     input?.focus();input?.select();request(undefined);
   },[requested]);
-  useEffect(()=>{setValues({});if(!previous)setPolar(false)},[previous]);
-  useEffect(()=>{if(locks.direction){setPolar(true);setValues(old=>({distance:old.distance}))}},[locks.direction]);
+  useEffect(()=>{setValues({});if(!previous){setPolar(false);setRelative(false)}},[previous]);
+  useEffect(()=>{if(locks.direction){setRelative(false);setPolar(true);setValues(old=>({distance:old.distance}))}},[locks.direction]);
   function toggleLock(key:Key){
     if(locks[key]!=null){lock({...locks,[key]:undefined});return}
     if(!validLock(key,read(key)))return;
@@ -64,11 +66,13 @@ export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle
   }
   const relation=locks.direction==='parallel'||locks.direction==='perpendicular';
   const hint=locks.picking?'Bấm vào cạnh chuẩn trên bản đồ.':relation?locks.reference?'Theo cạnh đã chọn':'Theo đoạn vừa vẽ':
-    offset?'Phương vị từ Bắc · 0° đến dưới 360°':'Kinh độ / Vĩ độ · EPSG:4326';
+    delta?'ΔX Đông / ΔY Bắc · m · EPSG:3857':offset?'Phương vị từ Bắc · 0° đến dưới 360°':'Kinh độ / Vĩ độ · EPSG:4326';
   return <form ref={form} onSubmit={e=>{e.preventDefault();if(valid){add(point);setValues({})}}}
     onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();clear();focusMap?.()}}}>
     <div className="ovg-constraint-tools">
-      <button type="button" aria-pressed={!offset} disabled={!enabled} onClick={()=>mode(false)}>X / Y</button>
+      <button type="button" aria-pressed={!offset&&!delta} disabled={!enabled} onClick={()=>mode(false)}>X / Y</button>
+      <button type="button" aria-label="Tọa độ tương đối" title="Độ lệch từ đỉnh trước (m chiếu)" aria-pressed={delta}
+        disabled={!enabled||!previous} onClick={()=>mode(false,true)}>ΔXY</button>
       <button type="button" aria-pressed={offset} title="Khoảng cách trên mặt cầu và phương vị từ hướng Bắc" disabled={!enabled||!previous} onClick={()=>mode(true)}>d / α</button>
       <button type="button" aria-label="Bắt dính đỉnh" title="Bắt dính đỉnh (S)" aria-pressed={snap} onClick={toggle}><IconLocation/></button>
       {configureSnap&&<button type="button" aria-label="Thiết lập bắt dính" title="Thiết lập bắt dính" onClick={configureSnap}><IconSettings/></button>}
@@ -78,20 +82,20 @@ export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle
     </div>
     {enabled?<>
       {keys.map(key=>{
-        const text=value(key),held=locks[key]!=null,ok=validLock(key,read(key));
-        const placeholder=key==='distance'?'Khoảng cách':key==='azimuth'?'Phương vị':pointer[key==='x'?0:1].toFixed(7);
+        const text=value(key),held=locks[key]!=null,ok=delta?Number.isFinite(read(key)):validLock(key,read(key));
+        const placeholder=delta?'Mét chiếu':key==='distance'?'Khoảng cách':key==='azimuth'?'Phương vị':pointer[key==='x'?0:1].toFixed(7);
         const title=(held?'Mở khóa ':'Khóa ')+names[key];
         return <div key={key} className="ovg-constraint-row">
-          <label>{names[key]}<input name={key} inputMode="decimal" value={text} placeholder={placeholder}
+          <label>{delta?'Δ':''}{names[key]}<input name={key} inputMode="decimal" value={text} placeholder={placeholder}
             readOnly={held} aria-invalid={!!text&&!ok}
-            onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();toggleLock(key)}}}
+            onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(delta)form.current?.requestSubmit();else toggleLock(key)}}}
             onChange={e=>{
               if(key==='azimuth'&&locks.direction)lock({distance:locks.distance,repeat:locks.repeat});
               setValues({...values,[key]:e.target.value});
             }}/></label>
-          <button type="button" title={title} aria-label={title} aria-pressed={held} disabled={!ok} onClick={()=>toggleLock(key)}>
+          {!delta&&<button type="button" title={title} aria-label={title} aria-pressed={held} disabled={!ok} onClick={()=>toggleLock(key)}>
             {held?<IconLock/>:<IconUnlock/>}
-          </button>
+          </button>}
         </div>;
       })}
       <div className="ovg-constraint-row">
@@ -104,6 +108,9 @@ export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle
         </select>
         <button type="button" disabled={!relation} aria-pressed={!!locks.picking} title="Chọn cạnh chuẩn" aria-label="Chọn cạnh chuẩn"
           onClick={()=>direction(locks.direction,true)}><IconLocation/></button>
+        {setConstruction&&<button type="button" disabled={!previous} aria-pressed={!!construction}
+          aria-label="Đường dựng" title="Kéo dài hướng đoạn đang vẽ, không ghi vào lớp"
+          onClick={()=>setConstruction(!construction)}>Dựng</button>}
         <button type="button" title="Giữ khóa cho các đỉnh sau" aria-label="Giữ khóa" aria-pressed={!!locks.repeat}
           onClick={()=>lock({...locks,repeat:!locks.repeat})}>Giữ</button>
         <button type="button" title="Xóa khóa (Esc)" aria-label="Xóa khóa" disabled={!constrained(locks)&&!locks.repeat} onClick={clear}><IconClose/></button>

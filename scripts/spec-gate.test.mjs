@@ -51,8 +51,23 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
   file('check.mjs','process.exit(1)');assert.equal(verify(),1);assert.equal(commit(),1);
   file('check.mjs','process.exit(0)');assert.equal(verify(),0);assert.equal(commit(),1);
   assert.equal(hook('Stop').decision,'block');assert.equal(review('next'),0);assert.equal(commit(),0);
-  assert.equal(hook('SubagentStop').decision,'block');assert.equal(review('done'),0);assert.equal(commit(),0);
+  assert.equal(run(['finish']).status,1);
+  for(const name of ['Stop','SubagentStop']){
+    const output=hook(name);
+    assert.equal(output.decision,'block');
+    assert.match(output.reason,/Checked reference/);
+  }
+  for(const name of ['SessionStart','SubagentStart','UserPromptSubmit']){
+    assert.match(hook(name).hookSpecificOutput.additionalContext,/Checked reference/);
+  }
+  assert.equal(review('done'),0);assert.equal(commit(),0);
   assert.equal(hook('Stop').decision,undefined);
+  assert.equal(run(['finish']).status,1);
+  git('-c','user.name=Fixture','-c','user.email=test@example.invalid','commit','-qm','checked');
+  assert.equal(hook('Stop').decision,undefined);
+  file('source','second');assert.equal(run(['finish']).status,1);
+  file('source','changed');assert.equal(run(['finish']).status,0);
+  assert.equal(run(['start','specs/test','T001']).status,0);
   file('source','second');assert.equal(hook('Stop').decision,'block');assert.equal(shell('node --test'),'deny');assert.equal(commit(),1);git('add','source');assert.equal(commit(),1);
   file('other','external');git('add','other');assert.equal(verify(),1);
   file('specs/test/tasks.md','- [ ] T001 FR-001 `other` | check: fixture');

@@ -25,6 +25,13 @@ Người dùng mở GIS từ Framework, làm việc trực tuyến trên dự á
 - OUTPUT-07.b GeoPackage và Shapefile ZIP đi qua gateway cùng miền, chỉ GET biên nhận và tệp, POST xem trước và xác nhận. So tổ chức, dự án, nguồn, lớp, phiên bản, số đối tượng, loại nội dung, số byte và SHA-256. Người dùng duyệt các cảnh báo chuyển đổi bắt buộc trước khi tạo.
 - FR-001.a Mỗi phiên thực hiện cả đợt công việc có liên quan đã giao. Trước khi kết luận, đối chiếu nguồn, cập nhật yêu cầu còn thiếu, tiếp tục các việc được phép, ghi phần chưa thể làm và nguyên nhân cụ thể. Kiểm chung sau khi hoàn tất mã và ca thử của đợt. Mọi sửa sau đó làm mất hiệu lực kết quả cũ.
 
+- FR-001.b Khi ghi cụm tiếp theo, nhắc đúng nội dung cụm ở lần chuyển phiên và khi yêu cầu dừng báo cáo. Không xóa trạng thái bằng finish khi còn việc. Chỉ kết thúc bình thường sau khi rà xong và ghi đúng cây đã kiểm, hoặc khi bị chặn có lý do. Người dùng vẫn có thể dừng bất kỳ lúc nào. Nếu thay đổi tệp sau khi ghi commit, bằng chứng cũ không được dùng để kết luận.
+
+- EDIT-04.a Theo canonicalSnap và snap-math của OpenVietGis 0c49d376, hỗ trợ chế độ thông minh, trung điểm, giao điểm và chân vuông góc. Ưu tiên điểm đặc biệt gần nhất trước cạnh, ưu tiên đỉnh khi hòa. Chỉ xét 128 đoạn gần nhất khi tìm cặp cắt. Không coi hai đầu mút chung là giao điểm. Lấy trung điểm và giao điểm theo XY gốc, lọc khoảng cách trong đơn vị đang chọn, tôn trọng ngưỡng nhỏ hơn của hai lớp.
+- EDIT-04.b Cho bắt vào các đỉnh và đoạn của nét dở theo lựa chọn, bỏ đỉnh đang kéo và cạnh kề, không bắt lại đỉnh cuối khi nối tiếp. Ký hiệu riêng cho từng loại, không tự áp dụng thay đổi dữ liệu. Lưu tùy chọn theo tài khoản và dự án.
+- EDIT-07.a Nhập độ lệch ΔX, ΔY theo mét chiếu từ đỉnh trước, hỗ trợ số âm và dấu phẩy. Giữ riêng chế độ kinh vĩ độ và khoảng cách trắc địa. Đường dựng là hướng tạm để đặt đỉnh chính xác, không tự ghi vào lớp.
+- COLLAB-08.a Đo khung thực tế bằng requestAnimationFrame trên Chromium cô lập, ghi kích thước canvas, máy, bộ kết xuất, tách thời gian tải với p95 của từng lượt. Ảnh tổng hợp không chứng minh hiệu năng mạng Google. Không đánh dấu đạt nếu phần cứng thử không đại diện.
+
 ## Quy tắc chấp nhận chung
 
 1. Mỗi ca có fixture tổng hợp, vai trò, thao tác mở, kết quả, điều kiện thất bại, số phiên bản, mã kiểm thử, ảnh trước và sau hoặc số đo, SHA đã chạy. So với bản cũ hoặc bản ghi tham chiếu và kết quả QGIS cùng đầu vào. Khi chưa có chuẩn, ghi thiếu bằng chứng. Tuyệt đối không đánh dấu đạt chỉ vì có một nút, endpoint, tài liệu hay test giả.
