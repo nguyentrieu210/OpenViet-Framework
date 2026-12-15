@@ -39,13 +39,14 @@ export function fieldValue(field:GisField, text:string) {
   return text;
 }
 
+import {glyph} from './mapLabels';
 export function mapViewLayer(row:LayerState,items=row.features,selectable=true){
   const rule=rulesFor(row),classes=classesFor(row);
   return {
     tip:profile(row).tip,paintFor:paintFor(row),textFor:caption(row),
     colorFor:classes?(props:Record<string,unknown>)=>featureColor(classes,props):undefined,
     selectable,id:row.meta.id,name:row.meta.name,color:row.color,visible:row.visible,
-    style:{...row.ref?.style,minZoom:rule.minZoom,maxZoom:rule.maxZoom,label:row.ref?.display?.labelHidden===true?undefined:
+    style:{...row.ref?.style,glyph:glyph(row),minZoom:rule.minZoom,maxZoom:rule.maxZoom,label:row.ref?.display?.labelHidden===true?undefined:
       labelField(row),labels:labelStyle(row.ref?.display)},
     features:rule.filterField?items.filter(f=>matchesRule(f.properties,rule)):items,
   };

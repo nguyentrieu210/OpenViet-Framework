@@ -62,3 +62,81 @@ test('STYLE-03 · first matching rule, fallback, data-driven radius and persiste
   await dlg.getByRole('button',{name:'OK',exact:true}).click();
   await expect(list).toHaveCount(0);
 });
+
+import {glyph,glyphOptions,patchStyle} from '../../packages/workbench/src/gis/mapLabels.ts';
+import {marker,hatch,dash} from '../../packages/workbench/src/gis/symbolGeometry.ts';
+test('STYLE-03 · supported shapes, unknown IDs and reset without losing unrelated display settings',()=>{
+  for(const [geometryType,n,convert] of [['Point',12,marker],['LineString',6,dash],['Polygon',9,hatch]]){
+    const {options,base}=glyphOptions(geometryType);
+    assert.equal(Object.keys(options).length,n);
+    const start={meta:{geometryType,id:'row',readable:true},visible:true,color:'#aaaaaa'};
+    for(const v of Object.keys(options)){
+      if(v===base)continue;
+      const row=patchStyle(start,{glyph:v});
+      assert.equal(glyph(row),v);
+      if(v==='none')assert.equal(convert(v),undefined);
+      else assert.ok(convert(v),geometryType+' '+v);
+      assert.equal(patchStyle(row,{glyph:'__proto__'}),row);
+      assert.equal(glyph(patchStyle(row,{glyph:base})),undefined);
+    }
+  }
+});
+
+test('STYLE-03 · after reload GL renders a marker and hatch, print keys and fallback preserve shapes',async t=>{
+  const {page,button}=await session(t);
+  const dlg=page.locator('.ovg-layer-dialog');
+  const choose=async(i,label,value)=>{
+    await page.locator('[data-tree-layer]').nth(i).dblclick();
+    await dlg.getByRole('button',{name:'Ký hiệu',exact:true}).click();
+    await dlg.getByLabel(label,{exact:true}).selectOption(value);
+    await dlg.getByRole('button',{name:'OK',exact:true}).click();
+  };
+  await choose(0,'Mẫu điểm','diamond');
+  await choose(1,'Kiểu tô','diagonal-cross');
+  await button('Lưu bản đồ').click();
+  await expect(page.locator('.gis-status')).toContainText('Đã lưu bản đồ');
+  await page.reload();
+  const surface=page.locator('.ovg-surface').first();
+  await expect(surface).toHaveAttribute('data-engine','maplibre');
+  await expect(page.locator('.gis-layer .ovg-layer-key path[fill-rule="evenodd"]').first()).toBeAttached();
+  await expect(page.locator('.gis-layer .ovg-layer-key pattern').first()).toBeAttached();
+  await page.route('**/cartography/designer',r=>r.fulfill({json:{items:[]}}));
+  await button('Dự án').click();
+  await page.getByRole('menuitem',{name:'Bố cục in'}).click();
+  const art=page.locator('.ovg-print-preview');
+  await expect(art.locator('pattern')).toHaveCount(2);
+  await expect(art.locator('path[d^="M0 -11L10 0"]')).toHaveCount(3);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.ovg-print-preview')).toHaveCount(0);
+  await choose(1,'Kiểu tô','none');
+  await button('Dự án').click();
+  await page.getByRole('menuitem',{name:'Bố cục in'}).click();
+  await expect(art.locator('g[stroke] path[fill="none"][fill-rule="evenodd"]')).toHaveCount(1);
+  await expect(art.locator('pattern')).toHaveCount(0);
+  await expect(art.locator('g[stroke]:has(path[fill="none"])')).toHaveAttribute('stroke',/^#[0-9a-f]{6}$/i);
+  await page.keyboard.press('Escape');
+  await expect(art).toHaveCount(0);
+  await choose(1,'Kiểu tô','diagonal-cross');
+  await expect(surface).toHaveAttribute('data-engine','maplibre');
+  await surface.evaluate(el=>el.querySelector('canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext());
+  await expect(surface).toHaveAttribute('data-engine','svg');
+  await expect(page.locator('.ovg-map-feature pattern').first()).toBeAttached();
+  await expect(page.locator('.ovg-map-feature path[d^="M0 -11L10 0"]').first()).toBeAttached();
+});
+
+test('STYLE-03 · line dash is removed when reverting the layer to solid',async t=>{
+  const {page,service}=await session(t);
+  const l=service.layers[1];
+  l.wire.source.schema.geometry_family='LineString';
+  l.items[0].geometry={type:'LineString',coordinates:[[108.432,11.935],[108.451,11.946]]};
+  await page.reload();
+  const dlg=page.locator('.ovg-layer-dialog');
+  for(const v of ['dash-dot','solid']){
+    await page.locator('[data-tree-layer]').last().dblclick();
+    await dlg.getByRole('button',{name:'Ký hiệu',exact:true}).click();
+    await dlg.getByLabel('Kiểu nét',{exact:true}).selectOption(v);
+    await dlg.getByRole('button',{name:'OK',exact:true}).click();
+    await expect(page.locator('.gis-layer svg.ovg-layer-key [stroke-dasharray]')).toHaveCount(v==='solid'?0:1);
+    await expect(page.locator('.ovg-surface').first()).toHaveAttribute('data-engine','maplibre');
+  }
+});

@@ -4,7 +4,7 @@ import {IconClose,IconInfoCircle,IconStorage,IconPalette,IconList,IconTags,IconF
 import {useGis} from './projectModel';
 import type {LayerState} from './useProject';
 import {cleanPath,invalidPath} from './layerTree';
-import {patchStyle,rulesFor,matchesRule,type StylePatch} from './mapLabels';
+import {glyph,glyphOptions,patchStyle,rulesFor,matchesRule,type StylePatch} from './mapLabels';
 import {Swatch} from './LayerDock';
 import {ProfileEditor} from './LayerProfiles';
 import {StyleExchange} from './StyleExchange';
@@ -22,9 +22,14 @@ type Editor={row:LayerState;apply:(change:StylePatch)=>void};
 
 function SymbolEditor({row,apply}:Editor){
   const style=row.ref?.style??{opacity:1,width:2,radius:5};
+  const choice=glyphOptions(row.meta.geometryType);
   const controls=([['opacity','Độ đậm',0,100],['width','Nét vẽ',1,12],['radius','Bán kính',2,20]] as const)
     .filter(([key])=>key==='opacity'||(key==='radius')===row.meta.geometryType.endsWith('Point'));
   return <>
+    <label>{choice.label}<select aria-label={choice.label} value={glyph(row)??choice.base}
+      onChange={e=>apply({glyph:e.target.value})}>
+      {Object.entries(choice.options).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+    </select></label>
     <RuleEditor key={'rules-'+row.meta.id} row={row} apply={apply}/>
     <ClassificationEditor key={row.meta.id} row={row} apply={apply}/>
     {!classesFor(row)&&<label>Màu<span className="ovg-color-pick"><input type="color" aria-label="Màu ký hiệu" value={row.color}

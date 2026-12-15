@@ -47,7 +47,25 @@ export function matchesRule(properties:Record<string,unknown>,rule:DisplayRules)
     default:return value===expected;
   }
 }
+const markers={circle:'Tròn',square:'Vuông',diamond:'Thoi',triangle:'Tam giác',star:'Sao',cross:'Chữ thập',x:'Chữ X',
+  benchmark:'Mốc độ cao',gnss:'Điểm GNSS',traverse:'Điểm đường chuyền',well:'Giếng',tree:'Cây độc lập'};
+const strokes={solid:'Liền',dash:'Gạch',dot:'Chấm','dash-dot':'Gạch chấm','dash-dot-dot':'Gạch hai chấm','long-dash':'Gạch dài'};
+const hatches={solid:'Tô đặc',none:'Chỉ viền',horizontal:'Gạch ngang',vertical:'Gạch đứng','diagonal-up':'Chéo lên',
+  'diagonal-down':'Chéo xuống',cross:'Lưới ô vuông','diagonal-cross':'Lưới chéo',dots:'Chấm'};
+export function glyphOptions(kind:string){
+  const point=kind.endsWith('Point'),line=kind.endsWith('LineString');
+  return {label:point?'Mẫu điểm':line?'Kiểu nét':'Kiểu tô',base:point?'circle':'solid',options:point?markers:line?strokes:hatches};
+}
+export function validGlyph(kind:string,value:unknown){
+  return typeof value==='string'&&Object.hasOwn(glyphOptions(kind).options,value);
+}
+export function glyph(row:LayerState){
+  const v=row.ref?.display?.glyph,kind=row.meta.geometryType;
+  return typeof v==='string'&&validGlyph(kind,v)&&v!==glyphOptions(kind).base?v:undefined;
+}
+
 export type StylePatch={
+  glyph?:string|null;
   profile?:import('./layerProfiles').Profile;
   symbols?:import('./styleRules').Renderer|null;labelExpression?:string;
   classes?:import('./classification').Classes|null;
@@ -68,6 +86,13 @@ export function patchStyle(row:LayerState,change:StylePatch):LayerState{
     changed=true;
   }
   const display={...old?.display};
+  if(change.glyph!==undefined){
+    const v=change.glyph;
+    if(v!==null&&!validGlyph(row.meta.geometryType,v))return row;
+    if(v&&v!==glyphOptions(row.meta.geometryType).base)display.glyph=v;
+    else delete display.glyph;
+    changed=true;
+  }
   if(change.profile){display.profile=change.profile;changed=true}
   if(change.symbols!==undefined){
     if(change.symbols)display.symbols=change.symbols;else delete display.symbols;

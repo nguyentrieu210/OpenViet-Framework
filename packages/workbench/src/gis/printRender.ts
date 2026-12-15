@@ -1,3 +1,16 @@
+import {hatch,marker,spacing} from './symbolGeometry';
+function strokes(glyph:string|undefined,width:number){
+  const pattern=spacing(glyph,width);
+  return pattern?' stroke-dasharray="'+pattern+'"':'';
+}
+function areaPaint(glyph:string|undefined,id:string){
+  if(glyph==='none')return ' fill="none"';
+  return hatch(glyph)?' fill="url(#'+id+')"':' fill-opacity=".26"';
+}
+function inkPattern(glyph:string|undefined,id:string,tone:string){
+  const line=hatch(glyph);
+  return !line?'':'<defs><pattern id="'+id+'" width="2" height="2" patternUnits="userSpaceOnUse" viewBox="0 0 8 8"><path fill="none" stroke="'+tone+'" stroke-width="'+(glyph==='dots'?2.4:1)+'" d="'+line+'" stroke-linecap="round"/></pattern></defs>';
+}
 import {anchorFor} from './mapLabels';
 import {project,unproject,readShape,type XY} from './mapGeometry';
 import type {GisFeature} from './api';
@@ -46,6 +59,7 @@ function atZoom(l:Ink,zoom:number){
   return zoom>=(style?.minZoom??0)&&(max===22||zoom<=max);
 }
 function legend(i:Item,layers:Ink[],zoom:number){
+  let symbols=0;
   const rows:{title:string;icon?:string;bold?:boolean}[]=[];
   for(const l of layers){
     if(!atZoom(l,zoom))continue;
@@ -53,9 +67,12 @@ function legend(i:Item,layers:Ink[],zoom:number){
       const fill=/^#[\da-f]{6}$/i.test(tint)?tint:'#157899';
       const stroke=outline&&/^#[\da-f]{6}$/i.test(outline)?outline:fill;
       const attrs=' opacity="'+clamp(opacity,0,1)+'" fill="'+fill+'" stroke="'+stroke+'"';
+      const glyph=l.view?.style?.glyph,pointPath=marker(glyph),id='k-'+i.id+'-'+(++symbols);
+      if(l.meta.geometryType.endsWith('Point')&&pointPath)return '<path d="'+pointPath+'" transform="translate(4.5 -1.3) scale('+clamp(size*.025,.08,.2)+')" fill-rule="evenodd" stroke-width=".5"'+attrs+'/>';
       if(l.meta.geometryType.endsWith('Point'))return '<circle cx="4.5" cy="-1.3" r="'+clamp(size*.25,.8,2)+'"'+attrs+' stroke-width=".3"/>';
-      if(l.meta.geometryType.endsWith('LineString'))return '<path d="M2 0L7 -3"'+attrs+' stroke-width="'+clamp(size*.19,.2,2)+'"/><path d="M2 0L7 -3" stroke="'+fill+'" opacity="'+opacity+'" stroke-width="'+clamp(size*.15,.15,1.5)+'"/>';
-      return '<rect x="2" y="-3" width="5" height="3"'+attrs+' fill-opacity=".3" stroke-width=".4"/>';
+      if(l.meta.geometryType.endsWith('LineString'))return '<path d="M2 0L7 -3" stroke="'+fill+'" opacity="'+opacity+'" stroke-width="'+clamp(size*.19,.2,2)+'"'+strokes(glyph,.38)+'/>';
+      return inkPattern(glyph,id,fill)+'<rect x="2" y="-3" width="5" height="3" stroke="'+stroke+'" opacity="'+opacity+'"'+
+        (glyph?'':' fill="'+fill+'"')+areaPaint(glyph,id)+' stroke-width=".4"/>';
     };
     const entries=l.legend?.entries.filter(e=>e.count)??[];
     const point=l.meta.geometryType.endsWith('Point'),style=l.view?.style;
@@ -87,7 +104,7 @@ function frame(i:Item,layers:Ink[],crs:number){
     return [i.w/2+u/step,i.h/2-v/step];
   };
   const path=(line:XY[])=>'M'+line.map(v=>point(xy(v))).join('L');
-  let content='';
+  let content='',seq=0;
   for(const l of layers.slice().reverse()){
     if(!atZoom(l,c.zoom))continue;
     const base=/^#[\da-f]{6}$/i.test(l.color)?l.color:'#157899';
@@ -100,13 +117,16 @@ function frame(i:Item,layers:Ink[],crs:number){
       const thickness=(styled?.width??l.view?.style?.width??2)*.19;
       const radius=(styled?.radius??l.view?.style?.radius??5)*.25;
       const opacity=styled?.opacity??l.view?.style?.opacity??1;
+      const glyph=l.view?.style?.glyph,pointPath=marker(glyph),id='f-'+i.id+'-'+(++seq);
+      if(s.polygons.length)content+=inkPattern(glyph,id,color);
       content+='<g stroke="'+color+'" stroke-width="'+thickness+'" opacity="'+opacity+'" fill="'+color+'" stroke-linejoin="round">';
       for(const v of s.points){
         const [x,y]=xy(v);
-        content+='<circle cx="'+n(x)+'" cy="'+n(y)+'" r="'+radius+'" stroke="'+(styled?.outline??'white')+'"/>';
+        if(pointPath)content+='<path d="'+pointPath+'" fill-rule="evenodd" transform="translate('+n(x)+' '+n(y)+') scale('+radius/10+')" stroke-width="1" stroke="'+(styled?.outline??'white')+'"/>';
+        else content+='<circle cx="'+n(x)+'" cy="'+n(y)+'" r="'+radius+'" stroke="'+(styled?.outline??'white')+'"/>';
       }
-      for(const line of s.lines)content+='<path d="'+path(line)+'" fill="none"/>';
-      for(const poly of s.polygons)content+='<path d="'+poly.map(r=>path(r)+'Z').join('')+'" fill-opacity=".26" fill-rule="evenodd"/>';
+      for(const line of s.lines)content+='<path d="'+path(line)+'" fill="none"'+strokes(glyph,thickness)+'/>';
+      for(const poly of s.polygons)content+='<path d="'+poly.map(r=>path(r)+'Z').join('')+'"'+areaPaint(glyph,id)+' fill-rule="evenodd"/>';
       content+='</g>';
       const key=l.view?.style?.label;
       const label=l.view?.textFor?.(f.properties)??(key&&Object.hasOwn(f.properties,key)?f.properties[key]:null);

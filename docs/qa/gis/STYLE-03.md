@@ -7,3 +7,5 @@ Result: DEV
 Chạy bằng `node scripts/verify-gis.mjs` trong vùng dev trên i7. Dữ liệu tổng hợp. Cần đối chiếu riêng với máy chủ và hồ sơ nghiệm thu.
 
 T145 kiểm màu quy tắc sau F5 và ghi chú khi kích thước lấy từ thuộc tính. Ký hiệu mẫu thể hiện quy tắc gốc. Không suy ra mọi đối tượng có cùng kích thước hay màu.
+
+T147 đối chiếu danh mục symbology/symbols.ts ở 0c49d376. Thử lưu và khôi phục điểm thoi, lưới chéo, nét gạch chấm, khôi phục nét liền và SVG khi mất WebGL. Chưa so từng pixel của mọi hình với QGIS.

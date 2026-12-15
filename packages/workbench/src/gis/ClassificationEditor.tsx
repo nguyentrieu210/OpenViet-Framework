@@ -1,3 +1,5 @@
+import {SymbolKey} from './SymbolKey';
+import {glyph} from './mapLabels';
 import {useMemo,useState} from 'react';
 import {displaySet,symbolLegend} from './symbolLegend';
 import {classesFor,distribution,generate,numericField,type Classes} from './classification';
@@ -59,6 +61,7 @@ export function ClassificationEditor({row,apply}:{row:LayerState;apply:(patch:St
 export function ClassLegend({row,indent=0}:{row:LayerState;indent?:number}){
   const {entries,variable}=useMemo(()=>symbolLegend(displaySet(row)),[row]);
   if(!entries.length)return null;
+  const custom=glyph(row);
   const partial=row.next||row.meta.featureCount!==row.features.length;
   const note=[partial?'Mẫu đã tải':'',variable?'Ký hiệu thay đổi theo dữ liệu':''].filter(Boolean).join(' · ');
   return <div className="ovg-classes ovg-class-legend" role="list" aria-label={'Chú giải '+row.meta.name}
@@ -68,8 +71,9 @@ export function ClassLegend({row,indent=0}:{row:LayerState;indent?:number}){
       const point=row.meta.geometryType.endsWith('Point'),line=row.meta.geometryType.endsWith('LineString');
       const diameter=Math.min(16,Math.max(6,size*2));
       return <div role="listitem" key={i} data-color={color}>
-        <i data-shape={row.meta.geometryType} style={{color,opacity,borderColor:outline,
-          width:point?diameter:undefined,height:point?diameter:line?Math.min(9,size):undefined}}/>
+        {custom?<svg width="18" height="16" viewBox="0 0 20 18" style={{color,opacity}} aria-hidden>
+          <SymbolKey glyph={custom} kind={row.meta.geometryType}/></svg>:<i data-shape={row.meta.geometryType} style={{color,opacity,borderColor:outline,
+          width:point?diameter:undefined,height:point?diameter:line?Math.min(9,size):undefined}}/>}
         <span title={name}>{name}</span><small>{count}</small>
       </div>;
     })}

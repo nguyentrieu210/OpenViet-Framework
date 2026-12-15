@@ -24,6 +24,7 @@ test('STYLE-06 · inspect each style, explicit apply, XML guard, QML, SLD and te
       if(await dlg.locator('.ovg-subform[open]').count())await toggle.click();
     }else await dlg.getByRole('button',{name,exact:true}).click();
   };
+  const marker=dlg.getByLabel('Mẫu điểm',{exact:true});
   await color.fill('#6a3388');
   await select('Trao đổi kiểu');
   const file=dlg.getByLabel('Chọn tệp kiểu'),accept=button('Dùng kiểu này');
@@ -32,16 +33,26 @@ test('STYLE-06 · inspect each style, explicit apply, XML guard, QML, SLD and te
   await expect(dlg.locator('.ovg-style-io [role=alert]')).toContainText('thực thể');
   await expect(accept).toHaveCount(0);
   for(const [title,ext] of [['QML','qml'],['SLD','sld'],['Mẫu OpenViệt','ovstyle']]){
+    if(ext==='ovstyle'){
+      await select('Ký hiệu');await marker.selectOption('gnss');await select('Trao đổi kiểu');
+    }
     await select(title);
     await expect(dlg.locator('.ovg-style-io aside')).toContainText('ky-hieu.'+ext);
     const [download]=await Promise.all([page.waitForEvent('download'),button('Tải kiểu').click()]);
     const data=await readFile(await download.path());
     assert.ok(data.toString().includes(ext==='qml'?'106,51,136':'#6a3388'));
     if(process.env.OVF_QGIS_STYLE_DIR)await writeFile(join(process.env.OVF_QGIS_STYLE_DIR,'ov.'+ext),data,{flag:'wx'});
-    await select('Ký hiệu');await color.fill('#123456');
+    if(ext==='ovstyle'){
+      const tpl=JSON.parse(data);
+      assert.equal(tpl.glyph,'gnss');
+      await upload('bad.ovstyle',Buffer.from(JSON.stringify({...tpl,glyph:'url(#fake)'})));
+      await expect(dlg.locator('.ovg-style-io [role=alert]')).toContainText('không phù hợp');
+    }
+    await select('Ký hiệu');await color.fill('#123456');await marker.selectOption('circle');
     await select('Trao đổi kiểu');await upload('ov.'+ext,data);
     await accept.click();await select('Ký hiệu');
     await expect(color).toHaveValue('#6a3388');
+    if(ext==='ovstyle')await expect(marker).toHaveValue('gnss');
     await select('Trao đổi kiểu');
   }
   await select('Ký hiệu');

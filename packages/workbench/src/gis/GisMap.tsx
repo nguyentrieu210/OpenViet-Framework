@@ -1,3 +1,6 @@
+import {hatch,marker,spacing} from './symbolGeometry';
+import {Hatch} from './SymbolKey';
+import {useId} from 'react';
 import {displayScale,magnify} from './displayScale';
 import {readResume,type Resume} from './cameraResume';
 import {DesktopContext} from './desktopContext';
@@ -38,7 +41,7 @@ export type GisMapLayer = {
   selectable?: boolean;
   bounds?:WindowBounds;
   preview?:WindowFeature[];
-  style?: {outline?:string;opacity?:number; width?:number; radius?:number; label?:string; labels?:LabelStyle;minZoom?:number;maxZoom?:number};
+  style?: {glyph?:string;outline?:string;opacity?:number; width?:number; radius?:number; label?:string; labels?:LabelStyle;minZoom?:number;maxZoom?:number};
   features: { id: string; properties?: Record<string, unknown>; geometry: GisGeometry | null }[];
 };
 export type MapTool = 'zoomBox' | 'rect' | 'poly' | 'identify' | 'select' | 'pan' | 'distance' | 'area';
@@ -135,29 +138,34 @@ function FeatureShape({ shape, color, active, project, style, selectionColor }: 
 }) {
   const width = (style?.width ?? 2) + (active ? 2 : 0);
   const radius = (style?.radius ?? 5) + (active ? 2 : 0);
+  const id=useId(),glyph=style?.glyph,pointPath=marker(glyph),lineDash=spacing(glyph,width);
   const stroke = active ? selectionColor??'#e6670a' : color;
   return <>
+    {shape.polygons.length>0&&glyph&&hatch(glyph)&&<Hatch id={id} glyph={glyph}/>}
     {shape.polygons.map((rings, i) => {
       const d = rings.map(ring => pathData(ring, project) + 'Z').join('');
       return <g key={i}>
         <path d={d} stroke={style?.outline??"white"} fill="none" strokeOpacity=".78" strokeWidth={width+2}/>
         <path d={d} fillRule="evenodd" stroke={stroke} strokeWidth={width}
-          fill={stroke} fillOpacity={active ? .29 : .16} />
+          fill={stroke} fillOpacity={active?.29:glyph==='none'?0:.16} />
+        {hatch(glyph)&&<path d={d} fillRule="evenodd" fill={'url(#'+id+')'} fillOpacity=".65"/>}
       </g>;
     })}
     {shape.lines.map((line, i) => {
       const d = pathData(line, project);
       return <g key={i} fill="none">
         <path d={d} stroke="transparent" strokeWidth="14" />
-        <path d={d} stroke={style?.outline??"white"} strokeOpacity={.85} strokeWidth={width+2.5} />
-        <path d={d} stroke={stroke} strokeWidth={width} />
+        <path d={d} stroke={style?.outline??"white"} strokeOpacity={.85} strokeDasharray={lineDash} strokeWidth={width+2.5} />
+        <path d={d} stroke={stroke} strokeDasharray={lineDash} strokeWidth={width} />
       </g>;
     })}
     {shape.points.map((point, i) => {
       const [cx, cy] = project(point);
       return <g key={i}>
         <circle cx={cx} cy={cy} r={radius*2} fill={stroke} fillOpacity={active ? .25 : .13} />
-        <circle cx={cx} cy={cy} r={radius} stroke={style?.outline??"white"} strokeWidth={2} fill={stroke} />
+        {pointPath?<path d={pointPath} fill={stroke} fillRule="evenodd" stroke={style?.outline??"white"}
+          strokeWidth={1} vectorEffect="non-scaling-stroke" transform={'translate('+cx+' '+cy+') scale('+radius/10+')'}/>:
+          <circle cx={cx} cy={cy} r={radius} stroke={style?.outline??"white"} strokeWidth={2} fill={stroke} />}
       </g>;
     })}
   </>;

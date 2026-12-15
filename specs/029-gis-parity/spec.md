@@ -267,3 +267,10 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 - STYLE-03.a Ký hiệu phân loại hoặc theo quy tắc có tên, hình, màu, độ mờ và đường viền. Ghi rõ mẫu có giá trị biến đổi theo dữ liệu. Kiểm quy tắc trùng nhau, lỗi biểu thức và giá trị mặc định.
 - OUTPUT-03.a Bố cục tùy chỉnh áp dụng cùng điều kiện lọc trước khi tạo atlas và dựng hình. Kiểm phạm vi zoom riêng từng khung, chú giải theo khung chính và nhãn nằm trong vùng, tránh lỗ. Cảnh báo nếu chú giải vượt khung. Mẫu chuẩn toàn lớp phải nói rõ phạm vi, tránh nhầm với bản đang xem. Không đổi quyền xuất hoặc dữ liệu nguồn.
 - COLLAB-08.c Khi kéo khung lớn trên máy kết xuất bằng phần mềm, giới hạn điểm ảnh vector theo diện tích. Không hạ độ phân giải nền hay chữ. Kiểm tra cả hai chiều bộ đệm và trả nguyên kích thước ngay khi ngừng kéo.
+
+## Ký hiệu địa hình theo loại lớp
+
+- STYLE-03.b Đối chiếu danh mục SPEC 093 ở 0c49d376. Cần 12 mẫu điểm gồm mốc, GNSS, đường chuyền, giếng và cây, 6 kiểu nét và 9 kiểu tô kể cả vùng chỉ viền. Giữ màu theo thuộc tính và khả năng chọn hình. Trở về mặc định không để sót hình cũ sau F5.
+- DOCK-07.b Cây lớp, bảng chú giải, bản đồ và bản in thể hiện cùng kiểu. Khi chuyển sang dự phòng SVG vẫn nhận ra hình, khoảng gạch và họa tiết.
+- STYLE-06.a Chỉ nhận tên mẫu thuộc đúng họ, không lấy URL, biểu thức hay đường vẽ từ dữ liệu người dùng. Giữ mẫu trong tài liệu OpenViệt. Cảnh báo khi xuất định dạng trao đổi chưa hỗ trợ và không tuyên bố QML hoặc SLD bảo toàn ký hiệu.
+- OUTPUT-03.b Áp dụng cùng mẫu hình và kiểu nét cho khung chính và chú giải. Họa tiết không tô lỗ đa giác. Mẫu chuẩn toàn lớp của máy chủ có quy tắc trình bày riêng.

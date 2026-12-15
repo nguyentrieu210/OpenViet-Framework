@@ -1,3 +1,5 @@
+import {SymbolKey} from './SymbolKey';
+import {glyph} from './mapLabels';
 import {ThemeControls} from './ThemeControls';
 import {IconPalette} from '@arco-design/web-react/icon';
 import {renderer} from './styleRules';
@@ -19,12 +21,12 @@ import {CreateDialog} from './ProjectTools';
 import {normalizeSearchText} from '../registries';
 
 export function Swatch({row}:{row:LayerState}){
-  const kind=row.meta.geometryType;
+  const kind=row.meta.geometryType,custom=glyph(row);
   const rules=renderer(row)?.rules;
   const colors=rules?.length?rules.slice(0,3).map(r=>r.color):classesFor(row)?.colors.slice(0,3);
   return <svg className="ovg-layer-key" width="19" height="18" viewBox="0 0 20 18" aria-hidden="true"
     style={{color:row.color,opacity:row.ref?.style?.opacity??1}}>
-    {colors?colors.map((fill,i)=><rect key={i} fill={fill} x={1+i*18/colors.length} y="3" width={18/colors.length} height="12" rx="1"/>):kind.endsWith('Point')?<circle cx="10" cy="9" r={Math.min(7,row.ref?.style?.radius??5)} fill="currentColor"/>:
+    {custom?<SymbolKey kind={kind} glyph={custom}/>:colors?colors.map((fill,i)=><rect key={i} fill={fill} x={1+i*18/colors.length} y="3" width={18/colors.length} height="12" rx="1"/>):kind.endsWith('Point')?<circle cx="10" cy="9" r={Math.min(7,row.ref?.style?.radius??5)} fill="currentColor"/>:
       kind.endsWith('LineString')?<path d="M1 13L7 5L12 10L19 3" fill="none" stroke="currentColor" strokeWidth={Math.min(5,row.ref?.style?.width??2)}/>:
       <path d="M2 14L4 4L13 2L18 8L15 15Z" stroke="currentColor" fill="currentColor" fillOpacity=".3" strokeWidth="1.6"/>}
   </svg>;

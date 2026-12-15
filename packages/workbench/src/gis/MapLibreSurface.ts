@@ -1,3 +1,5 @@
+import {dash,marker,hatch} from './symbolGeometry';
+import {registerSymbol} from './symbolSprite';
 import {Map as MapLibre,setWorkerUrl,setWorkerCount,type GeoJSONSource,type LayerSpecification} from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -25,7 +27,7 @@ function batches(items:Item[]){
     if(!last||last.items[0].ref.layerId!==f.ref.layerId){
       const id=f.ref.layerId,n=seen.get(id)??0;
       seen.set(id,n+1);
-      last={key:JSON.stringify([id,n]),items:[]};
+      last={key:JSON.stringify([id,n,f.style?.glyph]),items:[]};
       groups.push(last);
     }
     last.items.push(f);
@@ -37,15 +39,21 @@ function data(rows:Item[]){
     type:'Feature' as const,id:i,properties:{tint:r.color,outline:r.style?.outline??'#ffffff',width:r.style?.width??2,radius:r.style?.radius??5,opacity:r.style?.opacity??1},geometry:r.geometry!
   }))};
 }
-function paint(source:string):LayerSpecification[]{
+function paint(source:string,item:Item,map:MapLibre):LayerSpecification[]{
+  const kind=item.geometry?.type??'',glyph=item.style?.glyph??'';
+  const point=kind.endsWith('Point')&&marker(glyph);
+  const fill=kind.endsWith('Polygon')&&hatch(glyph);
+  const pattern=kind.endsWith('LineString')?dash(glyph):undefined;
+  const image='ov-glyph-'+(point?'point-':'area-')+glyph;
+  if(point||fill)registerSymbol(map,image,glyph,!!point);
   const opacity:['get',string]=['get','opacity'],radius:['get',string]=['get','radius'],width:['get',string]=['get','width'];
   const outline:['get',string]=['get','outline'];
   const times=(v:typeof opacity,n:number):['*',typeof opacity,number]=>['*',v,n];
   const plus=(v:typeof width,n:number):['+',typeof width,number]=>['+',v,n];
   const color:['get',string]=['get','tint'];
-  return [
+  const layers:LayerSpecification[]=[
     {id:source+'-area',type:'fill',source,filter:['==','$type','Polygon'],
-      paint:{'fill-color':color,'fill-opacity':times(opacity,.16),'fill-antialias':true}},
+      paint:{'fill-color':color,'fill-opacity':times(opacity,glyph==='none'?0:.16),'fill-antialias':true}},
     {id:source+'-outline',type:'line',source,filter:['==','$type','Polygon'],
       layout:{'line-join':'round'},paint:{'line-color':outline,'line-width':plus(width,2),'line-opacity':times(opacity,.78)}},
     {id:source+'-border',type:'line',source,filter:['==','$type','Polygon'],
@@ -54,7 +62,7 @@ function paint(source:string):LayerSpecification[]{
       id:source+(casing?'-edge':'-line'),type:'line' as const,source,
       filter:['==','$type','LineString'] as ['==','$type','LineString'],
       layout:{'line-join':'round' as const,'line-cap':'round' as const},
-      paint:{'line-color':casing?outline:color,'line-width':plus(width,casing?2.5:0),'line-opacity':times(opacity,casing?.85:1)}
+      paint:{...(pattern?{'line-dasharray':pattern}:{}),'line-color':casing?outline:color,'line-width':plus(width,casing?2.5:0),'line-opacity':times(opacity,casing?.85:1)}
     })),
     {id:source+'-halo',type:'circle',source,filter:['==','$type','Point'],
       paint:{'circle-color':color,'circle-radius':times(radius,2),'circle-opacity':times(opacity,.13)}},
@@ -62,6 +70,12 @@ function paint(source:string):LayerSpecification[]{
       paint:{'circle-color':color,'circle-radius':radius,'circle-opacity':opacity,
         'circle-stroke-width':1,'circle-stroke-color':outline,'circle-stroke-opacity':opacity}}
   ];
+  if(fill)layers.splice(1,0,{id:source+'-hatch',type:'fill',source,filter:['==','$type','Polygon'],
+    paint:{'fill-pattern':image,'fill-opacity':times(opacity,.65)}});
+  if(point)layers.splice(-1,1,{id:source+'-symbol',type:'symbol',source,filter:['==','$type','Point'],
+    layout:{'icon-image':image,'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-size':times(radius,1/16)},
+    paint:{'icon-color':color,'icon-halo-color':outline,'icon-halo-width':1,'icon-opacity':opacity}});
+  return layers;
 }
 
 export function mountSurface(host:HTMLDivElement,fail:()=>void,ready:()=>void){
@@ -110,7 +124,7 @@ export function mountSurface(host:HTMLDivElement,fail:()=>void,ready:()=>void){
         if(!source)throw Error('Missing map source');
         void source.setData(geo()).catch(report);
       }
-      const specs=paint(id);
+      const specs=paint(id,items[0],map);
       if(!current){
         specs.forEach(layer=>map.addLayer(layer));
         changed=true;

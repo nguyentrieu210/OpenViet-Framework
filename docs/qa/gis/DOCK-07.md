@@ -7,3 +7,5 @@ Chạy Chromium với hai lớp giả lập. Nhấp đúp vùng để sửa nhó
 Còn thiếu kiểm chứng trực tiếp QGIS, quy tắc ký hiệu nhiều hạng và tỷ lệ in.
 
 Đợt T145 dùng cùng điều kiện hiển thị ở cây và chú giải in. Kiểm thêm nhãn vùng có lỗ và số lượng sau khi lọc. Cần so dấu, nét đứt và họa tiết native.
+
+T147 dùng chung hình mẫu cho dòng lớp, tab Chú giải và từng hạng màu. Màu tự động theo thuộc tính vẫn chỉ minh họa mẫu gốc.
