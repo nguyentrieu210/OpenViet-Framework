@@ -460,9 +460,15 @@ export class GisClient {
     const result=object(await this.request(projectPath(scope)+'/processing/jobs?limit=50',signal));
     return items(result.items).map(row=>checkedJob(scope,row));
   }
+  async processReceipt(scope:GisScope,plan:ProcessPlan,signal:AbortSignal){
+    const result=object(await this.request(projectPath(scope)+'/processing/jobs?limit=50',signal));
+    const found=items(result.items).filter(r=>r.operation_id===plan.operation);
+    check(found.length<=1);
+    return found.length?checkedJob(scope,found[0],plan):undefined;
+  }
   async process(scope:GisScope,plan:ProcessPlan,signal?:AbortSignal):Promise<Job>{
     const {algorithm,input,overlay,name,parameters,operation}=plan;
-    check(algorithm.pair===!!overlay&&overlay?.id!==input.id&&name.trim().length>0&&name.trim().length<=120);
+    check(algorithm.pair===!!overlay&&overlay?.id!==input.id&&(!overlay||overlay.nativeCrs===input.nativeCrs)&&name.trim().length>0&&name.trim().length<=120);
     const payload={algorithm_id:algorithm.id,input_layer_id:uuid(input.id),expected_input:sourcePin(scope,input),
       overlay_layer_id:overlay?uuid(overlay.id):undefined,expected_overlay:overlay?sourcePin(scope,overlay):undefined,
       parameters,output_name:name.trim(),operation_id:uuid(operation),execute_now:true};

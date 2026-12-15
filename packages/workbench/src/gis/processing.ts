@@ -26,6 +26,10 @@ export function caption(p:Parameter,layer:GisLayer){
 }
 export function compatible(id:string,layer:GisLayer,input?:GisLayer){
   if(!layer.processable||!layer.readable||layer.featureCount===null)return false;
+  const crs=layer.nativeCrs;
+  const extended=crs===3405||crs===3406||crs>=5896&&crs<=5898||crs>=9205&&crs<=9218;
+  if(layer.featureCount>50000||!Number.isSafeInteger(layer.featureCount)||layer.featureCount<0||
+     (extended?id!=='reproject':![4326,3857,4756,5899].includes(crs)))return false;
   const kind=layer.geometryType;
   if(input){
     if(input.id===layer.id||input.nativeCrs!==layer.nativeCrs)return false;

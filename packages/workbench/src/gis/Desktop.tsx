@@ -125,7 +125,6 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   const full=focus==='canvas';
   const layoutAction:Action={id:'workspace.layout',title:'Bố cục làm việc',glyph:'panel',off:!dock||!library||!!m.failure,
     run:()=>{restore();show('layouts')}};
-  const last=useRef({key:'',id:''});
   const locked=m.busy||m.doc.working||!!m.doc.pending;
   const idle=!projectId||!!m.failure;
   const blocked=locked||idle||m.loading;
@@ -285,7 +284,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
       onCreated={id=>id===projectId?m.refresh():select(id)} close={close} onExpired={m.expire}/>,document.body)}
     {m.shapeWork&&!m.drawing&&<GeometryReview work={m.shapeWork}/>}
     {mode==='sources'&&createPortal(<SourceManager close={close}/>,document.body)}
-    {mode==='tools'&&createPortal(<Toolbox scope={m.scope} expire={m.expire} last={last} close={close}/>,document.body)}
+    {mode==='tools'&&createPortal(<Toolbox scope={m.scope} expire={m.expire} close={close}/>,document.body)}
     {mode==='layouts'&&dock&&library&&<LayoutLibrary storageKey={library} dock={dock}
       tools={projectId?onlineLayout.panels!:homeLayout.panels!} locked={locked||m.doc.dirty||m.loading}
       chrome={chrome} applyChrome={value=>change({bands:undefined,palettes:undefined,...value})} close={close}/>}

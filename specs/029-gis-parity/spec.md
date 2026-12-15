@@ -129,11 +129,11 @@ QGIS 3.44, chương 7, 8, 12. Hai người sửa hai đa giác chung cạnh và 
 
 QGIS 3.44, chương 13, 14, 16, 22, 23, 24. Điểm đồng vị, đoạn tự cắt, vùng rỗng, DEM dốc đều và lưới NoData. Mỗi thuật toán có ca thành công, sai đầu vào và hủy. So kết quả số với chuẩn đã ghim.
 
-- **FR-045** PROC-01 — Tìm thuật toán và nhà cung cấp theo quyền, lưu yêu thích, xem gần đây và trợ giúp. Không hiện lệnh không chạy được.
+- **FR-045** PROC-01 — Tìm thuật toán và nhà cung cấp theo quyền, lưu yêu thích, xem gần đây và trợ giúp. Không hiện lệnh không chạy được. Dùng danh mục đã xác thực, tên nhà cung cấp và bí danh của bản cũ. Ẩn công cụ không có đầu vào phù hợp. Chỉ nhớ mã công cụ theo tài khoản và dự án.
 - **FR-046** PROC-02 — Kiểm kiểu nguồn, CRS, phạm vi, tên đầu ra, xem trước và chạy lại. Sai tham số phải chặn trước khi ghi.
 - **FR-047** PROC-03 — Thử mọi bí danh được gắn trên bộ điểm, đường, vùng, lỗ và hình rỗng. So số hàng, ID, kiểu, diện tích và sai số với oracle độc lập.
-- **FR-048** PROC-04 — Giao tác vụ có ID. Xem tiến độ, hủy giữa chừng, F5 rồi thử lại sau mất phản hồi. Chỉ tạo một đầu ra.
-- **FR-049** PROC-05 — Chạy lô ba nguồn, một lỗi. Xem trạng thái riêng, chạy lại đúng mục lỗi không nhân bản đầu ra đã có.
+- **FR-048** PROC-04 — Giao tác vụ có ID. Xem tiến độ, hủy giữa chừng, F5 rồi thử lại sau mất phản hồi. Chỉ tạo một đầu ra. Lưu mã thao tác trước khi gửi, đối chiếu lịch sử khi mất phản hồi và sau F5. Không lưu dữ liệu hình học hoặc thuộc tính trong nhật ký trình duyệt.
+- **FR-049** PROC-05 — Chạy lô ba nguồn, một lỗi. Xem trạng thái riêng, chạy lại đúng mục lỗi không nhân bản đầu ra đã có. Tối đa 20 tác vụ, mỗi mục có tên riêng và ghim phiên bản nguồn. Cho dừng giữa hai lệnh, không tự gửi khi mở lại.
 - **FR-050** PROC-06 — Dựng sơ đồ có nhánh và tham số, từ chối vòng lặp, lưu phiên bản và chạy sau khi mở lại.
 - **FR-051** PROC-07 — Nạp raster nhiều băng, đọc metadata, chọn RGB, palette, min/max và NoData. So màu tại điểm kiểm soát.
 - **FR-052** PROC-08 — Kiểm từng phép tính raster và địa hình bằng lưới có NoData, lỗ, biên và khác độ phân giải. Đầu ra lưu nguồn, CRS và kích thước ô.
