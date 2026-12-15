@@ -6,6 +6,7 @@ import CloudProjects from './CloudProjects';
 import Quality from './Quality';
 import Inspector from './Inspector';
 import Processing from './Processing';
+import type {Patch} from './fieldMath';
 import type {Operation} from './vectorOps';
 import {saveProject,readProject,type Camera} from './localProject';
 import { GisToolbar } from './GisToolbar';
@@ -13,7 +14,7 @@ import { AttributeTable } from './AttributeTable';
 import { applyGeometry, collection, revise, type DrawMode, type EditHistory, type MapTool } from './localEdits';
 import { IconClose, IconLocation, IconSearch } from '@arco-design/web-react/icon';
 import { downloadBlob, normalizeSearchText } from '@openviet-framework/workbench';
-import { GisMap, editableDraft, gisPalette, readGeoJson, type GisSelection, type LocalFeature } from '@openviet-framework/workbench/gis/map';
+import { combineSelection,targetKey,type SelectionChange,GisMap, editableDraft, gisPalette, readGeoJson, type GisSelection, type LocalFeature } from '@openviet-framework/workbench/gis/map';
 import './hostedGis.css';
 
 import {GoogleTiles,type Source} from './GoogleTiles';
@@ -50,7 +51,11 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
   const [notice, setNotice] = useState('');
   const [layers, setLayers] = useState<LocalLayer[]>([]);
   const [focus, setFocus] = useState('');
-  const [selected, setSelected] = useState<GisSelection | null>(null);
+  const [selection,mark]=useState<GisSelection[]>([]);
+  const selected=selection[0]??null;
+  const marked=useMemo(()=>new Set(selection.map(targetKey)),[selection]);
+  const [fitSet,setFitSet]=useState(0);
+  function setSelected(next:GisSelection|null){mark(next?[next]:[])}
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(pageSize);
   const [zoom, setZoom] = useState(0);
@@ -69,14 +74,26 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
       normalizeSearchText(label(f) + ' ' + display(f.properties)).includes(term));
   }, [layer, query]);
 
-  function choose(next: GisSelection | null, locate = false) {
+  function pick(hits:GisSelection[],how:SelectionChange){
+    if(mode||pending||!active)return;
+    const next=combineSelection(selection,hits,how);
+    const first=next[0];
+    if(first){
+      if(first.layerId!==layer?.id){setFocus(first.layerId);setQuery('');setLimit(pageSize)}
+      space.open('feature');
+    }
+    mark(next);
+  }
+
+  function choose(next: GisSelection | null, locate = false, retain=false) {
     if (mode) return;
     if (next && next.layerId !== layer?.id) {
       setFocus(next.layerId);
       setQuery('');
       setLimit(pageSize);
     }
-    setSelected(next);
+    if(next&&retain&&marked.has(targetKey(next)))mark([next,...selection.filter(r=>targetKey(r)!==targetKey(next))]);
+    else setSelected(next);
     if(next)space.open('feature');
     if (locate) setZoom(n => n + 1);
   }
@@ -212,7 +229,28 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
   }
 
 
-  const editable = !!(layer?.visible && chosen && editableDraft(chosen.geometry));
+  const singleLayer=!!layer&&selection.length>0&&selection.every(r=>r.layerId===layer.id);
+  function selectedRows(){
+    return layer.features.filter(f=>marked.has(targetKey({layerId:layer.id,featureId:f.id})));
+  }
+  function removeSelected(){
+    if(!active||mode||pending||!layer?.visible||!singleLayer)return;
+    if(!window.confirm('Xóa '+selection.length+' đối tượng khỏi lớp '+layer.name+'? Có thể hoàn tác bằng Ctrl+Z.'))return;
+    try{
+      const features=layer.features.filter(f=>!marked.has(targetKey({layerId:layer.id,featureId:f.id})));
+      const {parts,vertices}=features.length?readGeoJson(collection(features)):{parts:0,vertices:0};
+      const next=revise(layers,layer,chosen?.id,{features,parts,vertices,changed:true});
+      setLayers(next.layers);mark([]);setNotice('');setTool('select');
+    }catch(e){setNotice(e instanceof Error?e.message:'Không xóa được đối tượng.')}
+  }
+  function exportSelected(){
+    if(!singleLayer||!layer?.visible||mode||pending)return;
+    try{
+      downloadBlob(new Blob([JSON.stringify(collection(selectedRows()))],{type:'application/geo+json'}),
+        layer.name.replace(/\.[^.]+$/,'')+'.selection.geojson');
+    }catch{setNotice('Không thể xuất tập chọn.')}
+  }
+  const editable = selection.length===1 && !!(layer?.visible && chosen && editableDraft(chosen.geometry));
   function create() {
     if (pending || mode || layers.length >= 20) {
       setNotice('Đóng bớt lớp trước khi tạo lớp mới.');
@@ -265,11 +303,24 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
     try {
       const next=revise(layers,layer,chosen?.id,{features,featureId,parts:layer.parts,vertices:layer.vertices,changed:true});
       setLayers(next.layers);
-      setSelected({layerId:layer.id,featureId});
+      if(!marked.has(targetKey({layerId:layer.id,featureId})))setSelected({layerId:layer.id,featureId});
       setNotice('');
       return true;
     } catch(error) {
       setNotice(error instanceof Error ? error.message : 'Không thể cập nhật thuộc tính.');
+      return false;
+    }
+  }
+
+  function bulk(field:string,patch:Patch){
+    if(!active||!layer?.visible||mode||pending||!patch.size)return false;
+    const features=layer.features.map(f=>patch.has(f.id)?
+      {...f,properties:{...f.properties,[field]:patch.get(f.id)}}:f);
+    try{
+      const next=revise(layers,layer,chosen?.id,{features,featureId:chosen?.id,parts:layer.parts,vertices:layer.vertices,changed:true});
+      setLayers(next.layers);setNotice('');return true;
+    }catch(e){
+      setNotice(e instanceof Error?e.message:'Không thể cập nhật lớp.');
       return false;
     }
   }
@@ -302,6 +353,7 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
         space.toggle('table');
         return;
       }
+      if(tool==='poly'&&e.target instanceof SVGSVGElement)return;
       if (mode || pending || tool === 'distance' || tool === 'area' || !(e.metaKey || e.ctrlKey)) return;
       const key = e.key.toLowerCase();
       if (key !== 'z' && key !== 'y') return;
@@ -341,7 +393,13 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
             if (removed && !saved && !window.confirm('Đóng ' + removed.name + '? Mọi chỉnh sửa chưa tải xuống sẽ mất.')) return;
             setLayers(next);
             if ((id!==undefined && id!==layer?.id) || !next.length) activate(id ?? '');
-            else if (layer && !next.find(l=>l.id===layer.id)?.visible) setSelected(null);
+            else {
+              const remaining=selection.filter(r=>next.some(l=>l.id===r.layerId&&l.visible));
+              if(remaining.length!==selection.length){
+                mark(remaining);
+                if(remaining.length)setFocus(remaining[0].layerId);
+              }
+            }
           }}>
         {layer?.visible && <>
           <div className="gis-section"><strong>Đối tượng</strong><span>{matches.length}</span></div>
@@ -349,7 +407,10 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
             value={query} onChange={e => {setQuery(e.target.value); setLimit(pageSize);}} /></div>
           <div className="gis-list">
             {matches.slice(0, limit).map(f => <button key={f.id} type="button" data-testid="gis-local-feature"
-              aria-pressed={chosen === f} onClick={() => choose({layerId: layer.id, featureId: f.id}, !!f.geometry)}>
+              aria-pressed={marked.has(targetKey({layerId:layer.id,featureId:f.id}))}
+              onClick={e=>e.shiftKey||e.ctrlKey||e.metaKey||e.altKey?
+                pick([{layerId:layer.id,featureId:f.id}],e.altKey?'remove':e.shiftKey?'add':'toggle'):
+                choose({layerId: layer.id, featureId: f.id}, !!f.geometry)}>
               <IconLocation /><span>{label(f)}</span>
             </button>)}
             {!matches.length && <p>Không có đối tượng phù hợp.</p>}
@@ -366,14 +427,30 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
             (view,size)=><GoogleTiles view={view} size={size} source={terrain} failed={()=>{
               setTerrain('local');setNotice('Chưa tải được ảnh Google. Đã chuyển về nền tổng quan. Chọn lại nền Google để thử lại.');
             }}/>} imagery={google && !globe} layers={layers} topLayerFirst grid={{visible:grid,change:setGrid}} selected={selected}
-          onSelect={choose} disabled={!active||globe} editMode={mode} onApply={change}
+          marked={marked} onPick={pick} fitSetKey={fitSet} onSelect={choose} disabled={!active||globe} editMode={mode} onApply={change}
           onCancel={() => {setMode(null); setNotice('');}}
           tool={tool} onToolChange={setTool} activeLayerId={layer?.id} fitLayerKey={fitLayer}
           fitKey={fit + ':' + layers.filter(l => l.visible).map(l => l.id).sort().join(',')} fitSelectionKey={zoom} />
       </div>,
-      table:<AttributeTable update={update} layers={layers} layer={layer} selected={selected} choose={choose}
+      table:<AttributeTable bulk={bulk} marked={marked} pick={pick} update={update} layers={layers} layer={layer} selected={selected} choose={choose}
         activate={activate} close={()=>space.close('table')} disabled={!active || !!mode || pending}/>,
-      feature:<Inspector tab="feature" layer={layer} feature={chosen} editable={editable} disabled={!!mode||pending}
+      feature:<Inspector tab="feature" selection={selection.length>0&&<div className="gsi-selected" role="group" aria-label="Tập chọn">
+        <div><strong>Đã chọn {selection.length}</strong>
+          <button type="button" disabled={!!mode||pending} onClick={()=>mark([])}>Bỏ chọn</button></div>
+        {selection.length>1&&<select aria-label="Xem đối tượng trong tập chọn" disabled={!!mode||pending}
+          value={targetKey(selection[0])} onChange={e=>choose(selection.find(r=>targetKey(r)===e.target.value)??null,false,true)}>
+          {layers.flatMap(l=>l.features.flatMap(f=>{
+            const key=targetKey({layerId:l.id,featureId:f.id});
+            return marked.has(key)?[<option key={key} value={key}>{l.name} · {label(f).slice(0,96)} · #{f.id}</option>]:[];
+          }))}
+        </select>}
+        <div className="gsi-actions">
+          {selection.length>1&&<button type="button" disabled={!!mode||globe} onClick={()=>setFitSet(n=>n+1)}>Vừa tập chọn</button>}
+          {singleLayer?<><button type="button" disabled={!!mode||pending} onClick={exportSelected}>Xuất tập chọn</button>
+            <button type="button" className="gsi-remove" disabled={!!mode||pending} onClick={removeSelected}>Xóa đã chọn</button></>:
+            <button type="button" disabled={!!mode||pending} onClick={()=>pick(selection.filter(r=>r.layerId===layer.id),'replace')}>Giữ riêng lớp này</button>}
+        </div>
+      </div>} layer={layer} feature={chosen} editable={editable} disabled={!!mode||pending}
         locate={()=>setZoom(n=>n+1)} edit={()=>{setGlobe(false);space.open('map');start('edit')}} table={()=>space.open('table')}/>,
       info:<Inspector tab="layer" projectStatus={saved?'Đã lưu · '+synced?.name:'Chưa lưu lên Cloud'} layer={layer} editable={false} disabled={!!mode||pending}
         locate={()=>{setGlobe(false);space.open('map');setFitLayer(n=>n+1)}} edit={()=>{}} table={()=>space.open('table')}/>,

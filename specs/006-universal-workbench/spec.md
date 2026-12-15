@@ -90,6 +90,9 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 
 ## Local spatial files
 
+- A file selection uses the pair of layer and feature identifiers. Region selection intersects the current visible layer in rendered coordinates. Point identification covers visible layers. Hidden and removed rows leave the selection. Require one layer and explicit confirmation for deletion.
+- The table, inspector and map share the same selection. Attribute calculations preview their scope, reject invalid batches before applying changes and commit one undo step. Selection and calculations on files never write to project services.
+
 - A host with the bundled spatial tools can offer GIS, CAD, 3D and Flycam to authenticated workbench members. A tenant service entry takes precedence, including when it is stopped or awaiting setup. Only enable the local tools after receiving a valid service inventory.
 - Files belong to the current browser session and principal. Switching workspaces preserves work in memory. Closing the session discards it. Opening local files never authorizes an upload or access to server projects.
 - A user can explicitly open Flycam capture positions as GeoJSON in the local GIS view. The handoff carries coordinates and photo metadata in memory. Publishing an orthophoto remains a separate permissioned Cloud and GIS Server operation.

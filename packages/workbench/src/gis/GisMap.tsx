@@ -8,6 +8,7 @@ import {
 } from './mapGeometry';
 import { areaText, distanceText, measurePath } from './mapMeasure';
 import {buildSnapIndex} from './mapSnap';
+import {identify,overlaps,rectangle,simpleRegion,targetKey,type Change} from './mapSelection';
 import {MapReadout} from './MapReadout';
 import './gisMap.css';
 
@@ -22,10 +23,13 @@ export type GisMapLayer = {
   style?: {opacity?:number; width?:number; radius?:number; label?:string};
   features: { id: string; properties?: Record<string, unknown>; geometry: GisGeometry | null }[];
 };
-type MapTool = 'select' | 'pan' | 'distance' | 'area';
+export type MapTool = 'rect' | 'poly' | 'identify' | 'select' | 'pan' | 'distance' | 'area';
 export interface GisMapProps {
   layers: GisMapLayer[];
   selected?: GisSelection | null;
+  marked?:ReadonlySet<string>;
+  onPick?:(hits:GisSelection[],mode:Change)=>void;
+  fitSetKey?:number;
   onSelect: (target: GisSelection | null) => void;
   editMode?: GisEditMode;
   onCancel?: () => void;
@@ -48,7 +52,7 @@ export interface GisMapProps {
 type Drag = {
   id: number;
   start: XY;
-  gesture: 'turn' | 'box' | 'normal' | 'pan';
+  gesture: 'pick' | 'turn' | 'box' | 'normal' | 'pan';
   bearing: number;
   view: MapView;
   target: GisSelection | null;
@@ -165,7 +169,7 @@ function CoordinateInput({ initial, drawing, replacing, onAccept, onClose }: {
 }
 
 export function GisMap({
-  layers, selected, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
+  layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
   tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
 }: GisMapProps) {
   const canvas = useRef<SVGSVGElement>(null);
@@ -223,6 +227,33 @@ export function GisMap({
   const editing = editMode === 'edit';
   const source = useMemo(() => editing && chosen ? editableDraft(chosen.geometry) : null,
     [editing, chosen]);
+  const picking=!editMode&&!!onPick&&(tool==='rect'||tool==='poly'||tool==='identify');
+  const [sketch,draw]=useState<XY[]>([]);
+  const [hint,report]=useState('');
+  const [method,setMethod]=useState<Change>('replace');
+  const screen=(point:XY)=>turn(toScreen(point,view,size),-bearing,center);
+  const region=sketch.map(screen);
+  function pick(area:XY[],event:{ctrlKey:boolean;metaKey:boolean;shiftKey:boolean;altKey:boolean}){
+    if(disabled||!picking||!onPick)return;
+    if(area.length!==1&&!simpleRegion(area)){report('Vùng không hợp lệ hoặc tự cắt');return}
+    const how=event.altKey?'remove':event.shiftKey||event.ctrlKey||event.metaKey?'add':method;
+    const hits=features.slice().reverse().filter(f=>{
+      if(tool==='identify')return identify(f.shape,area[0],screen,f.style?.radius,f.style?.width);
+      return f.ref.layerId===activeLayerId && (area.length===1
+        ? identify(f.shape,area[0],screen,f.style?.radius,f.style?.width) : overlaps(f.shape,area,screen));
+    }).map(f=>f.ref);
+    onPick(hits,how);draw([]);
+    report(hits.length?'Khớp '+hits.length+' đối tượng':'Không có đối tượng');
+  }
+  useLayoutEffect(()=>{
+    draw([]);report('');setBox(null);setMethod('replace');
+    if(picking){drag.current=null;setMoving(false)}
+  },[tool,activeLayerId,disabled,fitKey,picking]);
+  useLayoutEffect(()=>{
+    if(!fitSetKey||!marked)return;
+    const shapes=features.filter(f=>marked.has(targetKey(f.ref))).map(f=>f.shape);
+    if(shapes.length)setManualView(fitShapes(shapes,size,bearing));
+  },[fitSetKey]);
   const measuring = !editMode && (tool === 'distance' || tool === 'area');
   const panOnly = !editMode && tool === 'pan';
   const kind = measuring ? (tool === 'area' ? 'Polygon' : 'LineString')
@@ -341,7 +372,8 @@ export function GisMap({
   }
   function onDown(event: PointerEvent<SVGSVGElement>) {
     if (disabled || !event.isPrimary || event.button>2 || drag.current) return;
-    const gesture = event.button===2 || event.ctrlKey ? 'turn' : event.button===1 ? 'pan' : event.shiftKey ? 'box' : 'normal';
+    const gesture = event.button===2 || (!picking&&event.ctrlKey) ? 'turn' : event.button===1 ? 'pan' :
+      picking ? (tool==='rect'?'pick':'normal') : event.shiftKey ? 'box' : 'normal';
     event.preventDefault();
     setLocating(false);
     const svg = event.currentTarget;
@@ -368,7 +400,7 @@ export function GisMap({
       rotate(current.bearing+dx*.45);
       return;
     }
-    if(current.gesture==='box'){
+    if(current.gesture==='box'||current.gesture==='pick'){
       setMoving(true);
       setBox({start:current.start,end:p});
       return;
@@ -387,6 +419,10 @@ export function GisMap({
     drag.current = null;
     setMoving(false);
     setBox(null);
+    if(current.gesture==='pick'&&event.type==='pointerup'&&!disabled){
+      const end=positionOf(event.currentTarget,event);
+      pick(current.moved?rectangle(current.start,end):[current.start],event);
+    }
     if(current.gesture==='box' && event.type==='pointerup' && !disabled){
       setManualView(zoomWindow(current.start,positionOf(event.currentTarget,event),current.view,size,current.bearing));
     }
@@ -405,12 +441,22 @@ export function GisMap({
       }
     } else if (!current.moved) {
       if (drawing) addVertex(inputPoint(current.start, view));
+      else if(picking&&tool==='poly'){
+        const p=fromScreen(turn(current.start,bearing,center),view,size);
+        if(region.length>=3&&Math.hypot(region[0][0]-current.start[0],region[0][1]-current.start[1])<6)pick(region,event);
+        else if(sketch.length>=128)report('Tối đa 128 đỉnh');
+        else if(isPosition(p)){draw([...sketch,p]);report('')}
+        else report('Ngoài phạm vi bản đồ');
+      }else if(picking)pick([current.start],event);
       else if (!panOnly) onSelect(current.target);
     }
   }
   function onKey(event: KeyboardEvent<SVGSVGElement>) {
     const step = event.shiftKey ? 128 : 32;
     const arrows: Record<string, XY> = { ArrowUp: [0, step], ArrowDown: [0, -step], ArrowLeft: [step, 0], ArrowRight: [-step, 0] };
+    if(picking&&event.key==='Escape'&&drag.current){
+      drag.current=null;setMoving(false);setBox(null);event.preventDefault();event.stopPropagation();return;
+    }
     if(disabled || drag.current) return;
     if (event.key==='[' || event.key===']') rotate(bearing+(event.key===']'?15:-15));
     else if (event.key.toLowerCase()==='n') rotate(0);
@@ -424,8 +470,12 @@ export function GisMap({
     else if (event.key === 'Home') setManualView(null);
     else if (event.key === 'Escape' && !disabled) {
       if (editMode) onCancel?.();
-      else if (measuring || panOnly) stopTool();
+      else if (picking||measuring || panOnly) stopTool();
       else onSelect(null);
+    }
+    else if(picking&&tool==='poly'&&event.key==='Enter')pick(region,event);
+    else if(picking&&tool==='poly'&&(event.key==='Backspace'||((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'))){
+      draw(sketch.slice(0,-1));report('');
     }
     else if (event.key === 'Enter' && drawing) {
       const position = inputPoint(center,view);
@@ -449,16 +499,23 @@ export function GisMap({
 
   const base = useMemo(() => {
     const project = (point: XY) => toScreen(point, view, size);
-    return features.map(f => {
-      const active = equal(selected, f.ref);
-      if (editing && active && kind) return null;
+    const overlay:React.ReactNode[]=[];
+    const shapes=features.map(f => {
+      const active = equal(selected, f.ref)||!!marked?.has(targetKey(f.ref));
+      if(active&&marked?.size&&!editing){
+        overlay.push(<g pointerEvents="none" aria-hidden key={targetKey(f.ref)}>
+          <FeatureShape style={f.style} shape={f.shape} project={project} active color={f.color}/>
+        </g>);
+      }
+      if (editing && equal(selected,f.ref) && kind) return null;
       return <g key={JSON.stringify(f.ref)} data-feature-id={f.ref.featureId} data-layer-id={f.ref.layerId}
-        className="ovg-map-feature" opacity={active?1:f.style?.opacity}>
+        data-marked={active||undefined} className="ovg-map-feature" opacity={active?1:f.style?.opacity}>
         <title>{f.label} · {f.ref.featureId}</title>
-        <FeatureShape style={f.style} shape={f.shape} project={project} active={active} color={f.color} />
+        <FeatureShape style={f.style} shape={f.shape} project={project} active={active&&!marked?.size} color={f.color} />
       </g>;
     });
-  }, [view, size, features, selected, editing, kind]);
+    return <>{shapes}<g className="ovg-selection" pointerEvents="none">{overlay}</g></>;
+  }, [view, size, features, selected, marked, editing, kind]);
   // Keep labels upright in screen space and suppress overlaps, with the top layer first.
   const labels=useMemo(()=>{
     const occupied=new Set<string>();
@@ -507,6 +564,10 @@ export function GisMap({
       {hitSnap && <circle className="ovg-snap" data-kind={hitSnap.kind} cx={toScreen(pointer,view,size)[0]} cy={toScreen(pointer,view,size)[1]} r="7"/>}
       </g>
       <g className="ovg-labels">{labels}</g>
+      {picking&&tool==='poly'&&region.length>0&&<g pointerEvents="none">
+        <polygon className="ovg-zoom-rect" points={[...region,...(cursor?[cursor]:[])].map(p=>p.join(',')).join(' ')}/>
+        {region.map(([x,y],i)=><circle key={i} cx={x} cy={y} r={i?3:5} fill="var(--wb-active)" stroke="white"/>)}
+      </g>}
       {box && <rect className="ovg-zoom-rect" x={Math.min(box.start[0],box.end[0])} y={Math.min(box.start[1],box.end[1])}
         width={Math.abs(box.end[0]-box.start[0])} height={Math.abs(box.end[1]-box.start[1])}/>}
     </svg>
@@ -539,6 +600,17 @@ export function GisMap({
     <button type="button" className="ovg-map-north" aria-label="Đặt hướng Bắc" title="Đặt hướng Bắc (N) · Giữ chuột phải và kéo ngang để xoay"
       onClick={()=>rotate(0)}><span style={{transform:'rotate('+(-bearing)+'deg)'}}>N<svg viewBox="0 0 18 24"><path d="M9 1 17 22 9 17 1 22Z" fill="currentColor"/><path d="M9 5V16L3 20Z" fill="white"/></svg></span></button>
     {!features.length && !drawing && !backdrop && <div className="ovg-map-empty">Chưa có hình học hiển thị</div>}
+    {picking&&<div className="ovg-map-editor ovg-pick" role="group" aria-label="Vùng chọn">
+      <select aria-label="Cách chọn" value={method} onChange={e=>setMethod(e.target.value as Change)}>
+        <option value="replace">Chọn mới</option><option value="add">Thêm vào</option><option value="remove">Loại ra</option>
+      </select>
+      <span aria-live="polite">{hint||(tool==='rect'?'Kéo khung trên lớp hiện tại':tool==='identify'?'Bấm để xem mọi lớp':region.length?region.length+' đỉnh · Enter để chọn':'Bấm các đỉnh trên lớp hiện tại')}</span>
+      {tool==='poly'&&<>
+        <button type="button" disabled={!region.length} onClick={()=>{draw(sketch.slice(0,-1));report('')}}>Bỏ đỉnh</button>
+        <button className="ovg-map-primary" type="button" disabled={region.length<3} onClick={e=>pick(region,e)}>Chọn</button>
+      </>}
+      <button type="button" onClick={stopTool} title="Esc">Xong</button>
+    </div>}
     {measurement && <div className="ovg-map-editor ovg-map-measure" role="group" aria-label="Đo trên bản đồ">
       <span aria-live="polite" data-testid="gis-measurement" title="Ước tính trên mặt cầu, bỏ qua độ cao">
         <strong>{tool === 'area' ? 'Diện tích' : 'Khoảng cách'}</strong>

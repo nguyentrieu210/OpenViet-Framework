@@ -10,6 +10,17 @@ ERP và GIS vẫn có bản dựng web và phiên API riêng. Máy chủ OpenVie
 
 Khi tổ chức đã bật dịch vụ GIS và Framework có công cụ tệp, thanh trên hiển thị **Dự án** và **Tệp**. Chuyển qua lại giữ nguyên hai vùng làm việc trong phiên. Tệp điểm chụp từ Flycam mở trong **Tệp**. Muốn giữ một bản sao cá nhân, nhấn Ctrl+S rồi lưu tệp .ovgis lên Cloud. Không có thao tác tự nhập dữ liệu vào dự án của tổ chức.
 
+## Chọn và xử lý dữ liệu tệp
+
+- **Chọn hình chữ nhật** quét lớp hiện tại. Với **Chọn đa giác**, bấm các đỉnh rồi nhấn Enter hoặc bấm lại đỉnh đầu. Backspace bỏ đỉnh cuối. Esc thoát. Shift thêm vào tập chọn, Alt loại ra. Có thể đổi cách chọn bằng thanh nhỏ ngay trên bản đồ.
+- **Nhận diện tất cả lớp** tìm đối tượng ở cùng vị trí trong các lớp đang hiện. Dùng danh sách trong **Chi tiết** để chuyển đối tượng. Bấm **Giữ riêng lớp này** trước khi xuất GeoJSON hoặc xóa nếu có nhiều lớp trong tập chọn. Thao tác xóa cần xác nhận và hỗ trợ hoàn tác.
+- F6 mở bảng thuộc tính. Đánh dấu từng dòng hoặc toàn bộ kết quả lọc, kể cả dòng ở trang sau. Dùng nút lọc tập chọn để xem và xuất CSV.
+- Trong bảng một lớp đang hiện, **ƒx** dùng các dòng được chọn trong kết quả đang lọc. Khi không chọn đối tượng nào, phạm vi là toàn bộ kết quả. Kiểm tra số dòng trong hộp trước khi áp dụng. Một lỗi ở bất kỳ dòng nào sẽ chặn cả lô.
+- Nhập tên trường đích và công thức như `[Diện tích] / 10000`. Dùng dấu chấm thập phân, ngoặc và bốn phép tính cơ bản. Kết quả làm tròn một lần, nửa đơn vị làm tròn ra xa số 0. Chọn **Thập phân dạng chữ** để giữ đến 18 chữ số sau dấu thập phân. Xem trước tối đa 100 dòng thay đổi. Ctrl+Z hoàn tác cả lần ghi.
+- **Thống kê nhóm** đếm dòng theo trường hoặc tính tổng, trung bình, nhỏ nhất và lớn nhất. Giá trị null, chuỗi rỗng và trường thiếu được đếm riêng khỏi các số hợp lệ. CSV chứa đủ nhóm, kể cả nhóm ngoài phần xem trước.
+
+Những thao tác này thay đổi lớp tệp trong phiên. Để giữ kết quả, tải GeoJSON hoặc lưu dự án Cloud.
+
 ## Làm việc trên bản đồ
 
 1. Chọn **Dự án mới** nếu tài khoản được phép. Tạo **Lớp mới** với hình học điểm, đường hoặc vùng. Đặt tên và khai báo thuộc tính. Máy chủ quyết định quyền ghi.

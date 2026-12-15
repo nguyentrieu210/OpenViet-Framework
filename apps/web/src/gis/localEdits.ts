@@ -2,7 +2,7 @@ import { readGeoJson, type LocalFeature } from '@openviet-framework/workbench/gi
 import type { LocalLayer } from './HostedGis';
 
 export type DrawMode = 'Point' | 'LineString' | 'Polygon' | 'edit';
-export type MapTool = 'pan' | 'select' | 'distance' | 'area';
+export type {MapTool} from '@openviet-framework/workbench/gis/map';
 type Snapshot = ReturnType<typeof readGeoJson> & { changed?: boolean; featureId?: string };
 export type EditHistory = { past: Snapshot[]; future: Snapshot[] };
 
@@ -27,7 +27,8 @@ export function applyGeometry(layer: LocalLayer, mode: DrawMode, geometry: NonNu
   const item = features[index];
   const previous = item ? readGeoJson(collection([item])) : {parts: 0, vertices: 0};
   const next = readGeoJson(geometry);
-  const featureId = item?.id ?? String(index + 1);
+  // Deleting a subset leaves gaps. Never reuse a surviving feature's internal ID.
+  const featureId = item?.id ?? String(1+features.reduce((max,f)=>Math.max(max,Number(f.id)),0));
   features[index] = item ? {...item, geometry} : {id: featureId, geometry, properties: {}};
   return {features, parts: layer.parts - previous.parts + next.parts,
     vertices: layer.vertices - previous.vertices + next.vertices, changed: true, featureId};

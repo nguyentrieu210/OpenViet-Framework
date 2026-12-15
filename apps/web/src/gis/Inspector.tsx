@@ -6,7 +6,7 @@ import type {LocalLayer} from './HostedGis';
 import './inspector.css';
 
 type Props = {
-  projectStatus?:string;
+  projectStatus?:string; selection?:ReactNode;
   layer?:LocalLayer; feature?:LocalFeature; tab:'layer'|'feature';
   locate:()=>void; edit:()=>void; table:()=>void; editable:boolean; disabled:boolean;
 };
@@ -198,7 +198,7 @@ function FeatureDetails({feature}:{feature:LocalFeature}) {
   </>;
 }
 
-export default function Inspector({layer,projectStatus,feature,tab,locate,edit,table,editable,disabled}:Props) {
+export default function Inspector({layer,selection,projectStatus,feature,tab,locate,edit,table,editable,disabled}:Props) {
   const detail=tab==='feature';
   if (!layer || (detail && !feature)) return <div className="gsi">
     <p>{detail?'Chọn một đối tượng trên bản đồ hoặc trong bảng thuộc tính.':'Chọn lớp để xem thông tin.'}</p>
@@ -207,6 +207,7 @@ export default function Inspector({layer,projectStatus,feature,tab,locate,edit,t
   const title=detail ? text(p?.name ?? p?.ten ?? p?.title ?? feature?.sourceId ?? ('Đối tượng '+feature?.id)) : layer.name;
   return <section key={layer.id+(detail?':'+feature?.id:'')} className="gsi"
     aria-label={detail?'Thông tin đối tượng':'Thông tin lớp'} data-testid={detail?'gis-local-properties':'gis-layer-info'}>
+    {selection}
     <div className="gsi-head">
       <b title={title}>{title}</b>
       {detail && <small>{layer.name}</small>}

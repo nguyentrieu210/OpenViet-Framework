@@ -212,3 +212,6 @@
 
 .ovg-map-credit{position:absolute;right:2px;bottom:29px;color:#182a40;background:#fffe;padding:2px 6px;border-radius:3px;font:12px/1.4 var(--ov-font,sans-serif)}
 .ovg-map-credit a{color:#184684}
+
+.ovg-map:is([data-tool=rect],[data-tool=poly],[data-tool=identify]) :is(.ovg-map-canvas,.ovg-map-feature) {cursor:crosshair}
+.ovg-map .ovg-pick select {width:auto;font:inherit;border:1px solid var(--border-subtle);border-radius:5px;background:var(--surface-card);color:var(--text-primary);padding:4px}

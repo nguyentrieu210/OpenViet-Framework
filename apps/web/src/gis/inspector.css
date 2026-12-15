@@ -38,3 +38,9 @@
 .gsi-summary span { font-size:11px; color:var(--text-muted) }
 .gsi-summary b { display:block; color:var(--text-primary); font-weight:500; font-size:12px }
 .gsi [role=status]:not(:empty) { margin-top:5px }
+
+.gsi-selected {padding:8px 0;border-bottom:1px solid var(--border-subtle)}
+.gsi-selected>div:first-child {display:flex;align-items:center;justify-content:space-between}
+.gsi-selected select {margin-top:6px;width:100%;font:inherit;color:inherit;background:var(--surface-card);border:1px solid var(--border-subtle);border-radius:5px;padding:5px}
+.gsi-selected button.gsi-remove {color:var(--text-primary);background:transparent}
+.gsi-selected button.gsi-remove:enabled:hover {background:color-mix(in srgb,#d94848 16%,var(--surface-card))}

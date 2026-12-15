@@ -1,15 +1,21 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {IconArrowDown, IconArrowUp, IconCheck, IconClose, IconPlus, IconDownload, IconFilter, IconLeft, IconLocation, IconRight, IconSearch} from '@arco-design/web-react/icon';
 import {csvCell, downloadBlob, normalizeSearchText} from '@openviet-framework/workbench';
-import type {GisSelection, LocalFeature} from '@openviet-framework/workbench/gis/map';
+import {targetKey,type SelectionChange,type GisSelection,type LocalFeature} from '@openviet-framework/workbench/gis/map';
 import type {LocalLayer} from './HostedGis';
+import {createPortal} from 'react-dom';
+import {FieldSheet} from './FieldSheet';
+import type {Patch} from './fieldMath';
 import './attributeTable.css';
 
 interface TableProps {
   layers: LocalLayer[];
   layer?: LocalLayer;
   selected: GisSelection | null;
-  choose: (target: GisSelection | null, locate?: boolean) => void;
+  choose: (target: GisSelection | null, locate?: boolean, retain?:boolean) => void;
+  marked:ReadonlySet<string>;
+  bulk:(field:string,patch:Patch)=>boolean;
+  pick:(hits:GisSelection[],how:SelectionChange)=>void;
   update: (featureId: string, key: string, value: Scalar) => boolean;
   activate?: (id: string) => void;
   close: () => void;
@@ -19,6 +25,7 @@ interface TableProps {
 type Row = {layer: LocalLayer; feature: LocalFeature};
 type Column = {id: string; title: string; value: (row: Row) => unknown};
 type Order = {id: string; direction: 'ascending' | 'descending'};
+const targetOf=({layer,feature}:Row)=>({layerId:layer.id,featureId:feature.id});
 const PAGE = 100;
 const collator = new Intl.Collator('vi', {numeric: true, sensitivity: 'base'});
 
@@ -137,6 +144,7 @@ function AttributeEditor({edit, layer, update, finish}: {
 
 export function AttributeTable(props: TableProps) {
   const {layers,layer,activate,close,disabled} = props;
+  const [sheet,openSheet]=useState(false);
   const [combined,combine] = useState(false);
   const [term,search] = useState('');
   const [onlySelected,filter] = useState(false);
@@ -148,13 +156,13 @@ export function AttributeTable(props: TableProps) {
   const [order,sort]=useState<Order>();
   const [page,setPage]=useState(0);
   const [columnPage,setColumnPage]=useState(0);
-  const selected=props.selected;
+  const {selected,marked}=props;
   const query=normalizeSearchText(term);
   const searchColumn=columns.find(c=>c.id===field);
   const results=useMemo(()=>{
     const filtered=rows.filter(row=>{
       const {feature,layer}=row;
-      if (onlySelected && !(selected?.layerId===layer.id && selected.featureId===feature.id)) return false;
+      if (onlySelected && !marked.has(targetKey(targetOf(row)))) return false;
       if (!query) return true;
       if (searchColumn) return normalizeSearchText(text(searchColumn.value(row))).includes(query);
       return [feature.sourceId??feature.id,feature.geometry?.type,combined?layer.name:null,...Object.values(feature.properties)]
@@ -168,7 +176,7 @@ export function AttributeTable(props: TableProps) {
       if (x==null || y==null) return x==null ? (y==null ? 0 : 1) : -1;
       return sign*(typeof x==='number' && typeof y==='number'?x-y:collator.compare(text(x),text(y)));
     });
-  },[rows,onlySelected,selected,query,searchColumn,combined,columns,order]);
+  },[rows,onlySelected,marked,query,searchColumn,combined,columns,order]);
   const viewport=useRef<HTMLDivElement>(null);
   const last=Math.max(0,Math.ceil(results.length/PAGE)-1);
   const currentPage=Math.min(page,last);
@@ -182,6 +190,7 @@ export function AttributeTable(props: TableProps) {
   const selectedIndex=selected ? results.findIndex(row=>row.layer.id===selected.layerId && row.feature.id===selected.featureId) : -1;
   const [edit,setEdit]=useState<Editing>();
   const writable = !disabled && !combined && !!layer?.visible;
+  useLayoutEffect(()=>{if(!writable)openSheet(false)},[writable]);
   const target = writable && selectedIndex>=start && selectedIndex<start+PAGE ? results[selectedIndex]?.feature : undefined;
   const editing = edit && target===edit.feature ? edit : undefined;
   useLayoutEffect(()=>{
@@ -190,7 +199,7 @@ export function AttributeTable(props: TableProps) {
   const finish = ()=>setEdit(undefined);
   useLayoutEffect(()=>{
     setPage(0); setColumnPage(0); setField(''); sort(undefined);
-    search(''); filter(false);
+    search(''); filter(false);openSheet(false);
   },[scope]);
   useLayoutEffect(()=>{
     if (viewport.current) viewport.current.scrollTop=0;
@@ -199,19 +208,27 @@ export function AttributeTable(props: TableProps) {
     if (selectedIndex>=0) setPage(Math.floor(selectedIndex/PAGE));
   },[selectedIndex,selected?.layerId,selected?.featureId]);
   useLayoutEffect(()=>{
-    const area=viewport.current, row=area?.querySelector<HTMLElement>('tr[aria-selected=true]');
+    const area=viewport.current, row=area?.querySelector<HTMLElement>('tr[data-current=true]');
     if (!area||!row) return;
     const offset=row.getBoundingClientRect().top-area.getBoundingClientRect().top;
     if (offset<30 || offset+row.offsetHeight>area.clientHeight) area.scrollTop+=offset-30;
   },[currentPage,selectedIndex,selected?.layerId,selected?.featureId]);
   function select({layer,feature}:Row,locate=false){
-    if (!editing && !disabled && layer.visible) props.choose({layerId:layer.id,featureId:feature.id},locate&&!!feature.geometry);
+    if (!editing && !disabled && layer.visible) props.choose({layerId:layer.id,featureId:feature.id},locate&&!!feature.geometry,true);
   }
+  const candidates=results.filter(row=>row.layer.visible).map(targetOf);
+  const selectedRows=results.filter(row=>marked.has(targetKey(targetOf(row))));
+  const subset=marked.size?selectedRows:results;
+  const allChecked=!!candidates.length&&candidates.every(r=>marked.has(targetKey(r)));
   function sortBy(id:string){
     setPage(0);
     sort(order?.id!==id ? {id,direction:'ascending'} : order.direction==='ascending' ? {id,direction:'descending'} : undefined);
   }
   return <section className="ov-at" aria-label="Dữ liệu thuộc tính">
+    {sheet&&writable&&layer&&subset.length>0&&createPortal(<FieldSheet key={layer.id} valid={validKey} cell={safeCell}
+      fields={columns.filter(c=>c.id.startsWith('field:')&&c.id.length>6).map(c=>c.id.slice(6))}
+      layerName={layer.name} scope={marked.size?'Đã chọn trong kết quả':query?'Tất cả kết quả lọc':'Cả lớp'}
+      rows={subset.map(row=>row.feature)} close={()=>openSheet(false)} apply={props.bulk}/>,viewport.current!.closest('.ov-local-gis')??document.body)}
     {editing && layer ? <div className="ov-at-context">
       <strong>FID {editing.feature.sourceId ?? editing.feature.id}</strong>
       {editing.key===undefined
@@ -238,13 +255,18 @@ export function AttributeTable(props: TableProps) {
       <button type="button" aria-label="Thêm trường" disabled={!target}
         title={target?'Thêm trường cho đối tượng đã chọn':'Chọn một dòng trong lớp hiện tại để thêm trường'}
         onClick={()=>target && setEdit({feature:target})}><IconPlus/>Thêm trường</button>
+      <button type="button" aria-label="Xử lý thuộc tính" title="Tính trường, gán hàng loạt và thống kê"
+        disabled={!writable||!subset.length} onClick={()=>openSheet(true)}>ƒx</button>
       <button type="button" title="Xuất các dòng đã lọc" aria-label="Xuất CSV" disabled={disabled||!results.length||tooWide}
         onClick={()=>exportCsv(results,columns,combined?'cac-lop':layer?.name??'')}><IconDownload/>CSV</button>
       <button type="button" title="Đóng bảng thuộc tính" aria-label="Đóng bảng thuộc tính" onClick={close}><IconClose/></button>
     </div>}
     <div className="ov-at-view" ref={viewport}>
       <table aria-label="Bảng thuộc tính">
-        <thead><tr>{shown.map(c=>{
+        <thead><tr><th scope="col" className="ov-at-mark"><input type="checkbox" aria-label="Chọn tất cả kết quả lọc"
+          disabled={disabled||!!editing||!candidates.length} checked={allChecked}
+          ref={el=>{if(el)el.indeterminate=!allChecked&&candidates.some(r=>marked.has(targetKey(r)))}}
+          onChange={()=>props.pick(candidates,allChecked?'remove':'add')}/></th>{shown.map(c=>{
           const dir=order?.id===c.id?order.direction:undefined;
           return <th key={c.id} scope="col" aria-sort={dir??'none'}>
             <button type="button" disabled={!!editing} onClick={()=>sortBy(c.id)} title={'Sắp xếp theo '+c.title}>
@@ -252,12 +274,20 @@ export function AttributeTable(props: TableProps) {
             </button></th>;
         })}</tr></thead>
         <tbody>{pageRows.map((row,i)=>
-          <tr key={JSON.stringify([row.layer.id,row.feature.id])} aria-selected={start+i===selectedIndex}
+          <tr key={JSON.stringify([row.layer.id,row.feature.id])} aria-selected={marked.has(targetKey(targetOf(row)))} data-current={start+i===selectedIndex}
             tabIndex={editing||disabled||!row.layer.visible?-1:0} aria-disabled={disabled||!row.layer.visible}
-            onClick={()=>select(row)} onDoubleClick={()=>select(row,true)}
+            onClick={e=>{
+              if(disabled||editing||!row.layer.visible)return;
+              if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)props.pick([targetOf(row)],e.altKey?'remove':e.shiftKey?'add':'toggle');
+              else select(row);
+            }} onDoubleClick={()=>select(row,true)}
             onKeyDown={e=>{
               if(e.key==='Enter'||e.key===' '){e.preventDefault();select(row,e.key==='Enter');}
             }}>
+            <td className="ov-at-mark"><input type="checkbox" aria-label={'Chọn dòng '+(start+i+1)}
+              disabled={disabled||!!editing||!row.layer.visible} checked={marked.has(targetKey(targetOf(row)))}
+              onClick={e=>e.stopPropagation()} onKeyDown={e=>e.stopPropagation()} onDoubleClick={e=>e.stopPropagation()}
+              onChange={()=>props.pick([targetOf(row)],'toggle')}/></td>
             {shown.map(c=>{const value=c.value(row),label=value==null?'—':text(value);
               const key=c.id.slice(6);
               const editable=writable && c.id.startsWith('field:') && validKey(key) && editableValue(value);

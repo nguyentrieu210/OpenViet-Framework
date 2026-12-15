@@ -89,3 +89,6 @@
   flex-basis: 100%; padding: 2px 4px; text-align: left; white-space: normal;
   font-size: 12px; color: var(--danger);
 }
+
+.ov-at-view tr .ov-at-mark {min-width:30px;width:30px;max-width:30px;padding:0;text-align:center}
+.ov-at .ov-at-mark input {width:14px;height:14px;vertical-align:middle;cursor:pointer;accent-color:var(--wb-active)}

@@ -50,6 +50,18 @@ export function GisToolbar(p: Props) {
       <Action name="Chọn đối tượng" disabled={busy} pressed={!p.mode && p.tool==='select'} run={()=>p.setTool('select')}>
         <Shape path="M4 2L16 11H10L14 17L11 18L8 12L4 16Z" filled />
       </Action>
+      <Action name="Chọn hình chữ nhật" hint="Quét trên lớp hiện tại · Shift để thêm, Alt để loại" disabled={busy||!p.visible}
+        pressed={p.tool==='rect'} run={()=>p.setTool(p.tool==='rect'?'select':'rect')}>
+        <Shape path="M3 7V4H6M9 4H11M14 4H17V7M17 10V12M17 14V16H14M11 16H9M6 16H3V14M3 12V10"/>
+      </Action>
+      <Action name="Chọn đa giác" hint="Khoanh trên lớp hiện tại · Enter để chọn" disabled={busy||!p.visible}
+        pressed={p.tool==='poly'} run={()=>p.setTool(p.tool==='poly'?'select':'poly')}>
+        <Shape path="M2 9L10 2L18 9L14 17H6ZM7 10L9 12L13 8"/>
+      </Action>
+      <Action name="Nhận diện tất cả lớp" disabled={busy||!p.hasLayer}
+        pressed={p.tool==='identify'} run={()=>p.setTool(p.tool==='identify'?'select':'identify')}>
+        <Shape path="M10 2a8 8 0 1 1 0 16a8 8 0 1 1 0-16M9 6h1M8 9h2v5M8 14h4"/>
+      </Action>
       <Action name="Toàn bản đồ" run={p.fit} disabled={busy}><IconFullscreen /></Action>
       <Action name="Vừa lớp hiện tại" run={p.fitLayer} disabled={busy || !p.visible}><IconScan /></Action>
     </div>}
