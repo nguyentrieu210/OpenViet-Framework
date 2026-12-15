@@ -1,3 +1,4 @@
+import {SpatialTools, spatialTools} from '../SpatialTools';
 import {hostedErp} from '../api';
 import { FRAMEWORK_PAGES, frameworkPage } from '../identity/navigation';
 import { AccountPhoto } from '../identity/AccountPhoto';
@@ -197,7 +198,7 @@ export function StoreSearch({ query, onChange }: { query: string; onChange: (val
   </label>;
 }
 
-export function Store({ erpAccess, query, setQuery, actions, installed = [], adminToken, request, paused, portalOnly }: { erpAccess?:StoreErpAccess; portalOnly?: boolean; request?: (next: string) => void; paused?: boolean; query: string; setQuery: (value: string) => void; actions?: Actions; installed?: AppManifest[]; adminToken?: string }) {
+export function Store({ localTools, erpAccess, query, setQuery, actions, installed = [], adminToken, request, paused, portalOnly }: { localTools?:readonly {id:string}[]; erpAccess?:StoreErpAccess; portalOnly?: boolean; request?: (next: string) => void; paused?: boolean; query: string; setQuery: (value: string) => void; actions?: Actions; installed?: AppManifest[]; adminToken?: string }) {
   const catalog = useResource<CatalogItem[]>('/api/marketplace/catalog');
   const [selected, setSelected] = useState<Product>();
   const feed = React.useRef<HTMLDivElement>(null);
@@ -292,18 +293,19 @@ export function Store({ erpAccess, query, setQuery, actions, installed = [], adm
     return item && settings.enabled.includes(id) ? [item] : [];
   }) : [];
   const active = selected?.id === 'website' ? undefined : packages.find(item => item.app_id === selected?.id);
+  const spatial=React.useContext(SpatialTools);
   const launches = new Map(actions);
   if (actions) {
     if (adminToken) launches.set('website', () => navigate('/', {homeView: '/website'}));
     else launches.delete('website');
     if (localErp) launches.set('openviet_erp', actions.get('erp_core')!);
     if (actions.has('work')) launches.set('framework', actions.get('work')!);
-    if (!actions.has('openviet_flycam') && actions.has('cloud')) launches.set('openviet_flycam', actions.get('cloud')!);
+    if (!spatial && !actions.has('openviet_flycam') && actions.has('cloud')) launches.set('openviet_flycam', actions.get('cloud')!);
   } else {
     for (const {id} of [...apps, ...shortcuts]) {
       if (id === 'website' && portalOnly) continue;
-      if (isServiceApp(id) && (!isWorkspaceService(id) || id==='openviet_cad') && !packages.some(item => item.app_id === id)) continue;
-      const target = id === 'openviet_flycam' ? 'cloud' : id;
+      if (!(spatial && spatialTools.some(tool=>tool.id===id)) && isServiceApp(id) && (!isWorkspaceService(id) || id==='openviet_cad') && !packages.some(item => item.app_id === id)) continue;
+      const target = !spatial && id === 'openviet_flycam' ? 'cloud' : id;
       const next = target === 'website' ? '/website'
         : target === 'framework' || target === 'work' ? FRAMEWORK_PAGES.work
         : target === 'cloud' || target === 'assistant' ? FRAMEWORK_PAGES[target]
@@ -341,7 +343,7 @@ export function Store({ erpAccess, query, setQuery, actions, installed = [], adm
       {!needle && <StoreDiscovery releases={packages} running={running && !selected} onTop={toTop}
         explore={explore} />}
     </div>
-    {selected && <StoreDetails erpAccess={erpAccess} onModule={chooseModule} key={selected.module??selected.id} item={selected} onRelated={related} release={active} loading={catalog.loading} unavailable={!!catalog.error}
+    {selected && <StoreDetails localFile={!!selected && (actions ? localTools?.some(t=>t.id===selected.id) : !!spatial)} erpAccess={erpAccess} onModule={chooseModule} key={selected.module??selected.id} item={selected} onRelated={related} release={active} loading={catalog.loading} unavailable={!!catalog.error}
       Icon={icons[selected.id] ?? IconApps} adminToken={adminToken} signedIn={!!actions}
       onBack={closeDetails} running={running} control={control}
       onLaunch={openSelected ? () => { setSelected(undefined); openSelected(); } : undefined} />}

@@ -49,8 +49,8 @@ function kindOf(i:Item){
   return 'other';
 }
 
-export function PersonalDrive({token, member, tenant, children}: React.PropsWithChildren<{token:string; member:string;tenant:string}>) {
-  const [tab, setTab] = useState<Tab>('mine');
+export function PersonalDrive({token, member, tenant, children, initialTab = 'mine'}: React.PropsWithChildren<{token:string; member:string;tenant:string; initialTab?:'mine'|'apps'}>) {
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [folder, setFolder] = useState<string|null>(null);
   const [data, setData] = useState<Library>();
   const [progress,setProgress]=useState<Progress>();

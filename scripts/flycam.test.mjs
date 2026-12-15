@@ -1,0 +1,76 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { photoPoints, readPhoto } from '../apps/web/src/flycam/photos.ts';
+
+import {fixture} from '../e2e/spatial-jpeg.mjs';
+const jpeg = data => new File([data], 'ảnh-01.jpg', {type:'image/jpeg'});
+
+test('reads JPEG EXIF after other APP segments and exports only GPS points, longitude first', async () => {
+  const photo = await readPhoto(fixture());
+  assert.equal(photo.camera, 'TEST');
+  assert.equal(photo.captured, '15/12/2026 06:00:00');
+  const missing = await readPhoto(jpeg(Uint8Array.of(255,216,255,217)));
+  assert.equal(missing.error, undefined);
+  assert.deepEqual(photoPoints([missing, photo]), {
+    type:'FeatureCollection',
+    features:[{
+      type:'Feature', geometry:{type:'Point',coordinates:[105.25,10.5]},
+      properties:{name:'ảnh-01.jpg', camera:'TEST', captured:'15/12/2026 06:00:00', altitude_m:135.5},
+    }],
+  });
+});
+
+test('big endian, negative hemispheres and below sea level', async () => {
+  const file = fixture(false, ({text,view}) => {
+    text(90,'S'); text(114,'W'); view.setUint8(138,1);
+  });
+  assert.deepEqual((await readPhoto(file)).position,{latitude:-10.5,longitude:-105.25,altitude:-135.5});
+});
+
+test('zero degrees are valid and missing altitude is not assumed to be zero', async () => {
+  const file = fixture(true, ({u32,u16}) => {
+    u32(208,0); u32(216,0); u16(80,4);
+  });
+  const [point] = photoPoints([await readPhoto(file)]).features;
+  assert.deepEqual(point.geometry.coordinates,[105.25,0]);
+  assert.equal(point.properties.altitude_m, undefined);
+});
+
+test('invalid metadata never creates a GPS feature', async () => {
+  const invalid = [
+    ({u32}) => u32(212,0), ({u32}) => u32(208,90), ({u32}) => u32(232,181),
+    ({u32}) => u32(240,60), ({text}) => text(90,'E'), ({u32}) => u32(102,0xfffffff8),
+    ({u16}) => u16(80,65535), ({u32}) => u32(42,0xffffffff), ({u16}) => u16(2,43),
+  ];
+  for (const change of invalid) {
+    const photo = await readPhoto(fixture(true,change));
+    assert.deepEqual(photoPoints([photo]).features, [], String(change));
+  }
+});
+
+test('non-JPEG, truncated and oversized headers stay local and fail safely', async () => {
+  for (const data of [[], [0,0], [255,216,255,225,255,255], [255,216,255,224,0,0]]) {
+    assert.ok((await readPhoto(jpeg(Uint8Array.from(data)))).error);
+  }
+  const photo = await readPhoto({
+    slice(start,end) {
+      assert.equal(start,0); assert.equal(end,512 * 1024);
+      return fixture();
+    },
+  });
+  assert.equal(photo.position?.latitude,10.5);
+});
+
+test('respects void GPS fixes and explicit datum metadata before exporting WGS84', async () => {
+  const make = (status, datum) => fixture(true, ({entry, text, u16}) => {
+    u16(80,8);
+    entry(154,9,2,2,status);
+    entry(166,18,2,datum.length+1,264);
+    text(264,datum);
+  });
+  const photos = await Promise.all([make('A','WGS-84'),make('V','WGS-84'),make('A','NAD27')].map(readPhoto));
+  assert.equal(photoPoints(photos).features.length,1);
+  assert.ok(photos[0].position);
+  assert.match(photos[1].error,/GPS/);
+  assert.match(photos[2].error,/WGS84/);
+});

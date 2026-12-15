@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./gis": "./src/gis/GisWorkbench.tsx",
+    "./gis/map": "./src/gis/map.ts",
     "./style.css": "./src/style.css"
   },
   "scripts": {

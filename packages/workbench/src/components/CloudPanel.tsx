@@ -93,8 +93,9 @@ function Library({ token }: { token: string }) {
     if (!origin) return;
     if (file instanceof File) {
       if (!/\.tiff?$/i.test(file.name) || !file.size || file.size > 64 * 1024 ** 3)
-        return setPublishError('Chọn GeoTIFF hoặc BigTIFF tối đa 64 GiB.');
-      if (!window.confirm('Mở ' + file.name + ' trong ' + origin + ' để chọn dự án và tải ảnh vào kho GIS?')) return;
+        return setPublishError('Chọn ảnh GeoTIFF tối đa 64 MiB. Máy chủ hỗ trợ tải phân đoạn nhận tối đa 64 GiB.');
+      if (!window.confirm('Mở ' + file.name + ' trong ' + origin + ' để chọn dự án và tải ảnh vào kho GIS?' +
+        (file.size > 64 * 1024 ** 2 ? ' Ảnh lớn hơn 64 MiB cần máy chủ hỗ trợ tải phân đoạn.' : ''))) return;
     } else if (!window.confirm('Gửi bản sao ' + file.filename + ' đến ' + origin + '? Sau khi xuất bản, người có quyền xem dự án GIS có thể xem lớp này độc lập với quyền trên phiếu.')) return;
     cleanup.current();
     setPublishError('');
@@ -105,10 +106,17 @@ function Library({ token }: { token: string }) {
       cleanup.current();
       setPublishError('Quá thời gian kết nối GIS Server. Hãy đăng nhập rồi thử lại.');
     }, 180000);
+    let multipart = false;
     const ready = async (event: MessageEvent) => {
-      if (event.origin !== origin || event.source !== popup || event.data !== 'ovf:gis-ready') return;
+      if (event.origin !== origin || event.source !== popup) return;
+      if (event.data === 'ovf:gis-multipart') { multipart = true; return; }
+      if (event.data !== 'ovf:gis-ready') return;
       window.removeEventListener('message', ready);
       try {
+        if (!multipart && (file instanceof File ? file.size : file.size_bytes) > 64 * 1024 ** 2) {
+          popup.close();
+          return setPublishError('Máy chủ GIS này chỉ nhận ảnh GeoTIFF tối đa 64 MiB.');
+        }
         const headers = { Authorization: 'Bearer ' + token };
         const services = await request<typeof rows>('/api/marketplace/service-apps',token,controller.signal);
         if (!services.some(r => r.app_id === gisServerId && r.digest === server?.digest && serviceOrigin(r) === origin)) throw Error();
@@ -258,8 +266,8 @@ function Library({ token }: { token: string }) {
     </div>;
 }
 
-export function CloudPanel() {
+export function CloudPanel({ initialTab = 'mine' }: { initialTab?: 'mine' | 'apps' } = {}) {
   const { active } = useWorkHome();
   const { authToken, principal } = useWorkbench();
-  return active && authToken && principal ? <PersonalDrive tenant={principal.tenant_id} member={principal.user_id} token={authToken} key={principal.tenant_id + ':' + principal.user_id}><Library token={authToken}/></PersonalDrive> : null;
+  return active && authToken && principal ? <PersonalDrive initialTab={initialTab} tenant={principal.tenant_id} member={principal.user_id} token={authToken} key={principal.tenant_id + ':' + principal.user_id}><Library token={authToken}/></PersonalDrive> : null;
 }

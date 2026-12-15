@@ -40,7 +40,7 @@ type Drag = {
   before: XY[];
 };
 
-const palette = ['#1264c0', '#087e71', '#b56313', '#8154be', '#ca4360'];
+export const gisPalette = ['#1264c0', '#087e71', '#b56313', '#8154be', '#ca4360'];
 const kindNames = { Point: 'Điểm', LineString: 'Đường', Polygon: 'Vùng' };
 const equal = (a?: GisSelection | null, b?: GisSelection | null) =>
   a?.layerId === b?.layerId && a?.featureId === b?.featureId;
@@ -162,7 +162,7 @@ export function GisMap({
     let skipped = 0;
     const features = layers.flatMap((layer, i) => {
       if (layer.visible === false) return [];
-      const color = layer.color && /^#[0-9a-f]{6}$/i.test(layer.color) ? layer.color : palette[i % palette.length];
+      const color = layer.color && /^#[0-9a-f]{6}$/i.test(layer.color) ? layer.color : gisPalette[i % gisPalette.length];
       return layer.features.flatMap(feature => {
         const shape = readShape(feature.geometry);
         if (!shape) { skipped++; return []; }

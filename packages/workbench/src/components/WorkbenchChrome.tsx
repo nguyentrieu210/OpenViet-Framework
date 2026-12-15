@@ -12,7 +12,7 @@ import { ProductMark, BrandName, displayBrand } from './ProductMark';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './workspaceNavigation.css';
 import {
-  IconApps, IconHome, IconCode, IconMenuFold, IconMenuUnfold, IconSearch,
+  IconCamera, IconCodeSandbox, IconApps, IconHome, IconCode, IconMenuFold, IconMenuUnfold, IconSearch,
   IconSettings, IconNotification, IconDown, IconRight, IconUser, IconFile, IconPushpin,
   IconDashboard, IconFolder, IconSafe, IconBranch, IconTool, IconStorage,
   IconRefresh, IconClose, IconUserGroup, IconMessage, IconRobot, IconCommon, IconCloud, IconCompass, IconBook, IconList,
@@ -238,6 +238,7 @@ export function WorkbenchNavigation({
   const itemKey = moduleKey && JSON.stringify([moduleKey, currentWorkspace?.id]);
   const moduleScroll = useNavigationScroll(moduleKey, !!sidebarQuery, preferences.sidebarCollapsed);
   const itemScroll = useNavigationScroll(itemKey, !!sidebarQuery, preferences.sidebarCollapsed);
+  const canvasOnly = serviceMenu?.length === 0;
   const installed = commands.list().filter(command => command.id.startsWith('app:'));
   const section = React.useContext(StoreSectionContext);
   const exploring = !section || section.path === '/apps';
@@ -309,9 +310,9 @@ export function WorkbenchNavigation({
             {installed.map(item => {
               const gis = /gis/i.test(item.title), erp = /erp/i.test(item.title);
               const short = item.title.match(/\(([A-Z]{2,5})\)/)?.[1];
-              const Glyph = item.id === 'app:openviet_cad' ? IconTool : item.id === 'app:openviet_3d' ? IconStorage :
+              const Glyph = item.id === 'app:openviet_cad' ? IconTool : item.id === 'app:openviet_3d' ? IconCodeSandbox : item.id === 'app:openviet_flycam' ? IconCamera :
                 gis ? IconCompass : erp ? IconBook : short === 'HRM' ? IconUserGroup : IconApps;
-              return <button type="button" key={item.id} className={gis ? 'is-gis' : erp ? 'is-erp' : ''}
+              return <button type="button" key={item.id} data-application={item.id.slice(4)} className={gis ? 'is-gis' : erp ? 'is-erp' : ''}
                 title={item.title} aria-label={'Mở ' + item.title} aria-pressed={'app:' + workspaceApp === item.id}
                 onClick={() => commands.execute(item.id)}>
                 <Glyph /><span>{gis ? 'GIS' : erp ? 'ERP' : short || item.title.replace(/^OpenViet */i,'')}</span>
@@ -331,14 +332,14 @@ export function WorkbenchNavigation({
         )}
         <div className="wb-rail-spacer" />
         {utilities}
-        <button type="button" className="wb-rail-btn" aria-label={preferences.sidebarCollapsed ? 'Mở thanh điều hướng' : 'Thu gọn thanh điều hướng'}
+        {!canvasOnly && <button type="button" className="wb-rail-btn" aria-label={preferences.sidebarCollapsed ? 'Mở thanh điều hướng' : 'Thu gọn thanh điều hướng'}
           title={preferences.sidebarCollapsed ? 'Mở thanh điều hướng' : 'Thu gọn thanh điều hướng'}
           aria-expanded={!preferences.sidebarCollapsed} aria-controls="workbench-nav" onClick={onToggleSidebar}>
           {preferences.sidebarCollapsed ? <IconMenuUnfold aria-hidden="true" /> : <IconMenuFold aria-hidden="true" />}
-        </button>
+        </button>}
       </aside>
       {mobileNavOpen && <button type="button" className="wb-mobile-scrim" aria-label="Đóng menu điều hướng" onClick={onCloseMobile} />}
-      <nav id="workbench-nav" data-application={currentApp?.id ?? (productLabel ? workspaceApp || 'product' : undefined)} aria-label="Phân hệ và DocType"
+      {!canvasOnly && <nav id="workbench-nav" data-application={currentApp?.id ?? (productLabel ? workspaceApp || 'product' : undefined)} aria-label="Phân hệ và DocType"
         className={'sidebar' + (mobileNavOpen ? ' is-open' : '') + (preferences.sidebarCollapsed ? ' is-collapsed' : '')}
         style={{ '--wb-sidebar-width': preferences.sidebarWidth + 'px' } as React.CSSProperties}>
         <div className="wb-sidebar-heading">
@@ -455,8 +456,8 @@ export function WorkbenchNavigation({
           )}
           </div>
         </div>
-      </nav>
-      {!preferences.sidebarCollapsed && (
+      </nav>}
+      {!canvasOnly && !preferences.sidebarCollapsed && (
         <div className="wb-sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Thay đổi chiều rộng điều hướng"
           aria-valuemin={SIDEBAR_MIN} aria-valuemax={SIDEBAR_MAX} aria-valuenow={preferences.sidebarWidth} tabIndex={0}
           onKeyDown={(e) => {

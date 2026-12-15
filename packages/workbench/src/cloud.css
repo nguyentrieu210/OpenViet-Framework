@@ -49,3 +49,8 @@
 .ovf-provider-list { margin-bottom: 16px; }
 .ovf-provider-list summary { cursor: pointer; color: var(--brand-accent); }
 .ovf-cloud-row > button:first-child span { overflow-wrap: anywhere; }
+
+.ovf-installed [data-application=openviet_cad] svg { background:linear-gradient(145deg,#fd9635,#be3715); }
+.ovf-installed [data-application=openviet_3d] svg { background:linear-gradient(145deg,#af79ff,#6434ce); }
+.ovf-installed [data-application=openviet_flycam] svg { background:linear-gradient(145deg,#2b98b8,#20638a); }
+.ovf-installed [data-application=openviet_flycam] span {max-width:100%}

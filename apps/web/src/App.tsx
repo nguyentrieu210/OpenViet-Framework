@@ -1,5 +1,10 @@
 import React from 'react';
-import { hostedErp, ApplicationShell, WorkspaceGuest, isWorkspaceCallback } from '@openviet-framework/workbench';
+import { hostedErp, SpatialTools, ApplicationShell, WorkspaceGuest, isWorkspaceCallback } from '@openviet-framework/workbench';
+
+const spatial = document.querySelector('meta[name="openviet-spatial"][content="local"]') ? {
+  gis: React.lazy(() => import('./gis/HostedGis')),
+  flycam: React.lazy(() => import('./flycam/HostedFlycam')),
+} : null;
 
 const loadErp = async (ids:string[]) => (await import('./erp/registration')).registerErp(ids);
 if (hostedErp && location.pathname === '/erp/') {
@@ -14,7 +19,7 @@ const Product = import.meta.env.MODE === 'gis'
   ? React.lazy(() => import('@openviet-framework/workbench/gis'))
   : import.meta.env.MODE === 'erp'
   ? React.lazy(() => import('./erp/ErpApp'))
-  : () => <ApplicationShell loadErp={hostedErp ? loadErp : undefined} />;
+  : () => <SpatialTools.Provider value={spatial}><ApplicationShell loadErp={hostedErp ? loadErp : undefined} /></SpatialTools.Provider>;
 
 const guest = window.parent !== window && location.pathname === '/__ovf/workspace'
   && (import.meta.env.MODE === 'gis' || import.meta.env.MODE === 'erp');

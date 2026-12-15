@@ -48,6 +48,60 @@ export function readShape(geometry: GisGeometry | null): Shape | null {
   return shape;
 }
 
+export type LocalFeature = {
+  id: string;
+  sourceId?: string | number;
+  geometry: GisGeometry | null;
+  properties: Record<string, unknown>;
+};
+
+const record = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
+
+// Reserve a bounded number of SVG elements and vertices across all local layers.
+// Preserve the source id separately: GeoJSON ids are optional and can collide.
+export function readGeoJson(source: unknown, used = { parts: 0, vertices: 0 }) {
+  function checkCrs(value: Record<string, unknown>) {
+    const crs = value.crs;
+    if (crs == null) return;
+    const name = record(crs) && record(crs.properties) && crs.properties.name;
+    if (typeof name !== 'string' || !/^(?:EPSG:4326|urn:ogc:def:crs:(?:EPSG::4326|OGC:1.3:CRS84))$/i.test(name))
+      throw new Error('Chuyển dữ liệu sang WGS 84 (kinh độ, vĩ độ) trước khi mở.');
+  }
+  if (!record(source)) throw new Error('Tệp không phải GeoJSON.');
+  checkCrs(source);
+  const collection = source.type === 'FeatureCollection';
+  const rows = collection ? source.features : [source];
+  if (!Array.isArray(rows) || !rows.length) throw new Error('Không có đối tượng GeoJSON.');
+  let parts = 0, vertices = 0;
+  const features = rows.map((row: unknown, index): LocalFeature => {
+    if (!record(row) || (collection && row.type !== 'Feature'))
+      throw new Error('Cấu trúc đối tượng GeoJSON không hợp lệ.');
+    checkCrs(row);
+    const feature = row.type === 'Feature';
+    const properties = feature ? row.properties ?? {} : {};
+    if (!record(properties)) throw new Error('Thuộc tính GeoJSON không hợp lệ.');
+    const value = feature ? row.geometry : row;
+    let geometry = null;
+    if (value !== null) {
+      if (!record(value) || typeof value.type !== 'string') throw new Error('Thiếu hình học GeoJSON.');
+      checkCrs(value);
+      geometry = { type: value.type, coordinates: value.coordinates };
+      const shape = readShape(geometry);
+      if (!shape) throw new Error('Đối tượng ' + (index + 1) + ' cần điểm, đường hoặc vùng WGS 84 trong phạm vi Web Mercator.');
+      parts += shape.points.length + shape.lines.length + shape.polygons.length;
+      vertices += shape.points.length;
+      for (const line of shape.lines) vertices += line.length;
+      for (const polygon of shape.polygons) for (const ring of polygon) vertices += ring.length;
+    } else parts++;
+    if (used.parts + parts > 5000 || used.vertices + vertices > 100000)
+      throw new Error('Bản đồ cục bộ hỗ trợ tổng cộng 5.000 phần hình học và 100.000 đỉnh. Hãy đóng bớt lớp hoặc chia nhỏ dữ liệu.');
+    const sourceId = feature && (typeof row.id === 'string' || typeof row.id === 'number') ? row.id : undefined;
+    return { id: String(index + 1), sourceId, geometry, properties };
+  });
+  return { features, parts, vertices };
+}
+
 export function editableDraft(geometry: GisGeometry | null): Draft | null {
   const shape = readShape(geometry);
   if (!shape || !geometry) return null;

@@ -75,7 +75,7 @@ export function WorkbenchFrame({
       ? <div className="ovf-service-notice" role="alert">{modules.error} <button onClick={modules.reload}>Thử lại</button></div>
       : <div role="status">Đang tải phân hệ công ty…</div>)}
     {frameworkPage && <div className="ovf-framework-page" data-page={frameworkPage}>
-      {frameworkPage === 'work' ? <WorkPage /> : <CloudPanel />}
+      {frameworkPage === 'work' ? <WorkPage /> : <CloudPanel initialTab={new URLSearchParams(location.search).get('tab')==='apps'?'apps':'mine'} />}
     </div>}
     <WorkbenchContext.Provider value={{...context,moduleSettings:erp?.active?undefined:context.moduleSettings,documentScope:erp?.active?undefined:context.documentScope,metadata:baseMetadata??metadata,permissions:basePermissions??context.permissions,
         lastRealtimeEvent:erp?.active?null:context.lastRealtimeEvent}}>
@@ -103,7 +103,7 @@ export function WorkbenchFrame({
   const Selection = assistantRail ? SelectionProvider : Fragment;
   const content = <Selection><DocumentCreationProvider>
     <main id={active ? 'workbench-main' : undefined} className="workspace" data-service={service} tabIndex={-1}>
-      {storefront && !frameworkPage && <Store erpAccess={erp?.available && storeCompany && modules ? {
+      {storefront && !frameworkPage && <Store localTools={hosted?.local} erpAccess={erp?.available && storeCompany && modules ? {
         catalog:storeCompany.catalog,settings:modules.settings,error:storeCompany.catalog?.error || modules.error,
         retry:()=>{storeCompany.reload();modules.reload();}
       }:undefined} paused={storePaused} query={storeQuery} setQuery={setStoreQuery} actions={actions} installed={metadata.getApps()} adminToken={principalHasRole(principal, 'admin') ? authToken : undefined} />}

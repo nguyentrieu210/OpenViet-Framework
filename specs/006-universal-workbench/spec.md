@@ -81,3 +81,10 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 - Tokens are held only in the browser session and bound to the configured API. Expired or rejected tokens return the user to login. Local logout clears credentials; configured provider logout is performed separately with the returned ID token used only as a logout hint.
 - `/portal` displays and marks the current user's actual notifications through the existing authorized API; it does not confer new access to documents. Studio presentation remains administrator-only and server permissions remain authoritative.
 - This experience represents one verified active tenant. Tenant selection, self-service company creation, public Web Forms and a Website Builder require their own server-backed capabilities and must not be simulated with client-supplied tenant identifiers.
+
+## Local spatial files
+
+- A host with the bundled spatial tools can offer GIS, CAD, 3D and Flycam to authenticated workbench members. A tenant service entry takes precedence, including when it is stopped or awaiting setup. Only enable the local tools after receiving a valid service inventory.
+- Files belong to the current browser session and principal. Switching workspaces preserves work in memory. Closing the session discards it. Opening local files never authorizes an upload or access to server projects.
+- A user can explicitly open Flycam capture positions as GeoJSON in the local GIS view. The handoff carries coordinates and photo metadata in memory. Publishing an orthophoto remains a separate permissioned Cloud and GIS Server operation.
+- Embedded file editors are isolated from Framework storage, credentials and navigation. Only visibility, readiness and the palette shortcut cross the editor boundary.

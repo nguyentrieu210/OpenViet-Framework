@@ -1,8 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { SpatialTools, spatialTools, SpatialView } from './SpatialTools';
 import { palettes } from './identity/appearance';
 import type { WorkbenchTheme } from './preferences';
 import type { CommandRegistry } from './registries';
-import { safeIdentityUrl } from './identity/navigation';
+import { navigate, safeIdentityUrl } from './identity/navigation';
 import { isServiceApp, isWorkspaceService, serviceApps, serviceOrigin, type Runtime } from './ServiceApps';
 
 import {safeTool,type MapRequest} from './assistantTools';
@@ -114,8 +115,16 @@ function ServiceView({ id, title, origin, active, theme, onMenu, onPalette, bind
 
 /** Keep each visited service document mounted until the service or principal is removed. */
 export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined, active: boolean,
-  theme: WorkbenchTheme, onPalette: () => void, offline: boolean, loading: boolean) {
-  const current = scope && isServiceApp(scope) ? scope : undefined;
+  theme: WorkbenchTheme, onPalette: () => void, offline: boolean, loading: boolean, verified:boolean) {
+  // A tenant runtime, even when stopped, always owns its ID. Never replace it with a local tool.
+  const spatial=useContext(SpatialTools);
+  const local=useMemo(()=>spatial && !standalone && verified
+    ? spatialTools.filter(tool=>!rows.some(row=>row.app_id===tool.id)) : [],[spatial,verified,rows]);
+  const fileTool=local.find(tool=>tool.id===scope);
+  const [incoming,setIncoming]=useState<File>();
+  const canMap=local.some(tool=>tool.id==='openviet_gis');
+  useEffect(()=>{if(!canMap)setIncoming(undefined);},[canMap]);
+  const current = scope && (isServiceApp(scope) || fileTool || (spatial && scope==='openviet_flycam')) ? scope : undefined;
   // Standalone services cannot be framed. Resolve only a ready origin for the verified tenant.
   const external = current && !products.some(item => item.id === current)
     ? rows.find(row => row.app_id === current) : undefined;
@@ -144,7 +153,15 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
     return origin && safeOrigin(origin) ? [{ ...product, origin }] : [];
   });
   const views = <>
-    {current && (loading || offline || (!available.some(item => item.id === current) && !(destination && safeOrigin(destination)))) &&
+    {local.map(tool=>(current===tool.id || visited.includes(tool.id)) &&
+      <SpatialView key={tool.id} tool={tool}
+        incoming={tool.id==='openviet_gis'?incoming:undefined} consumed={()=>setIncoming(undefined)}
+        onMap={tool.id==='openviet_flycam' && canMap ? file=>{
+          setIncoming(file);
+          navigate('/app?app=openviet_gis');
+        }:undefined}
+        active={active && current===tool.id} onPalette={onPalette}/>)}
+    {current && !fileTool && (loading || offline || (!available.some(item => item.id === current) && !(destination && safeOrigin(destination)))) &&
       <section className="ovf-service-notice" role="status">{loading ? 'Đang mở ứng dụng…' : offline ? 'Chưa kiểm tra được trạng thái dịch vụ.' : 'Ứng dụng chưa sẵn sàng cho tổ chức này.'}</section>}
     {!standalone && current && !loading && !offline && destination && safeOrigin(destination) &&
       <section className="ovf-service-notice"><a href={destination} target="_blank" rel="noopener noreferrer">
@@ -153,7 +170,7 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
       <ServiceView key={id + origin} {...{id, title, origin, theme, bind, onPalette}}
         active={active && current === id && !offline} onMenu={setMenu} />)}
   </>;
-  return {current, menu, views, run,queryMap};
+  return {current, menu, views, run,queryMap,local,fileTool};
 }
 
 const Parent = createContext<{origin:string; id:string} | null>(null);

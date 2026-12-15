@@ -1,3 +1,4 @@
+import {SpatialTools, spatialTools} from '../SpatialTools';
 import { followStoreLink } from '../identity/navigation';
 import React, { useRef } from 'react';
 import { IconApps, IconDownload, IconLeft, IconDesktop, IconRight, IconCloud } from '@arco-design/web-react/icon';
@@ -23,12 +24,13 @@ type DetailsProps = {
   onModule:(entry:ErpEntry)=>void;
   erpAccess?:StoreErpAccess;
   onLaunch?: () => void;
+  localFile?:boolean;
   onBack: () => void;
   control: React.ReactNode;
   running: boolean;
 };
 
-export function StoreDetails({ erpAccess, onModule, item, release, loading, unavailable, adminToken, signedIn, onRelated, onLaunch, onBack, Icon, control, running }: DetailsProps) {
+export function StoreDetails({ localFile, erpAccess, onModule, item, release, loading, unavailable, adminToken, signedIn, onRelated, onLaunch, onBack, Icon, control, running }: DetailsProps) {
   const {id} = item;
   const product = productById.get(id);
   const entry=moduleEntry(item.module);
@@ -39,7 +41,25 @@ export function StoreDetails({ erpAccess, onModule, item, release, loading, unav
   const downloads = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const embedded = ['framework','cloud','assistant','work','website'].includes(id);
-  const throughCloud = id === 'openviet_flycam' && !release;
+  const spatial=React.useContext(SpatialTools);
+  const tool=localFile ? spatialTools.find(t=>t.id===id) : undefined;
+  const localInfo=tool?.id==='openviet_flycam' ? {
+    note:'Ảnh ở trên máy. Chỉ các điểm có GPS được đưa vào tệp GeoJSON.',
+    features:[
+      ['Xem ảnh khảo sát','Chọn nhiều ảnh JPEG và xem thời gian chụp, tọa độ, độ cao nếu có trong ảnh.'],
+      ['Xem trên GIS','Mở điểm chụp trong GIS khi có công cụ bản đồ cục bộ, hoặc tải tệp GeoJSON để dùng sau.'],
+      ['Xuất bản ảnh trực giao','Vào Tệp ứng dụng trong Cloud để gửi GeoTIFF khi tổ chức đã kết nối GIS Server.'],
+    ],
+  } : tool?.id==='openviet_gis' ? {
+    note:'Dữ liệu nằm trong phiên trình duyệt. Các dự án dùng chung cần dịch vụ GIS riêng.',
+    features:[
+      ['Mở bản đồ','Thêm tối đa 20 lớp GeoJSON theo hệ tọa độ WGS 84. Mỗi tệp tối đa 8 MiB, tổng tối đa 32 MiB.'],
+      ['Tra cứu','Đổi màu, ẩn hiện lớp, tìm đối tượng và xem thuộc tính tại vị trí đã chọn.'],
+      ['Ảnh Flycam','Mở tệp GeoJSON từ Flycam để xem vị trí chụp trên bản đồ.'],
+    ],
+  } : undefined;
+  const info=localInfo ?? product;
+  const throughCloud = !spatial && id === 'openviet_flycam' && !release;
   const versions = [...new Set(release?.versions ?? [])].filter(v => Number.isSafeInteger(v) && v > 0).sort((a,b) => b-a);
   const webLabel = !signedIn ? 'Đăng nhập để sử dụng' : throughCloud ? 'Mở OpenViệt Cloud'
     : id === 'framework' || id === 'work' ? 'Việc của tôi' : 'Mở ' + title;
@@ -49,7 +69,7 @@ export function StoreDetails({ erpAccess, onModule, item, release, loading, unav
   const related = promos.filter(other => other.id !== id);
   const offset = Math.max(0, promos.findIndex(other => other.id === id));
   const suggestions = [...related.slice(offset), ...related.slice(0, offset)].slice(0, 5);
-  const description = entry?.detail ?? product?.features[0]?.[1] ?? (id === 'openviet_erp'
+  const description = tool?.detail ?? entry?.detail ?? product?.features[0]?.[1] ?? (id === 'openviet_erp'
     ? 'Quản lý tài chính, nhân sự, sản xuất và kinh doanh. Theo dõi từng chứng từ từ khi lập đến lúc phê duyệt.'
     : item.description);
   const showFeatures = () => {
@@ -85,7 +105,7 @@ export function StoreDetails({ erpAccess, onModule, item, release, loading, unav
           </div>
         </div>
         <div className="ovf-detail-copy">
-          <strong><IconCloud /> {entry ? entry.category : throughCloud ? 'Tích hợp với OpenViệt Cloud' : embedded ? 'Có sẵn trong Framework' : id === 'openviet_erp' ? product?.caption : product?.features[0]?.[0] ?? 'Giới thiệu'}</strong>
+          <strong><IconCloud /> {entry ? entry.category : tool ? 'Tệp trên máy' : throughCloud ? 'Tích hợp với OpenViệt Cloud' : embedded ? 'Có sẵn trong Framework' : id === 'openviet_erp' ? product?.caption : product?.features[0]?.[0] ?? 'Giới thiệu'}</strong>
           <p>{description}</p>
         </div>
         <section aria-label="Bản web" className="ovf-detail-actions">
@@ -108,9 +128,9 @@ export function StoreDetails({ erpAccess, onModule, item, release, loading, unav
         {product && <ProductGallery ref={gallery} product={product} running={running} module={entry?.title} />}
         <section ref={features} tabIndex={-1} className="ovf-about">
           <h2>{id === 'openviet_erp' ? 'Phân hệ ERP' : 'Mô tả và tính năng'}</h2>
-          {!entry && product?.note && <p>{product.note}</p>}
-          {id === 'openviet_erp' ? <ErpModules choose={onModule} highlight={entry?.title} preview={title => gallery.current?.showModule(title)} /> : product ?
-            <ul className="ovf-feature-list">{product.features.map(([name, description]) =>
+          {!entry && info?.note && <p>{info.note}</p>}
+          {id === 'openviet_erp' ? <ErpModules choose={onModule} highlight={entry?.title} preview={title => gallery.current?.showModule(title)} /> : info ?
+            <ul className="ovf-feature-list">{info.features.map(([name, description]) =>
               <li key={name}><strong>{name}</strong>{description}</li>)}</ul> : <p>{item.description}</p>}
         </section>
 

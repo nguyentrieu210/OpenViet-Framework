@@ -67,9 +67,10 @@ export function serviceOrigin(row: Runtime) {
 export function useServiceApps(token: string, revision = 0) {
   const [rows, setRows] = useState<Runtime[]>([]);
   const [loading, setLoading] = useState(Boolean(token));
+  const [verified,setVerified]=useState(false);
   const [offline, setOffline] = useState(false);
   useEffect(() => {
-    if (!token) { setRows([]); setLoading(false); return; }
+    if (!token) { setVerified(false); setRows([]); setLoading(false); return; }
     setLoading(true);
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -79,7 +80,7 @@ export function useServiceApps(token: string, revision = 0) {
         const data = await request<Runtime[]>("/api/marketplace/service-apps", token, {signal: controller.signal});
         if (controller.signal.aborted) return;
         if (!Array.isArray(data)) throw new Error();
-        setRows(data); setOffline(false);
+        setVerified(true); setRows(data); setOffline(false);
         if (data.some(r => r.status !== "ready" && r.status !== "stopped")) interval = 4000;
         if (!data.length) interval = 30000;
       } catch {
@@ -91,7 +92,7 @@ export function useServiceApps(token: string, revision = 0) {
     return () => { clearTimeout(timer); controller.abort(); };
   }, [revision, token]);
 
-  return { rows: offline ? [] : rows, retained: rows, offline, loading };
+  return { rows: offline ? [] : rows, retained: rows, offline, loading, verified };
 }
 
 export function ServiceApps({token, catalog, admin, installed, query, refresh, storeAppId, check}: Props) {
