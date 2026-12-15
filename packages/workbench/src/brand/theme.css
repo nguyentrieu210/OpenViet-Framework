@@ -144,7 +144,8 @@
 [data-ovf-palette] .ovf-workbench[data-home] :is(.wb-activity,.sidebar),
 [data-ovf-palette] .ovf-public-store {background:linear-gradient(165deg,var(--tint-1),var(--tint-2) 56%,var(--tint-3))}
 [data-ovf-palette] :is(.ovf-public-store,.ovf-workbench[data-home]) :is(.ovf-store,.ovf-store-content,.ovf-framework-page),
-[data-ovf-palette] .ovf-workbench[data-home] .document-panel {background:var(--tint-page)}
+[data-ovf-palette] .ovf-workbench[data-home] .document-panel:where(:not(.doc-create-form)),
+[data-ovf-palette] .ovf-workbench[data-home] .doc-dialog:has(.metadata-form) {background:var(--tint-page)}
 [data-ovf-palette] .ovf-workbench[data-home] .doc-detail-header {background:var(--tint-ribbon)}
 [data-ovf-palette] .ovf-workbench[data-home] .doc-detail-head {background:transparent}
 [data-ovf-palette] .ovf-workbench[data-home] .wb-data-grid {background:var(--surface-card)}

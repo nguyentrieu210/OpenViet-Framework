@@ -588,7 +588,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
       {reverseTarget && (
         <DocumentDialog title="Đảo bút toán" busy={busy} close={clearReversal}>
         {error}
-        <form className="metadata-form no-print" onSubmit={handleReverse}>
+        <form className="metadata-form erp-reversal-form no-print" onSubmit={handleReverse}>
           <fieldset className="form-fieldset" disabled={busy}>
             <legend className="form-legend">
               Đảo bút toán <code>{reverseTarget.entry_no}</code> · Ngày ghi sổ {reverseTarget.posting_date}

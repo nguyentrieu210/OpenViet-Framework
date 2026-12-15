@@ -225,3 +225,36 @@ test('Members see disabled modules in the store without an activation action',as
  await expect(info).toContainText('Liên hệ quản trị viên');
  await expect(info.getByRole('button',{name:/^(Bật cho|Mở Nhân sự)/})).toHaveCount(0);
 });
+
+for(const [theme,palette] of [['light','rose'],['dark','iris'],['light','classic']]){
+ test('Attendance dialog shares its surface across fields and actions · '+palette,async({page})=>{
+  const {token}=isolatedQaAdmin('attendance-'+palette);
+  await page.addInitScript(({token,theme,palette})=>{
+    sessionStorage.setItem('ovf:session:token',token);
+    localStorage.setItem('ovf:appearance:v1',theme);
+    localStorage.setItem('ovf:palette:v1',palette);
+  },{token,theme,palette});
+  await page.goto('/erp/?app=attendance');
+  await page.locator('#workbench-nav').getByText('Nhật ký chấm công',{exact:true}).first().click();
+  await page.getByRole('button',{name:/Tạo mới/}).first().click();
+  const dialog=page.locator('.doc-dialog[open]:has(.doc-create-form)');
+  await expect(dialog.locator('input[name=employee]')).toBeVisible();
+  await expect(dialog.locator('input[name=department]')).toBeVisible();
+  await expect(page.locator('.ovf-workbench')).toHaveAttribute('data-theme',theme);
+  await page.screenshot({path:test.info().outputPath('attendance-'+palette+'.png')});
+  const info=await dialog.evaluate(d=>{
+    const style=el=>getComputedStyle(el);
+    const rect=selector=>d.querySelector(selector).getBoundingClientRect();
+    const bare=el=>style(el).backgroundColor==='rgba(0, 0, 0, 0)' && style(el).backgroundImage==='none';
+    const footer=rect('.form-actions'),body=rect('.doc-dialog-body');
+    return {
+      flat:[...d.querySelectorAll('.doc-create-form,.form-fieldset')].every(bare),
+      sameInset:Math.abs(rect('header h2').left-rect('.form-grid').left)<1,
+      footer:Math.abs(footer.left-body.left)<1 && Math.abs(footer.right-body.right)<1,
+      gradient:style(d).backgroundImage.includes('gradient'),
+      overflow:d.querySelector('.doc-dialog-body').scrollWidth-d.querySelector('.doc-dialog-body').clientWidth
+    };
+  });
+  expect(info).toEqual({flat:true,sameInset:true,footer:true,gradient:palette!=='classic',overflow:0});
+ });
+}

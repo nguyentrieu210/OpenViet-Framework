@@ -31,7 +31,7 @@
 .erp-account-form .control {width:100%}
 .erp-account-form button[type=submit] {grid-column:1/-1;justify-self:end}
 .ovf-workbench .doc-dialog:has(.erp-journal-form) {width:min(920px,94vw)}
-.doc-dialog .metadata-form {padding:14px 20px}
+.doc-dialog :is(.erp-journal-form,.erp-reversal-form) {padding:14px 20px}
 .erp-journal-form .form-fieldset {border:0;padding:0}
 .erp-journal-form .child-table {table-layout:fixed;width:100%}
 .erp-journal-form .child-table .control {min-width:0;width:100%}
