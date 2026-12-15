@@ -49,3 +49,25 @@ export function summary(rows){
 export function requireEvidence(rows){
   if(!rows.length||rows.some(r=>r.status!=='PASS'))throw Error(summary(rows));
 }
+
+// Only emit machine-checked IDs and constructed paths. No shell snippets or
+// free text from a spec, old report or previous chat becomes a new instruction.
+export function research(root,rows,assigned,next=[]){
+  const tasks=read(root,dir+'/tasks.md').split(/\r?\n/).flatMap(line=>{
+    const m=/^- \[[ xX]\] (T\d+) (.+?) \| check: (.+)$/.exec(line);
+    if(!m||['T001','T002','T086'].includes(m[1]))return [];
+    return [{task:m[1],fr:m[2].match(/\bFR-\d{3}\b/g)??[],cases:m[3].match(/\b[A-Z]+-\d{2}\b/g)??[]}];
+  });
+  const linked=(r,t)=>r.task===t.task||t.fr.includes(r.fr)||t.cases.includes(r.id);
+  const open=rows.filter(r=>r.status!=='PASS'&&r.task);
+  const focus=ids=>open.filter(r=>tasks.some(t=>ids.includes(t.task)&&linked(r,t)));
+  const requested=focus(next);
+  const direct=requested.length?requested:focus(assigned);
+  if(!direct.length&&assigned.includes('T086')&&open.length)direct.push(open[0]);
+  if(!direct.length)return '';
+  const shared=tasks.filter(t=>direct.some(r=>linked(r,t)));
+  const nearby=open.filter(r=>!direct.includes(r)&&shared.some(t=>linked(r,t)));
+  const list=[...direct,...nearby].slice(0,6);
+  const targets=list.map(r=>[r.task,r.fr,r.id,r.status,'docs/qa/gis/'+r.id+'.md','e2e/parity/'+r.id+'.mjs'].join(' '));
+  return '\nCụm cần nghiên cứu trong phạm vi đã giao. Xem các dòng tương ứng ở docs/gis-command-audit.md và đối chiếu nguồn cũ, QGIS, quyền, lưu và mở lại. Ghi phần lệch tái hiện được vào spec, thêm ca nghiệm thu và task với đường dẫn đích trước khi sửa. Không tự mở quyền từ danh sách này.\n'+targets.join('\n');
+}

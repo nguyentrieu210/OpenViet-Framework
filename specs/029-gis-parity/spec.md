@@ -280,3 +280,10 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 - STYLE-03.c Trên lớp điểm, chọn điểm đơn, gom cụm hoặc bản đồ nhiệt. Chỉ dùng đối tượng trong phạm vi đã tải, tuân theo điều kiện lọc. Cho đặt bán kính, số điểm tối thiểu và ngưỡng zoom để tách cụm. Nhấn cụm để xem gần hơn. Không tạo, ghi, xóa hay dùng mã cụm thay cho mã đối tượng.
 - STYLE-03.d Với bản đồ nhiệt, chỉnh cường độ, bán kính và trường số dùng làm trọng số. Loại giá trị thiếu, âm hoặc sai kiểu khi dùng trường. Trở lại điểm đơn khi chỉnh sửa hoặc khi mất WebGL. Chế độ này thể hiện mật độ tương đối của mẫu hiển thị. Không dùng làm kết quả phân tích KDE.
 - STYLE-06.b Giữ lựa chọn qua F5 và mẫu OpenViệt, giới hạn tham số và kiểm tên trường khi áp dụng. Báo rõ khi kết quả xuất hoặc bố cục in chỉ hiển thị điểm nguồn.
+
+## Trao đổi ký hiệu lớp và đối chiếu liên quan
+
+- STYLE-06.c Với QML và SLD, xuất và đọc lại hình điểm cơ bản, nét đứt và các kiểu gạch vùng hỗ trợ. Khi gặp kiểu riêng, tệp chứa nhiều kiểu khác nhau hoặc bộ đọc có thể bỏ chi tiết, báo rõ trước khi áp dụng. Chỉ dùng tên đã biết, không tải nguồn từ XML. Kiểm tra độc lập trong QGIS trên dữ liệu tổng hợp.
+- SHELL-01.a Khi rà phần còn thiếu, gợi ý cụm ca có liên hệ trong spec từ mã công việc đang làm hoặc bàn giao. Chỉ lấy mã đã được xác thực, đường dẫn ca và yêu cầu từ hồ sơ. Gợi ý dùng để đối chiếu và mở rộng đặc tả trong phạm vi đã giao.
+
+- STYLE-06.d Đọc từng kiểu thực tế trong QGIS sau khi nhập. Tệp mở thành công nhưng đổi từ gạch sang chấm hoặc từ lưới chéo sang tô đặc phải được ghi là lỗi.

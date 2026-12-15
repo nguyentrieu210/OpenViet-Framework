@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import type {LayerState} from './useProject';
 import type {StylePatch} from './mapLabels';
+import {glyphOptions} from './mapLabels';
 import {decode,encode,type Format} from './styleExchange';
 import {useGis} from './projectModel';
 type Proposal={warnings:string[];name:string;colors:string[];detail:string;patch?:StylePatch;file?:string;fmt?:Format};
@@ -17,8 +18,10 @@ export function StyleExchange({row,apply}:{row:LayerState;apply:(v:StylePatch)=>
     try{
       if(file.size>524288)throw Error('Tối đa 512 KiB.');
       const {style,patch,warnings}=decode(await file.text(),row);
+      const {base,options}=glyphOptions(row.meta.geometryType);
+      const symbol=(options as Record<string,string>)[patch.glyph??base];
       set({name:file.name,warnings,patch,colors:patch.classes?.colors??[style.color],
-        detail:(row.meta.geometryType.endsWith('Point')?'Bán kính '+style.radius:'Nét '+style.width)+' px · Đậm '+Math.round(style.opacity*100)+'%'});
+        detail:symbol+' · '+(row.meta.geometryType.endsWith('Point')?'Bán kính '+style.radius:'Nét '+style.width)+' px · Đậm '+Math.round(style.opacity*100)+'%'});
     }catch(e){error(e)}finally{wait(false)}
   }
   function prepare(fmt:Format){

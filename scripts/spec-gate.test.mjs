@@ -89,6 +89,10 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
   assert.equal(run(['review','next','T999 missing followup task must fail']).status,1);
   assert.equal(run(['review','next','T003 check shell command aliases and permissions']).status,0);
   assert.match(hook('SubagentStop').reason,/T003 check shell/);
+  for(const event of ['UserPromptSubmit','SessionStart','SubagentStart','Stop','SubagentStop']){
+    const h=hook(event);
+    assert.match(h.reason??h.hookSpecificOutput.additionalContext,/T003 FR-001 SHELL-01 MISSING docs\/qa\/gis\/SHELL-01.md e2e\/parity\/SHELL-01.mjs/);
+  }
   file('e2e/parity/SHELL-01.mjs','fixture');
   for(const [data,key] of [['Result: DEV','DEV'],['Result: PASS\nResult: DEV','INVALID'],['Result: PASS','INCOMPLETE']]){
     file(report,data);

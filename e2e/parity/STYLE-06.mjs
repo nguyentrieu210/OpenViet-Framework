@@ -78,3 +78,52 @@ test('STYLE-06 · inspect each style, explicit apply, XML guard, QML, SLD and te
   await expect(dlg.locator('.ovg-style-io [role=alert]')).toBeVisible();
   await select('Hủy');
 });
+
+for(const [kind,label,keys] of [
+  ['Point','Mẫu điểm',['circle','square','diamond','triangle','star','cross','x']],
+  ['LineString','Kiểu nét',['solid','dot','dash','dash-dot','dash-dot-dot','long-dash']],
+  ['Polygon','Kiểu tô',['solid','none','horizontal','vertical','diagonal-up','diagonal-down','cross','diagonal-cross']]
+])test('STYLE-06 · native QML and SLD exchange '+kind,async t=>{
+  const {page,service,button}=await session(t);
+  if(kind==='LineString'){
+    const row=service.layers[1];
+    row.wire.source.schema.geometry_family=kind;
+    row.items[0].geometry={type:kind,coordinates:[[108.432,11.935],[108.451,11.946]]};
+    await page.reload();
+  }
+  await page.locator('[data-tree-layer]').nth(kind==='Point'?0:1).dblclick();
+  const dlg=page.locator('.ovg-layer-dialog');
+  await dlg.getByRole('button',{name:'Ký hiệu',exact:true}).click();
+  const toggle=dlg.locator('summary').filter({hasText:'Trao đổi kiểu'});
+  const field=dlg.getByLabel(label,{exact:true});
+  const exchange=async open=>{
+    if(!!await dlg.locator('.ovg-subform[open]').count()!==open)await toggle.click();
+  };
+  const upload=(name,buffer)=>dlg.getByLabel('Chọn tệp kiểu').setInputFiles({name,mimeType:'application/xml',buffer});
+  for(const value of keys)for(const ext of ['qml','sld']){
+    await field.selectOption(value);
+    await exchange(true);
+    await button(ext.toUpperCase()).click();
+    const [download]=await Promise.all([page.waitForEvent('download'),button('Tải kiểu').click()]);
+    const data=await readFile(await download.path());
+    const name=kind+'-'+value+'.'+ext;
+    if(process.env.OVF_QGIS_STYLE_DIR)await writeFile(join(process.env.OVF_QGIS_STYLE_DIR,name),data,{flag:'wx'});
+    await exchange(false);
+    await field.selectOption(value===keys[0]?keys[1]:keys[0]);
+    await exchange(true);
+    await upload(name,data);
+    await expect(dlg.locator('.ovg-style-io aside')).not.toContainText('chưa hỗ trợ');
+    await button('Dùng kiểu này').click();
+    await exchange(false);
+    await expect(field).toHaveValue(value);
+  }
+  if(kind==='Point'){
+    await field.selectOption('well');
+    await exchange(true);
+    await button('QML').click();
+    await expect(dlg.locator('.ovg-style-io aside')).toContainText('mặc định');
+    await upload('external.sld',Buffer.from('<StyledLayerDescriptor><ExternalGraphic/></StyledLayerDescriptor>'));
+    await expect(dlg.locator('.ovg-style-io [role=alert]')).toContainText('liên kết');
+  }
+  await dlg.getByRole('button',{name:'Hủy',exact:true}).click();
+});

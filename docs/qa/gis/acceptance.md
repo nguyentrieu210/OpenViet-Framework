@@ -8,6 +8,8 @@ QGIS 3.44.16 đọc được QGS và QGZ cấu hình, mỗi tệp có hai lớp 
 
 Trên bản 5f26120, ba lượt mỗi cỡ 1280, 1440, 1920 trong Chromium dùng SwiftShader có p95 cao nhất 29,7 ms. Đây là số đo môi trường mô phỏng, chưa đo GPU máy người dùng và dịch vụ ảnh vệ tinh thật.
 
+Mốc 7751967 đã qua 139 ca chức năng và lưu hai chế độ gom cụm, bản đồ nhiệt trên PostGIS dev. Ca mở lại lớp sau F5 từng vượt 5 giây khi máy đang tải cao và đạt khi chạy lại cùng ngưỡng. Cần đo thêm ca này.
+
 ## Các việc còn mở
 
 - Đối chiếu từng lệnh, bí danh, bố cục, bàn phím và quyền trên cùng kịch bản desktop. Đo kéo và đổi mức ở ba độ phân giải, tách GPU phần mềm với GPU tham chiếu.

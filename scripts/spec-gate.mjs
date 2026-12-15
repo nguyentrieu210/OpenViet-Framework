@@ -1,4 +1,4 @@
-import {inspect,summary,requireEvidence} from './gis-evidence.mjs';
+import {inspect,summary,requireEvidence,research} from './gis-evidence.mjs';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {readFileSync,writeFileSync,existsSync,lstatSync,rmSync} from 'node:fs';
 import {resolve,relative,dirname,isAbsolute,sep} from 'node:path';
@@ -101,7 +101,8 @@ function gaps(scope){
   if(!gis(scope))return '';
   const rows=inspect(root);
   const related=rows.filter(r=>scope.ids.includes(r.task));
-  return ' '+summary(scope.ids.includes('T086')||!related.length?rows:related);
+  const next=pending(scope)?scope.followup.note.match(/\bT\d{3,}\b/g)??[]:[];
+  return ' '+summary(scope.ids.includes('T086')||!related.length?rows:related)+research(root,rows,scope.ids,next);
 }
 function checkFollowup(scope,status,note){
   if(!gis(scope))return;

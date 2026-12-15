@@ -1,5 +1,7 @@
 import type {LayerState} from './useProject';
 import type {StylePatch} from './mapLabels';
+import {spacing,dash} from './symbolGeometry';
+import {qgisName,markName,fillName,compatible,qgisGlyph,sldGlyph} from './exchangeGlyph';
 import {density} from './density';
 import {glyph,validGlyph,labelField,labelStyle} from './mapLabels';
 import {categoryId,classesFor,numericField,type Classes} from './classification';
@@ -28,22 +30,32 @@ const mm=(n:number)=>Number((n*25.4/96).toFixed(7));
 const all=(e:Element,n:string)=>Array.from(e.getElementsByTagNameNS('*',n));
 const one=(e:Element,n:string)=>e.getElementsByTagNameNS('*',n).item(0);
 const attr=(e:Element|null,k:string)=>e?.getAttribute(k)??'';
-function qmlSymbol(type:string,style:Snapshot,i:number){
+function qmlSymbol(type:string,style:Snapshot,i:number,key?:string){
   const {color,width,radius,opacity}=style;
-  const fields:Record<string,string|number>=type==='marker'?{name:'circle',color:rgba(color),size:mm(radius*2),size_unit:'MM',outline_color:'255,255,255,255',outline_width:mm(1)}:
-    type==='fill'?{color:rgba(color),outline_color:rgba(color),style:'solid',outline_width:mm(width),outline_width_unit:'MM'}:
-    {line_color:rgba(color),line_width:mm(width),line_width_unit:'MM',line_style:'solid'};
+  const fields:Record<string,string|number>=type==='marker'?{name:qgisName(type,key),color:rgba(color),size:mm(radius*2),size_unit:'MM',outline_color:'255,255,255,255',outline_width:mm(1)}:
+    type==='fill'?{color:rgba(color),outline_color:rgba(color),style:qgisName(type,key),outline_width:mm(width),outline_width_unit:'MM'}:
+    {line_color:rgba(color),line_width:mm(width),line_width_unit:'MM',line_style:qgisName(type,key)};
+  if(type==='line'&&key==='long-dash')Object.assign(fields,{use_custom_dash:1,customdash_unit:'MM',customdash:dash(key)!.map(n=>mm(n*width)).join(';')});
   const cls=type==='marker'?'SimpleMarker':type==='fill'?'SimpleFill':'SimpleLine';
   return '<symbol type="'+type+'" name="'+i+'" alpha="'+opacity+'"><layer class="'+cls+'" enabled="1" pass="0"><Option type="Map">'+
     Object.entries(fields).map(([k,v])=>'<Option type="QString" name="'+k+'" value="'+v+'"/>').join('')+'</Option></layer></symbol>';
 }
-function sldSymbol(type:string,{color,opacity,width,radius}:Snapshot){
-  const param=(key:string,v:string|number)=>'<CssParameter name="'+key+'">'+v+'</CssParameter>';
+function sldSymbol(type:string,{color,opacity,width,radius}:Snapshot,key?:string){
+  const param=(k:string,v:string|number)=>'<CssParameter name="'+k+'">'+v+'</CssParameter>';
+  const line=(width:number,pattern='')=>'<Stroke>'+param('stroke',color)+param('stroke-opacity',opacity)+
+    param('stroke-width',width)+(pattern?param('stroke-dasharray',pattern):'')+'</Stroke>';
+  if(type==='line')return '<LineSymbolizer>'+line(width,spacing(key,width))+'</LineSymbolizer>';
   const fill='<Fill>'+param('fill',color)+param('fill-opacity',opacity)+'</Fill>';
-  const stroke='<Stroke>'+param('stroke',color)+param('stroke-opacity',opacity)+param('stroke-width',width)+'</Stroke>';
-  if(type==='line')return '<LineSymbolizer>'+stroke+'</LineSymbolizer>';
-  if(type==='fill')return '<PolygonSymbolizer>'+fill+stroke+'</PolygonSymbolizer>';
-  return '<PointSymbolizer><Graphic><Mark><WellKnownName>circle</WellKnownName>'+fill+'</Mark><Size>'+radius*2+'</Size></Graphic></PointSymbolizer>';
+  const graphic=(name:string,content:string,size:number,angle=0)=>
+    '<Graphic><Mark><WellKnownName>'+name+'</WellKnownName>'+content+'</Mark><Size>'+size+'</Size>'+
+    (angle?'<Rotation>'+angle+'</Rotation>':'')+'</Graphic>';
+  if(type==='fill'){
+    const pattern=fillName(key);
+    const background=key==='none'?'':pattern?'<Fill><GraphicFill>'+graphic(pattern.mark,line(1),8,pattern.angle)+'</GraphicFill></Fill>':fill;
+    return '<PolygonSymbolizer>'+background+line(width)+'</PolygonSymbolizer>';
+  }
+  const content=key==='x'||key==='cross'?fill+line(Math.max(1,radius/3)):fill;
+  return '<PointSymbolizer>'+graphic(markName(key),content,radius*2,key==='diamond'?45:0)+'</PointSymbolizer>';
 }
 function model(row:LayerState){
   const style=base(row),classes=classesFor(row),symbols=renderer(row);
@@ -56,10 +68,11 @@ export function encode(row:LayerState,format:Format){
   const m=model(row),{style,classes:c}=m,type=group(row),warnings:string[]=[];
   if(format==='ovstyle')return {text:limit(JSON.stringify(m)),warnings};
   if(m.density)warnings.push('QML và SLD hiển thị từng điểm gốc. Dùng mẫu OpenViệt để giữ mật độ.');
-  if(m.glyph)warnings.push('Dùng ký hiệu mặc định khi xuất QML hoặc SLD. Mẫu OpenViệt giữ kiểu đã chọn.');
+  if(!compatible(type,m.glyph))warnings.push('Dùng ký hiệu mặc định khi xuất QML hoặc SLD. Mẫu OpenViệt giữ kiểu đã chọn.');
   if(m.symbols)warnings.push('Không kèm quy tắc, nét phụ hoặc biểu thức ghi đè.');
   if(m.label||m.expression)warnings.push('Không kèm nhãn. Dùng mẫu OpenViệt để giữ nhãn.');
   if(type==='fill')warnings.push('Màu tô và viền dùng chung độ đậm. Lớp nền trong suốt và viền phụ có thể khác.');
+  if(type==='fill'&&format==='sld'&&fillName(m.glyph))warnings.push('SLD lặp ký hiệu theo ô. Khoảng cách có thể khác QML.');
   if(type==='marker')warnings.push('Viền và quầng sáng của điểm có thể khác.');
   const field=escape(c?.field??'');
   const category=c?.mode==='category';
@@ -85,12 +98,12 @@ export function encode(row:LayerState,format:Format){
     const groups=!c?'':category?'<categories>'+labels.map((v,i)=>'<category value="'+v+'" label="'+v+'" symbol="'+i+'" render="true" type="string"/>').join('')+'</categories>':
       '<ranges>'+colors.map((_,i)=>'<range lower="'+c.edges[i]+'" upper="'+c.edges[i+1]+'" symbol="'+i+'" render="true" label="'+c.edges[i]+' – '+c.edges[i+1]+'"/>').join('')+'</ranges>';
     text='<qgis version="3.44.16" styleCategories="Symbology"><renderer-v2 type="'+renderer+'" attr="'+field+'">'+groups+
-      '<symbols>'+colors.map((color,i)=>qmlSymbol(type,{...style,color},i)).join('')+'</symbols></renderer-v2></qgis>';
+      '<symbols>'+colors.map((color,i)=>qmlSymbol(type,{...style,color},i,m.glyph)).join('')+'</symbols></renderer-v2></qgis>';
   }else{
     const compare=(op:string,v:unknown)=>'<ogc:PropertyIs'+op+'><ogc:PropertyName>'+field+'</ogc:PropertyName><ogc:Literal>'+v+'</ogc:Literal></ogc:PropertyIs'+op+'>';
     const rules=colors.map((color,i)=>{
       const condition=!c?'':category?compare('EqualTo',labels[i]):'<ogc:And>'+compare(i?'GreaterThan':'GreaterThanOrEqualTo',c.edges[i])+compare('LessThanOrEqualTo',c.edges[i+1])+'</ogc:And>';
-      return '<Rule><Name>ov-'+i+'</Name>'+(condition?'<ogc:Filter>'+condition+'</ogc:Filter>':'')+sldSymbol(type,{...style,color})+'</Rule>';
+      return '<Rule><Name>ov-'+i+'</Name>'+(condition?'<ogc:Filter>'+condition+'</ogc:Filter>':'')+sldSymbol(type,{...style,color},m.glyph)+'</Rule>';
     });
     text='<StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld" xmlns:ogc="http://www.opengis.net/ogc"><NamedLayer><Name>OpenViet</Name><UserStyle><FeatureTypeStyle>'+rules.join('')+'</FeatureTypeStyle></UserStyle></NamedLayer></StyledLayerDescriptor>';
   }
@@ -120,11 +133,12 @@ function readTemplate(raw:string,row:LayerState):Preview{
 }
 function parseSymbol(node:Element,qgis:boolean,kind:string,initial:Snapshot,warnings:Set<string>){
   const style={...initial};
+  let symbol:string|null=null;
   if(qgis){
     if(attr(node,'type')!==kind)fail('Kiểu không cùng loại hình học.');
     const layer=one(node,'layer')??fail('Thiếu ký hiệu.');
     if(all(node,'layer').length>1)warnings.add('Chỉ lấy lớp ký hiệu đầu tiên.');
-    if(!['SimpleMarker','SimpleLine','SimpleFill'].includes(attr(layer,'class')))fail('Chưa hỗ trợ loại ký hiệu QGIS này.');
+    if(attr(layer,'class')!==(kind==='marker'?'SimpleMarker':kind==='line'?'SimpleLine':'SimpleFill'))fail('Chưa hỗ trợ loại ký hiệu QGIS này.');
     const opts=new Map([...all(layer,'Option'),...all(layer,'prop')].map(el=>[attr(el,'name')||attr(el,'k'),attr(el,'value')||attr(el,'v')]));
     const rgba=opts.get(kind==='line'?'line_color':'color')??'';
     const parts=rgba.split(',').slice(0,4).map(Number);
@@ -139,19 +153,24 @@ function parseSymbol(node:Element,qgis:boolean,kind:string,initial:Snapshot,warn
       else if(kind==='line'||amount>=1)style.width=range(amount,1,12);
       else{range(amount,0,1);style.width=1;warnings.add('Viền dưới 1 px được nâng lên 1 px.')}
     }
-    warnings.add('Quy đổi mm ở 96 dpi. Không nhập hiệu ứng, mẫu tô, hình dấu, nét đứt và ràng buộc dữ liệu.');
+    symbol=qgisGlyph(kind,opts,style.width,warnings);
+    warnings.add('Quy đổi mm ở 96 dpi. Bỏ hiệu ứng và ràng buộc dữ liệu.');
   }else{
     const which=kind==='marker'?'Point':kind==='line'?'Line':'Polygon';
     const part=one(node,which+'Symbolizer')??fail('Không có ký hiệu phù hợp với hình học.');
     const props=new Map([...all(part,'CssParameter'),...all(part,'SvgParameter')].map(el=>[attr(el,'name'),el.textContent?.trim()]));
-    const key=kind==='line'?'stroke':'fill';
+    const graphic=!!one(part,'GraphicFill');
+    const fill=!!one(part,'Fill');
+    const key=kind==='line'||!fill||graphic?'stroke':'fill';
     style.color=clean(props.get(key));
     style.opacity=range(Number(props.get(key+'-opacity')??1),0,1);
     if(kind==='marker')style.radius=range(Number(one(part,'Size')?.textContent??10)/2,2,20);
     else if(props.get('stroke-width'))style.width=range(Number(props.get('stroke-width')),1,12);
-    warnings.add('Đơn vị pixel. Chỉ nhập màu cơ bản, kích thước và độ đậm. Bỏ hiệu ứng, kiểu nét, mức tỷ lệ và nhãn.');
+    symbol=sldGlyph(kind,one(part,'WellKnownName')?.textContent?.trim().toLowerCase()??'',
+      Number(one(part,'Rotation')?.textContent??0),fill,graphic,props.get('stroke-dasharray')??'',style.width,warnings);
+    warnings.add('Đơn vị pixel. Bỏ hiệu ứng, mức tỷ lệ và nhãn.');
   }
-  return style;
+  return {style,symbol};
 }
 export function decode(text:string,row:LayerState):Preview{
   if(!row.meta.readable)fail('Không có quyền đọc.');
@@ -164,7 +183,12 @@ export function decode(text:string,row:LayerState):Preview{
   if(root.getElementsByTagName('*').length>12000||one(root,'parsererror')||!['qgis','StyledLayerDescriptor'].includes(root.localName))fail('Cần QML hoặc SLD hợp lệ.');
   if(['ExternalGraphic','OnlineResource','Include','script','ResourceLocator'].some(k=>one(root,k)))fail('Không nhận liên kết hoặc mã từ tệp kiểu.');
   const q=root.localName==='qgis',kind=group(row),initial=base(row),warnings=new Set<string>();
-  const read=(e:Element)=>parseSymbol(e,q,kind,initial,warnings);
+  const glyphs=new Set<string|null>();
+  const read=(e:Element)=>{
+    const parsed=parseSymbol(e,q,kind,initial,warnings);
+    glyphs.add(parsed.symbol);
+    return parsed.style;
+  };
   let field='',category=false;
   const styles:Snapshot[]=[],labels:string[]=[],edges:number[]=[];
   function interval(a:string,b:string){
@@ -230,5 +254,7 @@ export function decode(text:string,row:LayerState):Preview{
       warnings.add('Mọi nhóm dùng kích thước và độ đậm của nhóm đầu.');
   }
   if(renderer(row))warnings.add('Bỏ quy tắc cũ của lớp.');
-  return {style,patch:{...style,density:null,glyph:null,classes,symbols:null},warnings:[...warnings]};
+  if(glyphs.size>1)warnings.add('Các nhóm có ký hiệu khác nhau. Sẽ dùng ký hiệu của nhóm đầu.');
+  if(density(row))warnings.add('Thay chế độ mật độ bằng điểm đơn.');
+  return {style,patch:{...style,density:null,glyph:[...glyphs][0],classes,symbols:null},warnings:[...warnings]};
 }
