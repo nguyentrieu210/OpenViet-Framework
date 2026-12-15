@@ -261,7 +261,7 @@ export function WorkbenchApp({
   });
   const { preferences, sidebarQuery, setSidebarQuery, setMobileNavOpen, setPaletteOpen, sessionOpen, setSessionOpen } = frame;
   const openSession = useCallback(() => {
-    if (isManaged && onOpenAccount) onOpenAccount();
+    if (onOpenAccount) onOpenAccount();
     else setSessionOpen(true);
   }, [isManaged, onOpenAccount]);
   const canUseStudio = Boolean(

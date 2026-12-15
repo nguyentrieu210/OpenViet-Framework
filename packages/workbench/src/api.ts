@@ -1,5 +1,10 @@
 const API_BASE_KEY = 'ovf:api_base_url';
 
+// A co-hosted ERP uses the Framework origin and session but a separate business API.
+export const hostedErp = typeof document !== 'undefined' &&
+  !!document.querySelector('meta[name="openviet-erp"][content="hosted"]');
+const erpPage = hostedErp && location.pathname === '/erp/';
+
 let overrideBaseUrl: string | null = null;
 let interceptorInstalled = false;
 let documentScope: {token:string;code:string} | undefined;
@@ -20,6 +25,7 @@ function normalizeBaseUrl(raw: string): string {
 }
 
 export function getApiBaseUrl(): string {
+  if (erpPage) return '';
   if (overrideBaseUrl !== null) return overrideBaseUrl;
   try {
     const stored = window.localStorage.getItem(API_BASE_KEY);
@@ -81,7 +87,8 @@ export function installApiBaseUrlInterceptor(initialBaseUrl?: string): void {
         init={...init, headers};
       }
     }
-    return originalFetch(isApi ? apiUrl(input as string) : input, init).then((response) => {
+    const target = isApi ? (erpPage ? '/erp' + input : apiUrl(input as string)) : input;
+    return originalFetch(target, init).then((response) => {
       if (isApi && response.status === 401) {
         const authorization = new Headers(init?.headers).get('Authorization');
         if (authorization?.startsWith('Bearer ')) {

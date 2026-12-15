@@ -298,6 +298,9 @@ export function Store({ query, setQuery, actions, installed = [], adminToken, re
   for (const id of launches.keys()) {
     if (isWorkspaceFrontendDisabled(id) && !(localErp && id === 'openviet_erp')) launches.delete(id);
   }
+  if (actions && document.querySelector('meta[name="openviet-erp"][content="hosted"]')) {
+    launches.set('openviet_erp', () => window.location.assign('/erp/'));
+  }
   const openSelected = selected && launches.get(selected.id);
   return <StoreDirectoryContext.Provider value={{...directory,select}}>
     {actions && section?.path !== '/website' && (!selected || (section && !mine)) && <HomeNav admin={!!adminToken} />}

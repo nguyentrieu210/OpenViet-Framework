@@ -1,14 +1,26 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { apiUrl, WorkbenchApp, useWorkspaceParent } from '@openviet-framework/workbench';
+import { apiUrl, installApiBaseUrlInterceptor, WorkbenchApp, useWorkspaceParent } from '@openviet-framework/workbench';
 import { appUrl, currentApp, ERP_WORKSPACES } from './business/catalog';
 import { CompanyBoundary, CompanyTools } from './business/accounting/Companies';
 import { AppDirectory } from './business/AppDirectory';
+
+const hosted = location.pathname === '/erp/' &&
+  !!document.querySelector('meta[name="openviet-erp"][content="hosted"]');
+if (hosted) installApiBaseUrlInterceptor();
 
 export default function ErpApp() {
   const embedded = useWorkspaceParent();
   const [enabled, setEnabled] = useState<typeof ERP_WORKSPACES>();
   const [error, setError] = useState(false);
   useEffect(() => {
+    if (hosted && !sessionStorage.getItem('ovf:session:token')) {
+      location.replace('/app?app=openviet_erp');
+      return;
+    }
+    const expired = () => {
+      if (hosted) location.replace('/app?app=openviet_erp');
+    };
+    window.addEventListener('ovf:unauthorized', expired);
     const controller = new AbortController();
     async function load() {
       const response = await fetch(apiUrl('/api/erp/apps'), { signal: controller.signal, cache: 'no-store' });
@@ -20,7 +32,7 @@ export default function ErpApp() {
       if (!controller.signal.aborted) setEnabled(apps);
     }
     void load().catch(() => { if (!controller.signal.aborted) setError(true); });
-    return () => controller.abort();
+    return () => { controller.abort(); window.removeEventListener('ovf:unauthorized', expired); };
   }, []);
   const [app, setApp] = useState(currentApp);
   useEffect(() => {
@@ -47,6 +59,8 @@ export default function ErpApp() {
   return (
     <WorkbenchApp
       brandName="OpenViet ERP"
+      onOpenApps={hosted ? () => location.assign('/') : undefined}
+      onOpenAccount={hosted ? () => location.assign('/account') : undefined}
       brandSubtitle="Quản trị doanh nghiệp"
       overviewTitle="Quản trị doanh nghiệp"
       workspaces={enabled}

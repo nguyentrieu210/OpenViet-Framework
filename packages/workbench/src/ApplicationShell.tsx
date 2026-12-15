@@ -521,6 +521,12 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const organization = profile?.organizations.find(org => org.tenant_id === identity.principal?.tenant_id);
   const principalKey = identity.status === 'authenticated' && identity.principal ? identity.principal.tenant_id + ':' + identity.principal.user_id : null;
   const workspace = workbenchQuery?.get('app') || '';
+  useEffect(() => {
+    if (workspace === 'openviet_erp' && canAccessWorkbench && identity.status === 'authenticated'
+        && document.querySelector('meta[name="openviet-erp"][content="hosted"]')) {
+      window.location.replace('/erp/');
+    }
+  }, [workspace, canAccessWorkbench, identity.status]);
   const [openedWorkbench, setOpenedWorkbench] = useState<string | null>(null);
   function switchWorkspace(app = '', doc?: string, record?: string) {
     if (!app) {
