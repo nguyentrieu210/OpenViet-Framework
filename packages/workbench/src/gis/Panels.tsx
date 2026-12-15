@@ -34,6 +34,8 @@ export function MapPanel() {
   const {globe:Globe,background:Background}=useContext(SpatialTools)?.cartography??{};
   const {terrain,change,tileError,failed,alternate,switchView}=m;
   const [grid,showGrid]=useState(!m.desktop);
+  // Keep only the camera across 2D/globe toggles, scoped to this mounted map.
+  const globeCamera=useMemo(()=>({current:null}),[m.reviewKey,m.scope.organizationId,m.scope.projectId]);
   const globe=!!Globe&&alternate&&!m.busy;
   const imagery=terrain.startsWith('google-')&&!globe;
   useEffect(()=>{if(m.busy)switchView(false);},[m.busy]);
@@ -127,7 +129,8 @@ export function MapPanel() {
       <button disabled={m.busy} onClick={()=>pick([],'replace')}>Bỏ chọn</button>
     </div>}
     {globe&&Globe&&<Suspense fallback={<p role="status">Đang mở địa cầu…</p>}>
-      <Globe active={!!workspaceActive} layers={m.mapLayers} grid={grid} selected={m.selected}
+      <Globe key={m.reviewKey??m.scope.projectId} active={!!workspaceActive} resume={globeCamera}
+        pick={pick} marked={marked} toggleGrid={m.desktop?()=>showGrid(!grid):undefined} layers={m.mapLayers} grid={grid} selected={m.selected}
         choose={target=>pick(target?[target]:[],'replace')} center={m.doc.live.current?.center??[107,16]} focusKey={m.zoom}/>
     </Suspense>}
     <GisMap projectCrs={m.doc.projectCrs} onViewport={region.viewport} crsRequest={m.crsRequest} resumeKey={m.desktop&&m.reviewKey&&m.scope.projectId&&m.doc.base&&!m.loading&&!m.failure&&

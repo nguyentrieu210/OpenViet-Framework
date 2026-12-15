@@ -331,3 +331,11 @@ Từ commit vừa kiểm, khi start đúng nhóm, giữ một ghi chú bàn giao
 - DOCK-02.b Không tự xin quyền màn hình. Sau thao tác rõ ràng, liệt kê màn hình hiện tại và khả dụng, làm mới khi thay đổi, chặn đích đã tháo hoặc đổi. Dùng toàn màn hình GIS trên màn hình đích khi trình duyệt cho phép, kiểm tra nơi hiển thị và chỉ báo thành công sau khi xác minh. Thoát trở về cùng dự án với bố cục, vùng chọn và bản nháp. Phân biệt với chuyển cửa sổ hệ điều hành, nêu rõ dự phòng và giới hạn. Kiểm từ chối, API vắng mặt, phiên cũ và thao tác lặp.
 
 - DOCK-02.c Chromium 141 với hai màn hình ảo có thể nhận yêu cầu toàn màn hình nhưng vẫn ở đích cũ. Cho chọn di chuyển cửa sổ GIS hiện có bằng moveTo, mặc định cách này trong ứng dụng độc lập. Không đổi kích thước hoặc tạo tab để lách quyền. Chờ cả khi sự kiện đổi màn hình đến trễ. Nếu đích thay đổi, quá hạn hoặc trình duyệt bỏ qua, giữ nguyên dự án và báo cách thử khác. Kiểm riêng bằng cửa sổ thử được phép di chuyển và trình duyệt chặn thao tác.
+
+### T158 · Dòng lớp và camera Địa cầu
+
+Tại f016a03, GlobeView vẽ lại toàn bộ nền trong pointerup và dùng nét nhấn cuối làm kết quả chọn, bỏ qua selectable. Đối chiếu với QgisWorkspace, thứ tự độc lập của secondary-map-plan, quy tắc pick của Framework và lựa chọn tài khoản. Đây là kiểm tra của Địa cầu trong Framework, không suy diễn từ cửa sổ 3D QGIS.
+
+- Trên hai lớp chồng, bấm trúng đối tượng trên cùng còn được phép chọn. Tắt chọn vẫn vẽ lớp. Bật lại hoặc đổi thứ tự vẽ có hiệu lực ngay dù đối tượng dưới đang được nhấn. Loại lớp ẩn, hình đã lọc, phần khuất sau địa cầu, khoảng trống giữa các điểm và phần ngoài đĩa. Bấm nền để bỏ chọn. Không tô lại nền chỉ để tìm đối tượng.
+- Ctrl, Shift hoặc Cmd thêm vào tập chọn, Alt loại ra. Đánh dấu đầy đủ các mục của tập, giữ ưu tiên nhãn cho mục đang xem. Kéo xoay không được phát sinh lựa chọn. Tọa độ bắt hình theo pixel CSS kể cả khi hệ số hiển thị khác 1.
+- Truy cập được lưới khi thanh 2D ẩn. Giữ riêng tâm, mức phóng và trạng thái dừng xoay trong phiên bản đồ hiện tại khi chuyển qua lại. Không mang camera sang dự án hay tài khoản khác, không tự ghi PostGIS. Đo trên Chromium có lớp chồng trùng tâm, đảo thứ tự và kiểm tra màu ngay trên canvas.

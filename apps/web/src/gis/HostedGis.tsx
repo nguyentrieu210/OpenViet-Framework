@@ -421,7 +421,7 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
       </div>,
       map:<div className="ov-local-map" data-globe={globe}>
         {globe && <Suspense fallback={<div role="status">Đang mở địa cầu…</div>}>
-          <GlobeView active={active} center={camera.current.center} layers={layers} grid={grid} selected={selected} choose={choose} focusKey={zoom}/>
+          <GlobeView pick={pick} marked={marked} active={active} center={camera.current.center} layers={layers} grid={grid} selected={selected} choose={choose} focusKey={zoom}/>
         </Suspense>}
         <GisMap restoreCamera={restoreCamera} onCenter={trackCenter} background={!active || globe || terrain==='off'?undefined:terrain==='local'?overview:
             (view,size)=><GoogleTiles view={view} size={size} source={terrain} failed={()=>{

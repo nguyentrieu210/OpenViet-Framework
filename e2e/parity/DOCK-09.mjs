@@ -88,3 +88,64 @@ test('DOCK-09 · overlapping WebGL points show the requested top layer independe
   await expect.poll(()=>countColor(side,a)).toBeGreaterThan(40);
   await expect.poll(()=>countColor(main,b)).toBeGreaterThan(40);
 });
+
+test('DOCK-09 · globe pick and actual center pixel follow draw order even when lower point is selected',async t=>{
+  const {page,button,service}=await session(t);
+  const [a,b]=service.layers;
+  a.items[0].geometry.coordinates=[107,16];
+  a.items[1].geometry.coordinates=[126,16];
+  b.wire.source.schema.geometry_family='Point';
+  b.items=structuredClone(a.items);
+  b.wire.source.feature_count=2;
+  await page.reload();
+  await expect(button('Chỉnh sửa Điểm khảo sát')).toBeEnabled();
+  const first=await page.getByLabel('Màu Điểm khảo sát',{exact:true}).inputValue();
+  const second=await page.getByLabel('Màu Ranh giới',{exact:true}).inputValue();
+  expect(first).not.toEqual(second);
+  await button('Địa cầu').click();
+  const canvas=page.getByTestId('gis-globe-canvas');
+  const pixel=()=>canvas.evaluate(c=>{
+    const rgb=c.getContext('2d').getImageData(Math.floor(c.width/2),Math.floor(c.height/2),1,1).data;
+    return '#'+[...rgb].slice(0,3).map(v=>v.toString(16).padStart(2,'0')).join('');
+  });
+  await button('Về Việt Nam').click();
+  await expect.poll(pixel).toBe(first);
+  await canvas.click();
+  await expect(button('Xem đối tượng lớp Điểm khảo sát')).toHaveText('2/1');
+  await button('Chủ đề bản đồ').click();
+  await button('Vẽ trên Ranh giới').click();
+  await expect.poll(pixel).toBe(second);
+  await button('Chủ đề bản đồ').click();
+  await canvas.click();
+  await expect(button('Xem đối tượng lớp Ranh giới')).toHaveText('2/1');
+  await expect(button('Xem đối tượng lớp Điểm khảo sát')).toHaveText('2');
+});
+
+test('DOCK-09 · independent 2D and paused globe cameras, grid and drag',async t=>{
+  const {page,button}=await session(t);
+  const main=page.getByTestId('gis-map-canvas'),canvas=page.getByTestId('gis-globe-canvas');
+  await main.press(']');
+  await expect(main).toHaveAttribute('data-bearing','15');
+  await button('Địa cầu').click();
+  await button('Về Việt Nam').click();
+  await button('Phóng to địa cầu').click();
+  await expect(canvas).toHaveAttribute('data-zoom','1.250');
+  const grid=button('Lưới địa cầu');
+  await grid.click();
+  await expect(grid).toHaveAttribute('aria-pressed','true');
+  const {x,y,width,height}=await canvas.boundingBox();
+  await page.mouse.move(x+width/2,y+height/2);
+  await page.mouse.down();
+  await page.mouse.move(x+width/2-60,y+height/2+32,{steps:6});
+  await page.mouse.up();
+  await expect(canvas).not.toHaveAttribute('data-lon','107.0000');
+  await expect(button('Xem đối tượng lớp Điểm khảo sát')).toHaveText('2');
+  const camera=()=>canvas.evaluate(c=>[c.dataset.lon,c.dataset.lat,c.dataset.zoom]);
+  const expected=await camera();
+  await button('2D').click();
+  await expect(main).toHaveAttribute('data-bearing','15');
+  await button('Địa cầu').click();
+  await expect.poll(camera).toEqual(expected);
+  await expect(page.locator('.ov-globe')).toHaveAttribute('data-spinning','false');
+  await expect(grid).toHaveAttribute('aria-pressed','true');
+});

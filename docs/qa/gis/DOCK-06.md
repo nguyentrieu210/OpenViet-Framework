@@ -6,4 +6,6 @@ Result: DEV
 
 Kiểm tra bút vẽ, bỏ nét vẽ có xác nhận, khóa sau F5, nhãn, tên riêng và F7 trên tên lớp. Ctrl, Shift và Shift+F10 chọn đúng tập. Alt trên ô hiển thị cô lập rồi khôi phục. Nhấp giữa bản đồ bỏ qua lớp tắt chọn và chọn được vùng khi bật lại. F2 chỉ đổi tên hiển thị trên cây và chú giải của tài khoản trên thiết bị này. Nút chọn ảnh hưởng đến bắt đối tượng trên bản đồ 2D, bảng vẫn chọn được. Khóa cá nhân không thay đổi quyền trên máy chủ.
 
-Cần so trực tiếp với QGIS desktop, kiểm tra chế độ địa cầu và chỉ báo người biên tập, công việc, phân loại khi có dữ liệu thật.
+T158 · Chromium, dữ liệu giả lập. Ở 125%, tâm Việt Nam trùng một điểm nằm trên vùng. Đổi quyền chọn của từng lớp, bật lại khi vùng đã được chọn và kiểm tra số chọn ở cả hai lớp. Ctrl thêm vùng, Alt bỏ vùng. Tắt chọn cả hai rồi nhấp trái để bỏ lựa chọn. Ca khác bấm vào lòng rỗng của vùng với điểm ở bán cầu khuất. Chỉ chọn trên hình đã nạp, không thay đổi quyền đọc máy chủ.
+
+Còn cần đối chiếu các chỉ báo người biên tập, công việc và phân loại khi có dữ liệu thật.

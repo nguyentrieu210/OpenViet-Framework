@@ -11,3 +11,5 @@ Theo riêng góc xoay 15°, giữ góc nghiêng phụ 5°, liên kết tâm vớ
 PyQGIS 3.44.16-Solothurn, cây Điểm khảo sát rồi Ranh giới. Sau setCustomLayerOrder, thứ tự vẽ Ranh giới rồi Điểm khảo sát, giữ sau khi đọc QGZ. Bản web lưu thứ tự riêng theo tài khoản trên trình duyệt. Chưa kiểm thao tác nhiều cửa sổ QGIS native. Chưa đo thời gian khung hình với dữ liệu chạm giới hạn.
 
 Bộ thử Rust/PostGIS biệt lập 277af6fb. Chọn hai lớp khác nhau giữa hai khung, bật theo góc xoay rồi quay bản đồ chính bằng phím ]. Góc hiển thị trên khung phụ bằng góc chính.
+
+T158 · Địa cầu. Đo RGB tâm canvas trên hai lớp điểm chồng, kiểm tra cả trước và sau khi đảo thứ tự trong khi lớp dưới đang được chọn. Bấm lại phải chọn lớp vẽ trên. Ghi tâm sau kéo, mức phóng 1,25 và trạng thái dừng xoay, trở lại bản đồ phẳng đã xoay 15° rồi mở Địa cầu và so ba giá trị. Lưới dùng chung ở hai chế độ. Camera chỉ giữ trong vòng đời khung bản đồ dự án.

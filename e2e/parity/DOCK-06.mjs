@@ -93,3 +93,66 @@ test('DOCK-06 · overlapping features, total/selected count and quick symbol',as
   await page.getByLabel('Màu Ranh giới',{exact:true}).dblclick();
   await expect(page.getByRole('dialog',{name:'Thuộc tính lớp · Ranh giới'})).toBeVisible();
 });
+
+test('DOCK-06 · globe respects visibility and selectability across overlapping layers at 125%',async t=>{
+  const {page,button,service}=await session(t,{deviceScaleFactor:1.25});
+  service.layers[0].items[0].geometry.coordinates=[107,16];
+  service.layers[0].items[1].geometry.coordinates=[-73,-16]; // Same projection, back hemisphere.
+  service.layers[1].items[0].geometry.coordinates=[[[103,12],[111,12],[111,20],[103,20],[103,12]]];
+  await page.reload();
+  await expect(button('Chỉnh sửa Điểm khảo sát')).toBeEnabled();
+  const points=button('Xem đối tượng lớp Điểm khảo sát'),areas=button('Xem đối tượng lớp Ranh giới');
+  const allow=button('Cho phép chọn Điểm khảo sát');
+  await button('Địa cầu').click();
+  const canvas=page.getByTestId('gis-globe-canvas');
+  await button('Về Việt Nam').click();
+  await expect(canvas).toHaveAttribute('data-lon','107.0000');
+  await canvas.click();
+  await expect(points).toHaveText('2/1');
+  await allow.click();
+  await canvas.click();
+  await expect(areas).toHaveText('1/1');
+  await expect(points).toHaveText('2');
+  await allow.click();
+  await canvas.click();
+  await expect(points).toHaveText('2/1');
+  await expect(areas).toHaveText('1');
+  await allow.click();
+  await canvas.click({modifiers:['Control']});
+  await expect(points).toHaveText('2/1');
+  await expect(areas).toHaveText('1/1');
+  await canvas.click({modifiers:['Alt']});
+  await expect(areas).toHaveText('1');
+  await expect(points).toHaveText('2/1');
+  await button('Cho phép chọn Ranh giới').click();
+  await canvas.click();
+  await expect(points).toHaveText('2');
+  await expect(areas).toHaveText('1');
+  await allow.click();
+  await canvas.click();
+  await expect(points).toHaveText('2/1');
+  await page.getByLabel('Hiển thị Điểm khảo sát',{exact:true}).uncheck();
+  await canvas.click();
+  await expect(points).not.toHaveText('2/1');
+  await expect(areas).toHaveText('1');
+});
+
+test('DOCK-06 · globe skips back hemisphere and holes, clears on blank space',async t=>{
+  const {page,button,service}=await session(t);
+  service.layers[0].items[0].geometry.coordinates=[-73,-16];
+  service.layers[0].items[1].geometry.coordinates=[-72,-16];
+  const ring=d=>[[107-d,16-d],[107+d,16-d],[107+d,16+d],[107-d,16+d],[107-d,16-d]];
+  service.layers[1].items[0].geometry.coordinates=[ring(25),ring(8).reverse()];
+  await page.reload();
+  await expect(button('Chỉnh sửa Điểm khảo sát')).toBeEnabled();
+  await button('Địa cầu').click();
+  const canvas=page.getByTestId('gis-globe-canvas'),areas=button('Xem đối tượng lớp Ranh giới');
+  await button('Về Việt Nam').click();
+  await expect(canvas).toHaveAttribute('data-lon','107.0000');
+  const {width,height}=await canvas.boundingBox();
+  await canvas.click({position:{x:width/2+Math.min(width,height)*.12,y:height/2}});
+  await expect(areas).toHaveText('1/1');
+  await canvas.click();
+  await expect(areas).toHaveText('1');
+  await expect(button('Xem đối tượng lớp Điểm khảo sát')).toHaveText('2');
+});

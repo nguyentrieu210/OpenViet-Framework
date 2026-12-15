@@ -48,5 +48,6 @@
 }
 .ov-globe-tools button:first-child { min-width: 113px }
 .ov-globe-tools button svg { font-size: 15px; color: #9addff }
+.ov-globe-tools button[aria-pressed=true] { background: #32547e; box-shadow: inset 0 -2px #9addff }
 .ov-globe-tools button:hover { background: #244768 }
 .ov-globe-tools button:focus-visible,.ov-globe canvas:focus-visible { outline: 2px solid #84deff }

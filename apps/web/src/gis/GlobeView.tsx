@@ -3,7 +3,7 @@ import {IconCompass, IconMinus, IconPause, IconPlayArrow, IconPlus} from '@arco-
 import {geoArea, geoCentroid, geoDistance, geoGraticule10, geoOrthographic, geoPath, type GeoPermissibleObjects} from 'd3-geo';
 import {feature} from 'topojson-client';
 import world from 'world-atlas/land-110m.json';
-import type {GisSelection} from '@openviet-framework/workbench/gis/map';
+import {targetKey,type GisSelection} from '@openviet-framework/workbench/gis/map';
 import type {GlobeProps as Props,GlobeLayer} from '@openviet-framework/workbench/gis/map';
 import './globe.css';
 
@@ -11,7 +11,7 @@ type XY = [number,number];
 
 type Camera = {center:XY; zoom:number};
 type Item = {
-  target:GisSelection; shape:GeoPermissibleObjects; center:XY; layer:GlobeLayer;
+  key:string; target:GisSelection; shape:GeoPermissibleObjects; center:XY; layer:GlobeLayer;
   point:boolean; line:boolean; label:string; color:string;
 };
 const land = feature(world as unknown as Parameters<typeof feature>[0], 'land');
@@ -44,7 +44,8 @@ function scene(layers:GlobeLayer[]) {
         g.type==='MultiPolygon' ? {...g,coordinates:(g.coordinates as XY[][][]).map(orient)} : g) as GeoPermissibleObjects;
       const props=f.properties??{},tint=layer.colorFor?.(props)??layer.color,paint=layer.paintFor?.(props,tint);
       const label = layer.textFor?layer.textFor(props):layer.style?.label && f.properties && Object.hasOwn(f.properties,layer.style.label) ? f.properties[layer.style.label] : null;
-      items.push({shape,layer:paint?{...layer,style:{...layer.style,...paint}}:layer,color:paint?.color??tint,center:geoCentroid(shape),target:{layerId:layer.id,featureId:f.id},
+      const target={layerId:layer.id,featureId:f.id};
+      items.push({shape,key:targetKey(target),layer:paint?{...layer,style:{...layer.style,...paint}}:layer,color:paint?.color??tint,center:geoCentroid(shape),target,
         point:g.type.endsWith('Point'),line:g.type.endsWith('LineString'),
         label:label==null || typeof label==='object' ? '' : String(label).slice(0,72)});
     }
@@ -52,7 +53,39 @@ function scene(layers:GlobeLayer[]) {
   return items;
 }
 
-function paint(canvas:HTMLCanvasElement, camera:Camera, items:Item[], selected:GisSelection|null, grid:boolean, hit?:XY) {
+function viewport(canvas:HTMLCanvasElement,{center,zoom}:Camera) {
+  const cx=canvas.clientWidth/2,cy=canvas.clientHeight/2,r=Math.min(cx,cy)*.85*zoom;
+  const projection=geoOrthographic().translate([cx,cy]).rotate([-center[0],-center[1]]).scale(r).precision(.45);
+  return {cx,cy,r,projection};
+}
+
+// Project only the candidate geometry. No paint, backing-store resize or CSS/device pixel conversion.
+function hitTest(canvas:HTMLCanvasElement,camera:Camera,items:Item[],[x,y]:XY) {
+  const ctx=canvas.getContext('2d');
+  const {cx,cy,r,projection}=viewport(canvas,camera);
+  if(!ctx||!r||Math.hypot(x-cx,y-cy)>r)return null;
+  const path=geoPath(projection,ctx);
+  ctx.save();
+  try {
+    ctx.resetTransform();
+    ctx.lineJoin=ctx.lineCap='round';
+    for(let i=items.length-1;i>=0;i--){
+      const {layer,shape,point,line,target}=items[i];
+      if(layer.selectable===false)continue;
+      ctx.beginPath();
+      path.pointRadius(Math.max(6,(layer.style?.radius??5)+1))(shape);
+      if(!line&&ctx.isPointInPath(x,y,'evenodd'))return target;
+      ctx.lineWidth=Math.max(10,layer.style?.width??2);
+      if(!point&&ctx.isPointInStroke(x,y))return target;
+    }
+    return null;
+  } finally {
+    ctx.beginPath();
+    ctx.restore();
+  }
+}
+
+function paint(canvas:HTMLCanvasElement, camera:Camera, items:Item[], selected:GisSelection|null, grid:boolean, marked?:ReadonlySet<string>) {
   const ctx = canvas.getContext('2d');
   const w=canvas.clientWidth, h=canvas.clientHeight;
   if (!ctx || !w || !h) return null;
@@ -66,8 +99,7 @@ function paint(canvas:HTMLCanvasElement, camera:Camera, items:Item[], selected:G
   canvas.dataset.lon=center[0].toFixed(4);
   canvas.dataset.lat=center[1].toFixed(4);
   canvas.dataset.zoom=zoom.toFixed(3);
-  const cx=w/2, cy=h/2, r=Math.min(w,h)*.425*zoom;
-  const projection=geoOrthographic().translate([cx,cy]).rotate([-center[0],-center[1]]).scale(r).precision(.45);
+  const {cx,cy,r,projection}=viewport(canvas,camera);
   const path=geoPath(projection,ctx);
   ctx.setTransform(ratio,0,0,ratio,0,0);
   ctx.clearRect(0,0,w,h);
@@ -124,7 +156,6 @@ function paint(canvas:HTMLCanvasElement, camera:Camera, items:Item[], selected:G
   ctx.fillStyle=rim;
   ctx.fillRect(0,0,w,h);
 
-  let found:GisSelection|null=null;
   const focus=items.find(item=>same(item,selected));
   function draw(item:Item, highlight:boolean) {
     if (!ctx) return;
@@ -133,11 +164,6 @@ function paint(canvas:HTMLCanvasElement, camera:Camera, items:Item[], selected:G
     const radius=layer.style?.radius ?? 5;
     ctx.beginPath();
     path.pointRadius(radius)(item.shape);
-    if (hit) {
-      ctx.lineWidth=Math.max(8,size+4);
-      if ((!line && ctx.isPointInPath(hit[0]*ratio,hit[1]*ratio,'evenodd')) ||
-        ctx.isPointInStroke(hit[0]*ratio,hit[1]*ratio)) found=item.target;
-    }
     ctx.globalAlpha=highlight ? 1 : layer.style?.opacity ?? 1;
     if (!line) {
       ctx.fillStyle=item.color;
@@ -153,8 +179,7 @@ function paint(canvas:HTMLCanvasElement, camera:Camera, items:Item[], selected:G
     ctx.stroke();
     ctx.globalAlpha=1;
   }
-  for (const item of items) if (item!==focus) draw(item,false);
-  if (focus) draw(focus,true);
+  for (const item of items) draw(item,item===focus||!!marked?.has(item.key));
   ctx.restore();
   disc();
   ctx.lineWidth=1.1;
@@ -189,17 +214,19 @@ function paint(canvas:HTMLCanvasElement, camera:Camera, items:Item[], selected:G
   if (focus) annotate(focus.center,focus.label,false);
   for (const item of items) if (item!==focus) annotate(item.center,item.label,false);
   cities.forEach(([name,point],i)=>{if (i<3 || zoom>=2) annotate(point,name,true,i===0 || i===3 || i===4);});
-  return found;
 }
 
-export default function GlobeView({active,layers,selected,choose,grid,focusKey,center}:Props) {
+export default function GlobeView({active,layers,selected,choose,grid,focusKey,center,pick,marked,toggleGrid,resume}:Props) {
   const canvas=useRef<HTMLCanvasElement>(null);
-  const camera=useRef<Camera>({center:[...center],zoom:1});
+  const camera=useRef<Camera>({center:[...(resume?.current?.center??center)],zoom:resume?.current?.zoom??1});
   const drag=useRef<{pointer:number; x:number; y:number; start:XY; moved:boolean}|null>(null);
   const frame=useRef<()=>void>(()=>{});
   const lastFocus=useRef(focusKey);
   const items=useMemo(()=>scene(layers),[layers]);
-  const [spinning,spin]=useState(true);
+  const [spinning,spin]=useState(resume?.current?.spinning??true);
+  useLayoutEffect(()=>()=>{
+    if(resume)resume.current={...camera.current,center:[...camera.current.center],spinning};
+  },[resume,spinning]);
 
   function lookAt(position:XY, zoom=camera.current.zoom) {
     spin(false);
@@ -229,7 +256,7 @@ export default function GlobeView({active,layers,selected,choose,grid,focusKey,c
         view.center[0]=longitude(view.center[0]+Math.min(80,time-last)*.0025/view.zoom);
       }
       last=time;
-      paint(node,camera.current,items,selected,grid);
+      paint(node,camera.current,items,selected,grid,marked);
       if (spinning) schedule();
     }
     function schedule() { if (!raf && !document.hidden) raf=requestAnimationFrame(tick); }
@@ -255,7 +282,7 @@ export default function GlobeView({active,layers,selected,choose,grid,focusKey,c
       document.removeEventListener('visibilitychange',refresh);
       node.removeEventListener('wheel',wheel);
     };
-  },[active,spinning,items,selected,grid]);
+  },[active,spinning,items,selected,grid,marked]);
 
   function down(e:PointerEvent<HTMLCanvasElement>) {
     if (!active || e.button!==0 || !e.isPrimary) return;
@@ -280,7 +307,14 @@ export default function GlobeView({active,layers,selected,choose,grid,focusKey,c
     drag.current=null;
     if (d.moved || e.type!=='pointerup') return;
     const box=e.currentTarget.getBoundingClientRect();
-    choose(paint(e.currentTarget,camera.current,items,selected,grid,[e.clientX-box.left,e.clientY-box.top]));
+    if(!active||!box.width||!box.height)return;
+    const node=e.currentTarget;
+    const hit=hitTest(node,camera.current,items,[(e.clientX-box.left)*node.clientWidth/box.width,
+      (e.clientY-box.top)*node.clientHeight/box.height]);
+    const mode=e.altKey?'remove':e.shiftKey||e.ctrlKey||e.metaKey?'add':'replace';
+    if(pick){
+      if(hit||mode==='replace')pick(hit?[hit]:[],mode);
+    }else choose(hit);
   }
   return <div className="ov-globe" data-spinning={active && spinning}>
     <canvas ref={canvas} data-testid="gis-globe-canvas" tabIndex={0}
@@ -306,6 +340,7 @@ export default function GlobeView({active,layers,selected,choose,grid,focusKey,c
       }}/>
     <div role="group" aria-label="Điều khiển địa cầu" className="ov-globe-tools">
       <button type="button" onClick={()=>spin(!spinning)}>{spinning ? <IconPause/> : <IconPlayArrow/>}{spinning?'Dừng xoay':'Tiếp tục xoay'}</button>
+      {toggleGrid&&<button type="button" aria-label="Lưới địa cầu" aria-pressed={grid} onClick={toggleGrid}>Lưới</button>}
       <button type="button" onClick={home}><IconCompass/>Về Việt Nam</button>
       <button type="button" onClick={()=>zoomBy(1.25)} title="Phóng to địa cầu" aria-label="Phóng to địa cầu"><IconPlus/></button>
       <button type="button" onClick={()=>zoomBy(.8)} title="Thu nhỏ địa cầu" aria-label="Thu nhỏ địa cầu"><IconMinus/></button>

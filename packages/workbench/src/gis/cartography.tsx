@@ -7,6 +7,10 @@ export type GlobeLayer=GisMapLayer & {color:string;visible:boolean};
 export type GlobeProps={
   active:boolean; layers:GlobeLayer[]; selected:GisSelection|null; choose:(s:GisSelection|null)=>void;
   grid:boolean; focusKey:number; center:XY;
+  toggleGrid?:()=>void;
+  marked?:ReadonlySet<string>;
+  pick?:(hits:GisSelection[],mode:'replace'|'add'|'remove')=>void;
+  resume?:{current:{center:XY;zoom:number;spinning:boolean}|null};
 };
 export type Cartography={
   globe:ComponentType<GlobeProps>;

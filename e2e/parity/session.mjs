@@ -4,12 +4,12 @@ import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {gisFixture} from '../gis-fixtures.mjs';
 
-export async function session(t,{sandbox=false,imagePolicy=false,twoDisplays=false}={}){
+export async function session(t,{sandbox=false,imagePolicy=false,twoDisplays=false,deviceScaleFactor}={}){
   const dist=resolve(process.env.OVF_GIS_DIST || '../maphost');
   const html=await readFile(resolve(dist,'index.html'),'utf8');
   const browser=await chromium.launch({args:['--enable-unsafe-swiftshader',...(twoDisplays?['--screen-info={1920x1080}{1600x900}']:[])]});
   t.after(()=>browser.close());
-  let page=await browser.newPage({viewport:twoDisplays?null:{width:1440,height:900},serviceWorkers:sandbox?'allow':'block'});
+  let page=await browser.newPage({deviceScaleFactor,viewport:twoDisplays?null:{width:1440,height:900},serviceWorkers:sandbox?'allow':'block'});
   if(twoDisplays){
     // Test host only. A script-opened window can move without moving unrelated tabs.
     const opened=page.waitForEvent('popup',{timeout:6000});

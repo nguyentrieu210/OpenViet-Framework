@@ -115,3 +115,5 @@ Mốc 6ea0e38 có cùng tệp web đã dựng với ab59806. Trong Chromium trê
 Mốc 2a863fe đã qua 99 ca đơn vị, 148 ca chức năng, một ca hiệu năng và luồng PostGIS dev riêng. Ca Mốc A sau F5 từng vượt 5 giây khi chạy đồng thời và qua khi chạy riêng cùng mã, chưa xác định nguyên nhân. Thực đo QGIS Desktop 3.44.16 xem DOCK-01 và STYLE-01.
 
 Mốc 9b9297b qua 102 ca đơn vị, 150 ca chức năng, một ca hiệu năng và 13 ca Rust của gateway. Đối chiếu luồng nhập ba định dạng trên PostGIS dev tại OUTPUT-07. QGIS 3.44.16 kiểm tra 72 điểm chuyển hệ và 42 tệp kiểu. Chưa có bằng chứng đồng bộ hai chiều với QGIS Desktop.
+
+Mốc f016a03 qua 104 ca đơn vị, 155 ca chức năng, một ca hiệu năng và PostGIS dev riêng. Đã thử cửa sổ nổi, hai màn hình ảo Chromium, kiểm đích và đóng cửa sổ khi mất quyền. Còn thiếu màn hình vật lý và PWA cài độc lập. T158 thêm đối chiếu chọn theo lớp và camera Địa cầu tại DOCK-06, DOCK-09.
