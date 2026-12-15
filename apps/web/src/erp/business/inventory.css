@@ -43,3 +43,14 @@
 .erp-stock p {text-align:center;color:var(--text-muted);padding:18px}
 .erp-stock p[role=alert] {color:var(--danger)}
 .erp-stock footer {justify-content:flex-end}
+.erp-stock-period tbody tr {cursor:default}
+.erp-stock-period .erp-stock-tools label:has(input[type=date]) {flex:0 0 165px}
+.erp-stock-period :is(small,header span) {font-size:12px;color:var(--text-muted)}
+.erp-stock-period [role=alert] {color:var(--danger)}
+.erp-stock-period td {overflow-wrap:anywhere}
+.erp-stock-period td.num {white-space:nowrap}
+.erp-reconcile {display:grid;gap:8px;padding:12px;background:var(--fill);border-radius:9px}
+.erp-reconcile>div {display:flex;flex-wrap:wrap;gap:6px;max-height:112px;overflow:auto}
+.erp-reconcile label {display:flex;gap:6px;align-items:center;padding:5px 9px;border-radius:6px;background:var(--surface-card);cursor:pointer}
+.erp-reconcile label:has(input:checked) {background:var(--surface-selected);color:var(--ink)}
+.erp-reconcile input {accent-color:var(--brand-accent)}

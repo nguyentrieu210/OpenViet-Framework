@@ -24,7 +24,7 @@ function useStockData<T>(request:(signal:AbortSignal)=>Promise<T>):{data?:T;erro
   return result?.request===request?result:{};
 }
 
-function Pager({offset,total,onChange}:{offset:number;total:number;onChange:(n:number)=>void}) {
+export function Pager({offset,total,onChange}:{offset:number;total:number;onChange:(n:number)=>void}) {
   if(total<=pageSize && !offset)return null;
   return <footer>
     <span>{total>offset?offset+1:0}–{Math.min(offset+pageSize,total)} / {total}</span>

@@ -1,3 +1,4 @@
+import { StockLedger } from '../StockPeriod';
 import { IconBook } from '@arco-design/web-react/icon';
 import { AccountingPanel, AccountingProvider, AccountingToolbar } from './AccountingPanel';
 import type { BusinessApp } from '../definition';
@@ -13,6 +14,7 @@ export const accounting: BusinessApp = {
     { id: 'journals', title: 'Bút toán nhật ký', component: props => <AccountingPanel {...props} view="journals" />, initiallyClosed: true },
     { id: 'financial', title: 'Báo cáo tài chính', initiallyClosed: true, component: props => <AccountingPanel {...props} view="financial" /> },
     { id: 'trial-balance', title: 'Bảng cân đối phát sinh', component: props => <AccountingPanel {...props} view="trial-balance" />, initiallyClosed: true },
+    { id: 'stock-ledger', title: 'Đối chiếu kho và sổ cái', component: StockLedger, initiallyClosed: true },
     { id: 'ledger', title: 'Sổ cái tài khoản', component: props => <AccountingPanel {...props} view="ledger" />, initiallyClosed: true },
   ],
 };

@@ -1,6 +1,53 @@
 import {test,expect} from '@playwright/test';
 import {isolatedQaUser} from './helpers.mjs';
 
+test('Period stock and ledger reconcile decimal balances in the selected company',async({page})=>{
+ const tenant=crypto.randomUUID();
+ const token=isolatedQaUser('period-user',tenant,'admin').token;
+ await page.addInitScript(t=>{sessionStorage.setItem('ovf:session:token',t);localStorage.setItem('ovf:appearance:v1','light')},token);
+ const scopes=[];
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.route('**/api/erp/inventory/period?*',async route=>{
+   scopes.push(route.request().headers()['x-ovf-company']);
+   const params=new URL(route.request().url()).searchParams;
+   const to=params.get('to'),from=params.get('from');
+   const row={warehouse:'HN',item:'VT1',lot_no:'LOT-01',expiry_date:'2020-01-01',shortage:false,mixed_expiry:false,
+     opening:'1',received:'2',issued:'1',quantity:'2',opening_value:'10',receipts:'20',cost:'10',value:'20'};
+   await route.fulfill({json:{from,to,movements:2,value:'20',rows:[row]}});
+ });
+ await page.route('**/api/accounting/reports/trial-balance?*',async route=>{
+   const params=new URL(route.request().url()).searchParams;
+   const a={account_code:'152',account_name:'Vật liệu',net_balance:'17.25',account_type:'asset',currency:'VND'};
+   await route.fulfill({json:{tenant_id:tenant,currency_totals:[],grand_debit:null,grand_credit:null,balanced:true,company_code:params.get('company'),as_of:params.get('as_of'),
+     rows:[a,{...a,account_code:'156',net_balance:'2.75'},{...a,account_code:'USD1',currency:'USD'}]}});
+ });
+ await page.goto('/?app=inventory');
+ await page.getByText('Nhập xuất tồn',{exact:true}).first().click();
+ const period=page.locator('.erp-stock-period:visible');
+ await expect(period).toContainText('LOT-01');
+ await period.getByLabel('Cảnh báo lô').selectOption('expired');
+ await expect(period).toContainText('Quá hạn');
+ await period.getByRole('button',{name:'Giá trị (₫)'}).click();
+ await expect(period).toContainText('Giá vốn xuất');
+ await period.getByLabel('Cảnh báo lô').selectOption('soon');
+ await expect(period).toContainText('Không có lô phù hợp');
+ await page.goto('/?app=accounting');
+ await page.locator('#workbench-nav').getByRole('button',{name:'Đối chiếu kho và sổ cái',exact:true}).click();
+ await expect(period.getByRole('checkbox')).toHaveCount(2);
+ await period.getByLabel(/152 ·/).check();
+ await expect(period).toContainText('Kho − sổ 2,75');
+ await period.getByLabel(/156 ·/).check();
+ await expect(period).toContainText('Kho − sổ 0');
+ await period.getByLabel('Tìm kho, mã hàng, số lô').fill('ZZZ');
+ await expect(period).toContainText('Không có lô phù hợp');
+ await expect(period).toContainText('Kho − sổ 0');
+ await period.getByLabel('Tìm kho, mã hàng, số lô').fill('');
+ await page.screenshot({path:test.info().outputPath('reconcile.png')});
+ expect(scopes.length).toBeGreaterThanOrEqual(2);
+ expect(scopes.every(s=>s==='OVF-VN')).toBe(true);
+ expect(errors).toEqual([]);
+});
+
 test('Orders, approved stock, accounting templates, amounts and inventory units',async({page,request})=>{
  const shot=name=>page.screenshot({path:test.info().outputPath(name)});
  const tenant='11111111-1111-4111-8111-111111111111';
