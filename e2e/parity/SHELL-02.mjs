@@ -58,6 +58,7 @@ test('SHELL-02 · move all groups, float, size, restore and reset without losing
   await expect(palette).toBeVisible();
   await expect(top).toBeHidden();
   await button('Gắn lại Góc nhìn').click();
+  await expect(handle('view')).toBeFocused();
   await expect(top).toBeVisible();
   assert.equal((await order(top))[0],'edit');
   await button('Xem').click();
@@ -79,4 +80,56 @@ test('SHELL-02 · move all groups, float, size, restore and reset without losing
   await button('Khôi phục bố cục QGIS').click();
   await expect.poll(()=>order(top)).toEqual(first);
   await expect.poll(()=>order(lower)).toEqual(second);
+});
+
+test('SHELL-02 · corner stays fixed through resizing, interrupted drags and reload',async t=>{
+  const {page,button}=await session(t);
+  const handle=page.locator('[data-band="view"] .ovg-band-handle');
+  const palette=page.locator('.ovg-palette');
+  const size=button('Đổi kích thước Góc nhìn'),move=button('Di chuyển thanh nổi Góc nhìn');
+  await handle.press('Enter');
+  await expect(palette).toBeVisible();
+  const box=()=>palette.boundingBox();
+  const fixed=(a,b)=>Math.max(Math.abs(a.x-b.x),Math.abs(a.y-b.y));
+  const diff=(a,b)=>Math.max(fixed(a,b),Math.abs(a.width-b.width),Math.abs(a.height-b.height));
+  const initial=await box();
+  await size.press('ArrowRight');
+  await size.press('Shift+ArrowRight');
+  await size.press('ArrowDown');
+  const keyed=await box();
+  assert.equal(keyed.width,initial.width+17);
+  assert.ok(keyed.height>=initial.height+16);
+  assert.ok(fixed(initial,keyed)<=1);
+  const drag=async(control,dx,dy)=>{
+    const b=await control.boundingBox();
+    const x=b.x+b.width-3,y=b.y+b.height-3;
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:5});
+  };
+  for(const [control,action] of [[move,'escape'],[size,'escape'],[move,'blur'],[size,'pointercancel']]){
+    await drag(control,45,25);
+    assert.ok(diff(keyed,await box())>15);
+    if(action==='escape')await page.keyboard.press('Escape');
+    else if(action==='blur')await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    else await control.evaluate(el=>el.dispatchEvent(new PointerEvent('pointercancel',{pointerId:1,bubbles:true})));
+    assert.ok(diff(keyed,await box())<=1);
+    await page.mouse.up();
+    assert.ok(diff(keyed,await box())<=1);
+  }
+  await drag(size,36,20);
+  await page.mouse.up();
+  const changed=await box();
+  assert.ok(fixed(keyed,changed)<=1);
+  assert.ok(changed.width>=keyed.width+35);
+  await page.reload();
+  await expect(palette).toBeVisible();
+  await expect.poll(async()=>diff(changed,await box())).toBeLessThanOrEqual(1);
+  await drag(size,2000,1200);
+  await page.mouse.up();
+  const large=await box(),host=await page.locator('.ovg-project-map').boundingBox();
+  assert.ok(fixed(changed,large)<=1);
+  assert.ok(large.x+large.width<=host.x+host.width+1&&large.y+large.height<=host.y+host.height+1);
+  await button('Gắn lại Góc nhìn').press('Enter');
+  await expect(handle).toBeFocused();
 });

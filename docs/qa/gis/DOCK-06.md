@@ -11,3 +11,5 @@ T158 · Chromium, dữ liệu giả lập. Ở 125%, tâm Việt Nam trùng mộ
 Còn cần đối chiếu các chỉ báo người biên tập, công việc và phân loại khi có dữ liệu thật.
 
 T159 · scripts/check-gis-desktop.py dùng QTest nhấp hai dòng cùng tên, dòng thứ hai với Ctrl. So sánh tập ID của selectedLayers với hai ID ban đầu để tránh đếm nhầm theo tên. Chỉ đo thao tác trên cây. Địa cầu dùng ca riêng trên Chromium.
+
+Mốc be142eca398d048683a65ca708b04f83993db7cd, QGIS Desktop 3.44.16 trên Xvfb. Hai lớp cùng tên trong nhóm sâu ba cấp, một lớp bị ẩn. Ctrl chọn được hai ID khác nhau, khớp tập ID đầu vào. Nút khóa chọn từng lớp trên Địa cầu là kiểm tra riêng của Framework.

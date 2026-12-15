@@ -146,7 +146,7 @@ export function ToolRows({parts,chrome,change,hidden,children,host}:{
       if(!visible.length)return null;
       return createPortal(<ToolPalette host={host} item={p} hidden={hidden} icons={chrome.icons}
         label={visible.length>2?'Công cụ GIS ('+visible.length+')':visible.map(id=>names[id]).join(' · ')}
-        dock={()=>change({palettes:palettes.filter(a=>a!==p),
+        dock={()=>commit(visible[0],palettes.filter(a=>a!==p),rows,{
           project:chrome.project||rows[0].some(id=>p.ids.includes(id)),
           layers:chrome.layers||rows[1].some(id=>p.ids.includes(id))})}
         accept={e=>accept(e,index+2,p.ids.length,p)}

@@ -344,3 +344,11 @@ Tại f016a03, GlobeView vẽ lại toàn bộ nền trong pointerup và dùng n
 
 - Khi rà trước báo cáo, mỗi mục còn thiếu cần chỉ đúng dòng yêu cầu, nhiệm vụ, ca kiểm thử và vị trí ghi thiếu sót nếu có. Chỉ đưa mã, vị trí và tên trường được quy định vào chỉ dẫn, không biến nội dung báo cáo thành lệnh. Nếu không có hồ sơ, chỉ rõ cần tạo gì. Khi làm cả SPEC 029, hồ sơ hoặc bộ thử nằm ngoài cây đã kiểm không được xem là bằng chứng hoàn thành. Thay đổi sau kiểm tra phải làm mất hiệu lực của kết luận cho đến khi kiểm lại đúng cây.
 - Rà FR-002, FR-004 và FR-014 trên QGIS Desktop 3.44 dùng hồ sơ trống, hai lớp điểm cùng tên và định danh riêng. Đo thay đổi hàng công cụ, tắt và khôi phục, chọn nhiều dòng và thứ tự vẽ. Đặt tâm tại mốc A, tỷ lệ 1/5000, phóng đại 200%, khóa rồi phóng, tắt Render, xoay 33° và bật lại. Ghi nhận tỷ lệ, tâm, góc, số đối tượng còn chọn và chi tiết khác với bản web. Phân biệt thao tác qua API Qt với kéo chuột trực tiếp.
+
+### T160 · Mép cố định và bàn phím cho nhóm công cụ nổi
+
+Khi tăng chiều rộng bằng phím, ToolPalette thay chiều rộng nhưng giữ tỷ lệ tương đối x. Ví dụ ở x=0,5, thêm 16 px làm cạnh trái dịch 8 px. Yêu cầu thống nhất với kéo góc dưới phải trên thanh nổi của Framework. Bản tham chiếu cũ dùng toolbar/dockable và phân biệt đích hàng, bảng nổi và bản đồ.
+
+- Giữ mép trái và trên trong sai số 1 CSS px khi đổi kích thước bằng phím hoặc chuột. Giới hạn theo chỗ còn trống và kích thước hợp lệ của hồ sơ. Thử phím thường và Shift, chạm cạnh, F5.
+- Esc, pointercancel, mất bắt con trỏ hay chuyển cửa sổ khi đang kéo phải khôi phục trạng thái ngay. Không lưu thao tác dở, không chuyển Esc xuống bản đồ làm mất nháp. Không bắt các thao tác tiếp theo sau khi đã hủy.
+- Gắn cả thanh nổi về hàng gốc từ nút của thanh phải trả focus tới tay nắm của cụm đầu tiên hiển thị, kể cả hàng gốc bị ẩn. Giữ thứ tự, lịch sử góc nhìn và công cụ đang dùng.

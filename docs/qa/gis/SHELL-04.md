@@ -11,3 +11,5 @@ Result: DEV
 - Cần rà nhãn, nét vẽ, mức zoom cực trị, nguồn ảnh thật. Render giữ cảnh hiện tại trong React và tạm dừng cập nhật camera, dữ liệu MapLibre. Các yêu cầu đã gửi có thể hoàn tất. Không áp dụng cho chế độ Địa cầu.
 
 T159 · Trên QGIS Desktop 3.44, thử QgsMapCanvas ở EPSG:3857 với mốc A (108.438, 11.942). Đặt 1/5000, phóng đại 200%, khóa tỷ lệ rồi phóng thêm hai lần. Kiểm riêng mẫu số và hệ số phóng đại. Mở khóa, đặt 100%, tắt Render, xoay 33° và bật lại. Đo khoảng lệch tâm theo mét chiếu và kiểm đúng ID còn chọn. Chưa so điểm ảnh trong lúc tạm dừng hoặc DPI vật lý.
+
+Mốc be142eca398d048683a65ca708b04f83993db7cd. Trên QGIS Desktop 3.44.16, mẫu số 4999,999999991753 ở 200% và 5000,000000016497 ở 400% đều nằm trong ngưỡng 1. Khi bật lại Render, góc 33°, tâm lệch 0 m, còn chọn đúng 1 đối tượng. Chromium dùng tỷ lệ hiển thị 5000 ở cả hai mức, cùng góc và tọa độ hiển thị. Đã kiểm mã giao diện quản trị với API giả và dữ liệu bộ nhớ trên desktop. Không suy ra độ chính xác trắc địa.

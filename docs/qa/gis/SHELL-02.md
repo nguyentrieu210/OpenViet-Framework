@@ -9,3 +9,5 @@ Ca e2e/parity/SHELL-02.mjs trên Chromium chuyển tám nhóm qua hai hàng bằ
 Chưa kiểm mọi tổ hợp màn hình và hồ sơ. Thanh lưu theo tài khoản và dự án trong trình duyệt.
 
 T159 · Trong QGIS Desktop 3.44, kiểm thanh điều hướng có thể di chuyển, chuyển thành hàng riêng bằng QMainWindow, lưu bố cục, ẩn, phục hồi hàng vừa lưu và khôi phục bố cục gốc. Tách hành vi này khỏi thử kéo chuột và F5 trên Chromium. Chưa đo kéo bằng chuột trên hai màn hình vật lý.
+
+Mốc be142eca398d048683a65ca708b04f83993db7cd, QGIS Desktop 3.44.16, 1440 × 900, Xvfb. Thanh mMapNavToolBar ở vùng trên (Qt 4) khôi phục đúng trạng thái sau khi thêm ngắt hàng và ẩn. Khôi phục được trạng thái gốc. Thao tác qua Qt, chưa so kéo chuột native. T160 bổ sung đo góc cố định của thanh nổi trên Chromium, giới hạn sai lệch 1 CSS px khi tăng 17 px, kéo, hủy hoặc F5. Đối chiếu nút gắn lại khi hàng đích đã ẩn.
