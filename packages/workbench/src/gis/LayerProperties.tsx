@@ -6,6 +6,7 @@ import type {LayerState} from './useProject';
 import {cleanPath,invalidPath} from './layerTree';
 import {patchStyle,rulesFor,matchesRule,type StylePatch} from './mapLabels';
 import {Swatch} from './LayerDock';
+import {RuleEditor} from './RuleEditor';
 import {LabelEditor} from './LabelEditor';
 import {ClassificationEditor} from './ClassificationEditor';
 import {classesFor} from './classification';
@@ -22,6 +23,7 @@ function SymbolEditor({row,apply}:Editor){
   const controls=([['opacity','Độ đậm',0,100],['width','Nét vẽ',1,12],['radius','Bán kính',2,20]] as const)
     .filter(([key])=>key==='opacity'||(key==='radius')===row.meta.geometryType.endsWith('Point'));
   return <>
+    <RuleEditor key={'rules-'+row.meta.id} row={row} apply={apply}/>
     <ClassificationEditor key={row.meta.id} row={row} apply={apply}/>
     {!classesFor(row)&&<label>Màu<span className="ovg-color-pick"><input type="color" aria-label="Màu ký hiệu" value={row.color}
       onChange={e=>apply({color:e.target.value})}/><output>{row.color}</output></span></label>}
@@ -47,6 +49,33 @@ function GroupInput({value,set}:{value:string;set:(path:string)=>void}){
   </>;
 }
 const invalid='Tối đa 4 cấp và 200 ký tự. Không để trống tên nhóm.';
+function DisplayOptions({row,apply:edit,page}:Editor&{page:'quick'|'Bộ lọc'|'Hiển thị'}){
+  const rule=rulesFor(row),meta=row.meta;
+  return <>
+          {page!=='Hiển thị'&&<>
+            <label>Trường lọc<select value={rule.filterField} onChange={e=>edit({rules:{filterField:e.target.value}})}>
+              <option value="">Tất cả đối tượng</option>
+              {meta.fields.map(f=><option value={f.id} key={f.id}>{f.name}</option>)}
+            </select></label>
+            <label>Điều kiện<select aria-label="Điều kiện lọc" disabled={!rule.filterField} value={rule.filterOp}
+              onChange={e=>edit({rules:{filterOp:e.target.value as typeof rule.filterOp}})}>
+              <option value="equals">Bằng</option><option value="contains">Chứa</option>
+              <option value="not_equals">Khác</option><option value="not_empty">Không rỗng</option>
+            </select></label>
+            {rule.filterOp!=='not_empty'&&<label>Giá trị lọc<input type="text" disabled={!rule.filterField} maxLength={256}
+              value={rule.filterValue} onChange={e=>edit({rules:{filterValue:e.target.value}})}/></label>}
+            <p>{row.features.filter(f=>matchesRule(f.properties,rule)).length} / {row.features.length} đối tượng đã tải phù hợp. Bộ lọc chỉ thay đổi hiển thị trên bản đồ.</p>
+            <button disabled={!rule.filterField} onClick={()=>edit({rules:{filterField:'',filterValue:'',filterOp:'equals'}})}>Xóa bộ lọc</button>
+          </>}
+          {page!=='Bộ lọc'&&<>
+            {([['minZoom','Zoom tối thiểu',0,21],['maxZoom','Zoom tối đa',1,22]] as const).map(([key,title,min,max])=>
+              <label key={key}>{title}<span className="ovg-style-slider"><input type="range" min={min} max={max} value={rule[key]}
+                aria-label={title} onChange={e=>{const value=Number(e.target.value);edit({rules:{[key]:value,...(page==='quick'?key==='minZoom'?{maxZoom:Math.max(rule.maxZoom,value)}:{minZoom:Math.min(rule.minZoom,value)}:{})}})}}/><output>{rule[key]}</output></span></label>)}
+            <p>Lớp chỉ hiện trên bản đồ 2D trong khoảng zoom đã chọn.</p>
+            <button onClick={()=>edit({rules:{minZoom:0,maxZoom:22}})}>Hiện ở mọi mức zoom</button>
+          </>}
+  </>;
+}
 export function StylePanel(){
   const m=useGis(),row=m.layer;
   const [group,setGroup]=useState('');
@@ -65,6 +94,7 @@ export function StylePanel(){
         {bad&&<small role="alert">{invalid}</small>}
         <SymbolEditor row={row} apply={apply}/>
         <LabelEditor key={row.meta.id} row={row}/>
+        <details className="ovg-expression-box"><summary>Lọc và mức zoom</summary><DisplayOptions row={row} apply={apply} page="quick"/></details>
         <small>{m.doc.allowed?'Lưu bản đồ để chia sẻ kiểu hiển thị.':'Chỉ xem trước trong phiên này.'}</small>
       </fieldset>
     </div>
@@ -126,28 +156,7 @@ function PropertiesDialog({row}:{row:LayerState}){
         {page!=='Nguồn dữ liệu'&&page!=='Trường dữ liệu'&&<div className="ovg-layer-editor"><fieldset disabled={locked}>
           {page==='Thông tin'&&<label>Nhóm lớp<GroupInput value={group} set={s=>{setGroup(s);notify(false)}}/></label>}
           {page==='Ký hiệu'&&<SymbolEditor row={pending} apply={edit}/>}
-          {page==='Bộ lọc'&&<>
-            <label>Trường lọc<select value={rule.filterField} onChange={e=>edit({rules:{filterField:e.target.value}})}>
-              <option value="">Tất cả đối tượng</option>
-              {meta.fields.map(f=><option value={f.id} key={f.id}>{f.name}</option>)}
-            </select></label>
-            <label>Điều kiện<select aria-label="Điều kiện lọc" disabled={!rule.filterField} value={rule.filterOp}
-              onChange={e=>edit({rules:{filterOp:e.target.value as typeof rule.filterOp}})}>
-              <option value="equals">Bằng</option><option value="contains">Chứa</option>
-              <option value="not_equals">Khác</option><option value="not_empty">Không rỗng</option>
-            </select></label>
-            {rule.filterOp!=='not_empty'&&<label>Giá trị lọc<input type="text" disabled={!rule.filterField} maxLength={256}
-              value={rule.filterValue} onChange={e=>edit({rules:{filterValue:e.target.value}})}/></label>}
-            <p>{row.features.filter(f=>matchesRule(f.properties,rule)).length} / {row.features.length} đối tượng đã tải phù hợp. Bộ lọc chỉ thay đổi hiển thị trên bản đồ.</p>
-            <button disabled={!rule.filterField} onClick={()=>edit({rules:{filterField:'',filterValue:'',filterOp:'equals'}})}>Xóa bộ lọc</button>
-          </>}
-          {page==='Hiển thị'&&<>
-            {([['minZoom','Zoom tối thiểu',0,21],['maxZoom','Zoom tối đa',1,22]] as const).map(([key,title,min,max])=>
-              <label key={key}>{title}<span className="ovg-style-slider"><input type="range" min={min} max={max} value={rule[key]}
-                aria-label={title} onChange={e=>edit({rules:{[key]:Number(e.target.value)}})}/><output>{rule[key]}</output></span></label>)}
-            <p>Lớp chỉ hiện trên bản đồ 2D trong khoảng zoom đã chọn.</p>
-            <button onClick={()=>edit({rules:{minZoom:0,maxZoom:22}})}>Hiện ở mọi mức zoom</button>
-          </>}
+          {(page==='Bộ lọc'||page==='Hiển thị')&&<DisplayOptions row={pending} apply={edit} page={page}/>}
           {page==='Nhãn'&&<LabelEditor row={pending} apply={edit} expanded/>}
         </fieldset></div>}
       </section>

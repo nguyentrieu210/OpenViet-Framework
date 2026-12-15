@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState,type PointerEvent} from 'react';
 import {GisError} from './api';
-import {useGis} from './projectModel';
+import {mapViewLayer,useGis} from './projectModel';
 import {arrange,atlas,confirmPins,element,initial,kinds,lens,loadInk,papers,position,scale,groundScale,size,valid,
   type Ink,type Item,type Kind,type Page,type Sheet} from './printPlan';
 import {picture,vertexCount} from './printRender';
@@ -40,7 +40,7 @@ export default function PrintStudio({close}:{close:()=>void}){
     draw([]);pick('');
     const all=await m.gis.sheets(m.scope,signal);
     signal.throwIfAborted();list(all);if(!all.some(r=>r.id===library))browse('');
-    const next=await loadInk(m.gis,m.scope,layers.filter(l=>!omit.includes(l.meta.id)).map(l=>({meta:l.meta,color:l.color})),signal);
+    const next=await loadInk(m.gis,m.scope,layers.filter(l=>!omit.includes(l.meta.id)).map(l=>({meta:l.meta,color:l.color,view:mapViewLayer(l,[])})),signal);
     vertexCount(next);signal.throwIfAborted();draw(next);seek(0);
   });
   useEffect(()=>{

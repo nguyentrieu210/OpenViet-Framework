@@ -30,12 +30,14 @@ export type GisMapLayer = {
   id: string;
   name: string;
   color?: string;
+  paintFor?:(p:Record<string,unknown>,fallback:string)=>import('./styleRules').Paint|undefined;
+  textFor?:(p:Record<string,unknown>)=>string;
   colorFor?:(props:Record<string,unknown>)=>string;
   visible?: boolean;
   selectable?: boolean;
   bounds?:WindowBounds;
   preview?:WindowFeature[];
-  style?: {opacity?:number; width?:number; radius?:number; label?:string; labels?:LabelStyle;minZoom?:number;maxZoom?:number};
+  style?: {outline?:string;opacity?:number; width?:number; radius?:number; label?:string; labels?:LabelStyle;minZoom?:number;maxZoom?:number};
   features: { id: string; properties?: Record<string, unknown>; geometry: GisGeometry | null }[];
 };
 export type MapTool = 'zoomBox' | 'rect' | 'poly' | 'identify' | 'select' | 'pan' | 'distance' | 'area';
@@ -136,7 +138,7 @@ function FeatureShape({ shape, color, active, project, style, selectionColor }: 
     {shape.polygons.map((rings, i) => {
       const d = rings.map(ring => pathData(ring, project) + 'Z').join('');
       return <g key={i}>
-        <path d={d} stroke="white" fill="none" strokeOpacity=".78" strokeWidth={width+2}/>
+        <path d={d} stroke={style?.outline??"white"} fill="none" strokeOpacity=".78" strokeWidth={width+2}/>
         <path d={d} fillRule="evenodd" stroke={stroke} strokeWidth={width}
           fill={stroke} fillOpacity={active ? .29 : .16} />
       </g>;
@@ -145,7 +147,7 @@ function FeatureShape({ shape, color, active, project, style, selectionColor }: 
       const d = pathData(line, project);
       return <g key={i} fill="none">
         <path d={d} stroke="transparent" strokeWidth="14" />
-        <path d={d} stroke="white" strokeOpacity={.85} strokeWidth={width+2.5} />
+        <path d={d} stroke={style?.outline??"white"} strokeOpacity={.85} strokeWidth={width+2.5} />
         <path d={d} stroke={stroke} strokeWidth={width} />
       </g>;
     })}
@@ -153,7 +155,7 @@ function FeatureShape({ shape, color, active, project, style, selectionColor }: 
       const [cx, cy] = project(point);
       return <g key={i}>
         <circle cx={cx} cy={cy} r={radius*2} fill={stroke} fillOpacity={active ? .25 : .13} />
-        <circle cx={cx} cy={cy} r={radius} stroke="white" strokeWidth={2} fill={stroke} />
+        <circle cx={cx} cy={cy} r={radius} stroke={style?.outline??"white"} strokeWidth={2} fill={stroke} />
       </g>;
     })}
   </>;
@@ -280,8 +282,11 @@ export function GisMap({
         if (!shape) { skipped++; return []; }
         const key=layer.style?.label;
         const value=key && feature.properties && Object.hasOwn(feature.properties,key) ? feature.properties[key] : null;
-        const caption=value!==null && typeof value!=='object' ? String(value).slice(0,96) : '';
-        return [{ preview, style:layer.style, caption, ref: { layerId: layer.id, featureId: feature.id }, shape, color:preview?color:layer.colorFor?.(feature.properties??{})??color, label: layer.name, geometry: feature.geometry }];
+        const props=feature.properties??{};
+        const tint=preview?color:layer.colorFor?.(props)??color;
+        const paint=preview?undefined:layer.paintFor?.(props,tint);
+        const caption=!preview&&layer.textFor?layer.textFor(props):value!==null && typeof value!=='object' ? String(value).slice(0,96) : '';
+        return [{ preview, style:paint?{...layer.style,...paint}:layer.style, caption, ref: { layerId: layer.id, featureId: feature.id }, shape, color:paint?.color??tint, label: layer.name, geometry: feature.geometry }];
       });
     });
     // Paint fills before strokes and symbols so a survey point inside a
@@ -338,12 +343,8 @@ export function GisMap({
   ),[loaded,zoomLimited,zoom,editMode,selected]);
   const features=useMemo(()=>{
     if(magnitude===1)return visible;
-    const styles=new Map<string,GisMapLayer['style']>();
-    return visible.map(f=>{
-      if(!styles.has(f.ref.layerId))styles.set(f.ref.layerId,{...f.style,
-        radius:(f.style?.radius??5)*magnitude,width:(f.style?.width??2)*magnitude});
-      return {...f,style:styles.get(f.ref.layerId)};
-    });
+    return visible.map(f=>({...f,style:{...f.style,
+      radius:(f.style?.radius??5)*magnitude,width:(f.style?.width??2)*magnitude}}));
   },[visible,magnitude]);
   const pickable=useMemo(()=>{
     const skip=new Set(layers.filter(l=>l.selectable===false).map(l=>l.id));

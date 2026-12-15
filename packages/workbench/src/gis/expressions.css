@@ -1,0 +1,13 @@
+.ovg-layer-editor .ovg-expression-box{grid-column:1/-1;min-width:0;display:block;padding:5px 0;border-top:1px solid var(--border-subtle);font-size:12px}
+.ovg-expression-box summary{cursor:pointer;line-height:24px;font-weight:600}
+.ovg-expression-box[open]>:not(summary){margin:5px 0}
+.ovg-layer-editor .ovg-expression-box :is(label,small){display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.ovg-layer-editor .ovg-expression-box>div{display:flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}
+.ovg-layer-editor .ovg-expression-box :is(input,select,textarea){min-width:0;max-width:100%;box-sizing:border-box}
+.ovg-layer-editor .ovg-expression-box textarea{resize:vertical;min-height:54px;width:100%;color:inherit;background:var(--surface-raised);border:1px solid var(--border-control);border-radius:4px;padding:6px;font:12px/1.4 monospace}
+.ovg-layer-editor .ovg-expression-box select{flex:1}
+.ovg-layer-editor .ovg-expression-sample select{max-width:95px}
+.ovg-expression-box button[aria-pressed]{width:100%;display:flex;gap:6px;justify-content:flex-start;overflow:hidden}
+.ovg-expression-box button[aria-pressed=true]{background:var(--surface-selected);font-weight:650}
+.ovg-expression-box button i{width:16px;height:12px;border:2px solid;box-shadow:0 0 0 1px var(--border-control)}
+.ovg-expression-box [role=alert]{color:rgb(var(--danger-6,190,36,45))}

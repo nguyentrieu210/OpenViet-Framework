@@ -10,7 +10,7 @@ setWorkerCount(Math.max(1,Math.min(4,Math.floor((navigator.hardwareConcurrency||
 
 type Item={ref:GisSelection;geometry:GisGeometry|null;color:string;style?:GisMapLayer['style']};
 type Batch={key:string;items:Item[]};
-type Rendered={id:string;rows:Item[];paint:string;layers:string[]};
+type Rendered={id:string;rows:Item[];layers:string[]};
 const resolution0=2*Math.PI*6378137/512;
 const camera=(view:MapView,bearing:number,pitch:number)=>({
   center:unproject(view.center),zoom:Math.log2(resolution0/view.resolution),bearing,pitch
@@ -34,30 +34,33 @@ function batches(items:Item[]){
 }
 function data(rows:Item[]){
   return {type:'FeatureCollection' as const,features:rows.map((r,i)=>({
-    type:'Feature' as const,id:i,properties:{tint:r.color},geometry:r.geometry!
+    type:'Feature' as const,id:i,properties:{tint:r.color,outline:r.style?.outline??'#ffffff',width:r.style?.width??2,radius:r.style?.radius??5,opacity:r.style?.opacity??1},geometry:r.geometry!
   }))};
 }
-function paint(source:string,row:Item):LayerSpecification[]{
-  const {opacity=1,width=2,radius=5}=row.style??{};
+function paint(source:string):LayerSpecification[]{
+  const opacity:['get',string]=['get','opacity'],radius:['get',string]=['get','radius'],width:['get',string]=['get','width'];
+  const outline:['get',string]=['get','outline'];
+  const times=(v:typeof opacity,n:number):['*',typeof opacity,number]=>['*',v,n];
+  const plus=(v:typeof width,n:number):['+',typeof width,number]=>['+',v,n];
   const color:['get',string]=['get','tint'];
   return [
     {id:source+'-area',type:'fill',source,filter:['==','$type','Polygon'],
-      paint:{'fill-color':color,'fill-opacity':opacity*.16,'fill-antialias':true}},
+      paint:{'fill-color':color,'fill-opacity':times(opacity,.16),'fill-antialias':true}},
     {id:source+'-outline',type:'line',source,filter:['==','$type','Polygon'],
-      layout:{'line-join':'round'},paint:{'line-color':'#ffffff','line-width':width+2,'line-opacity':opacity*.78}},
+      layout:{'line-join':'round'},paint:{'line-color':outline,'line-width':plus(width,2),'line-opacity':times(opacity,.78)}},
     {id:source+'-border',type:'line',source,filter:['==','$type','Polygon'],
       layout:{'line-join':'round'},paint:{'line-color':color,'line-width':width,'line-opacity':opacity}},
     ...[true,false].map(casing=>({
       id:source+(casing?'-edge':'-line'),type:'line' as const,source,
       filter:['==','$type','LineString'] as ['==','$type','LineString'],
       layout:{'line-join':'round' as const,'line-cap':'round' as const},
-      paint:{'line-color':casing?'#ffffff':color,'line-width':width+(casing?2.5:0),'line-opacity':opacity*(casing?.85:1)}
+      paint:{'line-color':casing?outline:color,'line-width':plus(width,casing?2.5:0),'line-opacity':times(opacity,casing?.85:1)}
     })),
     {id:source+'-halo',type:'circle',source,filter:['==','$type','Point'],
-      paint:{'circle-color':color,'circle-radius':radius*2,'circle-opacity':opacity*.13}},
+      paint:{'circle-color':color,'circle-radius':times(radius,2),'circle-opacity':times(opacity,.13)}},
     {id:source+'-point',type:'circle',source,filter:['==','$type','Point'],
       paint:{'circle-color':color,'circle-radius':radius,'circle-opacity':opacity,
-        'circle-stroke-width':1,'circle-stroke-color':'#ffffff','circle-stroke-opacity':opacity}}
+        'circle-stroke-width':1,'circle-stroke-color':outline,'circle-stroke-opacity':opacity}}
   ];
 }
 
@@ -91,25 +94,26 @@ export function mountSurface(host:HTMLDivElement,fail:()=>void,ready:()=>void){
     for(const {items,key} of groups){
       const current=rendered.get(key);
       const id=current?.id??'ovg-'+(++serial);
-      const row=items[0];
-      const signature=JSON.stringify([row.style?.opacity,row.style?.width,row.style?.radius]);
-      // Attribute data stays in the workbench. Only computed tint, geometry and a local numeric ID go to the worker.
+      // Attribute data stays in the workbench. Only computed paint, geometry and a local numeric ID go to the worker.
       const geo=()=>data(items) as Parameters<GeoJSONSource['setData']>[0] & {type:'FeatureCollection'};
       if(!current){
         map.addSource(id,{type:'geojson',data:geo(),maxzoom:22,tolerance:0.375,buffer:96});
-      }else if(current.rows.length!==items.length||items.some((item,i)=>item.geometry!==current.rows[i].geometry||item.color!==current.rows[i].color)){
+      }else if(current.rows.length!==items.length||items.some((item,i)=>{
+        const prior=current.rows[i];
+        return item.geometry!==prior.geometry||item.color!==prior.color||item.style?.outline!==prior.style?.outline||
+          item.style?.radius!==prior.style?.radius||item.style?.width!==prior.style?.width||item.style?.opacity!==prior.style?.opacity;
+      })){
         const source=map.getSource<GeoJSONSource>(id);
         if(!source)throw Error('Missing map source');
         void source.setData(geo()).catch(report);
       }
-      const specs=paint(id,row);
-      if(!current||current.paint!==signature){
-        current?.layers.forEach(layer=>map.removeLayer(layer));
+      const specs=paint(id);
+      if(!current){
         specs.forEach(layer=>map.addLayer(layer));
         changed=true;
       }
       const ids=specs.map(l=>l.id);
-      rendered.set(key,{id,rows:items,paint:signature,layers:ids});
+      rendered.set(key,{id,rows:items,layers:ids});
       next.push(...ids);
     }
     if(changed||next.some((id,i)=>id!==order[i]))for(const id of next)map.moveLayer(id);

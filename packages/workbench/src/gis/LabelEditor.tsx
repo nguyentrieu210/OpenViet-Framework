@@ -1,3 +1,4 @@
+import {LabelFormula} from './RuleEditor';
 import {useState} from 'react';
 import {IconCopy,IconEye,IconEyeInvisible,IconPalette} from '@arco-design/web-react/icon';
 import {labelField,labelStyle,type StylePatch} from './mapLabels';
@@ -16,23 +17,25 @@ function Slider({title,min,max,value,unit='',set,step=1,mixed=false}:{
 
 export function LabelEditor({row,apply,expanded}:{row:LayerState;apply?:(change:StylePatch)=>void;expanded?:boolean}){
   const m=useGis();
-  const label=labelField(row);
+  const label=labelField(row),has=!!label||!!row.ref?.display?.labelExpression;
   const style=labelStyle(row.ref?.display);
   const update=apply??((change:StylePatch)=>m.restyle([row.meta.id],change));
   const hidden=row.ref?.display?.labelHidden===true;
   const [copied,setCopied]=useState(false);
   return <>
     <label>Nhãn<span className="ovg-label-source">
-      <select aria-label="Trường nhãn" value={label??''}
-        onChange={e=>update({field:e.target.value})}>
+      <select aria-label="Trường nhãn" value={row.ref?.display?.labelExpression?'__ov_expr__':label??''}
+        onChange={e=>update({field:e.target.value,labelExpression:''})}>
         <option value="">Không đặt nhãn</option>
+        {!!row.ref?.display?.labelExpression&&<option value="__ov_expr__" disabled>Theo biểu thức</option>}
         {row.meta.fields.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
       </select>
-      <button type="button" aria-label="Hiện nhãn" aria-pressed={!!label&&!hidden} disabled={!label}
+      <button type="button" aria-label="Hiện nhãn" aria-pressed={has&&!hidden} disabled={!has}
         title={hidden?'Hiện nhãn':'Ẩn nhãn'} onClick={()=>update({hidden:!hidden})}>
-        {hidden||!label?<IconEyeInvisible/>:<IconEye/>}
+        {hidden||!has?<IconEyeInvisible/>:<IconEye/>}
       </button>
     </span></label>
+    <LabelFormula row={row} apply={update}/>
     <details open={expanded} className="ovg-label-design" onChange={()=>setCopied(false)}>
       <summary>Kiểu nhãn <span style={{color:style.labelColor}}>Aa</span></summary>
       <div className="ovg-label-options">
@@ -58,7 +61,7 @@ export function BatchStyle({ids,locked}:{ids:string[];locked:boolean}){
   const [expanded,expand]=useState(false);
   const selection=new Set(ids);
   const rows=m.layers.filter(r=>r.meta.readable&&selection.has(r.meta.id));
-  const labeled=rows.filter(labelField);
+  const labeled=rows.filter(r=>labelField(r)||!!r.ref?.display?.labelExpression);
   const on=rows.filter(r=>r.visible).length;
   const shown=labeled.filter(r=>r.ref?.display?.labelHidden!==true).length;
   const update=(change:StylePatch)=>m.restyle(ids,change);

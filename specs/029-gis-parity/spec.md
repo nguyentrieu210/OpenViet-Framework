@@ -197,3 +197,10 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 - 0c49d376 LayoutDesigner, layout-history, layout-atlas và raster-temporal-plan. Phân biệt trang thiết kế và bản in chuẩn của máy chủ 277af6fb. Đơn vị mm, 1–4 khung, tối đa 40 mục, 80 bước hoàn tác, 50 trang atlas. Thay đổi tỷ lệ, lưới hoặc hướng của từng khung phải tác động đúng phần tử nối với nó. Kiểm tra cả lớp rỗng và chuỗi tiếng Việt có dấu.
 - Lưu từng trang theo revision của designer, không ghi đè khi xung đột. Bản xem và bản tải không lấy phần dữ liệu cắt theo viewport làm toàn lớp. Tách rõ bản in chuẩn theo dấu phiên bản máy chủ và bản thiết kế vector theo trang. Chặn tải khi thay nguồn hoặc mất quyền. Không tự đưa ảnh nền của bên thứ ba vào tệp.
 - Tốc độ và múi giờ hiển thị độc lập với mốc UTC. Chuỗi raster cần mốc người dùng chọn, cùng hệ tọa độ, loại xử lý và số kênh. Không dùng ngày tạo làm thời gian quan sát. Chưa được tính đạt mesh hay đám mây điểm nếu thiếu nguồn kiểm chứng.
+
+### US3 · Quy tắc, biểu thức, nhãn và kiểu nhanh
+
+- Đối chiếu 0c49d376 symbology/rule-style, data-defined-style, label-expr và 277af6fb contracts/expressions/cases.json. Tự triển khai theo hợp đồng. Không sao chép mã từ frontend cũ.
+- Hai quy tắc đồng thời đúng phải có thứ tự rõ ràng, thử đảo thứ tự và NULL. Ký hiệu nhiều nét khai báo được độ rộng hoặc bán kính, màu và độ đậm theo thuộc tính. Không chuyển bản ghi vào worker. Đảm bảo SVG và MapLibre nhận cùng kiểu, không nhân số đối tượng khi chọn.
+- Bộ dựng dùng chung cho nhãn, kiểu và tính trường. Kiểm cú pháp, tên trường, kiểu, chia 0, dấu tiếng Việt và giới hạn tài nguyên. Kết quả tính trường ghi theo xem trước trên máy chủ. Test đối chiếu bộ ca dùng chung. Không dùng eval.
+- Giao diện bên phải chỉnh kiểu và khoảng zoom của lớp được chọn, không thay tác dụng nhấp đúp. Kiểm F5, xung đột, người chỉ đọc và sao chép nhãn giữa hai schema. Tách thử nghiệm dùng dữ liệu tổng hợp và chứng cứ thực.

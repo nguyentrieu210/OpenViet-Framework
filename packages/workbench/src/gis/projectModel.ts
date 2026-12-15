@@ -2,6 +2,7 @@ import type {Surface} from './raster';
 import {pencil,type Work} from './geometryPlan';
 import {useMapThemes} from './useMapThemes';
 import type {LayerState} from './useProject';
+import {paintFor,caption} from './styleRules';
 import {classesFor,featureColor} from './classification';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {sameSource} from './sourceCatalog';
@@ -39,6 +40,7 @@ export function fieldValue(field:GisField, text:string) {
 export function mapViewLayer(row:LayerState,items=row.features,selectable=true){
   const rule=rulesFor(row),classes=classesFor(row);
   return {
+    paintFor:paintFor(row),textFor:caption(row),
     colorFor:classes?(props:Record<string,unknown>)=>featureColor(classes,props):undefined,
     selectable,id:row.meta.id,name:row.meta.name,color:row.color,visible:row.visible,
     style:{...row.ref?.style,minZoom:rule.minZoom,maxZoom:rule.maxZoom,label:row.ref?.display?.labelHidden===true?undefined:

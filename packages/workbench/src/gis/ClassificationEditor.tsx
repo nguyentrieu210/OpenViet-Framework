@@ -1,4 +1,5 @@
 import {useMemo,useState} from 'react';
+import {renderer,counts} from './styleRules';
 import {classesFor,distribution,generate,numericField,type Classes} from './classification';
 import type {StylePatch} from './mapLabels';
 import type {LayerState} from './useProject';
@@ -57,6 +58,8 @@ export function ClassificationEditor({row,apply}:{row:LayerState;apply:(patch:St
 
 export function ClassLegend({row,indent=0}:{row:LayerState;indent?:number}){
   const data=useMemo(()=>{
+    const spec=renderer(row);
+    if(spec?.rules.length)return counts(row,spec);
     const c=classesFor(row);
     return c?distribution(row,c):[];
   },[row]);

@@ -50,19 +50,32 @@ function frame(i:Item,layers:Ink[],crs:number){
   const path=(line:XY[])=>'M'+line.map(v=>point(xy(v))).join('L');
   let content='';
   for(const l of layers.slice().reverse()){
-    const color=/^#[\da-f]{6}$/i.test(l.color)?l.color:'#157899';
-    content+='<g stroke="'+color+'" stroke-width=".38" fill="'+color+'" stroke-linejoin="round">';
+    const base=/^#[\da-f]{6}$/i.test(l.color)?l.color:'#157899';
     for(const f of l.features){
       if(!f.geometry)continue;
       const s=shape(f);
+      const tint=l.view?.colorFor?.(f.properties)??base;
+      const styled=l.view?.paintFor?.(f.properties,tint);
+      const color=styled?.color??tint;
+      const thickness=(styled?.width??l.view?.style?.width??2)*.19;
+      const radius=(styled?.radius??l.view?.style?.radius??5)*.25;
+      const opacity=styled?.opacity??l.view?.style?.opacity??1;
+      content+='<g stroke="'+color+'" stroke-width="'+thickness+'" opacity="'+opacity+'" fill="'+color+'" stroke-linejoin="round">';
       for(const v of s.points){
         const [x,y]=xy(v);
-        content+='<circle cx="'+n(x)+'" cy="'+n(y)+'" r="1.25" stroke="white"/>';
+        content+='<circle cx="'+n(x)+'" cy="'+n(y)+'" r="'+radius+'" stroke="'+(styled?.outline??'white')+'"/>';
       }
       for(const line of s.lines)content+='<path d="'+path(line)+'" fill="none"/>';
       for(const poly of s.polygons)content+='<path d="'+poly.map(r=>path(r)+'Z').join('')+'" fill-opacity=".26" fill-rule="evenodd"/>';
+      content+='</g>';
+      const key=l.view?.style?.label;
+      const label=l.view?.textFor?.(f.properties)??(key&&Object.hasOwn(f.properties,key)?f.properties[key]:null);
+      const xy0=s.points[0]??s.lines[0]?.[Math.floor(s.lines[0].length/2)];
+      if(xy0&&label!=null&&typeof label!=='object'&&!l.view?.style?.labels?.labelSelectedOnly){
+        const [x,y]=xy(xy0);
+        content+='<text x="'+n(x+radius+1)+'" y="'+n(y)+'" font-size="3.4">'+esc(String(label).slice(0,96))+'</text>';
+      }
     }
-    content+='</g>';
   }
   if(i.grid){
     for(let axis=0;axis<2;axis++)for(let j=1;j<=4;j++){

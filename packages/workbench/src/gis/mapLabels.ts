@@ -48,6 +48,7 @@ export function matchesRule(properties:Record<string,unknown>,rule:DisplayRules)
   }
 }
 export type StylePatch={
+  symbols?:import('./styleRules').Renderer|null;labelExpression?:string;
   classes?:import('./classification').Classes|null;
   rules?:Partial<DisplayRules>;
   field?:string;group?:string;labels?:Partial<LabelStyle>;hidden?:boolean;color?:string;opacity?:number;radius?:number;width?:number;
@@ -66,6 +67,15 @@ export function patchStyle(row:LayerState,change:StylePatch):LayerState{
     changed=true;
   }
   const display={...old?.display};
+  if(change.symbols!==undefined){
+    if(change.symbols)display.symbols=change.symbols;else delete display.symbols;
+    changed=true;
+  }
+  if(change.labelExpression!==undefined){
+    if(change.labelExpression){display.labelExpression=change.labelExpression;display.labelHidden=false}
+    else delete display.labelExpression;
+    changed=true;
+  }
   if(change.classes!==undefined&&display.classes!==change.classes){
     if(change.classes)display.classes=change.classes;
     else delete display.classes;
@@ -79,7 +89,7 @@ export function patchStyle(row:LayerState,change:StylePatch):LayerState{
     if(display[key]!==val){display[key]=val;changed=true}
   }
   const labels={...change.labels};
-  if(change.hidden!==undefined&&labelField(row)&&change.hidden!==(display.labelHidden===true)){
+  if(change.hidden!==undefined&&(labelField(row)||display.labelExpression)&&change.hidden!==(display.labelHidden===true)){
     display.labelHidden=change.hidden;changed=true;
   }
   if(Object.keys(labels).length){

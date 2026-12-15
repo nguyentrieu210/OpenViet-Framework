@@ -1,4 +1,5 @@
 import {ClassLegend} from './ClassificationEditor';
+import {renderer} from './styleRules';
 import {classesFor} from './classification';
 import {LayerRowTools,LayerAlias,indicators} from './LayerRowTools';
 import {BatchStyle} from './LabelEditor';
@@ -179,7 +180,7 @@ export function LayerTree(){
       const display=readable&&m.prefs.get(id)?.alias||name;
       const count=featureCount??(row.features.length?row.features.length+'+':'—');
       const chosen=selectionCounts.get(id)??(m.selected?.layerId===id?1:0);
-      const classified=classesFor(row);
+      const classified=classesFor(row)||!!renderer(row)?.rules.length;
       const indicator=readable?indicators(row):'';
       const paths=parts.map((_,i)=>parts.slice(0,i+1).join('/'));
       return <div key={row.meta.id}>

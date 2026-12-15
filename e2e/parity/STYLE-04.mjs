@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {expect} from '@playwright/test';
+import {session} from './session.mjs';
+
+import {anchorFor,placeLabel} from '../../packages/workbench/src/gis/mapLabels.ts';
+test('STYLE-04 · anchors and collisions',()=>{
+  const size={width:200,height:200},empty={points:[],lines:[],polygons:[]};
+  const anchor=data=>anchorFor({...empty,...data},p=>p,size,true);
+  assert.deepEqual(anchor({points:[[32,37]]}),[32,37]);
+  assert.deepEqual(anchor({lines:[[[5,15],[65,15],[165,15]]]}),[85,15]);
+  const ring=(a,b)=>[[a,a],[b,a],[b,b],[a,b],[a,a]];
+  const [x,y]=anchor({polygons:[[ring(0,200),ring(50,150).reverse()]]});
+  assert.ok(x<50||y<50||x>150||y>150);
+  const boxes=[];
+  assert.ok(placeLabel(boxes,size,[100,100],0,60,20));
+  assert.equal(placeLabel(boxes,size,[100,100],0,60,20),undefined);
+});
+test('STYLE-04 · label expression with unicode, type preview, null and rejected field',async t=>{
+  const {page,button}=await session(t);
+  const name=page.locator('[data-tree-layer]').first(),dlg=page.locator('.ovg-layer-dialog');
+  await name.dblclick();
+  await dlg.getByRole('button',{name:'Nhãn',exact:true}).click();
+  await dlg.locator('summary').filter({hasText:'Nhãn theo biểu thức'}).click();
+  const box=dlg.getByLabel('Biểu thức nhãn');
+  await box.fill('"private"');
+  await expect(button('Dùng biểu thức')).toBeDisabled();
+  await box.fill('NULL');
+  await expect(dlg.locator('.ovg-expression-sample span')).toHaveText('NULL');
+  await box.fill('"name"+2');
+  await expect(dlg.locator('.ovg-expression-sample [role=alert]')).toBeVisible();
+  await box.fill('upper("name")');
+  await expect(dlg.locator('.ovg-expression-sample span')).toContainText('MỐC A');
+  await button('Dùng biểu thức').click();
+  await dlg.getByRole('button',{name:'OK',exact:true}).click();
+  const labels=page.locator('.ovg-labels').first();
+  await expect(labels).toContainText('MỐC A');
+  await button('Lưu bản đồ').click();
+  await expect(page.locator('.gis-status')).toContainText('Đã lưu bản đồ');
+  await page.reload();
+  await expect(labels).toContainText('MỐC A');
+});

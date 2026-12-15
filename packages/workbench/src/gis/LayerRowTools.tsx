@@ -40,7 +40,7 @@ export function LayerRowTools({row,disabled,more}:{row:LayerState;disabled:boole
   const pref=m.prefs.get(id);
   const locked=!!pref?.locked;
   const picking=!pref?.skip;
-  const field=labelField(row);
+  const field=labelField(row)||!!row.ref?.display?.labelExpression;
   const visible=!!field&&!row.ref?.display?.labelHidden;
   const first=fields.find(f=>f.id==='name')??fields.find(f=>f.type==='text')??fields[0];
   const pen=m.layer===row&&!!m.drawing;

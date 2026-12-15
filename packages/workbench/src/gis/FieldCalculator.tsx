@@ -1,20 +1,14 @@
-import {useEffect,useLayoutEffect,useId,useRef,useState} from 'react';
+import {useEffect,useId,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {IconClose} from '@arco-design/web-react/icon';
 import {GisError,type CalculationInput,type FieldPreview,type GisLayer} from './api';
 import {useGis} from './projectModel';
 import {describe} from './useProject';
+import {ExpressionInput} from './ExpressionInput';
 import './fieldCalculator.css';
 
 const show=(v:unknown)=>v===null?'Trống':v===''?'“”':typeof v==='object'?JSON.stringify(v):String(v);
 const count=(n:number)=>n.toLocaleString('vi-VN');
-const groups=[
-  ['Hình học','$area','$perimeter','$length','$x','$y','$centroid_x','$centroid_y','$area_ellipsoid','$length_ellipsoid','$perimeter_ellipsoid'],
-  ['Số','round(, 2)','abs()','floor()','ceil()','sqrt()','power(, 2)','to_real()'],
-  ['Văn bản','upper()','lower()','trim()','concat(, )','replace(, , )','substr(, 1, 3)','to_string()'],
-  ['Điều kiện','if(, , )','coalesce(, )','nullif(, )','CASE WHEN  THEN  ELSE  END'],
-  ['Ngày giờ','year()','month()','day()','format_date(, )','now()'],
-];
 type Scope='chosen'|'listed'|'all';
 type Receipt={input:CalculationInput;value:FieldPreview};
 export function FieldCalculator({selected,listed}:{selected:string[];listed?:string[]}){
@@ -33,7 +27,7 @@ export function FieldCalculator({selected,listed}:{selected:string[];listed?:str
 
 function Editor({layer,selected,listed,page,close,done}:{page:boolean;layer:GisLayer;selected:string[];listed:string[];close:()=>void;done:(s:string)=>void}){
   const {gis,refresh,choose,expire,filter}=useGis();
-  const dialog=useRef<HTMLDialogElement>(null),area=useRef<HTMLTextAreaElement>(null);
+  const dialog=useRef<HTMLDialogElement>(null);
   const request=useRef<AbortController|null>(null);
   const title=useId();
   const [scope,setScope]=useState<Scope>(selected.length?'chosen':'listed');
@@ -72,24 +66,6 @@ function Editor({layer,selected,listed,page,close,done}:{page:boolean;layer:GisL
   }
   function reset(){
     setPreview(undefined);warn('');
-  }
-  const caretPosition=useRef<number|null>(null);
-  useLayoutEffect(()=>{
-    const caret=caretPosition.current;
-    if(caret===null)return;
-    caretPosition.current=null;
-    area.current?.focus();
-    area.current?.setSelectionRange(caret,caret);
-  });
-  function insert(text:string){
-    const el=area.current!;
-    const start=el.selectionStart;
-    let caret=text.indexOf('(')+1;
-    if(!caret)caret=text.startsWith('CASE ')?10:text.length;
-    const next=expression.slice(0,start)+text+expression.slice(el.selectionEnd);
-    if(next.length>500)return;
-    reset();setExpression(next);
-    caretPosition.current=start+caret;
   }
   async function run(mode:'preview'|'apply'|'verify'){
     if(request.current||conflict||invalid||!field||!expression.trim())return;
@@ -148,22 +124,7 @@ function Editor({layer,selected,listed,page,close,done}:{page:boolean;layer:GisL
         </select></label>
         {scope==='all'&&<strong>Áp dụng cả những dòng chưa tải và ngoài bộ lọc.</strong>}
         {scope==='chosen'&&filter.trim()&&selected.some(id=>!listedIds.has(id))&&<strong>Phạm vi gồm mọi dòng đã chọn trong lớp, kể cả dòng ngoài bộ lọc.</strong>}
-        <label className="ovg-expression">Biểu thức
-          <textarea ref={area} value={expression} maxLength={500} spellCheck={false}
-            onChange={e=>{reset();setExpression(e.target.value);}} placeholder={layer.geometryType==='Polygon'?'round($area, 2)':"concat('Lô ', \"ma\")"}/>
-        </label>
-        <div className="ovg-insert">
-          <select aria-label="Chèn trường" value="" onChange={e=>insert('"'+e.target.value+'"')}>
-            <option value="" disabled>+ Trường</option>
-            {layer.fields.map(f=><option key={f.id} value={f.id}>{f.name} · {f.id}</option>)}
-          </select>
-          <select aria-label="Chèn hàm hoặc hình học" value="" onChange={e=>insert(e.target.value)}>
-            <option value="" disabled>+ Hàm và hình học</option>
-            {groups.map(([name,...list])=><optgroup key={name} label={name}>
-              {list.map(v=><option key={v} value={v}>{v}</option>)}</optgroup>)}
-          </select>
-          <small>EPSG:{layer.nativeCrs} · {layer.nativeCrs===4326?'Độ dài (m), diện tích (m²)':'Theo đơn vị hệ gốc. Dùng _ellipsoid để tính theo mét.'}</small>
-        </div>
+        <ExpressionInput title="Biểu thức" layer={layer} expression={expression} spatial setExpression={s=>{reset();setExpression(s)}}/>
       </fieldset>
       {invalid&&<p role="alert">Cần từ 1 đến 20.000 đối tượng trong phạm vi.</p>}
       {result&&<section aria-label="Kết quả tính thử">
