@@ -1,0 +1,54 @@
+--- a/session7/src/main.rs
++++ b/session7/src/main.rs
+@@ -88,0 +89,2 @@
++                ("POST", ["exports", "preview" | "confirm"]) => true,
++                ("GET", ["artifacts", id] | ["artifacts", id, "download"]) => is_id(id),
+@@ -324,0 +327,27 @@
++    if path.ends_with("/download") && status.is_success() {
++        let content = resp.headers().get("content-type").ok_or(DOWN)?
++            .to_str().map_err(|_| DOWN)?.split(';').next().ok_or(DOWN)?.to_owned();
++        if !matches!(content.as_str(), "application/geopackage+sqlite3" | "application/zip") {
++            return Err(DOWN);
++        }
++        let digest = resp.headers().get("x-content-sha256").ok_or(DOWN)?
++            .to_str().map_err(|_| DOWN)?.to_owned();
++        let mut reader = resp;
++        let mut buffer = Vec::new();
++        while let Some(chunk) = reader.chunk().await.map_err(|_| DOWN)? {
++            if buffer.len() + chunk.len() > 64 * 1024 * 1024 {
++                return Err(Code::PAYLOAD_TOO_LARGE);
++            }
++            buffer.extend_from_slice(&chunk);
++        }
++        if buffer.is_empty() || hex::encode(Sha256::digest(&buffer)) != digest {
++            return Err(DOWN);
++        }
++        return Ok((status, [
++            ("content-type", content.as_str()),
++            ("x-content-sha256", digest.as_str()),
++            ("cache-control", "no-store"),
++            ("content-disposition", "attachment"),
++            ("x-content-type-options", "nosniff"),
++        ], buffer).into_response());
++    }
+@@ -393,0 +423,20 @@
++    #[test]
++    fn export_routes_are_scoped() {
++        let id = "709db895-5fd0-4081-9dbb-5583cf679abc";
++        let root = format!("/organizations/{id}/projects/{id}");
++        for suffix in ["preview", "confirm"] {
++            let path = format!("{root}/exports/{suffix}");
++            assert!(allowed(&path, "POST", id));
++            assert!(!allowed(&path, "GET", id));
++            assert!(!allowed(&path, "POST", "different"));
++        }
++        for suffix in ["", "/download"] {
++            let path = format!("{root}/artifacts/{id}{suffix}");
++            assert!(allowed(&path, "GET", id));
++            assert!(!allowed(&path, "POST", id));
++            assert!(!allowed(&path, "GET", "different"));
++            assert!(!allowed(&format!("{path}/x"), "GET", id));
++        }
++        assert!(!allowed(&format!("{root}/artifacts/foo/download"), "GET", id));
++    }
++

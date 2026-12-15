@@ -13,7 +13,7 @@ export type GisManualLayer = {
 };
 export type GisLayer = GisScope & {
   id: string; name: string; sourceId: string; contentRevision: string; schemaRevision: string;
-  readable: boolean; processable:boolean; editable: boolean; canCreate: boolean; canDelete: boolean;
+  readable: boolean; canExport?:boolean; processable:boolean; editable: boolean; canCreate: boolean; canDelete: boolean;
   canGeometry: boolean; canAttributes: boolean; geometryType: string; nativeCrs: number;
   fields: GisField[]; featureCount: number | null;
 };
@@ -97,6 +97,7 @@ function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
     geometryType: text(schema.geometry_family), nativeCrs,
     contentRevision: pin(source.content_revision), schemaRevision: pin(source.schema_revision),
     featureCount: typeof source.feature_count === 'number' ? source.feature_count : null,
+    canExport:readable&&can('export')&&(actions===undefined||Array.isArray(actions)&&actions.includes('export')),
     readable, processable:readable&&row.lifecycle==='active'&&source.lifecycle==='active'&&source.validation_state==='ready', editable: canCreate || canGeometry || canDelete || canAttributes,
     canAttributes, canCreate, canDelete, canGeometry,
     fields: items(schema.fields).map(f => ({
@@ -540,7 +541,7 @@ export class GisClient {
     } while (after);
     return {layers,edit};
   }
-  async features(scope: GisScope, layer: GisLayer, after?: string, signal?: AbortSignal): Promise<GisFeaturePage> {
+  async features(scope: GisScope, layer: GisLayer, after?: string, signal?: AbortSignal, exporting=false): Promise<GisFeaturePage> {
     requireScope(scope, layer);
     if (!layer.readable) throw new GisError(403, 'Lớp này chưa thể đọc dữ liệu.');
     const query = new URLSearchParams({
@@ -554,10 +555,58 @@ export class GisClient {
     check(context.layer_id === layer.id && context.source_id === layer.sourceId
       && context.content_revision === layer.contentRevision && context.schema_revision === layer.schemaRevision
       && context.geometry_included === true && object(context.response_crs).code === 4326);
-    const features = items(page.items).map(parseFeature);
+    const features = items(page.items).map(row=>{
+      if(exporting)check(row.geometry_state==='present'&&row.geometry!=null||row.geometry_state==='null'&&row.geometry==null);
+      return parseFeature(row);
+    });
     const next = page.next_after_feature_id == null ? null : featureId(page.next_after_feature_id);
     check(next === null || (next !== after && features.at(-1)?.id === next));
     return { features, next };
+  }
+  async planExport(layer:GisLayer,format:'geopackage'|'shapefile_zip',signal:AbortSignal){
+    check(layer.canExport);
+    const input={layer_id:layer.id,content_revision:layer.contentRevision,schema_revision:layer.schemaRevision,
+      output_format:format,output_crs:layer.nativeCrs};
+    const p=object(await this.request(projectPath(layer)+'/exports/preview',signal,input));
+    check(Object.entries(input).every(([k,v])=>p[k]===v)&&p.source_id===layer.sourceId&&
+      p.feature_count===layer.featureCount&&p.confirmable===true&&p.source_crs===layer.nativeCrs);
+    const fields=items(p.field_mappings).map(f=>({id:text(f.field_id),name:text(f.output_name)}));
+    check(fields.every(f=>layer.fields.some(field=>field.id===f.id)));
+    return {input,fields,operation:crypto.randomUUID(),fingerprint:pin(p.preview_fingerprint),
+      notices:items(p.disclosures).map(d=>({code:text(d.code),message:text(d.message),required:d.requires_approval===true}))};
+  }
+  async binaryExport(layer:GisLayer,plan:Awaited<ReturnType<GisClient['planExport']>>,signal:AbortSignal){
+    const base=projectPath(layer), {input,operation,fingerprint,notices}=plan;
+    check(layer.canExport&&input.layer_id===layer.id&&input.content_revision===layer.contentRevision&&input.schema_revision===layer.schemaRevision);
+    const job=object(await this.request(base+'/exports/confirm',signal,{...input,operation_id:operation,
+      preview_fingerprint:fingerprint,approved_disclosures:notices.filter(n=>n.required).map(n=>n.code)}));
+    scoped(job,layer);
+    check(job.kind==='export'&&job.status==='succeeded'&&job.operation_id===operation&&job.target_source_id===layer.sourceId&&job.target_layer_id===layer.id);
+    const path=base+'/artifacts/'+uuid(job.artifact_id);
+    const artifact=object(await this.request(path,signal));
+    scoped(artifact,layer);
+    const bytes=artifact.byte_size,hash=pin(artifact.sha256);
+    const mime=input.output_format==='geopackage'?'application/geopackage+sqlite3':'application/zip';
+    check(artifact.id===job.artifact_id&&artifact.job_id===uuid(job.id)&&artifact.layer_id===layer.id&&artifact.source_id===layer.sourceId&&
+      artifact.source_content_revision===layer.contentRevision&&artifact.source_schema_revision===layer.schemaRevision&&
+      artifact.output_format===input.output_format&&artifact.output_crs===input.output_crs&&artifact.content_type===mime&&
+      artifact.state==='ready'&&object(artifact.comparison_report).exported_feature_count===layer.featureCount&&
+      typeof bytes==='number'&&Number.isSafeInteger(bytes)&&bytes>0&&bytes<=64*1024*1024);
+    const response=await this.send('/api/v1'+path+'/download',{signal,method:'GET',credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store'});
+    check(response.ok&&response.headers.get('content-type')?.split(';')[0]===mime&&response.headers.get('x-content-sha256')===hash);
+    const reader=response.body?.getReader();
+    check(reader);
+    const buffer=new Uint8Array(bytes);
+    let offset=0;
+    for(;;){
+      const part=await reader.read();
+      if(part.done)break;
+      if(offset+part.value.byteLength>bytes){await reader.cancel();throw Error('Kích thước tệp không khớp.')}
+      buffer.set(part.value,offset);offset+=part.value.byteLength;
+    }
+    const digest=await crypto.subtle.digest('SHA-256',buffer);
+    check(offset===bytes&&Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')===hash);
+    return new Blob([buffer],{type:mime});
   }
   async calculate(layer:GisLayer,input:CalculationInput,preview:boolean,signal?:AbortSignal){
     if(!layer.readable||!layer.canAttributes)throw new GisError(403,'Bạn không thể tính trường trên lớp này.');

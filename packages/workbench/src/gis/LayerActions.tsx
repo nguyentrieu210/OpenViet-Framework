@@ -1,6 +1,6 @@
 import {useId,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
-import {IconEye,IconEyeInvisible,IconFolderAdd,IconExpand,IconStorage,IconSettings,
+import {IconDownload,IconEye,IconEyeInvisible,IconFolderAdd,IconExpand,IconStorage,IconSettings,
   IconMinusCircle,IconCopy,IconPalette,IconEdit,IconList,IconFolder,IconRefresh,IconUp,IconDown} from '@arco-design/web-react/icon';
 import {labelStyle} from './mapLabels';
 import {groupPlan,type GroupEdit} from './layerTree';
@@ -57,6 +57,8 @@ export function TreeActions({detach,rename,menu,close,edit,filtered,isolate,rest
         run:()=>{m.activate(id);m.open('map');m.fitLayer(n=>n+1)}},
       {title:'Bảng thuộc tính',icon:IconStorage,run:()=>{m.activate(id);m.open('table')}},
       ...(m.desktop?[{title:'Danh sách đối tượng',icon:IconList,run:()=>{m.activate(id);m.open('objects')}}]:[]),
+      {title:'Xuất đối tượng…',icon:IconDownload,off:m.busy||!layer.meta.canExport,
+        run:()=>m.showExport(id)},
       {title:'Kiểu lớp',icon:IconPalette,run:()=>{m.activate(id,false);m.open('style')}},
       ...(m.desktop?[{title:'Tên hiển thị riêng…',icon:IconEdit,run:()=>rename(id)}]:[]),
       {title:'Thuộc tính lớp…',icon:IconSettings,run:()=>m.showProperties(id)}

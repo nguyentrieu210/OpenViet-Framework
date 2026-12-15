@@ -92,6 +92,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   const [digitizing,mountDigitizing]=useState<HTMLDivElement|null>(null);
   const [mapTools,mountTools]=useState<HTMLDivElement|null>(null);
   const [copiedLabel,copyLabel]=useState<LabelStyle>();
+  const [exportId,showExport]=useState('');
   const [properties,showProperties]=useState('');
   const [selected, select] = useState<GisSelection|null>(null);
   const [picks,setPicks]=useState<GisSelection[]>([]);
@@ -217,7 +218,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   function prepare(action:Write, current:GisFeature) {
     if(!layer||prefs.get(layer.meta.id)?.locked)return;
     edit({action,feature:current,operation:crypto.randomUUID(),changes:{}});
-    draw(null); warn(''); stale(false); report(''); open('details');
+    draw(null); warn(''); stale(false); report(''); if(!desktop && action==='save')open('details');
   }
   function geometry(value:GisGeometry) {
     if (!layer || saving) return;
@@ -240,6 +241,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       if (controller.signal.aborted) return;
       if(desktop&&(action==='add'||action==='move')&&target.geometry)frame({geometry:target.geometry});
       edit(null);
+      if(action==='add')open('details');
       select(action==='remove' ? null : {layerId:layer.meta.id,featureId:target.id});
       report(action==='remove' ? 'Đã xóa đối tượng.' : 'Đã lưu thay đổi.');
       data.refresh();
@@ -263,7 +265,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   useEffect(()=>{
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
-  return { ...data,themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
     locate(coordinates:[number,number]){
       if(busy)return;

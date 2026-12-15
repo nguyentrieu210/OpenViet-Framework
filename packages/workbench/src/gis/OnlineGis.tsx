@@ -1,3 +1,5 @@
+import {FeatureDialog} from './Panels';
+import {LayerExport} from './LayerExport';
 import {LayerProperties} from './LayerProperties';
 import {openDigitizing} from './projectPanels';
 import {useSideStack} from './DockTool';
@@ -134,6 +136,8 @@ function Workspace({active,dark,bind,catalog,client,user,expire,select}:Props&{
   const sourceVersion=document.querySelector<HTMLMetaElement>('meta[name="openviet-gis-source"]')?.content;
   const sourceHref='/gis/source.tar.gz?v='+encodeURIComponent(sourceVersion||new URL(import.meta.url).pathname.split('/').pop()||'dev');
   return <ProjectContext.Provider value={m}>
+      {m.modalDraft&&m.layer&&<FeatureDialog/>}
+      {m.exportId&&<LayerExport key={m.exportId}/>}
       {m.properties&&<LayerProperties key={m.properties}/> }
     <Desktop preferenceScope={JSON.stringify([user,org])} active={active} dock={dock} projects={projects} select={select} sourceHref={sourceHref}
       reset={dock?()=>{dock.clear();initializeSurface(dock,surface);}:undefined}>

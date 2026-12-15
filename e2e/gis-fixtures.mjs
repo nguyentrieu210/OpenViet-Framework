@@ -20,7 +20,7 @@ function layer(n, name, family, editable, items) {
         schema: { schema_revision: schema, fields, geometry_family: family, dimensions: 'XY', state: 'ready' },
         content_revision: String(n).padStart(64, '0'), schema_revision: schema, feature_count: items.length,
       },
-      capabilities: ['metadata_read', 'feature_read', 'edit'].map(key => {
+      capabilities: ['metadata_read', 'feature_read', 'export', 'edit'].map(key => {
         const enabled = key !== 'edit' || editable;
         return { name: key, available: enabled, actor_authorized: enabled, technical_supported: enabled,
           required_permission: enabled ? key === 'edit' ? 'project.edit' : 'project.read' : null };

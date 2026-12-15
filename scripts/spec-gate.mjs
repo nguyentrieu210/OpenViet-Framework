@@ -46,7 +46,7 @@ function active(){
   const saved=JSON.parse(read(state));
   const scope=load(saved.dir,saved.ids);
   if(scope.digest!==saved.digest)deny('Specification changed. Review it and select tasks again.');
-  return {...scope,proof:saved.proof};
+  return {...scope,review:saved.review,proof:saved.proof,followup:saved.followup};
 }
 function checkPaths(scope,files){
   const allowed=new Set(scope.tasks.flatMap(t=>t.paths));
@@ -56,8 +56,36 @@ function checkPaths(scope,files){
 function staged(scope){
   const files=git('diff','--cached','--no-renames','--name-only','-z').split('\0').filter(Boolean);
   checkPaths(scope,files);
-  if(git('diff','--name-only','-z','--',...files))deny('Unstaged edits in checked files');
+  const assigned=[...new Set(scope.tasks.flatMap(t=>t.paths))];
+  if(git('diff','--name-only','-z','--',...assigned)||git('ls-files','--others','--exclude-standard','-z','--',...assigned))
+    deny('Stage the whole assigned batch before review');
   return hash([scope.ids,scope.digest,git('rev-parse','HEAD'),git('write-tree')]);
+}
+const policy="Trước khi báo cáo, rà yêu cầu gốc, ảnh, mã tham chiếu và những luồng liên quan. Mở rộng kế hoạch và spec theo thiếu sót có bằng chứng trong phạm vi được giao. Nếu còn việc được phép, tiếp tục làm trọn cụm ngay, đừng dừng để hỏi có làm tiếp không. Viết xong cả mã và ca thử, stage cả đợt, chạy review ready với ghi chú đối chiếu rồi mới verify chung một lượt. Nếu lỗi, gom sửa và xác minh lại. Tôn trọng lệnh dừng, yêu cầu chỉ đọc và ranh giới quyền. Ghi review blocked khi thực sự bị chặn.";
+function block(reason){console.log(JSON.stringify({decision:'block',reason}))}
+const stop=['Stop','SubagentStop'].includes(event.hook_event_name);
+function tools(){
+  const command=String(event.tool_input?.command??event.tool_input?.cmd??'');
+  if(event.tool_name==='apply_patch'||!event.tool_name){
+    const paths=[...command.matchAll(/^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$/gm)];
+    checkPaths(active(),paths.map(m=>pathInRepo(event.cwd||cwd,m[1].trim())));
+    return;
+  }
+  // Common direct runners. The Git gate remains authoritative for the commit.
+  if(!existsSync(state)||!/(?:^|[\s;&|/])(?:node\s+(?:--test|(?:\.\/)?(?:scripts\/verify-|e2e\/))|(?:pnpm|npm|yarn|cargo)\b[^;\n&|]*?\b(?:test|build|lint|check|typecheck)\b|vite\s+build|tsc\b|playwright\s+test|vitest\b|pytest\b)/m.test(command))return;
+  const scope=active();
+  if(scope.review?.status!=='ready'||scope.review.fingerprint!==staged(scope))deny(policy);
+}
+function beforeReport(){
+  if(event.stop_hook_active||!existsSync(state))return;
+  const scope=active();
+  if(scope.review?.status==='blocked'&&scope.review.head===git('rev-parse','HEAD'))return;
+  if(scope.proof&&scope.followup?.status==='done'&&scope.followup.fingerprint===scope.proof.fingerprint){
+    if(scope.proof.tree===git('rev-parse','HEAD^{tree}')&&!git('diff','HEAD','--name-only'))return;
+    if(scope.proof.fingerprint===staged(scope))return;
+  }
+  if(scope.proof)return block(policy+' Đối chiếu lại cả đợt vừa kiểm, chọn cụm tiếp theo trong spec. Dùng review next để ghi công việc tiếp theo, chỉ review done khi đã hết việc được giao.');
+  block(policy+' '+scope.dir+' '+scope.ids.join(' '));
 }
 function run(){
   if(mode==='finish'){rmSync(state,{force:true});return}
@@ -66,31 +94,46 @@ function run(){
     writeFileSync(state,JSON.stringify(scope),{mode:0o600});
     console.log(scope.tasks.map(t=>t.summary+' | check: '+t.check).join('\n'));return;
   }
-  const scope=active();
   if(mode==='hook'){
-    if(event.hook_event_name==='PreToolUse'){
-      const paths=[...String(event.tool_input?.command??'').matchAll(/^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+)$/gm)];
-      checkPaths(scope,paths.map(m=>pathInRepo(event.cwd||cwd,m[1].trim())));
-    }else{
-      context(scope.dir+' only. '+scope.tasks.map(t=>t.summary+' | check: '+t.check).join('\n'));
+    if(stop)return beforeReport();
+    if(event.hook_event_name==='PreToolUse')return tools();
+    if(event.hook_event_name==='UserPromptSubmit')return context(policy);
+    const scope=active();
+    return context(policy+' '+scope.dir+' only. '+scope.tasks.map(t=>t.summary+' | check: '+t.check).join('\n'));
+  }
+  const scope=active();
+  if(mode==='review'){
+    const [status,...words]=args;
+    const note=words.join(' ').trim();
+    if(!['ready','blocked','next','done'].includes(status)||note.length<20)deny('review ready|blocked|next|done <specific findings and remaining work>');
+    if(status==='next'||status==='done'){
+      if(!scope.proof||scope.proof.fingerprint!==staged(scope))deny('Review the verified tree before committing');
+      writeFileSync(state,JSON.stringify({...scope,followup:{status,note,fingerprint:scope.proof.fingerprint}}));
+      return;
     }
+    const head=git('rev-parse','HEAD');
+    const fingerprint=status==='ready'?staged(scope):null;
+    writeFileSync(state,JSON.stringify({...scope,proof:null,followup:null,review:{status,note,head,fingerprint}}));
     return;
   }
-  if(mode==='status'){console.log(scope.tasks);return}
+  if(mode==='status'){console.log(scope.tasks,scope.review,scope.followup);return}
   const fingerprint=staged(scope);
   if(mode==='verify'){
+    if(scope.review?.status!=='ready'||scope.review.fingerprint!==fingerprint)deny(policy);
     // Never execute text extracted from a spec. The operator supplies the test runner explicitly.
     if(JSON.stringify(args)!==JSON.stringify(scope.runner.split(' ')))deny('Required command: '+scope.runner);
-    writeFileSync(state,JSON.stringify({...scope,proof:null}));
+    writeFileSync(state,JSON.stringify({...scope,proof:null,followup:null}));
     const files=git('diff','--cached','--no-renames','--name-only','-z').split('\0').filter(Boolean);
     const result=spawnSync(args[0],args.slice(1),{stdio:'inherit',shell:false,
       env:{...process.env,OV_SPEC_FILES:JSON.stringify(files)}});
     if(result.status!==0)deny('Verification failed');
-    if(staged(active())!==fingerprint)deny('Checked content changed');
-    writeFileSync(state,JSON.stringify({...scope,proof:{fingerprint,runner:args[0]}}));
+    const current=active();
+    if(current.review?.fingerprint!==fingerprint||staged(current)!==fingerprint)deny('Checked content changed');
+    writeFileSync(state,JSON.stringify({...scope,followup:null,proof:{fingerprint,runner:args[0],tree:git('write-tree')}}));
     return;
   }
   if(mode!=='commit'||scope.proof?.fingerprint!==fingerprint)deny('Run node scripts/spec-gate.mjs verify <test command> on this staged tree');
+  if(scope.followup?.fingerprint!==fingerprint)deny('Review remaining work with review next or review done');
   console.log('Verified '+scope.dir+' '+scope.ids.join(','));
 }
 function context(additionalContext){
@@ -101,5 +144,6 @@ try{run()}catch(error){
   else if(event.hook_event_name==='PreToolUse')console.log(JSON.stringify({hookSpecificOutput:{
     hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:error.message
   }}));
-  else context('Read-only until assigned. '+error.message);
+  else if(stop){if(!event.stop_hook_active)block(policy+' '+error.message)}
+  else context(policy+' Read-only until assigned. '+error.message);
 }

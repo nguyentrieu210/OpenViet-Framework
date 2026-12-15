@@ -16,6 +16,12 @@ try{
   }
   run('node_modules/.bin/vite',['build','--mode','production','--outDir',temp],{cwd:'apps/web'});
   run('node_modules/.bin/vite',['build','--mode','gis','--outDir','dist-gis'],{cwd:'apps/web'});
+  if(process.env.OVF_DEV_PREVIEW) {
+    const {cpSync}=await import('node:fs');
+    const dest=resolve('..',process.env.OVF_DEV_PREVIEW);
+    if(!/^maphost-[a-z0-9-]+$/.test(process.env.OVF_DEV_PREVIEW)||existsSync(dest))throw Error('Use a fresh sibling preview directory');
+    cpSync(temp,dest,{recursive:true});
+  }
   run(process.execPath,['scripts/verify-gis-parity.mjs'],{env:{...process.env,OVF_GIS_DIST:temp}});
   run(process.execPath,['e2e/gis-workbench.mjs']);
   run(process.execPath,['e2e/spatial-tools.local.mjs',temp,editors]);

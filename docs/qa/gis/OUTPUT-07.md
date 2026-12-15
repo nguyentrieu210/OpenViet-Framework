@@ -1,0 +1,5 @@
+Result: DEV
+
+Ca e2e/parity/OUTPUT-07.mjs dùng Chromium và dữ liệu giả. So ExportDialog.tsx ở 0c49d376. Kiểm tải theo lựa chọn và toàn lớp 501 đối tượng, lớp trống, quyền bị thu hồi, phạm vi cột và bảo vệ ô CSV. Phân biệt tải tệp văn bản với xuất nhị phân có biên nhận từ máy chủ. Chưa nghiệm thu nhập lại từng định dạng, toàn bộ CRS, phạm vi khung nhìn, nhiều lớp hay GeoTIFF.
+
+Trên i7 với gateway thử, API Rust và PostGIS độc lập, Chromium tạo polygon, tải ba tệp. QGIS 3.44.16 đọc GeoJSON 307 byte, GeoPackage 57 344 byte và SHP ZIP 986 byte thành một đối tượng mỗi tệp, tên Thửa 1, EPSG:4326. QgsGeometry.isGeosEqual xác nhận cùng hình học. Kích thước chỉ là số đo của mẫu. CSV, GPX, KML và DXF có kiểm tra nội dung trong trình duyệt, chưa có kiểm tra đọc lại độc lập.

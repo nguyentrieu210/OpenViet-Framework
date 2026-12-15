@@ -1,5 +1,7 @@
 import {createPortal} from 'react-dom';
-import {IconPublic} from '@arco-design/web-react/icon';
+import {geometryText} from './LiveMeasurements';
+import {useId,useRef,useLayoutEffect} from 'react';
+import {IconClose,IconPublic} from '@arco-design/web-react/icon';
 import {useWorkbench} from '../WorkbenchContext';
 import {SpatialTools} from '../SpatialTools';
 import {BasemapPicker} from './cartography';
@@ -241,8 +243,7 @@ function Field({field}:{field:GisField}) {
 }
 
 export function DetailsPanel() {
-  const m=useGis(), row=m.layer, draft=m.draft;
-  const [invalid,error]=useState('');
+  const m=useGis(), row=m.layer, draft=m.modalDraft?null:m.draft;
   if (!row?.visible) return <p className="gis-empty">Chọn lớp để xem thông tin.</p>;
   const meta=row.meta, f=draft?.feature ?? m.feature;
   const fields=draft?.action==='add'||draft?.action==='save';
@@ -256,17 +257,36 @@ export function DetailsPanel() {
     {!f && !m.drawing && <p>Chọn một đối tượng trên bản đồ hoặc trong danh sách để xem thuộc tính.</p>}
     {f && <>
       <h3>{draft?.action==='add' ? 'Đối tượng mới' : label(f)}</h3>
-      <small>{f.id}</small>
+      <FeatureFacts feature={f}/>
       {!fields && <dl>{meta.fields.map(field=><div key={field.id}>
         <dt>{field.name}</dt><dd>{display(f.properties[field.id])}</dd></div>)}</dl>}
-      {f.geometry && <details><summary>Tọa độ WGS 84</summary><pre>{JSON.stringify(f.geometry.coordinates)}</pre></details>}
+
       {!m.busy && <div className="gis-actions">
-        {meta.canAttributes && meta.fields.length>0 && <button className="gis-primary" onClick={()=>{error(''); m.prepare('save',f);}}><IconEdit/> Sửa thuộc tính</button>}
+        {meta.canAttributes && meta.fields.length>0 && <button className="gis-primary" onClick={()=>m.prepare('save',f)}><IconEdit/> Sửa thuộc tính</button>}
         {meta.canGeometry && editableDraft(f.geometry) && <button onClick={()=>{m.draw('edit');m.open('map');}}>Sửa hình học</button>}
         {meta.canDelete && <button className="gis-danger" onClick={()=>m.prepare('remove',f)}><IconDelete/> Xóa</button>}
       </div>}
     </>}
-    {draft && <form onSubmit={event=>{
+    {draft && <DraftForm/>}
+  </section>;
+}
+
+function FeatureFacts({feature}:{feature:GisFeature}){
+  const value=useMemo(()=>geometryText(feature.geometry),[feature.geometry]);
+  return <>
+    {value&&<div className="ovg-facts" title="WGS 84 · Số đo ước tính trên mặt cầu">{value}</div>}
+    <details className="ovg-tech"><summary>Chi tiết kỹ thuật</summary>
+      <small>Mã đối tượng · {feature.id}</small>
+      {feature.geometry&&<><br/>Tọa độ WGS 84<pre>{JSON.stringify(feature.geometry.coordinates)}</pre></>}
+    </details>
+  </>;
+}
+
+function DraftForm({modal=false}:{modal?:boolean}){
+  const m=useGis(), draft=m.draft!,meta=m.layer!.meta;
+  const fields=draft.action==='add'||draft.action==='save';
+  const [invalid,error]=useState('');
+  return <form onSubmit={event=>{
       event.preventDefault(); error('');
       try {
         // Changesets replace all properties. Convert only edited controls and merge
@@ -277,17 +297,41 @@ export function DetailsPanel() {
         void m.submit(values);
       } catch(e){error((e as Error).message);}
     }}>
+      <div className="ovg-data-body">
+      {modal&&<>
+        <div className="ovg-feature-source">{meta.name} · {kinds[meta.geometryType]||meta.geometryType} · EPSG:{meta.nativeCrs}</div>
+        {draft.action!=='add'&&<strong>{label(draft.feature)}</strong>}
+        <FeatureFacts feature={draft.feature}/>
+      </>}
       {draft.action==='remove' && <p role="alert">Xóa đối tượng này khỏi lớp?</p>}
       {draft.action==='move' && <p>Kiểm tra hình học mới trước khi lưu.</p>}
       {fields && <fieldset disabled={m.saving || m.conflict}>{meta.fields.map(field=><Field field={field} key={field.id}/>)}</fieldset>}
       {invalid && fields && <p role="alert">{invalid}</p>}
       {m.warning && <p role="alert">{m.warning}</p>}
+      </div>
       <div className="gis-actions">
         {m.conflict ? <button type="button" onClick={m.refresh}>Tải lại dữ liệu</button> :
           <button type="submit" className={draft.action==='remove'?'gis-danger':'gis-primary'} disabled={m.saving}>
             {m.saving?'Đang lưu…':draft.action==='remove'?'Xác nhận xóa':'Lưu thay đổi'}</button>}
         <button type="button" disabled={m.saving} onClick={()=>{m.cancel(); error('');}}>Hủy</button>
       </div>
-    </form>}
-  </section>;
+    </form>;
+}
+
+export function FeatureDialog(){
+  const m=useGis(), ref=useRef<HTMLDialogElement>(null),id=useId();
+  useLayoutEffect(()=>{
+    const el=ref.current!;
+    el.showModal();
+    el.querySelector<HTMLElement>('input,select')?.focus();
+    return ()=>el.close();
+  },[]);
+  const title={add:'Đối tượng mới',move:'Cập nhật hình học',remove:'Xóa đối tượng',save:'Sửa thuộc tính'}[m.draft!.action];
+  return createPortal(<dialog className="gis-panel ovg-data-dialog" ref={ref} aria-labelledby={id}
+    onCancel={e=>{e.preventDefault();if(!m.saving)m.cancel()}}>
+    <header><h2 id={id}>{title}</h2>
+      <button type="button" aria-label="Đóng" disabled={m.saving} onClick={m.cancel}><IconClose/></button>
+    </header>
+    <DraftForm modal/>
+  </dialog>,document.body);
 }

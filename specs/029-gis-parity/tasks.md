@@ -175,6 +175,12 @@ Tệp, HTTP, hộp thư và thiết bị giả trong dev. Khóa duy nhất theo 
 
 - [ ] T114 [US1] FR-005 Trên 526f07e chỉ có bốn lệnh Thiết lập, chưa đổi phím, F7 trùng ở cây và khung, màu chọn cố định. Cho từng tài khoản đặt lại phím và màu chọn, giữ ưu tiên phím theo ngữ cảnh, dùng lại màu Framework và tùy chọn thanh công cụ tại `packages/workbench/src/gis/Desktop.tsx`, `packages/workbench/src/gis/desktopContext.ts`, `packages/workbench/src/gis/commands.ts`, `packages/workbench/src/gis/MapControls.tsx`, `packages/workbench/src/gis/Navigation.tsx`, `packages/workbench/src/gis/EditHistory.tsx`, `packages/workbench/src/gis/ProjectLayers.tsx`, `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/src/gis/OnlineGis.tsx`, `packages/workbench/src/gis/shortcuts.ts`, `packages/workbench/src/gis/GisPreferences.tsx`, `packages/workbench/src/gis/gisPreferences.css`, `packages/workbench/tests/gis-shortcuts.test.mjs`. | check: SHELL-05
 
+- [ ] T115 [US5] FR-036 FR-037 FR-038 FR-044 Ảnh e0da17d còn form thêm đối tượng trong dock, không đo trên nét. Sửa trọn luồng vẽ, Space, chốt chuột phải, thông tin và nhập thuộc tính. `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/src/gis/LiveMeasurements.tsx`, `packages/workbench/src/gis/drawing.css`, `packages/workbench/src/gis/projectModel.ts`, `packages/workbench/src/gis/Panels.tsx`, `packages/workbench/src/gis/OnlineGis.tsx`, `packages/workbench/src/gis/GisWorkbench.tsx`, `packages/workbench/src/gis/mapSelection.ts`. | check: EDIT-02
+
+- [ ] T116 [US7] FR-014 FR-061 Menu e0da17d thiếu xuất lớp. Cho chọn phạm vi, cột và tải bản sao theo quyền. `packages/workbench/src/gis/api.ts`, `packages/workbench/src/gis/LayerExport.tsx`, `packages/workbench/src/gis/layerExport.ts`, `packages/workbench/src/gis/LayerActions.tsx`, `e2e/gis-fixtures.mjs`, `scripts/gis-session-export.patch`. Kiểm gateway riêng từ gói nguồn 9c636208, chặn sai dự án và xác minh SHA-256 trước tải. | check: OUTPUT-07
+
+- [ ] T117 [US1] FR-001 Hook chưa gom đợt, chưa rà thiếu trước báo cáo. Cập nhật quy trình cho phiên và agent theo yêu cầu chủ dự án. `.codex/hooks.json`, `AGENTS.md`, `docs/spec-gate.md`, `scripts/spec-gate.mjs`, `scripts/spec-gate.test.mjs`, `scripts/verify-gis.mjs`. | check: spec-gate
+
 ## Nghiệm thu
 - [ ] T086 FR-001 Tổng hợp `docs/qa/gis/acceptance.md`, chặn công bố tương đương khi thiếu ca, có kết quả chặn hoặc chưa so dữ liệu. | check: all cases
 

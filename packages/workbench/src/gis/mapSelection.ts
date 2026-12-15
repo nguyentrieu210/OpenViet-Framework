@@ -33,20 +33,29 @@ function inside(p:XY,ring:XY[]){
   return odd;
 }
 
-export function simpleRegion(region:XY[]){
+export function simpleRegion(region:XY[],max=128,epsilon=1e-6){
   const n=region.length;
-  if(n<3||n>128)return false;
+  if(n<3||n>max)return false;
   let area=0;
-  for(let i=0;i<n;i++){
-    const a=region[i],b=region[(i+1)%n];
+  // Compare overlapping edge bounds only. Long parcel boundaries are checked on pointer move.
+  const edges=region.map((a,i)=>{
+    const b=region[(i+1)%n];
+    return {a,b,i,left:Math.min(a[0],b[0]),right:Math.max(a[0],b[0]),bottom:Math.min(a[1],b[1]),top:Math.max(a[1],b[1])};
+  });
+  for(const {a,b} of edges){
     if(a[0]===b[0]&&a[1]===b[1])return false;
     area+=side(region[0],a,b);
-    for(let j=i+2;j<n;j++){
-      if(i===0&&j===n-1)continue;
-      if(touches(a,b,region[j],region[(j+1)%n]))return false;
+  }
+  edges.sort((a,b)=>a.left-b.left);
+  for(let i=0;i<n;i++){
+    const edge=edges[i];
+    for(let j=i+1;j<n&&edges[j].left<=edge.right;j++){
+      const other=edges[j],gap=Math.abs(other.i-edge.i);
+      if(gap===1||gap===n-1||other.bottom>edge.top||other.top<edge.bottom)continue;
+      if(touches(edge.a,edge.b,other.a,other.b))return false;
     }
   }
-  return Math.abs(area)>1e-6;
+  return Math.abs(area)>epsilon;
 }
 
 // Test in rendered screen space to match straight SVG segments at every map rotation.

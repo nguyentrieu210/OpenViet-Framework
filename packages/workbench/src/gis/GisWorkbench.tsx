@@ -1,3 +1,5 @@
+import {FeatureDialog} from './Panels';
+import {LayerExport} from './LayerExport';
 import {LayerProperties} from './LayerProperties';
 import {openDigitizing} from './projectPanels';
 import {useSideStack} from './DockTool';
@@ -179,6 +181,8 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
   }}>
     <HomeProvider enabled={false} active dock={null} chooseLayout={null}>
       <ProjectContext.Provider value={m}>
+      {m.modalDraft&&m.layer&&<FeatureDialog/>}
+      {m.exportId&&<LayerExport key={m.exportId}/>}
       {m.properties&&<LayerProperties key={m.properties}/> }
         <WorkbenchFrame frame={frame} mode="business" brandName={definition.title} brandSubtitle="Bản đồ"
           authenticated sessionLabel={user.name} resetDisabled={dirty || !!placeholder || !dock}

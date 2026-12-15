@@ -11,8 +11,11 @@ export SPECIFY_FEATURE_DIRECTORY="$PWD/specs/029-gis-parity"
 .specify/scripts/bash/check-prerequisites.sh --json --require-spec --require-tasks --include-tasks
 node scripts/spec-gate.mjs start specs/029-gis-parity T003
 node scripts/spec-gate.mjs status
-# Sau khi viết và stage ca thử
+# Sau khi rà nguồn, gom đủ thay đổi và stage cả đợt
+node scripts/spec-gate.mjs review ready "Đã đối chiếu nguồn và xử lý đủ các luồng được giao trong đợt này."
 node scripts/spec-gate.mjs verify node scripts/verify-gis.mjs
+# Đọc kết quả, đối chiếu toàn bộ yêu cầu và lên cụm kế tiếp nếu còn việc
+node scripts/spec-gate.mjs review next "Còn những ca được giao trong spec, chuyển sang đợt tiếp theo."
 node scripts/spec-gate.mjs commit
 # Sau khi ghi commit
 node scripts/spec-gate.mjs finish
@@ -23,3 +26,13 @@ Mỗi dòng task có mã T, ít nhất một FR hoặc SC có trong spec, đư�
 Hook Codex tại .codex/hooks.json truyền nhiệm vụ cho phiên và agent con, từ chối apply_patch sai phạm vi khi máy chạy Codex đã nạp và tin cậy hook. Tích hợp từ xa qua MCP, ghi trực tiếp từ shell, Git API và checkout khác không được kiểm soát tại thời điểm ghi bởi hook này. Git pre-commit chỉ áp dụng tại checkout bật hook. Đây là kiểm soát quy trình phát triển, quyền dữ liệu vẫn do máy chủ kiểm tra.
 
 Bộ đối chiếu cần kho OpenVietGis tại ../legacy-gis hoặc OVF_LEGACY_GIS, mốc 0c49d376. Khi chạy lẻ, đặt OVF_GIS_DIST tới bundle web dev vừa dựng. Bộ tích hợp cần OVF_SPATIAL_DIR, Chromium dev và phụ thuộc đã cài. Dùng `node scripts/verify-gis-parity.mjs --accept` để kiểm tra sự hiện diện các ca và báo cáo trước khi duyệt thủ công. Không dùng kết quả kiểm danh mục để tuyên bố đạt tương đương.
+
+## Gom đợt và rà trước báo cáo
+
+Trước khi báo cáo, rà yêu cầu gốc, ảnh, mã tham chiếu và những luồng liên quan. Mở rộng kế hoạch và spec theo thiếu sót có bằng chứng trong phạm vi được giao. Nếu còn việc được phép, tiếp tục làm trọn cụm ngay, đừng dừng để hỏi có làm tiếp không. Viết xong cả mã và ca thử, stage cả đợt, chạy review ready với ghi chú đối chiếu rồi mới verify chung một lượt. Nếu lỗi, gom sửa và xác minh lại. Tôn trọng lệnh dừng, yêu cầu chỉ đọc và ranh giới quyền. Ghi review blocked khi thực sự bị chặn.
+
+Thay ghi chú ví dụ bằng kết quả cụ thể. Còn thiếu trong phạm vi thì cập nhật spec và task được phép, chọn lại cả nhóm và tiếp tục trước khi đánh dấu ready. Lệnh `node scripts/spec-gate.mjs review blocked "lý do cụ thể và việc còn lại"` cho phép báo vướng, không cho xác minh hoặc commit. Mỗi lần thay đổi cây đã stage cần review lại. Gate kiểm nội dung Git, không thể tự xác nhận chất lượng nhận xét.
+
+SessionStart, SubagentStart và UserPromptSubmit truyền quy tắc cho phiên đã nạp hook. PreToolUse lọc các lệnh test và build thường gặp. Stop và SubagentStop khi còn task chưa kiểm xong yêu cầu rà tiếp, bỏ qua lần lặp đã có stop_hook_active để tránh vòng lặp vô hạn. Không tự tạo quyền, không ngăn lệnh dừng của người dùng. Hook cần được tin cậy tại nơi chạy Codex. Checkout khác, lệnh từ xa hoặc chương trình gọi gián tiếp có thể không đi qua hook. Bước verify của gate vẫn yêu cầu review đúng cây.
+
+Sau kiểm thử, `review next` ghi cụm tiếp theo và vẫn yêu cầu tiếp tục ở Stop. Chuyển sang cụm đó bằng `start` sau khi ghi commit. Không dùng `finish` giữa các đợt còn việc. Chỉ dùng `review done` kèm bằng chứng thay cho `review next` khi đã rà hết việc được giao. Ghi chú là dữ liệu trạng thái, không được thực thi làm lệnh.

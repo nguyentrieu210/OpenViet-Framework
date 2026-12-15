@@ -12,6 +12,19 @@ Người dùng mở GIS từ Framework, làm việc trực tuyến trên dự á
 - Hành vi QGIS cần host native, Python, thiết bị hoặc nhà cung cấp ngoài được ghi riêng là thiếu, có chặn hoặc có phương án tương đương đã kiểm chứng. Không xóa khỏi danh sách chỉ vì trình duyệt thiếu API. Cấm biến gói plugin thành mã tùy ý trong phiên người dùng.
 - Mỗi lệnh, bí danh và biến thể quyền là một ca chạy riêng. Những cụm có nhiều thuật toán, định dạng, kiểu hình hoặc nhà cung cấp phải tách kết quả từng mục. Bổ sung cả chức năng phát hiện khi chạy với vai trò và plugin khác. Ma trận lịch sử không phải danh mục đầy đủ mọi phiên bản QGIS.
 
+## Bổ sung từ thao tác desktop và ảnh e0da17d
+
+Đối chiếu LiveApp.tsx, CoreMapTools.tsx, hotkeys.ts và packages/spatial-workspace/src/space-pan.ts tại 0c49d376. Giữ cách rê khi giữ Space, công cụ tạm thời và phép đo cầu của frontend cũ. Yêu cầu sản phẩm bổ sung vị trí hiển thị và cách chốt nét dưới đây.
+
+- EDIT-01.a Giữ Space khi trỏ bản đồ để rê hoặc kéo tạm, thả để tiếp tục vẽ đúng công cụ, không thêm đỉnh, không mất nháp hoặc lịch sử. Đổi tab, mất focus, hủy con trỏ phải nhả tạm. Bỏ qua ô nhập, nút đang có focus, IME và hộp thoại.
+- EDIT-02.a Trên bản đồ hiện tọa độ điểm, chiều dài đường, diện tích và chu vi vùng, chiều dài cạnh và hướng cạnh đang vẽ. Phân biệt xem trước theo con trỏ với đỉnh đã đặt. Cập nhật khi bắt dính, dùng khóa, kéo, chèn, xóa, hoàn tác, làm lại. Không công bố diện tích của hình chưa đủ đỉnh hoặc không hợp lệ.
+- EDIT-02.b Bấm phải đứng yên hoặc Áp dụng chốt các đỉnh đã đặt, không lấy điểm con trỏ, không tự ghi. Thiếu đỉnh thì giữ nháp và hướng dẫn. Kéo phải vẫn xoay nghiêng. Đo có thể dừng xem kết quả, đo lại hoặc thoát.
+- EDIT-03.a Đối tượng mới mở hộp thoại nhập theo schema, có tên lớp, kiểu hình, số đo và mã kỹ thuật thu gọn. Hủy hoặc Esc không ghi. Giữ dữ liệu khi sai trường, xử lý xung đột và chặn ghi kép. Khi chọn hình đã lưu, xem tên, số đo, thuộc tính và tọa độ trong bảng thông tin. Thử thêm, di chuyển, sửa thuộc tính, xóa và tải lại trên PostGIS riêng.
+- EDIT-09.a Ghi rõ số đo xấp xỉ trên cầu bán kính 6 371 008,8 m, XY WGS 84 và đơn vị tự đổi. So riêng với chuẩn cùng mô hình. Phép đo ellipsoid, CRS phẳng và các hình phức tạp phải có bằng chứng riêng.
+- OUTPUT-07.a Chuột phải trên lớp hoặc mở bằng bàn phím cho xuất toàn lớp, kể cả lớp trống, hoặc chỉ đối tượng đã chọn trong lớp, chọn trường, tên và định dạng. Kiểm quyền xuất trước và sau đọc đủ trang, cô lập dự án, từ chối dữ liệu đổi phiên bản, thiếu, trùng hoặc bị thu hồi. Hủy không tải tệp. Kiểm từng định dạng, Unicode, dữ liệu nguy hiểm cho bảng tính và khả năng mở lại.
+- OUTPUT-07.b GeoPackage và Shapefile ZIP đi qua gateway cùng miền, chỉ GET biên nhận và tệp, POST xem trước và xác nhận. So tổ chức, dự án, nguồn, lớp, phiên bản, số đối tượng, loại nội dung, số byte và SHA-256. Người dùng duyệt các cảnh báo chuyển đổi bắt buộc trước khi tạo.
+- FR-001.a Mỗi phiên thực hiện cả đợt công việc có liên quan đã giao. Trước khi kết luận, đối chiếu nguồn, cập nhật yêu cầu còn thiếu, tiếp tục các việc được phép, ghi phần chưa thể làm và nguyên nhân cụ thể. Kiểm chung sau khi hoàn tất mã và ca thử của đợt. Mọi sửa sau đó làm mất hiệu lực kết quả cũ.
+
 ## Quy tắc chấp nhận chung
 
 1. Mỗi ca có fixture tổng hợp, vai trò, thao tác mở, kết quả, điều kiện thất bại, số phiên bản, mã kiểm thử, ảnh trước và sau hoặc số đo, SHA đã chạy. So với bản cũ hoặc bản ghi tham chiếu và kết quả QGIS cùng đầu vào. Khi chưa có chuẩn, ghi thiếu bằng chứng. Tuyệt đối không đánh dấu đạt chỉ vì có một nút, endpoint, tài liệu hay test giả.
