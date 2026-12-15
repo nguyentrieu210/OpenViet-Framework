@@ -485,7 +485,9 @@ try{
   await expect(online.getByRole('button',{name:'Dự án mới',exact:true})).toBeVisible();
   assert.equal(online.frames().length,1);
   const onlineButton=name=>online.getByRole('button',{name,exact:true});
+  await onlineButton('Trợ giúp').click();
   await expect(online.locator('a[download][title*="AGPL"]')).toHaveAttribute('href',/^\/gis\/source\.tar\.gz\?v=.+/);
+  await online.keyboard.press('Escape');
   await expect(online.locator('.ovg-browser')).toBeVisible();
   await expect(online.locator('.ovg-welcome')).toContainText('Dự án gần đây');
   await onlineButton('Dự án mới').click();
@@ -498,6 +500,66 @@ try{
   await expect(online.getByTestId('gis-google-tiles').locator('image[data-loaded]').first()).toHaveAttribute('href',/lyrs=s/);
   await expect(onlineButton('Lưới tọa độ')).toHaveAttribute('aria-pressed','false');
   await expect(online.locator('.ovg-layer-dock .gis-search,.ovg-layer-dock .gis-list,.ovg-project-map .ovg-map-tools,.ovg-layer-dock .ovg-doc')).toHaveCount(0);
+  {
+    // Each command occupies one row. A long menu must never paint across the toolbar.
+    const mode=online.locator('.ovg-mode'),primary=online.locator('.ovg-project-map');
+    const layerDock=online.locator('.ovg-layer-dock'),digitizing=online.locator('.ovg-advanced');
+    for(const width of [1440,1100]){
+      await online.setViewportSize({width,height:790});
+      for(const name of ['Dự án','Biên tập','Xem','Lớp','Thiết lập','Cơ sở dữ liệu','Xử lý','Trợ giúp']){
+        await onlineButton(name).click();
+        const menu=online.getByRole('menu',{name,exact:true});
+        await expect(menu).toBeVisible();
+        assert.ok(await menu.evaluate(el=>{
+          const box=el.getBoundingClientRect();
+          let y=box.top;
+          return box.right<=innerWidth&&box.bottom<=innerHeight&&[...el.children].every(button=>{
+            const r=button.getBoundingClientRect();
+            const fits=r.left>=box.left&&r.top>=y&&r.right<=box.right&&r.bottom<=box.bottom&&button.scrollWidth<=button.clientWidth;
+            y=r.bottom;
+            return fits;
+          });
+        }),name);
+        await online.keyboard.press('Escape');
+        await expect(menu).toHaveCount(0);
+      }
+    }
+    await expect(digitizing.locator('input')).toHaveCount(0);
+    const box=async locator=>{const b=await locator.boundingBox();assert.ok(b);return b};
+    const sash=await box(online.locator('.dv-sash.dv-enabled').first());
+    await online.mouse.move(sash.x+2,sash.y+105);
+    await online.mouse.down();
+    await online.mouse.move(sash.x-62,sash.y+105,{steps:4});
+    await online.mouse.up();
+    await expect.poll(async()=>(await box(layerDock)).width).toBeLessThan(245);
+    const sidebar=await box(layerDock),bottom=await box(digitizing);
+    assert.ok(sidebar.width<245&&sidebar.width>225);
+    await onlineButton('Thông tin lớp Điểm khảo sát').click();
+    const inspect=online.locator('.gis-inspect');
+    await expect(inspect).toBeVisible();
+    const right=await box(inspect);
+    await online.setViewportSize({width:1440,height:870});
+    await expect.poll(async()=>(await box(primary)).width).toBeGreaterThan(800);
+    await expect.poll(async()=>(await box(inspect)).width).toEqual(right.width);
+    assert.equal((await box(digitizing)).height,bottom.height);
+    const split=await box(primary);
+    await online.locator('.ovf-dock-tab').filter({hasText:'Thuộc tính'}).locator('button').last().click();
+    await expect(inspect).toHaveCount(0);
+    await expect.poll(async()=>(await box(layerDock)).width).toEqual(sidebar.width);
+    const full=await box(primary),corner=await box(mode);
+    assert.equal(full.x,split.x);
+    assert.ok(full.width>=split.width+right.width);
+    assert.equal(full.x+full.width,corner.x+corner.width);
+    assert.equal(full.y+full.height,corner.y+corner.height);
+    await online.reload();
+    await expect(layerDock).toBeVisible();
+    assert.equal((await box(layerDock)).width,sidebar.width);
+    await onlineButton('Tách khung Số hóa nâng cao').click();
+    await onlineButton('Gắn lại Số hóa nâng cao').click();
+    await expect.poll(async()=>(await box(digitizing)).x).toEqual(sidebar.x);
+    await onlineButton('Khôi phục bố cục QGIS').click();
+    console.log('GIS menu bounds, stable left and lower splitters, reattach and map mode placement passed.');
+  }
   await onlineButton('Lọc cây lớp').click();
   await online.getByLabel('Tìm lớp',{exact:true}).fill('Ranh');
   await expect(online.locator('.gis-layer')).toHaveCount(1);

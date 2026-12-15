@@ -50,10 +50,11 @@ const PANEL_ICONS: Record<string, IconComponent> = Object.fromEntries(
 
 export function WorkbenchTab(props: IDockviewPanelHeaderProps) {
   const {workspace}=useWorkbench();
-  const contributed=workspace?.panels?.find(panel=>panelKey(workspace.id,panel.id)===props.api.id)?.icon;
+  const entry=workspace?.panels?.find(panel=>panelKey(workspace.id,panel.id)===props.api.id);
+  const contributed=entry?.icon;
   const TabIcon = contributed ?? (props.api.id === 'cloud' ? IconCloud : props.api.id === 'assistant' ? IconRobot : PANEL_ICONS[props.api.id] ?? IconFile);
   return (
-    <div className="ovf-dock-tab">
+    <div className={entry?.tabEdge==='bottom'&&entry.hideSingleTab?'ovf-dock-tab ovg-tool-tab':'ovf-dock-tab'}>
       <TabIcon aria-hidden="true" className="ovf-tab-icon" />
       <DockviewDefaultTab {...props} />
     </div>

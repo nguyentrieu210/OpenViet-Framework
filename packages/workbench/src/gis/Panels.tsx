@@ -58,6 +58,10 @@ export function MapPanel() {
       <span role="status" title="Phép phân tích trong Công cụ PostGIS áp dụng cho toàn lớp">{incomplete?'Chỉ chọn phần đã tải':''}</span>
     </div>;
   return <div className="ovg-project-map" data-globe={globe}>
+    {m.desktop&&Globe&&<div className="ovg-mode" role="group" aria-label="Chế độ bản đồ">
+      <button type="button" aria-pressed={!globe} onClick={()=>switchView(false)}>2D</button>
+      <button type="button" aria-pressed={globe} disabled={m.busy} onClick={()=>switchView(true)}><IconPublic/>Địa cầu</button>
+    </div>}
     {m.mapTools?createPortal(globe?null:tools,m.mapTools):tools}
     {tileError&&!globe&&<div className="ovg-tile-error" role="status">Không tải được ảnh Google. Đã chuyển về nền tổng quan.
       <button type="button" onClick={()=>m.change(m.unavailable)}>Thử lại ảnh</button> <button type="button" onClick={()=>failed(false)}>Đóng</button></div>}
@@ -122,7 +126,7 @@ function Search() {
 
 export function LayersPanel() {
   const m=useGis();
-  return <section className="gis-panel ovg-layer-dock" aria-label="Quản lý lớp"><div className="ovg-pane-name">Lớp dữ liệu</div><LayerTree/>{!m.desktop&&<Features/>}</section>;
+  return <section className="gis-panel ovg-layer-dock" aria-label="Quản lý lớp">{!m.desktop&&<div className="ovg-pane-name">Lớp dữ liệu</div>}<LayerTree/>{!m.desktop&&<Features/>}</section>;
 }
 
 export function ObjectsPanel(){

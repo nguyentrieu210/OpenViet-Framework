@@ -40,8 +40,6 @@ export function DigitizingForm({enabled,previous,add,undo,snap,toggle,pointer}:I
     <label>{offset?'α (°)':'Y'}<input inputMode="decimal" required value={b} placeholder={offset?'Phương vị':pointer[1].toFixed(7)}
       onChange={e=>second(e.target.value)}/></label>
     <small>{offset?'Xấp xỉ trên mặt cầu · 0° là hướng Bắc':'Kinh độ / Vĩ độ · EPSG:4326'}</small></>:
-      <><label>X<input disabled value={Number.isFinite(pointer[0])?pointer[0].toFixed(7):'—'}/></label>
-        <label>Y<input disabled value={Number.isFinite(pointer[1])?pointer[1].toFixed(7):'—'}/></label>
-        <small>Vẽ hoặc đo để nhập tọa độ</small></>}
+      <p>Chọn công cụ vẽ hoặc đo để nhập thông số.</p>}
   </form>;
 }

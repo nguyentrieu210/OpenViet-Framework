@@ -16,6 +16,9 @@ Mở GIS lần đầu để xem các dự án được cấp quyền. Dự án �
 
 ### Bản đồ dự án
 
+- Chuyển **2D / Địa cầu** ở góc phải dưới bản đồ. Vào **Trợ giúp → Mã nguồn GIS (AGPL)** để tải mã nguồn dịch vụ.
+- Nút hai ô vuông trên tiêu đề khung trái tách khung ra khỏi nhóm. Bấm nút gắn lại để đưa về vị trí mặc định. Đóng khung thuộc tính sẽ trả khoảng trống cho bản đồ và giữ chiều rộng cột trái.
+
 - Khi vẽ hoặc đo, dùng **Số hóa nâng cao** để nhập kinh độ X và vĩ độ Y theo EPSG:4326. Sau đỉnh đầu tiên, chọn **d / α** để nhập khoảng cách theo mét và phương vị tính theo chiều kim đồng hồ từ hướng Bắc. Khoảng cách được tính gần đúng trên mặt cầu.
 
 - Mở **Lớp dữ liệu** để tổ chức dữ liệu. Nếu dự án trống, bấm **Tạo lớp đầu tiên**. **Trình duyệt** đọc các nguồn PostGIS của dự án theo quyền, mỗi lần tối đa 100 nguồn. Mở tên nguồn để xem trường, hệ tọa độ và các lớp đã liên kết. **Chú giải** hiển thị ký hiệu từng lớp đang bật.

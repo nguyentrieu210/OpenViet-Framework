@@ -43,7 +43,7 @@ export function BrowserPanel(){
   const query=normalizeSearchText(filter);
   const rows=m.layers.filter(r=>r.meta.readable&&normalizeSearchText(r.meta.name).includes(query));
   return <section className="gis-panel ovg-catalog ovg-browser" aria-label="Trình duyệt dữ liệu">
-    <div className="ovg-pane-name">Trình duyệt</div>
+    {!m.desktop&&<div className="ovg-pane-name">Trình duyệt</div>}
     <div className="ovg-browser-head">
       <input type="search" placeholder="Lọc dự án và lớp…" aria-label="Tìm trong dự án GIS" value={filter}
         onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')search('');}}/>

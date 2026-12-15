@@ -16,10 +16,13 @@ import type {GisProject} from './api';
 import type {GisEditMode} from './GisMap';
 import {editableDraft} from './mapGeometry';
 import {MapControls} from './MapControls';
+import {dockTool} from './DockTool';
 import './desktop.css';
 
-export const onlineLayout:BusinessWorkspace={...definition,panels:tabs.map(t=>t.id==='details'?{...t,initiallyClosed:true}:t.id==='map'?{...t,hideSingleTab:true}:t)};
-export const homeLayout:BusinessWorkspace={...definition,panels:tabs.slice(0,4).map(t=>
+const desktopTabs=tabs.map(t=>t.id==='layers'||t.id==='browser'||t.id==='digitizing'
+  ?{...t,component:dockTool(t.id,t.component),hideSingleTab:true}:t);
+export const onlineLayout:BusinessWorkspace={...definition,canvasPanel:'map',panels:desktopTabs.map(t=>t.id==='details'?{...t,initiallyClosed:true}:t.id==='map'?{...t,hideSingleTab:true}:t)};
+export const homeLayout:BusinessWorkspace={...definition,canvasPanel:'map',panels:desktopTabs.slice(0,4).map(t=>
   t.id==='map'?{...t,title:'Dự án',component:Welcome,hideSingleTab:true}:t.id==='browser'?{...t,initiallyActive:true}:t)};
 
 function Welcome(){
@@ -56,7 +59,7 @@ function Welcome(){
 }
 
 type Action={title:string;glyph:Glyph;run:()=>void;off?:boolean;key?:string};
-function Menus({items}:{items:Record<string,Action[]>}){
+function Menus({items,sourceHref}:{sourceHref:string;items:Record<string,Action[]>}){
   const ref=useRef<HTMLElement>(null);
   const [menu,open]=useState('');
   useEffect(()=>{
@@ -67,19 +70,23 @@ function Menus({items}:{items:Record<string,Action[]>}){
     return ()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('focusin',close)};
   },[menu]);
   return <nav ref={ref} aria-label="Trình đơn GIS" onKeyDown={e=>{
-    if(e.key==='Escape'){ref.current?.querySelector<HTMLButtonElement>('[aria-expanded=true]')?.focus();open('')}
+    if(e.key==='Escape'&&menu){e.preventDefault();e.stopPropagation();ref.current?.querySelector<HTMLButtonElement>('[aria-expanded=true]')?.focus();open('')}
     if(e.key==='ArrowDown'||e.key==='ArrowUp'){
-      const buttons=Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('[role=menuitem]:enabled')??[]);
+      const buttons=Array.from(ref.current?.querySelectorAll<HTMLElement>('[role=menuitem]:not(:disabled)')??[]);
       if(buttons.length){e.preventDefault();const i=buttons.indexOf(document.activeElement as HTMLButtonElement);
-        buttons[(i+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus()}
+        buttons[i<0?(e.key==='ArrowDown'?0:buttons.length-1):(i+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus()}
     }
   }}>
     {Object.entries(items).map(([name,list])=><div key={name} onMouseEnter={()=>{if(menu)open(name)}}>
-      <button aria-expanded={name===menu} onClick={()=>open(menu===name?'':name)}>{name}</button>
-      {name===menu&&<div role="menu" className="ovg-menu">{list.map(({title,glyph,run,off,key})=>
+      <button aria-haspopup="menu" aria-expanded={name===menu} onClick={()=>open(menu===name?'':name)}>{name}</button>
+      {name===menu&&<div role="menu" aria-label={name} className="ovg-menu">{list.map(({title,glyph,run,off,key})=>
         <button role="menuitem" key={title} disabled={off} onClick={()=>{open('');run()}}>
           <ToolIcon name={glyph}/>{title}{key&&<small>{key}</small>}
-        </button>)}</div>}
+        </button>)}
+        {name==='Trợ giúp'&&<a role="menuitem" download href={sourceHref} title="Mã nguồn dịch vụ GIS · AGPL" onClick={()=>open('')}>
+          <ToolIcon name="database"/>Mã nguồn GIS (AGPL)
+        </a>}
+      </div>}
     </div>)}
   </nav>;
 }
@@ -152,7 +159,7 @@ export function Desktop({projects,select,sourceHref,reset,children}:Props){
   return <DesktopContext.Provider value={{projects,select:go,create,locked}}>
     <header ref={frame} className="ovg-desktop">
       <div className="ovg-command-line">
-        <Menus items={{'Dự án':file,'Biên tập':edit,'Xem':panels,'Lớp':[...layers,objects,table,panels[5]],'Thiết lập':[options,settings],
+        <Menus sourceHref={sourceHref} items={{'Dự án':file,'Biên tập':edit,'Xem':panels,'Lớp':[...layers,objects,table,panels[5]],'Thiết lập':[options,settings],
           'Cơ sở dữ liệu':[browser,table,tools],'Xử lý':[tools],'Trợ giúp':[help]}}/>
         {!!projectId&&<select aria-label="Dự án" disabled={locked} value={projectId} onChange={e=>go(e.target.value)}>
           {projects.map(p=><option key={p.id} value={p.id}>{p.name}{m.doc.dirty&&p.id===projectId?' *':''}</option>)}
@@ -165,10 +172,6 @@ export function Desktop({projects,select,sourceHref,reset,children}:Props){
         {!projectId&&<fieldset disabled className="ov-local-gis-tools">
           <MapControls desktop tool="select" setTool={()=>{}} busy hasLayer={false} visible={false}
             fit={()=>{}} fitLayer={()=>{}} toggleTable={()=>{}}/></fieldset>}
-        {projectId&&cartography&&<div className="ovg-mode" role="group" aria-label="Chế độ bản đồ">
-          <button aria-pressed={!globe} onClick={()=>{m.switchView(false);m.open('map')}}>2D</button>
-          <button aria-pressed={globe} disabled={m.busy} onClick={()=>{m.switchView(true);m.open('map')}}><IconPublic/>Địa cầu</button>
-        </div>}
       </div>
       <div className="ovg-tools-row" role="toolbar" aria-label="Lớp và số hóa">
         <Strip actions={[...layers,browser]}/><Strip actions={edit}/>
@@ -179,7 +182,6 @@ export function Desktop({projects,select,sourceHref,reset,children}:Props){
         {trouble?<button className="ovg-review" onClick={options.run}>Kiểm tra bản lưu</button>:
           <span className="gis-status" aria-live="polite">{m.saving?'Đang lưu…':m.loading?'Đang tải…':m.notice || m.doc.notice || (m.busy?'Đang chỉnh sửa':'')}</span>}
         {projectId&&cartography&&!globe&&<BasemapPicker value={m.terrain} change={m.change}/>}
-        <a href={sourceHref} title="Mã nguồn dịch vụ GIS · AGPL" download>PostGIS</a>
       </div>
     </header>
     {children}

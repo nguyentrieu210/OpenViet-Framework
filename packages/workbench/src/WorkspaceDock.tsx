@@ -36,6 +36,8 @@ export interface BusinessWorkspace {
   splitDocuments?: boolean;
   /** Keep desktop split panes on short screens. */
   desktopSplit?: boolean;
+  /** Let the main canvas absorb space released when a side group closes. */
+  canvasPanel?: string;
   provider?: React.ComponentType<React.PropsWithChildren>;
   toolbar?: React.ComponentType;
   navigation?: React.ComponentType;
@@ -99,6 +101,63 @@ function WorkspaceDock({ appHome, surface, user, visible, home, framework, busin
   const exposed = visible && !storefront;
   const { definition, app, key } = surface;
   const siblings=React.useContext(PanelDirectory);
+  const host=React.useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    if(!api||!definition?.canvasPanel)return;
+    const canvas=panelKey(definition.id,definition.canvasPanel);
+    // Dockview distributes the entire row evenly on removal. Snapshot the user's
+    // splitters before the mutation, then put only the side groups back in place.
+    const snapshot=()=>{
+      const center=api.getPanel(canvas)?.group;
+      if(!center||center.api.location.type!=='grid'||api.hasMaximizedGroup())return [];
+      const box=center.element.getBoundingClientRect();
+      if(!box.width||!box.height)return [];
+      return api.groups.flatMap(group=>{
+        if(group===center||group.api.location.type!=='grid')return [];
+        const r=group.element.getBoundingClientRect();
+        const side=r.right<=box.left||r.left>=box.right;
+        const below=r.top>=box.bottom || (side&&r.top>box.top&&r.bottom>=box.bottom);
+        return [{group,width:side?group.api.width:0,
+          height:r.bottom<=box.top||below?group.api.height:0}];
+      });
+    };
+    function restore(keep:ReturnType<typeof snapshot>,widthChanged=true,heightChanged=true){
+      for(const {group,width,height} of keep){
+        if(!api!.groups.includes(group)||group.api.location.type!=='grid')continue;
+        if(widthChanged&&width&&group.api.width!==width)group.api.setSize({width});
+        if(heightChanged&&height&&group.api.height!==height)group.api.setSize({height});
+      }
+    }
+    let before:ReturnType<typeof snapshot>=[];
+    const start=api.onWillMutateLayout(({kind})=>{
+      before=kind==='remove'||kind==='float'||kind==='popout'?snapshot():[];
+    });
+    const end=api.onDidMutateLayout(()=>{
+      const keep=before;
+      before=[];
+      if(!keep.length||!api.getPanel(canvas)||!keep.some(({group})=>!api.groups.includes(group)||group.api.location.type!=='grid'))return;
+      restore(keep);
+    });
+    // A shell rail opening/closing changes the container, not the user's splitter choices.
+    let width=api.width,height=api.height,edges=snapshot();
+    const sync=()=>{
+      if(!api.width||!api.height||api.hasMaximizedGroup())return;
+      const dx=width!==api.width,dy=height!==api.height;
+      width=api.width;height=api.height;
+      if(dx||dy)restore(edges,dx,dy);
+      edges=snapshot();
+    };
+    const layout=api.onDidLayoutChange(sync);
+    const changed=api.onDidMutateLayout(sync);
+    // Dockview applies its own ResizeObserver notification in the next frame.
+    let frame=0;
+    const observer=new ResizeObserver(()=>{
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(sync);
+    });
+    if(host.current)observer.observe(host.current);
+    return ()=>{cancelAnimationFrame(frame);observer.disconnect();start.dispose();end.dispose();layout.dispose();changed.dispose()};
+  },[api,definition]);
   useLayoutEffect(()=>{
     if(!api||!app||definition)return;
     siblings.set(key,{app,api});
@@ -178,13 +237,14 @@ function WorkspaceDock({ appHome, surface, user, visible, home, framework, busin
     return ()=>{window.removeEventListener('beforeunload',beforeUnload);window.removeEventListener('pagehide',flush);window.clearTimeout(timer);subscription.dispose();};
   }, [api, key, user]);
 
-  return <div hidden={!visible} inert={!exposed} data-covered={storefront || undefined} className="ovf-surface" data-workspace={key}>
+  return <div ref={host} hidden={!visible} inert={!exposed} data-covered={storefront || undefined} className="ovf-surface" data-workspace={key}>
     <WorkbenchContext.Provider value={{ ...context, workspaceApp: app, workspace: definition, workspaceActive: exposed,
       businessDocuments: !!businessDocuments }}>
       <SurfaceVisibility visible={exposed}><Provider><Selection>
         {Toolbar && <div role="toolbar" aria-label={definition.title} className="ovf-workspace-tools"><Toolbar /></div>}
         <DockviewReact className="ovf-dockview" theme={dark ? themeDark : themeLight}
           components={registry} defaultTabComponent={WorkbenchTab}
+          proportionalLayout={definition?.canvasPanel?false:undefined}
           keyboardNavigation getTabContextMenuItems={() => ['maximize', 'separator', 'close', 'closeOthers', 'closeRight', 'closeAll']}
           onReady={({ api: dock }) => {
             const known = new Set(Object.keys(registry));
