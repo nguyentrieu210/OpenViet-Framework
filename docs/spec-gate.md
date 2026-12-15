@@ -50,3 +50,7 @@ Hook ghép tối đa sáu ca chưa đạt theo nhiệm vụ được bàn giao, 
 ## Chuyển tiếp khi dùng MCP
 
 Sau khi verify thành công và khi ghi review next, gate tự in hướng dẫn rà tiếp cùng các ca liên quan mà chưa có bằng chứng đạt. Chạy `node scripts/spec-gate.mjs brief` để lấy lại nội dung đó từ chính checkout trên i7, kể cả khi phiên Codex chưa nạp hook. Sau commit, hướng dẫn nhắc chuyển sang cụm đã bàn giao. Nhiệm vụ mới chỉ được chọn trong phạm vi chủ dự án giao. Đừng chạy nội dung ghi chú như lệnh. Hook không tự mở phiên hoặc tự sửa mã khi không có agent chạy.
+
+Sau khi ghi đúng commit, start mang theo một ghi chú của đợt trước nếu cùng spec và khớp mã nhiệm vụ cụ thể đã nêu. Các mã tổng hợp T001, T002 và T086 của GIS không đủ để nhận ghi chú của một cụm khác. Khi mở rộng spec và chọn lại đúng nhiệm vụ, agent vẫn thấy ghi chú qua brief, UserPromptSubmit, Stop và hook cho phiên con. Chỉ giữ trong cùng checkout ở commit đó. Mọi quyền và kết quả kiểm đều phải được xác lập lại.
+
+Với SPEC 029, đọc thêm đường dẫn mã cũ, tệp hiện tại, mã lệnh và bí danh trong brief. Hook chỉ trích các định danh theo mẫu từ docs/gis-command-audit.md. Nếu danh sách dài hơn 12 mục, xem tiếp dòng tương ứng trong ma trận. Khi thiếu đường dẫn hợp lệ cần tìm và đối chiếu nguồn, không tự coi là đã kiểm tra.

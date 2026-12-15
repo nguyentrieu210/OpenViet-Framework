@@ -52,6 +52,21 @@ export function requireEvidence(rows){
 
 // Only emit machine-checked IDs and constructed paths. No shell snippets or
 // free text from a spec, old report or previous chat becomes a new instruction.
+// Only provide identifiers and paths. Keep unknown audit cells out of prompts.
+function relatedSource(matrix,r){
+  const rows=matrix.filter(c=>c[0]===r.id&&c[1]===r.fr);
+  const missing='Cần rà liên kết nguồn trong ma trận.';
+  if(rows.length!==1||rows[0].length!==7)return missing;
+  const [,,,commands,aliases,owner,source]=rows[0];
+  const terms=[commands,aliases].filter(x=>x!=='—').flatMap(x=>x.split(/\s+/));
+  if(!terms.every(t=>/^(?:[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+|[A-Z][A-Z0-9_]*)$/.test(t)&&t.length<=80)
+    ||!/^[-a-zA-Z0-9_]+\.(?:ts|tsx)$/.test(owner))return missing;
+  const reference=/^(?:apps\/frontend|packages\/[-\w]+)\/(?:[-\w]+\/)*[-\w]+(?:\.test)?\.(?:ts|tsx|mjs)$/.test(source);
+  return ['  Đọc packages/workbench/src/gis/'+owner,
+    reference?'0c49d376/'+source:missing,
+    terms.length?'Đối chiếu '+terms.slice(0,12).join(' ')+(terms.length>12?' … xem tiếp trong ma trận':''):''
+  ].filter(Boolean).join(' · ');
+}
 export function research(root,rows,assigned,next=[]){
   const tasks=read(root,dir+'/tasks.md').split(/\r?\n/).flatMap(line=>{
     const m=/^- \[[ xX]\] (T\d+) (.+?) \| check: (.+)$/.exec(line);
@@ -68,6 +83,8 @@ export function research(root,rows,assigned,next=[]){
   const shared=tasks.filter(t=>direct.some(r=>linked(r,t)));
   const nearby=open.filter(r=>!direct.includes(r)&&shared.some(t=>linked(r,t)));
   const list=[...direct,...nearby].slice(0,6);
-  const targets=list.map(r=>[r.task,r.fr,r.id,r.status,'docs/qa/gis/'+r.id+'.md','e2e/parity/'+r.id+'.mjs'].join(' '));
+  const matrix=read(root,'docs/gis-command-audit.md').split(/\r?\n/).filter(l=>l.startsWith('| ')&&l.endsWith('|'))
+    .map(l=>l.split('|').slice(1,-1).map(x=>x.trim()));
+  const targets=list.map(r=>[r.task,r.fr,r.id,r.status,'docs/qa/gis/'+r.id+'.md','e2e/parity/'+r.id+'.mjs'].join(' ')+'\n'+relatedSource(matrix,r));
   return '\nCụm cần nghiên cứu trong phạm vi đã giao. Xem các dòng tương ứng ở docs/gis-command-audit.md và đối chiếu nguồn cũ, QGIS, quyền, lưu và mở lại. Ghi phần lệch tái hiện được vào spec, thêm ca nghiệm thu và task với đường dẫn đích trước khi sửa. Không tự mở quyền từ danh sách này.\n'+targets.join('\n');
 }

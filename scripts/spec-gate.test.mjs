@@ -101,6 +101,29 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
     const h=hook(event);
     assert.match(h.reason??h.hookSpecificOutput.additionalContext,/T003 FR-001 SHELL-01 MISSING docs\/qa\/gis\/SHELL-01.md e2e\/parity\/SHELL-01.mjs/);
   }
+  const matrix='docs/gis-command-audit.md';
+  file(matrix,'| SHELL-01 | FR-001 | P | workspace.gis | WORKSPACE | Desktop.tsx | apps/frontend/src/CoreCommandBar.tsx |');
+  const first=brief();
+  assert.match(first,/packages\/workbench\/src\/gis\/Desktop.tsx/);
+  assert.match(first,/0c49d376\/apps\/frontend\/src\/CoreCommandBar.tsx/);
+  assert.match(first,/workspace\.gis WORKSPACE/);
+  file(matrix,'| SHELL-01 | FR-001 | P | $(invalid) | WORKSPACE | Desktop.tsx | ../../outside |');
+  const invalid=hook('Stop').reason;
+  assert.match(invalid,/Cần rà liên kết/);
+  assert.doesNotMatch(invalid,/invalid|outside/);
+  git('-c','user.name=Fixture','-c','user.email=test@example.invalid','commit','-qm','handoff');
+  assert.match(run(['start',d,'T003']).stdout,/T003 check shell/);
+  file(d+'/spec.md','- **FR-001** SHELL-01 — Sample expanded');
+  assert.equal(run(['start',d,'T003','T086']).status,0);
+  for(const name of ['UserPromptSubmit','SessionStart','SubagentStart','Stop','SubagentStop']){
+    const result=hook(name);
+    assert.match(result.reason??result.hookSpecificOutput.additionalContext,/T003 check shell/);
+  }
+  assert.equal(commit(),1);
+  assert.equal(verify(),1);
+  assert.equal(run(['start',d,'T086']).status,0);
+  assert.doesNotMatch(brief(),/T003 check shell/);
+  file('source','third');git('add','source');
   file('e2e/parity/SHELL-01.mjs','fixture');
   for(const [data,key] of [['Result: DEV','DEV'],['Result: PASS\nResult: DEV','INVALID'],['Result: PASS','INCOMPLETE']]){
     file(report,data);

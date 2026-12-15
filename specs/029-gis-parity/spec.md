@@ -320,3 +320,7 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 ### Nhập nguồn nhiều lớp và kiểm tra trước khi chuyển hệ (FR-061, FR-062)
 
 Khi chọn lớp khác trong cùng nguồn phải xóa tham số, kết quả và phê duyệt dành riêng cho lớp cũ. Chỉ dùng hệ tọa độ và mã hóa do kiểm tra của lớp đã chọn trả lại. Trước khi ghi, hiển thị tên trường gốc, mã chuẩn, loại dữ liệu, khả năng để trống và hệ nguồn → đích. Không âm thầm bỏ Z/M. Với hợp đồng XY, từ chối xác nhận khi số chiều chưa rõ hoặc không tương thích. Kiểm tra với nguồn nhiều lớp tự tạo bằng GDAL và đọc lại tệp xuất bằng QGIS, đối chiếu riêng mã gốc với mã nội bộ của nhà cung cấp.
+
+### Tiếp tục nghiên cứu sau khi chọn nhóm (FR-001, FR-009)
+
+Từ commit vừa kiểm, khi start đúng nhóm, giữ một ghi chú bàn giao qua việc chọn lại nhiệm vụ cùng cụm sau khi mở rộng spec. Không truyền sang spec khác, nhóm không liên quan hoặc phiên bản khác. Không tái sử dụng quyền sửa, trạng thái kiểm hoặc kết quả cũ. Chỉ coi ghi chú là dữ liệu tham khảo. Trước báo cáo, cung cấp cho phiên và agent các mã lệnh, bí danh, đường dẫn tham chiếu cũ phù hợp trong ma trận, hồ sơ và ca thử. Nếu thiếu hoặc sai liên kết thì báo phải rà. Đối chiếu thử với DOCK-01 và các lệnh cửa sổ. Không tự thực thi mã từ ma trận.

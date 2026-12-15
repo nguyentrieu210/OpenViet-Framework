@@ -16,6 +16,8 @@ Mốc a4561f3 qua 98 ca đơn vị, 144 ca chức năng, một ca hiệu năng v
 
 Mốc a8dec76 qua 103 ca đơn vị, 150 ca chức năng và một bài đo hiệu năng. Đã mô phỏng tải lại trang khi mất phản hồi. Trong PostGIS dev, gửi lại cùng thao tác cho GeoJSON, GeoPackage và Shapefile ZIP nhận lại cùng biên nhận. Chưa mô phỏng mất phản hồi với phiên đăng nhập thật.
 
+Mốc ab59806 qua 104 ca đơn vị, 150 ca chức năng và bài đo ngắn. QGIS 3.44.16 đối chiếu mã đối tượng, chữ có dấu, hình và EPSG:4326 trên ba tệp GeoJSON, GeoPackage, SHP ZIP. Với GeoPackage bốn lớp, PostGIS dev lưu hai lớp XY đổi hệ 4326 → 3857 và 3857 → 4326, đọc lại OV-75, số 17, Thửa Đất và null. Hai lớp PointZ và PointM nằm ngoài tập nhập được. Chưa hỗ trợ lưu Z/M.
+
 ## Các việc còn mở
 
 - Đối chiếu từng lệnh, bí danh, bố cục, bàn phím và quyền trên cùng kịch bản desktop. Đo kéo và đổi mức ở ba độ phân giải, tách GPU phần mềm với GPU tham chiếu.
