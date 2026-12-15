@@ -1,7 +1,7 @@
 import { isPosition, project, unproject, type Shape, type XY } from './mapGeometry';
 
 type Ref = {layerId: string; featureId: string};
-type Hit = {position: XY; kind: 'vertex' | 'edge'};
+type Hit = {position: XY; kind: 'vertex' | 'edge';segment?:[XY,XY]};
 type Vertex = {x: number; y: number; lon: number; lat: number};
 type Bounds = {left: number; right: number; bottom: number; top: number};
 type Item = Bounds & {ref: Ref; a: Vertex; b?: Vertex; order: number};
@@ -39,35 +39,46 @@ function pack(nodes: Node[]): Node | undefined {
   return nodes[0];
 }
 
-function nearest(root: Node | undefined, x: number, y: number, limit: number, exclude?: Ref): Hit | null {
+type Filter={
+  mode:'both'|'vertex'|'edge';
+  tolerance:(layer:string)=>number;
+  pixels?:{screen:(point:XY)=>XY;ground:(pixel:XY)=>XY;cursor:XY};
+};
+function nearest(root:Node|undefined,x:number,y:number,limit:number,exclude?:Ref,filter?:Filter):Hit|null {
   if (!root) return null;
-  let best = limit * limit, order = Infinity;
+  const search=limit*limit;
+  let best=filter?.pixels?Infinity:search,order=Infinity;
   let hit: Hit | null = null;
   function visit(node: Node) {
     if (exclude && node.ref?.layerId === exclude.layerId && node.ref.featureId === exclude.featureId) return;
     const dx = Math.max(node.left - x, x - node.right, 0);
     const dy = Math.max(node.bottom - y, y - node.top, 0);
-    if (dx * dx + dy * dy > best) return;
+    if (dx * dx + dy * dy > (filter?.pixels?search:best)) return;
     if ('children' in node) {
       for (const child of node.children) visit(child);
       return;
     }
     const {a, b} = node;
-    let px = a.x, py = a.y;
+    const tolerance=filter?.tolerance(node.ref.layerId)??limit;
+    if(!Number.isFinite(tolerance)||tolerance<0||(filter&&tolerance===0))return;
+    const pixels=filter?.pixels;
+    const [tx,ty]=pixels?.cursor??[x,y];
+    const [ax,ay]=pixels?pixels.screen([a.lon,a.lat]):[a.x,a.y];
+    let px=ax,py=ay;
     if (b) {
-      const vx = b.x - a.x, vy = b.y - a.y;
-      const t = ((x - a.x) * vx + (y - a.y) * vy) / (vx * vx + vy * vy);
-      // Endpoints were already considered by the vertex index.
-      if (!(t > 0 && t < 1)) return;
-      px += t * vx;
-      py += t * vy;
+      const [bx,by]=pixels?pixels.screen([b.lon,b.lat]):[b.x,b.y];
+      const vx=bx-ax,vy=by-ay;
+      const t=((tx-ax)*vx+(ty-ay)*vy)/(vx*vx+vy*vy);
+      // Endpoints are handled by the vertex index.
+      if(!(t>0&&t<1))return;
+      px+=t*vx;py+=t*vy;
     }
-    const squared = (px - x) ** 2 + (py - y) ** 2;
-    if (squared > best || (squared === best && node.order >= order)) return;
+    const squared=(px-tx)**2+(py-ty)**2;
+    if(!Number.isFinite(squared)||squared>tolerance*tolerance||squared>best||(squared===best&&node.order>=order))return;
     best = squared;
     order = node.order;
     // Preserve exact source coordinates at shared vertices. No altitude is copied.
-    hit = b ? {kind:'edge', position:unproject([px, py])} : {kind:'vertex', position:[a.lon, a.lat]};
+    hit = b ? {kind:'edge', position:pixels?pixels.ground([px,py]):unproject([px, py]),segment:[[a.lon,a.lat],[b.lon,b.lat]]} : {kind:'vertex', position:[a.lon, a.lat]};
   }
   visit(root);
   return hit;
@@ -101,9 +112,10 @@ export function buildSnapIndex(entries: Array<{ref: Ref; shape: Shape}>) {
     for (const rings of shape.polygons) rings.forEach(path);
   }
   const vertices = pack(points), segments = pack(edges);
-  return (position: XY, toleranceMetres: number, exclude?: Ref): Hit | null => {
+  return (position: XY, toleranceMetres: number, exclude?: Ref, filter?:Filter): Hit | null => {
     if (!isPosition(position) || !Number.isFinite(toleranceMetres) || toleranceMetres < 0) return null;
     const [x, y] = project(position);
-    return nearest(vertices, x, y, toleranceMetres, exclude) ?? nearest(segments, x, y, toleranceMetres, exclude);
+    return (filter?.mode==='edge'?null:nearest(vertices,x,y,toleranceMetres,exclude,filter))??
+      (filter?.mode==='vertex'?null:nearest(segments,x,y,toleranceMetres,exclude,filter));
   };
 }

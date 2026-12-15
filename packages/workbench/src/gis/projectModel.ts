@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {snapOptions} from './snapOptions';
 import {instant} from './timeSeries';
 import type {Terrain} from './cartography';
 import { GisError, type GisFeature, type GisField, type GisGeometry, type GisScope } from './api';
@@ -7,7 +8,7 @@ import type { GisSelection, GisEditMode } from './GisMap';
 import { normalizeSearchText } from '../registries';
 import { describe, gis as defaultClient, useProject } from './useProject';
 
-export type Panel = 'map' | 'layers' | 'details' | 'table' | 'browser' | 'legend' | 'digitizing' | 'objects' | 'project' | 'compare' | 'temporal';
+export type Panel = 'map' | 'layers' | 'details' | 'table' | 'browser' | 'legend' | 'digitizing' | 'objects' | 'project' | 'compare' | 'temporal' | 'snapping';
 export type Write = 'save' | 'move' | 'add' | 'remove';
 type Draft = { feature:GisFeature; action: Write; operation:string; changes:Record<string,string> };
 export function label(feature:GisFeature) {
@@ -174,7 +175,15 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   }
 
   const reviewKey=viewer?'ovf:gis:review:'+JSON.stringify([viewer,scope.organizationId,scope.projectId]):undefined;
-  return { ...data,scope,reviewKey,desktop,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, inspected, inspect, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  const snapKey=reviewKey&&reviewKey+':snap';
+  const [snapping,setSnapping]=useState(()=>{
+    try{return snapOptions(snapKey?JSON.parse(localStorage.getItem(snapKey)??'null'):null)}
+    catch{return snapOptions()}
+  });
+  useEffect(()=>{
+    if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
+  },[snapKey,snapping]);
+  return { ...data,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, inspected, inspect, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
     activate(id:string) {
       if (busy) return;

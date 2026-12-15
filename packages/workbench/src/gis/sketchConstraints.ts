@@ -1,0 +1,97 @@
+import {isPosition,project,unproject,type XY} from './mapGeometry';
+
+export type Direction='parallel'|'perpendicular'|number;
+export type Locks={
+  x?:number;y?:number;distance?:number;azimuth?:number;
+  direction?:Direction;
+  // Unit vector in the unrotated Web Mercator plane. No source geometry is retained.
+  reference?:XY;
+  picking?:boolean;
+  repeat?:boolean;
+};
+export const constrained=(c:Locks)=>c.x!=null||c.y!=null||c.distance!=null||c.azimuth!=null||!!c.direction;
+export const decimal=(raw:string)=>/^[+-]?(?:\d+[.,]?\d*|[.,]\d+)$/.test(raw.trim())?Number(raw.replace(',','.')):NaN;
+export function validLock(key:'x'|'y'|'distance'|'azimuth',value:number){
+  if(!Number.isFinite(value))return false;
+  switch(key){
+    case 'distance':return value>0&&value<=20000000;
+    case 'azimuth':return value>=0&&value<360;
+    case 'x':return isPosition([value,0]);
+    case 'y':return isPosition([0,value]);
+  }
+}
+
+const radius=6371008.8,rad=Math.PI/180;
+export function inverse([x,y]:XY,[u,v]:XY){
+  const a=y*rad,b=v*rad,d=(u-x)*rad;
+  const east=Math.cos(b)*Math.sin(d);
+  const north=Math.cos(a)*Math.sin(b)-Math.sin(a)*Math.cos(b)*Math.cos(d);
+  const dot=Math.sin(a)*Math.sin(b)+Math.cos(a)*Math.cos(b)*Math.cos(d);
+  return {distance:Math.atan2(Math.hypot(east,north),dot)*radius,azimuth:(Math.atan2(east,north)/rad+360)%360};
+}
+
+// Spherical offsets are measured in metres, not in projected map units.
+export function along([lon,lat]:XY,metres:number,azimuth:number):XY{
+  const a=lat*rad,b=azimuth*rad,d=metres/radius;
+  const end=Math.asin(Math.sin(a)*Math.cos(d)+Math.cos(a)*Math.sin(d)*Math.cos(b));
+  const delta=Math.atan2(Math.sin(b)*Math.sin(d)*Math.cos(a),Math.cos(d)-Math.sin(a)*Math.sin(end));
+  return [((lon+delta/rad+540)%360)-180,end/rad];
+}
+
+export function edgeDirection(a:XY,b:XY):XY|undefined{
+  const [x,y]=project(a),[u,v]=project(b);
+  const size=Math.hypot(u-x,v-y);
+  if(!Number.isFinite(size)||size<1e-7)return;
+  return [(u-x)/size,(v-y)/size];
+}
+
+function projectedOffset(origin:XY,target:XY,axis:XY,metres?:number):XY|null{
+  const [x,y]=project(origin),[u,v]=project(target);
+  const dot=(u-x)*axis[0]+(v-y)*axis[1];
+  if(Math.abs(dot)<1e-7)return null;
+  const point=(length:number)=>unproject([x+axis[0]*length*Math.sign(dot),y+axis[1]*length*Math.sign(dot)]);
+  if(metres===undefined)return point(Math.abs(dot));
+  // Solve along the straight projected ray so a locked length remains a ground distance.
+  // Only use the local, monotonic part of that ray; never clamp at the map boundary.
+  let lo=0,hi=metres/Math.cos(origin[1]*rad);
+  while(hi<40075017&&inverse(origin,point(hi)).distance<metres)hi*=2;
+  if(!Number.isFinite(hi)||hi>80150034)return null;
+  for(let i=0;i<48;i++){
+    const mid=(lo+hi)/2;
+    if(inverse(origin,point(mid)).distance<metres)lo=mid;else hi=mid;
+  }
+  const result=point(hi);
+  return Math.abs(inverse(origin,result).distance-metres)<1e-5?result:null;
+}
+
+export function constrain(raw:XY,locks:Locks,origin?:XY,prior?:XY):XY|null{
+  if(!isPosition(raw))return null;
+  const {x,y,distance,azimuth,direction}=locks;
+  for(const key of ['x','y','distance','azimuth'] as const){
+    const value=locks[key];
+    if(value!=null&&!validLock(key,value))return null;
+  }
+  if(x!=null||y!=null){
+    if(distance!=null||azimuth!=null||direction)return null;
+    return [x??raw[0],y??raw[1]];
+  }
+  if(!constrained(locks))return raw;
+  if(!origin||!isPosition(origin))return null;
+  let result:XY|null;
+  if(direction&&typeof direction!=='number'){
+    if(azimuth!=null)return null;
+    const axis=locks.reference??(prior&&edgeDirection(prior,origin));
+    if(!axis)return null;
+    result=projectedOffset(origin,raw,direction==='parallel'?axis:[-axis[1],axis[0]],distance);
+  }else{
+    const free=inverse(origin,raw);
+    if(free.distance<1e-7&&(distance==null||azimuth==null))return null;
+    let angle=azimuth??free.azimuth;
+    if(direction){
+      if(azimuth!=null||!Number.isFinite(direction)||direction<=0||direction>180)return null;
+      angle=direction*Math.round(angle/direction);
+    }
+    result=along(origin,distance??free.distance,angle);
+  }
+  return isPosition(result)?result:null;
+}

@@ -7,6 +7,7 @@ Ngày rà mã 15/12/2026. **Chưa đủ căn cứ để công bố hai bản tư
 - Đã kiểm tra trên môi trường riêng với PostgreSQL/PostGIS các thao tác mở, tạo dự án, quản lý cây lớp, đọc nguồn, đổi thứ tự, vẽ và lưu đối tượng, chọn vùng, tính trường, đối soát khi mất phản hồi và hoàn tác. Xem hướng dẫn tại [GIS Workbench](gis-workbench.md).
 - Khung bản đồ chính có điều khiển phóng theo khung, chuyển góc nhìn, lưới, xoay và nghiêng. Bố cục dùng nhóm tab cây lớp bên trái, số hóa riêng bên dưới, thuộc tính bên phải, bảng bên dưới bản đồ. Dữ liệu điều hướng và góc nhìn tức thời không được ghi vào dự án cho đến khi người dùng lưu cấu hình.
 - Bản đồ so sánh và bản đồ theo thời gian mở từ **Xem**. Các khung chỉ đọc có thể theo góc nhìn bản đồ chính. [Hướng dẫn thao tác](gis-workbench.md) phân biệt phạm vi hiển thị và toàn bộ lớp.
+- Đối chiếu thao tác khóa tham số với [Số hóa nâng cao của QGIS](https://docs.qgis.org/3.44/en/docs/user_manual/working_with_vector/editing_geometry_attributes.html#the-advanced-digitizing-panel) và giới hạn ngưỡng bắt dính với `packages/spatial-workspace/src/digitizing.ts` tại mốc trước khi gỡ frontend. Phạm vi hiện có giới hạn ở các hình đã tải và đang hiện.
 - Đối chiếu thêm [bố cục QGIS 3.44](https://docs.qgis.org/3.44/en/docs/user_manual/introduction/qgis_gui.html) và [khung bản đồ 2D, bộ điều khiển thời gian](https://docs.qgis.org/3.44/en/docs/user_manual/map_views/map_view.html) theo ảnh giao diện desktop. Bảng sau chỉ xét GIS tích hợp trong Framework. Mốc 162 bí danh phía dưới là của frontend OpenVietGIS cũ.
 
 | Khu vực | Đã có đường thao tác | Còn thiếu hoặc chưa xác minh |
@@ -16,7 +17,8 @@ Ngày rà mã 15/12/2026. **Chưa đủ căn cứ để công bố hai bản tư
 | Điều hướng | Phóng, thu, xoay, nghiêng, góc nhìn trước và sau, tỷ lệ, đọc tọa độ và thước tỷ lệ | Dấu trang theo dự án, đồng bộ tâm và tỷ lệ độc lập, khóa tỷ lệ, hiển thị phạm vi nhìn của cửa sổ khác |
 | Bản đồ bổ sung | Một khung so sánh vector, một khung thời gian, có đồng bộ một chiều | Nhiều bản đồ cùng loại, chủ đề hiển thị, liên kết hai chiều và kết xuất hoạt ảnh |
 | Dữ liệu theo thời gian | Xem ngày UTC và khoảng tùy chọn trên một lớp vector có trường thời điểm | Nhiều lớp, raster, bộ lọc trực tiếp trên bản đồ chính và xuất khung |
-| Biên tập | Vẽ và sửa hình đơn, bắt dính, nhập X/Y hoặc d/α, lịch sử, kiểm tra phiên bản | Ràng buộc song song, vuông góc, khóa tham số, sửa hình nhiều phần và topo liên lớp |
+| Biên tập | Vẽ và sửa hình đơn, khóa X/Y hoặc d/α, bước góc, song song và vuông góc theo cạnh chuẩn, hoàn tác và làm lại đỉnh, lịch sử, kiểm tra phiên bản | Hệ tọa độ phẳng tùy chọn, tọa độ tương đối, đường dựng, sửa hình nhiều phần và topo liên lớp |
+| Bắt dính | Đỉnh và cạnh theo lớp, ngưỡng pixel hoặc mét chiếu, chọn lớp và lưu tùy chọn theo dự án trên trình duyệt | Giao điểm, trung điểm, bắt vào hình đang vẽ và kiểm tra toàn lớp trên máy chủ |
 | Nguồn, xử lý và xuất bản | Dự án PostgreSQL/PostGIS, cây nguồn theo quyền, công cụ xử lý toàn lớp do dịch vụ cung cấp | Đối chiếu từng nhà cung cấp dữ liệu, thuật toán, mô hình xử lý, raster, mesh, địa hình, in và atlas theo danh sách bên dưới |
 | Mở rộng | Có đăng ký khung trong Framework | Kiểm chứng quyền, cài và gỡ plugin GIS theo dự án. Chưa có cơ chế chạy plugin desktop QGIS trong trình duyệt |
 

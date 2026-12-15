@@ -1,6 +1,7 @@
-import {useState} from 'react';
-import {IconLocation,IconUndo,IconCheck} from '@arco-design/web-react/icon';
+import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
+import {IconLocation,IconSettings,IconUndo,IconRedo,IconCheck,IconLock,IconUnlock,IconClose} from '@arco-design/web-react/icon';
 import {isPosition,type XY} from './mapGeometry';
+import {along,constrained,decimal,inverse,validLock,type Direction,type Locks} from './sketchConstraints';
 import {useGis} from './projectModel';
 
 export function DigitizingPanel(){
@@ -9,37 +10,106 @@ export function DigitizingPanel(){
   return <div className="ovg-advanced" ref={mountDigitizing}/>;
 }
 
-// Forward spherical calculation for short sketch offsets, not a survey adjustment.
-export function along([lon,lat]:XY,metres:number,azimuth:number):XY{
-  const rad=Math.PI/180,a=lat*rad,b=azimuth*rad,d=metres/6371008.8;
-  const end=Math.asin(Math.sin(a)*Math.cos(d)+Math.cos(a)*Math.sin(d)*Math.cos(b));
-  const delta=Math.atan2(Math.sin(b)*Math.sin(d)*Math.cos(a),Math.cos(d)-Math.sin(a)*Math.sin(end));
-  return [((lon+delta/rad+540)%360)-180,end/rad];
-}
+type Key='x'|'y'|'distance'|'azimuth';
+const names:Record<Key,string>={x:'X',y:'Y',distance:'d (m)',azimuth:'α (°)'};
+export type InputHandle={focus:(key:string)=>void};
+type Input={enabled:boolean;previous?:XY;prior?:XY;add:(p:XY)=>void;undo?:()=>void;redo?:()=>void;
+  snap:boolean;toggle:()=>void;pointer:XY;locks?:Locks;lock?:(value:Locks)=>void;warning?:string;
+  configureSnap?:()=>void;controls?:Ref<InputHandle>;focusMap?:()=>void};
 
-const number=(raw:string)=>/^[+-]?(?:\d+[.,]?\d*|[.,]\d+)$/.test(raw.trim())?Number(raw.replace(',','.')):NaN;
-type Input={enabled:boolean;previous?:XY;add:(p:XY)=>void;undo?:()=>void;snap:boolean;toggle:()=>void;pointer:XY};
-export function DigitizingForm({enabled,previous,add,undo,snap,toggle,pointer}:Input){
+export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle,pointer,
+  locks={},lock=()=>{},warning,controls,focusMap,configureSnap}:Input){
   const [polar,setPolar]=useState(false);
-  const [a,first]=useState(''),[b,second]=useState('');
+  const [values,setValues]=useState<Partial<Record<Key,string>>>({});
+  const [requested,request]=useState<Key>();
+  const form=useRef<HTMLFormElement>(null);
   const offset=!!previous&&polar;
-  const x=number(a),y=number(b);
-  const point:XY=offset?along(previous,x,y):[x,y];
-  const valid=enabled&&isPosition(point)&&(!offset||(x>0&&x<=20000000&&y>=0&&y<=360));
-  const clear=()=>{first('');second('')};
-  return <form onSubmit={e=>{e.preventDefault();if(valid){add(point);clear();}}}>
+  const keys:Key[]=offset?['distance','azimuth']:['x','y'];
+  const value=(key:Key)=>values[key]??(locks[key]!=null?String(locks[key]):'');
+  const read=(key:Key)=>decimal(value(key));
+  const segment=previous&&inverse(previous,pointer);
+  const point:XY=offset?along(previous,read('distance'),read('azimuth')):[read('x'),read('y')];
+  const valid=enabled&&!locks.picking&&isPosition(point)&&keys.every(k=>validLock(k,read(k)));
+  const clear=()=>{setValues({});lock({})};
+  const mode=(next:boolean)=>{
+    if(next!==offset){clear();setPolar(next)}
+  };
+  useImperativeHandle(controls,()=>({focus(key){
+    const k=key==='d'?'distance':key==='a'?'azimuth':key==='x'?'x':'y';
+    const polar=k==='distance'||k==='azimuth';
+    if(polar&&!previous)return;
+    mode(polar);request(k);
+  }}));
+  useEffect(()=>{
+    if(!requested)return;
+    const input=form.current?.querySelector<HTMLInputElement>('input[name="'+requested+'"]');
+    input?.focus();input?.select();request(undefined);
+  },[requested]);
+  useEffect(()=>{setValues({});if(!previous)setPolar(false)},[previous]);
+  useEffect(()=>{if(locks.direction){setPolar(true);setValues(old=>({distance:old.distance}))}},[locks.direction]);
+  function toggleLock(key:Key){
+    if(locks[key]!=null){lock({...locks,[key]:undefined});return}
+    if(!validLock(key,read(key)))return;
+    const next={...locks,[key]:read(key)};
+    if(key==='azimuth'){next.direction=undefined;next.reference=undefined;next.picking=false}
+    if(key==='x'||key==='y'){next.distance=undefined;next.azimuth=undefined;next.direction=undefined;next.reference=undefined;next.picking=false}
+    lock(next);focusMap?.();
+  }
+  function direction(next?:Direction,pick=false){
+    const relative=next==='parallel'||next==='perpendicular';
+    const reference=relative&&!pick?locks.reference:undefined;
+    if(next&&!polar){setValues({});setPolar(true)}
+    lock({direction:next,distance:locks.distance,reference,repeat:locks.repeat,picking:relative&&!reference&&(pick||!prior)});
+    focusMap?.();
+  }
+  const relation=locks.direction==='parallel'||locks.direction==='perpendicular';
+  const hint=locks.picking?'Bấm vào cạnh chuẩn trên bản đồ.':relation?locks.reference?'Theo cạnh đã chọn':'Theo đoạn vừa vẽ':
+    offset?'Phương vị từ Bắc · 0° đến dưới 360°':'Kinh độ / Vĩ độ · EPSG:4326';
+  return <form ref={form} onSubmit={e=>{e.preventDefault();if(valid){add(point);setValues({})}}}
+    onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();clear();focusMap?.()}}}>
     <div className="ovg-constraint-tools">
-      <button type="button" aria-pressed={!offset} disabled={!enabled} onClick={()=>{clear();setPolar(false)}}>X / Y</button>
-      <button type="button" aria-pressed={offset} title="Khoảng cách gần đúng theo mặt cầu và phương vị từ hướng Bắc" disabled={!enabled||!previous} onClick={()=>{clear();setPolar(true)}}>d / α</button>
+      <button type="button" aria-pressed={!offset} disabled={!enabled} onClick={()=>mode(false)}>X / Y</button>
+      <button type="button" aria-pressed={offset} title="Khoảng cách trên mặt cầu và phương vị từ hướng Bắc" disabled={!enabled||!previous} onClick={()=>mode(true)}>d / α</button>
       <button type="button" aria-label="Bắt dính đỉnh" title="Bắt dính đỉnh (S)" aria-pressed={snap} onClick={toggle}><IconLocation/></button>
-      <button type="button" aria-label="Hoàn tác đỉnh" title="Hoàn tác đỉnh" disabled={!undo} onClick={undo}><IconUndo/></button>
+      {configureSnap&&<button type="button" aria-label="Thiết lập bắt dính" title="Thiết lập bắt dính" onClick={configureSnap}><IconSettings/></button>}
+      <button type="button" aria-label="Hoàn tác đỉnh" title="Hoàn tác đỉnh (Ctrl+Z)" disabled={!undo} onClick={undo}><IconUndo/></button>
+      <button type="button" aria-label="Làm lại đỉnh" title="Làm lại đỉnh (Ctrl+Y)" disabled={!redo} onClick={redo}><IconRedo/></button>
       <button type="submit" aria-label="Thêm đỉnh theo thông số" title="Thêm đỉnh theo thông số" disabled={!valid}><IconCheck/></button>
     </div>
-    {enabled?<><label>{offset?'d (m)':'X'}<input inputMode="decimal" required value={a} placeholder={offset?'Khoảng cách':pointer[0].toFixed(7)}
-      onChange={e=>first(e.target.value)}/></label>
-    <label>{offset?'α (°)':'Y'}<input inputMode="decimal" required value={b} placeholder={offset?'Phương vị':pointer[1].toFixed(7)}
-      onChange={e=>second(e.target.value)}/></label>
-    <small>{offset?'Xấp xỉ trên mặt cầu · 0° là hướng Bắc':'Kinh độ / Vĩ độ · EPSG:4326'}</small></>:
-      <p>Chọn công cụ vẽ hoặc đo để nhập thông số.</p>}
+    {enabled?<>
+      {keys.map(key=>{
+        const text=value(key),held=locks[key]!=null,ok=validLock(key,read(key));
+        const placeholder=key==='distance'?'Khoảng cách':key==='azimuth'?'Phương vị':pointer[key==='x'?0:1].toFixed(7);
+        const title=(held?'Mở khóa ':'Khóa ')+names[key];
+        return <div key={key} className="ovg-constraint-row">
+          <label>{names[key]}<input name={key} inputMode="decimal" value={text} placeholder={placeholder}
+            readOnly={held} aria-invalid={!!text&&!ok}
+            onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();toggleLock(key)}}}
+            onChange={e=>{
+              if(key==='azimuth'&&locks.direction)lock({distance:locks.distance,repeat:locks.repeat});
+              setValues({...values,[key]:e.target.value});
+            }}/></label>
+          <button type="button" title={title} aria-label={title} aria-pressed={held} disabled={!ok} onClick={()=>toggleLock(key)}>
+            {held?<IconLock/>:<IconUnlock/>}
+          </button>
+        </div>;
+      })}
+      <div className="ovg-constraint-row">
+        <select aria-label="Hướng đoạn vẽ" disabled={!previous} value={locks.direction??''} onChange={e=>{
+          const v=e.target.value;
+          direction(v==='parallel'||v==='perpendicular'?v:Number(v)||undefined);
+        }}>
+          <option value="">Tự do</option><option value="parallel">Song song</option><option value="perpendicular">Vuông góc</option>
+          {[90,45,30,22.5,18,15,10,5,1,.5,.1].map(step=><option key={step} value={step}>Bước {step}°</option>)}
+        </select>
+        <button type="button" disabled={!relation} aria-pressed={!!locks.picking} title="Chọn cạnh chuẩn" aria-label="Chọn cạnh chuẩn"
+          onClick={()=>direction(locks.direction,true)}><IconLocation/></button>
+        <button type="button" title="Giữ khóa cho các đỉnh sau" aria-label="Giữ khóa" aria-pressed={!!locks.repeat}
+          onClick={()=>lock({...locks,repeat:!locks.repeat})}>Giữ</button>
+        <button type="button" title="Xóa khóa (Esc)" aria-label="Xóa khóa" disabled={!constrained(locks)&&!locks.repeat} onClick={clear}><IconClose/></button>
+      </div>
+      <small role={warning?'alert':undefined}>{warning||(!locks.picking&&segment&&offset&&!relation
+        ?segment.distance.toFixed(2)+' m · '+segment.azimuth.toFixed(2)+'°':hint)}</small>
+    </>:<p>Chọn công cụ vẽ hoặc đo để nhập thông số.</p>}
   </form>;
 }

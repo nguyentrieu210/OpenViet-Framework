@@ -226,3 +226,6 @@
 .ovg-map .ovg-tilt {position:absolute;top:69px;right:16px;width:36px;height:27px;background:var(--surface-card);color:var(--text-primary);border-radius:7px;border:1px solid var(--border-subtle);font-weight:600;box-shadow:0 1px 4px #10233726;cursor:pointer;padding:0}
 .ovg-map .ovg-tilt[aria-pressed=true] {color:var(--wb-active);background:var(--surface-selected);border-color:currentColor}
 .ovg-map .ovg-map-canvas {position:relative}
+
+.ovg-guide-edge,.ovg-locked-point{pointer-events:none;stroke:#f8b813;stroke-width:4;fill:none;filter:drop-shadow(0 0 1px #183140)}
+.ovg-locked-point{fill:#fff;stroke-width:2}

@@ -159,7 +159,7 @@ export function Desktop({projects,select,sourceHref,reset,children}:Props){
   return <DesktopContext.Provider value={{projects,select:go,create,locked}}>
     <header ref={frame} className="ovg-desktop">
       <div className="ovg-command-line">
-        <Menus sourceHref={sourceHref} items={{'Dự án':file,'Biên tập':edit,'Xem':panels,'Lớp':[...layers,objects,table,panels[5]],'Thiết lập':[options,settings],
+        <Menus sourceHref={sourceHref} items={{'Dự án':file,'Biên tập':edit,'Xem':panels,'Lớp':[...layers,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),settings],
           'Cơ sở dữ liệu':[browser,table,tools],'Xử lý':[tools],'Trợ giúp':[help]}}/>
         {!!projectId&&<select aria-label="Dự án" disabled={locked} value={projectId} onChange={e=>go(e.target.value)}>
           {projects.map(p=><option key={p.id} value={p.id}>{p.name}{m.doc.dirty&&p.id===projectId?' *':''}</option>)}

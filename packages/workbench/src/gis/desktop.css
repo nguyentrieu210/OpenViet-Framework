@@ -190,3 +190,28 @@
   .ovg-online .ovg-project-map .ovg-map-status select{max-width:78px}
   .ovg-online .ovg-project-map .ovg-map-status .ovg-map-position{min-width:90px}
 }
+
+.ovg-advanced form{gap:3px}
+.ovg-advanced .ovg-constraint-tools{flex-wrap:wrap}
+.ovg-advanced .ovg-constraint-tools button{min-width:23px;padding:2px 5px}
+.ovg-advanced .ovg-constraint-tools button[type=submit]{margin-left:auto}
+.ovg-advanced .ovg-constraint-row{display:flex;gap:3px;align-items:center}
+.ovg-advanced .ovg-constraint-row :is(label,select){flex:1;min-width:0}
+.ovg-advanced .ovg-constraint-row label{grid-template-columns:34px minmax(0,1fr)}
+.ovg-advanced .ovg-constraint-row :is(select,input){height:23px;border-radius:2px;font:inherit;font-variant-numeric:tabular-nums;
+  color:var(--text-primary);border:1px solid var(--border-control);background:var(--surface-page)}
+.ovg-advanced .ovg-constraint-row input[readonly]{background:var(--surface-selected);color:var(--wb-active)}
+.ovg-advanced .ovg-constraint-row button{height:23px;min-width:23px;padding:1px 4px}
+.ovg-online .ovg-advanced form small{padding:0 2px;line-height:15px;overflow-wrap:anywhere}
+.ovg-advanced .ovg-constraint-row input[aria-invalid=true]{border-color:var(--danger)}
+.ovg-advanced small[role=alert]{color:var(--danger)}
+
+.ovg-advanced .ovg-constraint-tools button{min-width:22px;padding-inline:3px}
+.ovg-snap-settings{display:flex;flex-direction:column;gap:8px;padding:10px;font-size:12px}
+.ovg-snap-settings :is(label,.ovg-snap-layer){display:flex;align-items:center;gap:6px;min-width:0}
+.ovg-snap-settings .ovg-snap-layer label{flex:1;overflow-wrap:anywhere}
+.ovg-snap-settings :is(select,input:not([type=checkbox])){min-width:0;height:25px;padding:2px 5px;margin-left:auto;
+ background:var(--surface-page);color:inherit;border:1px solid var(--border-control);border-radius:2px;font:inherit}
+.ovg-snap-settings input:not([type=checkbox]){width:68px}
+.ovg-snap-settings input[aria-invalid=true]{outline:1px solid var(--danger)}
+.ovg-snap-settings input[type=checkbox]{margin:0;accent-color:var(--wb-active)}

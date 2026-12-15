@@ -80,7 +80,8 @@ export function MapPanel() {
       <Globe active={!!workspaceActive} layers={m.mapLayers} grid={grid} selected={m.selected}
         choose={target=>pick(target?[target]:[],'replace')} center={m.doc.live.current?.center??[107,16]} focusKey={m.zoom}/>
     </Suspense>}
-    <GisMap frame={m.savedGeometry} navigation={globe?null:m.navigation} digitizingHost={m.digitizing} grid={{visible:grid,change:showGrid}} imagery={imagery}
+    <GisMap snapPolicy={m.snapping} onSnapping={value=>m.setSnapping(prev=>({...prev,enabled:value}))}
+      configureSnap={()=>m.open('snapping')} frame={m.savedGeometry} navigation={globe?null:m.navigation} digitizingHost={m.digitizing} grid={{visible:grid,change:showGrid}} imagery={imagery}
       background={!workspaceActive||!Background||m.loading||terrain==='off'||globe?undefined:(view,size,bearing)=>
         <Suspense fallback={null}><Background view={view} size={size} bearing={bearing} source={terrain}
           failed={()=>m.fallback(terrain)}/></Suspense>}
