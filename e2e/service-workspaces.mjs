@@ -8,6 +8,7 @@ const servers = [], visits = {erp:0, gis:0, cad:0}, errors = [];
 const fixture = gisFixture();
 const principal = {user_id:'demo',tenant_id:'00000000-0000-4000-8000-000000000001',roles:['admin']};
 const services = [];
+const installed = ['accounting','people','expenses','inventory'];
 let standalone = false;
 const fw = await serve('framework'), erp = await serve('erp'), gis = await serve('gis'), cad = await serve('cad');
 const bridge=(await readFile(new URL('../deploy/service-apps/Dockerfile.cad',import.meta.url),'utf8'))
@@ -62,7 +63,8 @@ async function serve(app) {
         '/api/apps':app==='erp'?[{id:'erp_core',label:'ERP',version:1,dependencies:[],doctypes:[
           {name:'Department',label:'Phòng ban',version:1,fields:[],is_child:false,is_submittable:false},
         ]}]:[],
-        '/api/erp/apps':['accounting','people','expenses','inventory'],
+        '/api/erp/apps':installed,
+        '/api/erp/modules':{company:'OVF-VN',version:0,pin_version:0,enabled:installed,pins:[]},
         '/api/erp/inventory/balances':{movements:6,rows:[
           {warehouse:'ĐN',item:'A1',quantity:'12.34'},
           {warehouse:'HN',item:'A1',quantity:'-0.02'},
