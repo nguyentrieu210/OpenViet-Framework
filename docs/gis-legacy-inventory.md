@@ -12,8 +12,8 @@ Ngày rà mã 15/12/2026. **Chưa đủ căn cứ để công bố hai bản tư
 
 | Khu vực | Đã có đường thao tác | Còn thiếu hoặc chưa xác minh |
 |---|---|---|
-| Cửa sổ chính | Menu, hai hàng công cụ, thanh trạng thái và bản đồ trong một Workbench | Kéo riêng từng dải công cụ, cấu hình phím tắt, tìm lệnh GIS và tìm vị trí theo tọa độ từ cùng một ô |
-| Khung làm việc | Lớp và Trình duyệt cùng nhóm tab dưới. Khung số hóa riêng. Tách, gắn, đóng và mở lại qua Xem. Bảng dưới bản đồ, thuộc tính bên phải. | Khôi phục vị trí cửa sổ nổi qua nhiều màn hình, bố cục có tên, ẩn và bật hàng loạt khung |
+| Cửa sổ chính | Menu, hai hàng công cụ bật tắt riêng và ba cỡ biểu tượng, thanh trạng thái và bản đồ trong một Workbench | Kéo riêng từng dải công cụ, cấu hình phím tắt, tìm lệnh GIS và tìm vị trí theo tọa độ từ cùng một ô |
+| Khung làm việc | Lớp và Trình duyệt cùng nhóm tab dưới. Khung số hóa riêng. Tách, gắn, đóng và mở lại qua Xem. Bảng dưới bản đồ, thuộc tính bên phải. F7 và F8 tạm ẩn khung, thanh công cụ. Lưu theo tên, đổi tên, cập nhật, nhập và xuất bố cục. | Khôi phục vị trí cửa sổ nổi qua nhiều màn hình, đồng bộ với máy chủ cho toàn bộ khung. API cũ tại `apps/api-rust/src/workbench_layout.rs` chỉ chấp nhận tập khung cố định. |
 | Điều hướng | Phóng, thu, xoay, nghiêng, góc nhìn trước và sau, tỷ lệ, đọc tọa độ và thước tỷ lệ | Dấu trang theo dự án, đồng bộ tâm và tỷ lệ độc lập, khóa tỷ lệ, hiển thị phạm vi nhìn của cửa sổ khác |
 | Bản đồ bổ sung | Một khung so sánh vector, một khung thời gian, có đồng bộ một chiều | Nhiều bản đồ cùng loại, chủ đề hiển thị, liên kết hai chiều và kết xuất hoạt ảnh |
 | Dữ liệu theo thời gian | Xem ngày UTC và khoảng tùy chọn trên một lớp vector có trường thời điểm | Nhiều lớp, raster, bộ lọc trực tiếp trên bản đồ chính và xuất khung |

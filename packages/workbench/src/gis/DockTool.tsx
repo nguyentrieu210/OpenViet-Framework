@@ -21,7 +21,7 @@ export function dockTool(tool:Tool,Content:ComponentType){
       const self=dock.getPanel(api.id);
       if(!self)return;
       if(!floating){
-        dock.addFloatingGroup(self,{width:Math.max(248,api.width),height:Math.max(170,api.height)});
+        dock.addFloatingGroup(self,{width:Math.max(248,api.width),height:Math.max(190,api.height+24)});
         return;
       }
       const find=(id:string)=>dock.getPanel(panelKey('openviet_gis',id))?.group;

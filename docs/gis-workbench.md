@@ -21,6 +21,13 @@ Mở GIS lần đầu để xem các dự án được cấp quyền. Dự án �
 - **Khoảng tùy chọn** nhận thời điểm bắt đầu và kết thúc kèm múi giờ, bước theo phút, trường kết thúc tùy chọn. Mỗi khung tính cả đầu và loại trừ cuối. Sự kiện kéo dài xuất hiện ở mọi khung có giao nhau. Các dòng thiếu thời điểm hợp lệ được đếm riêng. Giới hạn 5.000 khung, mỗi bước từ 1 phút đến 366 ngày.
 - Cả hai khung chỉ đọc vector, dùng nền tổng quan nội bộ. Chọn **Lấy góc nhìn chính** để căn một lần hoặc **Theo bản đồ chính** để theo tâm, tỷ lệ, xoay và nghiêng khi bản đồ chính đổi góc nhìn. Tùy chọn trên trình duyệt tách theo tài khoản, tổ chức, dự án và công cụ. Chỉ lưu mã lớp, thứ tự, trạng thái ẩn, đồng bộ và góc nhìn. Giới hạn 100 lớp, 5.000 đối tượng và 200.000 đỉnh cho một khung.
 
+### Bố cục làm việc trên desktop
+
+- Nhấn **F7** để ẩn các khung phụ, **F8** để ẩn thêm hai thanh công cụ GIS. Nhấn lại hoặc bấm **Hiện lại bố cục**. Chế độ này tạm thời, không thay bản lưu khi tải lại trang. Hai phím này thay cho tổ hợp Ctrl+Tab và Ctrl+Shift+Tab của [QGIS](https://docs.qgis.org/3.44/en/docs/user_manual/introduction/qgis_gui.html) để trình duyệt vẫn chuyển tab bình thường.
+- Chọn **Thiết lập → Bố cục làm việc** hoặc nhấn chuột phải trên thanh công cụ. Bật từng thanh và chọn cỡ biểu tượng. Đặt tên rồi bấm **Lưu bố cục**. Bấm vào tên đã lưu để mở. Cập nhật, đổi tên, xuất và xóa dùng các nút trên cùng dòng. Hoàn tất chỉnh sửa trước khi chuyển bố cục.
+- Tối đa 32 bố cục trong trình duyệt cho mỗi tài khoản, tổ chức và dự án. Có thể chuyển máy bằng **Xuất bố cục hiện tại** và **Nhập bố cục**. Tệp JSON tối đa 128.000 byte, chỉ chứa thông tin khung, tab, vị trí cửa sổ nổi và tùy chọn thanh công cụ. Khi nhập, chỉ các khung GIS đã đăng ký mới được dựng lại. Bấm vào tên vừa nhập để áp dụng.
+- Hỗ trợ các khung tương ứng của tệp bố cục cũ gồm bản đồ, lớp, thông tin, bảng thuộc tính, so sánh và thời gian. Bố cục có plugin lạ, cửa sổ trình duyệt tách biệt hoặc thiếu bản đồ chính sẽ bị từ chối. Bản lưu cá nhân trên máy chủ GIS cũ chưa hỗ trợ đủ các khung mới.
+
 ### Bản đồ dự án
 
 - Chuyển **2D / Địa cầu** ở góc phải dưới bản đồ. Vào **Trợ giúp → Mã nguồn GIS (AGPL)** để tải mã nguồn dịch vụ.

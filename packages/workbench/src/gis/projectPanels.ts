@@ -30,29 +30,36 @@ export const gisSurface=(org:string,project:string)=>'gis:desktop-3:'+org+':'+pr
 
 export function showPanel(dock:DockviewApi|null|undefined,id:Panel,compact=false){
   if(!dock)return;
+  if(id!=='map'&&dock.hasMaximizedGroup())dock.exitMaximizedGroup();
   const key=(p:string)=>panelKey(definition.id,p);
   const find=(p:string)=>dock.getPanel(key(p));
   const panel=find(id);
   if(panel){panel.api.setActive();return;}
   const item:WorkspacePanel=tabs.find(t=>t.id===id)!;
   let placement=item.placement;
-  if(id==='snapping'&&find('details'))placement={relativeTo:'details',direction:'within'};
-  else if(id==='details'&&find('snapping'))placement={relativeTo:'snapping',direction:'within'};
-  else if(id==='compare'&&find('temporal'))placement={relativeTo:'temporal',direction:'within'};
-  else if(id==='temporal'&&find('compare'))placement={relativeTo:'compare',direction:'within'};
-  else if(id==='objects'&&!find('layers'))placement=find('browser')?{relativeTo:'browser',direction:'within'}:{relativeTo:'map',direction:'left',size:300};
-  else if(id==='project'&&find('details'))placement={relativeTo:'details',direction:'within'};
-  else if(id==='details'&&find('project'))placement={relativeTo:'project',direction:'within'};
-  else if(id==='layers'&&find('browser'))placement={relativeTo:'browser',direction:'within'};
-  else if(id==='digitizing'&&!find('layers')&&find('browser'))placement={relativeTo:'browser',direction:'below',size:176};
-  else if((id==='layers'||id==='browser'&&!find('layers'))&&find('digitizing'))placement={relativeTo:'digitizing',direction:'above'};
-  else if(id==='layers'&&find('legend'))placement={relativeTo:'legend',direction:'above',size:330};
-  else if((id==='browser'||id==='legend')&&!find('layers'))placement={relativeTo:'map',direction:'left',size:264};
+  // Only anchor new splits to attached groups. A floating layer tree or a
+  // closed sibling must not turn digitizing into a tab over the main map.
+  const attached=(...ids:string[])=>ids.find(p=>find(p)?.api.location.type==='grid');
+  const tree=attached('layers','browser','objects');
+  const lower=attached('legend','digitizing');
+  const right=attached('details','project','snapping');
+  const review=attached('compare','temporal');
+  const leftSide={relativeTo:'map',direction:'left' as const,size:300};
+  if(id==='layers'||id==='browser'||id==='objects'){
+    if(tree)placement={relativeTo:tree,direction:'within'};
+    else if(lower)placement={relativeTo:lower,direction:'above',
+      size:Math.max(110,find(lower)!.api.height-(lower==='digitizing'?176:180))};
+    else placement=leftSide;
+  }else if(id==='digitizing'||id==='legend'){
+    if(id==='legend'&&attached('digitizing'))placement={relativeTo:'digitizing',direction:'above',size:180};
+    else if(lower||tree)placement={relativeTo:(lower||tree)!,direction:'below',size:id==='digitizing'?176:180};
+    else placement=leftSide;
+  }else if((id==='details'||id==='snapping'||id==='project')&&right)placement={relativeTo:right,direction:'within'};
+  else if((id==='compare'||id==='temporal')&&review)placement={relativeTo:review,direction:'within'};
   else if(id==='map'){
-    const left=['layers','browser','legend'].find(p=>find(p));
-    if(find('table'))placement={relativeTo:'table',direction:'above'};
-    else if(find('details'))placement={relativeTo:'details',direction:'left'};
-    else if(left)placement={relativeTo:left,direction:'right'};
+    if(attached('table'))placement={relativeTo:'table',direction:'above'};
+    else if(right||review)placement={relativeTo:(right||review)!,direction:'left'};
+    else if(tree||lower)placement={relativeTo:(tree||lower)!,direction:'right'};
   }
   const anchor=placement&&find(placement.relativeTo);
   const direction=compact||window.innerWidth<=768?'within':placement?.direction??'within';

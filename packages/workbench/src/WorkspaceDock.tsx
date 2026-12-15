@@ -220,9 +220,11 @@ function WorkspaceDock({ appHome, surface, user, visible, home, framework, busin
     let timer: number | undefined;
     const flush=()=>{
       window.clearTimeout(timer);
+      if (definition?.canvasPanel && api.hasMaximizedGroup()) return;
       if (api.panels.length) savePersistedLayout(key,user,api.toJSON());
       else clearPersistedLayout(key,user);
     };
+    const beforeMax=definition?.canvasPanel?api.onWillMutateLayout(({kind})=>{if(kind==='maximize')flush()}):undefined;
     const subscription=api.onDidLayoutChange(()=>{
       window.clearTimeout(timer);
       timer=window.setTimeout(flush,150);
@@ -234,8 +236,8 @@ function WorkspaceDock({ appHome, surface, user, visible, home, framework, busin
     };
     window.addEventListener('beforeunload',beforeUnload);
     window.addEventListener('pagehide',flush);
-    return ()=>{window.removeEventListener('beforeunload',beforeUnload);window.removeEventListener('pagehide',flush);window.clearTimeout(timer);subscription.dispose();};
-  }, [api, key, user]);
+    return ()=>{window.removeEventListener('beforeunload',beforeUnload);window.removeEventListener('pagehide',flush);window.clearTimeout(timer);subscription.dispose();beforeMax?.dispose();};
+  }, [api, key, user, definition]);
 
   return <div ref={host} hidden={!visible} inert={!exposed} data-covered={storefront || undefined} className="ovf-surface" data-workspace={key}>
     <WorkbenchContext.Provider value={{ ...context, workspaceApp: app, workspace: definition, workspaceActive: exposed,

@@ -116,7 +116,7 @@ function Workspace({active,dark,bind,catalog,client,user,expire,select}:Props&{
   const sourceVersion=document.querySelector<HTMLMetaElement>('meta[name="openviet-gis-source"]')?.content;
   const sourceHref='/gis/source.tar.gz?v='+encodeURIComponent(sourceVersion||new URL(import.meta.url).pathname.split('/').pop()||'dev');
   return <ProjectContext.Provider value={m}>
-    <Desktop projects={projects} select={select} sourceHref={sourceHref}
+    <Desktop dock={dock} projects={projects} select={select} sourceHref={sourceHref}
       reset={dock?()=>{dock.clear();initializeSurface(dock,surface);}:undefined}>
       {m.failure?<div className="gis-empty" role="alert">{m.failure} <button onClick={m.refresh}>Thử lại</button></div>:
         <WorkspaceStack surface={surface} user={user} visible={active} home={false} dark={dark} components={components} onFocus={focus}/>}

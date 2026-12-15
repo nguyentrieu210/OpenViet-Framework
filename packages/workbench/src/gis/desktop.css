@@ -215,3 +215,38 @@
 .ovg-snap-settings input:not([type=checkbox]){width:68px}
 .ovg-snap-settings input[aria-invalid=true]{outline:1px solid var(--danger)}
 .ovg-snap-settings input[type=checkbox]{margin:0;accent-color:var(--wb-active)}
+
+.ovg-desktop .ovg-tools-row[hidden]{display:none}
+.ovg-desktop[data-focus]~.ovf-surface .dv-floating-overlay-host{visibility:hidden;pointer-events:none}
+.ovg-desktop .ovg-command-line .ovg-restore{margin-left:auto;padding:0 9px;background:var(--surface-selected);color:var(--wb-active)}
+.ovg-desktop .ovg-command-line .ovg-restore+select{margin-left:0}
+.ovg-desktop[data-icons=small] .ovg-tools-row{min-height:29px}
+.ovg-desktop[data-icons=small] .ovg-tools-row :is(.ovg-strip,.ov-local-gis-tools) button{height:23px;min-width:24px;width:24px}
+.ovg-desktop[data-icons=small] .ovg-tools-row :is(.ovg-strip,.ov-local-gis-tools) button svg{width:17px;height:17px}
+.ovg-desktop[data-icons=large] .ovg-tools-row :is(.ovg-strip,.ov-local-gis-tools) button{height:36px;width:36px}
+.ovg-desktop[data-icons=large] .ovg-tools-row :is(.ovg-strip,.ov-local-gis-tools) button svg{width:28px;height:28px}
+.ovg-online-body>.ovf-surface{isolation:isolate}
+.ovg-online-body .dv-floating-titlebar{display:grid;place-items:center;cursor:move}
+.ovg-online-body .dv-floating-titlebar:after{content:"";width:38px;height:3px;background:var(--border-control);border-radius:4px}
+.ovg-create.ovg-library{--wb-active:var(--ov-action);padding:16px 18px;border-radius:8px;color:var(--text-primary);background:var(--surface-card);line-height:1.5;font-size:13px}
+.ovg-library :is(header,footer,li,form),.ovg-library button{display:flex;align-items:center;gap:6px}
+.ovg-library header,.ovg-library footer{justify-content:space-between}
+.ovg-library h2{font-size:16px}
+.ovg-library small{color:var(--text-muted);font-size:12px}
+.ovg-library form{padding:14px 0 10px}
+.ovg-library form input,.ovg-library li .ovg-load{flex:1;min-width:0}
+.ovg-library ul{margin:0 0 8px;padding:0;max-height:45vh;overflow:auto}
+.ovg-library li{border-top:1px solid var(--border-subtle);padding:5px 0}
+.ovg-library :is(button,input:not([type=checkbox])){font:inherit;min-height:30px;padding:4px 8px;border:1px solid var(--border-control);background:var(--surface-card);color:inherit;border-radius:4px}
+.ovg-library :is(li,header) button{border-color:transparent}
+.ovg-library button:hover:enabled{background:var(--surface-selected);color:var(--wb-active)}
+.ovg-library button svg,.ovg-library .ovg-load small{flex:none}
+.ovg-library .ovg-load strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovg-library form button[type=submit]{color:var(--ov-on-action,#fff);border-color:transparent;background:var(--ov-action)}
+.ovg-library form button[type=submit]:enabled:hover{filter:brightness(1.08)}
+.ovg-library form button[type=submit]:disabled{opacity:1;color:var(--text-muted);background:var(--surface-page);border-color:var(--border-control)}
+.ovg-library .ovg-bars{border-bottom:1px solid var(--border-subtle);display:flex;gap:14px;align-items:center;margin:10px 0 0;padding-bottom:10px}
+.ovg-library .ovg-bars label{display:inline-flex;align-items:center;gap:4px;font-size:12px}
+.ovg-library .ovg-bars label:last-child{margin-left:auto}
+.ovg-library .ovg-bars select{font:inherit;min-height:26px;padding:3px 6px;background:var(--surface-card);border-color:var(--border-control)}
+.ovg-library footer{margin-top:10px;padding-top:12px;border-top:1px solid var(--border-control)}

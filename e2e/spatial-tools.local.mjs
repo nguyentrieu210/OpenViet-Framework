@@ -566,6 +566,101 @@ try{
     await onlineButton('Khôi phục bố cục QGIS').click();
     console.log('GIS menu bounds, stable left and lower splitters, reattach and map mode placement passed.');
   }
+  {
+    const left=online.locator('.ovg-layer-dock'),lower=online.locator('.ovg-advanced');
+    const map=online.locator('.ovg-project-map');
+    const bar=online.getByRole('toolbar',{name:'Dự án GIS'});
+    const width=async loc=>(await loc.boundingBox())?.width;
+    const height=async loc=>(await loc.boundingBox())?.height;
+    const oldWidth=await width(left),oldHeight=await height(lower),oldMap=await width(map);
+    await online.keyboard.press('F7');
+    await expect.poll(()=>width(map)).toBeGreaterThan(oldMap+oldWidth-3);
+    await expect(bar).toBeVisible();
+    await online.keyboard.press('F7');
+    await expect.poll(()=>width(left)).toBe(oldWidth);
+    await expect.poll(()=>height(lower)).toBe(oldHeight);
+    await onlineButton('Tách khung Số hóa nâng cao').click();
+    await online.keyboard.press('F8');
+    await expect(bar).toBeHidden();
+    await expect(lower).toBeHidden();
+    await onlineButton('Hiện lại bố cục · F8').click();
+    await expect(bar).toBeVisible();
+    await expect(lower).toBeVisible();
+    const openLibrary=async()=>{
+      await onlineButton('Thiết lập').click();
+      await online.getByRole('menuitem',{name:'Bố cục làm việc',exact:true}).click();
+    };
+    const library=online.getByRole('dialog',{name:'Bố cục làm việc'});
+    await bar.click({button:'right',position:{x:3,y:5}});
+    await library.getByLabel('Cỡ biểu tượng').selectOption('small');
+    await library.getByLabel('Thanh dự án').uncheck();
+    await library.getByLabel('Tên bố cục').fill('Đo đạc');
+    await library.getByRole('button',{name:'Lưu bố cục'}).click();
+    await expect(library.getByTitle('Mở Đo đạc')).toBeVisible();
+    await library.getByLabel('Thanh dự án').check();
+    await library.getByLabel('Cỡ biểu tượng').selectOption('large');
+    await library.getByLabel('Đóng thư viện').click();
+    await expect(bar).toBeVisible();
+    await onlineButton('Gắn lại Số hóa nâng cao').click();
+    await openLibrary();
+    await library.getByTitle('Mở Đo đạc').click();
+    await expect(onlineButton('Gắn lại Số hóa nâng cao')).toBeVisible();
+    await expect.poll(()=>width(left)).toBe(oldWidth);
+    await expect(bar).toBeHidden();
+    await expect(online.locator('.ovg-desktop')).toHaveAttribute('data-icons','small');
+    await online.keyboard.press('F8');
+    await expect(lower).toBeHidden();
+    await online.reload();
+    await expect(onlineButton('Gắn lại Số hóa nâng cao')).toBeVisible();
+    await expect(bar).toBeHidden();
+    await expect.poll(()=>width(left)).toBe(oldWidth);
+    await openLibrary();
+    await library.getByTitle('Đổi tên Đo đạc').click();
+    await library.getByLabel('Tên bố cục').fill('Địa chính');
+    await library.getByRole('button',{name:'Đổi tên',exact:true}).click();
+    const save=online.waitForEvent('download');
+    await library.getByTitle('Xuất Địa chính').click();
+    const file=await save;
+    const path=await file.path();
+    await library.getByLabel('Tệp bố cục').setInputFiles({name:'unknown.json',mimeType:'application/json',buffer:Buffer.from('{"version":1,"layout":{"popoutGroups":[{}]}}')});
+    await expect(library.getByRole('alert')).toContainText('không hợp lệ');
+    await library.getByLabel('Tên bố cục').fill('Địa chính 2');
+    await library.getByLabel('Tệp bố cục').setInputFiles(path);
+    await expect(library.getByTitle('Mở Địa chính 2')).toBeVisible();
+    await file.delete();
+    online.once('dialog',d=>d.accept());
+    await library.getByTitle('Xóa Địa chính 2').click();
+    await expect(library.getByTitle('Mở Địa chính 2')).toHaveCount(0);
+    await library.getByLabel('Thanh dự án').check();
+    await library.getByLabel('Cỡ biểu tượng').selectOption('medium');
+    await library.getByLabel('Đóng thư viện').click();
+    await onlineButton('Khôi phục bố cục QGIS').click();
+    await expect(onlineButton('Tách khung Số hóa nâng cao')).toBeVisible();
+    await expect(bar).toBeVisible();
+    console.log('Panel visibility, toolbar options, portable layouts and floating groups passed.');
+  }
+  {
+    const open=async name=>{
+      await onlineButton('Xem').click();
+      await online.getByRole('menuitem',{name,exact:true}).click();
+    };
+    const map=online.locator('.ovg-project-map'),lower=online.locator('.ovg-advanced');
+    const baseHeight=(await lower.boundingBox()).height;
+    for(const first of ['Số hóa nâng cao','Trình duyệt','Lớp dữ liệu']){
+      for(const title of ['Đóng Số hóa nâng cao','Đóng Lớp dữ liệu','Đóng Trình duyệt'])await onlineButton(title).click();
+      for(const name of [first,...['Trình duyệt','Lớp dữ liệu','Số hóa nâng cao'].filter(s=>s!==first)]){
+        await open(name);
+        await expect(map).toBeVisible();
+        assert.ok((await map.boundingBox()).x>250);
+      }
+      const top=online.locator('.ovg-dock-tool').filter({has:online.locator('.ovg-browser,.ovg-layer-dock')}).first();
+      await expect.poll(async()=>Math.abs((await lower.boundingBox()).height-baseHeight)).toBeLessThanOrEqual(1);
+      assert.equal((await top.boundingBox()).x,(await lower.boundingBox()).x);
+      await onlineButton('Khôi phục bố cục QGIS').click();
+      await expect(online.locator('.ovg-layer-dock')).toBeVisible();
+    }
+    console.log('Three different reopen orders preserve center canvas and lower tool height.');
+  }
   await onlineButton('Lọc cây lớp').click();
   await online.getByLabel('Tìm lớp',{exact:true}).fill('Ranh');
   await expect(online.locator('.gis-layer')).toHaveCount(1);
@@ -626,6 +721,25 @@ try{
   {
     const canvas=online.getByTestId('gis-map-canvas'),frame=await canvas.boundingBox();
     const location=async item=>item.evaluate(el=>[Number(el.getAttribute('cx')),Number(el.getAttribute('cy'))]);
+    {
+    const map=online.locator('.ovg-project-map');
+    const canvas=online.getByTestId('gis-map-canvas');
+    const before=await map.boundingBox(),lower=online.locator('.ovg-advanced');
+    const bottom=(await lower.boundingBox()).height;
+    await canvas.press('x');
+    await lower.getByLabel('X',{exact:true}).fill('108,42');
+    await lower.getByLabel('X',{exact:true}).press('Enter');
+    await expect(onlineButton('Mở khóa X')).toBeVisible();
+    await canvas.press('F8');
+    await expect(online.locator('.ovg-desktop')).toHaveAttribute('data-focus','canvas');
+    await expect.poll(async()=>(await map.boundingBox()).height).toBeGreaterThan(before.height+50);
+    await canvas.press('F8');
+    await expect.poll(async()=>(await map.boundingBox()).width).toBe(before.width);
+    await expect.poll(async()=>(await lower.boundingBox()).height).toBe(bottom);
+    await expect(onlineButton('Mở khóa X')).toBeVisible();
+    await expect(canvas.locator('[data-vertex-index]')).toHaveCount(2);
+    await canvas.press('Escape');
+    }
     const direction=constraints.getByLabel('Hướng đoạn vẽ');
     const vertices=canvas.locator('[data-vertex-index]');
     const mark=canvas.locator('.ovg-locked-point');
