@@ -6,6 +6,7 @@ export type GisAction={id:string;title:string;run:()=>void;off?:boolean;key?:str
 const aliases:Record<string,string[]>={
   'project.new':['new project'], 'project.open':['open','open project'],
   'map.save_configuration':['save','save map'], 'layer.refresh':['reload','refresh'],
+  'view.field':['gps','survey','field','route','bookmark','tìm đường','địa chỉ','dấu trang'],
   'workspace.plugins':['plugins','extensions'],
   'layer.sources':['data source manager','dsm','connections'],
   'layer.manage':['newlayer','add layer','new layer'], 'layer.properties':['layer properties'],

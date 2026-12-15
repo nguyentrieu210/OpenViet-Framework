@@ -39,8 +39,10 @@ function projectKey(reference: ProjectReference): string {
 }
 
 function projectHint(): string | null {
-  if (typeof window === 'undefined' || window.location.pathname !== '/') return null;
+  if (typeof window === 'undefined') return null;
   const search = new URLSearchParams(window.location.search);
+  const hosted=window.location.pathname==='/app'&&search.get('app')==='openviet_erp'&&search.get('module')==='gis-expenses';
+  if(!hosted&&window.location.pathname!=='/')return null;
   const organizations = search.getAll('ovg_org');
   const projects = search.getAll('ovg_project');
   if (organizations.length || projects.length) {
@@ -49,6 +51,7 @@ function projectHint(): string | null {
     const key = organizations.length === 1 && projects.length === 1 && UUID.test(organization) && UUID.test(project)
       ? organization.toLowerCase() + '/' + project.toLowerCase()
       : null;
+    if(hosted)return key;
     try {
       if (key) window.sessionStorage.setItem(HANDOFF_KEY, `${Date.now()}/${key}`);
       else window.sessionStorage.removeItem(HANDOFF_KEY);
@@ -58,6 +61,7 @@ function projectHint(): string | null {
     return key;
   }
 
+  if(hosted)return null;
   // Capture the hint before the Workbench completes PKCE and clears its callback URL.
   try {
     const saved = window.sessionStorage.getItem(HANDOFF_KEY);
@@ -74,7 +78,7 @@ function projectHint(): string | null {
   }
 }
 
-const landingProject = projectHint();
+const legacyProject = typeof window!=='undefined'&&window.location.pathname==='/'?projectHint():null;
 
 function referencePath(expenseId: string): string {
   return '/api/erp/expense-claims/' + encodeURIComponent(expenseId) + '/gis-reference';
@@ -93,6 +97,7 @@ async function request<T>(token: string, path: string, options: RequestInit = {}
 }
 
 function GisExpenseSession({ authToken }: { authToken: string }) {
+  const landingProject=window.location.pathname==='/app'?projectHint():legacyProject;
   const [offset, setOffset] = useState(0);
   const [claims, setClaims] = useState<ListResult | null>(null);
   const [expenseId, setExpenseId] = useState('');
@@ -145,7 +150,7 @@ function GisExpenseSession({ authToken }: { authToken: string }) {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [authToken, expenseId, referenceRefresh]);
+  }, [authToken, expenseId, referenceRefresh,landingProject]);
 
   function selectPage(nextOffset: number) {
     setExpenseId('');

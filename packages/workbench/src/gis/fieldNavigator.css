@@ -1,0 +1,11 @@
+.ovg-field-nav.gis-panel{display:block;min-width:0;margin:0;border:0;height:100%;overflow:auto;padding:12px;box-sizing:border-box}
+.ovg-field-nav details{padding-block:10px;margin-top:6px;border-top:1px solid var(--border-subtle)}
+.ovg-field-nav summary{font-weight:600;cursor:pointer}
+.ovg-field-nav details[open] summary{margin-bottom:10px}
+.ovg-field-nav :is(label,select,small,input,output){display:block;min-width:0;width:100%;box-sizing:border-box;margin-block:6px;overflow-wrap:anywhere}
+.ovg-field-nav :is(input,select){padding:5px;background:var(--color-fill-1);color:inherit;border:1px solid var(--border-subtle)}
+.ovg-field-nav details>div{display:flex;align-items:center;justify-content:space-between;gap:5px}
+.ovg-field-nav.gis-panel button{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere;min-height:28px}
+.ovg-field-nav details>div button{flex:none}
+.ovg-field-nav details>div button:first-child{flex:0 1 auto;min-width:0}
+.ovg-field-nav small{color:var(--text-secondary);line-height:1.5}

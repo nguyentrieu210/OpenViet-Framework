@@ -1,3 +1,4 @@
+import {projectRef,legacyProject,projectLink} from '../gis/projectLink';
 import { useEffect, useState } from 'react';
 
 export const STORE_SECTIONS = new Set(['/apps', '/portal', '/website', '/marketplace']);
@@ -47,6 +48,8 @@ export function safeReturnTo(value?: string | null): string {
     if (form && UUID.test(form[1]) && FORM_SLUG.test(form[2]) && value.split(/[?#]/, 1)[0] === url.pathname) {
       return url.pathname;
     }
+    const legacy=legacyProject(url.pathname);
+    if(legacy&&value.split(/[?#]/,1)[0]===url.pathname)return legacy;
     if (!RETURN_PATHS.has(url.pathname)) return '/';
     // No arbitrary continuation, token, or authorization parameters survive a redirect.
     if (url.pathname !== '/app' && url.pathname !== '/studio') return url.pathname;
@@ -63,6 +66,11 @@ export function safeReturnTo(value?: string | null): string {
     const modules=url.searchParams.getAll('module');
     if(app==='openviet_erp' && modules.length===1 && /^[a-z][a-z0-9_-]{0,63}$/.test(modules[0])) query.set('module',modules[0]);
     if (url.pathname === '/app') {
+      if(app==='openviet_gis'||(app==='openviet_erp'&&query.get('module')==='gis-expenses')){
+        const ref=projectRef(url.searchParams);
+        if(ref===null)return '/';
+        if(ref)return projectLink(ref,app==='openviet_erp');
+      }
       const [doctype, extraDocType] = url.searchParams.getAll('doctype');
       const [record, extraRecord] = url.searchParams.getAll('record');
       if (doctype !== undefined && extraDocType === undefined && METADATA_IDENTIFIER.test(doctype)

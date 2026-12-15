@@ -1,3 +1,4 @@
+import {legacyProject} from './gis/projectLink';
 import { NotificationFeed, useNotifications } from './components/NotificationFeed';
 import { useOptionalWorkHome } from './components/WorkHome';
 import { InlineAccount } from './identity/InlineAccount';
@@ -493,6 +494,8 @@ function ApplicationExperience(props: WorkbenchAppProps) {
   const brandName = props.brandName || 'OpenViet';
   const identity = useIdentity();
   const { pathname, search, homeView, workspaceAccount } = useLocation();
+  const oldProject=legacyProject(pathname);
+  useEffect(()=>{if(oldProject)navigate(oldProject,{replace:true})},[oldProject]);
   const returnTo = safeReturnTo(pathname + search);
   const workbenchQuery = pathname === '/app' ? new URLSearchParams(returnTo.split('?', 2)[1]) : null;
   const privateRoute = PRIVATE_ROUTES.has(pathname);

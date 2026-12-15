@@ -23,6 +23,7 @@ function savedPalette(): Palette {
   return 'classic';
 }
 type Appearance = {
+  installButton?: ReactNode;
   theme?: WorkbenchTheme;
   choose: (theme: WorkbenchTheme) => void;
   palette: Palette;
@@ -145,7 +146,7 @@ export function AppearanceProvider({ children, prompt, account, token }: {
       try {localStorage.setItem(paletteKey,next);} catch { /* Session only. */ }
     }
   };
-  const appearance = useMemo(() => ({theme, choose, palette, openColors}), [theme, choose, palette, openColors]);
+  const appearance = useMemo(() => ({theme, choose, palette, openColors,installButton}), [theme, choose, palette, openColors,installButton]);
   const warning=error && <div className="ovf-theme-warning" role="alert">{error}
     <button type="button" onClick={retry}>Thử lại</button>
     <button type="button" onClick={discard}>Bỏ thay đổi</button>

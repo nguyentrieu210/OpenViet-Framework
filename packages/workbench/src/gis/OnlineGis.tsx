@@ -1,3 +1,5 @@
+import {navigate} from '../identity/navigation';
+import {projectRef,projectLink} from './projectLink';
 import {FeatureDialog} from './Panels';
 import {LayerExport} from './LayerExport';
 import {LayerProperties} from './LayerProperties';
@@ -65,6 +67,10 @@ export default function OnlineGis(props:Props){
         if(!signal.aborted){online(navigator.onLine);warn('');}
         return;
       }
+      const query=new URLSearchParams(location.search);
+      const hint=!id&&query.get('app')==='openviet_gis'?projectRef(query):undefined;
+      if(hint===null||hint&&hint.organizationId!==org)throw new GisError(403,'Liên kết không thuộc tổ chức GIS đang mở.');
+      if(hint)id=hint.projectId;
       const home=id==='home';
       if(id&&!home&&!projects.some(p=>p.id===id))throw new GisError(403,'Không tìm thấy dự án trong tổ chức.');
       let project=home?'':id;
@@ -82,6 +88,8 @@ export default function OnlineGis(props:Props){
         projects.sort((a,b)=>rank(a)-rank(b));
       }catch{/* Storage can be disabled. */}
       online(navigator.onLine);
+      if(!hint&&id&&query.get('app')==='openviet_gis'&&query.has('ovg_project'))
+        navigate(home?'/app?app=openviet_gis':projectLink({organizationId:org,projectId:project}),{replace:true});
       setCatalog({owner:lastProject,org,projects,project});
     }catch(e){
       if(signal.aborted)return;
@@ -109,7 +117,8 @@ export default function OnlineGis(props:Props){
   if(!catalog)return <div className="gis-empty" role="status">
     {error || (loading?'Đang kết nối PostGIS…':setup?'Tạo không gian bản đồ cho '+(organizationName||'tổ chức')+' trên máy chủ.':'')}
     {setup&&!loading&&<button onClick={()=>void load('',true)}>Kích hoạt GIS cho {organizationName||'tổ chức'}</button>}
-    {error&&!loading&&<button onClick={()=>void load()}>Thử lại</button>}
+    {error&&!loading&&<><button onClick={()=>void load()}>Thử lại</button>
+      {new URLSearchParams(location.search).has('ovg_project')&&<button onClick={()=>void load('home')}>Danh sách dự án</button>}</>}
   </div>;
   return <section className="ovg-online">
     {!connected&&!error&&<div role="status">Mất kết nối · Bản nháp chỉ còn trong phiên này.</div>}

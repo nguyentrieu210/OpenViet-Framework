@@ -6,6 +6,12 @@ import {toScreen,type MapView,type MapSize,type XY} from './mapGeometry';
 import type {CadFrame,Trace} from './cadFrame';
 import './spatialReview.css';
 
+const Field=lazy(()=>import('./FieldNavigator'));
+export function FieldPanel(props:IDockviewPanelProps){
+  const m=useGis(),visible=useVisible(props);
+  if(!visible||m.loading||m.failure)return null;
+  return <Suspense fallback={<p role="status">Đang mở khung…</p>}><Field/></Suspense>;
+}
 const Scene=lazy(()=>import('./TerrainScene'));
 const Reference=lazy(()=>import('./CadReference'));
 function Review({props,scene}:{props:IDockviewPanelProps;scene:boolean}){

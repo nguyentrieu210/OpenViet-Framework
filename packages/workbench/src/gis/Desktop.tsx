@@ -1,3 +1,4 @@
+import {Help} from './Help';
 import {GisPreferences,useGisPreferences} from './GisPreferences';
 import {bindingId,combo,owner} from './shortcuts';
 import {useLayoutEffect} from 'react';
@@ -210,7 +211,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   }
   const panels:Action[]=[panel('map','fit',projectId?'Bản đồ':'Trang dự án'),panel('layers','layer'),browser,
     panel('digitizing','locate'),panel('details','list'),panel('legend','style'),objects,table,panel('compare','panel'),panel('temporal','fit'),panel('style','style'),
-    panel('scene','fit'),panel('drawingRef','panel'),
+    panel('scene','fit'),panel('drawingRef','panel'),panel('field','locate'),
     {id:'view.toggle_panels',title:focus==='panels'?'Hiện lại các khung':'Ẩn các khung',glyph:'panel',run:()=>toggle('panels'),off:!dock||idle},
     {id:'view.canvas',title:full?'Thoát chế độ chỉ bản đồ':'Chỉ bản đồ',glyph:'fit',run:()=>toggle('canvas'),off:!dock||idle},
     {id:'view.fullscreen',title:fullscreen?'Thoát toàn màn hình':'Toàn màn hình GIS',
@@ -302,18 +303,4 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
     {mode==='preferences'&&<GisPreferences profile={profile} chrome={chrome} change={change} close={close}/>}
     {mode==='help'&&<Help close={close}/>}
   </DesktopContext.Provider>;
-}
-
-function Help({close}:{close:()=>void}){
-  const dialog=useRef<HTMLDialogElement>(null);
-  useEffect(()=>{dialog.current?.showModal()},[]);
-  return createPortal(<dialog ref={dialog} className="ovg-create" onClose={close}>
-    <h2>Thao tác bản đồ</h2>
-    <p>Mở dự án, chọn lớp trong tab Lớp dữ liệu rồi chọn một đối tượng để xem thuộc tính.</p>
-    <p>Giữ chuột phải để xoay và nghiêng. Cuộn chuột để phóng to hoặc thu nhỏ.</p>
-    <p>Khi vẽ hoặc đo, nhập X và Y trong Số hóa nâng cao. Sau đỉnh đầu tiên có thể nhập khoảng cách và phương vị.</p>
-    <p>Trong Thiết lập, chọn Phím tắt và giao diện để xem hoặc đổi tổ hợp phím. Nhấn lại phím ẩn khung để trở về bố cục cũ.</p>
-    <p>Kéo tab để sắp xếp các khung. Vào Thiết lập để khôi phục bố cục ban đầu.</p>
-    <button onClick={close}>Đóng</button>
-  </dialog>,document.body);
 }

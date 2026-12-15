@@ -1,3 +1,4 @@
+import type {Trail} from './fieldRoute';
 import type {Surface} from './raster';
 import {pencil,type Work} from './geometryPlan';
 import {useMapThemes} from './useMapThemes';
@@ -18,7 +19,7 @@ import type { GisSelection, GisEditMode } from './GisMap';
 import { normalizeSearchText } from '../registries';
 import { describe, gis as defaultClient, useProject } from './useProject';
 
-export type Panel = 'map' | 'layers' | 'details' | 'style' | 'table' | 'browser' | 'legend' | 'digitizing' | 'objects' | 'project' | 'compare' | 'scene' | 'drawingRef' | 'temporal' | 'snapping';
+export type Panel = 'map' | 'layers' | 'details' | 'style' | 'table' | 'browser' | 'legend' | 'digitizing' | 'objects' | 'project' | 'compare' | 'scene' | 'drawingRef' | 'temporal' | 'snapping' | 'field';
 export type Write = 'save' | 'move' | 'add' | 'remove';
 type Draft = { awaiting?:GisFeature; feature:GisFeature; action: Write; operation:string; changes:Record<string,string> };
 export function label(feature:GisFeature) {
@@ -73,6 +74,10 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     try{localStorage.setItem(prefKey,JSON.stringify([...next]))}catch{/* In-memory settings only. */}
   }
   const layers=useMemo(()=>prefs.size?data.layers.map(row=>personalLayer(row,prefs.get(row.meta.id))):data.layers,[data.layers,prefs]);
+  const [path,trace]=useState<Trail>();
+  const trail=path&&layers.some(r=>r.visible&&r.meta.readable&&r.meta.id===path.layer&&
+    r.meta.contentRevision===path.revision&&!r.error&&!r.pending)?path:undefined;
+  useEffect(()=>{if(path&&!trail)trace(undefined)},[path,trail]);
   const layer=layers.find(r=>r.meta.id===data.layer?.meta.id);
   const preference='ovf:gis:background:'+desktopUser;
   const [terrain,setTerrain]=useState<Terrain>(()=>{
@@ -358,7 +363,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   useEffect(()=>{
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
-  return { ...data,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,trail,trace,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, selectRows, refresh, cancel, draft, edit, saving, submit, verifyWrite, warning, notice, conflict,
     validateAttribute(row:LayerState,f:GisFeature,field:GisField,value:string){
       const next=fieldValue(field,value);
