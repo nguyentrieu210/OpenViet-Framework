@@ -19,4 +19,22 @@
 .erp-order-stock details button strong {margin-right:auto}
 .erp-order-stock details button:hover {color:var(--doc-accent)}
 .erp-movement-links:empty {display:none}
+.erp-movement-links:has(.erp-stock-journal) {width:100%;min-width:0}
+.erp-stock-journal {
+  flex:1 0 100%;min-width:0;box-sizing:border-box;display:grid;gap:8px;
+  grid-template-columns:minmax(0,1fr);padding:10px;border:1px solid var(--border-subtle);
+  border-radius:9px;background:var(--surface-card);font-size:12px;font-variant-numeric:tabular-nums;
+  color:var(--text-primary);overflow-wrap:anywhere;
+}
+.erp-stock-journal :is(header,footer) {display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.erp-stock-journal header strong,.erp-stock-journal footer span {margin-right:auto}
+.erp-stock-journal :is(small,header span) {color:var(--text-muted);font-size:12px;line-height:1.45}
+.erp-stock-journal label {display:grid;align-items:center;grid-template-columns:98px minmax(0,1fr) auto;gap:6px}
+.erp-stock-journal label b {max-width:125px;text-align:right}
+.erp-stock-journal label select {min-width:0;width:100%;min-height:29px;font:inherit;color:inherit;border-radius:5px;background:var(--surface-card);border:1px solid var(--border-subtle)}
+.erp-stock-journal>button {justify-self:end}
+.erp-stock-journal table {width:100%;border-collapse:collapse}
+.erp-stock-journal :is(td,th) {padding:4px 3px;border-bottom:1px solid var(--border-subtle);text-align:right}
+.erp-stock-journal :is(th,td):first-child {text-align:left}
+.erp-stock-journal table th {color:var(--text-muted);font-weight:500}
 .erp-order-stock [role=alert],.erp-movement-links [role=alert] {color:var(--danger)}

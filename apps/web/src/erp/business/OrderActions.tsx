@@ -4,6 +4,7 @@ import {IconRefresh, IconRight} from '@arco-design/web-react/icon';
 import {canCreate, useDocumentCreation, useWorkbench, type DocumentRecord, type ListResult} from '@openviet-framework/workbench';
 import {balances, formatQuantity, get} from './inventory';
 import {directionOf, orderFields, progress, validateTransfer} from './orderFlow';
+import {StockJournal} from './StockJournal';
 import './orderFlow.css';
 
 type Props={record:DocumentRecord};
@@ -155,6 +156,7 @@ function MovementLinks({record}:Props) {
       <Button type="primary" size="small" onClick={()=>create(sale,saved=>openDocument?.(saved.app,saved.doctype,saved.id),{
         key:'sale:'+record.id,title:'Tạo đơn bán · '+item,values:{item,warehouse,quantity},
       })}>Tạo đơn bán</Button>}
+    <StockJournal record={record}/>
     {error && <span role="alert">{error}</span>}
   </div>;
 }

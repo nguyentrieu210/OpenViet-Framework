@@ -1,6 +1,32 @@
 import {test,expect} from '@playwright/test';
 import {isolatedQaUser} from './helpers.mjs';
 
+test('Journal filters keep source identifiers out of the visible memo',async({page})=>{
+ const tenant=crypto.randomUUID(),token=isolatedQaUser('ledger-user',tenant,'admin').token;
+ await page.addInitScript(t=>{sessionStorage.setItem('ovf:session:token',t);localStorage.setItem('ovf:appearance:v1','light')},token);
+ const rows=['Nhà cung cấp','Khách hàng'].map((name,i)=>({
+   tenant_id:tenant,company_code:'OVF-VN',id:crypto.randomUUID(),currency:'VND',entry_no:'JE-'+i,
+   memo:'[Kho:'+crypto.randomUUID()+'] STK-00'+i+' · '+(i?'SO-123':'PO-840')+' · '+name,
+   posting_date:'2026-12-15',status:'posted',version:2,lines:(i?['131','511','632','156']:['156','331'])
+     .map((account_code,n)=>({line_no:n+1,account_code,debit:n%2?'0':'1500',credit:n%2?'1500':'0'}))
+ }));
+ await page.route('**/api/accounting/journals?*',route=>route.fulfill({json:rows}));
+ await page.goto('/?app=accounting');
+ await page.locator('#workbench-nav').getByRole('button',{name:'Bút toán nhật ký',exact:true}).click();
+ const list=page.getByRole('table',{name:/Danh sách bút toán nhật ký/});
+ await expect(list).toContainText('PO-840');
+ await expect(list).not.toContainText('[Kho:');
+ await page.getByLabel('Nguồn bút toán').selectOption('receivable');
+ await expect(list).toContainText('SO-123');
+ await expect(list).not.toContainText('PO-840');
+ await page.getByLabel('Nguồn bút toán').selectOption('payable');
+ await expect(list).not.toContainText('SO-123');
+ await page.getByLabel('Tìm bút toán').fill('nha cung cap');
+ await expect(list).toContainText('PO-840');
+ await page.getByLabel('Tìm bút toán').fill('511');
+ await expect(list).toContainText('Không có bút toán phù hợp');
+});
+
 test('Period stock and ledger reconcile decimal balances in the selected company',async({page})=>{
  const tenant=crypto.randomUUID();
  const token=isolatedQaUser('period-user',tenant,'admin').token;
@@ -127,6 +153,57 @@ test('Orders, approved stock, accounting templates, amounts and inventory units'
  await expect(panel).toContainText('Đã nhận đủ');
  await panel.locator('.erp-order-stock summary').click();
  await panel.getByRole('button',{name:new RegExp(last.doc_no)}).click();
+ const journalUi=async(mov,inbound)=>{
+   const url='/api/accounting/stock-journals/'+mov.id;
+   const get=await request.get('/api/docs/inventory/StockMovement/'+mov.id,{headers:{Authorization:'Bearer '+author}});
+   const doc=await get.json();
+   const source={movement:mov.id,version:doc.version,number:mov.doc_no,order:crypto.randomUUID(),reference:mov.data.reference,
+     date:mov.data.posting_date,inbound,party:inbound?'NCC':'KH',item:'VT1',warehouse:'ĐN01',quantity:'6.2',
+     amount:inbound?'7750000':'9300000',cost:inbound?null:'7750000'};
+   const accounts=[['156','Hàng hóa','asset'],['331','Phải trả người bán','liability'],['131','Phải thu khách hàng','asset'],
+     ['511','Doanh thu bán hàng','income'],['632','Giá vốn hàng bán','expense']].map(([code,name,account_type])=>
+       ({tenant_id:tenant,company_code:'OVF-VN',code,name,account_type,currency:'VND',is_active:true}));
+   const entry={id:crypto.randomUUID(),company_code:'OVF-VN',tenant_id:tenant,status:'draft',version:1,
+     memo:'[Kho:'+mov.id+'] '+mov.doc_no+' · '+source.reference+' · '+source.party,
+     lines:(inbound?['156','331']:['131','511','632','156']).map((account_code,i)=>({account_code,line_no:i+1,
+       debit:i%2===0?(i<2?source.amount:source.cost):'0',credit:i%2===1?(i<2?source.amount:source.cost):'0'}))};
+   let drafts=0,posted=0;
+   await page.route('**'+url+'*',async route=>{
+     if(route.request().method()==='GET')return route.fulfill({json:drafts?{journal:entry}:{source,accounts}});
+     const payload=route.request().postDataJSON();
+     expect(payload.company).toBe('OVF-VN');
+     expect(payload.source).toEqual(source);
+     expect(payload.accounts.settlement).toBe(inbound?'331':'131');
+     drafts++;await route.fulfill({json:entry});
+   });
+   await page.route('**/api/accounting/journals/'+entry.id+'/post',async route=>{
+     expect(route.request().postDataJSON()).toEqual({company_code:'OVF-VN',expected_version:1});
+     posted++;await route.fulfill({json:{...entry,status:'posted',entry_no:'JE-TEST'}});
+   });
+   await btn('Hạch toán').click();
+   const box=panel.locator('.erp-stock-journal');
+   await expect(box).toContainText(inbound?'Nhà cung cấp':'Khách hàng');
+   await expect(box).toContainText('7.750.000');
+   if(!inbound){
+     await box.getByLabel('Phải thu',{exact:true}).selectOption('156');
+     await expect(btn('Tạo bút toán nháp')).toBeDisabled();
+     await box.getByLabel('Phải thu',{exact:true}).selectOption('131');
+     await expect(box).toContainText('9.300.000');
+   }
+   await shot(inbound?'payable.png':'receivable.png');
+   await btn('Tạo bút toán nháp').click();
+   await expect(box).toContainText('Bản nháp');
+   await btn('Làm mới bút toán').click();
+   await expect(btn('Tạo bút toán nháp')).toHaveCount(0);
+   await btn('Ghi sổ',box).click();
+   await btn('Hủy',box).click();
+   expect(posted).toBe(0);
+   await btn('Ghi sổ',box).click();
+   await btn('Xác nhận ghi sổ',box).click();
+   await expect(box).toContainText('JE-TEST');
+   expect([drafts,posted]).toEqual([1,1]);
+ };
+ await journalUi(last,true);
  await btn('Tạo đơn bán').click();
  await expect(field('quantity')).toHaveValue('6.2');
  await expect(field('unit_price')).toHaveValue('');
@@ -148,6 +225,9 @@ test('Orders, approved stock, accounting templates, amounts and inventory units'
  await openOrder('sales','Đơn bán hàng',sale.doc_no);
  await expect(panel).toContainText('Đã giao đủ');
  await expect(btn('Tạo phiếu xuất')).toHaveCount(0);
+ await panel.locator('.erp-order-stock summary').click();
+ await panel.getByRole('button',{name:new RegExp(out.doc_no)}).click();
+ await journalUi(out,false);
  await page.goto('/?app=accounting');
  await expect(page.locator('.brand-meta')).toHaveText('Quản trị doanh nghiệp');
  await expect(page.locator('#workbench-nav .wb-sidebar-heading')).toContainText('Quản trị doanh nghiệp');

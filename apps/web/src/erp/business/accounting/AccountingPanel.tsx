@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useId, useState } from 'react';
 import { Alert, Button, Tag } from '@arco-design/web-react';
-import { IconClose } from '@arco-design/web-react/icon';
-import { DocumentDialog, showToolDetail, type WorkspacePanelProps, CurrencyField, LookupField, MoneyInput, useWorkbench } from '@openviet-framework/workbench';
+import { IconClose, IconRefresh } from '@arco-design/web-react/icon';
+import { normalizeSearchText, DocumentDialog, showToolDetail, type WorkspacePanelProps, CurrencyField, LookupField, MoneyInput, useWorkbench } from '@openviet-framework/workbench';
 import {Companies,useCompanyDirectory} from './Companies';
+import {visibleMemo} from '../StockJournal';
 import { Financial, JournalLines } from './Financial';
 import { classes } from './charts';
 import { ChartPicker } from './ChartPicker';
@@ -77,6 +78,8 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
   const [creating,create]=useState<ListView>();
   const [selectedCode,selectCode]=useState('');
   const [selectedJournal,selectJournal]=useState('');
+  const [journalSearch,searchJournals]=useState('');
+  const [journalFilter,filterJournals]=useState('all');
   const [sme,setSme]=useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
@@ -138,10 +141,9 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
       `/api/accounting/journals?company=${encodeURIComponent(company)}`,
       { headers: { Authorization: `Bearer ${authToken}` }, signal }
     );
-    if (res.ok) {
-      const records = (await res.json()) as JournalEntryRecord[];
-      if (!signal?.aborted) setJournals(records);
-    }
+    if (!res.ok) {if(!signal?.aborted)setJournals([]);throw Error('Không đọc được nhật ký.');}
+    const records = (await res.json()) as JournalEntryRecord[];
+    if (!signal?.aborted) setJournals(records);
   }, [authToken, canUse, company]);
 
   useEffect(() => {
@@ -152,6 +154,20 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
     });
     return () => controller.abort();
   }, [canUse, loadAccounts, loadJournals]);
+
+  useEffect(()=>{
+    const controller=new AbortController();
+    function changed(event:Event){
+      if((event as CustomEvent<string>).detail!==company)return;
+      void loadJournals(controller.signal).catch(()=>{
+        if(!controller.signal.aborted)setFeedback({type:'error',text:'Hãy làm mới danh sách bút toán.'});
+      });
+      refreshReports();
+      refreshFinancial(n=>n+1);
+    }
+    window.addEventListener('ovf:stock-journal',changed);
+    return ()=>{controller.abort();window.removeEventListener('ovf:stock-journal',changed);};
+  },[company,loadJournals]);
 
   function clearReversal() {
     setReverseTarget(null);
@@ -330,7 +346,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
         <dt>Trạng thái</dt><dd>{account.is_active?'Đang dùng':'Ngưng'}</dd></dl>
     </>,
     journals:journal && <>
-      <h3>{journal.memo}</h3>
+      <h3>{visibleMemo(journal.memo)}</h3>
       <p>{journal.entry_no || 'Chưa đánh số'} · {journal.posting_date} · {journal.currency}</p>
       <JournalLines lines={journal.lines} currency={journal.currency} accounts={accounts}/>
       <div className="panel-actions">
@@ -365,8 +381,24 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
       </div>
     </>,
   };
+  const query=normalizeSearchText(journalSearch.trim());
+  const visibleJournals=journals.filter(j=>{
+    const linked=visibleMemo(j.memo)!==j.memo;
+    if(journalFilter==='stock' && !linked)return false;
+    if(journalFilter==='payable' && !(linked&&j.lines.length===2))return false;
+    if(journalFilter==='receivable' && !(linked&&j.lines.length===4))return false;
+    return !query || normalizeSearchText([j.entry_no,visibleMemo(j.memo),...j.lines.map(l=>l.account_code)].join(' ')).includes(query);
+  });
   const listHeader = (view:ListView,title:string) => <header className="erp-entry-tools">
     <strong>{title}</strong>
+    {view==='journals' && <div className="erp-journal-filter">
+      <input className="control" type="search" aria-label="Tìm bút toán" placeholder="Số đơn, phiếu, đối tác, tài khoản…" value={journalSearch} onChange={e=>searchJournals(e.target.value)}/>
+      <select className="control" aria-label="Nguồn bút toán" value={journalFilter} onChange={e=>filterJournals(e.target.value)}>
+        <option value="all">Tất cả</option><option value="stock">Từ kho</option>
+        <option value="payable">Mua · Phải trả</option><option value="receivable">Bán · Phải thu</option>
+      </select>
+      <Button size="small" icon={<IconRefresh/>} aria-label="Làm mới nhật ký" onClick={()=>void loadJournals().catch(()=>setFeedback({type:'error',text:'Chưa tải được nhật ký.'}))}/>
+    </div>}
     <Button size="small" type="primary" disabled={busy} onClick={()=>{setFeedback(null);create(view);}}>+ Tạo mới</Button>
   </header>;
   const error = feedback?.type==='error' && <Alert type="error" content={feedback.text}/>;
@@ -452,6 +484,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
 
     'journals': <>
       {listHeader('journals','Bút toán nhật ký')}
+      {journals.length>=100 && <small>Đang lọc trên 100 bút toán gần nhất. Xem sổ cái để tra cứu các kỳ trước.</small>}
       {creating==='journals' && <DocumentDialog title="Tạo bút toán nháp" busy={busy} close={()=>create(undefined)}>
       {error}
       <form className="metadata-form erp-journal-form" onSubmit={handleCreateJournal}>
@@ -607,14 +640,14 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
             </tr>
           </thead>
           <tbody>
-            {!journals.length && <tr><td colSpan={5} className="table-empty-cell">Chưa có bút toán.</td></tr>}
-            {journals.map((je) => (
+            {!visibleJournals.length && <tr><td colSpan={5} className="table-empty-cell">{journals.length?'Không có bút toán phù hợp.':'Chưa có bút toán.'}</td></tr>}
+            {visibleJournals.map((je) => (
               <EntryRow key={je.id} current={selectedJournal===je.id} select={()=>selectJournal(je.id)}>
                 <td>
                   <code>{je.entry_no ?? 'Nháp'}</code>
                 </td>
                 <td>{je.posting_date}</td>
-                <td>{je.memo}</td>
+                <td>{visibleMemo(je.memo)}</td>
                 <td>
                   <Tag
                     size="small"

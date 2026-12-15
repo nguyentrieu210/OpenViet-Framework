@@ -12,6 +12,10 @@
 .erp-chart-table input {accent-color:var(--brand-accent)}
 .erp-chart-table p {text-align:center;padding:16px}
 .erp-chart footer {justify-content:flex-end}
+.erp-journal-filter {display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+.erp-journal-filter .control {font-size:12px;min-width:0;height:30px}
+.erp-journal-filter input.control {flex:1;max-width:350px}
+.erp-journal-filter select.control {width:auto;max-width:145px}
 .erp-entry-tools,.erp-entry-detail>header {display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;font-size:14px}
 .erp-entry-detail>header {border-bottom:1px solid var(--border-subtle)}
 .erp-entry-detail :is(h3,p,dd){margin:10px 0;overflow-wrap:anywhere}
