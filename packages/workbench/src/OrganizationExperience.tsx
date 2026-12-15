@@ -58,8 +58,12 @@ export function useOrganizations() {
 
 export function useAccountProfile(enabled: boolean) {
   const identity = useIdentity();
-  const [loaded, setLoaded] = useState<{token: string; value: IdentityProfile} | null>(null);
   const token = enabled && identity.config?.organizations_enabled ? identity.identityToken : '';
+  return useProfileForSession(token, identity.principal?.tenant_id);
+}
+
+export function useProfileForSession(token: string, tenantId?: string) {
+  const [loaded, setLoaded] = useState<{token: string; value: IdentityProfile} | null>(null);
   const profile = token && loaded?.token === token ? loaded.value : null;
   const channel = useRef<BroadcastChannel | null>(null);
   const [loading, setLoading] = useState(false);
@@ -105,7 +109,7 @@ export function useAccountProfile(enabled: boolean) {
       .catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Không tải được tổ chức.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [token, identity.principal?.tenant_id, revision]);
+  }, [token, tenantId, revision]);
   const accountName = profile?.account_name?.display_name || profile?.display_name?.trim();
   return {
     profile: profile && accountName ? { ...profile, display_name: accountName } : profile,

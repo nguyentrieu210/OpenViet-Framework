@@ -115,10 +115,12 @@ export function WorkbenchHeader({
         </button>
         {framework && !enabled && <button type="button" className="wb-icon-btn wb-mobile-home"
           aria-label="Mở trang chủ" title="Trang chủ" onClick={onOverview}><i className="ovf-fluent-home" aria-hidden="true" /></button>}
+        {!framework && onOpenApps && <button type="button" className="wb-icon-btn" aria-label="Trang chủ Framework"
+          title="Trang chủ Framework" onClick={onOpenApps}><i className="ovf-fluent-home" aria-hidden="true" /></button>}
         <button type="button" className="wb-icon-btn wb-launch"
-          aria-label={onOpenApps ? storefront ? 'Mở bộ lọc ứng dụng của tôi' : 'Ứng dụng của tôi' : 'Về trang tổng quan'}
-          title={onOpenApps ? 'Ứng dụng của tôi' : 'Về trang tổng quan'}
-          onClick={onOpenApps ?? onOverview}><ProductMark /></button>
+          aria-label={framework && onOpenApps ? storefront ? 'Mở bộ lọc ứng dụng của tôi' : 'Ứng dụng của tôi' : 'Về trang tổng quan'}
+          title={framework && onOpenApps ? 'Ứng dụng của tôi' : 'Về trang tổng quan'}
+          onClick={framework ? onOpenApps ?? onOverview : onOverview}><ProductMark /></button>
         <strong className="brand" title={displayBrand(brandName)}><BrandName name={brandName} /></strong>
         <span className="brand-meta" title={brandSubtitle}>{mode === 'studio' ? 'Developer Studio' : enabled ? 'Framework' : framework ? displayBrand(brandSubtitle).replace(/^OpenViệt /, '') : brandSubtitle}</span>
         {framework && (onOpenOrganization ? <OrganizationMenu name={organizationName} manage={onOpenOrganization} /> :

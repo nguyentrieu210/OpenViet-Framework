@@ -45,5 +45,6 @@ export { formatMoney } from './money';
 export { canCreate } from './components/doctype/presentation';
 export { showDetail, detailOf } from './components/doctype/recordDetail';
 
+export { HostedWorkbench } from './HostedWorkbench';
 export { WorkspaceGuest, useWorkspaceParent } from './ServiceWorkspace';
 export { isWorkspaceCallback } from './oidc';

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { apiUrl, installApiBaseUrlInterceptor, WorkbenchApp, useWorkspaceParent } from '@openviet-framework/workbench';
+import { apiUrl, installApiBaseUrlInterceptor, WorkbenchApp, HostedWorkbench, useWorkspaceParent } from '@openviet-framework/workbench';
 import { appUrl, currentApp, ERP_WORKSPACES } from './business/catalog';
 import { CompanyBoundary, CompanyTools } from './business/accounting/Companies';
 import { AppDirectory } from './business/AppDirectory';
@@ -56,11 +56,10 @@ export default function ErpApp() {
   if (error) return <main role="alert">Không tải được danh sách ứng dụng ERP. <button onClick={() => window.location.reload()}>Thử lại</button></main>;
   if (!enabled) return <main role="status">Đang tải ứng dụng ERP…</main>;
 
+  const Workspace = hosted ? HostedWorkbench : WorkbenchApp;
   return (
-    <WorkbenchApp
+    <Workspace
       brandName="OpenViet ERP"
-      onOpenApps={hosted ? () => location.assign('/') : undefined}
-      onOpenAccount={hosted ? () => location.assign('/account') : undefined}
       brandSubtitle="Quản trị doanh nghiệp"
       overviewTitle="Quản trị doanh nghiệp"
       workspaces={enabled}

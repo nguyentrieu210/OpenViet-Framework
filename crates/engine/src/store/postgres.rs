@@ -436,6 +436,7 @@ async fn insert_operation_audit(
 pub struct PgDocumentStore {
     pool: PgPool,
     blob_guard_pool: PgPool,
+    directory: Option<Box<Self>>,
 }
 
 impl PgDocumentStore {
@@ -685,7 +686,35 @@ impl PgDocumentStore {
         Ok(Self {
             pool,
             blob_guard_pool,
+            directory: None,
         })
+    }
+
+    /// Optional read-only authority for products with their own business database.
+    pub async fn with_directory(mut self, url: &str) -> Result<Self> {
+        let directory = Self::connect(url).await?;
+        let readonly: bool = sqlx::query_scalar(
+            "SELECT current_setting('default_transaction_read_only') = 'on'
+             AND NOT has_table_privilege(current_user, 'ovf.document', 'SELECT')
+             AND has_table_privilege(current_user, 'ovf.organization_session', 'SELECT')
+             AND NOT has_table_privilege(current_user, 'ovf.organization_session', 'INSERT,UPDATE,DELETE')"
+        ).fetch_one(&directory.pool).await?;
+        if !readonly {
+            return Err(EngineError::Internal("directory role is not read only".into()));
+        }
+        self.directory = Some(Box::new(directory));
+        Ok(self)
+    }
+
+    fn directory(&self) -> &Self {
+        self.directory.as_deref().unwrap_or(self)
+    }
+
+    fn authority(&self, kind: &str) -> &Self {
+        match kind {
+            "role" | "data_scope" | "org_structure" => self.directory(),
+            _ => self,
+        }
     }
 
     pub async fn migrate(&self) -> Result<()> {
@@ -2664,7 +2693,7 @@ impl DocumentStore for PgDocumentStore {
         user_id: &str,
         limit: u32,
     ) -> Result<Vec<crate::platform::PlatformRecord>> {
-        let mut tx = self.scoped(tenant_id).await?;
+        let mut tx = self.authority(kind).scoped(tenant_id).await?;
         let rows=sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record WHERE tenant_id=$1 AND kind=$2 AND payload->>'user_id'=$3 ORDER BY key LIMIT $4")
             .bind(tenant_id).bind(kind).bind(user_id).bind(i64::from(limit)).fetch_all(&mut *tx).await?;
         tx.commit().await?;
@@ -2677,7 +2706,7 @@ impl DocumentStore for PgDocumentStore {
         scope: &str,
         limit: u32,
     ) -> Result<Vec<crate::platform::PlatformRecord>> {
-        let mut tx = self.scoped(tenant_id).await?;
+        let mut tx = self.authority(kind).scoped(tenant_id).await?;
         let records = sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record WHERE tenant_id=$1 AND kind=$2 AND scope=$3 ORDER BY updated_at DESC,key LIMIT $4")
             .bind(tenant_id).bind(kind).bind(scope).bind(i64::from(limit)).fetch_all(&mut *tx).await?;
         tx.commit().await?;
@@ -2689,7 +2718,7 @@ impl DocumentStore for PgDocumentStore {
         kind: &str,
         key: &str,
     ) -> Result<Option<crate::platform::PlatformRecord>> {
-        let mut tx = self.scoped(tenant_id).await?;
+        let mut tx = self.authority(kind).scoped(tenant_id).await?;
         let record = sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record WHERE tenant_id=$1 AND kind=$2 AND key=$3")
             .bind(tenant_id).bind(kind).bind(key).fetch_optional(&mut *tx).await?;
         tx.commit().await?;
@@ -3150,7 +3179,7 @@ impl DocumentStore for PgDocumentStore {
         // Independent subqueries preserve a managed binding even if its directory row
         // disappeared. Both decisions see exactly the same tenant-scoped snapshot.
         use sqlx::types::Json;
-        let mut tx = self.scoped(tenant).await?;
+        let mut tx = self.directory().scoped(tenant).await?;
         let (membership, entry) = sqlx::query_as::<_, (
             Option<Json<crate::organizations::OrganizationMembership>>,
             Option<Json<TenantUserRecord>>,
@@ -3173,7 +3202,7 @@ impl DocumentStore for PgDocumentStore {
         tenant_id: Uuid,
         user_id: &str,
     ) -> Result<Option<TenantUserRecord>> {
-        let mut tx = self.scoped(tenant_id).await?;
+        let mut tx = self.directory().scoped(tenant_id).await?;
         let row=sqlx::query_as::<_,PgTenantUserRow>(&format!("{DIRECTORY_USER_SQL} AND u.user_id=$2"))
             .bind(tenant_id).bind(user_id).fetch_optional(&mut *tx).await?;
         tx.commit().await?;
@@ -3183,7 +3212,7 @@ impl DocumentStore for PgDocumentStore {
     async fn active_display_names(
         &self, tenant_id: Uuid, ids: &[String],
     ) -> Result<std::collections::BTreeMap<String, String>> {
-        let mut tx = self.scoped(tenant_id).await?;
+        let mut tx = self.directory().scoped(tenant_id).await?;
         let rows = sqlx::query_as::<_, (String, String)>(
             "SELECT u.user_id,COALESCE(n.display_name,u.display_name)
                FROM ovf.tenant_user u
@@ -3197,7 +3226,7 @@ impl DocumentStore for PgDocumentStore {
     }
 
     async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>> {
-        let mut tx = self.scoped(tenant_id).await?;
+        let mut tx = self.directory().scoped(tenant_id).await?;
         let rows: Vec<PgTenantUserRow> = sqlx::query_as(
             &format!("{DIRECTORY_USER_SQL} ORDER BY u.user_id ASC"),
         )

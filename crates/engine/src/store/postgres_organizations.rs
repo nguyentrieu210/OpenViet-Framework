@@ -251,7 +251,7 @@ impl OrganizationStore for PgDocumentStore {
         &self,
         identity_key: &str,
     ) -> Result<Vec<OrganizationMembership>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.directory().pool.begin().await?;
         identity_context(&mut tx, identity_key).await?;
         let rows=sqlx::query_as::<_,OrganizationMembership>(&format!("SELECT {MEMBER_COLS} FROM ovf.identity_membership WHERE identity_key=$1 ORDER BY created_at,tenant_id"))
             .bind(identity_key).fetch_all(&mut *tx).await?;
@@ -263,7 +263,7 @@ impl OrganizationStore for PgDocumentStore {
         tenant_id: Uuid,
         user_id: &str,
     ) -> Result<Option<OrganizationMembership>> {
-        let mut tx = self.scoped(tenant_id).await?;
+        let mut tx = self.directory().scoped(tenant_id).await?;
         let row = sqlx::query_as::<_, OrganizationMembership>(&format!(
             "SELECT {MEMBER_COLS} FROM ovf.identity_membership WHERE tenant_id=$1 AND user_id=$2"
         ))
@@ -586,7 +586,7 @@ impl OrganizationStore for PgDocumentStore {
         Ok(())
     }
     async fn organization_session(&self, token_hash: &str) -> Result<Option<OrganizationSession>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.directory().pool.begin().await?;
         credential_context(&mut tx, token_hash).await?;
         let row = sqlx::query_as::<_, OrganizationSession>(&format!(
             "SELECT {SESSION_COLS} FROM ovf.organization_session WHERE token_hash=$1"
