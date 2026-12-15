@@ -56,7 +56,7 @@ export default function ErpApp() {
       workspaces={bundle.workspaces}
       productHome={bundle.home}
       productBoundary={bundle.boundary}
-      productTools={route.id==='accounting'?undefined:bundle.tools}
+      productTools={bundle.tools}
       productRoute={route}
     />
   );

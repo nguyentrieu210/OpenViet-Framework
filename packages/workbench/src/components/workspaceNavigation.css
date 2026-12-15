@@ -8,3 +8,18 @@
 .sidebar[data-application] .wb-sidebar-heading > .wb-icon-btn {
   flex: none;
 }
+.wb-module-row { position: relative; }
+.sidebar[data-application] .wb-nav-scroll[data-workspaces] .wb-module-row > .nav-btn { padding-right: 30px; }
+.wb-module-pin {
+  position: absolute; top: 3px; right: 3px; width: 25px; height: 25px;
+  display: grid; place-items: center; cursor: pointer; padding: 0;
+  font-size: 14px; background: transparent; border: 0; border-radius: 5px;
+  opacity: 0; color: var(--text-muted);
+}
+.wb-module-row:is(:hover,:focus-within) .wb-module-pin,
+.wb-module-pin[aria-pressed=true] { opacity: 1; }
+.wb-module-pin[aria-pressed=true] { color: var(--wb-active); }
+.wb-module-row > .is-active + .wb-module-pin { color: var(--ov-on-action,white); }
+.wb-module-pin:is(:hover,:focus-visible) { background: color-mix(in srgb,currentColor 14%,transparent); }
+.wb-module-pin:focus-visible { outline: 1px solid currentColor; }
+.wb-module-pin[aria-disabled=true] { cursor: progress; }

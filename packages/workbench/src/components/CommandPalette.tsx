@@ -1,3 +1,4 @@
+import {moduleAllowsDocument} from '../moduleSettings';
 import {useDocumentFetch} from '../WorkbenchContext';
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CommandRegistry, WorkbenchCommand } from "../registries";
@@ -33,7 +34,7 @@ export function CommandPalette({
   studioMode = false,
 }: CommandPaletteProps) {
   const documentFetch = useDocumentFetch();
-  const { authToken, principal, openDocument } = useWorkbench();
+  const { authToken, principal, openDocument,moduleSettings } = useWorkbench();
   const [documents, setDocuments] = useState<DocumentSearchResponse | null>(
     null,
   );
@@ -57,7 +58,7 @@ export function CommandPalette({
   const results = useMemo<WorkbenchCommand[]>(
     () => [
       ...commandResults,
-      ...(documents?.items ?? []).map((doc) => ({
+      ...(documents?.items ?? []).filter(doc=>moduleAllowsDocument(moduleSettings,doc.app,doc.doctype)).map((doc) => ({
         id: `document:${doc.app}:${doc.doctype}:${doc.id}`,
         title: doc.title || doc.doc_no || doc.id,
         subtitle: [doc.app, doc.doctype, doc.doc_no]
@@ -68,7 +69,7 @@ export function CommandPalette({
         run: () => openDocument?.(doc.app, doc.doctype, doc.id),
       })),
     ],
-    [commandResults, documents, openDocument],
+    [commandResults, documents, openDocument,moduleSettings],
   );
 
   useEffect(() => {

@@ -13,7 +13,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import './workspaceNavigation.css';
 import {
   IconApps, IconHome, IconCode, IconMenuFold, IconMenuUnfold, IconSearch,
-  IconSettings, IconNotification, IconDown, IconRight, IconUser, IconFile,
+  IconSettings, IconNotification, IconDown, IconRight, IconUser, IconFile, IconPushpin,
   IconDashboard, IconFolder, IconSafe, IconBranch, IconTool, IconStorage,
   IconRefresh, IconClose, IconUserGroup, IconMessage, IconRobot, IconCommon, IconCloud, IconCompass, IconBook, IconList,
 } from '@arco-design/web-react/icon';
@@ -219,11 +219,22 @@ export function WorkbenchNavigation({
 }: NavigationProps) {
   const { enabled, unread, storefront } = useWorkHome();
   const Navigation = currentWorkspace?.navigation;
-  const { workspaceApp, metadata } = useWorkbench();
+  const { workspaceApp, metadata, moduleSettings } = useWorkbench();
   const currentApp = workspaceApp && !workspaces.length && !serviceMenu && mode === 'business'
     ? metadata.getApps().find(app => app.id === workspaceApp) : undefined;
   const navigationLabel = currentApp?.label || productLabel;
-  const moduleKey = workspaces.length && mode === 'business' ? workspaceApp || 'product' : undefined;
+  const moduleKey = workspaces.length && mode === 'business'
+    ? JSON.stringify([workspaceApp || 'product', moduleSettings?.company]) : undefined;
+  const [pinFailure, setPinFailure] = useState<string>();
+  async function togglePin(id: string) {
+    if (!moduleSettings || moduleSettings.busy) return;
+    setPinFailure(undefined);
+    const {pins} = moduleSettings;
+    const next = pins.includes(id) ? pins.filter(pin => pin !== id) : [...pins, id];
+    try {
+      if (!await moduleSettings.setPins(next)) setPinFailure(moduleKey);
+    } catch { setPinFailure(moduleKey); }
+  }
   const itemKey = moduleKey && JSON.stringify([moduleKey, currentWorkspace?.id]);
   const moduleScroll = useNavigationScroll(moduleKey, !!sidebarQuery, preferences.sidebarCollapsed);
   const itemScroll = useNavigationScroll(itemKey, !!sidebarQuery, preferences.sidebarCollapsed);
@@ -380,12 +391,24 @@ export function WorkbenchNavigation({
           </div>}
           {moduleKey && <div className="caption">Phân hệ</div>}
           {moduleKey && <div {...moduleScroll} className="nav-section ovf-business-list">
-            {workspaces.filter(item => !sidebarQuery || (item.title + ' ' + item.keywords?.join(' ')).toLowerCase().includes(sidebarQuery.trim().toLowerCase())).map(item => <button key={item.id} title={item.title} type="button" className={'nav-btn' + (item === currentWorkspace ? ' is-active' : '')}
-              aria-current={item === currentWorkspace ? 'page' : undefined} onClick={() => commands.execute('workspace:' + item.id)}>
-              {React.createElement(item.icon ?? IconApps, { className: "wb-nav-icon" })}<span className="nav-btn-label">{item.title}</span>
-            </button>)}
+            {workspaces.filter(item => !sidebarQuery || normalizeSearchText(item.title + ' ' + (item.keywords ?? []).join(' ')).includes(normalizeSearchText(sidebarQuery))).map(item => {
+              const pinned = !!moduleSettings?.pins.includes(item.id);
+              const pinLabel = (pinned ? 'Bỏ ghim ' : 'Ghim ') + item.title;
+              return <div key={item.id} className={moduleSettings ? 'wb-module-row' : undefined}>
+                <button title={item.title} type="button" className={'nav-btn' + (item === currentWorkspace ? ' is-active' : '')}
+                  aria-current={item === currentWorkspace ? 'page' : undefined} onClick={() => commands.execute('workspace:' + item.id)}>
+                  {React.createElement(item.icon ?? IconApps, { className: "wb-nav-icon" })}<span className="nav-btn-label">{item.title}</span>
+                </button>
+                {moduleSettings && <button type="button" className="wb-module-pin" title={pinLabel} aria-label={pinLabel}
+                  aria-pressed={pinned} aria-disabled={moduleSettings.busy} onClick={() => void togglePin(item.id)}>
+                  <IconPushpin aria-hidden="true" />
+                </button>}
+              </div>;
+            })}
           </div>}
           <div {...itemScroll} className="wb-workspace-items" key={itemKey ?? 'default'}>
+          {moduleSettings && moduleKey && pinFailure === moduleKey &&
+            <div role="alert" className="sidebar-status wb-error">{moduleSettings.error || 'Không lưu được ghim. Thử lại.'}</div>}
           {currentWorkspace && (Navigation ? <Navigation /> : !!currentWorkspace.panels?.length && <div className="nav-section">
             <div className="caption">{currentWorkspace.title}</div>
             {currentWorkspace.panels?.map(panel => {

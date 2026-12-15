@@ -4,12 +4,12 @@ import { appUrl, ERP_WORKSPACES } from './catalog';
 import './directory.css';
 
 export function AppDirectory() {
-  const { commands, metadata, health, principal, openSessionDialog, workspaces } = useWorkbench();
+  const { commands, metadata, health, principal, openSessionDialog, workspaces,moduleSettings } = useWorkbench();
   const [query, setQuery] = useState('');
   const [list, setList] = useState(false);
   const needle = normalizeSearchText(query);
   const matches = (value: string) => normalizeSearchText(value).includes(needle);
-  const enabled = ERP_WORKSPACES.filter(app=>workspaces?.some(item=>item.id===app.id));
+  const enabled = (workspaces??[]).flatMap(item=>ERP_WORKSPACES.filter(app=>app.id===item.id));
   const shortcuts = needle ? enabled.flatMap(app => (app.documents ?? []).flatMap(({app:scope,name})=>{
     const doc=metadata.getDocType(scope,name);
     if(!doc || doc.is_child || !matches([doc.label,doc.name,app.title].join(' '))) return [];
@@ -47,7 +47,7 @@ export function AppDirectory() {
       <nav aria-label="Ứng dụng ERP" className="ov-directory" data-list={list}>
         {apps.map(({ id, icon: Icon, title, summary }) =>
           <AppTile key={id} id={id} title={title} summary={summary} icon={<Icon />}
-            href={appUrl(id).href} onOpen={() => commands.execute('workspace:' + id)} />)}
+            detail={moduleSettings?.pins.includes(id)?'Đã ghim':undefined} href={appUrl(id).href} onOpen={() => commands.execute('workspace:' + id)} />)}
       </nav>
       {other.length > 0 && <section>
         <h2>Danh mục khác</h2>
@@ -56,7 +56,7 @@ export function AppDirectory() {
           return <button key={key} type="button" onClick={() => commands.execute(key)}>{doc.label}</button>;
         })}
       </section>}
-      {!apps.length && !other.length && !shortcuts.length && <p role="status">Không tìm thấy ứng dụng hoặc danh mục phù hợp.</p>}
+      {!apps.length && !other.length && !shortcuts.length && <p role="status">{moduleSettings && !enabled.length ? "Công ty chưa bật phân hệ nào." : "Không tìm thấy ứng dụng phù hợp."}</p>}
     </div>
   </div>;
 }

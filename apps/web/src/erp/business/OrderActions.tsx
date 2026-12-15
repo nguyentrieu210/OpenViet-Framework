@@ -28,7 +28,8 @@ async function snapshot(record:DocumentRecord,token:string,signal:AbortSignal) {
 }
 
 export function OrderActions({record}:Props) {
-  const {metadata,workspaceActive}=useWorkbench();
+  const {metadata,workspaceActive,moduleSettings}=useWorkbench();
+  if(moduleSettings && !moduleSettings.enabled.includes('inventory'))return null;
   const target=metadata.getDocType('inventory','StockMovement');
   if(!target || !workspaceActive || !directionOf(record) || record.status!=='submitted')return null;
   return <Fulfillment record={record}/>;

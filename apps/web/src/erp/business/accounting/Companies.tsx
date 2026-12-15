@@ -1,6 +1,7 @@
 import {erpFetch} from '@openviet-framework/workbench';
 import {ApprovalSettings} from './ApprovalSettings';
 import {CompanyRights} from './CompanyRights';
+import {ModuleSettings} from './ModuleSettings';
 import {createContext,useContext,useLayoutEffect,useState} from 'react';
 import {Button} from '@arco-design/web-react';
 import {IconSettings} from '@arco-design/web-react/icon';
@@ -91,9 +92,19 @@ export function Companies({directory,busy,canLeave}:{directory:Directory;busy:bo
 }
 
 function Editor({directory,close}:{directory:Directory;close:()=>void}){
-  const {authToken}=useWorkbench();
+  const {authToken,moduleSettings}=useWorkbench();
   const {current,rows}=directory;
-  const [tab,setTab]=useState<'tree'|'rights'|'policy'>('tree');
+  const [tab,setTab]=useState<'tree'|'rights'|'policy'|'modules'>('tree');
+  const [modulesDirty,setModulesDirty]=useState(false);
+  const modules=moduleSettings?.company===current.code ? moduleSettings : undefined;
+  function canLeaveModules(){
+    return !modulesDirty || window.confirm('Bỏ thay đổi phân hệ chưa lưu?');
+  }
+  function switchTab(next:typeof tab){
+    if(next===tab||!canLeaveModules())return;
+    setModulesDirty(false);
+    setTab(next);
+  }
   const [editing,edit]=useState<Company|undefined>(current);
   const [code,setCode]=useState(current.code);
   const [name,setName]=useState(current.name);
@@ -117,13 +128,16 @@ function Editor({directory,close}:{directory:Directory;close:()=>void}){
       directory.select(current.code);close();directory.reload();
     }catch(e){notify(String(e));save(false);}
   }
-  return <DocumentDialog title="Quản lý công ty" busy={saving} close={close}>
+  return <DocumentDialog title="Quản lý công ty" busy={saving} close={()=>{if(canLeaveModules())close();}}>
     <div className="erp-company-tabs">
-      <Button size="small" disabled={saving} type={tab==='tree'?'primary':'secondary'} onClick={()=>setTab('tree')}>Cơ cấu</Button>
-      <Button size="small" disabled={saving} type={tab==='rights'?'primary':'secondary'} onClick={()=>setTab('rights')}>Phân quyền</Button>
-      <Button size="small" disabled={saving} type={tab==='policy'?'primary':'secondary'} onClick={()=>setTab('policy')}>Duyệt theo giá trị</Button>
+      <Button size="small" disabled={saving} type={tab==='tree'?'primary':'secondary'} onClick={()=>switchTab('tree')}>Cơ cấu</Button>
+      {modules&&<Button size="small" disabled={saving} type={tab==='modules'?'primary':'secondary'} onClick={()=>switchTab('modules')}>Phân hệ</Button>}
+      <Button size="small" disabled={saving} type={tab==='rights'?'primary':'secondary'} onClick={()=>switchTab('rights')}>Phân quyền</Button>
+      <Button size="small" disabled={saving} type={tab==='policy'?'primary':'secondary'} onClick={()=>switchTab('policy')}>Duyệt theo giá trị</Button>
     </div>
-    {tab==='policy'?<ApprovalSettings company={editing?.code??current.code} rows={rows} busy={saving} setBusy={save} close={close}/>:tab==='rights'?<CompanyRights rows={rows} busy={saving} setBusy={save} close={close}/>:<div className="erp-companies">
+    {tab==='modules'&&modules?<ModuleSettings company={current} settings={modules} saving={saving} setSaving={save}
+      dirty={modulesDirty} setDirty={setModulesDirty} close={close}/>:
+    tab==='policy'?<ApprovalSettings company={editing?.code??current.code} rows={rows} busy={saving} setBusy={save} close={close}/>:tab==='rights'?<CompanyRights rows={rows} busy={saving} setBusy={save} close={close}/>:<div className="erp-companies">
       <div className="erp-tree">
         <Button size="small" disabled={saving} onClick={()=>pick()}>+ Thêm công ty</Button>
         {rows.map(row=><button key={row.code} type="button" disabled={saving} aria-current={row.code===editing?.code}

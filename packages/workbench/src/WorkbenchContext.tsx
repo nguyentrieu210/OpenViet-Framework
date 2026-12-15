@@ -13,6 +13,7 @@ export interface WorkbenchContextValue {
   queryMap?: import('./assistantTools').MapRequest;
   workspaceApp?: string;
   documentScope?: string;
+  moduleSettings?: import('./moduleSettings').ModuleSettings;
   workspace?: import('./WorkspaceDock').BusinessWorkspace;
   workspaces?: readonly import('./WorkspaceDock').BusinessWorkspace[];
   workspaceActive?: boolean;

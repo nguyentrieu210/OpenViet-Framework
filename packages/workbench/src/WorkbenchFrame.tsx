@@ -21,6 +21,8 @@ type FrameProps = {storePaused?:boolean} & Pick<ComponentProps<typeof WorkbenchH
 > & Partial<Pick<ComponentProps<typeof WorkbenchNavigation>,
   'canUseStudio' | 'services' | 'filteredApps' | 'loading' | 'bootError'
 >> & {
+  modules?:ReturnType<typeof import('./moduleSettings').useModuleSettings>;
+  companyErp?:boolean;
   erp?: ReturnType<typeof import('./HostedErp').useHostedErp>;
   baseMetadata?:WorkbenchContextValue['metadata'];
   basePermissions?:WorkbenchContextValue['permissions'];
@@ -43,7 +45,7 @@ type FrameProps = {storePaused?:boolean} & Pick<ComponentProps<typeof WorkbenchH
 
 /** Products supply a workspace and a session adapter. Framework owns the entire outer frame. */
 export function WorkbenchFrame({
-  erp,baseMetadata,basePermissions,frame, active = true, home = false, storePaused, mode, canUseStudio = false,
+  erp,modules,companyErp,baseMetadata,basePermissions,frame, active = true, home = false, storePaused, mode, canUseStudio = false,
   services = [], filteredApps = [], loading = false, bootError = '',
   online, status, summary, detail, aiScope, frameworkPage, assistantRail, dock, toolbar, placeholder, hosted, children, ...header
 }: FrameProps) {
@@ -66,13 +68,17 @@ export function WorkbenchFrame({
   const ProductBoundary=erp?.product?.boundary;
   const CompanyTools=erp?.product?.tools;
   const visible=active && !service && !storefront;
+  const waiting=companyErp && !!principal && !!authToken && !modules?.settings;
   const stack = <>
+    {waiting && (!erp?.active || erp.ready) && (modules?.error
+      ? <div className="ovf-service-notice" role="alert">{modules.error} <button onClick={modules.reload}>Thử lại</button></div>
+      : <div role="status">Đang tải phân hệ công ty…</div>)}
     {frameworkPage && <div className="ovf-framework-page" data-page={frameworkPage}>
       {frameworkPage === 'work' ? <WorkPage /> : <CloudPanel />}
     </div>}
-    <WorkbenchContext.Provider value={{...context,documentScope:undefined,metadata:baseMetadata??metadata,permissions:basePermissions??context.permissions,
+    <WorkbenchContext.Provider value={{...context,moduleSettings:erp?.active?undefined:context.moduleSettings,documentScope:erp?.active?undefined:context.documentScope,metadata:baseMetadata??metadata,permissions:basePermissions??context.permissions,
         lastRealtimeEvent:erp?.active?null:context.lastRealtimeEvent}}>
-      <WorkspaceStack {...dock} visible={visible && !erp?.active} home={home}
+      <WorkspaceStack {...dock} visible={visible && !erp?.active && !waiting} home={home}
         framework={!!assistantRail} dark={preferences.theme === 'dark'} />
     </WorkbenchContext.Provider>
     {erp?.active && erp.failure && <div className="ovf-service-notice" role="alert">Không mở được ERP cho tài khoản này.
@@ -80,14 +86,14 @@ export function WorkbenchFrame({
     {erp?.active && !erp.failure && !ProductBoundary && <div className="ovf-service-notice" role="status">Đang mở ERP…</div>}
     {ProductBoundary && erp?.product && <div className="ovf-product-surfaces" hidden={!erp.active} inert={!erp.active}>
       <WorkbenchContext.Provider value={{...context,principal:erp.product.principal,metadata:erp.metadata,
-        workspaceApp:'openviet_erp',documentScope:'erp/'+erp.company,workspaces:erp.product.workspaces,permissions:erp.permissions,
+        workspaceApp:'openviet_erp',documentScope:'erp/'+erp.company,workspaces:modules?.visible??[],moduleSettings:modules?.settings,permissions:erp.permissions,
         workspaceActive:visible && erp.active,lastRealtimeEvent:erp.active?context.lastRealtimeEvent:null}}>
         <ProductBoundary onScope={erp.onScope}>
           {erp.ready ? <DocumentCreationProvider>
             {erp?.active && CompanyTools && workspace?.id!=='accounting' &&
               <div className="ovf-workspace-tools" role="toolbar" aria-label="Công ty"><CompanyTools /></div>}
             <WorkspaceStack {...dock} user={dock.user+'/'+erp.company} appHome={erp.product.home}
-              visible={visible && erp.active} home={false} framework dark={preferences.theme==='dark'} />
+              visible={visible && erp.active && !waiting} home={false} framework dark={preferences.theme==='dark'} />
           </DocumentCreationProvider> : !erp.failure && <div role="status">Đang tải phân hệ…</div>}
         </ProductBoundary>
       </WorkbenchContext.Provider>

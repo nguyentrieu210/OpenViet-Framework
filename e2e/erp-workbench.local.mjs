@@ -84,3 +84,57 @@ test('Studio keeps the drawing starter label inside one button background',async
  await btn.click();
  await expect(page.getByLabel('Tên DocType',{exact:true})).toHaveValue('DrawingRegister');
 });
+
+test('Company modules and personal pins survive reload and remain isolated', async({page,request})=>{
+ const {token}=isolatedQaAdmin('company-modules');
+ const headers={Authorization:'Bearer '+token};
+ const errors=[];page.on('pageerror',err=>errors.push(err.message));
+ await page.addInitScript(t=>{
+   sessionStorage.setItem('ovf:session:token',t);
+   localStorage.setItem('ovf:appearance:v1','light');
+   localStorage.setItem('ovf:palette:v1','rose');
+ },token);
+ const company=await request.post('/api/accounting/companies',{headers,data:{code:'SMALL',name:'Chi nhánh nhỏ',parent:'OVF-VN',expected_version:null}});
+ expect(company.ok()).toBe(true);
+ await page.goto('/erp/?app=people');
+ const nav=page.locator('#workbench-nav');
+ const rows=nav.locator('.wb-module-row');
+ const click=async(name,scope=page)=>scope.getByRole('button',{name,exact:true}).click();
+ const choose=page.getByRole('combobox',{name:'Công ty',exact:true});
+ const settings=async()=>{
+   await click('Quản lý công ty');
+   await click('Phân hệ',page.getByRole('dialog'));
+ };
+ const save=async()=>{await click('Lưu phân hệ');await expect(page.getByRole('dialog')).toHaveCount(0)};
+ await expect(rows).toHaveCount(13);
+ await click('Ghim Kho',nav);
+ await expect(rows.first().locator('.nav-btn')).toHaveText('Kho');
+ await page.reload();
+ await expect(rows.first().locator('.nav-btn')).toHaveText('Kho');
+ await expect(rows.first().locator('.wb-module-pin')).toHaveAttribute('aria-pressed','true');
+ await choose.selectOption('SMALL');
+ await expect(choose).toHaveValue('SMALL');
+ await expect(rows.first().locator('.nav-btn')).toContainText('Kế toán');
+ await settings();
+ await click('Bỏ chọn tất cả');
+ await page.getByRole('checkbox',{name:'Kho',exact:true}).check();
+ await page.screenshot({path:test.info().outputPath('modules-company.png')});
+ await save();
+ await expect(rows).toHaveCount(1);
+ await expect(rows.first().locator('.nav-btn')).toHaveAttribute('aria-current','page');
+ await page.reload();
+ await expect(rows).toHaveCount(1);
+ await expect(rows.first().locator('.nav-btn')).toHaveText('Kho');
+ await settings();await click('Bỏ chọn tất cả');
+ page.once('dialog',dialog=>dialog.accept());
+ await save();
+ await expect(rows).toHaveCount(0);
+ await expect(page.getByText('Công ty chưa bật phân hệ nào.')).toBeVisible();
+ await settings();await click('Chọn tất cả');await save();
+ await expect(rows).toHaveCount(13);
+ await choose.selectOption('OVF-VN');
+ await expect(rows.first().locator('.nav-btn')).toHaveText('Kho');
+ await click('Bỏ ghim Kho',nav);
+ await expect(rows.first().locator('.nav-btn')).toContainText('Kế toán');
+ expect(errors).toEqual([]);
+});

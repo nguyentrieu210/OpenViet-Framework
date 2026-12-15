@@ -1,3 +1,4 @@
+import {useModuleSettings,moduleAllowsDocument} from './moduleSettings';
 import {useHostedErp, type LoadErp} from './HostedErp';
 import {navigate} from './identity/navigation';
 import {erpFetch} from './api';
@@ -239,8 +240,13 @@ export function WorkbenchApp({
   const namespace = scope || '';
   const catalogOwner = currentApiBase + '/' + layoutUserId + (storageKey ? '/'+storageKey : '');
   const catalog = tenantApps?.owner === catalogOwner ? tenantApps.apps : baseApps;
-  const workspaces = erp.active ? erp.product?.workspaces ?? NO_WORKSPACES : !isManaged ? productWorkspaces : scope && catalog.some(app => app.id === scope)
+  const installed = erp.active ? erp.product?.workspaces ?? NO_WORKSPACES : !isManaged ? productWorkspaces : scope && catalog.some(app => app.id === scope)
     ? applicationWorkspaces?.[scope] ?? NO_WORKSPACES : NO_WORKSPACES;
+  const companyErp=erp.active || !!(ProductBoundary && productRoute && productHome);
+  const company=erp.product?erp.company:companyErp?storageKey:'';
+  const modules=useModuleSettings(erp.product?.workspaces ?? installed,company,layoutUserId,authToken,active && companyErp);
+  const moduleSettings=companyErp?modules.settings:undefined;
+  const workspaces=companyErp && authToken ? modules.visible : installed;
   const selected=selections[namespace];
   const business=erp.active ? (initialModule ? selected?.id===initialModule ? selected : {id:initialModule} : undefined) : selected;
   const lastModule=useRef<string|undefined>(undefined);
@@ -264,7 +270,13 @@ export function WorkbenchApp({
     const id = productRoute.id;
     setSelections(prev => prev['']?.id === id ? prev : { ...prev, '': id ? { id } : undefined });
   }, [isManaged, productRoute, loading]);
-  const definition = initialDocType && !erp.active ? undefined : workspaces.find(item => item.id === business?.id);
+  const requested=workspaces.find(item=>item.id===business?.id);
+  const definition = initialDocType && !erp.active ? undefined : requested ?? (moduleSettings && workspaces.length===1 ? workspaces[0] : undefined);
+  useEffect(()=>{
+    if (!moduleSettings || !business?.id || requested) return;
+    if (erp.active)navigate('/app?app=openviet_erp',{replace:true});
+    else productRoute?.navigate();
+  },[moduleSettings,business?.id,requested,erp.active,productRoute]);
   const inBusiness = Boolean(definition || scope);
   const preferenceScope = isManaged ? brandName + ":" + layoutUserId : brandName;
   const frame = useWorkbenchFrame({
@@ -717,6 +729,7 @@ export function WorkbenchApp({
     item.documents?.some(doc => doc.app === app && doc.name === name)), [workspaces]);
   const openDocument = useCallback(
     (app: string, name: string, recordId: string) => {
+      if (companyErp && (!moduleSettings || !moduleAllowsDocument(moduleSettings,app,name))) return;
       const owner = initialDocType === name && scope === app ? undefined : ownerOf(app, name);
       if (owner && owner !== definition) {
         selectBusiness({ id: owner.id, app, doc: name, record: recordId });
@@ -750,7 +763,7 @@ export function WorkbenchApp({
       setActivePanelId(id);
       setMobileNavOpen(false);
     },
-    [scope, initialDocType, ownerOf, definition, onWorkspace, metadata, selectBusiness, storefront, businessDocuments, openDocType],
+    [scope, initialDocType, ownerOf, definition, onWorkspace, metadata, selectBusiness, storefront, businessDocuments, openDocType,companyErp,moduleSettings],
   );
 
   const openAssistant = useCallback(() => {
@@ -922,7 +935,7 @@ export function WorkbenchApp({
       }
     }
     for (const doc of doctypes) {
-      if (doc.is_child) continue;
+      if (doc.is_child || (companyErp && (!moduleSettings || !moduleAllowsDocument(moduleSettings,doc.app,doc.name)))) continue;
       const appInfo = apps.find((a) => a.id === doc.app);
       reg.register({
         id: panelIdForDocType(doc.app, doc.name),
@@ -1019,7 +1032,7 @@ export function WorkbenchApp({
     openSession,
     workspaces, showWorkspace, definition, ownerOf, lastDocument, initialDocType, selectBusiness, selections,
     home, scope, onWorkspace, onOpenApps, openAssistant, onChangePage, storefront, frameworkPage, canUseStudio, services,
-    serviceId, serviceMenu, sendService, checkingServices, erp.available,frameworkApps,frameworkDocs,
+    serviceId, serviceMenu, sendService, checkingServices, erp.available,frameworkApps,frameworkDocs,companyErp,moduleSettings,
   ]);
 
   useEffect(() => {
@@ -1139,6 +1152,7 @@ export function WorkbenchApp({
 
   const filteredApps = useMemo(() => {
     const needle = normalizeSearchText(sidebarQuery);
+    if(companyErp && !workspaces.length)return [];
     return apps.filter(app => !scope || !!definition || scope === app.id)
       .map((app) => {
         const docs = metadata
@@ -1156,13 +1170,13 @@ export function WorkbenchApp({
       .map(entry => workspaces.length && mode === 'business'
         ? { ...entry, docs: entry.docs.filter(doc => ownerOf(doc.app, doc.name) === definition) } : entry)
       .filter(entry => entry.docs.length > 0 || (!needle && !workspaces.length));
-  }, [scope, definition, ownerOf, workspaces, mode, apps, metadata, sidebarQuery]);
+  }, [scope, definition, ownerOf, workspaces, mode, apps, metadata, sidebarQuery,companyErp]);
 
   const workspaceTitle = erp.active ? 'ERP' : scope ? metadata.getApps().find(app => app.id === scope)?.label : undefined;
   const contextValue = useMemo(
     () => ({
       queryMap: serviceId==="openviet_gis"?hosted.queryMap:undefined,
-      documentScope:erp.active ? "erp/"+erp.company : undefined,
+      moduleSettings,documentScope:companyErp ? "erp/"+company : undefined,
       workspaceApp: scope, workspace: definition, workspaces, workspaceActive: active, organizationName, displayName,
       metadata,
       commands,
@@ -1185,7 +1199,7 @@ export function WorkbenchApp({
       refreshPermissions,
     }),
     [
-      active, definition, scope, workspaces, organizationName, displayName, serviceId, hosted.queryMap,erp.active,erp.permissions,erp.company,
+      active, definition, scope, workspaces, organizationName, displayName, serviceId, hosted.queryMap,erp.active,erp.permissions,erp.company,companyErp,company,moduleSettings,
       metadata,
       commands,
       health,
@@ -1208,8 +1222,8 @@ export function WorkbenchApp({
   );
 
   const content = (
-      <WorkbenchFrame erp={erp} baseMetadata={frameworkMetadata} basePermissions={permissions}
-        toolbar={ProductTools && principal ? <ProductTools/> : undefined}
+      <WorkbenchFrame erp={erp} modules={modules} companyErp={companyErp} baseMetadata={frameworkMetadata} basePermissions={permissions}
+        toolbar={ProductTools && principal && !(companyErp && definition?.id==='accounting') ? <ProductTools/> : undefined}
         showNotifications={showNotifications}
         assistantRail={sharedAssistant ? assistantRail : undefined}
         frame={frame} active={active} home={home} mode={mode} storePaused={storePaused} frameworkPage={frameworkPage}
