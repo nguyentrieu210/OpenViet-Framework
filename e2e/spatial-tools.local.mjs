@@ -562,6 +562,13 @@ try{
     await expect(first).toHaveAttribute('data-band','edit');
     await online.reload();
     await expect(first).toHaveAttribute('data-band','edit');
+    await expect(canvas).toHaveAttribute('data-bearing','89.4');
+    await expect(canvas).toHaveAttribute('data-pitch','20');
+    // Establish a flat starting view for the independent comparison test.
+    for(let i=0;i<4;i++)await canvas.press('Shift+ArrowDown');
+    await angle.fill('0');await angle.press('Enter');
+    await expect(canvas).toHaveAttribute('data-pitch','0');
+    await expect(canvas).toHaveAttribute('data-bearing','0');
     await onlineButton('Khôi phục bố cục QGIS').click();
     await expect(first).toHaveAttribute('data-band','file');
     await openDigitizer();

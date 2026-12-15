@@ -1,0 +1,36 @@
+import test from 'node:test';
+import {expect} from '@playwright/test';
+import {session} from './session.mjs';
+
+test('SHELL-07 · reload resumes personal viewpoint, not edits or permissions',async t=>{
+  const {page,button,service}=await session(t);
+  const canvas=page.getByTestId('gis-map-canvas');
+  const scale=page.getByLabel('Mẫu số tỷ lệ',{exact:true});
+  const angle=page.getByLabel('Góc xoay bản đồ',{exact:true});
+  const grid=button('Lưới tọa độ'),pan=button('Di chuyển bản đồ');
+  await expect(button('Chỉnh sửa Điểm khảo sát')).toBeEnabled();
+  await grid.click();
+  await pan.click();
+  await scale.fill('50000');
+  await scale.press('Enter');
+  await angle.fill('33');
+  await angle.press('Enter');
+  await canvas.press('Shift+ArrowUp');
+  await canvas.press('ArrowRight');
+  await expect(canvas).toHaveAttribute('data-pitch','5');
+  const position=page.getByLabel('Giá trị tọa độ',{exact:true});
+  await page.getByLabel('Hiển thị tọa độ',{exact:true}).selectOption('center');
+  const center=await position.inputValue();
+  service.readOnly=true;
+  await page.reload();
+  await expect(canvas).toHaveAttribute('data-bearing','33');
+  await expect(canvas).toHaveAttribute('data-pitch','5');
+  await expect(scale).toHaveValue('50000');
+  await page.getByLabel('Hiển thị tọa độ',{exact:true}).selectOption('center');
+  await expect(position).toHaveValue(center);
+  await expect(grid).toHaveAttribute('aria-pressed','true');
+  await expect(pan).toHaveAttribute('aria-pressed','true');
+  await expect(button('Chỉnh sửa Điểm khảo sát')).toBeDisabled();
+  await expect(button('Nhãn lớp Điểm khảo sát')).toBeDisabled();
+  await expect(page.locator('.ovg-selection > *')).toHaveCount(0);
+});

@@ -154,6 +154,13 @@ Tệp, HTTP, hộp thư và thiết bị giả trong dev. Khóa duy nhất theo 
 - [ ] T100 [US2] FR-009 FR-010 Giữ kích thước cột trái khi thu cửa sổ từ bố cục có khung phải rộng tối đa tại `packages/workbench/src/WorkspaceDock.tsx`. | check: DOCK-01
 - [ ] T101 [US2] FR-010 Phục hồi ba mẫu QGIS, Bản đồ và Phân tích từ chrome-preferences.ts, thử đổi qua lại, bố cục cá nhân và F5 tại `packages/workbench/src/gis/LayoutLibrary.tsx`, `packages/workbench/src/gis/layoutProfiles.ts`, `packages/workbench/src/gis/desktop.css`, `packages/workbench/tests/gis-layout-profiles.test.mjs`. | check: DOCK-02
 
+- [ ] T102 [US2] FR-014 Khôi phục thao tác trực tiếp trên dòng lớp, lớp rỗng, chọn, nhãn, bút, khóa, tên riêng, menu và bàn phím tại `packages/workbench/src/gis/ProjectLayers.tsx`, `packages/workbench/src/gis/LayerRowTools.tsx`, `packages/workbench/src/gis/LayerActions.tsx`, `packages/workbench/src/gis/desktop.css`. | check: DOCK-06
+- [ ] T103 [US2] FR-014 FR-015 Tách quyền chọn bản đồ khỏi hiển thị, khóa cá nhân theo dự án và chỉ báo chú giải tại `packages/workbench/src/gis/projectModel.ts`, `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/src/gis/LayerDock.tsx`, `packages/workbench/src/gis/layerPreferences.ts`, `packages/workbench/tests/gis-layer-preferences.test.mjs`. | check: DOCK-07
+- [ ] T104 [US1] FR-007 Khôi phục camera và công cụ xem sau F5 theo dự án tại `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/src/gis/Panels.tsx`, `packages/workbench/src/gis/cameraResume.ts`, `packages/workbench/tests/gis-camera-resume.test.mjs`. | check: SHELL-07
+- [ ] T105 [US1] FR-008 Kiểm tra quyền phiên và tách trạng thái khi đổi tài khoản, tổ chức tại `packages/workbench/src/gis/OnlineGis.tsx`, `packages/workbench/src/gis/frameworkGis.ts`, `packages/workbench/src/gis/useProject.ts`. | check: SHELL-08
+
+- [ ] T106 [US1] FR-007 Kiểm tra góc xoay và nghiêng giữ sau F5, chủ động đặt lại góc trước ca đồng bộ bản đồ tại `e2e/spatial-tools.local.mjs`. | check: SHELL-07
+
 ## Nghiệm thu
 - [ ] T086 FR-001 Tổng hợp `docs/qa/gis/acceptance.md`, chặn công bố tương đương khi thiếu ca, có kết quả chặn hoặc chưa so dữ liệu. | check: all cases
 

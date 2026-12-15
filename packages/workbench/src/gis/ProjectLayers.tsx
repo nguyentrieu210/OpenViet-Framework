@@ -1,3 +1,4 @@
+import {LayerRowTools,LayerAlias,indicators} from './LayerRowTools';
 import {BatchStyle} from './LabelEditor';
 import {groupPlan,belongs,invalidPath,pickLayers,treeRows,type GroupEdit} from './layerTree';
 import {TreeActions,GroupDialog,type TreeMenu} from './LayerActions';
@@ -19,6 +20,12 @@ export function LayerTree(){
   const [searching,setSearching]=useState(false);
   const [filter,search]=useState('');
   const [closed,toggle]=useState<Set<string>>(new Set());
+  const selectionCounts=useMemo(()=>{
+    const counts=new Map<string,number>();
+    for(const {layerId} of m.selection)counts.set(layerId,(counts.get(layerId)??0)+1);
+    return counts;
+  },[m.selection]);
+  const [alias,rename]=useState('');
   const query=normalizeSearchText(filter);
   useEffect(()=>{openMenu(undefined);},[m.revision,filter,state,m.doc.base]);
   const dragged=useRef<string[]>([]);
@@ -41,7 +48,7 @@ export function LayerTree(){
   const filtered=!!query||state!=='all';
   const ordered=useMemo(()=>treeRows(m.layers),[m.layers]);
   const rows=ordered.filter(r=>(state==='all'||(state==='on'?r.visible:state==='off'?!r.visible:r.meta.editable))
-    &&(!query||normalizeSearchText([r.meta.name,r.ref?.group,kinds[r.meta.geometryType]].join(' ')).includes(query)));
+    &&(!query||normalizeSearchText([r.meta.name,m.prefs.get(r.meta.id)?.alias,r.ref?.group,kinds[r.meta.geometryType]].join(' ')).includes(query)));
   const locked=m.loading||m.busy||m.doc.working||!!m.doc.pending;
   const hidden=(path:string)=>!filtered&&closed.has(path);
   const visible=rows.filter(r=>r.meta.readable&&!(r.ref?.group?.split('/').some((_,i,parts)=>hidden(parts.slice(0,i+1).join('/')))));
@@ -57,6 +64,13 @@ export function LayerTree(){
   const active=m.layer?.meta.id;
   const batch=picked?selected:active&&ids.includes(active)?[active]:[];
   const targets=(id:string)=>selected.includes(id)?selected:[id];
+  function isolate(keys:string[]){
+    if(!solo)remember(new Set(m.layers.filter(r=>r.visible&&r.meta.readable).map(r=>r.meta.id)));
+    m.choose(null);m.search('');m.visibility(new Set(keys));
+  }
+  function restore(){
+    if(solo){m.choose(null);m.visibility(solo);remember(undefined)}
+  }
   function select(id:string,e:{ctrlKey:boolean;metaKey:boolean;shiftKey:boolean}){
     const multi=e.ctrlKey||e.metaKey;
     if(!multi&&!e.shiftKey){
@@ -77,7 +91,7 @@ export function LayerTree(){
     if(!ids.length)return;
     if(row&&!selected.includes(row)){pick(new Set([row]));}
     if(row)anchor.current=row;
-    openMenu({ids,row,path,anchor:trigger,x:'clientX' in e?e.clientX:box.left,y:'clientY' in e?e.clientY:box.bottom});
+    openMenu({ids,row,path,anchor:trigger,x:e.type==='contextmenu'&&'clientX' in e?e.clientX:box.left,y:e.type==='contextmenu'&&'clientY' in e?e.clientY:box.bottom});
   }
   function move(ids:string[],dir:number){
     const set=new Set(ids);
@@ -88,6 +102,12 @@ export function LayerTree(){
     if(other)m.orderLayers(set,other.meta.id,dir>0);
   }
   function key(e:React.KeyboardEvent<HTMLButtonElement>,row?:string,path?:string){
+    if(row&&m.desktop&&['F2','F7'].includes(e.key)){
+      e.preventDefault();e.stopPropagation();
+      if(e.key==='F2')rename(row);
+      else {clear();m.activate(row,false);m.open('style')}
+      return;
+    }
     if(row&&e.key==='Enter'&&e.altKey){e.preventDefault();m.showProperties(row);return}
     if(e.key==='ContextMenu'||e.key==='F10'&&e.shiftKey){context(e,row,path);return}
     if(e.key==='Escape'){clear();return}
@@ -134,11 +154,7 @@ export function LayerTree(){
   return <>
     {dropError&&<p role="alert">{dropError} <button type="button" onClick={()=>report('')}>Đóng</button></p>}
     {menu&&!locked&&<TreeActions menu={menu} close={()=>openMenu(undefined)} edit={edit} filtered={filtered}
-      isolate={keys=>{
-        if(!solo)remember(new Set(m.layers.filter(r=>r.visible&&r.meta.readable).map(r=>r.meta.id)));
-        m.choose(null);m.search('');m.visibility(new Set(keys));
-      }}
-      restore={solo?()=>{m.choose(null);m.visibility(solo);remember(undefined)}:undefined}/>}
+      rename={rename} isolate={isolate} restore={solo?restore:undefined}/>}
     {dialog&&!locked&&<GroupDialog action={dialog} groups={[...groups.keys()]} close={()=>edit(undefined)} apply={changeGroup}/>}
     {m.scope.projectId?<LayerTools selected={batch.length} group={()=>edit({kind:'assign',ids:batch})} filter={searching} toggleFilter={()=>{setSearching(!searching);search('');setState('all')}} locked={locked} groups={filtered?[]:[...groups.keys()]} toggle={toggle}/>:<p>Mở dự án để quản lý lớp.</p>}
     {batch.length>1&&<BatchStyle ids={batch} locked={locked}/>}
@@ -152,6 +168,11 @@ export function LayerTree(){
     {rows.map((row,index)=>{
       const parts=row.meta.readable?row.ref?.group?.split('/')??[]:[];
       const prev=rows[index-1];
+      const {id,name,featureCount,readable}=row.meta;
+      const display=readable&&m.prefs.get(id)?.alias||name;
+      const count=featureCount??(row.features.length?row.features.length+'+':'—');
+      const chosen=selectionCounts.get(id)??(m.selected?.layerId===id?1:0);
+      const indicator=readable?indicators(row):'';
       const paths=parts.map((_,i)=>parts.slice(0,i+1).join('/'));
       return <div key={row.meta.id}>
         {paths.map((path,i)=>{
@@ -198,25 +219,44 @@ export function LayerTree(){
             const target=m.layers.indexOf(row);
             if(from>=0)m.orderLayers(new Set(dragged.current),row.meta.id,from<target);
             endDrag();
-          }} style={{paddingLeft:7+parts.length*10}}>
+          }} style={{paddingLeft:Math.min(4,parts.length)*9+4}}>
           <input type="checkbox" aria-label={'Hiển thị '+row.meta.name} disabled={!row.meta.readable||locked}
-            checked={row.visible} onChange={e=>{if(e.target.checked)m.activate(row.meta.id);
+            title="Alt + nhấp để cô lập hoặc khôi phục lớp"
+            checked={row.visible} onChange={e=>{
+              if((e.nativeEvent as MouseEvent).altKey){
+                if(solo&&row.visible&&!m.layers.some(r=>r!==row&&r.visible))restore();else isolate([id]);
+                return;
+              }
+              if(e.target.checked)m.activate(row.meta.id);
               else {m.show(row,false);if(m.layer===row)m.choose(null);}}}/>
-          <label className="ovg-symbol"><Swatch row={row}/><input type="color" disabled={locked||!row.meta.readable} aria-label={'Màu '+row.meta.name} value={row.color} onChange={e=>m.paint(row.meta.id,e.target.value)}/></label>
-          {m.desktop&&<button className="ovg-count" aria-label={'Xem đối tượng lớp '+row.meta.name} title="Danh sách đối tượng"
+          <label className="ovg-symbol" title={m.desktop?'Chỉnh nhanh kiểu lớp · Nhấp đúp mở thuộc tính · Shift + nhấp chọn màu':'Chọn màu'}>
+            <Swatch row={row}/><input type="color"
+            onClick={e=>{
+              if(!m.desktop||e.shiftKey)return;
+              e.preventDefault();
+              if(e.detail<=1){clear();m.activate(id,false);m.open('style')}
+            }}
+            onDoubleClick={e=>{if(m.desktop&&!e.shiftKey)m.showProperties(id)}} disabled={locked||!row.meta.readable} aria-label={'Màu '+row.meta.name} value={row.color} onChange={e=>m.paint(row.meta.id,e.target.value)}/></label>
+          {m.desktop&&<button className="ovg-count" aria-label={'Xem đối tượng lớp '+row.meta.name} title={readable?'Đã chọn '+chosen+' · Đã tải '+row.features.length+' · Tổng '+(featureCount??'chưa rõ'):'Không thể đọc'}
             disabled={locked||!row.meta.readable} onClick={()=>{clear();m.activate(row.meta.id);m.open('objects')}}>
-            {row.meta.featureCount??row.features.length}</button>}
+            {readable?count+(chosen?'/'+chosen:''):'—'}</button>}
+          {alias===id&&readable?<LayerAlias row={row} finish={()=>rename('')}/>:
           <button disabled={locked||!row.meta.readable} onDoubleClick={e=>{if(!e.shiftKey&&!e.ctrlKey&&!e.metaKey){m.showProperties(row.meta.id)}}}
             data-tree-layer={row.meta.id} aria-pressed={batch.includes(row.meta.id)}
             onClick={e=>select(row.meta.id,e)} title={row.meta.name}
-            draggable={!locked&&!filtered} aria-keyshortcuts="Alt+Enter Alt+ArrowUp Alt+ArrowDown Shift+F10 Control+A"
+            draggable={!locked&&!filtered} aria-keyshortcuts="F2 F7 Alt+Enter Alt+ArrowUp Alt+ArrowDown Shift+F10 Control+A"
             aria-description="Ctrl hoặc Shift để chọn nhiều lớp. Kéo hoặc dùng Alt và mũi tên để đổi thứ tự."
             onDragStart={e=>dragStart(e,targets(row.meta.id))} onDragEnd={endDrag}
             onKeyDown={e=>key(e,row.meta.id)}>
-            <strong>{row.meta.name}</strong>
+            <strong title={readable?[display,kinds[row.meta.geometryType]||row.meta.geometryType,
+              'EPSG:'+row.meta.nativeCrs,count+' đối tượng',m.prefs.get(id)?.locked?'Đã khóa':row.meta.editable?'Có thể sửa':'Chỉ đọc',indicator].filter(Boolean).join(' · '):undefined}>{display}</strong>
             <small>{!row.meta.readable?'Không thể đọc':[kinds[row.meta.geometryType]||row.meta.geometryType,
               row.meta.featureCount,row.meta.editable?'':'Chỉ đọc'].filter(v=>v!==null&&v!=='').join(' · ')}</small>
-          </button>
+          </button>}
+          {m.desktop&&readable&&alias!==id&&<>
+            {indicator&&<span className="ovg-rule" title={indicator}>{indicator}</span>}
+            <LayerRowTools row={row} disabled={locked} more={e=>context(e,id)}/>
+          </>}
           <button className="ovg-layer-settings" aria-label={'Kiểu lớp '+row.meta.name} title="Chỉnh nhanh kiểu lớp"
             disabled={locked||!row.meta.readable} onClick={()=>{clear();m.activate(row.meta.id,false);m.open('style')}}>
             <IconSettings/>

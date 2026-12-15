@@ -43,8 +43,8 @@ QGIS 3.44, chương 3, 4, 7, 11. Mở ở 1440×870 và 1920×1080, kéo trái v
 - **FR-011** DOCK-03 — Duyệt theo quyền, lọc, xem metadata, kéo lớp từ Browser vào canvas. Mất quyền trong lúc kéo phải hủy.
 - **FR-012** DOCK-04 — Trình quản lý nguồn mở kết nối, chọn lớp và CRS, xem trước, theo dõi nạp. Thử nguồn sai thông tin và nguồn chỉ đọc.
 - **FR-013** DOCK-05 — Nhóm ba cấp, trạng thái chọn một phần, kéo nhiều lớp, đổi tên nhóm cha. Đóng mở dự án giữ thứ tự và số đối tượng.
-- **FR-014** DOCK-06 — Ctrl, Shift, Shift+F10, F2 và menu chuột phải tác động đúng tập chọn, kể cả khi lọc và thu nhóm.
-- **FR-015** DOCK-07 — Chú giải theo màu, ký hiệu và tỷ lệ. Lọc cây không được ẩn hình trên bản đồ.
+- **FR-014** DOCK-06 — Ctrl, Shift, Shift+F10, F2 và menu chuột phải tác động đúng tập chọn, kể cả khi lọc và thu nhóm. Dòng lớp có bật chọn trên bản đồ, nhãn, bút, khóa chỉnh sửa cá nhân, số lượng và menu ngay cả khi lớp rỗng. F2 đổi tên hiển thị riêng, F7 mở kiểu nhanh, Alt + hộp chọn để cô lập và khôi phục.
+- **FR-015** DOCK-07 — Chú giải theo màu, ký hiệu và tỷ lệ. Lọc cây không được ẩn hình trên bản đồ. Chỉ báo độ mờ, giới hạn thu phóng và điều kiện lọc lấy từ cấu hình thực.
 - **FR-016** DOCK-08 — Lưu hai chủ đề, áp dụng độc lập từng cửa sổ, nhóm độc quyền chỉ hiện một lớp. Xóa chủ đề không xóa lớp.
 - **FR-017** DOCK-09 — Tách thứ tự vẽ khỏi cây và đồng bộ từng phần camera. Đổi thứ tự ở khung phụ không sửa bản chính.
 - **FR-018** DOCK-10 — Phân biệt gỡ lớp khỏi dự án và xóa nguồn. Hủy giữ nguyên, bên đọc bị từ chối, bên ghi phải xác nhận tác động.

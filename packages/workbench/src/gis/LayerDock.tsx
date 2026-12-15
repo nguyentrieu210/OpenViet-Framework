@@ -1,3 +1,4 @@
+import {indicators} from './LayerRowTools';
 import {DesktopContext} from './desktopContext';
 import {BasemapPicker} from './cartography';
 import {SpatialTools} from '../SpatialTools';
@@ -26,7 +27,7 @@ export function Legend(){
     {!rows.length&&<p>Chưa có lớp đang hiển thị.</p>}
     {rows.map(row=><button key={row.meta.id} disabled={m.busy||m.doc.working||!!m.doc.pending} onClick={()=>{
       m.activate(row.meta.id,false);m.open('style');
-    }}><Swatch row={row}/><span>{row.ref?.group&&<small>{row.ref.group.split('/').join(' › ')}</small>}{row.meta.name}</span></button>)}
+    }}><Swatch row={row}/><span>{row.ref?.group&&<small>{row.ref.group.split('/').join(' › ')}</small>}{m.prefs.get(row.meta.id)?.alias||row.meta.name}{indicators(row)&&<small>{indicators(row)}</small>}</span></button>)}
   </div>;
 }
 

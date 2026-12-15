@@ -18,7 +18,7 @@ import './online.css';
 
 export type Bind=(send:(command:string)=>void,map?:MapRequest)=>()=>void;
 type Props={active:boolean;dark:boolean;bind:Bind};
-type Catalog={org:string;projects:GisProject[];project:string};
+type Catalog={owner:string;org:string;projects:GisProject[];project:string};
 const components={};
 
 export default function OnlineGis(props:Props){
@@ -28,14 +28,18 @@ export default function OnlineGis(props:Props){
   const credential=useRef(authToken);
   credential.current=authToken;
   const api=useMemo(()=>frameworkGis(()=>credential.current,tenant,user),[tenant,user]);
-  const [catalog,setCatalog]=useState<Catalog>();
+  const [loaded,setCatalog]=useState<Catalog>();
+  const catalog=loaded?.owner===lastProject?loaded:undefined;
   const [error,warn]=useState('');
   const [setup,setSetup]=useState(false);
   const [loading,wait]=useState(false);
   const request=useRef<AbortController|null>(null);
+  const probing=useRef(false);
+  const checked=useRef<Catalog|undefined>(undefined);
   const expire=useCallback(()=>{setCatalog(undefined);warn('Phiên GIS đã kết thúc.');},[]);
-  const load=useCallback(async (id='',initialize=false,probe=false)=>{
-    if(probe&&request.current)return;
+  const load=useCallback(async (id='',initialize=false,probe?:Catalog)=>{
+    if(probe&&request.current&&!probing.current)return;
+    probing.current=!!probe;
     request.current?.abort();
     const controller=new AbortController();
     request.current=controller;
@@ -47,9 +51,17 @@ export default function OnlineGis(props:Props){
       setSetup(s.setup);
       if(s.setup){setCatalog(undefined);return;}
       const org=s.organization_id!;
-      if(probe){warn('');return;}
+      if(probe&&org!==probe.org)throw new GisError(403,'Tổ chức GIS đã thay đổi. Vui lòng mở lại dự án.');
       const projects=await api.client.projects(org,signal);
       if(signal.aborted)return;
+      if(probe){
+        if(probe.project){
+          if(!projects.some(p=>p.id===probe.project))throw new GisError(403,'Bạn không còn quyền mở dự án này.');
+          await api.client.checkAccess({organizationId:org,projectId:probe.project},signal);
+        }
+        if(!signal.aborted)warn('');
+        return;
+      }
       const home=id==='home';
       if(id&&!home&&!projects.some(p=>p.id===id))throw new GisError(403,'Không tìm thấy dự án trong tổ chức.');
       let project=home?'':id;
@@ -66,10 +78,10 @@ export default function OnlineGis(props:Props){
         const rank=(p:GisProject)=>order.includes(p.id)?order.indexOf(p.id):order.length;
         projects.sort((a,b)=>rank(a)-rank(b));
       }catch{/* Storage can be disabled. */}
-      setCatalog({org,projects,project});
+      setCatalog({owner:lastProject,org,projects,project});
     }catch(e){
       if(signal.aborted)return;
-      if(e instanceof GisError && [401,403].includes(e.status)){setCatalog(undefined);setSetup(false);}
+      if(e instanceof GisError && [401,403,404].includes(e.status)){setCatalog(undefined);setSetup(false);}
       warn(describe(e));
     }finally{if(!signal.aborted){request.current=null;wait(false);}}
   },[api,lastProject]);
@@ -79,8 +91,10 @@ export default function OnlineGis(props:Props){
   },[load]);
   useEffect(()=>{
     if(!catalog)return;
-    const check=()=>void load('',false,true);
-    check();
+    const check=()=>void load('',false,catalog);
+    // Opening a project already fetched its session. Revalidate on activation and token rotation.
+    if(checked.current===catalog&&props.active)check();
+    checked.current=catalog;
     window.addEventListener('focus',check);
     const timer=setInterval(check,45000);
     return ()=>{clearInterval(timer);window.removeEventListener('focus',check);};
@@ -91,9 +105,9 @@ export default function OnlineGis(props:Props){
     {error&&!loading&&<button onClick={()=>void load()}>Thử lại</button>}
   </div>;
   return <section className="ovg-online">
-    {error&&<div role="alert">{error} <button onClick={()=>void load('',false,true)}>Kết nối lại</button></div>}
+    {error&&<div role="alert">{error} <button onClick={()=>void load('',false,catalog)}>Kết nối lại</button></div>}
     <div className="ovg-online-body" inert={!!error||loading}>
-      <Workspace {...props} active={props.active&&!error&&!loading} key={catalog.org+catalog.project} catalog={catalog} client={api.client}
+      <Workspace {...props} active={props.active&&!error&&!loading} key={JSON.stringify([tenant,user,catalog.org,catalog.project])} catalog={catalog} client={api.client}
         user={tenant+':'+user} expire={expire} select={id=>void load(id)}/>
     </div>
   </section>;

@@ -8,10 +8,10 @@ import {useGis} from './projectModel';
 
 export type TreeMenu={x:number;y:number;anchor:HTMLElement;ids:string[];row?:string;path?:string};
 type Action={title:string;run:()=>void;icon:typeof IconEye;off?:boolean;divider?:boolean};
-type Props={menu:TreeMenu;close:()=>void;edit:(action:GroupEdit)=>void;filtered:boolean;
+type Props={rename:(id:string)=>void;menu:TreeMenu;close:()=>void;edit:(action:GroupEdit)=>void;filtered:boolean;
   isolate:(ids:string[])=>void;restore?:()=>void};
 
-export function TreeActions({menu,close,edit,filtered,isolate,restore}:Props){
+export function TreeActions({rename,menu,close,edit,filtered,isolate,restore}:Props){
   const m=useGis();
   const ref=useRef<HTMLDivElement>(null);
   const {path,ids,anchor,x,y}=menu;
@@ -58,6 +58,7 @@ export function TreeActions({menu,close,edit,filtered,isolate,restore}:Props){
       {title:'Bảng thuộc tính',icon:IconStorage,run:()=>{m.activate(id);m.open('table')}},
       ...(m.desktop?[{title:'Danh sách đối tượng',icon:IconList,run:()=>{m.activate(id);m.open('objects')}}]:[]),
       {title:'Kiểu lớp',icon:IconPalette,run:()=>{m.activate(id,false);m.open('style')}},
+      ...(m.desktop?[{title:'Tên hiển thị riêng…',icon:IconEdit,run:()=>rename(id)}]:[]),
       {title:'Thuộc tính lớp…',icon:IconSettings,run:()=>m.showProperties(id)}
     );
   }

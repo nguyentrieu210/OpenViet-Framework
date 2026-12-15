@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {preferences,personalLayer,type LayerPreference} from './layerPreferences';
 import {matchesRule,rulesFor,labelField,labelStyle,type LabelStyle} from './mapLabels';
 import {snapOptions} from './snapOptions';
 import {instant} from './timeSeries';
@@ -31,8 +32,24 @@ export function fieldValue(field:GisField, text:string) {
 
 export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)=>void, gis = defaultClient, desktopUser?:string, viewer=desktopUser) {
   const data = useProject(scope, expire, gis);
-  const {layer, layers} = data;
   const desktop=!!desktopUser;
+  const reviewKey=viewer?'ovf:gis:review:'+JSON.stringify([viewer,scope.organizationId,scope.projectId]):undefined;
+  const prefKey=desktop&&scope.projectId&&reviewKey?reviewKey+':layers':undefined;
+  const [prefs,setPrefs]=useState(()=>{
+    try{return preferences(prefKey?localStorage.getItem(prefKey):null)}
+    catch{return preferences(null)}
+  });
+  function changePref(id:string,change:LayerPreference){
+    if(busy||!prefKey||!data.layers.some(r=>r.meta.id===id&&r.meta.readable))return;
+    const next=new Map(prefs);
+    const pref={...prefs.get(id),...change};
+    if(pref.alias||pref.locked||pref.skip)next.set(id,pref);
+    else next.delete(id);
+    setPrefs(next);
+    try{localStorage.setItem(prefKey,JSON.stringify([...next]))}catch{/* In-memory settings only. */}
+  }
+  const layers=useMemo(()=>prefs.size?data.layers.map(row=>personalLayer(row,prefs.get(row.meta.id))):data.layers,[data.layers,prefs]);
+  const layer=layers.find(r=>r.meta.id===data.layer?.meta.id);
   const preference='ovf:gis:background:'+desktopUser;
   const [terrain,setTerrain]=useState<Terrain>(()=>{
     if(!desktop)return 'local';
@@ -94,11 +111,11 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     const rule=rulesFor(row);
     const items=filteredMap && !busy && layer===row ? rows : row.features;
     return {
-    id:row.meta.id, name:row.meta.name, color:row.color, visible:row.visible,
+    selectable:!prefs.get(row.meta.id)?.skip, id:row.meta.id, name:row.meta.name, color:row.color, visible:row.visible,
     style:{...row.ref?.style,minZoom:rule.minZoom,maxZoom:rule.maxZoom,label:row.ref?.display?.labelHidden===true ? undefined :
       labelField(row),labels:labelStyle(row.ref?.display)},
     features:rule.filterField?items.filter(f=>matchesRule(f.properties,rule)):items,
-  }}),[layers,layer,rows,filteredMap,busy]);
+  }}),[layers,layer,rows,filteredMap,busy,prefs]);
 
   useEffect(()=>()=>request.current?.abort(),[]);
   useEffect(()=>{
@@ -142,6 +159,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     draw(null); edit(null); warn(''); stale(false);
   }
   function prepare(action:Write, current:GisFeature) {
+    if(!layer||prefs.get(layer.meta.id)?.locked)return;
     edit({action,feature:current,operation:crypto.randomUUID(),changes:{}});
     draw(null); warn(''); stale(false); report(''); open('details');
   }
@@ -154,7 +172,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     }
   }
   async function submit(values:Record<string,unknown>) {
-    if (request.current || !draft || !layer || conflict) return;
+    if (request.current || !draft || !layer || conflict || prefs.get(layer.meta.id)?.locked) return;
     const {action,feature:source,operation} = draft;
     const target={...source,properties:{...source.properties,...values}};
     const controller = new AbortController();
@@ -181,7 +199,6 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     }
   }
 
-  const reviewKey=viewer?'ovf:gis:review:'+JSON.stringify([viewer,scope.organizationId,scope.projectId]):undefined;
   const snapKey=reviewKey&&reviewKey+':snap';
   const [snapping,setSnapping]=useState(()=>{
     try{return snapOptions(snapKey?JSON.parse(localStorage.getItem(snapKey)??'null'):null)}
@@ -190,7 +207,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   useEffect(()=>{
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
-  return { ...data,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,layers,layer,prefs,changePref,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
     locate(coordinates:[number,number]){
       if(busy)return;

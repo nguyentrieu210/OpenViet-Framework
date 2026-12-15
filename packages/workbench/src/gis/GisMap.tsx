@@ -1,4 +1,5 @@
 import {displayScale,magnify} from './displayScale';
+import {readResume,type Resume} from './cameraResume';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {createPortal} from 'react-dom';
 import {anchorFor,placeLabel,labelStyle,type LabelStyle} from './mapLabels';
@@ -28,6 +29,7 @@ export type GisMapLayer = {
   name: string;
   color?: string;
   visible?: boolean;
+  selectable?: boolean;
   style?: {opacity?:number; width?:number; radius?:number; label?:string; labels?:LabelStyle;minZoom?:number;maxZoom?:number};
   features: { id: string; properties?: Record<string, unknown>; geometry: GisGeometry | null }[];
 };
@@ -62,6 +64,7 @@ export interface GisMapProps {
   grid?: {visible:boolean; change:(visible:boolean)=>void};
   imagery?:boolean;
   onCenter?: (position:XY,resolution:number,bearing:number,pitch:number)=>void;
+  resumeKey?:string;
   restoreCamera?: {center:XY;resolution:number;bearing:number;pitch?:number};
   background?: (view: MapView, size: MapSize, bearing:number) => React.ReactNode;
   topLayerFirst?: boolean;
@@ -198,7 +201,7 @@ const PaintedScene=memo(function PaintedScene({children}:{paused:boolean;childre
 },(_,next)=>next.paused);
 
 export function GisMap({
-  renderScope,progress,preference,navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
+  resumeKey,renderScope,progress,preference,navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
   snapPolicy,onSnapping,configureSnap,review, fitSource, tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
 }: GisMapProps) {
   const canvas = useRef<SVGSVGElement>(null);
@@ -307,6 +310,10 @@ export function GisMap({
       return {...f,style:styles.get(f.ref.layerId)};
     });
   },[visible,magnitude]);
+  const pickable=useMemo(()=>{
+    const skip=new Set(layers.filter(l=>l.selectable===false).map(l=>l.id));
+    return skip.size?features.filter(f=>!skip.has(f.ref.layerId)):features;
+  },[features,layers]);
   useLayoutEffect(()=>{onCenter?.(unproject(view.center),view.resolution,bearing,pitch)},[onCenter,view,bearing,pitch]);
   const plane=useMemo(()=>mapPlane(size,bearing,pitch),[size,bearing,pitch]);
   const {cover,frame:groundFrame}=plane;
@@ -334,7 +341,7 @@ export function GisMap({
     if(disabled||!picking||!onPick)return;
     if(area.length!==1&&!simpleRegion(area)){report('Vùng không hợp lệ hoặc tự cắt');return}
     const how=event.altKey?'remove':event.shiftKey||event.ctrlKey||event.metaKey?'add':method;
-    const hits=features.slice().reverse().filter(f=>{
+    const hits=pickable.slice().reverse().filter(f=>{
       if(tool==='identify')return identify(f.shape,area[0],screen,f.style?.radius,f.style?.width);
       return f.ref.layerId===activeLayerId && (area.length===1
         ? identify(f.shape,area[0],screen,f.style?.radius,f.style?.width) : overlaps(f.shape,area,screen));
@@ -438,6 +445,35 @@ export function GisMap({
     setPitch(clampPitch(restoreCamera.pitch??0));
     setCursor(null);
   },[restoreCamera]);
+
+  // Wait for the authorized map and its starting viewpoint. Subsequent fit
+  // and project history commands must win over the personal starting view.
+  const [resumed,resume]=useState<string>();
+  const snapshot=useRef<Resume|undefined>(undefined);
+  useLayoutEffect(()=>{
+    if(!resumeKey||resumed===resumeKey)return;
+    resume(resumeKey);
+    let state;
+    try{state=readResume(localStorage.getItem(resumeKey))}catch{return}
+    if(!state)return;
+    setManualView({center:project(state.center),resolution:state.resolution});
+    setFactor(state.magnitude);setLocked(state.locked);
+    setPitch(state.pitch);setBearing(heading(state.bearing));
+    setShowGrid(state.grid);onToolChange?.(state.tool);
+  },[resumeKey,resumed]);
+  useLayoutEffect(()=>{
+    if(!resumeKey||resumeKey!==resumed||editMode||disabled||paused)return;
+    snapshot.current={center:unproject(view.center),resolution:view.resolution,bearing,pitch,magnitude,
+      locked,grid:showGrid,tool:tool??'select'};
+  },[resumeKey,resumed,editMode,disabled,paused,view,bearing,pitch,magnitude,locked,showGrid,tool]);
+  useLayoutEffect(()=>{
+    if(!resumeKey||resumeKey!==resumed)return;
+    function flush(){
+      if(snapshot.current&&resumeKey)try{localStorage.setItem(resumeKey,JSON.stringify(snapshot.current))}catch{/* Storage disabled. */}
+    }
+    window.addEventListener('pagehide',flush);
+    return ()=>{window.removeEventListener('pagehide',flush);flush()};
+  },[resumeKey,resumed]);
 
   // Only reframe a newly committed shape, never subsequent attribute edits.
   const framed=useRef(frame);
@@ -627,10 +663,10 @@ export function GisMap({
         let target=current.target;
         if(surface.hit){
           try{target=surface.hit(current.start)}catch{target=null}
-          // The worker can still be tiling a just-edited layer.
-          if(!target||!features.some(f=>equal(f.ref,target)&&identify(f.shape,current.start,screen,f.style?.radius,f.style?.width)))target=features.slice().reverse()
-            .find(f=>identify(f.shape,current.start,screen,f.style?.radius,f.style?.width))?.ref??null;
         }
+        // Skip excluded layers on both WebGL and SVG, including overlapping shapes.
+        if(!target||!pickable.some(f=>equal(f.ref,target)&&identify(f.shape,current.start,screen,f.style?.radius,f.style?.width)))target=pickable.slice().reverse()
+            .find(f=>identify(f.shape,current.start,screen,f.style?.radius,f.style?.width))?.ref??null;
         onSelect(target);
       }
     }
@@ -683,12 +719,12 @@ export function GisMap({
       else addVertex(position);
     }
     else if ((event.key === 'PageUp' || event.key === 'PageDown') && !disabled && !panOnly) {
-      const count = drawing ? vertices.length : features.length;
+      const count = drawing ? vertices.length : pickable.length;
       if (!count) return;
-      const index = drawing ? focusIndex : features.findIndex(f => equal(f.ref, selected));
+      const index = drawing ? focusIndex : pickable.findIndex(f => equal(f.ref, selected));
       const next = event.key === 'PageDown' ? (index + 1) % count : index <= 0 ? count - 1 : index - 1;
       if (drawing) setFocusIndex(next);
-      else onSelect(features[next].ref);
+      else onSelect(pickable[next].ref);
     }
     else if (event.key === 'Delete' && drawing) deleteVertex();
     else if(drawing&&(event.ctrlKey||event.metaKey)&&(event.key.toLowerCase()==='y'||event.shiftKey&&event.key.toLowerCase()==='z'))redoStep();

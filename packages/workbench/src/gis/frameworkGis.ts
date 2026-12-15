@@ -1,4 +1,4 @@
-import {GisClient, GisError} from './api';
+import {GisClient, GisError,type GisScope} from './api';
 
 type Session = {setup:boolean; organization_id:string|null; user_id:string; tenant_id:string};
 export function frameworkGis(token:()=>string, tenant:string, user:string) {
@@ -21,7 +21,32 @@ export function frameworkGis(token:()=>string, tenant:string, user:string) {
       throw new GisError(403,'Phiên GIS không thuộc tài khoản hoặc tổ chức đang chọn.');
     return data;
   }
-  const client=new GisClient(async (path,init)=>{
+  type Catalog=Awaited<ReturnType<GisClient['catalog']>>;
+  let last:{key:string;catalog:Catalog}|undefined;
+  const key=(scope:GisScope)=>JSON.stringify([scope.organizationId,scope.projectId]);
+  class SessionClient extends GisClient {
+    override async catalog(scope:GisScope,signal?:AbortSignal){
+      const catalog=await super.catalog(scope,signal);
+      if(!signal?.aborted)last={key:key(scope),catalog};
+      return catalog;
+    }
+    async checkAccess(scope:GisScope,signal:AbortSignal){
+      const before=last;
+      if(!before||before.key!==key(scope))return;
+      const fresh=await super.catalog(scope,signal);
+      if(signal.aborted||before!==last)return;
+      const byId=new Map(fresh.layers.map(row=>[row.id,row]));
+      const reduced=before.catalog.layers.some(row=>{
+        if(!row.readable)return false;
+        const now=byId.get(row.id);
+        return !now?.readable||row.canCreate&&!now.canCreate||row.canDelete&&!now.canDelete||
+          row.canAttributes&&!now.canAttributes||row.canGeometry&&!now.canGeometry;
+      });
+      if(reduced||before.catalog.edit&&!fresh.edit)
+        throw new GisError(403,'Quyền dự án đã thay đổi. Mở lại để cập nhật quyền.');
+    }
+  }
+  const client=new SessionClient(async (path,init)=>{
     let res=await request(String(path),init);
     // Only replay reads. An interrupted write must be reconciled by its operation ID.
     if(res.status===401 && init?.method==='GET'){
