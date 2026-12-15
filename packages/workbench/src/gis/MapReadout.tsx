@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {fromScreen, isPosition, project, turn, unproject, type MapView, type MapSize, type XY} from './mapGeometry';
+import {fromScreen, isPosition, project, mapPlane, unproject, type MapView, type MapSize, type XY} from './mapGeometry';
 
 function Numeric({name,value,apply,unit}:{name:string;value:number;apply:(n:number)=>void;unit?:string}){
   const [entry,setEntry]=useState<string>();
@@ -29,8 +29,8 @@ function dms(value:number){
   const seconds=Math.round(Math.abs(value)*3600);
   return Math.floor(seconds/3600)+'°'+Math.floor(seconds%3600/60)+'′'+seconds%60+'″';
 }
-export function MapReadout({view,size,pointer,bearing,rotate,snapping,setSnapping,change}:{
-  view:MapView;size:MapSize;pointer:XY;bearing:number;rotate:(v:number)=>void;
+export function MapReadout({view,size,pointer,bearing,pitch=0,rotate,snapping,setSnapping,change}:{
+  view:MapView;size:MapSize;pointer:XY;bearing:number;pitch?:number;rotate:(v:number)=>void;
   snapping:boolean;setSnapping:(v:boolean)=>void;change:(v:MapView)=>void;
 }){
   const [format,setFormat]=useState('degrees');
@@ -45,7 +45,8 @@ export function MapReadout({view,size,pointer,bearing,rotate,snapping,setSnappin
   };
   function extent(){
     const {width:w,height:h}=size;
-    const pts=([[0,0],[w,0],[0,h],[w,h]] as XY[]).map(p=>fromScreen(turn(p,bearing,[w/2,h/2]),view,size));
+    const plane=mapPlane(size,bearing,pitch);
+    const pts=([[0,0],[w,0],[0,h],[w,h]] as XY[]).map(p=>fromScreen(plane.ground(p),view,size));
     const x=pts.map(p=>p[0]),y=pts.map(p=>p[1]);
     return show([Math.min(...x),Math.min(...y)])+' – '+show([Math.max(...x),Math.max(...y)]);
   }

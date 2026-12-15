@@ -1,10 +1,31 @@
-import {useEffect,useRef} from 'react';
+import {useEffect,useRef,useLayoutEffect} from 'react';
 import type {MapView,MapSize} from '@openviet-framework/workbench/gis/map';
 
 export type {Terrain as Source} from '@openviet-framework/workbench/gis/map';
 
-// Same image endpoint as the previous desktop GIS. Opt-in only. No layer contents,
+// Same image endpoint as the previous desktop GIS. No layer contents,
 // session credentials, provider proxy, background prefetch or offline tile store.
+// A cached SVG image can finish before React attaches the load handler inside
+// a suspended subtree. Subscribe on the mounted node before assigning href.
+function Tile({url,x,y,size,failed}:{url:string;x:number;y:number;size:number;failed:()=>void}){
+  const node=useRef<SVGImageElement>(null);
+  const report=useRef(failed);
+  report.current=failed;
+  useLayoutEffect(()=>{
+    const image=node.current!;
+    const ready=()=>image.setAttribute('data-loaded','true');
+    const fail=()=>{if(image.isConnected)report.current()};
+    image.addEventListener('load',ready);
+    image.addEventListener('error',fail);
+    image.setAttribute('href',url);
+    return ()=>{
+      image.removeEventListener('load',ready);
+      image.removeEventListener('error',fail);
+    };
+  },[url]);
+  return <image ref={node} x={x} y={y} width={size} height={size} preserveAspectRatio="none"/>;
+}
+
 export function GoogleTiles({view,size,source,failed}:{
   view:MapView;size:MapSize;source:'google-hybrid'|'google-satellite';failed:()=>void;
 }){
@@ -29,10 +50,8 @@ export function GoogleTiles({view,size,source,failed}:{
   },[signature]);
   for(let y=bounds[1];y<bounds[3];y++)for(let x=bounds[0];x<bounds[2];x++){
     const url='https://mt0.google.com/vt/lyrs='+(source==='google-hybrid'?'y':'s')+'&x='+x+'&y='+y+'&z='+z;
-    tiles.push(<image key={url} href={url} x={x*width-left} y={y*width-top}
-      onLoad={e=>e.currentTarget.setAttribute('data-loaded','true')}
-      onError={e=>{if(e.currentTarget.isConnected)last.current()}}
-      width={width+.3} height={width+.3} preserveAspectRatio="none"/>);
+    tiles.push(<Tile key={url} url={url} x={x*width-left} y={y*width-top}
+      failed={()=>last.current()} size={width+.65}/>);
   }
   return <g ref={container} data-testid="gis-google-tiles" pointerEvents="none">{tiles}</g>;
 }

@@ -12,8 +12,8 @@ export type Cartography={
   globe:ComponentType<GlobeProps>;
   background:ComponentType<{view:MapView;size:MapSize;bearing:number;source:Terrain;failed:()=>void}>;
 };
-export function BasemapPicker({value,change}:{value:Terrain;change:(v:Terrain)=>void}){
-  return <select aria-label="Bản đồ nền 2D" title="Chọn Google để tải ảnh vùng đang xem từ Google."
+export function BasemapPicker({label='Bản đồ nền 2D',value,change}:{label?:string;value:Terrain;change:(v:Terrain)=>void}){
+  return <select aria-label={label} title="Chọn Google để tải ảnh vùng đang xem từ Google."
     value={value} onChange={e=>change(e.target.value as Terrain)}>
     <option value="local">Sông và bờ biển</option>
     <option value="google-hybrid">Google Hybrid</option>

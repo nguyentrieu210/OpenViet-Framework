@@ -8,7 +8,7 @@ Framework tạo một Dockview cho không gian GIS. **Lớp dữ liệu** và **
 
 Ở tổ chức được khai báo bằng meta `openviet-gis` và không có dịch vụ GIS độc lập, mở `/app?app=openviet_gis` để chọn dự án hoặc tạo dự án đầu tiên. Framework dùng một thanh điều hướng và một Dockview. Người dùng không cần mở tệp, đăng nhập thêm hoặc đổi tên miền. Lần đầu, chủ tổ chức đã xác minh bấm **Kích hoạt GIS**. Khi truy cập bị từ chối, giao diện dừng tại thông báo quyền. Tệp Flycam không tự tải lên.
 
-API `/gis/api/v1/` cùng nguồn đi qua dịch vụ phiên riêng trên máy chủ. Dịch vụ kiểm tra phiên tổ chức Framework mỗi yêu cầu, giới hạn tổ chức bằng cấu hình máy chủ và dùng danh tính OpenViệt ID đã xác minh để lấy phiên GIS nội bộ. Quyền thành viên và quyền dự án GIS vẫn được kiểm tra riêng. Mã phiên GIS và khóa kích hoạt ở phía máy chủ. Tạo lớp và cập nhật đối tượng ghi vào PostgreSQL/PostGIS. Nút **Lưu** trong bảng lớp ghi cấu hình bản đồ. Trình duyệt nhớ tối đa 20 mã dự án gần đây trong phiên theo tài khoản và tổ chức.
+API `/gis/api/v1/` cùng nguồn đi qua dịch vụ phiên riêng trên máy chủ. Dịch vụ kiểm tra phiên tổ chức Framework mỗi yêu cầu, giới hạn tổ chức bằng cấu hình máy chủ và dùng danh tính OpenViệt ID đã xác minh để lấy phiên GIS nội bộ. Quyền thành viên và quyền dự án GIS vẫn được kiểm tra riêng. Mã phiên GIS và khóa kích hoạt ở phía máy chủ. Tạo lớp và cập nhật đối tượng ghi vào PostgreSQL/PostGIS. Nút **Lưu bản đồ** trên thanh công cụ ghi cấu hình bản đồ. Chọn **Dự án → Cấu hình dự án** để lưu góc nhìn hoặc xem lại phiên bản. Trình duyệt nhớ tối đa 20 mã dự án gần đây trong phiên theo tài khoản và tổ chức.
 
 ### Màn hình dự án
 
@@ -25,7 +25,9 @@ Mở GIS lần đầu để xem các dự án được cấp quyền. Dự án �
 - Bấm bánh răng cạnh lớp để mở **Thông tin và ký hiệu lớp** trong Dockview bên phải. Đặt tên nhóm như `Khảo sát/Đợt 1` rồi bấm **Áp dụng**. Hỗ trợ bốn cấp. Xóa tên rồi áp dụng để đưa lớp ra ngoài nhóm. Nhóm xuất hiện ở từng đoạn liên tiếp của thứ tự vẽ. Ô chọn cạnh nhóm bật hoặc tắt tất cả các lớp có thể đọc thuộc nhóm, kể cả nhóm con.
 - Chọn một trường làm nhãn, chỉnh độ đậm, bán kính điểm hoặc độ rộng nét. Phần **Nguồn dữ liệu** cho biết hệ tọa độ, số đối tượng đã tải, mã lớp và phiên bản. Chọn **Lưu bản đồ** để ghi thay đổi hiển thị. Lịch sử bản đồ lưu cả nhóm và kiểu hiển thị.
 - Chọn **Địa cầu** để xem các đối tượng đã tải trên cầu. Số hóa diễn ra trên mặt phẳng 2D. Khởi động thao tác sửa từ địa cầu sẽ đưa bản đồ về 2D.
-- Nền 2D mặc định dùng dữ liệu tổng quan Natural Earth. Lựa chọn Google Hybrid hoặc Google Satellite dùng nguồn ảnh cũ không chính thức, gửi tọa độ ô ảnh đến Google khi người dùng chọn. Nếu ảnh lỗi, bản đồ quay về nền tổng quan. Lựa chọn này chỉ có hiệu lực trong phiên xem. Cấu hình bản đồ trên máy chủ giữ giá trị `grid`.
+- Trong GIS dự án tích hợp, nền mặc định là **Google Satellite**, không kèm địa danh. Trình duyệt gửi chỉ số ô ảnh tương ứng với góc nhìn tới nguồn Google cũ không chính thức. Hình học và thuộc tính của dự án không được gửi cùng yêu cầu ảnh. Đổi nguồn ở bên phải thanh công cụ. Lựa chọn này được lưu trong trình duyệt theo tài khoản và tổ chức. Khi không tải được ảnh, ứng dụng tạm chuyển về nền tổng quan và cho phép thử lại. Nền tổng quan chỉ hiển thị ở tỷ lệ nhỏ. Chế độ tệp vẫn yêu cầu chọn nền ngoài thủ công.
+- **Lọc cây lớp** mở ô tìm khi cần. Nhấn số bên cạnh tên lớp để mở danh sách đối tượng. **F6** mở bảng thuộc tính bên dưới. **Ctrl+S** lưu cấu hình bản đồ đã thay đổi khi có quyền. Thao tác ghi đối tượng vẫn cần xác nhận riêng.
+- **Phóng theo khung** cho phép kéo một vùng hoặc bấm một điểm. Hai nút mũi tên chuyển giữa các góc nhìn gần đây. Khung nhìn tự căn lại sau khi thêm hoặc thay đổi hình học. Chọn **Xem** để mở lại những khung đã đóng.
 
 ### Tính trường trên máy chủ
 

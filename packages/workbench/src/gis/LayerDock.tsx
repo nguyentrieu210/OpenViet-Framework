@@ -3,7 +3,7 @@ import {BasemapPicker} from './cartography';
 import {SpatialTools} from '../SpatialTools';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
-import {IconBranch,IconStorage,IconFolder,IconDown,IconRight,IconLocation,IconRefresh,IconPlus,IconFolderAdd,IconEye,IconEyeInvisible,IconExpand,IconShrink} from '@arco-design/web-react/icon';
+import {IconSearch,IconBranch,IconStorage,IconFolder,IconDown,IconRight,IconLocation,IconRefresh,IconPlus,IconFolderAdd,IconEye,IconEyeInvisible,IconExpand,IconShrink} from '@arco-design/web-react/icon';
 import {GisError,type GisClient} from './api';
 import {useGis} from './projectModel';
 import {describe,type LayerState} from './useProject';
@@ -75,7 +75,7 @@ export function BrowserPanel(){
     {maps&&<>
       <button className="ovg-browser-root" disabled={!m.scope.projectId} aria-expanded={xyz} onClick={()=>setXYZ(!xyz)}>
         {xyz?<IconDown/>:<IconRight/>}<IconBranch/>XYZ Tiles</button>
-      {xyz&&<div className="ovg-browser-branch"><BasemapPicker value={m.terrain}
+      {xyz&&<div className="ovg-browser-branch"><BasemapPicker label="Nền từ trình duyệt" value={m.terrain}
         change={v=>{m.change(v);m.failed(false);m.switchView(false);m.open('map')}}/></div>}
     </>}
   </section>;
@@ -131,7 +131,7 @@ function SourceBrowser({back}:{back:()=>void}){
   </div>;
 }
 
-export function LayerTools({locked,groups,toggle}:{locked:boolean;groups:string[];toggle:(s:Set<string>)=>void}){
+export function LayerTools({locked,groups,toggle,filter,toggleFilter}:{filter:boolean;toggleFilter:()=>void;locked:boolean;groups:string[];toggle:(s:Set<string>)=>void}){
   const m=useGis(),layer=m.layer;
   const [create,setCreate]=useState(false);
   const readable=m.layers.filter(r=>r.meta.readable);
@@ -149,6 +149,7 @@ export function LayerTools({locked,groups,toggle}:{locked:boolean;groups:string[
   return <>
     <div role="toolbar" aria-label="Công cụ lớp" className="ovg-layer-tools">
       {commands.map(([Icon,name,disabled,run])=><button type="button" key={name} title={name} aria-label={name} disabled={disabled} onClick={run}><Icon/></button>)}
+      {m.desktop&&<button type="button" title="Lọc cây lớp" aria-label="Lọc cây lớp" aria-pressed={filter} disabled={!m.layers.length} onClick={toggleFilter}><IconSearch/></button>}
       <small title="Số lớp">{m.layers.length}</small>
     </div>
     {!m.layers.length&&<div className="ovg-no-layers">

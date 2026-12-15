@@ -37,8 +37,6 @@
   min-height:0;padding:0 4px;border-radius:2px;color:color-mix(in srgb,#3481ae 72%,var(--text-primary))
 }
 .ovg-tools-row svg {width:19px;height:19px;flex-shrink:0}
-.ovg-strip button:nth-child(3n+2) svg {color:color-mix(in srgb,#efa921 80%,var(--text-primary))}
-.ovg-strip button:nth-child(4n+1) svg {color:color-mix(in srgb,#229678 77%,var(--text-primary))}
 .ovg-tools-row .gis-status {flex:1;white-space:nowrap;text-overflow:ellipsis;padding:0 8px}
 .ovg-tools-row a {color:var(--text-secondary);margin-right:6px}
 .ovg-tools-row select {font:inherit;color:inherit;background:var(--surface-card);height:24px;
@@ -65,7 +63,7 @@
 .ovg-welcome button small {font-size:12px;color:var(--text-secondary);font-weight:400;display:block;margin-top:4px}
 .ovg-welcome p {line-height:1.55;padding:5px;color:var(--text-secondary)}
 .ovg-welcome article p {padding:0}
- .ovf-workbench .workspace .ovf-surface[data-workspace^="gis:qgis-2:"] .ovf-dockview.ovf-dockview {--dv-tabs-and-actions-container-height:24px;--dv-tab-font-size:12px}
+ .ovf-workbench .workspace .ovf-surface[data-workspace^="gis:desktop-3:"] .ovf-dockview.ovf-dockview {--dv-tabs-and-actions-container-height:24px;--dv-tab-font-size:12px}
 .ovg-advanced {height:100%;overflow:auto;padding:4px 6px}
 .ovg-advanced fieldset {margin:0;padding:0;border:0}
 .ovg-advanced form {display:grid;gap:5px}
@@ -85,3 +83,81 @@
 .gis-panel.ovg-browser .ovg-browser-head input {flex:1}
 .gis-panel.ovg-browser button:hover {background:var(--surface-selected)}
 .gis-panel.ovg-browser .ovg-browser-branch button svg {color:var(--wb-active)}
+.ovg-command-line{display:flex;align-items:center;gap:6px;padding:0 6px 0 0;min-height:24px}
+.ovg-desktop nav>div>button{height:22px;padding:1px 6px}
+.ovg-desktop .ovg-menu small{margin-left:auto;font-size:11px;color:var(--text-muted)}
+.ovg-desktop .ovg-menu svg{width:17px;height:17px;flex:none}
+.ovg-desktop .ovg-tools-row{padding:2px 4px;gap:3px;min-height:35px}
+.ovg-desktop .ovg-tools-row .ovg-strip,.ovg-desktop .ov-local-gis-tools>div{gap:1px;padding:0 4px 0 1px}
+.ovg-desktop .ovg-tools-row button{flex:none}
+.ovg-desktop .ovg-tools-row :is(.ovg-strip,.ov-local-gis-tools) button{
+  width:31px;height:30px;padding:2px 3px;border:1px solid transparent;min-height:0;
+  color:var(--text-primary);box-shadow:none;background:none;border-radius:2px
+}
+.ovg-desktop .ovg-tools-row :is(.ovg-strip,.ov-local-gis-tools) button:is(:enabled:hover,[aria-pressed=true]){
+  background:color-mix(in srgb,var(--wb-active) 14%,var(--surface-card));
+  border-color:color-mix(in srgb,var(--wb-active) 55%,var(--border-control))
+}
+.ovg-desktop .ovg-tools-row :is(.ovg-strip,.ov-local-gis-tools) button svg{width:22px;height:22px;flex:none}
+.ovg-desktop .ovg-tools-row .ovg-log-trigger{gap:5px}
+.ovg-desktop .ovg-tools-row button:disabled{opacity:.32}
+.ovg-mode{display:flex;gap:0;margin-left:auto;align-items:center;padding-right:3px}
+.ovg-mode button{height:25px}
+.ovg-mode button svg{font-size:15px}
+.ovg-desktop select{border:1px solid var(--border-control);border-radius:2px;max-width:220px;background:var(--surface-card);font:inherit;color:inherit;padding:1px 4px;min-height:0}
+.ovg-desktop .ovg-command-line>select{margin-left:auto;height:21px;max-width:300px}
+.ovg-desktop .ovg-tools-row>select {margin-left:auto;height:24px}
+.ovg-desktop .ovg-review {background:var(--surface-selected);color:var(--wb-active)}
+.ovg-desktop .ovg-tools-row a {margin-inline:8px;font-size:11px}
+.ovg-online .ovg-project-map .ovg-map{border-radius:0;border:0}
+.ovg-online .ovg-map .ovg-map-position {min-width:142px}
+.ovg-online .ovg-map[data-tool="zoomBox"] :is(.ovg-map-feature,.ovg-map-canvas){cursor:zoom-in}
+.ovg-online .ovg-map .ovg-map-status{background:var(--surface-card);padding-inline:6px;font-size:12px;line-height:1.4;border-top:1px solid var(--border-control)}
+.ovg-online .ovg-map .ovg-map-status :is(select,input){border-radius:2px;border:1px solid var(--border-control);background:var(--surface-card)}
+.ovg-online .ovg-map .ovg-map-status .ovg-map-position{font-variant-numeric:tabular-nums}
+.ovg-online .ovg-map .ovg-map-status .ovg-engine{font-size:11px}
+.ovg-online .ovg-map .ovg-map-credit {font-size:11px;bottom:27px}
+.ovg-online .ovg-map .ovg-map-canvas .ovg-map-guide {stroke:#fcc23e;stroke-width:2}
+.ovg-online .ovg-project-map>.ovg-tile-error {position:absolute;top:8px;left:8px;z-index:4;max-width:calc(100% - 90px);background:var(--surface-card);box-shadow:0 1px 5px #19375430}
+.ovg-online .ovg-project-map{position:relative;overflow:hidden}
+.ovg-online .ovg-project-map>.ovg-picked{min-height:27px;padding-block:1px;background:var(--surface-card)}
+.ovg-online .ovg-layer-dock{padding:0 3px 4px}
+.ovg-online .ovg-layer-dock .ovg-pane-name {display:none}
+.ovg-online .ovg-layer-tools{padding:2px 2px 3px;gap:1px;background:var(--surface-card);position:sticky;top:0;z-index:2}
+.ovg-online .ovg-layer-tools button{height:24px;width:24px;min-height:0;padding:1px;border-radius:2px}
+.ovg-online .ovg-layer-tools button[aria-pressed=true]{background:var(--surface-selected);color:var(--wb-active)}
+.ovg-online .ovg-layer-tools small{font-size:11px;padding:2px 4px}
+.ovg-online .ovg-layer-dock .gis-layer{margin:0;gap:5px;height:24px;min-height:0;padding:0;border-radius:0}
+.ovg-online .ovg-layer-dock .gis-layer button{height:23px;min-height:0;padding:1px 3px;border:0}
+.ovg-online .ovg-layer-dock .gis-layer strong{font-weight:400}
+.ovg-online .ovg-layer-dock .gis-layer[data-active=true]{
+  background:color-mix(in srgb,var(--wb-active) 17%,var(--surface-card));color:var(--text-primary);
+  box-shadow:inset 2px 0 var(--wb-active)
+}
+.ovg-online .ovg-layer-dock .gis-layer .ovg-count {order:1;flex:none;text-align:right;min-width:24px;align-items:center;font-size:11px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
+.ovg-online .ovg-layer-dock .gis-layer .ovg-layer-settings {order:2;flex:none;width:23px}
+.ovg-online .ovg-layer-dock .ovg-group {padding-block:0}
+.ovg-online .ovg-layer-dock .ovg-group button {min-height:0;height:24px}
+.ovg-online .ovg-layer-dock .ovg-group button svg:nth-child(2){color:#c28b19}
+.ovg-online .ovg-layer-dock input[type=checkbox] {width:13px;height:13px}
+.ovg-online .ovg-layer-dock .gis-search {margin:3px 2px;padding:0 4px;border-radius:2px}
+.ovg-online .ovg-layer-dock .gis-search input {height:23px;padding:2px}
+.ovg-online .ovg-objects {padding:0 5px}
+.ovg-online .ovg-objects .ovg-inspect-list {margin:0;border:0}
+.ovg-online .ovg-objects .gis-list button {min-height:0;padding:3px 6px;border-radius:1px}
+.ovg-online .ovg-table {font-size:12px;padding:0 6px 8px}
+.ovg-online .ovg-table .gis-section {margin:3px 0}
+.ovg-online .ovg-table .gis-search {margin:3px 0;padding:0 6px;max-width:430px;border-radius:2px}
+.ovg-online .ovg-table .gis-search input {padding-block:4px}
+.ovg-online .ovg-table :is(td,th){padding:2px 6px;border-right:1px solid var(--border-subtle);height:25px}
+.ovg-online .gis-inspect {font-size:12px;padding:0 8px 10px}
+.ovg-online .gis-inspect p,.ovg-online .gis-inspect .gis-section {margin:6px 0}
+.ovg-online .gis-inspect :is(button,select,input){border-radius:2px;min-height:24px;padding-block:4px}
+.ovg-online .gis-inspect h3 {margin:8px 0 3px}
+.ovg-online .gis-inspect dl {margin:6px 0}
+.ovg-online .ovg-advanced {background:var(--surface-card);padding:4px 7px}
+.ovg-online .ovg-advanced p {margin:7px 0}
+.ovg-online .ovg-advanced .ovg-constraint-tools {padding-bottom:2px;border-bottom:1px solid var(--border-subtle)}
+.ovg-online .ovg-advanced input:disabled {opacity:1;background:var(--surface-page);border-color:var(--border-subtle);font-variant-numeric:tabular-nums;color:var(--text-secondary)}
+.ovg-online .ovg-advanced label {grid-template-columns:36px auto}
+.ovg-online .ovg-advanced small{padding-left:36px;font-size:11px}

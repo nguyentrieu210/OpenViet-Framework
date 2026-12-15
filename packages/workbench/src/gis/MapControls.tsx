@@ -1,5 +1,6 @@
 import type {ReactNode} from 'react';
 import {IconDragArrow,IconFullscreen,IconScan,IconStorage} from '@arco-design/web-react/icon';
+import {ToolIcon,type Glyph} from './ToolIcon';
 import type {MapTool} from './GisMap';
 import './controls.css';
 
@@ -18,12 +19,35 @@ export function MapShape({path, filled = false}: {path: string; filled?: boolean
 }
 
 type Props = {
+  desktop?:boolean;
   tool:MapTool;setTool:(tool:MapTool)=>void;fit:()=>void;fitLayer:()=>void;
   globe?:boolean;mode?:unknown;hasLayer:boolean;visible:boolean;
   table?:boolean;tableHint?:string;toggleTable:()=>void;busy:boolean;
 };
 export function MapControls(p:Props){
   const busy=p.busy;
+  if(p.desktop){
+    const tool=(name:string,icon:Glyph,id:MapTool,off=false,hint=name)=><MapAction name={name}
+      hint={hint} pressed={!busy&&p.tool===id} disabled={busy||off}
+      run={()=>p.setTool(p.tool===id?'select':id)}><ToolIcon name={icon}/></MapAction>;
+    return <>
+      <div role="group" aria-label="Điều hướng">
+        {tool('Di chuyển bản đồ','pan','pan')}
+        {tool('Phóng theo khung','box','zoomBox',false,'Kéo khung để phóng hoặc nhấn vào vị trí muốn phóng')}
+        <MapAction name="Toàn bản đồ" run={p.fit} disabled={busy}><ToolIcon name="fit"/></MapAction>
+        <MapAction name="Vừa lớp hiện tại" run={p.fitLayer} disabled={busy||!p.visible}><ToolIcon name="layerFit"/></MapAction>
+      </div>
+      <div role="group" aria-label="Chọn và nhận diện">
+        {tool('Chọn đối tượng','select','select')}
+        {tool('Chọn hình chữ nhật','rect','rect',!p.visible,'Quét chọn · Shift thêm, Alt loại')}
+        {tool('Chọn đa giác','poly','poly',!p.visible,'Khoanh vùng · Enter để chọn')}
+        {tool('Nhận diện tất cả lớp','identify','identify',!p.hasLayer)}
+      </div>
+      <div role="group" aria-label="Đo">
+        {tool('Đo khoảng cách','distance','distance')}
+        {tool('Đo diện tích','area','area')}
+      </div></>;
+  }
   return <>
     {!p.globe && <div role="group" aria-label="Điều hướng">
       <MapAction name="Di chuyển bản đồ" disabled={busy} pressed={!p.mode && p.tool==='pan'} run={()=>p.setTool('pan')}><IconDragArrow /></MapAction>

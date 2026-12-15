@@ -3,9 +3,13 @@ import {IconDown, IconUp, IconHistory, IconRefresh, IconSave} from '@arco-design
 import {useGis} from './projectModel';
 import './mapDocument.css';
 
+export function ProjectOptions(){
+  return <div className="gis-panel"><MapDocumentPanel/></div>;
+}
+
 export function MapDocumentPanel(){
   const m=useGis(),doc=m.doc;
-  const [expanded,toggle]=useState(false);
+  const [expanded,toggle]=useState(m.desktop);
   const [past,showHistory]=useState(false);
   const locked=m.loading||m.busy||doc.working;
   const blocked=locked||!!doc.pending;
@@ -22,7 +26,7 @@ export function MapDocumentPanel(){
         disabled={locked||!doc.base} onClick={()=>{showHistory(!past);if(!past)doc.list()}}><IconHistory/></button>
       <button type="button" title="Tải lại cấu hình" aria-label="Tải lại cấu hình"
         disabled={locked} onClick={doc.reload}><IconRefresh/></button>
-      {doc.allowed && <button className="gis-primary" type="button" aria-label="Lưu bản đồ" title="Lưu cấu hình bản đồ cho dự án"
+      {doc.allowed && <button className="gis-primary" type="button" aria-label={m.desktop?'Lưu cấu hình dự án':'Lưu bản đồ'} title="Lưu cấu hình bản đồ cho dự án"
         disabled={blocked||!doc.base||doc.conflict} onClick={doc.save}><IconSave/>Lưu</button>}
     </div>
     {expanded && <div className="ovg-doc-options">

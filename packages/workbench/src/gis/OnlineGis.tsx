@@ -105,7 +105,7 @@ function Workspace({active,dark,bind,catalog,client,user,expire,select}:Props&{
   const [dock,attach]=useState<DockviewApi>();
   const focus=useCallback((_:string,d:DockviewApi)=>attach(d),[]);
   const open=useCallback((id:Panel)=>showPanel(dock,id),[dock]);
-  const m=useProjectModel(scope,expire,open,client);
+  const m=useProjectModel(scope,expire,open,client,user);
   const [run]=useState(mapTools);
   useEffect(()=>{
     if(active&&project&&dock)return bind(()=>{},async(tool,signal)=>{

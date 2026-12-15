@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {createPortal} from 'react-dom';
+import {Navigation} from './Navigation';
 import {DigitizingForm} from './DigitizingPanel';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { GisGeometry } from './api';
@@ -26,8 +27,10 @@ export type GisMapLayer = {
   style?: {opacity?:number; width?:number; radius?:number; label?:string};
   features: { id: string; properties?: Record<string, unknown>; geometry: GisGeometry | null }[];
 };
-export type MapTool = 'rect' | 'poly' | 'identify' | 'select' | 'pan' | 'distance' | 'area';
+export type MapTool = 'zoomBox' | 'rect' | 'poly' | 'identify' | 'select' | 'pan' | 'distance' | 'area';
 export interface GisMapProps {
+  navigation?:HTMLDivElement|null;
+  frame?:{geometry:GisGeometry};
   digitizingHost?:HTMLDivElement|null;
   layers: GisMapLayer[];
   selected?: GisSelection | null;
@@ -109,8 +112,11 @@ function FeatureShape({ shape, color, active, project, style }: {
   return <>
     {shape.polygons.map((rings, i) => {
       const d = rings.map(ring => pathData(ring, project) + 'Z').join('');
-      return <path key={i} d={d} fillRule="evenodd" stroke={stroke} strokeWidth={width}
-        fill={stroke} fillOpacity={active ? .29 : .16} />;
+      return <g key={i}>
+        <path d={d} stroke="white" fill="none" strokeOpacity=".78" strokeWidth={width+2}/>
+        <path d={d} fillRule="evenodd" stroke={stroke} strokeWidth={width}
+          fill={stroke} fillOpacity={active ? .29 : .16} />
+      </g>;
     })}
     {shape.lines.map((line, i) => {
       const d = pathData(line, project);
@@ -174,7 +180,7 @@ function CoordinateInput({ initial, drawing, replacing, onAccept, onClose }: {
 }
 
 export function GisMap({
-  digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
+  navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
   tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
 }: GisMapProps) {
   const canvas = useRef<SVGSVGElement>(null);
@@ -319,6 +325,19 @@ export function GisMap({
     setCursor(null);
   },[restoreCamera]);
 
+  // Only reframe a newly committed shape, never subsequent attribute edits.
+  const framed=useRef(frame);
+  useLayoutEffect(()=>{
+    if(!frame||frame===framed.current)return;
+    framed.current=frame;
+    const shape=readShape(frame.geometry);
+    if(!shape)return;
+    const next=fitShapes([shape],latest.current.size,bearing);
+    if(shape.points.length===1)next.resolution=Math.min(latest.current.view.resolution,1);
+    setManualView(next);
+    setCursor(null);
+  },[frame]);
+
   useLayoutEffect(() => {
     if (drawing) setManualView(latest.current.view);
     setVertices(latest.current.source?.vertices ?? []);
@@ -381,7 +400,7 @@ export function GisMap({
   function onDown(event: PointerEvent<SVGSVGElement>) {
     if (disabled || !event.isPrimary || event.button>2 || drag.current) return;
     const gesture = event.button===2 || (!picking&&event.ctrlKey) ? 'turn' : event.button===1 ? 'pan' :
-      picking ? (tool==='rect'?'pick':'normal') : event.shiftKey ? 'box' : 'normal';
+      picking ? (tool==='rect'?'pick':'normal') : event.shiftKey||tool==='zoomBox' ? 'box' : 'normal';
     event.preventDefault();
     setLocating(false);
     const svg = event.currentTarget;
@@ -435,7 +454,8 @@ export function GisMap({
     }
     if(current.gesture==='box' && event.type==='pointerup' && !disabled){
       const end=positionOf(event.currentTarget,event);
-      if(!pitch)setManualView(zoomWindow(current.start,end,current.view,size,current.bearing));
+      if(!current.moved&&tool==='zoomBox')setManualView(zoomAt(current.view,size,plane.ground(end),.5));
+      else if(!pitch)setManualView(zoomWindow(current.start,end,current.view,size,current.bearing));
       else if(Math.abs(end[0]-current.start[0])>=4&&Math.abs(end[1]-current.start[1])>=4){
         const points=rectangle(current.start,end).map(p=>fromScreen(plane.ground(p),view,size));
         setManualView(fitShapes([{points,lines:[],polygons:[]}],size,bearing));
@@ -497,7 +517,7 @@ export function GisMap({
     else if (event.key === 'Home') setManualView(null);
     else if (event.key === 'Escape' && !disabled) {
       if (editMode) onCancel?.();
-      else if (picking||measuring || panOnly) stopTool();
+      else if (picking||measuring || panOnly||tool==='zoomBox') stopTool();
       else onSelect(null);
     }
     else if(picking&&tool==='poly'&&event.key==='Enter')pick(region,event);
@@ -610,6 +630,11 @@ export function GisMap({
         width={Math.abs(box.end[0]-box.start[0])} height={Math.abs(box.end[1]-box.start[1])}/>}
     </svg>
     {imagery && <div className="ovg-map-credit">© Google · <a href="https://www.google.com/intl/vi/help/terms_maps/" target="_blank" rel="noopener noreferrer">Điều khoản</a></div>}
+    {navigation?createPortal(<Navigation current={{view,bearing,pitch}}
+      stable={!moving&&!disabled&&!drawing} restore={c=>{setManualView(c.view);setBearing(c.bearing);setPitch(c.pitch);setCursor(null)}}
+      zoom={factor=>setManualView(zoomAt(view,size,center,factor))}
+      locating={locating} locate={()=>setLocating(!locating)} grid={showGrid} toggle={()=>setShowGrid(!showGrid)}
+      selected={!!chosen} focus={()=>{if(chosen)setManualView(fitShapes([chosen.shape],size,bearing))}}/>,navigation):
     <div className="ovg-map-tools" role="group" aria-label="Điều khiển bản đồ">
       <button type="button" title="Phóng to" aria-label="Phóng to" onClick={() => setManualView(zoomAt(view, size, center, .5))}>+</button>
       <button type="button" title="Thu nhỏ" aria-label="Thu nhỏ" onClick={() => setManualView(zoomAt(view, size, center, 2))}>−</button>
@@ -626,7 +651,7 @@ export function GisMap({
       <button type="button" title="Nhập tọa độ" aria-label="Nhập tọa độ" aria-expanded={locating} onClick={() => setLocating(!locating)}>
         <svg viewBox="0 0 20 20" aria-hidden><path d="M16 8c0 4-6 10-6 10S4 12 4 8a6 6 0 1 1 12 0Z"/><circle cx="10" cy="8" r="2"/></svg>
       </button>
-    </div>
+    </div>}
     {locating && <CoordinateInput initial={vertices[focusIndex] ?? unproject(view.center)} drawing={!!kind && !disabled} replacing={focusIndex >= 0}
       onClose={closeLocator} onAccept={(p, draw) => {
         if (draw && focusIndex >= 0) commit(replacePoint(vertices, focusIndex, p));
@@ -681,7 +706,7 @@ export function GisMap({
       <span className="ovg-map-scale" style={{ width: area.pixels }}>{area.text}</span>
       {!imagery && backdrop && <span className="ovg-attrib">Nền tổng quan · Natural Earth</span>}
       {skipped > 0 && <span role="status">{skipped} không hiển thị</span>}
-      <MapReadout {...{view,size,pointer,bearing,rotate,snapping,setSnapping}} change={setManualView}/>
+      <MapReadout {...{view,size,pointer,bearing,pitch,rotate,snapping,setSnapping}} change={setManualView}/>
     </div>
   </div>;
 }

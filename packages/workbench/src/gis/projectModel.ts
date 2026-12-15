@@ -6,7 +6,7 @@ import type { GisSelection, GisEditMode } from './GisMap';
 import { normalizeSearchText } from '../registries';
 import { describe, gis as defaultClient, useProject } from './useProject';
 
-export type Panel = 'map' | 'layers' | 'details' | 'table' | 'browser' | 'legend' | 'digitizing';
+export type Panel = 'map' | 'layers' | 'details' | 'table' | 'browser' | 'legend' | 'digitizing' | 'objects' | 'project';
 export type Write = 'save' | 'move' | 'add' | 'remove';
 type Draft = { feature:GisFeature; action: Write; operation:string; changes:Record<string,string> };
 export function label(feature:GisFeature) {
@@ -25,10 +25,30 @@ export function fieldValue(field:GisField, text:string) {
   return text;
 }
 
-export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)=>void, gis = defaultClient) {
+export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)=>void, gis = defaultClient, desktopUser?:string) {
   const data = useProject(scope, expire, gis);
   const {layer, layers} = data;
-  const [terrain,change]=useState<Terrain>('local');
+  const desktop=!!desktopUser;
+  const preference='ovf:gis:background:'+desktopUser;
+  const [terrain,setTerrain]=useState<Terrain>(()=>{
+    if(!desktop)return 'local';
+    try{
+      const saved=localStorage.getItem(preference);
+      if(saved==='local'||saved==='off'||saved==='google-hybrid'||saved==='google-satellite')return saved;
+    }catch{/* Private storage may be unavailable. */}
+    return 'google-satellite';
+  });
+  const [unavailable,remember]=useState<Terrain>('google-satellite');
+  function change(next:Terrain){
+    setTerrain(next);
+    failed(false);
+    if(desktop)try{localStorage.setItem(preference,next)}catch{/* Keep the choice for this session. */}
+  }
+  function fallback(source:Terrain){
+    if(!source.startsWith('google-'))return;
+    remember(source);setTerrain('local');failed(true);
+  }
+  const [navigation,mountNavigation]=useState<HTMLDivElement|null>(null);
   const [tileError,failed]=useState(false);
   const [alternate,switchView]=useState(false);
   const [digitizing,mountDigitizing]=useState<HTMLDivElement|null>(null);
@@ -51,6 +71,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   const filteredMap=limitMap && !!filter.trim();
   const [layerFit,fitLayer]=useState(0);
   const [zoom, focus] = useState(0);
+  const [savedGeometry,frame]=useState<{geometry:GisGeometry}|undefined>();
   const [conflict, stale] = useState(false);
   const request = useRef<AbortController|null>(null);
   const busy = Boolean(saving || draft || drawing);
@@ -133,6 +154,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       if (action === 'remove') await gis.remove(scope,layer.meta,target.id,operation,controller.signal);
       else await gis[action](scope,layer.meta,target,operation,controller.signal);
       if (controller.signal.aborted) return;
+      if(desktop&&(action==='add'||action==='move')&&target.geometry)frame({geometry:target.geometry});
       edit(null);
       select(action==='remove' ? null : {layerId:layer.meta.id,featureId:target.id});
       report(action==='remove' ? 'Đã xóa đối tượng.' : 'Đã lưu thay đổi.');
@@ -149,7 +171,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     }
   }
 
-  return { ...data,scope,terrain,change,tileError,failed,alternate,switchView,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, inspected, inspect, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,scope,desktop,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, inspected, inspect, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
     activate(id:string) {
       if (busy) return;

@@ -14,6 +14,7 @@ export function LayerTree(){
   const [state,setState]=useState('all');
   const [menu,openMenu]=useState('');
   const m=useGis();
+  const [searching,setSearching]=useState(false);
   const [filter,search]=useState('');
   const [closed,toggle]=useState<Set<string>>(new Set());
   const query=normalizeSearchText(filter);
@@ -39,9 +40,9 @@ export function LayerTree(){
   const locked=m.loading||m.busy||m.doc.working||!!m.doc.pending;
   const hidden=(path:string)=>!filtered&&closed.has(path);
   return <>
-    {m.scope.projectId?<LayerTools locked={locked} groups={filtered?[]:[...groups.keys()]} toggle={toggle}/>:<p>Mở dự án để quản lý lớp.</p>}
-    {m.layers.length>0&&<div className="gis-search"><IconSearch/><input type="search" aria-label="Tìm lớp" placeholder="Tìm lớp hoặc nhóm…" value={filter}
-      onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')search('')}}/>
+    {m.scope.projectId?<LayerTools filter={searching} toggleFilter={()=>{setSearching(!searching);search('');setState('all')}} locked={locked} groups={filtered?[]:[...groups.keys()]} toggle={toggle}/>:<p>Mở dự án để quản lý lớp.</p>}
+    {m.layers.length>0&&(!m.desktop||searching)&&<div className="gis-search"><IconSearch/><input type="search" aria-label="Tìm lớp" placeholder="Tìm lớp hoặc nhóm…" value={filter}
+      onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Escape'){search('');setState('all');setSearching(false)}}}/>
       <select aria-label="Lọc lớp" value={state} onChange={e=>setState(e.target.value)}>
         <option value="all">Tất cả</option><option value="on">Đang hiện</option><option value="off">Đang ẩn</option>
         <option value="edit">Được sửa</option>
@@ -84,12 +85,16 @@ export function LayerTree(){
             checked={row.visible} onChange={e=>{if(e.target.checked)m.activate(row.meta.id);
               else {m.show(row,false);if(m.layer===row)m.choose(null);}}}/>
           <label className="ovg-symbol"><Swatch row={row}/><input type="color" disabled={locked||!row.meta.readable} aria-label={'Màu '+row.meta.name} value={row.color} onChange={e=>m.paint(row.meta.id,e.target.value)}/></label>
-          <button disabled={locked} onClick={()=>m.activate(row.meta.id)} title={row.meta.name}
+          {m.desktop&&<button className="ovg-count" aria-label={'Xem đối tượng lớp '+row.meta.name} title="Danh sách đối tượng"
+            disabled={locked||!row.meta.readable} onClick={()=>{m.activate(row.meta.id);m.open('objects')}}>
+            {row.meta.featureCount??row.features.length}</button>}
+          <button disabled={locked||!row.meta.readable} onDoubleClick={()=>{m.inspect(row.meta.id);m.open('details')}} onClick={()=>m.activate(row.meta.id)} title={row.meta.name}
             draggable={!locked&&!filtered} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
             aria-description="Kéo để đổi thứ tự hoặc dùng Alt và mũi tên lên, xuống."
             onDragStart={e=>{dragged.current=row.meta.id;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-ovg-layer','move');}}
             onDragEnd={()=>{dragged.current='';highlight('');}}
             onKeyDown={e=>{
+              if(e.key==='F10'&&e.shiftKey){e.preventDefault();openMenu(row.meta.id);return;}
               if(!filtered&&e.altKey&&['ArrowUp','ArrowDown'].includes(e.key)){
                 e.preventDefault();m.reorder(row.meta.id,e.key==='ArrowUp'?-1:1);
               }
@@ -107,12 +112,13 @@ export function LayerTree(){
           onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))openMenu('')}}
           onKeyDown={e=>{if(e.key==='Escape')openMenu('')}}>
           <button autoFocus role="menuitem" disabled={locked} onClick={()=>{openMenu('');m.activate(row.meta.id);m.open('table')}}>Bảng thuộc tính</button>
+          {m.desktop&&<button role="menuitem" disabled={locked} onClick={()=>{openMenu('');m.activate(row.meta.id);m.open('objects')}}>Danh sách đối tượng</button>}
           <button role="menuitem" disabled={locked||!row.visible||!row.features.length} onClick={()=>{openMenu('');m.activate(row.meta.id);m.open('map');m.fitLayer(n=>n+1)}}>Phóng tới lớp</button>
           <button role="menuitem" disabled={locked} onClick={()=>{openMenu('');m.activate(row.meta.id);m.inspect(row.meta.id);m.open('details')}}>Thuộc tính và ký hiệu</button>
         </div>}
       </div>;
     })}
-    <MapDocumentPanel/>
+    {!m.desktop&&<MapDocumentPanel/>}
   </>;
 }
 

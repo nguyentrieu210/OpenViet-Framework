@@ -2,6 +2,12 @@
 
 Ngày rà mã 15/12/2026. **Chưa đủ căn cứ để công bố hai bản tương đương.** Phần đã có nhiều nhất là bản đồ vector, cây lớp, bảng thuộc tính và số hóa cơ bản. Các việc cần ưu tiên là giữ đúng dự án và quyền khi đi từ Framework sang GIS, bảo vệ bản nháp khi ghi đồng thời và kiểm tra đường đi từ nhập dữ liệu đến xuất lại. Phân tích raster, bố cục in, chuyển hệ tọa độ, đồng bộ ngoại tuyến và cộng tác theo đối tượng còn khoảng cách lớn.
 
+## Cập nhật ngày 15/12/2026 cho GIS tích hợp
+
+- Đã kiểm tra trên môi trường riêng với PostgreSQL/PostGIS các thao tác mở, tạo dự án, quản lý cây lớp, đọc nguồn, đổi thứ tự, vẽ và lưu đối tượng, chọn vùng, tính trường, đối soát khi mất phản hồi và hoàn tác. Xem hướng dẫn tại [GIS Workbench](gis-workbench.md).
+- Khung bản đồ chính có điều khiển phóng theo khung, chuyển góc nhìn, lưới, xoay và nghiêng. Bố cục dùng nhóm tab cây lớp bên trái, số hóa riêng bên dưới, thuộc tính bên phải, bảng bên dưới bản đồ. Dữ liệu điều hướng và góc nhìn tức thời không được ghi vào dự án cho đến khi người dùng lưu cấu hình.
+- Bảng gốc bên dưới phản ánh mốc kiểm kê. Đối chiếu mã `SecondaryMapView` và `TemporalMapView` cho thấy vẫn cần khung so sánh chỉ đọc có thứ tự lớp riêng và phát dữ liệu theo khoảng thời gian. Các lệnh này chưa được thay thế bằng nút đổi giữa 2D và địa cầu.
+
 ## Mốc đối chiếu
 
 | Mốc OpenVietGis | Bằng chứng |

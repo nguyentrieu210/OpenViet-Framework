@@ -43,6 +43,8 @@ function paint(source:string,row:Item):LayerSpecification[]{
   return [
     {id:source+'-area',type:'fill',source,filter:['==','$type','Polygon'],
       paint:{'fill-color':color,'fill-opacity':opacity*.16,'fill-antialias':true}},
+    {id:source+'-outline',type:'line',source,filter:['==','$type','Polygon'],
+      layout:{'line-join':'round'},paint:{'line-color':'#ffffff','line-width':width+2,'line-opacity':opacity*.78}},
     {id:source+'-border',type:'line',source,filter:['==','$type','Polygon'],
       layout:{'line-join':'round'},paint:{'line-color':color,'line-width':width,'line-opacity':opacity}},
     ...[true,false].map(casing=>({

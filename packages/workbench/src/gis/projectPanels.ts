@@ -1,9 +1,10 @@
-import {IconLocation,IconStorage,IconBranch,IconInfoCircle,IconPalette,IconFolder} from '@arco-design/web-react/icon';
+import {IconLocation,IconStorage,IconBranch,IconInfoCircle,IconPalette,IconFolder,IconList,IconSettings} from '@arco-design/web-react/icon';
 import type {DockviewApi} from 'dockview-react';
 import type {BusinessWorkspace,WorkspacePanel} from '../WorkspaceDock';
+import {ProjectOptions} from './MapDocumentPanel';
 import {DigitizingPanel} from './DigitizingPanel';
 import {panelKey} from '../registries';
-import {MapPanel, LayersPanel, DetailsPanel, TablePanel} from './Panels';
+import {MapPanel, ObjectsPanel, LayersPanel, DetailsPanel, TablePanel} from './Panels';
 import {BrowserPanel,Legend} from './LayerDock';
 import type {Panel} from './projectModel';
 
@@ -16,9 +17,11 @@ export const tabs = [
   {id:'details',title:'Thuộc tính',component:DetailsPanel,icon:IconInfoCircle,placement:{relativeTo:'map',direction:'right',size:288}},
   {id:'legend',title:'Chú giải',component:Legend,icon:IconPalette,initiallyClosed:true,placement:{relativeTo:'layers',direction:'below',size:180}},
   {id:'table',title:'Bảng dữ liệu',component:TablePanel,icon:IconStorage,initiallyClosed:true,placement:{relativeTo:'map',direction:'below',size:246}},
+  {id:'objects',title:'Đối tượng',component:ObjectsPanel,icon:IconList,initiallyClosed:true,placement:{relativeTo:'layers',direction:'within'}},
+  {id:'project',title:'Cấu hình dự án',component:ProjectOptions,icon:IconSettings,initiallyClosed:true,placement:{relativeTo:'map',direction:'right',size:310}},
 ] as const satisfies readonly WorkspacePanel[];
 export const definition:BusinessWorkspace={id:'openviet_gis',title:'OpenViet GIS',panels:tabs,desktopSplit:true};
-export const gisSurface=(org:string,project:string)=>'gis:qgis-2:'+org+':'+project;
+export const gisSurface=(org:string,project:string)=>'gis:desktop-3:'+org+':'+project;
 
 export function showPanel(dock:DockviewApi|null|undefined,id:Panel,compact=false){
   if(!dock)return;
@@ -28,7 +31,10 @@ export function showPanel(dock:DockviewApi|null|undefined,id:Panel,compact=false
   if(panel){panel.api.setActive();return;}
   const item:WorkspacePanel=tabs.find(t=>t.id===id)!;
   let placement=item.placement;
-  if(id==='layers'&&find('browser'))placement={relativeTo:'browser',direction:'within'};
+  if(id==='objects'&&!find('layers'))placement=find('browser')?{relativeTo:'browser',direction:'within'}:{relativeTo:'map',direction:'left',size:300};
+  else if(id==='project'&&find('details'))placement={relativeTo:'details',direction:'within'};
+  else if(id==='details'&&find('project'))placement={relativeTo:'project',direction:'within'};
+  else if(id==='layers'&&find('browser'))placement={relativeTo:'browser',direction:'within'};
   else if(id==='digitizing'&&!find('layers')&&find('browser'))placement={relativeTo:'browser',direction:'below',size:176};
   else if((id==='layers'||id==='browser'&&!find('layers'))&&find('digitizing'))placement={relativeTo:'digitizing',direction:'above'};
   else if(id==='layers'&&find('legend'))placement={relativeTo:'legend',direction:'above',size:330};

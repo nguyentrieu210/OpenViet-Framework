@@ -1,7 +1,11 @@
 import {useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
-import {IconFile,IconFolder,IconSave,IconRefresh,IconPlus,IconEdit,IconLocation,IconStorage,
-  IconInfoCircle,IconClose,IconBranch,IconPublic,IconApps} from '@arco-design/web-react/icon';
+import {IconPublic} from '@arco-design/web-react/icon';
+import {ToolIcon,type Glyph} from './ToolIcon';
+import {EditHistory} from './EditHistory';
+import {SpatialTools} from '../SpatialTools';
+import type {Panel} from './projectModel';
+import {BasemapPicker} from './cartography';
 import type {BusinessWorkspace} from '../WorkspaceDock';
 import {DesktopContext} from './desktopContext';
 import {useGis} from './projectModel';
@@ -14,7 +18,7 @@ import {editableDraft} from './mapGeometry';
 import {MapControls} from './MapControls';
 import './desktop.css';
 
-export const onlineLayout:BusinessWorkspace={...definition,panels:tabs.map(t=>t.id==='details'?{...t,initiallyClosed:true}:t)};
+export const onlineLayout:BusinessWorkspace={...definition,panels:tabs.map(t=>t.id==='details'?{...t,initiallyClosed:true}:t.id==='map'?{...t,hideSingleTab:true}:t)};
 export const homeLayout:BusinessWorkspace={...definition,panels:tabs.slice(0,4).map(t=>
   t.id==='map'?{...t,title:'Dự án',component:Welcome,hideSingleTab:true}:t.id==='browser'?{...t,initiallyActive:true}:t)};
 
@@ -51,7 +55,7 @@ function Welcome(){
   </main>;
 }
 
-type Action={title:string;icon:typeof IconFile;run:()=>void;off?:boolean};
+type Action={title:string;glyph:Glyph;run:()=>void;off?:boolean;key?:string};
 function Menus({items}:{items:Record<string,Action[]>}){
   const ref=useRef<HTMLElement>(null);
   const [menu,open]=useState('');
@@ -62,18 +66,27 @@ function Menus({items}:{items:Record<string,Action[]>}){
     document.addEventListener('focusin',close);
     return ()=>{document.removeEventListener('pointerdown',close);document.removeEventListener('focusin',close)};
   },[menu]);
-  return <nav ref={ref} aria-label="Trình đơn GIS" onKeyDown={e=>{if(e.key==='Escape')open('')}}>
+  return <nav ref={ref} aria-label="Trình đơn GIS" onKeyDown={e=>{
+    if(e.key==='Escape'){ref.current?.querySelector<HTMLButtonElement>('[aria-expanded=true]')?.focus();open('')}
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+      const buttons=Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('[role=menuitem]:enabled')??[]);
+      if(buttons.length){e.preventDefault();const i=buttons.indexOf(document.activeElement as HTMLButtonElement);
+        buttons[(i+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length].focus()}
+    }
+  }}>
     {Object.entries(items).map(([name,list])=><div key={name} onMouseEnter={()=>{if(menu)open(name)}}>
       <button aria-expanded={name===menu} onClick={()=>open(menu===name?'':name)}>{name}</button>
-      {name===menu&&<div className="ovg-menu">{list.map(({title,icon:Icon,run,off})=>
-        <button key={title} disabled={off} onClick={()=>{open('');run()}}><Icon/>{title}</button>)}</div>}
+      {name===menu&&<div role="menu" className="ovg-menu">{list.map(({title,glyph,run,off,key})=>
+        <button role="menuitem" key={title} disabled={off} onClick={()=>{open('');run()}}>
+          <ToolIcon name={glyph}/>{title}{key&&<small>{key}</small>}
+        </button>)}</div>}
     </div>)}
   </nav>;
 }
 
 function Strip({actions}:{actions:Action[]}){
-  return <div className="ovg-strip">{actions.map(({title,icon:Icon,run,off})=>
-    <button key={title} disabled={off} aria-label={title} title={title} onClick={run}><Icon/></button>)}</div>;
+  return <div className="ovg-strip">{actions.map(({title,glyph,run,off,key})=>
+    <button key={title} disabled={off} aria-label={title} title={title+(key?' · '+key:'')} onClick={run}><ToolIcon name={glyph}/></button>)}</div>;
 }
 
 type Props={projects:GisProject[];select:(id:string)=>void;sourceHref:string;reset?:()=>void;children:ReactNode};
@@ -86,51 +99,86 @@ export function Desktop({projects,select,sourceHref,reset,children}:Props){
   const blocked=locked||idle||m.loading;
   const go=(id:string)=>{if(!locked&&(!m.doc.dirty||confirm('Bỏ thay đổi hiển thị chưa lưu?')))select(id)};
   const create=()=>show('project');
+  const panel=(id:Panel,glyph:Glyph,title?:string,key?:string):Action=>({
+    title:title??tabs.find(t=>t.id===id)!.title,glyph,run:()=>m.open(id),key,
+    off:!!m.failure||(!projectId&&!homeLayout.panels?.some(t=>t.id===id))
+  });
+  const objects=panel('objects','list','Danh sách đối tượng');
+  const table=panel('table','table','Bảng thuộc tính','F6');
+  const browser=panel('browser','database');
+  const options=panel('project','options');
   const file:Action[]=[
-    {title:'Dự án mới',icon:IconFile,run:create,off:locked||m.doc.dirty},
-    {title:'Mở dự án',icon:IconFolder,run:()=>!projectId?m.open('map'):go('home'),off:locked},
-    {title:'Lưu dự án',icon:IconSave,run:m.doc.save,off:blocked||!m.doc.allowed||!m.doc.base||m.doc.conflict||!m.doc.dirty},
-    {title:'Làm mới dữ liệu',icon:IconRefresh,run:()=>idle?go('home'):m.refresh(),off:locked||m.loading||m.doc.dirty},
+    {title:'Dự án mới',glyph:'new',run:create,off:locked||m.doc.dirty},
+    {title:'Mở dự án',glyph:'open',run:()=>!projectId?m.open('map'):go('home'),off:locked},
+    {title:'Lưu bản đồ',glyph:'save',key:'Ctrl+S',run:m.doc.save,off:blocked||!m.doc.allowed||!m.doc.base||m.doc.conflict||!m.doc.dirty},
+    options,
+    {title:'Làm mới dữ liệu',glyph:'refresh',run:()=>idle?go('home'):m.refresh(),off:locked||m.loading||m.doc.dirty},
   ];
-  const panels:Action[]=tabs.map(({title,id,icon})=>({
-    title:!projectId&&id==='map'?'Trang dự án':title,icon,run:()=>m.open(id),
-    off:!!m.failure||(!projectId&&!homeLayout.panels?.some(panel=>panel.id===id)),
-  }));
   const row=m.layer;
   const layers:Action[]=[
-    {title:'Lớp mới',icon:IconPlus,run:()=>show('layer'),off:blocked||m.doc.dirty||!m.doc.allowed},
-    {title:'Thông tin lớp hiện tại',icon:IconBranch,off:!row||blocked,run:()=>{if(row){m.inspect(row.meta.id);m.open('details')}}},
+    {title:'Lớp mới',glyph:'layer',run:()=>show('layer'),off:blocked||m.doc.dirty||!m.doc.allowed},
+    {title:'Thông tin lớp hiện tại',glyph:'style',off:!row?.meta.readable||blocked,run:()=>{if(row){m.inspect(row.meta.id);m.open('details')}}},
   ];
   const edit:Action[]=[
-    {title:'Vẽ đối tượng',icon:IconLocation,off:blocked||!row?.visible||!row.meta.canCreate||row.pending||!!row.error||
+    {title:'Vẽ đối tượng',glyph:'draw',off:blocked||!row?.visible||!row.meta.canCreate||row.pending||!!row.error||
       !['Point','LineString','Polygon'].includes(row.meta.geometryType),
       run:()=>{if(row){m.draw(row.meta.geometryType as GisEditMode);m.open('map')}}},
-    {title:'Sửa đỉnh đối tượng',icon:IconEdit,off:blocked||!row?.visible||!row.meta.canGeometry||!m.feature||!editableDraft(m.feature.geometry),
+    {title:'Sửa đỉnh đối tượng',glyph:'edit',off:blocked||!row?.visible||!row.meta.canGeometry||!m.feature||!editableDraft(m.feature.geometry),
       run:()=>{m.draw('edit');m.open('map')}},
-    {title:'Bỏ chọn đối tượng',icon:IconClose,off:blocked||!m.selection.length,run:()=>m.pick([],'replace')},
+    {title:'Xóa đối tượng đang chọn',glyph:'delete',off:blocked||!row?.visible||!row.meta.canDelete||!m.feature||m.selection.length>1,
+      run:()=>{if(m.feature)m.prepare('remove',m.feature)}},
+    {title:'Bỏ chọn đối tượng',glyph:'clear',off:blocked||(!m.selection.length&&!m.feature),run:()=>m.pick([],'replace')},
   ];
-  const tools:Action={title:'Công cụ PostGIS',icon:IconStorage,off:blocked,run:()=>show('tools')};
-  const settings:Action={title:'Khôi phục bố cục QGIS',icon:IconApps,off:!reset||locked||m.doc.dirty,run:()=>reset?.()};
-  const help:Action={title:'Hướng dẫn GIS',icon:IconInfoCircle,run:()=>show('help')};
+  const tools:Action={title:'Công cụ PostGIS',glyph:'processing',off:blocked,run:()=>show('tools')};
+  const settings:Action={title:'Khôi phục bố cục QGIS',glyph:'panel',off:!reset||locked||m.doc.dirty,run:()=>reset?.()};
+  const help:Action={title:'Hướng dẫn GIS',glyph:'info',run:()=>show('help')};
   const close=()=>show(undefined);
+  const panels=[panel('map','fit',projectId?'Bản đồ':'Trang dự án'),panel('layers','layer'),browser,
+    panel('digitizing','locate'),panel('details','list'),panel('legend','style'),objects,table];
+  const cartography=useContext(SpatialTools)?.cartography;
+  const globe=m.alternate&&!m.busy;
+  const frame=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    const handler=(e:KeyboardEvent)=>{
+      if(!projectId||!frame.current?.getClientRects().length||frame.current.closest('[inert]')||e.defaultPrevented||
+        e.isComposing||document.querySelector('dialog[open]')||e.target instanceof HTMLElement&&e.target.closest('input,select,textarea,[contenteditable]'))return;
+      if(e.key==='F6'){e.preventDefault();table.run()}
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();if(!file[2].off)file[2].run()}
+    };
+    window.addEventListener('keydown',handler);
+    return ()=>window.removeEventListener('keydown',handler);
+  });
+  const trouble=m.doc.problem||m.doc.pending||m.doc.conflict;
   return <DesktopContext.Provider value={{projects,select:go,create,locked}}>
-    <header className="ovg-desktop">
-      <Menus items={{'Dự án':file,'Biên tập':edit,'Xem':panels,'Lớp':[...layers,panels[5]],'Thiết lập':[settings],
-        'Cơ sở dữ liệu':[panels[2],panels[6]],'Xử lý':[tools],'Trợ giúp':[help]}}/>
-      <div className="ovg-tools-row" role="toolbar" aria-label="Dự án GIS">
-        <Strip actions={file}/>
-        <div ref={m.mountTools}/>
-        {!projectId&&<fieldset disabled className="ov-local-gis-tools">
-          <MapControls tool="select" setTool={()=>{}} busy hasLayer={false} visible={false}
-            fit={()=>{}} fitLayer={()=>{}} toggleTable={()=>{}}/></fieldset>}
+    <header ref={frame} className="ovg-desktop">
+      <div className="ovg-command-line">
+        <Menus items={{'Dự án':file,'Biên tập':edit,'Xem':panels,'Lớp':[...layers,objects,table,panels[5]],'Thiết lập':[options,settings],
+          'Cơ sở dữ liệu':[browser,table,tools],'Xử lý':[tools],'Trợ giúp':[help]}}/>
         {!!projectId&&<select aria-label="Dự án" disabled={locked} value={projectId} onChange={e=>go(e.target.value)}>
-          {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+          {projects.map(p=><option key={p.id} value={p.id}>{p.name}{m.doc.dirty&&p.id===projectId?' *':''}</option>)}
         </select>}
       </div>
+      <div className="ovg-tools-row" role="toolbar" aria-label="Dự án GIS">
+        <Strip actions={file}/>
+        <div ref={m.mountNavigation}/>
+        <div ref={m.mountTools}/>
+        {!projectId&&<fieldset disabled className="ov-local-gis-tools">
+          <MapControls desktop tool="select" setTool={()=>{}} busy hasLayer={false} visible={false}
+            fit={()=>{}} fitLayer={()=>{}} toggleTable={()=>{}}/></fieldset>}
+        {projectId&&cartography&&<div className="ovg-mode" role="group" aria-label="Chế độ bản đồ">
+          <button aria-pressed={!globe} onClick={()=>{m.switchView(false);m.open('map')}}>2D</button>
+          <button aria-pressed={globe} disabled={m.busy} onClick={()=>{m.switchView(true);m.open('map')}}><IconPublic/>Địa cầu</button>
+        </div>}
+      </div>
       <div className="ovg-tools-row" role="toolbar" aria-label="Lớp và số hóa">
-        <Strip actions={layers}/><Strip actions={edit}/><Strip actions={panels}/><Strip actions={[tools,settings,help]}/>
+        <Strip actions={[...layers,browser]}/><Strip actions={edit}/>
+        <Strip actions={[table,objects]}/>
+        <Strip actions={[tools,settings]}/>
+        {!!projectId&&<EditHistory/>}
         {m.busy&&<button disabled={m.saving} onClick={m.cancel}>Hủy thao tác</button>}
-        <span className="gis-status" aria-live="polite">{m.saving?'Đang lưu…':m.loading?'Đang tải…':m.notice || (m.busy?'Đang chỉnh sửa':'')}</span>
+        {trouble?<button className="ovg-review" onClick={options.run}>Kiểm tra bản lưu</button>:
+          <span className="gis-status" aria-live="polite">{m.saving?'Đang lưu…':m.loading?'Đang tải…':m.notice || m.doc.notice || (m.busy?'Đang chỉnh sửa':'')}</span>}
+        {projectId&&cartography&&!globe&&<BasemapPicker value={m.terrain} change={m.change}/>}
         <a href={sourceHref} title="Mã nguồn dịch vụ GIS · AGPL" download>PostGIS</a>
       </div>
     </header>
