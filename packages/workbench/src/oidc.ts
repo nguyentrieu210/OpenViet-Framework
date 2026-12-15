@@ -18,6 +18,7 @@ export interface OidcSession {
   token: string;
   returnTo: string;
   expiresAt?: number;
+  binding?: string;
   /** Used exclusively as a provider logout hint, never as an API bearer token. */
   idToken?: string;
   issuer: string;
@@ -101,13 +102,33 @@ export function completeInlineLogin(config: AuthConfig, query: string) {
   return exchangeCallback(config, new URLSearchParams(query), '/auth/callback');
 }
 
-async function exchangeCallback(config: AuthConfig, params: URLSearchParams, expectedPath = window.location.pathname): Promise<OidcSession> {
+/** A background exchange must never take the interactive login's PKCE state. */
+export async function renewInline(config: AuthConfig,binding:string,signal:AbortSignal) {
+  if(!config.issuer || !config.client_id || !config.oidc_pkce_enabled) return;
+  const verifier=randomUrlSafe(48),state=randomUrlSafe(24);
+  const challenge=base64UrlEncode(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));
+  const transaction:StoredPkceState={verifier,state,issuer:config.issuer,clientId:config.client_id,
+    redirectUri:location.origin+'/auth/callback',returnTo:'/',createdAt:Date.now()};
+  const response=await fetch('/__ovf/id/renew',{method:'POST',credentials:'same-origin',cache:'no-store',signal,
+    redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({binding,state,challenge})});
+  if([400,401,403,404].includes(response.status))return;
+  if(!response.ok)throw Error('Không thể kết nối OpenViệt ID');
+  const {query}=await response.json();
+  if(typeof query!=='string')return;
+  return exchangeCallback(config,new URLSearchParams(query),'/auth/callback',transaction,signal);
+}
+
+async function exchangeCallback(config: AuthConfig, params: URLSearchParams, expectedPath = window.location.pathname,
+  transaction?:StoredPkceState, signal?:AbortSignal): Promise<OidcSession> {
   let stored: StoredPkceState;
   try {
-    const raw = window.sessionStorage.getItem(PKCE_STATE_KEY);
-    clearOidcTransaction();
-    if (!raw) throw new Error();
-    stored = JSON.parse(raw) as StoredPkceState;
+    if(transaction)stored=transaction;
+    else {
+      const raw = window.sessionStorage.getItem(PKCE_STATE_KEY);
+      clearOidcTransaction();
+      if (!raw) throw new Error();
+      stored = JSON.parse(raw) as StoredPkceState;
+    }
     const redirect = new URL(stored.redirectUri);
     if (
       typeof stored.state !== 'string' || typeof stored.verifier !== 'string' ||
@@ -139,8 +160,8 @@ async function exchangeCallback(config: AuthConfig, params: URLSearchParams, exp
   try {
     const response = await fetch(tokenUrl, {
       method: 'POST',
-      signal: controller.signal,
-      credentials: 'omit',
+      signal: signal ? AbortSignal.any([controller.signal,signal]) : controller.signal,
+      redirect:'error', credentials: 'omit',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         grant_type: 'authorization_code', client_id: config.client_id, code,

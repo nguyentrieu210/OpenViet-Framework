@@ -155,6 +155,8 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
   const views = <>
     {local.map(tool=>(current===tool.id || visited.includes(tool.id)) &&
       <SpatialView key={tool.id} tool={tool}
+        onFlycam={tool.id==='openviet_gis' && local.some(t=>t.id==='openviet_flycam')
+          ? ()=>navigate('/app?app=openviet_flycam') : undefined}
         incoming={tool.id==='openviet_gis'?incoming:undefined} consumed={()=>setIncoming(undefined)}
         onMap={tool.id==='openviet_flycam' && canMap ? file=>{
           setIncoming(file);

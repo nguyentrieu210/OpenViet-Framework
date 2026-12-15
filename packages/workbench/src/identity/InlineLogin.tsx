@@ -55,6 +55,7 @@ export function InlineLogin({returnTo}: {returnTo:string}) {
       signal.throwIfAborted();
       if (!result.query) throw new Error('Chưa kết nối được với OpenViệt ID. Vui lòng thử lại.');
       const session = await completeInlineLogin(config, result.query);
+      if(typeof result.binding==='string' && /^[\w-]{43}$/.test(result.binding)) session.binding=result.binding;
       if (!signal.aborted) await acceptLogin(session, signal);
     } catch (reason) {
       clearOidcTransaction();

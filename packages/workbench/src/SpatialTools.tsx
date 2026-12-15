@@ -1,7 +1,7 @@
 import { Component, createContext, Suspense, useContext, useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { navigate } from './identity/navigation';
 
-type LocalProps = {active:boolean; onCloud:()=>void; onMap?:(file:File)=>void; incoming?:File; consumed?:()=>void};
+type LocalProps = {active:boolean; onCloud:()=>void; onFlycam?:()=>void; onMap?:(file:File)=>void; incoming?:File; consumed?:()=>void};
 export const SpatialTools = createContext<{gis:ComponentType<LocalProps>; flycam:ComponentType<LocalProps>} | null>(null);
 export const spatialTools = [
   {id:'openviet_gis', title:'OpenViet GIS', badge:'GIS', detail:'Mở tệp GeoJSON, xem lớp bản đồ và tra cứu thuộc tính trên máy.'},

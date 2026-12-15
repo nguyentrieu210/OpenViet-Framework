@@ -6,6 +6,7 @@
   "description": "Không gian làm việc OpenViệt cho ứng dụng, tệp và trò chuyện nhóm.",
   "start_url": "/",
   "scope": "/",
+  "display_override": ["window-controls-overlay"],
   "display": "standalone",
   "theme_color": "#102b3b",
   "background_color": "#f5f7fb",

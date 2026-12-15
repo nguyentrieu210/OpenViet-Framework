@@ -183,3 +183,7 @@
 @media (max-height: 460px) {
   .ovg-map-tools { top: 6px; max-height: calc(100% - 36px); }
 }
+.ovg-map[data-tool="pan"][data-drawing="false"] .ovg-map-feature { pointer-events: none; }
+.ovg-map-guide { pointer-events: none; stroke: var(--text-primary); stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
+.ovg-map-measure { font-variant-numeric: tabular-nums; }
+.ovg-map-measure strong { color: var(--wb-active); }

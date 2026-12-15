@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 
 // Same-origin adapter for a trusted first-party Framework host. Neither the
 // upstream address nor the OAuth client/redirect is supplied by the browser.
-export function openVietLogin({ origin, issuer, connectHost, clientId, scopes, accounts }) {
+export function openVietLogin({ origin, issuer, connectHost, clientId, scopes, accounts, renew = false }) {
   const handleAccount = accountActions(accounts);
   const id = new URL(issuer);
   if (id.protocol !== 'https:' || new URL(origin).protocol !== 'https:') throw Error('HTTPS required');
@@ -12,6 +12,15 @@ export function openVietLogin({ origin, issuer, connectHost, clientId, scopes, a
   const redirect = origin + '/auth/callback';
   const pending = new Map();
   const prefix = '/__ovf/id/';
+  // The provider cookie and CSRF value never leave this process. A browser needs
+  // both a secure cookie and the tab's binding to initiate another PKCE exchange.
+  const live = new Map();
+  const cookie = 'ovf_renew';
+  const attrs = '; Path=/__ovf/id/; Secure; HttpOnly; SameSite=Strict';
+  const lifetime = 10 * 3600 * 1000;
+  if (renew) setInterval(() => {
+    for (const [key, entry] of live) if (entry.until <= Date.now()) live.delete(key);
+  }, 60000).unref();
   function upstream(agent, path, data, session, form = false, method = 'POST') {
     const body = method === 'GET' ? '' : form ? new URLSearchParams(data).toString() : JSON.stringify(data);
     return new Promise((resolve, reject) => {
@@ -59,10 +68,25 @@ export function openVietLogin({ origin, issuer, connectHost, clientId, scopes, a
       let input;
       try { input = JSON.parse(body); } catch { return fail(400); }
       if (!input || typeof input !== 'object') return fail(400);
-      const finish = location => {
+      const key = req.headers.cookie?.split(';').map(v=>v.trim()).find(v=>v.startsWith(cookie+'='))?.slice(cookie.length+1);
+      const current = renew && key && live.get(key);
+      const bound = current && current.binding === input.binding;
+      const discard = () => {
+        live.delete(key);
+        res.setHeader('Set-Cookie',cookie+'='+attrs+'; Max-Age=0');
+      };
+      const finish = (location, session) => {
         if (!location) return fail();
         const url = new URL(location);
         if (url.origin + url.pathname !== redirect || url.hash || url.username || url.password) return fail();
+        if (renew && session && live.size < 4096) {
+          if(current) live.delete(key);
+          const handle=randomBytes(32).toString('base64url');
+          const binding=randomBytes(32).toString('base64url');
+          live.set(handle,{session,binding,until:Date.now()+lifetime});
+          res.setHeader('Set-Cookie',cookie+'='+handle+attrs);
+          return reply(200, {query:url.search,binding});
+        }
         return reply(200, {query:url.search});
       };
       if (action === 'challenge') {
@@ -70,7 +94,25 @@ export function openVietLogin({ origin, issuer, connectHost, clientId, scopes, a
         if (challenge.status !== 200 || !challenge.text || challenge.text.length > 512) return fail();
         return reply(200, {challenge:challenge.text});
       }
+      if (action === 'renew') {
+        if (!bound) return fail(401,'expired');
+        if (current.until <= Date.now()) { discard(); return fail(401,'expired'); }
+        const {state,challenge}=input;
+        if(typeof state!=='string'||typeof challenge!=='string'||
+           !/^[\w-]{32}$/.test(state)||!/^[\w-]{43}$/.test(challenge)) return fail(400,'invalid');
+        const result = await post('/oidc/authorize/refresh',{
+          client_id:clientId,redirect_uri:redirect,scopes,state,
+          code_challenge:challenge,code_challenge_method:'S256',
+        },current.session);
+        if(live.get(key)!==current)return fail(401,'expired');
+        if(result.status===202)return finish(result.headers.location);
+        if(result.status>=500 || result.status===429) return fail(503,'retry');
+        // A new challenge, changed consent or a rejected session requires interactive sign-in.
+        discard();
+        return fail(401,'expired');
+      }
       if (action === 'logout') {
+        if(bound)discard();
         if (typeof input.hint !== 'string' || !input.hint) return fail(400);
         const result = await post('/oidc/logout', {id_token_hint:input.hint}, null, true);
         return result.status === 200 ? reply(200, {}) : fail();
@@ -80,7 +122,7 @@ export function openVietLogin({ origin, issuer, connectHost, clientId, scopes, a
         if (!entry || typeof input.otp !== 'string' || !/^\d{4,10}$/.test(input.otp)) return fail(401,'otp');
         pending.delete(input.ticket);
         const result = await post('/users/otp_finish', {code:entry.code, otp_code:input.otp}, entry.session);
-        return result.status === 202 ? finish(result.json?.loc) : fail(401,'otp');
+        return result.status === 202 ? finish(result.json?.loc,entry.session) : fail(401,'otp');
       }
       if (action !== 'login') return await handleAccount(action, input, post, reply, fail);
       const {email,password,pow,state,challenge} = input;
@@ -88,15 +130,15 @@ export function openVietLogin({ origin, issuer, connectHost, clientId, scopes, a
           email.length > 254 || password.length > 1024 || pow.length > 128 ||
           !/^[\w-]{32}$/.test(state) || !/^[\w-]{43}$/.test(challenge)) return fail(400,'invalid');
       const init = await post('/oidc/session', {});
-      const cookie = init.headers['set-cookie']?.map(c => c.split(';')[0]).join('; ');
+      const providerCookie = init.headers['set-cookie']?.map(c => c.split(';')[0]).join('; ');
       const csrf = init.json?.csrf_token;
-      if (init.status !== 201 || !cookie || !csrf) return fail();
-      const session = {cookie,csrf};
+      if (init.status !== 201 || !providerCookie || !csrf) return fail();
+      const session = {cookie:providerCookie,csrf};
       const result = await post('/oidc/authorize', {
         email,password,pow,client_id:clientId,redirect_uri:redirect,scopes,state,
         code_challenge:challenge,code_challenge_method:'S256',
       }, session);
-      if (result.status === 202) return finish(result.headers.location);
+      if (result.status === 202) return finish(result.headers.location,session);
       if (result.status === 200 && Array.isArray(result.json)) {
         const method = result.json.find(m => m.active_otps?.length);
         if (!method) return fail(403,'mfa');

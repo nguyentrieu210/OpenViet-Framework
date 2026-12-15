@@ -5,6 +5,7 @@ import 'dockview/dist/styles/dockview.css';
 import '@openviet-framework/workbench/style.css';
 import { markUrl } from '@openviet-framework/workbench';
 import { App } from './App';
+import './titlebar.css';
 
 const icon = document.createElement('link');
 icon.rel = 'icon';

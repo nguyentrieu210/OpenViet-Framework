@@ -14,7 +14,7 @@ const errors: Record<string, string> = {
 
 export async function send(action: string, payload: object, signal: AbortSignal) {
   const response = await fetch('/__ovf/id/' + action, {
-    method:'POST', redirect:'error', cache:'no-store', credentials:'omit', signal,
+    method:'POST', redirect:'error', cache:'no-store', credentials:action==='login'||action==='otp'?'same-origin':'omit', signal,
     headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload),
   });
   const data = await response.json();

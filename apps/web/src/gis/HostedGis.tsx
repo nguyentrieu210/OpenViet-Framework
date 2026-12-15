@@ -1,12 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button } from '@arco-design/web-react';
-import { IconClose, IconCloud, IconDownload, IconLocation, IconPlus, IconSearch } from '@arco-design/web-react/icon';
+import { GisToolbar } from './GisToolbar';
+import { AttributeTable } from './AttributeTable';
+import { applyGeometry, collection, revise, type DrawMode, type EditHistory, type MapTool } from './localEdits';
+import { IconClose, IconLocation, IconSearch } from '@arco-design/web-react/icon';
 import { downloadBlob, normalizeSearchText } from '@openviet-framework/workbench';
-import { GisMap, gisPalette, readGeoJson, type GisSelection, type LocalFeature } from '@openviet-framework/workbench/gis/map';
+import { GisMap, editableDraft, gisPalette, readGeoJson, type GisSelection, type LocalFeature } from '@openviet-framework/workbench/gis/map';
 import './hostedGis.css';
 
-type LocalLayer = ReturnType<typeof readGeoJson> & {
-  id: string; name: string; visible: boolean; color: string; file: File;
+import {overview} from './Overview';
+import {LayerDock} from './LayerDock';
+
+export type LocalLayer = ReturnType<typeof readGeoJson> & {
+  id: string; name: string; group?:string; visible: boolean; color: string; file: File;
+  history?: EditHistory; changed?: boolean;
 };
 const mib = 1024 * 1024;
 const pageSize = 60;
@@ -40,7 +46,7 @@ function Attributes({feature, close}: {feature: LocalFeature; close: () => void}
   </div>;
 }
 
-export default function HostedGis({active, onCloud, incoming, consumed}: {active: boolean; onCloud: () => void; incoming?:File; consumed?:()=>void}) {
+export default function HostedGis({active, onCloud, onFlycam, incoming, consumed}: {onFlycam?:()=>void; active: boolean; onCloud: () => void; incoming?:File; consumed?:()=>void}) {
   const picker = useRef<HTMLInputElement>(null);
   const sequence = useRef(0);
   const reading = useRef(false);
@@ -53,6 +59,11 @@ export default function HostedGis({active, onCloud, incoming, consumed}: {active
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(pageSize);
   const [zoom, setZoom] = useState(0);
+  const [fit, setFit] = useState(0);
+  const [fitLayer, setFitLayer] = useState(0);
+  const [table, setTable] = useState(false);
+  const [mode, setMode] = useState<DrawMode | null>(null);
+  const [tool, setTool] = useState<MapTool>('select');
   const layer = layers.find(l => l.id === focus) ?? layers[0];
   const chosen = selected?.layerId === layer?.id && layer
     ? layer.features.find(f => f.id === selected?.featureId) : undefined;
@@ -64,6 +75,7 @@ export default function HostedGis({active, onCloud, incoming, consumed}: {active
   }, [layer, query]);
 
   function choose(next: GisSelection | null, locate = false) {
+    if (mode) return;
     if (next && next.layerId !== layer?.id) {
       setFocus(next.layerId);
       setQuery('');
@@ -81,7 +93,7 @@ export default function HostedGis({active, onCloud, incoming, consumed}: {active
   }
 
   async function open(files: File[]) {
-    if (!active || reading.current || !files.length) return;
+    if (!active || mode || reading.current || !files.length) return;
     setNotice('');
     if (files.length + layers.length > 20) {
       setNotice('Có thể mở cùng lúc tối đa 20 lớp.');
@@ -126,54 +138,127 @@ export default function HostedGis({active, onCloud, incoming, consumed}: {active
   const received=useRef<File|undefined>(undefined);
   useEffect(()=>{
     if(!incoming){received.current=undefined;return;}
-    if(!active || pending || reading.current || received.current===incoming)return;
+    if(!active || mode || pending || reading.current || received.current===incoming)return;
     received.current=incoming;
     consumed?.();
     void open([incoming]);
-  },[active,pending,incoming,consumed]);
+  },[active,mode,pending,incoming,consumed]);
 
-  function update(id: string, patch: Partial<Pick<LocalLayer, 'visible' | 'color'>>) {
-    setLayers(current => current.map(l => l.id === id ? {...l, ...patch} : l));
-    if (patch.visible === true) activate(id);
-    if (patch.visible === false && layer?.id === id) activate(layers.find(l => l.id !== id && l.visible)?.id ?? id);
-  }
+  const [dockOpen,setDockOpen]=useState(true);
+  const [width,resize]=useState(304);
+  const [terrain,setTerrain]=useState(true);
+  const dirty = layers.some(row=>row.changed) || !!mode;
+  useEffect(()=>{
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  const [grid,setGrid]=useState(true);
+  const clamp=(w:number)=>Math.max(252, Math.min(540, Math.round(w)));
 
-  function remove() {
-    const next = layers.filter(l => l !== layer);
-    setLayers(next);
-    activate(next.find(l => l.visible)?.id ?? '');
+  const editable = !!(layer?.visible && chosen && editableDraft(chosen.geometry));
+  function create() {
+    if (pending || mode || layers.length >= 20) {
+      setNotice('Đóng bớt lớp trước khi tạo lớp mới.');
+      return false;
+    }
+    const id = ++sequence.current;
+    const name = 'Lớp ' + id + '.geojson';
+    const file = new File([JSON.stringify(collection([]))], name, {type:'application/geo+json'});
+    setLayers(current => [{id:String(id), name, file, visible:true, color:gisPalette[(id-1)%gisPalette.length],
+      features:[], vertices:0, parts:0}, ...current]);
+    activate(String(id));
     setNotice('');
+    return true;
   }
+
+  function start(kind: DrawMode) {
+    if (pending || mode || (kind === 'edit' && !editable)) return;
+    if (!layer && !create()) return;
+    if (layer && !layer.visible) setLayers(layers.map(l => l === layer ? {...l, visible:true} : l));
+    setTool('select');
+    setNotice('');
+    setMode(kind);
+  }
+
+  function change(action: 'undo' | 'redo' | NonNullable<LocalFeature['geometry']>) {
+    if (!layer || pending || !active || !layer.visible) return;
+    try {
+      if (typeof action !== 'string' && !mode) return;
+      const next = revise(layers, layer, chosen?.id, typeof action === 'string' ? action :
+        applyGeometry(layer, mode!, action, chosen?.id));
+      setLayers(next.layers);
+      setSelected(next.featureId ? {layerId: layer.id, featureId: next.featureId} : null);
+      setQuery('');
+      setLimit(pageSize);
+      setMode(null);
+      setNotice('');
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : 'Không thể cập nhật lớp.');
+    }
+  }
+
+  function download() {
+    if (!layer || mode) return;
+    if (!layer.changed) return downloadBlob(layer.file, layer.file.name);
+    try {
+      const data = new Blob([JSON.stringify(collection(layer.features))], {type:'application/geo+json'});
+      downloadBlob(data, layer.name.replace(/\.(geojson|json)$/i, '') + '.edited.geojson');
+    } catch {
+      setNotice('Không thể xuất lớp có thuộc tính lồng nhau quá sâu.');
+    }
+  }
+
+  const canUndo = !!(layer?.visible && layer.history?.past.length);
+  const canRedo = !!(layer?.visible && layer.history?.future.length);
+  useEffect(() => {
+    if (!active) return;
+    function shortcuts(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.repeat ||
+        (e.target instanceof Element && e.target.closest('input,select,textarea,[contenteditable=true],[role=dialog]'))) return;
+      if (e.key === 'F6') {
+        e.preventDefault();
+        setTable(value => !value);
+        return;
+      }
+      if (mode || pending || tool === 'distance' || tool === 'area' || !(e.metaKey || e.ctrlKey)) return;
+      const key = e.key.toLowerCase();
+      if (key !== 'z' && key !== 'y') return;
+      const undo = key === 'z' && !e.shiftKey;
+      if (!(undo ? canUndo : canRedo)) return;
+      e.preventDefault();
+      change(undo ? 'undo' : 'redo');
+    }
+    window.addEventListener('keydown', shortcuts);
+    return () => window.removeEventListener('keydown', shortcuts);
+  });
 
   return <section className="ov-local-gis" aria-label="OpenViệt GIS" data-over={over}
-    onDragOver={e => {e.preventDefault(); setOver(!pending);}}
+    onDragOver={e => {e.preventDefault(); setOver(!pending && !mode);}}
     onDragLeave={e => {if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);}}
     onDrop={e => {e.preventDefault(); setOver(false); void open(Array.from(e.dataTransfer.files));}}>
     <input hidden type="file" multiple accept=".geojson,.json,application/geo+json" ref={picker} aria-label="Chọn tệp GeoJSON"
       onChange={e => {void open(Array.from(e.target.files ?? [])); e.target.value = '';}} />
-    <div className="ov-local-gis-tools">
-      <h2>OpenViệt GIS</h2>
-      <span role="status">{pending ? 'Đang đọc tệp…' : 'Trên thiết bị · WGS 84'}</span>
-      <Button icon={<IconCloud />} aria-label="OpenViệt Cloud" onClick={onCloud}>Tệp ứng dụng</Button>
-      {layer && <Button icon={<IconDownload />} title={'Tải tệp gốc ' + layer.name}
-        onClick={() => downloadBlob(layer.file, layer.name)}>Tải GeoJSON</Button>}
-      <Button type="primary" icon={<IconPlus />} disabled={pending} onClick={() => picker.current?.click()}>Mở GeoJSON</Button>
-    </div>
+    <GisToolbar dock={dockOpen} toggleDock={() => setDockOpen(!dockOpen)}
+      open={() => picker.current?.click()} create={create} download={download} pending={pending}
+      full={layers.length >= 20} hasLayer={!!layer} changed={!!layer?.changed} visible={!!layer?.visible}
+      tool={tool} setTool={setTool} fit={() => setFit(n => n + 1)} fitLayer={() => setFitLayer(n => n + 1)}
+      table={table} toggleTable={() => setTable(!table)} mode={mode} start={start}
+      editable={editable} undo={canUndo} redo={canRedo} restore={change} />
     {notice && <div role="alert">{notice}</div>}
-    <div className="ov-local-gis-body">
-      <aside className="gis-panel" aria-label="Dữ liệu bản đồ">
-        <div className="gis-section"><strong>Lớp bản đồ</strong><span>{layers.length}</span></div>
-        {!layer && <p>Kéo thả GeoJSON vào bản đồ để xem điểm, đường và vùng. Có thể mở trực tiếp tệp điểm chụp từ Flycam.</p>}
-        {layers.map(l => <div key={l.id} className="gis-layer" data-active={layer === l}>
-          <input type="checkbox" aria-label={'Hiển thị ' + l.name} checked={l.visible}
-            onChange={e => update(l.id, {visible: e.target.checked})} />
-          <input type="color" aria-label={'Màu ' + l.name} value={l.color} onChange={e => update(l.id, {color: e.target.value})} />
-          <button type="button" title={l.name} onClick={() => update(l.id, {visible: true})}>
-            <strong>{l.name}</strong><small>{l.features.length} đối tượng</small>
-          </button>
-          {layer === l && <button type="button" className="ov-local-gis-close" disabled={pending}
-            title="Đóng lớp" aria-label={'Đóng lớp ' + l.name} onClick={remove}><IconClose /></button>}
-        </div>)}
+    <div className="ov-local-gis-body" style={{gridTemplateColumns:dockOpen?width+'px 4px minmax(0,1fr)':'minmax(0,1fr)'}}>
+      <div hidden={!dockOpen} className="ld-host" inert={!!mode}>
+        <LayerDock terrain={terrain} changeTerrain={setTerrain} layers={layers} layer={layer} pending={pending} open={()=>picker.current?.click()}
+          onCloud={onCloud} onFlycam={onFlycam} close={()=>setDockOpen(false)} grid={grid} changeGrid={setGrid}
+          apply={(next,id)=>{
+            if (mode) return;
+            const removed = layers.find(l => l.changed && !next.some(row => row.id === l.id));
+            if (removed && !window.confirm('Đóng ' + removed.name + '? Mọi chỉnh sửa chưa tải xuống sẽ mất.')) return;
+            setLayers(next);
+            if ((id!==undefined && id!==layer?.id) || !next.length) activate(id ?? '');
+            else if (layer && !next.find(l=>l.id===layer.id)?.visible) setSelected(null);
+          }}>
         {layer?.visible && <>
           {chosen && <Attributes feature={chosen} close={() => choose(null)} />}
           <div className="gis-section"><strong>Đối tượng</strong><span>{matches.length}</span></div>
@@ -188,10 +273,23 @@ export default function HostedGis({active, onCloud, incoming, consumed}: {active
             {matches.length > limit && <button type="button" onClick={() => setLimit(limit + pageSize)}>Xem thêm</button>}
           </div>
         </>}
-        {!layer && <small>Tệp được đọc tại chỗ. Dữ liệu không tự tải lên Cloud.</small>}
-      </aside>
-      <GisMap layers={layers} selected={selected} onSelect={choose} disabled={!active}
-        fitKey={layers.filter(l => l.visible).map(l => l.id).join(',')} fitSelectionKey={zoom} />
+        </LayerDock>
+      </div>
+      {dockOpen && <div className="ld-size" tabIndex={0} role="separator" aria-label="Chiều rộng quản lý lớp" aria-orientation="vertical"
+        aria-valuemin={252} aria-valuemax={540} aria-valuenow={width}
+        onPointerDown={e=>{e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId)}}
+        onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))resize(clamp(e.clientX-e.currentTarget.parentElement!.getBoundingClientRect().left))}}
+        onDoubleClick={()=>resize(304)}
+        onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();resize(clamp(width+(e.key==='ArrowLeft'?-12:12)))}}}/>}
+      <div className="ov-local-map">
+        <GisMap background={terrain ? overview : undefined} layers={layers} topLayerFirst grid={{visible:grid,change:setGrid}} selected={selected}
+          onSelect={choose} disabled={!active} editMode={mode} onApply={change}
+          onCancel={() => {setMode(null); setNotice('');}}
+          tool={tool} onToolChange={setTool} activeLayerId={layer?.id} fitLayerKey={fitLayer}
+          fitKey={fit + ':' + layers.filter(l => l.visible).map(l => l.id).sort().join(',')} fitSelectionKey={zoom} />
+        {table && <AttributeTable layers={layers} layer={layer} selected={selected} choose={choose}
+          activate={activate} close={() => setTable(false)} disabled={!active || !!mode || pending} />}
+      </div>
     </div>
   </section>;
 }
