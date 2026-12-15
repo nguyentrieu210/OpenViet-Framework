@@ -48,7 +48,7 @@ test('PROC-06 · lost second response, stale source refusal, recover by ID and r
   assert.equal(data.size,0);
 });
 test('PROC-06 · create and reopen saved branches after reload, refuse cycle before write',async t=>{
-  const {page,button}=await session(t);
+  const {page,button,find}=await session(t);
   const buffer={provider_id:'openvietgis',provider_name:'Lõi GIS',id:'buffer',name:'Buffer',category:'vector',
     capabilities:['vector.read'],required_inputs:['input_layer_id'],parameters_schema:{distance_meters:{type:'number',min:1,max:200}}};
   await page.route('**/processing/algorithms',r=>r.fulfill({json:{items:[buffer]}}));
@@ -73,7 +73,14 @@ test('PROC-06 · create and reopen saved branches after reload, refuse cycle bef
   await a.selectOption(old);await button('Lưu mô hình').click();
   await expect(button('Chạy mô hình')).toBeEnabled();
   assert.equal(saved.length,1);
-  await page.reload();await open();
+  await page.reload();
+  await expect(button('Thiết kế mô hình')).toHaveAttribute('data-command','gis:workspace.modeler');
+  await button('Xử lý').click();
+  await expect(page.getByRole('menuitem',{name:'Thiết kế mô hình'})).toHaveAttribute('data-command','gis:workspace.modeler');
+  await page.keyboard.press('Escape');
+  await expect((await find('MODELER')).first()).toHaveAttribute('data-command','gis:workspace.modeler');
+  await page.keyboard.press('Enter');
+  await expect(d).toBeVisible();
   await d.getByLabel('Mở mô hình').selectOption(saved[0].id);
   await expect(d.locator('svg path')).toHaveCount(2);
   await expect(button('Chạy mô hình')).toBeEnabled();

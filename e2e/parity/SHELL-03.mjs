@@ -11,6 +11,7 @@ test('SHELL-03 · GIS aliases, loaded features and coordinates stay in the activ
   await expect(button('Đo khoảng cách')).toHaveAttribute('aria-pressed','true');
   await button('Đo khoảng cách').click();
   for(const [alias,id] of Object.entries({
+    PLUGIN:'workspace.plugins',SURVEY:'workspace.survey',PLOT:'project.print',LA:'layer.manage',
     EDITHISTORY:'edit.history',TOOLBOX:'workspace.processing',MAPSELECT:'map.select',
     IDENTIFYALL:'map.identify',TEMPORAL:'map.temporal',SNAP:'edit.snap',POINT:'edit.add_point',
   }))await expect((await find(alias)).first()).toHaveAttribute('data-command','gis:'+id);

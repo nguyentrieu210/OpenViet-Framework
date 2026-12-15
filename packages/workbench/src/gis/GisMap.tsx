@@ -832,7 +832,21 @@ export function GisMap({
     event.stopPropagation();
   }
 
-  const selectionColor=useContext(DesktopContext)?.selectionColor;
+  const desktop=useContext(DesktopContext);
+  const selectionColor=desktop?.selectionColor;
+  const publish=review?undefined:desktop?.publishSteps;
+  const handlers=useRef({undoStep,redoStep});
+  useLayoutEffect(()=>{handlers.current={undoStep,redoStep}});
+  const undoable=drawing&&!disabled&&!!undo.length;
+  const redoable=drawing&&!disabled&&!!redo.length;
+  useLayoutEffect(()=>{
+    if(!publish||!drawing)return;
+    publish({
+      undo:undoable?()=>handlers.current.undoStep():undefined,
+      redo:redoable?()=>handlers.current.redoStep():undefined
+    });
+    return ()=>publish(undefined);
+  },[publish,drawing,undoable,redoable]);
   const base = useMemo(() => {
     const project = screen;
     const overlay:React.ReactNode[]=[];
@@ -1041,7 +1055,7 @@ export function GisMap({
             : 'Kiểm tra lại các đỉnh của vùng'
           : '≈ ' + distanceText(measurement.metres))}
       </span>
-      <button type="button" disabled={disabled || !undo.length} onClick={undoStep} title="Ctrl+Z">Hoàn tác</button>
+      <button type="button" data-command="gis:edit.undo" disabled={disabled || !undo.length} onClick={undoStep} title="Ctrl+Z">Hoàn tác</button>
       <button type="button" disabled={disabled || !vertices.length} onClick={() => commit([])}>Đo lại</button>
       <button type="button" disabled={disabled} onClick={stopTool} title="Esc">Kết thúc</button>
     </div>}
@@ -1050,7 +1064,7 @@ export function GisMap({
         ? <><strong>{kindNames[kind]} · {vertices.length} đỉnh</strong> {space?'Đang di chuyển bản đồ':finishError||<>{summary&&<b className="ovg-sketch-total">{summary}</b>}
           {focusIndex>=0?'Chèn sau đỉnh đã chọn':complete?'Chuột phải để chốt':kind==='Point'?'Chọn vị trí':'Nhấn để thêm đỉnh'}</>}</>
         : 'Chỉ sửa trực tiếp điểm, đường và vùng đơn 2D không có lỗ.'}</span>
-      {kind && <button type="button" disabled={disabled || !undo.length} onClick={undoStep}>Hoàn tác</button>}
+      {kind && <button type="button" data-command="gis:edit.undo" disabled={disabled || !undo.length} onClick={undoStep}>Hoàn tác</button>}
       {focusIndex >= 0 && <button type="button" disabled={disabled} onClick={deleteVertex}>Xóa đỉnh</button>}
       <button type="button" disabled={disabled} onClick={onCancel}>Hủy</button>
       {kind && <button type="button" className="ovg-map-primary" disabled={disabled || choosing || !complete || !onApply}

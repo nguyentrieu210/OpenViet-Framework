@@ -42,7 +42,7 @@ export function ProjectProcessing(props:Props){
     {visible&&createPortal(<Toolbox {...props} close={()=>show(false)}/>,document.body)}
   </div>;
 }
-export function Toolbox({scope,expire,close}:Props&{close:()=>void}){
+export function Toolbox({scope,expire,close,openModel}:Props&{close:()=>void;openModel?:boolean}){
   const m=useGis();
   const {gis}=m;
   const dialog=useRef<HTMLDialogElement>(null);
@@ -101,7 +101,7 @@ export function Toolbox({scope,expire,close}:Props&{close:()=>void}){
       warn(e instanceof GisError?describe(e):e instanceof Error?e.message:'Không thực hiện được tác vụ.');
     }finally{if(controller.current===c){controller.current=null;setBusy(false);report('')}}
   }
-  function load(history:boolean){
+  function load(history:boolean,startModel=false){
     if(controller.current)return;
     showHistory(history);showBatch(false);
     void run(async signal=>{
@@ -116,13 +116,19 @@ export function Toolbox({scope,expire,close}:Props&{close:()=>void}){
         if(!locked&&data.some(j=>j.output&&!layers.some(l=>l.id===j.output)))m.refresh();
       }else{
         const data=await gis.algorithms(scope,signal);
-        if(!signal.aborted)setList(data);
+        if(!signal.aborted){
+          setList(data);
+          if(startModel){
+            if(data.length)modelBatch([]);
+            else warn('Chưa có thuật toán được cấp cho dự án này.');
+          }
+        }
       }
       if(!signal.aborted)updateLog();
     });
   }
   useEffect(()=>{
-    const el=dialog.current!;el.showModal();load(false);
+    const el=dialog.current!;el.showModal();load(false,openModel);
     return ()=>{controller.current?.abort();controller.current=null;el.close()};
   },[]);
   useEffect(()=>setWeight('distance_band'),[a?.id,input?.id]);

@@ -81,3 +81,25 @@ test('EDIT-02 · point, line, crossed polygon and frozen measure',async t=>{
   await button('Đo lại').click();
   await expect(result).toContainText('Chọn thêm 3 điểm');
 });
+
+test('EDIT-02 · vertex history commands vanish with the draft and never write data',async t=>{
+  const {page,button,find}=await session(t);
+  const undo=button('Hoàn tác nét vẽ'),redo=button('Làm lại nét vẽ');
+  await expect(undo).toBeDisabled();await expect(redo).toBeDisabled();
+  await button('Đo khoảng cách').click();
+  const canvas=page.getByTestId('gis-map-canvas'),v=canvas.locator('[data-vertex-index]');
+  for(const x of [160,260,360])await canvas.click({position:{x,y:260}});
+  await expect(v).toHaveCount(3);
+  await expect(undo).toBeEnabled();
+  await expect((await find('UNDO')).first()).toHaveAttribute('data-command','gis:edit.undo');
+  await page.keyboard.press('Enter');await expect(v).toHaveCount(2);
+  await expect(redo).toBeEnabled();
+  await button('Biên tập').click();
+  await page.getByRole('menuitem',{name:'Làm lại nét vẽ'}).click();
+  await expect(v).toHaveCount(3);await expect(redo).toBeDisabled();
+  await undo.click();await expect(v).toHaveCount(2);
+  await expect((await find('REDO')).first()).toHaveAttribute('data-command','gis:edit.redo');
+  await page.keyboard.press('Enter');await expect(v).toHaveCount(3);
+  await canvas.press('Escape');
+  await expect(undo).toBeDisabled();await expect(redo).toBeDisabled();
+});

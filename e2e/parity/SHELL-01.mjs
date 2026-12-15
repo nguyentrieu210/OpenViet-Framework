@@ -30,3 +30,27 @@ test('SHELL-01 · shared action identity and permissions',async t=>{
   await expect(await find('Vẽ đối tượng')).toHaveCount(0);
   await expect((await find('ATTR')).first()).toHaveAttribute('data-command','gis:view.attributes');
 });
+
+test('SHELL-01 · export uses one identity, active layer and current export grant',async t=>{
+  const {page,button,service,find,open}=await session(t);
+  const command='gis:layer.export_geojson';
+  const tool=button('Xuất đối tượng…'),entry=page.getByRole('menuitem',{name:'Xuất đối tượng…'});
+  const dlg=page.getByRole('dialog',{name:'Xuất đối tượng'});
+  await expect(tool).toHaveAttribute('data-command',command);
+  await button('Lớp').click();
+  await expect(entry).toHaveAttribute('data-command',command);
+  await entry.click();await expect(dlg).toBeVisible();await dlg.getByRole('button',{name:'Hủy'}).click();
+  await page.locator('[data-tree-layer]').first().click({button:'right'});
+  await expect(entry).toHaveAttribute('data-command',command);
+  await page.keyboard.press('Escape');
+  await expect((await find('save features as')).first()).toHaveAttribute('data-command',command);
+  await expect((await find('Vẽ đối tượng')).and(page.locator('[data-command="'+command+'"]'))).toHaveCount(0);
+  await expect((await find('EXPORT')).first()).toHaveAttribute('data-command',command);
+  await page.keyboard.press('Enter');await expect(dlg).toBeVisible();
+  await dlg.getByRole('button',{name:'Hủy'}).click();
+  for(const l of service.layers)l.wire.capabilities.find(c=>c.name==='export').actor_authorized=false;
+  await open();
+  await expect(tool).toBeDisabled();
+  await button('Lớp').click();await expect(entry).toBeDisabled();await page.keyboard.press('Escape');
+  await expect((await find('EXPORT')).and(page.locator('[data-command="'+command+'"]'))).toHaveCount(0);
+});

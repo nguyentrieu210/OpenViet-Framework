@@ -14,6 +14,8 @@ const glyphs={
   split:<>{patch}<path d="M15 1 8 23" stroke={paper} strokeWidth="4"/><path d="M15 1 8 23" stroke={red} strokeDasharray="3 1"/></>,
   merge:<><path d="M2 6L14 2V8L22 6V19L10 22V16L2 18Z" fill={leaf}/><path d="M6 11H17M9 8L6 11L9 14M14 8L17 11L14 14" stroke={paper}/></>,
   topology:<>{vertices}<path d="M5 17L11 22L22 8" stroke={red} strokeWidth="2.4" fill="none"/></>,
+  exportLayer:<><path fill={paper} d="M3 3H16L21 8V21H3Z"/><path fill={leaf} d="M6 9H12V6L19 12L12 18V15H6Z"/></>,
+  model:<><path d="M6 11H12V5H17M12 11V19H17"/><rect x="1" y="8" width="7" height="6" rx="1" fill={sun}/><rect x="16" y="2" width="7" height="6" rx="1" fill={blue}/><rect x="16" y="16" width="7" height="6" rx="1" fill={leaf}/></>,
   new:page,
   open:<><path d="M2 20V4H10L12 7H21V20Z" fill="#eaae39"/><path d="M2 20L5 10H23L20 20Z" fill={sun}/></>,
   save:<><path fill={blue} d="M2 2H18L22 6V22H2Z"/><path d="M6 2V10H17V2M5 22V13H19V22Z" fill={paper}/><path d="M14 4V8M8 16H16M8 19H16"/></>,

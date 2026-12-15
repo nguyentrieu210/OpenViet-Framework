@@ -3,3 +3,5 @@
 Result: DEV
 
 Mô phỏng HTTP 409 và kiểm thao tác, mã đối tượng, loại thay đổi, nội dung và phiên bản. Ca PostGIS dùng hai lần ghi cùng phiên bản từ một tài khoản thử. Đối chiếu EWKB sau khi sửa biểu mẫu, sửa nhiều hàng, tính trường rồi khôi phục thuộc tính. Cần so sánh hai danh tính độc lập và kiểm đường hoàn tác chỉnh hình học trên máy chủ riêng.
+
+T150 Kiểm riêng hoàn tác nét dở ở EDIT-02, không gọi API lịch sử, không tự ghi dữ liệu.

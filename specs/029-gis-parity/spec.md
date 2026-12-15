@@ -287,3 +287,10 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 - SHELL-01.a Khi rà phần còn thiếu, gợi ý cụm ca có liên hệ trong spec từ mã công việc đang làm hoặc bàn giao. Chỉ lấy mã đã được xác thực, đường dẫn ca và yêu cầu từ hồ sơ. Gợi ý dùng để đối chiếu và mở rộng đặc tả trong phạm vi đã giao.
 
 - STYLE-06.d Đọc từng kiểu thực tế trong QGIS sau khi nhập. Tệp mở thành công nhưng đổi từ gạch sang chấm hoặc từ lưới chéo sang tô đặc phải được ghi là lỗi.
+
+## Lệnh dùng chung trong không gian làm việc
+
+- SHELL-03.a Đồng bộ các bí danh có đường thao tác thật theo workbench-command-aliases.ts của 0c49d376. Kết quả Ctrl+K chỉ xuất hiện nếu lệnh được phép ở trạng thái hiện tại. Bàn phím, menu và thanh công cụ phải mở cùng một thao tác. Đổi lớp hoặc đóng bản đồ không giữ hành động từ bản đồ cũ.
+- OUTPUT-07.c EXPORT mở hộp thoại xuất của lớp đang chọn. Áp dụng đúng quyền lớp và xác minh lại trước khi tải. Không tự tải, tự chọn lớp khác hoặc tự mở bản sao cục bộ.
+- PROC-06.a MODELER mở thẳng phần Mô hình sau khi đọc danh mục thuật toán được cấp. Không chạy mô hình tự động. Giữ cách mở danh mục công cụ hiện có.
+- EDIT-08.b UNDO và REDO trên bản đồ chỉ lùi hoặc tiến một bước của hình đang vẽ, đo hoặc sửa. Giữ nguyên thao tác Ctrl+Z trên ô nhập, lệnh lịch sử dữ liệu và xác nhận riêng. Không gửi lệnh ghi từ việc hoàn tác bản nháp.

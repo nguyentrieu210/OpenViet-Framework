@@ -4,13 +4,17 @@ import {normalizeSearchText,type WorkbenchCommand} from '../registries';
 
 export type GisAction={id:string;title:string;run:()=>void;off?:boolean;key?:string};
 const aliases:Record<string,string[]>={
+  'layer.export_geojson':['export','export layer','geojson','save features as','xuất lớp'],
+  'workspace.modeler':['modeler','graphical modeler','model designer','sơ đồ xử lý'],
+  'edit.undo':['undo'],'edit.redo':['redo'],'edit.delete':['erase','delete feature'],
+  'project.print':['plot','print','print layout','atlas'],'workspace.raster':['raster','georeference'],
   'project.archive':['backup','restore','cloud'],
   'project.new':['new project'], 'project.open':['open','open project'],
   'map.save_configuration':['save','save map'], 'layer.refresh':['reload','refresh'],
-  'view.field':['gps','survey','field','route','bookmark','tìm đường','địa chỉ','dấu trang'],
-  'workspace.plugins':['plugins','extensions'],
+  'workspace.survey':['gps','survey','field','route','bookmark','tìm đường','địa chỉ','dấu trang'],
+  'workspace.plugins':['plugin','plugins','extensions'],
   'layer.sources':['data source manager','dsm','connections'],
-  'layer.manage':['newlayer','add layer','new layer'], 'layer.properties':['layer properties'],
+  'layer.manage':['newlayer','la','add layer','new layer'], 'layer.properties':['layer properties'],
   'view.layers':['layers'], 'view.browser':['browser'], 'view.attributes':['attr','attribute table'],
   'view.points3d':['las','laz','copc','point cloud','mesh'],
   'view.scene':['3d','3d map view','terrain','dem'],'view.drawingRef':['cad','dxf','xref'],
@@ -29,14 +33,24 @@ const aliases:Record<string,string[]>={
   'map.select':['select','mapselect'], 'map.rect':['rectangle'], 'map.poly':['polygon selection'],
   'workspace.processing':['processing','postgis','toolbox'], 'workspace.layout':['layout'], 'view.fullscreen':['fullscreen','full screen'],
 };
+export function exportLayer(m:ReturnType<typeof import('./projectModel').useGis>,row=m.layer):GisAction{
+  const layer=row?.meta;
+  const off=m.busy||m.loading||!!m.failure||m.doc.working||!!m.doc.pending||
+    !layer?.readable||!layer.canExport||layer.projectId!==m.scope.projectId||layer.organizationId!==m.scope.organizationId;
+  return {id:'layer.export_geojson',title:'Xuất đối tượng…',off,run:()=>{if(!off&&layer)m.showExport(layer.id)}};
+}
 export function matchingActions(actions:GisAction[],query:string):WorkbenchCommand[]{
-  const term=normalizeSearchText(query);
+  const terms=normalizeSearchText(query).split(/\s+/);
   return actions.flatMap(action=>{
     if(action.off)return [];
     const {id,title,key,run}=action;
     const keywords=[id,...(aliases[id]??[]),key??''];
-    const text=normalizeSearchText([title,...keywords].join(' '));
-    if(!term.split(/\s+/).every(word=>text.includes(word)))return [];
+    // Match all words in one title or alias. Never synthesize "vẽ đối tượng"
+    // from "saVE features as" plus "Xuất đối tượng".
+    if(![title,...keywords].some(label=>{
+      const text=normalizeSearchText(label);
+      return terms.every(word=>text.includes(word));
+    }))return [];
     return [{id:'gis:'+id,title,shortcut:key,group:'GIS',keywords,run}];
   });
 }

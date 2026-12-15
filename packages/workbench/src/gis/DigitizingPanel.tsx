@@ -76,8 +76,8 @@ export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle
       <button type="button" aria-pressed={offset} title="Khoảng cách trên mặt cầu và phương vị từ hướng Bắc" disabled={!enabled||!previous} onClick={()=>mode(true)}>d / α</button>
       <button type="button" aria-label="Bắt dính đỉnh" title="Bắt dính đỉnh (S)" aria-pressed={snap} onClick={toggle}><IconLocation/></button>
       {configureSnap&&<button type="button" aria-label="Thiết lập bắt dính" title="Thiết lập bắt dính" onClick={configureSnap}><IconSettings/></button>}
-      <button type="button" aria-label="Hoàn tác đỉnh" title="Hoàn tác đỉnh (Ctrl+Z)" disabled={!undo} onClick={undo}><IconUndo/></button>
-      <button type="button" aria-label="Làm lại đỉnh" title="Làm lại đỉnh (Ctrl+Y)" disabled={!redo} onClick={redo}><IconRedo/></button>
+      <button type="button" data-command="gis:edit.undo" aria-label="Hoàn tác đỉnh" title="Hoàn tác đỉnh (Ctrl+Z)" disabled={!undo} onClick={undo}><IconUndo/></button>
+      <button type="button" data-command="gis:edit.redo" aria-label="Làm lại đỉnh" title="Làm lại đỉnh (Ctrl+Y)" disabled={!redo} onClick={redo}><IconRedo/></button>
       <button type="submit" aria-label="Thêm đỉnh theo thông số" title="Thêm đỉnh theo thông số" disabled={!valid}><IconCheck/></button>
     </div>
     {enabled?<>

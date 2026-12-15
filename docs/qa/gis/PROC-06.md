@@ -7,3 +7,5 @@ Ca tự động dựng hai nhánh dùng chung nguồn, ngăn vòng và bước t
 Kịch bản máy chủ dùng dự án cô lập, lưu và cập nhật theo revision, thử xung đột rồi chạy vùng đệm, trọng tâm và bao lồi.
 Nhật ký trong thẻ trình duyệt chỉ chứa mã và hàm băm. Mỗi bước tạo lớp riêng. Dừng không xóa lớp đã tạo.
 Chưa đối chiếu mô hình raster, hai người thật đồng thời và khôi phục khi mất hẳn bộ nhớ phiên.
+
+T150 Khôi phục sơ đồ đã lưu sau F5 bằng MODELER qua Ctrl+K. Không tự chạy mô hình.

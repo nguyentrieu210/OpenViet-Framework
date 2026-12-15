@@ -7,3 +7,5 @@ Result: DEV
 Ca e2e/parity/SHELL-01.mjs trên Chromium desktop dùng dịch vụ giả. Nút và menu Lớp mới có cùng ID gis:layer.manage. Menu và NEWLAYER mở hộp thoại. Nạp lại phiên chỉ đọc khóa nút và menu, bỏ gợi ý tạo lớp và vẽ, vẫn cho tìm bảng thuộc tính. Không ghi dữ liệu. Kiểm tra bổ sung trong gis-commands.test.mjs loại lệnh cũ khi đổi workspace.
 
 Còn thiếu đối chiếu trực tiếp với QGIS 3.44, đổi quyền giữa phiên trên PostGIS thật, các lệnh chưa có ở bản web và ma trận đầy đủ theo từng vai trò. Không coi ca này là chứng nhận toàn bộ 65 ID.
+
+T150 Đối chiếu EXPORT trên menu lớp, thanh công cụ, menu chuột phải và ô tìm lệnh sau khi mất quyền. Kiểm thêm mã MODELER ở PROC-06.

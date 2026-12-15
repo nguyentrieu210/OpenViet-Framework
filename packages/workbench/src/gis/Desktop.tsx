@@ -3,7 +3,8 @@ import {GisPreferences,useGisPreferences} from './GisPreferences';
 import {bindingId,combo,owner} from './shortcuts';
 import {useLayoutEffect} from 'react';
 import {useWorkbench} from '../WorkbenchContext';
-import {matchingActions,type GisAction} from './commands';
+import type {SketchSteps} from './desktopContext';
+import {exportLayer,matchingActions,type GisAction} from './commands';
 import {locate} from './locator';
 import {ToolRows} from './ToolRows';
 import {useContext,useEffect,useRef,useState,type ReactNode} from 'react';
@@ -122,7 +123,8 @@ type Props={preferenceScope:string;active:boolean;dock?:DockviewApi;projects:Gis
 export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,reset,children}:Props){
   const {commands}=useWorkbench();
   const m=useGis(), {projectId,organizationId}=m.scope;
-  const [mode,show]=useState<'project'|'layer'|'tools'|'raster'|'paper'|'help'|'layouts'|'sources'|'plugins'|'archive'|'preferences'>();
+  const [steps,publishSteps]=useState<SketchSteps>();
+  const [mode,show]=useState<'model'|'project'|'layer'|'tools'|'raster'|'paper'|'help'|'layouts'|'sources'|'plugins'|'archive'|'preferences'>();
   const profile=useGisPreferences('ovf:gis:preferences:v1:'+preferenceScope);
   const {keys,color}=profile.settings;
   const preferences:Action={id:'workspace.preferences',title:'Phím tắt và giao diện',glyph:'options',run:()=>show('preferences')};
@@ -137,7 +139,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   const go=(id:string)=>{if(!locked&&(!m.doc.dirty||confirm('Bỏ thay đổi hiển thị chưa lưu?')))select(id)};
   const create=()=>show('project');
   const panel=(id:Panel,glyph:Glyph,title?:string,key?:string):Action=>({
-    id:id==='table'?'view.attributes':id==='temporal'?'map.temporal':id==='compare'?'map.compare':id==='snapping'?'edit.snap':'view.'+id,
+    id:id==='field'?'workspace.survey':id==='table'?'view.attributes':id==='temporal'?'map.temporal':id==='compare'?'map.compare':id==='snapping'?'edit.snap':'view.'+id,
     title:title??tabs.find(t=>t.id===id)!.title,glyph,run:()=>m.open(id),key,
     off:!!m.failure||(!projectId&&(id==='digitizing'||!homeLayout.panels?.some(t=>t.id===id)))
   });
@@ -154,8 +156,13 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
     {id:'layer.refresh',title:'Làm mới dữ liệu',glyph:'refresh',run:()=>idle?go('home'):m.refresh(),off:locked||m.loading||m.doc.dirty},
   ];
   const row=m.layer;
+  const stepActions:Action[]=[
+    {id:'edit.undo',title:'Hoàn tác nét vẽ',glyph:'previous',off:idle||!steps?.undo,run:()=>steps?.undo?.()},
+    {id:'edit.redo',title:'Làm lại nét vẽ',glyph:'next',off:idle||!steps?.redo,run:()=>steps?.redo?.()},
+  ];
   const layers:Action[]=[
     {id:'layer.manage',title:'Lớp mới',glyph:'layer',run:()=>show('layer'),off:blocked||m.doc.dirty||!m.doc.allowed},
+    {...exportLayer(m),glyph:'exportLayer'},
     {id:'layer.properties',title:'Thông tin lớp hiện tại',glyph:'style',off:!row?.meta.readable||blocked,run:()=>{if(row)m.showProperties(row.meta.id)}},
   ];
   const edit:Action[]=[
@@ -182,6 +189,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   });
   const raster:Action={id:'workspace.raster',title:'Raster và nắn tọa độ',glyph:'layer',off:blocked,run:()=>show('raster')};
   const plugins:Action={id:'workspace.plugins',title:'Tiện ích GIS',glyph:'options',off:blocked,run:()=>show('plugins')};
+  const modeler:Action={id:'workspace.modeler',title:'Thiết kế mô hình',glyph:'model',off:blocked,run:()=>show('model')};
   const tools:Action={id:'workspace.processing',title:'Công cụ PostGIS',glyph:'processing',off:blocked,run:()=>show('tools')};
   const settings:Action={id:'layout.reset',title:'Khôi phục bố cục QGIS',glyph:'panel',off:!reset||locked||m.doc.dirty,run:()=>{restore();change({...chromeOptions(),bands:undefined,palettes:undefined});reset?.()}};
   const help:Action={id:'help.gis',title:'Hướng dẫn GIS',glyph:'info',run:()=>show('help')};
@@ -224,8 +232,8 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   ];
   const sources:Action={id:'layer.sources',title:'Quản lý nguồn dữ liệu',glyph:'database',run:()=>show('sources'),off:blocked};
   const archive:Action={id:'project.archive',title:'Sao lưu và khôi phục',glyph:'database',run:()=>show('archive'),off:blocked||m.doc.dirty};
-  const items={'Dự án':[...file,archive],'Biên tập':[...edit,...shapeActions],'Xem':panels,'Lớp':[...layers,sources,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,preferences,settings],
-          'Cơ sở dữ liệu':[browser,sources,table,tools],'Xử lý':[tools,raster,plugins,shapeActions.find(a=>a.id==='edit.topology')!],'Trợ giúp':[help]};
+  const items={'Dự án':[...file,archive],'Biên tập':[...edit,...stepActions,...shapeActions],'Xem':panels,'Lớp':[...layers,sources,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,preferences,settings],
+          'Cơ sở dữ liệu':[browser,sources,table,tools],'Xử lý':[tools,modeler,raster,plugins,shapeActions.find(a=>a.id==='edit.topology')!],'Trợ giúp':[help]};
   for(const list of Object.values(items)){
     for(const a of list)a.key=keys[bindingId(a.id)]||undefined;
   }
@@ -256,7 +264,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
     return ()=>window.removeEventListener('keydown',handler);
   });
   const trouble=m.doc.problem||m.doc.pending||m.doc.conflict;
-  return <DesktopContext.Provider value={{keys,selectionColor:color,commands:active&&projectId&&!m.failure?commands:undefined,projects,select:go,create,locked}}>
+  return <DesktopContext.Provider value={{keys,publishSteps,selectionColor:color,commands:active&&projectId&&!m.failure?commands:undefined,projects,select:go,create,locked}}>
     <header ref={frame} className="ovg-desktop" data-focus={focus} data-icons={chrome.icons}
       onContextMenu={e=>{
         if(!layoutAction.off&&!(e.target as Element).closest('input,select,textarea,a,[role=menu]')){
@@ -278,8 +286,8 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
         map:projectId?<div ref={m.mountTools}/>:<fieldset disabled className="ov-local-gis-tools">
           <MapControls desktop tool="select" setTool={()=>{}} busy hasLayer={false} visible={false}
             fit={()=>{}} fitLayer={()=>{}} toggleTable={()=>{}}/></fieldset>,
-        layers:<Strip actions={[...layers,browser]}/>,edit:<Strip actions={[...edit,...shapeActions.filter(a=>['split','merge','topology'].includes(a.glyph))]}/>,
-        table:<Strip actions={[table,objects]}/>,tools:<Strip actions={[tools,settings]}/>,
+        layers:<Strip actions={[...layers,browser]}/>,edit:<Strip actions={[...edit,...stepActions,...shapeActions.filter(a=>['split','merge','topology'].includes(a.glyph))]}/>,
+        table:<Strip actions={[table,objects]}/>,tools:<Strip actions={[tools,modeler,settings]}/>,
         history:projectId?<EditHistory/>:null
       }}>
         {m.busy&&<button disabled={m.saving} onClick={m.cancel}>Hủy thao tác</button>}
@@ -299,7 +307,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
     {mode==='sources'&&createPortal(<SourceManager close={close}/>,document.body)}
     {mode==='paper'&&createPortal(<Suspense fallback={<p role="status">Đang mở bố cục…</p>}><PrintStudio key={m.scope.projectId} close={close}/></Suspense>,document.body)}
     {mode==='raster'&&createPortal(<RasterStudio close={close}/>,document.body)}
-    {mode==='tools'&&createPortal(<Toolbox scope={m.scope} expire={m.expire} close={close}/>,document.body)}
+    {(mode==='tools'||mode==='model')&&createPortal(<Toolbox openModel={mode==='model'} scope={m.scope} expire={m.expire} close={close}/>,document.body)}
     {mode==='layouts'&&dock&&library&&<LayoutLibrary storageKey={library} dock={dock}
       tools={projectId?onlineLayout.panels!:homeLayout.panels!} locked={locked||m.doc.dirty||m.loading}
       chrome={chrome} applyChrome={value=>change({bands:undefined,palettes:undefined,...value})} close={close}/>}
