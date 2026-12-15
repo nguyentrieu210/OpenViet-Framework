@@ -1,3 +1,4 @@
+import type {Model,Step,Link} from './processingModel';
 // OpenVietGIS api-rust v1. Cookies remain on the GIS origin. Layer pins describe
 // the source snapshot, not a single feature or the order of a map's layers.
 export type GisScope = { organizationId: string; projectId: string };
@@ -224,6 +225,25 @@ const states=['queued','running','cancelled','succeeded','failed'] as const;
 export type Job={id:string;op:string;algorithm:string;name:string;status:typeof states[number];count:number|null;
   output?:string;source?:string;version?:string;error?:string;at:string};
 
+const modelRecord=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
+function modelLink(v:unknown):Link{
+  if(!modelRecord(v)||typeof v.id!=='string'||!uuid(v.id)||v.type!=='layer'&&v.type!=='step')throw Error('Liên kết bước không hợp lệ.');
+  return {type:v.type,id:v.id};
+}
+export function readModel(v:unknown):Model{
+  if(!modelRecord(v)||typeof v.id!=='string'||!uuid(v.id)||typeof v.name!=='string'||!v.name.trim()||typeof v.revision!=='number'||
+    !Number.isSafeInteger(v.revision)||v.revision<1||!modelRecord(v.graph)||v.graph.version!==1||
+    !Array.isArray(v.graph.nodes)||!v.graph.nodes.length||v.graph.nodes.length>12)throw Error('Không đọc được phiên bản mô hình.');
+  const nodes=v.graph.nodes.map((s:unknown):Step=>{
+    if(!modelRecord(s)||typeof s.id!=='string'||!uuid(s.id)||typeof s.name!=='string'||typeof s.algorithm!=='string'||!modelRecord(s.parameters)||
+      s.c!=null||typeof s.x!=='number'||typeof s.y!=='number'||
+      Object.values(s.parameters).some(x=>x!==null&&typeof x!=='string'&&!Number.isFinite(x)))throw Error('Bước không thuộc mô hình vector.');
+    return {id:s.id,algorithm:s.algorithm,name:s.name,a:modelLink(s.a),b:s.b==null?undefined:modelLink(s.b),
+      parameters:Object.fromEntries(Object.entries(s.parameters).sort(([a],[b])=>a.localeCompare(b,'en'))),x:s.x,y:s.y};
+  });
+  return {id:v.id,name:v.name,revision:v.revision,graph:{version:1,nodes}};
+}
+
 function algorithm(row:Row):Algorithm{
   const id=text(row.id);
   check(/^[a-z][a-z0-9_]{0,63}$/.test(id)&&row.provider_id==='openvietgis'&&row.category==='vector');
@@ -449,6 +469,21 @@ export class GisClient {
     }));
     check(result.operation_id === operationId);
     return { layerId: uuid(result.layer_id), sourceId: uuid(result.source_id) };
+  }
+  async models(scope:GisScope,signal?:AbortSignal){
+    const raw=object(await this.request(projectPath(scope)+'/processing/models',signal));
+    return items(raw.items).filter(row=>{
+      const graph=object(row.graph);
+      return !items(graph.nodes).some(n=>n.c!=null||['band','ndvi','ndwi','ndbi','hillshade','slope','aspect','resample','mosaic','change','rgb','calculator'].includes(String(n.algorithm)));
+    }).map(readModel);
+  }
+  async saveModel(scope:GisScope,model:Model,signal?:AbortSignal){
+    const update=!!model.id;
+    const body={name:model.name.trim(),graph:model.graph,...(update?{revision:model.revision}:{})};
+    const result=readModel(await this.request(projectPath(scope)+'/processing/models'+(update?'/'+uuid(model.id):''),signal,body,update?'PUT':'POST'));
+    check(!update||result.id===model.id&&result.revision===model.revision+1);
+    check(result.name===body.name&&result.graph.nodes.length===body.graph.nodes.length);
+    return result;
   }
   async algorithms(scope:GisScope,signal?:AbortSignal):Promise<Algorithm[]>{
     const result=object(await this.request(projectPath(scope)+'/processing/algorithms',signal));

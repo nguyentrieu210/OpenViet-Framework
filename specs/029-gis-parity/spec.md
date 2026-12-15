@@ -183,3 +183,7 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 - **FR-081** EXT-10 — Kiểm tra manifest đối tác, module house_numbering, mã QR và kênh plugin QGIS. Thử kích hoạt theo tổ chức, gỡ quyền và tắt nóng.
 - **FR-082** EXT-11 — Mở lại dự án lớn PostGIS, nạp theo vùng và mức zoom, hủy phản hồi cũ, giảm chi tiết nhưng giữ hình gốc khi biên tập. Tôn trọng loại nguồn mà API hỗ trợ. Lớp vẽ tay tiếp tục đọc bằng phân trang, không gửi yêu cầu vùng gây 422.
 - **FR-083** EXT-12 — Xem trang trợ giúp, giới thiệu, tải PWA, chẩn đoán đã lọc dữ liệu riêng tư và liên kết cũ từ desktop. Không tạo trang chủ thứ hai.
+
+### FR-050 · Mô hình xử lý theo dự án
+
+Đối chiếu apps/frontend/src/processing/ProcessingModeler.tsx và model-run-journal.ts tại 0c49d376 với processing_models.rs tại 277af6fb. Cho ghép nhánh, đặt tham số, lưu mới, lưu bản sao, mở lại theo revision và chạy có xác nhận. Từ chối vòng và tham chiếu thiếu trước khi ghi. Kiểm lại quyền, phiên bản và nguồn khi chạy từng bước. Khi mất phản hồi, dùng mã cũ để đối soát. Dừng giữa các bước phải giữ các lớp đã tạo và không gửi lại bước đã xong. Tách nạp, tính raster và nắn ảnh theo FR-051 đến FR-053 vì cần worker GDAL và đường truyền nhị phân riêng.

@@ -26,3 +26,20 @@
 .ovg-process summary{cursor:pointer;color:var(--text-secondary);font-size:12px}
 .ovg-process article [role=alert]{padding:4px 0;color:var(--danger,var(--text-primary))}
 .ovg-process form details{font-size:12px;line-height:1.6}
+
+.ovg-process .ovg-model{display:grid;gap:14px;max-height:76vh;grid-template-rows:auto minmax(220px,1fr) auto auto}
+.ovg-model-bar{display:flex;align-items:center;gap:8px}
+.ovg-model-bar :is(input,select){min-width:0;flex:1;width:auto}
+.ovg-model-grid{display:grid;grid-template-columns:1fr 1fr;min-height:0;border:1px solid var(--border-subtle);border-radius:6px}
+.ovg-model-grid>div,.ovg-model-grid>fieldset{padding:14px;overflow:auto;min-width:0;display:grid;gap:10px;align-content:start}
+.ovg-model-grid>div{background:var(--color-fill-1);border-right:1px solid var(--border-subtle)}
+.ovg-model-grid ol{list-style:none;display:grid;gap:8px;padding:0;margin:0}
+.ovg-model-grid li button{display:grid;text-align:left;gap:4px;white-space:normal;overflow-wrap:anywhere;justify-items:start;width:100%;height:auto;padding:10px;border-left:3px solid var(--border-subtle)}
+.ovg-model-grid li button[aria-pressed=true]{border-left-color:var(--ov-action)}
+.ovg-model-grid small{font-weight:400;color:var(--text-secondary)}
+.ovg-model-grid label{display:grid;gap:4px}
+.ovg-model-grid select{width:100%;min-width:0}
+
+.ovg-model:has(.ovg-model-graph){grid-template-rows:auto auto minmax(220px,1fr) auto auto}
+.ovg-model-graph{overflow:auto;max-height:158px;background:var(--color-fill-1);border-radius:6px}
+.ovg-model-graph g{cursor:pointer}

@@ -1,0 +1,9 @@
+# PROC-06 · Mô hình xử lý vector
+
+Result: DEV
+
+Đối chiếu ProcessingModeler.tsx, model-run-journal.ts tại 0c49d376 với processing_models.rs tại 277af6fb.
+Ca tự động dựng hai nhánh dùng chung nguồn, ngăn vòng và bước thiếu, lưu rồi mở lại sau F5, mất phản hồi tại bước thứ hai, chặn nguồn đổi và phục hồi đúng mã gửi.
+Kịch bản máy chủ dùng dự án cô lập, lưu và cập nhật theo revision, thử xung đột rồi chạy vùng đệm, trọng tâm và bao lồi.
+Nhật ký trong thẻ trình duyệt chỉ chứa mã và hàm băm. Mỗi bước tạo lớp riêng. Dừng không xóa lớp đã tạo.
+Chưa đối chiếu mô hình raster, hai người thật đồng thời và khôi phục khi mất hẳn bộ nhớ phiên.
