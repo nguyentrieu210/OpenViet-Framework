@@ -1,0 +1,14 @@
+.ovg-raster .ovg-raster-columns{display:grid;grid-template-columns:minmax(280px,2fr) minmax(340px,3fr);height:min(560px,68vh)}
+.ovg-raster-columns>div{min-width:0;display:grid;align-content:start;gap:12px;overflow:auto;padding:16px}
+.ovg-raster-columns>div:first-child{background:var(--color-fill-1);border-right:1px solid var(--border-subtle)}
+.ovg-raster .ovg-raster-entry{height:auto;text-align:left;white-space:normal;overflow-wrap:anywhere;display:grid;justify-content:start;gap:4px;padding:10px}
+.ovg-raster :is(label,fieldset){display:grid;align-content:start;gap:6px;min-width:0;overflow-wrap:anywhere}
+.ovg-raster fieldset{border:none;padding:0;margin:0;gap:12px}
+.ovg-raster form fieldset{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ovg-raster form{padding:18px;max-height:70vh}
+.ovg-raster form .ovg-create-actions{margin-top:18px}
+.ovg-raster img{width:100%;cursor:crosshair}
+.ovg-raster :is(select,input,textarea){min-width:0;width:100%;box-sizing:border-box}
+.ovg-raster textarea{font-family:monospace;resize:vertical}
+.ovg-raster .ovg-gcp-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ovg-raster .ovg-geo-pair svg{width:100%;height:auto}

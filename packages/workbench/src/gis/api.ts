@@ -470,6 +470,32 @@ export class GisClient {
     check(result.operation_id === operationId);
     return { layerId: uuid(result.layer_id), sourceId: uuid(result.source_id) };
   }
+  async rasters(scope:GisScope,signal:AbortSignal){
+    const row=object(await this.request(projectPath(scope)+'/raster/layers',signal));
+    return items(row.items);
+  }
+  async computeRaster(scope:GisScope,mode:'layers'|'georeference',form:FormData,signal:AbortSignal){
+    let size=0;
+    form.forEach(v=>{size+=typeof v==='string'?new TextEncoder().encode(v).length:v.size});
+    if(size>8*1024*1024-8192)throw new GisError(413,'Tổng yêu cầu cần nhỏ hơn 8 MiB.');
+    const csrf=object(await this.request('/auth/csrf',signal));
+    const res=await this.send('/api/v1'+projectPath(scope)+'/raster/'+mode,{
+      headers:{Accept:'application/json','X-OpenVietGIS-CSRF':text(csrf.token)},method:'POST',
+      cache:'no-store',mode:'same-origin',credentials:'same-origin',redirect:'error',signal,body:form});
+    if(!res.ok)throw new GisError(res.status,res.status===422?'Không xử lý được. Kiểm tra hệ tọa độ, băng và tham số.':
+      messages[res.status]??'Không nhận được kết quả từ máy chủ raster.');
+    return object(await res.json());
+  }
+  async rasterTile(scope:GisScope,id:string,z:number,x:number,y:number,signal:AbortSignal){
+    check([z,x,y].every(v=>Number.isSafeInteger(v)&&v>=0)&&z<=20&&x<2**z&&y<2**z);
+    const res=await this.send('/api/v1'+projectPath(scope)+'/raster/layers/'+uuid(id)+'/tiles/'+z+'/'+x+'/'+y+'.png',{
+      headers:{Accept:'image/png'},method:'GET',signal,cache:'no-store',credentials:'same-origin',mode:'same-origin',redirect:'error'});
+    if(res.status===404)return null;
+    if(!res.ok)throw new GisError(res.status,'Không thể đọc ô ảnh.');
+    const blob=await res.blob();
+    check(blob.type==='image/png'&&blob.size<=2*1024*1024);
+    return blob;
+  }
   async models(scope:GisScope,signal?:AbortSignal){
     const raw=object(await this.request(projectPath(scope)+'/processing/models',signal));
     return items(raw.items).filter(row=>{

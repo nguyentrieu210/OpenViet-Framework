@@ -1,3 +1,4 @@
+import type {Surface} from './raster';
 import {pencil,type Work} from './geometryPlan';
 import {useMapThemes} from './useMapThemes';
 import type {LayerState} from './useProject';
@@ -50,6 +51,10 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   const data = useProject(scope, expire, gis);
   const desktop=!!desktopUser;
   const reviewKey=viewer?'ovf:gis:review:'+JSON.stringify([viewer,scope.organizationId,scope.projectId]):undefined;
+  const [overlay,setOverlay]=useState<{scope:string;items:Surface[]}>();
+  const rasterKey=JSON.stringify([viewer,scope.organizationId,scope.projectId]);
+  const rasters=overlay?.scope===rasterKey?overlay.items:[];
+  const paintRaster=(items:Surface[])=>setOverlay({scope:rasterKey,items});
   const prefKey=desktop&&scope.projectId&&reviewKey?reviewKey+':layers':undefined;
   const [prefs,setPrefs]=useState(()=>{
     try{return preferences(prefKey?localStorage.getItem(prefKey):null)}
@@ -316,7 +321,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   useEffect(()=>{
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
-  return { ...data,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, selectRows, refresh, cancel, draft, edit, saving, submit, verifyWrite, warning, notice, conflict,
     locate(coordinates:[number,number]){
       if(busy)return;

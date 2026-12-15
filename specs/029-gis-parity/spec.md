@@ -187,3 +187,7 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 ### FR-050 · Mô hình xử lý theo dự án
 
 Đối chiếu apps/frontend/src/processing/ProcessingModeler.tsx và model-run-journal.ts tại 0c49d376 với processing_models.rs tại 277af6fb. Cho ghép nhánh, đặt tham số, lưu mới, lưu bản sao, mở lại theo revision và chạy có xác nhận. Từ chối vòng và tham chiếu thiếu trước khi ghi. Kiểm lại quyền, phiên bản và nguồn khi chạy từng bước. Khi mất phản hồi, dùng mã cũ để đối soát. Dừng giữa các bước phải giữ các lớp đã tạo và không gửi lại bước đã xong. Tách nạp, tính raster và nắn ảnh theo FR-051 đến FR-053 vì cần worker GDAL và đường truyền nhị phân riêng.
+
+### FR-051 đến FR-053 · Raster và khống chế
+
+Đối chiếu raster/ProjectRaster.tsx, raster-params.ts, georeference-contract.ts và vector-georeference.ts tại 0c49d376. Cùng tổ chức và dự án như bản đồ. Tính qua worker máy chủ, ưu tiên mã raster dự án. Không chuyển khóa qua URL ô ảnh, giữ kiểm tra CSRF và giới hạn 8 MiB của gateway cả yêu cầu. Chỉ gửi sau khi xác nhận. Ô ảnh NoData giữ trong suốt, ảnh chỉ hiển thị trên bản đồ phẳng. Nắn GeoTIFF kiểm SHA-256 hai chiều, xem sai số từng GCP rồi chọn lưu. Nắn XY trên đối tượng được chọn chỉ ghi sau xem trước, xác minh lại lớp và quyền, giữ thuộc tính và mã.

@@ -20,7 +20,7 @@ function paths(g:GisGeometry){
   return [...s.points.map(p=>[p]),...s.lines,...s.polygons.flat()].map(row=>row.map(project));
 }
 
-function Compare({before,after}:{before:GisGeometry[];after:GisGeometry[]}){
+export function Compare({before,after}:{before:GisGeometry[];after:GisGeometry[]}){
   const groups=[before,after].map(group=>group.map(paths));
   let west=Infinity,south=Infinity,east=-Infinity,north=-Infinity;
   for(const group of groups)for(const shape of group)for(const path of shape)for(const [x,y] of path){

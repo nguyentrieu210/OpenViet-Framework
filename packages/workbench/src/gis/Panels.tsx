@@ -1,3 +1,4 @@
+import {RasterSurface} from './RasterSurface';
 import {AttributeTable} from './AttributeTable';
 import {useWindowLayers} from './useWindowLayers';
 import {createPortal} from 'react-dom';
@@ -128,10 +129,12 @@ export function MapPanel() {
     <GisMap onViewport={region.viewport} crsRequest={m.crsRequest} resumeKey={m.desktop&&m.reviewKey&&m.scope.projectId&&m.doc.base&&!m.loading&&!m.failure&&
       (!m.layers.length||m.layers.some(r=>r.meta.readable))?m.reviewKey+':resume-v1':undefined}
       renderScope={scope} progress={progress} preference={m.reviewKey?m.reviewKey+":crs":undefined} snapPolicy={m.snapping} onSnapping={value=>m.setSnapping(prev=>({...prev,enabled:value}))}
-      configureSnap={()=>m.open('snapping')} frame={m.savedGeometry} navigation={globe?null:m.navigation} digitizingHost={m.digitizing} grid={{visible:grid,change:showGrid}} imagery={imagery}
-      background={!workspaceActive||!Background||m.loading||terrain==='off'||globe?undefined:(view,size,bearing)=>
-        <Suspense fallback={null}><Background progress={m.desktop?reportTiles:undefined} view={view} size={size} bearing={bearing} source={terrain}
+      configureSnap={()=>m.open('snapping')} frame={m.savedGeometry} navigation={globe?null:m.navigation} digitizingHost={m.digitizing} grid={{visible:grid,change:showGrid}} imagery={imagery||terrain==='off'&&m.rasters.length>0}
+      background={!workspaceActive||m.loading||globe||(!Background||terrain==='off')&&!m.rasters.length?undefined:(view,size,bearing)=><>
+        {Background&&terrain!=='off'&&<Suspense fallback={null}><Background progress={m.desktop?reportTiles:undefined} view={view} size={size} bearing={bearing} source={terrain}
           failed={()=>m.fallback(terrain)}/></Suspense>}
+        {m.rasters.map(row=><RasterSurface key={row.item.id} surface={row} view={view} size={size}/>)}
+      </>}
       tool={tool} onToolChange={setTool} activeLayerId={m.layer?.meta.id}
     fitLayerKey={m.layerFit} fitSetKey={setFit} onPick={(hits,mode)=>void region.select(hits,mode)} marked={marked} layers={layers} topLayerFirst onCenter={m.doc.track} restoreCamera={m.doc.camera} selected={m.draft && m.layer ? {layerId:m.layer.meta.id,featureId:m.draft.feature.id} : m.selected}
     editMode={m.drawing} onSelect={target=>void region.select(target?[target]:[])} onCancel={m.cancel} onApply={m.geometry}
