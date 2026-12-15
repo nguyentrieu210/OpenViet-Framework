@@ -182,3 +182,9 @@
   .ovf-store-info .ovf-related button { padding:12px 0; }
   .ovf-about > p, .ovf-release-list > p { font-size:13px; }
 }
+
+.ovf-store-info .ovf-erp-modules { display:block; }
+.ovf-store-info .ovf-erp-modules ul { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:6px 16px; }
+.ovf-store-info .ovf-erp-modules li { display:flex; align-items:stretch; padding:0; }
+.ovf-store-info .ovf-erp-modules li button:first-child { flex:1; padding:10px; }
+.ovf-store-info .ovf-erp-modules li .erp-zoom { display:grid; place-items:center; width:34px; color:var(--link); }

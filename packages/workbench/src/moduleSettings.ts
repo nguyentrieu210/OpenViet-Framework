@@ -21,7 +21,7 @@ export function useModuleSettings(installed:readonly BusinessWorkspace[], compan
   const request=useCallback(async (signal:AbortSignal, change?:{kind:'enabled'|'pins';version:number;ids:string[]})=>{
     const pins=change?.kind==='pins';
     const url='/api/erp/'+(pins?'module-pins':'modules')+'?company='+encodeURIComponent(company);
-    const headers=new Headers({Authorization:'Bearer '+token});
+    const headers=new Headers({Authorization:'Bearer '+token,'X-OVF-Company':company});
     if(change)headers.set('Content-Type','application/json');
     const response=await erpFetch(url,{method:change?'PUT':'GET',signal:AbortSignal.any([signal,AbortSignal.timeout(12000)]),
       cache:'no-store',headers,body:change?JSON.stringify({version:change.version,[change.kind]:change.ids}):undefined});
@@ -34,7 +34,7 @@ export function useModuleSettings(installed:readonly BusinessWorkspace[], compan
   useEffect(()=>{
     ++generation.current;
     pending.current=false;
-    if(!company || !token || !installed.length){set(undefined);return}
+    if(!company || !token){set(undefined);return}
     if(!active)return;
     const controller=new AbortController();
     async function read(){

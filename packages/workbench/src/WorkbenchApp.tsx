@@ -1,3 +1,5 @@
+import {isErpApp} from './components/ErpModules';
+import {useStoreCompany} from './companyDirectory';
 import {useModuleSettings,moduleAllowsDocument} from './moduleSettings';
 import {useHostedErp, type LoadErp} from './HostedErp';
 import {navigate} from './identity/navigation';
@@ -243,8 +245,10 @@ export function WorkbenchApp({
   const installed = erp.active ? erp.product?.workspaces ?? NO_WORKSPACES : !isManaged ? productWorkspaces : scope && catalog.some(app => app.id === scope)
     ? applicationWorkspaces?.[scope] ?? NO_WORKSPACES : NO_WORKSPACES;
   const companyErp=erp.active || !!(ProductBoundary && productRoute && productHome);
-  const company=erp.product?erp.company:companyErp?storageKey:'';
-  const modules=useModuleSettings(erp.product?.workspaces ?? installed,company,layoutUserId,authToken,active && companyErp);
+  const storeActive=active && storefront && !frameworkPage && erp.available;
+  const storeCompany=useStoreCompany(principal,authToken,erp.company,storeActive);
+  const company=erp.company || (companyErp?storageKey:storeActive?storeCompany.catalog?.company?.code??'':'');
+  const modules=useModuleSettings(erp.product?.workspaces ?? installed,company,layoutUserId,authToken,active && (companyErp || storeActive));
   const moduleSettings=companyErp?modules.settings:undefined;
   const workspaces=companyErp && authToken ? modules.visible : installed;
   const selected=selections[namespace];
@@ -909,7 +913,7 @@ export function WorkbenchApp({
         return local;
       }
       for (const app of frameworkApps) {
-        if (isServiceApp(app.id) || (erp.available && app.id==='erp_core')) continue;
+        if (isServiceApp(app.id) || (erp.available && isErpApp(app.id))) continue;
         const first = frameworkDocs.find(doc => doc.app === app.id && !doc.is_child);
         if (!first || serviceApps.some(service => service.title === app.label && services.some(row => row.app_id === service.id))) continue;
         reg.register({
@@ -1222,7 +1226,7 @@ export function WorkbenchApp({
   );
 
   const content = (
-      <WorkbenchFrame erp={erp} modules={modules} companyErp={companyErp} baseMetadata={frameworkMetadata} basePermissions={permissions}
+      <WorkbenchFrame storeCompany={storeCompany} erp={erp} modules={modules} companyErp={companyErp} baseMetadata={frameworkMetadata} basePermissions={permissions}
         toolbar={ProductTools && principal && !(companyErp && definition?.id==='accounting') ? <ProductTools/> : undefined}
         showNotifications={showNotifications}
         assistantRail={sharedAssistant ? assistantRail : undefined}

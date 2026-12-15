@@ -1,10 +1,12 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { IconApps, IconList, IconRight } from '@arco-design/web-react/icon';
+import {moduleEntry} from './ErpModules';
+import {ErpIllustration} from './ErpIllustration';
 import { DiscoveryIcon } from './DiscoveryIcon';
 import { productById } from './StoreProducts';
 import './store-ecosystem.css';
 
-export type Listing = { id: string; title: string; description: string; module?: string };
+export type Listing = { id: string; title: string; description: string; module?: string; status?: string };
 
 type Props = {
   children?: ReactNode;
@@ -15,11 +17,23 @@ type Props = {
   retry?: () => void;
   apps: Listing[];
   tools: Listing[];
+  modules: Listing[];
   launches: ReadonlyMap<string, () => void>;
   select: (item: Listing) => void;
 };
 
 export function StoreCardBody({ item, action }: { item: Listing; action?: string }) {
+  const entry=moduleEntry(item.module);
+  if(entry)return <>
+    <span className="eco-cover eco-erp" data-tone={entry.tone}>
+      <ErpIllustration kind={entry.kind}/><span>ERP</span>
+    </span>
+    <DiscoveryIcon id={entry.id} tone={entry.tone} icon={entry.icon}/>
+    <strong>{entry.title}</strong>
+    <span className="eco-description">{entry.detail}</span>
+    {item.status && <span className="eco-module-status">{item.status}</span>}
+    {action && <span className="eco-action">{action}<IconRight aria-hidden="true"/></span>}
+  </>;
   const product = productById.get(item.id);
   return <>
     <span className="eco-cover">{product ? <img src={product.image} srcSet={product.srcSet}
@@ -32,13 +46,14 @@ export function StoreCardBody({ item, action }: { item: Listing; action?: string
   </>;
 }
 
-export function StoreEcosystem({ apps, tools, launches, select, search, viewControls, loading, retry, onMine, children }: Props) {
+export function StoreEcosystem({ apps, tools, modules, launches, select, search, viewControls, loading, retry, onMine, children }: Props) {
   const mine = !!children;
   const [group, setGroup] = useState(0);
   useLayoutEffect(() => setGroup(0), [search]);
   const groups = [
-    { title: 'Tất cả', items: [...apps, ...tools] },
-    { title: 'Ứng dụng', items: apps },
+    { title: 'Tất cả', items: [...apps, ...tools, ...modules] },
+    { title: 'Ứng dụng', items: [...apps,...modules] },
+    { title: 'ERP', items: modules },
     { title: 'Tiện ích', items: tools },
   ];
   const active = groups[group].items.length ? group : 0;
@@ -61,9 +76,9 @@ export function StoreEcosystem({ apps, tools, launches, select, search, viewCont
     {mine ? children : <>
       <ul className="eco-grid">
         {groups[active].items.map(item => {
-          const open = item.module ? undefined : launches.get(item.id);
+          const open = launches.get(item.module?'erp:'+item.module:item.id);
           const details = () => select(item);
-          return <li key={item.module ? item.id + ':' + item.module : item.id} className="eco-card" data-tone={item.id}>
+          return <li key={item.module ? item.id + ':' + item.module : item.id} className="eco-card" data-tone={item.id} data-module={item.module}>
             <button type="button" className="eco-preview" aria-label={'Chi tiết ' + item.title} onClick={details}>
               <StoreCardBody item={item} action={open ? undefined : 'Xem chi tiết'} />
             </button>

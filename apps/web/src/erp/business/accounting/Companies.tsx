@@ -1,4 +1,4 @@
-import {erpFetch} from '@openviet-framework/workbench';
+import {companyTree,companySelectionKey,rememberedCompany,selectedCompany,erpFetch} from '@openviet-framework/workbench';
 import {ApprovalSettings} from './ApprovalSettings';
 import {CompanyRights} from './CompanyRights';
 import {ModuleSettings} from './ModuleSettings';
@@ -12,35 +12,20 @@ import './companies.css';
 export type Company={code:string;name:string;parent:string|null;version:number};
 const url='/api/accounting/companies';
 
-function tree(rows:Company[]){
-  const children=new Map<string|null,Company[]>();
-  for(const row of rows){
-    if(!children.has(row.parent))children.set(row.parent,[]);
-    children.get(row.parent)!.push(row);
-  }
-  const result:Array<Company & {depth:number}>=[];
-  const visit=(parent:string|null,depth:number)=>{
-    for(const child of children.get(parent)??[]){
-      result.push({...child,depth});
-      visit(child.code,depth+1);
-    }
-  };
-  visit(null,0);
-  return result;
-}
+
 
 function useCompanies(token:string){
   const [revision,refresh]=useState(0);
   const {principal}=useWorkbench();
-  const key='ovf:ledger:'+JSON.stringify([principal?.tenant_id,principal?.user_id]);
-  const [chosen,choose]=useState(()=>{try{return sessionStorage.getItem(key)??'';}catch{return '';}});
+  const key=companySelectionKey(principal);
+  const [chosen,choose]=useState(()=>rememberedCompany(key));
   function select(code:string){
     choose(code);
     try{sessionStorage.setItem(key,code);}catch{/* Keep selection in this workspace only. */}
   }
   const result=useAccountingReport<Company[]>(token?url:null,token,revision);
-  const rows=tree(result?.data??[]);
-  const current=rows.find(c=>c.code===chosen)??rows.find(c=>c.code==='OVF-VN')??rows[0];
+  const rows=companyTree(result?.data??[]);
+  const current=selectedCompany(rows,chosen);
   return {current,rows,select,empty:result?.data?.length===0,failed:!!result&&!rows.length,reload:()=>refresh(i=>i+1)};
 }
 

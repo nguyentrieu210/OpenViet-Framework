@@ -36,6 +36,7 @@ export { panelKey } from './registries';
 export { csvCell, downloadBlob } from './dataQuery';
 export { useDocumentCreation } from './components/DocTypePanel';
 export { DocumentDialog } from './components/doctype/DocumentOverlays';
+export {companySelectionKey,rememberedCompany,selectedCompany,companyTree} from './companyDirectory';
 export { principalHasRole } from './roles';
 export { LookupField } from './components/LookupField';
 export { CurrencyField } from './components/ReferenceFields';

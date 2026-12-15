@@ -4,6 +4,7 @@ import { InlineAccount } from './identity/InlineAccount';
 import { InlineLogin } from './identity/InlineLogin';
 import { AppearanceProvider, StoreDialog, useAppearance } from './components/Appearance';
 import { productById, websiteProduct } from './components/StoreProducts';
+import {isErpApp,moduleEntry,moduleUrl} from './components/ErpModules';
 import { PublicStore, StoreDirectoryContext, StoreSectionContext } from './components/Store';
 import { StoreCardBody } from './components/StoreEcosystem';
 import { AppTile, DirectoryTools } from './components/AppDirectory';
@@ -308,13 +309,13 @@ function HomeToolDialog({path, children}: {path:string; children:React.ReactNode
   </StoreDialog>;
 }
 
-function MyAppTile({ list, ...props }: React.ComponentProps<typeof AppTile> & { list: boolean }) {
+function MyAppTile({ list, module, ...props }: React.ComponentProps<typeof AppTile> & { list: boolean; module?:string }) {
   const directory=React.useContext(StoreDirectoryContext);
   if (list || !directory) return <AppTile {...props} />;
   const { id, title, summary } = props;
-  return <div className="eco-card" data-tone={id}>
-    <button type="button" className="eco-preview" aria-label={'Chi tiết '+title} onClick={()=>directory.select({id,title,description:summary})}>
-      <StoreCardBody item={{id,title,description:summary}}/>
+  return <div className="eco-card" data-tone={id} data-module={module}>
+    <button type="button" className="eco-preview" aria-label={'Chi tiết '+title} onClick={()=>directory.select({id,title,module,description:summary})}>
+      <StoreCardBody item={{id,title,module,description:summary}}/>
     </button>
     <AppTile {...props} actionOnly />
   </div>;
@@ -325,7 +326,7 @@ function MyApps() {
   const [apps, setApps] = useState<AppManifest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const {query, setQuery, list: listView, setList: setListView, inline} = React.useContext(StoreDirectoryContext)!;
+  const {hostedModules,myModules,query, setQuery, list: listView, setList: setListView, inline} = React.useContext(StoreDirectoryContext)!;
   const [reload, setReload] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -345,7 +346,7 @@ function MyApps() {
     return () => controller.abort();
   }, [identity.token, reload]);
   const needle = normalizeSearchText(query);
-  const filtered = identity.principal?.can_access_workbench === false ? [] : apps.filter(app => normalizeSearchText(app.label + ' ' + app.id).includes(needle));
+  const filtered = identity.principal?.can_access_workbench === false ? [] : apps.filter(app => !(hostedModules && isErpApp(app.id)) && normalizeSearchText(app.label + ' ' + app.id).includes(needle));
   const builtins = [
     {id:'work', title:'Việc của tôi', label:'Mở không gian làm việc', description:'Phiếu cần xử lý và việc đã gửi', href:FRAMEWORK_PAGES.work, icon:<IconList />},
     {id:'cloud', title:'OpenViệt Cloud', description:'Tệp và thư mục dùng chung', href:FRAMEWORK_PAGES.cloud, icon:<IconCloud />},
@@ -364,7 +365,14 @@ function MyApps() {
     <section className="ovf-entry-app-section" aria-labelledby="ovf-apps-title">
       <h2 id="ovf-apps-title" className="visually-hidden">Danh mục ứng dụng</h2>
       {loading ? <Busy label="Đang tải ứng dụng…" /> : error ? <Notice error><p>{error}</p><button type="button" className="ovf-entry-text-button" onClick={() => setReload((value) => value + 1)}>Thử lại</button></Notice> :
-        filtered.length || builtins.length ? <div className={listView ? 'ov-directory' : 'eco-grid'} data-list={listView}>
+        filtered.length || builtins.length || myModules.length ? <div className={listView ? 'ov-directory' : 'eco-grid'} data-list={listView}>
+          {myModules.map(item=>{
+            const entry=moduleEntry(item.module)!;
+            const href=moduleUrl(entry.id);
+            return <MyAppTile list={listView} key={'erp:'+entry.id} id={item.id} module={entry.id} title={entry.title}
+              href={href} icon={<entry.icon/>} summary={entry.detail} label={'Mở '+entry.title}
+              detail={item.status??'OpenViệt ERP'} onOpen={()=>navigate(href)}/>;
+          })}
           {builtins.map(item => <MyAppTile list={listView} key={item.id} {...item} summary={item.description} onOpen={() => item.href === '/website' ? navigate('/', {homeView:'/website'}) : navigate(item.href)} />)}
           {filtered.map(app => {
           const href = '/app?app=' + encodeURIComponent(app.id);

@@ -3,7 +3,6 @@ import { ErpIllustration } from './ErpIllustration';
 import { erpModules } from './ErpModules';
 
 export const slideInterval = 8500;
-export const moduleTones = ['openviet_erp','openviet_gis','openviet_cad','assistant','openviet_flycam','cloud','openviet_3d','openviet_gis_server'];
 
 export function useInView<T extends HTMLElement>(initiallyVisible = false, prepareDesktop = false) {
   const ref = useRef<T>(null);
@@ -72,7 +71,7 @@ export function ErpSlides({slides}: {slides: ReturnType<typeof useStoreSlides>})
   const {current, previous, reverse, finish} = slides;
   return <div className="ovf-erp-track" data-reverse={reverse} aria-hidden="true">
     {[previous, current].map(index => index < 0 ? null :
-      <div key={index} className="ovf-erp-frame" data-tone={moduleTones[index % moduleTones.length]}
+      <div key={index} className="ovf-erp-frame" data-tone={erpModules[index].tone}
         data-move={previous < 0 ? undefined : index === current ? 'in' : 'out'}
         onAnimationEnd={e => { if (e.target === e.currentTarget && index === current) finish(); }}>
         <ErpIllustration kind={erpModules[index].kind} />

@@ -1,5 +1,5 @@
 import {test,expect} from './erp-fixture.mjs';
-import {isolatedQaAdmin} from './helpers.mjs';
+import {isolatedQaAdmin,isolatedQaUser} from './helpers.mjs';
 
 test('ERP retains the shared shell, draft and navigation width across applications',async({page,request})=>{
  const {token}=isolatedQaAdmin('shared-shell');
@@ -125,6 +125,14 @@ test('Company modules and personal pins survive reload and remain isolated', asy
  await page.reload();
  await expect(rows).toHaveCount(1);
  await expect(rows.first().locator('.nav-btn')).toHaveText('Kho');
+ await click('Mở trang chủ',page.locator('.wb-activity'));
+ const shelf=page.locator('.ovf-store:visible .ovf-ecosystem');
+ await click('Ứng dụng của tôi',shelf);
+ await expect(shelf.locator('.eco-card[data-module]')).toHaveCount(1);
+ await page.reload();
+ await expect(shelf.locator('.eco-card[data-module=inventory]')).toBeVisible();
+ await shelf.getByRole('link',{name:'Mở Kho',exact:true}).click();
+ await expect(choose).toHaveValue('SMALL');
  await settings();await click('Bỏ chọn tất cả');
  page.once('dialog',dialog=>dialog.accept());
  await save();
@@ -137,4 +145,83 @@ test('Company modules and personal pins survive reload and remain isolated', asy
  await click('Bỏ ghim Kho',nav);
  await expect(rows.first().locator('.nav-btn')).toContainText('Kế toán');
  expect(errors).toEqual([]);
+});
+
+test('Store lists ERP modules, respects company choices and opens the selected module in one shell',async({page,request})=>{
+ const {token}=isolatedQaAdmin('store-erp');
+ const headers={Authorization:'Bearer '+token,'X-OVF-Company':'OVF-VN'};
+ const endpoint='/api/erp/modules?company=OVF-VN';
+ const configure=await request.put(endpoint,{headers,data:{version:0,enabled:['people','inventory']}});
+ expect(configure.ok()).toBe(true);
+ expect((await request.put('/api/erp/module-pins?company=OVF-VN',{headers,data:{version:0,pins:['inventory']}})).ok()).toBe(true);
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.addInitScript(t=>{
+   sessionStorage.setItem('ovf:session:token',t);
+   localStorage.setItem('ovf:appearance:v1','light');
+ },token);
+ await page.goto('/');
+ const button=(name,scope=page)=>scope.getByRole('button',{name,exact:true});
+ const store=page.locator('.ovf-store:visible');
+ const grid=store.locator('.ovf-ecosystem');
+ const cards=grid.locator('.eco-card[data-module]');
+ await expect(button('Ứng dụng của tôi',grid)).toBeVisible();
+ await expect(button('Chi tiết Kho',grid)).toHaveCount(1);
+ await expect(button('Mở Kho',page.locator('.wb-activity'))).toHaveCount(0);
+ await expect(button('Truy cập Bán hàng',grid)).toHaveCount(0);
+ await button('ERP 13',grid).click();
+ await expect(button('ERP 13',grid)).toHaveAttribute('aria-pressed','true');
+ await expect(cards).toHaveCount(13);
+ await expect(button('Truy cập Kho',grid)).toBeVisible();
+ await expect(button('Truy cập Bán hàng',grid)).toHaveCount(0);
+ await grid.evaluate(n=>n.scrollIntoView());
+ await page.screenshot({path:test.info().outputPath('market-erp.png')});
+ await button('Chi tiết Bán hàng',grid).click();
+ const info=store.locator('.ovf-store-info');
+ await expect(info.getByRole('heading',{name:'Bán hàng',exact:true})).toBeVisible();
+ await expect(button('Mở Bán hàng',info)).toHaveCount(0);
+ const enable=info.getByRole('button',{name:/^Bật cho /});
+ page.once('dialog',d=>d.dismiss());
+ await enable.click();
+ await expect(enable).toBeVisible();
+ page.once('dialog',d=>d.accept());
+ await enable.click();
+ await expect(button('Mở Bán hàng',info)).toBeVisible();
+ await expect.poll(async()=> (await (await request.get(endpoint,{headers})).json()).enabled.sort()).toEqual(['inventory','people','sales']);
+ await button('Quay lại',info).click();
+ await button('Ứng dụng của tôi',grid).click();
+ await expect(cards).toHaveCount(3);
+ await expect(cards.first()).toHaveAttribute('data-module','inventory');
+ await button('Chi tiết Kho',grid).click();
+ await expect(info.getByRole('heading',{name:'Kho',exact:true})).toBeVisible();
+ await page.screenshot({path:test.info().outputPath('market-inventory.png')});
+ const shell=await page.locator('.ovf-workbench').elementHandle();
+ await button('Mở Kho',info).click();
+ await expect(page).toHaveURL(/app=openviet_erp&module=inventory/);
+ const nav=page.locator('#workbench-nav .ovf-business-list');
+ await expect(button('Kho',nav)).toHaveAttribute('aria-current','page');
+ expect(await shell.evaluate(el=>el.isConnected)).toBe(true);
+ await button('Mở trang chủ',page.locator('.wb-activity')).click();
+ await page.getByRole('searchbox',{name:'Tìm ứng dụng',exact:true}).fill('nhan su');
+ await button('Truy cập Nhân sự',grid).click();
+ await expect(button('Nhân sự',nav)).toHaveAttribute('aria-current','page');
+ await page.reload();
+ await expect(button('Nhân sự',nav)).toHaveAttribute('aria-current','page');
+ expect(errors).toEqual([]);
+});
+
+test('Members see disabled modules in the store without an activation action',async({page,request})=>{
+ const tenant=crypto.randomUUID();
+ const admin=isolatedQaUser('store-admin',tenant,'admin').token;
+ const user=isolatedQaUser('store-member',tenant,'editor').token;
+ const reply=await request.put('/api/erp/modules?company=OVF-VN',{
+   headers:{Authorization:'Bearer '+admin},data:{enabled:['inventory'],version:0}});
+ expect(reply.ok()).toBe(true);
+ await page.addInitScript(t=>sessionStorage.setItem('ovf:session:token',t),user);
+ await page.goto('/');
+ const shelf=page.locator('.ovf-store:visible .ovf-ecosystem');
+ await expect(shelf.getByRole('button',{name:'Truy cập Kho',exact:true})).toBeVisible();
+ await shelf.getByRole('button',{name:'Chi tiết Nhân sự',exact:true}).click();
+ const info=page.locator('.ovf-store-info');
+ await expect(info).toContainText('Liên hệ quản trị viên');
+ await expect(info.getByRole('button',{name:/^(Bật cho|Mở Nhân sự)/})).toHaveCount(0);
 });

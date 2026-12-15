@@ -73,3 +73,9 @@
   .ovf-ecosystem .eco-filters button { padding-inline: 5px; font-size: 12px; }
   .ovf-ecosystem .ovf-explore-heading h2 { font-size: 18px; }
 }
+
+.eco-cover.eco-erp { position:relative; }
+.eco-erp .ovf-erp-sheet { left:66%; top:50%; width:min(55cqw,112cqh); transform:translate(-50%,-50%) rotate(-5deg); }
+.eco-erp > span { position:absolute; top:14%; left:var(--pad); font:700 11px/18px var(--ov-font); color:white; letter-spacing:.1em; }
+.eco-preview .eco-module-status { position:absolute; bottom:calc(var(--pad) + 6px); right:var(--pad); color:var(--d-muted); font:500 12px/18px var(--ov-font); }
+.eco-card[data-module] .eco-action { padding-inline:10px; }

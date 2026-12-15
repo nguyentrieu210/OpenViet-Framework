@@ -21,6 +21,7 @@ type FrameProps = {storePaused?:boolean} & Pick<ComponentProps<typeof WorkbenchH
 > & Partial<Pick<ComponentProps<typeof WorkbenchNavigation>,
   'canUseStudio' | 'services' | 'filteredApps' | 'loading' | 'bootError'
 >> & {
+  storeCompany?:ReturnType<typeof import('./companyDirectory').useStoreCompany>;
   modules?:ReturnType<typeof import('./moduleSettings').useModuleSettings>;
   companyErp?:boolean;
   erp?: ReturnType<typeof import('./HostedErp').useHostedErp>;
@@ -45,7 +46,7 @@ type FrameProps = {storePaused?:boolean} & Pick<ComponentProps<typeof WorkbenchH
 
 /** Products supply a workspace and a session adapter. Framework owns the entire outer frame. */
 export function WorkbenchFrame({
-  erp,modules,companyErp,baseMetadata,basePermissions,frame, active = true, home = false, storePaused, mode, canUseStudio = false,
+  erp,modules,storeCompany,companyErp,baseMetadata,basePermissions,frame, active = true, home = false, storePaused, mode, canUseStudio = false,
   services = [], filteredApps = [], loading = false, bootError = '',
   online, status, summary, detail, aiScope, frameworkPage, assistantRail, dock, toolbar, placeholder, hosted, children, ...header
 }: FrameProps) {
@@ -102,7 +103,10 @@ export function WorkbenchFrame({
   const Selection = assistantRail ? SelectionProvider : Fragment;
   const content = <Selection><DocumentCreationProvider>
     <main id={active ? 'workbench-main' : undefined} className="workspace" data-service={service} tabIndex={-1}>
-      {storefront && !frameworkPage && <Store paused={storePaused} query={storeQuery} setQuery={setStoreQuery} actions={actions} installed={metadata.getApps()} adminToken={principalHasRole(principal, 'admin') ? authToken : undefined} />}
+      {storefront && !frameworkPage && <Store erpAccess={erp?.available && storeCompany && modules ? {
+        catalog:storeCompany.catalog,settings:modules.settings,error:storeCompany.catalog?.error || modules.error,
+        retry:()=>{storeCompany.reload();modules.reload();}
+      }:undefined} paused={storePaused} query={storeQuery} setQuery={setStoreQuery} actions={actions} installed={metadata.getApps()} adminToken={principalHasRole(principal, 'admin') ? authToken : undefined} />}
       {toolbar && <div className="ovf-workspace-tools" role="toolbar" aria-label={header.brandName}>{toolbar}</div>}
       {placeholder ?? stack}
       {hosted?.views}

@@ -1,12 +1,12 @@
 import { memo, useEffect, useRef } from 'react';
 import {
-  IconApps, IconArchive, IconArrowRise, IconArrowUp, IconBook, IconCalendar, IconCamera, IconCodeSandbox,
-  IconCompass, IconDesktop, IconEdit, IconFile, IconFolder, IconLeft, IconLocation, IconMessage,
-  IconPause, IconPlayArrow, IconRight, IconRobot, IconScan, IconSchedule, IconSettings, IconStorage, IconSwap, IconTag,
-  IconThunderbolt, IconTool, IconUserAdd, IconUserGroup, IconZoomIn,
+  IconApps, IconArrowUp, IconBook, IconCamera, IconCodeSandbox,
+  IconCompass, IconEdit, IconFolder, IconLeft, IconLocation, IconMessage,
+  IconPause, IconPlayArrow, IconRight, IconRobot, IconScan, IconStorage, IconSwap,
+  IconThunderbolt, IconTool, IconZoomIn,
 } from '@arco-design/web-react/icon';
 import type { CatalogItem } from '../MarketplaceExperience';
-import { ErpSlides, useInView, useStoreSlides, moduleTones } from './StoreCarousel';
+import { ErpSlides, useInView, useStoreSlides } from './StoreCarousel';
 import { ErpIllustration } from './ErpIllustration';
 import { erpModules, type ErpKind } from './ErpModules';
 import { ProductArt } from './ProductArt';
@@ -45,13 +45,6 @@ const cloud = app('cloud', 'Kho tệp dùng chung', 'Tìm tài liệu theo tên,
 const assistant = app('assistant', 'Trợ lý dữ liệu', 'Chọn một cột để hỏi về dữ liệu, xem đề xuất sửa văn bản hoặc tạo báo cáo.');
 const framework = app('framework', 'Không gian làm việc', 'Chuyển giữa ERP và GIS rồi trở về đúng các tab đang mở. Lưu bố cục theo cách bạn làm việc.');
 const erp = app('openviet_erp', erpModules.length + ' phân hệ', 'Quản lý tài chính, nhân sự và sản xuất. Theo dõi chứng từ từ lúc lập đến khi phê duyệt.');
-const moduleStyles = [
-  ['Tài chính', IconBook], ['Hồ sơ nhân viên', IconUserGroup], ['Quản lý thời gian', IconCalendar],
-  ['Chi phí và phê duyệt', IconFile], ['Chi phí dự án', IconCompass], ['Văn bản và chữ ký', IconEdit],
-  ['Lương và phụ cấp', IconSchedule], ['Hàng hóa và vật tư', IconArchive], ['Quan hệ khách hàng', IconUserAdd],
-  ['Đơn mua', IconTag], ['Báo giá và đơn bán', IconArrowRise], ['Định mức và sản lượng', IconSettings],
-  ['Khấu hao và bàn giao', IconDesktop],
-] as const;
 
 function feature(source: Entry, title: string, category: string, description: string, icon: typeof IconApps): Entry {
   return { ...source, title, category, description, icon };
@@ -94,9 +87,9 @@ const collections: Collection[] = [
   {
     title: 'Quản trị doanh nghiệp', label: 'Quản trị', icon: IconBook,
     intro: 'Khám phá ' + erpModules.length + ' phân hệ trong OpenViệt ERP.',
-    items: erpModules.map(({kind, title, detail}, i) => ({
-      ...erp, kind, module: title, title, category: moduleStyles[i][0], icon: moduleStyles[i][1],
-      tone: moduleTones[i % moduleTones.length], description: detail,
+    items: erpModules.map(({id,kind,title,detail,category,icon,tone}) => ({
+      ...erp, kind, module: id, title, category, icon,
+      tone, description: detail,
     })),
   },
   {

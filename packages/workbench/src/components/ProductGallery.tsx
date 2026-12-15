@@ -1,7 +1,7 @@
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
 import { IconClose, IconPause, IconPlayArrow, IconLeft, IconRight, IconCheckCircleFill } from '@arco-design/web-react/icon';
 import type { StoreProduct } from './StoreProducts';
-import { ErpSlides, moduleTones, useInView, useStoreSlides } from './StoreCarousel';
+import { ErpSlides, useInView, useStoreSlides } from './StoreCarousel';
 import { ErpIllustration } from './ErpIllustration';
 import { erpModules } from './ErpModules';
 import { ProductArt } from './ProductArt';
@@ -37,7 +37,7 @@ export const ProductGallery = forwardRef<GalleryHandle, GalleryProps>(function P
   const dialog = useRef<HTMLDialogElement>(null);
   const [index, setIndex] = useState<number | null>(null);
   const initial = Math.max(0, erpModules.findIndex(item => item.title === module));
-  const slides = useStoreSlides(erpModules.length, isErp && visible && running && index === null, initial);
+  const slides = useStoreSlides(erpModules.length, isErp && !module && visible && running && index === null, initial);
   const total = isErp ? erpModules.length + 1 : 2;
   const moduleIndex = (index ?? 0) - 1;
   const selected = isErp && moduleIndex >= 0 ? erpModules[moduleIndex] : undefined;
@@ -58,7 +58,7 @@ export const ProductGallery = forwardRef<GalleryHandle, GalleryProps>(function P
       <h2>Hình ảnh và minh họa</h2>
       {isErp && <div className="ovf-gallery-controls">
         <small>{slides.current+1} / {erpModules.length}</small>
-        {running && <button type="button" data-playback onClick={slides.toggle}
+        {running && !module && <button type="button" data-playback onClick={slides.toggle}
           aria-label={slides.paused ? 'Phát ảnh phân hệ' : 'Tạm dừng ảnh phân hệ'}>
           {slides.paused ? <IconPlayArrow /> : <IconPause />}
         </button>}
@@ -90,7 +90,7 @@ export const ProductGallery = forwardRef<GalleryHandle, GalleryProps>(function P
       <header><span>{selected?.title ?? product.title} · {(index ?? 0)+1} / {total}</span>
         <button type="button" aria-label="Đóng ảnh" onClick={() => dialog.current?.close()}><IconClose /></button>
       </header>
-      <div className="ovf-large-image" data-tone={selected ? moduleTones[moduleIndex % moduleTones.length] : undefined}
+      <div className="ovf-large-image" data-tone={selected?.tone}
         onTouchStart={e => { touch.current = [e.touches[0].clientX, e.touches[0].clientY]; }}
         onTouchEnd={e => {
           if (!touch.current) return;

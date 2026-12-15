@@ -20,9 +20,14 @@ import { ProductArt } from './ProductArt';
 import { promos, productById, type StoreProduct } from './StoreProducts';
 import { useStoreMotion } from './useStoreMotion';
 import type { AppManifest } from '../types';
-import { erpModules } from './ErpModules';
+import type {StoreErpAccess} from './StoreErpAccess';
+import { erpModules, isErpApp, moduleUrl, type ErpEntry } from './ErpModules';
 import './store.css';
 import './home.css';
+
+function moduleListing(entry:ErpEntry):Product {
+  return {id:'openviet_erp',module:entry.id,title:entry.title,description:entry.detail};
+}
 
 function listing({ id, title, caption }: StoreProduct): Product {
   return { id, title, description: caption };
@@ -127,7 +132,7 @@ export const StoreSectionContext = React.createContext<{
 } | null>(null);
 
 export const StoreDirectoryContext = React.createContext<{
-  select: (item: Product) => void; query: string; setQuery: (value: string) => void; list: boolean; setList: (list: boolean) => void; inline: boolean;
+  hostedModules:boolean; myModules:Product[]; select: (item: Product) => void; query: string; setQuery: (value: string) => void; list: boolean; setList: (list: boolean) => void; inline: boolean;
 } | null>(null);
 
 function StoreSection({inline = false}: {inline?: boolean}) {
@@ -192,7 +197,7 @@ export function StoreSearch({ query, onChange }: { query: string; onChange: (val
   </label>;
 }
 
-export function Store({ query, setQuery, actions, installed = [], adminToken, request, paused, portalOnly }: { portalOnly?: boolean; request?: (next: string) => void; paused?: boolean; query: string; setQuery: (value: string) => void; actions?: Actions; installed?: AppManifest[]; adminToken?: string }) {
+export function Store({ erpAccess, query, setQuery, actions, installed = [], adminToken, request, paused, portalOnly }: { erpAccess?:StoreErpAccess; portalOnly?: boolean; request?: (next: string) => void; paused?: boolean; query: string; setQuery: (value: string) => void; actions?: Actions; installed?: AppManifest[]; adminToken?: string }) {
   const catalog = useResource<CatalogItem[]>('/api/marketplace/catalog');
   const [selected, setSelected] = useState<Product>();
   const feed = React.useRef<HTMLDivElement>(null);
@@ -257,12 +262,13 @@ export function Store({ query, setQuery, actions, installed = [], adminToken, re
   const localErp = !actions?.has('openviet_erp') && actions?.has('erp_core') &&
     installed.some(app => app.id === 'erp_core' && displayBrand(app.label) === productById.get('openviet_erp')?.title);
   for (const app of installed) {
-    if (localErp && app.id === 'erp_core') continue;
+    if ((erpAccess && isErpApp(app.id)) || (localErp && app.id === 'erp_core')) continue;
     if (actions?.has(app.id) && ![...apps, ...shortcuts].some(item => item.id === app.id)) {
       apps.push({ id: app.id, title: displayBrand(app.label), description: app.description || 'Ứng dụng của tổ chức' });
     }
   }
   for (const item of packages) {
+    if (erpAccess && isErpApp(item.app_id)) continue;
     if (![...apps, ...shortcuts].some(app => app.id === item.app_id)) apps.push({ id: item.app_id, title: displayBrand(item.title), description: item.description?.replace(/ · [a-f0-9]{64}$/i, '') || item.publisher_id });
   }
   const needle = normalizeSearchText(query.trim());
@@ -271,11 +277,20 @@ export function Store({ query, setQuery, actions, installed = [], adminToken, re
     return normalizeSearchText([item.title, item.description, features].join(' ')).includes(needle);
   };
   const results = needle ? apps.filter(matches) : apps, matchingTools = needle ? shortcuts.filter(matches) : shortcuts;
-  if (needle) for (const {title, detail} of erpModules) {
-    if (normalizeSearchText(title + ' ' + detail).includes(needle)) {
-      results.push({id: 'openviet_erp', title, description: 'OpenViệt ERP · ' + detail, module: title});
-    }
-  }
+  const {catalog:companyCatalog,settings}=erpAccess??{};
+  const company=companyCatalog?.company;
+  const ready=!!company && company.code===settings?.company && !erpAccess?.error;
+  const catalogModules=erpModules.filter(entry=>!needle ||
+    normalizeSearchText(['OpenViệt ERP',entry.title,entry.category,entry.detail,entry.id].join(' ')).includes(needle));
+  const modules=catalogModules.map(entry=>{
+    const status=!ready?undefined:!companyCatalog.installed.includes(entry.id)?'Chưa cài'
+      : !settings.enabled.includes(entry.id)?'Đã tắt':settings.pins.includes(entry.id)?'Đã ghim':undefined;
+    return {...moduleListing(entry),status};
+  });
+  const myModules=ready ? [...new Set([...settings.pins,...settings.enabled])].flatMap(id=>{
+    const item=modules.find(row=>row.module===id);
+    return item && settings.enabled.includes(id) ? [item] : [];
+  }) : [];
   const active = selected?.id === 'website' ? undefined : packages.find(item => item.app_id === selected?.id);
   const launches = new Map(actions);
   if (actions) {
@@ -300,8 +315,16 @@ export function Store({ query, setQuery, actions, installed = [], adminToken, re
     if (isWorkspaceFrontendDisabled(id) && !((localErp || hostedErp) && id === 'openviet_erp')) launches.delete(id);
   }
 
-  const openSelected = selected && launches.get(selected.id);
-  return <StoreDirectoryContext.Provider value={{...directory,select}}>
+  if(erpAccess && ready) {
+    for(const entry of erpModules)if(settings.enabled.includes(entry.id))
+      launches.set('erp:'+entry.id,()=>navigate(moduleUrl(entry.id)));
+  }
+  const openSelected = selected?.module
+    ? (!actions && hostedErp ? ()=> (request??navigate)(moduleUrl(selected.module!))
+      : launches.get('erp:'+selected.module) ?? (!hostedErp?launches.get(selected.id):undefined))
+    : selected && launches.get(selected.id);
+  const chooseModule=(entry:ErpEntry)=>setSelected(moduleListing(entry));
+  return <StoreDirectoryContext.Provider value={{...directory,select,myModules,hostedModules:!!erpAccess}}>
     {actions && section?.path !== '/website' && (!selected || (section && !mine)) && <HomeNav admin={!!adminToken} />}
     <section className="ovf-store" hidden={!!section && !mine} data-animated={!reduced} data-motion={running && !selected} aria-label="Trang chủ Framework">
     <div ref={feed} className="ovf-store-feed" data-covered={!!selected} inert={!!selected}>
@@ -309,7 +332,7 @@ export function Store({ query, setQuery, actions, installed = [], adminToken, re
       {!needle && <div className="ovf-store-content">
         <Highlights running={running && !selected} reduced={reduced} control={control} select={explore} />
       </div>}
-      <StoreEcosystem search={needle} apps={results} tools={matchingTools} launches={launches} select={select}
+      <StoreEcosystem modules={modules} search={needle} apps={results} tools={matchingTools} launches={launches} select={select}
         viewControls={mine && <DirectoryTools query={query} onQuery={setQuery} list={list} onList={setList} hideSearch />}
         loading={catalog.loading} retry={catalog.error ? catalog.refresh : undefined}
         onMine={actions ? show => navigate('/', {homeView: show ? '/apps' : undefined}) : undefined}>
@@ -318,7 +341,7 @@ export function Store({ query, setQuery, actions, installed = [], adminToken, re
       {!needle && <StoreDiscovery releases={packages} running={running && !selected} onTop={toTop}
         explore={explore} />}
     </div>
-    {selected && <StoreDetails key={selected.id} item={selected} onRelated={related} release={active} loading={catalog.loading} unavailable={!!catalog.error}
+    {selected && <StoreDetails erpAccess={erpAccess} onModule={chooseModule} key={selected.module??selected.id} item={selected} onRelated={related} release={active} loading={catalog.loading} unavailable={!!catalog.error}
       Icon={icons[selected.id] ?? IconApps} adminToken={adminToken} signedIn={!!actions}
       onBack={closeDetails} running={running} control={control}
       onLaunch={openSelected ? () => { setSelected(undefined); openSelected(); } : undefined} />}

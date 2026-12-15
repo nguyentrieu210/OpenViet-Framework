@@ -3,7 +3,8 @@ import React, { useRef } from 'react';
 import { IconApps, IconDownload, IconLeft, IconDesktop, IconRight, IconCloud } from '@arco-design/web-react/icon';
 import { isServiceApp, isWorkspaceFrontendDisabled, ServiceApps } from '../ServiceApps';
 import type { CatalogItem } from '../MarketplaceExperience';
-import { ErpModules } from './ErpModules';
+import {ModuleAccess,type StoreErpAccess} from './StoreErpAccess';
+import { ErpModules, moduleEntry, type ErpEntry } from './ErpModules';
 import { ProductArt } from './ProductArt';
 import { ProductGallery, type GalleryHandle } from './ProductGallery';
 import { DiscoveryIcon } from './DiscoveryIcon';
@@ -19,16 +20,20 @@ type DetailsProps = {
   onRelated: (product: StoreProduct) => void;
   adminToken?: string;
   signedIn: boolean;
+  onModule:(entry:ErpEntry)=>void;
+  erpAccess?:StoreErpAccess;
   onLaunch?: () => void;
   onBack: () => void;
   control: React.ReactNode;
   running: boolean;
 };
 
-export function StoreDetails({ item, release, loading, unavailable, adminToken, signedIn, onRelated, onLaunch, onBack, Icon, control, running }: DetailsProps) {
+export function StoreDetails({ erpAccess, onModule, item, release, loading, unavailable, adminToken, signedIn, onRelated, onLaunch, onBack, Icon, control, running }: DetailsProps) {
   const {id} = item;
   const product = productById.get(id);
-  const title = product?.title ?? item.title;
+  const entry=moduleEntry(item.module);
+  const title = entry?.title ?? product?.title ?? item.title;
+  const showDownloads=id!=='website' && !entry;
   const gallery = useRef<GalleryHandle>(null);
   const features = useRef<HTMLElement>(null);
   const downloads = useRef<HTMLDivElement>(null);
@@ -44,7 +49,7 @@ export function StoreDetails({ item, release, loading, unavailable, adminToken, 
   const related = promos.filter(other => other.id !== id);
   const offset = Math.max(0, promos.findIndex(other => other.id === id));
   const suggestions = [...related.slice(offset), ...related.slice(0, offset)].slice(0, 5);
-  const description = product?.features[0]?.[1] ?? (id === 'openviet_erp'
+  const description = entry?.detail ?? product?.features[0]?.[1] ?? (id === 'openviet_erp'
     ? 'Quản lý tài chính, nhân sự, sản xuất và kinh doanh. Theo dõi từng chứng từ từ khi lập đến lúc phê duyệt.'
     : item.description);
   const showFeatures = () => {
@@ -60,54 +65,56 @@ export function StoreDetails({ item, release, loading, unavailable, adminToken, 
       <button ref={back} type="button" onClick={onBack}><IconLeft /> Quay lại</button>
       <div className="ovf-product-links">
         <button type="button" onClick={showFeatures}>{id === 'openviet_erp' ? 'Phân hệ' : 'Tính năng'}</button>
-        {id !== 'website' && <button type="button" onClick={openDownloads}>Tải xuống</button>}
-        {product && control}
+        {showDownloads && <button type="button" onClick={openDownloads}>Tải xuống</button>}
+        {product && !entry && control}
       </div>
     </div>
     <div className="ovf-detail-hero">
       {product && <div className="ovf-detail-backdrop"><ProductArt product={product} /></div>}
       <div className="ovf-detail-intro">
         <div className="ovf-product-identity">
-          <div className="ovf-app-mark" data-product={id}>{product ? <DiscoveryIcon id={id} /> : <Icon />}</div>
+          <div className="ovf-app-mark" data-product={id}>{entry ? <DiscoveryIcon id={entry.id} icon={entry.icon} tone={entry.tone}/> : product ? <DiscoveryIcon id={id} /> : <Icon />}</div>
           <div>
             <h1>{title}</h1>
             <div className="ovf-publisher">{product ? 'OpenViệt' : release?.publisher_id ?? 'Ứng dụng của tổ chức'}</div>
             <div className="ovf-meta">
               <span>Ứng dụng web</span>
               {release && <span>Gói v{release.version}</span>}
-              <span>{id === 'openviet_erp' ? 'Quản trị doanh nghiệp' : product?.caption ?? item.description}</span>
+              <span>{entry ? 'OpenViệt ERP' : id === 'openviet_erp' ? 'Quản trị doanh nghiệp' : product?.caption ?? item.description}</span>
             </div>
           </div>
         </div>
         <div className="ovf-detail-copy">
-          <strong><IconCloud /> {throughCloud ? 'Tích hợp với OpenViệt Cloud' : embedded ? 'Có sẵn trong Framework' : id === 'openviet_erp' ? product?.caption : product?.features[0]?.[0] ?? 'Giới thiệu'}</strong>
+          <strong><IconCloud /> {entry ? entry.category : throughCloud ? 'Tích hợp với OpenViệt Cloud' : embedded ? 'Có sẵn trong Framework' : id === 'openviet_erp' ? product?.caption : product?.features[0]?.[0] ?? 'Giới thiệu'}</strong>
           <p>{description}</p>
         </div>
         <section aria-label="Bản web" className="ovf-detail-actions">
           {onLaunch ? <button className="ovf-action" type="button" onClick={onLaunch}>{webLabel}</button>
+          : entry && erpAccess ? null
           : id === 'website' ? <p>Cần quyền quản trị tổ chức để mở trình biên tập.</p>
           : isWorkspaceFrontendDisabled(id) ? <p>Bản web đang được xây dựng lại trong Framework.</p>
           : release && adminToken && isServiceApp(id) ?
             <ServiceApps key={id} storeAppId={id} admin token={adminToken} catalog={[release]} />
           : release && adminToken ? <a className="ovf-action" href="/marketplace" onClick={followStoreLink}>Quản lý cài đặt bản web</a>
           : <p>{loading ? 'Đang kiểm tra…' : unavailable ? 'Chưa đọc được danh mục.' : release ? 'Cần quản trị viên cài bản web.' : 'Chưa có bản web cho tổ chức.'}</p>}
-          {id !== 'website' && <button type="button" className="ovf-jump" onClick={openDownloads}><IconDownload /> Xem các phiên bản</button>}
+          {entry && erpAccess && <ModuleAccess entry={entry} access={erpAccess}/>}
+          {showDownloads && <button type="button" className="ovf-jump" onClick={openDownloads}><IconDownload /> Xem các phiên bản</button>}
         </section>
-        {id !== 'website' && <div className="ovf-platform"><IconDesktop /><div><strong>Windows</strong><small>Chưa có bản tải cho Windows.</small></div></div>}
+        {showDownloads && <div className="ovf-platform"><IconDesktop /><div><strong>Windows</strong><small>Chưa có bản tải cho Windows.</small></div></div>}
       </div>
     </div>
     <div className="ovf-product-page">
       <div className="ovf-product-main">
-        {product && <ProductGallery ref={gallery} product={product} running={running} module={item.module} />}
+        {product && <ProductGallery ref={gallery} product={product} running={running} module={entry?.title} />}
         <section ref={features} tabIndex={-1} className="ovf-about">
           <h2>{id === 'openviet_erp' ? 'Phân hệ ERP' : 'Mô tả và tính năng'}</h2>
-          {product?.note && <p>{product.note}</p>}
-          {id === 'openviet_erp' ? <ErpModules highlight={item.module} preview={title => gallery.current?.showModule(title)} /> : product ?
+          {!entry && product?.note && <p>{product.note}</p>}
+          {id === 'openviet_erp' ? <ErpModules choose={onModule} highlight={entry?.title} preview={title => gallery.current?.showModule(title)} /> : product ?
             <ul className="ovf-feature-list">{product.features.map(([name, description]) =>
               <li key={name}><strong>{name}</strong>{description}</li>)}</ul> : <p>{item.description}</p>}
         </section>
 
-        {id !== 'website' && <div ref={downloads} className="ovf-downloads" tabIndex={-1}>
+        {showDownloads && <div ref={downloads} className="ovf-downloads" tabIndex={-1}>
         <section className="ovf-release-list" aria-label="Phiên bản">
           <h2>Phiên bản và tải xuống</h2>
           {versions.length && release ? <>
