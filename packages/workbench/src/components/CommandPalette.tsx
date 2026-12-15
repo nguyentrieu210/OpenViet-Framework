@@ -48,7 +48,7 @@ export function CommandPalette({
   const listboxId = useId();
 
   const [query, setQuery] = useState("");
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [cursorIndex, setSelectedIndex] = useState(0);
 
   const commandResults = useMemo(
     () => !open ? [] :
@@ -116,9 +116,11 @@ export function CommandPalette({
     };
   }, [gis, query, open, authToken, principal, openDocument,documentFetch]);
 
+  // A narrowing filter or a registry refresh can remove the hovered row before Enter.
+  const selectedIndex=cursorIndex<results.length?cursorIndex:0;
   useEffect(() => {
-    if (selectedIndex >= results.length) setSelectedIndex(0);
-  }, [results.length, selectedIndex]);
+    if (cursorIndex >= results.length) setSelectedIndex(0);
+  }, [results.length, cursorIndex]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -256,7 +258,7 @@ export function CommandPalette({
           type="search"
           className="command-search-input"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {setSelectedIndex(0);setQuery(e.target.value)}}
           onKeyDown={handleKeyDown}
           placeholder={gis?'Tìm lệnh, lớp, đối tượng hoặc nhập xy: 108.5, 11.7':'Nhập tên DocType, lệnh hoặc tìm chứng từ (từ 2 ký tự)...'}
           autoComplete="off"
@@ -307,7 +309,7 @@ export function CommandPalette({
                 className={
                   isSelected ? "command-item is-active" : "command-item"
                 }
-                onMouseEnter={() => setSelectedIndex(idx)}
+                onMouseMove={() => {if(idx!==selectedIndex)setSelectedIndex(idx)}}
                 onClick={() => runCommand(cmd)}
               >
                 <div className="command-item-main">

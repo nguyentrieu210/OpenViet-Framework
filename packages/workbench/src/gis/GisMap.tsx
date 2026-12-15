@@ -8,7 +8,7 @@ import {Navigation} from './Navigation';
 import {constrain,constrained,edgeDirection,type Locks} from './sketchConstraints';
 import {DigitizingForm,type InputHandle} from './DigitizingPanel';
 import type { KeyboardEvent, PointerEvent } from 'react';
-import type { GisGeometry } from './api';
+import type { GisGeometry,WindowBounds,WindowFeature } from './api';
 import {
   editableDraft, fitShapes, fromScreen, isPosition, niceStep, pan, project,
   readShape, scaleBar, toScreen, unproject, zoomAt, turn, heading, zoomWindow, mapPlane, clampPitch,
@@ -33,11 +33,14 @@ export type GisMapLayer = {
   colorFor?:(props:Record<string,unknown>)=>string;
   visible?: boolean;
   selectable?: boolean;
+  bounds?:WindowBounds;
+  preview?:WindowFeature[];
   style?: {opacity?:number; width?:number; radius?:number; label?:string; labels?:LabelStyle;minZoom?:number;maxZoom?:number};
   features: { id: string; properties?: Record<string, unknown>; geometry: GisGeometry | null }[];
 };
 export type MapTool = 'zoomBox' | 'rect' | 'poly' | 'identify' | 'select' | 'pan' | 'distance' | 'area';
 export interface GisMapProps {
+  onViewport?:(view:MapView,size:MapSize,bearing:number,pitch:number,zoom:number,paused:boolean)=>(()=>void)|void;
   renderScope?:string;
   progress?:string;
   preference?:string;
@@ -206,7 +209,7 @@ const PaintedScene=memo(function PaintedScene({children}:{paused:boolean;childre
 },(_,next)=>next.paused);
 
 export function GisMap({
-  crsRequest,resumeKey,renderScope,progress,preference,navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
+  onViewport,crsRequest,resumeKey,renderScope,progress,preference,navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
   snapPolicy,onSnapping,configureSnap,review, fitSource, tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
 }: GisMapProps) {
   const canvas = useRef<SVGSVGElement>(null);
@@ -270,13 +273,15 @@ export function GisMap({
     const features = (topLayerFirst ? layers.slice().reverse() : layers).flatMap((layer, i) => {
       if (layer.visible === false) return [];
       const color = layer.color && /^#[0-9a-f]{6}$/i.test(layer.color) ? layer.color : gisPalette[i % gisPalette.length];
-      return layer.features.flatMap(feature => {
+      const records=layer.preview?.length?layer.features.concat(layer.preview):layer.features;
+      return records.flatMap((feature,index) => {
+        const preview=index>=layer.features.length;
         const shape = readShape(feature.geometry);
         if (!shape) { skipped++; return []; }
         const key=layer.style?.label;
         const value=key && feature.properties && Object.hasOwn(feature.properties,key) ? feature.properties[key] : null;
         const caption=value!==null && typeof value!=='object' ? String(value).slice(0,96) : '';
-        return [{ style:layer.style, caption, ref: { layerId: layer.id, featureId: feature.id }, shape, color:layer.colorFor?.(feature.properties??{})??color, label: layer.name, geometry: feature.geometry }];
+        return [{ preview, style:layer.style, caption, ref: { layerId: layer.id, featureId: feature.id }, shape, color:preview?color:layer.colorFor?.(feature.properties??{})??color, label: layer.name, geometry: feature.geometry }];
       });
     });
     // Paint fills before strokes and symbols so a survey point inside a
@@ -287,8 +292,24 @@ export function GisMap({
   }, [layers,topLayerFirst]);
   const chosen = loaded.find(f => equal(f.ref, selected));
   const extent=useMemo(()=>fitSource?.flatMap(f=>readShape(f.geometry)??[]),[fitSource]);
-  const requested = useMemo(() => manualView ?? fitShapes(extent??loaded.map(f => f.shape), size, bearing),
-    [manualView,extent,loaded,size,bearing]);
+  // Never derive camera extent from a window it just requested.
+  const fitGeometry=useMemo(()=>{
+    const byLayer=new Map<string,Shape[]>();
+    for(const item of loaded){
+      if(item.preview)continue;
+      const id=item.ref.layerId;
+      if(!byLayer.has(id))byLayer.set(id,[]);
+      byLayer.get(id)!.push(item.shape);
+    }
+    for(const {id,bounds,visible} of layers){
+      if(!bounds||visible===false)continue;
+      const [w,s,e,n]=bounds;
+      byLayer.set(id,[{points:[[w,s],[e,n]],lines:[],polygons:[]}]);
+    }
+    return byLayer;
+  },[loaded,layers]);
+  const requested = useMemo(() => manualView ?? fitShapes(extent??[...fitGeometry.values()].flat(), size, bearing),
+    [manualView,extent,fitGeometry,size,bearing]);
   const {view,magnitude,denominator}=useMemo(()=>displayScale(requested,factor,locked),[requested,factor,locked]);
   function changeMagnifier(percent:number){
     const next=magnify(view,magnitude,percent);
@@ -309,6 +330,8 @@ export function GisMap({
     }else hold(undefined);
   }
   const zoom=Math.max(0,Math.min(22,Math.log2(2*Math.PI*6378137/512/(view.resolution*magnitude))));
+  useLayoutEffect(()=>onViewport?.(view,size,bearing,pitch,zoom,paused),
+    [onViewport,view.center[0],view.center[1],view.resolution,size.width,size.height,bearing,pitch,zoom,paused]);
   const zoomLimited=useMemo(()=>loaded.some(f=>(f.style?.minZoom??0)>0||(f.style?.maxZoom??22)<22),[loaded]);
   const visible=useMemo(()=>!zoomLimited?loaded:loaded.filter(f=>
     (zoom>=(f.style?.minZoom??0)&&zoom<=(f.style?.maxZoom??22))||(editMode&&equal(selected,f.ref))
@@ -340,7 +363,7 @@ export function GisMap({
   const rawPosition = cursor ? fromScreen(plane.ground(cursor), view, size) : unproject(view.center);
   const editing = editMode === 'edit';
   const normal=useMemo(()=>editing?features.filter(f=>!equal(f.ref,selected)):features,[features,editing,selected?.layerId,selected?.featureId]);
-  const surface=useMapSurface(normal,view,size,bearing,pitch,paused);
+  const surface=useMapSurface(normal,view,size,bearing,pitch,paused,moving||space);
   const source = useMemo(() => editing && chosen ? editableDraft(chosen.geometry) : null,
     [editing, chosen]);
   const picking=!editMode&&!!onPick&&(tool==='rect'||tool==='poly'||tool==='identify');
@@ -460,7 +483,7 @@ export function GisMap({
 
   useLayoutEffect(() => {
     if (!fitLayerKey || !activeLayerId) return;
-    const shapes = loaded.filter(f => f.ref.layerId === activeLayerId).map(f => f.shape);
+    const shapes = fitGeometry.get(activeLayerId)??[];
     if (shapes.length) {
       setManualView(fitShapes(shapes, latest.current.size, bearing));
       setCursor(null);
@@ -787,7 +810,7 @@ export function GisMap({
       }
       if (surface.active || (editing && equal(selected,f.ref) && kind)) return null;
       return <g key={JSON.stringify(f.ref)} data-feature-id={f.ref.featureId} data-layer-id={f.ref.layerId}
-        data-marked={active||undefined} className="ovg-map-feature" opacity={active?1:f.style?.opacity}>
+        data-marked={active||undefined} data-preview={f.preview||undefined} className="ovg-map-feature" opacity={active?1:f.style?.opacity}>
         <title>{f.label} · {f.ref.featureId}</title>
         <FeatureShape selectionColor={selectionColor} style={f.style} shape={f.shape} project={project} active={active&&!marked?.size} color={f.color} />
       </g>;

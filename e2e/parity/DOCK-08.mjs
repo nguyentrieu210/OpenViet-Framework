@@ -114,7 +114,8 @@ test('DOCK-08 · a denied lazy page is removed from both views without hiding al
   const panel=await compare(page,button);
   await panel.locator('summary').click();
   expect(hits).toBe(0);
-  await panel.getByLabel('Ranh giới',{exact:true}).check();
+  // A 403 can remove the checkbox before Playwright checks its new state.
+  await panel.getByLabel('Ranh giới',{exact:true}).click();
   await expect(show).toBeDisabled();
   await expect(panel.getByLabel('Ranh giới',{exact:true})).toHaveCount(0);
   await expect(panel.locator('output')).toContainText('1 lớp · 2 đối tượng');

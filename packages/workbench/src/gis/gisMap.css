@@ -282,3 +282,6 @@
   .ovg-map .ovg-map-status:has(.ovg-render) {gap:3px}
   .ovg-map .ovg-map-status>.ovg-number input{width:66px}
 }
+
+.ovg-window-notice{position:absolute;z-index:6;bottom:35px;left:12px;max-width:calc(100% - 24px);background:var(--surface-primary,Canvas);color:var(--text-primary,CanvasText);box-shadow:0 2px 10px #0002;display:flex;align-items:center;gap:12px;padding:4px 8px;border:1px solid var(--border-subtle);font-size:12px}
+.ovg-window-notice button{color:var(--wb-active);background:none;border:none;cursor:pointer}

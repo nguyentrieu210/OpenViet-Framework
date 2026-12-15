@@ -72,6 +72,7 @@ export function mountSurface(host:HTMLDivElement,fail:()=>void,ready:()=>void){
     minZoom:-2,maxZoom:24,fadeDuration:0,transformConstrain:(center,zoom)=>({center,zoom}),
     canvasContextAttributes:{antialias:true,alpha:true}
   });
+  let reduced=false;
   const report=()=>{if(!disposed)fail()};
   map.on('error',report);
   map.on('webglcontextlost',report);
@@ -95,7 +96,7 @@ export function mountSurface(host:HTMLDivElement,fail:()=>void,ready:()=>void){
       // Attribute data stays in the workbench. Only computed tint, geometry and a local numeric ID go to the worker.
       const geo=()=>data(items) as Parameters<GeoJSONSource['setData']>[0] & {type:'FeatureCollection'};
       if(!current){
-        map.addSource(id,{type:'geojson',data:geo(),maxzoom:22,tolerance:0,buffer:96});
+        map.addSource(id,{type:'geojson',data:geo(),maxzoom:22,tolerance:0.375,buffer:96});
       }else if(current.rows.length!==items.length||items.some((item,i)=>item.geometry!==current.rows[i].geometry||item.color!==current.rows[i].color)){
         const source=map.getSource<GeoJSONSource>(id);
         if(!source)throw Error('Missing map source');
@@ -121,8 +122,15 @@ export function mountSurface(host:HTMLDivElement,fail:()=>void,ready:()=>void){
   });
   map.on('idle',()=>{if(!disposed&&loaded)ready()});
   return {
-    camera(view:MapView,size:MapSize,bearing:number,pitch:number){
+    camera(view:MapView,size:MapSize,bearing:number,pitch:number,moving:boolean){
       if(!size.width||!size.height)return;
+      // Only the vector framebuffer uses a lower pixel budget while dragging.
+      // Keep the CSS viewport, hit testing, imagery, text and document geometry exact.
+      const ratio=Math.max(.65,Math.sqrt(550000/(size.width*size.height)));
+      if(moving&&ratio<window.devicePixelRatio){
+        if(Math.abs(map.getPixelRatio()-ratio)>.001)map.setPixelRatio(ratio);
+        reduced=true;
+      }else if(reduced){map.setPixelRatio(window.devicePixelRatio);reduced=false}
       const canvas=map.getCanvas();
       if(canvas.clientWidth!==Math.round(size.width)||canvas.clientHeight!==Math.round(size.height))map.resize();
       map.jumpTo(camera(view,bearing,pitch));

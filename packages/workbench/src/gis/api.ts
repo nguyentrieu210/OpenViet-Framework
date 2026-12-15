@@ -13,7 +13,7 @@ export type GisManualLayer = {
 };
 export type GisLayer = GisScope & {
   id: string; name: string; sourceId: string; contentRevision: string; schemaRevision: string;
-  readable: boolean; canExport?:boolean; processable:boolean; editable: boolean; canCreate: boolean; canDelete: boolean;
+  readable: boolean; canExport?:boolean; windowSource?:boolean; processable:boolean; editable: boolean; canCreate: boolean; canDelete: boolean;
   canGeometry: boolean; canAttributes: boolean; geometryType: string; nativeCrs: number;
   fields: GisField[]; featureCount: number | null;
 };
@@ -22,6 +22,8 @@ export type GisFeature = {
   type: 'Feature'; id: string; geometry: GisGeometry | null;
   properties: Record<string, unknown>; version?: number;
 };
+export type WindowBounds=[number,number,number,number];
+export type WindowFeature={id:string;geometry:GisGeometry};
 export type GisFeaturePage = { features: GisFeature[]; next: string | null };
 
 export class GisError extends Error {
@@ -74,6 +76,28 @@ function requireScope(scope: GisScope, layer: GisLayer) {
     throw new GisError(409, 'Lớp dữ liệu thuộc dự án khác. Hãy tải lại bản đồ.');
 }
 
+function checkedRead(data:unknown,scope:GisScope,layer:GisLayer){
+  const page=object(data),context=object(page.context);
+  scoped(context,scope);
+  check(context.layer_id===layer.id&&context.source_id===layer.sourceId
+    &&context.content_revision===layer.contentRevision&&context.schema_revision===layer.schemaRevision
+    &&context.geometry_included===true&&object(context.response_crs).code===4326);
+  return page;
+}
+function readQuery(scope:GisScope,layer:GisLayer){
+  requireScope(scope,layer);
+  if(!layer.readable)throw new GisError(403,'Không được đọc lớp này.');
+  const pins=new URLSearchParams({content_revision:pin(layer.contentRevision),schema_revision:pin(layer.schemaRevision)});
+  return {base:projectPath(scope)+'/layers/'+uuid(layer.id),pins};
+}
+function bounds(value:unknown,allowPoint:boolean):WindowBounds{
+  check(Array.isArray(value)&&value.length===4&&value.every(Number.isFinite));
+  const [w,s,e,n]=value;
+  check(w>=-180&&e<=180&&s>=-85.0511287798066&&n<=85.0511287798066);
+  check(allowPoint?w<=e&&s<=n:w<e&&s<n);
+  return [w,s,e,n];
+}
+
 function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
   const source = object(row.source);
   const schema = object(source.schema);
@@ -95,6 +119,9 @@ function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
   return {
     ...scope, id: uuid(row.id), sourceId: uuid(source.id), name: text(row.name),
     geometryType: text(schema.geometry_family), nativeCrs,
+    // ovg-storage viewport::render_snapshot accepts fewer sources than the feature catalog.
+    windowSource:schema.dimensions==='XY'&&['reference_fixture','imported_file','derived_processing'].includes(String(source.kind))
+      &&['Point','LineString','Polygon'].includes(String(schema.geometry_family)),
     contentRevision: pin(source.content_revision), schemaRevision: pin(source.schema_revision),
     featureCount: typeof source.feature_count === 'number' ? source.feature_count : null,
     canExport:readable&&can('export')&&(actions===undefined||Array.isArray(actions)&&actions.includes('export')),
@@ -541,6 +568,38 @@ export class GisClient {
     } while (after);
     return {layers,edit};
   }
+  async displayExtent(scope:GisScope,layer:GisLayer,signal:AbortSignal){
+    const {base,pins}=readQuery(scope,layer);
+    const page=checkedRead(await this.request(base+'/display-extent?'+pins,signal),scope,layer);
+    if(page.state==='empty'&&page.bounds===null)return null;
+    check(page.state==='available');
+    return bounds(page.bounds,true);
+  }
+  async viewport(scope:GisScope,layer:GisLayer,box:WindowBounds,signal:AbortSignal){
+    const {base,pins}=readQuery(scope,layer);
+    bounds(box,false).forEach((c,i)=>pins.set(['west','south','east','north'][i],String(c)));
+    pins.set('limit','1000');
+    const page=checkedRead(await this.request(base+'/viewport?'+pins,signal),scope,layer);
+    check(page.complete===true&&page.limitation===null||page.complete===false&&
+      ['position_limit','feature_limit','byte_limit'].includes(text(page.limitation)));
+    const features:WindowFeature[]=items(page.items).map(row=>{
+      const shape=object(row.geometry);
+      check(Array.isArray(shape.coordinates)&&object(shape.coordinate_reference).code===4326);
+      const type=text(shape.type);
+      check(type===layer.geometryType);
+      return {id:featureId(row.feature_id),geometry:{type,coordinates:shape.coordinates}};
+    });
+    check(features.length<=1000&&new Set(features.map(f=>f.id)).size===features.length);
+    return {features,complete:page.complete};
+  }
+  async original(scope:GisScope,layer:GisLayer,id:string,signal:AbortSignal){
+    const {base,pins}=readQuery(scope,layer);
+    pins.set('response_crs','4326');pins.set('include_geometry','true');
+    const page=checkedRead(await this.request(base+'/features/'+featureId(id)+'?'+pins,signal),scope,layer);
+    const feature=parseFeature(object(page.feature));
+    check(feature.id===id&&feature.geometry?.type===layer.geometryType);
+    return feature;
+  }
   async features(scope: GisScope, layer: GisLayer, after?: string, signal?: AbortSignal, exporting=false): Promise<GisFeaturePage> {
     requireScope(scope, layer);
     if (!layer.readable) throw new GisError(403, 'Lớp này chưa thể đọc dữ liệu.');
@@ -549,12 +608,7 @@ export class GisClient {
       response_crs: '4326', include_geometry: 'true', limit: '500',
     });
     if (after) query.set('after_feature_id', featureId(after));
-    const page = object(await this.request(projectPath(scope) + '/layers/' + uuid(layer.id) + '/features?' + query, signal));
-    const context = object(page.context);
-    scoped(context, scope);
-    check(context.layer_id === layer.id && context.source_id === layer.sourceId
-      && context.content_revision === layer.contentRevision && context.schema_revision === layer.schemaRevision
-      && context.geometry_included === true && object(context.response_crs).code === 4326);
+    const page=checkedRead(await this.request(projectPath(scope)+'/layers/'+uuid(layer.id)+'/features?'+query,signal),scope,layer);
     const features = items(page.items).map(row=>{
       if(exporting)check(row.geometry_state==='present'&&row.geometry!=null||row.geometry_state==='null'&&row.geometry==null);
       return parseFeature(row);

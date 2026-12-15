@@ -40,6 +40,8 @@ test('COLLAB-08 · isolated frame samples during a pitched map pan',async t=>{
     for(let i=0;i<4;i++)await canvas.press('Shift+ArrowUp');
     await expect(canvas).toHaveAttribute('data-pitch','20');
     assert.ok(Math.abs(Number(await canvas.getAttribute('data-bearing'))-89.4)<.01);
+    const framebuffer=engine.locator('canvas').first();
+    const rest=await framebuffer.evaluate(c=>c.width);
     const box=await canvas.boundingBox();
     const x=box.x+box.width/2,y=box.y+box.height/2;
     console.log('GIS load',JSON.stringify({width,height,box,tiles,cpu:cpus()[0].model,...info}));
@@ -66,7 +68,10 @@ test('COLLAB-08 · isolated frame samples during a pitched map pan',async t=>{
         return {ms:Math.round(last-start),frames:samples.length,empty,
           p95:+samples[Math.ceil(.95*samples.length)-1].toFixed(2),worst:+samples.at(-1).toFixed(2)};
       },{x,y,duration});
+      const dragWidth=await framebuffer.evaluate(c=>c.width);
       await page.mouse.up({button:'middle'});
+      if(width===1920)assert.ok(dragWidth<rest);
+      await expect.poll(()=>framebuffer.evaluate(c=>c.width)).toBe(rest);
       await expect(canvas).not.toHaveAttribute('data-center',before);
       assert.ok(result.frames>1);
       if(run)console.log('GIS drag',JSON.stringify({width,run,requests:tiles-startTiles,...result}));

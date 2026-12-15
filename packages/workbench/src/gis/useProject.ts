@@ -1,3 +1,4 @@
+import {mergeFeatures} from './mapWindow';
 import {enforceGroups,exclusivePaths,remapGroups,restoreTheme,type Theme} from './mapThemes';
 import {patchStyle,type StylePatch} from './mapLabels';
 import {moveLayers} from './layerTree';
@@ -34,7 +35,8 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
     try {
       const page = await gis.features(scope, meta, row.next ?? undefined, controller.signal);
       if (!controller.signal.aborted) {
-        patch(meta.id, {pending:false, features:row.features.concat(page.features), next:page.next});
+        setLayers(all=>all.map(item=>item.meta.id===meta.id&&item.meta.readable&&item.meta.contentRevision===meta.contentRevision
+          ?{...item,pending:false,features:mergeFeatures(item.features,page.features),next:page.next}:item));
       }
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -150,6 +152,21 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
   }
   return {
     layer, layers, catalogLayers, setActive, show, loading, failure, refresh, revision, doc,
+    rememberOriginals:(features:Map<string,GisFeature[]>)=>{
+      setLayers(all=>all.map(item=>{
+        const exact=features.get(item.meta.id),original=layers.find(row=>row.meta.id===item.meta.id);
+        if(!exact||!original||item.outside||!item.visible||!item.meta.readable||
+           item.meta.sourceId!==original.meta.sourceId||item.meta.contentRevision!==original.meta.contentRevision||
+           item.meta.schemaRevision!==original.meta.schemaRevision)return item;
+        return {...item,features:mergeFeatures(item.features,exact)};
+      }));
+    },
+    revokeWindow:(id:string)=>{
+      setLayers(all=>all.map(item=>item.meta.id===id?{...item,pending:false,visible:false,features:[],next:null,
+        error:'Quyền đọc lớp đã thay đổi. Làm mới để kiểm tra lại.',
+        meta:{...item.meta,readable:false,editable:false,processable:false,canExport:false,canCreate:false,
+          canGeometry:false,canAttributes:false,canDelete:false}}:item));
+    },
     exclusive:exclusivePaths(layers),
     toggleExclusive:(path:string)=>{
       if(!doc.allowed||doc.pending||doc.working||!path)return;

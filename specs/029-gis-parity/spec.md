@@ -32,6 +32,11 @@ Người dùng mở GIS từ Framework, làm việc trực tuyến trên dự á
 - EDIT-07.a Nhập độ lệch ΔX, ΔY theo mét chiếu từ đỉnh trước, hỗ trợ số âm và dấu phẩy. Giữ riêng chế độ kinh vĩ độ và khoảng cách trắc địa. Đường dựng là hướng tạm để đặt đỉnh chính xác, không tự ghi vào lớp.
 - COLLAB-08.a Đo khung thực tế bằng requestAnimationFrame trên Chromium cô lập, ghi kích thước canvas, máy, bộ kết xuất, tách thời gian tải với p95 của từng lượt. Ảnh tổng hợp không chứng minh hiệu năng mạng Google. Không đánh dấu đạt nếu phần cứng thử không đại diện.
 
+- EXT-11.a Mốc 0c49d376, viewport-preview.ts và map_render.rs. Lớp đọc được có 1.001 đến 50.000 đối tượng dùng phạm vi toàn lớp và cửa sổ EPSG:4326 theo bốn góc sau xoay, nghiêng và zoom. Thiếu phạm vi hoặc dịch vụ phải còn trang gốc và thông báo phần chưa tải. Không hiển thị dữ liệu bị lọc khi chỉ có hình.
+- EXT-11.b Không biến hình hiển thị thành hàng thuộc tính. Đọc đối tượng gốc theo ID và phiên bản trước khi đưa vào bảng, chọn hoặc sửa. Loại bản trùng với trang gốc. Hủy phản hồi cũ, từ chối sai tổ chức, dự án, lớp, nguồn, CRS, phiên bản. Dùng đường đọc GET riêng có kiểm tra quyền. Đơn giản hóa nét hiển thị theo tỷ lệ, giữ nguyên tọa độ dùng cho sửa, phép đo và xuất. Hạn chế song song và báo khi vượt giới hạn dữ liệu.
+- COLLAB-07.a Enter mở đúng lệnh đầu tiên sau khi thu hẹp kết quả. Bỏ qua phím khi bộ gõ IME đang ghép chữ. Kiểm EDITHISTORY và thoát bằng Esc.
+- COLLAB-08.b Kiểm riêng thời gian khung khi kéo màn hình lớn với ảnh giả lập và dự phòng SVG. Khi nghỉ phải trả lại độ phân giải gốc, không làm thay đổi tọa độ.
+
 ## Quy tắc chấp nhận chung
 
 1. Mỗi ca có fixture tổng hợp, vai trò, thao tác mở, kết quả, điều kiện thất bại, số phiên bản, mã kiểm thử, ảnh trước và sau hoặc số đo, SHA đã chạy. So với bản cũ hoặc bản ghi tham chiếu và kết quả QGIS cùng đầu vào. Khi chưa có chuẩn, ghi thiếu bằng chứng. Tuyệt đối không đánh dấu đạt chỉ vì có một nút, endpoint, tài liệu hay test giả.
@@ -166,5 +171,5 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 - **FR-079** EXT-08 — Nạp LAS, LAZ, COPC, EPT, mesh NetCDF và 3D Tiles. Lấy theo vùng và cấp chi tiết, hủy yêu cầu thừa và đo trần bộ nhớ.
 - **FR-080** EXT-09 — Kết nối bộ cung cấp GRASS, GDAL và thuật toán tích hợp. Kiểm kê từng ID theo phiên bản, đối chiếu tham số, đầu ra và trường hợp provider vắng.
 - **FR-081** EXT-10 — Kiểm tra manifest đối tác, module house_numbering, mã QR và kênh plugin QGIS. Thử kích hoạt theo tổ chức, gỡ quyền và tắt nóng.
-- **FR-082** EXT-11 — Mở lại dự án lớn PostGIS, nạp theo vùng và mức zoom, hủy phản hồi cũ, giảm chi tiết nhưng giữ hình gốc khi biên tập.
+- **FR-082** EXT-11 — Mở lại dự án lớn PostGIS, nạp theo vùng và mức zoom, hủy phản hồi cũ, giảm chi tiết nhưng giữ hình gốc khi biên tập. Tôn trọng loại nguồn mà API hỗ trợ. Lớp vẽ tay tiếp tục đọc bằng phân trang, không gửi yêu cầu vùng gây 422.
 - **FR-083** EXT-12 — Xem trang trợ giúp, giới thiệu, tải PWA, chẩn đoán đã lọc dữ liệu riêng tư và liên kết cũ từ desktop. Không tạo trang chủ thứ hai.

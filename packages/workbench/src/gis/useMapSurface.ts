@@ -3,7 +3,7 @@ import type {mountSurface} from './MapLibreSurface';
 import type {MapSize,MapView} from './mapGeometry';
 type Surface=ReturnType<typeof mountSurface>;
 
-export function useMapSurface(items:Parameters<Surface['draw']>[0],view:MapView,size:MapSize,bearing:number,pitch:number,paused=false){
+export function useMapSurface(items:Parameters<Surface['draw']>[0],view:MapView,size:MapSize,bearing:number,pitch:number,paused=false,moving=false){
   const host=useRef<HTMLDivElement>(null);
   const [surface,setSurface]=useState<Surface>();
   const [ready,setReady]=useState(false);
@@ -29,8 +29,8 @@ export function useMapSurface(items:Parameters<Surface['draw']>[0],view:MapView,
   },[awake,failed]);
   useLayoutEffect(()=>{
     if(paused||!awake||failed||!surface)return;
-    try{surface.camera(view,size,bearing,pitch)}catch{fail(true)}
-  },[surface,view,size,bearing,pitch,awake,failed,paused]);
+    try{surface.camera(view,size,bearing,pitch,moving)}catch{fail(true)}
+  },[surface,view,size,bearing,pitch,awake,failed,paused,moving]);
   useLayoutEffect(()=>{
     if(paused||!awake||failed||!surface)return;
     try{surface.draw(items)}catch{fail(true)}
