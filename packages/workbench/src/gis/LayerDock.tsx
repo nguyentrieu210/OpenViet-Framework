@@ -24,9 +24,9 @@ export function Legend(){
   const rows=m.layers.filter(r=>r.visible&&r.meta.readable);
   return <div className="gis-panel ovg-catalog ovg-legend" aria-label="Ký hiệu các lớp">
     {!rows.length&&<p>Chưa có lớp đang hiển thị.</p>}
-    {rows.map(row=><button key={row.meta.id} disabled={m.busy} onClick={()=>{
+    {rows.map(row=><button key={row.meta.id} disabled={m.busy||m.doc.working||!!m.doc.pending} onClick={()=>{
       m.activate(row.meta.id);m.inspect(row.meta.id);m.open('details');
-    }}><Swatch row={row}/><span>{row.ref?.group&&<small>{row.ref.group}</small>}{row.meta.name}</span></button>)}
+    }}><Swatch row={row}/><span>{row.ref?.group&&<small>{row.ref.group.split('/').join(' › ')}</small>}{row.meta.name}</span></button>)}
   </div>;
 }
 
@@ -123,16 +123,14 @@ function SourceBrowser({back}:{back:()=>void}){
   </div>;
 }
 
-export function LayerTools({locked,groups,toggle,filter,toggleFilter}:{filter:boolean;toggleFilter:()=>void;locked:boolean;groups:string[];toggle:(s:Set<string>)=>void}){
-  const m=useGis(),layer=m.layer;
+export function LayerTools({locked,groups,toggle,filter,toggleFilter,selected,group}:{selected:number;group:()=>void;filter:boolean;toggleFilter:()=>void;locked:boolean;groups:string[];toggle:(s:Set<string>)=>void}){
+  const m=useGis();
   const [create,setCreate]=useState(false);
   const readable=m.layers.filter(r=>r.meta.readable);
   const addBlocked=locked||m.doc.dirty||!m.doc.allowed;
   const commands=[
     [IconPlus,'Thêm lớp',addBlocked,()=>setCreate(true)],
-    [IconFolderAdd,'Thêm nhóm cho lớp đang chọn',locked||!layer?.meta.readable||!m.doc.allowed,()=>{
-      m.activate(layer!.meta.id);m.inspect(layer!.meta.id);m.open('details');
-    }],
+    [IconFolderAdd,selected>1?'Gộp '+selected+' lớp đã chọn':'Thêm nhóm cho lớp đang chọn',locked||!selected||!m.doc.allowed,group],
     [IconEye,'Hiện tất cả lớp',locked||!readable.some(r=>!r.visible),()=>m.showGroup(readable,true)],
     [IconEyeInvisible,'Ẩn tất cả lớp',locked||!readable.some(r=>r.visible),()=>{m.choose(null);m.showGroup(readable,false);}],
     [IconExpand,'Mở rộng cây lớp',!groups.length,()=>toggle(new Set())],
@@ -142,7 +140,7 @@ export function LayerTools({locked,groups,toggle,filter,toggleFilter}:{filter:bo
     <div role="toolbar" aria-label="Công cụ lớp" className="ovg-layer-tools">
       {commands.map(([Icon,name,disabled,run])=><button type="button" key={name} title={name} aria-label={name} disabled={disabled} onClick={run}><Icon/></button>)}
       {m.desktop&&<button type="button" title="Lọc cây lớp" aria-label="Lọc cây lớp" aria-pressed={filter} disabled={!m.layers.length} onClick={toggleFilter}><IconSearch/></button>}
-      <small title="Số lớp">{m.layers.length}</small>
+      <small title={selected>1?'Số lớp đã chọn / tổng số lớp':'Số lớp'}>{selected>1?selected+'/':''}{m.layers.length}</small>
     </div>
     {!m.layers.length&&<div className="ovg-no-layers">
       <IconBranch/><strong>{m.loading?'Đang tải lớp…':m.failure||'Chưa có lớp dữ liệu'}</strong>

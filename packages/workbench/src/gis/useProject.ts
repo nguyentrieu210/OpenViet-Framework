@@ -1,3 +1,4 @@
+import {moveLayers} from './layerTree';
 import { useEffect, useRef, useState } from 'react';
 import {applyReferences,useMapDocument} from './useMapDocument';
 import { type ProjectReference, GisClient, GisError, type GisFeature, type GisLayer, type GisScope } from './api';
@@ -150,6 +151,30 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
         else delete ref.group;
       }
       doc.changed();patch(row.meta.id,{ref});
+    },
+    regroup:(paths:Map<string,string>)=>{
+      if(!doc.allowed||doc.pending||doc.working||!paths.size)return;
+      const changed=layers.filter(r=>r.meta.readable&&paths.has(r.meta.id)&&(r.ref?.group??'')!==paths.get(r.meta.id));
+      if(!changed.length)return;
+      const ids=new Set(changed.map(r=>r.meta.id));
+      doc.changed();
+      setLayers(current=>current.map(row=>{
+        if(!ids.has(row.meta.id)||!row.meta.readable)return row;
+        const group=paths.get(row.meta.id),ref={...include(row)};
+        if(group)ref.group=group;else delete ref.group;
+        return {...row,ref};
+      }));
+    },
+    orderLayers:(ids:Set<string>,target:string,after:boolean)=>{
+      if(doc.pending||doc.working||moveLayers(layers,ids,target,after)===layers)return;
+      doc.changed();
+      setLayers(current=>moveLayers(current,ids,target,after));
+    },
+    visibility:(visible:Set<string>)=>{
+      if(doc.pending||doc.working)return;
+      const next=layers.map(r=>!r.meta.readable||r.visible===visible.has(r.meta.id)?r:
+        {...r,visible:visible.has(r.meta.id),ref:include(r)});
+      if(next.some((r,i)=>r!==layers[i])){doc.changed();apply(next)}
     },
     showGroup:(members:LayerState[],visible:boolean)=>{
       if(doc.pending||doc.working||!members.length)return;

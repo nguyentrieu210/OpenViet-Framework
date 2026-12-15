@@ -197,7 +197,8 @@ export function Desktop({dock,projects,select,sourceHref,reset,children}:Props){
         <Strip actions={[tools,settings]}/>
         {!!projectId&&<EditHistory/>}
         {m.busy&&<button disabled={m.saving} onClick={m.cancel}>Hủy thao tác</button>}
-        {trouble?<button className="ovg-review" onClick={options.run}>Kiểm tra bản lưu</button>:
+        {m.doc.working?<span role="status" className="gis-status">{m.doc.pending?'Đang kiểm tra bản lưu…':m.doc.dirty?'Đang đồng bộ bản đồ…':'Đang đọc bản đồ…'}</span>:
+         trouble?<button className="ovg-review" onClick={options.run}>Kiểm tra bản lưu</button>:
           <span className="gis-status" aria-live="polite">{m.saving?'Đang lưu…':m.loading?'Đang tải…':m.notice || m.doc.notice || (m.busy?'Đang chỉnh sửa':'')}</span>}
         {projectId&&cartography&&!globe&&<BasemapPicker value={m.terrain} change={m.change}/>}
       </div>

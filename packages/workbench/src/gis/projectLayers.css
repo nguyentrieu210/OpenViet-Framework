@@ -53,10 +53,40 @@
 .gis-panel .ovg-catalog>button,.gis-panel .ovg-catalog details button {width:100%;justify-content:flex-start;text-align:left;gap:8px;overflow-wrap:anywhere}
 .ovg-layer-key {flex:none}
 .ovg-src-field {display:flex;justify-content:space-between;gap:7px;padding:3px 4px}
-.ovg-row-menu {display:grid;padding:4px 8px;border:1px solid var(--border-subtle);border-radius:6px;background:var(--surface-raised)}
-.gis-panel .ovg-row-menu button {justify-content:start;border:0;background:transparent}
+.ovg-group[data-drop]{outline:1px dashed var(--wb-active);outline-offset:-1px;background:var(--surface-selected)}
+.ovg-layer-dock .gis-layer[data-picked]{
+  background:color-mix(in srgb,var(--wb-active) 14%,var(--surface-card));
+  color:var(--text-primary);box-shadow:inset 3px 0 var(--wb-active);
+}
+.ovg-layer-dock [data-tree-layer]:focus-visible,.ovg-layer-dock [data-tree-group]:focus-visible{outline:1px solid var(--wb-active);outline-offset:-1px}
+.ovg-row-menu{
+  position:fixed;z-index:10020;display:grid;gap:1px;min-width:213px;max-width:min(300px,calc(100vw - 12px));max-height:calc(100dvh - 12px);
+  box-sizing:border-box;overflow:auto;padding:4px;background:var(--surface-card);color:var(--text-primary);
+  border:1px solid var(--border-control);border-radius:7px;box-shadow:0 5px 20px #0002,0 1px 4px #0001;
+  font:13px/1.35 "Segoe UI",system-ui,sans-serif;
+}
+.ovg-row-menu strong{font-size:12px;font-weight:600;padding:4px 9px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovg-row-menu button{
+  display:flex;gap:9px;align-items:center;padding:6px 9px;border:0;border-radius:4px;cursor:pointer;
+  font:inherit;color:inherit;text-align:left;white-space:nowrap;background:transparent;min-height:29px;
+}
+.ovg-row-menu button[data-divider]:not(:first-of-type){margin-top:5px;position:relative}
+.ovg-row-menu button[data-divider]:not(:first-of-type)::before{
+  position:absolute;content:"";inset:-3px 5px auto;height:1px;background:var(--border-subtle);
+}
+.ovg-row-menu button svg{font-size:15px;color:var(--text-secondary)}
+.ovg-row-menu button:is(:hover:not(:disabled),:focus-visible){outline:0;background:var(--surface-selected)}
+.ovg-row-menu button:disabled{opacity:.52;cursor:default}
+.ovg-edit-group.ovg-create{width:min(400px,100%);font-size:13px;background:var(--surface-card);color:var(--text-primary)}
+.ovg-edit-group.ovg-create form{gap:14px;padding:18px}
+.ovg-edit-group.ovg-create h2{font-size:16px}
 
 .gis-panel.ovg-catalog {padding:6px 8px;font-size:12px}
+.gis-panel.ovg-legend>button{display:flex;width:100%;justify-content:flex-start;align-items:center;gap:8px;text-align:left;border-radius:3px;min-height:26px}
+.gis-panel.ovg-legend>button:hover:not(:disabled){background:var(--surface-selected)}
+.ovg-legend>button svg{flex:none}
+.ovg-legend>button span{display:grid;min-width:0;overflow-wrap:anywhere;line-height:1.35}
+.ovg-legend>button small{display:block;font-size:11px;color:var(--text-secondary)}
 .ovg-browser-head {display:flex;align-items:center;gap:4px;margin-bottom:4px}
 .ovg-browser-head input {min-width:0}
 .ovg-browser .ovg-browser-root {font-weight:600;padding:4px}
