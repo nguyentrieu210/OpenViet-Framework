@@ -1,3 +1,4 @@
+import {FeatureTeam} from './FeatureTeam';
 import {CadOverlay} from './SpatialReview';
 import {RasterSurface} from './RasterSurface';
 import {RecordLinks} from './LayerProfiles';
@@ -275,6 +276,7 @@ export function DetailsPanel() {
     {f && <>
       <h3>{draft?.action==='add' ? 'Đối tượng mới' : label(f)}</h3>
       <FeatureFacts feature={f}/>
+      {!draft&&m.desktop&&<FeatureTeam key={JSON.stringify([meta.sourceId,meta.contentRevision,f.id])} layer={meta} id={f.id}/>}
       {!draft&&<RecordLinks row={row} item={f} map/>}
       {!fields && <dl>{meta.fields.map(field=><div key={field.id}>
         <dt>{field.name}</dt><dd>{display(f.properties[field.id])}</dd></div>)}</dl>}
@@ -322,6 +324,7 @@ function DraftForm({modal=false}:{modal?:boolean}){
         {draft.action!=='add'&&<strong>{label(draft.feature)}</strong>}
         <FeatureFacts feature={draft.feature}/>
       </>}
+      {!m.connected&&<p role="status">Đang chờ kết nối và kiểm tra quyền. Giữ cửa sổ này mở để giữ bản nháp.</p>}
       {draft.action==='remove' && <p role="alert">Xóa đối tượng này khỏi lớp?</p>}
       {draft.action==='move' && <p>Kiểm tra hình học mới trước khi lưu.</p>}
       {fields && <fieldset disabled={m.saving || m.conflict}>{meta.fields.map(field=><Field field={field} key={field.id}/>)}</fieldset>}
@@ -329,10 +332,10 @@ function DraftForm({modal=false}:{modal?:boolean}){
       {m.warning && <p role="alert">{m.warning}</p>}
       </div>
       <div className="gis-actions">
-        {draft.awaiting&&<button type="button" className="gis-primary" disabled={m.saving} onClick={m.verifyWrite}>
+        {draft.awaiting&&<button type="button" className="gis-primary" disabled={m.saving||!m.connected} onClick={m.verifyWrite}>
           {m.saving?'Đang đối soát…':'Kiểm tra giao dịch'}</button>}
         {m.conflict ? <button type="button" disabled={m.saving} onClick={m.refresh}>Tải lại dữ liệu</button> :
-          <button type="submit" className={draft.action==='remove'?'gis-danger':'gis-primary'} disabled={m.saving}>
+          <button type="submit" className={draft.action==='remove'?'gis-danger':'gis-primary'} disabled={m.saving||!m.connected}>
             {m.saving?'Đang lưu…':draft.action==='remove'?'Xác nhận xóa':'Lưu thay đổi'}</button>}
         <button type="button" disabled={m.saving} onClick={()=>{m.cancel(); error('');}}>Hủy</button>
       </div>

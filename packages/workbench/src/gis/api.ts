@@ -1,3 +1,5 @@
+import type {TeamAction} from './featureTeam';
+import type {PluginAction} from './pluginPlan';
 import type {Sheet} from './printPlan';
 function readSheet(row:Row):Sheet{
   return {id:uuid(row.id),name:text(row.name),revision:revision(row.revision),document:object(row.document) as Sheet['document']};
@@ -402,7 +404,7 @@ export class GisClient {
   constructor(send: typeof fetch = globalThis.fetch.bind(globalThis)) {
     this.send = send;
   }
-  private async request(path: string, signal?: AbortSignal, body?: Row, write:'POST'|'PUT'='POST'): Promise<unknown> {
+  private async request(path: string, signal?: AbortSignal, body?: Row, write:'POST'|'PUT'|'PATCH'='POST'): Promise<unknown> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     const method = body ? write : 'GET';
     const payload = body && JSON.stringify(body);
@@ -685,6 +687,63 @@ export class GisClient {
         geometry:shape?{type:text(shape.type),coordinates:shape.coordinates}:null};
     });
     return {...base,features};
+  }
+  async team(layer:GisLayer,id:string,signal?:AbortSignal){
+    const root=projectPath(layer)+'/collaboration/';
+    const source=uuid(layer.sourceId), feature=featureId(id);
+    const list=async(path:string)=>items(object(await this.request(root+path,signal)).items);
+    const [actor,members,comments,tasks,reviews]=await Promise.all([this.session(signal),list('members'),
+      list('comments?source_id='+source+'&feature_id='+feature),list('tasks'),list('reviews')]);
+    const linked=(r:Row)=>r.source_id===source&&r.feature_id===feature;
+    return {me:actor.id, members:members.map(r=>({id:uuid(r.id),name:text(r.display_name)})),
+      comments:comments.filter(linked).map(r=>({id:uuid(r.id),name:text(r.author_name),body:text(r.body),at:text(r.created_at)})),
+      full:tasks.length===200,tasks:tasks.filter(linked).map(r=>({id:uuid(r.id),title:text(r.title),
+        assignee:text(r.assignee_name),allowed:r.creator_id===actor.id||r.assignee_id===actor.id,
+        status:text(r.status),revision:revision(r.revision),due:typeof r.due_date==='string'?r.due_date:''})),
+      reviews:reviews.filter(r=>r.source_id===source&&r.content_revision===layer.contentRevision)
+        .map(r=>({id:uuid(r.id),change:uuid(r.changeset_id),owner:uuid(r.assignee_user_id),status:text(r.status),
+          note:typeof r.decision_note==='string'?r.decision_note:''}))};
+  }
+  async teamWrite(layer:GisLayer,id:string,action:TeamAction,signal?:AbortSignal){
+    const base=projectPath(layer)+'/collaboration/', link={source_id:uuid(layer.sourceId),feature_id:featureId(id)};
+    switch(action.kind){
+      case 'comment':return this.request(base+'comments',signal,{...link,body:text(action.body.trim())});
+      case 'task':return this.request(base+'tasks',signal,{...link,title:text(action.title.trim()),
+        assignee_id:uuid(action.user),priority:'normal',due_date:action.due||undefined});
+      case 'status':return this.request(base+'tasks/'+uuid(action.id),signal,
+        {revision:revision(action.revision),status:action.status},'PATCH');
+      case 'review':return this.request(base+'reviews',signal,{changeset_id:uuid(action.change),assignee_user_id:uuid(action.user)});
+      case 'decision':return this.request(base+'reviews/'+uuid(action.id)+'/decide',signal,
+        {status:action.status,decision_note:action.note.trim()});
+    }
+  }
+  async plugins(scope:GisScope,signal?:AbortSignal){
+    const org='/organizations/'+uuid(scope.organizationId)+'/extensions/';
+    const list=async(path:string)=>items(object(await this.request(path,signal)).items);
+    const [official,manifests,active]=await Promise.all([list(org+'official'),list(org+'manifests'),
+      list(projectPath(scope)+'/extensions/activations')]);
+    const shared=(r:Row)=>({key:text(r.extension_key),version:text(r.version),name:text(r.display_name),
+      description:typeof r.description==='string'?r.description:''});
+    return {official:official.map(r=>({...shared(r),capabilities:r.capabilities})),
+      manifests:manifests.map(r=>{
+        check(r.organization_id===scope.organizationId&&Array.isArray(r.permissions));
+        return {...shared(r),id:uuid(r.id),enabled:r.enabled===true,permissions:r.permissions.map(text),
+          api:text(r.api_compatibility),requirements:r.dependencies};
+      }),
+      active:active.map(r=>({id:uuid(r.id),key:text(r.extension_key),manifest:uuid(r.manifest_id),revision:revision(r.revision),
+        version:text(r.manifest_version),status:text(r.status),incompatible:r.runtime_compatible===false}))};
+  }
+  async pluginWrite(scope:GisScope,a:PluginAction,signal?:AbortSignal){
+    const root=projectPath(scope)+'/extensions/activations';
+    switch(a.kind){
+      case 'register':
+        check(/^[a-z][a-z0-9_.-]{0,95}$/.test(a.key));
+        return this.request('/organizations/'+uuid(scope.organizationId)+'/extensions/official/'+a.key+'/register',signal,{});
+      case 'activate':return this.request(root,signal,{manifest_id:uuid(a.target)});
+      case 'transition':return this.request(root+'/'+uuid(a.id)+'/transition',signal,
+        {expected_manifest_id:uuid(a.before),target_manifest_id:uuid(a.target)});
+      case 'deactivate':return this.request(root+'/'+uuid(a.id)+'/deactivate',signal,{});
+    }
   }
   async resolveSource(scope:GisScope,id:string,signal:AbortSignal){
     // A probe must not overwrite the session's loaded access snapshot.

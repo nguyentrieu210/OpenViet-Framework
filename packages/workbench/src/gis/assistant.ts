@@ -5,6 +5,7 @@ type Project=ReturnType<typeof useProjectModel>;
 const norm=(value:unknown)=>String(value??'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').trim();
 type Target={layerId:string;featureId:string};
 export function mapTools(){
+  let pending:{key:string;scope:string;id:string;old:unknown;value:string;expires:number}|undefined;
   const hits=new Map<string,Target>();
   return (m:Project,tool:Tool):Result=>{
     if(m.loading||m.failure)throw Error();
@@ -13,6 +14,40 @@ export function mapTools(){
     const note=partial?' Một số lớp chưa tải hết.':'';
     const count=layers.reduce((n,l)=>n+l.features.length,0);
     switch(tool.name){
+      case 'propose_attribute':
+      case 'open_draft': {
+        const open=tool.name==='open_draft';
+        const preview=pending;
+        pending=undefined;
+        const row=m.layer, f=m.feature;
+        if(!row||!f||!row.visible||!row.meta.readable||!row.meta.canAttributes||row.pending||row.error||
+            m.busy||m.prefs.get(row.meta.id)?.locked||!m.connected)
+          return {message:'Chọn một đối tượng có quyền sửa trên lớp đã tải và hoàn tất thao tác đang dở.'};
+        const meta=row.meta;
+        const scope=JSON.stringify([m.reviewKey,meta.organizationId,meta.projectId,meta.id,meta.sourceId,meta.schemaRevision,meta.contentRevision,f.id]);
+        if(open){
+          if(!preview||tool.query!==preview.key||scope!==preview.scope||preview.expires<Date.now()||
+             !Object.is(f.properties[preview.id],preview.old))
+            return {message:'Đề xuất đã hết hiệu lực. Chọn lại đối tượng và yêu cầu xem trước.'};
+          m.prepare('save',f,{[preview.id]:preview.value});
+          return {message:'Đã mở bản nháp. Chỉ khi bấm Lưu thay đổi, dữ liệu mới được gửi.'};
+        }
+        const [name,value]=JSON.parse(tool.query!) as [string,string];
+        const matches=meta.fields.filter(r=>[norm(r.name),norm(r.id)].includes(norm(name)));
+        if(matches.length!==1)return {message:'Không xác định được một trường duy nhất. Kiểm tra tên hoặc mã trường.'};
+        const field=matches[0],old=f.properties[field.id];
+        if(['boolean','bool'].includes(field.type)&&!['true','false'].includes(value))
+          return {message:'Dùng true hoặc false cho trường logic.'};
+        try{
+          const next=m.validateAttribute(row,f,field,value);
+          if(Object.is(old,next))return {message:'Giá trị mới trùng với giá trị hiện tại.'};
+        }catch(e){return {message:e instanceof Error?e.message:'Kiểm tra lại giá trị mới.'}}
+        const key=crypto.randomUUID();
+        pending={key,scope,id:field.id,old,value,expires:Date.now()+120000};
+        return {message:meta.name+' · 1 đối tượng · '+f.id+' · phiên bản '+meta.contentRevision.slice(0,12)+
+          '\n'+field.name+' · '+String(old??'—').slice(0,256)+' → '+value+'\nChưa ghi dữ liệu.',
+          hits:[{action:'draft',key,label:'Mở bản nháp'}]};
+      }
       case 'list_layers':
         return {message:layers.length+' lớp hiển thị · '+count+' đối tượng đã tải.'+note+
           layers.slice(0,20).map(l=>'\n'+l.meta.name.slice(0,80)+' · '+l.features.length+(l.error?' (lỗi tải)':l.next||l.pending?' (còn tiếp)':'')).join('')};

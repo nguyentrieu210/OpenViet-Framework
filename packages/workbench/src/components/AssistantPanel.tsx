@@ -177,6 +177,12 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
       reviewPhoto.current?.click();
       return;
     }
+    if(/^sửa thuộc tính(?:\s|$)/iu.test(text)){
+      const match=/^sửa thuộc tính\s+(.+?)\s+thành\s+(.+)$/iu.exec(text);
+      const tool:Tool={name:'propose_attribute',query:match?JSON.stringify([match[1].trim(),match[2].trim()]):''};
+      if(!safeTool(tool,true))return reply({text,message:'Nhập “Sửa thuộc tính Tên thành Khu A”. Mỗi phần tối đa 256 ký tự.'});
+      return runTools(text,[tool]);
+    }
     if(web&&cloud){await gateway.analyze(text,{kind:'web'});return;}
     if(intent.kind==='tools'&&intent.tools.some(t=>!safeTool(t)))return reply({text,message:'Tên hoặc mã cần tìm dài tối đa 120 ký tự.'});
     gateway.resetError();
@@ -312,7 +318,7 @@ export function AssistantPanel({rail = false}: {rail?: boolean} = {}) {
           <Button disabled={busy} onClick={()=>setTurns(old=>old.map(t=>t===turn?{text:t.text,message:'Đã bỏ qua đề xuất.'}:t))}>Bỏ qua</Button>
         </div>}
         {!attached&&queryMap&&index===turns.length-1&&turn.hits?.map(h=><button type="button" key={h.key} className="ovf-ai-option"
-          disabled={busy} onClick={()=>void runTools('Định vị '+h.label,[{name:'focus_feature',query:h.key}])}>
+          disabled={busy} onClick={()=>void runTools(h.action==='draft'?h.label:'Định vị '+h.label,[{name:h.action==='draft'?'open_draft':'focus_feature',query:h.key}])}>
           <IconLaunch/><span>{h.label}</span></button>)}
         {!attached && !matches.length && index === turns.length - 1 && turn.options?.length ? <div className="ovf-ai-options">
           {turn.options.map(id=>model.targets.find(t=>t.id===id)).filter((t):t is Destination=>!!t).map(option)}

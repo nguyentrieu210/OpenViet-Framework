@@ -27,6 +27,7 @@ export default function OnlineGis(props:Props){
   const {authToken,principal,organizationName}=useWorkbench();
   const tenant=principal?.tenant_id??'', user=principal?.user_id??'';
   const lastProject='ovf:gis:project:'+tenant+':'+user;
+  const [connected,online]=useState(navigator.onLine);
   const credential=useRef(authToken);
   credential.current=authToken;
   const api=useMemo(()=>frameworkGis(()=>credential.current,tenant,user),[tenant,user]);
@@ -61,7 +62,7 @@ export default function OnlineGis(props:Props){
           if(!projects.some(p=>p.id===probe.project))throw new GisError(403,'Bạn không còn quyền mở dự án này.');
           await api.client.checkAccess({organizationId:org,projectId:probe.project},signal);
         }
-        if(!signal.aborted)warn('');
+        if(!signal.aborted){online(navigator.onLine);warn('');}
         return;
       }
       const home=id==='home';
@@ -80,6 +81,7 @@ export default function OnlineGis(props:Props){
         const rank=(p:GisProject)=>order.includes(p.id)?order.indexOf(p.id):order.length;
         projects.sort((a,b)=>rank(a)-rank(b));
       }catch{/* Storage can be disabled. */}
+      online(navigator.onLine);
       setCatalog({owner:lastProject,org,projects,project});
     }catch(e){
       if(signal.aborted)return;
@@ -97,9 +99,12 @@ export default function OnlineGis(props:Props){
     // Opening a project already fetched its session. Revalidate on activation and token rotation.
     if(checked.current===catalog&&props.active)check();
     checked.current=catalog;
+    const offline=()=>online(false);
+    window.addEventListener('offline',offline);
+    window.addEventListener('online',check);
     window.addEventListener('focus',check);
     const timer=setInterval(check,45000);
-    return ()=>{clearInterval(timer);window.removeEventListener('focus',check);};
+    return ()=>{clearInterval(timer);window.removeEventListener('focus',check);window.removeEventListener('offline',offline);window.removeEventListener('online',check);};
   },[catalog,load,authToken,props.active]);
   if(!catalog)return <div className="gis-empty" role="status">
     {error || (loading?'Đang kết nối PostGIS…':setup?'Tạo không gian bản đồ cho '+(organizationName||'tổ chức')+' trên máy chủ.':'')}
@@ -107,16 +112,17 @@ export default function OnlineGis(props:Props){
     {error&&!loading&&<button onClick={()=>void load()}>Thử lại</button>}
   </div>;
   return <section className="ovg-online">
+    {!connected&&!error&&<div role="status">Mất kết nối · Bản nháp chỉ còn trong phiên này.</div>}
     {error&&<div role="alert">{error} <button onClick={()=>void load('',false,catalog)}>Kết nối lại</button></div>}
     <div className="ovg-online-body" inert={!!error||loading}>
-      <Workspace {...props} active={props.active&&!error&&!loading} key={JSON.stringify([tenant,user,catalog.org,catalog.project])} catalog={catalog} client={api.client}
+      <Workspace {...props} connected={connected&&!error&&!loading} active={props.active&&!error&&!loading&&connected} key={JSON.stringify([tenant,user,catalog.org,catalog.project])} catalog={catalog} client={api.client}
         user={tenant+':'+user} expire={expire} select={id=>void load(id)}/>
     </div>
   </section>;
 }
 
-function Workspace({active,dark,bind,catalog,client,user,expire,select}:Props&{
-  catalog:Catalog;client:GisClient;user:string;expire:()=>void;select:(id:string)=>void;
+function Workspace({active,connected,dark,bind,catalog,client,user,expire,select}:Props&{
+  connected:boolean;catalog:Catalog;client:GisClient;user:string;expire:()=>void;select:(id:string)=>void;
 }){
   const {org,project,projects}=catalog;
   const scope=useMemo(()=>({organizationId:org,projectId:project}),[org,project]);
@@ -124,7 +130,7 @@ function Workspace({active,dark,bind,catalog,client,user,expire,select}:Props&{
   const [dock,attach]=useState<DockviewApi>();
   const focus=useCallback((_:string,d:DockviewApi)=>attach(d),[]);
   const open=useCallback((id:Panel)=>showPanel(dock,id),[dock]);
-  const m=useProjectModel(scope,expire,open,client,user);
+  const m=useProjectModel(scope,expire,open,client,user,user,connected);
   useSideStack(dock,surface.key+':'+ user,m.sketching,m.digitizing,openDigitizing);
   const [run]=useState(mapTools);
   useEffect(()=>{

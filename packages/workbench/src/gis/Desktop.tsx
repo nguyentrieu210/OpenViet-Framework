@@ -33,6 +33,7 @@ import type {GisEditMode} from './GisMap';
 import {editableDraft} from './mapGeometry';
 import {MapControls} from './MapControls';
 import './desktop.css';
+const PluginManager=lazy(()=>import('./PluginManager'));
 const PrintStudio=lazy(()=>import('./PrintStudio'));
 
 export const onlineLayout:BusinessWorkspace={...definition,canvasPanel:'map',panels:tabs.map(t=>t.id==='details'?{...t,initiallyClosed:true}:t.id==='map'?{...t,hideSingleTab:true}:t)};
@@ -119,7 +120,7 @@ type Props={preferenceScope:string;active:boolean;dock?:DockviewApi;projects:Gis
 export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,reset,children}:Props){
   const {commands}=useWorkbench();
   const m=useGis(), {projectId,organizationId}=m.scope;
-  const [mode,show]=useState<'project'|'layer'|'tools'|'raster'|'paper'|'help'|'layouts'|'sources'|'preferences'>();
+  const [mode,show]=useState<'project'|'layer'|'tools'|'raster'|'paper'|'help'|'layouts'|'sources'|'plugins'|'preferences'>();
   const profile=useGisPreferences('ovf:gis:preferences:v1:'+preferenceScope);
   const {keys,color}=profile.settings;
   const preferences:Action={id:'workspace.preferences',title:'Phím tắt và giao diện',glyph:'options',run:()=>show('preferences')};
@@ -178,6 +179,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
       off:!ready,run:()=>{if(ready&&row)m.beginShapes({layer:row.meta,kind,rows:read?[]:targets})}};
   });
   const raster:Action={id:'workspace.raster',title:'Raster và nắn tọa độ',glyph:'layer',off:blocked,run:()=>show('raster')};
+  const plugins:Action={id:'workspace.plugins',title:'Tiện ích GIS',glyph:'options',off:blocked,run:()=>show('plugins')};
   const tools:Action={id:'workspace.processing',title:'Công cụ PostGIS',glyph:'processing',off:blocked,run:()=>show('tools')};
   const settings:Action={id:'layout.reset',title:'Khôi phục bố cục QGIS',glyph:'panel',off:!reset||locked||m.doc.dirty,run:()=>{restore();change({...chromeOptions(),bands:undefined,palettes:undefined});reset?.()}};
   const help:Action={id:'help.gis',title:'Hướng dẫn GIS',glyph:'info',run:()=>show('help')};
@@ -220,7 +222,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   ];
   const sources:Action={id:'layer.sources',title:'Quản lý nguồn dữ liệu',glyph:'database',run:()=>show('sources'),off:blocked};
   const items={'Dự án':file,'Biên tập':[...edit,...shapeActions],'Xem':panels,'Lớp':[...layers,sources,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,preferences,settings],
-          'Cơ sở dữ liệu':[browser,sources,table,tools],'Xử lý':[tools,raster,shapeActions.find(a=>a.id==='edit.topology')!],'Trợ giúp':[help]};
+          'Cơ sở dữ liệu':[browser,sources,table,tools],'Xử lý':[tools,raster,plugins,shapeActions.find(a=>a.id==='edit.topology')!],'Trợ giúp':[help]};
   for(const list of Object.values(items)){
     for(const a of list)a.key=keys[bindingId(a.id)]||undefined;
   }
@@ -289,6 +291,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
       organizationId={organizationId} projectId={projectId||undefined} disabled={locked||m.doc.dirty}
       onCreated={id=>id===projectId?m.refresh():select(id)} close={close} onExpired={m.expire}/>,document.body)}
     {m.shapeWork&&!m.drawing&&<GeometryReview work={m.shapeWork}/>}
+    {mode==='plugins'&&createPortal(<Suspense fallback={null}><PluginManager close={close}/></Suspense>,document.body)}
     {mode==='sources'&&createPortal(<SourceManager close={close}/>,document.body)}
     {mode==='paper'&&createPortal(<Suspense fallback={<p role="status">Đang mở bố cục…</p>}><PrintStudio key={m.scope.projectId} close={close}/></Suspense>,document.body)}
     {mode==='raster'&&createPortal(<RasterStudio close={close}/>,document.body)}

@@ -75,7 +75,7 @@ export default function TerrainScene(){
       view=new MapLibre({container:host.current,style:{version:8,sources:{},layers:[
         {id:'ground',type:'background',paint:{'background-color':'#b8cdd8'}}
       ]},...pose(camera),pitch:saved.current?.pitch??(camera.pitch||45),minZoom:0,maxZoom:22,maxPitch:60,
-        renderWorldCopies:false,attributionControl:false,trackResize:false,fadeDuration:0});
+        refreshExpiredTiles:false,renderWorldCopies:false,attributionControl:false,trackResize:false,fadeDuration:0});
     }catch{note('Không khởi tạo được WebGL. Bản đồ chính vẫn sử dụng được.');return}
     map.current=view;
     const surface=dem?terrainSource(m.gis,m.scope,dem,status=>{

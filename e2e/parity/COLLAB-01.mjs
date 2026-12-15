@@ -3,7 +3,7 @@ import {expect} from '@playwright/test';
 import {session} from './session.mjs';
 
 test('COLLAB-01 · project DEM via authenticated tiles, visible feature, linked pitch and return',async t=>{
-  const {page,button}=await session(t);
+  const {page,button}=await session(t,{imagePolicy:true});
   const canvas=page.getByTestId('gis-map-canvas');
   const id=crypto.randomUUID(),dem={id,name:'Đồi 1',width:8,height:8,bands:1,epsg:4326,method:'band',
     stats:{min:0,max:200,valid:62,nodata:2,mean:100,std:55},bounds:[108,11,109,13],maxzoom:12,tile_count:50,byte_size:60000,legend:[0,200]};
@@ -14,7 +14,11 @@ test('COLLAB-01 · project DEM via authenticated tiles, visible feature, linked 
     const ctx=c.getContext('2d');ctx.fillStyle='#808080';ctx.fillRect(0,0,256,256);
     return c.toDataURL().split(',')[1];
   }),'base64');
-  await page.route('https://mt0.google.com/**',r=>r.fulfill({contentType:'image/png',headers:{'access-control-allow-origin':'*'},body:tile}));
+  const photos=[];
+  await page.route('https://mt0.google.com/**',r=>{
+    photos.push(r.request().resourceType());
+    return r.fulfill({contentType:'image/png',headers:{'access-control-allow-origin':'*'},body:tile});
+  });
   await page.route('**/raster/layers/'+id+'/tiles/**',r=>{
     if(r.request().headers().authorization)requests++;
     return r.fulfill({contentType:'image/png',body:tile});
@@ -24,6 +28,7 @@ test('COLLAB-01 · project DEM via authenticated tiles, visible feature, linked 
   const dock=page.locator('.ovg-spatial-review');
   const scene=dock.locator('.ovg-relief');
   await expect(scene).toHaveAttribute('data-ready','true',{timeout:14000});
+  await expect.poll(()=>photos.filter(type=>type==='image').length).toBeGreaterThan(0);
   await expect(dock).toContainText('3 đối tượng');
   await page.getByLabel('Hiển thị Ranh giới',{exact:true}).uncheck();
   await expect(dock).toContainText('2 đối tượng');

@@ -1,0 +1,11 @@
+.ovg-team{border-block:1px solid var(--border-subtle);padding:7px 0}
+.ovg-team summary,.ovg-plugins summary{cursor:pointer}
+.ovg-team fieldset,.ovg-plugins article{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere;border:0;padding:10px 0;margin:0}
+.ovg-team :is(p,pre),.ovg-plugins :is(p,pre){margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto}
+.ovg-team :is(textarea,select,input),.ovg-plugins input{width:100%;min-width:0;box-sizing:border-box;color:inherit;background:var(--color-fill-1);border:1px solid var(--border-subtle);padding:5px}
+.ovg-team>div,.ovg-team fieldset>div,.ovg-plugins :is(section,article)>div{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}
+.ovg-team div>select{max-width:45%}
+.ovg-plugins.ovg-create{width:min(620px,85vw);padding:0}
+.ovg-plugins>section{padding:12px 18px;max-height:65vh;overflow:auto}
+.ovg-plugins article{margin-top:10px;border-top:1px solid var(--border-subtle)}
+.ovg-plugins article>div:last-child{justify-content:end}

@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {gisFixture} from '../gis-fixtures.mjs';
 
-export async function session(t,{sandbox=false}={}){
+export async function session(t,{sandbox=false,imagePolicy=false}={}){
   const dist=resolve(process.env.OVF_GIS_DIST || '../maphost');
   const html=await readFile(resolve(dist,'index.html'),'utf8');
   const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']});
@@ -21,7 +21,7 @@ export async function session(t,{sandbox=false}={}){
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
     if(url.hostname==='mt0.google.com')return route.fulfill({body:image,contentType:'image/jpeg'});
     if(url.origin!==host)return route.abort();
-    if(path==='/app')return route.fulfill({contentType:'text/html',body:html.replace('<head>','<head><meta name="openviet-login" content="inline"><meta name="openviet-spatial" content="local"><meta name="openviet-gis" content="'+user.tenant_id+'">')});
+    if(path==='/app')return route.fulfill({headers:imagePolicy?{'Content-Security-Policy':"connect-src 'self'; img-src 'self' data: blob: https://mt0.google.com"}:{},contentType:'text/html',body:html.replace('<head>','<head><meta name="openviet-login" content="inline"><meta name="openviet-spatial" content="local"><meta name="openviet-gis" content="'+user.tenant_id+'">')});
     if(/^\/assets\/[\w.-]+$/.test(path))return route.fulfill({path:resolve(dist,path.slice(1))});
     if(path==='/gis/api/v1/session/start')return route.fulfill({json:{...user,organization_id:user.tenant_id,setup:false}});
     if(path.startsWith('/gis/api/v1/'))return route.fulfill(service.respond(req.url().replace('/gis/api/','/api/'),req.method(),req.headers(),req.postDataJSON()));
