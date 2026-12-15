@@ -1,0 +1,7 @@
+.ov-gis-overview {
+  --land: color-mix(in srgb,var(--surface-page,#f7faf8) 82%,#91b77d);
+  --sea: color-mix(in srgb,var(--surface-page,#f7faf8) 55%,#82c6e5);
+  --shore: color-mix(in srgb,var(--surface-page,#f7faf8) 35%,#4c98bb);
+  color: var(--text-primary,#25495a);
+}
+.ov-gis-overview text { font: 500 12px var(--ov-font,sans-serif); fill: currentColor; stroke: var(--land); stroke-width: 3; paint-order: stroke; }

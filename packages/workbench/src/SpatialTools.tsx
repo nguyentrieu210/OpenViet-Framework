@@ -2,7 +2,7 @@ import { Component, lazy, createContext, Suspense, useContext, useEffect, useRef
 import { navigate } from './identity/navigation';
 
 type LocalProps = {active:boolean; onCloud:()=>void; onFlycam?:()=>void; onMap?:(file:File)=>void; incoming?:File; consumed?:()=>void};
-export const SpatialTools = createContext<{gis:ComponentType<LocalProps>; flycam:ComponentType<LocalProps>} | null>(null);
+export const SpatialTools = createContext<{cartography?:import('./gis/cartography').Cartography;gis:ComponentType<LocalProps>; flycam:ComponentType<LocalProps>} | null>(null);
 export const spatialTools = [
   {id:'openviet_gis', title:'OpenViet GIS', badge:'GIS', detail:'Quản lý lớp bản đồ, chỉnh sửa đối tượng và tra cứu thuộc tính.'},
   {id:'openviet_cad', title:'OpenViet CAD', badge:'CAD', detail:'Mở và chỉnh sửa bản vẽ trên máy trong Framework.'},

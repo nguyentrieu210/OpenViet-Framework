@@ -4,17 +4,14 @@ import {geoArea, geoCentroid, geoDistance, geoGraticule10, geoOrthographic, geoP
 import {feature} from 'topojson-client';
 import world from 'world-atlas/land-110m.json';
 import type {GisSelection} from '@openviet-framework/workbench/gis/map';
-import type {LocalLayer} from './HostedGis';
+import type {GlobeProps as Props,GlobeLayer} from '@openviet-framework/workbench/gis/map';
 import './globe.css';
 
 type XY = [number,number];
-type Props = {
-  active:boolean; layers:LocalLayer[]; selected:GisSelection|null; choose:(s:GisSelection|null)=>void;
-  grid:boolean; focusKey:number; center:XY;
-};
+
 type Camera = {center:XY; zoom:number};
 type Item = {
-  target:GisSelection; shape:GeoPermissibleObjects; center:XY; layer:LocalLayer;
+  target:GisSelection; shape:GeoPermissibleObjects; center:XY; layer:GlobeLayer;
   point:boolean; line:boolean; label:string;
 };
 const land = feature(world as unknown as Parameters<typeof feature>[0], 'land');
@@ -36,7 +33,7 @@ function orient(rings:XY[][]) {
   });
 }
 
-function scene(layers:LocalLayer[]) {
+function scene(layers:GlobeLayer[]) {
   const items:Item[] = [];
   for (const layer of layers.slice().reverse()) {
     if (!layer.visible) continue;
@@ -45,7 +42,7 @@ function scene(layers:LocalLayer[]) {
       if (!g) continue;
       const shape = (g.type==='Polygon' ? {...g,coordinates:orient(g.coordinates as XY[][])} :
         g.type==='MultiPolygon' ? {...g,coordinates:(g.coordinates as XY[][][]).map(orient)} : g) as GeoPermissibleObjects;
-      const label = layer.style?.label && f.properties[layer.style.label];
+      const label = layer.style?.label && f.properties && Object.hasOwn(f.properties,layer.style.label) ? f.properties[layer.style.label] : null;
       items.push({shape,layer,center:geoCentroid(shape),target:{layerId:layer.id,featureId:f.id},
         point:g.type.endsWith('Point'),line:g.type.endsWith('LineString'),
         label:label==null || typeof label==='object' ? '' : String(label).slice(0,72)});

@@ -1,5 +1,10 @@
-import { useState,useMemo,useEffect } from 'react';
+import {IconPublic} from '@arco-design/web-react/icon';
+import {useWorkbench} from '../WorkbenchContext';
+import {SpatialTools} from '../SpatialTools';
+import {BasemapPicker,type Terrain} from './cartography';
+import { Suspense,useContext,useState,useMemo,useEffect } from 'react';
 import { IconDelete, IconEdit, IconLocation, IconPlus, IconSearch } from '@arco-design/web-react/icon';
+import {LayerSettings,LayerTree} from './ProjectLayers';
 import {MapDocumentPanel} from './MapDocumentPanel';
 import {MapControls} from './MapControls';
 import {combineSelection,targetKey,type Change} from './mapSelection';
@@ -13,6 +18,15 @@ const display = (value:unknown) => value == null ? '—' : typeof value === 'obj
 
 export function MapPanel() {
   const m = useGis();
+  const {workspaceActive}=useWorkbench();
+  const {globe:Globe,background:Background}=useContext(SpatialTools)?.cartography??{};
+  const [terrain,change]=useState<Terrain>('local');
+  const [tileError,failed]=useState(false);
+  const [grid,showGrid]=useState(true);
+  const [alternate,switchView]=useState(false);
+  const globe=!!Globe&&alternate&&!m.busy;
+  const imagery=terrain.startsWith('google-')&&!globe;
+  useEffect(()=>{if(m.busy)switchView(false);},[m.busy]);
   const layers = m.mapLayers.map(layer=>{
     if (!m.draft || m.layer?.meta.id !== layer.id) return layer;
     const feature = m.draft.feature;
@@ -32,6 +46,7 @@ export function MapPanel() {
   const marked=new Set(visible.map(targetKey));
   const incomplete=m.layers.some(l=>l.visible&&(l.pending||l.next||l.error));
   useEffect(()=>{setSelection([])},[m.revision]);
+  useEffect(()=>{if(!m.selected)setSelection([])},[m.selected]);
   useEffect(()=>{if(m.busy)setTool('select')},[m.busy]);
   function pick(hits:GisSelection[],mode:Change){
     if(m.busy)return;
@@ -39,14 +54,22 @@ export function MapPanel() {
     setSelection(next);
     m.choose(next[0]??null);
   }
-  return <div className="ovg-project-map">
+  return <div className="ovg-project-map" data-globe={globe}>
     <div role="toolbar" aria-label="Công cụ bản đồ" className="ov-local-gis-tools">
-      <MapControls tool={tool} setTool={setTool} busy={m.busy} hasLayer={!!m.mapLayers.length}
+      {Globe&&Background&&<div role="group" aria-label="Chế độ bản đồ">
+        <button type="button" aria-pressed={!globe} onClick={()=>switchView(false)}>2D</button>
+        <button type="button" aria-pressed={globe} disabled={m.busy} onClick={()=>switchView(true)}><IconPublic/>Địa cầu</button>
+        {!globe&&<BasemapPicker value={terrain} change={v=>{change(v);failed(false);}}/>}
+        {globe&&<button type="button" aria-pressed={grid} onClick={()=>showGrid(!grid)}>Lưới</button>}
+      </div>}
+      <MapControls globe={globe} tool={tool} setTool={setTool} busy={m.busy} hasLayer={!!m.mapLayers.length}
         visible={!!m.layer?.visible} fit={()=>fitAll(n=>n+1)} fitLayer={()=>fitLayer(n=>n+1)}
         toggleTable={()=>m.open('table')}/>
       <span role="status" title="Phép phân tích trong Công cụ PostGIS áp dụng cho toàn lớp">{incomplete?'Chỉ chọn phần đã tải':''}</span>
     </div>
-    {visible.length>0&&<div className="ovg-picked">
+    {tileError&&!globe&&<div className="ovg-tile-error" role="status">Không tải được ảnh Google. Đã chuyển về nền tổng quan.
+      <button type="button" onClick={()=>failed(false)}>Đóng</button></div>}
+    {visible.length>0&&!globe&&<div className="ovg-picked">
       <span>Đã chọn {visible.length}</span>
       <select aria-label="Đối tượng đã chọn" disabled={m.busy}
         value={m.selected&&marked.has(targetKey(m.selected))?targetKey(m.selected):''}
@@ -57,7 +80,15 @@ export function MapPanel() {
       <button disabled={m.busy} onClick={()=>fitSelection(n=>n+1)}>Vừa vùng chọn</button>
       <button disabled={m.busy} onClick={()=>pick([],'replace')}>Bỏ chọn</button>
     </div>}
-    <GisMap tool={tool} onToolChange={setTool} activeLayerId={m.layer?.meta.id}
+    {globe&&Globe&&<Suspense fallback={<p role="status">Đang mở địa cầu…</p>}>
+      <Globe active={!!workspaceActive} layers={m.mapLayers} grid={grid} selected={m.selected}
+        choose={target=>pick(target?[target]:[],'replace')} center={m.doc.live.current?.center??[107,16]} focusKey={m.zoom}/>
+    </Suspense>}
+    <GisMap grid={{visible:grid,change:showGrid}} imagery={imagery}
+      background={!workspaceActive||!Background||terrain==='off'||globe?undefined:(view,size,bearing)=>
+        <Suspense fallback={null}><Background view={view} size={size} bearing={bearing} source={terrain}
+          failed={()=>{change('local');failed(true);}}/></Suspense>}
+      tool={tool} onToolChange={setTool} activeLayerId={m.layer?.meta.id}
     fitLayerKey={layerFit} fitSetKey={setFit} onPick={pick} marked={marked} layers={layers} topLayerFirst onCenter={m.doc.track} restoreCamera={m.doc.camera} selected={m.draft && m.layer ? {layerId:m.layer.meta.id,featureId:m.draft.feature.id} : m.selected}
     editMode={m.drawing} onSelect={target=>m.choose(target)} onCancel={m.cancel} onApply={m.geometry}
     fitKey={m.doc.fit+'-'+fit} fitSelectionKey={m.zoom} disabled={m.saving || !!m.draft}/>
@@ -104,17 +135,7 @@ export function LayersPanel() {
     <MapDocumentPanel/>
     <div className="gis-section"><strong>Lớp bản đồ</strong><span>{m.layers.length}</span></div>
     {!m.layers.length && <p>{m.loading ? 'Đang tải các lớp…' : m.failure || 'Chưa có lớp dữ liệu.'}</p>}
-    {m.layers.map(row=><div key={row.meta.id} className="gis-layer" data-active={layer===row}>
-      <input type="checkbox" aria-label={'Hiển thị '+row.meta.name} disabled={!row.meta.readable || m.busy || m.doc.working || !!m.doc.pending}
-        checked={row.visible} onChange={e=>{ if(e.target.checked) m.activate(row.meta.id);
-          else {m.show(row,false); if(layer===row)m.choose(null);} }}/>
-      <input type="color" disabled={m.doc.working||!!m.doc.pending||!row.meta.readable} aria-label={'Màu '+row.meta.name} value={row.color} onChange={e=>m.paint(row.meta.id,e.target.value)}/>
-      <button disabled={m.busy||m.doc.working||!!m.doc.pending} onClick={()=>m.activate(row.meta.id)} title={row.meta.name}>
-        {row.ref?.group && <small>{row.ref.group}</small>}<strong>{row.meta.name}</strong>
-        <small>{!row.meta.readable ? 'Không thể đọc' : [kinds[row.meta.geometryType] || row.meta.geometryType,
-          row.meta.featureCount, row.meta.editable ? '' : 'Chỉ đọc'].filter(v=>v!==null && v!=='').join(' · ')}</small>
-      </button>
-    </div>)}
+    <LayerTree/>
     {layer?.visible && <>
       <div className="gis-section"><strong>Đối tượng</strong><span>{m.rows.length} / {layer.meta.featureCount ?? layer.features.length}</span></div>
       <Search/>
@@ -180,6 +201,7 @@ export function DetailsPanel() {
   return <section className="gis-panel gis-inspect">
     <div className="gis-section"><strong>{meta.name}</strong></div>
     <p>{kinds[meta.geometryType] || meta.geometryType} · EPSG:{meta.nativeCrs} · {meta.editable ? 'Có quyền sửa' : 'Chỉ đọc'}</p>
+    {!m.busy && <LayerSettings key={meta.id} row={row}/>}
     {!draft && !m.drawing && meta.canCreate && drawable && <button disabled={row.pending || !!row.error}
       onClick={()=>{m.draw(meta.geometryType as GisEditMode); m.open('map');}}><IconPlus/> Thêm đối tượng</button>}
     {m.drawing && <button onClick={m.cancel}>Hủy vẽ</button>}

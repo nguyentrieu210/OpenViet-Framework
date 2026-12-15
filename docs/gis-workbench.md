@@ -10,6 +10,14 @@ Framework tạo một Dockview cho không gian GIS. Bản đồ, lớp dữ li�
 
 API `/gis/api/v1/` cùng nguồn đi qua dịch vụ phiên riêng trên máy chủ. Dịch vụ kiểm tra phiên tổ chức Framework mỗi yêu cầu, giới hạn tổ chức bằng cấu hình máy chủ và dùng danh tính OpenViệt ID đã xác minh để lấy phiên GIS nội bộ. Quyền thành viên và quyền dự án GIS vẫn được kiểm tra riêng. Mã phiên GIS và khóa kích hoạt ở phía máy chủ. Tạo lớp và cập nhật đối tượng ghi vào PostgreSQL/PostGIS. Nút **Lưu** trong bảng lớp ghi cấu hình bản đồ. Trình duyệt chỉ nhớ mã dự án đã chọn trong phiên theo tài khoản và tổ chức.
 
+### Bản đồ dự án
+
+- Trong **Lớp dữ liệu**, kéo tên lớp lên hoặc xuống để đổi thứ tự vẽ. Dùng Alt và phím mũi tên lên hoặc xuống khi tên lớp có tiêu điểm. Hàng đầu tiên vẽ trên cùng. Từ bốn lớp trở lên có ô tìm theo tên lớp, nhóm hoặc kiểu hình học.
+- Bấm bánh răng cạnh lớp để mở **Thông tin và ký hiệu lớp** trong Dockview bên phải. Đặt tên nhóm như `Khảo sát/Đợt 1` rồi bấm **Áp dụng**. Hỗ trợ bốn cấp. Xóa tên rồi áp dụng để đưa lớp ra ngoài nhóm. Nhóm xuất hiện ở từng đoạn liên tiếp của thứ tự vẽ. Ô chọn cạnh nhóm bật hoặc tắt tất cả các lớp có thể đọc thuộc nhóm, kể cả nhóm con.
+- Chọn một trường làm nhãn, chỉnh độ đậm, bán kính điểm hoặc độ rộng nét. Phần **Nguồn dữ liệu** cho biết hệ tọa độ, số đối tượng đã tải, mã lớp và phiên bản. Chọn **Lưu bản đồ** để ghi thay đổi hiển thị. Lịch sử bản đồ lưu cả nhóm và kiểu hiển thị.
+- Chọn **Địa cầu** để xem các đối tượng đã tải trên cầu. Số hóa diễn ra trên mặt phẳng 2D. Khởi động thao tác sửa từ địa cầu sẽ đưa bản đồ về 2D.
+- Nền 2D mặc định dùng dữ liệu tổng quan Natural Earth. Lựa chọn Google Hybrid hoặc Google Satellite dùng nguồn ảnh cũ không chính thức, gửi tọa độ ô ảnh đến Google khi người dùng chọn. Nếu ảnh lỗi, bản đồ quay về nền tổng quan. Lựa chọn này chỉ có hiệu lực trong phiên xem. Cấu hình bản đồ trên máy chủ giữ giá trị `grid`.
+
 ## Cấu hình dịch vụ độc lập
 
 Khi triển khai dịch vụ độc lập, ERP và GIS có bản dựng web và phiên API riêng. Máy chủ OpenVietGIS quản lý phiên OpenViet ID, tổ chức, quyền dự án, CSRF, lớp và dữ liệu không gian. Người dùng vào `/app`, chọn tổ chức và dự án. Liên kết chi phí khảo sát từ ERP có dạng `/app/organizations/{organization_id}/projects/{project_id}/map`. Nếu không có quyền hoặc mã dự án sai, màn hình báo lỗi và không tự mở bản đồ khác.

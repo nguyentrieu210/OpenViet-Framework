@@ -181,7 +181,7 @@ export function useMapDocument(client:GisClient,scope:GisScope,rows:LayerState[]
       report('');fail('');
     }catch(error){note(error)}
   }
-  return {base,allowed,allow,working,dirty,conflict,pending,problem,notice,revisions,next,intent,camera,fit,track,
+  return {live,base,allowed,allow,working,dirty,conflict,pending,problem,notice,revisions,next,intent,camera,fit,track,
     initialize,note,save,reload,list,restore,setView,locate,discard,
     verify:()=>{if(pending)void run(signal=>checkReceipt(pending,signal))},
     changed:()=>{if(allowed&&base){mark(true);report('')}},

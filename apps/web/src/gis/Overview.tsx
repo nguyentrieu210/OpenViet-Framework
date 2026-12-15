@@ -3,6 +3,7 @@
 // ne_10m_land, lakes, rivers_lake_centerlines and selected populated_places_simple.
 // Paths in Web Mercator km relative to 107°E, Y down. No political boundaries.
 import { project, toScreen, type MapSize, type MapView } from '@openviet-framework/workbench/gis/map';
+import './overview.css';
 import shapes from './naturalEarth.json';
 
 const cities: [string, number, number][] = [

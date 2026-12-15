@@ -137,6 +137,27 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
   }
   return {
     layer, layers, setActive, show, loading, failure, refresh, revision, doc,
+    configure:(row:LayerState,changes:{style?:Partial<Pick<ProjectReference['style'],'opacity'|'width'|'radius'>>;label?:string;group?:string})=>{
+      if(!row.meta.readable||doc.pending||doc.working)return;
+      const ref={...include(row)};
+      if(changes.style)ref.style={...ref.style,...changes.style};
+      if(changes.label!==undefined){
+        if(changes.label&&!row.meta.fields.some(f=>f.id===changes.label))return;
+        ref.display={...ref.display,labelField:changes.label,labelHidden:!changes.label};
+      }
+      if(changes.group!==undefined){
+        if(changes.group)ref.group=changes.group;
+        else delete ref.group;
+      }
+      doc.changed();patch(row.meta.id,{ref});
+    },
+    showGroup:(members:LayerState[],visible:boolean)=>{
+      if(doc.pending||doc.working||!members.length)return;
+      const ids=new Set(members.map(row=>row.meta.id));
+      doc.changed();
+      apply(layers.map(r=>ids.has(r.meta.id)&&r.meta.readable?{...r,visible,ref:include(r)}:r));
+      if(visible)setActive(members.find(r=>r.meta.id===activeId)?.meta.id??members[0].meta.id);
+    },
     paint: (id:string, color:string) => {
       const row=layers.find(l=>l.meta.id===id);
       if(row?.meta.readable&&!doc.pending&&!doc.working){doc.changed();patch(id,{color,ref:include(row)})}
@@ -146,7 +167,7 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
       const index=layers.findIndex(r=>r.meta.id===id),target=index+offset;
       if(index<0||target<0||target>=layers.length)return;
       const next=layers.slice();
-      [next[index],next[target]]=[next[target],next[index]];
+      next.splice(target,0,...next.splice(index,1));
       doc.changed();setLayers(next);
     },
     more: (row:LayerState) => { if (task.current && !row.pending) void load(row, task.current); },

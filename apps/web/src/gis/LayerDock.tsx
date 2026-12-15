@@ -3,7 +3,7 @@ import { IconArrowDown, IconArrowUp, IconCamera, IconClose, IconCloud, IconDown,
   IconEyeInvisible, IconFilter, IconFolder, IconFolderAdd, IconPlus, IconPublic, IconRight,
   IconSearch, IconStorage, IconUpload, IconEdit, IconFolderDelete } from '@arco-design/web-react/icon';
 import {normalizeSearchText} from '@openviet-framework/workbench';
-import type {Source} from './GoogleTiles';
+import {BasemapPicker, type Terrain as Source} from '@openviet-framework/workbench/gis/map';
 import type {LocalLayer} from './HostedGis';
 import {LayerStyle, LayerSymbol} from './LayerStyle';
 import './layerDock.css';
@@ -178,12 +178,7 @@ export function LayerDock({layers,layer,pending,apply,info,open,onCloud,onFlycam
     {children && <section className="gis-panel ld-features">{children}</section>}
     <Disclosure title="Bản đồ nền" icon={<IconPublic/>}>
       <label className="ld-terrain">Nền 2D
-        <select aria-label="Bản đồ nền 2D" value={terrain} onChange={e=>changeTerrain(e.target.value as Source)}>
-          <option value="local">Sông và bờ biển</option>
-          <option value="google-hybrid">Google Hybrid</option>
-          <option value="google-satellite">Google Satellite</option>
-          <option value="off">Không nền</option>
-        </select>
+        <BasemapPicker value={terrain} change={changeTerrain}/>
       </label>
       <small className="ld-disclosure">Chọn Google để tải ảnh vùng đang xem từ Google.</small>
       <label><input type="checkbox" checked={grid} onChange={e=>changeGrid(e.target.checked)}/>Lưới tọa độ<small>WGS 84</small></label>

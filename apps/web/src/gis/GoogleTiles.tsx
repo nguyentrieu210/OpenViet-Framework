@@ -1,7 +1,7 @@
 import {useEffect,useRef} from 'react';
 import type {MapView,MapSize} from '@openviet-framework/workbench/gis/map';
 
-export type Source='local'|'google-hybrid'|'google-satellite'|'off';
+export type {Terrain as Source} from '@openviet-framework/workbench/gis/map';
 
 // Same image endpoint as the previous desktop GIS. Opt-in only. No layer contents,
 // session credentials, provider proxy, background prefetch or offline tile store.

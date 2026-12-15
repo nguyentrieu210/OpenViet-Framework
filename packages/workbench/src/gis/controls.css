@@ -27,3 +27,8 @@
 .ovg-project-map .ovg-picked {display:flex;gap:6px;align-items:center;padding:4px 8px;font-size:12px}
 .ovg-picked select {flex:1;min-width:0;background:var(--surface-card);color:inherit;border:1px solid var(--border-control);padding:4px;border-radius:4px}
 .ovg-picked button {border:none;background:transparent;color:var(--wb-active);cursor:pointer}
+
+.ovg-project-map[data-globe=true] > .ovg-map {display:none}
+.ovg-project-map .ov-local-gis-tools select {height:27px;padding:0 5px;border:1px solid var(--border-control);border-radius:5px;color:var(--text-primary);background:var(--surface-card);font:inherit;font-size:12px}
+.ovg-tile-error {display:flex;align-items:center;gap:6px;padding:4px 8px;font-size:12px;background:var(--surface-raised);color:var(--text-primary)}
+.ovg-tile-error button {margin-left:auto;border:0;background:transparent;color:var(--wb-active);cursor:pointer}

@@ -108,3 +108,9 @@ Script in JSON gồm đường dẫn đầy đủ, số tệp theo thư mục, �
 5. **Xác nhận theo nhóm chuyên môn.** So sánh tệp chuẩn, ảnh xuất, CRS và sai số với kết quả kiểm chứng độc lập. Ghi rõ công cụ nào cần API, host native, nhà cung cấp nền, quyền hoặc dữ liệu chưa có. Chỉ coi tương đương khi cùng tác vụ đạt trên đúng bề mặt và có bằng chứng của bản dựng được phát hành.
 
 Báo cáo này đã kiểm kê tĩnh cả hai cây và đối chiếu mã nguồn trong thư mục phát triển. Các bước nghiệm thu ở trên là danh sách cần thực hiện, không xác nhận vận hành trên production.
+
+## Kiểm tra bổ sung trên dự án PostGIS tích hợp
+
+Đã đối chiếu `Basemaps.ts`, `CoreMapTools.tsx`, `LayerProperties.tsx`, `QgisWorkspace.tsx` của mốc trước khi xóa. Kiểu chuẩn của API 277af6f cho phép màu, độ đậm, nét, bán kính, đường dẫn nhóm và đối tượng JSON hiển thị. Bản mới dùng `display.labelField` và `labelHidden`, giữ nguyên khóa hiển thị khác khi lưu. Chưa diễn giải đầy đủ biểu thức và quy tắc phân loại cũ.
+
+Đã kiểm tra bằng Chromium với API Rust và PostGIS riêng, danh tính mô phỏng. Sau khi đổi thứ tự hai lớp, nhãn, nhóm lồng, độ đậm và bán kính, tải lại dự án vẫn đọc đúng trạng thái. Chuyển địa cầu về 2D khi bắt đầu vẽ đã đạt. Google Hybrid và Satellite đã kiểm thử bằng ô ảnh mô phỏng, gồm lỗi tải. Chưa kiểm tra nguồn thực tế, EOX và Sentinel theo tháng. Xem thêm kiểm thử hồi quy dùng dữ liệu mô phỏng trong `e2e/spatial-tools.local.mjs`.

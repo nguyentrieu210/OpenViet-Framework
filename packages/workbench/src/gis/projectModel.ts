@@ -26,6 +26,7 @@ export function fieldValue(field:GisField, text:string) {
 export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)=>void, gis = defaultClient) {
   const data = useProject(scope, expire, gis);
   const {layer, layers} = data;
+  const [inspected,inspect]=useState('');
   const [selected, select] = useState<GisSelection|null>(null);
   const [drawing, draw] = useState<GisEditMode>(null);
   const [draft, edit] = useState<Draft|null>(null);
@@ -52,7 +53,10 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       .some(value=>normalizeSearchText(String(value ?? '')).includes(key)));
   },[filter,layer,searchField]);
   const mapLayers = useMemo(() => layers.filter(row=>row.visible).map(row=>({
-    id:row.meta.id, name:row.meta.name, color:row.color, style:row.ref?.style, features:filteredMap && !busy && layer===row ? rows : row.features,
+    id:row.meta.id, name:row.meta.name, color:row.color, visible:row.visible,
+    style:{...row.ref?.style,label:row.ref?.display?.labelHidden===true ? undefined :
+      row.meta.fields.find(f=>f.id===row.ref?.display?.labelField)?.id},
+    features:filteredMap && !busy && layer===row ? rows : row.features,
   })),[layers,layer,rows,filteredMap,busy]);
 
   useEffect(()=>()=>request.current?.abort(),[]);
@@ -120,7 +124,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     }
   }
 
-  return { ...data, gis, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data, gis, inspected, inspect, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
     activate(id:string) {
       if (busy) return;

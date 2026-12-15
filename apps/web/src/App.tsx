@@ -2,6 +2,10 @@ import React from 'react';
 import { hostedErp, SpatialTools, ApplicationShell, WorkspaceGuest, isWorkspaceCallback } from '@openviet-framework/workbench';
 
 const spatial = document.querySelector('meta[name="openviet-spatial"][content="local"]') ? {
+  cartography:{
+    globe:React.lazy(()=>import('./gis/GlobeView')),
+    background:React.lazy(()=>import('./gis/ProjectBackground')),
+  },
   gis: React.lazy(() => import('./gis/HostedGis')),
   flycam: React.lazy(() => import('./flycam/HostedFlycam')),
 } : null;
