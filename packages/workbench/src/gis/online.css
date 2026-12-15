@@ -1,0 +1,7 @@
+.ovg-online,.ovg-online-body{display:flex;flex-direction:column;height:100%;min-height:0;min-width:0;color:var(--text-primary)}
+.ovg-online-body>.ovf-surface{flex:1;min-height:0;height:auto}
+.ovg-online-tools,.ovg-online>[role=alert]{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:5px 10px;border-bottom:1px solid var(--border-control);background:var(--surface-card)}
+.ovg-online-tools .gis-scopes{flex:0 1 240px;min-width:140px}
+.ovg-online-tools .gis-status{flex:1;white-space:nowrap}
+.ovg-online-tools .ovg-project-tools button,.ovg-online-tools select{height:30px;padding:4px 8px}
+.ovg-online-tools a{font-size:12px;color:var(--text-secondary)}

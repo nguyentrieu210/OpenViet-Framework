@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { IconLocation, IconRefresh, IconStorage, IconMenu, IconInfoCircle } from '@arco-design/web-react/icon';
+import { IconRefresh } from '@arco-design/web-react/icon';
 import type { DockviewApi } from 'dockview-react';
 import { WorkbenchContext } from '../WorkbenchContext';
-import { initializeSurface, type BusinessWorkspace } from '../WorkspaceDock';
+import { initializeSurface } from '../WorkspaceDock';
 import { HomeProvider } from '../components/WorkHome';
 import { ProductMark } from '../components/ProductMark';
 import { Modal } from '@arco-design/web-react';
@@ -14,18 +14,11 @@ import { clearPersistedLayout } from '../layout';
 import { GisError, type GisOrganization, type GisProject, type GisScope } from './api';
 import { describe, gis } from './useProject';
 import { useProjectModel, ProjectContext, type Panel } from './projectModel';
-import { MapPanel, LayersPanel, DetailsPanel, TablePanel } from './Panels';
+import { definition, tabs } from './projectPanels';
 import { ProjectTools } from './ProjectTools';
 import { ProjectProcessing } from './ProjectProcessing';
 import './gis.css';
 
-const tabs = [
-  {id:'map',title:'Bản đồ',component:MapPanel,icon:IconLocation},
-  {id:'layers',title:'Lớp dữ liệu',component:LayersPanel,icon:IconMenu,placement:{relativeTo:'map',direction:'left',size:256}},
-  {id:'details',title:'Thuộc tính',component:DetailsPanel,icon:IconInfoCircle,placement:{relativeTo:'map',direction:'right',size:288}},
-  {id:'table',title:'Bảng dữ liệu',component:TablePanel,icon:IconStorage,initiallyClosed:true},
-] as const;
-const definition:BusinessWorkspace={id:'openviet_gis',title:'OpenViet GIS',panels:tabs};
 const metadata=new MetadataRegistry([],[]);
 const empty=async()=>{};
 const panelComponents={};

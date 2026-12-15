@@ -302,7 +302,7 @@ export function WorkbenchApp({
   const home = isManaged && !inBusiness && mode === "business";
   const { rows: services, retained, offline, verified, loading: checkingServices } = useServiceApps(isManaged ? authToken : "");
   const showPalette = useCallback(() => setPaletteOpen(true), []);
-  const hosted = useServiceWorkspaces(retained, erp.active ? undefined : scope, active, preferences.theme, showPalette, offline, checkingServices, verified);
+  const hosted = useServiceWorkspaces(retained, erp.active ? undefined : scope, active, preferences.theme, showPalette, offline, checkingServices, verified, principal?.tenant_id);
   const { current: serviceId, menu: serviceMenu, run: sendService, fileTool } = hosted;
   const productTitle=fileTool?.title ?? serviceApps.find(item=>item.id===serviceId)?.title;
   const panelComponents = useMemo(() => {
@@ -1190,7 +1190,7 @@ export function WorkbenchApp({
   const workspaceTitle = erp.active ? 'ERP' : scope ? metadata.getApps().find(app => app.id === scope)?.label : undefined;
   const contextValue = useMemo(
     () => ({
-      queryMap: !fileTool && serviceId==="openviet_gis"?hosted.queryMap:undefined,
+      queryMap: (!fileTool || hosted.online) && serviceId==="openviet_gis"?hosted.queryMap:undefined,
       moduleSettings,documentScope:companyErp ? "erp/"+company : undefined,
       workspaceApp: scope, workspace: definition, workspaces, workspaceActive: active, organizationName, displayName,
       metadata,
@@ -1214,7 +1214,7 @@ export function WorkbenchApp({
       refreshPermissions,
     }),
     [
-      active, definition, scope, workspaces, organizationName, displayName, serviceId, fileTool, hosted.queryMap,erp.active,erp.permissions,erp.company,companyErp,company,moduleSettings,
+      active, definition, scope, workspaces, organizationName, displayName, serviceId, fileTool, hosted.online, hosted.queryMap,erp.active,erp.permissions,erp.company,companyErp,company,moduleSettings,
       metadata,
       commands,
       health,

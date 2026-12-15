@@ -3,7 +3,7 @@ import {createPortal} from 'react-dom';
 import {GisError,type Algorithm,type GisLayer,type GisScope,type Job,type Parameter} from './api';
 import {caption,compatible,fields,parameters,title} from './processing';
 import {useGis} from './projectModel';
-import {describe,gis} from './useProject';
+import {describe} from './useProject';
 import {normalizeSearchText} from '../registries';
 import './processing.css';
 
@@ -43,6 +43,7 @@ export function ProjectProcessing(props:Props){
 }
 function Toolbox({scope,expire,close,last}:Props&{close:()=>void;last:{current:{key:string;id:string}}}){
   const m=useGis();
+  const {gis}=m;
   const dialog=useRef<HTMLDialogElement>(null);
   const controller=useRef<AbortController|null>(null);
   const [list,setList]=useState<Algorithm[]>([]);

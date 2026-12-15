@@ -111,3 +111,9 @@ Chromium và API Rust GIS cùng PostGIS thử đã tạo lớp và điểm, mở
 Đã chạy trong mạng phát triển riêng với PostgreSQL, PostGIS 3.7, API Rust `277af6f` và nhà cung cấp OIDC giả lập. Không dùng dữ liệu tổ chức thật. Bài thử `e2e/gis-processing.lab.mjs` nhận trang Playwright đăng nhập trên loopback, origin và phạm vi dự án trắng dùng một lần. Hàm tạo sáu lớp thử rồi gọi từng thuật toán qua GisClient, đọc lại lớp kết quả, đối chiếu số lượng và kiểm tra một số kết quả mẫu. 31/31 tác vụ thành công. Gửi lại cùng mã tạo vùng đệm trả đúng tác vụ cũ. Thay sai phiên bản đầu vào trả 409 và không sinh tác vụ.
 
 Bốn luồng đã chạy từ giao diện với API thật gồm tạo vùng đệm, đếm điểm trong vùng, trọng tâm và chuyển sang EPSG:3857. Kiểm thử này không xác nhận độ chính xác trắc địa cho VN-2000, tải lớn, từng thuật toán so với QGIS hay quyền truy cập trên production. Cần kết nối danh tính và giới hạn tổ chức trước khi bật dịch vụ.
+
+## Tích hợp cùng nguồn trong Framework
+
+`OnlineGis` dùng các bảng và mô hình dự án của GIS qua `WorkspaceStack`. Dịch vụ phiên chuyển tiếp các API dự án, lớp thủ công, đối tượng, lịch sử bản đồ và công cụ PostGIS. Mỗi yêu cầu ghi qua GIS vẫn dùng CSRF. API chỉ thử lại yêu cầu đọc khi làm mới phiên. Trạng thái GIS bị gỡ khi quyền truy cập hết hiệu lực. Dịch vụ GIS đã cài theo tổ chức, kể cả khi bị tắt, vẫn được ưu tiên để tránh đổi nguồn dữ liệu.
+
+Đã thử với danh tính Framework mô phỏng, API Rust bản 277af6f và cơ sở dữ liệu PostGIS tách biệt. Bao gồm kích hoạt, chặn sai tổ chức và chủ sở hữu, thu hồi phiên, tạo lớp và điểm, lưu cấu hình rồi tải lại. Các thử nghiệm này chưa xác nhận đăng nhập thật trên máy chủ khách hàng.

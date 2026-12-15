@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import {applyReferences,useMapDocument} from './useMapDocument';
 import { type ProjectReference, GisClient, GisError, type GisFeature, type GisLayer, type GisScope } from './api';
 
-export const gis = new GisClient();
+const defaultClient = new GisClient();
+export { defaultClient as gis };
 export const describe = (e: unknown) => e instanceof GisError ? e.message : 'Không tải được dữ liệu GIS.';
 export const colors = ['#096ec8','#009579','#c06a14','#9059bd','#be4668','#3485a1'];
 
@@ -11,7 +12,7 @@ export type LayerState = {
   visible: boolean; pending: boolean; error?: string; color: string; ref?: ProjectReference;
 };
 
-export function useProject(scope: GisScope, expired: () => void) {
+export function useProject(scope: GisScope, expired: () => void, gis = defaultClient) {
   const [layers, setLayers] = useState<LayerState[]>([]);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);

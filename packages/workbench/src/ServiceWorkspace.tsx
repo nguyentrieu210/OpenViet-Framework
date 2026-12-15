@@ -115,13 +115,14 @@ function ServiceView({ id, title, origin, active, theme, onMenu, onPalette, bind
 
 /** Keep each visited service document mounted until the service or principal is removed. */
 export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined, active: boolean,
-  theme: WorkbenchTheme, onPalette: () => void, offline: boolean, loading: boolean, verified:boolean) {
+  theme: WorkbenchTheme, onPalette: () => void, offline: boolean, loading: boolean, verified:boolean, tenant?:string) {
   // A tenant runtime, even when stopped, always owns its ID. Never replace it with a local tool.
   const spatial=useContext(SpatialTools);
   const local=useMemo(()=>spatial && !standalone && verified
     ? spatialTools.filter(tool=>!rows.some(row=>row.app_id===tool.id)) : [],[spatial,verified,rows]);
   const gisRow=rows.find(row=>row.app_id==='openviet_gis');
   const gisOrigin=gisRow&&serviceOrigin(gisRow);
+  const online=!!tenant && !gisRow && !standalone && document.querySelector<HTMLMetaElement>('meta[name="openviet-gis"]')?.content===tenant;
   const dual=!!(spatial&&!standalone&&verified&&gisOrigin&&safeOrigin(gisOrigin));
   const [files,setFilesMode]=useState(false);
   const [openedFiles,keepFiles]=useState(false);
@@ -133,7 +134,7 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
     if(fileTool?.id==='openviet_gis')keepFiles(true);
   },[dual,fileTool?.id]);
   const [incoming,setIncoming]=useState<File>();
-  const canMap=tools.some(tool=>tool.id==='openviet_gis');
+  const canMap=!online&&tools.some(tool=>tool.id==='openviet_gis');
   useEffect(()=>{if(!canMap)setIncoming(undefined);},[canMap]);
   const current = scope && (isServiceApp(scope) || fileTool || (spatial && scope==='openviet_flycam')) ? scope : undefined;
   // Standalone services cannot be framed. Resolve only a ready origin for the verified tenant.
@@ -170,7 +171,7 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
   const views = <>
     {tools.map(tool=>(current===tool.id || visited.includes(tool.id)) &&
       (tool.id!=='openviet_gis'||!dual||openedFiles) &&
-      <SpatialView key={tool.id} tool={tool}
+      <SpatialView key={tool.id} tool={tool} online={online && tool.id==='openviet_gis'} dark={theme==='dark'} bind={bind}
         onFlycam={tool.id==='openviet_gis' && local.some(t=>t.id==='openviet_flycam')
           ? ()=>navigate('/app?app=openviet_flycam') : undefined}
         incoming={tool.id==='openviet_gis'?incoming:undefined} consumed={()=>setIncoming(undefined)}
@@ -189,7 +190,7 @@ export function useServiceWorkspaces(rows: Runtime[], scope: string | undefined,
       <ServiceView key={id + origin} {...{id, title, origin, theme, bind, onPalette}}
         active={active && current === id && !fileTool && !offline} onMenu={setMenu} />)}
   </>;
-  return {current, menu:fileTool?emptyMenu:menu, views, run,queryMap,local,fileTool,modePicker};
+  return {current, online, menu:fileTool?emptyMenu:menu, views, run,queryMap,local,fileTool,modePicker};
 }
 
 const Parent = createContext<{origin:string; id:string} | null>(null);

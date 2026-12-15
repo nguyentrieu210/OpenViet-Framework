@@ -103,3 +103,7 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 - File and project views share vector rendering, map navigation, selection and measurement controls. Rendering falls back to SVG when WebGL is unavailable. Keep geometry processing independent of the rendering engine.
 - In a managed project, expose server-advertised vector tools. A project edit requires CSRF, an operation ID and pinned content and schema revisions for every input. Process complete persisted layers, independent of viewport, filters and selection. Check the scope and receipt before showing an output.
 - Read history on demand. Keep completion, cancellation and failure distinct. A successful result creates a separate layer. An uncertain response must not cause an automatic retry or change the input.
+
+## Same-origin GIS project mode
+
+A tenant opted into hosted PostGIS opens the shared project panels in the existing workbench, with no second app shell or GIS login. A configured service runtime retains precedence even when stopped. The deployment selector is only a UI hint. The session service must validate the Framework principal and the pinned tenant independently on each request and preserve GIS permissions. Activation requires explicit consent from the pre-bound owner. Never fall back to local files on a failed or revoked session.

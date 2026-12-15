@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { GisError, type GisFeature, type GisField, type GisGeometry, type GisScope } from './api';
 import type { GisSelection, GisEditMode } from './GisMap';
 import { normalizeSearchText } from '../registries';
-import { describe, gis, useProject } from './useProject';
+import { describe, gis as defaultClient, useProject } from './useProject';
 
 export type Panel = 'map' | 'layers' | 'details' | 'table';
 export type Write = 'save' | 'move' | 'add' | 'remove';
@@ -23,8 +23,8 @@ export function fieldValue(field:GisField, text:string) {
   return text;
 }
 
-export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)=>void) {
-  const data = useProject(scope, expire);
+export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)=>void, gis = defaultClient) {
+  const data = useProject(scope, expire, gis);
   const {layer, layers} = data;
   const [selected, select] = useState<GisSelection|null>(null);
   const [drawing, draw] = useState<GisEditMode>(null);
@@ -120,7 +120,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     }
   }
 
-  return { ...data, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data, gis, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
     activate(id:string) {
       if (busy) return;

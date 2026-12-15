@@ -451,6 +451,42 @@ try{
   await expect(selectedFeatures).toHaveCount(0);
   console.log('Identify across layers, rotated rectangle, polygon subtraction, table selection, export, cancellation, delete and undo passed.');
   await checkRenewal(browser,origin,principal,points);
+  // A tenant opted into same-origin PostGIS must never get the local editor on denial.
+  const online=await browser.newPage();
+  await online.addInitScript(()=>sessionStorage.setItem('ovf:session:token','test-session'));
+  await online.route('**/app?app=openviet_gis',async route=>{
+    const response=await route.fetch();
+    await route.fulfill({response,body:(await response.text()).replace('<head>',
+      '<head><meta name="openviet-gis" content="'+principal.tenant_id+'">')});
+  });
+  let provisioned=false,revoked=false;
+  await online.route('**/gis/api/v1/**',async route=>{
+    const req=route.request();
+    const path=new URL(req.url()).pathname.slice('/gis/api/v1'.length);
+    assert.equal(req.headers().authorization,'Bearer test-session');
+    assert.equal(req.headers().cookie,undefined);
+    if(revoked)return route.fulfill({status:403});
+    if(path==='/session/initialize'){
+      assert.equal(req.method(),'POST');
+      assert.deepEqual(req.postDataJSON(),{tenant_id:principal.tenant_id,confirm:true});
+      provisioned=true;
+      return route.fulfill({json:{}});
+    }
+    if(path==='/session/start')return route.fulfill({json:{...principal,setup:!provisioned,
+      organization_id:provisioned?principal.tenant_id:null}});
+    assert.equal(path,'/organizations/'+principal.tenant_id+'/projects');
+    return route.fulfill({json:[]});
+  });
+  await online.goto(origin+'/app?app=openviet_gis');
+  await online.getByRole('button',{name:/Kích hoạt GIS cho/}).click();
+  await expect(online.getByRole('button',{name:'Dự án mới',exact:true})).toBeVisible();
+  assert.equal(online.frames().length,1);
+  revoked=true;
+  await online.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await expect(online.getByText(/Bạn chưa được cấp quyền GIS/)).toBeVisible();
+  await expect(online.locator('.ovg-online,.ovg-surface')).toHaveCount(0);
+  await online.close();
+  console.log('Same-origin GIS, explicit activation and revoked permission passed.');
   services=[{app_id:'openviet_gis',status:'stopped',enabled:false,origin:null}];
   await page.goto(origin+'/app?app=openviet_gis');
   await expect(page.getByText('Ứng dụng chưa sẵn sàng cho tổ chức này.')).toBeVisible();

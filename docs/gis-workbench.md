@@ -4,7 +4,15 @@ Cổng OpenViet, ERP và GIS dùng chung `WorkbenchFrame` của Framework. Khung
 
 Framework tạo một Dockview cho không gian GIS. Bản đồ, lớp dữ liệu, thuộc tính và bảng dữ liệu là các bảng ngang cấp trong Dockview đó. Bố cục được lưu theo người dùng, tổ chức và dự án. Điện thoại dùng bố cục tab riêng. Để khôi phục bố cục mặc định, mở **Cài đặt giao diện** rồi chọn **Đặt lại bố cục** sau khi lưu hoặc hủy chỉnh sửa.
 
-ERP và GIS vẫn có bản dựng web và phiên API riêng. Máy chủ OpenVietGIS quản lý phiên OpenViet ID, tổ chức, quyền dự án, CSRF, lớp và dữ liệu không gian. Người dùng vào `/app`, chọn tổ chức và dự án. Liên kết chi phí khảo sát từ ERP có dạng `/app/organizations/{organization_id}/projects/{project_id}/map`. Nếu không có quyền hoặc mã dự án sai, màn hình báo lỗi và không tự mở bản đồ khác.
+## GIS tích hợp trong Framework
+
+Ở tổ chức được khai báo bằng meta `openviet-gis` và không có dịch vụ GIS độc lập, mở `/app?app=openviet_gis` để chọn dự án hoặc tạo dự án đầu tiên. Framework dùng một thanh điều hướng và một Dockview. Người dùng không cần mở tệp, đăng nhập thêm hoặc đổi tên miền. Lần đầu, chủ tổ chức đã xác minh bấm **Kích hoạt GIS**. Khi truy cập bị từ chối, giao diện dừng tại thông báo quyền. Tệp Flycam không tự tải lên.
+
+API `/gis/api/v1/` cùng nguồn đi qua dịch vụ phiên riêng trên máy chủ. Dịch vụ kiểm tra phiên tổ chức Framework mỗi yêu cầu, giới hạn tổ chức bằng cấu hình máy chủ và dùng danh tính OpenViệt ID đã xác minh để lấy phiên GIS nội bộ. Quyền thành viên và quyền dự án GIS vẫn được kiểm tra riêng. Mã phiên GIS và khóa kích hoạt ở phía máy chủ. Tạo lớp và cập nhật đối tượng ghi vào PostgreSQL/PostGIS. Nút **Lưu** trong bảng lớp ghi cấu hình bản đồ. Trình duyệt chỉ nhớ mã dự án đã chọn trong phiên theo tài khoản và tổ chức.
+
+## Cấu hình dịch vụ độc lập
+
+Khi triển khai dịch vụ độc lập, ERP và GIS có bản dựng web và phiên API riêng. Máy chủ OpenVietGIS quản lý phiên OpenViet ID, tổ chức, quyền dự án, CSRF, lớp và dữ liệu không gian. Người dùng vào `/app`, chọn tổ chức và dự án. Liên kết chi phí khảo sát từ ERP có dạng `/app/organizations/{organization_id}/projects/{project_id}/map`. Nếu không có quyền hoặc mã dự án sai, màn hình báo lỗi và không tự mở bản đồ khác.
 
 ## Chọn nguồn dữ liệu
 
