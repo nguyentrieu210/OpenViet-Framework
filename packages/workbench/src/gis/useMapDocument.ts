@@ -204,7 +204,7 @@ export function useMapDocument(client:GisClient,scope:GisScope,rows:LayerState[]
       report('');fail('');
     }catch(error){note(error)}
   }
-  return {projectCrs,selectProjectCrs,live,subscribe,base,allowed,allow,working,dirty,conflict,pending,problem,notice,revisions,next,intent,camera,fit,track,
+  return {projectCrs,selectProjectCrs,live,subscribe,base,allowed,allow,working,dirty,conflict,pending,problem,notice,revisions,next,intent,camera,fit,track,moveCamera:position,
     initialize,note,save,reload,list,restore,setView,locate,discard,
     verify:()=>{if(pending)void run(signal=>checkReceipt(pending,signal))},
     changed:()=>{if(allowed&&base){mark(true);report('')}},

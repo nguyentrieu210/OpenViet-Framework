@@ -161,7 +161,7 @@ function ReviewMap({layers,series,scope}:SurfaceProps){
   </div>;
 }
 
-function useVisible({api}:IDockviewPanelProps){
+export function useVisible({api}:IDockviewPanelProps){
   const {workspaceActive}=useWorkbench();
   const [shown,set]=useState(api.isVisible&&!document.hidden);
   useEffect(()=>{

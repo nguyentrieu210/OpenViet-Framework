@@ -510,6 +510,36 @@ export class GisClient {
     check(actual===digest);
     return {file:new Blob([bytes],{type:mime}),scale:revision(meta.scale_denominator),note:text(meta.scale_accuracy_note),digest};
   }
+  async drawings(scope:GisScope,signal:AbortSignal,id?:string){
+    const path=projectPath(scope)+'/cad/documents'+(id?'/'+uuid(id)+'/versions':'');
+    const result=object(await this.request(path,signal));
+    return items(result.items).map(record=>{
+      const value=object(record);
+      check(!id||id===value.id);
+      check(Number.isSafeInteger(value.version)&&Number(value.version)>0&&Number(value.version)<=2147483647);
+      return {id:uuid(value.id),version:Number(value.version),name:text(value.filename),format:text(value.format),hash:pin(value.sha256)};
+    });
+  }
+  async cadReference(scope:GisScope,id:string,v:number,signal:AbortSignal,georef?:Row){
+    check(Number.isSafeInteger(v)&&v>0&&v<=2147483647);
+    return this.request(projectPath(scope)+'/cad/documents/'+uuid(id)+'/versions/'+v+'/reference',signal,georef?{georef}:{});
+  }
+  async uploadDrawing(scope:GisScope,file:File,signal:AbortSignal,existing?:{id:string;version:number}){
+    check(file.size>0&&file.size<=8*1024*1024-8192&&/\.dxf$/i.test(file.name));
+    const path=projectPath(scope)+'/cad/documents'+(existing?'/'+uuid(existing.id)+'/versions':'');
+    const form=new FormData();
+    form.set('file',file);
+    if(existing)form.set('expected_version',String(existing.version));
+    const csrf=object(await this.request('/auth/csrf',signal));
+    const res=await this.send('/api/v1'+path,{headers:{Accept:'application/json','X-OpenVietGIS-CSRF':text(csrf.token)},method:'POST',
+      cache:'no-store',mode:'same-origin',credentials:'same-origin',redirect:'error',signal,body:form});
+    if(!res.ok)throw new GisError(res.status,res.status===409?'Phiên bản đã đổi. Hãy tải lại danh sách trước khi lưu.':
+      res.status===422?'DXF không hợp lệ. Kiểm tra định dạng và tên tệp.':messages[res.status]??'Chưa xác minh được lần lưu. Hãy kiểm tra danh sách.');
+    const row=object(await res.json()),id=uuid(row.id);
+    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join('');
+    check((!existing||existing.id===id)&&row.version===(existing?.version??0)+1&&row.sha256===digest);
+    return id;
+  }
   async rasters(scope:GisScope,signal:AbortSignal){
     const row=object(await this.request(projectPath(scope)+'/raster/layers',signal));
     return items(row.items);

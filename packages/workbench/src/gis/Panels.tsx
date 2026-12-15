@@ -1,3 +1,4 @@
+import {CadOverlay} from './SpatialReview';
 import {RasterSurface} from './RasterSurface';
 import {RecordLinks} from './LayerProfiles';
 import {checkForm,profile} from './layerProfiles';
@@ -132,10 +133,11 @@ export function MapPanel() {
       (!m.layers.length||m.layers.some(r=>r.meta.readable))?m.reviewKey+':resume-v1':undefined}
       renderScope={scope} progress={progress} preference={m.reviewKey?m.reviewKey+":crs":undefined} snapPolicy={m.snapping} onSnapping={value=>m.setSnapping(prev=>({...prev,enabled:value}))}
       configureSnap={()=>m.open('snapping')} frame={m.savedGeometry} navigation={globe?null:m.navigation} digitizingHost={m.digitizing} grid={{visible:grid,change:showGrid}} imagery={imagery||terrain==='off'&&m.rasters.length>0}
-      background={!workspaceActive||m.loading||globe||(!Background||terrain==='off')&&!m.rasters.length?undefined:(view,size,bearing)=><>
+      background={!workspaceActive||m.loading||globe||(!Background||terrain==='off')&&!m.rasters.length&&!m.cadFrame?undefined:(view,size,bearing)=><>
         {Background&&terrain!=='off'&&<Suspense fallback={null}><Background progress={m.desktop?reportTiles:undefined} view={view} size={size} bearing={bearing} source={terrain}
           failed={()=>m.fallback(terrain)}/></Suspense>}
         {m.rasters.map(row=><RasterSurface key={row.item.id} surface={row} view={view} size={size}/>)}
+        {m.cadFrame&&<CadOverlay frame={m.cadFrame} view={view} size={size}/>}
       </>}
       tool={tool} onToolChange={setTool} activeLayerId={m.layer?.meta.id}
     fitLayerKey={m.layerFit} fitSetKey={setFit} onPick={(hits,mode)=>void region.select(hits,mode)} marked={marked} layers={layers} topLayerFirst onCenter={m.doc.track} restoreCamera={m.doc.camera} selected={m.draft && m.layer ? {layerId:m.layer.meta.id,featureId:m.draft.feature.id} : m.selected}

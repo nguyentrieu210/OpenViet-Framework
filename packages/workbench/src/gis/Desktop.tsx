@@ -208,6 +208,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   }
   const panels:Action[]=[panel('map','fit',projectId?'Bản đồ':'Trang dự án'),panel('layers','layer'),browser,
     panel('digitizing','locate'),panel('details','list'),panel('legend','style'),objects,table,panel('compare','panel'),panel('temporal','fit'),panel('style','style'),
+    panel('scene','fit'),panel('drawingRef','panel'),
     {id:'view.toggle_panels',title:focus==='panels'?'Hiện lại các khung':'Ẩn các khung',glyph:'panel',run:()=>toggle('panels'),off:!dock||idle},
     {id:'view.canvas',title:full?'Thoát chế độ chỉ bản đồ':'Chỉ bản đồ',glyph:'fit',run:()=>toggle('canvas'),off:!dock||idle},
     {id:'view.fullscreen',title:fullscreen?'Thoát toàn màn hình':'Toàn màn hình GIS',

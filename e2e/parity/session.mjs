@@ -4,19 +4,19 @@ import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {gisFixture} from '../gis-fixtures.mjs';
 
-export async function session(t){
+export async function session(t,{sandbox=false}={}){
   const dist=resolve(process.env.OVF_GIS_DIST || '../maphost');
   const html=await readFile(resolve(dist,'index.html'),'utf8');
   const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']});
   t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'});
+  const page=await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:sandbox?'allow':'block'});
   page.setDefaultTimeout(6000);
   const errors=[],searches=[],service=gisFixture();
   const user={user_id:'example',roles:['admin'],tenant_id:service.projects[0].organization_id};
   const image=Buffer.from(await page.evaluate(()=>document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]),'base64');
   page.on('pageerror',e=>errors.push(e.message));
   const host='http://127.0.0.1:17125';
-  await page.addInitScript(()=>sessionStorage.setItem('ovf:session:token','test-session'));
+  await page.addInitScript(()=>{if(self===top)sessionStorage.setItem('ovf:session:token','test-session')});
   await page.route('**/*',route=>{
     const req=route.request(),url=new URL(req.url()),path=url.pathname;
     if(url.hostname==='mt0.google.com')return route.fulfill({body:image,contentType:'image/jpeg'});

@@ -1,0 +1,33 @@
+import {lazy,Suspense} from 'react';
+import type {IDockviewPanelProps} from 'dockview-react';
+import {useVisible} from './ReviewPanels';
+import {useGis} from './projectModel';
+import {toScreen,type MapView,type MapSize,type XY} from './mapGeometry';
+import type {CadFrame,Trace} from './cadFrame';
+import './spatialReview.css';
+
+const Scene=lazy(()=>import('./TerrainScene'));
+const Reference=lazy(()=>import('./CadReference'));
+function Review({props,scene}:{props:IDockviewPanelProps;scene:boolean}){
+  const m=useGis(),visible=useVisible(props);
+  if(!visible||m.loading||m.failure)return null;
+  return <section className="ovg-spatial-review">
+    <Suspense fallback={<p role="status">Đang mở khung…</p>}>
+      {scene?<Scene/>:<Reference/>}
+    </Suspense>
+  </section>;
+}
+export function ScenePanel(props:IDockviewPanelProps){return <Review props={props} scene/>}
+export function CadPanel(props:IDockviewPanelProps){return <Review props={props} scene={false}/>}
+
+export function Marks({parts,xy,radius}:{parts:Trace[];xy:(point:XY)=>XY;radius:number}){
+  return <>{parts.map(({kind,points},i)=>kind==='points'?
+    <g key={i}>{points.map((p,j)=>{const [cx,cy]=xy(p);return <circle key={j} cx={cx} cy={cy} r={radius} fill="currentColor" vectorEffect="non-scaling-stroke"/>})}</g>:
+    <polyline key={i} fill="none" vectorEffect="non-scaling-stroke" points={points.map(p=>xy(p).join(',')).join(' ')}/>)}</>;
+}
+export function CadOverlay({frame,view,size}:{frame:CadFrame;view:MapView;size:MapSize}){
+  return <g pointerEvents="none" data-cad-version={frame.drawing.version}>{frame.features.map(row=>
+    <g key={row.id} color={row.id===frame.active?'#ff7b11':'#16d8ff'} stroke="currentColor" strokeWidth={row.id===frame.active?4:2}>
+      <Marks parts={row.parts} xy={p=>toScreen(p,view,size)} radius={4}/>
+    </g>)}</g>;
+}
