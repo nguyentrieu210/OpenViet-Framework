@@ -1,7 +1,4 @@
 .ld-host { min-height:0; overflow:hidden }
-.ld-size { position:relative; background:var(--border-subtle); cursor:col-resize; touch-action:none }
-.ld-size::before { content:""; position:absolute; inset:0 -2px; z-index:1 }
-.ld-size:hover,.ld-size:focus-visible { background:var(--brand-accent) }
 .ld {
   --ld-line: var(--border-subtle);
   --ld-strip:color-mix(in srgb,var(--surface-sidebar) 76%,var(--surface-card));
@@ -41,10 +38,10 @@
 .ld-filter,.ld-edit { height:28px; margin:6px 8px; border:1px solid var(--border-control); border-radius:5px; padding-left:8px; color:var(--text-muted); font-size:13px }
 .ld-filter:focus-within,.ld-edit:focus-within {border-color:var(--brand-accent)}
 .ld :is(.ld-filter,.ld-edit) input { flex:1; min-width:0; font-size:12px; border:none; background:transparent; color:var(--text-primary); outline:none }
-.ld-filter label,.ld-color { position:relative; cursor:pointer; display:grid; place-items:center }
+.ld-filter label { position:relative; cursor:pointer; display:grid; place-items:center }
 .ld-filter label { height:100%; width:29px; border-left:1px solid var(--ld-line) }
 .ld-filter label[data-active=true] { color:var(--brand-accent); background:var(--surface-selected) }
-.ld-filter select,.ld-color input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer }
+.ld-filter select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer }
 .ld-tree {flex:1 0 105px; min-height:105px; overflow:auto; padding:0 5px 5px; scrollbar-width:thin}
 .ld .ld-drop { margin:4px 3px; border-radius:6px; border:1px dashed var(--border-control); display:grid; justify-items:center; gap:4px; width:calc(100% - 6px); padding:12px 6px; color:var(--text-muted) }
 .ld-drop svg {font-size:20px;color:var(--brand-accent)}
@@ -60,10 +57,37 @@
 .ld-row .ld-tool {height:21px;width:20px;font-size:12px}
 .ld-row>.ld-tool:last-child:not(:focus-visible) {opacity:0}
 .ld-row:hover>.ld-tool:last-child,.ld-row:focus-within>.ld-tool:last-child {opacity:1}
-.ld-symbol {background:currentColor; width:13px; height:11px; border:1px solid currentColor; border-radius:2px; flex:none}
-.ld-symbol[data-kind=point] {width:11px;border-radius:50%}
-.ld-symbol[data-kind=line] {height:3px;transform:rotate(-28deg)}
 .ld .ld-features { flex:0 1 44%; min-height:110px; height:auto; border:0; border-top:1px solid var(--ld-line); padding:0 9px 8px; scrollbar-width:thin }
 .ld-features .gis-section {padding:6px 0}
 .ld-features .gis-search {margin-top:0}
 .ld-features .gis-list button {padding:5px 6px}
+.ld-symbol { display:block; width:20px; height:20px; flex:none; filter:drop-shadow(0 0 .6px var(--text-primary)) }
+.ld .ld-style-trigger {
+  display:grid; place-items:center; width:23px; height:23px; margin-inline:-2px; flex:none; border-radius:4px;
+  box-shadow:inset 0 0 0 1px var(--border-subtle); background:var(--surface-card);
+}
+.ld .ld-style-trigger[aria-expanded=true] { box-shadow:inset 0 0 0 2px var(--brand-accent) }
+.ld .ld-style {
+  position:fixed; inset:auto; margin:0; width:min(292px,calc(100vw - 16px)); max-height:calc(100vh - 16px);
+  box-sizing:border-box; padding:10px 12px; border:1px solid var(--border-control); border-radius:9px;
+  overflow:auto; scrollbar-width:thin; color:var(--text-primary); background:var(--surface-card);
+  font:12px/1.4 var(--ov-font); box-shadow:0 6px 24px #0003;
+}
+.ld .ld-style:popover-open {display:grid;gap:7px}
+.ld .ld-style:empty {visibility:hidden}
+.ld-style-header {display:flex;align-items:center;gap:6px;padding-bottom:6px;border-bottom:1px solid var(--border-subtle)}
+.ld-style-header b {flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ld-style label {display:grid;align-items:center;gap:6px;grid-template-columns:88px minmax(0,1fr) 42px;min-height:24px}
+.ld-style label span {text-align:right;font-variant-numeric:tabular-nums}
+.ld-style label.ld-style-color {grid-template-columns:88px minmax(0,1fr) 60px}
+.ld-style label.ld-style-label {grid-template-columns:88px minmax(0,1fr);border-top:1px solid var(--border-subtle);padding-top:8px}
+.ld-style input,.ld-style select {min-width:0;width:100%;box-sizing:border-box}
+.ld-style input[type=color],.ld-style select {
+  height:27px;border-radius:4px;border:1px solid var(--border-control);background:var(--surface-page);padding:1px 4px;
+}
+.ld-style input[type=range] {height:20px}
+.ld-style select option {color:var(--text-primary);background:var(--surface-card)}
+.ld .ld-style-reset {justify-self:end;padding:5px 8px;border-radius:4px;background:var(--surface-selected);color:var(--wb-active);font-weight:600}
+
+.ld .ld-terrain select{flex:1;min-width:0;color:var(--text-primary);background:var(--surface-page);border:1px solid var(--border-subtle);border-radius:4px;height:25px;padding:0 4px}
+.ld .ld-links .ld-disclosure{display:block;font-size:11px;line-height:1.4;padding:2px 9px 1px 15px}

@@ -187,3 +187,28 @@
 .ovg-map-guide { pointer-events: none; stroke: var(--text-primary); stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
 .ovg-map-measure { font-variant-numeric: tabular-nums; }
 .ovg-map-measure strong { color: var(--wb-active); }
+
+.ovg-map .ovg-map-north {
+  pointer-events:auto; width:38px; height:38px; padding:0; border-radius:50%; cursor:pointer; place-items:center;
+  color:var(--text-primary); background:var(--surface-card); border:1px solid var(--border-subtle); filter:none;
+  box-shadow:0 1px 4px #10233726;
+}
+.ovg-map-north span {display:grid;justify-items:center;font:600 10px/11px var(--ov-font,sans-serif)}
+.ovg-map-north span svg {width:14px;height:17px;color:#e44949}
+.ovg-labels {pointer-events:none; font:600 12px var(--ov-font,sans-serif); fill:#142638; stroke:white; stroke-width:3;paint-order:stroke}
+.ovg-snap {pointer-events:none;fill:#ff34d030;stroke:#ff23bd;stroke-width:2.5}
+.ovg-snap[data-kind=edge]{stroke-dasharray:5 2}
+.ovg-zoom-rect {pointer-events:none;fill:#249eef27;stroke:#248ef5;stroke-dasharray:4 2}
+.ovg-map .ovg-map-status {gap:7px; padding-inline:8px;overflow-x:auto;scrollbar-width:thin}
+.ovg-map-status .ovg-map-position {min-width:98px;max-width:320px;text-overflow:ellipsis;overflow:hidden;margin:0}
+.ovg-map-status .ovg-magnet {margin-left:auto;display:inline-flex;align-items:center;gap:4px;cursor:pointer;padding:0 5px;border:0;border-radius:4px}
+.ovg-map-status :is(input,select,.ovg-magnet) {font:inherit;line-height:1;height:21px;color:var(--text-primary);background:var(--surface-page);flex:none}
+.ovg-map-status .ovg-magnet[aria-pressed=true]{color:var(--wb-active);background:var(--surface-selected);box-shadow:inset 0 0 0 1px currentColor}
+.ovg-map-status select {border:0;border-radius:3px;cursor:pointer;max-width:100px}
+.ovg-map-status .ovg-number {display:flex;align-items:center;gap:3px;flex:none}
+.ovg-map-status .ovg-number input {width:82px;padding:0 4px;text-align:right;border:1px solid var(--border-subtle);border-radius:4px}
+.ovg-map-status .ovg-number:last-child input {width:49px}
+@container (max-width: 920px) {.ovg-map-status .ovg-attrib{display:none}}
+
+.ovg-map-credit{position:absolute;right:2px;bottom:29px;color:#182a40;background:#fffe;padding:2px 6px;border-radius:3px;font:12px/1.4 var(--ov-font,sans-serif)}
+.ovg-map-credit a{color:#184684}

@@ -3,24 +3,21 @@ import { IconArrowDown, IconArrowUp, IconCamera, IconClose, IconCloud, IconDown,
   IconEyeInvisible, IconFilter, IconFolder, IconFolderAdd, IconPlus, IconPublic, IconRight,
   IconSearch, IconStorage, IconUpload, IconEdit, IconFolderDelete } from '@arco-design/web-react/icon';
 import {normalizeSearchText} from '@openviet-framework/workbench';
+import type {Source} from './GoogleTiles';
 import type {LocalLayer} from './HostedGis';
+import {LayerStyle, LayerSymbol} from './LayerStyle';
 import './layerDock.css';
 
 type Props = {
   layers:LocalLayer[]; layer?:LocalLayer; pending:boolean;
   apply:(layers:LocalLayer[], focus?:string)=>void;
-  open:()=>void; onCloud:()=>void; onFlycam?:()=>void; close:()=>void;
-  terrain:boolean; changeTerrain:(value:boolean)=>void;
+  info:()=>void; open:()=>void; onCloud:()=>void; onFlycam?:()=>void; close:()=>void;
+  terrain:Source; changeTerrain:(value:Source)=>void;
   grid:boolean; changeGrid:(value:boolean)=>void; children:ReactNode;
 };
 
 function Tool({name,disabled,run,children}:{name:string;disabled?:boolean;run:()=>void;children:ReactNode}){
   return <button type="button" className="ld-tool" title={name} aria-label={name} disabled={disabled} onClick={run}>{children}</button>;
-}
-
-function SymbolColor({row}:{row:LocalLayer}){
-  const kind=row.features[0]?.geometry?.type ?? '';
-  return <i className="ld-symbol" style={{color:row.color}} data-kind={kind.includes('Point')?'point':kind.includes('Line')?'line':'area'} />;
 }
 
 function Disclosure({title,icon,children,open=true}:{title:string;icon:ReactNode;children:ReactNode;open?:boolean}){
@@ -33,7 +30,7 @@ function Disclosure({title,icon,children,open=true}:{title:string;icon:ReactNode
   </section>;
 }
 
-export function LayerDock({layers,layer,pending,apply,open,onCloud,onFlycam,close,terrain,changeTerrain,grid,changeGrid,children}:Props) {
+export function LayerDock({layers,layer,pending,apply,info,open,onCloud,onFlycam,close,terrain,changeTerrain,grid,changeGrid,children}:Props) {
   const [filter,setFilter]=useState('');
   const [state,setStatus]=useState('all');
   const [collapsed,fold]=useState<string[]>([]);
@@ -115,10 +112,7 @@ export function LayerDock({layers,layer,pending,apply,open,onCloud,onFlycam,clos
   const row=(l:LocalLayer)=><div className="ld-row" data-active={selection.includes(l)} data-nested={!!l.group} key={l.id}>
     <input type="checkbox" checked={l.visible} aria-label={'Hiển thị '+l.name} title="Alt + bấm để chỉ hiện lớp này"
       onChange={e=>{const solo=(e.nativeEvent as MouseEvent).altKey;show([l],solo||e.target.checked,solo)}}/>
-    <label className="ld-color" title={'Đổi màu '+l.name}><SymbolColor row={l}/>
-      <input type="color" aria-label={'Màu '+l.name} value={l.color}
-        onChange={e=>apply(layers.map(item=>item===l?{...item,color:e.target.value}:item))}/>
-    </label>
+    <LayerStyle row={l} update={patch=>apply(layers.map(item=>item.id===l.id?{...item,...patch}:item))}/>
     <button type="button" className="ld-name" data-row={l.id} title={l.name+' · '+l.features.length+' đối tượng'} aria-pressed={selection.includes(l)}
       onClick={e=>choose(l,e.ctrlKey||e.metaKey||e.shiftKey)} onKeyDown={e=>navigate(e,l)}>{l.name}</button>
     <small>{l.features.length}</small>
@@ -129,7 +123,7 @@ export function LayerDock({layers,layer,pending,apply,open,onCloud,onFlycam,clos
   </div>;
   return <aside ref={dock} aria-label="Quản lý lớp" className="ld">
     <Disclosure title="Trình duyệt" icon={<IconFolder/>}>
-      <button type="button" disabled={pending} onClick={open}><IconFolder/>Tệp trên máy<small>GeoJSON</small></button>
+      <button type="button" disabled={pending} onClick={open}><IconFolder/>Tệp trên máy<small>Vector · Dự án</small></button>
       {onFlycam && <button type="button" onClick={onFlycam}><IconCamera/>Ảnh Flycam<IconRight/></button>}
       <button type="button" onClick={onCloud}><IconCloud/>Tệp ứng dụng<IconRight/></button>
     </Disclosure>
@@ -146,6 +140,7 @@ export function LayerDock({layers,layer,pending,apply,open,onCloud,onFlycam,clos
       <i/>
       <Tool name="Đưa lớp lên" disabled={index<=0} run={()=>move(-1)}><IconArrowUp/></Tool>
       <Tool name="Đưa lớp xuống" disabled={index<0||index>=layers.length-1} run={()=>move(1)}><IconArrowDown/></Tool>
+      <Tool name="Thông tin lớp" disabled={!layer} run={info}><IconStorage/></Tool>
       <Tool name="Đổi tên lớp" disabled={!layer} run={()=>begin('layer')}><IconEdit/></Tool>
     </div>
     {editing && layer && layer.id===editTarget && <form className="ld-edit" onSubmit={e=>{e.preventDefault();save();}}>
@@ -160,7 +155,7 @@ export function LayerDock({layers,layer,pending,apply,open,onCloud,onFlycam,clos
       </select></label>
     </div>
     <div className="ld-tree" role="group" aria-label="Cây lớp">
-      {!layer?<button type="button" className="ld-drop" onClick={open} disabled={pending}><IconUpload/><b>Thêm lớp dữ liệu</b><span>Kéo thả hoặc chọn tệp GeoJSON</span></button>:
+      {!layer?<button type="button" className="ld-drop" onClick={open} disabled={pending}><IconUpload/><b>Thêm lớp dữ liệu</b><span>GeoJSON, KML, GPX, CSV, Shapefile ZIP</span></button>:
         !visible.length?<button type="button" className="ld-clear" onClick={()=>{setFilter('');setStatus('all')}}>Không có lớp phù hợp · Xóa bộ lọc</button>:
         layers.map(l=>{
           if(!l.group)return matches.has(l)?row(l):null;
@@ -182,14 +177,20 @@ export function LayerDock({layers,layer,pending,apply,open,onCloud,onFlycam,clos
     </div>
     {children && <section className="gis-panel ld-features">{children}</section>}
     <Disclosure title="Bản đồ nền" icon={<IconPublic/>}>
-      <label title="Nền sông và bờ biển Đông Nam Á, chỉ hiện ở tỷ lệ tổng quan">
-        <input type="checkbox" checked={terrain} onChange={e=>changeTerrain(e.target.checked)}/>Sông và bờ biển<small>Tổng quan</small>
+      <label className="ld-terrain">Nền 2D
+        <select aria-label="Bản đồ nền 2D" value={terrain} onChange={e=>changeTerrain(e.target.value as Source)}>
+          <option value="local">Sông và bờ biển</option>
+          <option value="google-hybrid">Google Hybrid</option>
+          <option value="google-satellite">Google Satellite</option>
+          <option value="off">Không nền</option>
+        </select>
       </label>
+      <small className="ld-disclosure">Chọn Google để tải ảnh vùng đang xem từ Google.</small>
       <label><input type="checkbox" checked={grid} onChange={e=>changeGrid(e.target.checked)}/>Lưới tọa độ<small>WGS 84</small></label>
     </Disclosure>
     <Disclosure title="Chú giải" icon={<IconStorage/>} open={false}>
       {!layers.some(l=>l.visible)&&<span>Chưa có lớp hiển thị</span>}
-      {layers.filter(l=>l.visible).map(l=><div key={l.id}><SymbolColor row={l}/><span>{l.name}</span><small>{l.features.length}</small></div>)}
+      {layers.filter(l=>l.visible).map(l=><div key={l.id}><LayerSymbol row={l}/><span>{l.name}</span><small>{l.features.length}</small></div>)}
     </Disclosure>
   </aside>;
 }

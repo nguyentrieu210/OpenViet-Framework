@@ -46,6 +46,8 @@ export function revise(layers: LocalLayer[], layer: LocalLayer, selectedId: stri
     vertices += other.vertices;
   }
   if (parts > 5000 || vertices > 100000) throw new Error('Vượt giới hạn bản đồ. Hãy đóng bớt lớp trước khi áp dụng.');
+  if(typeof change!=='string' && new Blob([JSON.stringify(collection(next.features))]).size > 8*1024*1024)
+    throw new Error('Lớp sau chỉnh sửa vượt 8 MiB. Hãy giảm dung lượng trước khi lưu.');
   const history: EditHistory = change === 'undo'
     ? {past: past.slice(0, -1), future: [...future, previous]}
     : {past: [...past.slice(-19), previous], future: change === 'redo' ? future.slice(0, -1) : []};

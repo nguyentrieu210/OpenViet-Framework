@@ -3,10 +3,12 @@ import type { KeyboardEvent, PointerEvent } from 'react';
 import type { GisGeometry } from './api';
 import {
   editableDraft, finishDraft, fitShapes, fromScreen, isPosition, niceStep, pan, project,
-  readShape, scaleBar, toScreen, unproject, zoomAt,
+  readShape, scaleBar, toScreen, unproject, zoomAt, turn, heading, zoomWindow,
   type DrawKind, type MapSize, type MapView, type Shape, type XY,
 } from './mapGeometry';
 import { areaText, distanceText, measurePath } from './mapMeasure';
+import {buildSnapIndex} from './mapSnap';
+import {MapReadout} from './MapReadout';
 import './gisMap.css';
 
 export type { GisGeometry } from './api';
@@ -17,7 +19,8 @@ export type GisMapLayer = {
   name: string;
   color?: string;
   visible?: boolean;
-  features: { id: string; geometry: GisGeometry | null }[];
+  style?: {opacity?:number; width?:number; radius?:number; label?:string};
+  features: { id: string; properties?: Record<string, unknown>; geometry: GisGeometry | null }[];
 };
 type MapTool = 'select' | 'pan' | 'distance' | 'area';
 export interface GisMapProps {
@@ -34,7 +37,10 @@ export interface GisMapProps {
   tool?: MapTool;
   onToolChange?: (tool: MapTool) => void;
   grid?: {visible:boolean; change:(visible:boolean)=>void};
-  background?: (view: MapView, size: MapSize) => React.ReactNode;
+  imagery?:boolean;
+  onCenter?: (position:XY,resolution:number,bearing:number)=>void;
+  restoreCamera?: {center:XY;resolution:number;bearing:number};
+  background?: (view: MapView, size: MapSize, bearing:number) => React.ReactNode;
   topLayerFirst?: boolean;
   disabled?: boolean;
 }
@@ -42,6 +48,8 @@ export interface GisMapProps {
 type Drag = {
   id: number;
   start: XY;
+  gesture: 'turn' | 'box' | 'normal' | 'pan';
+  bearing: number;
   view: MapView;
   target: GisSelection | null;
   index: number;
@@ -82,29 +90,32 @@ function MapGrid({ view, size }: { view: MapView; size: MapSize }) {
   return <g className="ovg-map-grid" aria-hidden>{grid}</g>;
 }
 
-function FeatureShape({ shape, color, active, project }: {
+function FeatureShape({ shape, color, active, project, style }: {
+  style?: GisMapLayer['style'];
   shape: Shape; color: string; active: boolean; project: (xy: XY) => XY;
 }) {
+  const width = (style?.width ?? 2) + (active ? 2 : 0);
+  const radius = (style?.radius ?? 5) + (active ? 2 : 0);
   const stroke = active ? '#e6670a' : color;
   return <>
     {shape.polygons.map((rings, i) => {
       const d = rings.map(ring => pathData(ring, project) + 'Z').join('');
-      return <path key={i} d={d} fillRule="evenodd" stroke={stroke} strokeWidth={active ? 3.5 : 1.75}
+      return <path key={i} d={d} fillRule="evenodd" stroke={stroke} strokeWidth={width}
         fill={stroke} fillOpacity={active ? .29 : .16} />;
     })}
     {shape.lines.map((line, i) => {
       const d = pathData(line, project);
       return <g key={i} fill="none">
         <path d={d} stroke="transparent" strokeWidth="14" />
-        <path d={d} stroke="white" strokeOpacity={.85} strokeWidth={active ? 7 : 5} />
-        <path d={d} stroke={stroke} strokeWidth={active ? 4.5 : 2.5} />
+        <path d={d} stroke="white" strokeOpacity={.85} strokeWidth={width+2.5} />
+        <path d={d} stroke={stroke} strokeWidth={width} />
       </g>;
     })}
     {shape.points.map((point, i) => {
       const [cx, cy] = project(point);
       return <g key={i}>
-        <circle cx={cx} cy={cy} r={active ? 14 : 10} fill={stroke} fillOpacity={active ? .25 : .13} />
-        <circle cx={cx} cy={cy} r={active ? 7 : 5} stroke="white" strokeWidth={2} fill={stroke} />
+        <circle cx={cx} cy={cy} r={radius*2} fill={stroke} fillOpacity={active ? .25 : .13} />
+        <circle cx={cx} cy={cy} r={radius} stroke="white" strokeWidth={2} fill={stroke} />
       </g>;
     })}
   </>;
@@ -155,12 +166,15 @@ function CoordinateInput({ initial, drawing, replacing, onAccept, onClose }: {
 
 export function GisMap({
   layers, selected, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
-  tool, onToolChange, fitLayerKey, activeLayerId, background,
+  tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
 }: GisMapProps) {
   const canvas = useRef<SVGSVGElement>(null);
   const drag = useRef<Drag | null>(null);
   const [size, setSize] = useState<MapSize>({ width: 640, height: 400 });
   const [manualView, setManualView] = useState<MapView | null>(null);
+  const [bearing,setBearing] = useState(0);
+  const [box,setBox] = useState<{start:XY;end:XY} | null>(null);
+  const [snapping,setSnapping] = useState(false);
   const [cursor, setCursor] = useState<XY | null>(null);
   const [vertices, setVertices] = useState<XY[]>([]);
   const [undo, setUndo] = useState<XY[][]>([]);
@@ -178,7 +192,10 @@ export function GisMap({
       return layer.features.flatMap(feature => {
         const shape = readShape(feature.geometry);
         if (!shape) { skipped++; return []; }
-        return [{ ref: { layerId: layer.id, featureId: feature.id }, shape, color, label: layer.name, geometry: feature.geometry }];
+        const key=layer.style?.label;
+        const value=key && feature.properties && Object.hasOwn(feature.properties,key) ? feature.properties[key] : null;
+        const caption=value!==null && typeof value!=='object' ? String(value).slice(0,96) : '';
+        return [{ style:layer.style, caption, ref: { layerId: layer.id, featureId: feature.id }, shape, color, label: layer.name, geometry: feature.geometry }];
       });
     });
     // Paint fills before strokes and symbols so a survey point inside a
@@ -188,12 +205,21 @@ export function GisMap({
     return { features, skipped };
   }, [layers,topLayerFirst]);
   const chosen = features.find(f => equal(f.ref, selected));
-  const fitted = useMemo(() => fitShapes(features.map(f => f.shape), size), [features, size]);
+  const fitted = useMemo(() => fitShapes(features.map(f => f.shape), size, bearing), [features, size, bearing]);
   const view = manualView ?? fitted;
-  const backdrop = background?.(view, size);
+  useLayoutEffect(()=>{onCenter?.(unproject(view.center),view.resolution,bearing)},[onCenter,view,bearing]);
+  const radians = bearing*Math.PI/180;
+  const sin = Math.abs(Math.sin(radians)), cos = Math.abs(Math.cos(radians));
+  const cover = {width:size.width*cos + size.height*sin, height:size.height*cos + size.width*sin};
+  const backdrop = background?.(view, cover, bearing);
+  const rotate = (value:number) => {
+    setManualView(view);
+    setBearing(heading(value));
+    setCursor(null);
+  };
   const center: XY = [size.width / 2, size.height / 2];
   const area = scaleBar(view);
-  const pointer = cursor ? fromScreen(cursor, view, size) : unproject(view.center);
+  const rawPosition = cursor ? fromScreen(turn(cursor,bearing,center), view, size) : unproject(view.center);
   const editing = editMode === 'edit';
   const source = useMemo(() => editing && chosen ? editableDraft(chosen.geometry) : null,
     [editing, chosen]);
@@ -202,11 +228,19 @@ export function GisMap({
   const kind = measuring ? (tool === 'area' ? 'Polygon' : 'LineString')
     : editMode === 'edit' ? source?.kind : editMode;
   const drawing = !!editMode || measuring;
+  const snap = useMemo(()=>snapping && drawing ? buildSnapIndex(features) : null, [snapping,drawing,features]);
+  const match = (position:XY) => isPosition(position) ? snap?.(position,view.resolution*10,editing ? selected ?? undefined : undefined) : null;
+  const hitSnap = cursor && !moving ? match(rawPosition) : null;
+  const pointer = hitSnap?.position ?? rawPosition;
+  function inputPoint(p:XY, baseline:MapView) {
+    const raw = fromScreen(turn(p,bearing,center), baseline, size);
+    return match(raw)?.position ?? raw;
+  }
   const measurement = useMemo(() => measuring ? measurePath(vertices, tool === 'area') : null, [measuring, vertices, tool]);
   const complete = useMemo(() => kind ? finishDraft({ kind, vertices }) : null, [kind, vertices]);
   const chosenId = editing ? JSON.stringify([selected?.layerId, selected?.featureId]) : '';
-  const latest = useRef({ size, view, chosen, source });
-  useLayoutEffect(() => { latest.current = { size, view, chosen, source }; });
+  const latest = useRef({ size, view, chosen, source, bearing });
+  useLayoutEffect(() => { latest.current = { size, view, chosen, source, bearing }; });
 
   useLayoutEffect(() => {
     const svg = canvas.current!;
@@ -229,15 +263,22 @@ export function GisMap({
     if (!fitLayerKey || !activeLayerId) return;
     const shapes = features.filter(f => f.ref.layerId === activeLayerId).map(f => f.shape);
     if (shapes.length) {
-      setManualView(fitShapes(shapes, latest.current.size));
+      setManualView(fitShapes(shapes, latest.current.size, bearing));
       setCursor(null);
     }
   }, [fitLayerKey]);
 
   useLayoutEffect(() => {
     if (!fitSelectionKey || !latest.current.chosen) return;
-    setManualView(fitShapes([latest.current.chosen.shape], latest.current.size));
+    setManualView(fitShapes([latest.current.chosen.shape], latest.current.size, bearing));
   }, [fitSelectionKey]);
+
+  useLayoutEffect(()=>{
+    if (!restoreCamera) return;
+    setManualView({center:project(restoreCamera.center),resolution:restoreCamera.resolution});
+    setBearing(heading(restoreCamera.bearing));
+    setCursor(null);
+  },[restoreCamera]);
 
   useLayoutEffect(() => {
     if (drawing) setManualView(latest.current.view);
@@ -258,7 +299,8 @@ export function GisMap({
       if (drag.current || event.deltaY === 0) return;
       const p = positionOf(svg, event);
       const { view: baseline, size: frame } = latest.current;
-      setManualView(prev => zoomAt(prev ?? baseline, frame, p, Math.exp(Math.max(-.55, Math.min(.55, event.deltaY * .003)))));
+      const anchor = turn(p,latest.current.bearing,[frame.width/2,frame.height/2]);
+      setManualView(prev => zoomAt(prev ?? baseline, frame, anchor, Math.exp(Math.max(-.55, Math.min(.55, event.deltaY * .003)))));
       setCursor(p);
     };
     svg.addEventListener('wheel', wheel, { passive: false });
@@ -298,16 +340,18 @@ export function GisMap({
     canvas.current?.focus({ preventScroll: true });
   }
   function onDown(event: PointerEvent<SVGSVGElement>) {
-    if (!event.isPrimary || event.button !== 0 || drag.current) return;
+    if (disabled || !event.isPrimary || event.button>2 || drag.current) return;
+    const gesture = event.button===2 || event.ctrlKey ? 'turn' : event.button===1 ? 'pan' : event.shiftKey ? 'box' : 'normal';
+    event.preventDefault();
     setLocating(false);
     const svg = event.currentTarget;
     svg.focus({ preventScroll: true });
     const hit = (event.target as Element).closest('[data-feature-id]') as SVGGElement | null;
     const handle = (event.target as Element).getAttribute('data-vertex-index');
     drag.current = {
-      id: event.pointerId, view, start: positionOf(svg, event), before: vertices, moved: false,
+      id: event.pointerId, view, bearing, gesture, start: positionOf(svg, event), before: vertices, moved: false,
       target: hit ? { layerId: hit.dataset.layerId!, featureId: hit.dataset.featureId! } : null,
-      index: handle !== null && !disabled ? Number(handle) : -1,
+      index: gesture==='normal' && handle !== null && !disabled ? Number(handle) : -1,
     };
     svg.setPointerCapture(event.pointerId);
   }
@@ -319,11 +363,21 @@ export function GisMap({
     const dx = p[0] - current.start[0], dy = p[1] - current.start[1];
     if (!current.moved && Math.hypot(dx, dy) < 3) return;
     current.moved = true;
+    if(current.gesture==='turn'){
+      setMoving(true);
+      rotate(current.bearing+dx*.45);
+      return;
+    }
+    if(current.gesture==='box'){
+      setMoving(true);
+      setBox({start:current.start,end:p});
+      return;
+    }
     if (current.index < 0) {
       setMoving(true);
-      setManualView(pan(current.view, dx, dy));
+      setManualView(pan(current.view, ...turn([dx,dy],current.bearing)));
     } else if (!disabled) {
-      const point = fromScreen(p, current.view, size);
+      const point = inputPoint(p, current.view);
       if (isPosition(point)) setVertices(replacePoint(current.before, current.index, point));
     }
   }
@@ -332,29 +386,38 @@ export function GisMap({
     if (!current || event.pointerId !== current.id) return;
     drag.current = null;
     setMoving(false);
+    setBox(null);
+    if(current.gesture==='box' && event.type==='pointerup' && !disabled){
+      setManualView(zoomWindow(current.start,positionOf(event.currentTarget,event),current.view,size,current.bearing));
+    }
+    if(current.gesture!=='normal') return;
     if (event.type !== 'pointerup' || disabled) {
       if (current.index >= 0) setVertices(current.before);
       return;
     }
     if (current.index >= 0) {
       if (current.moved) {
-        const point = fromScreen(positionOf(event.currentTarget, event), current.view, size);
+        const point = inputPoint(positionOf(event.currentTarget, event), current.view);
         if (isPosition(point)) commit(replacePoint(current.before, current.index, point), current.before);
         else setVertices(current.before);
       } else {
         setFocusIndex(focusIndex === current.index ? -1 : current.index);
       }
     } else if (!current.moved) {
-      if (drawing) addVertex(fromScreen(current.start, view, size));
+      if (drawing) addVertex(inputPoint(current.start, view));
       else if (!panOnly) onSelect(current.target);
     }
   }
   function onKey(event: KeyboardEvent<SVGSVGElement>) {
     const step = event.shiftKey ? 128 : 32;
     const arrows: Record<string, XY> = { ArrowUp: [0, step], ArrowDown: [0, -step], ArrowLeft: [step, 0], ArrowRight: [-step, 0] };
-    if (Object.hasOwn(arrows, event.key)) {
+    if(disabled || drag.current) return;
+    if (event.key==='[' || event.key===']') rotate(bearing+(event.key===']'?15:-15));
+    else if (event.key.toLowerCase()==='n') rotate(0);
+    else if (event.key.toLowerCase()==='s' && !event.ctrlKey && !event.metaKey) setSnapping(v=>!v);
+    else if (Object.hasOwn(arrows, event.key)) {
       const [dx, dy] = arrows[event.key];
-      setManualView(pan(view, dx, dy));
+      setManualView(pan(view, ...turn([dx,dy],bearing)));
       setCursor(null);
     } else if (event.key === '+' || event.key === '=') setManualView(zoomAt(view, size, center, .5));
     else if (event.key === '-') setManualView(zoomAt(view, size, center, 2));
@@ -365,7 +428,7 @@ export function GisMap({
       else onSelect(null);
     }
     else if (event.key === 'Enter' && drawing) {
-      const position = unproject(view.center);
+      const position = inputPoint(center,view);
       if (focusIndex >= 0 && !disabled && isPosition(position)) commit(replacePoint(vertices, focusIndex, position));
       else addVertex(position);
     }
@@ -390,20 +453,43 @@ export function GisMap({
       const active = equal(selected, f.ref);
       if (editing && active && kind) return null;
       return <g key={JSON.stringify(f.ref)} data-feature-id={f.ref.featureId} data-layer-id={f.ref.layerId}
-        className="ovg-map-feature">
+        className="ovg-map-feature" opacity={active?1:f.style?.opacity}>
         <title>{f.label} · {f.ref.featureId}</title>
-        <FeatureShape shape={f.shape} project={project} active={active} color={f.color} />
+        <FeatureShape style={f.style} shape={f.shape} project={project} active={active} color={f.color} />
       </g>;
     });
   }, [view, size, features, selected, editing, kind]);
+  // Keep labels upright in screen space and suppress overlaps, with the top layer first.
+  const labels=useMemo(()=>{
+    const occupied=new Set<string>();
+    const result:React.ReactNode[]=[];
+    for(let i=features.length-1;i>=0&&result.length<350;i--){
+      const f=features[i];
+      if(!f.caption)continue;
+      const shape=f.shape;
+      const part=shape.lines[0] ?? shape.polygons[0]?.[0];
+      const anchor=shape.points[0] ?? part?.[Math.floor(part.length/2)];
+      if(!anchor)continue;
+      const [x,y]=turn(toScreen(anchor,view,size),-bearing,[size.width/2,size.height/2]);
+      if(x<0||x>size.width||y<0||y>size.height)continue;
+      const cell=Math.floor(x/112)+':'+Math.floor(y/24);
+      if(occupied.has(cell))continue;
+      occupied.add(cell);
+      result.push(<text key={i} x={x+(f.style?.radius??5)+5} y={y+4}>{f.caption}</text>);
+    }
+    return result;
+  },[features,view,size,bearing]);
   const draftPath = useMemo(() => pathData(vertices, p => toScreen(p, view, size)), [vertices, view, size]);
   return <div className="ovg-map" data-tool={tool} data-drawing={drawing} data-moving={moving}>
-    <svg className="ovg-map-canvas" ref={canvas} data-testid="gis-map-canvas" tabIndex={0}
+    <svg data-bearing={bearing} onContextMenu={e=>e.preventDefault()} className="ovg-map-canvas" ref={canvas} data-testid="gis-map-canvas" tabIndex={0}
       aria-label="Bản đồ. Mũi tên để di chuyển, cộng trừ để thu phóng, Page Up và Page Down chọn đối tượng hoặc đỉnh. Enter thêm hoặc dời đỉnh đến tâm."
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onEnd}
       onPointerCancel={onEnd} onLostPointerCapture={onEnd} onPointerLeave={() => setCursor(null)} onKeyDown={onKey}>
-      {backdrop}
-      {showGrid && <MapGrid view={view} size={size} />}
+      <g transform={`rotate(${-bearing} ${center[0]} ${center[1]})`}>
+      <g transform={`translate(${(size.width-cover.width)/2} ${(size.height-cover.height)/2})`}>
+        {backdrop}
+        {showGrid && <MapGrid view={view} size={cover} />}
+      </g>
       {base}
       {measurement && vertices.length > 0 && cursor && isPosition(pointer) && !moving && focusIndex < 0 &&
         <path className="ovg-map-guide" d={pathData([vertices[vertices.length - 1], pointer,
@@ -418,7 +504,13 @@ export function GisMap({
         })}
         <path className="ovg-map-cross" d={`M${center[0] - 9} ${center[1]}h18M${center[0]} ${center[1] - 9}v18`} />
       </g>}
+      {hitSnap && <circle className="ovg-snap" data-kind={hitSnap.kind} cx={toScreen(pointer,view,size)[0]} cy={toScreen(pointer,view,size)[1]} r="7"/>}
+      </g>
+      <g className="ovg-labels">{labels}</g>
+      {box && <rect className="ovg-zoom-rect" x={Math.min(box.start[0],box.end[0])} y={Math.min(box.start[1],box.end[1])}
+        width={Math.abs(box.end[0]-box.start[0])} height={Math.abs(box.end[1]-box.start[1])}/>}
     </svg>
+    {imagery && <div className="ovg-map-credit">© Google · <a href="https://www.google.com/intl/vi/help/terms_maps/" target="_blank" rel="noopener noreferrer">Điều khoản</a></div>}
     <div className="ovg-map-tools" role="group" aria-label="Điều khiển bản đồ">
       <button type="button" title="Phóng to" aria-label="Phóng to" onClick={() => setManualView(zoomAt(view, size, center, .5))}>+</button>
       <button type="button" title="Thu nhỏ" aria-label="Thu nhỏ" onClick={() => setManualView(zoomAt(view, size, center, 2))}>−</button>
@@ -426,7 +518,7 @@ export function GisMap({
         <svg viewBox="0 0 20 20" aria-hidden><path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5"/></svg>
       </button>
       <button type="button" title="Đến đối tượng" aria-label="Đến đối tượng" disabled={!chosen}
-        onClick={() => chosen && setManualView(fitShapes([chosen.shape], size))}>
+        onClick={() => chosen && setManualView(fitShapes([chosen.shape], size, bearing))}>
         <svg viewBox="0 0 20 20" aria-hidden><circle cx="10" cy="10" r="6"/><path d="M10 1v5m0 8v5M1 10h5m8 0h5"/><circle cx="10" cy="10" r="1"/></svg>
       </button>
       <button type="button" title="Lưới tọa độ" aria-label="Lưới tọa độ" aria-pressed={showGrid} onClick={() => setShowGrid(!showGrid)}>
@@ -444,7 +536,8 @@ export function GisMap({
         setCursor(null);
         closeLocator();
       }} />}
-    <div className="ovg-map-north" aria-hidden>N<svg viewBox="0 0 18 24"><path d="M9 1 17 22 9 17 1 22Z" fill="currentColor"/><path d="M9 5V16L3 20Z" fill="white"/></svg></div>
+    <button type="button" className="ovg-map-north" aria-label="Đặt hướng Bắc" title="Đặt hướng Bắc (N) · Giữ chuột phải và kéo ngang để xoay"
+      onClick={()=>rotate(0)}><span style={{transform:'rotate('+(-bearing)+'deg)'}}>N<svg viewBox="0 0 18 24"><path d="M9 1 17 22 9 17 1 22Z" fill="currentColor"/><path d="M9 5V16L3 20Z" fill="white"/></svg></span></button>
     {!features.length && !drawing && !backdrop && <div className="ovg-map-empty">Chưa có hình học hiển thị</div>}
     {measurement && <div className="ovg-map-editor ovg-map-measure" role="group" aria-label="Đo trên bản đồ">
       <span aria-live="polite" data-testid="gis-measurement" title="Ước tính trên mặt cầu, bỏ qua độ cao">
@@ -472,10 +565,9 @@ export function GisMap({
     </div>}
     <div className="ovg-map-status">
       <span className="ovg-map-scale" style={{ width: area.pixels }}>{area.text}</span>
-      {backdrop && <span>Nền tổng quan · Natural Earth</span>}
+      {!imagery && backdrop && <span className="ovg-attrib">Nền tổng quan · Natural Earth</span>}
       {skipped > 0 && <span role="status">{skipped} không hiển thị</span>}
-      <span className="ovg-map-position">{isPosition(pointer) ? pointer.map(v => v.toFixed(6)).join(', ') : '—'}</span>
-      <span>WGS 84</span>
+      <MapReadout {...{view,size,pointer,bearing,rotate,snapping,setSnapping}} change={setManualView}/>
     </div>
   </div>;
 }

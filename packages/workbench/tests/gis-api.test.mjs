@@ -149,10 +149,12 @@ test('new projects start without layers and manual layer retries reuse a scoped 
 });
 
 test('foreign response context, invalid receipt and CSRF failure cannot be treated as success', async () => {
-  for (const problem of ['scope', 'receipt', 'csrf']) {
+  for (const problem of ['scope', 'receipt', 'csrf', 'count', 'missing-id']) {
     const { client, scope, state } = setup((res, url) => {
       if (problem === 'scope' && res.json?.context) res.json.context.project_id = scope.organizationId;
       if (problem === 'receipt' && url.endsWith('/changesets')) res.json.operation_id = 'another';
+      if (problem === 'count' && url.endsWith('/changesets')) res.json.operation_count = 2;
+      if (problem === 'missing-id' && url.endsWith('/changesets')) delete res.json.id;
       if (problem === 'csrf' && url.endsWith('/auth/csrf')) res.json.token = 'invalid';
     });
     const [layer] = await client.layers(scope);

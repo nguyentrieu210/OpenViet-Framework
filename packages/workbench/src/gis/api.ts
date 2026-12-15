@@ -244,7 +244,8 @@ export class GisClient {
       base_schema_revision: pin(layer.schemaRevision), operations: [operation],
     }));
     scoped(response, scope);
-    check(response.operation_id === operationId && response.source_id === layer.sourceId &&
+    uuid(response.id);
+    check(response.operation_count === 1 && response.operation_id === operationId && response.source_id === layer.sourceId &&
       response.base_content_revision === layer.contentRevision && response.status === 'committed');
     pin(response.resulting_content_revision);
   }

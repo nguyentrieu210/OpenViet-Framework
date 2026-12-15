@@ -130,7 +130,7 @@ export function finishDraft({ kind, vertices }: Draft): GisGeometry | null {
   return twiceArea === 0 ? null : { type: kind, coordinates: [[...open, open[0]]] };
 }
 
-export function fitShapes(shapes: Shape[], { width, height }: MapSize): MapView {
+export function fitShapes(shapes: Shape[], { width, height }: MapSize, bearing = 0): MapView {
   let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
   function include(p: XY) {
     const [x, y] = project(p);
@@ -147,8 +147,9 @@ export function fitShapes(shapes: Shape[], { width, height }: MapSize): MapView 
   if (!Number.isFinite(left)) {
     return { center: project([107, 16]), resolution: 2_000_000 / Math.max(100, height) };
   }
-  const dx = (right - left) / Math.max(1, width * 0.72);
-  const dy = (top - bottom) / Math.max(1, height * 0.67);
+  const c = Math.abs(Math.cos(bearing * rad)), s = Math.abs(Math.sin(bearing * rad));
+  const dx = ((right - left)*c + (top - bottom)*s) / Math.max(1, width * 0.72);
+  const dy = ((top - bottom)*c + (right - left)*s) / Math.max(1, height * 0.67);
   return {
     center: [(left + right) / 2, (bottom + top) / 2],
     resolution: clamp(Math.max(dx, dy) || 1, 0.005, 500_000),
@@ -196,4 +197,23 @@ export function scaleBar(view: MapView) {
     pixels: metres / metresPerPixel,
     text: metres >= 1000 ? format.format(metres / 1000) + ' km' : format.format(metres) + ' m',
   };
+}
+
+// Bearing is the clockwise heading of the top of the viewport from north.
+// To query the unrotated Mercator plane, turn screen pixels back by +bearing.
+export function turn([x,y]: XY, degrees: number, [cx,cy]: XY = [0,0]): XY {
+  if (!degrees) return [x,y];
+  const s=Math.sin(degrees*rad), c=Math.cos(degrees*rad);
+  return [cx+(x-cx)*c-(y-cy)*s, cy+(x-cx)*s+(y-cy)*c];
+}
+
+export function heading(value: number) {
+  return Number.isFinite(value) ? ((Math.round(value*10)%3600 + 5400)%3600 - 1800)/10 : 0;
+}
+
+export function zoomWindow(start:XY, end:XY, view:MapView, size:MapSize, bearing:number) {
+  const w = Math.abs(start[0]-end[0]), h = Math.abs(start[1]-end[1]);
+  if (w < 4 || h < 4) return view;
+  const [dx,dy] = turn([(size.width-start[0]-end[0])/2, (size.height-start[1]-end[1])/2],bearing);
+  return {...pan(view,dx,dy), resolution:clamp(view.resolution*Math.max(w/size.width,h/size.height),0.005,500_000)};
 }

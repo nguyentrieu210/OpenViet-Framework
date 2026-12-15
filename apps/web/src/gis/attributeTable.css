@@ -4,11 +4,7 @@
   font-variant-numeric: tabular-nums;
   --at-stripe: color-mix(in srgb, var(--surface-page) 52%, var(--surface-card));
 }
-.ov-at-grip {
-  flex: none; height: 5px; cursor: row-resize; touch-action: none;
-  background: var(--border-subtle);
-}
-.ov-at-grip:is(:hover,:active,:focus-visible) { background: var(--wb-active) }
+
 .ov-at-tools, .ov-at-footer {
   flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 6px;
   white-space: nowrap; overflow-x: auto; scrollbar-width: thin;
@@ -63,3 +59,33 @@
 .ov-at-footer { border-top: 1px solid var(--border-subtle); padding-block: 2px }
 .ov-at-footer span:first-child { margin-right: auto }
 .ov-at-footer button { height: 21px; min-width: 22px; padding: 0 3px }
+
+.ov-at-view td[data-editable]:hover, .ov-at-view td[data-editable]:focus-visible {
+  cursor: text; outline: 1px solid var(--wb-active); outline-offset: -1px;
+}
+.ov-at-context, .ov-at-edit {
+  display: flex; align-items: center; gap: 4px; margin: 0; min-width: 0;
+}
+.ov-at-context {
+  flex: none; min-height: 34px; gap: 8px; padding-inline: 8px;
+  white-space: nowrap; overflow-x: auto; scrollbar-width: thin;
+}
+.ov-at-context strong { max-width: 24%; overflow: hidden; text-overflow: ellipsis }
+.ov-at-context > span, .ov-at-footer span + span { color: var(--text-muted) }
+.ov-at-context > button { margin-left: auto }
+.ov-at-view td[data-editing] {
+  padding: 2px; min-width: 228px; max-width: 320px;
+  outline: 2px solid var(--wb-active); outline-offset: -2px;
+}
+.ov-at-edit { flex: 1; flex-wrap: wrap; padding: 1px; font-weight: 400 }
+.ov-at-edit :is(input,select) {
+  box-sizing: border-box; height: 25px; padding: 0 6px; min-width: 72px; max-width: 100%;
+  background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: 4px;
+}
+.ov-at-edit :is(input,select):focus-visible { outline: 1px solid var(--wb-active); outline-offset: -1px }
+.ov-at-edit input { width: 100px; flex: 1 }
+.ov-at-edit button[type=submit] { color: var(--wb-active) }
+.ov-at-edit [role=alert] {
+  flex-basis: 100%; padding: 2px 4px; text-align: left; white-space: normal;
+  font-size: 12px; color: var(--danger);
+}

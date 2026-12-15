@@ -11,7 +11,7 @@ const cities: [string, number, number][] = [
   ['Cần Thơ',105.77,10.05],
 ];
 
-export function overview(view: MapView, size: MapSize) {
+export function overview(view: MapView, size: MapSize, bearing:number) {
   // Avoid suggesting survey accuracy at detailed scales.
   if(view.resolution < 650) return null;
   const origin=toScreen([107,0],view,size);
@@ -33,7 +33,7 @@ export function overview(view: MapView, size: MapSize) {
       if(view.resolution>6000 && i%2===1) return null;
       const [cx,cy]=toScreen([lon,lat],view,size);
       const left=i===6;
-      return <g key={name}>
+      return <g key={name} transform={`rotate(${bearing} ${cx} ${cy})`}>
         <circle cx={cx} cy={cy} r={2.5} stroke="var(--land)" fill="currentColor" />
         <text x={cx+(left?-6:6)} y={cy+4} textAnchor={left?'end':'start'}>{name}</text>
       </g>;
