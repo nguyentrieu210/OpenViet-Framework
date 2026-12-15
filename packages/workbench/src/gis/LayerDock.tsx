@@ -1,3 +1,6 @@
+import {classesFor} from './classification';
+import {ClassLegend} from './ClassificationEditor';
+import {Fragment} from 'react';
 import {collectSources,sourceMime} from './sourceCatalog';
 import {indicators} from './LayerRowTools';
 import {DesktopContext} from './desktopContext';
@@ -14,9 +17,10 @@ import {normalizeSearchText} from '../registries';
 
 export function Swatch({row}:{row:LayerState}){
   const kind=row.meta.geometryType;
+  const colors=classesFor(row)?.colors.slice(0,3);
   return <svg className="ovg-layer-key" width="19" height="18" viewBox="0 0 20 18" aria-hidden="true"
     style={{color:row.color,opacity:row.ref?.style?.opacity??1}}>
-    {kind.endsWith('Point')?<circle cx="10" cy="9" r={Math.min(7,row.ref?.style?.radius??5)} fill="currentColor"/>:
+    {colors?colors.map((fill,i)=><rect key={i} fill={fill} x={1+i*18/colors.length} y="3" width={18/colors.length} height="12" rx="1"/>):kind.endsWith('Point')?<circle cx="10" cy="9" r={Math.min(7,row.ref?.style?.radius??5)} fill="currentColor"/>:
       kind.endsWith('LineString')?<path d="M1 13L7 5L12 10L19 3" fill="none" stroke="currentColor" strokeWidth={Math.min(5,row.ref?.style?.width??2)}/>:
       <path d="M2 14L4 4L13 2L18 8L15 15Z" stroke="currentColor" fill="currentColor" fillOpacity=".3" strokeWidth="1.6"/>}
   </svg>;
@@ -26,9 +30,9 @@ export function Legend(){
   const rows=m.layers.filter(r=>r.visible&&r.meta.readable);
   return <div className="gis-panel ovg-catalog ovg-legend" aria-label="Ký hiệu các lớp">
     {!rows.length&&<p>Chưa có lớp đang hiển thị.</p>}
-    {rows.map(row=><button key={row.meta.id} disabled={m.busy||m.doc.working||!!m.doc.pending} onClick={()=>{
+    {rows.map(row=><Fragment key={row.meta.id}><button disabled={m.busy||m.doc.working||!!m.doc.pending} onClick={()=>{
       m.activate(row.meta.id,false);m.open('style');
-    }}><Swatch row={row}/><span>{row.ref?.group&&<small>{row.ref.group.split('/').join(' › ')}</small>}{m.prefs.get(row.meta.id)?.alias||row.meta.name}{indicators(row)&&<small>{indicators(row)}</small>}</span></button>)}
+    }}><Swatch row={row}/><span>{row.ref?.group&&<small>{row.ref.group.split('/').join(' › ')}</small>}{m.prefs.get(row.meta.id)?.alias||row.meta.name}{indicators(row)&&<small>{indicators(row)}</small>}</span></button><ClassLegend row={row}/></Fragment>)}
   </div>;
 }
 

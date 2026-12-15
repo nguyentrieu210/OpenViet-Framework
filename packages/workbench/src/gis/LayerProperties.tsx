@@ -7,6 +7,8 @@ import {cleanPath,invalidPath} from './layerTree';
 import {patchStyle,rulesFor,matchesRule,type StylePatch} from './mapLabels';
 import {Swatch} from './LayerDock';
 import {LabelEditor} from './LabelEditor';
+import {ClassificationEditor} from './ClassificationEditor';
+import {classesFor} from './classification';
 import './layerProperties.css';
 
 const kinds:Record<string,string>={Point:'Điểm',LineString:'Đường',Polygon:'Vùng',MultiPoint:'Đa điểm',MultiLineString:'Đa đường',MultiPolygon:'Đa vùng'};
@@ -20,8 +22,9 @@ function SymbolEditor({row,apply}:Editor){
   const controls=([['opacity','Độ đậm',0,100],['width','Nét vẽ',1,12],['radius','Bán kính',2,20]] as const)
     .filter(([key])=>key==='opacity'||(key==='radius')===row.meta.geometryType.endsWith('Point'));
   return <>
-    <label>Màu<span className="ovg-color-pick"><input type="color" aria-label="Màu ký hiệu" value={row.color}
-      onChange={e=>apply({color:e.target.value})}/><output>{row.color}</output></span></label>
+    <ClassificationEditor key={row.meta.id} row={row} apply={apply}/>
+    {!classesFor(row)&&<label>Màu<span className="ovg-color-pick"><input type="color" aria-label="Màu ký hiệu" value={row.color}
+      onChange={e=>apply({color:e.target.value})}/><output>{row.color}</output></span></label>}
     {controls.map(([key,name,min,max])=>{
       const value=key==='opacity'?Math.round(style[key]*100):style[key];
       return <label key={key}>{name}<span className="ovg-style-slider">

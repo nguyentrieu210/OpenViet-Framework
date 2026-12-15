@@ -28,6 +28,7 @@ export type GisMapLayer = {
   id: string;
   name: string;
   color?: string;
+  colorFor?:(props:Record<string,unknown>)=>string;
   visible?: boolean;
   selectable?: boolean;
   style?: {opacity?:number; width?:number; radius?:number; label?:string; labels?:LabelStyle;minZoom?:number;maxZoom?:number};
@@ -265,7 +266,7 @@ export function GisMap({
         const key=layer.style?.label;
         const value=key && feature.properties && Object.hasOwn(feature.properties,key) ? feature.properties[key] : null;
         const caption=value!==null && typeof value!=='object' ? String(value).slice(0,96) : '';
-        return [{ style:layer.style, caption, ref: { layerId: layer.id, featureId: feature.id }, shape, color, label: layer.name, geometry: feature.geometry }];
+        return [{ style:layer.style, caption, ref: { layerId: layer.id, featureId: feature.id }, shape, color:layer.colorFor?.(feature.properties??{})??color, label: layer.name, geometry: feature.geometry }];
       });
     });
     // Paint fills before strokes and symbols so a survey point inside a

@@ -12,7 +12,7 @@ type XY = [number,number];
 type Camera = {center:XY; zoom:number};
 type Item = {
   target:GisSelection; shape:GeoPermissibleObjects; center:XY; layer:GlobeLayer;
-  point:boolean; line:boolean; label:string;
+  point:boolean; line:boolean; label:string; color:string;
 };
 const land = feature(world as unknown as Parameters<typeof feature>[0], 'land');
 const graticule = geoGraticule10();
@@ -43,7 +43,7 @@ function scene(layers:GlobeLayer[]) {
       const shape = (g.type==='Polygon' ? {...g,coordinates:orient(g.coordinates as XY[][])} :
         g.type==='MultiPolygon' ? {...g,coordinates:(g.coordinates as XY[][][]).map(orient)} : g) as GeoPermissibleObjects;
       const label = layer.style?.label && f.properties && Object.hasOwn(f.properties,layer.style.label) ? f.properties[layer.style.label] : null;
-      items.push({shape,layer,center:geoCentroid(shape),target:{layerId:layer.id,featureId:f.id},
+      items.push({shape,layer,color:layer.colorFor?.(f.properties??{})??layer.color,center:geoCentroid(shape),target:{layerId:layer.id,featureId:f.id},
         point:g.type.endsWith('Point'),line:g.type.endsWith('LineString'),
         label:label==null || typeof label==='object' ? '' : String(label).slice(0,72)});
     }
@@ -139,7 +139,7 @@ function paint(canvas:HTMLCanvasElement, camera:Camera, items:Item[], selected:G
     }
     ctx.globalAlpha=highlight ? 1 : layer.style?.opacity ?? 1;
     if (!line) {
-      ctx.fillStyle=layer.color;
+      ctx.fillStyle=item.color;
       if (!point) ctx.globalAlpha*=.34;
       ctx.fill('evenodd');
       ctx.globalAlpha=highlight ? 1 : layer.style?.opacity ?? 1;
@@ -147,7 +147,7 @@ function paint(canvas:HTMLCanvasElement, camera:Camera, items:Item[], selected:G
     ctx.lineWidth=highlight ? size+5 : size+1.8;
     ctx.strokeStyle=highlight ? '#ffbf47' : 'rgba(248,253,255,.84)';
     ctx.stroke();
-    ctx.strokeStyle=layer.color;
+    ctx.strokeStyle=item.color;
     ctx.lineWidth=size;
     ctx.stroke();
     ctx.globalAlpha=1;

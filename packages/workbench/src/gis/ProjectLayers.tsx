@@ -1,3 +1,5 @@
+import {ClassLegend} from './ClassificationEditor';
+import {classesFor} from './classification';
 import {LayerRowTools,LayerAlias,indicators} from './LayerRowTools';
 import {BatchStyle} from './LabelEditor';
 import {groupPlan,belongs,invalidPath,pickLayers,treeRows,type GroupEdit} from './layerTree';
@@ -19,6 +21,7 @@ export function LayerTree(){
   const m=useGis();
   const [searching,setSearching]=useState(false);
   const [filter,search]=useState('');
+  const [folded,fold]=useState<Set<string>>(new Set());
   const [closed,toggle]=useState<Set<string>>(new Set());
   const selectionCounts=useMemo(()=>{
     const counts=new Map<string,number>();
@@ -85,7 +88,7 @@ export function LayerTree(){
   function context(e:React.MouseEvent<HTMLElement>|React.KeyboardEvent<HTMLElement>,row?:string,path?:string){
     e.preventDefault();e.stopPropagation();
     if(locked)return;
-    const trigger=e.currentTarget.matches('button')?e.currentTarget:e.currentTarget.querySelector<HTMLElement>('button[draggable],button[aria-expanded]')??e.currentTarget;
+    const trigger=e.currentTarget.matches('button')?e.currentTarget:e.currentTarget.querySelector<HTMLElement>('button[data-tree-layer],button[data-tree-group]')??e.currentTarget;
     const box=trigger.getBoundingClientRect();
     const ids=path?(groups.get(path)??[]).map(r=>r.meta.id):row?targets(row):[];
     if(!ids.length)return;
@@ -172,6 +175,7 @@ export function LayerTree(){
       const display=readable&&m.prefs.get(id)?.alias||name;
       const count=featureCount??(row.features.length?row.features.length+'+':'—');
       const chosen=selectionCounts.get(id)??(m.selected?.layerId===id?1:0);
+      const classified=classesFor(row);
       const indicator=readable?indicators(row):'';
       const paths=parts.map((_,i)=>parts.slice(0,i+1).join('/'));
       return <div key={row.meta.id}>
@@ -220,6 +224,10 @@ export function LayerTree(){
             if(from>=0)m.orderLayers(new Set(dragged.current),row.meta.id,from<target);
             endDrag();
           }} style={{paddingLeft:Math.min(4,parts.length)*9+4}}>
+          {classified&&<button type="button" className="ovg-class-toggle" aria-label={'Chú giải lớp '+name}
+            aria-expanded={!folded.has(id)} onClick={()=>fold(old=>{
+              const next=new Set(old);if(!next.delete(id))next.add(id);return next;
+            })}><IconDown/></button>}
           <input type="checkbox" aria-label={'Hiển thị '+row.meta.name} disabled={!row.meta.readable||locked}
             title="Alt + nhấp để cô lập hoặc khôi phục lớp"
             checked={row.visible} onChange={e=>{
@@ -229,10 +237,10 @@ export function LayerTree(){
               }
               if(e.target.checked)m.activate(row.meta.id);
               else {m.show(row,false);if(m.layer===row)m.choose(null);}}}/>
-          <label className="ovg-symbol" title={m.desktop?'Chỉnh nhanh kiểu lớp · Nhấp đúp mở thuộc tính · Shift + nhấp chọn màu':'Chọn màu'}>
+          <label className="ovg-symbol" title={classified?'Chỉnh bảng màu lớp':m.desktop?'Chỉnh nhanh kiểu lớp · Nhấp đúp mở thuộc tính · Shift + nhấp chọn màu':'Chọn màu'}>
             <Swatch row={row}/><input type="color"
             onClick={e=>{
-              if(!m.desktop||e.shiftKey)return;
+              if(!classified&&(!m.desktop||e.shiftKey))return;
               e.preventDefault();
               if(e.detail<=1){clear();m.activate(id,false);m.open('style')}
             }}
@@ -262,7 +270,7 @@ export function LayerTree(){
             <IconSettings/>
           </button>
         </div>}
-
+        {classified&&!folded.has(id)&&!paths.some(hidden)&&<ClassLegend row={row} indent={Math.min(4,parts.length)*9+8}/>}
       </div>;
     })}
     {!m.desktop&&<MapDocumentPanel/>}

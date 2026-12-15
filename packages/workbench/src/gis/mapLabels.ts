@@ -48,6 +48,7 @@ export function matchesRule(properties:Record<string,unknown>,rule:DisplayRules)
   }
 }
 export type StylePatch={
+  classes?:import('./classification').Classes|null;
   rules?:Partial<DisplayRules>;
   field?:string;group?:string;labels?:Partial<LabelStyle>;hidden?:boolean;color?:string;opacity?:number;radius?:number;width?:number;
 };
@@ -65,6 +66,11 @@ export function patchStyle(row:LayerState,change:StylePatch):LayerState{
     changed=true;
   }
   const display={...old?.display};
+  if(change.classes!==undefined&&display.classes!==change.classes){
+    if(change.classes)display.classes=change.classes;
+    else delete display.classes;
+    changed=true;
+  }
   if(change.field!==undefined&&(!change.field||row.meta.fields.some(f=>f.id===change.field))&&
       (display.labelField!==change.field||display.labelHidden!==!change.field)){
     display.labelField=change.field;display.labelHidden=!change.field;changed=true;
@@ -86,7 +92,7 @@ export function patchStyle(row:LayerState,change:StylePatch):LayerState{
   if(!changed&&!regroup)return row;
   const ref={layer_id:row.meta.id,visible:row.visible,...old,style};
   if(regroup){if(change.group)ref.group=change.group;else delete ref.group}
-  if(Object.keys(display).length)ref.display=display;
+  if(Object.keys(display).length)ref.display=display;else delete ref.display;
   return {...row,ref,color:style.color};
 }
 

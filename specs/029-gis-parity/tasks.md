@@ -167,6 +167,8 @@ Tệp, HTTP, hộp thư và thiết bị giả trong dev. Khóa duy nhất theo 
 
 - [ ] T110 [US2] FR-012 Áp dụng CRS hiển thị vừa chọn sau khi nạp thành công, giữ hệ gốc của lớp tại `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/src/gis/MapReadout.tsx`, `packages/workbench/src/gis/Panels.tsx`, `packages/workbench/src/gis/projectModel.ts`. | check: DOCK-04
 
+- [ ] T111 [US3] FR-020 Bổ sung phân loại theo trường, khoảng, màu riêng từng nhóm và chú giải trên cây, bản đồ, địa cầu sau khi tái hiện thiếu bộ chọn trong 3f8a02e tại `packages/workbench/src/gis/classification.ts`, `packages/workbench/src/gis/ClassificationEditor.tsx`, `packages/workbench/src/gis/classification.css`, `packages/workbench/src/gis/mapLabels.ts`, `packages/workbench/src/gis/LayerProperties.tsx`, `packages/workbench/src/gis/LayerDock.tsx`, `packages/workbench/src/gis/ProjectLayers.tsx`, `packages/workbench/src/gis/projectModel.ts`, `packages/workbench/src/gis/MapLibreSurface.ts`, `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/tests/gis-classification.test.mjs`, `apps/web/src/gis/GlobeView.tsx`. | check: STYLE-02
+
 ## Nghiệm thu
 - [ ] T086 FR-001 Tổng hợp `docs/qa/gis/acceptance.md`, chặn công bố tương đương khi thiếu ca, có kết quả chặn hoặc chưa so dữ liệu. | check: all cases
 

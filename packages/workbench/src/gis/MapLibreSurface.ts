@@ -34,12 +34,12 @@ function batches(items:Item[]){
 }
 function data(rows:Item[]){
   return {type:'FeatureCollection' as const,features:rows.map((r,i)=>({
-    type:'Feature' as const,id:i,properties:{},geometry:r.geometry!
+    type:'Feature' as const,id:i,properties:{tint:r.color},geometry:r.geometry!
   }))};
 }
 function paint(source:string,row:Item):LayerSpecification[]{
   const {opacity=1,width=2,radius=5}=row.style??{};
-  const color=row.color;
+  const color:['get',string]=['get','tint'];
   return [
     {id:source+'-area',type:'fill',source,filter:['==','$type','Polygon'],
       paint:{'fill-color':color,'fill-opacity':opacity*.16,'fill-antialias':true}},
@@ -91,12 +91,12 @@ export function mountSurface(host:HTMLDivElement,fail:()=>void,ready:()=>void){
       const current=rendered.get(key);
       const id=current?.id??'ovg-'+(++serial);
       const row=items[0];
-      const signature=JSON.stringify([row.color,row.style?.opacity,row.style?.width,row.style?.radius]);
-      // Attribute data stays in the workbench. Only geometry and a local numeric ID go to the worker.
+      const signature=JSON.stringify([row.style?.opacity,row.style?.width,row.style?.radius]);
+      // Attribute data stays in the workbench. Only computed tint, geometry and a local numeric ID go to the worker.
       const geo=()=>data(items) as Parameters<GeoJSONSource['setData']>[0] & {type:'FeatureCollection'};
       if(!current){
         map.addSource(id,{type:'geojson',data:geo(),maxzoom:22,tolerance:0,buffer:96});
-      }else if(current.rows.length!==items.length||items.some((item,i)=>item.geometry!==current.rows[i].geometry)){
+      }else if(current.rows.length!==items.length||items.some((item,i)=>item.geometry!==current.rows[i].geometry||item.color!==current.rows[i].color)){
         const source=map.getSource<GeoJSONSource>(id);
         if(!source)throw Error('Missing map source');
         void source.setData(geo()).catch(report);

@@ -1,3 +1,4 @@
+import {classesFor,featureColor} from './classification';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {sameSource} from './sourceCatalog';
 import {preferences,personalLayer,type LayerPreference} from './layerPreferences';
@@ -154,9 +155,10 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       .some(value=>normalizeSearchText(String(value ?? '')).includes(key)));
   },[filter,layer,searchField]);
   const mapLayers = useMemo(() => layers.filter(row=>row.visible).map(row=>{
-    const rule=rulesFor(row);
+    const rule=rulesFor(row),classes=classesFor(row);
     const items=filteredMap && !busy && layer===row ? rows : row.features;
     return {
+    colorFor:classes?(props:Record<string,unknown>)=>featureColor(classes,props):undefined,
     selectable:!prefs.get(row.meta.id)?.skip, id:row.meta.id, name:row.meta.name, color:row.color, visible:row.visible,
     style:{...row.ref?.style,minZoom:rule.minZoom,maxZoom:rule.maxZoom,label:row.ref?.display?.labelHidden===true ? undefined :
       labelField(row),labels:labelStyle(row.ref?.display)},
