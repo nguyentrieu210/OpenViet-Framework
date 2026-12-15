@@ -9,28 +9,6 @@
   font: 14px/1.45 var(--ov-font);
 }
 .ov-local-gis[data-over=true] { outline: 2px dashed var(--wb-active); outline-offset: -5px }
-.ov-local-gis-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  background: var(--surface-card);
-  border-bottom: 1px solid var(--border-subtle);
-}
-.ov-local-gis-tools > div { display: flex; gap: 2px; align-items: center }
-.ov-local-gis-tools > div + div { padding-left: 4px; border-left: 1px solid var(--border-subtle) }
-.ov-local-gis-tools button {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  font: inherit; font-size: 12px; min-width: 29px; height: 29px; padding: 0 6px;
-  color: var(--text-primary); background: transparent; border: 0; border-radius: 4px; cursor: pointer;
-}
-.ov-local-gis-tools button svg { font-size: 17px }
-.ov-local-gis-tools button:hover:not(:disabled) { background: var(--surface-hover) }
-.ov-local-gis-tools button[aria-pressed=true] { color: var(--wb-active); background: var(--surface-selected) }
-.ov-local-gis-tools button:disabled { opacity: .4; cursor: default }
-.ov-local-gis-tools button:focus-visible { outline: 2px solid var(--wb-active); outline-offset: -2px }
-.ov-local-gis-tools [role=status] { margin-left: auto; color: var(--text-muted); font-size: 12px; padding-inline: 6px }
 .ov-local-map { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: auto }
 .ov-local-map > .ovg-map { flex: 1 1 0; height: auto }
 .ov-local-gis [role=alert] { color: var(--danger); padding: 6px 14px; max-height: 90px; overflow: auto; overflow-wrap: anywhere }

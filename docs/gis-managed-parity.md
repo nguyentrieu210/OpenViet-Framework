@@ -105,3 +105,9 @@ Chromium và API Rust GIS cùng PostGIS thử đã tạo lớp và điểm, mở
 | Bàn làm việc | Mở GIS từ Framework, chuyển ứng dụng rồi quay lại. Cùng thanh điều hướng, một vùng bản đồ, đúng dự án, không lẫn bản nháp. Tệp cục bộ chỉ được chuyển hoặc công bố khi có hành động rõ ràng. |
 
 **Bằng chứng hiện có.** Đã chạy `node --experimental-strip-types --test packages/workbench/tests/gis-api.test.mjs` trong vùng phát triển riêng, đạt 7/7 với phản hồi mô phỏng. [gis-workbench.mjs](../e2e/gis-workbench.mjs) và [service-workspaces.mjs](../e2e/service-workspaces.mjs) là điểm bắt đầu để kiểm tra giao diện và kết nối khung. Đợt rà soát này chưa chạy các ca bằng Rauthy và PostGIS thật, chưa kiểm tra môi trường đang phục vụ người dùng, chưa chuyển dữ liệu và chưa thay đổi cấu hình triển khai.
+
+## Kiểm tra phân tích dự án trên i7
+
+Đã chạy trong mạng phát triển riêng với PostgreSQL, PostGIS 3.7, API Rust `277af6f` và nhà cung cấp OIDC giả lập. Không dùng dữ liệu tổ chức thật. Bài thử `e2e/gis-processing.lab.mjs` nhận trang Playwright đăng nhập trên loopback, origin và phạm vi dự án trắng dùng một lần. Hàm tạo sáu lớp thử rồi gọi từng thuật toán qua GisClient, đọc lại lớp kết quả, đối chiếu số lượng và kiểm tra một số kết quả mẫu. 31/31 tác vụ thành công. Gửi lại cùng mã tạo vùng đệm trả đúng tác vụ cũ. Thay sai phiên bản đầu vào trả 409 và không sinh tác vụ.
+
+Bốn luồng đã chạy từ giao diện với API thật gồm tạo vùng đệm, đếm điểm trong vùng, trọng tâm và chuyển sang EPSG:3857. Kiểm thử này không xác nhận độ chính xác trắc địa cho VN-2000, tải lớn, từng thuật toán so với QGIS hay quyền truy cập trên production. Cần kết nối danh tính và giới hạn tổ chức trước khi bật dịch vụ.

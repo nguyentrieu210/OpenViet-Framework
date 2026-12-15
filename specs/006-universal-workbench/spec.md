@@ -97,3 +97,9 @@ The OpenVietFramework web client provides a single, keyboard-accessible, Dockvie
 - Files belong to the current browser session and principal. Switching workspaces preserves work in memory. Closing the session discards it. Opening local files never authorizes an upload or access to server projects.
 - A user can explicitly open Flycam capture positions as GeoJSON in the local GIS view. The handoff carries coordinates and photo metadata in memory. Publishing an orthophoto remains a separate permissioned Cloud and GIS Server operation.
 - Embedded file editors are isolated from Framework storage, credentials and navigation. Only visibility, readiness and the palette shortcut cross the editor boundary.
+
+### Managed GIS processing
+
+- File and project views share vector rendering, map navigation, selection and measurement controls. Rendering falls back to SVG when WebGL is unavailable. Keep geometry processing independent of the rendering engine.
+- In a managed project, expose server-advertised vector tools. A project edit requires CSRF, an operation ID and pinned content and schema revisions for every input. Process complete persisted layers, independent of viewport, filters and selection. Check the scope and receipt before showing an output.
+- Read history on demand. Keep completion, cancellation and failure distinct. A successful result creates a separate layer. An uncertain response must not cause an automatic retry or change the input.

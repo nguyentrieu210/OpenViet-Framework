@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useState,useMemo,useEffect } from 'react';
 import { IconDelete, IconEdit, IconLocation, IconPlus, IconSearch } from '@arco-design/web-react/icon';
 import {MapDocumentPanel} from './MapDocumentPanel';
-import { GisMap, type GisEditMode } from './GisMap';
+import {MapControls} from './MapControls';
+import {combineSelection,targetKey,type Change} from './mapSelection';
+import { GisMap, type MapTool,type GisSelection,type GisEditMode } from './GisMap';
 import { editableDraft } from './mapGeometry';
 import { fieldValue, label, useGis } from './projectModel';
 import type { GisFeature, GisField } from './api';
@@ -17,9 +19,49 @@ export function MapPanel() {
     return {...layer,features:m.draft.action==='add' ? [...layer.features,feature]
       : layer.features.map(f=>f.id===feature.id ? feature : f)};
   });
-  return <GisMap layers={layers} topLayerFirst onCenter={m.doc.track} restoreCamera={m.doc.camera} selected={m.draft && m.layer ? {layerId:m.layer.meta.id,featureId:m.draft.feature.id} : m.selected}
+  const [tool,setTool]=useState<MapTool>('select');
+  const [fit,fitAll]=useState(0),[layerFit,fitLayer]=useState(0),[setFit,fitSelection]=useState(0);
+  const [selection,setSelection]=useState<GisSelection[]>([]);
+  const index=useMemo(()=>{
+    const loaded=new Map<string,string>();
+    for(const layer of m.mapLayers)for(const f of layer.features)
+      loaded.set(targetKey({layerId:layer.id,featureId:f.id}),layer.name+' · '+label(f));
+    return loaded;
+  },[m.mapLayers]);
+  const visible=selection.filter(f=>index.has(targetKey(f)));
+  const marked=new Set(visible.map(targetKey));
+  const incomplete=m.layers.some(l=>l.visible&&(l.pending||l.next||l.error));
+  useEffect(()=>{setSelection([])},[m.revision]);
+  useEffect(()=>{if(m.busy)setTool('select')},[m.busy]);
+  function pick(hits:GisSelection[],mode:Change){
+    if(m.busy)return;
+    const next=combineSelection(visible,hits,mode);
+    setSelection(next);
+    m.choose(next[0]??null);
+  }
+  return <div className="ovg-project-map">
+    <div role="toolbar" aria-label="Công cụ bản đồ" className="ov-local-gis-tools">
+      <MapControls tool={tool} setTool={setTool} busy={m.busy} hasLayer={!!m.mapLayers.length}
+        visible={!!m.layer?.visible} fit={()=>fitAll(n=>n+1)} fitLayer={()=>fitLayer(n=>n+1)}
+        toggleTable={()=>m.open('table')}/>
+      <span role="status" title="Phép phân tích trong Công cụ PostGIS áp dụng cho toàn lớp">{incomplete?'Chỉ chọn phần đã tải':''}</span>
+    </div>
+    {visible.length>0&&<div className="ovg-picked">
+      <span>Đã chọn {visible.length}</span>
+      <select aria-label="Đối tượng đã chọn" disabled={m.busy}
+        value={m.selected&&marked.has(targetKey(m.selected))?targetKey(m.selected):''}
+        onChange={e=>m.choose(visible.find(f=>targetKey(f)===e.target.value)??null,true)}>
+        <option value="" disabled>Xem thuộc tính…</option>
+        {visible.map(f=><option key={targetKey(f)} value={targetKey(f)}>{index.get(targetKey(f))}</option>)}
+      </select>
+      <button disabled={m.busy} onClick={()=>fitSelection(n=>n+1)}>Vừa vùng chọn</button>
+      <button disabled={m.busy} onClick={()=>pick([],'replace')}>Bỏ chọn</button>
+    </div>}
+    <GisMap tool={tool} onToolChange={setTool} activeLayerId={m.layer?.meta.id}
+    fitLayerKey={layerFit} fitSetKey={setFit} onPick={pick} marked={marked} layers={layers} topLayerFirst onCenter={m.doc.track} restoreCamera={m.doc.camera} selected={m.draft && m.layer ? {layerId:m.layer.meta.id,featureId:m.draft.feature.id} : m.selected}
     editMode={m.drawing} onSelect={target=>m.choose(target)} onCancel={m.cancel} onApply={m.geometry}
-    fitKey={m.doc.fit} fitSelectionKey={m.zoom} disabled={m.saving || !!m.draft}/>;
+    fitKey={m.doc.fit+'-'+fit} fitSelectionKey={m.zoom} disabled={m.saving || !!m.draft}/>
+  </div>;
 }
 
 function More() {

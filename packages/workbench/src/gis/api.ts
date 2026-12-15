@@ -11,7 +11,7 @@ export type GisManualLayer = {
 };
 export type GisLayer = GisScope & {
   id: string; name: string; sourceId: string; contentRevision: string; schemaRevision: string;
-  readable: boolean; editable: boolean; canCreate: boolean; canDelete: boolean;
+  readable: boolean; processable:boolean; editable: boolean; canCreate: boolean; canDelete: boolean;
   canGeometry: boolean; canAttributes: boolean; geometryType: string; nativeCrs: number;
   fields: GisField[]; featureCount: number | null;
 };
@@ -95,7 +95,7 @@ function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
     geometryType: text(schema.geometry_family), nativeCrs,
     contentRevision: pin(source.content_revision), schemaRevision: pin(source.schema_revision),
     featureCount: typeof source.feature_count === 'number' ? source.feature_count : null,
-    readable, editable: canCreate || canGeometry || canDelete || canAttributes,
+    readable, processable:readable&&row.lifecycle==='active'&&source.lifecycle==='active'&&source.validation_state==='ready', editable: canCreate || canGeometry || canDelete || canAttributes,
     canAttributes, canCreate, canDelete, canGeometry,
     fields: items(schema.fields).map(f => ({
       id: text(f.field_id), name: text(f.name), type: text(f.type), nullable: f.nullable === true,
@@ -181,6 +181,61 @@ function receipt(value:unknown,change:MapChange) {
   return result.configuration_revision as number;
 }
 
+export type Parameter={key:string;type:'integer'|'number'|'string';min?:number;max?:number;choices?:Array<string|number>;initial?:string;nullable:boolean};
+export type Algorithm={id:string;name:string;provider:string;pair:boolean;params:Parameter[]};
+export type ProcessPlan={algorithm:Algorithm;input:GisLayer;overlay?:GisLayer;parameters:Row;name:string;operation:string};
+const states=['queued','running','cancelled','succeeded','failed'] as const;
+export type Job={id:string;op:string;algorithm:string;name:string;status:typeof states[number];count:number|null;
+  output?:string;source?:string;version?:string;error?:string;at:string};
+
+function algorithm(row:Row):Algorithm{
+  const id=text(row.id);
+  check(/^[a-z][a-z0-9_]{0,63}$/.test(id)&&row.provider_id==='openvietgis'&&row.category==='vector');
+  check(Array.isArray(row.capabilities)&&row.capabilities.includes('vector.read'));
+  const keys=row.required_inputs;
+  check(Array.isArray(keys)&&keys[0]==='input_layer_id'&&(keys.length===1||(keys.length===2&&keys[1]==='overlay_layer_id')));
+  const params=Object.entries(object(row.parameters_schema)).map(([key,raw]):Parameter=>{
+    const {type,min,max,enum:choices,default:initial,nullable}=object(raw);
+    check(/^[a-z][a-z0-9_]{0,63}$/.test(key)&&!Object.hasOwn(Object.prototype,key));
+    check(type==='integer'||type==='number'||type==='string');
+    check(choices===undefined||Array.isArray(choices)&&choices.length>0&&choices.every(c=>typeof c==='string'||Number.isFinite(c)));
+    check((min===undefined||typeof min==='number')&&(max===undefined||typeof max==='number'));
+    return {key,type,min,max,choices,initial:initial===undefined?undefined:String(initial),nullable:nullable===true};
+  });
+  return {id,name:text(row.name),provider:text(row.provider_name),pair:keys.length===2,params};
+}
+
+function sourcePin(scope:GisScope,layer:GisLayer){
+  requireScope(scope,layer);
+  check(layer.readable&&layer.processable&&layer.featureCount!==null);
+  return {source_id:uuid(layer.sourceId),content_revision:pin(layer.contentRevision),schema_revision:pin(layer.schemaRevision)};
+}
+function checkedJob(scope:GisScope,raw:unknown,plan?:ProcessPlan):Job{
+  const row=object(raw);
+  scoped(row,scope);
+  const status=text(row.status) as Job['status'];
+  check(states.includes(status));
+  const at=text(row.created_at);
+  check(Number.isFinite(Date.parse(at)));
+  const job:Job={id:uuid(row.id),op:text(row.operation_id),algorithm:text(row.algorithm_id),name:text(row.output_name),status,
+    at,count:null,error:row.error_code?text(row.error_code):undefined};
+  if(status==='succeeded'){
+    job.count=revision(row.feature_count);
+    job.output=uuid(row.output_layer_id);job.source=uuid(row.output_source_id);job.version=pin(row.output_content_revision);
+  }
+  if(plan){
+    check(job.algorithm===plan.algorithm.id&&job.op===plan.operation&&job.name===plan.name.trim());
+    const refs=object(row.input_refs);
+    for(const [prefix,layer] of [['input',plan.input],['overlay',plan.overlay]] as const){
+      if(!layer){check(refs.overlay_layer_id==null);continue}
+      check(refs[prefix+'_layer_id']===layer.id);
+      for(const [k,v] of Object.entries(sourcePin(scope,layer)))check(refs[prefix+'_'+k]===v);
+    }
+    if(plan.algorithm.id==='reproject')check(row.output_crs===plan.parameters.target_srid);
+  }
+  return job;
+}
+
 export class GisClient {
   private readonly send: typeof fetch;
   constructor(send: typeof fetch = globalThis.fetch.bind(globalThis)) {
@@ -257,6 +312,32 @@ export class GisClient {
     }));
     check(result.operation_id === operationId);
     return { layerId: uuid(result.layer_id), sourceId: uuid(result.source_id) };
+  }
+  async algorithms(scope:GisScope,signal?:AbortSignal):Promise<Algorithm[]>{
+    const result=object(await this.request(projectPath(scope)+'/processing/algorithms',signal));
+    const list=items(result.items).filter(r=>r.provider_id==='openvietgis'&&r.category==='vector').map(algorithm);
+    check(new Set(list.map(a=>a.id)).size===list.length);
+    return list;
+  }
+  async jobs(scope:GisScope,signal?:AbortSignal){
+    const result=object(await this.request(projectPath(scope)+'/processing/jobs?limit=50',signal));
+    return items(result.items).map(row=>checkedJob(scope,row));
+  }
+  async process(scope:GisScope,plan:ProcessPlan,signal?:AbortSignal):Promise<Job>{
+    const {algorithm,input,overlay,name,parameters,operation}=plan;
+    check(algorithm.pair===!!overlay&&overlay?.id!==input.id&&name.trim().length>0&&name.trim().length<=120);
+    const payload={algorithm_id:algorithm.id,input_layer_id:uuid(input.id),expected_input:sourcePin(scope,input),
+      overlay_layer_id:overlay?uuid(overlay.id):undefined,expected_overlay:overlay?sourcePin(scope,overlay):undefined,
+      parameters,output_name:name.trim(),operation_id:uuid(operation),execute_now:true};
+    const raw=await this.request(projectPath(scope)+'/processing/jobs',signal,payload);
+    return checkedJob(scope,raw,plan);
+  }
+  async changeJob(scope:GisScope,job:Job,action:'retry'|'cancel',signal?:AbortSignal){
+    check(action==='retry'||action==='cancel');
+    const raw=await this.request(projectPath(scope)+'/processing/jobs/'+uuid(job.id)+'/'+action,signal,{});
+    const next=checkedJob(scope,raw);
+    check(next.id===job.id&&next.op===job.op&&next.algorithm===job.algorithm);
+    return next;
   }
   async readMap(scope:GisScope,signal?:AbortSignal):Promise<ProjectMap>{
     const data=object(await this.request(projectPath(scope)+'/map',signal));

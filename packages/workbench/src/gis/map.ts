@@ -7,3 +7,4 @@ export { readShape, type XY } from './mapGeometry';
 export {transferParts, clearResume, DriveError, sizeLabel, type PendingFile, type Progress} from '../components/driveTransfer';
 export {loadPersistedLayout, savePersistedLayout, clearPersistedLayout} from '../layout';
 export {combineSelection,targetKey,type Change as SelectionChange} from './mapSelection';
+export {MapControls, MapAction, MapShape} from './MapControls';

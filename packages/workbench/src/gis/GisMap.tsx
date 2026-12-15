@@ -9,6 +9,7 @@ import {
 import { areaText, distanceText, measurePath } from './mapMeasure';
 import {buildSnapIndex} from './mapSnap';
 import {identify,overlaps,rectangle,simpleRegion,targetKey,type Change} from './mapSelection';
+import {useMapSurface} from './useMapSurface';
 import {MapReadout} from './MapReadout';
 import './gisMap.css';
 
@@ -225,6 +226,8 @@ export function GisMap({
   const area = scaleBar(view);
   const rawPosition = cursor ? fromScreen(turn(cursor,bearing,center), view, size) : unproject(view.center);
   const editing = editMode === 'edit';
+  const normal=useMemo(()=>editing?features.filter(f=>!equal(f.ref,selected)):features,[features,editing,selected?.layerId,selected?.featureId]);
+  const surface=useMapSurface(normal,view,size,bearing);
   const source = useMemo(() => editing && chosen ? editableDraft(chosen.geometry) : null,
     [editing, chosen]);
   const picking=!editMode&&!!onPick&&(tool==='rect'||tool==='poly'||tool==='identify');
@@ -448,7 +451,16 @@ export function GisMap({
         else if(isPosition(p)){draw([...sketch,p]);report('')}
         else report('Ngoài phạm vi bản đồ');
       }else if(picking)pick([current.start],event);
-      else if (!panOnly) onSelect(current.target);
+      else if (!panOnly) {
+        let target=current.target;
+        if(surface.hit){
+          try{target=surface.hit(current.start)}catch{target=null}
+          // The worker can still be tiling a just-edited layer.
+          if(!target||!features.some(f=>equal(f.ref,target)&&identify(f.shape,current.start,screen,f.style?.radius,f.style?.width)))target=features.slice().reverse()
+            .find(f=>identify(f.shape,current.start,screen,f.style?.radius,f.style?.width))?.ref??null;
+        }
+        onSelect(target);
+      }
     }
   }
   function onKey(event: KeyboardEvent<SVGSVGElement>) {
@@ -502,12 +514,12 @@ export function GisMap({
     const overlay:React.ReactNode[]=[];
     const shapes=features.map(f => {
       const active = equal(selected, f.ref)||!!marked?.has(targetKey(f.ref));
-      if(active&&marked?.size&&!editing){
+      if(active&&(surface.active||marked?.size)&&!editing){
         overlay.push(<g pointerEvents="none" aria-hidden key={targetKey(f.ref)}>
           <FeatureShape style={f.style} shape={f.shape} project={project} active color={f.color}/>
         </g>);
       }
-      if (editing && equal(selected,f.ref) && kind) return null;
+      if (surface.active || (editing && equal(selected,f.ref) && kind)) return null;
       return <g key={JSON.stringify(f.ref)} data-feature-id={f.ref.featureId} data-layer-id={f.ref.layerId}
         data-marked={active||undefined} className="ovg-map-feature" opacity={active?1:f.style?.opacity}>
         <title>{f.label} · {f.ref.featureId}</title>
@@ -515,7 +527,7 @@ export function GisMap({
       </g>;
     });
     return <>{shapes}<g className="ovg-selection" pointerEvents="none">{overlay}</g></>;
-  }, [view, size, features, selected, marked, editing, kind]);
+  }, [view, size, features, selected, marked, editing, kind, surface.active]);
   // Keep labels upright in screen space and suppress overlaps, with the top layer first.
   const labels=useMemo(()=>{
     const occupied=new Set<string>();
@@ -538,15 +550,18 @@ export function GisMap({
   },[features,view,size,bearing]);
   const draftPath = useMemo(() => pathData(vertices, p => toScreen(p, view, size)), [vertices, view, size]);
   return <div className="ovg-map" data-tool={tool} data-drawing={drawing} data-moving={moving}>
+    <svg className="ovg-backdrop" aria-hidden="true">
+      <g transform={`rotate(${-bearing} ${center[0]} ${center[1]}) translate(${(size.width-cover.width)/2} ${(size.height-cover.height)/2})`}>
+        {backdrop}
+        {showGrid && <MapGrid view={view} size={cover} />}
+      </g>
+    </svg>
+    <div className="ovg-surface" ref={surface.host} data-engine={surface.status} aria-hidden="true"/>
     <svg data-bearing={bearing} onContextMenu={e=>e.preventDefault()} className="ovg-map-canvas" ref={canvas} data-testid="gis-map-canvas" tabIndex={0}
       aria-label="Bản đồ. Mũi tên để di chuyển, cộng trừ để thu phóng, Page Up và Page Down chọn đối tượng hoặc đỉnh. Enter thêm hoặc dời đỉnh đến tâm."
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onEnd}
       onPointerCancel={onEnd} onLostPointerCapture={onEnd} onPointerLeave={() => setCursor(null)} onKeyDown={onKey}>
       <g transform={`rotate(${-bearing} ${center[0]} ${center[1]})`}>
-      <g transform={`translate(${(size.width-cover.width)/2} ${(size.height-cover.height)/2})`}>
-        {backdrop}
-        {showGrid && <MapGrid view={view} size={cover} />}
-      </g>
       {base}
       {measurement && vertices.length > 0 && cursor && isPosition(pointer) && !moving && focusIndex < 0 &&
         <path className="ovg-map-guide" d={pathData([vertices[vertices.length - 1], pointer,
@@ -636,6 +651,7 @@ export function GisMap({
         onClick={() => complete && onApply?.(complete)}>Áp dụng</button>}
     </div>}
     <div className="ovg-map-status">
+      <span className="ovg-engine" title={surface.active?'MapLibre GL JS · WebGL':surface.status==='svg'?'Đang vẽ dự phòng bằng SVG':'Đang chuẩn bị MapLibre'}>{surface.active?'MapLibre':surface.status==='svg'?'SVG':'…'}</span>
       <span className="ovg-map-scale" style={{ width: area.pixels }}>{area.text}</span>
       {!imagery && backdrop && <span className="ovg-attrib">Nền tổng quan · Natural Earth</span>}
       {skipped > 0 && <span role="status">{skipped} không hiển thị</span>}

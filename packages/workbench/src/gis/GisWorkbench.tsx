@@ -16,6 +16,7 @@ import { describe, gis } from './useProject';
 import { useProjectModel, ProjectContext, type Panel } from './projectModel';
 import { MapPanel, LayersPanel, DetailsPanel, TablePanel } from './Panels';
 import { ProjectTools } from './ProjectTools';
+import { ProjectProcessing } from './ProjectProcessing';
 import './gis.css';
 
 const tabs = [
@@ -171,6 +172,7 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
     </div>
     {org && <ProjectTools key={org+project} organizationId={org} projectId={project||undefined} disabled={dirty}
       onExpired={expire} onCreated={id=>id===project ? m.refresh():navigate(org,id)}/>}
+    {project && !m.failure && <ProjectProcessing key={org+project} scope={scope} expire={expire}/>}
     {project && <button className="gis-reload" type="button" disabled={m.saving || m.loading || m.doc.working || !!m.doc.pending}
       aria-label="Tải lại" title="Tải lại" onClick={m.refresh}><IconRefresh /></button>}
     {m.busy && <button className="gis-cancel" type="button" disabled={m.saving} onClick={m.cancel}>Hủy thao tác</button>}

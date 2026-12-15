@@ -57,3 +57,11 @@ docker build -f deploy/service-apps/Dockerfile.gis --build-arg GIS_PROXY_IMAGE="
 ```
 
 Trình dựng giữ nguyên các tuyến API, WebSocket, quy tắc che log và giới hạn truy cập metrics. Nó dừng nếu không nhận diện được cấu hình dự kiến. Dùng digest ảnh kết quả cho web của `openviet_gis` với `webRole=workbench`. Giữ nguyên ảnh proxy và `webRole=api-proxy` của `openviet_gis_server`. Trước khi phát hành, thử tải lại liên kết sâu, đăng nhập và đăng xuất qua OpenViet ID, kiểm tra quyền đọc và ghi bằng hai tài khoản QA, kiểm tra health của web và API.
+
+## Bản đồ và phân tích không gian
+
+Bản đồ 2D ưu tiên MapLibre GL JS 6.18.0. Gói dựng chứa worker cùng origin và giấy phép trong `licenses/maplibre-gl.txt`. Worker chỉ nhận hình học và chỉ số cục bộ. Lớp nền, lưới, nhãn, công cụ chỉnh đỉnh và vùng chọn dùng chung góc nhìn với MapLibre. Khi mất WebGL, máy khách chuyển sang SVG và giữ dữ liệu trong phiên.
+
+Trong **Dự án**, chọn **Công cụ PostGIS**. Gõ tên thuật toán bằng tiếng Việt hoặc tiếng Anh, chọn lớp nguồn, nhập tham số và tên lớp kết quả. Lớp thứ hai cần cùng hệ tọa độ và loại hình học phù hợp. Chọn **Chạy và tạo lớp**, rồi **Xem lớp**. Máy chủ xử lý toàn lớp đã lưu, kể cả dữ liệu chưa tải xuống. Bộ lọc và vùng chọn trên màn hình chỉ áp dụng cho phần đã tải. Vùng đệm dùng mét. Với tham số theo đơn vị lớp, kiểm tra EPSG trước khi chạy.
+
+**Lịch sử** hiển thị tối đa 50 tác vụ gần nhất. Nếu mất phản hồi, mở lịch sử rồi chọn **Làm mới** trước khi gửi lại. Đóng cửa sổ không hủy tác vụ máy chủ. Người được quyền chỉnh sửa có thể yêu cầu hủy tác vụ đang chạy hoặc chạy lại tác vụ lỗi. Nếu dữ liệu nguồn đã đổi, tải lại lớp và tạo yêu cầu mới. Trong **Tệp**, các công cụ cục bộ không tự gửi dữ liệu cho dịch vụ dự án.

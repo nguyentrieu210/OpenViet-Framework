@@ -51,6 +51,28 @@ try {
   }
   await expect(shell.locator('#workbench-main [role="toolbar"]').getByLabel('Dự án', {exact:true})).toBeVisible();
   await expect(page.locator('.gis-top, .gis-rail, .gis-bottom')).toHaveCount(0);
+  const mapTool=page.getByRole('toolbar',{name:'Công cụ bản đồ'});
+  const canvas=page.getByTestId('gis-map-canvas');
+  await expect(button('Mốc A')).toBeVisible();
+  await expect(mapTool).toBeVisible();
+  await click('Vừa lớp hiện tại');
+  await click('Chọn hình chữ nhật');
+  const rect=await canvas.boundingBox();
+  await page.mouse.move(rect.x+5,rect.y+5);
+  await page.mouse.down();
+  await page.mouse.move(rect.x+rect.width-5,rect.y+rect.height-5,{steps:6});
+  await page.mouse.up();
+  await expect(page.locator('.ovg-picked option:not(:disabled)')).toHaveCount(2);
+  await click('Vừa vùng chọn');
+  await click('Bỏ chọn');
+  await click('Đo khoảng cách');
+  await canvas.click({position:{x:101,y:102}});
+  await canvas.click({position:{x:203,y:204}});
+  await expect(page.getByTestId('gis-measurement')).toContainText('≈');
+  await click('Chọn đối tượng');
+  await page.reload();
+  await expect(button('Mốc A')).toBeVisible();
+  console.log('PASS shared project toolbar, rectangle, zoom to selection, measure');
   // Saved map and immutable history are distinct from edits to a feature.
   const doc=page.getByRole('region',{name:'Cấu hình bản đồ dự án'});
   const angle=page.getByLabel('Góc xoay bản đồ');

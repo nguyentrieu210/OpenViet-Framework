@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react';
 import {
-  IconDownload, IconDragArrow, IconEdit, IconFolder, IconFullscreen, IconLocation, IconMenuUnfold,
-  IconPlus, IconRedo, IconScan, IconStorage, IconUndo,
+  IconDownload, IconEdit, IconFolder, IconLocation, IconMenuUnfold,
+  IconPlus, IconRedo, IconUndo,
 } from '@arco-design/web-react/icon';
 import type {DrawMode, MapTool} from './localEdits';
+
+import {MapControls,MapAction as Action,MapShape as Shape} from '@openviet-framework/workbench/gis/map';
 
 type Props = {
   status:string; menu:ReactNode; exportProject:()=>void; tools:()=>void; cloud:()=>void;
@@ -14,20 +16,6 @@ type Props = {
   table: boolean; toggleTable: () => void; mode: DrawMode | null; start: (mode: DrawMode) => void;
   editable: boolean; undo: boolean; redo: boolean; restore: (change: 'undo' | 'redo') => void;
 };
-
-function Action({name, hint, pressed, disabled, run, children}: {
-  name: string; hint?: string; pressed?: boolean; disabled?: boolean; run: () => void; children: ReactNode;
-}) {
-  return <button type="button" aria-label={name} title={hint ?? name} aria-pressed={pressed}
-    disabled={disabled} onClick={run}>{children}</button>;
-}
-
-function Shape({path, filled = false}: {path: string; filled?: boolean}) {
-  return <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden>
-    <path d={path} stroke="currentColor" strokeWidth="1.65" strokeLinejoin="round" strokeLinecap="round"
-      fill={filled ? 'currentColor' : 'none'} fillOpacity=".2" />
-  </svg>;
-}
 
 export function GisToolbar(p: Props) {
   const busy = !!p.mode || p.pending;
@@ -45,37 +33,7 @@ export function GisToolbar(p: Props) {
         <Shape path="M10 2a8 8 0 1 1 0 16a8 8 0 1 1 0-16M2 10h16M10 2Q2 10 10 18Q18 10 10 2Z"/>Địa cầu
       </Action>
     </div>
-    {!p.globe && <div role="group" aria-label="Điều hướng">
-      <Action name="Di chuyển bản đồ" disabled={busy} pressed={!p.mode && p.tool==='pan'} run={()=>p.setTool('pan')}><IconDragArrow /></Action>
-      <Action name="Chọn đối tượng" disabled={busy} pressed={!p.mode && p.tool==='select'} run={()=>p.setTool('select')}>
-        <Shape path="M4 2L16 11H10L14 17L11 18L8 12L4 16Z" filled />
-      </Action>
-      <Action name="Chọn hình chữ nhật" hint="Quét trên lớp hiện tại · Shift để thêm, Alt để loại" disabled={busy||!p.visible}
-        pressed={p.tool==='rect'} run={()=>p.setTool(p.tool==='rect'?'select':'rect')}>
-        <Shape path="M3 7V4H6M9 4H11M14 4H17V7M17 10V12M17 14V16H14M11 16H9M6 16H3V14M3 12V10"/>
-      </Action>
-      <Action name="Chọn đa giác" hint="Khoanh trên lớp hiện tại · Enter để chọn" disabled={busy||!p.visible}
-        pressed={p.tool==='poly'} run={()=>p.setTool(p.tool==='poly'?'select':'poly')}>
-        <Shape path="M2 9L10 2L18 9L14 17H6ZM7 10L9 12L13 8"/>
-      </Action>
-      <Action name="Nhận diện tất cả lớp" disabled={busy||!p.hasLayer}
-        pressed={p.tool==='identify'} run={()=>p.setTool(p.tool==='identify'?'select':'identify')}>
-        <Shape path="M10 2a8 8 0 1 1 0 16a8 8 0 1 1 0-16M9 6h1M8 9h2v5M8 14h4"/>
-      </Action>
-      <Action name="Toàn bản đồ" run={p.fit} disabled={busy}><IconFullscreen /></Action>
-      <Action name="Vừa lớp hiện tại" run={p.fitLayer} disabled={busy || !p.visible}><IconScan /></Action>
-    </div>}
-    <div role="group" aria-label="Tra cứu và đo">
-      <Action name="Bảng thuộc tính" hint="Bảng thuộc tính (F6)" pressed={p.table} run={p.toggleTable}><IconStorage /></Action>
-      {!p.globe && <><Action name="Đo khoảng cách" pressed={p.tool==='distance'} disabled={busy}
-        run={()=>p.setTool(p.tool==='distance'?'select':'distance')}>
-        <Shape path="M2 14L14 2L18 6L6 18ZM5 11L7 13M8 8L9 9M11 5L13 7" filled />
-      </Action>
-      <Action name="Đo diện tích" pressed={p.tool==='area'} disabled={busy} run={()=>p.setTool(p.tool==='area'?'select':'area')}>
-        <Shape path="M2 8L12 2L18 8L15 17H4ZM4 13L13 4M7 16L16 7M12 16L16 12" filled />
-      </Action>
-      </>}
-    </div>
+    <MapControls {...p} busy={busy} tableHint="Bảng thuộc tính (F6)"/>
     <div role="group" aria-label="Số hóa">
       {!p.globe && <Action name="Sửa đỉnh" hint={p.editable?'Sửa đỉnh':'Chọn một điểm, đường hoặc vùng đơn 2D không có lỗ để sửa'}
         pressed={p.mode==='edit'} disabled={busy || !p.editable} run={()=>p.start('edit')}><IconEdit /></Action>}

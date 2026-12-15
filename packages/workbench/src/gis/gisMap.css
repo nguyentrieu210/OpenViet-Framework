@@ -215,3 +215,9 @@
 
 .ovg-map:is([data-tool=rect],[data-tool=poly],[data-tool=identify]) :is(.ovg-map-canvas,.ovg-map-feature) {cursor:crosshair}
 .ovg-map .ovg-pick select {width:auto;font:inherit;border:1px solid var(--border-subtle);border-radius:5px;background:var(--surface-card);color:var(--text-primary);padding:4px}
+
+.ovg-map .ovg-map-canvas {position:relative}
+.ovg-map .ovg-backdrop,.ovg-map .ovg-surface {position:absolute;inset:0 0 27px;width:100%;height:calc(100% - 27px);pointer-events:none}
+.ovg-map .ovg-surface:not([data-engine=maplibre]) {visibility:hidden}
+.ovg-map .ovg-surface .maplibregl-canvas {background:transparent}
+.ovg-map .ovg-engine {color:var(--text-muted);font-size:10px}

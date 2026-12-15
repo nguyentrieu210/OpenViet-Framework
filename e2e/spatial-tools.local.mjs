@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
 import assert from 'node:assert/strict';
+import {checkMapLibre} from './maplibre.local.mjs';
 import {checkRenewal} from './renew.local.mjs';
 import {fixture} from './spatial-jpeg.mjs';
 const dist=resolve(process.argv[2]), spatial=resolve(process.argv[3]);
@@ -45,6 +46,15 @@ page.setDefaultTimeout(9500);
 const rail=id=>page.locator('.ovf-installed [data-application=openviet_'+id+']');
 const view=id=>page.locator('[data-tool="openviet_'+id+'"]');
 try{
+  await checkMapLibre(browser,origin,expect);
+  // Exercise the complete SVG fallback path on desktops without WebGL.
+  await page.addInitScript(()=>{
+    const get=HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext=function(kind,...args){
+      if(kind==='webgl2'&&this.closest('.ovg-surface'))return null;
+      return get.call(this,kind,...args);
+    };
+  });
   await page.addInitScript(()=>{if(self===top){localStorage.setItem('ovf:appearance:v1','dark');sessionStorage.setItem('ovf:session:token','framework-only');}});
   await page.goto(origin);
   const shell=await page.locator('.ovf-workbench').elementHandle();
