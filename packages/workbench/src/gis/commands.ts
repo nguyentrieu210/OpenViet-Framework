@@ -36,11 +36,14 @@ export function matchingActions(actions:GisAction[],query:string):WorkbenchComma
 // The camera changes every frame. Only availability, not motion, invalidates
 // the palette. Resolve the current handler when a command actually runs.
 export function useMapCommands(group:string,actions:GisAction[]){
-  const registry=useContext(DesktopContext)?.commands;
+  const desktop=useContext(DesktopContext);
+  const registry=desktop?.commands;
+  const keys=desktop?.keys;
   const current=useRef(actions);
   useLayoutEffect(()=>{current.current=actions});
   const signature=actions.map(a=>a.id+':'+!!a.off).join('|');
-  useLayoutEffect(()=>registry?.mount(group,q=>matchingActions(current.current,q).map(cmd=>({
+  useLayoutEffect(()=>registry?.mount(group,q=>matchingActions(current.current.map(a=>({...a,key:keys?.[a.id]||a.key})),q).map(cmd=>({
     ...cmd,run:()=>current.current.find(a=>'gis:'+a.id===cmd.id&&!a.off)?.run(),
-  }))),[registry,group,signature]);
+  }))),[registry,group,signature,keys]);
+  return keys;
 }

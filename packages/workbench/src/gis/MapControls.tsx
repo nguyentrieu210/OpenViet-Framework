@@ -50,11 +50,11 @@ function DesktopMapTools(p:Props){
       tool('Đo diện tích','area','area','measure_area'),
     ],
   };
-  useMapCommands('gis.tools',Object.values(groups).flat());
+  const keys=useMapCommands('gis.tools',Object.values(groups).flat());
   return <>{Object.entries(groups).map(([label,actions])=>
     <div key={label} role="group" aria-label={label}>
       {actions.map(({id,title,hint,pressed,off,run,glyph})=>
-        <MapAction key={id} command={'gis:'+id} name={title} hint={hint} pressed={pressed} disabled={off}
+        <MapAction key={id} command={'gis:'+id} name={title} hint={keys?.[id]?(hint??title)+' · '+keys[id]:hint} pressed={pressed} disabled={off}
           run={run}><ToolIcon name={glyph}/></MapAction>)}
     </div>)}</>;
 }

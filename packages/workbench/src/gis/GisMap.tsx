@@ -1,6 +1,7 @@
 import {displayScale,magnify} from './displayScale';
 import {readResume,type Resume} from './cameraResume';
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {DesktopContext} from './desktopContext';
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {createPortal} from 'react-dom';
 import {anchorFor,placeLabel,labelStyle,type LabelStyle} from './mapLabels';
 import {Navigation} from './Navigation';
@@ -119,13 +120,14 @@ function MapGrid({ view, size }: { view: MapView; size: MapSize }) {
   return <g className="ovg-map-grid" aria-hidden>{grid}</g>;
 }
 
-function FeatureShape({ shape, color, active, project, style }: {
+function FeatureShape({ shape, color, active, project, style, selectionColor }: {
+  selectionColor?:string;
   style?: GisMapLayer['style'];
   shape: Shape; color: string; active: boolean; project: (xy: XY) => XY;
 }) {
   const width = (style?.width ?? 2) + (active ? 2 : 0);
   const radius = (style?.radius ?? 5) + (active ? 2 : 0);
-  const stroke = active ? '#e6670a' : color;
+  const stroke = active ? selectionColor??'#e6670a' : color;
   return <>
     {shape.polygons.map((rings, i) => {
       const d = rings.map(ring => pathData(ring, project) + 'Z').join('');
@@ -674,6 +676,7 @@ export function GisMap({
     }
   }
   function onKey(event: KeyboardEvent<SVGSVGElement>) {
+    if(event.nativeEvent.isComposing)return;
     const step = event.shiftKey ? 128 : 32;
     const arrows: Record<string, XY> = { ArrowUp: [0, step], ArrowDown: [0, -step], ArrowLeft: [step, 0], ArrowRight: [-step, 0] };
     if(picking&&event.key==='Escape'&&drag.current){
@@ -736,6 +739,7 @@ export function GisMap({
     event.stopPropagation();
   }
 
+  const selectionColor=useContext(DesktopContext)?.selectionColor;
   const base = useMemo(() => {
     const project = screen;
     const overlay:React.ReactNode[]=[];
@@ -743,18 +747,18 @@ export function GisMap({
       const active = equal(selected, f.ref)||!!marked?.has(targetKey(f.ref));
       if(active&&(surface.active||marked?.size)&&!editing){
         overlay.push(<g pointerEvents="none" aria-hidden key={targetKey(f.ref)}>
-          <FeatureShape style={f.style} shape={f.shape} project={project} active color={f.color}/>
+          <FeatureShape selectionColor={selectionColor} style={f.style} shape={f.shape} project={project} active color={f.color}/>
         </g>);
       }
       if (surface.active || (editing && equal(selected,f.ref) && kind)) return null;
       return <g key={JSON.stringify(f.ref)} data-feature-id={f.ref.featureId} data-layer-id={f.ref.layerId}
         data-marked={active||undefined} className="ovg-map-feature" opacity={active?1:f.style?.opacity}>
         <title>{f.label} · {f.ref.featureId}</title>
-        <FeatureShape style={f.style} shape={f.shape} project={project} active={active&&!marked?.size} color={f.color} />
+        <FeatureShape selectionColor={selectionColor} style={f.style} shape={f.shape} project={project} active={active&&!marked?.size} color={f.color} />
       </g>;
     });
     return <>{shapes}<g className="ovg-selection" pointerEvents="none">{overlay}</g></>;
-  }, [view, size, plane, features, selected, marked, editing, kind, surface.active]);
+  }, [view, size, plane, features, selected, marked, editing, kind, surface.active,selectionColor]);
   // Keep labels upright in screen space and suppress overlaps, with the top layer first.
   const labels=useMemo(()=>{
     const result:React.ReactNode[]=[];

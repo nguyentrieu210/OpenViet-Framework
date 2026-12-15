@@ -173,6 +173,8 @@ Tệp, HTTP, hộp thư và thiết bị giả trong dev. Khóa duy nhất theo 
 
 - [ ] T113 [US2] FR-018 Trên df4b04f menu lớp thiếu gỡ tham chiếu khỏi bản đồ. Tách cây khỏi danh mục, xác nhận trước khi sửa bản nháp, lưu phiên bản và mở lại qua PostGIS trong `packages/workbench/src/gis/useProject.ts`, `packages/workbench/src/gis/useMapDocument.ts`, `packages/workbench/src/gis/projectModel.ts`, `packages/workbench/src/gis/LayerActions.tsx`, `packages/workbench/src/gis/ProjectLayers.tsx`, `packages/workbench/src/gis/LayerDock.tsx`, `packages/workbench/src/gis/SourceManager.tsx`. | check: DOCK-10
 
+- [ ] T114 [US1] FR-005 Trên 526f07e chỉ có bốn lệnh Thiết lập, chưa đổi phím, F7 trùng ở cây và khung, màu chọn cố định. Cho từng tài khoản đặt lại phím và màu chọn, giữ ưu tiên phím theo ngữ cảnh, dùng lại màu Framework và tùy chọn thanh công cụ tại `packages/workbench/src/gis/Desktop.tsx`, `packages/workbench/src/gis/desktopContext.ts`, `packages/workbench/src/gis/commands.ts`, `packages/workbench/src/gis/MapControls.tsx`, `packages/workbench/src/gis/Navigation.tsx`, `packages/workbench/src/gis/EditHistory.tsx`, `packages/workbench/src/gis/ProjectLayers.tsx`, `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/src/gis/OnlineGis.tsx`, `packages/workbench/src/gis/shortcuts.ts`, `packages/workbench/src/gis/GisPreferences.tsx`, `packages/workbench/src/gis/gisPreferences.css`, `packages/workbench/tests/gis-shortcuts.test.mjs`. | check: SHELL-05
+
 ## Nghiệm thu
 - [ ] T086 FR-001 Tổng hợp `docs/qa/gis/acceptance.md`, chặn công bố tương đương khi thiếu ca, có kết quả chặn hoặc chưa so dữ liệu. | check: all cases
 

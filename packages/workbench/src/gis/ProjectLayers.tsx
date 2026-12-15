@@ -106,7 +106,7 @@ export function LayerTree(){
     if(other)m.orderLayers(set,other.meta.id,dir>0);
   }
   function key(e:React.KeyboardEvent<HTMLButtonElement>,row?:string,path?:string){
-    if(row&&m.desktop&&['F2','F7'].includes(e.key)){
+    if(row&&m.desktop&&!e.nativeEvent.isComposing&&!e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&['F2','F7'].includes(e.key)){
       e.preventDefault();e.stopPropagation();
       if(e.key==='F2')rename(row);
       else {clear();m.activate(row,false);m.open('style')}

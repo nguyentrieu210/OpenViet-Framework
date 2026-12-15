@@ -42,11 +42,11 @@ export function EditHistory(){
   const layer=m.layer;
   const action={id:'edit.history',title:'Lịch sử chỉnh sửa lớp',run:()=>toggle(true),
     off:!layer?.meta.readable||m.busy||m.loading||m.doc.working||!!m.doc.pending};
-  useMapCommands('gis.history',[action]);
+  const hotkey=useMapCommands('gis.history',[action])?.[action.id];
   if(!layer?.meta.readable)return null;
   return <>
     <button type="button" className="ovg-log-trigger" aria-label={action.title} data-command={'gis:'+action.id}
-      title={'Lịch sử chỉnh sửa · '+layer.meta.name} disabled={action.off}
+      title={'Lịch sử chỉnh sửa · '+layer.meta.name+(hotkey?' · '+hotkey:'')} disabled={action.off}
       onClick={action.run}><IconHistory/>Lịch sử</button>
     {open&&createPortal(<Journal key={layer.meta.id} layer={layer.meta} close={()=>toggle(false)}/>,document.body)}
   </>;

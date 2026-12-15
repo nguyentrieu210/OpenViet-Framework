@@ -46,10 +46,10 @@ export function Navigation({current,restore,stable,zoom,locating,locate,grid,tog
     {id:'map.grid',title:'Lưới tọa độ',glyph:'grid',run:toggle,pressed:grid},
     {id:'map.locate',title:'Nhập tọa độ',glyph:'locate',run:locate,pressed:locating},
   ];
-  useMapCommands('gis.navigation',actions);
+  const keys=useMapCommands('gis.navigation',actions);
   return <div className="ovg-strip" role="group" aria-label="Góc nhìn bản đồ">
     {actions.map(({id,title,glyph,run,off,pressed})=>
-      <button key={id} data-command={'gis:'+id} type="button" title={title} aria-label={title}
+      <button key={id} data-command={'gis:'+id} type="button" title={keys?.[id]?title+' · '+keys[id]:title} aria-label={title}
         onClick={run} disabled={off} aria-pressed={pressed}><ToolIcon name={glyph}/></button>)}
   </div>;
 }
