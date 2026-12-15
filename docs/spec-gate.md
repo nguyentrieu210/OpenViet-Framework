@@ -54,3 +54,9 @@ Sau khi verify thành công và khi ghi review next, gate tự in hướng dẫn
 Sau khi ghi đúng commit, start mang theo một ghi chú của đợt trước nếu cùng spec và khớp mã nhiệm vụ cụ thể đã nêu. Các mã tổng hợp T001, T002 và T086 của GIS không đủ để nhận ghi chú của một cụm khác. Khi mở rộng spec và chọn lại đúng nhiệm vụ, agent vẫn thấy ghi chú qua brief, UserPromptSubmit, Stop và hook cho phiên con. Chỉ giữ trong cùng checkout ở commit đó. Mọi quyền và kết quả kiểm đều phải được xác lập lại.
 
 Với SPEC 029, đọc thêm đường dẫn mã cũ, tệp hiện tại, mã lệnh và bí danh trong brief. Hook chỉ trích các định danh theo mẫu từ docs/gis-command-audit.md. Nếu danh sách dài hơn 12 mục, xem tiếp dòng tương ứng trong ma trận. Khi thiếu đường dẫn hợp lệ cần tìm và đối chiếu nguồn, không tự coi là đã kiểm tra.
+
+### Bằng chứng của đúng bản đã kiểm
+
+Hook và brief chỉ đến dòng yêu cầu, task, tối đa bốn vị trí khai báo test và bốn dòng có nhắc khoảng thiếu trong từng hồ sơ. Đây là gợi ý đọc lại. Câu có từ “chưa” có thể đang nói về phiên bản cũ. Phải đối chiếu lại mã và hành vi trước khi bổ sung nhiệm vụ. Hook không trích nội dung tự do từ các dòng này.
+
+Khi duyệt toàn bộ GIS bằng T086, từng hồ sơ và từng ca thử phải có cùng nội dung với cây Git của bước verify. Hook kiểm tra cả tệp chưa theo dõi và thay đổi sau khi đã ghi review done. Nếu lệch, rà bản đã kiểm, đưa đúng tệp vào nhiệm vụ được giao rồi kiểm chung. Tệp đầy đủ về cấu trúc vẫn cần người duyệt xác nhận bằng chứng thực tế.

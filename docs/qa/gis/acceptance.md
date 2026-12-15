@@ -117,3 +117,5 @@ Mốc 2a863fe đã qua 99 ca đơn vị, 148 ca chức năng, một ca hiệu n�
 Mốc 9b9297b qua 102 ca đơn vị, 150 ca chức năng, một ca hiệu năng và 13 ca Rust của gateway. Đối chiếu luồng nhập ba định dạng trên PostGIS dev tại OUTPUT-07. QGIS 3.44.16 kiểm tra 72 điểm chuyển hệ và 42 tệp kiểu. Chưa có bằng chứng đồng bộ hai chiều với QGIS Desktop.
 
 Mốc f016a03 qua 104 ca đơn vị, 155 ca chức năng, một ca hiệu năng và PostGIS dev riêng. Đã thử cửa sổ nổi, hai màn hình ảo Chromium, kiểm đích và đóng cửa sổ khi mất quyền. Còn thiếu màn hình vật lý và PWA cài độc lập. T158 thêm đối chiếu chọn theo lớp và camera Địa cầu tại DOCK-06, DOCK-09.
+
+Mốc f1c276b qua 104 ca đơn vị, 159 ca chức năng, một ca hiệu năng, luồng tích hợp và PostGIS dev. Bốn ca mới dùng Chromium với dữ liệu giả lập, đối chiếu thứ tự màu và chọn trên Địa cầu tại DOCK-06 và DOCK-09. T159 bổ sung đối chiếu thanh điều hướng và camera trong QGIS Desktop. Bước duyệt tổng hợp yêu cầu tệp hồ sơ và ca thử khớp đúng cây Git đã kiểm.

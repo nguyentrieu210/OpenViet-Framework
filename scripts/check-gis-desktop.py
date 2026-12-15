@@ -5,6 +5,7 @@ Xvfb at 1600x1000x24. The test terminates the disposable process, without saving
 import json
 import os
 import traceback
+from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform
 from qgis.core import Qgis, QgsProject, QgsVectorLayer, QgsFeature, QgsGeometry
 from qgis.PyQt.QtCore import Qt, QTimer
 from qgis.PyQt.QtTest import QTest
@@ -26,6 +27,70 @@ def drive():
         traceback.print_exc()
         finish(1)
     finish(0)
+
+
+def reference_controls(window, tree, nodes, layers):
+    # QTest drives the tree. Use the native toolbar and canvas API for deterministic controls.
+    indices = [tree.node2index(node) for node in nodes]
+    for index, modifier in zip(indices, [Qt.NoModifier, Qt.ControlModifier]):
+        tree.scrollTo(index)
+        QTest.mouseClick(tree.viewport(), Qt.LeftButton, modifier, tree.visualRect(index).center())
+        QTest.qWait(100)
+    assert {layer.id() for layer in tree.selectedLayers()} == {layer.id() for layer in layers}
+    print('DOCK-06 Ctrl distinct layers', len(tree.selectedLayers()), flush=True)
+
+    toolbar = iface.mapNavToolToolBar()
+    original = window.saveState()
+    before = (window.toolBarArea(toolbar), toolbar.isVisible())
+    assert toolbar.isMovable() and before[1]
+    window.addToolBarBreak(Qt.TopToolBarArea)
+    window.addToolBar(Qt.TopToolBarArea, toolbar)
+    QTest.qWait(200)
+    assert window.toolBarBreak(toolbar)
+    moved = window.saveState()
+    toolbar.toggleViewAction().trigger()
+    assert not toolbar.isVisible()
+    assert window.restoreState(moved)
+    QTest.qWait(200)
+    assert toolbar.isVisible() and window.toolBarBreak(toolbar)
+    assert window.restoreState(original)
+    QTest.qWait(200)
+    assert (window.toolBarArea(toolbar), toolbar.isVisible()) == before
+    print('SHELL-02 toolbar row restore', toolbar.objectName(), int(before[0]), flush=True)
+
+    canvas = iface.mapCanvas()
+    layer = layers[0]
+    canvas.setDestinationCrs(QgsCoordinateReferenceSystem('EPSG:3857'))
+    feature = next(layer.getFeatures())
+    layer.selectByIds([feature.id()])
+    point = QgsCoordinateTransform(layer.crs(), canvas.mapSettings().destinationCrs(),
+                                   QgsProject.instance()).transform(feature.geometry().asPoint())
+    canvas.setCenter(point)
+    canvas.setScaleLocked(False)
+    canvas.zoomScale(5000)
+    canvas.setMagnificationFactor(2)
+    QTest.qWait(150)
+    scale = canvas.scale()
+    print('SHELL-04 initial', scale, canvas.magnificationFactor(), flush=True)
+    assert abs(scale-5000) < 1 and abs(canvas.magnificationFactor()-2) < 1e-6
+    canvas.setScaleLocked(True)
+    canvas.zoomByFactor(0.5)
+    QTest.qWait(150)
+    locked = (canvas.scale(), canvas.magnificationFactor())
+    print('SHELL-04 locked', locked, flush=True)
+    assert abs(locked[0]-scale) < 1 and abs(locked[1]-4) < 1e-6
+    canvas.setScaleLocked(False)
+    canvas.setMagnificationFactor(1)
+    canvas.setRenderFlag(False)
+    assert not canvas.renderFlag()
+    canvas.setRotation(33)
+    canvas.setRenderFlag(True)
+    QTest.qWait(250)
+    delta = canvas.center().distance(point)
+    print('SHELL-04 Render', canvas.renderFlag(), 'rotation', canvas.rotation(),
+          'center delta (m)', delta, 'selected', layer.selectedFeatureCount(), flush=True)
+    assert canvas.renderFlag() and abs(canvas.rotation()-33) < 1e-6
+    assert delta < 0.01 and layer.selectedFeatureIds() == [feature.id()]
 
 
 def run_desktop():
@@ -126,6 +191,7 @@ def run_desktop():
     assert result['double'][0] == 'QgsVectorLayerProperties'
     assert {'apply', 'cancel', 'ok'} <= set(result['double'][2])
     assert len(left) == 21 and max(abs(x-left[0]) for x in left) <= 1
+    reference_controls(window, tree, nodes, layers)
     print('Desktop reference complete', flush=True)
 
 

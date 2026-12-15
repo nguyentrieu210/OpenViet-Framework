@@ -124,9 +124,29 @@ function gaps(scope){
   const next=pending(scope)?scope.followup.note.match(/\bT\d{3,}\b/g)??[]:[];
   return ' '+summary(scope.ids.includes('T086')||!related.length?rows:related)+research(root,rows,scope.ids,next);
 }
+// A complete-looking report on disk may be untracked, ignored, or newer than the tested tree.
+// Compare the same UTF-8 bytes that inspect() evaluates, not just the index or working-tree timestamps.
+function checkedEvidence(scope,rows){
+  const names=rows.flatMap(r=>['docs/qa/gis/'+r.id+'.md','e2e/parity/'+r.id+'.mjs']);
+  const tree=scope.proof.tree;
+  const blobs=new Map();
+  for(const line of git('ls-tree','-r','-z',tree,'--',...names).split('\0')){
+    const m=/^100(?:644|755) blob ([a-f0-9]+)\t(.+)$/.exec(line);
+    if(m)blobs.set(m[2],m[1]);
+  }
+  for(const name of names){
+    const data=readFileSync(pathInRepo(root,name));
+    const oid=createHash(tree.length===64?'sha256':'sha1').update('blob '+data.length+'\0').update(data).digest('hex');
+    if(blobs.get(name)!==oid)deny('Hồ sơ hoặc ca thử khác cây đã kiểm. Rà lại '+name+' rồi kiểm chung cả đợt.');
+  }
+}
 function checkFollowup(scope,status,note){
   if(!gis(scope))return;
-  if(status==='done'&&scope.ids.includes('T086'))requireEvidence(inspect(root));
+  if(status==='done'&&scope.ids.includes('T086')){
+    const rows=inspect(root);
+    requireEvidence(rows);
+    checkedEvidence(scope,rows);
+  }
   if(status==='next'){
     const ids=[...new Set(note.match(/\bT\d{3,}\b/g)||[])];
     if(!ids.length)deny('Ghi mã nhiệm vụ tiếp theo.'+gaps(scope));

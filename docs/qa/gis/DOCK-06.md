@@ -9,3 +9,5 @@ Kiểm tra bút vẽ, bỏ nét vẽ có xác nhận, khóa sau F5, nhãn, tên 
 T158 · Chromium, dữ liệu giả lập. Ở 125%, tâm Việt Nam trùng một điểm nằm trên vùng. Đổi quyền chọn của từng lớp, bật lại khi vùng đã được chọn và kiểm tra số chọn ở cả hai lớp. Ctrl thêm vùng, Alt bỏ vùng. Tắt chọn cả hai rồi nhấp trái để bỏ lựa chọn. Ca khác bấm vào lòng rỗng của vùng với điểm ở bán cầu khuất. Chỉ chọn trên hình đã nạp, không thay đổi quyền đọc máy chủ.
 
 Còn cần đối chiếu các chỉ báo người biên tập, công việc và phân loại khi có dữ liệu thật.
+
+T159 · scripts/check-gis-desktop.py dùng QTest nhấp hai dòng cùng tên, dòng thứ hai với Ctrl. So sánh tập ID của selectedLayers với hai ID ban đầu để tránh đếm nhầm theo tên. Chỉ đo thao tác trên cây. Địa cầu dùng ca riêng trên Chromium.

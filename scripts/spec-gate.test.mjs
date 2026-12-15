@@ -95,6 +95,9 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
   assert.equal(next.stdout,brief());
   assert.match(next.stdout,/SHELL-01 MISSING/);
   assert.match(next.stdout,/T003 check shell/);
+  assert.ok(next.stdout.includes(d+'/spec.md:1'));
+  assert.ok(next.stdout.includes(d+'/tasks.md:1'));
+  assert.match(next.stdout,/Thiếu ca thử · Thiếu hồ sơ/);
   assert.match(next.stdout,/Đối chiếu cây đã kiểm/);
   assert.match(hook('SubagentStop').reason,/T003 check shell/);
   for(const event of ['UserPromptSubmit','SessionStart','SubagentStart','Stop','SubagentStop']){
@@ -124,7 +127,14 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
   assert.equal(run(['start',d,'T086']).status,0);
   assert.doesNotMatch(brief(),/T003 check shell/);
   file('source','third');git('add','source');
-  file('e2e/parity/SHELL-01.mjs','fixture');
+  const suite='e2e/parity/SHELL-01.mjs';
+  file(suite,"// fixture\ntest('do not surface sensitive text',()=>{})");
+  file(report,'Result: DEV\nChưa so $(invalid) với QGIS');
+  const refs=hook('SubagentStop').reason;
+  assert.ok(refs.includes(suite+':2'));
+  assert.ok(refs.includes(report+':2'));
+  assert.match(refs,/Cần bằng chứng cho Commit, Fixture, Role/);
+  assert.doesNotMatch(refs,/surface sensitive|invalid/);
   for(const [data,key] of [['Result: DEV','DEV'],['Result: PASS\nResult: DEV','INVALID'],['Result: PASS','INCOMPLETE']]){
     file(report,data);
     assert.match(hook('UserPromptSubmit').hookSpecificOutput.additionalContext,new RegExp(key));
@@ -134,6 +144,19 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
   assert.match(hook('Stop').reason,/Invalid evidence file/);
   rmSync(join(cwd,report));
   file(report,['Result: PASS','Commit: '+'a'.repeat(40),'Fixture: demo','Role: editor','Reference: legacy','QGIS: 3.44','Metrics: demo','Failures: none'].join('\n'));
+  // A report can look complete even when neither it nor its suite is in the tested tree.
+  setup();assert.equal(review('done'),1);
+  git('add',report,suite);
+  git('-c','user.name=Fixture','-c','user.email=test@example.invalid','commit','-qm','evidence','--',report,suite);
   setup();assert.equal(review('done'),0);
   assert.equal(hook('Stop').decision,undefined);
+  file(suite,'unstaged replacement');
+  assert.equal(commit(),1);
+  assert.match(hook('Stop').reason,/khác cây đã kiểm/);
+  git('restore','--',suite);
+  file(report,git('show', 'HEAD:'+report).toString().replace('Role: editor','Role: other'));
+  assert.equal(review('done'),1);
+  assert.equal(hook('SubagentStop').decision,'block');
+  git('restore','--',report);
+  assert.equal(commit(),0);
 });
