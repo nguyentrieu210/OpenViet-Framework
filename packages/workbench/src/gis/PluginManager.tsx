@@ -2,11 +2,13 @@ import {useEffect,useRef,useState} from 'react';
 import {useGis} from './projectModel';
 import {pluginPlan,type Registry} from './pluginPlan';
 import {describe} from './useProject';
+import {Capabilities,sections} from './Capabilities';
 import './team.css';
 type Plan=ReturnType<typeof pluginPlan>[number];
 export default function PluginManager({close}:{close:()=>void}){
   const {gis,scope}=useGis();
   const dialog=useRef<HTMLDialogElement>(null);
+  const [tab,select]=useState<typeof sections[number]>('Chính thức');
   const [data,set]=useState<Registry>(),[error,warn]=useState(''),[busy,wait]=useState(false);
   const [reload,refresh]=useState(0),[filter,search]=useState('');
   const current=useRef<AbortController|undefined>(undefined);
@@ -40,10 +42,12 @@ export default function PluginManager({close}:{close:()=>void}){
     onCancel={e=>{if(busy)e.preventDefault()}} onClose={close}>
     <header><strong>Tiện ích GIS</strong><button disabled={busy} onClick={close}>Đóng</button></header>
     <section>
-      <div><input type="search" placeholder="Tìm tiện ích chính thức" aria-label="Tìm tiện ích" value={filter} onChange={e=>search(e.target.value)}/>
+      <nav className="ovg-service-actions">{sections.map(name=><button key={name} disabled={busy} aria-pressed={tab===name} onClick={()=>select(name)}>{name}</button>)}</nav>
+      <div>{tab==='Chính thức'&&<input type="search" placeholder="Tìm tiện ích chính thức" aria-label="Tìm tiện ích" value={filter} onChange={e=>search(e.target.value)}/>}
         <button disabled={busy} onClick={()=>refresh(n=>n+1)}>Làm mới</button></div>
       {error&&<p role="alert">{error}</p>}
       {!data&&!error&&<p role="status">Đang đọc danh mục…</p>}
+      {tab!=='Chính thức'?data&&<Capabilities tab={tab} key={tab+scope.projectId} data={data}/>:<>
       {data&&!rows.length&&<p>Không có tiện ích phù hợp.</p>}
       {rows.map(plan=>{
         const {o,manifest,active,current:before}=plan;
@@ -61,6 +65,7 @@ export default function PluginManager({close}:{close:()=>void}){
           <div>{plan.actions.map(step=><button key={step.action.kind} disabled={busy||!!error} onClick={()=>apply(plan,step)}>{step.label}</button>)}</div>
         </article>;
       })}
+    </>}
     </section>
   </dialog>;
 }

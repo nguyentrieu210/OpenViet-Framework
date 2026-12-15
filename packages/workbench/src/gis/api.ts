@@ -652,6 +652,75 @@ export class GisClient {
   async layers(scope: GisScope, signal?: AbortSignal): Promise<GisLayer[]> {
     return (await this.catalog(scope,signal)).layers;
   }
+  async rights(scope:GisScope,signal:AbortSignal){
+    const data=object(await this.request('/organizations/'+uuid(scope.organizationId)+'/effective-permissions?project_id='+uuid(scope.projectId),signal));
+    check(Array.isArray(data.permissions));
+    return {edit:data.permissions.includes('project.edit'),manage:data.permissions.includes('project.manage')};
+  }
+  async approvedHosts(scope:GisScope,signal:AbortSignal){
+    const data=object(await this.request('/organizations/'+uuid(scope.organizationId)+'/external-sources/allowlist',signal));
+    return items(data.items).flatMap(r=>{
+      check(r.organization_id===scope.organizationId&&Array.isArray(r.allowed_schemes)&&Array.isArray(r.allowed_ports));
+      if(!r.enabled||!r.allowed_schemes.includes('https'))return [];
+      return [{id:uuid(r.id),host:text(r.hostname),ports:r.allowed_ports.map(p=>{
+        check(typeof p==='number'&&Number.isInteger(p)&&p>0&&p<=65535);return p;
+      })}];
+    });
+  }
+  async connectSource(scope:GisScope,input:{host:string;name:string;url:string;protocol:string;layer:string;attribution:string;license:string;code:number},signal:AbortSignal){
+    const hosts=await this.approvedHosts(scope,signal);
+    const target=hosts.find(h=>h.id===input.host);
+    let url:URL|undefined;
+    try{url=new URL(input.url)}catch{}
+    if(!url||!target||url.hostname!==target.host||!target.ports.includes(Number(url.port||443))||
+       !/^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?(\/[^?#\\\s]*)?$/.test(input.url))
+      throw new GisError(422,'Chọn URL HTTPS đúng tên miền và cổng đã cấp, không kèm khóa hay tham số.');
+    check(['wms','wmts_xyz','wfs_ogc_features','cog_geotiff'].includes(input.protocol)&&[4326,3857,4756,5899].includes(input.code));
+    const row=object(await this.request(projectPath(scope)+'/external-sources',signal,{
+      allowlist_id:target.id,name:text(input.name.trim()),protocol:input.protocol,endpoint_url:input.url,
+      layer_identifier:text(input.layer.trim()),attribution:text(input.attribution.trim()),license_text:text(input.license.trim()),crs_codes:[input.code]}));
+    scoped(row,scope);
+    return uuid(row.id);
+  }
+  async lifecycle(scope:GisScope,source:ProviderSource,action:'revoke'|'invalidate-cache',signal:AbortSignal){
+    const fresh=(await this.connections(scope,signal)).find(r=>r.id===source.id);
+    if(!fresh||fresh.generation!==source.generation||source.organizationId!==scope.organizationId||source.projectId!==scope.projectId)
+      throw new GisError(409,'Kết nối đã thay đổi. Hãy làm mới.');
+    await this.request(projectPath(scope)+'/external-sources/'+uuid(source.id)+'/'+action,signal,{});
+  }
+  async publications(scope:GisScope,signal:AbortSignal){
+    const result=object(await this.request(projectPath(scope)+'/ogc/publications',signal));
+    check(Array.isArray(result.layer_ids));
+    return result.layer_ids.map(uuid);
+  }
+  async publish(scope:GisScope,id:string,published:boolean,signal:AbortSignal){
+    const [rights,list]=await Promise.all([this.rights(scope,signal),this.publications(scope,signal)]);
+    if(!rights.manage||list.includes(id)===published)throw new GisError(409,'Quyền hoặc trạng thái đã thay đổi. Hãy làm mới.');
+    await this.request(projectPath(scope)+'/ogc/publications/'+uuid(id),signal,{published},'PUT');
+    const after=await this.publications(scope,signal);
+    if(after.includes(id)!==published)throw new GisError(409,'Không xác nhận được trạng thái công bố. Hãy làm mới.');
+    return after;
+  }
+  async providers(scope:GisScope,signal:AbortSignal){
+    const data=object(await this.request(projectPath(scope)+'/processing/algorithms',signal));
+    return items(data.items).map(r=>({
+      id:text(r.id),name:text(r.name),provider:text(r.provider_id),label:text(r.provider_name),
+      version:typeof r.provider_version==='string'?r.provider_version:typeof r.version==='string'?r.version:null,
+      inputs:r.required_inputs,params:r.parameters_schema,outputs:r.outputs??r.output_schema??r.output_type,
+      category:text(r.category),disabled:r.available===false||r.enabled===false
+    }));
+  }
+  async addresses(scope:GisScope,signal:AbortSignal){
+    const load=async(leaf:string)=>{
+      const data=object(await this.request(projectPath(scope)+'/modules/house-numbering/'+leaf,signal));
+      return items(data.items).map(r=>{scoped(r,scope);return r});
+    };
+    const [areas,routes,rules,buildings]=await Promise.all(['areas','routes','rules','buildings'].map(load));
+    const names=new Map(routes.map(r=>[uuid(r.id),text(r.name)]));
+    return {areas:areas.map(r=>text(r.name)),routes:[...names.values()],rules:rules.length,
+      buildings:buildings.map(r=>({id:uuid(r.id),route:r.route_id?names.get(uuid(r.route_id)):undefined,
+        number:r.current_number?text(r.current_number):'',kind:r.number_kind?text(r.number_kind):''}))};
+  }
   async connections(scope:GisScope,signal:AbortSignal):Promise<ProviderSource[]>{
     const data=object(await this.request(projectPath(scope)+'/external-sources',signal));
     const connections=items(data.items);

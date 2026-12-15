@@ -9,6 +9,7 @@ import {catalog,conversion,outside} from './displayCrs';
 import {sameSource} from './sourceCatalog';
 import {sampleRows} from './sourcePreview';
 import {Swatch} from './LayerDock';
+import {ProjectServices} from './ProjectServices';
 import './sourceManager.css';
 
 const geometryNames=new Map([['Point','Điểm'],['Polygon','Vùng'],['LineString','Đường'],
@@ -53,6 +54,7 @@ export function SourceManager({close}:{close:()=>void}){
   const ref=useRef<HTMLDialogElement>(null);
   const [external,switchSource]=useState(false);
   const [connections,list]=useState<ProviderSource[]>([]);
+  const [target,manage]=useState<Parameters<typeof ProjectServices>[0]['target']>();
   const [query,search]=useState('');
   const [id,choose]=useState('');
   const [code,change]=useState(4326);
@@ -72,7 +74,7 @@ export function SourceManager({close}:{close:()=>void}){
     wait('');
   }
   function reset(){
-    cancel();choose('');show(undefined);warn('');m.stopSource();
+    manage(undefined);cancel();choose('');show(undefined);warn('');m.stopSource();
   }
   useLayoutEffect(()=>{
     ref.current!.showModal();
@@ -132,7 +134,7 @@ export function SourceManager({close}:{close:()=>void}){
           {!matches.length&&!busy&&!error&&<p>{query?'Không có kết quả.':external?'Chưa có kết nối được cấp cho dự án.':'Không có lớp được phép đọc.'}</p>}
         </div>
       </aside>
-      <section aria-label="Mẫu dữ liệu">
+      {target?<ProjectServices target={target} done={()=>external?connect(true):manage(undefined)}/>:<section aria-label="Mẫu dữ liệu">
         {layer||remote?<>
           <div className="ovg-source-title">
             {layer?<Swatch row={layer}/>:<IconPublic/>}
@@ -150,12 +152,15 @@ export function SourceManager({close}:{close:()=>void}){
             {remote&&<small>{sample.attribution} · {sample.license}</small>}
           </div>:<p>{remote?'Xem mẫu trong phạm vi được cấp trên máy chủ.':'Xem trước tối đa 500 đối tượng. Hệ tọa độ lưu trữ được giữ nguyên.'}</p>}
         </>:<p>{external?'Chọn kết nối đã được cấp cho dự án.':'Chọn một lớp PostGIS để kiểm tra trước khi mở.'}</p>}
-      </section>
+      </section>}
     </div>
     <footer>
       {error||m.sourceError?<small role="alert">{error||m.sourceError}</small>:
         <small role="status">{m.progress||busy||(external?'Nguồn ngoài · Chỉ xem trước':matches.length+' lớp')}</small>}
-      {busy?<button onClick={cancel}>Hủy tải</button>:<>
+      {target?null:busy?<button onClick={cancel}>Hủy tải</button>:<>
+        {external&&<button onClick={()=>manage({mode:'add'})}>Thêm kết nối</button>}
+        {remote&&<button onClick={()=>manage({mode:'manage',source:remote})}>Quản lý kết nối</button>}
+        {layer&&<button onClick={()=>manage({mode:'publish',id:layer.meta.id,name:layer.meta.name})}>Công bố OGC</button>}
         {external&&<button onClick={()=>connect(true)}><IconRefresh/>Kết nối lại</button>}
         <button disabled={!remote&&!layer?.meta.processable} onClick={preview}>Xem trước</button>
         {!external&&<button className="gis-primary" disabled={!layer?.meta.processable||!!layer.pending||!sample||m.busy}

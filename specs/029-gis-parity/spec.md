@@ -237,3 +237,9 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 - Khảo sát trong Dockview bên phải, chỉ đọc GPS thiết bị khi có yêu cầu. Hiện sai số và thời điểm, xử lý từ chối, hết hạn, vị trí ngoài miền. Cho mở bản nháp điểm theo schema lớp ghi được. Dùng cùng quy trình lưu PostGIS và kiểm tra mất quyền. Không tự ghi, không tự tạo phiếu.
 - Tìm địa chỉ trong các trường của lớp đã nạp. Lập lộ trình ngắn nhất theo chiều trên mạng đường do người dùng chọn, giao tại đỉnh chung. Từ chối mạng thiếu trang, chỉ xem trước, mã hướng không hợp lệ hoặc không có đường đi. Đánh dấu tuyến trên bản đồ và bỏ khi đổi nguồn hoặc quyền. Dấu trang giữ góc, độ nghiêng và mức thu phóng, phân vùng theo người dùng và dự án. Không tự chuyển tọa độ cho nhà cung cấp ngoài.
 - Trợ giúp, giới thiệu, cài PWA dùng chung, sao chép liên kết dự án và báo cáo chẩn đoán theo danh sách cho phép. Không chứa mã tài khoản, tên lớp, URL, tọa độ, nội dung, token hoặc lỗi thô.
+
+### US9 · Dịch vụ dự án và quyền tích hợp
+
+- Cổng cùng miền chỉ chuyển các đường dẫn cụ thể theo tổ chức và dự án. Nguồn ngoài chỉ dùng HTTPS có tên miền và cổng được tổ chức cấp, yêu cầu bản quyền và nguồn, không nhận khóa. Tách kết nối, xem mẫu, làm mới bộ nhớ đệm và thu hồi. Chỉ người quản lý được đề nghị thay đổi công bố OGC. Đối chiếu trạng thái máy chủ trước và sau xác nhận.
+- Trong Tiện ích GIS, kiểm kê thuật toán theo mã nhà cung cấp, phiên bản, đầu vào, đầu ra và tham số thực. Nêu rõ khi chưa có nhà cung cấp, không sinh lệnh tùy ý. Liệt kê manifest đã đăng ký của đối tác để rà soát, không chạy mã ngoài.
+- Số nhà chỉ tra cứu khi có đăng ký, kích hoạt và phiên bản khớp với dự án. Đọc khu vực, tuyến, quy tắc, công trình theo quyền máy chủ. Không mã hóa địa chỉ hay thông tin cá nhân trong QR, chỉ chứa liên kết dự án buộc đăng nhập. Làm mới hoặc mất quyền phải xóa kết quả cũ.
