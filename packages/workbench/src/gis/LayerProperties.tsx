@@ -6,6 +6,8 @@ import type {LayerState} from './useProject';
 import {cleanPath,invalidPath} from './layerTree';
 import {patchStyle,rulesFor,matchesRule,type StylePatch} from './mapLabels';
 import {Swatch} from './LayerDock';
+import {ProfileEditor} from './LayerProfiles';
+import {StyleExchange} from './StyleExchange';
 import {RuleEditor} from './RuleEditor';
 import {LabelEditor} from './LabelEditor';
 import {ClassificationEditor} from './ClassificationEditor';
@@ -153,10 +155,16 @@ function PropertiesDialog({row}:{row:LayerState}){
         {(page==='Nguồn dữ liệu'||page==='Thông tin')&&<dl>{info.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
         {page==='Trường dữ liệu'&&(meta.fields.length?<table><thead><tr><th>Tên</th><th>Mã</th><th>Kiểu dữ liệu</th><th>Bắt buộc</th></tr></thead>
           <tbody>{meta.fields.map(f=><tr key={f.id}><td>{f.name}</td><td>{f.id}</td><td>{types[f.type]??f.type}</td><td>{f.nullable?'Không':'Có'}</td></tr>)}</tbody></table>:<p>Lớp chưa khai báo trường.</p>)}
-        {page!=='Nguồn dữ liệu'&&page!=='Trường dữ liệu'&&<div className="ovg-layer-editor"><fieldset disabled={locked}>
+        {page!=='Nguồn dữ liệu'&&<div className="ovg-layer-editor"><fieldset disabled={locked}>
           {page==='Thông tin'&&<label>Nhóm lớp<GroupInput value={group} set={s=>{setGroup(s);notify(false)}}/></label>}
           {page==='Ký hiệu'&&<SymbolEditor row={pending} apply={edit}/>}
           {(page==='Bộ lọc'||page==='Hiển thị')&&<DisplayOptions row={pending} apply={edit} page={page}/>}
+          {page==='Trường dữ liệu'&&<details className="ovg-subform"><summary>Biểu mẫu và liên kết</summary>
+            <ProfileEditor row={pending} apply={edit} relations/></details>}
+          {page==='Hiển thị'&&<details className="ovg-subform"><summary>Thông tin bản đồ</summary>
+            <ProfileEditor row={pending} apply={edit} relations={false}/></details>}
+          {page==='Ký hiệu'&&<details className="ovg-subform"><summary>Trao đổi kiểu</summary>
+            <StyleExchange row={pending} apply={edit}/></details>}
           {page==='Nhãn'&&<LabelEditor row={pending} apply={edit} expanded/>}
         </fieldset></div>}
       </section>

@@ -1,0 +1,228 @@
+import type {LayerState} from './useProject';
+import type {StylePatch} from './mapLabels';
+import {labelField,labelStyle} from './mapLabels';
+import {categoryId,classesFor,numericField,type Classes} from './classification';
+import {renderer,rulePlan,swatch} from './styleRules';
+import {formula} from './expressions';
+
+export type Format='qml'|'sld'|'ovstyle';
+export type Snapshot={color:string;opacity:number;radius:number;width:number};
+type Preview={style:Snapshot;patch:StylePatch;warnings:string[]};
+const fail=(s:string):never=>{throw Error(s)};
+const range=(v:number,a:number,b:number)=>Number.isFinite(v)&&v>=a&&v<=b?v:fail('Kích thước hoặc độ đậm ngoài phạm vi.');
+const shape=(r:LayerState)=>r.meta.geometryType.replace(/^Multi/,'');
+const group=(r:LayerState)=>shape(r)==='Point'?'marker':shape(r)==='Polygon'?'fill':'line';
+const clean=(v:unknown)=>swatch(v)?v.toLowerCase():fail('Màu ký hiệu chưa hợp lệ.');
+function base(row:LayerState):Snapshot{
+  const s=row.ref?.style;
+  return {color:clean(row.color),opacity:range(s?.opacity??1,0,1),radius:range(s?.radius??5,2,20),width:range(s?.width??2,1,12)};
+}
+function limit(raw:string){
+  if(!raw.trim()||raw.length>524288||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(raw))fail('Tệp kiểu trống, quá lớn hoặc có ký tự lạ.');
+  return raw;
+}
+const escape=(s:unknown)=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const rgba=(c:string)=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)).join(',')+',255';
+const mm=(n:number)=>Number((n*25.4/96).toFixed(7));
+const all=(e:Element,n:string)=>Array.from(e.getElementsByTagNameNS('*',n));
+const one=(e:Element,n:string)=>e.getElementsByTagNameNS('*',n).item(0);
+const attr=(e:Element|null,k:string)=>e?.getAttribute(k)??'';
+function qmlSymbol(type:string,style:Snapshot,i:number){
+  const {color,width,radius,opacity}=style;
+  const fields:Record<string,string|number>=type==='marker'?{name:'circle',color:rgba(color),size:mm(radius*2),size_unit:'MM',outline_color:'255,255,255,255',outline_width:mm(1)}:
+    type==='fill'?{color:rgba(color),outline_color:rgba(color),style:'solid',outline_width:mm(width),outline_width_unit:'MM'}:
+    {line_color:rgba(color),line_width:mm(width),line_width_unit:'MM',line_style:'solid'};
+  const cls=type==='marker'?'SimpleMarker':type==='fill'?'SimpleFill':'SimpleLine';
+  return '<symbol type="'+type+'" name="'+i+'" alpha="'+opacity+'"><layer class="'+cls+'" enabled="1" pass="0"><Option type="Map">'+
+    Object.entries(fields).map(([k,v])=>'<Option type="QString" name="'+k+'" value="'+v+'"/>').join('')+'</Option></layer></symbol>';
+}
+function sldSymbol(type:string,{color,opacity,width,radius}:Snapshot){
+  const param=(key:string,v:string|number)=>'<CssParameter name="'+key+'">'+v+'</CssParameter>';
+  const fill='<Fill>'+param('fill',color)+param('fill-opacity',opacity)+'</Fill>';
+  const stroke='<Stroke>'+param('stroke',color)+param('stroke-opacity',opacity)+param('stroke-width',width)+'</Stroke>';
+  if(type==='line')return '<LineSymbolizer>'+stroke+'</LineSymbolizer>';
+  if(type==='fill')return '<PolygonSymbolizer>'+fill+stroke+'</PolygonSymbolizer>';
+  return '<PointSymbolizer><Graphic><Mark><WellKnownName>circle</WellKnownName>'+fill+'</Mark><Size>'+radius*2+'</Size></Graphic></PointSymbolizer>';
+}
+function model(row:LayerState){
+  const style=base(row),classes=classesFor(row),symbols=renderer(row);
+  const source=row.ref?.display;
+  return {version:1,geometry:shape(row),style,classes,symbols,label:labelField(row)??'',labels:labelStyle(source),
+    hidden:source?.labelHidden===true,expression:typeof source?.labelExpression==='string'?source.labelExpression:''};
+}
+export function encode(row:LayerState,format:Format){
+  if(!row.meta.readable)fail('Không thể đọc lớp.');
+  const m=model(row),{style,classes:c}=m,type=group(row),warnings:string[]=[];
+  if(format==='ovstyle')return {text:limit(JSON.stringify(m)),warnings};
+  if(m.symbols)warnings.push('Không kèm quy tắc, nét phụ hoặc biểu thức ghi đè.');
+  if(m.label||m.expression)warnings.push('Không kèm nhãn. Dùng mẫu OpenViệt để giữ nhãn.');
+  if(type==='fill')warnings.push('Màu tô và viền dùng chung độ đậm. Lớp nền trong suốt và viền phụ có thể khác.');
+  if(type==='marker')warnings.push('Viền và quầng sáng của điểm có thể khác.');
+  const field=escape(c?.field??'');
+  const category=c?.mode==='category';
+  const labels:string[]=[];
+  if(c&&category){
+    if(!row.meta.canExport)fail('Cần quyền xuất giá trị phân loại.');
+    warnings.push('Tệp sẽ chứa giá trị trường phân loại. Không dùng khi cần giấu giá trị này.');
+    const values=new Map<string,string>();
+    for(const f of row.features){
+      const value=Object.hasOwn(f.properties,c.field)?f.properties[c.field]:null;
+      if(value!=null)values.set(categoryId(value),String(value));
+    }
+    for(const k of c.keys){
+      if(k==='null'||!values.get(k))fail('Phân loại có giá trị NULL, rỗng hoặc chưa tải. Dùng mẫu OpenViệt.');
+      labels.push(escape(values.get(k)));
+    }
+  }
+  if(c&&!category)warnings.push('Giữ các mốc phân khoảng. Giá trị ngoài khoảng có thể bị ẩn trong QGIS.');
+  const colors=c?c.colors.slice(0,-1):[style.color];
+  let text='';
+  if(format==='qml'){
+    const renderer=!c?'singleSymbol':category?'categorizedSymbol':'graduatedSymbol';
+    const groups=!c?'':category?'<categories>'+labels.map((v,i)=>'<category value="'+v+'" label="'+v+'" symbol="'+i+'" render="true" type="string"/>').join('')+'</categories>':
+      '<ranges>'+colors.map((_,i)=>'<range lower="'+c.edges[i]+'" upper="'+c.edges[i+1]+'" symbol="'+i+'" render="true" label="'+c.edges[i]+' – '+c.edges[i+1]+'"/>').join('')+'</ranges>';
+    text='<qgis version="3.44.16" styleCategories="Symbology"><renderer-v2 type="'+renderer+'" attr="'+field+'">'+groups+
+      '<symbols>'+colors.map((color,i)=>qmlSymbol(type,{...style,color},i)).join('')+'</symbols></renderer-v2></qgis>';
+  }else{
+    const compare=(op:string,v:unknown)=>'<ogc:PropertyIs'+op+'><ogc:PropertyName>'+field+'</ogc:PropertyName><ogc:Literal>'+v+'</ogc:Literal></ogc:PropertyIs'+op+'>';
+    const rules=colors.map((color,i)=>{
+      const condition=!c?'':category?compare('EqualTo',labels[i]):'<ogc:And>'+compare(i?'GreaterThan':'GreaterThanOrEqualTo',c.edges[i])+compare('LessThanOrEqualTo',c.edges[i+1])+'</ogc:And>';
+      return '<Rule><Name>ov-'+i+'</Name>'+(condition?'<ogc:Filter>'+condition+'</ogc:Filter>':'')+sldSymbol(type,{...style,color})+'</Rule>';
+    });
+    text='<StyledLayerDescriptor version="1.0.0" xmlns="http://www.opengis.net/sld" xmlns:ogc="http://www.opengis.net/ogc"><NamedLayer><Name>OpenViet</Name><UserStyle><FeatureTypeStyle>'+rules.join('')+'</FeatureTypeStyle></UserStyle></NamedLayer></StyledLayerDescriptor>';
+  }
+  if(c)warnings.push('Màu ngoài nhóm và kiểu lớp nền không kèm theo.');
+  return {text:limit('<?xml version="1.0" encoding="UTF-8"?>\n'+text),warnings};
+}
+function readTemplate(raw:string,row:LayerState):Preview{
+  const o=JSON.parse(raw);
+  if(o?.version!==1||o.geometry!==shape(row)||!o.style)fail('Mẫu khác loại hình học hoặc phiên bản.');
+  const s=o.style,style={color:clean(s.color),radius:range(s.radius,2,20),width:range(s.width,1,12),opacity:range(s.opacity,0,1)};
+  const current={...row,ref:{layer_id:row.meta.id,visible:true,style,display:{classes:o.classes,symbols:o.symbols}}};
+  const classes=classesFor(current),symbols=renderer(current);
+  if(o.classes&&!classes||o.symbols&&!symbols)fail('Cấu hình hoặc trường không khớp.');
+  if(symbols){
+    rulePlan(row,symbols);
+    for(const r of symbols.rules)if(Object.keys(r).some(k=>!['title','when','color','outline','size','opacity'].includes(k)))fail('Quy tắc lạ.');
+    if(Object.keys(symbols).some(k=>k!=='rules'&&k!=='data')||Array.isArray(symbols.data))fail('Cấu hình lạ.');
+  }
+  const fields=row.meta.fields.map(f=>f.id);
+  if(typeof o.label!=='string'||o.label&&!fields.includes(o.label)||typeof o.expression!=='string')fail('Trường nhãn không khớp.');
+  if(o.expression)formula(o.expression,fields,false);
+  return {style,patch:{...style,classes:classes??null,symbols:symbols??null,labels:labelStyle(o.labels??{}),
+    field:o.label,labelExpression:o.expression,hidden:o.hidden===true},warnings:['Thay cả ký hiệu và nhãn của lớp.']};
+}
+function parseSymbol(node:Element,qgis:boolean,kind:string,initial:Snapshot,warnings:Set<string>){
+  const style={...initial};
+  if(qgis){
+    if(attr(node,'type')!==kind)fail('Kiểu không cùng loại hình học.');
+    const layer=one(node,'layer')??fail('Thiếu ký hiệu.');
+    if(all(node,'layer').length>1)warnings.add('Chỉ lấy lớp ký hiệu đầu tiên.');
+    if(!['SimpleMarker','SimpleLine','SimpleFill'].includes(attr(layer,'class')))fail('Chưa hỗ trợ loại ký hiệu QGIS này.');
+    const opts=new Map([...all(layer,'Option'),...all(layer,'prop')].map(el=>[attr(el,'name')||attr(el,'k'),attr(el,'value')||attr(el,'v')]));
+    const rgba=opts.get(kind==='line'?'line_color':'color')??'';
+    const parts=rgba.split(',').slice(0,4).map(Number);
+    style.color=swatch(rgba)?clean(rgba):clean('#'+parts.slice(0,3).map(n=>range(n,0,255).toString(16).padStart(2,'0')).join(''));
+    style.opacity=range(Number(attr(node,'alpha')||1),0,1)*range((parts[3]??255)/255,0,1);
+    const key=kind==='marker'?'size':kind==='line'?'line_width':'outline_width';
+    const unit=opts.get(key+'_unit')||'MM';
+    if(!['MM','Pixel','Pixels'].includes(unit))fail('Cần kích thước theo mm hoặc pixel.');
+    if(opts.has(key)){
+      const amount=Math.round(Number(opts.get(key))*(unit==='MM'?96/25.4:1)*1000)/1000;
+      if(kind==='marker')style.radius=range(amount/2,2,20);
+      else if(kind==='line'||amount>=1)style.width=range(amount,1,12);
+      else{range(amount,0,1);style.width=1;warnings.add('Viền dưới 1 px được nâng lên 1 px.')}
+    }
+    warnings.add('Quy đổi mm ở 96 dpi. Không nhập hiệu ứng, mẫu tô, hình dấu, nét đứt và ràng buộc dữ liệu.');
+  }else{
+    const which=kind==='marker'?'Point':kind==='line'?'Line':'Polygon';
+    const part=one(node,which+'Symbolizer')??fail('Không có ký hiệu phù hợp với hình học.');
+    const props=new Map([...all(part,'CssParameter'),...all(part,'SvgParameter')].map(el=>[attr(el,'name'),el.textContent?.trim()]));
+    const key=kind==='line'?'stroke':'fill';
+    style.color=clean(props.get(key));
+    style.opacity=range(Number(props.get(key+'-opacity')??1),0,1);
+    if(kind==='marker')style.radius=range(Number(one(part,'Size')?.textContent??10)/2,2,20);
+    else if(props.get('stroke-width'))style.width=range(Number(props.get('stroke-width')),1,12);
+    warnings.add('Đơn vị pixel. Chỉ nhập màu cơ bản, kích thước và độ đậm. Bỏ hiệu ứng, kiểu nét, mức tỷ lệ và nhãn.');
+  }
+  return style;
+}
+export function decode(text:string,row:LayerState):Preview{
+  if(!row.meta.readable)fail('Không có quyền đọc.');
+  const raw=limit(text).trim();
+  if(raw.startsWith('{'))return readTemplate(raw,row);
+  if(/<!ENTITY|<!DOCTYPE[^>]*(?:\[|SYSTEM)|<\?(?!xml\s)/i.test(raw))fail('Không cho phép thực thể hoặc tài nguyên ngoài.');
+  const stripped=raw.replace(/<!DOCTYPE\s+qgis\s+PUBLIC\s+['"][^'"]*['"]\s+['"][^'"]*['"]\s*>/i,'');
+  if(/<!DOCTYPE/i.test(stripped))fail('Khai báo XML không được hỗ trợ.');
+  const root=new DOMParser().parseFromString(stripped,'application/xml').documentElement;
+  if(root.getElementsByTagName('*').length>12000||one(root,'parsererror')||!['qgis','StyledLayerDescriptor'].includes(root.localName))fail('Cần QML hoặc SLD hợp lệ.');
+  if(['ExternalGraphic','OnlineResource','Include','script','ResourceLocator'].some(k=>one(root,k)))fail('Không nhận liên kết hoặc mã từ tệp kiểu.');
+  const q=root.localName==='qgis',kind=group(row),initial=base(row),warnings=new Set<string>();
+  const read=(e:Element)=>parseSymbol(e,q,kind,initial,warnings);
+  let field='',category=false;
+  const styles:Snapshot[]=[],labels:string[]=[],edges:number[]=[];
+  function interval(a:string,b:string){
+    const lo=Number(a),hi=Number(b);
+    if(!a||!b||!Number.isFinite(lo)||!Number.isFinite(hi)||hi<=lo||edges.length&&edges.at(-1)!==lo)fail('Khoảng phân lớp không liên tục.');
+    if(!edges.length)edges.push(lo);
+    edges.push(hi);
+  }
+  if(q){
+    const r=one(root,'renderer-v2')??fail('Thiếu renderer-v2.');
+    const type=attr(r,'type');
+    const symbols=one(r,'symbols')??fail('Thiếu danh sách ký hiệu.');
+    const list=Array.from(symbols.children).filter(e=>e.localName==='symbol');
+    if(type==='singleSymbol')styles.push(read(list[0]??fail('Thiếu ký hiệu.')));
+    else{
+      category=type==='categorizedSymbol';
+      if(!category&&type!=='graduatedSymbol')fail('Chưa hỗ trợ bộ vẽ này.');
+      field=attr(r,'attr');
+      for(const entry of all(r,category?'category':'range')){
+        if(styles.length>=32)fail('Quá nhiều lớp màu.');
+        if(attr(entry,'render')==='false')warnings.add('Nhóm đã tắt sẽ hiện trở lại.');
+        if(category)labels.push(attr(entry,'value'));else interval(attr(entry,'lower'),attr(entry,'upper'));
+        styles.push(read(list.find(el=>attr(el,'name')===attr(entry,'symbol'))??fail('Sai mã ký hiệu.')));
+      }
+    }
+    if(one(root,'labeling'))warnings.add('Giữ nhãn đang có của lớp.');
+  }else{
+    const rules=all(root,'Rule');
+    if(rules.length>32||all(root,'NamedLayer').length!==1)fail('Chỉ nhận một lớp và tối đa 32 nhóm.');
+    for(const r of rules){
+      const f=one(r,'Filter');
+      if(f){
+        const keys=all(f,'PropertyName').map(e=>e.textContent??''),values=all(f,'Literal').map(e=>e.textContent??'');
+        if(!field)field=keys[0]??'';
+        if(!field||keys.some(k=>k!==field)||values.length!==keys.length)fail('Điều kiện không cùng trường.');
+        if(values.length===1&&one(f,'PropertyIsEqualTo')&&!edges.length){
+          category=true;labels.push(values[0]);
+        }else if(!category&&values.length===2&&one(f,'And')&&
+          (one(f,'PropertyIsGreaterThan')||one(f,'PropertyIsGreaterThanOrEqualTo'))&&one(f,'PropertyIsLessThanOrEqualTo'))interval(values[0],values[1]);
+        else fail('Chưa hỗ trợ điều kiện SLD này.');
+      }else if(rules.length!==1||one(r,'ElseFilter'))fail('SLD trộn nhiều kiểu điều kiện.');
+      styles.push(read(r));
+    }
+  }
+  const style=styles[0]??fail('Chưa có ký hiệu.');
+  let classes:Classes|null=null;
+  if(field||labels.length||edges.length){
+    const f=row.meta.fields.find(k=>k.id===field)??fail('Trường phân loại không tồn tại.');
+    if(!category&&(!numericField(f)||edges.length>10))fail('Cần trường số và tối đa 9 khoảng.');
+    const keys=labels.map(v=>{
+      if(!v.trim())fail('Không tự suy diễn nhóm rỗng.');
+      if(numericField(f)){
+        if(!Number.isFinite(Number(v)))fail('Giá trị phân loại không phải số.');
+        return categoryId(f.type==='decimal'?v:Number(v));
+      }
+      if(f.type==='boolean'&&!['true','false'].includes(v))fail('Giá trị logic không hợp lệ.');
+      return categoryId(f.type==='boolean'?v==='true':v);
+    });
+    if(new Set(keys).size!==keys.length)fail('Nhóm phân loại trùng.');
+    classes={mode:category?'category':'equal',field,keys,edges,colors:styles.map(s=>s.color).concat(initial.color)};
+    warnings.add('Giữ màu gốc cho giá trị khác. Nhãn nhóm lấy theo dữ liệu.');
+    if(styles.some(s=>s.width!==style.width||s.radius!==style.radius||s.opacity!==style.opacity))
+      warnings.add('Mọi nhóm dùng kích thước và độ đậm của nhóm đầu.');
+  }
+  if(renderer(row))warnings.add('Bỏ quy tắc cũ của lớp.');
+  return {style,patch:{...style,classes,symbols:null},warnings:[...warnings]};
+}

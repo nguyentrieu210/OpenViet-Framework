@@ -3,7 +3,7 @@
 .ovg-color-pick{display:flex;gap:8px;align-items:center}
 .ovg-color-pick input[type=color]{width:45px;height:24px;padding:1px;cursor:pointer}
 .ovg-layer-dialog.gis-panel{
-  padding:0;margin:auto;width:min(820px,94vw);height:min(525px,90vh);font:13px var(--ov-font,sans-serif);
+  padding:0;margin:auto;width:min(870px,94vw);height:min(600px,90vh);font:13px var(--ov-font,sans-serif);
   background:var(--surface-card);color:var(--text-primary);border:1px solid var(--border-control);
   border-radius:10px;overflow:hidden;box-shadow:0 18px 64px #07173240}
 .ovg-layer-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto}
@@ -34,3 +34,25 @@
 .ovg-property-body :is(td,th){white-space:normal;overflow-wrap:anywhere}
 .ovg-property-body table{table-layout:fixed}
 .ovg-property-body input{box-sizing:border-box}
+
+
+.ovg-property-body nav button{padding-block:8px}
+.ovg-frequency{margin:2px 0;display:grid;gap:5px}
+.ovg-frequency figcaption,.ovg-style-io small{color:var(--text-secondary);font-size:12px}
+.ovg-frequency>div{display:grid;grid-template-columns:minmax(80px,1fr) 2fr 3ch;gap:12px;align-items:center}
+.ovg-frequency span,.ovg-map-tip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovg-frequency meter{width:100%}
+.ovg-property-body textarea{font:inherit;color:inherit;padding:6px;border:1px solid var(--border-control);background:var(--surface-raised);border-radius:5px;resize:vertical}
+.ovg-relations{padding-block:7px;max-height:250px;overflow:auto;border-top:1px solid var(--border-subtle)}
+.ovg-relations summary{cursor:pointer;padding:4px 0;font-weight:600}
+.ovg-relations details{padding-inline-start:12px;overflow-wrap:anywhere}
+.ovg-map-tip{position:absolute;pointer-events:none;z-index:6;padding:4px 9px;max-width:210px;font-size:12px;color:var(--text-primary);background:var(--surface-card);border:1px solid var(--border-control);box-shadow:0 3px 9px #0002;border-radius:5px}
+.ovg-style-io{display:grid;gap:12px;min-width:0}
+.ovg-style-io div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ovg-style-io aside{background:var(--surface-raised);border:1px solid var(--border-subtle);padding:12px;border-radius:8px;overflow-wrap:anywhere}
+.ovg-style-io i{width:16px;height:16px;display:inline-block;border:1px solid var(--border-control);border-radius:4px}
+.ovg-style-io li{padding-block:2px}
+
+.ovg-property-body .ovg-subform{border-top:1px solid var(--border-subtle);padding-top:9px}
+.ovg-property-body .ovg-subform>summary{cursor:pointer;padding:4px 0;color:var(--wb-active)}
+.ovg-property-body .ovg-subform[open]>:not(summary){margin-top:10px}

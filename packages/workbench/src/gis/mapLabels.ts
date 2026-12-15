@@ -48,6 +48,7 @@ export function matchesRule(properties:Record<string,unknown>,rule:DisplayRules)
   }
 }
 export type StylePatch={
+  profile?:import('./layerProfiles').Profile;
   symbols?:import('./styleRules').Renderer|null;labelExpression?:string;
   classes?:import('./classification').Classes|null;
   rules?:Partial<DisplayRules>;
@@ -67,6 +68,7 @@ export function patchStyle(row:LayerState,change:StylePatch):LayerState{
     changed=true;
   }
   const display={...old?.display};
+  if(change.profile){display.profile=change.profile;changed=true}
   if(change.symbols!==undefined){
     if(change.symbols)display.symbols=change.symbols;else delete display.symbols;
     changed=true;
@@ -83,7 +85,7 @@ export function patchStyle(row:LayerState,change:StylePatch):LayerState{
   }
   if(change.field!==undefined&&(!change.field||row.meta.fields.some(f=>f.id===change.field))&&
       (display.labelField!==change.field||display.labelHidden!==!change.field)){
-    display.labelField=change.field;display.labelHidden=!change.field;changed=true;
+    display.labelField=change.field;display.labelHidden=!change.field&&!display.labelExpression;changed=true;
   }
   if(change.rules)for(const [key,val] of Object.entries(change.rules)){
     if(display[key]!==val){display[key]=val;changed=true}

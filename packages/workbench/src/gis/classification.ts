@@ -10,7 +10,7 @@ const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const get=(props:Record<string,unknown>,id:string)=>Object.hasOwn(props,id)?props[id]:null;
 const number=(v:unknown)=>finite(v)?v:typeof v==='string'&&/^[-+]?\d+(?:[.,]\d+)?$/.test(v.trim())?Number(v.replace(',','.')):NaN;
 // Use type-aware stable keys. Do not copy feature strings into shared style documents.
-function key(v:unknown){
+export function categoryId(v:unknown){
   if(v==null)return 'null';
   if(typeof v!=='string'&&typeof v!=='boolean'&&!finite(v))return '';
   const s=JSON.stringify(v);
@@ -46,7 +46,7 @@ export function generate(row:LayerState,mode:Mode,field:string,steps=5):Classes|
   if(mode==='category'){
     const entries=new Map<string,string>();
     for(const value of values){
-      const k=key(value);
+      const k=categoryId(value);
       if(k&&!entries.has(k))entries.set(k,String(value??''));
       if(entries.size>32)return;
     }
@@ -70,7 +70,7 @@ export function generate(row:LayerState,mode:Mode,field:string,steps=5):Classes|
   return {field,keys,edges,mode,colors};
 }
 function bucket(c:Classes,v:unknown){
-  if(c.mode==='category')return c.keys.indexOf(key(v));
+  if(c.mode==='category')return c.keys.indexOf(categoryId(v));
   const n=number(v);
   if(n>=c.edges[0])for(let i=1;i<c.edges.length;i++)if(n<=c.edges[i])return i-1;
   return -1;

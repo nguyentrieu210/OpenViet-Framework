@@ -30,6 +30,7 @@ export type GisMapLayer = {
   id: string;
   name: string;
   color?: string;
+  tip?:string;
   paintFor?:(p:Record<string,unknown>,fallback:string)=>import('./styleRules').Paint|undefined;
   textFor?:(p:Record<string,unknown>)=>string;
   colorFor?:(props:Record<string,unknown>)=>string;
@@ -286,7 +287,9 @@ export function GisMap({
         const tint=preview?color:layer.colorFor?.(props)??color;
         const paint=preview?undefined:layer.paintFor?.(props,tint);
         const caption=!preview&&layer.textFor?layer.textFor(props):value!==null && typeof value!=='object' ? String(value).slice(0,96) : '';
-        return [{ preview, style:paint?{...layer.style,...paint}:layer.style, caption, ref: { layerId: layer.id, featureId: feature.id }, shape, color:paint?.color??tint, label: layer.name, geometry: feature.geometry }];
+        const valueTip=!preview&&layer.tip&&Object.hasOwn(props,layer.tip)?props[layer.tip]:null;
+        const tip=valueTip!=null&&typeof valueTip!=='object'?String(valueTip).trim().slice(0,160):'';
+        return [{ preview, tip, style:paint?{...layer.style,...paint}:layer.style, caption, ref: { layerId: layer.id, featureId: feature.id }, shape, color:paint?.color??tint, label: layer.name, geometry: feature.geometry }];
       });
     });
     // Paint fills before strokes and symbols so a survey point inside a
@@ -399,6 +402,17 @@ export function GisMap({
   const kind = measuring ? (tool === 'area' ? 'Polygon' : 'LineString')
     : editMode === 'edit' ? source?.kind : editMode;
   const drawing = !!editMode || measuring;
+  const [bubble,showBubble]=useState<{text:string;at:XY;source:typeof pickable}>();
+  const tips=useMemo(()=>pickable.filter(f=>f.tip).reverse(),[pickable]);
+  useEffect(()=>{
+    if(!cursor||space||moving||disabled||paused||drawing||!tips.length)return;
+    const timer=window.setTimeout(()=>{
+      const hit=tips.find(f=>identify(f.shape,cursor,screen,f.style?.radius,f.style?.width));
+      if(hit)showBubble({text:hit.tip,at:cursor,source:pickable});
+    },300);
+    return ()=>window.clearTimeout(timer);
+  },[cursor,space,moving,disabled,paused,drawing,tips,pickable,plane,view]);
+
   const anchor=focusIndex<0?vertices.length-1:focusIndex;
   const previous=vertices[anchor],prior=vertices[anchor-1];
   const choosing=!!locks.picking;
@@ -923,6 +937,8 @@ export function GisMap({
     {paused&&<div className="ovg-held">
       <button type="button" onClick={toggleRender}>Đã tạm dừng vẽ · Vẽ lại</button>
     </div>}
+    {bubble&&cursor&&bubble.at===cursor&&bubble.source===pickable&&!moving&&!drawing&&!space&&!paused&&!disabled&&
+      <div className="ovg-map-tip" role="tooltip" style={{left:Math.max(4,Math.min(size.width-230,cursor[0]+14)),top:Math.max(4,cursor[1]-36)}}>{bubble.text}</div>}
     {navigation?createPortal(<Navigation current={{view,bearing,pitch,magnitude}}
       stable={!moving&&!disabled&&!drawing} restore={c=>{setFactor(c.magnitude);setManualView(c.view);setBearing(c.bearing);setPitch(c.pitch);setCursor(null)}}
       zoom={factor=>setManualView(zoomAt(view,size,center,factor))}

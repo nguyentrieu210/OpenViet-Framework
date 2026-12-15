@@ -204,3 +204,10 @@ QGIS 3.44, chương 2, 7, 11, 14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26. T�
 - Hai quy tắc đồng thời đúng phải có thứ tự rõ ràng, thử đảo thứ tự và NULL. Ký hiệu nhiều nét khai báo được độ rộng hoặc bán kính, màu và độ đậm theo thuộc tính. Không chuyển bản ghi vào worker. Đảm bảo SVG và MapLibre nhận cùng kiểu, không nhân số đối tượng khi chọn.
 - Bộ dựng dùng chung cho nhãn, kiểu và tính trường. Kiểm cú pháp, tên trường, kiểu, chia 0, dấu tiếng Việt và giới hạn tài nguyên. Kết quả tính trường ghi theo xem trước trên máy chủ. Test đối chiếu bộ ca dùng chung. Không dùng eval.
 - Giao diện bên phải chỉnh kiểu và khoảng zoom của lớp được chọn, không thay tác dụng nhấp đúp. Kiểm F5, xung đột, người chỉ đọc và sao chép nhãn giữa hai schema. Tách thử nghiệm dùng dữ liệu tổng hợp và chứng cứ thực.
+
+### US3 · Tái sử dụng ký hiệu, quan hệ và tra cứu đối tượng
+
+- So 0c49d376 symbology/style-io, attributes/relation-inspector, attribute-form-layout, layer-actions và feature-diagram với QGIS 3.44.16. Tự triển khai theo hợp đồng, không nạp mã hoặc mở nguồn ngoại vi trong tệp kiểu.
+- Xem trước tệp QML, SLD, mẫu nội bộ. Báo nội dung bị bỏ qua và đơn vị trước khi thay đổi. Đối chiếu bằng trình đọc độc lập. Từ chối XML có thực thể, sai loại hình học và giá trị sai phạm vi. Tránh kèm thuộc tính riêng khi xuất kiểu.
+- Dùng quan hệ cùng dự án, có quyền đọc, cùng phiên bản. Chỉ nối khóa không rỗng, tách kết quả đã tải và toàn bộ. Không ghi dữ liệu nguồn khi cấu hình. Dùng chung biểu mẫu khi mở từ bản đồ và bảng, giữ ràng buộc bắt buộc.
+- Cho xem mô tả, biểu đồ theo trường, chú thích khi trỏ và hành động nội bộ có kiểm tra quyền. Không cho chạy lệnh hoặc URL lấy từ dữ liệu. Lưu theo phiên bản bản đồ, kiểm tra F5 và thu hồi quyền.

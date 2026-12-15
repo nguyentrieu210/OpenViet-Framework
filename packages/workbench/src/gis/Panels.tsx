@@ -1,4 +1,6 @@
 import {RasterSurface} from './RasterSurface';
+import {RecordLinks} from './LayerProfiles';
+import {checkForm,profile} from './layerProfiles';
 import {AttributeTable} from './AttributeTable';
 import {useWindowLayers} from './useWindowLayers';
 import {createPortal} from 'react-dom';
@@ -245,10 +247,11 @@ function Field({field}:{field:GisField}) {
     m.edit({...draft,changes,operation:crypto.randomUUID()});
   };
   // Rust accepts a non-null empty string. An existing blank must not block unrelated edits.
-  const required=!field.nullable && !(draft.action==='save' && field.type==='text' && original==='');
-  return <label className="gis-field">{field.name}{field.nullable ? '' : ' *'}
+  const forced=profile(m.layer!).required.includes(field.id);
+  const required=forced||!field.nullable && !(draft.action==='save' && field.type==='text' && original==='');
+  return <label className="gis-field">{field.name}{field.nullable&&!forced ? '' : ' *'}
     {['boolean','bool'].includes(field.type)
-      ? <select required={!field.nullable} value={current} onChange={e=>update(e.target.value)}>
+      ? <select required={required} value={current} onChange={e=>update(e.target.value)}>
         <option value="">Chọn giá trị</option><option value="true">Có</option><option value="false">Không</option></select>
       : <input value={current} placeholder={field.type==='timestamp'?'2026-12-15T08:00:00+07:00':undefined} required={required} onChange={e=>update(e.target.value)}/>}
   </label>;
@@ -270,6 +273,7 @@ export function DetailsPanel() {
     {f && <>
       <h3>{draft?.action==='add' ? 'Đối tượng mới' : label(f)}</h3>
       <FeatureFacts feature={f}/>
+      {!draft&&<RecordLinks row={row} item={f} map/>}
       {!fields && <dl>{meta.fields.map(field=><div key={field.id}>
         <dt>{field.name}</dt><dd>{display(f.properties[field.id])}</dd></div>)}</dl>}
 
@@ -306,6 +310,7 @@ function DraftForm({modal=false}:{modal?:boolean}){
         const values=fields ? Object.fromEntries(meta.fields
           .filter(field=>Object.hasOwn(draft.changes,field.id))
           .map(field=>[field.id,fieldValue(field,draft.changes[field.id])])) : {};
+        if(fields)checkForm(m.layer!,{...draft.feature.properties,...values},draft.action==='save'?new Set(Object.keys(values)):undefined);
         void m.submit(values);
       } catch(e){error((e as Error).message);}
     }}>

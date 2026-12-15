@@ -4,6 +4,7 @@ import {IconClose,IconEdit} from '@arco-design/web-react/icon';
 import {useGis} from './projectModel';
 import {GisError,type GisLayer} from './api';
 import {formatAttribute,type Result} from './attributeQuery';
+import {checkForm} from './layerProfiles';
 import {columns,delimited,planEdit,readAll,type Column,type DraftRow,type Item} from './tablePlan';
 import {compile,summarize} from './fieldMath';
 import {FieldCalculator} from './FieldCalculator';
@@ -104,6 +105,7 @@ function Tools({layout,save,virtual,show,task,page,selected,writable,close}:Stat
     try{
       if(!single&&selected.size!==count)throw Error('Tập chọn chưa đủ dữ liệu gốc.');
       const changes=planEdit(layer,items,field,value,mode);
+      for(const change of changes)checkForm(m.layer!,change.properties,new Set([field]));
       setPreview({changes,operation:crypto.randomUUID(),field});
     }catch(e){warn(e instanceof Error?e.message:'Không thể lập bản xem trước.')}
   }

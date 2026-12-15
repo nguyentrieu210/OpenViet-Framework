@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {expect} from '@playwright/test';
+import {session} from './session.mjs';
+
+async function properties(page,title){
+  const name=page.locator('[data-tree-layer]').first(),dlg=page.locator('.ovg-layer-dialog');
+  await name.dblclick();
+  await dlg.getByRole('button',{name:title,exact:true}).click();
+  return dlg;
+}
+
+import {readFile,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+test('STYLE-06 · inspect each style, explicit apply, XML guard, QML, SLD and template round trips',async t=>{
+  const {page,button,service}=await session(t);
+  const dlg=await properties(page,'Ký hiệu');
+  const color=dlg.getByLabel('Màu ký hiệu');
+  const select=async name=>{
+    const toggle=dlg.locator('summary').filter({hasText:'Trao đổi kiểu'});
+    if(name==='Trao đổi kiểu'){
+      if(!await dlg.locator('.ovg-subform[open]').count())await toggle.click();
+    }else if(name==='Ký hiệu'){
+      if(await dlg.locator('.ovg-subform[open]').count())await toggle.click();
+    }else await dlg.getByRole('button',{name,exact:true}).click();
+  };
+  await color.fill('#6a3388');
+  await select('Trao đổi kiểu');
+  const file=dlg.getByLabel('Chọn tệp kiểu'),accept=button('Dùng kiểu này');
+  const upload=(name,buffer)=>file.setInputFiles({name,mimeType:'application/octet-stream',buffer});
+  await upload('bad.qml',Buffer.from('<!DOCTYPE qgis [<!ENTITY e "hi">]><qgis/>'));
+  await expect(dlg.locator('.ovg-style-io [role=alert]')).toContainText('thực thể');
+  await expect(accept).toHaveCount(0);
+  for(const [title,ext] of [['QML','qml'],['SLD','sld'],['Mẫu OpenViệt','ovstyle']]){
+    await select(title);
+    await expect(dlg.locator('.ovg-style-io aside')).toContainText('ky-hieu.'+ext);
+    const [download]=await Promise.all([page.waitForEvent('download'),button('Tải kiểu').click()]);
+    const data=await readFile(await download.path());
+    assert.ok(data.toString().includes(ext==='qml'?'106,51,136':'#6a3388'));
+    if(process.env.OVF_QGIS_STYLE_DIR)await writeFile(join(process.env.OVF_QGIS_STYLE_DIR,'ov.'+ext),data,{flag:'wx'});
+    await select('Ký hiệu');await color.fill('#123456');
+    await select('Trao đổi kiểu');await upload('ov.'+ext,data);
+    await accept.click();await select('Ký hiệu');
+    await expect(color).toHaveValue('#6a3388');
+    await select('Trao đổi kiểu');
+  }
+  await select('Ký hiệu');
+  await dlg.getByLabel('Kiểu ký hiệu').selectOption('category');
+  await dlg.getByLabel('Trường phân loại').selectOption('name');
+  await select('Trao đổi kiểu');
+  await select('QML');
+  await expect(dlg.locator('.ovg-style-io aside')).toContainText('giá trị trường phân loại');
+  const [download]=await Promise.all([page.waitForEvent('download'),button('Tải kiểu').click()]);
+  const data=await readFile(await download.path());
+  assert.ok(data.toString().includes('Mốc A'));
+  if(process.env.OVF_QGIS_STYLE_DIR)await writeFile(join(process.env.OVF_QGIS_STYLE_DIR,'groups.qml'),data,{flag:'wx'});
+  await upload('groups.qml',data);await accept.click();
+  await select('Ký hiệu');
+  await expect(dlg.getByLabel('Kiểu ký hiệu')).toHaveValue('category');
+  await select('Trao đổi kiểu');
+  service.layers[0].wire.capabilities.find(c=>c.name==='export').actor_authorized=false;
+  await select('SLD');await button('Tải kiểu').click();
+  await expect(dlg.locator('.ovg-style-io [role=alert]')).toBeVisible();
+  await select('Hủy');
+});

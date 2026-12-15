@@ -1,5 +1,6 @@
 import {useLayoutEffect,useRef,useState} from 'react';
 import {GisError,type AttributeOptions} from './api';
+import {RecordLinks} from './LayerProfiles';
 import {useTableTools} from './TableTools';
 import {useGis} from './projectModel';
 import {collectIds,combineIds,condition,formatAttribute,modes,originals,rectangle,type QueryMode,type Result} from './attributeQuery';
@@ -162,6 +163,7 @@ export function AttributeTable({back}:{back:()=>void}){
           <button disabled={index+1===page.rows.length} onClick={()=>move(index+1)}>Dòng sau</button>
         </div>
         <dl>{tools.visible.map(f=><div key={f.id}><dt>{f.name}</dt><dd>{formatAttribute(active.properties[f.id])}</dd></div>)}{tools.virtual&&<div><dt>{tools.virtual.title}</dt><dd>{tools.virtual.value(active)}</dd></div>}</dl>
+        <RecordLinks row={row} item={active}/>
       </article>:<table className="ovg-query-grid">
         <thead><tr><th aria-label="Chọn"/>{[{name:'Mã',id:'',width:145},...tools.visible].map(f=><th key={f.id} style={{minWidth:f.width,width:f.width}}
           aria-sort={order.sort===f.id?(order.descending?'descending':'ascending'):'none'}>
