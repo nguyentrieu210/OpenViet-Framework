@@ -11,4 +11,8 @@ Ca e2e/parity/DOCK-01.mjs trên Chromium dùng dữ liệu mô phỏng. Kéo mé
 | 1440 × 870 | 1,25 | 10 | 0 px |
 | 1920 × 1080 | 1,5 | 10 | 0 px |
 
-Chưa kiểm hủy kéo bằng Escape, chỉnh bộ chia bằng phím như bản cũ, màn hình vật lý khác DPI hoặc đối chiếu trực tiếp với QGIS 3.44.
+Đối chiếu thêm packages/ui-react/src/workbench/splitter.tsx và splitter-lifecycle.ts. Trên Framework 43ab09b, kéo từ 300 xuống 256 px rồi bấm Esc vẫn đổi cột. Bộ chia không có điểm dừng Tab.
+
+Ca thứ hai kiểm đường chỉ khi kéo, phím Esc giữ kích thước và focus, mũi tên 20 px, Shift 5 px, Home, End, nhấp đúp, F5, cạnh trên và dưới. Đặt trái 295 px, phải 320 px, mở bảng cao 251 px rồi tải lại. Tăng cạnh phải tối đa và thu viewport về 1024 × 560. Giữ cột trái 295 px và đo khung bản đồ còn ít nhất 259 × 180 px, có thể kéo ngược bằng phím.
+
+Chưa kiểm màn hình vật lý khác DPI hoặc đối chiếu trực tiếp với QGIS 3.44.

@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import type {DockviewApi} from 'dockview-react';
 import {IconClose,IconDelete,IconEdit,IconDownload,IconUpload} from '@arco-design/web-react/icon';
-import {profile,readLibrary,type Named,type Profile,type Chrome} from './layoutProfiles';
+import {preset,profile,readLibrary,type Named,type Profile,type Chrome} from './layoutProfiles';
 
 type Props={dock:DockviewApi;tools:Parameters<typeof profile>[1];storageKey:string;chrome:Chrome;
   close:()=>void;applyChrome:(value:Chrome)=>void;locked:boolean};
@@ -75,6 +75,16 @@ export function LayoutLibrary({dock,tools,storageKey,chrome,close,applyChrome,lo
   return createPortal(<dialog ref={dialog} className="ovg-create ovg-library" aria-label="Bố cục làm việc" onClose={close}>
     <header><h2>Bố cục làm việc</h2><button aria-label="Đóng thư viện" onClick={close}><IconClose/></button></header>
     <small>Lưu cho tài khoản và dự án này trên trình duyệt. Tệp bố cục chỉ chứa cách sắp xếp khung và thanh công cụ.</small>
+    {tools.some(t=>t.id==='table')&&<div className="ovg-presets" role="group" aria-label="Bố cục có sẵn">
+      {([
+        ['qgis','QGIS','Nguồn và lớp bên trái, bảng phía dưới'],
+        ['map','Bản đồ','Chỉ giữ lớp và bản đồ, dùng biểu tượng nhỏ'],
+        ['analysis','Phân tích','Thuộc tính bên trái, lớp và bảng bên phải'],
+      ] as const).map(([id,title,tip])=><button key={id} type="button" title={tip} aria-label={'Dùng bố cục '+title}
+        disabled={locked||filePending} onClick={()=>safe(()=>apply(preset(id,tools,dock)))}>
+        <span aria-hidden="true" data-layout={id}><i/><i/><i/></span>{title}
+      </button>)}
+    </div>}
     <div className="ovg-bars">
       <label><input type="checkbox" checked={chrome.project} onChange={e=>applyChrome({...chrome,project:e.target.checked})}/>Thanh dự án</label>
       <label><input type="checkbox" checked={chrome.layers} onChange={e=>applyChrome({...chrome,layers:e.target.checked})}/>Lớp và số hóa</label>

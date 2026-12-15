@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {profile,readLibrary,chromeOptions} from '../src/gis/layoutProfiles.ts';
+import {preset,profile,readLibrary,chromeOptions} from '../src/gis/layoutProfiles.ts';
 
 const tools=[{id:'map',title:'Bản đồ',hideSingleTab:true},{id:'layers',title:'Lớp dữ liệu',tabEdge:'bottom'},
   {id:'browser',title:'Trình duyệt',tabEdge:'bottom'},{id:'details',title:'Thuộc tính'}];
@@ -55,4 +55,18 @@ test('toolbar palettes are bounded, unique and contain only known groups',()=>{
     assert.equal(from(...value),undefined);
   }
   assert.deepEqual(from(item,{ids:['layers'],x:.2,y:.3})[1],{ids:['layers'],x:.2,y:.3});
+});
+
+test('three built-in profiles use only available tools and one grid map',()=>{
+  const all=[...tools,...['browser','legend','table'].map(id=>({id,title:id}))];
+  for(const id of ['qgis','map','analysis']){
+    const item=preset(id,all,{width:1250,height:700});
+    assert.deepEqual(profile(item,all),item);
+    assert.equal(item.layout.panels[key('map')].title,'Bản đồ');
+    assert.equal(item.chrome.icons,id==='map'?'small':'medium');
+    assert.equal(item.layout.activeGroup,'preset-map');
+    assert.equal(item.layout.grid.root.data.reduce((sum,n)=>sum+n.size,0),1250);
+    assert.equal(item.layout.floatingGroups,undefined);
+  }
+  assert.throws(()=>preset('analysis',tools,{width:1250,height:700}));
 });

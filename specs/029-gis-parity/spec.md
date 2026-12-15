@@ -39,7 +39,7 @@ QGIS 3.44, chương 1, 2, 3, 5, 8, 21. Phân quyền đọc và ghi ở hai dự
 QGIS 3.44, chương 3, 4, 7, 11. Mở ở 1440×870 và 1920×1080, kéo trái về 236 px, bật AI, thay DPI rồi đóng phải. Đo từng cạnh và focus trước, sau và sau F5.
 
 - **FR-009** DOCK-01 — Trình duyệt trên trái, Lớp dưới trái, số hóa theo ngữ cảnh, bảng dưới giữa, kiểu hoặc chi tiết bên phải. Đóng phải 10 lần chỉ đổi bề rộng bản đồ, lệch trái ≤1 px.
-- **FR-010** DOCK-02 — Ghép tab, tách nổi, kéo cạnh, đặt tên, nhập, xuất, đổi và đặt lại. F5 và thu nhỏ cửa sổ không mất bản đồ, không có khung ngoài tầm với.
+- **FR-010** DOCK-02 — Ghép tab, tách nổi, kéo cạnh, đặt tên, nhập, xuất, đổi và đặt lại. F5 và thu nhỏ cửa sổ không mất bản đồ, không có khung ngoài tầm với. Chuyển giữa ba mẫu QGIS, Bản đồ và Phân tích theo chrome-preferences.ts, giữ camera, lựa chọn và các bố cục cá nhân.
 - **FR-011** DOCK-03 — Duyệt theo quyền, lọc, xem metadata, kéo lớp từ Browser vào canvas. Mất quyền trong lúc kéo phải hủy.
 - **FR-012** DOCK-04 — Trình quản lý nguồn mở kết nối, chọn lớp và CRS, xem trước, theo dõi nạp. Thử nguồn sai thông tin và nguồn chỉ đọc.
 - **FR-013** DOCK-05 — Nhóm ba cấp, trạng thái chọn một phần, kéo nhiều lớp, đổi tên nhóm cha. Đóng mở dự án giữ thứ tự và số đối tượng.

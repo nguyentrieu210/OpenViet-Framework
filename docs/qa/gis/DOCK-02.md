@@ -1,0 +1,10 @@
+# DOCK-02 · Ghép tab, cửa sổ nổi và hồ sơ bố cục
+
+Result: DEV
+
+Nguồn đối chiếu OpenVietGis 0c49d376, apps/frontend/src/dock-drag.test.ts, packages/ui-react/src/workbench/splitter.tsx và dock-sizing.ts. Trên Framework 43ab09b, tách Lớp ở 1440 × 900 rồi thu về 1024 × 560 làm cửa sổ cao 583 px nằm tại y=223 trong khi đáy vùng làm việc tại 560. Tách Trình duyệt sau khi ghép tab còn tạo cửa sổ cao 757 px cách đỉnh 80 px ngay trên màn hình lớn.
+
+Ca e2e/parity/DOCK-02.mjs chạy trên Chromium với tài khoản quản trị và dữ liệu mô phỏng. Kéo Trình duyệt vào giữa Lớp, tải lại, tách tab, kéo cạnh cửa sổ nổi, lưu, đổi tên và xuất bố cục. Thu màn hình, kiểm cả bốn cạnh và nút gắn lại. Sau F5, gắn lại, nhập bố cục đã xuất, áp dụng và đặt lại mặc định rồi mở lại bản đã đặt tên. Thử thêm mất quyền, nguồn ảnh và dữ liệu dự án ở các bộ tích hợp riêng.
+
+Số đo ở 1024 × 560 trên i7 sau khi kéo cạnh cửa sổ nổi là x=192, y=143, rộng 363 px, cao 417 px, đáy tại 560. Giới hạn kích thước theo vùng Dockview hiện tại. Hồ sơ bố cục nằm trong trình duyệt theo dự án và tài khoản. Cần đối chiếu trực tiếp với QGIS 3.44, thêm ca tổ hợp nhiều nhóm nổi lồng nhau và thao tác khi mất quyền giữa lúc kéo.
+Mã cũ packages/ui-react/src/workbench/chrome-preferences.ts có ba mẫu QGIS, map, analysis. Framework 43ab09b chỉ có bố cục tự lưu và đặt lại. Ca thứ hai đổi qua ba mẫu tích hợp trên cùng một điểm. Mẫu QGIS đặt Trình duyệt và Lớp bên trái, Chú giải chung tab với Lớp, bảng dưới bản đồ. Bản đồ giữ lớp bên trái và biểu tượng nhỏ. Phân tích đưa Thuộc tính và Trình duyệt về nhóm trái, lớp và bảng sang phải. Lựa chọn, tâm 108.438000, 11.942000 và tỷ lệ 1∶3698 giữ nguyên khi đổi mẫu trên fixture. Sau F5 khôi phục vị trí khung và mở được bố cục cá nhân. Ở lần đo thăm dò, camera chưa lưu trở về tâm dự án 108.441500, 11.940500 sau F5. Cần đối chiếu SHELL-07 riêng cho camera và khôi phục công cụ.

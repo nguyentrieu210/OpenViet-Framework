@@ -133,3 +133,36 @@ export function readLibrary(raw:string|null,tools:readonly Tool[]):Named[]{
     return {name,profile:profile(item,tools)};
   });
 }
+
+export type DockPreset='qgis'|'map'|'analysis';
+
+// Built-in choices and imported layouts pass through the same panel whitelist.
+// Reuse the live map panel so changing the layout retains the user's camera.
+export function preset(id:DockPreset,tools:readonly Tool[],box:Box){
+  const width=Math.round(box.width),height=Math.round(box.height);
+  const panels:Record<string,{id:string;contentComponent:string}>={};
+  const column=id==='analysis'?Math.min(420,Math.max(190,Math.floor(width*.29)))
+    :Math.min(300,Math.max(170,Math.floor(width*.23)));
+  const inspector=Math.min(288,Math.max(170,Math.floor(width*.21)));
+  const source=Math.min(174,Math.max(100,Math.round(height*.3)));
+  const table=Math.min(246,Math.max(100,Math.round(height*.34)));
+  function leaf(size:number,title:string,...tabs:string[]){
+    const views=[title,...tabs].map(name=>{
+      const tag='domain:openviet_gis:'+name;
+      panels[tag]={id:tag,contentComponent:tag};
+      return tag;
+    });
+    return {type:'leaf',size,data:{id:'preset-'+title,views,activeView:views[0]}};
+  }
+  const stack=(size:number,...data:ReturnType<typeof leaf>[])=>({type:'branch',size,data});
+  const data=id==='map'
+    ?[leaf(column,'layers'),leaf(width-column,'map')]
+    :id==='analysis'
+      ?[leaf(inspector,'details','browser'),leaf(width-column-inspector,'map'),
+        stack(column,leaf(height-table,'layers','legend'),leaf(table,'table'))]
+      :[stack(column,leaf(source,'browser'),leaf(height-source,'layers','legend')),
+        stack(width-column,leaf(height-table,'map'),leaf(table,'table'))];
+  const grid={width,height,orientation:'HORIZONTAL',root:{type:'branch',size:height,data}};
+  return profile({version:1,chrome:{icons:id==='map'?'small':'medium'},
+    layout:{grid,panels,activeGroup:'preset-map'}},tools,box);
+}

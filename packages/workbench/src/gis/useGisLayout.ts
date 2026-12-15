@@ -1,9 +1,11 @@
 import {useEffect,useState,useRef,useLayoutEffect} from 'react';
 import type {DockviewApi} from 'dockview-react';
+import {useDockEdges} from './useDockEdges';
 import {panelKey} from '../registries';
 import {chromeOptions,type Chrome} from './layoutProfiles';
 
 export function useGisLayout(dock:DockviewApi|undefined,scope?:string){
+  useDockEdges(dock);
   const key=scope&&scope+':bars';
   const [chrome,set]=useState(()=>{
     try{return chromeOptions(key&&localStorage.getItem(key)?JSON.parse(localStorage.getItem(key)!):undefined)}

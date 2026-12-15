@@ -309,3 +309,18 @@
   .ovg-online .ovg-project-map .ovg-map-status>.ovg-number[data-unit] input{width:40px}
   .ovg-online .ovg-project-map .ovg-map-status>.ovg-unit{padding-inline:2px}
 }
+
+.ovg-online-body .dv-floating-overlay-host .dv-resize-container{max-width:100%;max-height:100%}
+.ovg-online-body .dv-sash[role=separator]:focus-visible{background:var(--wb-active);outline:1px solid var(--wb-active)}
+.ovg-split-guide{position:fixed;z-index:2147483646;pointer-events:none;background:Highlight}
+
+.ovg-library .ovg-presets{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}
+.ovg-library .ovg-presets button{justify-content:center;gap:9px;min-height:50px}
+.ovg-presets [data-layout]{display:grid;width:38px;height:26px;gap:2px;grid-template-columns:9px 1fr;grid-template-rows:1fr 7px}
+.ovg-presets i{background:var(--text-muted);opacity:.42;border-radius:2px}
+.ovg-presets i:first-child{grid-row:span 2}
+.ovg-presets i:nth-child(2){background:var(--wb-active);opacity:.9}
+.ovg-presets [data-layout=analysis]{grid-template-columns:7px 1fr 10px}
+.ovg-presets [data-layout=analysis] i:nth-child(2),.ovg-presets [data-layout=map] i:nth-child(2){grid-row:span 2}
+.ovg-presets [data-layout=analysis]::after{content:'';grid-column:3;grid-row:2;background:var(--text-muted);opacity:.42;border-radius:2px}
+.ovg-presets [data-layout=map] i:last-child{display:none}

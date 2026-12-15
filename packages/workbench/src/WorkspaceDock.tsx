@@ -120,12 +120,15 @@ function WorkspaceDock({ appHome, surface, user, visible, home, framework, busin
         const r=group.element.getBoundingClientRect();
         const side=r.right<=box.left||r.left>=box.right;
         const below=r.top>=box.bottom || (side&&r.top>box.top&&r.bottom>=box.bottom);
-        return [{group,width:side?group.api.width:0,
+        return [{group,left:r.right<=box.left,width:side?group.api.width:0,
           height:r.bottom<=box.top||below?group.api.height:0}];
       });
     };
     function restore(keep:ReturnType<typeof snapshot>,widthChanged=true,heightChanged=true){
-      for(const {group,width,height} of keep){
+      // On a narrower desktop a right pane at its maximum may no longer fit.
+      // Size it first so Dockview can trim it when the left tree is restored.
+      const ordered=widthChanged?[...keep].sort((a,b)=>Number(a.left)-Number(b.left)):keep;
+      for(const {group,width,height} of ordered){
         if(!api!.groups.includes(group)||group.api.location.type!=='grid')continue;
         if(widthChanged&&width&&group.api.width!==width)group.api.setSize({width});
         if(heightChanged&&height&&group.api.height!==height)group.api.setSize({height});

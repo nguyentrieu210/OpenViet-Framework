@@ -149,6 +149,10 @@ Tệp, HTTP, hộp thư và thiết bị giả trong dev. Khóa duy nhất theo 
 - [ ] T095 [US1] FR-004 Đưa tỷ lệ danh nghĩa, khóa tỷ lệ và phóng đại ký hiệu, nhãn, con trỏ vào `packages/workbench/src/gis/displayScale.ts`, `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/src/gis/Navigation.tsx`, `packages/workbench/tests/gis-display-scale.test.mjs`. | check: SHELL-04
 - [ ] T096 [US1] FR-004 Ngừng cập nhật khung hình, giữ khung cuối, báo tiến độ và lỗi theo lớp, nguồn ảnh trong `packages/workbench/src/gis/useMapSurface.ts`, `packages/workbench/src/gis/Panels.tsx`, `packages/workbench/src/gis/cartography.tsx`, `apps/web/src/gis/ProjectBackground.tsx`, `apps/web/src/gis/GoogleTiles.tsx`. | check: SHELL-04
 - [ ] T097 [US1] FR-004 Thêm nút Render, tỷ lệ, phóng đại và thu gọn thanh khi mở AI cùng dock phải trong `packages/workbench/src/gis/MapReadout.tsx`, `packages/workbench/src/gis/gisMap.css`, `packages/workbench/src/gis/desktop.css`. | check: SHELL-04
+- [ ] T098 [US2] FR-009 FR-010 Điều chỉnh bộ chia bằng phím, kéo đường chỉ và hủy không đổi camera trong `packages/workbench/src/gis/useDockEdges.ts`, `packages/workbench/src/gis/useGisLayout.ts`, `packages/workbench/src/gis/desktop.css`. | check: DOCK-01
+- [ ] T099 [US2] FR-010 Giữ khung nổi bên trong Dockview khi ghép tách, khôi phục và đổi cỡ tại `packages/workbench/src/gis/DockTool.tsx`, `packages/workbench/src/gis/useGisLayout.ts`, `packages/workbench/src/gis/desktop.css`. | check: DOCK-02
+- [ ] T100 [US2] FR-009 FR-010 Giữ kích thước cột trái khi thu cửa sổ từ bố cục có khung phải rộng tối đa tại `packages/workbench/src/WorkspaceDock.tsx`. | check: DOCK-01
+- [ ] T101 [US2] FR-010 Phục hồi ba mẫu QGIS, Bản đồ và Phân tích từ chrome-preferences.ts, thử đổi qua lại, bố cục cá nhân và F5 tại `packages/workbench/src/gis/LayoutLibrary.tsx`, `packages/workbench/src/gis/layoutProfiles.ts`, `packages/workbench/src/gis/desktop.css`, `packages/workbench/tests/gis-layout-profiles.test.mjs`. | check: DOCK-02
 
 ## Nghiệm thu
 - [ ] T086 FR-001 Tổng hợp `docs/qa/gis/acceptance.md`, chặn công bố tương đương khi thiếu ca, có kết quả chặn hoặc chưa so dữ liệu. | check: all cases

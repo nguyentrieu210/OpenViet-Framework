@@ -75,7 +75,8 @@ export function dockTitle(tool:Tool){
       if(!self)return;
       if(!floating){
         const width=Math.max(270,self.group.api.width),height=Math.max(210,self.group.api.height);
-        dock.addFloatingGroup(self,{width,height,x:112,y:80});
+        dock.addFloatingGroup(self,{width:Math.min(width,dock.width),height:Math.min(height,dock.height),
+          x:Math.max(0,Math.min(112,dock.width-width)),y:Math.max(0,Math.min(80,dock.height-height))});
         return;
       }
       const {relativeTo,direction,size}=sideSlot(dock,tool);
