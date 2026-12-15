@@ -178,11 +178,11 @@ export default function HostedGis({active, onCloud, onFlycam, incoming, consumed
   const [restoreCamera,setRestore]=useState<Camera>();
   const [synced,sync]=useState<{version:unknown;name:string}>();
   const [viewKey,setViewKey]=useState('');
-  const keyOf=(v:Camera)=>[...v.center,v.resolution,v.bearing].map(n=>n.toFixed(8)).join(',');
+  const keyOf=(v:Camera)=>[...v.center,v.resolution,v.bearing,v.pitch??0].map(n=>n.toFixed(8)).join(',');
   const version=()=>({layers,grid,view:keyOf(camera.current)});
   const camera=useRef<Camera>({center:[107,16],resolution:2500,bearing:0});
-  const trackCenter=useCallback((center:[number,number],resolution:number,bearing:number)=>{
-    camera.current={center,resolution,bearing};
+  const trackCenter=useCallback((center:[number,number],resolution:number,bearing:number,pitch=0)=>{
+    camera.current={center,resolution,bearing,pitch};
     setViewKey(keyOf(camera.current));
   },[]);
   const last=synced?.version as ReturnType<typeof version>|undefined;

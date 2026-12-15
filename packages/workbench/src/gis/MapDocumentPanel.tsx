@@ -38,7 +38,6 @@ export function MapDocumentPanel(){
       {doc.intent.mode!=='preserve' && <button type="button" disabled={blocked} onClick={()=>doc.setView('preserve')}>Giữ góc nhìn cũ</button>}
       {doc.dirty && <button type="button" disabled={locked} onClick={doc.discard}>Bỏ bản nháp hiển thị</button>}
       <small>{doc.allowed?'Lưu thứ tự, màu và hiển thị lớp cho dự án. Đối tượng được lưu riêng.':'Chỉ xem cấu hình của dự án.'}</small>
-      {viewpoint && viewpoint.pitch!==0 && <small>Bản đồ 2D giữ nguyên góc nghiêng đã lưu nếu bạn không đặt góc nhìn mới.</small>}
     </div>}
     {doc.problem && <p role="alert">{doc.problem}</p>}
     {(doc.notice||doc.working) && <p role="status">{doc.working?'Đang xử lý…':doc.notice}</p>}

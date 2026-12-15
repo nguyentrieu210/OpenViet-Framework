@@ -5,13 +5,13 @@ import type {LayerState} from './useProject';
 
 // Old MapLibre project zoom is based on a 512 px world at zoom zero.
 const initialResolution=2*Math.PI*6378137/512;
-type Camera={center:[number,number];resolution:number;bearing:number};
-const cameraFor=(v:ProjectViewpoint):Camera=>({center:[v.longitude,v.latitude],resolution:initialResolution/2**v.zoom,bearing:v.bearing});
-function capture({center:[longitude,latitude],resolution,bearing}:Camera):ProjectViewpoint {
+type Camera={center:[number,number];resolution:number;bearing:number;pitch:number};
+const cameraFor=(v:ProjectViewpoint):Camera=>({center:[v.longitude,v.latitude],resolution:initialResolution/2**v.zoom,bearing:v.bearing,pitch:v.pitch});
+function capture({center:[longitude,latitude],resolution,bearing,pitch}:Camera):ProjectViewpoint {
   const zoom=Math.log2(initialResolution/resolution);
   if(zoom<0||zoom>22||Math.abs(longitude)>180||Math.abs(latitude)>85.05112878)
     throw new Error('Góc nhìn nằm ngoài phạm vi lưu. Hãy chọn mức thu phóng từ 0 đến 22.');
-  return {longitude,latitude,zoom,bearing:bearing>180?bearing-360:bearing,pitch:0,crs:4326};
+  return {longitude,latitude,zoom,bearing:bearing>180?bearing-360:bearing,pitch,crs:4326};
 }
 
 export function applyReferences(rows:LayerState[],config:ProjectConfig){
@@ -56,8 +56,8 @@ export function useMapDocument(client:GisClient,scope:GisScope,rows:LayerState[]
   const [fit,reset]=useState(0);
   const live=useRef<Camera|null>(null);
   const op=useRef<AbortController|null>(null);
-  const track=useCallback((center:[number,number],resolution:number,bearing:number)=>{
-    live.current={center,resolution,bearing};
+  const track=useCallback((center:[number,number],resolution:number,bearing:number,pitch=0)=>{
+    live.current={center,resolution,bearing,pitch};
   },[]);
   function locate(view:ProjectViewpoint|null){
     position(view?cameraFor(view):undefined);

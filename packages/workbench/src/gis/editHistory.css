@@ -1,5 +1,5 @@
 .gis-panel .ovg-log-trigger {padding:4px 6px;gap:4px;font-size:12px;border:0;background:transparent;color:var(--text-muted)}
-.ovg-journal {width:min(850px,90vw);height:min(580px,85vh);padding:0;border:1px solid var(--border-subtle);color:var(--text-primary);background:var(--surface-card);border-radius:12px;box-shadow:0 18px 64px #10243738;font:13px/1.45 var(--ov-font,system-ui,sans-serif)}
+.ovg-journal {--wb-active:var(--ov-accent,var(--brand-accent,#005ca5));width:min(850px,90vw);height:min(580px,85vh);padding:0;border:1px solid var(--border-subtle);color:var(--text-primary);background:var(--surface-card);border-radius:12px;box-shadow:0 18px 64px #10243738;font:13px/1.45 var(--ov-font,system-ui,sans-serif)}
 .ovg-journal[open] {display:flex;flex-direction:column}
 .ovg-journal::backdrop {background:#10243766}
 .ovg-journal header,.ovg-journal footer {display:flex;align-items:center;gap:8px;padding:10px 16px}
@@ -12,7 +12,7 @@
 .ovg-journal button:disabled {opacity:.65;cursor:default}
 .ovg-journal button:focus-visible {outline:2px solid var(--wb-active);outline-offset:-2px}
 .ovg-journal footer button {padding:6px 12px;border-color:var(--border-control)}
-.ovg-journal .ovg-confirm,.ovg-journal .ovg-confirm:hover:not(:disabled) {background:var(--wb-active);color:var(--surface-card)}
+.ovg-journal .ovg-confirm,.ovg-journal .ovg-confirm:hover:not(:disabled) {background:var(--ov-action,#005ca5);color:white}
 .ovg-journal footer span,.ovg-journal time,.ovg-journal small,.ovg-journal section p {font-size:12px;color:var(--text-muted)}
 .ovg-journal p[role=alert] {margin:6px 16px;color:var(--danger)}
 .ovg-log-body {display:grid;grid-template-columns:230px 1fr;flex:1;min-height:0;overflow:hidden}

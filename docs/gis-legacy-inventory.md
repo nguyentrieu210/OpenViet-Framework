@@ -66,7 +66,7 @@ Script in JSON gồm đường dẫn đầy đủ, số tệp theo thư mục, �
 | MAPVIEW TEMPORAL | Thiếu | `SecondaryMapView`, `TemporalMapView` cũ có so sánh và điều khiển thời gian. Địa cầu mới không thay thế hai công cụ này. |
 | STYLE LABEL | Một phần | `LayerStyle` có màu, kích thước, độ mờ, nhãn trường. Thiếu quy tắc ký hiệu, phân lớp theo giá trị, biểu đồ, nhãn theo biểu thức, xung đột và nhập/xuất kiểu từ `symbology/`. |
 | ATTR ATTR_EDIT ATTR_FORM SCHEMA QUERY | Một phần | `AttributeTable`, `Panels`. Tìm, lọc, sửa ô, thêm trường cục bộ và ghi theo metadata máy chủ. Cần mẫu nhập, quan hệ, ràng buộc, truy vấn không gian và phân trang toàn nguồn. |
-| BULK CALC JOIN STATS | Một phần | Nút ƒx trong bảng tệp có gán hàng loạt, sao chép trường, tính số, thống kê nhóm và xuất CSV. Còn thiếu ghép bảng theo khóa, hàm biểu thức nâng cao và giao dịch tính trên máy chủ. |
+| BULK CALC JOIN STATS | Một phần | Nút ƒx trong bảng tệp có gán hàng loạt, sao chép trường, tính số, thống kê nhóm và xuất CSV. Dự án PostGIS dùng FieldCalculator với chọn theo lớp, tính thử và ghi giao dịch qua API field-calculation. Còn thiếu ghép bảng theo khóa và thống kê nhóm trên toàn nguồn trực tuyến. |
 | EDIT POINT LINE POLYGON MOVE VERTEX UNDO REDO ERASE EDITHISTORY | Một phần | `localEdits` và `GisMap` hỗ trợ hình đơn 2D, chỉnh đỉnh và hoàn tác cục bộ. `api.ts` có thao tác tạo, lưu, dời, xóa theo quyền. `EditHistory.tsx` hiển thị trước và sau, đảo lần mới nhất trên PostGIS và đối chiếu mã thao tác khi mất phản hồi. Chưa có hoàn tác nhiều bước liên tiếp và chỉnh sửa theo nhánh. |
 | DELSEL SPLIT MERGE TOPOLOGY TOPOCHECK | Một phần | Có xóa tập chọn cùng lớp tệp với xác nhận và hoàn tác. Quality kiểm tra thiếu hình, trùng ID, tọa độ, đỉnh và tự cắt. Cần tách, ghép và sửa topo có xác nhận. |
 | IMPORT EXPORT | Một phần | Đọc và ghi GeoJSON, xuất riêng tập chọn một lớp, CSV bảng thuộc tính. importVector hỗ trợ CSV tọa độ, KML, GPX và ZIP Shapefile WGS 84. Còn thiếu hàng đợi, kiểm chứng, xuất theo vùng nhìn, WKT và định dạng nhị phân. |
@@ -116,3 +116,9 @@ Báo cáo này đã kiểm kê tĩnh cả hai cây và đối chiếu mã nguồ
 Đã kiểm tra bằng Chromium với API Rust và PostGIS riêng, danh tính mô phỏng. Sau khi đổi thứ tự hai lớp, nhãn, nhóm lồng, độ đậm và bán kính, tải lại dự án vẫn đọc đúng trạng thái. Chuyển địa cầu về 2D khi bắt đầu vẽ đã đạt. Google Hybrid và Satellite đã kiểm thử bằng ô ảnh mô phỏng, gồm lỗi tải. Chưa kiểm tra nguồn thực tế, EOX và Sentinel theo tháng. Xem thêm kiểm thử hồi quy dùng dữ liệu mô phỏng trong `e2e/spatial-tools.local.mjs`.
 
 Đã thử trên dự án PostGIS riêng với phiên Framework mô phỏng. Chromium tạo điểm, sửa thuộc tính, xem lịch sử, hủy xác nhận và đối chiếu lần hoàn tác sau khi chặn phản hồi thành công. Kiểm tra làm lại, hoàn tác tiếp, xung đột 409 và gửi lại cùng mã đều đạt. Trường hợp chỉ đọc đã kiểm tra trong `e2e/gis-workbench.mjs` bằng API mô phỏng.
+
+### Góc nhìn, quản lý lớp và tính trường
+
+Đối chiếu `QgisWorkspace.tsx` (QgisLayerDock) và `attributes/ServerFieldCalculator.tsx` tại 0c49d376. Đã nối ba thẻ Lớp, Trình duyệt và Chú giải, lọc trạng thái, công cụ cây và menu từng lớp. Chưa có đủ trình kết nối ngoài, đa chọn lớp, chủ đề cá nhân và chú giải theo quy tắc. Góc nghiêng MapLibre 0–60° dùng chung với phép đổi tọa độ của công cụ. Thiếu địa hình cao độ.
+
+Thử riêng trên i7 với PostGIS và phiên Framework mô phỏng. Đã tạo lớp từ khung trống, duyệt nguồn, xem ký hiệu, thu mở nhóm, xoay và nghiêng bằng chuột phải, kéo điểm nhìn rồi chọn lại đối tượng, lưu góc và tải lại. Tính diện tích trên hai vùng, chọn một trong hai để ghi, từ chối phiên bản cũ, lỗi chia cho 0, tính cả lớp, đối chiếu mất phản hồi và hoàn tác đều đạt.

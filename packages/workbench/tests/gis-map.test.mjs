@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   project, unproject, readShape, editableDraft, finishDraft, fitShapes, toScreen, fromScreen,
-  scaleBar, isPosition, pan, zoomAt,
+  scaleBar, isPosition, pan, zoomAt, mapPlane, clampPitch,
 } from '../src/gis/mapGeometry.ts';
 
 const frame = { width: 820, height: 520 };
@@ -71,4 +71,21 @@ test('GIS round-trips simple geometry, closes polygons once and rejects degenera
   assert.equal(finishDraft({ kind: 'LineString', vertices: [points[0], points[0]] }), null);
   assert.equal(finishDraft({ kind: 'Polygon', vertices: points.slice(0, 2) }), null);
   assert.equal(finishDraft({ kind: 'Polygon', vertices: [[104, 12], [105, 13], [106, 14]] }), null);
+});
+
+test('Pitch and rotation preserve picking, cursor zoom and ground extent',()=>{
+  const view={center:project(points[0]),resolution:8};
+  for(const size of [frame,{width:1510,height:480},{width:530,height:800}])
+    for(const pitch of [0,15,45,60])for(const bearing of [-135,-30,0,85,179]){
+      const plane=mapPlane(size,bearing,pitch);
+      for(const x of [0,120,size.width])for(const y of [0,200,size.height]){
+        const ground=plane.ground([x,y]);
+        near(plane.screen(ground),[x,y]);
+        assert.ok(Math.abs(ground[0]-size.width/2)<=plane.cover.width/2+1e-7);
+        assert.ok(Math.abs(ground[1]-size.height/2)<=plane.cover.height/2+1e-7);
+        const coordinate=fromScreen(ground,view,size);
+        near(plane.screen(toScreen(coordinate,zoomAt(view,size,ground,.5),size)),[x,y]);
+      }
+    }
+  assert.deepEqual([clampPitch(-1),clampPitch(75),clampPitch(NaN)],[0,60,0]);
 });

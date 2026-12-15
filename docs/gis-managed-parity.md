@@ -49,6 +49,8 @@ Mọi đường dẫn dưới đây có tiền tố `/api/v1`. Ký hiệu `O` l�
 | GET hoặc POST `O/projects`, GET `O/effective-permissions?project_id=…` | Lọc dự án đang hoạt động đúng tổ chức. Kiểm tra `project.edit` trước khi cho sửa. Quyền tạo dự án phải do máy chủ quyết định riêng. | `tenancy.rs` |
 | GET `P/layers?limit=100&after_id=…` | Đối chiếu tổ chức, dự án, nguồn, sơ đồ và quyền `feature_read`, `edit`. Mỗi quyền cần khả dụng và được cấp cho người đang đăng nhập. Vòng lặp phân trang từ chối con trỏ lặp. | `catalog.rs` |
 | GET và PUT `P/map`, GET `P/map/operations/{operation_id}`, GET `P/map/history` | Đối chiếu tổ chức, dự án, phiên bản và mã thao tác. Giữ nháp khi xung đột. Áp dụng bản cũ thành nháp, chỉ ghi khi xác nhận lưu. | `catalog.rs` |
+| GET `P/spatial/sources` | Phân trang theo `after_id`, đối chiếu dự án và tổ chức cho trang và từng nguồn. | `catalog.rs` |
+| POST `P/sources/{source_id}/field-calculation` | Tính thử rồi mới ghi với cùng phạm vi, mã thao tác và phiên bản nguồn. Kiểm tra nguồn, trường, số dòng, mã đối tượng mẫu và biên nhận. | `editing.rs`, `field_calc.rs` |
 | POST `P/layers/manual` | `operation_id` dạng UUID, tên, `geometry_family`, các trường. Kiểm tra lại mã thao tác cùng ID lớp và nguồn trả về. | `catalog_write.rs` |
 | GET `P/layers/{layer_id}/features` | Gắn `content_revision`, `schema_revision`, `response_crs=4326`, `include_geometry=true`, `limit=500`, tùy chọn `after_feature_id`. Chỉ nhận đúng ngữ cảnh lớp, nguồn, phiên bản và CRS. | `catalog.rs` |
 | GET `P/sources/{source_id}/changesets?limit=200` và GET chi tiết theo mã | Đối chiếu tổ chức, dự án, nguồn, mã thay đổi và dữ liệu từng thao tác. | `editing.rs` |

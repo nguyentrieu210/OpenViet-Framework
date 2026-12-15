@@ -6,10 +6,10 @@ import { Suspense,useContext,useState,useMemo,useEffect } from 'react';
 import { IconDelete, IconEdit, IconLocation, IconPlus, IconSearch } from '@arco-design/web-react/icon';
 import {LayerSettings,LayerTree} from './ProjectLayers';
 import {EditHistory} from './EditHistory';
-import {MapDocumentPanel} from './MapDocumentPanel';
 import {MapControls} from './MapControls';
-import {combineSelection,targetKey,type Change} from './mapSelection';
-import { GisMap, type MapTool,type GisSelection,type GisEditMode } from './GisMap';
+import {FieldCalculator} from './FieldCalculator';
+import {targetKey} from './mapSelection';
+import { GisMap, type MapTool,type GisEditMode } from './GisMap';
 import { editableDraft } from './mapGeometry';
 import { fieldValue, label, useGis } from './projectModel';
 import type { GisFeature, GisField } from './api';
@@ -35,26 +35,17 @@ export function MapPanel() {
       : layer.features.map(f=>f.id===feature.id ? feature : f)};
   });
   const [tool,setTool]=useState<MapTool>('select');
-  const [fit,fitAll]=useState(0),[layerFit,fitLayer]=useState(0),[setFit,fitSelection]=useState(0);
-  const [selection,setSelection]=useState<GisSelection[]>([]);
+  const [fit,fitAll]=useState(0),[setFit,fitSelection]=useState(0);
+  const {selection:visible,pick}=m;
   const index=useMemo(()=>{
     const loaded=new Map<string,string>();
     for(const layer of m.mapLayers)for(const f of layer.features)
       loaded.set(targetKey({layerId:layer.id,featureId:f.id}),layer.name+' · '+label(f));
     return loaded;
   },[m.mapLayers]);
-  const visible=selection.filter(f=>index.has(targetKey(f)));
   const marked=new Set(visible.map(targetKey));
   const incomplete=m.layers.some(l=>l.visible&&(l.pending||l.next||l.error));
-  useEffect(()=>{setSelection([])},[m.revision]);
-  useEffect(()=>{if(!m.selected)setSelection([])},[m.selected]);
   useEffect(()=>{if(m.busy)setTool('select')},[m.busy]);
-  function pick(hits:GisSelection[],mode:Change){
-    if(m.busy)return;
-    const next=combineSelection(visible,hits,mode);
-    setSelection(next);
-    m.choose(next[0]??null);
-  }
   return <div className="ovg-project-map" data-globe={globe}>
     <div role="toolbar" aria-label="Công cụ bản đồ" className="ov-local-gis-tools">
       {Globe&&Background&&<div role="group" aria-label="Chế độ bản đồ">
@@ -64,7 +55,7 @@ export function MapPanel() {
         {globe&&<button type="button" aria-pressed={grid} onClick={()=>showGrid(!grid)}>Lưới</button>}
       </div>}
       <MapControls globe={globe} tool={tool} setTool={setTool} busy={m.busy} hasLayer={!!m.mapLayers.length}
-        visible={!!m.layer?.visible} fit={()=>fitAll(n=>n+1)} fitLayer={()=>fitLayer(n=>n+1)}
+        visible={!!m.layer?.visible} fit={()=>fitAll(n=>n+1)} fitLayer={()=>m.fitLayer(n=>n+1)}
         toggleTable={()=>m.open('table')}/>
       <span role="status" title="Phép phân tích trong Công cụ PostGIS áp dụng cho toàn lớp">{incomplete?'Chỉ chọn phần đã tải':''}</span>
     </div>
@@ -90,7 +81,7 @@ export function MapPanel() {
         <Suspense fallback={null}><Background view={view} size={size} bearing={bearing} source={terrain}
           failed={()=>{change('local');failed(true);}}/></Suspense>}
       tool={tool} onToolChange={setTool} activeLayerId={m.layer?.meta.id}
-    fitLayerKey={layerFit} fitSetKey={setFit} onPick={pick} marked={marked} layers={layers} topLayerFirst onCenter={m.doc.track} restoreCamera={m.doc.camera} selected={m.draft && m.layer ? {layerId:m.layer.meta.id,featureId:m.draft.feature.id} : m.selected}
+    fitLayerKey={m.layerFit} fitSetKey={setFit} onPick={pick} marked={marked} layers={layers} topLayerFirst onCenter={m.doc.track} restoreCamera={m.doc.camera} selected={m.draft && m.layer ? {layerId:m.layer.meta.id,featureId:m.draft.feature.id} : m.selected}
     editMode={m.drawing} onSelect={target=>m.choose(target)} onCancel={m.cancel} onApply={m.geometry}
     fitKey={m.doc.fit+'-'+fit} fitSelectionKey={m.zoom} disabled={m.saving || !!m.draft}/>
   </div>;
@@ -132,13 +123,11 @@ function Search() {
 export function LayersPanel() {
   const m=useGis();
   const layer=m.layer;
-  return <section className="gis-panel">
-    <MapDocumentPanel/>
-    <div className="gis-section"><strong>Lớp bản đồ</strong><span>{m.layers.length}</span><EditHistory/></div>
-    {!m.layers.length && <p>{m.loading ? 'Đang tải các lớp…' : m.failure || 'Chưa có lớp dữ liệu.'}</p>}
-    <LayerTree/>
-    {layer?.visible && <>
-      <div className="gis-section"><strong>Đối tượng</strong><span>{m.rows.length} / {layer.meta.featureCount ?? layer.features.length}</span></div>
+  const [tab,setTab]=useState('layers');
+  return <section className="gis-panel ovg-layer-dock" aria-label="Quản lý lớp">
+    <LayerTree tab={tab} setTab={setTab}/>
+    {tab==='layers'&&layer?.visible && <>
+      <div className="gis-section"><strong>Đối tượng</strong><span>{m.rows.length} / {layer.meta.featureCount ?? layer.features.length}</span><EditHistory/></div>
       <Search/>
       {!m.rows.length && !layer.pending && !layer.error && <p>{m.filter ? 'Không có kết quả trong trang đã tải.' : 'Lớp chưa có đối tượng.'}</p>}
       <div className="gis-list">{m.rows.map(f=><button key={f.id} disabled={m.busy}
@@ -153,19 +142,29 @@ export function TablePanel() {
   const m=useGis(), row=m.layer;
   const [sort,order]=useState({id:'',asc:true});
   if (!row?.visible) return <p className="gis-empty">Chọn một lớp đang hiển thị.</p>;
+  const selection=new Set(m.selection.filter(p=>p.layerId===row.meta.id).map(p=>p.featureId));
+  const selected=m.rows.filter(f=>selection.has(f.id));
+  const selectionComplete=!!m.rows.length&&selected.length===m.rows.length;
+  const mark=(items:GisFeature[],on:boolean)=>m.pick(items.map(f=>({layerId:row.meta.id,featureId:f.id})),on?'add':'remove',true);
   const sortKey=row.meta.fields.some(f=>f.id===sort.id) ? sort.id : '';
   const value=(f:GisFeature)=>sortKey ? f.properties[sortKey] : f.id;
   const data=[...m.rows].sort((a,b)=>display(value(a)).localeCompare(display(value(b)),'vi',{numeric:true})*(sort.asc ? 1:-1));
   return <div className="gis-panel">
-    <div className="gis-section"><strong>{row.meta.name}</strong><span>{data.length} đối tượng đã tải</span></div>
+    <div className="gis-section"><strong>{row.meta.name}</strong><span>{data.length} đối tượng đã tải{selection.size>0?' · Đã chọn '+selection.size:''}</span>
+      <FieldCalculator key={row.meta.id} selected={[...selection]}/></div>
     <Search/>
-    <table><thead><tr>{[{id:'',name:'Mã'},...row.meta.fields].map(field=><th key={field.id}>
+    <table><thead><tr><th className="ovg-tick">
+      <input type="checkbox" aria-label="Chọn các dòng đang hiển thị" checked={selectionComplete}
+        ref={el=>{if(el)el.indeterminate=!!selected.length&&!selectionComplete;}}
+        disabled={m.busy||!data.length} onChange={e=>mark(data,e.target.checked)}/></th>{[{id:'',name:'Mã'},...row.meta.fields].map(field=><th key={field.id}>
       <button onClick={()=>order({id:field.id,asc:sort.id!==field.id || !sort.asc})}>
         {field.name}{sortKey===field.id && (sort.asc?' ↑':' ↓')}</button></th>)}</tr></thead>
-    <tbody>{data.map(f=><tr key={f.id} data-active={m.feature?.id===f.id} onClick={e=>{
-      if(!(e.target as Element).closest('button') && !window.getSelection()?.toString())
+    <tbody>{data.map(f=><tr key={f.id} data-active={m.feature?.id===f.id} data-picked={selection.has(f.id)} onClick={e=>{
+      if(!(e.target as Element).closest('button,input,.ovg-tick') && !window.getSelection()?.toString())
         m.choose({layerId:row.meta.id,featureId:f.id},true);
     }}>
+      <td className="ovg-tick"><input type="checkbox" checked={selection.has(f.id)} disabled={m.busy}
+        aria-label={'Chọn dòng '+f.id} onChange={e=>mark([f],e.target.checked)}/></td>
       <td><button disabled={m.busy} onClick={()=>m.choose({layerId:row.meta.id,featureId:f.id},true)}>{f.id}</button></td>
       {row.meta.fields.map(field=><td key={field.id}>{display(f.properties[field.id])}</td>)}
     </tr>)}</tbody></table><More/>

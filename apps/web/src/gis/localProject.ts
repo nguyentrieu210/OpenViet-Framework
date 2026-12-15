@@ -2,7 +2,7 @@ import {readGeoJson} from '@openviet-framework/workbench/gis/map';
 import type {LocalLayer} from './HostedGis';
 import {collection} from './localEdits';
 
-export type Camera = {center:[number,number]; resolution:number; bearing:number};
+export type Camera = {center:[number,number]; resolution:number; bearing:number; pitch?:number};
 type Project = {layers:LocalLayer[]; camera:Camera; grid:boolean};
 const format = 'OpenVietGIS';
 const mib = 1024 * 1024;
@@ -24,10 +24,10 @@ function range(value:unknown, min:number, max:number): value is number {
 function cameraOf(value:unknown): Camera {
   const error='Tâm, độ phân giải hoặc góc xoay bản đồ không hợp lệ.';
   check(object(value),error);
-  const {center,resolution,bearing}=value;
+  const {center,resolution,bearing,pitch}=value;
   check(Array.isArray(center) && center.length===2 && range(center[0],-180,180) &&
-    range(center[1],-85.05112878,85.05112878) && range(resolution,0.005,500000) && range(bearing,-360,360),error);
-  return {center:[center[0],center[1]],resolution,bearing};
+    range(center[1],-85.05112878,85.05112878) && range(resolution,0.005,500000) && range(bearing,-360,360) && (pitch===undefined||range(pitch,0,60)),error);
+  return {center:[center[0],center[1]],resolution,bearing,...(pitch?{pitch}:{})};
 }
 
 function caption(value:unknown): value is string {

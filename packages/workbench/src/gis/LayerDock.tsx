@@ -1,0 +1,122 @@
+import {useEffect,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
+import {IconBranch,IconStorage,IconPalette,IconRefresh,IconPlus,IconFolderAdd,IconEye,IconEyeInvisible,IconExpand,IconShrink} from '@arco-design/web-react/icon';
+import {GisError,type GisClient} from './api';
+import {useGis} from './projectModel';
+import {describe,type LayerState} from './useProject';
+import {CreateDialog} from './ProjectTools';
+import {normalizeSearchText} from '../registries';
+
+const tabs=[['layers','Lớp',IconBranch],['browser','Trình duyệt',IconStorage],['legend','Chú giải',IconPalette]] as const;
+export type TabProps={tab:string;setTab:(tab:string)=>void};
+export function DockTabs({tab,setTab}:TabProps){
+  return <div className="ovg-layer-tabs" role="tablist" aria-label="Khung Lớp">
+    {tabs.map(([k,name,Icon],i)=><button key={k} role="tab" aria-selected={tab===k} tabIndex={tab===k?0:-1}
+      onClick={()=>setTab(k)} onKeyDown={e=>{
+        if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+        const next=(i+(e.key==='ArrowRight'?1:2))%3;
+        setTab(tabs[next][0]);e.preventDefault();
+        e.currentTarget.parentElement?.querySelectorAll('button')[next].focus();
+      }}><Icon/>{name}</button>)}
+  </div>;
+}
+export function Swatch({row}:{row:LayerState}){
+  const kind=row.meta.geometryType;
+  return <svg className="ovg-layer-key" width="19" height="18" viewBox="0 0 20 18" aria-hidden="true"
+    style={{color:row.color,opacity:row.ref?.style?.opacity??1}}>
+    {kind.endsWith('Point')?<circle cx="10" cy="9" r={Math.min(7,row.ref?.style?.radius??5)} fill="currentColor"/>:
+      kind.endsWith('LineString')?<path d="M1 13L7 5L12 10L19 3" fill="none" stroke="currentColor" strokeWidth={Math.min(5,row.ref?.style?.width??2)}/>:
+      <path d="M2 14L4 4L13 2L18 8L15 15Z" stroke="currentColor" fill="currentColor" fillOpacity=".3" strokeWidth="1.6"/>}
+  </svg>;
+}
+export function Legend(){
+  const m=useGis();
+  const rows=m.layers.filter(r=>r.visible&&r.meta.readable);
+  return <div className="ovg-catalog">
+    <h3>Chú giải bản đồ <small>{rows.length}</small></h3>
+    {!rows.length&&<p>Chưa có lớp đang hiển thị.</p>}
+    {rows.map(row=><button key={row.meta.id} disabled={m.busy} onClick={()=>{
+      m.activate(row.meta.id);m.inspect(row.meta.id);m.open('details');
+    }}><Swatch row={row}/><span>{row.ref?.group&&<small>{row.ref.group}</small>}{row.meta.name}</span></button>)}
+  </div>;
+}
+
+type Sources=Awaited<ReturnType<GisClient['projectSources']>>['sources'];
+export function SourceBrowser({back}:{back:()=>void}){
+  const m=useGis();
+  const [rows,setRows]=useState<Sources>([]);
+  const [next,cursor]=useState<string|null>(null);
+  const [filter,search]=useState('');
+  const [busy,wait]=useState(false);
+  const [error,warn]=useState('');
+  const task=useRef<AbortController|null>(null);
+  const seen=useRef(new Set<string>());
+  const query=normalizeSearchText(filter);
+  async function load(after:string|null){
+    task.current?.abort();
+    const controller=new AbortController();
+    task.current=controller;wait(true);warn('');
+    if(!after){seen.current.clear();setRows([]);cursor(null);}
+    try{
+      const page=await m.gis.projectSources(m.scope,after,controller.signal);
+      if(controller.signal.aborted)return;
+      if(page.next&&seen.current.has(page.next))throw new GisError(502,'Không thể đọc tiếp danh mục nguồn.');
+      if(page.next)seen.current.add(page.next);
+      setRows(prior=>after?[...prior,...page.sources]:page.sources);
+      cursor(page.next);
+    }catch(e){
+      if(controller.signal.aborted)return;
+      if(e instanceof GisError&&e.status===401){m.expire();return;}
+      if(e instanceof GisError&&e.status===403){setRows([]);cursor(null);}
+      warn(describe(e));
+    }finally{if(!controller.signal.aborted)wait(false);}
+  }
+  useEffect(()=>{void load(null);return ()=>task.current?.abort();},[m.scope.organizationId,m.scope.projectId,m.revision]);
+  const matching=rows.filter(s=>normalizeSearchText(s.name).includes(query));
+  return <div className="ovg-catalog">
+    <h3>Nguồn dữ liệu <small>{rows.length}</small>
+      <button aria-label="Làm mới nguồn" title="Làm mới nguồn" disabled={busy} onClick={()=>void load(null)}><IconRefresh/></button></h3>
+    <input type="search" aria-label="Tìm nguồn" placeholder="Tìm nguồn đã tải…" value={filter} onChange={e=>search(e.target.value)}/>
+    {busy&&<p role="status">Đang đọc danh mục…</p>}
+    {error&&<p role="alert">{error}</p>}
+    {!busy&&!error&&!matching.length&&<p>{query?'Không tìm thấy nguồn phù hợp.':'Dự án chưa có nguồn dữ liệu.'}</p>}
+    {matching.map(s=><details key={s.id}>
+      <summary>{s.name}</summary>
+      <small>{[s.geometry,s.crs?'EPSG:'+s.crs:'',s.count!==null?s.count+' đối tượng':''].filter(Boolean).join(' · ')}</small>
+      {s.state!=='ready'&&<p>Nguồn chưa sẵn sàng.</p>}
+      {m.layers.filter(r=>r.meta.sourceId===s.id&&r.meta.readable).map(r=><button type="button" key={r.meta.id}
+        disabled={m.busy||m.doc.working||!!m.doc.pending} onClick={()=>{m.activate(r.meta.id);back();}}><Swatch row={r}/>Mở lớp {r.meta.name}</button>)}
+      {s.fields.map(f=><div key={f.id} className="ovg-src-field">{f.name}<small>{f.type}</small></div>)}
+    </details>)}
+    {next&&<button disabled={busy} onClick={()=>void load(next)}>Tải thêm nguồn</button>}
+  </div>;
+}
+
+export function LayerTools({locked,groups,toggle}:{locked:boolean;groups:string[];toggle:(s:Set<string>)=>void}){
+  const m=useGis(),layer=m.layer;
+  const [create,setCreate]=useState(false);
+  const readable=m.layers.filter(r=>r.meta.readable);
+  const addBlocked=locked||m.doc.dirty||!m.doc.allowed;
+  const commands=[
+    [IconPlus,'Thêm lớp',addBlocked,()=>setCreate(true)],
+    [IconFolderAdd,'Thêm nhóm cho lớp đang chọn',locked||!layer?.meta.readable||!m.doc.allowed,()=>{
+      m.activate(layer!.meta.id);m.inspect(layer!.meta.id);m.open('details');
+    }],
+    [IconEye,'Hiện tất cả lớp',locked||!readable.some(r=>!r.visible),()=>m.showGroup(readable,true)],
+    [IconEyeInvisible,'Ẩn tất cả lớp',locked||!readable.some(r=>r.visible),()=>{m.choose(null);m.showGroup(readable,false);}],
+    [IconExpand,'Mở rộng cây lớp',!groups.length,()=>toggle(new Set())],
+    [IconShrink,'Thu gọn cây lớp',!groups.length,()=>toggle(new Set(groups))],
+  ] as const;
+  return <>
+    <div role="toolbar" aria-label="Công cụ lớp" className="ovg-layer-tools">
+      {commands.map(([Icon,name,disabled,run])=><button type="button" key={name} title={name} aria-label={name} disabled={disabled} onClick={run}><Icon/></button>)}
+      <small title="Số lớp">{m.layers.length}</small>
+    </div>
+    {!m.layers.length&&<div className="ovg-no-layers">
+      <IconBranch/><strong>{m.loading?'Đang tải lớp…':m.failure||'Chưa có lớp dữ liệu'}</strong>
+      {!m.loading&&!m.failure&&m.doc.allowed&&<button type="button" disabled={addBlocked} onClick={()=>setCreate(true)}><IconPlus/>Tạo lớp đầu tiên</button>}
+    </div>}
+    {create&&createPortal(<CreateDialog client={m.gis} {...m.scope} mode="layer" disabled={addBlocked}
+      onCreated={()=>m.refresh()} onExpired={m.expire} close={()=>setCreate(false)}/>,document.body)}
+  </>;
+}

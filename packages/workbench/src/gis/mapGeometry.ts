@@ -217,3 +217,29 @@ export function zoomWindow(start:XY, end:XY, view:MapView, size:MapSize, bearing
   const [dx,dy] = turn([(size.width-start[0]-end[0])/2, (size.height-start[1]-end[1])/2],bearing);
   return {...pan(view,dx,dy), resolution:clamp(view.resolution*Math.max(w/size.width,h/size.height),0.005,500_000)};
 }
+
+// MapLibre Mercator uses a vertical FOV of 2 atan(1/3). Keep the SVG tools,
+// image plane and hit tests on the same camera as the WebGL surface.
+export function clampPitch(angle:number){
+  return Number.isFinite(angle)?clamp(Math.round(angle*10)/10,0,60):0;
+}
+export function mapPlane({width,height}:MapSize,bearing:number,pitch:number){
+  const center:XY=[width/2,height/2];
+  const distance=Math.max(1,height*1.5);
+  const sin=Math.sin(pitch*rad),cos=Math.cos(pitch*rad);
+  function screen(pixel:XY):XY{
+    const [x,y]=turn(pixel,-bearing,center);
+    if(!pitch)return [x,y];
+    const scale=1/Math.max(.001,1-(y-center[1])*sin/distance);
+    return [center[0]+(x-center[0])*scale,center[1]+(y-center[1])*cos*scale];
+  }
+  function ground([x,y]:XY):XY{
+    const scale=1/Math.max(.001,cos+(y-center[1])*sin/distance);
+    return turn([center[0]+(x-center[0])*cos*scale,center[1]+(y-center[1])*scale],bearing,center);
+  }
+  const c=Math.abs(Math.cos(bearing*rad)),s=Math.abs(Math.sin(bearing*rad));
+  const far=1/(cos-sin/3);
+  const w=width*cos*far,h=height*far;
+  const cover={width:w*c+h*s,height:h*c+w*s};
+  return {screen,ground,cover,distance};
+}

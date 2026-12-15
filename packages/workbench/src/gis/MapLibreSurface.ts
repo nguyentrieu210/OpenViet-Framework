@@ -12,8 +12,8 @@ type Item={ref:GisSelection;geometry:GisGeometry|null;color:string;style?:GisMap
 type Batch={key:string;items:Item[]};
 type Rendered={id:string;rows:Item[];paint:string;layers:string[]};
 const resolution0=2*Math.PI*6378137/512;
-const camera=(view:MapView,bearing:number)=>({
-  center:unproject(view.center),zoom:Math.log2(resolution0/view.resolution),bearing,pitch:0
+const camera=(view:MapView,bearing:number,pitch:number)=>({
+  center:unproject(view.center),zoom:Math.log2(resolution0/view.resolution),bearing,pitch
 });
 
 function batches(items:Item[]){
@@ -119,11 +119,11 @@ export function mountSurface(host:HTMLDivElement,fail:()=>void,ready:()=>void){
   });
   map.on('idle',()=>{if(!disposed&&loaded)ready()});
   return {
-    camera(view:MapView,size:MapSize,bearing:number){
+    camera(view:MapView,size:MapSize,bearing:number,pitch:number){
       if(!size.width||!size.height)return;
       const canvas=map.getCanvas();
       if(canvas.clientWidth!==Math.round(size.width)||canvas.clientHeight!==Math.round(size.height))map.resize();
-      map.jumpTo(camera(view,bearing));
+      map.jumpTo(camera(view,bearing,pitch));
     },
     draw(items:Item[]){rows=items;sync()},
     hit([x,y]:XY):GisSelection|null{

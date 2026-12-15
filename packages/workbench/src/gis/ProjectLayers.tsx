@@ -3,16 +3,21 @@ import {IconDown,IconFolder,IconSearch,IconSettings} from '@arco-design/web-reac
 import {normalizeSearchText} from '../registries';
 import {useGis} from './projectModel';
 import type {LayerState} from './useProject';
+import {DockTabs,SourceBrowser,Legend,LayerTools,Swatch,type TabProps} from './LayerDock';
+import {MapDocumentPanel} from './MapDocumentPanel';
 import './projectLayers.css';
 
 const kinds:Record<string,string>={Point:'Điểm',LineString:'Đường',Polygon:'Vùng'};
 const types:Record<string,string>={text:'Văn bản',boolean:'Có/không',integer:'Số nguyên',float:'Số thực',date:'Ngày',datetime:'Ngày giờ'};
 const inGroup=(row:LayerState,path:string)=>row.ref?.group===path||row.ref?.group?.startsWith(path+'/');
-export function LayerTree(){
+export function LayerTree({tab,setTab}:TabProps){
+  const [state,setState]=useState('all');
+  const [menu,openMenu]=useState('');
   const m=useGis();
   const [filter,search]=useState('');
   const [closed,toggle]=useState<Set<string>>(new Set());
   const query=normalizeSearchText(filter);
+  useEffect(()=>{openMenu('');},[tab,m.revision,filter,state]);
   const dragged=useRef('');
   const [over,highlight]=useState('');
   const groups=useMemo(()=>{
@@ -28,13 +33,22 @@ export function LayerTree(){
     }
     return tree;
   },[m.layers]);
-  const rows=m.layers.filter(r=>!query||normalizeSearchText([r.meta.name,r.ref?.group,kinds[r.meta.geometryType]].join(' ')).includes(query));
+  const filtered=!!query||state!=='all';
+  const rows=m.layers.filter(r=>(state==='all'||(state==='on'?r.visible:state==='off'?!r.visible:r.meta.editable))
+    &&(!query||normalizeSearchText([r.meta.name,r.ref?.group,kinds[r.meta.geometryType]].join(' ')).includes(query)));
   const locked=m.loading||m.busy||m.doc.working||!!m.doc.pending;
-  const hidden=(path:string)=>!query&&closed.has(path);
+  const hidden=(path:string)=>!filtered&&closed.has(path);
   return <>
-    {(m.layers.length>3||!!filter)&&<div className="gis-search"><IconSearch/><input type="search" aria-label="Tìm lớp" placeholder="Tìm lớp hoặc nhóm…" value={filter}
-      onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')search('')}}/></div>}
-    {!rows.length&&!!query&&<small>Không có lớp phù hợp.</small>}
+    <DockTabs tab={tab} setTab={setTab}/>
+    {tab==='browser'?<SourceBrowser back={()=>setTab('layers')}/>:tab==='legend'?<Legend/>:<>
+    <LayerTools locked={locked} groups={filtered?[]:[...groups.keys()]} toggle={toggle}/>
+    {m.layers.length>0&&<div className="gis-search"><IconSearch/><input type="search" aria-label="Tìm lớp" placeholder="Tìm lớp hoặc nhóm…" value={filter}
+      onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')search('')}}/>
+      <select aria-label="Lọc lớp" value={state} onChange={e=>setState(e.target.value)}>
+        <option value="all">Tất cả</option><option value="on">Đang hiện</option><option value="off">Đang ẩn</option>
+        <option value="edit">Được sửa</option>
+      </select></div>}
+    {!rows.length&&filtered&&<small>Không có lớp phù hợp.</small>}
     {rows.map((row,index)=>{
       const parts=row.ref?.group?.split('/')??[];
       const prev=rows[index-1];
@@ -46,22 +60,23 @@ export function LayerTree(){
           const count=members.filter(r=>r.visible).length;
           const all=count===members.length&&count>0;
           return <div className="ovg-group" key={path} style={{paddingLeft:i*10}}>
-            <input type="checkbox" aria-label={'Hiển thị nhóm '+path} disabled={locked||!members.length||!!query}
+            <input type="checkbox" aria-label={'Hiển thị nhóm '+path} disabled={locked||!members.length||filtered}
               ref={el=>{if(el)el.indeterminate=count>0&&!all;}} checked={all}
               onChange={()=>{m.choose(null);m.search('');m.showGroup(members,!all);}}/>
-            <button type="button" disabled={!!query} aria-expanded={!hidden(path)} onClick={()=>{
+            <button type="button" disabled={filtered} aria-expanded={!hidden(path)} onClick={()=>{
               const next=new Set(closed);if(!next.delete(path))next.add(path);toggle(next);
             }}><IconDown/><IconFolder/><strong>{parts[i]}</strong><small>{count}/{members.length}</small></button>
           </div>;
         })}
         {!paths.some(hidden)&&<div className="gis-layer" data-active={m.layer===row}
+          onContextMenu={e=>{e.preventDefault();if(!locked&&row.meta.readable)openMenu(row.meta.id);}}
           data-drop={over===row.meta.id||undefined}
           onDragOver={e=>{
-            if(!dragged.current||dragged.current===row.meta.id||locked||query)return;
+            if(!dragged.current||dragged.current===row.meta.id||locked||filtered)return;
             e.preventDefault();e.dataTransfer.dropEffect='move';highlight(row.meta.id);
           }}
           onDrop={e=>{
-            if(!dragged.current||locked||query)return;
+            if(!dragged.current||locked||filtered)return;
             e.preventDefault();
             const from=m.layers.findIndex(r=>r.meta.id===dragged.current);
             if(from>=0&&from!==index)m.reorder(dragged.current,index-from);
@@ -70,14 +85,14 @@ export function LayerTree(){
           <input type="checkbox" aria-label={'Hiển thị '+row.meta.name} disabled={!row.meta.readable||locked}
             checked={row.visible} onChange={e=>{if(e.target.checked)m.activate(row.meta.id);
               else {m.show(row,false);if(m.layer===row)m.choose(null);}}}/>
-          <input type="color" disabled={locked||!row.meta.readable} aria-label={'Màu '+row.meta.name} value={row.color} onChange={e=>m.paint(row.meta.id,e.target.value)}/>
+          <label className="ovg-symbol"><Swatch row={row}/><input type="color" disabled={locked||!row.meta.readable} aria-label={'Màu '+row.meta.name} value={row.color} onChange={e=>m.paint(row.meta.id,e.target.value)}/></label>
           <button disabled={locked} onClick={()=>m.activate(row.meta.id)} title={row.meta.name}
-            draggable={!locked&&!query} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+            draggable={!locked&&!filtered} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
             aria-description="Kéo để đổi thứ tự hoặc dùng Alt và mũi tên lên, xuống."
             onDragStart={e=>{dragged.current=row.meta.id;e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-ovg-layer','move');}}
             onDragEnd={()=>{dragged.current='';highlight('');}}
             onKeyDown={e=>{
-              if(!query&&e.altKey&&['ArrowUp','ArrowDown'].includes(e.key)){
+              if(!filtered&&e.altKey&&['ArrowUp','ArrowDown'].includes(e.key)){
                 e.preventDefault();m.reorder(row.meta.id,e.key==='ArrowUp'?-1:1);
               }
             }}>
@@ -90,8 +105,17 @@ export function LayerTree(){
             <IconSettings/>
           </button>
         </div>}
+        {menu===row.meta.id&&<div role="menu" aria-label={'Thao tác · '+row.meta.name} className="ovg-row-menu"
+          onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))openMenu('')}}
+          onKeyDown={e=>{if(e.key==='Escape')openMenu('')}}>
+          <button autoFocus role="menuitem" disabled={locked} onClick={()=>{openMenu('');m.activate(row.meta.id);m.open('table')}}>Bảng thuộc tính</button>
+          <button role="menuitem" disabled={locked||!row.visible||!row.features.length} onClick={()=>{openMenu('');m.activate(row.meta.id);m.open('map');m.fitLayer(n=>n+1)}}>Phóng tới lớp</button>
+          <button role="menuitem" disabled={locked} onClick={()=>{openMenu('');m.activate(row.meta.id);m.inspect(row.meta.id);m.open('details')}}>Thuộc tính và ký hiệu</button>
+        </div>}
       </div>;
     })}
+    </>}
+    <div hidden={tab!=='layers'}><MapDocumentPanel/></div>
   </>;
 }
 

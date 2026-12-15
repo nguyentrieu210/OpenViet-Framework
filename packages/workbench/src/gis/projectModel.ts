@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { GisError, type GisFeature, type GisField, type GisGeometry, type GisScope } from './api';
+import {combineSelection,targetKey,type Change} from './mapSelection';
 import type { GisSelection, GisEditMode } from './GisMap';
 import { normalizeSearchText } from '../registries';
 import { describe, gis as defaultClient, useProject } from './useProject';
@@ -28,6 +29,8 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   const {layer, layers} = data;
   const [inspected,inspect]=useState('');
   const [selected, select] = useState<GisSelection|null>(null);
+  const [picks,setPicks]=useState<GisSelection[]>([]);
+  useEffect(()=>setPicks([]),[data.revision]);
   const [drawing, draw] = useState<GisEditMode>(null);
   const [draft, edit] = useState<Draft|null>(null);
   const [saving, setSaving] = useState(false);
@@ -40,6 +43,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   const searchField=layer?.meta.fields.some(f=>f.id===column) ? column : '';
   useEffect(()=>{setColumn('');setLimitMap(false);setFilter('');},[layer?.meta.id]);
   const filteredMap=limitMap && !!filter.trim();
+  const [layerFit,fitLayer]=useState(0);
   const [zoom, focus] = useState(0);
   const [conflict, stale] = useState(false);
   const request = useRef<AbortController|null>(null);
@@ -67,8 +71,23 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     return ()=>window.removeEventListener('beforeunload',leave);
   },[busy]);
 
+  const selection=useMemo(()=>{
+    const keys=new Set<string>();
+    for(const layer of mapLayers)for(const f of layer.features)keys.add(targetKey({layerId:layer.id,featureId:f.id}));
+    return picks.filter(p=>keys.has(targetKey(p)));
+  },[picks,mapLayers]);
+  function pick(hits:GisSelection[],mode:Change,fromTable=false){
+    if(busy)return;
+    const next=combineSelection(selection,hits,mode);
+    setPicks(next);
+    if(fromTable){
+      const here=next.filter(p=>p.layerId===layer?.meta.id);
+      select(here.find(p=>p.featureId===feature?.id)??here[0]??null);
+    }else choose(next[0]??null);
+  }
   function choose(target:GisSelection|null, center=false) {
     if (busy) return;
+    if(!target)setPicks([]);
     select(target);
     if (!target) return;
     data.setActive(target.layerId);
@@ -124,14 +143,14 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     }
   }
 
-  return { ...data, gis, expire, inspected, inspect, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,scope,layerFit,fitLayer,selection, pick, gis, expire, inspected, inspect, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
     activate(id:string) {
       if (busy) return;
       const target=layers.find(row=>row.meta.id===id);
       if (!target) return;
       if (!target.visible) data.show(target,true);
-      select(null); search(''); data.setActive(id);
+      setPicks([]); select(null); search(''); data.setActive(id);
     },
   };
 }

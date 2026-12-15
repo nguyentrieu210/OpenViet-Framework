@@ -281,6 +281,45 @@ function requireChange(layer:GisLayer,row?:LayerChange){
   }
 }
 
+export type CalculationInput={
+  field:string; expression:string; ids:string[]|null; operation:string;
+};
+export type FieldPreview={
+  scanned:number;changed:number;failed:number;
+  samples:{id:string;before:unknown;after:unknown}[];
+  errors:{id:string;message:string}[];
+};
+function parseCalculation(value:unknown,layer:GisLayer,input:CalculationInput,preview:boolean):FieldPreview{
+  const row=object(value);
+  check(row.source_id===layer.sourceId&&row.field===input.field);
+  function count(n:unknown){
+    check(typeof n==='number'&&Number.isInteger(n)&&n>=0&&n<=20000);
+    return n;
+  }
+  const scanned=count(row.scanned),changed=count(row.changed),failed=count(row.failed);
+  const wanted=input.ids&&new Set(input.ids);
+  check(changed+failed<=scanned&&(!wanted||scanned===wanted.size));
+  const seen=new Set<string>();
+  function identify(value:unknown){
+    const id=featureId(value);
+    check(!seen.has(id)&&(!wanted||wanted.has(id)));
+    seen.add(id);return id;
+  }
+  const samples=items(row.preview).map(p=>{
+    check(Object.hasOwn(p,'old')&&Object.hasOwn(p,'new'));
+    return {id:identify(p.feature_id),before:p.old,after:p.new};
+  });
+  const errors=items(row.errors).map(e=>({id:identify(e.feature_id),message:text(e.message)}));
+  check(errors.length===Math.min(50,failed)&&samples.length===Math.min(50,changed));
+  if(preview)check(row.changesets===undefined&&row.content_revision===undefined);
+  else{
+    check(!failed&&Array.isArray(row.changesets)&&row.changesets.length===Math.ceil(changed/2000));
+    check(new Set(row.changesets.map(uuid)).size===row.changesets.length);
+    check((pin(row.content_revision)!==layer.contentRevision)===(changed>0));
+  }
+  return {scanned,changed,failed,samples,errors};
+}
+
 export class GisClient {
   private readonly send: typeof fetch;
   constructor(send: typeof fetch = globalThis.fetch.bind(globalThis)) {
@@ -421,6 +460,23 @@ export class GisClient {
   async layers(scope: GisScope, signal?: AbortSignal): Promise<GisLayer[]> {
     return (await this.catalog(scope,signal)).layers;
   }
+  async projectSources(scope:GisScope,after:string|null,signal?:AbortSignal){
+    const path=projectPath(scope)+'/spatial/sources?limit=100'+(after?'&after_id='+uuid(after):'');
+    const page=object(await this.request(path,signal));
+    scoped(page,scope);
+    const sources=items(page.items).map(row=>{
+      scoped(row,scope);
+      const schema=object(row.schema);
+      return {id:uuid(row.id),name:text(row.name),kind:text(row.kind),state:text(row.validation_state),
+        geometry:typeof schema.geometry_family==='string'?schema.geometry_family:'',
+        count:typeof row.feature_count==='number'?row.feature_count:null,
+        crs:row.stored_crs==null?null:String(object(row.stored_crs).code??''),
+        fields:items(schema.fields).map(f=>({id:text(f.field_id),name:text(f.name),type:text(f.type)}))};
+    });
+    const next=page.next_after_id==null?null:uuid(page.next_after_id);
+    check(next===null||next!==after);
+    return {sources,next};
+  }
   async catalog(scope: GisScope, signal?: AbortSignal) {
     const base = projectPath(scope);
     const permissions = object(await this.request('/organizations/' + scope.organizationId +
@@ -457,6 +513,32 @@ export class GisClient {
     const next = page.next_after_feature_id == null ? null : featureId(page.next_after_feature_id);
     check(next === null || (next !== after && features.at(-1)?.id === next));
     return { features, next };
+  }
+  async calculate(layer:GisLayer,input:CalculationInput,preview:boolean,signal?:AbortSignal){
+    if(!layer.readable||!layer.canAttributes)throw new GisError(403,'Bạn không thể tính trường trên lớp này.');
+    const {ids,field,expression}=input;
+    if(!layer.fields.some(f=>f.id===field)||!expression.trim()||expression.length>500)
+      throw new GisError(422,'Chọn trường nhận kết quả và nhập biểu thức tối đa 500 ký tự.');
+    if(ids!==null&&(!Array.isArray(ids)||!ids.length||ids.length>20000||new Set(ids).size!==ids.length))
+      throw new GisError(422,'Chọn từ 1 đến 20.000 đối tượng khác nhau.');
+    const body={operation_id:uuid(input.operation),base_content_revision:pin(layer.contentRevision),
+      base_schema_revision:pin(layer.schemaRevision),field,expression,dry_run:preview,
+      ...(ids===null?{}:{feature_ids:ids.map(featureId)}),
+      ...(layer.nativeCrs!==4326?{acknowledge_native_crs:layer.nativeCrs}:{})};
+    const path=projectPath(layer)+'/sources/'+uuid(layer.sourceId)+'/field-calculation';
+    try{return parseCalculation(await this.request(path,signal,body),layer,input,preview);}
+    catch(e){
+      if(e instanceof GisError){
+        const reason:Record<string,string>={
+          INVALID_EXPRESSION:'Biểu thức không hợp lệ. Kiểm tra tên trường, dấu ngoặc và kiểu dữ liệu.',
+          FIELD_CALCULATION_TOO_LARGE:'Vượt giới hạn 20.000 đối tượng. Hãy chọn hoặc lọc bớt.',
+          FIELD_CALCULATED_BY_RULE:'Trường này được tính tự động theo quy tắc của lớp.',
+          FIELD_CALCULATION_FAILED:'Không thể tính toàn bộ kết quả. Chưa ghi thay đổi nào.',
+        };
+        if(Object.hasOwn(reason,e.code))throw new GisError(e.status,reason[e.code],e.code);
+      }
+      throw e;
+    }
   }
   async editHistory(layer:GisLayer,signal?:AbortSignal){
     requireChange(layer);

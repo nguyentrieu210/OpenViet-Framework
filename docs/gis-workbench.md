@@ -12,11 +12,20 @@ API `/gis/api/v1/` cùng nguồn đi qua dịch vụ phiên riêng trên máy ch
 
 ### Bản đồ dự án
 
-- Trong **Lớp dữ liệu**, kéo tên lớp lên hoặc xuống để đổi thứ tự vẽ. Dùng Alt và phím mũi tên lên hoặc xuống khi tên lớp có tiêu điểm. Hàng đầu tiên vẽ trên cùng. Từ bốn lớp trở lên có ô tìm theo tên lớp, nhóm hoặc kiểu hình học.
+- Trong **Lớp dữ liệu**, chọn **Lớp** để tổ chức dữ liệu. Nếu dự án trống, bấm **Tạo lớp đầu tiên**. **Trình duyệt** đọc các nguồn PostGIS của dự án theo quyền, mỗi lần tối đa 100 nguồn. Mở tên nguồn để xem trường, hệ tọa độ và các lớp đã liên kết. **Chú giải** hiển thị ký hiệu từng lớp đang bật.
+- Giữ chuột phải, kéo ngang để xoay, kéo lên để nghiêng và kéo xuống để hạ góc. Dùng Shift + ↑ hoặc ↓ để chỉnh từng 5°. Nút **3D** dưới la bàn chuyển nhanh giữa góc phẳng và 45°. Góc tối đa là 60°. Phép chiếu phối cảnh trên mặt phẳng Mercator giữ nguyên các lớp, không dựng địa hình cao độ. Để lưu góc nhìn cho dự án, chọn **Tùy chọn bản đồ**, **Lấy góc nhìn** và **Lưu**.
+
+- Trong **Lớp dữ liệu**, kéo tên lớp lên hoặc xuống để đổi thứ tự vẽ. Dùng Alt và phím mũi tên lên hoặc xuống khi tên lớp có tiêu điểm. Hàng đầu tiên vẽ trên cùng. Tìm theo tên, nhóm, kiểu hình học hoặc lọc theo trạng thái hiển thị và quyền sửa. Thanh công cụ cho phép tạo lớp, đặt nhóm, ẩn hiện và thu gọn cây. Bấm chuột phải vào lớp để phóng tới phần đã tải, mở bảng thuộc tính hoặc chỉnh ký hiệu.
 - Bấm bánh răng cạnh lớp để mở **Thông tin và ký hiệu lớp** trong Dockview bên phải. Đặt tên nhóm như `Khảo sát/Đợt 1` rồi bấm **Áp dụng**. Hỗ trợ bốn cấp. Xóa tên rồi áp dụng để đưa lớp ra ngoài nhóm. Nhóm xuất hiện ở từng đoạn liên tiếp của thứ tự vẽ. Ô chọn cạnh nhóm bật hoặc tắt tất cả các lớp có thể đọc thuộc nhóm, kể cả nhóm con.
 - Chọn một trường làm nhãn, chỉnh độ đậm, bán kính điểm hoặc độ rộng nét. Phần **Nguồn dữ liệu** cho biết hệ tọa độ, số đối tượng đã tải, mã lớp và phiên bản. Chọn **Lưu bản đồ** để ghi thay đổi hiển thị. Lịch sử bản đồ lưu cả nhóm và kiểu hiển thị.
 - Chọn **Địa cầu** để xem các đối tượng đã tải trên cầu. Số hóa diễn ra trên mặt phẳng 2D. Khởi động thao tác sửa từ địa cầu sẽ đưa bản đồ về 2D.
 - Nền 2D mặc định dùng dữ liệu tổng quan Natural Earth. Lựa chọn Google Hybrid hoặc Google Satellite dùng nguồn ảnh cũ không chính thức, gửi tọa độ ô ảnh đến Google khi người dùng chọn. Nếu ảnh lỗi, bản đồ quay về nền tổng quan. Lựa chọn này chỉ có hiệu lực trong phiên xem. Cấu hình bản đồ trên máy chủ giữ giá trị `grid`.
+
+### Tính trường trên máy chủ
+
+Chọn vùng trên bản đồ hoặc đánh dấu dòng trong bảng thuộc tính, sau đó bấm **Tính trường**. Phạm vi đã chọn chỉ gồm đối tượng của lớp hiện tại. Phạm vi đã tải lấy các dòng khớp bộ lọc trong bảng. Chỉ lựa chọn **Toàn lớp trên máy chủ** mới bỏ qua bộ lọc và bao gồm dữ liệu chưa tải.
+
+Chọn trường đích, nhập biểu thức như `round($area, 2)` hoặc `upper("name")` rồi bấm **Xem trước**. Trên EPSG:4326, diện tích tính bằng m² và chiều dài bằng mét. Máy chủ giới hạn 20.000 đối tượng, trả tối đa 50 dòng mẫu và 50 lỗi. Biểu thức phụ thuộc thời gian như `now()` được tính lại lúc ghi. Thay đổi trường, biểu thức hoặc phạm vi yêu cầu xem trước lại. Khi xác nhận, máy chủ ghi trong một giao dịch. Lịch sử tách từng phần tối đa 2.000 dòng, nên hoàn tác lần mới nhất chỉ đảo phần cuối nếu thay đổi lớn hơn 2.000 dòng. Người dùng bị giới hạn theo vùng hoặc đối tượng có thể bị từ chối tính trường trên máy chủ.
 
 ### Lịch sử dữ liệu PostGIS
 
