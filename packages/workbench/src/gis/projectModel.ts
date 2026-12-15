@@ -1,3 +1,5 @@
+import {useMapThemes} from './useMapThemes';
+import type {LayerState} from './useProject';
 import {classesFor,featureColor} from './classification';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {sameSource} from './sourceCatalog';
@@ -30,6 +32,17 @@ export function fieldValue(field:GisField, text:string) {
     return n;
   }
   return text;
+}
+
+export function mapViewLayer(row:LayerState,items=row.features,selectable=true){
+  const rule=rulesFor(row),classes=classesFor(row);
+  return {
+    colorFor:classes?(props:Record<string,unknown>)=>featureColor(classes,props):undefined,
+    selectable,id:row.meta.id,name:row.meta.name,color:row.color,visible:row.visible,
+    style:{...row.ref?.style,minZoom:rule.minZoom,maxZoom:rule.maxZoom,label:row.ref?.display?.labelHidden===true?undefined:
+      labelField(row),labels:labelStyle(row.ref?.display)},
+    features:rule.filterField?items.filter(f=>matchesRule(f.properties,rule)):items,
+  };
 }
 
 export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)=>void, gis = defaultClient, desktopUser?:string, viewer=desktopUser) {
@@ -154,16 +167,10 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       ? [f.properties[searchField]] : [f.id,...Object.values(f.properties)])
       .some(value=>normalizeSearchText(String(value ?? '')).includes(key)));
   },[filter,layer,searchField]);
-  const mapLayers = useMemo(() => layers.filter(row=>row.visible).map(row=>{
-    const rule=rulesFor(row),classes=classesFor(row);
-    const items=filteredMap && !busy && layer===row ? rows : row.features;
-    return {
-    colorFor:classes?(props:Record<string,unknown>)=>featureColor(classes,props):undefined,
-    selectable:!prefs.get(row.meta.id)?.skip, id:row.meta.id, name:row.meta.name, color:row.color, visible:row.visible,
-    style:{...row.ref?.style,minZoom:rule.minZoom,maxZoom:rule.maxZoom,label:row.ref?.display?.labelHidden===true ? undefined :
-      labelField(row),labels:labelStyle(row.ref?.display)},
-    features:rule.filterField?items.filter(f=>matchesRule(f.properties,rule)):items,
-  }}),[layers,layer,rows,filteredMap,busy,prefs]);
+  const themes=useMapThemes(scope.projectId?reviewKey:undefined,layers);
+  const mapLayers=useMemo(()=>themes.ordered.filter(row=>row.visible).map(row=>
+    mapViewLayer(row,filteredMap&&!busy&&layer===row?rows:row.features,!prefs.get(row.meta.id)?.skip)
+  ),[themes.ordered,layer,rows,filteredMap,busy,prefs]);
 
   useEffect(()=>()=>request.current?.abort(),[]);
   useEffect(()=>{
@@ -256,7 +263,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   useEffect(()=>{
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
-  return { ...data,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, refresh, cancel, draft, edit, saving, submit, warning, notice, conflict,
     locate(coordinates:[number,number]){
       if(busy)return;

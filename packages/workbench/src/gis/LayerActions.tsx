@@ -73,6 +73,7 @@ export function TreeActions({rename,menu,close,edit,filtered,isolate,restore}:Pr
   if(m.copiedLabel&&!(filtered&&path))actions.push({title:'Dán kiểu nhãn',icon:IconPalette,run:()=>m.restyle(ids,{labels:m.copiedLabel})});
   if(path){
     actions.push(
+      {title:m.exclusive.has(path)?'Cho hiện nhiều lớp':'Chỉ hiện một lớp trong nhóm',icon:IconEye,divider:true,off:!writable,run:()=>m.toggleExclusive(path)},
       {title:'Đổi tên nhóm',icon:IconEdit,divider:true,off:!writable,run:()=>edit({kind:'rename',from:path,ids})},
       {title:'Giải tán nhóm',icon:IconFolder,off:!writable,run:()=>edit({kind:'dissolve',from:path,ids})}
     );
@@ -99,7 +100,7 @@ export function TreeActions({rename,menu,close,edit,filtered,isolate,restore}:Pr
   </div>,document.body);
 }
 
-export function GroupDialog({action,close,groups,apply}:{action:GroupEdit;close:()=>void;groups:string[];apply:(paths:Map<string,string>)=>void}){
+export function GroupDialog({action,close,groups,apply}:{action:GroupEdit;close:()=>void;groups:string[];apply:(paths:Map<string,string>,from?:string,to?:string)=>void}){
   const m=useGis();
   const dialog=useRef<HTMLDialogElement>(null);
   const id=useId();
@@ -119,7 +120,7 @@ export function GroupDialog({action,close,groups,apply}:{action:GroupEdit;close:
       if(!m.doc.allowed||m.doc.pending||m.doc.working||m.busy)return;
       try{
         const paths=groupPlan(m.layers,action,value);
-        apply(paths);close();
+        apply(paths,action.from,action.kind==='rename'?value.split('/').map(p=>p.trim()).join('/'):undefined);close();
       }catch(e){warn(e instanceof Error?e.message:'Không thể cập nhật nhóm.')}
     }}>
       <h2 id={id}>{title}</h2>

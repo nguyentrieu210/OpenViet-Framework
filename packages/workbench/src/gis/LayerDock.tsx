@@ -1,3 +1,5 @@
+import {ThemeControls} from './ThemeControls';
+import {IconPalette} from '@arco-design/web-react/icon';
 import {classesFor} from './classification';
 import {ClassLegend} from './ClassificationEditor';
 import {Fragment} from 'react';
@@ -161,6 +163,7 @@ function SourceBrowser({back}:{back:()=>void}){
 export function LayerTools({locked,groups,toggle,filter,toggleFilter,selected,group}:{selected:number;group:()=>void;filter:boolean;toggleFilter:()=>void;locked:boolean;groups:string[];toggle:(s:Set<string>)=>void}){
   const m=useGis();
   const [create,setCreate]=useState(false);
+  const [themes,toggleThemes]=useState(false);
   const readable=m.layers.filter(r=>r.meta.readable);
   const addBlocked=locked||m.doc.dirty||!m.doc.allowed;
   const commands=[
@@ -175,8 +178,11 @@ export function LayerTools({locked,groups,toggle,filter,toggleFilter,selected,gr
     <div role="toolbar" aria-label="Công cụ lớp" className="ovg-layer-tools">
       {commands.map(([Icon,name,disabled,run])=><button type="button" key={name} title={name} aria-label={name} disabled={disabled} onClick={run}><Icon/></button>)}
       {m.desktop&&<button type="button" title="Lọc cây lớp" aria-label="Lọc cây lớp" aria-pressed={filter} disabled={!m.layers.length} onClick={toggleFilter}><IconSearch/></button>}
+      {m.desktop&&<button type="button" title="Chủ đề bản đồ và thứ tự vẽ" aria-label="Chủ đề bản đồ" aria-expanded={themes} disabled={!readable.length}
+        onClick={()=>{toggleThemes(!themes);m.themes.report('')}}><IconPalette/></button>}
       <small title={selected>1?'Số lớp đã chọn / tổng số lớp':'Số lớp'}>{selected>1?selected+'/':''}{m.layers.length}</small>
     </div>
+    {themes&&!!readable.length&&<ThemeControls close={()=>toggleThemes(false)}/>}
     {!m.layers.length&&<div className="ovg-no-layers">
       <IconBranch/><strong>{m.loading?'Đang tải lớp…':m.failure||'Chưa có lớp dữ liệu'}</strong>
       {!m.loading&&!m.failure&&m.doc.allowed&&<button type="button" disabled={addBlocked} onClick={()=>setCreate(true)}><IconPlus/>Tạo lớp đầu tiên</button>}

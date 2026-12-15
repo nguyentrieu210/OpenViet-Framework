@@ -1,3 +1,4 @@
+import {enforceGroups,exclusivePaths,remapGroups,restoreTheme,type Theme} from './mapThemes';
 import {patchStyle,type StylePatch} from './mapLabels';
 import {moveLayers} from './layerTree';
 import { useEffect, useRef, useState } from 'react';
@@ -37,10 +38,16 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof GisError && error.status === 401) return expired();
+      if(error instanceof GisError&&error.status===403){
+        patch(meta.id,{pending:false,visible:false,features:[],next:null,error:describe(error),
+          meta:{...meta,readable:false,editable:false,processable:false,canCreate:false,canGeometry:false,canAttributes:false,canDelete:false}});
+        return;
+      }
       patch(meta.id, {pending:false, error:describe(error)});
     }
   }
-  function apply(rows:LayerState[]){
+  function apply(input:LayerState[],preferred?:string){
+    const rows=enforceGroups(input,preferred);
     // Map saves may complete after a feature page arrived. Only update presentation.
     setLayers(current=>{
       const byId=new Map(current.map(r=>[r.meta.id,r]));
@@ -103,6 +110,7 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
           const order=new Map([...last.current.keys()].map((key,i)=>[key,i]));
           rows.sort((a,b)=>(order.get(a.meta.id)??Infinity)-(order.get(b.meta.id)??Infinity));
         }
+        rows=enforceGroups(rows).map(r=>({...r,pending:r.visible}));
         setLayers(rows);
         setActive(id => rows.find(r => r.meta.id === id && r.visible)?.meta.id
           ?? rows.find(r => r.visible)?.meta.id ?? rows[0]?.meta.id ?? '');
@@ -129,7 +137,7 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
     if (!row.meta.readable) return;
     if(doc.pending||doc.working)return;
     doc.changed();
-    patch(row.meta.id, {visible,ref:include(row)});
+    setLayers(current=>enforceGroups(current.map(r=>r.meta.id===row.meta.id?{...r,visible,ref:include(r)}:r),row.meta.id));
     if (visible && row.next === undefined && !row.pending && task.current) void load(row, task.current);
   }
   function refresh() {
@@ -139,13 +147,29 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
   }
   return {
     layer, layers, setActive, show, loading, failure, refresh, revision, doc,
+    exclusive:exclusivePaths(layers),
+    toggleExclusive:(path:string)=>{
+      if(!doc.allowed||doc.pending||doc.working||!path)return;
+      const paths=exclusivePaths(layers);
+      if(!paths.delete(path))paths.add(path);
+      const next=enforceGroups(layers,activeId,paths);
+      if(next.some((r,i)=>r!==layers[i])){doc.changed();apply(next)}
+    },
+    applyTheme:(theme:Theme)=>{
+      if(doc.pending||doc.working||loading)return false;
+      const next=restoreTheme(layers,theme);
+      if(next.skipped)return false;
+      const rows=enforceGroups(next.rows);
+      if(rows.some((r,i)=>r!==layers[i])){doc.changed();apply(rows)}
+      return true;
+    },
     attachSource:(meta:GisLayer,page:GisFeaturePage)=>{
       const row=layers.find(r=>r.meta.id===meta.id);
       if(!row||row.pending||doc.pending||doc.working)return false;
       if(!row.visible)doc.changed();
       const keep=!row.error&&row.features.length>page.features.length;
-      patch(meta.id,{meta,visible:true,ref:include(row),pending:false,error:undefined,
-        features:keep?row.features:page.features,next:keep?row.next:page.next});
+      setLayers(current=>enforceGroups(current.map(r=>r.meta.id===meta.id?{...r,meta,visible:true,ref:include(r),pending:false,error:undefined,
+        features:keep?row.features:page.features,next:keep?row.next:page.next}:r),meta.id));
       setActive(meta.id);
       return true;
     },
@@ -153,7 +177,7 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
       if(doc.pending||doc.working)return;
       const row=layers.find(r=>r.meta.id===next.meta.id);
       if(!row?.meta.readable||row===next)return;
-      doc.changed();patch(row.meta.id,{ref:next.ref,color:next.color});
+      doc.changed();setLayers(current=>enforceGroups(current.map(r=>r.meta.id===row.meta.id?{...r,ref:next.ref,color:next.color}:r),row.meta.id,exclusivePaths(current)));
     },
     restyle:(ids:string[],change:StylePatch)=>{
       if(doc.pending||doc.working||!ids.length)return;
@@ -161,20 +185,20 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
       const update=(r:LayerState)=>selected.has(r.meta.id)?patchStyle(r,change):r;
       if(!layers.some(r=>update(r)!==r))return;
       doc.changed();
-      setLayers(current=>current.map(update));
+      setLayers(current=>change.group===undefined?current.map(update):enforceGroups(current.map(update),activeId,exclusivePaths(current)));
     },
-    regroup:(paths:Map<string,string>)=>{
+    regroup:(paths:Map<string,string>,from?:string,to?:string)=>{
       if(!doc.allowed||doc.pending||doc.working||!paths.size)return;
       const changed=layers.filter(r=>r.meta.readable&&paths.has(r.meta.id)&&(r.ref?.group??'')!==paths.get(r.meta.id));
       if(!changed.length)return;
       const ids=new Set(changed.map(r=>r.meta.id));
       doc.changed();
-      setLayers(current=>current.map(row=>{
+      setLayers(current=>enforceGroups(current.map(row=>{
         if(!ids.has(row.meta.id)||!row.meta.readable)return row;
         const group=paths.get(row.meta.id),ref={...include(row)};
         if(group)ref.group=group;else delete ref.group;
         return {...row,ref};
-      }));
+      }),activeId,remapGroups(exclusivePaths(current),from,to)));
     },
     orderLayers:(ids:Set<string>,target:string,after:boolean)=>{
       if(doc.pending||doc.working||moveLayers(layers,ids,target,after)===layers)return;
@@ -191,8 +215,9 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
       if(doc.pending||doc.working||!members.length)return;
       const ids=new Set(members.map(row=>row.meta.id));
       doc.changed();
-      apply(layers.map(r=>ids.has(r.meta.id)&&r.meta.readable?{...r,visible,ref:include(r)}:r));
-      if(visible)setActive(members.find(r=>r.meta.id===activeId)?.meta.id??members[0].meta.id);
+      const preferred=members.find(r=>r.meta.id===activeId)?.meta.id??members[0].meta.id;
+      apply(layers.map(r=>ids.has(r.meta.id)&&r.meta.readable?{...r,visible,ref:include(r)}:r),preferred);
+      if(visible)setActive(preferred);
     },
     paint: (id:string, color:string) => {
       const row=layers.find(l=>l.meta.id===id);

@@ -149,8 +149,8 @@ export function LayerTree(){
     if(!dragged.current.length||dragged.current.includes(id)||locked||filtered)return false;
     e.preventDefault();e.dataTransfer.dropEffect='move';return true;
   }
-  function changeGroup(paths:Map<string,string>){
-    m.regroup(paths);
+  function changeGroup(paths:Map<string,string>,from?:string,to?:string){
+    m.regroup(paths,from,to);
     toggle(old=>new Set([...old].filter(path=>![...paths.values()].some(g=>belongs(g,path)))));
     clear();
   }
@@ -183,7 +183,8 @@ export function LayerTree(){
           if((prev?.meta.readable&&inGroup(prev,path))||paths.slice(0,i).some(hidden))return null;
           const members=groups.get(path)??[];
           const count=members.filter(r=>r.visible).length;
-          const all=count===members.length&&count>0;
+          const exclusive=m.exclusive.has(path);
+          const all=count>0&&(exclusive||count===members.length);
           return <div className="ovg-group" key={path} style={{paddingLeft:i*10}}
             onContextMenu={e=>context(e,undefined,path)}
             data-drop={over==='group:'+path||undefined}
@@ -198,7 +199,7 @@ export function LayerTree(){
               const from=branch.current,ids=dragged.current;
               try{
                 changeGroup(from?groupPlan(m.layers,{kind:'rename',ids,from},path+'/'+from.split('/').pop()):
-                  groupPlan(m.layers,{kind:'assign',ids},path));
+                  groupPlan(m.layers,{kind:'assign',ids},path),from||undefined,from?path+'/'+from.split('/').pop():undefined);
               }catch(error){report(error instanceof Error?error.message:'Không thể chuyển nhóm.')}
               finally{endDrag()}
             }}>
@@ -209,7 +210,7 @@ export function LayerTree(){
               draggable={!locked&&!filtered} onDragStart={e=>dragStart(e,members.map(r=>r.meta.id),path)} onDragEnd={endDrag}
               onKeyDown={e=>{if(!locked)key(e,undefined,path)}} onClick={()=>{
               const next=new Set(closed);if(!next.delete(path))next.add(path);toggle(next);
-            }}><IconDown/><IconFolder/><strong>{parts[i]}</strong><small>{count}/{members.length}</small></button>
+            }}><IconDown/><IconFolder/><strong>{parts[i]}</strong><small title={exclusive?'Chỉ hiện một lớp trong nhóm':undefined}>{exclusive?'◉ ':''}{count}/{members.length}</small></button>
           </div>;
         })}
         {!paths.some(hidden)&&<div className="gis-layer" data-active={m.layer===row}

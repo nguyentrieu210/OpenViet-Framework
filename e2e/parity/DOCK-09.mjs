@@ -1,0 +1,90 @@
+import test from 'node:test';
+import {expect} from '@playwright/test';
+import {session} from './session.mjs';
+
+const compare=async (page,button)=>{
+  await button('Xem').click();
+  await page.getByRole('menuitem',{name:'Bản đồ so sánh',exact:true}).click();
+  const panel=page.locator('.ovg-review-panel');
+  await expect(panel.getByTestId('gis-compare-canvas')).toBeVisible();
+  return panel;
+};
+
+test('DOCK-09 · independent drawing order and visibility, center, resolution, rotation and tilt',async t=>{
+  const {page,button}=await session(t);
+  const tree=page.locator('[data-tree-layer] strong');
+  const order=page.locator('[data-draw-layer] span');
+  const a='Điểm khảo sát',b='Ranh giới';
+  await button('Chủ đề bản đồ').click();
+  await button('Vẽ trên '+b).click();
+  await expect(tree).toHaveText([a,b]);
+  await expect(order).toHaveText([b,a]);
+  await page.reload();await button('Chủ đề bản đồ').click();
+  await expect(order).toHaveText([b,a]);
+  const panel=await compare(page,button);
+  await panel.locator('summary').click();
+  await panel.getByRole('button',{name:'Đưa lên '+a}).click();
+  await expect(panel.locator('details label')).toHaveText([a,b]);
+  await expect(order).toHaveText([b,a]);
+  await expect(tree).toHaveText([a,b]);
+  await button('Theo cây lớp').click();
+  await expect(order).toHaveText([a,b]);
+  await page.getByLabel('Hiển thị Ranh giới',{exact:true}).uncheck();
+  await expect(panel.locator('output')).toContainText('2 lớp · 3 đối tượng');
+  await panel.getByLabel(a,{exact:true}).uncheck();
+  await expect(panel.locator('output')).toContainText('1 lớp · 1 đối tượng');
+  await expect(page.getByLabel('Hiển thị Điểm khảo sát',{exact:true})).toBeChecked();
+  const main=page.getByTestId('gis-map-canvas'),other=page.getByTestId('gis-compare-canvas');
+  const sync=title=>panel.getByLabel('Đồng bộ '+title,{exact:true});
+  await other.press('Shift+ArrowUp');
+  await sync('Xoay').check();
+  await main.press(']');
+  await expect(other).toHaveAttribute('data-bearing','15');
+  await expect(other).toHaveAttribute('data-pitch','5');
+  const scale=await other.getAttribute('data-resolution');
+  await sync('Tâm').check();await main.press('ArrowRight');await main.press('=');
+  await expect(other).toHaveAttribute('data-resolution',scale);
+  const center=async loc=>(await loc.getAttribute('data-center')).split(',').map(Number);
+  await expect.poll(async()=>{const [x,y]=await center(main),[a,b]=await center(other);return Math.hypot(x-a,y-b)}).toBeLessThan(.001);
+  await sync('Tỷ lệ').check();
+  await expect(other).toHaveAttribute('data-resolution',await main.getAttribute('data-resolution'));
+  await sync('Nghiêng').check();await expect(other).toHaveAttribute('data-pitch','0');
+  await expect(panel.getByLabel('Theo bản đồ chính')).toBeChecked();
+  await panel.getByLabel('Theo bản đồ chính').uncheck();
+  await main.press('Shift+ArrowUp');await expect(main).toHaveAttribute('data-pitch','5');
+  await expect(other).toHaveAttribute('data-pitch','0');
+});
+
+test('DOCK-09 · overlapping WebGL points show the requested top layer independently',async t=>{
+  const {page,button,service}=await session(t);
+  const first=service.layers[0],second=service.layers[1];
+  second.wire.source.schema.geometry_family='Point';
+  second.items=structuredClone(first.items);
+  second.wire.source.feature_count=2;
+  await page.reload();
+  const countColor=async (surface,hex)=>{
+    const png=await surface.screenshot({timeout:3500});
+    return page.evaluate(async ([data,color])=>{
+      const image=new Image();image.src='data:image/png;base64,'+data;await image.decode();
+      const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
+      const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
+      const rgba=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+      let count=0;
+      for(let i=0;i<rgba.length;i+=4)if(rgba[i]*65536+rgba[i+1]*256+rgba[i+2]===parseInt(color.slice(1),16)&&rgba[i+3]===255)count++;
+      return count;
+    },[png.toString('base64'),hex]);
+  };
+  const a=await page.getByLabel('Màu Điểm khảo sát',{exact:true}).inputValue();
+  const b=await page.getByLabel('Màu Ranh giới',{exact:true}).inputValue();
+  const main=page.locator('.ovg-project-map .ovg-surface').first();
+  await expect.poll(()=>countColor(main,a)).toBeGreaterThan(40);
+  await button('Chủ đề bản đồ').click();
+  await button('Vẽ trên Ranh giới').click();
+  await expect.poll(()=>countColor(main,b)).toBeGreaterThan(40);
+  const panel=await compare(page,button);
+  const side=panel.locator('.ovg-surface');
+  await panel.locator('summary').click();
+  await panel.getByRole('button',{name:'Đưa lên Điểm khảo sát'}).click();
+  await expect.poll(()=>countColor(side,a)).toBeGreaterThan(40);
+  await expect.poll(()=>countColor(main,b)).toBeGreaterThan(40);
+});

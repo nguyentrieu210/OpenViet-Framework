@@ -5,7 +5,8 @@ import {SpatialTools} from '../SpatialTools';
 import {GisError,type GisFeature} from './api';
 import {GisMap,type GisMapLayer} from './GisMap';
 import {isPosition,readShape,type XY} from './mapGeometry';
-import {useGis} from './projectModel';
+import {mapViewLayer,useGis} from './projectModel';
+import {axes,followCamera,groupVisibility,inOrder,restoreTheme,shift,snapshot,type Axis} from './mapThemes';
 import type {LayerState} from './useProject';
 import type {Camera} from './useMapDocument';
 import {completeSeries,eligible,maxRows,timeline,type Period} from './timeSeries';
@@ -29,9 +30,9 @@ function budget(layers:GisMapLayer[]){
   return '';
 }
 
-type Options={order:string[];hidden:string[];follow:boolean;camera?:Camera};
-function preferences(key:string|undefined,ids:string[]):Options{
-  const fallback={order:ids,hidden:[],follow:false};
+type Options={order:string[];hidden:string[];parts:Axis[];camera?:Camera;theme:string};
+function preferences(key:string|undefined,ids:string[],initial:string[]):Options{
+  const fallback={order:ids,hidden:initial,parts:[],theme:''};
   if(!key)return fallback;
   try{
     const data=JSON.parse(localStorage.getItem(key)??'null');
@@ -41,26 +42,42 @@ function preferences(key:string|undefined,ids:string[]):Options{
     const camera=c&&isPosition(c.center)&&Number.isFinite(c.resolution)&&c.resolution>=.005&&c.resolution<=500000
       &&Number.isFinite(c.pitch)&&c.pitch>=0&&c.pitch<=60&&Number.isFinite(c.bearing)&&Math.abs(c.bearing)<=360
       ?{center:[c.center[0],c.center[1]] as XY,resolution:c.resolution,pitch:c.pitch,bearing:c.bearing}:undefined;
-    return {order:[...new Set([...clean(data.order),...ids])],hidden:clean(data.hidden),follow:data.follow===true,camera};
+    const parts=axes.filter(part=>Array.isArray(data.parts)?data.parts.includes(part):data.follow===true);
+    const order=clean(data.order),hidden=clean(data.hidden);
+    return {order:[...new Set([...order,...ids])],hidden:hidden.concat(initial.filter(id=>!order.includes(id)&&!hidden.includes(id))),
+      parts,camera,theme:typeof data.theme==='string'?data.theme:''};
   }catch{return fallback}
 }
 
+const axisTitles={center:'Tâm',resolution:'Tỷ lệ',bearing:'Xoay',pitch:'Nghiêng'};
 type SurfaceProps={layers:GisMapLayer[];series?:GisFeature[];scope:string};
 function ReviewMap({layers,series,scope}:SurfaceProps){
-  const {doc,reviewKey}=useGis();
+  const m=useGis(),{doc,reviewKey,themes}=m;
   const key=reviewKey&&reviewKey+':'+scope;
   const Background=useContext(SpatialTools)?.cartography?.background;
-  const ids=layers.map(l=>l.id);
-  const [prefs,set]=useState(()=>preferences(key,ids));
-  const [camera,change]=useState(prefs.camera??(series?undefined:doc.live.current??undefined));
+  const ids=series?layers.map(l=>l.id):themes.ordered.map(r=>r.meta.id);
+  const initial=series?[]:themes.ordered.filter(r=>!r.visible).map(r=>r.meta.id);
+  const [prefs,set]=useState(()=>{
+    const saved=preferences(key,ids,initial);
+    if(saved.theme){
+      const theme=themes.themes.find(t=>t.name===saved.theme);
+      if(!theme||restoreTheme(themes.ordered,theme).skipped)
+        return {...saved,theme:'',order:ids,hidden:initial};
+    }
+    return saved;
+  });
+  const [camera,change]=useState(prefs.camera);
   const live=useRef(camera);
   const capture=useCallback((center:XY,resolution:number,bearing:number,pitch:number)=>{
     live.current={center,resolution,bearing,pitch};
   },[]);
-  const {follow,hidden}=prefs;
+  const {parts,hidden}=prefs;
+  const [warning,report]=useState('');
+  const [view,preview]=useState(()=>series?undefined:
+    themes.themes.find(t=>t.name===prefs.theme)??snapshot('',themes.ordered));
   useEffect(()=>{
-    if(follow)return doc.subscribe(change);
-  },[follow,doc.subscribe]);
+    if(parts.length)return doc.subscribe(main=>change(followCamera(live.current,main,parts)));
+  },[parts,doc.subscribe]);
   useEffect(()=>{
     const save=()=>{
       if(key)try{localStorage.setItem(key,JSON.stringify({...prefs,camera:live.current}))}catch{/* Session only. */}
@@ -68,36 +85,78 @@ function ReviewMap({layers,series,scope}:SurfaceProps){
     window.addEventListener('pagehide',save);
     return ()=>{window.removeEventListener('pagehide',save);save()};
   },[key,prefs]);
+  const restored=useMemo(()=>view?restoreTheme(themes.ordered,view):undefined,[themes.ordered,view]);
   const ordered=useMemo(()=>{
-    const byId=new Map(layers.map(l=>[l.id,l]));
-    const order=[...new Set([...prefs.order,...byId.keys()])];
-    return order.flatMap(id=>byId.get(id)??[]);
-  },[layers,prefs.order]);
-  const visible=useMemo(()=>ordered.filter(l=>!hidden.includes(l.id)),[ordered,hidden]);
+    if(!restored)return layers;
+    return inOrder(restored.rows,prefs.order,r=>r.meta.id).map(row=>
+      mapViewLayer(row,m.limitMap&&!m.busy&&row.meta.id===m.layer?.meta.id&&m.filter.trim()?m.rows:row.features,false));
+  },[layers,restored,prefs.order,m.limitMap,m.busy,m.layer,m.filter,m.rows]);
+  const enabled=useMemo(()=>groupVisibility(themes.ordered,new Set(ordered.map(l=>l.id).filter(id=>!hidden.includes(id)))),
+    [themes.ordered,ordered,hidden]);
+  const visible=useMemo(()=>series?layers:ordered.filter(l=>enabled.has(l.id)).map(l=>({...l,visible:true})),[enabled,series,layers,ordered]);
+  const error=useMemo(()=>series?'':budget(visible),[series,visible]);
+  const active=series?[]:themes.ordered.filter(r=>enabled.has(r.meta.id));
+  const missing=active.find(r=>r.error);
+  const wanted=active.find(r=>r.next===undefined&&!r.pending&&!r.error);
+  const waiting=active.some(r=>r.pending);
+  const loading=useRef<string|undefined>(undefined);
+  useEffect(()=>{
+    if(!wanted){loading.current=undefined;return}
+    if(error||waiting||loading.current===wanted.meta.id)return;
+    loading.current=wanted.meta.id;
+    m.more(wanted);
+  },[wanted,error,waiting,m.more]);
+  function applyTheme(name:string){
+    if(!name){preview(snapshot('',themes.ordered));set({...prefs,theme:'',order:ids,hidden:initial});report('');return}
+    const theme=themes.themes.find(t=>t.name===name);
+    if(!theme)return;
+    const next=restoreTheme(themes.ordered,theme);
+    if(next.skipped){report('Quyền hoặc cấu trúc lớp đã thay đổi. Chưa áp dụng.');return}
+    report('');preview(theme);
+    set({...prefs,theme:name,order:theme.pins.map(p=>p.id),hidden:next.rows.filter(r=>!r.visible).map(r=>r.meta.id)});
+  }
+  function toggleLayer(id:string,on:boolean){
+    const next=new Set(enabled);
+    if(on)next.add(id);else next.delete(id);
+    const shown=groupVisibility(themes.ordered,next,id);
+    set({...prefs,hidden:ids.filter(id=>!shown.has(id))});
+  }
   function move(index:number,step:number){
-    const order=ordered.map(l=>l.id);
-    [order[index],order[index+step]]=[order[index+step],order[index]];
-    set({...prefs,order});
+    set({...prefs,order:shift(ordered.map(l=>l.id),index,step)});
   }
   return <div className="ovg-review-map">
     <div className="ovg-review-tools">
-      <label><input type="checkbox" checked={follow} onChange={e=>set({...prefs,follow:e.target.checked})}/>Theo bản đồ chính</label>
+      <label><input type="checkbox" checked={parts.length===4}
+        ref={node=>{if(node)node.indeterminate=parts.length>0&&parts.length<4}}
+        onChange={e=>set({...prefs,parts:e.target.checked?[...axes]:[]})}/>Theo bản đồ chính</label>
       <button onClick={()=>{if(doc.live.current)change({...doc.live.current})}}>Lấy góc nhìn chính</button>
       {!series&&<output>{visible.length} lớp · {visible.reduce((n,l)=>n+l.features.length,0)} đối tượng</output>}
     </div>
+    <div className="ovg-sync-tools">
+      {!series&&<select aria-label="Chủ đề khung so sánh" value={themes.themes.some(t=>t.name===prefs.theme)?prefs.theme:''} onChange={e=>applyTheme(e.target.value)}>
+        <option value="">Bản sao khung chính</option>
+        {themes.themes.map(t=><option key={t.name} value={t.name}>{t.name}</option>)}
+      </select>}
+      {axes.map(part=><label key={part}><input type="checkbox" aria-label={'Đồng bộ '+axisTitles[part]} checked={parts.includes(part)}
+        onChange={e=>set({...prefs,parts:e.target.checked?[...parts,part]:parts.filter(v=>v!==part)})}/>{axisTitles[part]}</label>)}
+    </div>
+    {warning&&<p role="alert">{warning}</p>}
+    {restored?.skipped?<p role="status">Đã bỏ qua lớp thay đổi nguồn hoặc quyền.</p>:null}
+    {missing&&<p role="alert">{missing.meta.name} · {missing.error} <button onClick={()=>m.more(missing)}>Thử lại</button></p>}
+    {waiting||wanted?<p>Đang tải lớp…</p>:active.some(r=>r.next)||m.limitMap&&!series?<p>Đang so sánh phần dữ liệu đã tải hoặc đã lọc.</p>:null}
     {!series&&<details><summary>Thứ tự lớp</summary>
       {ordered.map((l,i)=><div key={l.id} className="ovg-review-tools">
-        <label><input type="checkbox" checked={!hidden.includes(l.id)}
-          onChange={e=>set({...prefs,hidden:e.target.checked?hidden.filter(id=>id!==l.id):[...hidden,l.id]})}/>{l.name}</label>
+        <label><input type="checkbox" checked={enabled.has(l.id)}
+          onChange={e=>toggleLayer(l.id,e.target.checked)}/>{l.name}</label>
         <button disabled={!i} aria-label={'Đưa lên '+l.name} onClick={()=>move(i,-1)}>↑</button>
         <button disabled={i===ordered.length-1} aria-label={'Đưa xuống '+l.name} onClick={()=>move(i,1)}>↓</button>
       </div>)}
-      <button onClick={()=>set({...prefs,hidden:[],order:ids})}>Theo thứ tự bản đồ chính</button>
+      <button onClick={()=>set({...prefs,order:ids})}>Theo thứ tự bản đồ chính</button>
     </details>}
-    <GisMap review={series?'temporal':'compare'} topLayerFirst layers={visible} fitSource={series}
+    {error?<p role="alert">{error}</p>:<GisMap review={series?'temporal':'compare'} topLayerFirst layers={visible} fitSource={series}
       tool="pan" onSelect={()=>{}} restoreCamera={camera} onCenter={capture}
       grid={{visible:false,change:()=>{}}} background={!Background?undefined:(view,size,bearing)=>
-        <Suspense fallback={null}><Background source="local" view={view} size={size} bearing={bearing} failed={()=>{}}/></Suspense>}/>
+        <Suspense fallback={null}><Background source="local" view={view} size={size} bearing={bearing} failed={()=>{}}/></Suspense>}/>}
   </div>;
 }
 
@@ -116,11 +175,9 @@ function useVisible({api}:IDockviewPanelProps){
 export function ComparePanel(props:IDockviewPanelProps){
   const m=useGis();
   const active=useVisible(props);
-  const error=useMemo(()=>budget(m.mapLayers),[m.mapLayers]);
   if(!active||m.loading)return null;
   return <section className="ovg-review-panel">
-    {(m.limitMap||m.layers.some(r=>r.visible&&(r.error||r.pending||r.next)))&&<p>Chỉ so sánh phần đang hiển thị trên bản đồ chính.</p>}
-    {error?<p role="alert">{error}</p>:!m.mapLayers.length?<p>Bật ít nhất một lớp để so sánh.</p>:
+    {m.themes.ordered.length>100?<p role="alert">Chỉ so sánh tối đa 100 lớp.</p>:!m.themes.ordered.length?<p>Chưa có lớp để so sánh.</p>:
       <ReviewMap scope="compare" layers={m.mapLayers}/>}
   </section>;
 }

@@ -807,7 +807,7 @@ export function GisMap({
       </g>
     </svg></div>
     <div className="ovg-surface" ref={surface.host} data-engine={surface.status} aria-hidden="true"/>
-    <svg data-pitch={pitch} data-bearing={bearing} onContextMenu={e=>e.preventDefault()} className="ovg-map-canvas" ref={canvas} data-testid={review?'gis-'+review+'-canvas':'gis-map-canvas'} tabIndex={0}
+    <svg data-resolution={view.resolution} data-center={view.center.join(',')} data-pitch={pitch} data-bearing={bearing} onContextMenu={e=>e.preventDefault()} className="ovg-map-canvas" ref={canvas} data-testid={review?'gis-'+review+'-canvas':'gis-map-canvas'} tabIndex={0}
       aria-label={review?'Bản đồ chỉ đọc':"Bản đồ. Mũi tên để di chuyển, cộng trừ để thu phóng, Page Up và Page Down chọn đối tượng hoặc đỉnh. Enter thêm hoặc dời đỉnh đến tâm."}
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onEnd}
       onPointerCancel={onEnd} onLostPointerCapture={onEnd} onPointerLeave={() => {setCursor(null);spaceStart.current=null}} onKeyDown={onKey}>

@@ -1,0 +1,20 @@
+.ovg-themes{padding:4px 7px 8px;border-bottom:1px solid var(--border-control);background:var(--surface-raised);max-height:44vh;overflow:auto}
+.ovg-themes :is(header,form),.ovg-themes>div{display:flex;align-items:center;gap:3px;min-height:25px;min-width:0}
+.ovg-themes header{justify-content:space-between;padding:3px 0}
+.ovg-themes header+form{margin-bottom:3px}
+.ovg-themes header:not(:first-child){border-top:1px solid var(--border-subtle);margin-top:7px}
+.ovg-themes :is(span,input),.ovg-themes>div:not(.ovg-theme-confirm)>button:first-child{flex:1;min-width:0}
+.ovg-themes span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:left}
+.ovg-themes input{font:inherit;padding:3px 6px;color:inherit;border:1px solid var(--border-control);border-radius:4px;background:var(--surface-card)}
+.gis-panel .ovg-themes button{min-height:22px;height:22px;padding:1px 5px;border:0;border-radius:3px;background:transparent;gap:5px}
+.gis-panel .ovg-themes button:enabled:hover,.ovg-themes form button:enabled{color:var(--wb-active);background:var(--surface-selected)}
+.ovg-themes small,.ovg-themes p{font-size:11px;line-height:1.4;color:var(--text-secondary);margin:4px 0;overflow-wrap:anywhere}
+.ovg-themes p{color:var(--wb-active)}
+.ovg-themes .ovg-theme-confirm{background:var(--surface-selected);padding:3px}
+.ovg-online .ovg-layer-dock .ovg-layer-tools{flex-wrap:wrap}
+@container layers (width < 285px){
+  .ovg-online .ovg-layer-dock .ovg-layer-tools button{margin-left:0;width:22px}
+}
+.ovg-review-panel .ovg-sync-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;min-width:0}
+.ovg-review-panel .ovg-sync-tools select{max-width:220px}
+.ovg-review-panel .ovg-sync-tools label{white-space:nowrap;gap:3px}
