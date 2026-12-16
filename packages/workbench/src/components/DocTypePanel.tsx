@@ -57,11 +57,13 @@ import {
   type FormValues,
 } from "./doctype/formHelpers";
 
+type UnconfirmedSave = {kind:'create';target:string;body:string} | {kind:'update'};
 type DraftSnapshot={
   activeRecord:DocumentRecord|null;
   copySource:(DocumentRecord&{operation:'copy'|'amend'})|null;
   values:FormValues;
   idempotencyKey:string;
+  unconfirmed?:UnconfirmedSave;
 };
 // Dock instances belong to a single signed-in workspace. Never serialize drafts.
 const pending=new WeakMap<object, Map<string,DraftSnapshot>>();
@@ -105,7 +107,7 @@ type CreationSource={
   values:Record<string,string>;
   locked?:string[];
   idempotencyKey?:string;
-  validate?:(data:Record<string,unknown>,signal:AbortSignal)=>Promise<void>;
+  validate?:(data:Record<string,unknown>,signal:AbortSignal,retryKey?:string)=>Promise<void>;
 };
 type OpenCreation=(doc:RegisteredDocType,refresh?:(saved:DocumentRecord)=>void,source?:CreationSource)=>void;
 const CreationContext=React.createContext<OpenCreation|null>(null);
@@ -121,8 +123,8 @@ type Creation={
 // A single modal serves the overview, work queue and business lists. Its state is
 // separate from any open document, including an edited record of the same type.
 export function DocumentCreationProvider({children}:React.PropsWithChildren){
-  const {principal,permissions,health,authToken,workspaceApp,workspaceActive}=useWorkbench();
-  const identity=JSON.stringify([principal?.tenant_id,principal?.user_id]);
+  const {principal,permissions,health,authToken,workspaceApp,workspaceActive,documentScope}=useWorkbench();
+  const identity=JSON.stringify([principal?.tenant_id,principal?.user_id,documentScope]);
   const drafts=useMemo(()=>new Map<string,DraftSnapshot>(),[identity]);
   const [request,setRequest]=useState<{doc:RegisteredDocType;refresh?:(saved:DocumentRecord)=>void;source?:CreationSource;identity:string;scope?:string}>();
   const [notice,setNotice]=useState('');
@@ -158,7 +160,8 @@ export function DocumentCreationProvider({children}:React.PropsWithChildren){
 
 type PanelProps=IDockviewPanelProps<DocTypePanelParams>;
 export function DocTypePanel(props:PanelProps){
-  return <DocumentContent {...props}/>;
+  const {principal,documentScope}=useWorkbench();
+  return <DocumentContent key={JSON.stringify([principal?.tenant_id,principal?.user_id,documentScope])} {...props}/>;
 }
 type ContentProps=(PanelProps & {creation?:never}) | {
   creation:Creation;params:DocTypePanelParams;api?:never;containerApi?:never;
@@ -190,7 +193,7 @@ function DocumentContent(props:ContentProps) {
   const baseId = useId();
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
   const editorRef=useRef<HTMLFormElement>(null);
-  const draftKey=JSON.stringify([principal?.tenant_id,principal?.user_id,app,name,props.api?.id??(source?'create:'+source.key:'create')]);
+  const draftKey=JSON.stringify([principal?.tenant_id,principal?.user_id,documentScope,app,name,props.api?.id??(source?'create:'+source.key:'create')]);
   const drafts=useMemo(()=>{
     if(creation)return creation.drafts;
     let current=pending.get(props.containerApi);
@@ -266,6 +269,8 @@ function DocumentContent(props:ContentProps) {
   const [values, setValues] = useState<FormValues>(() =>
     restored?.values??{...(cached ? buildInitialValues(cached) : {}),...source?.values},
   );
+  const [unconfirmed,setUnconfirmed]=useState<UnconfirmedSave|undefined>(restored?.unconfirmed);
+  const writing=useRef(false);
   const [busy, setBusy] = useState(false);
   const [formLayout, setFormLayout] = useState<FormLayout | null>(null);
   const [formLayoutError, setFormLayoutError] = useState("");
@@ -679,6 +684,7 @@ function DocumentContent(props:ContentProps) {
     nextValue: FormFieldValue,
     clearPath?: string,
   ) {
+    if(writing.current || unconfirmed)return;
     setValues(prev => {
       const next = {...prev, [fieldName]: nextValue};
       if (nextValue !== prev[fieldName]) {
@@ -696,6 +702,7 @@ function DocumentContent(props:ContentProps) {
 
   function startNewDraft() {
     if (!doc) return;
+    setUnconfirmed(undefined);
     setActiveRecord(null);
     setCopySource(null);
     setIdempotencyKey(newIdempotencyKey());
@@ -717,6 +724,7 @@ function DocumentContent(props:ContentProps) {
     }
     if(activeRecord?.id===record.id&&dirty){setActiveTab('form');return;}
     if(!discard())return;
+    setUnconfirmed(undefined);
     setActiveRecord(record);
     setCopySource(null);
     setValues(recordToFormValues(doc, record, metadata));
@@ -765,9 +773,53 @@ function DocumentContent(props:ContentProps) {
     }
   }
 
+  async function reconcileUpdate() {
+    if(!doc || !activeRecord || !canUseDocs || busy || writing.current)return;
+    writing.current=true;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const path=[doc.app,doc.name,activeRecord.id].map(encodeURIComponent).join('/');
+      const res=await documentFetch('/api/docs/'+path,{headers:authHeaders(),cache:'no-store'});
+      if(!res.ok)throw Error('Không đọc được bản trên máy chủ (HTTP '+res.status+').');
+      const current:DocumentRecord=await res.json();
+      if(current.id!==activeRecord.id || current.tenant_id!==activeRecord.tenant_id ||
+         current.app!==doc.app || current.doctype!==doc.name || !Number.isSafeInteger(current.version) ||
+         current.version<activeRecord.version)throw Error('Không xác định được phiên bản hiện tại.');
+      if(current.version===activeRecord.version){
+        setUnconfirmed(undefined);
+        setFeedback({type:'success',title:'Máy chủ vẫn ở phiên bản '+current.version,
+          text:'Nội dung đang nhập được giữ lại. Hãy kiểm tra rồi lưu lại nếu cần.'});
+        return;
+      }
+      const next=recordToFormValues(doc,current,metadata);
+      const changed=formFields.filter(field=>!hiddenFields.has(field.name) &&
+        JSON.stringify(next[field.name])!==JSON.stringify(values[field.name])).map(field=>field.label);
+      const summary=changed.length?'Trường khác nhau gồm '+changed.join(', ')+'.':'Các trường hiển thị trùng khớp.';
+      const title='Máy chủ đã có phiên bản '+current.version;
+      if(!window.confirm(title+'. '+summary+' Nạp bản này và bỏ nội dung đang nhập?')){
+        setFeedback({type:'error',title,text:summary+' Vẫn giữ nội dung đang nhập.'});
+        return;
+      }
+      setActiveRecord(current);
+      setValues(next);
+      setValidationErrors([]);
+      setLastPayload(null);
+      setUnconfirmed(undefined);
+      setFeedback({type:'success',title:'Đã nạp phiên bản '+current.version,text:summary});
+      invalidateList();
+    } catch(err) {
+      setFeedback({type:'error',title:'Chưa đối chiếu được',text:err instanceof TypeError?'Hãy kiểm tra kết nối.':String(err)});
+    } finally {
+      writing.current=false;
+      setBusy(false);
+    }
+  }
+
   async function handleSaveDocument(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!doc || busy || (canUseDocs && isFormLocked)) return;
+    if (!doc || busy || writing.current || (canUseDocs && isFormLocked)) return;
+    if(unconfirmed?.kind==='update'){await reconcileUpdate();return;}
     if (!canUseDocs) {
       await handleStatelessValidate();
       return;
@@ -780,45 +832,40 @@ function DocumentContent(props:ContentProps) {
       hiddenFields,
       activeRecord ?? copySource,
     );
+    writing.current=true;
     setLastPayload(payload);
     setBusy(true);
     setFeedback(null);
     setValidationErrors([]);
 
+    // Keep the exact create request only in this workspace. Never replay PATCH.
+    let sent:UnconfirmedSave|undefined;
     try {
-      let res: Response;
-      if (!activeRecord) {
-        if(source?.validate){
-          const controller=new AbortController();
-          validation.current?.abort();
-          validation.current=controller;
-          await source.validate(payload,controller.signal);
-          if(controller.signal.aborted)return;
-        }
-        const documents = `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}`;
-        const target = copySource ? `${documents}/${encodeURIComponent(copySource.id)}/${copySource.operation}` : documents;
-        res = await documentFetch(
-          target,
-          {
-            method: "POST",
-            headers: { ...authHeaders(), "Idempotency-Key": idempotencyKey },
-            body: JSON.stringify({ data: payload, expected_source_version: copySource?.version }),
-          },
-        );
-      } else {
-        res = await documentFetch(
-          `/api/docs/${encodeURIComponent(doc.app)}/${encodeURIComponent(doc.name)}/${encodeURIComponent(activeRecord.id)}`,
-          {
-            method: "PATCH",
-            headers: authHeaders(),
-            body: JSON.stringify({
-              expected_version: activeRecord.version,
-              data: payload,
-            }),
-          },
-        );
+      const documents = '/api/docs/'+encodeURIComponent(doc.app)+'/'+encodeURIComponent(doc.name);
+      const target=activeRecord ? documents+'/'+encodeURIComponent(activeRecord.id)
+        : copySource ? documents+'/'+encodeURIComponent(copySource.id)+'/'+copySource.operation : documents;
+      const bodyText=JSON.stringify(activeRecord ? {expected_version:activeRecord.version,data:payload}
+        : {data:payload,expected_source_version:copySource?.version});
+      if(unconfirmed && (unconfirmed.target!==target || unconfirmed.body!==bodyText)){
+        throw Error('Nội dung hoặc quyền đã thay đổi. Kiểm tra danh sách trước khi tạo phiếu khác.');
       }
-
+      if(!activeRecord && source?.validate){
+        const controller=new AbortController();
+        validation.current?.abort();
+        validation.current=controller;
+        await source.validate(payload,controller.signal,unconfirmed?idempotencyKey:undefined);
+        if(controller.signal.aborted)return;
+      }
+      sent=activeRecord ? {kind:'update'} : {kind:'create',target,body:bodyText};
+      const res=await documentFetch(target,{
+        method:activeRecord?'PATCH':'POST',
+        headers:activeRecord?authHeaders():{...authHeaders(),'Idempotency-Key':idempotencyKey},
+        body:bodyText,
+      });
+      if(res.status>=400 && res.status<500 && res.status!==408){
+        sent=undefined;
+        if(activeRecord && res.status===409)setUnconfirmed({kind:'update'});
+      }
       const body = await res.json();
       if (res.status === 422 && Array.isArray(body.errors)) {
         setValidationErrors(body.errors as ValidationError[]);
@@ -830,6 +877,11 @@ function DocumentContent(props:ContentProps) {
       }
 
       const saved = body as DocumentRecord;
+      if(!saved?.id || saved.app!==doc.app || saved.doctype!==doc.name || !saved.data ||
+         (activeRecord && (saved.id!==activeRecord.id || saved.tenant_id!==activeRecord.tenant_id ||
+           saved.version!==activeRecord.version+1)))throw Error('Phản hồi lưu không khớp.');
+      sent=undefined;
+      setUnconfirmed(undefined);
       if(creation){drafts.delete(draftKey);creation.saved(saved);return;}
       setActiveRecord(saved);
       setCopySource(null);
@@ -842,12 +894,14 @@ function DocumentContent(props:ContentProps) {
       });
       invalidateList();
     } catch (err) {
+      if(sent){setUnconfirmed(sent);return;}
       setFeedback({
         type: "error",
         title: "Không thể lưu bản ghi",
         text: String(err),
       });
     } finally {
+      writing.current=false;
       setBusy(false);
     }
   }
@@ -1013,7 +1067,7 @@ function DocumentContent(props:ContentProps) {
   const pristine=useMemo(()=>doc
     ? activeRecord?recordToFormValues(doc,activeRecord,metadata):{...buildInitialValues(doc),...source?.values}
     : {},[doc,activeRecord,metadata,source]);
-  const dirty=!!doc&&(!!copySource||Object.keys(pristine).some(key=>
+  const dirty=!!doc&&(!!unconfirmed||!!copySource||Object.keys(pristine).some(key=>
     JSON.stringify(pristine[key])!==JSON.stringify(values[key]??pristine[key])));
   const calculated=useMemo(()=>{
     if(activeRecord&&!dirty)return values;
@@ -1033,7 +1087,7 @@ function DocumentContent(props:ContentProps) {
       '.metadata-form :is(input,select,textarea):not([readonly]):not([disabled]):not([type=hidden])'
     )?.focus({preventScroll:true}));
   };
-  const discard=()=>!dirty||window.confirm('Phiếu có thay đổi chưa lưu. Bỏ các thay đổi này?');
+  const discard=()=>!dirty||window.confirm(unconfirmed?'Chưa đối chiếu với máy chủ. Bỏ nội dung trong biểu mẫu và tự kiểm tra danh sách?':'Phiếu có thay đổi chưa lưu. Bỏ các thay đổi này?');
   const createNew=()=>{
     if(busy||!createAllowed)return;
     if(doc&&compactApp&&openCreation){openCreation(doc,invalidateList);return;}
@@ -1082,9 +1136,9 @@ function DocumentContent(props:ContentProps) {
   },[recordId,activeRecord?.doc_no,props.api]);
   React.useLayoutEffect(()=>{
     if(!canUseDocs)return;
-    if(dirty)drafts.set(draftKey,{activeRecord,copySource,values,idempotencyKey});
+    if(dirty)drafts.set(draftKey,{activeRecord,copySource,values,idempotencyKey,unconfirmed});
     else drafts.delete(draftKey);
-  },[canUseDocs,dirty,drafts,draftKey,values,activeRecord,copySource,idempotencyKey]);
+  },[canUseDocs,dirty,drafts,draftKey,values,activeRecord,copySource,idempotencyKey,unconfirmed]);
 
   React.useLayoutEffect(()=>{
     if (!compactApp || creation) return;
@@ -1164,6 +1218,7 @@ function DocumentContent(props:ContentProps) {
   const sideEditor = compactApp && !!detailFor && !!activeRecord;
   function resetEditor() {
     if (!doc || !discard()) return;
+    setUnconfirmed(undefined);
     setValues(pristine);
     setCopySource(null);
     setValidationErrors([]);
@@ -1173,6 +1228,12 @@ function DocumentContent(props:ContentProps) {
 
   const editor=<>
           <div aria-live="polite" className="validation-live">
+            {unconfirmed && <div role="alert">
+              <strong>Chưa xác nhận kết quả lưu. </strong>
+              {unconfirmed.kind==='create'
+                ? 'Bấm lưu lại để kiểm tra đúng phiếu vừa gửi. Không tạo phiếu khác khi chưa đối chiếu.'
+                : 'Đối chiếu với máy chủ trước khi sửa tiếp. Thao tác này chỉ đọc.'}
+            </div>}
             {feedback && (
               <Alert
                 type={feedback.type}
@@ -1236,7 +1297,7 @@ function DocumentContent(props:ContentProps) {
                     const hasError = errors.length > 0;
                     const value=calculated[field.name];
                     const locked =
-                      isFormLocked || source?.locked?.includes(field.name) ||
+                      busy || !!unconfirmed || isFormLocked || source?.locked?.includes(field.name) ||
                       field.read_only ||
                       readonlyFields.has(field.name) ||
                       conditionsMatch(
@@ -1443,7 +1504,7 @@ function DocumentContent(props:ContentProps) {
               }}>Hủy</Button>}
               {canUseDocs && !isFormLocked && !sideEditor && (
                 <Button icon={<IconSave/>} htmlType="submit" type="primary" title="Lưu (Ctrl + S)" loading={busy}>
-                  {activeRecord ? "Cập nhật bản nháp" : "Lưu bản nháp"}
+                  {unconfirmed?.kind==='update'?'Đối chiếu':activeRecord ? "Cập nhật bản nháp" : "Lưu bản nháp"}
                 </Button>
               )}
               {!creation && (studioMode || !canUseDocs) && (
@@ -1465,6 +1526,7 @@ function DocumentContent(props:ContentProps) {
                   {(studioMode || !canUseDocs) && (
                     <Button
                       htmlType="button"
+                      disabled={busy || !!unconfirmed}
                       onClick={() => {
                         setValues(buildSampleValues(doc, metadata));
                         setValidationErrors([]);
@@ -1520,7 +1582,7 @@ function DocumentContent(props:ContentProps) {
       <button type="button" className="doc-clear" aria-label="Đặt lại biểu mẫu" title="Đặt lại biểu mẫu" disabled={busy} onClick={resetEditor}><IconRefresh/></button>}
     {sideEditor && activeTab==='form' && !isFormLocked &&
       <Button htmlType="submit" type="primary" size="small" form={baseId+'-editor'} disabled={!dirty || busy}
-        title="Lưu (Ctrl + S)" icon={<IconSave/>}>Lưu</Button>}
+        title="Lưu (Ctrl + S)" icon={<IconSave/>}>{unconfirmed?.kind==='update'?'Đối chiếu':'Lưu'}</Button>}
     {!detailFor && <OpenPanels dock={props.containerApi}/>}
     {activeRecord && activeTab==='form' && <div className="doc-record-tools" role="group" aria-label="Thao tác phiếu">
         <button type="button" title="In chứng từ" aria-label="In chứng từ" onClick={()=>setPrintOpen(true)}><IconPrinter/></button>

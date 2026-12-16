@@ -1,3 +1,7 @@
+mod references;
+pub use references::ReferenceCatalog;
+mod related;
+pub use related::{RelatedRule, RelatedTarget};
 mod memory;
 mod postgres;
 mod schema;
@@ -21,6 +25,42 @@ use ovf_core::{AppRegistry, DocType, DocumentState};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
+
+/// Pure business rule run under the store's write lock, before audit/outbox writes.
+/// Receives the current record, target status and *other* submitted records in
+/// the same tenant, type and group. Never expose those records to the client.
+#[derive(Clone, Copy)]
+pub struct SubmittedSetRule {
+    pub app: &'static str,
+    pub doctype: &'static str,
+    /// Required string fields defining independent groups.
+    pub group_by: &'static [&'static str],
+    pub validate: fn(&DocumentRecord, DocumentState, Vec<DocumentRecord>) -> Result<()>,
+}
+
+impl SubmittedSetRule {
+    fn applies(&self, doc: &DocumentRecord, next: DocumentState) -> bool {
+        self.app == doc.app && self.doctype == doc.doctype && doc.status != next
+            && (doc.status == DocumentState::Submitted || next == DocumentState::Submitted)
+    }
+
+    fn group(&self, doc: &DocumentRecord) -> Result<Value> {
+        let mut group = serde_json::json!({});
+        for &field in self.group_by {
+            let value = doc.data[field].as_str()
+                .ok_or_else(|| EngineError::Conflict("missing document group".into()))?;
+            group[field] = Value::String(value.into());
+        }
+        Ok(group)
+    }
+
+    fn check(&self, doc: &DocumentRecord, next: DocumentState, other: Vec<DocumentRecord>) -> Result<()> {
+        if other.len() + usize::from(next == DocumentState::Submitted) > 10_000 {
+            return Err(EngineError::Conflict("document group exceeds validation limit".into()));
+        }
+        (self.validate)(doc, next, other)
+    }
+}
 
 fn check_marketplace_install_update(
     current_version: &str,
