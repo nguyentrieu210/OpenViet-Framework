@@ -18,7 +18,13 @@ function publishBrowser(run: Run, settings: Destination, { signal, progress }: R
     throw Error('Chỉ xuất bình đồ đã định vị và kiểm tra trong phiên.');
   signal.throwIfAborted();
   const worker = new Worker(new URL('./s3.worker.ts', import.meta.url), { type: 'module' });
-  const data: Upload = { settings, grid: r.grid, epsg: r.fit.epsg, image, digest: r.files['ortho.png'] };
+  const data: Upload = {
+    settings,
+    grid: r.orthoGrid ?? r.grid,
+    epsg: r.fit.epsg,
+    image,
+    digest: r.files['ortho.png'],
+  };
   return new Promise<{ url: string; uploaded: number; reused: number }>((resolve, reject) => {
     function close() {
       worker.terminate();

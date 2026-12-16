@@ -52,6 +52,11 @@ try {
   await button('Bỏ dấu ảnh này').click();
   await expect(page.locator('.fly-frame text')).toHaveCount(0);
   await button('Xử lý').click();
+  await expect(page.locator('.fly-steps button')).toHaveCount(6);
+  await expect(button('Bước 3 Điểm dày')).toBeDisabled();
+  await page.getByLabel('Chất lượng điểm dày').selectOption('640');
+  await page.getByLabel('Độ phân giải DEM').selectOption('4');
+  await page.getByLabel('Độ phân giải Ortho').selectOption('2');
   const accelerator = page.getByLabel('Bộ xử lý');
   await expect(accelerator).toHaveValue('auto');
   for (const mode of ['cpu', 'auto']) {
@@ -67,6 +72,9 @@ try {
   ]) {
     await button(name).click();
     await expect(page.getByLabel('Cạnh ảnh (px)')).toHaveValue(px);
+    await expect(page.getByLabel('Chất lượng điểm dày')).toHaveValue('640');
+    await expect(page.getByLabel('Độ phân giải DEM')).toHaveValue('4');
+    await expect(page.getByLabel('Độ phân giải Ortho')).toHaveValue('2');
   }
   await button('Tùy chỉnh').click();
   await page.getByLabel('Luồng CPU').fill('2');

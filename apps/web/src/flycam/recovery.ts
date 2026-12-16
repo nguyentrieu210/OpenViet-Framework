@@ -1,8 +1,11 @@
+import { original, changedParts, type Quality } from './quality';
 import type { Photo } from './photos';
 import type { Params, Snapshot } from './project';
 export type Phase = 'align' | 'dense' | 'auto' | 'dem' | 'ortho';
 export type Source = { photos: Photo[]; params: Params; snapshot?: Snapshot };
 export type Job = {
+  quality?: Quality;
+  snapshot?: Snapshot;
   id: string;
   owner: string;
   name: string;
@@ -145,10 +148,19 @@ export async function begin(owner: string, phase: Phase, source: Source, id: str
         parts.add(source, [id, 'input']);
         job.sizes.input = bytes(source);
       }
+      const quality = source.params.profile.quality ?? original;
+      const stale = old ? changedParts(job.quality ?? original, quality) : [];
+      for (const prefix of stale) {
+        parts.delete(IDBKeyRange.bound([id, prefix], [id, prefix + '\uffff']));
+        for (const k of Object.keys(job.sizes)) if (k.startsWith(prefix)) delete job.sizes[k];
+      }
+      job.quality = quality;
+      job.snapshot = source.snapshot;
       job.revision = crypto.randomUUID();
       job.phase = phase;
       job.complete = false;
-      if (old?.complete) job.label = 'Đã lưu kết quả trước';
+      if (stale.length) job.label = 'Đã lưu thiết lập mới';
+      else if (old?.complete) job.label = 'Đã lưu kết quả trước';
     },
     old ? undefined : base,
   );
@@ -169,6 +181,10 @@ export async function reopen(job: Job, owner: string) {
   const data = await readPart<Source>(job, 'input');
   if (!data || data.photos.length !== job.count || data.photos.some((p) => !(p.file instanceof File)))
     throw Error('Bản tự lưu thiếu ảnh. Chọn lại bộ ảnh gốc.');
+  if (live.quality) {
+    data.params.profile.quality = live.quality;
+    data.snapshot = live.snapshot;
+  }
   return data;
 }
 export async function writePart(

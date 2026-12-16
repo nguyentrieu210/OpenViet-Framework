@@ -47,3 +47,6 @@ Nén Census và độ sáng vào một từ 32 bit. Ghép trong dải có biên 
 
 ## Mở thư mục kết quả
 Khi chọn nhầm kết quả sau bước Căn ảnh, giữ nguyên bước, mô hình và dự án tự lưu cho tới khi xác minh đủ tệp. Trên web chỉ đưa báo cáo và sản phẩm đã đối chiếu SHA-256 vào trình xem. Băm tệp lớn theo khối 8 MiB như khi tạo sản phẩm. Kiểm tra từ chối tệp thiếu, sai mã, lưới không hợp lệ và bản đồ không đạt mốc. Thử một thư mục có ảnh xem trước từ lần chạy khác, kiểm tra không hiện ảnh thừa và tiếp tục tạo DEM sau lần mở lỗi.
+
+## Cấu hình từng bước web
+Dùng các thông số camera đã căn, đổi tỉ lệ tiêu cự và điểm chính theo kích thước ảnh dựng dày. Đọc lại kích thước JPEG khi bản lưu cũ thiếu thông tin. Chiếu màu bằng nội suy song tuyến tính trên từng ảnh nguồn, giữ nguyên ô thiếu cao độ. Gộp các mẫu cao độ hợp lệ theo ô DEM và chiếu màu từ ảnh lên lưới Ortho riêng. Lưu lựa chọn cùng phiên bản công việc. Chỉ bỏ mốc phụ thuộc khi đổi cấu hình. Kiểm tra bằng điều khiển thật trong Chromium, đọc GeoTIFF độc lập và đối chiếu mã băm trước và sau khôi phục.

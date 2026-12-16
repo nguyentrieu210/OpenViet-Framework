@@ -1,8 +1,11 @@
+import { Button } from '@arco-design/web-react';
+import type { Run } from './results';
+import { original, type Quality } from './quality';
 import notices from './wasm-notices.txt?url';
 import { native, type Hardware } from './desktop';
 import { useEffect, useState } from 'react';
 import type { Params, Profile } from './project';
-const presets = { low: [960, 2, 2, 480], balanced: [1800, 4, 4, 768], high: [3200, 8, 8, 1024] };
+import { presets } from './project';
 const modes = { low: 'Tiết kiệm', balanced: 'Cân bằng', high: 'Chất lượng cao', custom: 'Tùy chỉnh' };
 const outputs = {
   cloud: 'Đám mây màu PLY',
@@ -45,21 +48,211 @@ function HardwareHint({ mode = 'auto' }: { mode: Profile['accelerator'] }) {
     </small>
   );
 }
+const labels = {
+  dense: 'Chất lượng điểm dày',
+  dem: 'Độ phân giải DEM',
+  ortho: 'Độ phân giải Ortho',
+};
+type Stage = keyof Quality;
+
+function QualitySelect({
+  field,
+  quality,
+  change,
+  spacing,
+}: {
+  field: Stage;
+  quality: Quality;
+  change: (q: Quality) => void;
+  spacing?: number;
+}) {
+  const options: [number, string][] =
+    field === 'dense'
+      ? [
+          [640, 'Nhanh · 640 px'],
+          [1800, 'Cân bằng · 1.800 px'],
+          [3200, 'Cao · 3.200 px'],
+        ]
+      : [
+          [1, 'Cao'],
+          [2, 'Cân bằng'],
+          [4, 'Nhanh'],
+        ];
+  return (
+    <label className="fly-quality">
+      {labels[field]}
+      <select
+        aria-label={labels[field]}
+        value={quality[field]}
+        onChange={(e) => change({ ...quality, [field]: Number(e.target.value) })}
+      >
+        {field === 'ortho' && <option value={0}>Theo ảnh gốc · tối đa 3.200 px</option>}
+        {field === 'dense' && !quality.dense && <option value={0}>Theo ảnh đã căn (bản cũ)</option>}
+        {options.map(([value, title]) => (
+          <option key={value} value={value}>
+            {title}
+            {field !== 'dense' &&
+              ' · ' +
+                (spacing
+                  ? (spacing * value * 100).toLocaleString('vi-VN', { maximumFractionDigits: 2 }) + ' cm/px'
+                  : 'ô ' + value + '×')}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+export function WebStageBar({
+  stage,
+  editing,
+  run,
+  quality,
+  available,
+  busy,
+  onRun,
+  visit,
+  settings,
+}: {
+  stage: number;
+  editing: boolean;
+  run: Run;
+  quality: Quality;
+  available: boolean;
+  busy: boolean;
+  onRun: (phase: Stage, q: Quality) => void;
+  visit: (step: number) => void;
+  settings: () => void;
+}) {
+  const [choice, choose] = useState(quality);
+  const r = run.report;
+  const next = editing ? stage : stage + 1;
+  const field: Stage | undefined =
+    !available || r.status !== 'complete'
+      ? undefined
+      : next === 3
+        ? 'dense'
+        : !r.fit.epsg
+          ? undefined
+          : next === 4
+            ? 'dem'
+            : next === 5
+              ? 'ortho'
+              : undefined;
+  const title =
+    r.status === 'rejected'
+      ? 'Kiểm tra lại mốc đo'
+      : stage === 6
+        ? 'Xuất sản phẩm'
+        : stage === 5 && r.files['ortho.png']
+          ? 'Bình đồ trực giao'
+          : stage >= 4 && r.grid
+            ? 'Mô hình độ cao'
+            : stage >= 3 && r.dense
+              ? r.dense.toLocaleString('vi-VN') + ' điểm dày'
+              : 'Đã căn ' + r.registered + ' ảnh';
+  const actions = { dense: 'Dựng điểm dày', dem: 'Tạo DEM', ortho: 'Tạo Ortho' };
+  const info = {
+    dense: 'Dùng ảnh gốc và vị trí máy ảnh đã căn.',
+    dem: 'Dùng lại điểm dày để tạo DSM và DTM ước tính.',
+    ortho: 'Chiếu ảnh lên DEM đã tạo. Có thể chọn kích thước ô riêng.',
+  };
+  const spacing = r.grid ? r.grid.gsd / (r.config.quality?.dem ?? 1) : r.denseGsd;
+  return (
+    <div className="fly-checkbar fly-quality-bar">
+      <div>
+        <strong>{title}</strong>
+        <div>
+          {r.status === 'rejected'
+            ? 'Sai số mốc vượt ngưỡng. Kiểm tra dấu đo trước khi chạy lại.'
+            : field
+              ? info[field]
+              : !r.fit.epsg
+                ? 'Cần GPS hoặc mốc đo để tạo DEM và Ortho.'
+                : stage === 6
+                  ? 'Tải từng tệp bên phải hoặc chọn WebP và S3 để xuất bản.'
+                  : 'Kiểm tra độ phủ trước khi xuất.'}
+        </div>
+      </div>
+      <Button disabled={busy} onClick={settings}>
+        Thiết lập
+      </Button>
+      {field ? (
+        <>
+          <fieldset disabled={busy}>
+            <QualitySelect field={field} quality={choice} change={choose} spacing={spacing} />
+          </fieldset>
+          <Button type="primary" disabled={busy} onClick={() => onRun(field, choice)}>
+            {actions[field]}
+          </Button>
+        </>
+      ) : (
+        stage !== 6 && (
+          <Button type="primary" disabled={busy} onClick={() => visit(6)}>
+            Xuất sản phẩm
+          </Button>
+        )
+      )}
+    </div>
+  );
+}
+
 export function Settings({
   params,
+  qualityChange,
   change,
   gps,
 }: {
   gps: boolean;
+  qualityChange: (quality: Quality) => void;
   params: Params;
   change: (v: Params) => void;
 }) {
   const { profile: p, ref } = params;
   const [advanced, show] = useState(p.mode === 'custom');
   const update = (patch: Partial<Profile>) => change({ ...params, profile: { ...p, ...patch } });
+  const modeButtons = (
+    <div className="fly-modes">
+      {Object.entries(modes).map(([key, title]) => (
+        <button
+          key={key}
+          aria-pressed={p.mode === key}
+          onClick={() => {
+            const mode = key as Profile['mode'];
+            if (mode === 'custom') {
+              show(true);
+              return update({ mode });
+            }
+            const [side, threads, ram, tile] = presets[mode];
+            update({ mode, side, threads, ram, tile });
+          }}
+        >
+          {title}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <div className="fly-form">
-      <h3>Căn ảnh</h3>
+      <h3>{native ? 'Căn ảnh' : '2 · Chất lượng căn ảnh'}</h3>
+      {!native && (
+        <>
+          {modeButtons}
+          <small>
+            Cạnh dài tối đa {Math.min(3200, p.side).toLocaleString('vi-VN')} px · {p.threads} luồng · {p.ram}{' '}
+            GiB
+          </small>
+          <small>Ảnh thu nhỏ chỉ dùng để căn. Dựng điểm dày và tạo Ortho đọc lại ảnh gốc.</small>
+          <h3>3–5 · Thiết lập từng bước</h3>
+          {(['dense', 'dem', 'ortho'] as const).map((field) => (
+            <QualitySelect key={field} field={field} quality={p.quality ?? original} change={qualityChange} />
+          ))}
+          <small>
+            Cạnh ảnh dựng dày giới hạn theo ảnh gốc. Ô 1× theo lưới điểm dày. Ô 2× và 4× cho tệp nhỏ hơn.
+          </small>
+          <h3>Chạy tự động</h3>
+        </>
+      )}
       <label>
         Sản phẩm khi chạy tự động
         <select
@@ -122,25 +315,7 @@ export function Settings({
           </a>
         </small>
       )}
-      <div className="fly-modes">
-        {Object.entries(modes).map(([key, title]) => (
-          <button
-            key={key}
-            aria-pressed={p.mode === key}
-            onClick={() => {
-              const mode = key as Profile['mode'];
-              if (mode === 'custom') {
-                show(true);
-                return update({ mode });
-              }
-              const [side, threads, ram, tile] = presets[mode];
-              update({ mode, side, threads, ram, tile });
-            }}
-          >
-            {title}
-          </button>
-        ))}
-      </div>
+      {native && modeButtons}
       <button aria-label="Nâng cao" aria-expanded={advanced} onClick={() => show(!advanced)}>
         Nâng cao
       </button>

@@ -34,7 +34,8 @@ export function measure(
   photos: Photo[],
   signal: AbortSignal,
   notify: (p: Progress) => void,
-  job?: Key,
+  job: Key | undefined,
+  cam: Camera,
 ) {
   signal.throwIfAborted();
   const input: Input = {
@@ -45,7 +46,7 @@ export function measure(
       r: v.r.to1DArray(),
       file: photos[v.index].file,
     })),
-    cam: model.camera,
+    cam,
     points: model.points.filter((_, i) => i % Math.ceil(model.points.length / 25000) === 0),
     mapped: !!model.geo.fit.epsg,
     memory: model.summary.config.memoryMiB,
@@ -54,8 +55,18 @@ export function measure(
     strip: model.strip,
     pairs: model.pairs,
   };
+  return dispatch<Dense>(input, signal, notify);
+}
+
+export type TerrainInput = { elevations: Float32Array; base: NonNullable<Dense['grid']>; factor: number };
+export function terrain(input: TerrainInput, signal: AbortSignal) {
+  return dispatch<{ z: Float32Array; ground: Float32Array }>(input, signal);
+}
+
+function dispatch<T>(input: Input | TerrainInput, signal: AbortSignal, notify?: (p: Progress) => void) {
+  signal.throwIfAborted();
   const worker = new Worker(new URL('./dense.worker.ts', import.meta.url), { type: 'module' });
-  return new Promise<Dense>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     function close() {
       signal.removeEventListener('abort', abort);
       worker.terminate();
@@ -66,14 +77,20 @@ export function measure(
     }
     signal.addEventListener('abort', abort, { once: true });
     worker.onmessage = ({ data }) => {
-      if (data.progress) return notify(data.progress);
+      if (data.progress) return notify?.(data.progress);
       close();
       if (data.error) reject(Error(data.error));
       else resolve(data.result);
     };
     worker.onerror = () => {
       close();
-      reject(Error('Không dựng được điểm dày. Thử chế độ Tiết kiệm và kiểm tra RAM.'));
+      reject(
+        Error(
+          'elevations' in input
+            ? 'Không tạo được DEM. Hãy thử ô lớn hơn.'
+            : 'Không dựng được điểm dày. Thử chế độ Tiết kiệm và kiểm tra RAM.',
+        ),
+      );
     };
     worker.postMessage(input);
   });

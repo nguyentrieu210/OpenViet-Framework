@@ -1,7 +1,8 @@
+import { elevations, scaledGrid } from './quality';
 import { createComputer } from './compute';
 import { readPart, writePart } from './recovery';
 import { stereo, sub, dot, pixels } from './stereo';
-import type { Input, Dense } from './dense';
+import type { Input, Dense, TerrainInput } from './dense';
 const missing = -9999;
 function percentile(a: number[], q: number) {
   return a.sort((a, b) => a - b)[Math.floor((a.length - 1) * q)];
@@ -244,9 +245,6 @@ async function build(input: Input) {
     count +
     '\nproperty double x\nproperty double y\nproperty double z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n';
   const cloud = new File([header, ...chunks], 'cloud.ply', { type: 'application/octet-stream' });
-  self.postMessage({ progress: { label: 'Lọc bề mặt và ước tính địa hình', percent: 84 } });
-  const ground = z && grid ? filter(z, grid.width, grid.height, grid.gsd) : undefined;
-  if (z && !z.some((v) => v !== missing)) throw Error('Điểm dày chưa tạo được vùng phủ liên tục.');
   return {
     cloud,
     count,
@@ -255,16 +253,24 @@ async function build(input: Input) {
     pairs: used,
     grid,
     z,
-    ground,
     coarsened,
   } satisfies Dense;
 }
-self.onmessage = async (e: MessageEvent<Input>) => {
+self.onmessage = async (e: MessageEvent<Input | TerrainInput>) => {
   try {
+    if ('elevations' in e.data) {
+      const { elevations: src, base, factor } = e.data;
+      const grid = scaledGrid(base, factor);
+      const z = elevations(src, base, factor);
+      const ground = filter(z, grid.width, grid.height, grid.gsd);
+      if (!z.some((v) => v !== missing)) throw Error('Điểm dày chưa tạo được vùng phủ liên tục.');
+      self.postMessage({ result: { z, ground } }, { transfer: [z.buffer, ground.buffer] });
+      return;
+    }
     const result = await build(e.data);
     (self as unknown as { postMessage: (v: unknown, t: Transferable[]) => void }).postMessage(
       { result },
-      result.z && result.ground ? [result.z.buffer, result.ground.buffer] : [],
+      result.z ? [result.z.buffer] : [],
     );
   } catch (e) {
     self.postMessage({
