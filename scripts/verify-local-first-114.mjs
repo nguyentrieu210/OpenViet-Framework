@@ -56,3 +56,67 @@ try{
   } finally {await ctx.close();}
  }
 }finally{await browser.close();}
+
+const {mkdtemp,rm}=await import('node:fs/promises');
+const {tmpdir}=await import('node:os');
+const {join}=await import('node:path');
+const profile=await mkdtemp(join(tmpdir(),'ovg-cold-114-'));
+const launch=()=>chromium.launchPersistentContext(profile,process.env.CHROMIUM_BIN?{executablePath:process.env.CHROMIUM_BIN,args:['--no-sandbox']}:{});
+const ids=['10000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000002'];
+const path=(p)=>'/app/organizations/'+ids[0]+'/projects/'+p+'/map';
+let offline;
+try{
+ offline=await launch();
+ let tab=offline.pages()[0]??await offline.newPage();
+ await tab.goto(origin+'/e2e-fixture-114.html');
+ await tab.waitForFunction(()=>Boolean(window.test)&&Boolean(navigator.serviceWorker.controller));
+ await offline.close();
+ // Browser emulation alone may not disable fetch calls originating in a service worker.
+ if (process.env.GIS_FIXTURE_SERVER_PID) {
+  const pid=Number(process.env.GIS_FIXTURE_SERVER_PID);
+  assert.ok(Number.isInteger(pid)&&pid>1);
+  process.kill(pid,'SIGTERM');
+  await new Promise(r=>setTimeout(r,200));
+ }
+ offline=await launch();
+ await offline.setOffline(true);
+ tab=offline.pages()[0]??await offline.newPage();
+ const open=async (href)=>{
+  const response=await tab.goto(origin+href);
+  assert.equal(response.status(),200);
+  assert.equal(tab.url(),origin+href);
+  await tab.locator('#copy option').waitFor({state:'attached'});
+ };
+ const unlock=async (pass)=>{
+  await tab.locator('#pass').fill(pass);
+  await tab.getByRole('button',{name:'Mở dự án',exact:true}).click();
+ };
+ await open(path('10000000-0000-4000-8000-000000000003'));
+ await unlock('synthetic-114-only');
+ await tab.getByText('Bản tải không thuộc dự án trong liên kết này.',{exact:true}).waitFor({state:'attached'});
+ await open(path(ids[1]));
+ await unlock('not-the-password');
+ await tab.locator('#login').waitFor();
+ assert.equal(await tab.locator('#project').isVisible(),false);
+ await unlock('synthetic-114-only');
+ await tab.locator('#title').filter({hasText:'Fixture 114'}).waitFor({state:'attached'});
+ assert.equal(await tab.locator('#project').getAttribute('hidden'),null);
+ const dims=await tab.locator('#title').evaluate(e=>({display:getComputedStyle(e).display,inner:e.getBoundingClientRect().width,section:getComputedStyle(e.parentElement).display,body:getComputedStyle(document.body).display}));
+ console.log('cold renderer',JSON.stringify(dims));
+ await tab.locator('#search').fill('original',{timeout:4000});
+ await tab.locator('#props').fill(JSON.stringify({name:'survives-browser-restart'}),{timeout:4000});
+ assert.equal(await tab.getByRole('button',{name:'Mở lại GIS trực tuyến'}).isDisabled(),true);
+ await tab.getByText('Đã lưu trên máy · chưa đồng bộ',{exact:true}).waitFor({state:'attached',timeout:6000});
+ await offline.close();
+ offline=await launch();
+ await offline.setOffline(true);
+ tab=offline.pages()[0]??await offline.newPage();
+ await open('/app?app=openviet_gis');
+ await unlock('synthetic-114-only');
+ await tab.locator('#search').fill('survives-browser-restart');
+ assert.match(await tab.locator('#props').inputValue(),/survives-browser-restart/);
+ const notGis=await tab.goto(origin+'/app?app=openviet_erp');
+ assert.equal(notGis.status(),503);
+ assert.equal(await tab.locator('#copy').count(),0);
+ console.log('PASS cold offline navigation, two real browser restarts, unlock/scope and durable autosave');
+}finally{await offline?.close();await rm(profile,{recursive:true,force:true});}

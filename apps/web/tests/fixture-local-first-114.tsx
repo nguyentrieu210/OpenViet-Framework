@@ -3,7 +3,7 @@ import React,{useState,useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import {LocalProjectView} from '../../../packages/workbench/src/gis/LocalProjectView';
 const url='/assets/store114v1.js';const mod=await import(/* @vite-ignore */ url);
-const scope={organizationId:'test-org',projectId:'test-project'};
+const scope={organizationId:'10000000-0000-4000-8000-000000000001',projectId:'10000000-0000-4000-8000-000000000002'};
 const owner=JSON.stringify(['test-tenant','test-user']),pass='synthetic-114-only';
 const layers=[{...scope,id:'A',name:'Test layer',readable:true,processable:true,canExport:true,sourceId:'A',contentRevision:'base',schemaRevision:'s1',canAttributes:true,canGeometry:true,nativeCrs:4326,geometryType:'Point',fields:[{id:'name'}],featureCount:1}];
 const base={...scope,id:'map',revision:1,config:{layers:[{layer_id:'A',visible:true}]}};

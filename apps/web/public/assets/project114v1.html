@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="vi">
+<html lang="vi" data-offline-gis-entry="v1">
   <meta charset="utf-8" /><meta
     name="viewport"
     content="width=device-width,initial-scale=1"
@@ -103,6 +103,8 @@
       ><button type="button" id="remove">Xóa bản tải</button>
     </form>
     <p role="status" id="status"></p>
+    <p hidden id="cold-help">Bản đã tải vẫn dùng được. Khi có mạng, mở lại GIS và mở bản tải trong cửa sổ dự án để đồng bộ.</p>
+    <button hidden id="resume" type="button">Mở lại GIS trực tuyến</button>
     <section hidden id="project">
       <strong id="title"></strong><small id="date"></small>
       <button id="fit">Toàn cảnh</button> <button id="plus">+</button>
@@ -127,5 +129,5 @@
     </section>
   </aside>
   <canvas></canvas>
-  <script type="module" src="./project114v1.js"></script>
+  <script type="module" src="/assets/project114v1.js"></script>
 </html>

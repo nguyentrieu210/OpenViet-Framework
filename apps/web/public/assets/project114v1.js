@@ -5,6 +5,21 @@ const el = (id) => document.getElementById(id),
 const message = (s) => (el("status").textContent = s);
 const frameParams=new URLSearchParams(location.hash.slice(1));
 const embedded=parent!==window&&frameParams.has("embedded")&&/^[0-9a-f-]{36}$/.test(frameParams.get("nonce")??"");
+const cold = parent===window && /^\/app(?:\/|$)/.test(location.pathname);
+const persistentEditor = embedded || cold;
+const directScope = (() => {
+  if (!cold) return;
+  const m = /^\/app\/organizations\/([^/]+)\/projects\/([^/]+)\/map\/?$/.exec(location.pathname);
+  const q = new URLSearchParams(location.search);
+  const org = m?.[1] ?? q.get('ovg_org'), project = m?.[2] ?? q.get('ovg_project');
+  if (org && project) return [org.toLowerCase(),project.toLowerCase()];
+})();
+if (cold) {
+  el('cold-help').hidden=false;
+  el('remove').hidden=true;
+  el('resume').hidden=false;
+  el('resume').onclick=()=>location.reload();
+}
 const notify=(type)=>{if(embedded)parent.postMessage({channel:"ovg114",nonce:frameParams.get("nonce"),type},location.origin);};
 if(embedded){
   el("login").hidden=true;el("remove").hidden=true;el("close").hidden=true;
@@ -54,6 +69,8 @@ el("login").onsubmit = (e) => {
   run(async () => {
     try {
       const project = await openCopy(id, pass);
+      if(directScope&&(project.base.organizationId!==directScope[0]||project.base.projectId!==directScope[1]))
+        throw Error('Bản tải không thuộc dự án trong liên kết này.');
       show(project, id);
     } catch (e) {
       el("login").hidden = false;
@@ -192,7 +209,7 @@ function show({ title, store, layers, base, date, edit, total }, id) {
   let vertex;
   let dirty=false,saving=false,saveTimer,editVersion=0;
   function choose(row) {
-    if(embedded&&(dirty||saving))return;
+    if(persistentEditor&&(dirty||saving))return;
     vertex = null;
     el("move").checked = false;
     selected = row;
@@ -209,13 +226,14 @@ function show({ title, store, layers, base, date, edit, total }, id) {
   }
   const scheduleSave=()=>{clearTimeout(saveTimer);saveTimer=setTimeout(()=>el('edit').requestSubmit(),650);};
   const changed=()=>{
-    if(!embedded||!selected)return;
+    if(!persistentEditor||!selected)return;
     editVersion++;
     dirty=true;
+    if(cold){el('resume').disabled=true;el('close').disabled=true;}
     notify('dirty');
     if(!saving)scheduleSave();
   };
-  if(embedded){
+  if(persistentEditor){
     el('props').oninput=changed;el('shape').oninput=changed;
     addEventListener('beforeunload',e=>{if(dirty||saving){e.preventDefault();e.returnValue='';}});
   }
@@ -237,7 +255,9 @@ function show({ title, store, layers, base, date, edit, total }, id) {
         if(version!==editVersion)scheduleSave();
       }
       if(version!==editVersion)return;
-      dirty=false;notify('saved');
+      dirty=false;
+      if(cold){el('resume').disabled=false;el('close').disabled=false;}
+      notify('saved');
       if (row === selected) choose(store.rows.get(row.h));
       el("results").replaceChildren();
       message("Đã lưu trên máy · chưa đồng bộ");
@@ -350,7 +370,7 @@ function show({ title, store, layers, base, date, edit, total }, id) {
             el("shape").value = JSON.stringify(g);
             el("move").checked = false;
             vertex = null;
-            if(embedded)changed();else message("Đã đổi tọa độ. Nhấn Lưu trên máy để áp dụng.");
+            if(persistentEditor)changed();else message("Đã đổi tọa độ. Nhấn Lưu trên máy để áp dụng.");
           }
         });
         return;
