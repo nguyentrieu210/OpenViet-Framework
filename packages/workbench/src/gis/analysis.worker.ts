@@ -1,3 +1,4 @@
+import {accelerator} from './studioGpu';
 import {blank,type AnalysisResult,type Request} from './analysis';
 import {readShape} from './mapGeometry';
 import {exchange} from './displayCrs';
@@ -59,6 +60,7 @@ async function grid(k:Kernel,req:Extract<Request,{mode:'grid'}>):Promise<Analysi
     throw Error('DEM cần lưới chiếu mét từ 3 × 3 ô và cao độ theo mét.');
   const nd=im.getGDALNoData(),out=new Float32Array(w*h);
   const stride=Math.min(256,Math.floor(262144/w)-2);
+  const compute=await accelerator(op,w,dx,dy).catch(()=>undefined);let gpuRows=0;
   let min=Infinity,max=-Infinity,mean=0,valid=0,m2=0;
   for(let row=0;row<h;row+=stride){
     const start=Math.max(0,row-1),end=Math.min(h,row+stride+1),height=end-start,n=w*height;
@@ -68,6 +70,8 @@ async function grid(k:Kernel,req:Extract<Request,{mode:'grid'}>):Promise<Analysi
       const band=data[j],missing=nd!==null&&band instanceof Float32Array?Math.fround(nd):nd;
       for(let i=0;i<n;i++)input[j*n+i]=band[i]===missing?NaN:band[i];
     }
+    const resultGPU=await compute?.(input,n).catch(()=>undefined);
+    if(resultGPU){new Float32Array(k.memory.buffer,address,n).set(resultGPU);gpuRows+=Math.min(stride,h-row)}else
     if(!k.grid(w,height,[0,1,1,2,3,4,5][op],dx,dy))throw Error('Vượt bộ nhớ dải ảnh.');
     const result=new Float32Array(k.memory.buffer,address+(row-start)*w*4,Math.min(stride,h-row)*w);
     out.set(result,row*w);
@@ -91,7 +95,7 @@ async function grid(k:Kernel,req:Extract<Request,{mode:'grid'}>):Promise<Analysi
     ModelPixelScale:[dx,dy,0],ModelTiepoint:[0,0,0,x,y,0],GTRasterTypeGeoKey:keys?.GTRasterTypeGeoKey??1,
     ...(projected?{GTModelTypeGeoKey:1,ProjectedCSTypeGeoKey:code}:{GTModelTypeGeoKey:2,GeographicTypeGeoKey:code})});
   const f=(v:number)=>v.toLocaleString('vi-VN',{maximumFractionDigits:5});
-  return {image:new Blob([bytes],{type:'image/tiff'}),preview,message:w+' × '+h+' · EPSG:'+code+' · '+valid+' ô hợp lệ · '+(out.length-valid)+' ô trống · Min '+f(min)+' · Max '+f(max)+' · Trung bình '+f(mean)+' · Độ lệch chuẩn '+f(Math.sqrt(m2/valid))};
+  return {image:new Blob([bytes],{type:'image/tiff'}),preview,message:(gpuRows?"WebGPU "+gpuRows+" dòng · ":"WASM · ")+w+' × '+h+' · EPSG:'+code+' · '+valid+' ô hợp lệ · '+(out.length-valid)+' ô trống · Min '+f(min)+' · Max '+f(max)+' · Trung bình '+f(mean)+' · Độ lệch chuẩn '+f(Math.sqrt(m2/valid))};
 }
 async function calculate(req:Request):Promise<AnalysisResult>{
   const k=await kernel;
