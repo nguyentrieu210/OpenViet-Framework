@@ -6,7 +6,7 @@ from qgis.utils import iface
 from qgis.core import QgsProject, QgsVectorLayer, QgsCoordinateReferenceSystem, QgsRectangle, Qgis
 from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtCore import Qt, QTimer, QPoint
-from qgis.PyQt.QtWidgets import QLineEdit, QDockWidget, QAction, QApplication
+from qgis.PyQt.QtWidgets import QAbstractButton, QLineEdit, QDockWidget, QAction, QApplication
 import os
 import traceback
 
@@ -74,6 +74,35 @@ def capture():
     mouse(470, 325, True)
     mouse(492, 291)
     assert read('Distance') != 100 and read('Angle') != -45
+    # Compare the control state with the value after moving the pointer.
+    for modifier, letter, name, button in [
+        (Qt.ControlModifier, Qt.Key_X, 'X', 'mLockXButton'),
+        (Qt.ControlModifier, Qt.Key_Y, 'Y', 'mLockYButton'),
+        (Qt.ControlModifier, Qt.Key_D, 'Distance', 'mLockDistanceButton'),
+        (Qt.ControlModifier, Qt.Key_A, 'Angle', 'mLockAngleButton'),
+        (Qt.ShiftModifier, Qt.Key_X, 'X', 'mRelativeXButton'),
+        (Qt.ShiftModifier, Qt.Key_Y, 'Y', 'mRelativeYButton'),
+        (Qt.ShiftModifier, Qt.Key_A, 'Angle', 'mRelativeAngleButton'),
+    ]:
+        canvas.setFocus()
+        mouse(492, 291)
+        btn = dock.findChild(QAbstractButton, button)
+        initial, before = btn.isChecked(), read(name)
+        QTest.keyClick(canvas, letter, modifier)
+        QTest.qWait(130)
+        assert btn.isChecked() != initial, button
+        if modifier == Qt.ControlModifier:
+            mouse(535, 245)
+            assert abs(read(name) - before) < .00001, (button, before, read(name))
+        else:
+            mouse(535, 245)
+            mouse(492, 291)
+            assert abs(read(name) - before) > 1, (button, before, read(name))
+        print('PASS', button, initial, before, read(name), flush=True)
+        QTest.keyClick(canvas, letter, modifier)
+        QTest.qWait(130)
+        assert btn.isChecked() == initial, button
+    canvas.setFocus()
     key(Qt.Key_X, 'X')
     assert layer.featureCount() == 0 and layer.rollBack()
     print('PASS X, one-shot locks, zero published features', flush=True)

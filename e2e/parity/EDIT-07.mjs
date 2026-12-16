@@ -352,3 +352,105 @@ test('EDIT-07 · ORTHO in polygon capture, manual X and vertex drag take precede
   await expect(vertices).toHaveCount(0);
   assert.equal(service.writes.length,0);
 });
+
+test('EDIT-07 · projected axes with independent units retain metre offsets and reject missing origins',()=>{
+  const origin=unproject([100,200]),raw=unproject([107,210]);
+  const cases=[
+    [{x:2,relativeX:true},102,210],
+    [{y:-4,relativeY:true},107,196],
+    [{x:2,relativeX:true,y:unproject([0,190])[1]},102,190],
+    [{x:unproject([108,0])[0],y:-4,relativeY:true},108,196],
+  ];
+  for(const [locks,x,y] of cases){
+    const [a,b]=project(constrain(raw,locks,origin));
+    assert.ok(Math.hypot(a-x,b-y)<1e-7);
+  }
+  for(const lat of [-84,-60,-10,0,11,60,84]){
+    let last=[108,lat];
+    for(let step=0;step<30;step++){
+      const next=constrain(raw,{x:-480.25,y:1120.125,relativeX:true,relativeY:true},last);
+      const [a,b]=project(next),[x,y]=project(last);
+      assert.ok(Math.hypot(a-x+480.25,b-y-1120.125)<1e-7);
+      last=next;
+    }
+  }
+  assert.equal(constrain(raw,{x:1,relativeX:true}),null);
+  assert.equal(constrain(raw,{x:2,relativeX:true},[180,0]),null);
+  assert.equal(constrain(raw,{x:2,y:90,relativeX:true},origin),null);
+  assert.equal(constrain(raw,{x:2,relativeX:true,distance:2},origin),null);
+  assert.equal(constrain(raw,{y:Infinity,relativeY:true},origin),null);
+});
+
+for(const role of ['editor','reader'])test('EDIT-07 · pointer locks, independent axes, signed angles and redo · '+role,async t=>{
+  const {page,button,service,open}=await session(t);
+  if(role==='reader'){
+    service.readOnly=true;
+    service.layers[0].wire.capabilities.find(c=>c.name==='edit').actor_authorized=false;
+    await open();
+    await expect(button('Lớp mới')).toBeDisabled();
+  }
+  await button('Đo khoảng cách').click();
+  const panel=page.locator('.ovg-advanced'),canvas=page.getByTestId('gis-map-canvas');
+  const vertices=canvas.locator('[data-vertex-index]');
+  const field=name=>panel.getByLabel(name,{exact:true});
+  const pos=()=>vertices.evaluateAll(nodes=>nodes.map(el=>[+el.getAttribute('cx'),+el.getAttribute('cy')]));
+  const put=(x,y)=>canvas.click({position:{x,y}});
+  const move=(x,y)=>canvas.hover({position:{x,y}});
+  const key=k=>canvas.press(k);
+  await key('Shift+x');await expect(field('X')).toBeVisible();
+  await put(220,220);await move(330,260);
+  await key('Control+x');
+  await expect(field('X')).toHaveAttribute('readonly','');
+  await move(370,280);await key('Control+y');
+  await expect(field('Y')).toHaveAttribute('readonly','');
+  await expect(vertices).toHaveCount(1);
+  await put(410,300);await expect(vertices).toHaveCount(2);
+  const locked=(await pos())[1];
+  assert.ok(Math.hypot(locked[0]-330,locked[1]-280)<1,JSON.stringify(locked));
+  await expect(field('X')).toBeEditable();
+  await key('Control+z');await expect(vertices).toHaveCount(1);
+  await key('Control+y');await expect(vertices).toHaveCount(2);
+  await key('Control+z');await key('Control+Shift+z');await expect(vertices).toHaveCount(2);
+  await move(415,201);
+  await key('Shift+x');
+  await expect(field('ΔX')).toBeEditable();await expect(field('Y')).toBeEditable();
+  await key('Control+x');
+  await expect(button('Mở khóa ΔX')).toBeVisible();
+  const dx=Number(await field('ΔX').inputValue());
+  assert.ok(dx>0);
+  await key('Shift+y');await expect(field('ΔY')).toBeEditable();
+  assert.equal(Number(await field('ΔX').inputValue()),dx);
+  await key('Shift+y');await expect(field('Y')).toBeEditable();
+  await button('Giữ khóa').click();
+  await put(454,189);await put(420,249);
+  await expect(vertices).toHaveCount(4);
+  const [,a,b,c]=await pos();
+  assert.ok(Math.abs((b[0]-a[0])-(c[0]-b[0]))<.05&&Math.abs(b[0]-415)<1);
+  await key('Control+x');await expect(field('ΔX')).toBeEditable();
+  await key('Shift+x');await expect(field('X')).toHaveValue('');
+  await key('Shift+a');await expect(field('Quy ước góc')).toHaveValue('relative');
+  await key('Shift+a');await expect(field('Quy ước góc')).toHaveValue('grid');
+  await move(555,328);await key('Control+d');
+  await expect(button('Mở khóa d (m)')).toBeVisible();
+  const distance=Number(await field('d (m)').inputValue());
+  assert.ok(distance>0);
+  await key('Control+a');await expect(button('Mở khóa α (°)')).toBeVisible();
+  await move(590,358);
+  assert.equal(Number(await field('d (m)').inputValue()),distance);
+  await key('Control+a');await expect(field('α (°)')).toBeEditable();
+  await key('Control+d');await expect(field('d (m)')).toBeEditable();
+  await key('x');await field('X').fill('108');
+  await field('X').press('Control+a');
+  await expect(field('X')).toBeFocused();
+  await expect(field('X')).toBeEditable();
+  assert.equal(await field('X').evaluate(el=>el.selectionEnd-el.selectionStart),3);
+  await canvas.focus();
+  for(const opts of [{repeat:true},{isComposing:true}])
+    await canvas.dispatchEvent('keydown',{key:'x',ctrlKey:true,bubbles:true,cancelable:true,...opts});
+  await expect(field('X')).toBeEditable();
+  await page.keyboard.down('Space');
+  try{await page.keyboard.press('Control+x')}finally{await page.keyboard.up('Space')}
+  await expect(field('X')).toBeEditable();
+  await expect(vertices).toHaveCount(4);
+  assert.equal(service.writes.length,0);
+});

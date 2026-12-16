@@ -15,3 +15,9 @@ T181 dùng scripts/check-gis-cad.py và cùng tọa độ kiểm trong EDIT-07. 
 Với PyQGIS 3.44.16, đối chiếu 9 điểm dựng ở EPSG:3857 với dung sai nội bộ 10⁻⁷ m chiếu trên mẫu nhỏ, và 5 kết quả từ Rust với QgsPointXY.project, segmentIntersection, offsetCurve. Ca Chromium đối chiếu nét ngang qua độ dài SVG, kiểu nét và tọa độ đỉnh đã chốt đến 0,05 px. Kiểm thao tác trong ba giao diện sáng, tối, hồng phấn và khi thu hồi dự án đang mở. Chưa xác nhận trên dữ liệu khảo sát thật.
 
 Trên QGIS Desktop 3.44.16, Xvfb 1440 × 900, lệnh D mở độ dài, A mở góc có dấu, X vào tọa độ X. scripts/check-gis-cad-desktop.py dùng lớp đường bộ nhớ rỗng, đoạn 100 m chiếu và −45°. Khóa một lần nhả sau khi bấm. COGO đã thu gọn theo nội dung sau khi đo khung 636 px cho nội dung 322 px tại 1180 × 740, nhận theme trực tiếp từ Workbench.
+
+### T184 · Khóa tại con trỏ
+
+QGIS Desktop 3.44.16, lớp bộ nhớ EPSG:3857. Trong QTest, sau khi dựng đoạn 100 m theo góc −45°, Ctrl+X, Ctrl+Y, Ctrl+D, Ctrl+A đổi riêng trạng thái khóa X, Y, khoảng cách, góc. Rê con trỏ không đổi số đã khóa. Shift+X, Shift+Y, Shift+A thay đổi chế độ tương đối của từng trường. scripts/check-gis-cad-desktop.py đối chiếu nút đang bật và giá trị sau khi di chuyển. scripts/check-gis-cad.py bổ sung hai trục độc lập và hai trường hợp trộn tọa độ tuyệt đối với tương đối.
+
+Trong trình duyệt, Ctrl+Y ưu tiên làm lại khi có lịch sử vừa hoàn tác. Phím luôn làm lại là Ctrl+Shift+Z. Độ lệch Δ theo mét EPSG:3857, X/Y tuyệt đối theo độ WGS 84. Phép so sánh với QGIS dùng cùng đơn vị sau khi chiếu. Không áp dụng phím của bản đồ trong ô nhập. Chỉ ghi sau khi người dùng chốt hình và xác nhận lưu.

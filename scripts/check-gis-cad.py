@@ -33,6 +33,10 @@ def check(expected, constraints, prior=(99, 200)):
 
 
 check([102, 196], [("x", 2, True), ("y", -4, True)])
+check([102, 210], [("x", 2, True)])
+check([107, 196], [("y", -4, True)])
+check([102, 190], [("x", 2, True), ("y", 190, False)])
+check([108, 196], [("x", 108, False), ("y", -4, True)])
 check([107, 200], [("angle", 0, False)])
 check([108.5, 208.5], [("angle", 45, False)])
 check([100, 210], [("angle", 90, False)])
