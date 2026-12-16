@@ -78,6 +78,10 @@ struct Row {
 }
 #[derive(Default)]
 struct Job {
+    attributed: bool,
+    pairs: Vec<usize>,
+    selected: usize,
+    remainder: bool,
     rows: Vec<Option<Row>>,
     index: RTree<Entry>,
     cursor: usize,
@@ -129,6 +133,8 @@ impl Job {
         Ok(())
     }
     fn prepare(&mut self, op: u32) -> i32 {
+        self.attributed = (5..=9).contains(&op);
+        let op = if self.attributed { op - 5 } else { op };
         if op > 4 || op >= 3 && self.kind > 1 {
             return -3;
         }
@@ -140,7 +146,7 @@ impl Job {
             .enumerate()
             .filter_map(|(index, item)| {
                 let row = item.as_ref()?;
-                if self.per_feature && !row.b {
+                if self.per_feature && !row.b && !self.attributed {
                     return None;
                 }
                 let r = row.g.bounding_rect()?;
@@ -167,13 +173,23 @@ impl Job {
                 })
                 .collect(),
         );
-        let diff = self.op == 2;
+        Self::apply(&row.g, &mask, self.op == 2)
+    }
+    fn apply(g: &Geometry, mask: &MultiPolygon, diff: bool) -> Result<Option<Value>, i32> {
         if mask.0.is_empty() && !diff {
             return Ok(None);
         }
-        Ok(match row.g {
+        Ok(match g {
             Geometry::MultiPolygon(p) => {
-                let result = p.intersection(&mask);
+                let result = if diff {
+                    if mask.0.is_empty() {
+                        p.clone()
+                    } else {
+                        p.difference(mask)
+                    }
+                } else {
+                    p.intersection(mask)
+                };
                 if result.0.is_empty() {
                     None
                 } else {
@@ -187,9 +203,9 @@ impl Job {
             }
             Geometry::MultiLineString(l) => {
                 let result = if mask.0.is_empty() {
-                    l
+                    l.clone()
                 } else {
-                    mask.clip(&l, diff)
+                    mask.clip(l, diff)
                 };
                 let paths: Vec<_> = result.0.iter().map(line).collect();
                 if paths.is_empty() {
@@ -200,7 +216,8 @@ impl Job {
             }
             Geometry::MultiPoint(p) => {
                 let points: Vec<_> =
-                    p.0.into_iter()
+                    p.0.iter()
+                        .copied()
                         .filter(|pt| mask.intersects(pt) != diff)
                         .map(|pt| [pt.x(), pt.y()])
                         .collect();
@@ -248,7 +265,81 @@ impl Job {
         self.pending = result.0;
         Ok(())
     }
+    // Emit one pair at a time. A candidate list stores indices, not copies
+    // of the geometry or attributes. Subtract the dissolved opposite coverage.
+    fn attributed_next(&mut self) -> Result<Option<Value>, i32> {
+        loop {
+            if let Some(j) = self.pairs.pop() {
+                let i = self.selected;
+                let row = self.rows[i].as_ref().ok_or(-1)?;
+                let Geometry::MultiPolygon(mask) = &self.rows[j].as_ref().ok_or(-1)?.g else {
+                    return Err(-3);
+                };
+                return Ok(Some(match Self::apply(&row.g, mask, false)? {
+                    Some(g) => json!([i, j, g]),
+                    None => Value::Null,
+                }));
+            }
+            if self.remainder {
+                self.remainder = false;
+                let i = self.selected;
+                let row = self.rows[i].as_ref().ok_or(-1)?;
+                let mask = merge(
+                    self.candidates(i)?
+                        .into_iter()
+                        .filter_map(|j| {
+                            if let Geometry::MultiPolygon(p) = &self.rows[j].as_ref()?.g {
+                                Some(p.clone())
+                            } else {
+                                None
+                            }
+                        })
+                        .collect(),
+                );
+                return Ok(Some(match Self::apply(&row.g, &mask, self.op != 0)? {
+                    Some(g) if row.b => json!([null, i, g]),
+                    Some(g) => json!([i, null, g]),
+                    None => Value::Null,
+                }));
+            }
+            if self.cursor >= self.rows.len() {
+                return Ok(None);
+            }
+            let i = self.cursor;
+            self.cursor += 1;
+            self.done += 1;
+            let b = self.rows[i].as_ref().ok_or(-1)?.b;
+            if b && self.op < 3 {
+                continue;
+            }
+            self.selected = i;
+            if !b && matches!(self.op, 1 | 3) {
+                self.pairs = self.candidates(i)?;
+            }
+            self.remainder = self.op != 1;
+        }
+    }
+    fn candidates(&self, i: usize) -> Result<Vec<usize>, i32> {
+        let row = self.rows[i].as_ref().ok_or(-1)?;
+        let r = row.g.bounding_rect().ok_or(-1)?;
+        let bounds = Bounds::from_corners([r.min().x, r.min().y], [r.max().x, r.max().y]);
+        let mut hits: Vec<_> = self
+            .index
+            .locate_in_envelope_intersecting(&bounds)
+            .filter(|e| {
+                self.rows[e.index]
+                    .as_ref()
+                    .is_some_and(|other| other.b != row.b)
+            })
+            .map(|e| e.index)
+            .collect();
+        hits.sort_unstable_by(|a, b| b.cmp(a));
+        Ok(hits)
+    }
     fn next(&mut self) -> Result<Option<Value>, i32> {
+        if self.attributed {
+            return self.attributed_next();
+        }
         if let Some(p) = self.pending.pop() {
             return Ok(Some(encode(p)));
         }

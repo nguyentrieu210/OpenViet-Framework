@@ -1,22 +1,30 @@
 import {useRef,useState,useEffect} from 'react';
 import {useGis} from './projectModel';
 import {operations,pages,verifyLayers,type Output} from './overlayPages';
+import {columns} from './overlayFields';
+import {saveOverlay} from './overlaySave';
 import type {GisLayer} from './api';
 
 const polygon=(l:GisLayer)=>['Polygon','MultiPolygon'].includes(l.geometryType);
 export function OverlayPanel(){
   const m=useGis();
+  const [receipt,setReceipt]=useState({scope:'',text:''});
+  const scope=m.reviewKey??'';
   const layers=m.layers.map(l=>l.meta).filter(l=>l.readable&&l.processable&&l.canExport&&/^(Multi)?(Point|LineString|Polygon)$/.test(l.geometryType));
   const signature=JSON.stringify([m.scope.organizationId,m.scope.projectId,m.delta.batch?.source,
     layers.map(l=>[l.id,l.sourceId,l.contentRevision,l.schemaRevision,l.featureCount])]);
   if(!m.doc.allowed||layers.length<2||!layers.some(polygon))
     return <section>Cần quyền xử lý dự án và quyền đọc, xuất hai lớp khác nhau, trong đó có một lớp vùng.</section>;
-  return <Inputs key={signature} layers={layers}/>;
+  return <>
+    {receipt.scope===scope&&receipt.text&&<strong role="status">{receipt.text}</strong>}
+    <Inputs key={signature} layers={layers} confirmSave={text=>setReceipt({scope,text})}/>
+  </>;
 }
-function Inputs({layers}:{layers:GisLayer[]}){
+function Inputs({layers,confirmSave}:{layers:GisLayer[];confirmSave:(s:string)=>void}){
   const m=useGis();
   const [op,choose]=useState(0),[first,setFirst]=useState(m.layer?.meta.id),[second,setSecond]=useState('');
   const [progress,report]=useState(''),[error,warn]=useState(''),[result,save]=useState<Output>();
+  const [keep,setKeep]=useState(true),[name,rename]=useState(''),[writing,setWriting]=useState(false);
   const task=useRef<AbortController|null>(null);
   useEffect(()=>()=>task.current?.abort(),[]);
   const left=layers.filter(l=>(op<3||polygon(l))&&layers.some(other=>polygon(other)&&other.id!==l.id));
@@ -25,8 +33,22 @@ function Inputs({layers}:{layers:GisLayer[]}){
   const b=right.find(l=>l.id===second)??right[0];
   if(!a||!b)return <section>Phép này cần hai lớp vùng. <button onClick={()=>choose(0)}>Quay lại phép cắt</button></section>;
   const pending=[a,b].some(l=>l.sourceId===m.delta.batch?.source);
-  const reset=()=>{save(undefined);warn('')};
-  function cancel(){task.current?.abort();task.current=null;report('');warn('Đã hủy.')}
+  const reset=()=>{save(undefined);warn('');confirmSave('')};
+  async function persist(){
+    if(!result||task.current||pending||m.doc.dirty||m.busy)return;
+    const c=new AbortController();
+    task.current=c;setWriting(true);warn('');report('Chuẩn bị lưu…');
+    try{
+      const saved=await saveOverlay({client:m.gis,scope:m.scope,layers:[a,b],blob:result.blob,
+        columns:keep?columns([a,b],op):[],name,key:m.reviewKey??'',signal:c.signal,storage:sessionStorage,report});
+      c.signal.throwIfAborted();
+      confirmSave('Đã lưu '+saved.name+' · '+saved.count+' đối tượng vào PostGIS.');
+      m.refresh();
+    }catch(e){warn(e instanceof Error?e.message:'Không thể lưu lớp.')}
+    finally{task.current=null;setWriting(false);report('')}
+  }
+  function cancel(){if(writing){task.current?.abort();return}
+    task.current?.abort();task.current=null;report('');warn('Đã hủy.')}
   async function run(download=false){
     if(task.current||pending)return;
     const c=new AbortController(),signal=c.signal;
@@ -60,9 +82,9 @@ function Inputs({layers}:{layers:GisLayer[]}){
         };
         w.postMessage(message);
       });
-      const empty=await pages(m.gis,m.scope,[a,b],signal,async(side,rows)=>{await request({side,rows})},report);
+      const empty=await pages(m.gis,m.scope,[a,b],signal,async(side,rows,attributes)=>{await request({side,rows,attributes:keep?attributes:undefined})},report);
       report('Đang lập chỉ mục và chồng lớp…');
-      const output=await request({op});
+      const output=await request({op,fields:keep?columns([a,b],op):undefined});
       await verifyLayers(m.gis,m.scope,[a,b],signal);
       signal.throwIfAborted();
       save({...output,empty});
@@ -77,15 +99,24 @@ function Inputs({layers}:{layers:GisLayer[]}){
       <label>Lớp A <select name="overlayA" value={a.id} onChange={e=>{reset();setFirst(e.target.value)}}>{left.map(option)}</select></label>
       <label>Lớp B · vùng <select name="overlayB" value={b.id} onChange={e=>{reset();setSecond(e.target.value)}}>{right.map(option)}</select></label>
       {polygon(a)&&<button onClick={()=>{reset();setFirst(b.id);setSecond(a.id)}}>Đảo A và B</button>}
+      <label><input type="checkbox" checked={keep} onChange={e=>{reset();setKeep(e.target.checked)}}/> Giữ thuộc tính</label>
     </fieldset>
-    <small>Đọc cả hai lớp đã đồng bộ. {op===0?'Cắt riêng từng hình A.':polygon(a)?'Gộp vùng trùng trong mỗi lớp trước khi tính.':'Giữ kiểu hình đầu vào.'} Kết quả GeoJSON WGS84 chỉ chứa hình học, không ghi vào dự án.</small>
+    <small>{!keep?'Chỉ lấy hình học theo diện phủ.':op===0||op===2?'Giữ mã và thuộc tính lớp A (a_).':
+      'Các cột có tiền tố a_ và b_. Phần giao giữ từng cặp nguồn, phần riêng để trống phía còn lại.'}</small>
+    {keep&&polygon(a)&&<small>Nếu các vùng cùng lớp chồng nhau, tổng diện tích có thể tính trùng.</small>}
     <small>Tối đa 200.000 bản ghi và 1,2 triệu đỉnh cho cả hai lớp, 20.000 đỉnh mỗi hình. Kết quả tối đa 64 MiB.</small>
     {pending&&<div role="alert">Hãy đồng bộ thay đổi của lớp trước khi chồng lớp.</div>}
     {error&&<div role="alert">{error}</div>}
     <output role="status">{progress||(result&&((result.count?result.count+' hình kết quả':'Kết quả rỗng')+' · '+result.empty+' bản ghi không có hình'))}</output>
     <div className="ovg-create-actions">
       {!progress&&!!result?.count&&<button onClick={()=>run(true)}>Tải GeoJSON</button>}
-      {progress?<button onClick={cancel}>Hủy chồng lớp</button>:<button disabled={pending} onClick={()=>run()}>Chạy chồng lớp</button>}
+      {progress?<button onClick={cancel}>{writing?'Dừng lưu':'Hủy chồng lớp'}</button>:<button disabled={pending} onClick={()=>run()}>Chạy chồng lớp</button>}
     </div>
+    {!!result?.count&&<fieldset disabled={!!progress||pending||m.doc.dirty||m.busy}>
+      <label>Tên lớp mới <input value={name} maxLength={120} onChange={e=>rename(e.target.value)}/></label>
+      <p>Hình nhiều phần sẽ tách thành nhiều dòng trong lớp WGS84. Nếu bị ngắt, chạy lại cùng dữ liệu và tên lớp trong tab này để tiếp tục.</p>
+      {m.doc.dirty&&<p>Hãy lưu bản đồ trước.</p>}
+      <button disabled={!name.trim()} onClick={persist}>Lưu lớp mới vào PostGIS</button>
+    </fieldset>}
   </section>;
 }

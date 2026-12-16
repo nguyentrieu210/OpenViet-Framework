@@ -1,9 +1,10 @@
+import type {Origin} from "./overlayFields";
 import type {GisClient,GisLayer,GisScope,GisGeometry} from './api';
 
 export const operations=['Cắt A theo B','Giao A ∩ B','Trừ A − B','Hợp A ∪ B','Khác biệt đối xứng A △ B'];
 export type Output={blob:Blob;count:number;heap:number;empty:number};
 type Client=Pick<GisClient,'features'|'resolveSource'>;
-export async function verifyLayers(client:Client,scope:GisScope,layers:GisLayer[],signal:AbortSignal){
+export async function verifyLayers(client:Pick<Client,'resolveSource'>,scope:GisScope,layers:GisLayer[],signal:AbortSignal){
   for(const original of layers){
     const live=await client.resolveSource(scope,original.id,signal);
     signal.throwIfAborted();
@@ -14,7 +15,7 @@ export async function verifyLayers(client:Client,scope:GisScope,layers:GisLayer[
 }
 
 export async function pages(client:Client,scope:GisScope,layers:GisLayer[],signal:AbortSignal,
-  send:(side:number,rows:GisGeometry[])=>Promise<void>,progress:(label:string)=>void){
+  send:(side:number,rows:GisGeometry[],attributes:Origin[])=>Promise<void>,progress:(label:string)=>void){
   if(layers.length!==2||layers[0].id===layers[1].id)throw Error('Cần hai lớp khác nhau.');
   await verifyLayers(client,scope,layers,signal);
   let empty=0,total=0;
@@ -28,13 +29,13 @@ export async function pages(client:Client,scope:GisScope,layers:GisLayer[],signa
       if(features.length>500||next!==null&&(!next||!features.length||cursors.has(next)))throw Error('Trang dữ liệu bị lặp hoặc không hợp lệ.');
       total+=features.length;count+=features.length;
       if(total>200000)throw Error('Tổng hai lớp vượt 200.000 bản ghi. Dùng PostGIS.');
-      const shapes:GisGeometry[]=[];
-      for(const {geometry} of features){
+      const shapes:GisGeometry[]=[],attributes:Origin[]=[];
+      for(const {geometry,id,properties} of features){
         if(geometry===null){empty++;continue}
         if(geometry.type.replace(/^Multi/,'')!==layer.geometryType.replace(/^Multi/,''))throw Error('Kiểu hình không khớp lớp.');
-        shapes.push(geometry);
+        shapes.push(geometry);attributes.push({id,properties});
       }
-      if(shapes.length)await send(side,shapes);
+      if(shapes.length)await send(side,shapes,attributes);
       progress('Đọc lớp '+(side?'B':'A')+' · '+count+' / '+(layer.featureCount??'…'));
       after=next??undefined;
       if(after)cursors.add(after);

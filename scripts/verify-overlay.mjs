@@ -106,7 +106,7 @@ test('Hosted panel, actual download, revoke export and large WASM jobs',async t=
   const dl=page.waitForEvent('download',{timeout:8000});
   await button('Tải GeoJSON').click();
   const json=JSON.parse(readFileSync(await (await dl).path()));
-  assert.equal(json.features.length,2);assert.deepEqual(json.features[0].properties,{});
+  assert.equal(json.features.length,2);assert.deepEqual(json.features[0].properties,{a_fid:'a',a_name:'Mốc A'});
   service.layers[1].wire.capabilities.find(v=>v.name==='export').actor_authorized=false;
   await button('Tải GeoJSON').click();
   await expect(d.getByRole('alert')).toContainText('Quyền xuất');

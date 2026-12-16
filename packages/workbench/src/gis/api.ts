@@ -1123,6 +1123,17 @@ export class GisClient {
       return {type:layer.geometryType,coordinates:g.coordinates};
     });
   }
+  // Return the committed revision so the next batch cannot overwrite a concurrent edit.
+  async createOverlayBatch(layer:GisLayer,operation:string,rows:{id:string;geometry:GisGeometry;properties:Row}[],signal:AbortSignal){
+    check(layer.canCreate&&layer.editable&&layer.nativeCrs===4326&&rows.length>0&&rows.length<=2000);
+    const ops=rows.map(row=>{
+      check(row.geometry.type===layer.geometryType&&Object.keys(row.properties).length===layer.fields.length&&
+        layer.fields.every(f=>Object.hasOwn(row.properties,f.id)));
+      return {op_type:'create',feature_id:featureId(row.id),geometry:row.geometry,properties:row.properties};
+    });
+    const receipt=await this.commit(layer,layer,uuid(operation),ops,signal,'Tạo lớp từ kết quả chồng lớp');
+    return pin(receipt.resulting_content_revision);
+  }
   async saveGeometryPlan(layer:GisLayer,ops:ShapeOperation[],operation:string,summary:string,signal:AbortSignal){
     if(!layer.readable||!layer.editable||layer.nativeCrs!==4326)throw new GisError(403,'Không thể ghi hình học.');
     if(!ops.length||ops.length>2000||new Set(ops.map(op=>op.id)).size!==ops.length)
