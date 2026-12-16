@@ -33,8 +33,19 @@ const projectFiles=['project113v1.html','project113v1.js','store113v1.js','proje
 self.addEventListener('fetch',event=>{
  const url=new URL(event.request.url);
  if(event.request.method!=='GET'||url.origin!==self.location.origin||url.search||!projectFiles.includes(url.pathname))return;
- event.respondWith(caches.open('ovg-113-v1').then(async cache=>await cache.match(url.pathname)||fetch(event.request)));
+ event.respondWith(caches.open('ovg-113-v1').then(async cache=>await cache.match(url.pathname)||(url.pathname.endsWith('project113v1.wasm')?await (await caches.open('ovg-114-v1')).match(url.pathname):null)||fetch(event.request)));
 });
 self.addEventListener('message',event=>{
  if(event.data==='project113')event.ports[0]?.postMessage('ready');
+});
+
+// Only versioned, public renderer assets; project bytes remain in encrypted IndexedDB.
+const project114Files=['project114v1.html','project114v1.js','store114v1.js'].map(n=>'/assets/'+n);
+self.addEventListener('fetch',event=>{
+ const url=new URL(event.request.url);
+ if(event.request.method!=='GET'||url.origin!==self.location.origin||url.search||!project114Files.includes(url.pathname))return;
+ event.respondWith(caches.open('ovg-114-v1').then(async cache=>await cache.match(url.pathname)||fetch(event.request)));
+});
+self.addEventListener('message',event=>{
+ if(event.data==='project114')event.ports[0]?.postMessage('ready');
 });

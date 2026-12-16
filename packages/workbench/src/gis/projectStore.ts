@@ -15,6 +15,7 @@ type Store = {
   query: (...bounds: number[]) => Hit[];
 };
 type Module = {
+  prepare?: () => Promise<void>;
   createStore: () => Promise<Store>;
   download: (
     client: GisClient,
@@ -36,7 +37,7 @@ type Module = {
   ) => Promise<number>;
   copies: () => Promise<string[]>;
 };
-const url = "/assets/store113v1.js";
+const url = "/assets/store114v1.js";
 export const projectModule = (): Promise<Module> =>
   import(/* @vite-ignore */ url);
 export function useProjectStore(scope: string, layers: LayerState[]) {
