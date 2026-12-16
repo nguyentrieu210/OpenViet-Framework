@@ -1,5 +1,8 @@
 export type Photo = {
   file: File;
+  name?: string;
+  sha256?: string;
+  duplicateOf?: number;
   camera?: string;
   captured?: string;
   position?: { longitude: number; latitude: number; altitude?: number };
@@ -29,6 +32,7 @@ function metadata(view: DataView): Partial<Photo> {
       if (offset >= 8 && offset + size <= view.byteLength) return offset;
     }
     return {
+      has: (tag: number) => tags.has(tag),
       pointer(tag: number) {
         const p = entry(tag, 4, 1, 4);
         return p && u32(p);
@@ -39,8 +43,12 @@ function metadata(view: DataView): Partial<Photo> {
         const n = u32(addr + 4);
         const p = entry(tag, 2, n, n);
         if (!p || n > 256) return;
-        return new TextDecoder().decode(new Uint8Array(view.buffer, view.byteOffset + p, n))
-          .split('\0')[0].trim() || undefined;
+        return (
+          new TextDecoder()
+            .decode(new Uint8Array(view.buffer, view.byteOffset + p, n))
+            .split('\0')[0]
+            .trim() || undefined
+        );
       },
       byte(tag: number) {
         const p = entry(tag, 1, 1, 1);
@@ -49,7 +57,7 @@ function metadata(view: DataView): Partial<Photo> {
       rational(tag: number, length: number) {
         const p = entry(tag, 5, length, length * 8);
         if (!p) return;
-        const values = Array.from({length}, (_, i) => u32(p + i * 8) / u32(p + i * 8 + 4));
+        const values = Array.from({ length }, (_, i) => u32(p + i * 8) / u32(p + i * 8 + 4));
         if (values.every(Number.isFinite)) return values;
       },
     };
@@ -67,8 +75,12 @@ function metadata(view: DataView): Partial<Photo> {
   }
   // GeoJSON points must be WGS84. Do not place void fixes or silently relabel another datum.
   const datum = gps.text(18);
-  const error = gps.text(9) === 'V' ? 'GPS chưa định vị được'
-    : datum && !/^WGS[\s_-]*84$/i.test(datum) ? 'Hệ tọa độ GPS khác WGS84' : undefined;
+  const error =
+    gps.has(9) && gps.text(9) !== 'A'
+      ? 'GPS chưa định vị được'
+      : gps.has(18) && (!datum || !/^WGS[\s_-]*84$/i.test(datum))
+        ? 'Hệ tọa độ GPS khác WGS84'
+        : undefined;
   const latitude = degrees(1, 'NS', 90);
   const longitude = degrees(3, 'EW', 180);
   const height = gps.rational(6, 1)?.[0];
@@ -77,8 +89,15 @@ function metadata(view: DataView): Partial<Photo> {
   return {
     camera: root.text(0x110) || root.text(0x10f),
     captured: exif.text(0x9003)?.replace(/^(\d{4}):(\d{2}):(\d{2})/, '$3/$2/$1'),
-    error,
-    position: error || latitude === undefined || longitude === undefined ? undefined : { longitude, latitude, altitude },
+    error:
+      error ||
+      ((gps.has(2) || gps.has(4)) && (latitude === undefined || longitude === undefined)
+        ? 'Tọa độ không hợp lệ'
+        : undefined),
+    position:
+      error || latitude === undefined || longitude === undefined
+        ? undefined
+        : { longitude, latitude, altitude },
   };
 }
 
@@ -87,7 +106,7 @@ export async function readPhoto(file: File): Promise<Photo> {
     // Bound metadata reads even when a large file has a corrupt marker chain.
     const data = await file.slice(0, 512 * 1024).arrayBuffer();
     const view = new DataView(data);
-    if (view.getUint16(0) !== 0xffd8) return {file, error:'Không phải JPEG'};
+    if (view.getUint16(0) !== 0xffd8) return { file, error: 'Không phải JPEG' };
     let p = 2;
     while (p < view.byteLength) {
       if (view.getUint8(p++) !== 0xff) break;
@@ -96,25 +115,54 @@ export async function readPhoto(file: File): Promise<Photo> {
       if (marker === 0xda || marker === 0xd9) break;
       const length = view.getUint16(p);
       if (length < 2 || p + length > view.byteLength) throw Error();
-      if (marker === 0xe1 && length >= 16 && view.getUint32(p + 2) === 0x45786966 && view.getUint16(p + 6) === 0) {
-        return {file, ...metadata(new DataView(data, p + 8, length - 8))};
+      if (
+        marker === 0xe1 &&
+        length >= 16 &&
+        view.getUint32(p + 2) === 0x45786966 &&
+        view.getUint16(p + 6) === 0
+      ) {
+        return { file, ...metadata(new DataView(data, p + 8, length - 8)) };
       }
       p += length;
     }
-    return {file};
+    return { file };
   } catch {
-    return {file, error:'Không đọc được EXIF'};
+    return { file, error: 'Không đọc được EXIF' };
   }
 }
 
 export function photoPoints(photos: Photo[]) {
   return {
     type: 'FeatureCollection',
-    features: photos.flatMap(({file, camera, captured, position}) => position ? [{
-      type: 'Feature',
-      geometry: {type: 'Point', coordinates: [position.longitude, position.latitude]},
-      // EXIF height is not necessarily relative to the WGS84 ellipsoid.
-      properties: {name: file.name, camera, captured, altitude_m: position.altitude},
-    }] : []),
+    features: photos.flatMap(({ file, name, camera, captured, position, duplicateOf }) =>
+      position && duplicateOf == null
+        ? [
+            {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [position.longitude, position.latitude] },
+              // EXIF height is not necessarily relative to the WGS84 ellipsoid.
+              properties: { name: name || file.name, camera, captured, altitude_m: position.altitude },
+            },
+          ]
+        : [],
+    ),
   };
+}
+
+export const photoName = (p: Photo) => p.name || p.file.name;
+export const photoStatus = (p: Photo) =>
+  p.duplicateOf != null ? 'Bản trùng' : p.error ? 'Lỗi' : p.position ? 'GPS' : 'Thiếu GPS';
+
+export async function hash(file: Blob) {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+// Read and release one image at a time, including when adding a second flight.
+export async function inspectPhoto(file: File, seen: Map<string, number>, index: number) {
+  const photo = await readPhoto(file);
+  const sha256 = await hash(file);
+  const duplicateOf = seen.get(sha256);
+  if (duplicateOf == null) seen.set(sha256, index);
+  return { ...photo, sha256, duplicateOf };
 }

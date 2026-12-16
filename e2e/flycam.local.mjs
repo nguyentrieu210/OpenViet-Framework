@@ -1,0 +1,68 @@
+import { chromium, expect } from '@playwright/test';
+import assert from 'node:assert/strict';
+import { join, resolve } from 'node:path';
+
+import { fixture } from './spatial-jpeg.mjs';
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 760 } });
+  const remote = [],
+    errors = [];
+  const origin = 'http://127.0.0.1:17162';
+  page.setDefaultTimeout(5000);
+  await page.route('**/*', (r) => {
+    const u = new URL(r.request().url());
+    if (u.origin !== origin || !/^\/(flycam\.html|assets\/[a-zA-Z0-9_.-]+)$/.test(u.pathname))
+      return r.abort();
+    return r.fulfill({ path: join(resolve(process.argv[2]), u.pathname.slice(1)) });
+  });
+  page.on('request', (r) => {
+    if (/^https?:/.test(r.url()) && (!r.url().startsWith(origin) || r.method() !== 'GET'))
+      remote.push(r.url());
+  });
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(origin + '/flycam.html');
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const img = Buffer.from(
+    await page.evaluate(() => document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]),
+    'base64',
+  );
+  const header = Buffer.from(await fixture().arrayBuffer());
+  const f = {
+    name: 'test.jpg',
+    mimeType: 'image/jpeg',
+    buffer: Buffer.concat([header.subarray(0, -2), img.subarray(2)]),
+  };
+  await page
+    .getByLabel('Chọn ảnh JPEG')
+    .setInputFiles([f, { ...f, name: 'copy.jpg' }, { ...f, buffer: img }]);
+  await expect(page.locator('.ov-fly-list button')).toHaveCount(3);
+  await page.getByLabel('Lọc ảnh').selectOption('Bản trùng');
+  await expect(page.locator('figcaption')).toContainText('Trùng ảnh số 1');
+  await page.getByLabel('Lọc ảnh').selectOption('Tất cả');
+  await button('Mốc đo').click();
+  await page.getByLabel('Nguồn tọa độ').selectOption('gcp');
+  await button('+ Thêm mốc').click();
+  await page.locator('.fly-frame img').click();
+  await expect(page.locator('.fly-frame text')).toHaveText('M1');
+  await button('Bỏ dấu ảnh này').click();
+  await expect(page.locator('.fly-frame text')).toHaveCount(0);
+  await button('Xử lý').click();
+  for (const [name, px] of [
+    ['Tiết kiệm', '960'],
+    ['Cân bằng', '1800'],
+    ['Chất lượng cao', '3200'],
+  ]) {
+    await button(name).click();
+    await expect(page.getByLabel('Cạnh ảnh (px)')).toHaveValue(px);
+  }
+  await button('Tùy chỉnh').click();
+  await page.getByLabel('Luồng CPU').fill('2');
+  await expect(page.getByLabel('Luồng CPU')).toHaveValue('2');
+
+  assert.deepEqual(errors, []);
+  assert.deepEqual(remote, []);
+  console.log('PASS Flycam local filters, marking, undo, four profiles, no remote requests');
+} finally {
+  await browser.close();
+}

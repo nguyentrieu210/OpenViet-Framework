@@ -8,13 +8,40 @@
   background: var(--surface-page);
   font: 14px/1.45 var(--ov-font);
 }
-.ov-fly[data-over=true] { outline: 2px dashed var(--wb-active); outline-offset: -5px }
-.ov-fly h2,.ov-fly h3,.ov-fly p { margin: 0 }
-.ov-fly h2 { font-size: 17px }
-.ov-fly-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 14px; flex-wrap: wrap }
-.ov-fly > .ov-fly-tools { border-bottom: 1px solid var(--border-subtle); background: var(--surface-card) }
-.ov-fly-tools span,.ov-fly small,.ov-fly p,.ov-fly figcaption span { color: var(--text-muted); font-size: 13px }
-.ov-fly-tools [role=status] { margin-right: auto }
+.ov-fly[data-over='true'] {
+  outline: 2px dashed var(--wb-active);
+  outline-offset: -5px;
+}
+.ov-fly h2,
+.ov-fly h3,
+.ov-fly p {
+  margin: 0;
+}
+.ov-fly h2 {
+  font-size: 17px;
+}
+.ov-fly-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  flex-wrap: wrap;
+}
+.ov-fly > .ov-fly-tools {
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+}
+.ov-fly-tools span,
+.ov-fly small,
+.ov-fly p,
+.ov-fly figcaption span {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.ov-fly-tools [role='status'] {
+  margin-right: auto;
+}
 .ov-fly-start {
   flex: 1;
   display: grid;
@@ -23,23 +50,329 @@
   text-align: center;
   padding: 24px;
   gap: 10px;
-  background: radial-gradient(ellipse at center, var(--surface-selected),transparent 68%);
+  background: radial-gradient(ellipse at center, var(--surface-selected), transparent 68%);
 }
-.ov-fly-start > svg { color: var(--wb-active); font-size: 42px }
-.ov-fly-start h3 { font-size: 21px }
-.ov-fly-start button { margin-block: 8px }
-.ov-fly-main { flex: 1; min-height: 260px; display: grid; grid-template-columns: clamp(216px,25%,340px) minmax(0,1fr); grid-template-rows: minmax(0,1fr) }
-.ov-fly aside { display: flex; flex-direction: column; min-height: 0; background: var(--surface-card); border-right: 1px solid var(--border-subtle) }
-.ov-fly-list { flex: 1; overflow: auto; padding: 0 6px; scrollbar-width: thin }
-.ov-fly-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px; color: inherit; background: none; font: inherit; cursor: pointer; border: 0; border-radius: 6px }
-.ov-fly-list button:hover { background: var(--surface-hover) }
-.ov-fly-list [aria-pressed=true] { background: var(--surface-selected); color: var(--wb-active); font-weight: 600 }
-.ov-fly-list span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto }
-.ov-fly-list small { flex: none; font-size: 12px }
-.ov-fly figure { display: flex; flex-direction: column; min-height: 0; margin: 0 }
-.ov-fly-image { min-height: 0; flex: 1; display: flex; align-items: center; justify-content: center; padding: 12px }
-.ov-fly-image img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px }
-.ov-fly figcaption { display: grid; gap: 2px; padding: 12px 16px; overflow-wrap: anywhere; border-top: 1px solid var(--border-subtle); background: var(--surface-card) }
+.ov-fly-start > svg {
+  color: var(--wb-active);
+  font-size: 42px;
+}
+.ov-fly-start h3 {
+  font-size: 21px;
+}
+.ov-fly-start button {
+  margin-block: 8px;
+}
+.ov-fly-main {
+  flex: 1;
+  min-height: 260px;
+  display: grid;
+  grid-template-columns: clamp(216px, 25%, 340px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.ov-fly aside {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--surface-card);
+  border-right: 1px solid var(--border-subtle);
+}
+.ov-fly-list {
+  flex: 1;
+  overflow: auto;
+  padding: 0 6px;
+  scrollbar-width: thin;
+}
+.ov-fly-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px;
+  color: inherit;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  border-radius: 6px;
+}
+.ov-fly-list button:hover {
+  background: var(--surface-hover);
+}
+.ov-fly-list [aria-pressed='true'] {
+  background: var(--surface-selected);
+  color: var(--wb-active);
+  font-weight: 600;
+}
+.ov-fly-list span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: auto;
+}
+.ov-fly-list small {
+  flex: none;
+  font-size: 12px;
+}
+.ov-fly figure {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+}
+.ov-fly-image {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+.ov-fly-image img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 4px;
+}
+.ov-fly figcaption {
+  display: grid;
+  gap: 2px;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+}
+
+.ov-fly .fly-title,
+.ov-fly select,
+.ov-fly .fly-form input:not([type='checkbox']) {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  padding: 6px 8px;
+  color: inherit;
+  background: var(--surface-card);
+  border: 1px solid var(--border-control);
+  border-radius: 5px;
+}
+.ov-fly .fly-title {
+  width: clamp(150px, 21%, 350px);
+  margin-right: auto;
+}
+.fly-actions,
+.fly-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.fly-tabs,
+.fly-status,
+.fly-view > .fly-actions {
+  padding: 8px 12px;
+  background: var(--surface-card);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.fly-status {
+  background: var(--surface-selected);
+  overflow-wrap: anywhere;
+}
+.fly-actions button:not(.arco-btn),
+.fly-form button {
+  background: var(--surface-raised);
+  border: 1px solid var(--border-control);
+  border-radius: 5px;
+  padding: 6px 10px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.fly-actions button:disabled,
+.fly-form button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.fly-actions button:not(.arco-btn)[aria-pressed='true'],
+.fly-form button[aria-pressed='true'],
+.fly-form .fly-primary {
+  background: #086a69;
+  color: #fff;
+  border-color: #086a69;
+}
+.fly-actions button:not(:disabled):hover,
+.fly-form button:not(:disabled):hover {
+  border-color: #159b94;
+}
+.ov-fly-main[data-panel='true'] {
+  grid-template-columns: clamp(196px, 20%, 290px) minmax(120px, 1fr) clamp(272px, 26%, 375px);
+}
+.fly-side {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.fly-form {
+  height: 100%;
+  min-width: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--surface-card);
+  border-left: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+.fly-form h3 {
+  font-size: 15px;
+  margin-top: 5px;
+}
+.fly-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  min-width: 0;
+}
+.fly-form .fly-check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.fly-grid,
+.fly-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ov-fly-image {
+  display: block;
+  overflow: auto;
+  text-align: center;
+}
+.fly-frame {
+  position: relative;
+}
+.fly-frame svg,
+.fly-frame img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.fly-frame svg {
+  pointer-events: none;
+}
+.fly-result {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(285px, 27%, 400px);
+  grid-template-rows: minmax(0, 1fr);
+}
+.fly-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.fly-view canvas,
+.fly-raster {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  touch-action: none;
+}
+.fly-view canvas {
+  cursor: grab;
+}
+.fly-view small {
+  padding: 8px;
+}
+.fly-raster {
+  overflow: auto;
+  cursor: crosshair;
+  background: #10212c;
+}
+.fly-raster img {
+  display: block;
+  width: 100%;
+}
+.fly-raster svg {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  pointer-events: none;
+}
+.ov-fly .fly-brand {
+  font-size: 23px;
+  color: #119185;
+  vertical-align: -1px;
+}
+.ov-fly .ov-fly-tools .arco-btn span {
+  color: inherit;
+  font-size: inherit;
+}
+.ov-fly .arco-btn-primary:not(:disabled) {
+  color: white;
+  background: #086a69;
+  border-color: #086a69;
+}
+.ov-fly .arco-btn-primary:not(:disabled):hover {
+  background: #085a5a;
+}
+.ov-fly .arco-btn {
+  border-radius: 5px;
+}
+.ov-fly-start {
+  background:
+    radial-gradient(ellipse at center, var(--surface-card), transparent 74%),
+    radial-gradient(
+      circle at 1px 1px,
+      color-mix(in srgb, var(--text-muted) 14%, transparent) 1px,
+      transparent 1.3px
+    );
+  background-size:
+    auto,
+    24px 24px;
+}
+.ov-fly-start .fly-terrain {
+  width: clamp(180px, 26vw, 350px);
+  height: auto;
+  color: #119185;
+}
+.ov-fly-start .fly-actions {
+  margin-block: 6px;
+}
+.ov-fly-start .arco-btn {
+  height: 39px;
+  padding: 0 20px;
+}
+.ov-fly-start h3 {
+  font-size: clamp(21px, 1.9vw, 28px);
+  letter-spacing: -0.02em;
+}
+.ov-fly-start p {
+  font-size: 15px;
+}
+.ov-fly .fly-form p {
+  border-left: 3px solid #c88a35;
+  padding: 7px 10px;
+  background: var(--surface-raised);
+}
+.ov-fly .fly-form h3:not(:first-child) {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+.ov-fly .fly-view canvas {
+  cursor: grab;
+  background: radial-gradient(ellipse at center, #244458, #10212c);
+}
 
 .ov-fly-report{width:min(1200px,94vw);padding:0;border:1px solid var(--border-subtle);border-radius:10px;background:var(--surface-card);color:var(--text-primary);font-size:13px}
 .ov-fly-report::backdrop{background:#0d1f3570}
@@ -57,3 +390,20 @@
 .ov-fly-report section>div{position:relative;max-width:100%;max-height:100%}
 .ov-fly-report section img{display:block;max-width:100%;max-height:min(700px,80vh);cursor:crosshair}
 .ov-fly-report i{position:absolute;transform:translate(-50%,-50%);pointer-events:none;width:11px;height:11px;border-radius:50%;border:2px solid white;box-shadow:0 0 0 2px #192637;background:#e34040}
+
+.fly-downloads { display: inline-flex; align-items: center; gap: 12px; }
+.fly-downloads a { color: var(--text-primary); font-size: 12px; text-underline-offset: 3px; }
+.fly-downloads a:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  background: #086851;
+  color: white;
+  border-radius: 6px;
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 13px;
+}
+.fly-downloads a:first-child:hover { background: #06513f; }
+.fly-downloads a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }

@@ -1,0 +1,36 @@
+# Công việc Flycam
+
+## Nền tảng
+- [x] T001 `specs/030-flycam/prompt.md` FR-001 FR-008 Chốt đặc tả, cấu trúc và chuẩn kiểm tra tại `specs/030-flycam/spec.md`, `specs/030-flycam/plan.md`, `specs/030-flycam/tasks.md`, `specs/030-flycam/checklists/requirements.md`, `specs/030-flycam/research.md`, `specs/030-flycam/contracts/files.md`, `specs/030-flycam/data-model.md`, `specs/030-flycam/quickstart.md`, `specs/README.md`. | check: prerequisites
+- [x] T002 FR-003 FR-004 FR-006 Chuẩn bị chương trình Rust độc lập, môi trường số và bộ kiểm thử tại `tools/flycam/Cargo.toml`, `tools/flycam/Cargo.lock`, `tools/flycam/src/main.rs`, `tools/flycam/requirements.txt`, `scripts/verify-flycam.mjs`. | check: kernel
+
+## US1 · Ảnh và dự án
+- [x] T003 [US1] FR-001 SC-001 Tái hiện EXT-03 theo T076 SPEC 029, kiểm tra và lọc ảnh tại `e2e/parity/EXT-03.mjs`, `docs/qa/gis/EXT-03.md`, `scripts/flycam.test.mjs`, `apps/web/src/flycam/photos.ts`. | check: EXT-03
+- [x] T004 [US1] FR-001 FR-002 FR-008 SC-001 Kiểm soát Project.version, Project.id, Project.photos, Run.id, Run.project theo data-model.md tại `apps/web/src/flycam/project.ts`, `apps/web/src/flycam/HostedFlycam.tsx`, `apps/web/src/flycam/flycam.css`, `apps/web/tests/gis-flycam.test.mjs`. | check: project
+
+## US2 · Căn chỉnh
+- [x] T005 [US2] FR-003 FR-004 FR-005 SC-002 SC-003 Tạo ảnh tổng hợp và kiểm thử tại `tools/flycam/fixture.py`, `tools/flycam/test_flight.py`. | check: survey
+- [x] T006 [US2] FR-003 FR-004 FR-005 FR-008 Căn chỉnh, định vị, đo sai số và điều khiển luồng tại `tools/flycam/flight.py`, `tools/flycam/alignment.py`. | check: survey
+- [x] T007 [US2] FR-004 FR-005 Kiểm soát Marker.id, Marker.role, Marker.xyz, Marker.observations theo data-model.md tại `apps/web/src/flycam/Survey.tsx`, `apps/web/src/flycam/survey.ts`. | check: controls
+
+## US3 · Sản phẩm
+- [x] T008 [US3] FR-006 SC-004 Tính thị sai và xuất sản phẩm tại `tools/flycam/products.py`. | check: products
+- [x] T009 [US3] FR-007 FR-008 SC-004 SC-005 Xem 3D, đo, tải và kiểm tra báo cáo tại `apps/web/src/flycam/Results.tsx`, `apps/web/src/flycam/results.ts`. | check: viewer
+
+## US4 · Windows
+- [x] T011 [US4] FR-009 FR-010 FR-011 SC-006 SC-007 Thiết lập hiệu năng, quản lý tiến trình và đóng gói tại `tools/flycam/desktop/main.cjs`, `tools/flycam/desktop/preload.cjs`, `tools/flycam/desktop/package.json`, `tools/flycam/package_windows.py`, `apps/web/flycam.html`, `apps/web/src/flycam/desktop.tsx`, `apps/web/src/flycam/desktop.ts`, `apps/web/src/flycam/Settings.tsx`, `tools/flycam/profiles.py`, `e2e/flycam.desktop.mjs`. | check: desktop
+
+## US5 · Bản đồ web
+- [x] T012 [US5] FR-012 FR-013 FR-014 SC-008 Thử kho độc lập, cấu hình và đăng WebP tại `tools/flycam/test_publish.py`, `tools/flycam/publish.py`, `tools/flycam/viewer.html`, `apps/web/src/flycam/Publish.tsx`. | check: webp
+
+## Tích hợp
+- [x] T010 FR-001 FR-002 FR-003 FR-004 FR-005 FR-006 FR-007 FR-008 SC-005 Kiểm thử ứng dụng, hướng dẫn và ghi bằng chứng tại `e2e/flycam.local.mjs`, `tools/flycam/README.md`, `docs/qa/flycam.md`. | check: verify-flycam
+
+T001 → T002 → US1 → US2 → US3 → US4 → US5 → T010. Có thể kiểm tra lọc ảnh độc lập với gói dự án, màn hình mốc với bộ căn chỉnh, và trình xem với xuất raster.
+
+## US4 · Khôi phục khi gián đoạn
+- [x] T013 [US4] FR-006 FR-009 SC-006 Tái tạo riêng cặp ảnh có tệp chiều sâu hoặc mã kiểm tra hỏng khi chạy lại. Kiểm chứng tại `tools/flycam/test_flight.py`, sửa tại `tools/flycam/products.py`, ghi trạng thái tại `specs/030-flycam/tasks.md`. | check: depth-cache
+- [x] T014 [US4] FR-008 FR-009 SC-006 Cho chạy lại sau khi tiến trình dừng đột ngột, kể cả khi bản cũ chưa ghi xong PID. Chặn hai tiến trình cùng ghi một bộ đệm. Kiểm thử tại `tools/flycam/test_flight.py`, sửa tại `tools/flycam/flight.py`, ghi trạng thái tại `specs/030-flycam/tasks.md`. | check: interrupted-worker
+
+## US4 · Tích hợp web và Windows
+- [x] T015 FR-001 FR-004 FR-011 SC-005 SC-007 Giữ kiểm tra ảnh bay và mốc WGS84 trên bản Workbench đang phục vụ, loại trùng khi chuyển điểm, mở tải Windows và đối chiếu SHA-256 từ web. Phạm vi `apps/web/src/flycam/HostedFlycam.tsx`, `apps/web/src/flycam/SurveyReport.tsx`, `apps/web/src/flycam/survey.ts`, `apps/web/src/flycam/flycam.css`, `e2e/parity/EXT-03.mjs`, `docs/qa/gis/EXT-03.md`, `specs/030-flycam/spec.md`, `specs/030-flycam/plan.md`, `specs/030-flycam/tasks.md`. | check: release-integration

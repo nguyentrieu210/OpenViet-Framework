@@ -32,7 +32,7 @@ export default function SurveyReport({photos,selected,select,close}:{photos:Phot
     <div><aside>{rows?<>
       <b>{rows.length} ảnh · {rows.filter(r=>r.duplicate!==null).length} trùng · {rows.filter(r=>!r.position).length} thiếu GPS</b>
       {rows.map(r=><button key={r.index} aria-pressed={r.index===selected} onClick={()=>select(r.index)}>
-        {r.index+1}. {r.name}<small>{!r.sha256?'Trên 48 MiB, chưa kiểm trùng':r.duplicate!==null?'Trùng ảnh '+(r.duplicate+1):r.sameName?'Trùng tên':r.position?'GPS':'Thiếu GPS'}</small>
+        {r.index+1}. {r.name}<small>{r.duplicate!==null?'Trùng ảnh '+(r.duplicate+1):r.sameName?'Trùng tên':r.position?'GPS':'Thiếu GPS'}</small>
       </button>)}
     </>:<span>Đang kiểm tra ảnh…</span>}</aside>
     <section><div>{url&&<img alt="Đánh dấu mốc" src={url} onClick={e=>{
@@ -54,7 +54,7 @@ export default function SurveyReport({photos,selected,select,close}:{photos:Phot
         <select aria-label="Vai trò mốc" name="role"><option value="control">Khống chế</option><option value="check">Kiểm độc lập</option></select>
         <input aria-label="Kinh độ mốc" placeholder="Kinh độ" type="number" name="lon" required step="any" min={-180} max={180}/>
         <input aria-label="Vĩ độ mốc" placeholder="Vĩ độ" type="number" name="lat" required step="any" min={-85} max={85}/>
-        <button disabled={!xy||list.length>=64}>Thêm mốc</button>
+        <button disabled={!xy}>Thêm mốc</button>
       </form>
       {list.map((m,i)=><button key={m.id} onClick={()=>set({...marks,[selected]:list.filter(n=>n!==m)})}>
         {m.id} · {m.role==='check'?'Kiểm':'GCP'} {typeof result!=='string'&&result.marks[i].meters.toFixed(3)+' m'} ×</button>)}

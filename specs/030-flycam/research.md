@@ -1,0 +1,2 @@
+# Lựa chọn xử lý
+Bản 526f07e chỉ bàn giao điểm chụp. Kiểm tra EXT-03 cho 3 thay vì 2 điểm. Thay lọc theo tên bằng đối chiếu byte. Thư mục OpenVietGis tại 277af6fb062c72a25c0ddd7d5a3c72eefc68d053 có quick_ortho dành riêng Windows và bộ dense CUDA. Trên CPU chọn COLMAP để khớp SIFT và bình sai, OpenCV để chỉnh ảnh và tính thị sai hai hướng, gọi control_network, alignment3d, ortho, mesh và ground_filter của OpenViệt. Không mô phỏng kết quả khi thiếu phần cứng. Chỉ dùng bộ xử lý cài riêng, giữ giấy phép của phụ thuộc và đánh giá điều kiện phân phối trước khi đóng gói.
