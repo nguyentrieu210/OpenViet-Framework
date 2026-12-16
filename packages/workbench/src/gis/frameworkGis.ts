@@ -25,6 +25,7 @@ export function frameworkGis(token:()=>string, tenant:string, user:string) {
   let last:{key:string;catalog:Catalog}|undefined;
   const key=(scope:GisScope)=>JSON.stringify([scope.organizationId,scope.projectId]);
   class SessionClient extends GisClient {
+    override async deltaIdentity(signal:AbortSignal){const s=await session(signal);return s.tenant_id+":"+s.user_id}
     override async catalog(scope:GisScope,signal?:AbortSignal){
       const catalog=await super.catalog(scope,signal);
       if(!signal?.aborted)last={key:key(scope),catalog};

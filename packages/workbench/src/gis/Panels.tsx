@@ -106,6 +106,12 @@ export function MapPanel() {
       e.preventDefault();e.stopPropagation();m.transfer.current=null;
       void m.openSource(item.id);
     }}>
+    {m.delta.batch&&<div role="status" style={{position:'absolute',zIndex:12,bottom:34,left:10,maxWidth:'90%',background:'#15354a',color:'#fff',padding:'6px 10px',borderRadius:6,display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
+      <span>{m.delta.batch.items.length} thay đổi · {m.delta.active?'Đang đồng bộ':m.delta.message||(!m.delta.online?'Đã lưu ngoại tuyến':m.delta.batch.sent?'Chờ đối soát':'Đã lưu trên máy')}</span>
+      <button disabled={!!m.draft||m.delta.active||!m.delta.online||!m.connected||!m.delta.available} onClick={()=>void m.delta.flush()}>{m.delta.batch.sent?'Đối soát':'Đồng bộ ngay'}</button>
+      <button disabled={!m.delta.available} onClick={m.delta.download}>Tải bản nháp</button>
+      <button disabled={!!m.draft||m.delta.active} onClick={()=>void m.delta.drop()}>Bỏ lô</button>
+    </div>}
     {region.message&&<div className="ovg-window-notice" role="status">
       <span>{region.message}</span><button type="button" onClick={region.cancel}>{region.message.startsWith('Đang đọc')?'Hủy':region.retry?'Thử lại':'Đóng'}</button>
     </div>}
@@ -324,7 +330,7 @@ function DraftForm({modal=false}:{modal?:boolean}){
           .filter(field=>Object.hasOwn(draft.changes,field.id))
           .map(field=>[field.id,fieldValue(field,draft.changes[field.id])])) : {};
         if(fields)checkForm(m.layer!,{...draft.feature.properties,...values},draft.action==='save'?new Set(Object.keys(values)):undefined);
-        void m.submit(values);
+        void m.submit(values,((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement|null)?.value==='local');
       } catch(e){error((e as Error).message);}
     }}>
       <div className="ovg-data-body">
@@ -333,7 +339,7 @@ function DraftForm({modal=false}:{modal?:boolean}){
         {draft.action!=='add'&&<strong>{label(draft.feature)}</strong>}
         <FeatureFacts feature={draft.feature}/>
       </>}
-      {!m.connected&&<p role="status">Đang chờ kết nối và kiểm tra quyền. Giữ cửa sổ này mở để giữ bản nháp.</p>}
+      {!m.connected&&<p role="status">Đang chờ kết nối và kiểm tra quyền. Lưu cục bộ trên máy riêng để giữ bản nháp.</p>}
       {draft.action==='remove' && <p role="alert">Xóa đối tượng này khỏi lớp?</p>}
       {draft.action==='move' && <p>Kiểm tra hình học mới trước khi lưu.</p>}
       {fields && <fieldset disabled={m.saving || m.conflict}>{meta.fields.map(field=><Field field={field} key={field.id}/>)}</fieldset>}
@@ -341,11 +347,12 @@ function DraftForm({modal=false}:{modal?:boolean}){
       {m.warning && <p role="alert">{m.warning}</p>}
       </div>
       <div className="gis-actions">
-        {draft.awaiting&&<button type="button" className="gis-primary" disabled={m.saving||!m.connected} onClick={m.verifyWrite}>
+      {draft.awaiting&&<button type="button" className="gis-primary" disabled={m.saving||!m.connected} onClick={m.verifyWrite}>
           {m.saving?'Đang đối soát…':'Kiểm tra giao dịch'}</button>}
         {m.conflict ? <button type="button" disabled={m.saving} onClick={m.refresh}>Tải lại dữ liệu</button> :
-          <button type="submit" className={draft.action==='remove'?'gis-danger':'gis-primary'} disabled={m.saving||!m.connected}>
+          <button type="submit" className={draft.action==='remove'?'gis-danger':'gis-primary'} disabled={m.saving||!m.connected||!!m.delta.batch}>
             {m.saving?'Đang lưu…':draft.action==='remove'?'Xác nhận xóa':'Lưu thay đổi'}</button>}
+        {!m.conflict&&!draft.awaiting&&m.delta.ready&&<button type="submit" value="local" title="Lưu trên thiết bị này và tự đồng bộ khi có mạng. Chỉ dùng trên máy riêng." disabled={m.saving||m.delta.active||m.delta.batch?.sent}>{draft.action==='remove'?'Xóa cục bộ và đồng bộ':'Lưu cục bộ và đồng bộ'}</button>}
         <button type="button" disabled={m.saving} onClick={()=>{m.cancel(); error('');}}>Hủy</button>
       </div>
     </form>;
