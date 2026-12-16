@@ -20,3 +20,5 @@ QGIS Desktop 3.44.16-Solothurn dưới Xvfb, cửa sổ 1440 × 900. Đo cột L
 T157 · Đối chiếu thêm desktop/DesktopDetachedEntry.tsx ở 0c49d376. Tách trạng thái giới hạn tên, chế độ xem và trạng thái công việc. Mô phỏng cửa sổ chỉ đọc qua document riêng trong Chromium, đóng bằng lệnh, đổi dự án trong khi chờ và sau khi mở. Không tự mở cửa sổ, không lưu thông tin vào URL. Kiểm riêng hỗ trợ PiP của từng host. Khi không hỗ trợ, hiển thị trạng thái tại cửa sổ chính.
 
 Chromium 141 trên i7, nguồn mô phỏng. Ca bổ sung yêu cầu PiP thật, kiểm tra đổi chế độ và đóng khi quyền đọc dự án bị thu hồi.
+
+T172 · Trên 3759198ad4239326e3cbcc465c93a5e20a2afb5f, dùng Chromium 141 và tài khoản quản trị mô phỏng. Đổi màu qua bảng Màu chủ đề và kiểm tra trạng thái đã áp dụng. Bật AI và F6, kéo cột trái về 236 px. Với sáng mặc định, tối mặc định, sáng hồng phấn, thử mỗi màu ở 1440 × 870 (125%) và 1920 × 1080 (150%). Sau 10 lần đóng bên phải cho mỗi cặp, cả 60 lần có sai lệch lớn nhất 0 px trên Trình duyệt, Lớp, bản đồ và bảng. Phép so vị trí chưa xác nhận độ tương phản từng thành phần.

@@ -396,3 +396,9 @@ Khi tăng chiều rộng bằng phím, ToolPalette thay chiều rộng nhưng gi
 
 - EDIT-02.c Nhấp trái một lần vào bản đồ khi thêm điểm mới mở hộp thoại thuộc tính tại tọa độ đã bắt dính và áp khóa. Kéo, giữ Space, chọn cạnh, nhập tọa độ và sửa điểm cũ không chốt sớm. Có thể tắt chốt nhanh để di chuyển đỉnh trước khi xác nhận. Chỉ gửi thay đổi khi người dùng lưu.
 - EDIT-09.b Giữ phép đo cầu mặc định của frontend cũ. Cho chuyển sang ellipsoid WGS 84 hoặc mặt phẳng có EPSG theo mét. Ghi rõ phép đo, đơn vị, phương vị từ hướng Bắc theo chiều kim đồng hồ. Không trộn độ với mét hoặc tính ngầm theo cầu khi thiếu phép chuyển hệ. Báo ngoài múi chiếu hoặc biến dạng Web Mercator. Chuyển phương pháp không thay tọa độ, lịch sử đỉnh hay dữ liệu dự án. Tôn trọng vòng trong, nhiều phần và hướng vòng. Phép đo độc lập với khóa dựng hình cầu.
+
+## Ảnh bay và điểm kiểm độc lập
+
+- EXT-03.a Từ ảnh tổng hợp có địa hình biết trước, phân biệt mốc khống chế với điểm kiểm, khớp tọa độ theo đúng CRS của báo cáo. So vị trí và cao độ tại các mốc với ảnh trực giao, DSM và lưới. Kiểm DTM riêng do phần đất dưới vật cản chỉ được ước tính. Đối chiếu bằng QGIS và so dấu vết dữ liệu khi một điểm kiểm bị dịch 5 m. Bản lỗi phải giữ nguyên phép khớp và từ chối xuất sản phẩm. Không dùng kết quả tổng hợp làm chứng nhận độ chính xác thực địa.
+
+- DOCK-01.c Khi có bảng thuộc tính dưới bản đồ và AI, đóng bảng phải mười lần trên từng cặp kích thước và bảng màu. Kiểm bố cục sáng, tối và hồng phấn đã được áp dụng. Giữ độ rộng bên trái 236 px với dung sai 1 px. Tách việc kiểm độ lệch hình học và đánh giá độ đọc được của màu.

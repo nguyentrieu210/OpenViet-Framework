@@ -20,11 +20,13 @@ Mốc ab59806 qua 104 ca đơn vị, 150 ca chức năng và bài đo ngắn. QG
 
 Mốc 6ea0e38 có cùng tệp web đã dựng với ab59806. Trong Chromium trên i7 với ảnh mô phỏng, ba lần kéo 10 giây ở mỗi chiều rộng 1280, 1440 và 1920 px có p95 cao nhất lần lượt 28,6 ms, 29 ms và 28,1 ms. Không ghi nhận khung trống theo bộ lấy mẫu. Chưa có số đo GPU vật lý và ảnh Google thật.
 
+Bản 50695e9 trên i7 đã qua 107 ca đơn vị, 179 ca chức năng và một phép đo hiệu năng. So 21 mẫu đo với PyQGIS theo năm phương pháp trong EDIT-09. EXT-03 đã dựng lại cảnh 8 ảnh và so GeoTIFF, lưới, mốc kiểm với dữ liệu tổng hợp. Dịch một điểm kiểm 5 m làm hủy xuất sản phẩm. Còn thiếu bộ ảnh thực được cấp phép.
+
 ## Các việc còn mở
 
 - Đối chiếu từng lệnh, bí danh, bố cục, bàn phím và quyền trên cùng kịch bản desktop. Đo kéo và đổi mức ở ba độ phân giải, tách GPU phần mềm với GPU tham chiếu.
 - So từng kiểu hình, quy tắc ký hiệu, đầu ra xử lý, cấu trúc tệp, bản in và sai số trên cùng đầu vào. Kiểm tra tình huống mất quyền, xung đột và mất mạng.
-- Với ảnh bay và dữ liệu 3D, cần ảnh thực đã cấp phép, dựng ảnh trực giao, DSM và đọc phân cấp theo vùng. Đánh giá riêng các thiết bị, bộ cung cấp và plugin chưa có trên host web.
+- Với ảnh bay và dữ liệu 3D, cần đối chiếu ảnh trực giao và DSM từ ảnh thực đã cấp phép, kiểm tra đọc phân cấp theo vùng. Đánh giá riêng các thiết bị, bộ cung cấp và plugin chưa có trên host web.
 
 | Mã và hồ sơ | Yêu cầu | Kiểm tra | Phạm vi |
 |---|---|---|---|

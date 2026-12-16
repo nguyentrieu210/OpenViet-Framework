@@ -30,31 +30,41 @@ test('DOCK-01 · fixed left tree with AI, table, contextual digitizing and ten r
   const original=(await box(map)).width;
   await ai.click();
   await expect.poll(async()=>(await box(map)).width).toBeLessThan(original-260);
-  for(const [width,height,deviceScaleFactor] of [[1440,870,1.25],[1920,1080,1.5]]){
-    await client.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor,mobile:false});
-    await stable();
-    assert.equal(await page.evaluate(()=>devicePixelRatio),deviceScaleFactor);
-    const a=await box(browser),b=await box(left),c=await box(map),d=await box(table);
-    assert.ok(Math.abs(b.width-236)<=1&&a.width===b.width&&a.y+a.height<=b.y);
-    assert.ok(d.y>=c.y+c.height&&Math.abs(d.x-c.x)<=1);
-    let drift=0;
-    for(let n=0;n<10;n++){
-      await button('Kiểu lớp Điểm khảo sát').click();
-      await expect(right).toBeVisible();
+  for(const [name,color,theme,palette] of [
+    ['Sáng','Mặc định','light','classic'],['Tối','Mặc định','dark','classic'],['Sáng','Hồng phấn','light','rose']
+  ]){
+    await button('Màu chủ đề').click();
+    const dialog=page.locator('dialog[open]').filter({has:button('Hồng phấn')});
+    for(const label of [color,name])await dialog.getByRole('button',{name:label,exact:true}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('.ovf-workbench')).toHaveAttribute('data-theme',theme);
+    assert.equal(await page.evaluate(()=>document.documentElement.dataset.ovfPalette??'classic'),palette);
+    for(const [width,height,deviceScaleFactor] of [[1440,870,1.25],[1920,1080,1.5]]){
+      await client.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor,mobile:false});
       await stable();
-      const split=await box(map);
-      assert.ok((await box(right)).x>=split.x+split.width&&split.width<c.width);
-      await page.locator('.ovf-dock-tab').filter({hasText:'Kiểu lớp'}).locator('button').last().click();
-      await expect(right).toHaveCount(0);
-      await stable();
-      const mapAfter=await box(map);
-      assert.ok(mapAfter.width>split.width);
-      for(const [base,now] of [[a,await box(browser)],[b,await box(left)],[c,mapAfter],[d,await box(table)]]){
-        for(const key of ['x','y','width','height'])drift=Math.max(drift,Math.abs(base[key]-now[key]));
+      assert.equal(await page.evaluate(()=>devicePixelRatio),deviceScaleFactor);
+      const a=await box(browser),b=await box(left),c=await box(map),d=await box(table);
+      assert.ok(Math.abs(b.width-236)<=1&&a.width===b.width&&a.y+a.height<=b.y);
+      assert.ok(d.y>=c.y+c.height&&Math.abs(d.x-c.x)<=1);
+      let drift=0;
+      for(let n=0;n<10;n++){
+        await button('Kiểu lớp Điểm khảo sát').click();
+        await expect(right).toBeVisible();
+        await stable();
+        const split=await box(map);
+        assert.ok((await box(right)).x>=split.x+split.width&&split.width<c.width);
+        await page.locator('.ovf-dock-tab').filter({hasText:'Kiểu lớp'}).locator('button').last().click();
+        await expect(right).toHaveCount(0);
+        await stable();
+        const mapAfter=await box(map);
+        assert.ok(mapAfter.width>split.width);
+        for(const [base,now] of [[a,await box(browser)],[b,await box(left)],[c,mapAfter],[d,await box(table)]]){
+          for(const key of ['x','y','width','height'])drift=Math.max(drift,Math.abs(base[key]-now[key]));
+        }
+        assert.ok(drift<=1,'drift '+drift+'px at '+width+' on cycle '+(n+1));
       }
-      assert.ok(drift<=1,'drift '+drift+'px at '+width+' on cycle '+(n+1));
+      t.diagnostic(name+' '+color+' '+width+' × '+height+' at '+deviceScaleFactor+' drift '+drift+'px');
     }
-    t.diagnostic(width+' × '+height+' at '+deviceScaleFactor+' drift '+drift+'px');
   }
   await page.reload();
   await expect(left).toBeVisible();
