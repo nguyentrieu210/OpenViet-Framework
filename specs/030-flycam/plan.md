@@ -44,3 +44,6 @@ IndexedDB với giao dịch ghi nghiêm ngặt cho dữ liệu và mốc cùng l
 
 ## Tính thị sai song song
 Nén Census và độ sáng vào một từ 32 bit. Ghép trong dải có biên chồng lấn, gom theo đúng thứ tự trước bước lọc và tạo điểm. Dùng WebGPU Compute khi có, WASM SIMD với worker độc lập và dự phòng JavaScript. Không cần SharedArrayBuffer. So sánh chi phí và kết quả trên i7 với tệp tổng hợp, giữ bộ kiểm thử dừng và phục hồi.
+
+## Mở thư mục kết quả
+Khi chọn nhầm kết quả sau bước Căn ảnh, giữ nguyên bước, mô hình và dự án tự lưu cho tới khi xác minh đủ tệp. Trên web chỉ đưa báo cáo và sản phẩm đã đối chiếu SHA-256 vào trình xem. Băm tệp lớn theo khối 8 MiB như khi tạo sản phẩm. Kiểm tra từ chối tệp thiếu, sai mã, lưới không hợp lệ và bản đồ không đạt mốc. Thử một thư mục có ảnh xem trước từ lần chạy khác, kiểm tra không hiện ảnh thừa và tiếp tục tạo DEM sau lần mở lỗi.

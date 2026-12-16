@@ -1,3 +1,6 @@
+import { sha256 } from '@noble/hashes/sha2';
+import { bytesToHex } from '@noble/hashes/utils';
+
 export type Photo = {
   file: File;
   link?: { url: string; size: number; index: number };
@@ -155,7 +158,19 @@ export const photoName = (p: Photo) => p.name || p.file.name;
 export const photoStatus = (p: Photo) =>
   p.duplicateOf != null ? 'Bản trùng' : p.error || p.unreadable ? 'Lỗi' : p.position ? 'GPS' : 'Thiếu GPS';
 
-export async function hash(file: Blob) {
+export async function hash(file: Blob, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  // A dense cloud can exceed the maximum size of a single ArrayBuffer.
+  if (file.size >= 32 * 1024 * 1024) {
+    const digest = sha256.create();
+    const block = 8 * 1024 * 1024;
+    for (let i = 0; i < file.size; i += block) {
+      const chunk = await file.slice(i, i + block).arrayBuffer();
+      signal?.throwIfAborted();
+      digest.update(new Uint8Array(chunk));
+    }
+    return bytesToHex(digest.digest());
+  }
   const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
   return Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, '0')).join('');
 }

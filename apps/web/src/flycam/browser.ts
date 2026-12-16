@@ -1,8 +1,6 @@
 import { readPart, writePart, type Key } from './recovery';
 import { Matrix } from 'ml-matrix';
 import { measure, type Dense } from './dense';
-import { sha256 } from '@noble/hashes/sha2';
-import { bytesToHex } from '@noble/hashes/utils';
 import {
   extractFeatures,
   defaultWorkers,
@@ -416,18 +414,7 @@ export async function processBrowser(
     }
   }
   notify({ label: 'Xác minh tệp kết quả', percent: 99 });
-  for (const [name, file] of files) {
-    if (file.size < 32 * 1024 * 1024) {
-      report.files[name] = await hash(file);
-      continue;
-    }
-    const digest = sha256.create();
-    for (let i = 0; i < file.size; i += 8388608) {
-      signal.throwIfAborted();
-      digest.update(new Uint8Array(await file.slice(i, i + 8388608).arrayBuffer()));
-    }
-    report.files[name] = bytesToHex(digest.digest());
-  }
+  for (const [name, file] of files) report.files[name] = await hash(file, signal);
   report.seconds = Math.round((performance.now() - start) / 10) / 100;
   files.set('report.json', new File([JSON.stringify(report)], 'report.json', { type: 'application/json' }));
   signal.throwIfAborted();
