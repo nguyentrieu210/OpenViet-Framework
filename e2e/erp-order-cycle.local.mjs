@@ -594,3 +594,292 @@ test('Unit grants and sequential approvals use the authenticated company',async(
  const posted=await step(mid,final,'approve');
  expect(posted.status).toBe('submitted');expect(posted.approval_chain.completed).toBe(2);
 });
+
+test('ERP linked drafts use approved sources and preserve the source fields',async({page,request})=>{
+ const tenant=crypto.randomUUID(),user=name=>isolatedQaUser(name,tenant,'admin').token;
+ const author=user('operator'),reviewer=user('manager');
+ const post=async(path,data,token=author,status=201)=>{
+  const r=await request.post('/api/docs/'+path,{headers:{Authorization:'Bearer '+token,'Idempotency-Key':crypto.randomUUID()},data});
+  expect(r.status(),path).toBe(status);return r.json();
+ };
+ const create=(name,data)=>post(name,{data});
+ async function approved(name,data){
+  const doc=await create(name,data);
+  const path=name+'/'+doc.id+'/workflow';
+  await post(path,{action:'request_approval',expected_version:1},author,200);
+  return post(path,{action:'approve',expected_version:2},reviewer,200);
+ }
+ await create('inventory/Warehouse',{code:'WH',name_vi:'Kho',location:'A'});
+ await create('inventory/Item',{code:'TP',description_vi:'Hàng',uom:'kg',kind:'Thành phẩm'});
+ await create('crm/Customer',{code:'CUS5',customer_name:'Khách thử'});
+ await create('purchasing/Supplier',{code:'VEN5',supplier_name:'Nhà cung cấp thử',contact:'A'});
+ await create('assets/FixedAsset',{code:'TS5',asset_name:'Tài sản thử',acquired_on:'2026-01-01',cost:'1000',depreciated:'0',status_asset:'Đang dùng'});
+ await create('erp_core/Employee',{employee_code:'EMP5',full_name:'Người thử',employment_type:'full_time',active:true});
+ const q=await approved('sales/Quotation',{item:'TP',customer:'CUS5',quantity:'2',unit_price:'50000',valid_until:'2027-01-01'});
+ const w=await approved('manufacturing/WorkOrder',{item:'TP',warehouse:'WH',due_date:'2027-01-01',planned:'5'});
+ await page.addInitScript(t=>sessionStorage.setItem('ovf:session:token',t),author);
+ const form=page.locator('.doc-create-form:visible'),panel=page.locator('.document-panel[data-detail]:visible');
+ const field=name=>form.locator('[name="'+name+'"]');
+ const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ async function draft(app,kind,code,action,key){
+  await page.goto(entry+app);
+  await page.locator('#workbench-nav').getByText(kind,{exact:true}).first().click();
+  await page.getByText(code,{exact:true}).first().click();
+  await panel.getByRole('button',{name:action,exact:true}).click();
+  await expect(form).toBeVisible();
+  await expect(field(key)).toHaveValue(code);
+  await expect(field(key)).not.toBeEditable();
+ }
+ await draft('sales','Báo giá',q.doc_no,'Lập đơn từ báo giá','quotation');
+ await expect(field('unit_price')).toHaveValue('50.000');
+ await expect(field('quantity')).toHaveValue('2');
+ await draft('manufacturing','Lệnh sản xuất',w.doc_no,'Ghi sản lượng','work_order');
+ await field('output_qty').fill('4');
+ const saved=page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/api/docs/manufacturing/ProductionReceipt'));
+ await form.getByRole('button',{name:'Lưu bản nháp'}).click();
+ const res=await saved;expect(res.status()).toBe(201);expect((await res.json()).data.work_order).toBe(w.doc_no);
+ await draft('assets','Thẻ tài sản','TS5','Lập bàn giao','asset');
+ await draft('crm','Khách hàng','CUS5','Tạo cơ hội','customer');
+ await draft('crm','Khách hàng','CUS5','Ghi liên hệ','customer');
+ await draft('purchasing','Nhà cung cấp','VEN5','Lập đơn mua','supplier');
+ await draft('people','Nhân viên','EMP5','Chấm công','employee');
+ await draft('people','Nhân viên','EMP5','Lập đơn nghỉ','employee');
+ expect(errors).toEqual([]);
+});
+
+test('ERP interrupted receipt retries the same operation after the server commits',async({page,request})=>{
+ const tenant=crypto.randomUUID();
+ const author=isolatedQaUser('receipt',tenant,'admin').token;
+ const reviewer=isolatedQaUser('reviewer',tenant,'admin').token;
+ const create=async(path,data)=>{
+   const r=await request.post('/api/docs/'+path,{headers:{Authorization:'Bearer '+author,'Idempotency-Key':crypto.randomUUID()},data:{data}});
+   expect(r.status()).toBe(201);
+   return r.json();
+ };
+ await create('inventory/Warehouse',{code:'K1',name_vi:'Kho chính',location:'Huế'});
+ await create('inventory/Item',{code:'VT1',description_vi:'Vật tư',uom:'kg',kind:'Nguyên liệu'});
+ await create('purchasing/Supplier',{code:'NCC',supplier_name:'Nhà cung cấp',contact:'A'});
+ const po=await create('purchasing/PurchaseOrder',{supplier:'NCC',item:'VT1',warehouse:'K1',quantity:'10',unit_price:'120000',delivery_date:'2026-12-15'});
+ for(const [action,token,expected_version] of [['request_approval',author,1],['approve',reviewer,2]]){
+   const response=await request.post('/api/docs/purchasing/PurchaseOrder/'+po.id+'/workflow',{
+     headers:{Authorization:'Bearer '+token},data:{expected_version,action}});
+   expect(response.status()).toBe(200);
+ }
+ await page.addInitScript(token=>sessionStorage.setItem('ovf:session:token',token),author);
+ await page.goto(entry+'purchasing');
+ await page.getByText('Đơn mua hàng',{exact:true}).first().click();
+ await page.getByText(po.doc_no,{exact:true}).first().click();
+ const panel=page.locator('.document-panel[data-detail]:visible');
+ await panel.getByRole('button',{name:'Tạo phiếu nhập'}).click();
+ const form=page.locator('.doc-create-form:visible');
+ const qty=form.locator('[name="quantity"]');
+ const save=form.getByRole('button',{name:'Lưu bản nháp'});
+ const path='/api/docs/inventory/StockMovement';
+ const attempts=[],answers=[];
+ await page.route('**'+path,async route=>{
+   const req=route.request();
+   if(req.method()!=='POST')return route.continue();
+   attempts.push([req.headers()['idempotency-key'],req.postData()]);
+   const result=await route.fetch({maxRetries:0});
+   expect(result.status()).toBe(201);
+   answers.push(await result.json());
+   if(answers.length===1)return route.abort('connectionreset');
+   return route.fulfill({response:result});
+ });
+ await qty.fill('11');
+ await save.click();
+ await expect(form).toContainText('vượt phần còn lại');
+ expect(attempts).toHaveLength(0);
+ await qty.fill('4.15');
+ await save.click();
+ await expect.poll(()=>answers.length).toBe(1);
+ await expect(form).toContainText(/Chưa xác nhận|Không thể lưu/);
+ await save.click();
+ await expect(form,'RECEIPT_REPLAY').toHaveCount(0);
+ await expect(panel).toContainText(answers[0].doc_no);
+ expect(attempts).toHaveLength(2);
+ expect(attempts[0][0]).toBeTruthy();
+ expect(attempts[0]).toEqual(attempts[1]);
+ expect(answers[0].id).toBe(answers[1].id);
+ const rows=await (await request.get(path,{headers:{Authorization:'Bearer '+author}})).json();
+ expect(rows.total).toBe(1);
+ expect(rows.items[0]).toMatchObject({id:answers[0].id,status:'draft',version:1,data:{quantity:'4.15',reference:po.doc_no}});
+});
+
+test('ERP interrupted update reconciles without overwriting the other tab',async({page,request,context})=>{
+ const tenant=crypto.randomUUID();
+ const token=isolatedQaUser('employee',tenant,'admin').token;
+ const headers={Authorization:'Bearer '+token};
+ const path='/api/docs/erp_core/Employee';
+ const r=await request.post(path,{headers:{...headers,'Idempotency-Key':crypto.randomUUID()},
+   data:{data:{employee_code:'E01',full_name:'Người thử',employment_type:'full_time',active:true}}});
+ expect(r.status()).toBe(201);
+ const user=await r.json();
+ const url=path+'/'+user.id;
+ const read=async()=>await (await request.get(url,{headers})).json();
+ const open=async tab=>{
+   await tab.addInitScript(token=>sessionStorage.setItem('ovf:session:token',token),token);
+   await tab.goto(entry+'people');
+   await tab.locator('#workbench-nav').getByText('Nhân viên',{exact:true}).first().click();
+   await tab.getByText('Người thử',{exact:true}).first().click();
+   const panel=tab.locator('.document-panel[data-detail]:visible');
+   const field=panel.locator('input[name="full_name"]');
+   await expect(field).toHaveValue('Người thử');
+   return {panel,field,save:panel.getByRole('button',{name:'Lưu',exact:true}),compare:panel.getByRole('button',{name:'Đối chiếu',exact:true})};
+ };
+ const a=await open(page),other=await context.newPage(),b=await open(other);
+ await b.field.fill('Nội dung thẻ hai');
+ const writes=[];
+ let deny=false,release;
+ const wait=new Promise(resolve=>{release=resolve});
+ await page.route('**'+url,async route=>{
+   if(route.request().method()==='GET' && deny)return route.fulfill({status:403,json:{message:'Cấm đọc'}});
+   if(route.request().method()!=='PATCH')return route.continue();
+   writes.push(route.request().postData());
+   if(writes.length===1){
+     const response=await route.fetch({maxRetries:0});
+     expect(response.status()).toBe(200);
+     await wait;
+   }
+   return route.abort('connectionreset');
+ });
+ await a.field.fill('Cập nhật từ thẻ một');
+ await a.save.click();
+ await expect.poll(async()=>(await read()).version).toBe(2);
+ try{await expect(a.field,'UPDATE_FROZEN').not.toBeEditable();}finally{release();}
+ await expect(a.compare).toBeVisible();
+ deny=true;
+ await a.compare.click();
+ await expect(a.panel).toContainText('HTTP 403');
+ await expect(a.field).toHaveValue('Cập nhật từ thẻ một');
+ deny=false;
+ page.once('dialog',d=>d.accept());
+ await a.compare.click();
+ await expect(a.panel).toContainText('Đã nạp phiên bản 2');
+ await b.save.click();
+ await expect(b.compare).toBeVisible();
+ other.once('dialog',d=>d.dismiss());
+ await b.compare.click();
+ await expect(b.panel).toContainText('Vẫn giữ nội dung đang nhập');
+ await expect(b.field).toHaveValue('Nội dung thẻ hai');
+ other.once('dialog',d=>d.accept());
+ await b.compare.click();
+ await expect(b.field).toHaveValue('Cập nhật từ thẻ một');
+ await a.field.fill('Mất kết nối trước khi gửi');
+ await a.save.click();
+ await a.compare.click();
+ await expect(a.panel).toContainText('Máy chủ vẫn ở phiên bản 2');
+ await expect(a.field).toBeEditable();
+ await expect(a.field).toHaveValue('Mất kết nối trước khi gửi');
+ expect(writes).toHaveLength(2);
+ expect(await read()).toMatchObject({version:2,data:{full_name:'Cập nhật từ thẻ một'}});
+});
+
+test('Manual journal retry returns one draft and a fresh action gets a new ID',async({page,request})=>{
+ const token=isolatedQaUser('manual',crypto.randomUUID(),'admin').token;
+ const headers={Authorization:'Bearer '+token};
+ const company_code='OVF-VN',path='/api/accounting/journals';
+ for(const [code,account_type] of [['111','asset'],['642','expense']]){
+   const r=await request.post('/api/accounting/accounts',{headers,data:{company_code,code,account_type,currency:'VND',name:code}});
+   expect(r.status()).toBe(201);
+ }
+ await page.addInitScript(token=>sessionStorage.setItem('ovf:session:token',token),token);
+ await page.goto(entry+'accounting');
+ await page.locator('#workbench-nav').getByRole('button',{name:'Bút toán nhật ký',exact:true}).click();
+ const button=name=>page.getByRole('button',{name,exact:true});
+ const memo=page.getByPlaceholder(/Diễn giải bút toán/);
+ const save=button('Lưu bút toán nháp');
+ const fill=async()=>{
+   await button('+ Tạo mới').click();
+   await memo.fill('Thử lưu sau gián đoạn');
+   for(const [n,code] of [[1,'642'],[2,'111']]){
+     await page.getByLabel('Tài khoản dòng '+n).fill(code);
+     await page.getByRole('option',{name:new RegExp(code)}).first().click();
+   }
+   await page.getByLabel('Nợ dòng 1').fill('1500000');
+   await page.getByLabel('Có dòng 2').fill('1500000');
+ };
+ const attempts=[];
+ const rows=async()=>await (await request.get(path+'?company='+company_code,{headers})).json();
+ await page.route('**'+path,async route=>{
+   const req=route.request();
+   if(req.method()!=='POST')return route.continue();
+   const res=await route.fetch({maxRetries:0});
+   expect(res.status()).toBe(201);
+   const {id}=await res.json();
+   attempts.push({key:req.headers()['idempotency-key'],body:req.postData(),id});
+   if(attempts.length===1)return route.abort('connectionreset');
+   return route.fulfill({response:res});
+ });
+ await fill();
+ await save.click();
+ await expect.poll(()=>attempts.length).toBe(1);
+ await expect(page.getByRole('dialog')).toContainText(/Chưa xác nhận|Failed to fetch/);
+ await save.click();
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ const list=await rows();
+ expect(list.length,'JOURNAL_DUPLICATED').toBe(1);
+ expect(attempts).toHaveLength(2);
+ expect(attempts[0].key).toBeTruthy();
+ expect(attempts[1]).toEqual(attempts[0]);
+ expect(list[0]).toMatchObject({id:attempts[0].id,status:'draft',version:1});
+ await fill();
+ await save.click();
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ expect(attempts).toHaveLength(3);
+ expect(attempts[2].body).toBe(attempts[0].body);
+ expect(attempts[2].key).not.toBe(attempts[0].key);
+ expect(attempts[2].id).not.toBe(attempts[0].id);
+ expect(await rows()).toHaveLength(2);
+});
+
+test('Manual journal retry survives modal close, preserves exact amounts and rejected input remains editable',async({page,request})=>{
+ const token=isolatedQaUser('manual-reopen',crypto.randomUUID(),'admin').token;
+ const headers={Authorization:'Bearer '+token},path='/api/accounting/journals';
+ for(const [code,account_type] of [['111','asset'],['642','expense']]){
+   const res=await request.post('/api/accounting/accounts',{headers,data:{company_code:'OVF-VN',code,account_type,name:code,currency:'VND'}});
+   expect(res.status()).toBe(201);
+ }
+ await page.addInitScript(t=>sessionStorage.setItem('ovf:session:token',t),token);
+ await page.goto(entry+'accounting');
+ await page.locator('#workbench-nav').getByRole('button',{name:'Bút toán nhật ký',exact:true}).click();
+ const button=name=>page.getByRole('button',{name,exact:true});
+ await button('+ Tạo mới').click();
+ const memo=page.getByPlaceholder(/Diễn giải bút toán/);
+ await memo.fill('Nháp kiểm tra 039');
+ for(const [n,code] of [[1,'642'],[2,'111']]){
+   await page.getByLabel('Tài khoản dòng '+n).fill(code);
+   await page.getByRole('option',{name:new RegExp(code)}).first().click();
+ }
+ const credit=page.getByLabel('Có dòng 2');
+ await page.getByLabel('Nợ dòng 1').fill('3000');
+ await credit.fill('1500');
+ const save=button('Lưu bút toán nháp');
+ const rejected=page.waitForResponse(r=>r.url().endsWith(path)&&r.request().method()==='POST');
+ await save.click();
+ expect((await rejected).status()).toBe(422);
+ await expect(credit).toBeEditable();
+ await credit.fill('3000');
+ const tries=[];
+ await page.route('**'+path,async route=>{
+   const req=route.request();
+   if(req.method()!=='POST')return route.continue();
+   tries.push([req.headers()['idempotency-key'],req.postData()]);
+   if(tries.length===1)return route.abort('connectionreset');
+   return route.continue();
+ });
+ await save.click();
+ await expect(page.getByRole('dialog')).toContainText('Chưa xác nhận lưu nháp');
+ await expect(credit).not.toBeEditable();
+ await page.keyboard.press('Escape');
+ await button('Mở nháp chờ xác nhận').click();
+ await expect(memo).toHaveValue('Nháp kiểm tra 039');
+ await expect(memo).not.toBeEditable();
+ await save.click();
+ await expect(page.getByRole('dialog')).toHaveCount(0);
+ expect(tries).toHaveLength(2);
+ expect(tries[0]).toEqual(tries[1]);
+ const list=await (await request.get(path+'?company=OVF-VN',{headers})).json();
+ expect(list).toHaveLength(1);
+ expect(list[0].lines[1].credit).toBe('3000');
+});
