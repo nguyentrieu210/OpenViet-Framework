@@ -31,3 +31,6 @@ Bộ thử trộn ảnh trùng và JPEG lỗi sau khi xếp thư mục tạo m�
 
 ## Chọn thiết bị khi căn ảnh
 Dùng bản CUDA Windows x64 3.13.0 đồng phiên bản với thư viện đọc cơ sở dữ liệu. Khóa SHA-256 trước khi giải nén. Phối hợp cho phép trích đặc trưng trên CPU và ghép trên GPU. Với OpenCL tính láng giềng gần nhất theo khối, lọc tỉ lệ và kiểm tra chéo, xác minh hình học bằng bộ xử lý cục bộ. Chỉ chọn GPU do trình điều khiển cung cấp. Kiểm chứng riêng qua thiết bị OpenCL phần mềm trong môi trường thử. Khi không có GPU hoặc khi lỗi, chạy CPU và nêu rõ trong báo cáo. Kiểm tra dung lượng theo bước và mô hình đã xác minh khi chỉ căn lại.
+
+## Xử lý trong Framework
+Nạp colmap-wasm 0.1.0 theo yêu cầu, dùng worker cho đặc trưng và bình sai, WebGPU hoặc CPU cho khớp SIFT. Không sao chép thư mục ảnh khi chạy. Dùng lại mô hình trong phiên cho DEM và Ortho, hủy khi ảnh hoặc tham số đổi. Định vị bằng phép đồng dạng 3D theo GPS hoặc mốc đo, tách điểm kiểm độc lập. Nội suy tam giác từ điểm liên kết và chiếu ngược ảnh lên lưới UTM cho bản xem trước. Ghi rõ độ chính xác và nguồn độ cao, phân biệt với dựng dày trên Windows. Kiểm tra dự phòng CPU, lỗi điểm kiểm 5 m và không phát sinh tải ảnh lên mạng.

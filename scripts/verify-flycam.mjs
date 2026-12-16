@@ -15,4 +15,5 @@ run(
   'apps/web',
 );
 run('node', ['e2e/flycam.local.mjs', resolve('tools/flycam/desktop/dist')]);
+run('node', ['e2e/flycam.wasm.mjs', resolve('tools/flycam/desktop/dist')]);
 run('node', ['scripts/verify-gis.mjs']);

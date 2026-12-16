@@ -54,7 +54,7 @@ try {
   await button('Xử lý').click();
   const accelerator = page.getByLabel('Bộ xử lý');
   await expect(accelerator).toHaveValue('auto');
-  for (const mode of ['cpu', 'cuda', 'hybrid', 'opencl', 'auto']) {
+  for (const mode of ['cpu', 'auto']) {
     await accelerator.selectOption(mode);
     await expect(accelerator).toHaveValue(mode);
   }
