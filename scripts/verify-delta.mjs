@@ -22,7 +22,7 @@ for(const mode of ['ack','conflict','lost'])test(mode,async t=>{
   await button('Sửa thuộc tính').click();
   await page.getByRole('dialog',{name:'Sửa thuộc tính'}).getByLabel(/^Tên/).fill('Bản cục bộ');
   await page.context().setOffline(true);
-  await button('Lưu cục bộ và đồng bộ').click();
+  await expect(page.locator('dialog[open] button[type=submit]')).toHaveCount(1);await button('Lưu thay đổi').click();
   await expect(page.getByText(/Đã lưu ngoại tuyến/)).toBeVisible();
   assert.equal(service.writes.length,0);
   let count=0;

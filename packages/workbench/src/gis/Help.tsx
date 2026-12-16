@@ -18,7 +18,7 @@ export function Help({close}:{close:()=>void}){
     projectOpen:!!m.scope.projectId,mapError:!!m.failure,imageryError:!!m.tileError,
     loading:m.loading,layers:m.layers.filter(r=>r.meta.readable).length,
     errors:m.layers.filter(r=>r.meta.readable&&r.error).length,
-    pendingWrite:!!m.draft?.awaiting||!!m.doc.pending,
+    pendingWrite:!!m.delta.batch||!!m.doc.pending,
   },null,2);
   async function copy(text:string,message:string){
     try{await navigator.clipboard.writeText(text);report(message)}
