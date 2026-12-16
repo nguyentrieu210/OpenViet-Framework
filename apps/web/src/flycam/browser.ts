@@ -1,3 +1,6 @@
+import { measure, type Dense } from './dense';
+import { sha256 } from '@noble/hashes/sha2';
+import { bytesToHex } from '@noble/hashes/utils';
 import {
   extractFeatures,
   defaultWorkers,
@@ -198,11 +201,7 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
     throw Error('Không xác minh được mô hình.');
   const cameras = geo.views.map(({ index, center }) => ({ index, center }));
   const registered = new Set(cameras.map((v) => v.index));
-  const warnings = [
-    'Mô hình thưa · ' +
-      (params.ref.focal ? 'tiêu cự khai báo' : 'tiêu cự tự tính') +
-      '. Bản Windows hỗ trợ dựng dày, DTM và lưới 3D.',
-  ];
+  const warnings = ['Căn ảnh · ' + (params.ref.focal ? 'tiêu cự khai báo' : 'tiêu cự tự tính') + '.'];
   if (!geo.passed) warnings.push('Sai số mốc vượt ngưỡng 0,5 m. Đã chặn tạo bản đồ.');
   if (geo.fit.mode === 'gps')
     warnings.push('Định vị GPS sơ bộ. Sai số hiển thị là độ khớp tâm ảnh, chưa có điểm kiểm độc lập.');
@@ -210,7 +209,24 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
     [new Uint8Array(zipSync(toColmapBinary(rec, features), { level: 0 }))],
     'sparse.zip',
   );
+  const overlaps = new Map<number, number>();
+  for (const point of rec.points) {
+    const track = point.track.map((t) => t[0]).sort((a, b) => a - b);
+    for (let i = 0; i < track.length; i++)
+      for (let j = i + 1; j < Math.min(track.length, i + 12); j++) {
+        const key = track[i] * ids.length + track[j];
+        overlaps.set(key, (overlaps.get(key) ?? 0) + 1);
+      }
+  }
+  const shared: [number, number, number][] = Array.from(overlaps, ([k, n]) => [
+    ids[Math.floor(k / ids.length)],
+    ids[k % ids.length],
+    n,
+  ]);
   return {
+    pairs: shared,
+    strip: Number.isInteger(p.tile) ? Math.max(64, Math.min(768, p.tile)) : 256,
+    dense: undefined as Dense | undefined,
     geo,
     points,
     model,
@@ -239,7 +255,7 @@ export type Model = Awaited<ReturnType<typeof align>>;
 export async function processBrowser(
   photos: Photo[],
   params: Params,
-  phase: 'auto' | 'align' | 'dem' | 'ortho',
+  phase: 'dense' | 'auto' | 'align' | 'dem' | 'ortho',
   saved: Snapshot | undefined,
   signal: AbortSignal,
   notify: Notify,
@@ -271,25 +287,46 @@ export async function processBrowser(
     '\nproperty double x\nproperty double y\nproperty double z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n';
   files.set('cloud.ply', new File([header, points.map((p) => p.join(' ')).join('\n'), '\n'], 'cloud.ply'));
   files.set('sparse.zip', model.model);
-  if (
-    geo.passed &&
-    geo.fit.epsg &&
-    (phase === 'dem' || phase === 'ortho' || (phase === 'auto' && params.profile.stage === 'full'))
-  ) {
-    await surface(
-      model,
-      photos,
-      phase === 'ortho' || (phase === 'auto' && params.profile.outputs.includes('ortho')),
-      signal,
-      notify,
-      report,
-      files,
-    );
+  const wantDense =
+    phase === 'dense' ||
+    phase === 'dem' ||
+    phase === 'ortho' ||
+    (phase === 'auto' && params.profile.stage === 'full');
+  if (geo.passed && wantDense) {
+    report.denseResumed = !!model.dense;
+    const dense = (model.dense ??= await measure(model, photos, signal, notify));
+    report.dense = dense.count;
+    report.densePairs = dense.pairs;
+    report.points = dense.sample;
+    files.set('cloud.ply', dense.cloud);
+    if (geo.fit.epsg) {
+      await surface(
+        model,
+        photos,
+        phase === 'ortho' || (phase === 'auto' && params.profile.outputs.includes('ortho')),
+        signal,
+        notify,
+        report,
+        files,
+      );
+    }
   }
-  for (const [name, file] of files) report.files[name] = await hash(file);
+  notify({ label: 'Xác minh tệp kết quả', percent: 99 });
+  for (const [name, file] of files) {
+    if (file.size < 32 * 1024 * 1024) {
+      report.files[name] = await hash(file);
+      continue;
+    }
+    const digest = sha256.create();
+    for (let i = 0; i < file.size; i += 8388608) {
+      signal.throwIfAborted();
+      digest.update(new Uint8Array(await file.slice(i, i + 8388608).arrayBuffer()));
+    }
+    report.files[name] = bytesToHex(digest.digest());
+  }
   report.seconds = Math.round((performance.now() - start) / 10) / 100;
   files.set('report.json', new File([JSON.stringify(report)], 'report.json', { type: 'application/json' }));
   signal.throwIfAborted();
-  const run: Run = { report, files, local: false };
+  const run: Run = { report, files, local: false, webOrtho: files.has('ortho.tif') };
   return { run, model };
 }

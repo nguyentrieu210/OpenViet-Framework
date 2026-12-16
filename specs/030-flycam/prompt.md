@@ -23,3 +23,5 @@ Windows phải làm việc trực tiếp với ảnh gốc, không nhân đôi t
 16/12/2026 · Thêm tự chọn thiết bị, CPU, NVIDIA CUDA, GPU phổ thông qua OpenCL và kết hợp CPU + GPU cho bản Flycam Windows. Trình bày tên GPU, công đoạn tăng tốc, cách chuyển về CPU và kết quả thực tế. Giữ luồng năm bước và khả năng chạy không có card rời.
 
 16/12/2026 · Dựng trực tiếp trong Framework, không cần tải bộ cài. Dùng WebAssembly cho khâu căn ảnh và tối ưu camera, giữ ảnh trong trình duyệt. Chỉ tải tài nguyên chương trình từ cùng nguồn. Bảo toàn bản Windows cho xử lý chuyên sâu.
+
+16/12/2026 · Dựng điểm dày từ ảnh gốc trong trình duyệt, tạo DEM và Ortho từ dữ liệu chiều sâu, xuất bản tháp WebP lên S3 một nút sau khi cấu hình. Không yêu cầu tải ứng dụng Windows.

@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { downloadBlob } from '@openviet-framework/workbench';
 import { metrics, type Run, type Result, type XY } from './results';
 import { native } from './desktop';
-import { Publish } from './Publish';
+import { Publish, type StartWeb } from './Publish';
 
 function Scene({ r }: { r: Result }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -125,12 +125,14 @@ function Raster({ run, name }: { run: Run; name: string }) {
 }
 export function Results({
   stage,
+  publishWeb,
   run,
   busy,
   start,
   done,
 }: {
   stage: number;
+  publishWeb: StartWeb;
   run: Run;
   busy: boolean;
   start: () => void;
@@ -169,7 +171,8 @@ export function Results({
       ))}
     </>
   );
-  const available = run.local && r.status === 'complete' && r.files['ortho.tif'] && r.fit.epsg;
+  const available =
+    (run.local || (!native && run.webOrtho)) && r.status === 'complete' && r.files['ortho.tif'] && r.fit.epsg;
   return (
     <div className="fly-result">
       <div className="fly-view">
@@ -200,7 +203,7 @@ export function Results({
         )}
       </div>
       {publish ? (
-        <Publish busy={busy} start={start} done={done} />
+        <Publish run={run} publishWeb={publishWeb} busy={busy} start={start} done={done} />
       ) : (
         <div className="fly-form">
           {stage === 5 && downloads}
@@ -247,7 +250,12 @@ export function Results({
           {!!r.fit.rejected?.length && <span>Mốc loại {r.fit.rejected.join(', ')}</span>}
           {!!r.dense && (
             <span>
-              {r.dense.toLocaleString('vi-VN')} điểm dày · {r.faces || 0} mặt
+              {r.dense.toLocaleString('vi-VN')} điểm dày{' '}
+              {r.densePairs
+                ? '· ' + r.densePairs + ' cặp ảnh' + (r.denseResumed ? ' · đã dùng lại' : '')
+                : r.faces
+                  ? '· ' + r.faces + ' mặt'
+                  : ''}
             </span>
           )}
           {r.grid && (

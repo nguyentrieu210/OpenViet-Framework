@@ -80,7 +80,7 @@ export function Settings({
           : ref.mode === 'relative'
             ? gps
               ? 'Chọn bản đồ GPS nếu bạn cần bình đồ và địa hình.'
-              : 'Dựng 3D không cần GPS. Để tạo bản đồ, cần ba vị trí GPS có độ cao không thẳng hàng hoặc thêm mốc đo.'
+              : 'Chạy tự động để dựng điểm dày không cần GPS. Để tạo bản đồ, cần ba vị trí GPS có độ cao không thẳng hàng hoặc thêm mốc đo.'
             : ref.mode === 'gps'
               ? 'Định vị sơ bộ theo GPS ảnh. Kiểm tra mốc trước khi dùng để đo đạc.'
               : 'Dùng các mốc đã đánh dấu trên ảnh.'}
@@ -107,7 +107,7 @@ export function Settings({
       <HardwareHint mode={p.accelerator} />
       {!native && (
         <small>
-          Web · Căn ảnh 3D, DEM và Ortho xem trước từ điểm thưa.{' '}
+          Web · Dựng điểm dày, DEM, Ortho và xuất WebP lên S3.{' '}
           <a href={notices} download="Giay-phep.txt">
             Giấy phép
           </a>
@@ -161,7 +161,7 @@ export function Settings({
           <small>
             {native
               ? 'Ứng dụng điều chỉnh theo tài nguyên còn trống. Báo cáo ghi cấu hình đã chạy.'
-              : 'Tiêu cự cố định dành cho ảnh chụp song song. Cạnh ảnh xử lý tối đa 3200 px. Thông số ô dành cho Windows.'}
+              : 'Tiêu cự cố định dành cho ảnh chụp song song. Cạnh ảnh xử lý tối đa 3200 px. Thông số ô điều chỉnh dải khớp chiều sâu.'}
           </small>
           <h3>Căn ảnh</h3>
           <div className="fly-grid">
