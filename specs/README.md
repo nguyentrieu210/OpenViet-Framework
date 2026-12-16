@@ -24,3 +24,4 @@ OpenViet-Framework owns the **domain-neutral application platform** specificatio
 | 027 | [Organizations and identity experience](027-organizations-and-identity/spec.md) |
 | 028 | [GIS workbench acceptance and agent scope](028-gis-workbench/spec.md) |
 | 029 | [Desktop GIS and QGIS parity](029-gis-parity/spec.md) |
+| 030 | [OpenViệt Flycam](030-flycam/spec.md) |

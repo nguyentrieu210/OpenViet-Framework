@@ -20,12 +20,63 @@ export async function audit(photos:Photo[],hash:(b:Blob)=>Promise<string>,signal
   const rows=[];
   for(const [i,p] of photos.entries()){
     signal.throwIfAborted();
-    const key=p.file.size<=48*1024*1024?await hash(p.file):null;
+    const key=p.sha256 ?? await hash(p.file);
     signal.throwIfAborted();
-    rows.push({index:i,name:p.file.name,size:p.file.size,position:p.position??null,issue:p.error??null,
-      sha256:key,duplicate:key?seen.get(key)??null:null,sameName:names.has(p.file.name)});
-    names.add(p.file.name);
+    rows.push({index:i,name:p.name||p.file.name,size:p.file.size,position:p.position??null,issue:p.error??null,
+      sha256:key,duplicate:key?seen.get(key)??null:null,sameName:names.has(p.name||p.file.name)});
+    names.add(p.name||p.file.name);
     if(key&&!seen.has(key))seen.set(key,i);
   }
   return rows;
+}
+
+export type Marker = {
+  id: string;
+  role: 'control' | 'check';
+  xyz: [number, number, number];
+  observations: [number, number, number][];
+};
+export type Reference = { mode: 'relative' | 'gps' | 'gcp'; epsg: number; height: string; focal: number };
+export function checkMarkers(marks: Marker[], count: number) {
+  const ids = new Set<string>();
+  for (const m of marks) {
+    if (
+      !/^[A-Za-z0-9_-]{1,128}$/.test(m.id) ||
+      ids.has(m.id) ||
+      !['control', 'check'].includes(m.role) ||
+      !Array.isArray(m.xyz) ||
+      m.xyz.length !== 3 ||
+      !m.xyz.every(Number.isFinite) ||
+      !Array.isArray(m.observations)
+    )
+      throw Error('Kiểm tra tên, vai trò, tọa độ và mã mốc trùng.');
+    ids.add(m.id);
+    const seen = new Set<number>();
+    for (const [i, x, y] of m.observations) {
+      if (
+        !Number.isInteger(i) ||
+        i < 0 ||
+        i >= count ||
+        seen.has(i) ||
+        ![x, y].every((n) => Number.isFinite(n) && n >= 0)
+      )
+        throw Error('Dấu đo sai hoặc trùng ảnh.');
+      seen.add(i);
+    }
+  }
+}
+export function parseMarks(text: string) {
+  const rows = text
+    .trim()
+    .split(/\r?\n/)
+    .map((s) => s.split(/[,;\t]/).map((v) => v.trim()));
+  if (rows[0]?.join(',').toLowerCase() === 'id,role,x,y,z') rows.shift();
+  const result = rows.map((row) => {
+    const [id, role, x, y, z] = row;
+    if (row.length !== 5 || row.some((v) => !v)) throw Error('Mỗi hàng cần đủ id,role,x,y,z.');
+    return { id, role: role.toLowerCase(), xyz: [+x, +y, +z], observations: [] } as Marker;
+  });
+  if (!result.length) throw Error('Chưa có mốc.');
+  checkMarkers(result, 0);
+  return result;
 }
