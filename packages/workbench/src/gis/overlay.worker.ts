@@ -1,0 +1,65 @@
+import type {GisGeometry} from './api';
+type Kernel={memory:WebAssembly.Memory;address():number;add(n:number,side:number):number;
+  prepare(op:number):number;next():number;processed():number};
+let kernel:Kernel|undefined;
+const encoder=new TextEncoder(),decoder=new TextDecoder();
+function check(code:number){
+  if(code===-2)throw Error('Vượt giới hạn đỉnh hoặc dung lượng hình. Hãy dùng PostGIS.');
+  if(code===-3)throw Error('Kiểu hình không phù hợp với phép chồng lớp.');
+  if(code<0)throw Error('Hình học lỗi, có Z hoặc vượt đường đổi ngày. Kiểm tra hình học trước khi chạy.');
+}
+function append(k:Kernel,rows:GisGeometry[],side:number){
+  let parts:string[]=[],size=2;
+  const flush=()=>{
+    if(!parts.length)return;
+    const input=encoder.encode('['+parts.join(',')+']');
+    if(input.length>4194304)check(-2);
+    const p=k.address();
+    new Uint8Array(k.memory.buffer,p,input.length).set(input);
+    check(k.add(input.length,side));parts=[];size=2;
+  };
+  for(const row of rows){
+    const part=JSON.stringify(row);
+    if(part.length+size>=4000000)flush();
+    parts.push(part);size+=part.length+1;
+  }
+  flush();
+}
+function finish(k:Kernel,op:number){
+  check(k.prepare(op));
+  let count=0,bytes=0,last=performance.now(),chunk='{"type":"FeatureCollection","features":[';
+  const parts:Blob[]=[];
+  const p=k.address();
+  for(;;){
+    const size=k.next();
+    if(!size)break;
+    if(performance.now()-last>250){
+      self.postMessage({progress:'Đang chồng lớp · '+k.processed()+' hình đã xử lý · '+count+' kết quả'});
+      last=performance.now();
+    }
+    if(size===-4)continue;
+    check(size);
+    const geometry=decoder.decode(new Uint8Array(k.memory.buffer,p,size));
+    bytes+=size+50;
+    if(bytes>64*1024*1024)throw Error('Kết quả vượt 64 MiB. Hãy dùng PostGIS.');
+    chunk+=(count++?',':'')+'{"type":"Feature","properties":{},"geometry":'+geometry+'}';
+    if(chunk.length>=512*1024){parts.push(new Blob([chunk]));chunk=''}
+  }
+  const blob=new Blob([...parts,chunk+']}'],{type:'application/geo+json'});
+  return {count,blob,heap:k.memory.buffer.byteLength};
+}
+self.onmessage=async({data})=>{
+  try{
+    if(!kernel){
+      const response=await fetch(new URL('./overlay.wasm',import.meta.url));
+      if(!response.ok)throw Error('Không tải được mô-đun chồng lớp.');
+      const {instance}=await WebAssembly.instantiate(await response.arrayBuffer());
+      kernel=instance.exports as unknown as Kernel;
+    }
+    if(data.rows){append(kernel,data.rows,data.side);self.postMessage({ack:true})}
+    else self.postMessage({result:finish(kernel,data.op)});
+  }catch(error){
+    self.postMessage({error:error instanceof WebAssembly.RuntimeError?'Bộ nhớ hoặc độ phức tạp vượt khả năng thiết bị. Dùng PostGIS.':
+      error instanceof Error?error.message:'Không xử lý được hình học.'});
+  }
+};

@@ -1,10 +1,11 @@
+import {OverlayPanel} from './OverlayPanel';
 import {useEffect,useRef,useState,type ReactNode,type FormEvent} from 'react';
 import {useGis} from './projectModel';
 import {exchange} from './displayCrs';
 import {fullLayer,options,type AnalysisResult,type Request} from './analysis';
 import {distanceText,areaText} from './mapMeasure';
 
-const modes=['Vùng chọn','VN-2000','Raster / DEM','Toàn lớp'];
+const modes=['Vùng chọn','VN-2000','Raster / DEM','Toàn lớp','Chồng lớp'];
 const zones=exchange.filter(c=>c.vn);
 export function Analysis({children}:{children:ReactNode}){
   const [mode,setMode]=useState(0);
@@ -14,7 +15,7 @@ export function Analysis({children}:{children:ReactNode}){
       {modes.map((label,i)=><button type="button" key={label} aria-pressed={mode===i} onClick={()=>setMode(i)}>{label}</button>)}
     </div>
     <small style={{padding:"0 16px"}}>Tính bằng trình duyệt trên thiết bị này. Tệp mở từ máy không tải lên máy chủ.</small>
-    {mode===0?children:<Panel mode={mode} key={JSON.stringify([mode,m.scope.organizationId,m.scope.projectId,
+    {mode===0?children:mode===4?<OverlayPanel/>:<Panel mode={mode} key={JSON.stringify([mode,m.scope.organizationId,m.scope.projectId,
       mode===3&&m.layers.map(l=>[l.meta.id,l.meta.readable,l.meta.processable,l.meta.contentRevision,l.meta.schemaRevision])])}/>}
   </>;
 }

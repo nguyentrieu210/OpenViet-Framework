@@ -1,0 +1,5 @@
+# SPEC 099 — Chồng lớp lớn trên trình duyệt
+FR-001 Trong Công cụ PostGIS → Trên máy → Chồng lớp, chọn hai lớp khác nhau, xử lý toàn bộ dữ liệu WGS84 2D theo quyền dự án. B là vùng. Cắt, giao và trừ nhận điểm, đường hoặc vùng A. Hợp và khác biệt đối xứng nhận hai lớp vùng. Cắt giữ riêng hình A. Giao, trừ, hợp và khác biệt đối xứng giữa vùng tính theo diện phủ đã hợp trong mỗi lớp, không đếm trùng. Chỉ giữ phần cùng chiều hình học với đầu vào.
+FR-002 Không bị giới hạn bởi khung nhìn hay 50.000 bản ghi. Có tiến độ, hủy, báo kết quả rỗng và báo rõ khi vượt dung lượng. Hình rỗng do giá trị null được đếm riêng. Hình hỏng, có Z hoặc qua đường đổi ngày phải dừng. Không trả kết quả dở dang.
+FR-003 Đọc theo phiên bản, kiểm tra quyền và tổng số trước và sau. Trước khi tải GeoJSON kiểm tra lại quyền xuất hai lớp. Không gửi hình tới máy chủ tính toán, không ghi dữ liệu hoặc tự chuyển sang tác vụ PostGIS.
+SC-001 Kiểm tra chồng lấn trong cùng lớp, lỗ, tiếp xúc, nhiều phần, rỗng, đảo lớp, chặn xuất, hủy và mất phiên bản. Kiểm tra trên Chromium với hơn 50.000 đối tượng, ghi riêng bộ nhớ tuyến tính WASM và thời gian.
