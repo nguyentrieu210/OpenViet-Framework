@@ -1,0 +1,39 @@
+.erp-company-message,.erp-company-tabs,.erp-grants footer {display:flex;gap:8px;align-items:center}
+.erp-company-message {margin:auto}
+.erp-company-tabs {padding:12px 18px;border-bottom:1px solid var(--border-subtle)}
+.erp-scope-link{border:0;font:inherit;font-size:12px;background:none;color:var(--wb-active);padding:4px 0;cursor:pointer;justify-self:start}
+.erp-unit-grant{display:grid;gap:6px}
+.erp-unit-grid,.erp-policy-source{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.erp-unit-grid section{display:grid;align-content:start;gap:5px;max-height:180px;overflow:auto;padding:10px;background:var(--surface-selected);border-radius:8px}
+.erp-unit-grid section label{display:flex;font-weight:400;gap:6px;align-items:center;overflow-wrap:anywhere}
+.erp-policy-step{display:grid;grid-template-columns:24px minmax(0,1fr) minmax(0,1.4fr) auto;gap:10px;align-items:end}
+.erp-policy-step>span{border-radius:50%;background:var(--surface-selected);color:var(--wb-active);text-align:center;line-height:24px;margin-bottom:6px}
+.erp-grants [role=alert]{color:var(--danger)}
+.erp-grants {max-height:65vh;overflow:auto;display:grid;padding:18px 22px;gap:12px}
+.erp-grants label {display:grid;gap:6px;font-weight:600}
+.erp-grants .control {width:100%;font-weight:400}
+.erp-grants .erp-grant {grid-template-columns:1fr 210px;align-items:center;border-top:1px solid var(--border-subtle);padding-top:10px}
+.erp-grant span {overflow-wrap:anywhere}
+.erp-grants small {color:var(--text-muted)}
+.erp-grants footer {justify-content:flex-end}
+.erp-company.control {width:auto;min-width:125px;max-width:245px}
+.erp-companies {display:grid;grid-template-columns:minmax(175px,2fr) 3fr;min-height:290px}
+.erp-tree {display:flex;flex-direction:column;gap:4px;border-right:1px solid var(--border-subtle);padding:14px;max-height:50vh;overflow:auto}
+.erp-tree button[aria-current]{background:transparent;color:inherit;border:none;text-align:left;padding:9px;border-radius:7px;cursor:pointer;font:inherit;overflow-wrap:anywhere}
+.erp-tree button[aria-current=true],.erp-tree button[aria-current]:hover {background:var(--surface-selected);color:var(--wb-active)}
+.erp-companies form,.erp-consolidation {display:grid;gap:14px;padding:18px 22px}
+.erp-companies label {display:grid;gap:5px;font-weight:600}
+.erp-companies .control {width:100%;font-weight:400}
+.erp-companies small,.erp-consolidation small {font-size:12px;color:var(--text-muted)}
+.erp-companies [role=alert],.erp-consolidation [role=alert]{color:var(--danger)}
+.erp-companies form button {justify-self:end}
+.erp-adjustment {display:grid;grid-template-columns:1fr 1fr 1.5fr 2fr auto;gap:6px;align-items:end}
+.erp-adjustment .control,.erp-adjustment label {width:100%;min-width:0}
+.erp-consolidation footer {display:flex;gap:8px;align-items:center;justify-content:space-between}
+.erp-group-info {padding:10px 12px;background:var(--surface-selected);border-radius:8px;margin-top:8px;line-height:1.55;overflow-wrap:anywhere}
+.erp-group-info button {margin-left:10px}
+
+.erp-review-modes {display:flex;flex-wrap:wrap;gap:12px 20px;border:1px solid var(--border-subtle);border-radius:8px;padding:12px 16px;margin:0}
+.erp-review-modes legend {padding:0 5px;font-weight:600}
+.erp-review-modes label {display:flex;gap:6px;align-items:center;font-weight:400;cursor:pointer}
+.erp-review-modes input {margin:0;accent-color:var(--wb-active)}

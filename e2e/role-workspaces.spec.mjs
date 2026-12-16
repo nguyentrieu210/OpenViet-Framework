@@ -34,15 +34,19 @@ test('a published role workspace opens ordered shortcuts without replacing an un
   await expect(workspace.getByRole('link')).toHaveText(['Ghi chú QA', 'Hồ sơ QA']);
   await workspace.getByRole('link', { name: 'Ghi chú QA', exact: true }).click();
   await expect(page).toHaveURL('/app?app=custom&doctype=' + notes);
-  await expect(page.locator('.dv-tab').filter({ hasText: 'Ghi chú QA' })).toBeVisible();
+  await expect(page.locator('.wb-data-grid:visible')).toHaveCount(1);
   await page.getByRole('button', { name: '+ Tạo mới', exact: true }).first().click();
   await page.locator('input[name=title]:visible').fill('Unsaved shared workspace fixture');
 
+  await page.keyboard.press('Escape');
   const launcher = page.getByRole('button', { name: 'Ứng dụng của tôi', exact: true });
   await launcher.click();
   await workspace.getByRole('link', { name: 'Hồ sơ QA', exact: true }).click();
-  await expect(page.locator('.dv-tab').filter({ hasText: 'Hồ sơ QA' })).toBeVisible();
+  await expect(page).toHaveURL('/app?app=custom&doctype=' + cases);
+  await expect(page.locator('.wb-data-grid:visible')).toHaveCount(1);
   await launcher.click();
   await workspace.getByRole('link', { name: 'Ghi chú QA', exact: true }).click();
+  await expect(page).toHaveURL('/app?app=custom&doctype=' + notes);
+  await page.getByRole('button', { name: '+ Tạo mới', exact: true }).first().click();
   await expect(page.locator('input[name=title]:visible')).toHaveValue('Unsaved shared workspace fixture');
 });

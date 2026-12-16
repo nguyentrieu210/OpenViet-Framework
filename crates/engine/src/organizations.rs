@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 pub const SESSION_PREFIX: &str = "ovf_session_";
 pub const MAX_ORGANIZATIONS_PER_IDENTITY: usize = 20;
+pub const DISPLAY_NAME_LIMIT: usize = 200;
 pub const SESSION_TTL_SECONDS: i64 = 3600;
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -29,6 +30,8 @@ pub struct OrganizationSummary {
     pub tenant_id: Uuid,
     pub name: String,
     pub user_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub status: String,
     pub roles: Vec<String>,
     pub user_type: String,
@@ -135,8 +138,76 @@ pub struct OrganizationCreation {
     pub tenant_id: Uuid,
 }
 
+#[derive(Clone, Default, sqlx::FromRow)]
+pub struct IdentityAvatar {
+    pub revision: i64,
+    pub jpeg: Option<Vec<u8>>,
+}
+
+impl IdentityAvatar {
+    pub(crate) fn changed(self, revision: i64, jpeg: Option<Vec<u8>>) -> Result<Self> {
+        if self.jpeg == jpeg {
+            return Ok(self);
+        }
+        if self.revision != revision {
+            return Err(crate::EngineError::Conflict("avatar changed".into()));
+        }
+        Ok(Self { revision: revision + 1, jpeg })
+    }
+}
+
+#[derive(Clone, Serialize, sqlx::FromRow)]
+pub struct AccountAppearance {
+    pub revision: i64,
+    pub theme: String,
+    pub palette: String,
+}
+
+impl AccountAppearance {
+    pub(crate) fn change(mut self, previous: Option<Self>) -> Result<Self> {
+        if let Some(current) = previous {
+            if current.theme == self.theme && current.palette == self.palette {
+                return Ok(current);
+            }
+            if current.revision != self.revision {
+                return Err(crate::EngineError::Conflict("account appearance changed".into()));
+            }
+        } else if self.revision != 0 {
+            return Err(crate::EngineError::Conflict("account appearance changed".into()));
+        }
+        self.revision += 1;
+        Ok(self)
+    }
+}
+
+#[derive(Clone, Serialize, sqlx::FromRow)]
+pub struct AccountName {
+    pub revision: i64,
+    pub display_name: String,
+}
+
+impl AccountName {
+    pub(crate) fn change(previous: Option<Self>, revision: i64, display_name: String) -> Result<Self> {
+        if let Some(name) = previous.as_ref().filter(|v| v.display_name == display_name) {
+            return Ok(name.clone());
+        }
+        if previous.map_or(0, |n| n.revision) != revision {
+            return Err(crate::EngineError::Conflict("account name changed".into()));
+        }
+        Ok(Self { revision: revision + 1, display_name })
+    }
+}
+
 #[async_trait]
 pub trait OrganizationStore: Send + Sync {
+    async fn account_appearance(&self, key: &str) -> Result<Option<AccountAppearance>>;
+    async fn set_account_appearance(&self, key: &str, value: AccountAppearance) -> Result<AccountAppearance>;
+    async fn account_name(&self, key: &str) -> Result<Option<AccountName>>;
+    async fn set_account_name(&self, key: &str, revision: i64, name: String) -> Result<AccountName>;
+    async fn identity_avatar(&self, key: &str) -> Result<IdentityAvatar>;
+    async fn update_identity_avatar(
+        &self, key: &str, revision: i64, jpeg: Option<Vec<u8>>,
+    ) -> Result<IdentityAvatar>;
     /// Inserts only a previously unmanaged authenticated bootstrap creator; never overwrites a directory record.
     async fn ensure_background_directory(&self, actor: &Principal) -> Result<()>;
     async fn organization_memberships(

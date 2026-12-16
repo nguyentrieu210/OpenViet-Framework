@@ -1,4 +1,5 @@
-import { openDataOperations } from "../dataOperations";
+import {useDocumentFetch} from '../WorkbenchContext';
+import { openDataOperations, operationOwner } from "../dataOperations";
 import { WorkbookUtcOffset } from "./WorkbookUtcOffset";
 import { useState } from "react";
 import { Alert, Button, Tag } from "@arco-design/web-react";
@@ -51,7 +52,8 @@ export function DataImportPanel({
   listQuery: ListQuery;
   onApplied: () => void;
 }) {
-  const { authToken, principal } = useWorkbench();
+  const documentFetch = useDocumentFetch();
+  const { authToken, principal, documentScope } = useWorkbench();
   const [file, setFile] = useState<File | null>(null);
   const [updateExisting, setUpdateExisting] = useState(false);
   const [utcOffset, setUtcOffset] = useState("");
@@ -88,7 +90,7 @@ export function DataImportPanel({
     try {
       if (next.size > 5 * 1024 * 1024) {
         if (updateExisting) throw new Error("Tệp cập nhật tối đa 5 MiB. Chia tệp và giữ nguyên cột id, version.");
-        openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, file: next, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
+        openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, file: next, ownerKey: operationOwner(principal, documentScope) });
         return;
       }
       const format = next.name.toLowerCase().endsWith(".xlsx")
@@ -101,7 +103,7 @@ export function DataImportPanel({
       if (sheet) qs.set("sheet", sheet);
       if (updateExisting) qs.set("update", "true");
       const data = await responseJson<ParsedFile>(
-        await fetch(base + "parse?" + qs, {
+        await documentFetch(base + "parse?" + qs, {
           method: "POST",
           headers: {
             Authorization: "Bearer " + authToken,
@@ -131,7 +133,7 @@ export function DataImportPanel({
     } catch (e) {
       const message = String(e);
       if (!updateExisting && /vượt.*5[.,]?000|tối đa 5[.,]?000|5 MiB|5000 (?:rows|entries)|Mỗi lần nhập/i.test(message)) {
-        openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, file: next, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
+        openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, file: next, ownerKey: operationOwner(principal, documentScope) });
       } else setError(message);
     } finally {
       setBusy(false);
@@ -150,7 +152,7 @@ export function DataImportPanel({
       if (new Set(Object.values(chosen)).size !== Object.values(chosen).length)
         throw new Error("Mỗi trường đích chỉ được nhận một cột nguồn.");
       const data = await responseJson<ImportResult>(
-        await fetch(base + (updateExisting ? `update?apply=${apply}` : apply ? "apply" : "preview"), {
+        await documentFetch(base + (updateExisting ? `update?apply=${apply}` : apply ? "apply" : "preview"), {
           method: "POST",
           headers: {
             Authorization: "Bearer " + authToken,
@@ -177,7 +179,7 @@ export function DataImportPanel({
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/reports/export.csv", {
+      const response = await documentFetch("/api/reports/export.csv", {
         method: "POST",
         headers: { Authorization: "Bearer " + authToken, "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -236,7 +238,7 @@ export function DataImportPanel({
         <Button disabled={busy} onClick={() => void exportDraftIdentifiers()}>Xuất mã và phiên bản bản nháp</Button>
         <p>Thêm các cột cần đổi vào CSV. Ô bảng con có dữ liệu chứa mảng JSON thay toàn bộ bảng con.</p>
       </>}
-      {!updateExisting && <Button onClick={() => openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, ownerKey: principal?.tenant_id + ":" + principal?.user_id })}>Nhập chạy nền / tệp lớn</Button>}
+      {!updateExisting && <Button onClick={() => openDataOperations({ kind: "import", app: doc.app, doctype: doc.name, ownerKey: operationOwner(principal, documentScope) })}>Nhập chạy nền / tệp lớn</Button>}
       <label className="wb-file-button">
         {busy ? "Đang xử lý..." : "Chọn tệp CSV / XLSX"}
         <input

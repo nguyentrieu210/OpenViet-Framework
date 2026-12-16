@@ -54,7 +54,10 @@ test("install ERP, GIS, CAD, 3D and GIS Server, isolate another organization and
       await state(entry,true);
       await page.getByRole("button",{name:"Kiểm tra dịch vụ"}).click();
     }
-    await expect(card(entry).getByRole("link")).toHaveAttribute("href",entry===server?"https://maps.example.test":"https://"+entry.id.slice(9)+".example.test");
+    const origin=entry===server?"https://maps.example.test":"https://"+entry.id.slice(9)+".example.test";
+    expect((await items(admin)).find(x=>x.app_id===entry.id)).toMatchObject({status:"ready",origin});
+    const href=[erp,gis,cad].includes(entry) ? "/app?app="+entry.id : origin;
+    await expect(card(entry).getByRole("link")).toHaveAttribute("href",href);
     await state(entry,true);
     expect(actions.filter(([id,action])=>id===entry.id && action==="up")).toHaveLength(1);
   }

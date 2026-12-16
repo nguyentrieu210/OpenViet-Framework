@@ -64,6 +64,7 @@ export async function prepare(site, root) {
       await write(join(root,"private",key+".json"),secrets);
       bindings.push({tenant:tenant.id,app:id,digest:signed.digest,origin:tenant[id].origin});
       if(id==="openviet_gis"||id===gisServer)setup.push({app:id,frameworkOrigin:site.frameworkOrigin,storageOrigin:tenant[id].multipart?.endpoint,tenant:tenant.id,name:tenant.name,port:tenant[id].port,setupPort:tenant[id].setupPort,
+        ownerIdentityKey:tenant[id].ownerIdentityKey,issuer:site.oidc.issuer,
         origin:tenant[id].origin,digest:signed.digest,bootstrap:secrets.bootstrap});
     }
   }
@@ -74,6 +75,18 @@ export async function prepare(site, root) {
   const ingress = site.tenants.flatMap(t=>productsFor(site).filter(id=>t[id]).map(id=>{
     const target=t[id];
     const routes=[];
+    if (site.frameworkOrigin && (id === "openviet_erp" || id === "openviet_gis" || id === "openviet_cad")) {
+      routes.push("    handle /__ovf/parent {",
+        "        header Content-Type text/plain",
+        '        respond "' + site.frameworkOrigin + '" 200', "    }",
+        "    handle /__ovf/workspace {",
+        "        rewrite * /",
+        "        reverse_proxy 127.0.0.1:" + target.port + " {",
+        "            header_down -X-Frame-Options",
+        '            header_down Content-Security-Policy "frame-ancestors ' + site.frameworkOrigin + '"',
+        "            header_down Cache-Control no-store",
+        "        }", "    }");
+    }
     if(id==="openviet_gis"||id===gisServer){
       const paths=id===gisServer?"/__ovf/setup /__ovf/publish /__ovf/multipart.mjs /":"/__ovf/setup";
       routes.push("    @console path "+paths,"    handle @console {",

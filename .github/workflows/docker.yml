@@ -92,6 +92,22 @@ jobs:
             grep -q 'id="root"' "$RUNNER_TEMP/ovf-web-page.html"
           done
 
+      - name: Export smoke-tested API image on manual builds
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          docker tag ovf-api:ci "ovf-api:sha-$GITHUB_SHA"
+          docker save "ovf-api:sha-$GITHUB_SHA" | gzip -1 > "$RUNNER_TEMP/ovf-api.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: ovf-api-${{ github.sha }}
+          path: ${{ runner.temp }}/ovf-api.tar.gz
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
       - name: Bundle isolated suite preview for staging
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'feature/openviet-suite-')
         env:

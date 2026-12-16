@@ -27,9 +27,15 @@ function useSelection() {
 }
 const Selection = createContext<ReturnType<typeof useSelection> | null>(null);
 
-// One destination per Dockview. Keep the draft and all editor callbacks in the source form.
+// The visible table owns its draft and callbacks. Only its tools render in the shared assistant.
 export function SelectionProvider({ children }: React.PropsWithChildren) {
   return <Selection.Provider value={useSelection()}>{children}</Selection.Provider>;
+}
+
+// Keep the active table tools inside the native dialog, outside its data form.
+export function DialogTableSlot(){
+  const context=useContext(Selection);
+  return context?.source?<div className="ovf-ai ovf-ai-table doc-table-tools" ref={context.mount}/>:null;
 }
 
 export function useTableSlot() {
@@ -65,13 +71,14 @@ export function TableAssistant(props: Props) {
   const context = useContext(Selection);
   const { commands, activePanelId, workspaceActive } = useWorkbench();
   const { id, panel } = props;
+  const creating=panel.startsWith('create:');
   const selected = context?.source === id;
   const select = context?.select;
   useLayoutEffect(() => () => select?.(old => old === id ? '' : old), [id, select]);
   useLayoutEffect(() => {
-    if (selected && (!workspaceActive || (activePanelId && ![panel, 'assistant'].includes(activePanelId))))
+    if (!creating && selected && (!workspaceActive || (activePanelId && ![panel, 'assistant'].includes(activePanelId))))
       select?.('');
-  }, [selected, workspaceActive, activePanelId, panel, select]);
+  }, [creating, selected, workspaceActive, activePanelId, panel, select]);
   const available = workspaceActive && commands.list().some(c => c.id === 'nav:assistant');
   // Never include hidden, conditionally visible, locked, identity or structured fields in this tool.
   const columns = props.columns.filter(c => !c.visible_when?.length && !c.read_only_when?.length &&
@@ -79,13 +86,14 @@ export function TableAssistant(props: Props) {
   const register = context?.setTargets;
   const { label, rows: { length: count } } = props;
   useLayoutEffect(() => {
-    if (!available || !columns.length || !register) return;
+    if (creating || !available || !columns.length || !register) return;
     register(prev => [...prev, { id, panel, label, count }]);
     return () => register(prev => prev.filter(t => t.id !== id));
-  }, [available, register, id, panel, label, count, columns.length]);
+  }, [creating, available, register, id, panel, label, count, columns.length]);
   if (!context || !available || !columns.length) return null;
   return <>
     <Button className="ovf-ai-launch" aria-pressed={selected} size="small" icon={<IconRobot />} onClick={() => {
+      if(creating){context.select(selected?'':id);return;}
       if (commands.execute('nav:assistant')) context.select(id);
     }}>Trợ lý bảng</Button>
     {selected && context.slot && createPortal(
@@ -178,7 +186,7 @@ function TableTools({ document, table, highlight, columns, rows, label, change, 
   const prompt = React.useRef<HTMLInputElement>(null);
   return <section aria-label="Trợ lý bảng" {...(local && images.handlers)}>
     <header className="ovf-ai-head">
-      <Button size="small" type="text" icon={<IconArrowLeft />} onClick={close}>Điều hướng ứng dụng</Button>
+      <Button size="small" type="text" icon={<IconArrowLeft />} onClick={close}>{document?.documentId?'Điều hướng ứng dụng':'Về bảng'}</Button>
       <small>Trợ lý bảng</small>
     </header>
     <ConnectionBar table />

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -88,10 +89,14 @@ test("stop even when activation is withdrawn during the image pull", async t=>{
 test("initialization requires the GIS session, current tenant activation, owner confirmation and single-use grant",async t=>{
   const root=await temp(t),prefix=join(root,"lease");
   const origin="https://gis.example.test", user="owner-1";
+  const issuer='https://id.example.test/auth/v1/';
+  const ownerIdentityKey=createHash('sha256').update(JSON.stringify([issuer,'owner'])).digest('hex');
+  let links=[{issuer,subject:'owner',email_verified:true}];
   let initialized=0;
   const gis=createServer((req,res)=>{
     if (req.headers.cookie!=="ovg_session=qa")return res.writeHead(401).end();
-    if(req.url==="/api/v1/me")return res.end(JSON.stringify({id:user,identity_provider:"rauthy"}));
+    if(req.url==="/api/v1/me")return res.end(JSON.stringify({id:user,status:"active",identity_provider:"rauthy"}));
+    if(req.url==="/api/v1/me/identity-links")return res.end(JSON.stringify(links));
     if(req.url==="/api/v1/auth/csrf")return res.end(JSON.stringify({token:"csrf"}));
     if(req.url==="/api/v1/bootstrap/initialize" && req.headers["x-openvietgis-csrf"]==="csrf" &&
       req.headers.authorization==="Bearer qa-setup" && req.method==="POST"){
@@ -100,7 +105,7 @@ test("initialization requires the GIS session, current tenant activation, owner 
     res.writeHead(403).end();
   }).listen(0,"127.0.0.1");
   await once(gis,"listening");
-  const app=server({port:gis.address().port,origin,prefix,digest,tenant:"org",name:"QA",bootstrap:"qa-setup"}).listen(0,"127.0.0.1");
+  const app=server({port:gis.address().port,origin,prefix,digest,issuer,ownerIdentityKey,tenant:"org",name:"QA",bootstrap:"qa-setup"}).listen(0,"127.0.0.1");
   await once(app,"listening");t.after(()=>{gis.close();app.close();});
   const url="http://127.0.0.1:"+app.address().port+"/__ovf/setup";
   const confirm=async (opts={})=> (await fetch(url,{method:"POST",headers:{
@@ -116,6 +121,13 @@ test("initialization requires the GIS session, current tenant activation, owner 
   assert.equal(await confirm({user:"wrong"}),403);
   assert.equal(await confirm({cookie:"x=z"}),401);
   assert.equal(await confirm({ticket:"wrong"}),403);
+  const valid=links;
+  for(links of [[],[{...valid[0],subject:'other'}],[{...valid[0],issuer:issuer.slice(0,-1)}],
+    [{...valid[0],email_verified:false}],[valid[0],valid[0]]]){
+    assert.equal(await confirm(),403);
+    assert.equal(initialized,0);
+  }
+  links=valid;
   assert.equal(await confirm(),201);
   assert.equal(await confirm(),403);
   assert.equal(initialized,1);

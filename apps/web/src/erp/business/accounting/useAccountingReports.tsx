@@ -1,13 +1,15 @@
+import {erpFetch} from '@openviet-framework/workbench';
 import { useEffect, useState } from 'react';
 import { Alert, Button, Spin, Tag } from '@arco-design/web-react';
 import type { AccountLedgerReport, AccountRecord, TrialBalanceReport } from './types';
+import { formatMoney } from '@openviet-framework/workbench';
 import { reportUrls } from './reportUrls';
 
 type ReportResult<T> =
   | { url: string; token: string; revision: number; data: T; error?: never }
   | { url: string; token: string; revision: number; data?: never; error: string };
 
-function useAccountingReport<T>(url: string | null, token: string, revision: number) {
+export function useAccountingReport<T>(url: string | null, token: string, revision: number) {
   const [result, setResult] = useState<ReportResult<T> | null>(null);
 
   useEffect(() => {
@@ -16,11 +18,17 @@ function useAccountingReport<T>(url: string | null, token: string, revision: num
 
     async function loadReport(url: string) {
       try {
-        const response = await fetch(url, {
+        const response = await erpFetch(url, {
           headers: { Authorization: `Bearer ${token}` },
           signal: controller.signal,
         });
-        if (!response.ok) throw new Error(`Không tải được báo cáo (HTTP ${response.status}).`);
+        if (!response.ok) {
+          if (url.startsWith('/api/accounting/reports/group?') && [409,422].includes(response.status)){
+            const problem=await response.json().catch(()=>null);
+            if(typeof problem?.message==='string')throw new Error(problem.message);
+          }
+          throw new Error(`Không tải được báo cáo (HTTP ${response.status}).`);
+        }
         const data = (await response.json()) as T;
         if (!controller.signal.aborted) setResult({ url, token, revision, data });
       } catch (error) {
@@ -74,7 +82,7 @@ export function useAccountingReports({ baseId, company, accounts, token, onError
   async function handleExportCsv(reportUrl: string, filename: string) {
     if (!token) return;
     try {
-      const res = await fetch(`${reportUrl}&format=csv`, {
+      const res = await erpFetch(`${reportUrl}&format=csv`, {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error(`Xuất CSV thất bại (HTTP ${res.status}).`);
@@ -166,9 +174,9 @@ export function useAccountingReports({ baseId, company, accounts, token, onError
                     <td>{r.account_name}</td>
                     <td>{r.account_type}</td>
                     <td>{r.currency}</td>
-                    <td className="control-mono">{r.total_debit}</td>
-                    <td className="control-mono">{r.total_credit}</td>
-                    <td className="control-mono">{r.net_balance}</td>
+                    <td className="control-mono">{formatMoney(r.total_debit,r.currency)}</td>
+                    <td className="control-mono">{formatMoney(r.total_credit,r.currency)}</td>
+                    <td className="control-mono">{formatMoney(r.net_balance,r.currency)}</td>
                   </tr>
                 ))
               )}
@@ -180,9 +188,9 @@ export function useAccountingReports({ baseId, company, accounts, token, onError
                     Tổng {total.currency}
                     {!total.balanced && <Tag color="red" size="small">Lệch sổ</Tag>}
                   </th>
-                  <td className="control-mono"><strong>{total.total_debit}</strong></td>
-                  <td className="control-mono"><strong>{total.total_credit}</strong></td>
-                  <td className="control-mono"><strong>{total.net_balance}</strong></td>
+                  <td className="control-mono"><strong>{formatMoney(total.total_debit,total.currency)}</strong></td>
+                  <td className="control-mono"><strong>{formatMoney(total.total_credit,total.currency)}</strong></td>
+                  <td className="control-mono"><strong>{formatMoney(total.net_balance,total.currency)}</strong></td>
                 </tr>
               ))}
             </tfoot>
@@ -279,7 +287,7 @@ export function useAccountingReports({ baseId, company, accounts, token, onError
             <tbody>
               <tr>
                 <th scope="row" colSpan={5}>Số dư đầu kỳ</th>
-                <td className="control-mono">{ledger.opening_balance}</td>
+                <td className="control-mono">{formatMoney(ledger.opening_balance,ledger.currency)}</td>
               </tr>
               {ledger.rows.length === 0 ? (
                 <tr>
@@ -290,22 +298,22 @@ export function useAccountingReports({ baseId, company, accounts, token, onError
                   <td>{row.posting_date}</td>
                   <td><code>{row.entry_no}</code></td>
                   <td>{row.description}</td>
-                  <td className="control-mono">{row.debit}</td>
-                  <td className="control-mono">{row.credit}</td>
-                  <td className="control-mono">{row.running_balance}</td>
+                  <td className="control-mono">{formatMoney(row.debit,ledger.currency)}</td>
+                  <td className="control-mono">{formatMoney(row.credit,ledger.currency)}</td>
+                  <td className="control-mono">{formatMoney(row.running_balance,ledger.currency)}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr>
                 <th scope="row" colSpan={3}>Tổng phát sinh</th>
-                <td className="control-mono">{ledger.total_debit}</td>
-                <td className="control-mono">{ledger.total_credit}</td>
+                <td className="control-mono">{formatMoney(ledger.total_debit,ledger.currency)}</td>
+                <td className="control-mono">{formatMoney(ledger.total_credit,ledger.currency)}</td>
                 <td />
               </tr>
               <tr>
                 <th scope="row" colSpan={5}>Số dư cuối kỳ</th>
-                <td className="control-mono">{ledger.closing_balance}</td>
+                <td className="control-mono">{formatMoney(ledger.closing_balance,ledger.currency)}</td>
               </tr>
             </tfoot>
           </table>

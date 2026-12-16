@@ -1,0 +1,35 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenViệt · Bản đồ ảnh</title>
+<style>
+body{margin:0;background:#14252e;color:#fff;font:14px system-ui}
+main{position:absolute;inset:0;overflow:hidden;touch-action:none;cursor:grab}
+img{position:absolute;pointer-events:none}
+nav,footer{position:absolute;left:16px;display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px;background:#0e1f2ced}
+nav{top:16px}footer{bottom:16px}button{background:#fff;color:#143345;border:0;padding:8px 12px;font-size:18px;border-radius:6px;cursor:pointer}
+</style>
+<main aria-label="Bản đồ ảnh"></main><nav><button aria-label="Phóng to">+</button><button aria-label="Thu nhỏ">−</button><button>Về vùng ảnh</button></nav>
+<footer>OpenViệt Flycam · <span></span></footer>
+<script>
+const data=/*CONFIG*/,map=document.querySelector('main'),buttons=document.querySelectorAll('button');
+let [cx,cy]=data.center,z=data.maxzoom,drag;
+function draw(){
+ const size=256*2**z,left=cx*size-innerWidth/2,top=cy*size-innerHeight/2;
+ const tiles=[],[west,north,east,south]=data.ranges[z];
+ for(let x=Math.max(west,Math.floor(left/256));x<Math.min(east,(left+innerWidth)/256);x++)
+ for(let y=Math.max(north,Math.floor(top/256));y<Math.min(south,(top+innerHeight)/256);y++){
+  const path=data.tiles[0].replace('{z}',z).replace('{x}',x).replace('{y}',y);
+  const im=map.querySelector('[src="'+path+'"]')||new Image();
+  im.alt=''; if(!im.src)im.src=path;
+  im.style.left=Math.round(256*x-left)+'px';im.style.top=Math.round(256*y-top)+'px';tiles.push(im);
+ }
+ map.replaceChildren(...tiles); document.querySelector('span').textContent='Zoom '+z;
+ buttons[0].disabled=z>=data.maxzoom; buttons[1].disabled=z<=data.minzoom;
+}
+function zoom(inc){z=Math.max(data.minzoom,Math.min(data.maxzoom,z+inc));draw()}
+buttons[0].onclick=()=>zoom(1);buttons[1].onclick=()=>zoom(-1);
+buttons[2].onclick=()=>{[cx,cy]=data.center;z=data.maxzoom;draw()};
+map.onwheel=e=>{e.preventDefault();zoom(-Math.sign(e.deltaY))};
+map.onpointerdown=e=>{map.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,cx,cy]};
+map.onpointermove=e=>{if(drag){cx=drag[2]+(drag[0]-e.clientX)/(256*2**z);cy=drag[3]+(drag[1]-e.clientY)/(256*2**z);draw()}};
+map.onlostpointercapture=()=>drag=null;onresize=draw;draw()
+</script></html>

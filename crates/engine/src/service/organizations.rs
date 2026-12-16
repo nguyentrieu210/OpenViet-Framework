@@ -28,6 +28,54 @@ fn valid_secret(token: &str, prefix: &str) -> bool {
         .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 impl DocumentService {
+    pub async fn account_appearance(&self, identity: &VerifiedIdentity) -> Result<Option<AccountAppearance>> {
+        identity.require_live()?;
+        self.store.account_appearance(identity.identity_key()).await
+    }
+
+    pub async fn set_account_appearance(
+        &self, identity: &VerifiedIdentity, value: AccountAppearance,
+    ) -> Result<AccountAppearance> {
+        identity.require_live()?;
+        if !matches!(value.theme.as_str(), "light" | "dark" | "enterprise")
+            || !matches!(value.palette.as_str(), "classic" | "rose" | "iris" | "sky" | "mint" | "amber" | "dusk")
+            || !(0..i64::MAX).contains(&value.revision)
+        {
+            return Err(EngineError::BadRequest("Giao diện không hợp lệ.".into()));
+        }
+        self.store.set_account_appearance(identity.identity_key(), value).await
+    }
+
+    pub async fn account_name(&self, identity: &VerifiedIdentity) -> Result<Option<AccountName>> {
+        identity.require_live()?;
+        self.store.account_name(identity.identity_key()).await
+    }
+
+    pub async fn set_account_name(
+        &self, identity: &VerifiedIdentity, revision: i64, name: &str,
+    ) -> Result<AccountName> {
+        identity.require_live()?;
+        let clean = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if clean.is_empty() || clean.chars().count() > DISPLAY_NAME_LIMIT || clean.starts_with("identity:")
+            || name.chars().any(|c| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')) {
+            return Err(EngineError::BadRequest("Tên hiển thị cần từ 1 đến 200 ký tự hợp lệ.".into()));
+        }
+        self.store.set_account_name(identity.identity_key(), revision, clean).await
+    }
+
+    pub async fn identity_avatar(&self, identity: &VerifiedIdentity) -> Result<IdentityAvatar> {
+        identity.require_live()?;
+        self.store.identity_avatar(identity.identity_key()).await
+    }
+    pub async fn update_identity_avatar(
+        &self, identity: &VerifiedIdentity, revision: i64, jpeg: Option<Vec<u8>>,
+    ) -> Result<IdentityAvatar> {
+        identity.require_live()?;
+        if jpeg.as_ref().is_some_and(|data| data.is_empty() || data.len() > 131_072) {
+            return Err(EngineError::BadRequest("invalid avatar size".into()));
+        }
+        self.store.update_identity_avatar(identity.identity_key(), revision, jpeg).await
+    }
     /// A legacy tenant claim can select only its own verified tenant. Once a
     /// membership exists, its immutable issuer/subject binding wins over claims.
     pub async fn resolve_identity_tenant(&self, identity: &VerifiedIdentity) -> Result<Principal> {
@@ -44,27 +92,48 @@ impl DocumentService {
         {
             return self.resolve_organization_member(&member).await;
         }
-        self.resolve_bound_principal(legacy.clone(), Some(identity.identity_key())).await
+        self.resolve_bound_principal(legacy.clone(), Some(identity.identity_key()))
+            .await
     }
+    /// Validate only the immutable account binding. No session or general API token is returned.
+    pub async fn check_gateway_member(
+        &self, tenant: uuid::Uuid, member: &str, account: &str, issuer: Option<&str>,
+    ) -> Result<()> {
+        let row = self.store.organization_membership_for_user(tenant, member).await?
+            .ok_or(EngineError::Denied)?;
+        if row.identity_key != account || issuer.is_some_and(|id| id != row.issuer)
+            || !self.resolve_organization_member(&row).await?.can_access_workbench() {
+            return Err(EngineError::Denied);
+        }
+        Ok(())
+    }
+
     async fn resolve_organization_member(
         &self,
         member: &OrganizationMembership,
     ) -> Result<Principal> {
-        if member.status != "active"
-            || self
-                .store
-                .read_tenant_user(member.tenant_id, &member.user_id)
-                .await?
-                .is_none()
-        {
+        Ok(self.resolve_member_profile(member).await?.0)
+    }
+    async fn resolve_member_profile(
+        &self,
+        member: &OrganizationMembership,
+    ) -> Result<(Principal, String)> {
+        if member.status != "active" {
             return Err(EngineError::Denied);
         }
-        self.resolve_principal(Principal::from_verified(
-            member.tenant_id,
-            member.user_id.clone(),
-            [Role::Viewer],
-        )?)
-        .await
+        let user = self
+            .store
+            .read_tenant_user(member.tenant_id, &member.user_id)
+            .await?
+            .ok_or(EngineError::Denied)?;
+        let actor = self
+            .resolve_principal(Principal::from_verified(
+                member.tenant_id,
+                member.user_id.clone(),
+                [Role::Viewer],
+            )?)
+            .await?;
+        Ok((actor, user.display_name))
     }
     pub async fn enroll_legacy_identity(&self, identity: &VerifiedIdentity) -> Result<()> {
         if identity.legacy_principal().is_some() {
@@ -90,15 +159,16 @@ impl DocumentService {
                     .map(str::to_string)
             })
             .unwrap_or_else(|| format!("Tổ chức {}", &member.tenant_id.to_string()[..8]));
-        let actor = match self.resolve_organization_member(member).await {
-            Ok(actor) => Some(actor),
-            Err(EngineError::Denied | EngineError::IdentityAccessPending) => None,
+        let (actor, display_name) = match self.resolve_member_profile(member).await {
+            Ok((actor, name)) => (Some(actor), Some(name)),
+            Err(EngineError::Denied | EngineError::IdentityAccessPending) => (None, None),
             Err(error) => return Err(error),
         };
         Ok(OrganizationSummary {
             tenant_id: member.tenant_id,
             name,
             user_id: member.user_id.clone(),
+            display_name,
             status: if actor.is_some() {
                 "active".into()
             } else {
@@ -124,21 +194,33 @@ impl DocumentService {
         &self,
         identity: &VerifiedIdentity,
     ) -> Result<Vec<OrganizationSummary>> {
+        Ok(self.identity_overview(identity).await?.0)
+    }
+
+    /// Before the first profile edit, use the oldest active owner name in the
+    /// private shell. Never take a name assigned by an inviting organization.
+    pub async fn identity_overview(
+        &self,
+        identity: &VerifiedIdentity,
+    ) -> Result<(Vec<OrganizationSummary>, Option<String>)> {
         identity.require_live()?;
         // A suspended legacy tenant does not conceal the identity's other memberships.
         match self.enroll_legacy_identity(identity).await {
             Ok(()) | Err(EngineError::Denied | EngineError::IdentityAccessPending) => {}
             Err(error) => return Err(error),
         }
-        let mut values = Vec::new();
-        for member in self
-            .store
-            .organization_memberships(identity.identity_key())
-            .await?
-        {
-            values.push(self.organization_summary(&member).await?);
+        let mut memberships = self.store.organization_memberships(identity.identity_key()).await?;
+        memberships.sort_by_key(|item| (item.created_at, item.tenant_id));
+        let mut fallback = None;
+        let mut values = Vec::with_capacity(memberships.len());
+        for member in memberships {
+            let summary = self.organization_summary(&member).await?;
+            if fallback.is_none() && member.origin == "owner" && summary.status == "active" {
+                fallback = summary.display_name.clone().filter(|s| !s.trim().is_empty() && !s.starts_with("identity:"));
+            }
+            values.push(summary);
         }
-        Ok(values)
+        Ok((values, fallback.or_else(|| identity.display_name().map(str::to_owned))))
     }
     pub async fn create_organization(
         &self,
@@ -148,16 +230,16 @@ impl DocumentService {
         identity.require_live()?;
         input.name = input.name.trim().into();
         input.display_name = input.display_name.trim().into();
-        for (label, value) in [
-            ("organization name", &input.name),
-            ("display name", &input.display_name),
+        for (label, value, limit) in [
+            ("organization name", &input.name, 200),
+            ("display name", &input.display_name, DISPLAY_NAME_LIMIT),
         ] {
             if value.is_empty()
-                || value.chars().count() > 200
+                || value.chars().count() > limit
                 || value.chars().any(char::is_control)
             {
                 return Err(EngineError::BadRequest(format!(
-                    "{label} must be 1..200 characters without control characters"
+                    "{label} must be 1..{limit} characters without control characters"
                 )));
             }
         }
@@ -414,7 +496,7 @@ impl DocumentService {
         if input
             .display_name
             .as_ref()
-            .is_some_and(|v| v.len() > 200 || v.chars().any(char::is_control))
+            .is_some_and(|v| v.chars().count() > DISPLAY_NAME_LIMIT || v.chars().any(char::is_control))
         {
             return Err(EngineError::BadRequest("invalid display name".into()));
         }

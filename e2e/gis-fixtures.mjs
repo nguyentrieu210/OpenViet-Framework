@@ -20,7 +20,7 @@ function layer(n, name, family, editable, items) {
         schema: { schema_revision: schema, fields, geometry_family: family, dimensions: 'XY', state: 'ready' },
         content_revision: String(n).padStart(64, '0'), schema_revision: schema, feature_count: items.length,
       },
-      capabilities: ['metadata_read', 'feature_read', 'edit'].map(key => {
+      capabilities: ['metadata_read', 'feature_read', 'export', 'edit'].map(key => {
         const enabled = key !== 'edit' || editable;
         return { name: key, available: enabled, actor_authorized: enabled, technical_supported: enabled,
           required_permission: enabled ? key === 'edit' ? 'project.edit' : 'project.read' : null };
@@ -47,6 +47,8 @@ export function gisFixture() {
   const receipts = new Map();
   const projects = [{ organization_id: org, id: project, workspace_id: null, name: 'Địa chính Đà Lạt', slug: 'da-lat', status: 'active' }];
   const state = { signedIn: true, readOnly: false, conflict: false, layers, writes, projects };
+  const maps=new Map(),history=[],intents=new Map();
+  Object.assign(state,{maps,history});
   const manual = new Map();
   const token = 'csrf-local-gis-test';
   function respond(url, method = 'GET', headers = {}, payload) {
@@ -54,7 +56,7 @@ export function gisFixture() {
     const path = pathname.replace(/^\/api\/v1/, '');
     const out = (json, status = 200) => ({ status, json: structuredClone(json) });
     if (!state.signedIn) return out({}, 401);
-    if (method === 'POST' && new Headers(headers).get('x-openvietgis-csrf') !== token) return out({}, 403);
+    if (method !== 'GET' && new Headers(headers).get('x-openvietgis-csrf') !== token) return out({}, 403);
     if (path === '/me') return out({ id: user, display_name: 'An Nguyễn', status: 'active', identity_provider: 'rauthy' });
     if (path === '/auth/csrf') return out({ token });
     if (path === '/auth/logout' && method === 'POST') { state.signedIn = false; return out(null, 204); }
@@ -77,6 +79,50 @@ export function gisFixture() {
       return out({ permissions: state.readOnly ? ['project.read'] : ['project.read', 'project.edit'] });
     }
     const visible = layers.filter(l => l.wire.project_id === current.id);
+    if(path===projectPath+'/spatial/sources'&&method==='GET'){
+      return out({...scope,items:visible.map(l=>l.wire.source),next_after_id:null});
+    }
+    const root = projectPath + '/map';
+    if(path===root || path.startsWith(root+'/')){
+      if(!maps.has(current.id))maps.set(current.id,{
+        map_id:id(8000+maps.size),...scope,configuration_revision:0,
+        configuration:{basemap:'grid',layers:[],default_viewpoint:null},
+      });
+      const map=maps.get(current.id);
+      const entries=history.filter(h=>h.map_id===map.map_id);
+      const confirm=row=>out({map_id:row.map_id,configuration_revision:row.configuration_revision,operation_id:row.operation_id});
+      if(path===root && method==='GET')return out(map);
+      if(path===root+'/history' && method==='GET'){
+        const before=Number(searchParams.get('after_revision')||Infinity);
+        const size=Number(searchParams.get('limit')||20);
+        const rows=entries.filter(r=>r.configuration_revision<before);
+        return out({items:rows.slice(0,size),next_after_revision:rows.length>size?rows[size-1].configuration_revision:null});
+      }
+      if(state.readOnly)return out({},403);
+      if(path.startsWith(root+'/operations/') && method==='GET'){
+        const row=entries.find(r=>r.operation_id===path.split('/').at(-1));
+        return row?confirm(row):out({},404);
+      }
+      if(path===root && method==='PUT'){
+        const {operation_id,expected_revision,layers,default_viewpoint,basemap}=payload;
+        const prior=entries.find(r=>r.operation_id===operation_id);
+        if(prior)return intents.get(operation_id)===JSON.stringify(payload)?confirm(prior):out({},409);
+        if(state.mapConflict || map.configuration_revision!==expected_revision)return out({code:'STALE_MAP_REVISION'},409);
+        if(layers.some(l=>!visible.some(v=>v.wire.id===l.layer_id)))return out({},404);
+        const after={layers,basemap,default_viewpoint:default_viewpoint.mode==='preserve'?map.configuration.default_viewpoint:default_viewpoint.value??null};
+        if(map.configuration_revision && JSON.stringify(after)===JSON.stringify(map.configuration))return out({code:'NO_CHANGES'},409);
+        const row={map_id:map.map_id,operation_id,configuration_revision:expected_revision+1,prior_revision:expected_revision,
+          actor_type:'human',actor_id:user,actor_display_snapshot:'An Nguyễn',created_at:new Date().toISOString(),
+          before_configuration:expected_revision?map.configuration:null,after_configuration:after};
+        map.configuration=after;
+        map.configuration_revision++;
+        intents.set(operation_id,JSON.stringify(payload));
+        history.unshift(row);
+        if(state.loseReceipt){state.loseReceipt=false;return out({},503)}
+        return confirm(row);
+      }
+      return out({},405);
+    }
     if (path === projectPath + '/layers') return out({ ...scope, items: visible.map(l => l.wire), next_after_id: null });
     if (path === projectPath + '/layers/manual' && method === 'POST') {
       if (state.readOnly) return out({}, 403);

@@ -1,3 +1,5 @@
+import {useDocumentFetch} from '../WorkbenchContext';
+import { LookupField, MemberLookup } from './LookupField';
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Alert, Button } from "@arco-design/web-react";
 import { responseJson } from "../dataQuery";
@@ -32,6 +34,7 @@ export function ReadPermissionDiagnosis({
 }: {
   docTypes: RegisteredDocType[];
 }) {
+  const documentFetch = useDocumentFetch();
   const { authToken } = useWorkbench();
   const { users, error: directoryError } = useTenantDirectory(true, true);
   const [docKey, setDocKey] = useState("");
@@ -64,7 +67,7 @@ export function ReadPermissionDiagnosis({
     const controller = new AbortController();
     const search = new URLSearchParams({ q: query, limit: "20" });
     const timer = window.setTimeout(() => {
-      void fetch(
+      void documentFetch(
         `/api/docs/${encodeURIComponent(app)}/${encodeURIComponent(doctype)}/lookup?${search}`,
         {
           headers: { Authorization: `Bearer ${authToken}` },
@@ -95,7 +98,7 @@ export function ReadPermissionDiagnosis({
     setError("");
     setResult(null);
     try {
-      const response = await fetch("/api/admin/permissions/read-diagnosis", {
+      const response = await documentFetch("/api/admin/permissions/read-diagnosis", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${authToken}`,
@@ -127,23 +130,8 @@ export function ReadPermissionDiagnosis({
             <label className="field-label" htmlFor={`${id}-user`}>
               Thành viên
             </label>
-            <select
-              id={`${id}-user`}
-              className="control"
-              required
-              value={userId}
-              onChange={(event) => {
-                setUserId(event.target.value);
-                setResult(null);
-              }}
-            >
-              <option value="">Chọn thành viên</option>
-              {users.map((user) => (
-                <option value={user.user_id} key={user.user_id}>
-                  {user.display_name} ({user.user_id}){user.status === "suspended" ? " · Đình chỉ" : ""}
-                </option>
-              ))}
-            </select>
+            <MemberLookup id={`${id}-user`} label="Thành viên" users={users} value={userId}
+              disabled={busy} onChange={value=>{setUserId(value);setResult(null);}}/>
           </div>
           <div className="field-group">
             <label className="field-label" htmlFor={`${id}-doctype`}>
@@ -170,25 +158,11 @@ export function ReadPermissionDiagnosis({
             <label className="field-label" htmlFor={`${id}-document`}>
               Bản ghi
             </label>
-            <input
-              id={`${id}-document`}
-              className="control"
-              list={`${id}-records`}
-              required
-              pattern={uuidPattern}
-              title="Chọn bản ghi từ gợi ý hoặc nhập UUID"
-              placeholder="Tìm bản ghi hoặc nhập UUID"
-              value={documentId}
-              onChange={(event) => {
-                setDocumentId(event.target.value);
-                setResult(null);
-              }}
-            />
-            <datalist id={`${id}-records`}>
-              {options.map((option) => (
-                <option value={option.id} key={option.id} label={option.label} />
-              ))}
-            </datalist>
+            <LookupField id={`${id}-document`} key={docKey} required allowText disabled={busy}
+              placeholder="Tìm bản ghi hoặc nhập UUID" value={documentId}
+              options={options.map(option=>({value:option.id,label:option.label||option.value}))}
+              remote
+              onChange={value=>{setDocumentId(value);setResult(null);}}/>
           </div>
         </div>
         <div className="form-actions">

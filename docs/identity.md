@@ -2,6 +2,22 @@
 
 OpenViet separates the public entry screens from the Workbench. Login uses an OIDC authorization-code flow with S256 PKCE. Registration, passwords, passkeys, email verification, recovery and upstream Google sign-in stay with the identity provider. The framework owns tenant isolation and business authorization.
 
+## Inline sign-in on the local Framework host
+
+The Milion development launcher mounts `openVietLogin` from `apps/web/openviet-login.mjs` before the Vite SPA fallback. The host injects `<meta name="openviet-login" content="inline">` only when that adapter is mounted. A static build by itself continues to use the provider redirect. Configure the trusted Framework origin, provider issuer, public client ID, and scopes on the server. The registered callback must be the Framework origin plus `/auth/callback`. Keep HTTPS validation enabled for the issuer even when using a loopback tunnel.
+
+The form uses the [Rauthy 0.38.0 session and authorization API](https://github.com/sebadob/rauthy/blob/v0.38.0/src/api/src/oidc.rs) with authorization code and S256 PKCE. The local host processes the password transiently. Disable request and response body logging on these routes. The adapter keeps provider cookies out of the browser and keeps pending OTP state in a single process for up to two minutes. The browser verifies state, exchanges the code, then requests the Framework principal. Password and OTP flows are supported. Security-key-only challenges, mandatory profile updates and new consent requirements stop sign-in without granting access. In inline mode, registration and recovery use the [identity API](https://github.com/sebadob/rauthy/blob/v0.38.0/src/api/src/users.rs) from the same host.
+
+### Registration and password recovery in Framework
+
+- Serve the SPA at `/signup`, `/forgot-password` and `/verify-email`. Mount the same-origin adapter for `/__ovf/id/` before the SPA fallback. Leave both account actions disabled until the corresponding identity service and email delivery have been tested for that environment.
+- Keep email confirmation enabled. The signup form sends names, email and proof of work. A user sets their first password after following the email link. Registration does not grant organization membership.
+- Configure the email template or delivery gateway to point both initial password and recovery links to `https://<framework-host>/verify-email#user=<user_id>&token=<reset_id>`. Preserve the fragment and disable click tracking on those links. Use the correct host for the issuer in each environment. The SPA removes the fragment and waits for a user action before exchanging the link. Do not log the upstream reset URL or any request bodies.
+- Pass `accounts: { registration: true, recovery: true }` to `openVietLogin` to enable both features, or enable them individually. The Milion dev launcher reads `OVF_REGISTRATION_READY=true` and `OVF_RECOVERY_READY=true` at startup. These flags only control the adapter. They do not provision mail or change provider settings.
+- The adapter keeps the provider binding cookie and password CSRF token for up to ten minutes in one process. Use a single instance or route both requests to the same process. A completed reset invalidates the handle. A provider requirement for an additional security key stops the flow. Validate the email round trip, expiration, reuse and subsequent sign-in with an authorized test account before rollout.
+
+The worker uses the [unmodified spow 0.7.0 browser bindings](https://github.com/sebadob/spow/tree/v0.7.0/prebuilt/browser/wasm) and WebAssembly with the license in `packages/workbench/src/identity/spow/LICENSE`.
+
 ## Public configuration
 
 The API exposes public capabilities at `GET /api/auth/config`. Both production Compose files pass the following environment variables through to the API:
@@ -97,7 +113,9 @@ The fixed browser callback is `/auth/callback`. The browser binds it to a one-ti
 
 After setup, invitation acceptance or organization switching, the browser uses a short-lived server-issued organization session. Its expiry never exceeds the source OIDC access token expiry; server logout revokes that organization session. The directory and membership are resolved on every data request, so role changes and suspension affect existing sessions.
 
-Browser credentials are scoped to the current browser session. This release does not persist refresh tokens or perform background refresh. When the access token expires, the user returns to login. A still-valid provider session can make the next authorization quick without re-entering credentials.
+Inline hosts can opt in to silent reauthorization with `renew: true` on `openVietLogin`. Forward only the `ovf_renew` cookie on the adapter path. Keep the adapter single-process or use session affinity. The provider cookie and CSRF value stay in memory for at most ten hours (4096 bindings per process). Restarting the adapter or signing in again in the same browser can require another interactive login. Existing sessions without a binding need one new login. Do not log bodies or cookies.
+
+The tab keeps a random binding in session storage. Two minutes before expiry it combines that binding with its Secure HttpOnly same-site cookie and requests a fresh authorization code with new state and S256 PKCE. The provider checks the original session and any reauthentication requirements. The client checks the original organization and member against the new identity directory, obtains a new organization session and checks the issued principal before switching. A transient failure retries while the old session is valid. Provider refusal, a changed membership, or expiry without successful renewal requires interactive authentication. No refresh token or password is retained. The host without this option retains its existing expiry behavior.
 
 Local logout clears browser credentials and returns to the public entry experience. Provider logout is a separate capability. With Rauthy, an `id_token_hint` lets the provider identify the client and validate `post_logout_redirect_uri`; `client_id` alone is not a substitute. Register the exact post-logout target used by the frontend, for example `https://app.example.com/login`. Without an ID token hint, the provider can show its own logout confirmation and may return to its own account page.
 
@@ -115,7 +133,7 @@ Before enabling a real site, check:
 - Login returns through the registered callback and the API accepts the access token's issuer, audience, RS256 signature, tenant and role claims.
 - A new unassigned account reaches organization setup, can create a fresh tenant or accept an addressed invitation, and cannot select another tenant or call its data APIs.
 - Assigned viewer and editor users retain their existing server-enforced permission boundaries.
-- Registration and recovery email arrive through the configured provider; verification links complete at the provider.
+- Registration and recovery email arrive through the configured provider; verification links open Framework in inline mode and the provider in redirect mode.
 - Logout clears the local session and the optional provider logout returns to an allowed destination.
 - Google sign-in appears only when configured at the provider.
 

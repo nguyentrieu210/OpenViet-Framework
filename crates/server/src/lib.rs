@@ -19,6 +19,8 @@ pub mod rate_limit;
 mod realtime;
 mod service_apps;
 mod cloud;
+mod personal_drive;
+mod team_chat;
 pub use service_apps::start_service_apps;
 mod website;
 
@@ -188,7 +190,35 @@ pub async fn verify_bearer_header(
         .map_err(ApiError::from)
 }
 
-pub(crate) async fn authenticate(
+type ScopeResult = Result<Principal, ApiError>;
+type DocumentScope = Arc<dyn Fn(Principal) -> std::pin::Pin<Box<dyn std::future::Future<Output = ScopeResult> + Send>> + Send + Sync>;
+tokio::task_local! {
+    static DOCUMENT_SCOPE: DocumentScope;
+}
+
+/// An embedded product can narrow access after normal issuer, session and membership
+/// checks. Scope lives only for this request and cannot be supplied in a bearer claim.
+pub async fn with_document_scope<F, R, T>(resolve: F, request: T) -> T::Output
+where
+    F: Fn(Principal) -> R + Send + Sync + 'static,
+    R: std::future::Future<Output = ScopeResult> + Send + 'static,
+    T: std::future::Future,
+{
+    DOCUMENT_SCOPE.scope(Arc::new(move |actor| Box::pin(resolve(actor))), request).await
+}
+
+pub async fn authenticate(
+    runtime: &DocumentRuntime,
+    headers: &HeaderMap,
+) -> Result<Principal, ApiError> {
+    let actor = authenticate_member(runtime, headers).await?;
+    match DOCUMENT_SCOPE.try_with(Arc::clone) {
+        Ok(scope) => scope(actor).await,
+        Err(_) => Ok(actor),
+    }
+}
+
+async fn authenticate_member(
     runtime: &DocumentRuntime,
     headers: &HeaderMap,
 ) -> Result<Principal, ApiError> {
@@ -1650,6 +1680,14 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
         .route("/api/auth/config", get(auth_config))
         .route("/api/auth/me", get(auth_me))
         .route("/api/identity", get(organizations::me))
+        .route("/api/identity/appearance", post(organizations::save_appearance).layer(DefaultBodyLimit::max(1024)))
+        .route("/api/identity/name", post(organizations::save_name).layer(DefaultBodyLimit::max(4096)))
+        .route(
+            "/api/identity/avatar",
+            put(organizations::update_avatar)
+                .post(organizations::upload_photo)
+                .layer(DefaultBodyLimit::max(192 * 1024)),
+        )
         .route(
             "/api/organizations",
             get(organizations::list)
@@ -1711,6 +1749,13 @@ fn build_router_with_limiter(state: AppState, limiter: rate_limit::RateLimiter, 
             "/api/form-layouts/{app}/{doctype}",
             get(form_layout::read).put(form_layout::save).layer(DefaultBodyLimit::max(VALIDATE_BODY_LIMIT)),
         )
+        .route("/api/team-chat", get(team_chat::read).post(team_chat::write).layer(DefaultBodyLimit::max(32768)))
+        .route("/api/cloud/drive", get(personal_drive::list).post(personal_drive::upload).layer(DefaultBodyLimit::max(MAX_ATTACHMENT_BYTES)))
+        .route("/api/cloud/drive/actions", post(personal_drive::edit).layer(DefaultBodyLimit::max(32768)))
+        .route("/api/cloud/drive/uploads/{id}", post(personal_drive::start).delete(personal_drive::cancel).layer(DefaultBodyLimit::max(32768)))
+        .route("/api/cloud/drive/uploads/{id}/parts/{part}", axum::routing::put(personal_drive::part).layer(DefaultBodyLimit::max(ovf_engine::store::objects::PART)))
+        .route("/api/cloud/drive/uploads/{id}/finish", post(personal_drive::finish))
+        .route("/api/cloud/drive/{id}/download", get(personal_drive::download))
         .route("/api/cloud/files", get(cloud_files))
         .route("/api/cloud/providers", get(cloud::list))
         .route("/api/work-queue", get(platform::work_queue))
@@ -2193,9 +2238,7 @@ pub async fn init_document_runtime(
         if env::var("OVF_AUTO_MIGRATE").as_deref() == Ok("1") {
             doc_store.migrate().await?;
         }
-        return Ok(Some(DocumentRuntime {
-            service: Arc::new(
-                DocumentService::new(registry, doc_authz, doc_store)
+        let mut service = DocumentService::new(registry, doc_authz, doc_store.clone())
                     .with_all_declared_workflows()
                     .with_data_operation_limits(
                         ovf_engine::data_operations::DataOperationLimits::from_env()?,
@@ -2206,8 +2249,15 @@ pub async fn init_document_runtime(
                     .with_marketplace(
                         marketplace::configured_catalog()?,
                         marketplace::configured_billing()?,
-                    ),
-            ),
+                    );
+        service.team_chat = Some(ovf_engine::store::team_chat::TeamChat(doc_store.clone()));
+        service.object_drive = personal_drive::configured(doc_store)?;
+        let service = Arc::new(service);
+        if service.object_drive.is_some() {
+            personal_drive::maintenance(Arc::downgrade(&service));
+        }
+        return Ok(Some(DocumentRuntime {
+            service,
             verifier,
             backend: "postgres",
             auth_mode,

@@ -8,6 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./gis": "./src/gis/GisWorkbench.tsx",
+    "./gis/fieldMath": "./src/gis/fieldMath.ts",
+    "./gis/map": "./src/gis/map.ts",
     "./style.css": "./src/style.css"
   },
   "scripts": {
@@ -29,5 +31,17 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^6.0.3"
+  },
+  "dependencies": {
+    "fflate": "0.8.2",
+    "geographiclib-geodesic": "2.2.0",
+    "html2canvas-pro": "2.6.6",
+    "laz-perf": "0.0.7",
+    "maplibre-gl": "6.18.0",
+    "pdfjs-dist": "6.5.438",
+    "proj4": "2.23.0",
+    "qrcode-generator": "2.0.4",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
   }
 }

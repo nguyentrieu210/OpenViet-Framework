@@ -1,7 +1,21 @@
 const API_BASE_KEY = 'ovf:api_base_url';
 
+// A co-hosted ERP uses the Framework origin and session but a separate business API.
+export const hostedErp = typeof document !== 'undefined' &&
+  !!document.querySelector('meta[name="openviet-erp"][content="hosted"]');
+// Keep retained panels on their own backend regardless of browser navigation.
+export const erpFetch: typeof fetch = (input, init) =>
+  fetch(hostedErp && typeof input === 'string' && input.startsWith('/api/') ? '/erp'+input : input, init);
+
 let overrideBaseUrl: string | null = null;
 let interceptorInstalled = false;
+let documentScope: {token:string;code:string} | undefined;
+
+export function bindDocumentCompany(token:string,code:string) {
+  const binding={token,code};
+  documentScope=binding;
+  return ()=>{ if(documentScope===binding) documentScope=undefined; };
+}
 
 function normalizeBaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -13,6 +27,7 @@ function normalizeBaseUrl(raw: string): string {
 }
 
 export function getApiBaseUrl(): string {
+  if (hostedErp) return '';
   if (overrideBaseUrl !== null) return overrideBaseUrl;
   try {
     const stored = window.localStorage.getItem(API_BASE_KEY);
@@ -66,8 +81,18 @@ export function installApiBaseUrlInterceptor(initialBaseUrl?: string): void {
   const originalFetch = window.fetch.bind(window);
   window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const isApi = typeof input === 'string' && input.startsWith('/api/');
-    return originalFetch(isApi ? apiUrl(input as string) : input, init).then((response) => {
-      if (isApi && response.status === 401) {
+    const isErp = hostedErp && typeof input === 'string' && input.startsWith('/erp/api/');
+    if (documentScope && typeof input === 'string' &&
+        (hostedErp ? isErp : isApi || (getApiBaseUrl() && input.startsWith(apiUrl('/api/'))))) {
+      const headers = new Headers(init?.headers);
+      if (headers.get('Authorization') === 'Bearer '+documentScope.token) {
+        headers.set('X-OVF-Company', documentScope.code);
+        init={...init, headers};
+      }
+    }
+    const target = isApi ? apiUrl(input as string) : input;
+    return originalFetch(target, init).then((response) => {
+      if ((isApi || isErp) && response.status === 401) {
         const authorization = new Headers(init?.headers).get('Authorization');
         if (authorization?.startsWith('Bearer ')) {
           window.dispatchEvent(new CustomEvent('ovf:unauthorized', {

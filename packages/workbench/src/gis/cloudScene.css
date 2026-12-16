@@ -1,0 +1,2 @@
+.ovg-cloud-canvas{display:block;width:100%;min-height:190px;flex:1 1 260px;height:0;background:#102235;touch-action:none;cursor:grab;border-radius:6px}
+.ovg-cloud-canvas:active{cursor:grabbing}

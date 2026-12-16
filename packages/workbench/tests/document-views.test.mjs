@@ -7,8 +7,43 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
     throw error;
   }
 }});
-const { calendarDate, zonedMidnight, monthWindow, dateWindowQueries, buildRecordTree } = await import("../src/documentViews.ts");
+const { displayViews, viewChoices, calendarDate, zonedMidnight, monthWindow, dateWindowQueries, buildRecordTree } = await import("../src/documentViews.ts");
 hooks.deregister();
+
+test("automatic views respect readable metadata and never replace a published configuration",()=>{
+  const doc={app:"demo",name:"Case",title_field:"secret"};
+  const fields=[
+    {field_type:"text",name:"subject"},{field_type:"text",name:"secret",mask_preview:true},
+    {field_type:"select",name:"priority",options:["A","B"]},
+    {field_type:"select",name:"status",options:["new","done"]},
+    {field_type:"date",name:"due_date"},{field_type:"datetime",name:"start_at"},
+    {field_type:"datetime",name:"end_at"},{field_type:"image",name:"photo"},
+  ];
+  const choices=displayViews(doc,fields,[]);
+  assert.deepEqual(choices.map(v=>v.label),["Kanban","Lịch","Thư viện ảnh"]);
+  assert.equal(choices[0].payload.status_field,"status");
+  assert.equal(choices[1].payload.start_field,"start_at");
+  assert.equal(choices[1].payload.end_field,"end_at");
+  assert.equal(choices[2].payload.image_field,"photo");
+  assert.ok(choices.every(v=>v.payload.title_field==="subject"));
+  const published={key:"board",payload:{...choices[0].payload,status_field:"priority",title:"Theo ưu tiên"}};
+  assert.deepEqual(displayViews(doc,fields,[published]).map(v=>v.key),["auto:calendar","auto:gallery","board"]);
+  assert.deepEqual(displayViews(doc,fields.slice(0,2),[published]),[]);
+  assert.deepEqual(displayViews(doc,[{name:"file",field_type:"attach"},{...fields.at(-1),mask_preview:true}],[]),[]);
+});
+
+test("view configuration only offers compatible visible metadata",()=>{
+  const doc={app:"demo",name:"Task"};
+  const fields=[{name:"label",field_type:"text"},{name:"category",field_type:"link",target_doctype:"Category"}];
+  const available=()=>viewChoices(doc,fields).types;
+  assert.deepEqual(available(),[]);
+  fields.push({name:"start",field_type:"date"},{name:"updated",field_type:"datetime"});
+  assert.deepEqual(available(),["calendar"]);
+  fields.push({name:"end",field_type:"date"},{name:"state",field_type:"select",options:["a","b"]});
+  assert.deepEqual(available(),["calendar","kanban","gantt"]);
+  fields.push({name:"parent",field_type:"link",target_doctype:"demo.Task"});
+  assert.deepEqual(available(),["calendar","kanban","gantt","tree"]);
+});
 const config = { start_field: "start", end_field: "end", timezone: "America/New_York", identity_field: "", parent_field: "parent" };
 test("date fields never shift timezone and datetime instants follow configured zone", () => {
   assert.equal(calendarDate("2026-03-08", { field_type: "date" }, "America/New_York"), "2026-03-08");

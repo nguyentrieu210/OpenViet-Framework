@@ -18,6 +18,7 @@ export interface OidcSession {
   token: string;
   returnTo: string;
   expiresAt?: number;
+  binding?: string;
   /** Used exclusively as a provider logout hint, never as an API bearer token. */
   idToken?: string;
   issuer: string;
@@ -29,6 +30,7 @@ export interface OidcLoginOptions {
   loginHint?: string;
   returnTo?: string;
   redirectPath?: string;
+  popup?: Window;
 }
 
 let callbackFlight: { key: string; promise: Promise<OidcSession | null> } | null = null;
@@ -46,7 +48,7 @@ export function clearOidcTransaction(): void {
   try { window.sessionStorage.removeItem(PKCE_STATE_KEY); } catch { /* Storage can be unavailable. */ }
 }
 
-export async function startOidcPkceLogin(config: AuthConfig, options: OidcLoginOptions = {}): Promise<void> {
+async function prepareAuthorization(config: AuthConfig, options: OidcLoginOptions) {
   const authorizeUrl = safeIdentityUrl(config.authorize_url);
   if (!config.oidc_pkce_enabled || !authorizeUrl || !config.client_id || !config.issuer) {
     throw new Error('Hệ thống đăng nhập chưa sẵn sàng. Vui lòng liên hệ quản trị viên.');
@@ -82,23 +84,58 @@ export async function startOidcPkceLogin(config: AuthConfig, options: OidcLoginO
   url.searchParams.set('code_challenge_method', 'S256');
   if (options.loginHint?.trim()) url.searchParams.set('login_hint', options.loginHint.trim().slice(0, 254));
   if (options.idpHint && options.idpHint === config.google_provider_id) url.searchParams.set('idp_hint', options.idpHint);
-  window.location.assign(url.toString());
+  return url;
 }
 
-async function exchangeCallback(config: AuthConfig, params: URLSearchParams): Promise<OidcSession> {
+export async function startOidcPkceLogin(config: AuthConfig, options: OidcLoginOptions = {}): Promise<void> {
+  const url = await prepareAuthorization(config, options);
+  if (options.popup) options.popup.location.href = url.toString();
+  else window.location.assign(url.toString());
+}
+
+export async function prepareInlineLogin(config: AuthConfig, returnTo: string) {
+  const url = await prepareAuthorization(config, { redirectPath: '/auth/callback', returnTo });
+  return { state: url.searchParams.get('state')!, challenge: url.searchParams.get('code_challenge')! };
+}
+
+export function completeInlineLogin(config: AuthConfig, query: string) {
+  return exchangeCallback(config, new URLSearchParams(query), '/auth/callback');
+}
+
+/** A background exchange must never take the interactive login's PKCE state. */
+export async function renewInline(config: AuthConfig,binding:string,signal:AbortSignal) {
+  if(!config.issuer || !config.client_id || !config.oidc_pkce_enabled) return;
+  const verifier=randomUrlSafe(48),state=randomUrlSafe(24);
+  const challenge=base64UrlEncode(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));
+  const transaction:StoredPkceState={verifier,state,issuer:config.issuer,clientId:config.client_id,
+    redirectUri:location.origin+'/auth/callback',returnTo:'/',createdAt:Date.now()};
+  const response=await fetch('/__ovf/id/renew',{method:'POST',credentials:'same-origin',cache:'no-store',signal,
+    redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({binding,state,challenge})});
+  if([400,401,403,404].includes(response.status))return;
+  if(!response.ok)throw Error('Không thể kết nối OpenViệt ID');
+  const {query}=await response.json();
+  if(typeof query!=='string')return;
+  return exchangeCallback(config,new URLSearchParams(query),'/auth/callback',transaction,signal);
+}
+
+async function exchangeCallback(config: AuthConfig, params: URLSearchParams, expectedPath = window.location.pathname,
+  transaction?:StoredPkceState, signal?:AbortSignal): Promise<OidcSession> {
   let stored: StoredPkceState;
   try {
-    const raw = window.sessionStorage.getItem(PKCE_STATE_KEY);
-    clearOidcTransaction();
-    if (!raw) throw new Error();
-    stored = JSON.parse(raw) as StoredPkceState;
+    if(transaction)stored=transaction;
+    else {
+      const raw = window.sessionStorage.getItem(PKCE_STATE_KEY);
+      clearOidcTransaction();
+      if (!raw) throw new Error();
+      stored = JSON.parse(raw) as StoredPkceState;
+    }
     const redirect = new URL(stored.redirectUri);
     if (
       typeof stored.state !== 'string' || typeof stored.verifier !== 'string' ||
       !/^[A-Za-z0-9_-]{43,128}$/.test(stored.verifier) ||
       typeof stored.createdAt !== 'number' || !Number.isFinite(stored.createdAt) ||
       Date.now() - stored.createdAt > TRANSACTION_TTL || stored.createdAt > Date.now() + 30_000 ||
-      redirect.origin !== window.location.origin || redirect.pathname !== window.location.pathname ||
+      redirect.origin !== window.location.origin || redirect.pathname !== expectedPath ||
       redirect.search || redirect.hash ||
       stored.issuer !== config.issuer || stored.clientId !== config.client_id
     ) throw new Error();
@@ -123,8 +160,8 @@ async function exchangeCallback(config: AuthConfig, params: URLSearchParams): Pr
   try {
     const response = await fetch(tokenUrl, {
       method: 'POST',
-      signal: controller.signal,
-      credentials: 'omit',
+      signal: signal ? AbortSignal.any([controller.signal,signal]) : controller.signal,
+      redirect:'error', credentials: 'omit',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         grant_type: 'authorization_code', client_id: config.client_id, code,
@@ -168,4 +205,37 @@ export function completeOidcPkceCallback(config: AuthConfig): Promise<OidcSessio
   });
   callbackFlight = { key, promise };
   return promise;
+}
+
+const popupMarker = 'ovf:oidc:workspace-popup';
+export function isWorkspaceCallback() {
+  try {
+    return window === window.top && sessionStorage.getItem(popupMarker) === '1' &&
+      new URLSearchParams(location.search).has('state');
+  } catch { return false; }
+}
+
+// Keep PKCE and the resulting access token solely in the ERP document. The
+// provider opens at top level and returns to the existing registered ERP root.
+export async function loginInWorkspace(config: AuthConfig, signal: AbortSignal) {
+  const win = window.open('about:blank', '_blank', 'popup,width=540,height=720');
+  if (!win) throw Error('Hãy cho phép cửa sổ đăng nhập ERP và thử lại.');
+  try {
+    win.opener = null;
+    win.sessionStorage.setItem(popupMarker, '1');
+    await startOidcPkceLogin(config, {popup:win, redirectPath:'/'});
+    const end = Date.now() + TRANSACTION_TTL;
+    while (!signal.aborted && !win.closed && Date.now() < end) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      let url: URL;
+      try { url = new URL(win.location.href); } catch { continue; }
+      if (url.origin === location.origin && url.pathname === '/' && url.searchParams.has('state')) {
+        return await exchangeCallback(config, url.searchParams);
+      }
+    }
+    throw Error('Phiên đăng nhập đã đóng hoặc hết hạn.');
+  } finally {
+    win.close();
+    clearOidcTransaction();
+  }
 }

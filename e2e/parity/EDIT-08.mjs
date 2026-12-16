@@ -1,0 +1,53 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {expect} from '@playwright/test';
+import {session} from './session.mjs';
+import {GisClient,isTableChange} from '../../packages/workbench/src/gis/api.ts';
+
+test('EDIT-08 · stale writer cannot overwrite a competing edit',async t=>{
+  const {page,button,service}=await session(t);
+  const {wire}=service.layers[0];
+  let attempts=0;
+  await page.route('**/sources/'+wire.source.id+'/changesets',r=>{
+    attempts++;
+    assert.equal(r.request().postDataJSON().base_content_revision,wire.source.content_revision);
+    return r.fulfill({status:409,json:{detail:'stale'}});
+  });
+  await button('Chỉnh sửa Điểm khảo sát').click();
+  await page.getByTestId('gis-map-canvas').click({position:{x:256,y:210}});
+  await expect(page.getByRole('dialog',{name:'Đối tượng mới'})).toBeVisible();
+  const dlg=page.getByRole('dialog',{name:'Đối tượng mới'}),name=dlg.getByLabel(/^Tên/);
+  await name.fill('Giao dịch 2');await button('Lưu thay đổi').click();
+  await expect(button('Tải lại dữ liệu')).toBeVisible();
+  await expect(name).toBeDisabled();await expect(name).toHaveValue('Giao dịch 2');
+  await expect(button('Kiểm tra giao dịch')).toHaveCount(0);
+  await expect(button('Lưu thay đổi')).toHaveCount(0);
+  await dlg.getByRole('button',{name:'Hủy',exact:true}).click();
+  assert.equal(attempts,1);
+});
+
+test('EDIT-08 · same operation must also match the scope, snapshot, FID, kind and content',async()=>{
+  const id=()=>crypto.randomUUID(),operation=id(),client=new GisClient();
+  const layer={sourceId:id(),projectId:id(),organizationId:id(),contentRevision:'c'.repeat(64)};
+  const item={id:'point',properties:{name:'A'},geometry:{type:'Point',coordinates:[100.11111111112,9]}};
+  const row={...layer,id:id(),base:layer.contentRevision,count:1,operation,summary:'Sửa thuộc tính',reverts:null};
+  const op={feature:item.id,kind:'update',after:item.properties,afterGeometry:item.geometry};
+  let log=[row],detail=op;
+  client.editHistory=async()=>log;
+  client.changeDetails=async()=>({...row,operations:[detail]});
+  const read=(action='save')=>client.featureReceipt(layer,operation,action,item);
+  assert.ok(await read());assert.ok(isTableChange(row));
+  assert.ok(isTableChange({...row,summary:'Tính trường name = upper("name") (1/1)'}));
+  assert.ok(!isTableChange({...row,summary:'Sửa hình học'}));
+  for(const wrong of [{kind:'delete'},{feature:'neighbor'},{after:{name:'B'}}]){
+    detail={...op,...wrong};await assert.rejects(read());
+  }
+  detail={...op,afterGeometry:{type:'Point',coordinates:[100.111111111,9]}};
+  assert.ok(await read('move'));detail.afterGeometry.coordinates[1]=8;
+  await assert.rejects(read('move'));
+  detail={...op,kind:'delete',after:null,afterGeometry:null};assert.ok(await read('remove'));
+  log=[{...row,base:'d'.repeat(64)}];await assert.rejects(read('remove'));
+  log=[{...row,sourceId:id()}];await assert.rejects(read('remove'));
+  log=[row,row];await assert.rejects(read('remove'));
+  log=[{...row,operation:id()}];assert.equal(await read(),false);
+});

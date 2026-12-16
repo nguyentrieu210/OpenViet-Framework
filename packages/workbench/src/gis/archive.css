@@ -1,0 +1,16 @@
+.ovg-create.ovg-archive{padding:0;width:min(820px,92vw)}
+.ovg-archive>header,.ovg-archive aside>div,.ovg-archive article{display:flex;gap:6px;align-items:center;justify-content:space-between}
+.ovg-archive>header{padding:10px 16px;border-bottom:1px solid var(--border-subtle)}
+.ovg-archive>section{display:grid;grid-template-columns:310px 1fr;height:min(490px,72vh)}
+.ovg-archive :is(aside,main){padding:15px;min-width:0;overflow:auto;overflow-wrap:anywhere}
+.ovg-archive aside{border-right:1px solid var(--border-subtle);background:var(--surface-raised)}
+.ovg-archive aside>div{margin-bottom:12px}
+.ovg-archive article{padding-block:4px}
+.ovg-archive article button:first-child{flex:1;text-align:left;font-size:12px}
+.ovg-archive button[aria-pressed=true]{border-color:var(--brand-accent);background:var(--surface-selected)}
+.ovg-archive main form{padding:0;gap:12px}
+.ovg-archive main input{width:100%;box-sizing:border-box}
+.ovg-archive main p:not([role]){margin:10px 0;color:inherit}
+.ovg-archive small,.ovg-archive span[role]{display:block;margin-top:6px}
+.ovg-archive main button[type=submit],.ovg-archive aside>div button:first-child{background:var(--ov-action);color:white}
+.ovg-archive ul{padding-inline-start:20px;max-height:116px;overflow:auto}

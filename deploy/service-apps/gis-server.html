@@ -316,6 +316,7 @@ byId("publish").onsubmit=async e=>{
       choose(e.data.file);
     }
     window.addEventListener("message",receive);
+    if(storageOrigin)window.opener.postMessage("ovf:gis-multipart",origin);
     window.opener.postMessage("ovf:gis-ready",origin);
   }else note("Chọn dự án để quản lý các lớp ảnh.");
 })().catch(fail);

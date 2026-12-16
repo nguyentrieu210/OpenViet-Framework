@@ -1,9 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { detectTauriDefaultApiUrl, getApiBaseUrl, installApiBaseUrlInterceptor, setApiBaseUrl } from '../api';
-import { clearOidcTransaction, completeOidcPkceCallback, startOidcPkceLogin, type OidcSession } from '../oidc';
+import { clearOidcTransaction, completeOidcPkceCallback, renewInline, startOidcPkceLogin, type OidcSession } from '../oidc';
 import type { AuthConfig, HealthInfo, PrincipalInfo } from '../types';
-import { navigate, safeIdentityUrl, safeReturnTo } from './navigation';
-import { rememberInvitation, type OrganizationSessionResult } from './organizations';
+import { loginDestination, navigate, pendingDestination, safeIdentityUrl, safeReturnTo } from './navigation';
+import { organizationRequest, rememberInvitation, type IdentityProfile, type OrganizationSessionResult } from './organizations';
 
 const TOKEN_KEY = 'ovf:session:token';
 const META_KEY = 'ovf:session:metadata';
@@ -12,6 +12,8 @@ export const UNAUTHORIZED_EVENT = 'ovf:unauthorized';
 export type IdentityStatus = 'loading' | 'anonymous' | 'authenticated' | 'pending' | 'error';
 interface SessionMetadata {
   apiBase: string;
+  binding?: string;
+  member?: { tenant_id: string; user_id: string };
   sourceToken?: string;
   expiresAt?: number;
   idToken?: string;
@@ -33,6 +35,7 @@ export interface IdentityContextValue {
   canConfigureServer: boolean;
   configureServer: (next: string) => Promise<boolean>;
   signIn: (options?: { loginHint?: string; returnTo?: string; provider?: 'google' }) => Promise<void>;
+  acceptLogin: (session: OidcSession, signal: AbortSignal) => Promise<void>;
   signOut: () => Promise<void>;
   applyDeveloperToken: (token: string) => Promise<boolean>;
   retry: () => void;
@@ -136,6 +139,56 @@ async function recoverSourceIdentity(candidate: string, metadata: SessionMetadat
   return { token: source, metadata: { ...metadata, sourceToken: undefined, expiresAt: expiry } };
 }
 
+// Never infer authority from a directory listing. Only a freshly authenticated login
+// with one active membership can skip selection, after checking the issued session.
+async function enterOnlyOrganization(source: string, signal: AbortSignal) {
+  try {
+    const profile = await organizationRequest<IdentityProfile>(source, '/api/identity', {signal});
+    const active = profile.organizations.filter(org => org.status === 'active');
+    if (active.length !== 1) return;
+    const org = active[0];
+    const session = await organizationRequest<OrganizationSessionResult>(source,
+      '/api/organizations/' + encodeURIComponent(org.tenant_id) + '/session', {method:'POST', signal});
+    const expiresAt = Date.parse(session.expires_at);
+    if (!session.token?.startsWith('ovf_session_') || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return;
+    const verified = await verifyToken(session.token, signal);
+    if (verified.status === 'authenticated' && verified.principal.tenant_id === org.tenant_id &&
+        verified.principal.user_id === org.user_id) return {token: session.token, verified, expiresAt};
+  } catch (error) {
+    if (signal.aborted) throw error;
+    // A concurrent revocation or unavailable directory must leave the user identity-only.
+  }
+}
+
+// Reauthorize through the existing provider session. Never select a different
+// membership just because it has become the user's only active organization.
+async function renewSession(config: AuthConfig, metadata: SessionMetadata, signal: AbortSignal) {
+  if (!metadata.binding || metadata.issuer !== config.issuer || metadata.clientId !== config.client_id ||
+      !document.querySelector('meta[name="openviet-login"][content="inline"]')) return;
+  const session = await renewInline(config, metadata.binding, signal);
+  if (!session) return;
+  let token = session.token;
+  let expiresAt = tokenExpiry(token, { apiBase: metadata.apiBase, expiresAt: session.expiresAt });
+  const member = metadata.member;
+  if (metadata.sourceToken) {
+    if (!member) return;
+    const profile = await organizationRequest<IdentityProfile>(token, '/api/identity', { signal });
+    if (profile.issuer !== metadata.issuer || !profile.organizations.some(org => org.status === 'active' &&
+        org.tenant_id === member.tenant_id && org.user_id === member.user_id)) return;
+    const issued = await organizationRequest<OrganizationSessionResult>(token,
+      '/api/organizations/' + encodeURIComponent(member.tenant_id) + '/session', { method: 'POST', signal });
+    if (!issued.token?.startsWith('ovf_session_')) return;
+    token = issued.token;
+    expiresAt = Math.min(expiresAt ?? Infinity, Date.parse(issued.expires_at));
+  }
+  const verified = await verifyToken(token, signal);
+  if (!expiresAt || !Number.isFinite(expiresAt) || expiresAt <= Date.now() + 125_000) return;
+  if (member ? verified.status !== 'authenticated' || verified.principal.user_id !== member.user_id ||
+      verified.principal.tenant_id !== member.tenant_id : verified.status !== 'pending') return;
+  return { token, verified, metadata: { ...metadata, expiresAt, idToken: session.idToken,
+    sourceToken: metadata.sourceToken ? session.token : undefined } };
+}
+
 export function IdentityProvider({ children, apiBaseUrl }: { children: React.ReactNode; apiBaseUrl?: string }) {
   installApiBaseUrlInterceptor(apiBaseUrl);
   const [status, setStatus] = useState<IdentityStatus>('loading');
@@ -184,6 +237,10 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
       setStatus('anonymous');
       setError(result.message);
       return;
+    }
+    if (metadata.binding) {
+      metadata = { ...metadata, member: result.status === 'authenticated'
+        ? { tenant_id: result.principal.tenant_id, user_id: result.principal.user_id } : undefined };
     }
     activeToken.current = candidate;
     metadataRef.current = metadata;
@@ -269,6 +326,12 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
       }
       const expiresAt = tokenExpiry(saved.token, saved.metadata);
       if (expiresAt !== undefined && expiresAt <= Date.now()) {
+        const renewed = await renewSession(configData, saved.metadata, controller.signal);
+        if (disposed || generation.current !== current) return;
+        if (renewed) {
+          accept(renewed.token, renewed.metadata, renewed.verified);
+          return;
+        }
         const recovered = await recoverSourceIdentity(saved.token, saved.metadata, controller.signal);
         if (disposed || generation.current !== current) return;
         if (recovered) {
@@ -286,9 +349,22 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
         }
       }
       if (disposed || generation.current !== current) return;
+      if (verified.status === 'pending' && callback && configData.organizations_enabled && callback.returnTo !== '/invite') {
+        const joined = await enterOnlyOrganization(saved.token, controller.signal);
+        if (disposed || generation.current !== current) return;
+        if (joined) {
+          saved = {token:joined.token, metadata:{...saved.metadata, sourceToken:saved.token, expiresAt:joined.expiresAt}};
+          verified = joined.verified;
+        }
+      }
       accept(saved.token, saved.metadata, verified);
-      if (verified.status === 'pending') navigate(callback?.returnTo === '/invite' || window.location.pathname === '/invite' ? '/invite' : '/setup', { replace: true });
-      else if (callback) navigate(verified.status === 'authenticated' ? callback.returnTo : '/login', { replace: true });
+      if (verified.status === 'pending') {
+        const here = location.pathname;
+        if (!callback && (here === '/setup' || here === '/invite' || here === '/account' ||
+            (configData.organizations_enabled && (here === '/' || here === '/verify-email' || here === '/forgot-password')))) return;
+        const destination = callback?.returnTo || (here === '/login' ? new URLSearchParams(location.search).get('next') : here + location.search);
+        navigate(pendingDestination(destination, !!configData.organizations_enabled), {replace:true});
+      } else if (callback) navigate(verified.status === 'authenticated' ? loginDestination(callback.returnTo, verified.principal.can_access_workbench) : '/login', { replace: true });
     };
     void boot().catch((reason: unknown) => {
       if (disposed || generation.current !== current) return;
@@ -333,6 +409,27 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
     }
   }, [config]);
 
+  const acceptLogin = useCallback(async (session: OidcSession, signal: AbortSignal) => {
+    const current = generation.current;
+    if (!config || config.issuer !== session.issuer || config.client_id !== session.clientId) {
+      throw new Error('Cấu hình đăng nhập đã thay đổi. Vui lòng tải lại trang.');
+    }
+    const result = await verifyToken(session.token, signal);
+    if (signal.aborted || generation.current !== current) return;
+    if (result.status === 'anonymous') throw new Error(result.message);
+    const joined = result.status === 'pending' && config.organizations_enabled && session.returnTo !== '/invite'
+      ? await enterOnlyOrganization(session.token, signal) : undefined;
+    if (signal.aborted || generation.current !== current) return;
+    const verified = joined?.verified ?? result;
+    accept(joined?.token ?? session.token, { apiBase:getApiBaseUrl(), issuer:session.issuer, clientId:session.clientId,
+      expiresAt:joined?.expiresAt ?? session.expiresAt, idToken:session.idToken, binding:session.binding,
+      sourceToken:joined ? session.token : undefined }, verified);
+    const destination = verified.status === 'pending'
+      ? pendingDestination(session.returnTo, !!config.organizations_enabled)
+      : loginDestination(session.returnTo, verified.principal.can_access_workbench);
+    navigate(destination, {replace:true});
+  }, [config, accept]);
+
   const signOut = useCallback(async () => {
     const metadata = metadataRef.current;
     const endpoint = safeIdentityUrl(config?.end_session_url);
@@ -347,6 +444,13 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
     }
     setError('');
     navigate('/login', { replace: true });
+    if (document.querySelector('meta[name="openviet-login"][content="inline"]')) {
+      if ((metadata.binding || metadata.idToken) && metadata.issuer === config?.issuer && metadata.clientId === config?.client_id) {
+        await fetch('/__ovf/id/logout', {method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({hint:metadata.idToken, binding:metadata.binding}), signal:AbortSignal.timeout(5000), redirect:'error'}).catch(() => {});
+      }
+      return;
+    }
     if (endpoint) {
       const url = new URL(endpoint);
       // Rauthy derives the client from id_token_hint. Do not send a hint to a changed provider.
@@ -381,7 +485,7 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
       const verified = await verifyToken(candidate, controller.signal);
       if (current !== generation.current) return false;
       accept(candidate, metadata, verified);
-      if (verified.status === 'pending') navigate('/setup', { replace: true });
+      if (verified.status === 'pending') navigate(pendingDestination('/', !!config?.organizations_enabled), { replace: true });
       return verified.status === 'authenticated';
     } catch {
       if (current === generation.current) setError('Không kiểm tra được token. Vui lòng kiểm tra kết nối và thử lại.');
@@ -456,18 +560,54 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
 
   useEffect(() => {
     if (!token || (status !== 'authenticated' && status !== 'pending')) return;
-    const expiresAt = tokenExpiry(token, metadataRef.current);
-    const timer = expiresAt === undefined ? undefined : window.setTimeout(
-      expire, Math.max(0, Math.min(expiresAt - Date.now(), 2_147_483_647))
-    );
+    const metadata = metadataRef.current;
+    const expiresAt = tokenExpiry(token, metadata);
+    let timer: number | undefined;
     let checking = false;
+    let renewing = false;
+    let allowed = Boolean(config && metadata.binding);
+    const current = generation.current;
     const controller = new AbortController();
+    const valid = () => activeToken.current === token && current === generation.current &&
+      !controller.signal.aborted && recoveringToken.current !== token;
+    const schedule = (delay: number) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(checkExpiry, Math.min(2_147_483_647, Math.max(0, delay)));
+    };
+    const checkExpiry = async () => {
+      if (!valid() || renewing || expiresAt === undefined) return;
+      const left = expiresAt - Date.now();
+      if (allowed && config && left <= 120_000) {
+        renewing = true;
+        try {
+          const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]);
+          const next = await renewSession(config, metadata, signal);
+          if (!valid()) return;
+          if (next) {
+            accept(next.token, next.metadata, next.verified);
+            return;
+          }
+          allowed = false;
+        } catch {
+          // A transient outage must not discard the still-valid current session.
+          if (valid() && Date.now() < expiresAt) {
+            schedule(Math.min(15_000, expiresAt - Date.now()));
+            return;
+          }
+        } finally { renewing = false; }
+      }
+      if (!valid()) return;
+      if (expiresAt <= Date.now()) expire();
+      else schedule(expiresAt - Date.now() - (allowed ? 120_000 : 0));
+    };
+    void checkExpiry();
     const recheck = async () => {
-      if (checking || document.visibilityState !== 'visible') return;
+      if (!valid() || checking || renewing || document.visibilityState !== 'visible') return;
+      if (expiresAt !== undefined && expiresAt - Date.now() <= (allowed ? 120_000 : 0)) return checkExpiry();
       checking = true;
       try {
         const result = await verifyToken(token, controller.signal);
-        if (activeToken.current !== token || controller.signal.aborted) return;
+        if (!valid() || renewing) return;
         if (result.status === 'anonymous') expire();
         else if (result.status === 'authenticated') setPrincipal(result.principal);
         else if (result.status === 'pending' && status === 'authenticated') {
@@ -478,7 +618,9 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
       finally { checking = false; }
     };
     const unauthorized = (event: Event) => {
-      if ((event as CustomEvent<{ token?: string }>).detail?.token === activeToken.current) expire();
+      if (!valid() || (event as CustomEvent<{ token?: string }>).detail?.token !== token) return;
+      if (expiresAt !== undefined && Date.now() >= expiresAt && allowed) void checkExpiry();
+      else expire();
     };
     window.addEventListener('focus', recheck);
     document.addEventListener('visibilitychange', recheck);
@@ -490,14 +632,14 @@ export function IdentityProvider({ children, apiBaseUrl }: { children: React.Rea
       document.removeEventListener('visibilitychange', recheck);
       window.removeEventListener(UNAUTHORIZED_EVENT, unauthorized);
     };
-  }, [token, status, accept, expire]);
+  }, [token, status, config, accept, expire]);
 
   const retry = useCallback(() => setRevision((value) => value + 1), []);
   const clearError = useCallback(() => setError(''), []);
   const value = useMemo<IdentityContextValue>(() => ({
     status, token, identityToken: metadataRef.current.sourceToken || token, adoptOrganizationSession, principal, config, health, error, busy, serverUrl, canConfigureServer, configureServer,
-    signIn, signOut, applyDeveloperToken, retry, clearError,
-  }), [status, token, adoptOrganizationSession, principal, config, health, error, busy, serverUrl, canConfigureServer, configureServer, signIn, signOut, applyDeveloperToken, retry, clearError]);
+    signIn, acceptLogin, signOut, applyDeveloperToken, retry, clearError,
+  }), [status, token, adoptOrganizationSession, principal, config, health, error, busy, serverUrl, canConfigureServer, configureServer, signIn, acceptLogin, signOut, applyDeveloperToken, retry, clearError]);
   return <IdentityContext.Provider value={value}>{children}</IdentityContext.Provider>;
 }
 

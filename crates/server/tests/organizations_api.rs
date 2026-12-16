@@ -86,6 +86,91 @@ async fn request(
     )
 }
 #[tokio::test]
+async fn appearance_is_private_revisioned_and_rejects_untrusted_fields() {
+    let app = router();
+    let owner = "owner-identity-fixture";
+    let path = "/api/identity/appearance";
+    let valid = json!({"revision":0,"theme":"dark","palette":"rose"});
+    assert_eq!(request(&app, "POST", path, "invalid", valid.clone()).await.0, StatusCode::UNAUTHORIZED);
+    let mut foreign = valid.clone();
+    foreign["identity_key"] = json!("other");
+    assert_eq!(request(&app, "POST", path, owner, foreign).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    for field in ["theme", "palette"] {
+        let mut invalid = valid.clone();
+        invalid[field] = json!("bad");
+        assert_eq!(request(&app, "POST", path, owner, invalid).await.0, StatusCode::BAD_REQUEST);
+    }
+    let (_, saved) = request(&app, "POST", path, owner, valid.clone()).await;
+    assert_eq!(saved, json!({"revision":1,"theme":"dark","palette":"rose"}));
+    assert_eq!(request(&app, "POST", path, owner, valid).await.1, saved);
+    let (_, me) = request(&app, "GET", "/api/identity", owner, Value::Null).await;
+    assert_eq!(me["appearance"], saved);
+    let (_, other) = request(&app, "GET", "/api/identity", "outsider-identity-fixture", Value::Null).await;
+    assert!(other["appearance"].is_null());
+    let mut update = json!({"revision":0,"theme":"light","palette":"mint"});
+    assert_eq!(request(&app, "POST", path, owner, update.clone()).await.0, StatusCode::CONFLICT);
+    update["revision"] = json!(1);
+    assert_eq!(request(&app, "POST", path, owner, update).await.1["revision"], 2);
+}
+
+#[tokio::test]
+async fn name_is_self_service_and_bound_to_the_verified_account() {
+    let app = router();
+    let owner = "owner-identity-fixture";
+    let path = "/api/identity/name";
+    let input = json!({"display_name":"Lê Mai","revision":0});
+    assert_eq!(request(&app, "POST", path, "invalid", input.clone()).await.0, StatusCode::UNAUTHORIZED);
+    let foreign = json!({"display_name":"Lê Mai","revision":0,"user_id":"other"});
+    assert_eq!(request(&app, "POST", path, owner, foreign).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    for invalid in ["  ", "A\nB", "identity:other", &"ễ".repeat(201)] {
+        let body = json!({"display_name":invalid,"revision":0});
+        assert_eq!(request(&app, "POST", path, owner, body).await.0, StatusCode::BAD_REQUEST);
+    }
+    let (_, saved) = request(&app, "POST", path, owner, input.clone()).await;
+    assert_eq!(saved, json!({"display_name":"Lê Mai","revision":1}));
+    assert_eq!(request(&app, "POST", path, owner, input).await.1, saved);
+    let (_, me) = request(&app, "GET", "/api/identity", owner, Value::Null).await;
+    assert_eq!(me["account_name"], saved);
+    assert_eq!(me["display_name"], "Lê Mai");
+    let long = json!({"display_name":"ễ".repeat(200),"revision":1});
+    assert_eq!(request(&app, "POST", path, owner, long).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn avatar_is_private_revisioned_and_shared_by_organization_sessions() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let app = router();
+    let owner = "owner-identity-fixture";
+    let path = "/api/identity/avatar";
+    let invalid = json!({"action":"upload","revision":0,"jpeg":"bm90YW5pbWFnZQ=="});
+    assert_eq!(request(&app, "PUT", path, "invalid", invalid.clone()).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(request(&app, "PUT", path, owner, invalid).await.0, StatusCode::BAD_REQUEST);
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(256, 256).write_to(&mut bytes, image::ImageFormat::Jpeg).unwrap();
+    bytes.get_mut().extend_from_slice(b"extra-private-data");
+    let input = json!({"action":"upload","revision":0,"jpeg":STANDARD.encode(bytes.into_inner())});
+    let (status, avatar) = request(&app, "PUT", path, owner, input.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(avatar["revision"], 1);
+    let photo = Request::builder().method("POST").uri("/api/identity/avatar?revision=1")
+        .header("authorization", format!("Bearer {owner}")).header("content-type", "image/jpeg")
+        .body(Body::from(STANDARD.decode(input["jpeg"].as_str().unwrap()).unwrap())).unwrap();
+    assert_eq!(app.clone().oneshot(photo).await.unwrap().status(), StatusCode::OK);
+    let stored = STANDARD.decode(avatar["jpeg"].as_str().unwrap()).unwrap();
+    assert!(!stored.ends_with(b"extra-private-data"));
+    assert_eq!(request(&app, "PUT", path, owner, input).await.1, avatar);
+    let (_, other) = request(&app, "GET", "/api/identity", "outsider-identity-fixture", Value::Null).await;
+    assert!(other["avatar"]["jpeg"].is_null());
+    let (_, session) = request(&app, "POST", "/api/organizations", owner,
+        json!({"name":"One","display_name":"Owner","idempotency_key":Uuid::new_v4()})).await;
+    let token = session["token"].as_str().unwrap();
+    assert_eq!(request(&app, "GET", "/api/identity", token, Value::Null).await.1["avatar"], avatar);
+    assert_eq!(request(&app, "PUT", path, token, json!({"action":"remove","revision":0})).await.0, StatusCode::CONFLICT);
+    assert_eq!(request(&app, "PUT", path, token, json!({"action":"remove","revision":1})).await.1,
+        json!({"revision":2,"jpeg":null}));
+}
+
+#[tokio::test]
 async fn identity_only_can_setup_but_cannot_select_an_existing_tenant_or_client_grants() {
     let app = router();
     let identity = "owner-identity-fixture";
@@ -109,6 +194,10 @@ async fn identity_only_can_setup_but_cannot_select_an_existing_tenant_or_client_
     let (status, session) =
         request(&app, "POST", "/api/organizations", identity, create.clone()).await;
     assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(session["organization"]["display_name"], "Owner");
+    let (_, profile) = request(&app, "GET", "/api/identity", identity, Value::Null).await;
+    assert_eq!(profile["organizations"][0]["display_name"], "Owner");
+    assert_eq!(profile["display_name"], "Owner");
     let token = session["token"].as_str().unwrap();
     let tenant = session["organization"]["tenant_id"].as_str().unwrap();
     let (_, again) = request(&app, "POST", "/api/organizations", identity, create).await;

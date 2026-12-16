@@ -1,0 +1,56 @@
+.erp-stock {
+  --ink:var(--wb-active,var(--brand-accent));
+  --fill:color-mix(in srgb,var(--text-primary) 4%,var(--surface-card));
+  display:flex;flex-direction:column;gap:12px;height:100%;padding:14px 18px;box-sizing:border-box;
+  overflow:auto;background:var(--surface-card);color:var(--text-primary);font-size:13px;
+}
+.erp-stock :is(header,footer,.erp-stock-tools) {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.erp-stock :is(header,footer,.erp-stock-tools)>span {color:var(--text-muted);font-size:12px}
+.erp-stock h2 {display:flex;gap:8px;align-items:center;font-size:17px;font-weight:650;margin:0;overflow-wrap:anywhere}
+.erp-stock h2 svg {color:var(--ink)}
+.erp-stock header>div,.erp-stock-total {display:flex;gap:6px;margin-left:auto}
+.erp-stock :is(button,select,.erp-stock-tools label) {
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--fill);
+  font:inherit;color:inherit;padding:0 10px;min-height:32px;border:0;border-radius:7px;cursor:pointer;
+}
+.erp-stock button:disabled {opacity:.5;cursor:default}
+.erp-stock button:enabled:hover {background:var(--surface-hover);color:var(--ink)}
+.erp-stock :is(button,select):focus-visible,.erp-stock .erp-stock-tools label:focus-within {outline:2px solid var(--brand-accent);outline-offset:1px}
+.erp-stock button.erp-stock-new {background:var(--ov-action);color:white;font-weight:600}
+.erp-stock button.erp-stock-new:hover {background:var(--ov-action-hover);color:white}
+.erp-stock .erp-stock-tools label {flex:1 1 160px;justify-content:start;cursor:text;color:var(--text-muted)}
+.erp-stock .erp-stock-tools input {flex:1;width:100%;min-width:0;border:0;background:none;outline:0;color:var(--text-primary);font:inherit}
+.erp-stock select {max-width:200px}
+.erp-stock select option {background:var(--surface-card)}
+.erp-stock-tools [role=group] {display:flex;gap:2px;flex-wrap:wrap}
+.erp-stock-tools [role=group] button {background:none;gap:5px}
+.erp-stock-tools button[aria-pressed=true] {background:var(--surface-selected);color:var(--ink);font-weight:600}
+.erp-stock-tools small {font-size:12px;font-variant-numeric:tabular-nums}
+.erp-stock-scroll {overflow:auto;min-height:120px;border:1px solid var(--border-subtle);border-radius:9px}
+.erp-stock table {width:100%;border-spacing:0;line-height:1.45}
+.erp-stock :is(th,td) {padding:0 14px;height:38px;text-align:left;overflow-wrap:anywhere;max-width:32ch}
+.erp-stock th {background:var(--fill);position:sticky;top:0;white-space:nowrap;font-size:12px;font-weight:600}
+.erp-stock th button,.erp-stock button.erp-stock-link {padding:0;background:none;text-align:left;overflow-wrap:anywhere}
+.erp-stock button.erp-stock-link {color:var(--ink);font-weight:600}
+.erp-stock .erp-stock-name {margin-left:8px;font-size:12px;color:var(--text-muted)}
+.erp-stock tbody tr {cursor:pointer}
+.erp-stock tbody tr:is(:hover,:focus-within) {background:var(--surface-hover)}
+.erp-stock td {border-top:1px solid var(--border-subtle)}
+.erp-stock .num {text-align:right;font-variant-numeric:tabular-nums}
+.erp-stock [data-level] {display:inline-block;padding:3px 8px;border-radius:6px;font-size:12px;background:var(--fill);white-space:nowrap}
+.erp-stock [data-level=negative] {color:var(--danger);background:var(--danger-bg)}
+.erp-stock [data-level=positive] {color:var(--ink);background:var(--surface-selected)}
+.erp-stock p {text-align:center;color:var(--text-muted);padding:18px}
+.erp-stock p[role=alert] {color:var(--danger)}
+.erp-stock footer {justify-content:flex-end}
+.erp-stock-period tbody tr {cursor:default}
+.erp-stock-period .erp-stock-tools label:has(input[type=date]) {flex:0 0 165px}
+.erp-stock-period :is(small,header span) {font-size:12px;color:var(--text-muted)}
+.erp-stock-period [role=alert] {color:var(--danger)}
+.erp-stock-period td {overflow-wrap:anywhere}
+.erp-stock-period td.num {white-space:nowrap}
+.erp-reconcile {display:grid;gap:8px;padding:12px;background:var(--fill);border-radius:9px}
+.erp-reconcile>div {display:flex;flex-wrap:wrap;gap:6px;max-height:112px;overflow:auto}
+.erp-reconcile label {display:flex;gap:6px;align-items:center;padding:5px 9px;border-radius:6px;background:var(--surface-card);cursor:pointer}
+.erp-reconcile label:has(input:checked) {background:var(--surface-selected);color:var(--ink)}
+.erp-reconcile input {accent-color:var(--brand-accent)}

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Button } from '@arco-design/web-react';
 import { IconArrowRight, IconCheckCircle } from '@arco-design/web-react/icon';
 import { useWorkbench } from '../WorkbenchContext';
@@ -20,7 +20,13 @@ const messages: Record<string, string> = {
   vision_unavailable: 'Mô hình chưa hỗ trợ đọc ảnh. Chọn mô hình hỗ trợ ảnh hoặc gỡ ảnh.',
 };
 
-export function RemoteTable({ table, images, onFile }: { onFile?: (format: Format) => void; table?: Table; images: ReturnType<typeof useImages> }) {
+type InlineChat = {
+  draft:string;
+  review:RefObject<HTMLButtonElement|null>;
+  onWaiting:(waiting:boolean)=>void;
+  onAnswer:(prompt:string, answer:string, events:string[])=>void;
+};
+export function RemoteTable({ table, images, onFile, chat }: { chat?:InlineChat; onFile?: (format: Format) => void; table?: Table; images: ReturnType<typeof useImages> }) {
   const { authToken } = useWorkbench();
   const { source, status, busy } = useAIConnection();
   const [text, type] = useState('');
@@ -30,7 +36,7 @@ export function RemoteTable({ table, images, onFile }: { onFile?: (format: Forma
   const [approved, approve] = useState(false);
   const pending = useRef<AbortController | null>(null);
   const view = useRef<HTMLDivElement>(null);
-  const prompt = text.trim();
+  const prompt = (chat?.draft ?? text).trim();
   const hasImages = images.items.length > 0;
   const file = onFile && fileCommand(prompt);
   const limit = queryLimit(table?.cells ?? [''], prompt);
@@ -41,13 +47,19 @@ export function RemoteTable({ table, images, onFile }: { onFile?: (format: Forma
   const rows = table?.rows;
   useLayoutEffect(() => {
     // Any change invalidates both a pending confirmation and an already returned plan.
-    set(last => last === 'draft' ? last : 'stale');
+    set(last => chat || last === 'draft' ? 'draft' : 'stale');
     receive(undefined); approve(false);
     return () => { pending.current?.abort(); pending.current = null; };
-  }, [rows, images.items, status, source, authToken, busy]);
+  }, [rows, images.items, status, source, authToken, busy, chat?.draft]);
+  const onWaiting=chat?.onWaiting;
+  useLayoutEffect(()=>{
+    if(!waiting||!onWaiting)return;
+    onWaiting(true);
+    return ()=>onWaiting(false);
+  },[waiting,onWaiting]);
   useLayoutEffect(() => {
-    if (state !== 'draft') view.current?.scrollIntoView({ block: 'nearest' });
-  }, [state]);
+    if (!chat && state !== 'draft') view.current?.scrollIntoView({ block: 'nearest' });
+  }, [state,!!chat]);
   function cancel() {
     pending.current?.abort(); pending.current = null; set('stopped');
   }
@@ -65,7 +77,12 @@ export function RemoteTable({ table, images, onFile }: { onFile?: (format: Forma
     try {
       const result = await aiRequest(authToken, 'table', 'POST', controller.signal, query);
       if (controller.signal.aborted) return;
-      receive(tableAnswer(result, query));
+      const parsed=tableAnswer(result,query);
+      if(chat){
+        chat.onAnswer(prompt,parsed.answer,parsed.events.map(e=>tools[e.tool]));
+        return;
+      }
+      receive(parsed);
       set('ready');
     } catch (err) {
       if (controller.signal.aborted) return;
@@ -84,14 +101,21 @@ export function RemoteTable({ table, images, onFile }: { onFile?: (format: Forma
     set('draft'); receive(undefined); approve(false);
     table.apply(next);
   }
-  return <div className="ovf-ai-remote" {...(!waiting && images.handlers)}>
-    <textarea className="control" rows={3} aria-label="Yêu cầu OpenAI" value={text} disabled={waiting}
+  return <div className="ovf-ai-remote" {...(!chat&&!waiting && images.handlers)}>
+    {!chat&&<textarea className="control" rows={3} aria-label="Yêu cầu OpenAI" value={text} disabled={waiting}
       placeholder={table ? table.mode === 'ask' ? 'Hỏi về vùng đã chọn…' : 'Mô tả cách sửa hoặc trích dữ liệu từ ảnh…' : 'Bạn muốn hỏi gì về ảnh?'}
-      onChange={e => { type(e.target.value); set('draft'); receive(undefined); approve(false); }} />
-    {!waiting && <Images state={images} />}
+      onChange={e => { type(e.target.value); set('draft'); receive(undefined); approve(false); }} />}
+    {!chat&&!waiting && <Images state={images} />}
+    {chat ? (!waiting&&state!=='review'&&<div className="ovf-photo-action">
+      <small>{source==='local'
+        ? 'Ảnh chưa gửi. Chọn nguồn OpenAI cho ảnh trong cài đặt kết nối.'
+        : unavailable??('OpenAI · '+status?.model)}</small>
+      {!unavailable&&<button type="button" ref={chat.review} disabled={disabled} onClick={()=>set('review')}>Xem dữ liệu gửi</button>}
+    </div>) : <>
     <small>{unavailable ?? ('OpenAI · ' + status?.model + (hasImages ? ' · ' + images.items.length + ' ảnh' : ''))}</small>
     {file && onFile ? <Button onClick={() => onFile(file)}>Xem trước tệp {file.toUpperCase()}</Button> :
     !waiting && state !== 'review' && <Button disabled={disabled} onClick={() => { set('review'); receive(undefined); approve(false); }}>Xem dữ liệu gửi</Button>}
+    </>}
     <div ref={view} aria-live="polite">
       {state === 'review' && <div className="ovf-ai-review">
         <strong>Gửi tới OpenAI · {status?.model}</strong>

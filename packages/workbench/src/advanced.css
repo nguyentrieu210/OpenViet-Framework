@@ -1,4 +1,3 @@
-.wb-query-controls,
 .wb-pagination,
 .wb-saved-view,
 .wb-schema-field-head,
@@ -7,10 +6,6 @@
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-}
-.wb-query-controls {
-  margin: 8px 0 14px;
-  align-items: flex-start;
 }
 .wb-pagination {
   justify-content: flex-end;
@@ -218,12 +213,14 @@
   object-fit: contain;
   margin: 12px auto;
 }
-.wb-attachment-preview > iframe {
-  width: 100%;
-  height: 60vh;
-  border: 0;
-  margin-top: 10px;
-}
+.wb-attachment-preview {box-sizing:border-box;min-width:0;overflow-wrap:anywhere}
+.wb-attachment-preview .panel-actions {display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.wb-attachment-preview .panel-actions strong {margin-right:auto;min-width:0}
+.wb-attachment-preview > :is(video,audio) {display:block;width:100%;max-height:60vh}
+.ov-pdf-tools {display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin:8px auto;font-size:13px}
+.ov-pdf-page,.ov-file-text {max-height:60vh;overflow:auto;overscroll-behavior:contain}
+.ov-pdf-page canvas {display:block;margin:auto;background:white}
+.ov-file-text {white-space:pre-wrap;background:var(--surface-card);padding:14px;border-radius:8px;tab-size:4}
 .wb-structured-field {
   width: 100%;
   min-width: 0;
@@ -356,50 +353,47 @@
   overflow-wrap: anywhere;
 }
 .wb-print-dialog {
-  width: min(1040px, 96vw);
-  max-height: 94vh;
-  padding: 0;
-  border: 1px solid #cfd7e2;
-  border-radius: 10px;
-  color: #172638;
-  background: #eef2f6;
-  overflow: auto;
+  --print-bg:#fff; --print-text:#182438; --print-muted:#58667a; --print-edge:#dfe5ee; --print-tint:#f2f5f9;
+  color:var(--print-text);background:var(--print-bg);font:400 13px/1.5 var(--ov-font, sans-serif);
+  width:min(1140px,96vw);height:min(900px,92dvh);border:1px solid var(--print-edge);
+  padding:0;margin:auto;border-radius:14px;overflow:hidden;box-shadow:0 22px 80px #09173140
 }
-.wb-print-dialog::backdrop {
-  background: #14223880;
+body:has(.ovf-workbench[data-theme=dark]) .wb-print-dialog {
+  --print-bg:#222; --print-text:#f5f7ff; --print-muted:#bdc6d6; --print-edge:#404144; --print-tint:#303134;
+  color-scheme:dark;
 }
-.wb-print-controls {
-  padding: 18px;
-  background: #fff;
-  border-bottom: 1px solid #d7dfe8;
+.wb-print-dialog::backdrop { background:rgb(10 22 42 / 36%);backdrop-filter:blur(4px) }
+@media screen {
+  .wb-print-dialog[open] {display:grid;grid-template-columns:288px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .wb-print-stage {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:22px;background:color-mix(in srgb,var(--print-edge) 60%,var(--print-tint))}
+  .wb-print-page {
+    width:var(--paper-width);min-height:var(--paper-height);padding:12mm;margin:auto;
+    zoom:var(--paper-zoom);box-shadow:0 2px 14px #14223820
+  }
 }
-.wb-print-controls .form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 12px;
-}
+.wb-print-bar {grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:13px 16px 13px 22px;border-bottom:1px solid var(--print-edge)}
+.wb-print-bar h2 {margin:0 auto 0 0;color:inherit;font-size:18px;font-weight:650}
+.wb-print-bar button,.wb-print-controls button {border-radius:7px;font-weight:500;font-size:13px;cursor:pointer}
+.wb-print-bar button:not(.arco-btn) {display:grid;place-items:center;width:32px;height:32px;font-size:16px;background:none;border:0;color:inherit;margin-left:6px}
+.wb-print-bar button:not(.arco-btn):hover,.wb-print-dialog .arco-btn-secondary {background:var(--print-tint);color:inherit}
+.wb-print-controls {padding:18px 20px;border-right:1px solid var(--print-edge);overflow:auto;scrollbar-width:thin}
+.wb-print-controls small {display:block;color:var(--print-muted);font-size:12px}
+.wb-print-controls label:has(.control) {display:grid;gap:6px;font-weight:550;margin-top:12px}
 .wb-print-controls .control {
-  border: 1px solid #cdd6e2;
-  padding: 7px;
-  color: #142238;
-  background: #fff;
-  border-radius: 4px;
+  font:400 13px/1.4 var(--ov-font,sans-serif);color:inherit;background:var(--print-tint);
+  border:1px solid var(--print-edge);border-radius:7px;padding:7px 9px;min-height:34px;width:100%;box-sizing:border-box
 }
-.wb-print-controls .panel-actions {
-  margin: 12px 0;
-}
-.wb-print-page {
-  margin: 18px auto;
-  padding: 20mm;
-  background: #fff;
-  width: min(210mm, 96%);
-  box-sizing: border-box;
-  box-shadow: 0 2px 10px #14223815;
-  font:
-    11pt/1.5 Arial,
-    sans-serif;
-  color: #111;
-}
+.wb-print-controls textarea.control {min-height:60px;resize:vertical}
+.wb-paper-direction {display:grid;grid-template-columns:1fr 1fr;padding:3px;margin:10px 0 18px;background:var(--print-tint);border-radius:9px}
+.wb-paper-direction button {padding:6px;border:0;background:none;color:var(--print-muted)}
+.wb-paper-direction button[aria-pressed=true] {background:var(--print-bg);color:var(--print-text);box-shadow:0 1px 4px #10224520}
+.wb-print-controls details {border-top:1px solid var(--print-edge);padding:11px 0}
+.wb-print-controls summary {cursor:pointer;font-weight:550}
+.wb-print-controls .wb-role-picker {display:grid;grid-template-columns:1fr;gap:6px;margin-top:8px}
+.wb-print-controls .wb-role-picker label {display:flex;gap:6px;align-items:center}
+.wb-print-controls details>.control,.wb-print-controls details>button {margin-top:10px}
+.wb-print-page {background:#fff;box-sizing:border-box;font:11pt/1.5 Arial,sans-serif;color:#111;color-scheme:light;overflow-wrap:anywhere}
+.wb-print-footer:empty,.wb-print-letterhead:empty {display:none}
 .wb-print-page h1 {
   font-size: 20pt;
   text-align: center;
@@ -463,9 +457,6 @@
   .wb-pagination {
     justify-content: flex-start;
   }
-  .wb-print-page {
-    padding: 12px;
-  }
   .wb-state-row {
     padding: 10px;
     border: 1px solid var(--border-subtle, #ddd);
@@ -499,6 +490,7 @@
     box-shadow: none;
   }
   .wb-print-dialog::backdrop,
+  .wb-print-bar,
   .wb-print-controls {
     display: none !important;
   }
@@ -513,6 +505,18 @@
     -webkit-print-color-adjust: exact;
   }
 }
+
+.ovf-workbench .wb-report-builder .report-criteria {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(208px,100%),1fr));
+  gap:12px;
+  margin:0 0 14px;
+}
+.wb-report-builder .report-criteria label{display:grid;gap:5px;min-width:0}
+.wb-report-builder .report-criteria .control{min-width:0;width:100%}
+.wb-report-builder .panel-title-row{justify-content:space-between;gap:12px;flex-wrap:wrap}
+.wb-report-builder .inline-create-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-block:14px}
+.wb-report-builder .inline-create-bar input{flex:1;min-width:140px}
 
 .command-search-status {
   padding: 0 16px;

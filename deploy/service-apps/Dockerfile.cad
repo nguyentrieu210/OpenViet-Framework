@@ -12,6 +12,38 @@ RUN sed -i '/id="openaec-analytics-loader"/d' web-app.html \
     && sed -i 's|<head>|<head><meta name="openviet-app" content="openviet_cad">|;s|<title>.*</title>|<title>OpenViet CAD</title>|' /dist/index.html \
     && grep -q 'content="openviet_cad"' /dist/index.html \
     && cp LICENSE THIRD_PARTY.md /dist/
+# Embedded CAD only exchanges readiness, visibility and palette events with the configured host.
+COPY <<'OVF_BRIDGE' /dist/ovf-workspace.js
+(() => {
+  if (parent === window || location.pathname !== '/__ovf/workspace') return;
+  const protocol = 'openviet.workspace.v1', id = 'openviet_cad';
+  fetch('/__ovf/parent', {cache:'no-store', redirect:'error'}).then(async response => {
+    if (!response.ok) return;
+    const origin = (await response.text()).trim();
+    const url = new URL(origin);
+    if (url.origin !== origin || origin === location.origin ||
+        (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost','127.0.0.1'].includes(url.hostname)))) return;
+    const send = type => parent.postMessage({protocol,id,type},origin);
+    let active = false;
+    addEventListener('message', event => {
+      const data = event.data;
+      if (event.source !== parent || event.origin !== origin || data?.protocol !== protocol ||
+          data.id !== id || data.type !== 'state') return;
+      active = data.active === true;
+      if (active) dispatchEvent(new Event('resize'));
+    });
+    addEventListener('keydown', event => {
+      if (!active || event.isComposing || event.altKey || event.shiftKey ||
+          !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      send('palette');
+    }, true);
+    send('ready');
+  }).catch(() => {});
+})();
+OVF_BRIDGE
+RUN sed -i 's|<head>|<head><base href="/"><script src="/ovf-workspace.js"></script>|' /dist/index.html
 # Backport scoped caches only to the exact worker pinned at 3e738a2.
 # Remove this compatibility branch once the upstream pin has scoped caches.
 RUN set -eu; cd /dist; test -f sw.js; \

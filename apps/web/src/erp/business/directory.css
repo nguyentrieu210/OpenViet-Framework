@@ -5,7 +5,7 @@
   background: var(--surface-page);
   container-type: inline-size;
 }
-.erp-catalog { margin: auto; max-width: 1096px; padding: clamp(14px, 4cqw, 52px); }
+.erp-catalog { padding: var(--ov-page-gutter); }
 .erp-catalog header {
   position: relative;
   overflow: hidden;
@@ -26,6 +26,15 @@
   padding: 9px 12px;
   border-radius: 6px;
   margin: 0 8px 12px 0;
+}
+.erp-catalog .erp-shortcuts {display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}
+.erp-catalog .erp-shortcuts button {display:inline-flex;align-items:center;gap:10px;margin:0;padding:7px 11px}
+.erp-catalog .erp-shortcuts small {font-size:12px;color:var(--text-muted)}
+.erp-catalog .erp-shortcuts button:is(:hover,:focus-visible) {background:var(--surface-selected);border-color:var(--brand-accent)}
+@media (min-width: 769px) {
+  .erp-catalog header { margin-bottom: var(--ov-space-m); border-radius: 8px; }
+  .erp-catalog header > div { padding: var(--ov-space-l); }
+  .erp-catalog h1 { margin-bottom: var(--ov-space-s); font-size: var(--ov-heading); line-height: var(--ov-heading-line); font-weight: 600; }
 }
 @container (max-width: 740px) {
   .erp-catalog header > div { width: 100%; padding: 18px; }

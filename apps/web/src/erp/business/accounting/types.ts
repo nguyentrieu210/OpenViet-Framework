@@ -1,4 +1,4 @@
-export type AccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+export type AccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense' | 'closing';
 
 export interface AccountRecord {
   tenant_id: string;

@@ -828,6 +828,7 @@ async fn live_postgres_platform_authority_leases_schedules_and_complete_snapshot
     assert_eq!(inbox.len(), 1);
     assert_eq!(inbox[0].document_id, doc.id);
     let sent = service.list_work_queue(&admin, true).await.unwrap();
+    assert_eq!(sent[0].assignee_name.as_deref(), Some("Alice"));
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].activity.document_id, doc.id);
     assert_eq!(sent[0].status, DocumentState::Draft);

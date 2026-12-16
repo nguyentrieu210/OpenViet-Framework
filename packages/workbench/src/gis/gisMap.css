@@ -78,12 +78,12 @@
   stroke-linecap: round;
 }
 .ovg-map .ovg-map-editor button { padding: 0 9px; width: auto; font-size: 12px; }
-.ovg-map .ovg-map-editor .ovg-map-primary { color: white; background: #165bd3; }
+.ovg-map .ovg-map-editor .ovg-map-primary { color: white; background: var(--ov-action); }
 .ovg-map .ovg-map-editor button:disabled, .ovg-map .ovg-map-tools button:disabled { cursor: default; opacity: .45; }
 .ovg-map .ovg-map-tools button[aria-pressed="true"],
 .ovg-map .ovg-map-tools button:not(:disabled):hover,
 .ovg-map .ovg-map-editor button:not(:disabled):hover {
-  color: var(--brand-accent, #165bd3);
+  color: var(--brand-accent, var(--ov-action));
   background: var(--surface-selected, #e5effc);
 }
 .ovg-map-editor {
@@ -171,7 +171,7 @@
   width: auto; min-width: 0; border: 0; border-radius: 4px; font: inherit;
   padding: 6px 9px; color: inherit; cursor: pointer; background: var(--surface-hover, #edf2f7);
 }
-.ovg-map .ovg-map-locate button:last-child { color: white; background: #165bd3; }
+.ovg-map .ovg-map-locate button:last-child { color: white; background: var(--ov-action); }
 .ovg-map .ovg-map-locate button:disabled { opacity: .5; cursor: default; }
 @container (max-width: 450px) {
   .ovg-map-status { gap: 6px; font-size: 10px; padding: 0 4px; }
@@ -183,3 +183,105 @@
 @media (max-height: 460px) {
   .ovg-map-tools { top: 6px; max-height: calc(100% - 36px); }
 }
+.ovg-map[data-tool="pan"][data-drawing="false"] .ovg-map-feature { pointer-events: none; }
+.ovg-map-guide { pointer-events: none; stroke: var(--text-primary); stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
+.ovg-map-measure { font-variant-numeric: tabular-nums; }
+.ovg-map-measure strong { color: var(--wb-active); }
+
+.ovg-map .ovg-map-north {
+  pointer-events:auto; width:38px; height:38px; padding:0; border-radius:50%; cursor:pointer; place-items:center;
+  color:var(--text-primary); background:var(--surface-card); border:1px solid var(--border-subtle); filter:none;
+  box-shadow:0 1px 4px #10233726;
+}
+.ovg-map-north span {display:grid;justify-items:center;font:600 10px/11px var(--ov-font,sans-serif)}
+.ovg-map-north span svg {width:14px;height:17px;color:#e44949}
+.ovg-labels {pointer-events:none; font:600 12px var(--ov-font,sans-serif); fill:#142638; stroke:white; stroke-width:3;paint-order:stroke}
+.ovg-snap {pointer-events:none;fill:#ff34d030;stroke:#ff23bd;stroke-width:2.5}
+.ovg-snap[data-kind=edge]{stroke-dasharray:5 2}
+.ovg-zoom-rect {pointer-events:none;fill:#249eef27;stroke:#248ef5;stroke-dasharray:4 2}
+.ovg-map .ovg-map-status {gap:7px; padding-inline:8px;overflow-x:auto;scrollbar-width:thin}
+.ovg-map-status .ovg-map-position {min-width:98px;max-width:320px;text-overflow:ellipsis;overflow:hidden;margin:0}
+.ovg-map-status .ovg-magnet {margin-left:auto;display:inline-flex;align-items:center;gap:4px;cursor:pointer;padding:0 5px;border:0;border-radius:4px}
+.ovg-map-status :is(input,select,.ovg-magnet) {font:inherit;line-height:1;height:21px;color:var(--text-primary);background:var(--surface-page);flex:none}
+.ovg-map-status .ovg-magnet[aria-pressed=true]{color:var(--wb-active);background:var(--surface-selected);box-shadow:inset 0 0 0 1px currentColor}
+.ovg-map-status select {border:0;border-radius:3px;cursor:pointer;max-width:100px}
+.ovg-map-status .ovg-number {display:flex;align-items:center;gap:3px;flex:none}
+.ovg-map-status .ovg-number input {width:82px;padding:0 4px;text-align:right;border:1px solid var(--border-subtle);border-radius:4px}
+.ovg-map-status .ovg-number:last-child input {width:49px}
+@container (max-width: 920px) {.ovg-map-status .ovg-attrib{display:none}}
+
+.ovg-map-credit{position:absolute;right:2px;bottom:29px;color:#182a40;background:#fffe;padding:2px 6px;border-radius:3px;font:12px/1.4 var(--ov-font,sans-serif)}
+.ovg-map-credit a{color:#184684}
+
+.ovg-map:is([data-tool=rect],[data-tool=poly],[data-tool=identify]) :is(.ovg-map-canvas,.ovg-map-feature) {cursor:crosshair}
+.ovg-map .ovg-pick select {width:auto;font:inherit;border:1px solid var(--border-subtle);border-radius:5px;background:var(--surface-card);color:var(--text-primary);padding:4px}
+
+.ovg-map .ovg-ground {position:absolute;inset:0 0 27px;overflow:hidden;pointer-events:none}
+.ovg-map .ovg-backdrop {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.ovg-map .ovg-surface {position:absolute;inset:0 0 27px;width:100%;height:calc(100% - 27px);pointer-events:none}
+.ovg-map .ovg-surface:not([data-engine=maplibre]) {visibility:hidden}
+.ovg-map .ovg-surface .maplibregl-canvas {background:transparent}
+.ovg-map .ovg-engine {color:var(--text-muted);font-size:10px}
+
+.ovg-map .ovg-tilt {position:absolute;top:69px;right:16px;width:36px;height:27px;background:var(--surface-card);color:var(--text-primary);border-radius:7px;border:1px solid var(--border-subtle);font-weight:600;box-shadow:0 1px 4px #10233726;cursor:pointer;padding:0}
+.ovg-map .ovg-tilt[aria-pressed=true] {color:var(--wb-active);background:var(--surface-selected);border-color:currentColor}
+.ovg-map .ovg-map-canvas {position:relative}
+
+.ovg-guide-edge,.ovg-locked-point{pointer-events:none;stroke:#f8b813;stroke-width:4;fill:none;filter:drop-shadow(0 0 1px #183140)}
+.ovg-locked-point{fill:#fff;stroke-width:2}
+
+.ovg-map[data-space=true] :is(.ovg-map-canvas,.ovg-map-feature,.ovg-map-draft circle){cursor:grab}
+
+.ovg-map-status .ovg-unit{font:inherit;color:inherit;border:0;background:transparent;white-space:nowrap;cursor:pointer;padding:2px 4px}
+.ovg-map-status .ovg-unit:hover,.ovg-map-status .ovg-unit[aria-pressed=true]{background:var(--surface-selected);color:var(--wb-active)}
+.ovg-map .ovg-map-status input.ovg-map-position{width:190px;text-align:center;padding-inline:3px;font-variant-numeric:tabular-nums}
+.ovg-crs{margin:auto;width:min(540px,90vw);height:min(560px,88vh);background:var(--surface-card);color:var(--text-primary);border:1px solid var(--border-control);padding:16px;border-radius:10px;box-shadow:0 16px 55px #07173244;font:13px/1.45 var(--ov-font,sans-serif)}
+.ovg-crs[open]{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto auto;gap:10px}
+.ovg-crs::backdrop{background:#07173250}
+.ovg-crs :is(header,footer){display:flex;align-items:center;gap:8px}
+.ovg-crs header{font-size:16px;justify-content:space-between}
+.ovg-crs footer{justify-content:flex-end}
+.ovg-crs :is(input,button){color:inherit;font:inherit;background:transparent;padding:6px 9px;border:1px solid var(--border-control);border-radius:5px}
+.ovg-crs button{cursor:pointer}
+.ovg-crs>div{overflow:auto;border-block:1px solid var(--border-control)}
+.ovg-crs>div button{width:100%;display:grid;grid-template-columns:1fr auto;text-align:left;border:none}
+.ovg-crs small{grid-column:1/-1}
+.ovg-crs :is(h4,p){margin:5px 0}
+.ovg-crs h4{color:var(--text-secondary);font-size:12px}
+.ovg-crs button:is(:hover,[aria-pressed=true]){background:var(--surface-selected);color:var(--wb-active)}
+.ovg-crs footer button:last-child{color:var(--surface-card);background:var(--wb-active)}
+.ovg-crs button:disabled{opacity:.5;cursor:default}
+
+.ovg-held{position:absolute;inset:0 0 27px;display:flex;justify-content:center;align-items:flex-start;padding:12px;z-index:6;cursor:default}
+.ovg-map .ovg-held button,.ovg-readout-options,.ovg-map-status .ovg-progress{
+  background:var(--surface-card);color:var(--text-primary);border:1px solid var(--border-control);
+  padding:5px 10px;border-radius:5px;box-shadow:0 3px 13px #1113
+}
+.ovg-map .ovg-held button{cursor:pointer}
+.ovg-map-status .ovg-progress{position:absolute;bottom:34px;left:8px;pointer-events:none;font-size:11px}
+.ovg-map-status .ovg-number[data-unit] input{width:49px}
+.ovg-map-status :is(.ovg-lock,.ovg-render){display:flex;align-items:center;gap:4px;cursor:pointer}
+.ovg-map-status .ovg-render input{width:13px;height:13px;accent-color:var(--wb-active);margin:0}
+.ovg-map-status .ovg-readout-options:popover-open{margin:0;inset:auto;display:grid;grid-template-columns:auto auto;gap:9px 12px;padding:12px;align-items:center;font-size:12px}
+.ovg-map-status .ovg-readout-options .ovg-lock{grid-column:1/-1;justify-content:center}
+.ovg-map .ovg-map-status .ovg-readout-options .ovg-magnet{font-size:12px;margin:0;gap:4px}
+.ovg-map-status .ovg-readout-options .ovg-number input{width:66px}
+.ovg-map-status .ovg-readout-options select{width:100%}
+.ovg-map .ovg-map-status:has(.ovg-render){gap:5px}
+.ovg-map .ovg-map-status:has(.ovg-render) input.ovg-map-position{flex:0 1 200px;min-width:0}
+.ovg-map .ovg-map-status:has(.ovg-readout-options) input.ovg-map-position{flex:1;max-width:none}
+@container (max-width: 1200px){
+  .ovg-map .ovg-map-status:has(.ovg-render) .ovg-attrib{display:none}
+}
+@container (max-width: 1050px){
+  .ovg-map .ovg-map-status:has(.ovg-render) :is(.ovg-engine,.ovg-map-scale){display:none}
+  .ovg-map .ovg-map-status:has(.ovg-render)>.ovg-magnet{font-size:0;gap:0}
+}
+@container (max-width: 450px){
+  .ovg-map .ovg-map-status .ovg-progress[role=status]{right:auto;top:auto;bottom:34px}
+  .ovg-map .ovg-map-status:has(.ovg-render) {gap:3px}
+  .ovg-map .ovg-map-status>.ovg-number input{width:66px}
+}
+
+.ovg-window-notice{position:absolute;z-index:6;bottom:35px;left:12px;max-width:calc(100% - 24px);background:var(--surface-primary,Canvas);color:var(--text-primary,CanvasText);box-shadow:0 2px 10px #0002;display:flex;align-items:center;gap:12px;padding:4px 8px;border:1px solid var(--border-subtle);font-size:12px}
+.ovg-window-notice button{color:var(--wb-active);background:none;border:none;cursor:pointer}

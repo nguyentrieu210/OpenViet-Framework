@@ -10,6 +10,8 @@ Quản trị viên vào **Quản lý ứng dụng** (`/marketplace`), chọn t�
 
 GIS quản lý lớp bản đồ, hệ tọa độ và dự án. CAD mở trình thiết kế OpenVietCAD. 3D cho phép xoay, thu phóng, xem từ trên và xem lưới tam giác của mô hình cục bộ. Tệp PLY có thể là đám mây điểm. STL và OBJ dùng hình học, không tải vật liệu ngoài. Dung lượng tối đa 64 MiB mỗi tệp. Trình xem giả định trục Z hướng lên, không tự chuyển đổi hệ tọa độ. Ảnh trực giao từ flycam thuộc GIS. Có thể mở kết quả dựng hình PLY trong 3D. Hai ứng dụng này không xử lý bộ ảnh gốc hoặc tự đồng bộ dự án.
 
+Khi triển khai CAD trong Framework, dùng ảnh web tạo bằng `deploy/service-apps/Dockerfile.cad` cùng cấu hình cổng vào sinh từ `scripts/service-apps.mjs` với `frameworkOrigin` đúng tên miền. Trang `/__ovf/workspace` chỉ chấp nhận khung cha đã cấu hình. CAD báo đã kết nối, nhận trạng thái hiển thị và chuyển Ctrl + K cho Framework. Tệp bản vẽ và phiên đăng nhập không đi qua kênh này. Chuyển ứng dụng giữ nguyên khung vẽ trong phiên hiện tại. Hãy lưu bản vẽ trước khi tải lại trang. Với bản CAD cũ, chọn **Mở riêng** nếu không kết nối được.
+
 CAD và 3D là hai dịch vụ web tùy chọn. Với mỗi ứng dụng cần dùng, thêm thông tin phiên bản và digest ảnh web vào releases, rồi thêm địa chỉ và cổng riêng vào mục của từng tổ chức cần sử dụng. Có thể bỏ một hoặc cả hai ứng dụng. Giữ nguyên các mục ERP và GIS hiện có.
 
     "openviet_cad": {"version":1, "web":"<cad-web-digest>"},
@@ -29,6 +31,10 @@ Tạo ảnh trên Linux amd64. CAD được biên dịch riêng từ [OpenVietCA
     docker image inspect --format '{{.Id}}' openviet-cad:local openviet-3d:local
 
 Cả hai dịch vụ chỉ cung cấp tệp tĩnh. Bảo vệ tên miền riêng bằng proxy xác thực OpenViet ID theo tổ chức trước khi mở cổng. Chúng không nhận token của Framework. Việc dừng dịch vụ không xóa bản sao đã lưu trong trình duyệt. Dùng [GIS Workbench của Framework](gis-workbench.md) để dựng ảnh web cho GIS. Giữ riêng ảnh proxy của GIS Server.
+
+## Giới hạn tài khoản khởi tạo GIS
+
+Trong cấu hình riêng của tổ chức, đặt `openviet_gis.ownerIdentityKey` bằng `identity_key` của chủ sở hữu đã xác minh trong Framework. Kiểm tra lại tư cách chủ sở hữu và vai trò quản trị đang hoạt động trước khi cấp yêu cầu. Giữ giá trị này ngoài Git và gói web. Nếu bật giới hạn, tài khoản GIS phải đang hoạt động và có đúng một liên kết đã xác minh email từ issuer đã cấu hình. Máy chủ đối chiếu cặp issuer và subject với khóa chủ sở hữu. Yêu cầu một lần và bước xác nhận tài khoản vẫn bắt buộc. Giới hạn này chỉ áp dụng khi khởi tạo. Cổng truy cập và GIS phải kiểm tra thành viên và quyền cho các phiên tiếp theo.
 
 ## Chuẩn bị máy chủ một lần
 

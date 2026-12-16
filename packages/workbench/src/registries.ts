@@ -71,12 +71,43 @@ export interface WorkbenchCommand {
 export class CommandRegistry {
   private readonly commands = new Map<string, WorkbenchCommand>();
 
+  // Providers live only as long as their workbench. Keep project data out of
+  // list(), which is also used to discover AI navigation targets.
+  private readonly sources = new Map<string, (query:string)=>WorkbenchCommand[]>();
+  private readonly listeners = new Set<()=>void>();
+  private revision = 0;
+  snapshot = () => this.revision;
+  subscribe = (listener:()=>void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+  private changed() {
+    this.revision++;
+    this.listeners.forEach(listener=>listener());
+  }
+  mount(key:string, source:(query:string)=>WorkbenchCommand[]) {
+    this.sources.set(key,source);
+    this.changed();
+    return () => {
+      if(this.sources.get(key)!==source)return;
+      this.sources.delete(key);
+      this.changed();
+    };
+  }
+  private scoped(query:string) {
+    return Array.from(this.sources).flatMap(([key,source])=>source(query).map(cmd=>({
+      ...cmd,run:()=>{
+        if(this.sources.get(key)===source)cmd.run();
+      },
+    })));
+  }
+
   register(command: WorkbenchCommand): void {
     this.commands.set(command.id, command);
   }
 
   execute(id: string): boolean {
-    const command = this.commands.get(id);
+    const command = this.commands.get(id) ?? this.scoped('').find(item=>item.id===id);
     if (!command) return false;
     command.run();
     return true;
@@ -88,12 +119,17 @@ export class CommandRegistry {
 
   search(query: string): WorkbenchCommand[] {
     const needle = normalizeSearchText(query);
-    if (!needle) return this.list();
-    return this.list().filter((cmd) => {
+    const local=this.scoped(query);
+    if(needle){
+      const exact=(cmd:WorkbenchCommand)=>Number([cmd.title,...cmd.keywords].some(k=>normalizeSearchText(k)===needle));
+      local.sort((a,b)=>exact(b)-exact(a));
+    }
+    if (!needle) return [...local,...this.list()];
+    return local.concat(this.list().filter((cmd) => {
       const haystack = normalizeSearchText(
         [cmd.title, cmd.subtitle ?? '', cmd.group, ...cmd.keywords].join(' ')
       );
       return haystack.includes(needle);
-    });
+    }));
   }
 }

@@ -4,6 +4,7 @@ mod admin;
 mod archives;
 mod attachment_references;
 mod attachments;
+mod drive;
 mod backup;
 pub mod batch;
 mod data_operation_execution;
@@ -69,6 +70,8 @@ pub struct DocumentService {
     authorizer: Arc<CedarAuthorizer>,
     store: Arc<dyn DocumentStore>,
     blobs: Arc<dyn BlobStore>,
+    pub team_chat: Option<crate::store::team_chat::TeamChat>,
+    pub object_drive: Option<crate::store::objects::ObjectDrive>,
     webhook_sender: Arc<dyn WebhookSender>,
     mail_sender: Arc<dyn crate::mail::MailSender>,
     events_tx: broadcast::Sender<RealtimeEvent>,
@@ -104,6 +107,8 @@ impl DocumentService {
             authorizer,
             store,
             blobs: Arc::new(MemoryBlobStore::new()),
+            team_chat: None,
+            object_drive: None,
             webhook_sender: sender,
             mail_sender: Arc::new(crate::mail::DisabledMailSender),
             events_tx,

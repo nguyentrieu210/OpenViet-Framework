@@ -1,0 +1,193 @@
+import { createServer } from 'node:http';
+import { checkS3, testPin } from './flycam.s3.mjs';
+import { chromium, expect } from '@playwright/test';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+const root = await mkdtemp(join(tmpdir(), 'ovf-wasm-')),
+  src = join(root, 'survey.ovfly');
+const browser = await chromium.launch({
+  args: ['--disable-gpu', '--ignore-certificate-errors-spki-list=' + (await testPin(root))],
+});
+const page = await browser.newPage({ ignoreHTTPSErrors: false, viewport: { width: 1440, height: 900 } });
+const blocked = [],
+  errors = [];
+let wasm = 0;
+let allowed = '';
+const app = createServer(async (req, res) => {
+  const path = req.url;
+  if (req.method !== 'GET' || !/^[/](flycam[.]html|assets[/][a-zA-Z0-9_.-]+)$/.test(path)) {
+    blocked.push(path);
+    res.writeHead(404).end();
+    return;
+  }
+  try {
+    const data = await readFile(join(resolve(process.argv[2]), path.slice(1)));
+    if (path.endsWith('.wasm')) wasm++;
+    const type = path.endsWith('.js')
+      ? 'text/javascript'
+      : path.endsWith('.wasm')
+        ? 'application/wasm'
+        : path.endsWith('.css')
+          ? 'text/css'
+          : 'text/html; charset=utf-8';
+    const csp = path.includes('/s3.worker-')
+      ? "default-src 'none';connect-src https:"
+      : "default-src 'self';connect-src 'self';script-src 'self' 'wasm-unsafe-eval';img-src 'self' data: blob:;style-src 'self' 'unsafe-inline';worker-src 'self'";
+    res.writeHead(200, { 'Content-Type': type, 'Content-Security-Policy': csp }).end(data);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((r) => app.listen(0, '127.0.0.1', r));
+const origin = 'http://127.0.0.1:' + app.address().port;
+try {
+  execFileSync('python', ['tools/flycam/fixture.py', src]);
+  const path = join(src, 'project.json'),
+    project = JSON.parse(await readFile(path, 'utf8'));
+  project.profile.accelerator = 'cpu';
+  await writeFile(path, JSON.stringify(project));
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() === 'error') console.log(m.text().slice(0, 160));
+  });
+  page.context().on('request', (r) => {
+    const u = new URL(r.url());
+    if (/^https?:$/.test(u.protocol) && u.origin !== origin && u.origin !== allowed) blocked.push(u.origin);
+  });
+  await page.goto(origin + '/flycam.html');
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const download = async (name) => {
+    const wait = page.waitForEvent('download');
+    await button('↓ ' + name).click();
+    await (await wait).saveAs(join(root, name));
+  };
+  const open = async () => {
+    await page.getByLabel('Thư mục dự án').setInputFiles(src);
+    await expect(page.locator('.ov-fly-list button')).toHaveCount(8);
+    await button('Tiếp tục').click();
+  };
+  await open();
+  await button('Căn ảnh').click();
+  await button('Dừng').click();
+  await expect(page.getByRole('status')).toContainText('Đã dừng');
+  await button('Căn ảnh').click();
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 210000 });
+  await download('report.json');
+  const report = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
+  console.log('WASM', wasm, report.registered, report.ties, report.error, report.fit);
+  assert.ok(wasm > 0 && report.registered >= 6 && report.ties >= 100);
+  assert.equal(report.status, 'complete');
+  assert.equal(report.config.acceleration.extraction, 'WASM');
+  await download('sparse.zip');
+  await download('cloud.ply');
+  await button('Tạo DEM').click();
+  await expect(page.getByRole('status')).toContainText('Dựng điểm dày', { timeout: 30000 });
+  await button('Dừng').click();
+  await expect(page.getByRole('status')).toContainText('Đã dừng');
+  await button('Tạo DEM').click();
+  await expect(button('Tạo Ortho')).toBeVisible({ timeout: 150000 });
+  await expect(button('Bình đồ')).toHaveCount(0);
+  await button('Tạo Ortho').click();
+  await expect(button('Bình đồ')).toHaveAttribute('aria-pressed', 'true', { timeout: 150000 });
+  await button('Xuất sản phẩm').click();
+  for (const f of ['report.json', 'cloud.ply', 'dsm.tif', 'dtm.tif', 'ortho.tif']) await download(f);
+  const full = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
+  assert.equal(full.resumed, true);
+  assert.ok(full.dense > 1000 && full.densePairs >= 2 && full.denseResumed);
+  console.log('Dense', full.dense, full.densePairs, full.coverage, full.grid, full.dsmRange, full.dtmRange);
+  assert.ok(full.coverage > 0.3);
+  assert.ok(full.dsmRange[0] > 48 && full.dsmRange[1] < 57 && full.dtmRange[0] > 48);
+  assert.equal(full.status, 'complete');
+  execFileSync(
+    'python',
+    [
+      '-c',
+      [
+        'import rasterio,zipfile,numpy as np',
+        'with zipfile.ZipFile("sparse.zip") as z: assert {"cameras.bin","images.bin","points3D.bin"}<=set(z.namelist())',
+        'import json',
+        'data=open("cloud.ply","rb").read()',
+        'head,body=data.split(b"end_header\\n",1)',
+        'count=json.load(open("report.json"))["dense"]',
+        'assert b"binary_little_endian" in head and len(body)==27*count',
+        'points=np.frombuffer(body,dtype=[("xyz","<f8",3),("rgb","u1",3)])',
+        'assert np.isfinite(points["xyz"]).all() and points["rgb"].std()>1',
+        'with rasterio.open("dtm.tif") as dtm, rasterio.open("dsm.tif") as dsm:',
+        ' a=dtm.read(1,masked=True); b=dsm.read(1,masked=True)',
+        ' assert dtm.transform==dsm.transform and dtm.crs==dsm.crs and (a<=b).all()',
+        ' assert np.percentile(b.compressed(),99)-np.percentile(b.compressed(),10)>2',
+        ' for x,y,z in [(-13,-6,53),(9,6,55),(-9,8,50),(7,-10,52)]:',
+        '  i,j=dsm.index(500000+x,1200000+y); win=b[i-4:i+5,j-4:j+5]',
+        '  assert win.count()>15 and abs(np.ma.median(win)-z)<0.6,(x,y,z,win.count(),np.ma.median(win))',
+        'with rasterio.open("dsm.tif") as a, rasterio.open("ortho.tif") as b:',
+        ' assert a.crs.to_epsg()==b.crs.to_epsg()==32648 and a.transform==b.transform',
+        ' assert a.nodata==-9999 and a.read(1,masked=True).count()>100 and np.std(b.read(1))>1 and b.count==4',
+      ].join('\n'),
+    ],
+    { cwd: root },
+  );
+  console.log('PASS web DEM Ortho GeoTIFF and PLY');
+  await checkS3(page, browser, root, origin, (url) => {
+    allowed = url;
+  });
+  await button('Ảnh').click();
+  project.marks.find((m) => m.role === 'check').xyz[0] += 5;
+  await writeFile(path, JSON.stringify(project));
+  await open();
+  await button('Chạy tự động').click();
+  await expect(page.getByText('Điểm kiểm không đạt', { exact: true })).toBeVisible({ timeout: 210000 });
+  await expect(button('↓ ortho.tif')).toHaveCount(0);
+  await expect(button('WebP và S3')).toHaveCount(0);
+  await expect(button('Tạo DEM')).toHaveCount(0);
+  await page.goto(origin + '/flycam.html');
+  execFileSync(
+    'python',
+    [
+      '-c',
+      [
+        'from pathlib import Path',
+        'from PIL import Image, TiffImagePlugin',
+        'r=TiffImagePlugin.IFDRational',
+        'for i,(x,y) in enumerate([(-8,-5),(0,-5),(8,-5),(8,4),(0,4),(-8,4),(-5,0),(5,0)]):',
+        ' im=Image.open("images/%d.jpg"%i)',
+        ' exif=Image.Exif()',
+        ' exif[0x8825]={1:"N",2:(r(10),r(30),r(1000+y*3,100)),3:"E",4:(r(105),r(0),r(1000+x*3,100)),5:0,6:r(900+13*(i%3),10)}',
+        ' im.save("gps%d.jpg"%i,exif=exif,quality=98)',
+      ].join('\n'),
+    ],
+    { cwd: src },
+  );
+  await page
+    .getByLabel('Chọn ảnh JPEG')
+    .setInputFiles(Array.from({ length: 8 }, (_, i) => join(src, 'gps' + i + '.jpg')));
+  await button('Tiếp tục').click();
+  await expect(page.getByLabel('Sản phẩm khi chạy tự động')).toHaveValue('gps');
+  await button('Tiết kiệm').click();
+  await button('Chạy tự động').click();
+  await expect(button('Bình đồ')).toBeVisible({ timeout: 210000 });
+  await download('report.json');
+  const gps = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
+  assert.equal(gps.fit.epsg, 32648);
+  assert.ok(gps.dense > 1000 && gps.files['dtm.tif']);
+  assert.ok(gps.files['ortho.tif'] && gps.files['dsm.tif']);
+  console.log(
+    'PASS GPS JPEG without project or installation',
+    gps.registered,
+    gps.ties,
+    gps.config.acceleration,
+  );
+  assert.deepEqual(errors, []);
+  assert.deepEqual(blocked, []);
+  console.log('PASS Flycam WASM, CPU, cancel/retry, 5m rejection, no uploads');
+} catch (error) {
+  console.log((await page.locator('body').innerText()).slice(0, 1200), errors, blocked);
+  throw error;
+} finally {
+  app.closeAllConnections();
+  app.close();
+  await browser.close();
+  await rm(root, { recursive: true, force: true });
+}

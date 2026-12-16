@@ -1,0 +1,30 @@
+.ov-gq {
+  box-sizing:border-box; height:100%; min-width:0; padding:0 10px 10px; overflow:auto; scrollbar-width:thin;
+  background:var(--surface-card); color:var(--text-primary); font:12px/1.45 var(--ov-font);
+  font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+}
+.ov-gq .gq-top { padding:9px 0 }
+.ov-gq .gq-top>b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:3px; font-size:14px }
+.ov-gq p,.ov-gq small,.ov-gq [role=status] { color:var(--text-muted) }
+.ov-gq strong { color:var(--text-primary) }
+.ov-gq .gq-warning { border-left:3px solid var(--brand-accent); background:var(--surface-page); padding:5px 8px; color:inherit }
+.gq-tools,.gq-pages { display:flex; align-items:center; gap:6px; margin-top:8px }
+.gq-pages { justify-content:flex-end }
+.ov-gq :is(select,button) { font:inherit; color:inherit; border-radius:4px; height:27px }
+.ov-gq select { flex:1; min-width:0; background:var(--surface-card); border:1px solid var(--border-control); padding:0 5px }
+.ov-gq button {
+  display:inline-flex; align-items:center; justify-content:center; gap:4px; flex:none; cursor:pointer;
+  padding:0 6px; background:var(--surface-selected); border:0; color:var(--wb-active); font-weight:500;
+}
+.ov-gq button:disabled { opacity:.46; cursor:default }
+.ov-gq button:enabled:hover,.ov-gq tr[aria-disabled=false]:hover { background:var(--surface-hover) }
+.ov-gq :is(select,button,summary):focus-visible { outline:2px solid var(--wb-active); outline-offset:-2px }
+.ov-gq table { width:100%; border-spacing:0; text-align:left; font:inherit; color:inherit }
+.ov-gq th,.ov-gq td { text-align:left; padding:6px 4px; border-bottom:1px solid var(--border-subtle) }
+.ov-gq th { position:sticky; top:0; background:var(--surface-page); font-weight:600 }
+.ov-gq th:first-child { width:75px }
+.ov-gq tr[aria-disabled=false],.ov-gq summary { cursor:pointer }
+.ov-gq td button { background:transparent; padding:0 3px }
+.ov-gq td b { font-weight:600 }
+.ov-gq small { display:block; font-size:11px }
+.ov-gq details { margin-top:10px; color:var(--text-muted) }

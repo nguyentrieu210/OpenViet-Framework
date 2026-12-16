@@ -22,7 +22,7 @@ async function openDoc(page) {
   await palette.locator("input").fill(label);
   await palette.getByRole("option").filter({ hasText: label }).first().click();
 }
-test.describe("Published CMS, configured views and signed applications", () => {
+test.describe("Published CMS and configured views", () => {
   test.describe.configure({ mode: "serial", timeout: 120000 });
   test.beforeAll(async ({ request }) => {
     test.skip(!TOKEN, "Requires disposable authenticated QA tenant");
@@ -56,12 +56,18 @@ test.describe("Published CMS, configured views and signed applications", () => {
     await loginToWorkbench(page, TOKEN); await page.goto("/website");
     await page.getByRole("tab", { name: "Giao diện", exact: true }).click();
     await page.locator(".ovf-site-content-list").getByRole("button").filter({ hasText: "QA Theme " + suffix }).click();
-    await page.getByLabel("Tên thương hiệu", { exact: true }).fill("Brand new " + suffix);
+    // The editor focuses the first enabled input on the next animation frame.
+    await expect(page.getByLabel("Tiêu đề",{exact:true})).toBeFocused();
+    const brand=page.getByLabel("Tên thương hiệu", { exact: true });
+    await expect(brand).toHaveValue("Brand old " + suffix);
+    await brand.fill("Brand new " + suffix);
+    await expect(page.locator(".ovf-theme-sample h2")).toHaveText("Brand new " + suffix);
     await page.getByRole("button", { name: "Lưu bản nháp", exact: true }).click();
     await expect(page.locator(".ovf-site-success")).toContainText("Đã lưu bản nháp");
     expect((await (await request.get("/api/public/" + tenant + "/site")).json()).theme.payload.brand_name).toBe("Brand old " + suffix);
     await page.getByRole("button", { name: "Xuất bản", exact: true }).click();
     await expect(page.locator(".ovf-site-success")).toContainText("Đã xuất bản");
+    expect((await (await request.get("/api/public/" + tenant + "/site")).json()).theme.payload.brand_name).toBe("Brand new " + suffix);
     await page.getByRole("tab", { name: "Trang website", exact: true }).click();
     await page.getByRole("button", { name: "Tạo mới", exact: true }).click();
     await page.getByLabel("Đường dẫn / mã", { exact: true }).fill("qa-visual-" + suffix);
@@ -98,7 +104,9 @@ test.describe("Published CMS, configured views and signed applications", () => {
   });
   test("calendar pages all rows, Kanban persists, Gantt/tree open record and server creates PDF", async ({ page, request }) => {
     await loginToWorkbench(page, TOKEN); await openDoc(page);
-    await page.getByText("Cấu hình chế độ xem", { exact: true }).click();
+    await page.getByRole("button",{name:"Thao tác khác",exact:true}).click();
+    await page.getByRole("button",{name:"Cấu hình chế độ xem",exact:true}).click();
+    await page.locator(".wb-view-editor summary").click();
     await page.getByLabel("Mã cấu hình", { exact: true }).fill("qa-calendar-" + suffix);
     await page.locator(".wb-view-editor").getByLabel("Tên chế độ xem", { exact: true }).fill("Calendar " + suffix);
     await page.locator(".wb-view-editor").getByRole("combobox", { name: "Trường tiêu đề", exact: true }).selectOption("title");
@@ -136,7 +144,13 @@ test.describe("Published CMS, configured views and signed applications", () => {
     expect(stale.status()).toBe(409);
     await dialog.getByRole("button", { name: "Đóng", exact: true }).click();
   });
+});
+
+// This flow needs the provisioned package, not the serial CMS and view fixtures.
+test.describe("Signed Marketplace applications", () => {
   test("public signed package downloads, installs actual metadata app and preserves data when disabled", async ({ page, request, browser }) => {
+    test.skip(!TOKEN, "Requires disposable authenticated QA tenant");
+    test.setTimeout(120000);
     const appId = process.env.OVF_E2E_MARKETPLACE_APP || "qa_market_notes";
     const catalog = await (await request.get("/api/marketplace/catalog")).json();
     const app = catalog.find(item => item.app_id === appId);
@@ -147,7 +161,10 @@ test.describe("Published CMS, configured views and signed applications", () => {
     expect(createHash("sha256").update(payload).digest("hex")).toBe(app.digest);
     expect(JSON.parse(payload.toString()).app.id).toBe(appId);
     const publicPage = await browser.newPage({ baseURL: process.env.OVF_E2E_BASE_URL || "http://127.0.0.1:4173" });
-    await publicPage.goto("/catalog");
+    await publicPage.goto("/");
+    await publicPage.getByRole("button", { name: "Sáng", exact: true }).click();
+    await publicPage.getByRole("searchbox", { name: "Tìm ứng dụng" }).fill(app.title);
+    await publicPage.getByRole("button", { name: "Chi tiết " + app.title, exact: true }).click();
     await expect(publicPage.getByRole("heading", { name: app.title, exact: true })).toBeVisible(); await publicPage.close();
     const installed = (await api(request, "GET", "/api/marketplace/status")).installed.find(row => row.app_id === appId);
     if (installed?.enabled) await api(request, "DELETE", "/api/admin/apps/" + appId);
@@ -158,7 +175,8 @@ test.describe("Published CMS, configured views and signed applications", () => {
     const bypass = await request.post("/api/admin/apps", { headers, data: { app_id: appId, enabled: true, settings: {} } }); expect(bypass.ok()).toBe(false);
     await card.getByRole("button", { name: "Kiểm tra điều kiện cài đặt", exact: true }).click();
     await expect(card.getByRole("status")).toContainText("Chưa đủ điều kiện cài đặt");
-    await card.getByRole("checkbox").check();
+    const consent = card.getByRole("checkbox");
+    await consent.check();
     await card.getByRole("button", { name: "Kiểm tra điều kiện cài đặt", exact: true }).click();
     await expect(card.getByRole("status")).toContainText("Đủ điều kiện cài đặt");
     expect((await request.get("/api/docs/" + appId + "/Note", { headers })).status()).toBe(403);
@@ -173,8 +191,16 @@ test.describe("Published CMS, configured views and signed applications", () => {
     await expect(page.locator(".ovf-site-success")).toContainText("Đã tắt ứng dụng");
     expect((await api(request, "GET", "/api/apps")).some(candidate => candidate.id === appId)).toBe(false);
     expect((await request.get("/api/docs/" + appId + "/Note/" + record.id, { headers })).status()).toBe(403);
-    await card.getByRole("button", { name: "Bật ứng dụng", exact: true }).click();
+    // Disabling refreshes the catalog. Consent is scoped to the current card.
+    const enable = card.getByRole("button", { name: "Bật ứng dụng", exact: true });
+    await expect(enable).toBeVisible();
+    await expect(consent).not.toBeChecked();
+    await expect(enable).toBeDisabled();
+    await consent.check();
+    await expect(enable).toBeEnabled();
+    await enable.click();
     await expect(page.locator(".ovf-site-success")).toContainText("Đã cài phiên bản");
+    await expect(card.getByText(/Đã cài .*Đang bật/)).toBeVisible();
     expect((await api(request, "GET", "/api/docs/" + appId + "/Note/" + record.id)).data.title).toBe("Signed package data " + suffix);
   });
 });

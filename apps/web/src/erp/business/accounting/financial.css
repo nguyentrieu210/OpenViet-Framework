@@ -1,0 +1,24 @@
+.erp-financial,.erp-close {color:var(--text-primary);font-size:13px;min-width:0}
+.erp-financial {height:100%;overflow:auto;padding:12px 16px;box-sizing:border-box}
+.erp-financial :is(header,nav),.erp-close footer {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.erp-financial header strong {font-size:16px;margin-right:auto}
+.erp-financial :is(input,select) {height:30px;padding:0 6px;background:var(--surface-card);border:1px solid var(--border-subtle);color:inherit;border-radius:6px;font:inherit}
+.erp-financial nav {margin-top:8px;border-bottom:1px solid var(--border-subtle)}
+.erp-financial nav button {background:transparent;color:var(--text-muted);padding:9px 6px;cursor:pointer;border:0;border-bottom:2px solid transparent;font:inherit}
+.erp-financial nav [aria-pressed=true] {color:var(--wb-active,var(--brand-accent));border-color:currentColor;font-weight:600}
+.erp-financial p,.erp-close p {font-size:12px;color:var(--text-muted);margin:9px 0}
+.erp-financial [role=alert],.erp-close [role=alert] {color:var(--danger)}
+.erp-figures {border-collapse:collapse;width:100%;color:var(--text-primary);font-size:13px;font-variant-numeric:tabular-nums}
+.erp-figures :is(th,td) {text-align:right;padding:7px 10px;border-bottom:1px solid var(--border-subtle)}
+.erp-figures :is(th,td):first-child {text-align:left}
+.erp-figures td span {display:inline-block;width:32px;color:var(--text-muted);font-size:12px}
+.erp-figures [data-total],.erp-figures th {background:var(--surface-selected);font-weight:600}
+.erp-close {padding:16px 22px}
+.erp-income-totals {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:12px;padding:10px 0;border-radius:9px;
+  background:linear-gradient(115deg,var(--surface-selected),var(--surface-card));border:1px solid var(--border-subtle)}
+.erp-income-totals>div {padding:0 16px;font-size:12px;color:var(--text-muted)}
+.erp-income-totals>div+div {border-left:1px solid var(--border-subtle)}
+.erp-income-totals strong {display:block;color:var(--text-primary);font-size:16px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.erp-income-totals [data-loss] {color:var(--danger)}
+.erp-financial .erp-figures td {padding-block:5px}
+.erp-close footer {justify-content:flex-end;margin-top:14px}

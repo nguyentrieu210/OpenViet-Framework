@@ -194,10 +194,9 @@ test.describe("Workbench complete data experience", () => {
     ).toBeVisible();
     await search.fill("");
     await expect(pagination).toContainText("/ 1005 bản ghi");
-    const filter = page
-      .locator(".wb-filter-editor")
-      .filter({ has: page.locator("summary").filter({ hasText: /^Bộ lọc/ }) });
-    await filter.locator("summary").click();
+    const openFilter=()=>page.getByRole("button",{name:"Lọc",exact:true}).click();
+    const filter=page.getByRole("dialog",{name:"Lọc",exact:true});
+    await openFilter();
     await filter
       .getByRole("button", { name: "+ Điều kiện", exact: true })
       .click();
@@ -212,15 +211,18 @@ test.describe("Workbench complete data experience", () => {
     await expect(page.locator(".wb-data-grid tbody tr").first()).toContainText(
       "QA1000",
     );
+    await openFilter();
     await filter
       .getByLabel("Trường lọc 1", { exact: true })
       .selectOption("data.status");
     await filter.getByLabel("Giá trị lọc 1", { exact: true }).fill("closed");
     await filter.getByRole("button", { name: "Áp dụng bộ lọc" }).click();
     await expect(pagination).toContainText("/ 502 bản ghi");
+    await openFilter();
     await filter.getByRole("button", { name: "Xóa bộ lọc" }).click();
     await expect(pagination).toContainText("/ 1005 bản ghi");
     const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button",{name:"Thao tác khác",exact:true}).click();
     await page
       .getByRole("button", { name: "Xuất tất cả", exact: true })
       .click();
@@ -335,9 +337,8 @@ test.describe("Workbench complete data experience", () => {
   }) => {
     await loginToWorkbench(page, TOKEN);
     await openDoc(page, importName);
-    await page
-      .getByRole("tab", { name: "Nhập CSV / XLSX", exact: true })
-      .click();
+    await page.getByRole('button',{name:'Thao tác khác',exact:true}).click();
+    await page.getByRole('button',{name:'Nhập CSV / XLSX',exact:true}).click();
     const csv =
       "source_code,total,email\nIMP1,12.50,valid@example.com\nIMP2,20.00,broken-email\nIMP3,30.00,\n";
     await page.locator(".wb-import-panel input[type=file]").setInputFiles({
@@ -475,10 +476,10 @@ test.describe("Workbench complete data experience", () => {
     await expect(assistant.getByRole("status")).toContainText("Bảng đã đổi");
     await expect(assistant.getByRole("button", { name: "Áp dụng vào bản nháp" })).toHaveCount(0);
     await descriptions.first().fill("First");
-    await assistant.getByRole("button", { name: /Điều hướng ứng dụng/ }).click();
+    await assistant.getByRole("button", { name: "Về bảng", exact:true }).click();
     await expect(range).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "Trợ lý điều hướng" })
-      .getByRole("button", { name: /Trợ lý bảng/ })).toBeVisible();
+    await expect(assistant).toHaveCount(0);
+    await expect(page.locator(".doc-create-form").getByRole("button", {name:"Trợ lý bảng",exact:true})).toBeVisible();
     await page
       .getByRole("button", { name: "Đưa dòng 2 lên", exact: true })
       .click();
@@ -499,6 +500,7 @@ test.describe("Workbench complete data experience", () => {
       "First",
     ]);
     expect(record.data.payload).toEqual({ items: [1, 2], active: true });
+    await page.locator('.wb-data-grid tbody tr').filter({hasText:'Unique form '+tag}).locator('.doc-subject').click();
     await page
       .getByRole("button", { name: "In chứng từ", exact: true })
       .click();
@@ -509,6 +511,7 @@ test.describe("Workbench complete data experience", () => {
     );
     expect(await page.evaluate(() => Boolean(window.qaInjected))).toBe(false);
     await expect(print.locator(".wb-print-page img")).toHaveCount(0);
+    await print.getByText("Lưu mẫu in", { exact: true }).click();
     await print
       .getByLabel("Mã mẫu in", { exact: true })
       .fill("qa_print_" + tag);
@@ -537,9 +540,7 @@ test.describe("Workbench complete data experience", () => {
     await page.locator("textarea[name=payload]").fill("");
     await page.getByRole("button", { name: "Xóa dòng 2", exact: true }).click();
     await page.getByRole("button", { name: "Xóa dòng 1", exact: true }).click();
-    await page
-      .getByRole("button", { name: "Cập nhật bản nháp", exact: true })
-      .click();
+    await page.locator('.document-panel[data-detail]').getByRole("button",{name:"Lưu",exact:true}).click();
     await expect(
       page.getByText("Đã cập nhật bản nháp", { exact: true }),
     ).toBeVisible();
@@ -551,7 +552,8 @@ test.describe("Workbench complete data experience", () => {
     expect(cleared.data.contact ?? null).toBeNull();
     expect(cleared.data.payload ?? null).toBeNull();
     expect(cleared.data.lines).toEqual([]);
-    const tabCount = await page.locator(".dv-tab").count();
+    await page.getByRole('button',{name:'Đóng chi tiết',exact:true}).click();
+    await expect(page.locator('.document-panel[data-detail]')).toHaveCount(0);
     await page.keyboard.press("Control+k");
     const palette = page.locator("dialog.command-dialog:not(.session-dialog)");
     await palette.locator("input").fill("Unique form " + tag);
@@ -560,7 +562,8 @@ test.describe("Workbench complete data experience", () => {
       .filter({ hasText: "Chứng từ" })
       .first()
       .click();
-    await expect(page.locator(".dv-tab")).toHaveCount(tabCount + 1);
+    await expect(page.locator('.wb-data-grid:visible')).toHaveCount(1);
+    await expect(page.locator('.document-panel[data-detail]:visible')).toHaveCount(1);
     await expect(page.locator("input[name=code]:visible")).toHaveValue("FORM");
     expect(errors).toEqual([]);
   });

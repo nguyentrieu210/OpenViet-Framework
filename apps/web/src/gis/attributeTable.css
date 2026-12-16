@@ -1,0 +1,94 @@
+.ov-at {
+  display: flex; flex-direction: column; flex: none; min-width: 0; overflow: hidden;
+  color: var(--text-primary); background: var(--surface-card); font: 12px/1.35 var(--ov-font);
+  font-variant-numeric: tabular-nums;
+  --at-stripe: color-mix(in srgb, var(--surface-page) 52%, var(--surface-card));
+}
+
+.ov-at-tools, .ov-at-footer {
+  flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 6px;
+  white-space: nowrap; overflow-x: auto; scrollbar-width: thin;
+}
+.ov-at :is(button,select,input) { margin: 0; font: inherit; color: inherit; border: none; background: transparent }
+.ov-at button {
+  display: inline-flex; gap: 5px; align-items: center; justify-content: center;
+  height: 26px; min-width: 26px; padding: 0 5px; border-radius: 4px; cursor: pointer;
+}
+.ov-at button svg, .ov-at-tools label svg { font-size: 15px; flex: none }
+.ov-at button:disabled { opacity: .42; cursor: default }
+.ov-at button:enabled:hover { background: var(--surface-hover) }
+.ov-at button[aria-pressed=true] { background: var(--surface-selected); color: var(--wb-active) }
+.ov-at :is(button,select,tr):focus-visible, .ov-at-tools label:focus-within {
+  outline: 2px solid var(--wb-active); outline-offset: -2px;
+}
+.ov-at-tools select, .ov-at-tools label {
+  height: 26px; box-sizing: border-box; border: 1px solid var(--border-subtle);
+  border-radius: 4px; background: var(--surface-card); padding: 0 6px;
+}
+.ov-at-tools select { min-width: 90px; max-width: 180px; text-overflow: ellipsis }
+.ov-at-tools select + select { max-width: 140px }
+.ov-at-tools label { min-width: 125px; flex: 1; display: flex; gap: 6px; align-items: center }
+.ov-at-tools input { width: 100%; min-width: 0; padding: 0; height: 100%; outline: none }
+.ov-at-view { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; scroll-padding-top: 28px }
+.ov-at-view table {
+  border-spacing: 0; border-collapse: separate; width: max-content; min-width: 100%;
+  white-space: nowrap; text-align: left; font: inherit; color: inherit;
+}
+.ov-at-view :is(th,td) {
+  height: 26px; box-sizing: border-box; min-width: 80px; max-width: 250px; padding: 0 8px;
+  border-bottom: 1px solid var(--border-subtle); border-right: 1px solid var(--border-subtle);
+  overflow: hidden; text-overflow: ellipsis;
+}
+.ov-at-view th {
+  position: sticky; z-index: 2; top: 0; padding: 0; background: var(--surface-page);
+  border-top: 1px solid var(--border-subtle); font-weight: 600;
+}
+.ov-at-view th button { width: 100%; justify-content: flex-start; border-radius: 0; padding: 0 8px }
+.ov-at-view th button span { overflow: hidden; text-overflow: ellipsis }
+.ov-at-view th[aria-sort]:not([aria-sort=none]) { color: var(--wb-active) }
+.ov-at-view :is(th,td):first-child { position: sticky; left: 0; min-width: 54px; max-width: 140px }
+.ov-at-view th:first-child { z-index: 3 }
+.ov-at-view td { background: var(--surface-card) }
+.ov-at-view td[data-number] { text-align: right }
+.ov-at-view tbody tr[aria-disabled=false] { cursor: pointer }
+.ov-at-view tbody tr:nth-child(even) td { background: var(--at-stripe) }
+.ov-at-view tbody tr[aria-disabled=false]:hover td { background: var(--surface-hover) }
+.ov-at-view tbody tr[aria-selected=true] td { background: var(--surface-selected); font-weight: 600 }
+.ov-at-view tr[aria-selected=true] td:first-child { box-shadow: inset 3px 0 var(--wb-active) }
+.ov-at-empty { position: sticky; left: 0; color: var(--text-muted); text-align: center; padding: 8px }
+.ov-at-footer { border-top: 1px solid var(--border-subtle); padding-block: 2px }
+.ov-at-footer span:first-child { margin-right: auto }
+.ov-at-footer button { height: 21px; min-width: 22px; padding: 0 3px }
+
+.ov-at-view td[data-editable]:hover, .ov-at-view td[data-editable]:focus-visible {
+  cursor: text; outline: 1px solid var(--wb-active); outline-offset: -1px;
+}
+.ov-at-context, .ov-at-edit {
+  display: flex; align-items: center; gap: 4px; margin: 0; min-width: 0;
+}
+.ov-at-context {
+  flex: none; min-height: 34px; gap: 8px; padding-inline: 8px;
+  white-space: nowrap; overflow-x: auto; scrollbar-width: thin;
+}
+.ov-at-context strong { max-width: 24%; overflow: hidden; text-overflow: ellipsis }
+.ov-at-context > span, .ov-at-footer span + span { color: var(--text-muted) }
+.ov-at-context > button { margin-left: auto }
+.ov-at-view td[data-editing] {
+  padding: 2px; min-width: 228px; max-width: 320px;
+  outline: 2px solid var(--wb-active); outline-offset: -2px;
+}
+.ov-at-edit { flex: 1; flex-wrap: wrap; padding: 1px; font-weight: 400 }
+.ov-at-edit :is(input,select) {
+  box-sizing: border-box; height: 25px; padding: 0 6px; min-width: 72px; max-width: 100%;
+  background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: 4px;
+}
+.ov-at-edit :is(input,select):focus-visible { outline: 1px solid var(--wb-active); outline-offset: -1px }
+.ov-at-edit input { width: 100px; flex: 1 }
+.ov-at-edit button[type=submit] { color: var(--wb-active) }
+.ov-at-edit [role=alert] {
+  flex-basis: 100%; padding: 2px 4px; text-align: left; white-space: normal;
+  font-size: 12px; color: var(--danger);
+}
+
+.ov-at-view tr .ov-at-mark {min-width:30px;width:30px;max-width:30px;padding:0;text-align:center}
+.ov-at .ov-at-mark input {width:14px;height:14px;vertical-align:middle;cursor:pointer;accent-color:var(--wb-active)}

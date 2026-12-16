@@ -142,8 +142,53 @@ pub(super) fn directory_admin(state: &MemoryState, tenant: Uuid, user: &str) -> 
         })
 }
 
+pub(super) fn directory_user(state: &MemoryState, user: &TenantUserRecord) -> TenantUserRecord {
+    let mut result = user.clone();
+    if user.status == "active" && !state.account_names.is_empty() {
+        let name = state.organization_memberships.values()
+            .find(|m| m.tenant_id == user.tenant_id && m.user_id == user.user_id && m.status == "active")
+            .and_then(|m| state.account_names.get(&m.identity_key));
+        if let Some(name) = name {
+            result.display_name.clone_from(&name.display_name);
+        }
+    }
+    result
+}
+
 #[async_trait]
 impl OrganizationStore for MemoryDocumentStore {
+    async fn account_appearance(&self, key: &str) -> Result<Option<AccountAppearance>> {
+        Ok(self.state.read().await.account_appearances.get(key).cloned())
+    }
+
+    async fn set_account_appearance(&self, key: &str, value: AccountAppearance) -> Result<AccountAppearance> {
+        let mut state = self.state.write().await;
+        let next = value.change(state.account_appearances.get(key).cloned())?;
+        state.account_appearances.insert(key.into(), next.clone());
+        Ok(next)
+    }
+
+    async fn account_name(&self, key: &str) -> Result<Option<AccountName>> {
+        Ok(self.state.read().await.account_names.get(key).cloned())
+    }
+    async fn set_account_name(&self, key: &str, revision: i64, name: String) -> Result<AccountName> {
+        let mut state = self.state.write().await;
+        let next = AccountName::change(state.account_names.get(key).cloned(), revision, name)?;
+        state.account_names.insert(key.into(), next.clone());
+        Ok(next)
+    }
+    async fn identity_avatar(&self, key: &str) -> Result<IdentityAvatar> {
+        Ok(self.state.read().await.avatars.get(key).cloned().unwrap_or_default())
+    }
+    async fn update_identity_avatar(
+        &self, key: &str, revision: i64, jpeg: Option<Vec<u8>>,
+    ) -> Result<IdentityAvatar> {
+        let mut state = self.state.write().await;
+        let current = state.avatars.get(key).cloned().unwrap_or_default();
+        let next = current.changed(revision, jpeg)?;
+        state.avatars.insert(key.into(), next.clone());
+        Ok(next)
+    }
     async fn ensure_background_directory(&self, actor: &Principal) -> Result<()> {
         if !actor.capability_role_names().contains(&"admin") || !actor.can_access_workbench() {
             return Err(EngineError::Denied);

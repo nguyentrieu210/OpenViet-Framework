@@ -1,12 +1,27 @@
 import type { ReportResult } from "../types";
+import { useWorkbench } from '../WorkbenchContext';
+import { formatMoney,moneyCurrency } from '../money';
+import {metadataFieldName,type ReportAggregate} from '../dataQuery';
 import { displayValue } from "../dataQuery";
 export function ReportResultView({
   result,
   chart = "table",
+  labels,aggregates=[],
 }: {
+  aggregates?:ReportAggregate[];
   result: ReportResult;
   chart?: string;
+  labels?: ReadonlyMap<string,string>;
 }) {
+  const {metadata}=useWorkbench();
+  const fields=metadata.getDocType(result.app,result.doctype)?.fields??[];
+  const render=(column:string,value:unknown)=>{
+    const metric=aggregates.find(a=>a.alias===column);
+    const key=metadataFieldName(metric?.field??column);
+    const field=fields.find(f=>f.name===key);
+    const currency=field && metric?.op!=='count' && moneyCurrency(field);
+    return currency && value!=null ? formatMoney(String(value),currency):displayValue(value);
+  };
   const finite = result.chart_series
     .map((p) => Number(p.value))
     .filter(Number.isFinite);
@@ -29,7 +44,7 @@ export function ReportResultView({
           {result.chart_series.map((point, i) => (
             <div className="wb-kpi-card" key={i}>
               <span>{point.label}</span>
-              <strong>{point.value}</strong>
+              <strong>{render(aggregates[0]?.alias??'',point.value)}</strong>
               <small>{point.count} bản ghi</small>
             </div>
           ))}
@@ -47,7 +62,7 @@ export function ReportResultView({
               <div className="wb-report-bar-row" key={i}>
                 <div>
                   <strong>{point.label}</strong>
-                  <code>{point.value}</code>
+                  <code>{render(aggregates[0]?.alias??'',point.value)}</code>
                 </div>
                 <div className="wb-report-bar-track">
                   <span
@@ -68,7 +83,7 @@ export function ReportResultView({
           <thead>
             <tr>
               {result.columns.map((column) => (
-                <th key={column}>{column}</th>
+                <th key={column}>{labels?.get(column)??column}</th>
               ))}
             </tr>
           </thead>
@@ -86,7 +101,7 @@ export function ReportResultView({
               result.rows.map((row, i) => (
                 <tr key={i}>
                   {result.columns.map((column) => (
-                    <td key={column}>{displayValue(row[column])}</td>
+                    <td key={column}>{render(column,row[column])}</td>
                   ))}
                 </tr>
               ))

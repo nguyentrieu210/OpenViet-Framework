@@ -63,7 +63,7 @@ export function useAIConnection() {
   return useContext(Session)!;
 }
 
-export function ConnectionBar({ table = false }: { table?: boolean }) {
+export function ConnectionBar({ table = false, locked = false }: { table?: boolean; locked?: boolean; }) {
   const { status, run, loaded, busy, notice, source, choose } = useAIConnection();
   const [open, show] = useState(false);
   const field = useRef<HTMLInputElement>(null);
@@ -71,7 +71,7 @@ export function ConnectionBar({ table = false }: { table?: boolean }) {
   useEffect(() => { if (!loaded && !busy) void run('GET'); }, [loaded, busy, run]);
   const connected = status?.personal || status?.organization;
   const available = source === 'local' || status?.[source];
-  return <div className="ovf-ai-connection">
+  return <div className="ovf-ai-connection" inert={locked}>
     <div className="ovf-ai-strip">
       <IconSafe />
       {table && (connected || source !== 'local') ?
@@ -80,7 +80,7 @@ export function ConnectionBar({ table = false }: { table?: boolean }) {
           {(['organization', 'personal'] as const).map(s => <option key={s} value={s} disabled={!status?.[s]}>
             OpenAI · {labels[s]}</option>)}
         </select> :
-        <span>{busy === 'GET' ? 'Đang kiểm tra…' : connected ? 'OpenAI · ' + status?.model : 'Trên thiết bị'}</span>}
+        <span>{table ? 'Trên thiết bị' : 'Ảnh và bảng'}</span>}
       <Button size="small" type="text" icon={open ? <IconClose /> : <IconSettings />} aria-expanded={open}
         aria-label="Kết nối AI" onClick={() => show(!open)}>{open ? 'Đóng' : connected ? 'Quản lý' : 'Kết nối AI'}</Button>
     </div>
@@ -95,7 +95,7 @@ export function ConnectionBar({ table = false }: { table?: boolean }) {
         </div>)}
         {status.can_connect && !status.personal && endpoint && <div className="ovf-ai-key">
           <label>API key OpenAI cá nhân
-            <input className="control" type="password" autoComplete="off" spellCheck={false} autoCapitalize="none"
+            <input className="control" type="password" autoComplete="new-password" spellCheck={false} autoCapitalize="none"
               disabled={!!busy} ref={field} placeholder="Nhập khóa vào đây" onKeyDown={e => {
                 e.stopPropagation();
                 if (e.key === 'Enter') { e.preventDefault(); if (field.current?.value.trim()) void run('PUT', field.current); }

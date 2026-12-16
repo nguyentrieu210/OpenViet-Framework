@@ -1,66 +1,82 @@
+import type {IDockviewPanelProps} from 'dockview-react';
+import { OpenPanels } from './doctype/OpenPanels';
 import React, { useState } from 'react';
-import { Alert, Button, Empty, Spin } from '@arco-design/web-react';
-import { IconArrowRight, IconBook, IconCalendar, IconCompass, IconFile, IconNotification, IconRefresh, IconRight } from '@arco-design/web-react/icon';
+import { Empty } from '@arco-design/web-react';
+import { IconBook, IconCalendar, IconCheckCircle, IconDashboard, IconRefresh, IconRight } from '@arco-design/web-react/icon';
 import { useWorkbench } from '../WorkbenchContext';
-import { panelIdForDocType } from '../registries';
-import { useWorkHome } from './WorkHome';
+import { workStatus } from '../workItems';
+import { CreateMenu, useWorkHome } from './WorkHome';
+import { documentTile, ModuleGrid } from './ModuleGrid';
 
-import { Landscape } from '../brand/Landscape';
-
-export function Welcome() {
-  const { organizationName, displayName, principal, commands, openDocument } = useWorkbench();
-  const { notifications, notificationError, unread, refresh } = useWorkHome();
-  const [onlyUnread, setOnlyUnread] = useState(false);
-  const showAll = () => commands.execute('workbench:notifications-jobs');
-  const rows = notifications?.filter(row => !onlyUnread || !row.is_read);
-  return <section className="ovf-welcome" aria-label="Trang chủ Framework">
-    <div className="ovf-bulletin">
-      <header className="ovf-intro">
-        <Landscape />
-        <div>
-          <span><IconCalendar /> {new Date().toLocaleDateString('vi-VN', { dateStyle: 'full' })}</span>
-          <h1>Xin chào, {displayName || principal?.user_id}</h1>
-          <p>Chào mừng bạn đến với không gian làm việc {organizationName ? 'của ' + organizationName : 'OpenViet Framework'}. Theo dõi thông báo và cập nhật công việc của tổ chức tại đây.</p>
-        </div>
-      </header>
-      <div className="ovf-news-header"><h2>Thông báo</h2>
-        <Button type="text" icon={<IconRefresh />} aria-label="Làm mới thông báo" onClick={refresh}/>
-        <Button type="text" onClick={showAll}>Xem tất cả <IconArrowRight /></Button>
+function AppInbox() {
+  const { appItems, refresh, loading, error } = useWorkHome();
+  const { metadata, openDocument } = useWorkbench();
+  const [done, setDone] = useState(false);
+  const items = appItems.filter(row => {
+    const doc = metadata.getDocType(row.app, row.doctype);
+    return doc && !doc.is_child && row.status === (done ? 'submitted' : 'draft');
+  });
+  return <section className="app-inbox" aria-label="Việc được giao">
+    <header>
+      <h2>Việc được giao</h2>
+      <div className="app-inbox-tabs">
+        <button type="button" aria-pressed={!done} onClick={() => setDone(false)}>Cần xử lý</button>
+        <button type="button" aria-pressed={done} onClick={() => setDone(true)}>Đã duyệt</button>
       </div>
-      <div className="ovf-news-tabs">
-        <button type="button" aria-pressed={!onlyUnread} onClick={() => setOnlyUnread(false)}>Mới nhất</button>
-        <button type="button" aria-pressed={onlyUnread} onClick={() => setOnlyUnread(true)}>Chưa đọc ({unread})</button>
-      </div>
-      {notificationError ? <Alert type="error" content="Không tải được thông báo. Hãy thử làm mới." /> :
-        !rows ? <Spin /> : !rows.length ? <Empty description={onlyUnread ? 'Bạn đã đọc hết thông báo.' : 'Chưa có thông báo.'} /> :
-        rows.slice(0, 12).map(row => <button key={row.id} type="button" className="ovf-news-row" data-unread={!row.is_read}
-          onClick={() => row.app && row.doctype && row.document_id && openDocument ? openDocument(row.app, row.doctype, row.document_id) : showAll()}>
-          <IconNotification /><span><strong>{row.title}</strong><small>{row.body}</small></span>
-          {row.created_at && <time>{new Date(row.created_at).toLocaleDateString('vi-VN')}</time>}
-          <IconRight />
-        </button>)}
-    </div>
+      <button type="button" className="app-reload" aria-label="Làm mới công việc" title="Làm mới công việc" onClick={refresh}><IconRefresh /></button>
+    </header>
+    {loading ? <p role="status">Đang tải công việc…</p> : error ?
+      <p role="alert">Không tải được công việc. <button type="button" onClick={refresh}>Thử lại</button></p> :
+      !items.length ? <div className="app-inbox-empty"><IconCheckCircle aria-hidden="true" />
+        <span>{done ? 'Chưa có việc đã duyệt.' : 'Bạn không có việc nào cần xử lý.'}</span>
+      </div> :
+      items.map(item => {
+        const label = metadata.getDocType(item.app, item.doctype)?.label;
+        return <button key={item.id} type="button" className="app-assignment"
+          onClick={() => openDocument?.(item.app, item.doctype, item.document_id)}>
+          <span><strong>{item.body || label}</strong><small>{[item.doc_no, item.body && label].filter(Boolean).join(' · ')}</small></span>
+          <span className="app-status" data-done={done}>{workStatus(item)}</span>
+          {item.due_date && <time dateTime={item.due_date}><IconCalendar /> Hạn {item.due_date.split('-').reverse().join('/')}</time>}
+          <IconRight aria-hidden="true" />
+        </button>;
+      })}
   </section>;
 }
 
-export function AppHome() {
-  const { workspaceApp, metadata, commands, workspaces = [] } = useWorkbench();
+export function AppHome({containerApi}:IDockviewPanelProps) {
+  const { workspaceApp, metadata, commands, workspaces = [], workspace, health, principal } = useWorkbench();
+  const { framework } = useWorkHome();
   const app = metadata.getApps().find(item => item.id === workspaceApp);
-  const docs = metadata.getDocTypesByApp(workspaceApp || '').filter(doc => !doc.is_child);
+  const docs = metadata.getDocTypesByApp(workspaceApp || '').filter(doc => !doc.is_child &&
+    !workspaces.some(item => item.documents?.some(row => row.app === doc.app && row.name === doc.name)));
   if (!app) return <Empty description="Không tìm thấy ứng dụng trong tổ chức này." />;
-  const Icon = /gis/i.test(app.label) ? IconCompass : IconBook;
-  return <section className="ovf-welcome" aria-label="Không gian nghiệp vụ">
-    <div className="ovf-bulletin">
-      <header className="ovf-app-title"><Icon /><div><h1>{app.label}</h1>{app.description && <p>{app.description}</p>}</div></header>
-      <h2>Phân hệ nghiệp vụ</h2>
-      <div className="ovf-modules">{workspaces.map(item => <button key={item.id} type="button"
-        onClick={() => commands.execute('workspace:' + item.id)}>
-        {React.createElement(item.icon ?? IconBook)}<span>{item.title}</span><IconRight />
-      </button>)}{docs.filter(doc => !workspaces.some(item => item.documents?.some(row => row.app === doc.app && row.name === doc.name))).map(doc => <button key={doc.name} type="button"
-        onClick={() => commands.execute(panelIdForDocType(doc.app, doc.name))}>
-        <IconFile /><span>{doc.label}{doc.description && <small>{doc.description}</small>}</span><IconRight />
-      </button>)}</div>
-      {!docs.length && !workspaces.length && <Empty description="Chưa có phân hệ khả dụng." />}
+  const overview = framework && !workspace && health?.documents_enabled && principal;
+  const description = app.id === 'demo' ? docs.map(doc=>doc.label).join(' · ') : app.description;
+  const modules = [
+    ...workspaces.map(item => {
+      const Icon = item.icon ?? IconBook;
+      return {id:'workspace:' + item.id, title:item.title, icon:<Icon/>, tone:'blue'};
+    }),
+    ...docs.map(doc => documentTile(doc)),
+  ];
+  return <section className="app-home" aria-label="Không gian nghiệp vụ">
+    <div className="app-home-inner">
+      <header className="app-banner">
+        <h1>{app.label}</h1>
+        {description && <p>{description}</p>}
+        <div className="app-shortcuts">
+          {overview && <CreateMenu documents={docs} />}
+          {containerApi && overview && <OpenPanels dock={containerApi}/>}
+          {commands.list().some(item => item.id === 'workbench:reports') && <button type="button" className="app-reports"
+            onClick={() => commands.execute('workbench:reports')}><IconDashboard aria-hidden="true" />Báo cáo</button>}
+        </div>
+      </header>
+      <section aria-label="Phân hệ nghiệp vụ">
+        <h2>Phân hệ nghiệp vụ</h2>
+        <ModuleGrid items={modules}/>
+        {!modules.length && <Empty description="Chưa có phân hệ khả dụng." />}
+      </section>
+      {overview && modules.length > 0 && <AppInbox />}
     </div>
   </section>;
 }

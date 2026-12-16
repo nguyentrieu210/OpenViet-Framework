@@ -1,0 +1,11 @@
+.ovg-create.ovg-guide{width:min(590px,88vw);padding:0}
+.ovg-guide>header{padding:10px 20px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border-subtle)}
+.ovg-guide>section{padding:14px 20px;max-height:70vh;overflow:auto;font-size:13px;line-height:1.55}
+.ovg-guide h2{font-size:16px;margin-top:0}
+.ovg-guide dl{display:grid;grid-template-columns:100px 1fr;gap:10px}
+.ovg-guide dd{margin:0}
+.ovg-guide dt,.ovg-guide summary{font-weight:600}
+.ovg-guide details{border-top:1px solid var(--border-subtle);padding-block:10px}
+.ovg-guide summary{cursor:pointer}
+.ovg-guide input{box-sizing:border-box;width:100%;margin-bottom:8px}
+.ovg-guide pre{user-select:text;background:var(--color-fill-1);padding:10px}

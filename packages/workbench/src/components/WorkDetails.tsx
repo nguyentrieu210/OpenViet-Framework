@@ -1,9 +1,11 @@
+import { formatMoney } from '../money';
+import { AccountPhoto } from '../identity/AccountPhoto';
 import { useEffect, useState } from 'react';
 import { Button, Image, Tag } from '@arco-design/web-react';
 import { IconArrowRight, IconDownload, IconFile, IconLaunch } from '@arco-design/web-react/icon';
 import { useWorkbench } from '../WorkbenchContext';
 import type { AttachmentRecord, DocumentRecord } from '../types';
-import { request, workStatus, type WorkItem } from '../workItems';
+import { request, workParticipant, workStatus, type WorkItem } from '../workItems';
 
 function gisUrl(value?: string) {
   if (!value) return;
@@ -38,7 +40,9 @@ function Evidence({ files, token }: { files: AttachmentRecord[]; token: string }
 }
 
 export function WorkDetails({ item }: { item: WorkItem }) {
-  const { metadata, authToken, openDocument, principal } = useWorkbench();
+  const { metadata, authToken, openDocument, principal, displayName } = useWorkbench();
+  const sender = workParticipant(item.created_by, item.sender_name, principal?.user_id, displayName);
+  const initials = sender.split(/\s+/).slice(-2).map(word => Array.from(word)[0]).join('').toUpperCase();
   const [doc, setDoc] = useState<DocumentRecord>();
   const [files, setFiles] = useState<AttachmentRecord[]>([]);
   const [link, setLink] = useState<string>();
@@ -53,6 +57,7 @@ export function WorkDetails({ item }: { item: WorkItem }) {
     setError(''); setFileError('');
     request<DocumentRecord>(path, authToken, signal).then(record => {
       if (signal.aborted) return;
+      if (!record?.data || typeof record.data !== 'object') throw new Error('Không đọc được nội dung phiếu.');
       setDoc(record);
       request<AttachmentRecord[]>(path + '/attachments', authToken, signal)
         .then(rows => { if (!signal.aborted) setFiles(rows); })
@@ -90,11 +95,13 @@ export function WorkDetails({ item }: { item: WorkItem }) {
       {workStatus({ ...item, status: doc.status, workflow_state: doc.workflow_state || null })}
     </Tag>{doc.doc_no}</header>
     <h1>{typeof title === 'string' && title.trim() || item.body || type?.label || item.doctype}</h1>
-    {/^-?\d+$/.test(amount) && <strong className="wh-money">{BigInt(amount).toLocaleString('vi-VN')} ₫</strong>}
+    {/^-?\d+$/.test(amount) && <strong className="wh-money">{formatMoney(amount,'VND')} ₫</strong>}
     <Evidence files={files} token={authToken} />
     <dl>
-      <div><dt>Người gửi</dt><dd><span className="wb-avatar">{item.created_by.slice(0, 1).toUpperCase()}</span>{item.created_by}</dd></div>
-      {item.assignee_user_id && item.created_by !== item.assignee_user_id && item.created_by === principal?.user_id && <div><dt>Người nhận</dt><dd>{item.assignee_user_id}</dd></div>}
+      <div><dt>Người gửi</dt><dd><span className="wb-avatar" aria-hidden="true">{item.created_by === principal?.user_id
+        ? <AccountPhoto>{initials}</AccountPhoto> : initials}</span>{sender}</dd></div>
+      {item.assignee_user_id && item.created_by !== item.assignee_user_id && item.created_by === principal?.user_id &&
+        <div><dt>Người nhận</dt><dd>{workParticipant(item.assignee_user_id, item.assignee_name)}</dd></div>}
       {typeof department === 'string' && <div><dt>Phòng ban</dt><dd>{department}</dd></div>}
       <div><dt>Ngày gửi</dt><dd>{new Date(item.created_at).toLocaleDateString('vi-VN')}</dd></div>
       {item.due_date && <div><dt>Hạn xử lý</dt><dd>{item.due_date.split('-').reverse().join('/')}</dd></div>}

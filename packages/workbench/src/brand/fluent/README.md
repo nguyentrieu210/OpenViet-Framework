@@ -1,0 +1,1 @@
+Microsoft Fluent UI System Icons, MIT license. Original [Home 20 filled and regular](https://github.com/microsoft/fluentui-system-icons/tree/main/assets/Home/SVG) and [Caret Right 12 filled](https://github.com/microsoft/fluentui-system-icons/tree/main/assets/Caret%20Right/SVG).

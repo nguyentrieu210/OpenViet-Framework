@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { GisError, type GisField, type GisManualLayer } from './api';
-import { describe, gis } from './useProject';
+import { describe, gis as defaultClient } from './useProject';
 import './projectTools.css';
 
 type Props = {
+  client?: typeof defaultClient;
   organizationId: string;
   projectId?: string;
   disabled: boolean;
@@ -28,7 +29,7 @@ export function ProjectTools(props: Props) {
   </div>;
 }
 
-function CreateDialog({ organizationId, projectId, disabled, mode, close, onCreated, onExpired }: Props & {
+export function CreateDialog({ client:gis=defaultClient, organizationId, projectId, disabled, mode, close, onCreated, onExpired }: Props & {
   mode: Mode; close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);

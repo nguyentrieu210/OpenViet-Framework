@@ -130,8 +130,88 @@ async fn insert_user(
     Ok(())
 }
 
+async fn read_avatar(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<IdentityAvatar> {
+    Ok(sqlx::query_as("SELECT revision,jpeg FROM ovf.identity_avatar WHERE identity_key=$1")
+        .bind(key).fetch_optional(&mut **tx).await?.unwrap_or_default())
+}
+
+async fn read_appearance(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<Option<AccountAppearance>> {
+    Ok(sqlx::query_as("SELECT revision,theme,palette FROM ovf.account_appearance WHERE identity_key=$1")
+        .bind(key).fetch_optional(&mut **tx).await?)
+}
+
+async fn read_name(tx: &mut Transaction<'_, Postgres>, key: &str) -> Result<Option<AccountName>> {
+    Ok(sqlx::query_as("SELECT revision,display_name FROM ovf.account_name WHERE identity_key=$1")
+        .bind(key).fetch_optional(&mut **tx).await?)
+}
+
 #[async_trait]
 impl OrganizationStore for PgDocumentStore {
+    async fn account_appearance(&self, key: &str) -> Result<Option<AccountAppearance>> {
+        let mut tx = self.pool.begin().await?;
+        identity_context(&mut tx, key).await?;
+        let value = read_appearance(&mut tx, key).await?;
+        tx.commit().await?;
+        Ok(value)
+    }
+
+    async fn set_account_appearance(&self, key: &str, value: AccountAppearance) -> Result<AccountAppearance> {
+        let mut tx = self.pool.begin().await?;
+        identity_context(&mut tx, key).await?;
+        lock_identity(&mut tx, key).await?;
+        let next = value.change(read_appearance(&mut tx, key).await?)?;
+        sqlx::query("INSERT INTO ovf.account_appearance(identity_key,revision,theme,palette) VALUES($1,$2,$3,$4)
+                     ON CONFLICT(identity_key) DO UPDATE SET revision=excluded.revision,theme=excluded.theme,palette=excluded.palette
+                     WHERE ovf.account_appearance.revision < excluded.revision")
+            .bind(key).bind(next.revision).bind(&next.theme).bind(&next.palette).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(next)
+    }
+
+    async fn account_name(&self, key: &str) -> Result<Option<AccountName>> {
+        let mut tx = self.pool.begin().await?;
+        identity_context(&mut tx, key).await?;
+        let name = read_name(&mut tx, key).await?;
+        tx.commit().await?;
+        Ok(name)
+    }
+    async fn set_account_name(&self, key: &str, revision: i64, name: String) -> Result<AccountName> {
+        let mut tx = self.pool.begin().await?;
+        identity_context(&mut tx, key).await?;
+        lock_identity(&mut tx, key).await?;
+        let previous = read_name(&mut tx, key).await?;
+        let next = AccountName::change(previous, revision, name)?;
+        sqlx::query("INSERT INTO ovf.account_name(identity_key,revision,display_name) VALUES($1,$2,$3)
+                     ON CONFLICT(identity_key) DO UPDATE SET revision=excluded.revision,display_name=excluded.display_name
+                     WHERE ovf.account_name.revision < excluded.revision")
+            .bind(key).bind(next.revision).bind(&next.display_name).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(next)
+    }
+    async fn identity_avatar(&self, key: &str) -> Result<IdentityAvatar> {
+        let mut tx = self.pool.begin().await?;
+        identity_context(&mut tx, key).await?;
+        let avatar = read_avatar(&mut tx, key).await?;
+        tx.commit().await?;
+        Ok(avatar)
+    }
+    async fn update_identity_avatar(
+        &self, key: &str, revision: i64, jpeg: Option<Vec<u8>>,
+    ) -> Result<IdentityAvatar> {
+        let mut tx = self.pool.begin().await?;
+        identity_context(&mut tx, key).await?;
+        lock_identity(&mut tx, key).await?;
+        let current = read_avatar(&mut tx, key).await?;
+        let previous = current.revision;
+        let next = current.changed(revision, jpeg)?;
+        if previous != next.revision {
+            sqlx::query("INSERT INTO ovf.identity_avatar(identity_key,revision,jpeg) VALUES($1,$2,$3)
+                         ON CONFLICT(identity_key) DO UPDATE SET revision=excluded.revision,jpeg=excluded.jpeg")
+                .bind(key).bind(next.revision).bind(&next.jpeg).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(next)
+    }
     async fn ensure_background_directory(&self, actor: &Principal) -> Result<()> {
         if !actor.capability_role_names().contains(&"admin") || !actor.can_access_workbench() {
             return Err(EngineError::Denied);
@@ -171,7 +251,7 @@ impl OrganizationStore for PgDocumentStore {
         &self,
         identity_key: &str,
     ) -> Result<Vec<OrganizationMembership>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.directory().pool.begin().await?;
         identity_context(&mut tx, identity_key).await?;
         let rows=sqlx::query_as::<_,OrganizationMembership>(&format!("SELECT {MEMBER_COLS} FROM ovf.identity_membership WHERE identity_key=$1 ORDER BY created_at,tenant_id"))
             .bind(identity_key).fetch_all(&mut *tx).await?;
@@ -183,7 +263,7 @@ impl OrganizationStore for PgDocumentStore {
         tenant_id: Uuid,
         user_id: &str,
     ) -> Result<Option<OrganizationMembership>> {
-        let mut tx = self.scoped(tenant_id).await?;
+        let mut tx = self.directory().scoped(tenant_id).await?;
         let row = sqlx::query_as::<_, OrganizationMembership>(&format!(
             "SELECT {MEMBER_COLS} FROM ovf.identity_membership WHERE tenant_id=$1 AND user_id=$2"
         ))
@@ -506,7 +586,7 @@ impl OrganizationStore for PgDocumentStore {
         Ok(())
     }
     async fn organization_session(&self, token_hash: &str) -> Result<Option<OrganizationSession>> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.directory().pool.begin().await?;
         credential_context(&mut tx, token_hash).await?;
         let row = sqlx::query_as::<_, OrganizationSession>(&format!(
             "SELECT {SESSION_COLS} FROM ovf.organization_session WHERE token_hash=$1"

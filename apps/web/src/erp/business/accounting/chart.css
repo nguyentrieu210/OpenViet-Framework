@@ -1,0 +1,37 @@
+.erp-chart {display:grid;gap:12px;padding:16px 22px;color:var(--text-primary);font-size:13px}
+.erp-chart-row,.erp-chart footer {display:flex;gap:12px;align-items:center}
+.erp-chart .erp-chart-row>.control {flex:1;min-width:0}
+.erp-chart-row .ovf-lookup {flex:0 0 124px}
+.erp-chart-row a {color:var(--wb-active,var(--brand-accent))}
+.erp-chart-row>span,.erp-chart>span {color:var(--text-muted)}
+.erp-chart-table {max-height:42vh;overflow:auto;border:1px solid var(--border-subtle);border-radius:9px}
+.erp-chart-table table {width:100%;border-collapse:collapse;font-size:12px;text-align:left}
+.erp-chart-table th {position:sticky;top:0;background:var(--surface-card);text-align:left}
+.erp-chart-table :is(td,th) {padding:6px 8px;border-bottom:1px solid var(--border-subtle)}
+.erp-chart-table tr:hover,.erp-chart-table tr:has(td input:checked) {background:var(--surface-selected)}
+.erp-chart-table input {accent-color:var(--brand-accent)}
+.erp-chart-table p {text-align:center;padding:16px}
+.erp-chart footer {justify-content:flex-end}
+.erp-journal-filter {display:flex;align-items:center;gap:6px;flex:1;min-width:0}
+.erp-journal-filter .control {font-size:12px;min-width:0;height:30px}
+.erp-journal-filter input.control {flex:1;max-width:350px}
+.erp-journal-filter select.control {width:auto;max-width:145px}
+.erp-entry-tools,.erp-entry-detail>header {display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;font-size:14px}
+.erp-entry-detail>header {border-bottom:1px solid var(--border-subtle)}
+.erp-entry-detail :is(h3,p,dd){margin:10px 0;overflow-wrap:anywhere}
+.erp-entry-detail :is(dt,p){color:var(--text-muted)}
+.erp-entry-detail dl {display:grid;grid-template-columns:auto 1fr;align-items:baseline;column-gap:20px}
+.erp-entry-detail .panel-actions {display:flex;align-items:center;justify-content:space-between;margin-top:14px}
+.erp-entry-detail .erp-figures {width:100%}
+.erp-entry {cursor:pointer}
+.erp-entry:focus-visible {outline:2px solid var(--brand-accent);outline-offset:-2px}
+.ovf-surface:has(.erp-entry-detail) .erp-entry[data-current]>td:first-child {box-shadow:inset 3px 0 var(--brand-accent)}
+.ovf-surface:has(.erp-entry-detail) .erp-entry[data-current]>td,.erp-entry:hover>td {background:var(--surface-selected)}
+.erp-account-form {display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:18px 22px}
+.erp-account-form .control {width:100%}
+.erp-account-form button[type=submit] {grid-column:1/-1;justify-self:end}
+.ovf-workbench .doc-dialog:has(.erp-journal-form) {width:min(920px,94vw)}
+.doc-dialog :is(.erp-journal-form,.erp-reversal-form) {padding:14px 20px}
+.erp-journal-form .form-fieldset {border:0;padding:0}
+.erp-journal-form .child-table {table-layout:fixed;width:100%}
+.erp-journal-form .child-table .control {min-width:0;width:100%}

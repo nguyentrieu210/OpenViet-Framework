@@ -1,3 +1,4 @@
+import {useDocumentFetch} from '../../WorkbenchContext';
 import { useEffect, useState } from "react";
 import { Alert, Button, Spin } from "@arco-design/web-react";
 import type { DocumentRecord } from "../../types";
@@ -10,6 +11,7 @@ export function DraftTrash({ path, token, onRestored }: {
   token: string;
   onRestored: (record: DocumentRecord) => void;
 }) {
+  const documentFetch = useDocumentFetch();
   const [page, setPage] = useState<Page>();
   const [cursor, setCursor] = useState("");
   const [error, setError] = useState("");
@@ -21,7 +23,7 @@ export function DraftTrash({ path, token, onRestored }: {
     setError("");
     void (async () => {
       try {
-        const response = await fetch(path + "/trash" + (cursor ? "?after=" + cursor : ""), {
+        const response = await documentFetch(path + "/trash" + (cursor ? "?after=" + cursor : ""), {
           headers: { Authorization: "Bearer " + token }, signal: controller.signal,
         });
         if (!response.ok) throw new Error("Không thể đọc thùng rác (" + response.status + ")");
@@ -38,7 +40,7 @@ export function DraftTrash({ path, token, onRestored }: {
     setSaving(true);
     setError("");
     try {
-      const response = await fetch(path + "/" + entry.id + "/restore", {
+      const response = await documentFetch(path + "/" + entry.id + "/restore", {
         method: "POST",
         headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
         body: JSON.stringify({ expected_version: entry.version }),

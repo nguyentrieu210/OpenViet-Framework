@@ -1,0 +1,24 @@
+.ovg-doc {padding:7px 0;border-bottom:1px solid var(--border-subtle);font-size:12px}
+.ovg-doc-bar,.ovg-doc-options>div,.ovg-revisions>div {display:flex;align-items:center;gap:4px}
+.ovg-doc-bar button:first-child,.ovg-doc-options span,.ovg-revisions span {flex:1;min-width:0;justify-content:flex-start;overflow-wrap:anywhere}
+.gis-panel .ovg-doc button {padding:5px 6px;min-height:26px;gap:4px}
+.gis-panel .ovg-doc-bar button:not(.gis-primary) {background:transparent;border-color:transparent}
+.gis-panel .ovg-doc button:enabled:is(:hover,[aria-pressed=true]):not(.gis-primary) {color:var(--wb-active);background:var(--surface-selected)}
+.ovg-doc-bar button[aria-expanded=false] svg {transform:rotate(-90deg)}
+.ovg-doc-options {display:grid;gap:5px;margin:6px 0;padding:6px;background:var(--surface-raised);border-radius:6px}
+.ovg-doc-options>div>button {flex:1}
+.ovg-doc-options>div:first-child>button {flex:none}
+.ovg-revisions {max-height:215px;overflow:auto}
+.ovg-revisions>div {border-top:1px solid var(--border-subtle);padding:7px 0}
+.ovg-revisions small {display:block}
+.ovg-doc p {margin:6px 2px}
+
+.ovg-doc-options{min-width:0}
+.ovg-project-crs,.ovg-qgis-project{padding-block:6px;border-top:1px solid var(--border-subtle);min-width:0;overflow-wrap:anywhere}
+.ovg-qgis-project summary{cursor:pointer;font-weight:600}
+.ovg-doc-options :is(label,small){display:block}
+.ovg-doc-options :is(input,select){display:block;width:100%;max-width:100%;box-sizing:border-box;margin:5px 0;padding:4px;font:inherit;color:inherit;background:var(--surface-card);border:1px solid var(--border-control);border-radius:4px}
+.ovg-doc-options section>div,.ovg-qgis-project>div{display:flex;gap:6px;flex-wrap:wrap;padding:6px 0}
+.ovg-qgis-project ul{padding-inline-start:16px}
+.ovg-qgis-project i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-inline-end:5px}
+.ovg-qgis-project [role=alert]{color:var(--danger)}

@@ -1,0 +1,21 @@
+.ov-local-gis {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  color: var(--text-primary);
+  background: var(--surface-page);
+  font: 14px/1.45 var(--ov-font);
+}
+.ov-local-gis[data-over=true] { outline: 2px dashed var(--wb-active); outline-offset: -5px }
+.ov-local-map { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: auto }
+.ov-local-map > .ovg-map { flex: 1 1 0; height: auto }
+.ov-local-gis [role=alert] { color: var(--danger); padding: 6px 14px; max-height: 90px; overflow: auto; overflow-wrap: anywhere }
+
+.ov-local-gis .ovg-map { border: 0; border-radius: 0 }
+.ov-local-gis .gis-panel .gis-section button { padding: 4px; border: 0; background: transparent }
+.ov-local-gis .gis-search input { color: var(--text-primary) }
+
+.ov-local-map[data-globe=true] > .ovg-map {display:none}
+.ov-local-map > .ov-globe {flex:1 1 0;min-height:180px}

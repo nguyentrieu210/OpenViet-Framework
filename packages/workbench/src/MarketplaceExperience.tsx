@@ -1,8 +1,10 @@
+import {IconRefresh,IconApps} from '@arco-design/web-react/icon';
+import { followStoreLink } from "./identity/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useIdentity } from "./identity/IdentityContext";
 import { request, useResource } from "./websiteContent";
 import { ServiceApps, isServiceApp } from "./ServiceApps";
-interface CatalogItem {
+export interface CatalogItem {
   app_id: string; title: string; description?: string; version: number; publisher_id: string; digest: string;
   license: string; homepage: string; capabilities: string[]; dependencies: string[]; doctype_count: number;
   requires_subscription: boolean; versions: number[];
@@ -80,7 +82,7 @@ function PreviewSummary({ report }: { report: InstallPreview }) {
   </section>;
 }
 
-function CatalogCards({ items, status, appAvailability, onInstall, onPreview, preview, onDisable, onCheckout, onPortal, busy }: { items: CatalogItem[]; status?: Status; appAvailability?: NativeApp[]; onInstall?: (app: CatalogItem, accepted: string[]) => void; onPreview?: (app: CatalogItem, accepted: string[]) => void; preview?: ReviewedPreview; onDisable?: (app: string) => void; onCheckout?: (app: string) => void; onPortal?: (app: string) => void; busy?: string }) {
+export function CatalogCards({ items, status, appAvailability, onInstall, onPreview, preview, onDisable, onCheckout, onPortal, busy }: { items: CatalogItem[]; status?: Status; appAvailability?: NativeApp[]; onInstall?: (app: CatalogItem, accepted: string[]) => void; onPreview?: (app: CatalogItem, accepted: string[]) => void; preview?: ReviewedPreview; onDisable?: (app: string) => void; onCheckout?: (app: string) => void; onPortal?: (app: string) => void; busy?: string }) {
   const [accepted, setAccepted] = useState<Record<string, string[]>>({});
   return <div className="ovf-entry-app-grid">{items.map(app => {
     const installed = status?.installed.find(row => row.app_id === app.app_id);
@@ -109,18 +111,11 @@ function CatalogCards({ items, status, appAvailability, onInstall, onPreview, pr
         {installed?.enabled && <button disabled={Boolean(busy)} onClick={() => onDisable?.(app.app_id)}>Tắt ứng dụng</button>}
         {app.requires_subscription && !entitled && <button disabled={Boolean(busy) || !status?.billing_configured} onClick={() => onCheckout?.(app.app_id)}>Xem giá và đăng ký</button>}
         {entitlement && <button disabled={Boolean(busy) || !status?.billing_configured} onClick={() => onPortal?.(app.app_id)}>Quản lý thuê bao</button>}
-      </div> : <a className="ovf-entry-button" href="/marketplace">Mở quản trị để cài</a>}
+      </div> : <a className="ovf-entry-button" href="/marketplace" onClick={followStoreLink}>Mở quản trị để cài</a>}
       {preview && matchingPreview && <PreviewSummary report={preview.report} />}
       {onInstall && app.requires_subscription && !status?.billing_configured && <p>Nhà cung cấp thanh toán chưa được cấu hình trên máy chủ này.</p>}
     </article>;
   })}</div>;
-}
-export function PublicMarketplaceExperience() {
-  const catalog = useResource<CatalogItem[]>("/api/marketplace/catalog");
-  return <div className="ovf-entry-dashboard"><header className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">OPENVIET MARKETPLACE</p><h1>Danh mục ứng dụng</h1><p>Các gói được nhà phát hành ký và được quản trị máy chủ chấp nhận phân phối.</p></div><a href="/apps">Về ứng dụng</a></header>
-    {catalog.loading && <p role="status">Đang tải danh mục…</p>}{catalog.error && <p role="alert" className="ovf-site-error">{catalog.error}</p>}
-    <CatalogCards items={catalog.data || []} />{!catalog.loading && !catalog.data?.length && <p>Máy chủ chưa phân phối gói ứng dụng đã ký.</p>}
-  </div>;
 }
 export function MarketplaceExperience() {
   const identity = useIdentity(); const catalog = useResource<CatalogItem[]>("/api/marketplace/catalog"); const status = useResource<Status>("/api/marketplace/status", identity.token);
@@ -133,7 +128,8 @@ export function MarketplaceExperience() {
     setPreview(undefined);
     return () => previewRequest.current?.abort();
   }, [identity.token]);
-  const refresh = () => { setPreview(undefined); catalog.refresh(); status.refresh(); native.refresh(); };
+  const [check,setCheck]=useState(0);
+  const refresh = () => { setCheck(v=>v+1); setPreview(undefined); catalog.refresh(); status.refresh(); native.refresh(); };
   async function perform(app: string, action: () => Promise<unknown>, text: string) {
     setBusy(app); setError(""); setNotice("");
     try { await action(); refresh(); setNotice(text); } catch (error) { setError(String(error)); } finally { setBusy(""); }
@@ -164,15 +160,19 @@ export function MarketplaceExperience() {
     }
   }
   const signedIds = new Set(catalog.data?.map(app => app.app_id));
-  return <div className="ovf-entry-dashboard"><header className="ovf-entry-page-heading"><div><p className="ovf-entry-eyebrow">OPENVIET MARKETPLACE</p><h1>Kho ứng dụng</h1><p>Xem nhà phát hành, phiên bản và quyền trước khi cài cho doanh nghiệp.</p></div><div className="ovf-site-actions"><a href="/catalog">Danh mục công khai</a><button onClick={refresh}>Kiểm tra trạng thái</button><a href="/website">Liên kết ứng dụng khác</a></div></header>
+  const additional = catalog.data?.filter(app => !isServiceApp(app.app_id)) ?? [];
+  const integrated = native.data?.filter(app => !signedIds.has(app.app_id)) ?? [];
+  return <div className="ovf-entry-dashboard ovf-manage"><header className="ovf-entry-page-heading">
+    <h1>Kho ứng dụng</h1>
+    <div className="ovf-site-actions"><button onClick={refresh} aria-label="Kiểm tra dịch vụ" title="Cập nhật trạng thái ứng dụng" disabled={!!busy || status.loading || catalog.loading || native.loading}><IconRefresh aria-hidden/>Làm mới</button></div>
+  </header>
     {(error || catalog.error || status.error || native.error) && <p role="alert" className="ovf-site-error">{error || catalog.error || status.error || native.error}</p>}{notice && <p role="status" className="ovf-site-success">{notice}</p>}
-    <ServiceApps key={identity.principal?.tenant_id} token={identity.token} admin catalog={catalog.data || []} installed={status.data?.installed.map(a=>a.app_id)} refresh={refresh} />
-    <h2>Gói phân phối có chữ ký</h2><CatalogCards items={(catalog.data || []).filter(app => !isServiceApp(app.app_id))} status={status.data || undefined} appAvailability={native.data || undefined} busy={busy}
+    <ServiceApps check={check} key={identity.principal?.tenant_id} token={identity.token} admin catalog={catalog.data || []} installed={status.data?.installed.map(a=>a.app_id)} refresh={refresh} />
+    {additional.length > 0 && <><h2>Gói phân phối có chữ ký</h2><CatalogCards items={additional} status={status.data || undefined} appAvailability={native.data || undefined} busy={busy}
       preview={preview} onPreview={(app, accepted) => void previewInstall(app, accepted)}
       onInstall={(app, accepted) => void perform(app.app_id, () => request("/api/marketplace/install", identity.token, marketplaceRequest(app, accepted)), "Đã cài phiên bản được xác minh. Mở lại Workbench để tải danh mục loại dữ liệu.")}
       onDisable={app => void perform(app, () => request("/api/admin/apps/" + encodeURIComponent(app), identity.token, { method: "DELETE" }), "Đã tắt ứng dụng. Dữ liệu được giữ nguyên.")}
-      onCheckout={app => void hosted(app, false)} onPortal={app => void hosted(app, true)} />
-    {!catalog.loading && !catalog.data?.some(a=>!isServiceApp(a.app_id)) && <p>Chưa có gói bổ sung.</p>}
-    <h2>Ứng dụng tích hợp trên máy chủ</h2><div className="ovf-entry-app-grid">{native.data?.filter(app => !signedIds.has(app.app_id)).map(app => <article className="ovf-entry-app-card" key={app.app_id}><h3>{app.name}</h3><p>Phiên bản khả dụng: {app.available_version}</p><p>{app.installed_version ? "Đã cài " + app.installed_version : "Được máy chủ cung cấp"} · {app.enabled ? "Đang bật" : "Đã tắt"}</p><div className="ovf-site-actions"><button disabled={Boolean(busy)} onClick={() => void perform(app.app_id, () => request("/api/admin/apps", identity.token, { method: "POST", body: JSON.stringify({ app_id: app.app_id, enabled: true, settings: {} }) }), "Đã bật ứng dụng tích hợp.")}>Bật / cập nhật</button>{app.installed_version && app.enabled && <button disabled={Boolean(busy)} onClick={() => void perform(app.app_id, () => request("/api/admin/apps/" + encodeURIComponent(app.app_id), identity.token, { method: "DELETE" }), "Đã tắt ứng dụng; dữ liệu được giữ.")}>Tắt</button>}</div></article>)}</div>
+      onCheckout={app => void hosted(app, false)} onPortal={app => void hosted(app, true)} /></>}
+    {integrated.length > 0 && <><h2>Ứng dụng tích hợp</h2><div className="ovf-entry-app-grid native-apps">{integrated.map(app => <article className="ovf-entry-app-card" key={app.app_id}><span className="ovf-entry-app-icon" aria-hidden><IconApps/></span><h3>{app.name}</h3><p>Phiên bản {app.installed_version || app.available_version}{app.upgrade_available && ' · Có bản '+app.available_version}</p><p role="status" data-ready={!!app.enabled}>{app.enabled ? "Đang bật" : app.installed_version ? "Đã tắt" : "Chưa cài"}</p><div className="ovf-site-actions"><button disabled={Boolean(busy)} onClick={() => void perform(app.app_id, () => request("/api/admin/apps", identity.token, { method: "POST", body: JSON.stringify({ app_id: app.app_id, enabled: true, settings: {} }) }), "Đã bật ứng dụng tích hợp.")}>Bật / cập nhật</button>{app.installed_version && app.enabled && <button disabled={Boolean(busy)} onClick={() => void perform(app.app_id, () => request("/api/admin/apps/" + encodeURIComponent(app.app_id), identity.token, { method: "DELETE" }), "Đã tắt ứng dụng; dữ liệu được giữ.")}>Tắt</button>}</div></article>)}</div></>}
   </div>;
 }

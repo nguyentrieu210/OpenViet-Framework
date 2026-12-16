@@ -15,6 +15,9 @@ import type {
   RegisteredDocType,
   SchemaVersionEntry,
 } from "../types";
+import { displayViews } from '../documentViews';
+import { starterDocs, identifier } from './studioStarters';
+import './studioStarters.css';
 import { ConditionEditor } from "./ConditionEditor";
 
 const fieldTypes: FieldType[] = [
@@ -103,6 +106,17 @@ export function DocTypeBuilderPanel() {
   const current = custom.find(d => d.name === editing);
   const historyDoc = custom.find(d => d.name === history?.name);
   const childDocs = metadata.getDocTypes().filter((d) => d.is_child);
+  const empty = !editing && JSON.stringify(draft) === JSON.stringify(newDoc());
+  const preview = draft.is_child || draft.is_single ? [] :
+    displayViews({...draft,app:'custom'},draft.fields.filter(f=>f.name && f.label),[]);
+  function startTemplate(template: DocTypeMetadata) {
+    if (!empty || !isAdmin || busy) return;
+    const doc = structuredClone(template);
+    let n=1;
+    while(custom.some(item=>item.name===doc.name)) doc.name=template.name+(++n);
+    setDraft(doc);
+    setNotice(''); setError('');
+  }
   function updateField(index: number, patch: Partial<FieldMetadata>) {
     setDraft((prev) => ({
       ...prev,
@@ -281,7 +295,7 @@ export function DocTypeBuilderPanel() {
             Thiết kế cấu trúc dữ liệu, bảng con và quy tắc biểu mẫu.
           </p>
         </div>
-        <Button size="small" onClick={reset}>
+        <Button size="small" disabled={busy} onClick={()=>{reset();setError("");setNotice("");}}>
           DocType mới
         </Button>
       </div>
@@ -302,6 +316,15 @@ export function DocTypeBuilderPanel() {
               <legend>
                 {editing ? "Chỉnh sửa " + editing : "Tạo DocType"}
               </legend>
+              {empty && <div className="studio-starters" role="group" aria-label="Tạo từ mẫu">
+                <strong>Bắt đầu từ mẫu</strong>
+                {starterDocs.map(item=><Button size="small" key={item.name}
+                  onClick={()=>startTemplate(item)}>{item.label}</Button>)}
+              </div>}
+              {!empty && !draft.is_child && !draft.is_single && <div className="studio-starters" role="group" aria-label="Chế độ xem dự kiến">
+                <strong>Chế độ xem dự kiến</strong><span>Danh sách</span>
+                {preview.map(v=><span key={v.key}>{v.label} · {v.payload.title}</span>)}
+              </div>}
               <div className="form-grid">
                 <label>
                   Tên định danh
@@ -324,6 +347,8 @@ export function DocTypeBuilderPanel() {
                     aria-label="Nhãn DocType"
                     required
                     value={draft.label}
+                    onBlur={()=>{if(!editing && !draft.name && draft.label)
+                      setDraft({...draft,name:identifier(draft.label,true)});}}
                     onChange={(e) =>
                       setDraft({ ...draft, label: e.target.value })
                     }
@@ -467,6 +492,14 @@ export function DocTypeBuilderPanel() {
                           aria-label={"Nhãn trường " + (index + 1)}
                           required
                           value={field.label}
+                          onBlur={()=>{
+                            if(field.name || !field.label || current?.fields[index]) return;
+                            const base=identifier(field.label);
+                            if(!base) return;
+                            let name=base,n=1;
+                            while(draft.fields.some(f=>f.name===name)) name=base+'_'+(++n);
+                            updateField(index,{name});
+                          }}
                           onChange={(e) =>
                             updateField(index, { label: e.target.value })
                           }

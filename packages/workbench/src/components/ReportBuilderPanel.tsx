@@ -1,4 +1,9 @@
-import { openDataOperations } from "../dataOperations";
+import {useDocumentFetch} from '../WorkbenchContext';
+import type {IDockviewPanelProps} from 'dockview-react';
+import {IconMore} from '@arco-design/web-react/icon';
+import {ListPopover} from './doctype/DocumentOverlays';
+import {OpenPanels} from './doctype/OpenPanels';
+import { openDataOperations, operationOwner } from "../dataOperations";
 import React, {
   useCallback,
   useEffect,
@@ -21,14 +26,15 @@ import { FilterEditor } from "./FilterEditor";
 import { ReportResultView } from "./ReportResultView";
 import { ReportDashboard } from "./ReportDashboard";
 
-export function ReportBuilderPanel() {
+export function ReportBuilderPanel({containerApi}:IDockviewPanelProps) {
+  const documentFetch = useDocumentFetch();
   const {
     metadata,
     health,
     authToken,
     principal,
     permissions,
-    openSessionDialog,
+    openSessionDialog,workspaceApp,studioMode,workspace,documentScope,
   } = useWorkbench();
   const docs = useMemo(
     () => metadata.getDocTypes().filter((d) => !d.is_child),
@@ -91,7 +97,7 @@ export function ReportBuilderPanel() {
     try {
       setSaved(
         await responseJson<SavedReport[]>(
-          await fetch("/api/reports", {
+          await documentFetch("/api/reports", {
             headers: { Authorization: "Bearer " + authToken },
           }),
         ),
@@ -118,7 +124,7 @@ export function ReportBuilderPanel() {
     setNotice("");
     try {
       const data = await responseJson<ReportResult>(
-        await fetch("/api/reports/run", {
+        await documentFetch("/api/reports/run", {
           method: "POST",
           headers: {
             Authorization: "Bearer " + authToken,
@@ -132,7 +138,7 @@ export function ReportBuilderPanel() {
       if (requestId === requestRef.current) {
         if (/report exceeds|100000 records|32 MiB/i.test(String(e))) {
           setNotice("Báo cáo vượt phạm vi xử lý nhanh; đã chuyển sang tác vụ chạy nền.");
-          openDataOperations({ kind: "report", app: next.app, doctype: next.doctype, query: next, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
+          openDataOperations({ kind: "report", app: next.app, doctype: next.doctype, query: next, autoStart: true, ownerKey: operationOwner(principal, documentScope) });
         } else setError(String(e));
       }
     } finally {
@@ -143,7 +149,7 @@ export function ReportBuilderPanel() {
     setExporting(true);
     setError("");
     try {
-      const res = await fetch("/api/reports/export.csv", {
+      const res = await documentFetch("/api/reports/export.csv", {
         method: "POST",
         headers: {
           Authorization: "Bearer " + authToken,
@@ -161,7 +167,7 @@ export function ReportBuilderPanel() {
       );
     } catch (e) {
       if (/report exceeds|100000 records|32 MiB/i.test(String(e))) {
-        openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id });
+        openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: operationOwner(principal, documentScope) });
       } else setError(String(e));
     } finally {
       setExporting(false);
@@ -174,7 +180,7 @@ export function ReportBuilderPanel() {
     setError("");
     try {
       const savedReport = await responseJson<SavedReport>(
-        await fetch("/api/reports", {
+        await documentFetch("/api/reports", {
           method: "PUT",
           headers: {
             Authorization: "Bearer " + authToken,
@@ -224,7 +230,7 @@ export function ReportBuilderPanel() {
   async function remove(report: SavedReport) {
     if (!window.confirm("Xóa báo cáo đã lưu " + report.label + "?")) return;
     try {
-      const res = await fetch("/api/reports/" + report.id, {
+      const res = await documentFetch("/api/reports/" + report.id, {
         method: "DELETE",
         headers: { Authorization: "Bearer " + authToken },
       });
@@ -242,13 +248,12 @@ export function ReportBuilderPanel() {
     });
   }
   return (
-    <section className="panel">
+    <section className="panel wb-report-builder">
       <div className="panel-title-row">
         <div>
-          <h1 className="panel-h1">Report & Dashboard Builder</h1>
+          <h1 className="panel-h1">Báo cáo & Dashboard</h1>
           <p className="panel-subtitle">
-            Lọc dữ liệu, tổng hợp nhiều chỉ tiêu và ghép các báo cáo thành
-            dashboard.
+            Chọn nguồn dữ liệu rồi chạy báo cáo. Chọn “Nhóm theo” để đếm hoặc tính tổng từng nhóm.
           </p>
         </div>
         <div className="panel-actions">
@@ -261,16 +266,21 @@ export function ReportBuilderPanel() {
           >
             Chạy báo cáo
           </Button>
+          <ListPopover label="Tùy chọn báo cáo" trigger={<IconMore/>}>
+            {close=><div className="doc-more-actions">
           <Button
             size="small"
             disabled={!canUse}
             loading={exporting}
-            onClick={() => void exportCsv()}
+            onClick={() => {close(); void exportCsv();}}
           >
             Xuất CSV đầy đủ
           </Button>
-          <Button disabled={!canUse || loading} onClick={() => openDataOperations({ kind: "report", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id })}>Chạy báo cáo nền</Button>
-          <Button disabled={!canUse || exporting} onClick={() => openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: principal?.tenant_id + ":" + principal?.user_id })}>Xuất CSV lớn</Button>
+          <Button disabled={!canUse || loading} onClick={() => {close();openDataOperations({ kind: "report", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: operationOwner(principal, documentScope) });}}>Chạy báo cáo nền</Button>
+          <Button disabled={!canUse || exporting} onClick={() => {close();openDataOperations({ kind: "export", app: query.app, doctype: query.doctype, query, autoStart: true, ownerKey: operationOwner(principal, documentScope) });}}>Xuất CSV lớn</Button>
+            </div>}
+          </ListPopover>
+          {workspaceApp&&!studioMode&&!workspace&&<OpenPanels dock={containerApi}/>}
         </div>
       </div>
       {!canUse && (
@@ -286,9 +296,9 @@ export function ReportBuilderPanel() {
       )}
       <Tabs activeTab={activeTab} onChange={setActiveTab}>
         <Tabs.TabPane key="report" title="Thiết kế báo cáo">
-          <div className="form-grid">
+          <div className="form-grid report-criteria">
             <label>
-              DocType
+              Nguồn dữ liệu
               <select
                 className="control"
                 aria-label="DocType báo cáo"
@@ -310,7 +320,7 @@ export function ReportBuilderPanel() {
                     key={d.app + "." + d.name}
                     value={d.app + "." + d.name}
                   >
-                    {d.label} ({d.app}.{d.name})
+                    {d.label}{docs.some(other=>other!==d&&other.label===d.label)?' ('+d.app+')':''}
                   </option>
                 ))}
               </select>
@@ -576,7 +586,7 @@ export function ReportBuilderPanel() {
           )}
           {result && !loading && (
             <>
-              <ReportResultView result={result} chart={chart} />
+              <ReportResultView result={result} chart={chart} aggregates={query.aggregates} labels={new Map(fields.map(field=>[queryFieldName(field.name),field.label]))} />
               <div className="wb-pagination">
                 <span>Tổng bản ghi: {result.total_records}</span>
                 <label>

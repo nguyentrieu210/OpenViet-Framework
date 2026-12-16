@@ -1,6 +1,15 @@
+#[path = "postgres_related.rs"]
+mod related;
+use super::related::Mutation;
 use crate::ecosystem::{DeliveryClaim, DeliveryDestination, DeliveryResult, DeliveryStatus, WorkspaceEventRow, WorkspaceLink, WorkspaceLinkInput};
 #[path = "postgres_archives.rs"]
 mod archives;
+#[path = "postgres_drive.rs"]
+mod drive;
+#[path = "drive_objects.rs"]
+pub mod objects;
+#[path = "team_chat.rs"]
+pub mod team_chat;
 #[path = "data_postgres.rs"]
 mod data_operations;
 #[path = "postgres_organizations.rs"]
@@ -30,7 +39,7 @@ use sqlx::{postgres::PgPoolOptions, PgPool, Postgres, Transaction};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
-const DOC_COLS: &str = "tenant_id, id, doc_no, app, doctype, doctype_version, data, status, workflow_state, required_role, workflow_rule_version, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at";
+const DOC_COLS: &str = "tenant_id, id, doc_no, app, doctype, doctype_version, data, status, workflow_state, required_role, workflow_rule_version, approval_chain, version, idempotency_key, created_by, updated_by, created_at, updated_at, submitted_at, cancelled_at";
 
 async fn resolve_unique_link(
     tx: &mut Transaction<'_, Postgres>, tenant: Uuid, app: &str, doctype: &str, raw: &str,
@@ -125,6 +134,7 @@ struct PgDocumentRow {
     workflow_state: Option<String>,
     required_role: Option<String>,
     workflow_rule_version: Option<i32>,
+    approval_chain: Option<sqlx::types::Json<crate::approval::ApprovalChain>>,
     version: i64,
     idempotency_key: Option<String>,
     created_by: String,
@@ -163,6 +173,7 @@ impl TryFrom<PgDocumentRow> for DocumentRecord {
             workflow_state: row.workflow_state,
             required_role: row.required_role,
             workflow_rule_version: row.workflow_rule_version,
+            approval_chain: row.approval_chain.map(|v|v.0),
             version: row.version,
             idempotency_key: row.idempotency_key,
             created_by: row.created_by,
@@ -424,21 +435,68 @@ async fn insert_operation_audit(
 }
 
 /// Authoritative PostgreSQL store backed by SQLx and mandatory Row-Level Security (SPEC 004).
+type ReviewCheck = for<'a> fn(
+    &'a mut sqlx::PgConnection, &'a DocumentRecord,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool>> + Send + 'a>>;
+
 #[derive(Clone)]
 pub struct PgDocumentStore {
+    review_check: Option<ReviewCheck>,
+    references: super::ReferenceCatalog,
+    related: &'static [super::RelatedRule],
+    submitted_rule: Option<super::SubmittedSetRule>,
     pool: PgPool,
     blob_guard_pool: PgPool,
+    directory: Option<Box<Self>>,
 }
 
 impl PgDocumentStore {
+    pub fn with_review_check(mut self, check: ReviewCheck) -> Self {
+        self.review_check = Some(check);
+        self
+    }
+
+    pub fn with_submitted_rule(mut self, rule: super::SubmittedSetRule) -> Self {
+        self.submitted_rule = Some(rule);
+        self
+    }
+
+    async fn check_submission(
+        &self, tx: &mut Transaction<'_, Postgres>, doc: &DocumentRecord, next: DocumentState,
+    ) -> Result<()> {
+        let Some(rule) = self.submitted_rule.filter(|r| r.applies(doc, next)) else {
+            return Ok(());
+        };
+        let group = rule.group(doc)?;
+        // The second statement needs a fresh snapshot after any lock wait.
+        let isolation: String = sqlx::query_scalar("SHOW transaction_isolation")
+            .fetch_one(&mut **tx).await?;
+        if isolation != "read committed" {
+            return Err(EngineError::Conflict("submission requires read committed".into()));
+        }
+        let key = serde_json::json!(["submission", doc.tenant_id, doc.app, doc.doctype, group]);
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(key.to_string()).execute(&mut **tx).await?;
+        let sql = format!(
+            "SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3
+             AND status='submitted' AND id<>$4 AND data @> $5 LIMIT 10001"
+        );
+        let other = sqlx::query_as::<_, PgDocumentRow>(&sql)
+            .bind(doc.tenant_id).bind(&doc.app).bind(&doc.doctype).bind(doc.id).bind(group)
+            .fetch_all(&mut **tx).await?.into_iter()
+            .map(DocumentRecord::try_from).collect::<Result<Vec<_>>>()?;
+        rule.check(doc, next, other)
+    }
+
     async fn write_draft(&self, params: UpdateDocumentParams, restore: bool) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
-        let doc = Self::write_draft_in(&mut tx, params, restore, None).await?;
+        let doc = self.write_draft_in(&mut tx, params, restore, None).await?;
         tx.commit().await?;
         Ok(doc)
     }
 
     async fn write_draft_in(
+        &self,
         tx: &mut Transaction<'_, Postgres>,
         params: UpdateDocumentParams,
         restore: bool,
@@ -460,6 +518,8 @@ impl PgDocumentStore {
         };
 
         params.check_current(&current)?;
+        self.check_incoming(tx, &current, &params.data).await?;
+        self.related_check(tx, Mutation::draft(params.tenant_id, Some(params.id), &params.app, &params.doctype, &params.data)).await?;
         check_link_reservations(tx, params.tenant_id, &params.app, &params.doctype, Some(params.id), &params.unique_values).await?;
         if source_version.is_some_and(|v| current.doctype_version != v) {
             return Err(EngineError::Conflict("source schema changed during migration".into()));
@@ -557,7 +617,7 @@ impl PgDocumentStore {
         Ok(Some(record))
     }
 
-    async fn insert_draft(tx: &mut Transaction<'_, Postgres>, params: CreateDocumentParams) -> Result<super::CreateOutcome> {
+    async fn insert_draft(&self, tx: &mut Transaction<'_, Postgres>, params: CreateDocumentParams) -> Result<super::CreateOutcome> {
         Self::check_marketplace_pin(tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
         Self::current_document_schema(
             tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
@@ -621,6 +681,7 @@ impl PgDocumentStore {
         let doc = match inserted {
             Some(row) => {
                 let doc = DocumentRecord::try_from(row)?;
+                self.related_check(tx, Mutation::draft(params.tenant_id, Some(doc.id), &params.app, &params.doctype, &params.data)).await?;
                 check_link_reservations(tx, params.tenant_id, &params.app, &params.doctype, None, &params.unique_values).await?;
                 Self::reserve_uniques(
                     tx,
@@ -677,7 +738,39 @@ impl PgDocumentStore {
         Ok(Self {
             pool,
             blob_guard_pool,
+            directory: None,
+            references: Default::default(),
+            related: &[],
+            submitted_rule: None,
+            review_check: None,
         })
+    }
+
+    /// Optional read-only authority for products with their own business database.
+    pub async fn with_directory(mut self, url: &str) -> Result<Self> {
+        let directory = Self::connect(url).await?;
+        let readonly: bool = sqlx::query_scalar(
+            "SELECT current_setting('default_transaction_read_only') = 'on'
+             AND NOT has_table_privilege(current_user, 'ovf.document', 'SELECT')
+             AND has_table_privilege(current_user, 'ovf.organization_session', 'SELECT')
+             AND NOT has_table_privilege(current_user, 'ovf.organization_session', 'INSERT,UPDATE,DELETE')"
+        ).fetch_one(&directory.pool).await?;
+        if !readonly {
+            return Err(EngineError::Internal("directory role is not read only".into()));
+        }
+        self.directory = Some(Box::new(directory));
+        Ok(self)
+    }
+
+    fn directory(&self) -> &Self {
+        self.directory.as_deref().unwrap_or(self)
+    }
+
+    fn authority(&self, kind: &str) -> &Self {
+        match kind {
+            "role" | "data_scope" | "org_structure" => self.directory(),
+            _ => self,
+        }
     }
 
     pub async fn migrate(&self) -> Result<()> {
@@ -925,6 +1018,7 @@ impl PgDocumentStore {
             "status": doc.status,
             "workflow_state": doc.workflow_state,
             "required_role": doc.required_role,
+            "approval_step": doc.approval_chain.as_ref().map(|c| c.completed),
             "action": action,
             "comment": comment,
             "actor_id": actor_id,
@@ -1000,6 +1094,14 @@ async fn write_permission(
 
 #[async_trait]
 impl DocumentStore for PgDocumentStore {
+    async fn requires_review(&self, record: &DocumentRecord) -> Result<bool> {
+        let Some(check) = self.review_check else { return Ok(false) };
+        let mut tx = self.scoped(record.tenant_id).await?;
+        let result = check(&mut tx, record).await?;
+        tx.commit().await?;
+        Ok(result)
+    }
+
     async fn ready_for_writes(&self) -> bool {
         sqlx::query_scalar::<_, bool>(
             "SELECT NOT pg_is_in_recovery()
@@ -1296,7 +1398,7 @@ impl DocumentStore for PgDocumentStore {
 
     async fn create_with_outcome(&self, params: CreateDocumentParams) -> Result<super::CreateOutcome> {
         let mut tx = self.scoped(params.tenant_id).await?;
-        let outcome = Self::insert_draft(&mut tx, params).await?;
+        let outcome = self.insert_draft(&mut tx, params).await?;
         if matches!(&outcome, super::CreateOutcome::Replay(_)) {
             // A concurrent winner may have committed after we allocated a number.
             // Release our speculative counter increment along with the row lock.
@@ -1324,7 +1426,7 @@ impl DocumentStore for PgDocumentStore {
         }
         let mut docs = Vec::with_capacity(batch.entries.len());
         for entry in std::mem::take(&mut batch.entries) {
-            docs.push(Self::insert_draft(&mut tx, entry).await?.into_record());
+            docs.push(self.insert_draft(&mut tx, entry).await?.into_record());
         }
         sqlx::query("UPDATE ovf.platform_record SET payload=$3
             WHERE tenant_id=$1 AND kind='document_batch' AND key=$2")
@@ -1444,7 +1546,7 @@ impl DocumentStore for PgDocumentStore {
             if row.tenant_id != tenant {
                 return Err(EngineError::Denied);
             }
-            saved.push(Self::write_draft_in(&mut tx, row, false, Some(source_version)).await?);
+            saved.push(self.write_draft_in(&mut tx, row, false, Some(source_version)).await?);
         }
         tx.commit().await?;
         Ok(saved)
@@ -1486,6 +1588,9 @@ impl DocumentStore for PgDocumentStore {
                 params.expected_version, current.version
             )));
         }
+
+        self.related_check(&mut tx, Mutation::transition(&current, params.target_state)).await?;
+        self.check_submission(&mut tx, &current, params.target_state).await?;
 
         let (sql, action, event_type) = match params.target_state {
             DocumentState::Submitted => (
@@ -1564,6 +1669,13 @@ impl DocumentStore for PgDocumentStore {
                 params.expected_version, current.version
             )));
         }
+        if params.action == "confirm_direct" {
+            if let Some(check) = self.review_check {
+                if check(&mut tx, &current).await? {
+                    return Err(EngineError::Conflict("Chứng từ đã liên kết, cần gửi duyệt.".into()));
+                }
+            }
+        }
         if current.workflow_state.as_deref() != Some(params.expected_workflow_state.as_str()) {
             return Err(EngineError::Conflict(format!(
                 "workflow state changed concurrently: expected '{}', current '{}'",
@@ -1580,6 +1692,9 @@ impl DocumentStore for PgDocumentStore {
             )));
         }
 
+        self.related_check(&mut tx, Mutation::transition(&current, params.next_doc_status)).await?;
+        self.check_submission(&mut tx, &current, params.next_doc_status).await?;
+
         let set_submitted = current.status != DocumentState::Submitted
             && params.next_doc_status == DocumentState::Submitted;
         let set_cancelled = current.status != DocumentState::Cancelled
@@ -1591,6 +1706,7 @@ impl DocumentStore for PgDocumentStore {
                  workflow_state=$6,
                  required_role=$7,
                  workflow_rule_version=$8,
+                 approval_chain=$12,
                  version=version+1,
                  updated_by=$9,
                  updated_at=now(),
@@ -1611,6 +1727,7 @@ impl DocumentStore for PgDocumentStore {
             .bind(&params.actor_id)
             .bind(set_submitted)
             .bind(set_cancelled)
+            .bind(params.approval_chain.as_ref().map(sqlx::types::Json))
             .fetch_one(&mut *tx)
             .await?;
 
@@ -2653,7 +2770,7 @@ impl DocumentStore for PgDocumentStore {
         user_id: &str,
         limit: u32,
     ) -> Result<Vec<crate::platform::PlatformRecord>> {
-        let mut tx = self.scoped(tenant_id).await?;
+        let mut tx = self.authority(kind).scoped(tenant_id).await?;
         let rows=sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record WHERE tenant_id=$1 AND kind=$2 AND payload->>'user_id'=$3 ORDER BY key LIMIT $4")
             .bind(tenant_id).bind(kind).bind(user_id).bind(i64::from(limit)).fetch_all(&mut *tx).await?;
         tx.commit().await?;
@@ -2666,7 +2783,7 @@ impl DocumentStore for PgDocumentStore {
         scope: &str,
         limit: u32,
     ) -> Result<Vec<crate::platform::PlatformRecord>> {
-        let mut tx = self.scoped(tenant_id).await?;
+        let mut tx = self.authority(kind).scoped(tenant_id).await?;
         let records = sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record WHERE tenant_id=$1 AND kind=$2 AND scope=$3 ORDER BY updated_at DESC,key LIMIT $4")
             .bind(tenant_id).bind(kind).bind(scope).bind(i64::from(limit)).fetch_all(&mut *tx).await?;
         tx.commit().await?;
@@ -2678,7 +2795,7 @@ impl DocumentStore for PgDocumentStore {
         kind: &str,
         key: &str,
     ) -> Result<Option<crate::platform::PlatformRecord>> {
-        let mut tx = self.scoped(tenant_id).await?;
+        let mut tx = self.authority(kind).scoped(tenant_id).await?;
         let record = sqlx::query_as::<_,crate::platform::PlatformRecord>("SELECT tenant_id,kind,key,scope,revision,payload,updated_by,updated_at FROM ovf.platform_record WHERE tenant_id=$1 AND kind=$2 AND key=$3")
             .bind(tenant_id).bind(kind).bind(key).fetch_optional(&mut *tx).await?;
         tx.commit().await?;
@@ -3139,7 +3256,7 @@ impl DocumentStore for PgDocumentStore {
         // Independent subqueries preserve a managed binding even if its directory row
         // disappeared. Both decisions see exactly the same tenant-scoped snapshot.
         use sqlx::types::Json;
-        let mut tx = self.scoped(tenant).await?;
+        let mut tx = self.directory().scoped(tenant).await?;
         let (membership, entry) = sqlx::query_as::<_, (
             Option<Json<crate::organizations::OrganizationMembership>>,
             Option<Json<TenantUserRecord>>,
@@ -3162,20 +3279,33 @@ impl DocumentStore for PgDocumentStore {
         tenant_id: Uuid,
         user_id: &str,
     ) -> Result<Option<TenantUserRecord>> {
-        let mut tx = self.scoped(tenant_id).await?;
-        let row=sqlx::query_as::<_,PgTenantUserRow>("SELECT tenant_id,user_id,display_name,email,roles,status,user_type,updated_by,updated_at FROM ovf.tenant_user WHERE tenant_id=$1 AND user_id=$2")
+        let mut tx = self.directory().scoped(tenant_id).await?;
+        let row=sqlx::query_as::<_,PgTenantUserRow>(&format!("{DIRECTORY_USER_SQL} AND u.user_id=$2"))
             .bind(tenant_id).bind(user_id).fetch_optional(&mut *tx).await?;
         tx.commit().await?;
         Ok(row.map(TenantUserRecord::from))
     }
 
+    async fn active_display_names(
+        &self, tenant_id: Uuid, ids: &[String],
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        let mut tx = self.directory().scoped(tenant_id).await?;
+        let rows = sqlx::query_as::<_, (String, String)>(
+            "SELECT u.user_id,COALESCE(n.display_name,u.display_name)
+               FROM ovf.tenant_user u
+               LEFT JOIN ovf.identity_membership m ON m.tenant_id=u.tenant_id AND m.user_id=u.user_id
+               LEFT JOIN ovf.account_name n ON n.identity_key=m.identity_key
+              WHERE u.tenant_id=$1 AND u.user_id=ANY($2) AND u.status='active'
+                AND (m.identity_key IS NULL OR m.status='active')"
+        ).bind(tenant_id).bind(ids).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(rows.into_iter().collect())
+    }
+
     async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>> {
-        let mut tx = self.scoped(tenant_id).await?;
+        let mut tx = self.directory().scoped(tenant_id).await?;
         let rows: Vec<PgTenantUserRow> = sqlx::query_as(
-            "SELECT tenant_id, user_id, display_name, email, roles, status, user_type, updated_by, updated_at
-             FROM ovf.tenant_user
-             WHERE tenant_id=$1
-             ORDER BY user_id ASC",
+            &format!("{DIRECTORY_USER_SQL} ORDER BY u.user_id ASC"),
         )
         .bind(tenant_id)
         .fetch_all(&mut *tx)
@@ -3593,6 +3723,15 @@ impl From<PgJobRow> for BackgroundJobRecord {
         }
     }
 }
+
+const DIRECTORY_USER_SQL: &str =
+    "SELECT u.tenant_id,u.user_id,COALESCE(n.display_name,u.display_name) AS display_name,
+            u.email,u.roles,u.status,u.user_type,u.updated_by,u.updated_at
+       FROM ovf.tenant_user u
+       LEFT JOIN ovf.identity_membership m ON m.tenant_id=u.tenant_id AND m.user_id=u.user_id
+            AND m.status='active' AND u.status='active'
+       LEFT JOIN ovf.account_name n ON n.identity_key=m.identity_key
+      WHERE u.tenant_id=$1";
 
 #[derive(sqlx::FromRow)]
 struct PgTenantUserRow {

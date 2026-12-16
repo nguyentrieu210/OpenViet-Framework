@@ -1,0 +1,190 @@
+.ovf-store .ovf-store-content[hidden] { display: none; }
+.ovf-store-info {
+  --paper: #faf9f9; --card: #ffffffbd; --ink: #191919; --muted: #545454; --line: #00000012; --link: #005ca9;
+  --tone: #c3dcff; --accent: #1460df; --gutter: clamp(20px,9.1cqw,200px);
+  height: 100%; overflow: auto; scroll-padding-top: 54px; scrollbar-width: thin; overscroll-behavior: contain; color: var(--ink); background: var(--paper); font: 14px/1.45 var(--ov-font);
+}
+.ovf-store-info[data-detail=openviet_gis] { --tone: #c8ead6; --accent: #00866a; }
+.ovf-store-info[data-detail=openviet_erp] { --tone: #bdcffb; }
+.ovf-store-info[data-detail=openviet_cad] { --tone: #ffc0bc; --accent: #c24727; }
+.ovf-store-info[data-detail=openviet_3d], .ovf-store-info[data-detail=assistant] { --tone: #d9cdfa; --accent: #5443cc; }
+.ovf-store-info[data-detail=cloud] { --tone: #bde5ff; }
+.ovf-store-info[data-detail=openviet_flycam] { --tone: #ffdbad; --accent: #ad5b16; }
+.ovf-store-info[data-detail=openviet_gis_server] { --tone: #aae7e5; --accent: #097a80; }
+[data-theme=dark] .ovf-store-info { --paper:#1d1d1d; --card:#252525; --ink:#fafafa; --line:#ffffff18; --muted:#cacaca; --link:#8ed0ff; }
+[data-theme=dark] .ovf-detail-hero { --tone:color-mix(in srgb,var(--accent) 44%,#161620); }
+.ovf-store-info :is(h1,h2,h3,p) { color: inherit; margin: 0; }
+.ovf-store-info :is(h1,h2,h3,strong) { font-weight: 600; }
+.ovf-detail-hero {
+  position: relative; isolation: isolate; margin-top: -46px; min-height: min(25cqw,520px); padding: clamp(68px,4.5cqw,94px) var(--gutter) clamp(28px,2.4cqw,56px);
+  background: linear-gradient(0deg,var(--paper),transparent 26%),linear-gradient(108deg,color-mix(in srgb,var(--tone) 17%,var(--card)),var(--tone) 39%,var(--tone) 64%,var(--paper) 98%);
+}
+.ovf-detail-backdrop {
+  position: absolute; inset: 0 0 0 28%; overflow: hidden; z-index: -1; pointer-events: none; opacity: .86;
+  mask-image: linear-gradient(90deg,transparent 18%,black 50%,black 75%,transparent 98%),linear-gradient(0deg,transparent,black 31%);
+  mask-composite: intersect;
+}
+.ovf-product-bar {
+  height: 46px; position: sticky; top: 0; z-index: 4; display: flex; align-items: center; justify-content: space-between;
+  padding-inline: clamp(8px,2.1cqw,38px); background: color-mix(in srgb,var(--paper) 83%,transparent);
+  backdrop-filter: blur(18px); border-bottom: 1px solid var(--line);
+}
+.ovf-product-links, .ovf-gallery-controls { display: flex; gap: 5px; align-items: center; }
+.ovf-store-info .ovf-product-bar button, .ovf-detail-actions, .ovf-platform, .ovf-meta, .ovf-detail-copy strong, .ovf-release-list a, .ovf-gallery-header, .ovf-related h2 {
+  display: flex; align-items: center; gap: 8px;
+}
+.ovf-store-info .ovf-product-bar button, .ovf-detail-actions .ovf-jump { padding: 7px 10px; border-radius: 6px; font-size: 13px; }
+.ovf-product-bar button:hover, .ovf-detail-actions .ovf-jump:hover, .ovf-related button:hover { background: var(--line); }
+.ovf-detail-intro { width: min(49%,620px); overflow-wrap: anywhere; }
+.ovf-product-identity { display: flex; gap: clamp(14px,1.3cqw,24px); align-items: center; }
+.ovf-app-mark {
+  flex: none; display: grid; place-items: center; height: clamp(60px,4.55cqw,86px); aspect-ratio: 1;
+  color: var(--link); font-size: clamp(32px,3cqw,56px);
+}
+.ovf-app-mark .ovf-d-icon { width: 100%; box-shadow: 0 3px 9px #152d4c18,0 1px 2px #152d4c10; }
+.ovf-app-mark img { width: 78%; height: 78%; }
+.ovf-store-info h1 { font-size: clamp(24px,1.75cqw,34px); line-height:1.18; letter-spacing:-.015em; }
+.ovf-publisher { color: var(--link); margin: 5px 0; }
+.ovf-meta { gap: 0; font-size: 13px; flex-wrap: wrap; row-gap: 3px; }
+.ovf-meta span + span { border-left: 1px solid #8884; padding-left: 10px; margin-left: 10px; }
+.ovf-meta span:last-child { color: var(--link); }
+.ovf-detail-copy { margin: clamp(15px,1.1cqw,22px) 0 clamp(18px,1.55cqw,30px); max-width: 550px; }
+.ovf-detail-copy strong { font-size: 13px; margin-bottom: 5px; }
+.ovf-detail-copy strong svg { color: #1266df; padding: 5px; font-size: 27px; background: #ffffffc2; border-radius: 5px; }
+.ovf-store-info .ovf-action, .ovf-store-info .ovf-install-web button {
+  min-width: 200px; min-height: clamp(42px,2.8cqw,52px); background: var(--ov-action); color: white;
+  box-shadow: 0 4px 16px #14457224; font-weight: 600; border-radius: 5px; text-align: left; padding: 10px 14px;
+}
+.ovf-store-info .ovf-action:hover, .ovf-store-info .ovf-install-web button:hover { background: var(--ov-action-hover); }
+.ovf-detail-actions { flex-wrap: wrap; gap: 12px; }
+.ovf-store-info .ovf-detail-actions .ovf-jump {
+  display: inline-flex; align-items: center; gap: 7px; background: var(--card); color: var(--ink);
+  padding: 0 16px; min-height: clamp(42px,2.8cqw,52px); border: 1px solid var(--line); border-radius: 5px;
+  font-weight: 600; box-shadow: 0 1px 3px #0001;
+}
+.ovf-detail-actions .ovf-jump svg { color: var(--link); font-size: 17px; }
+.ovf-store-info .ovf-detail-actions .ovf-jump:hover { background: var(--paper); }
+.ovf-release-list a:hover { text-decoration:underline; }
+.ovf-platform { font-size:13px; margin-top:18px; gap:12px; }
+.ovf-platform small { display:block; color:var(--muted); font-size:12px; }
+.ovf-platform svg { font-size: 30px; }
+.ovf-product-page {
+  display:grid; grid-template-columns:minmax(0,1fr) clamp(235px,15.35cqw,300px); gap:clamp(26px,3.4cqw,68px);
+  padding: 0 var(--gutter) 32px; align-items:start;
+}
+.ovf-product-main { min-width:0; display:grid; gap:14px; }
+.ovf-gallery, .ovf-about, .ovf-downloads { --pad: clamp(14px,1.3cqw,24px); border:1px solid var(--line); border-radius:8px; background:var(--card); overflow:hidden; }
+.ovf-store-info .ovf-gallery-header, .ovf-about > h2, .ovf-release-list h2 {
+  width:100%; justify-content:space-between; padding: 13px var(--pad); border-bottom:1px solid var(--line); font-size:15px; font-weight:600;
+}
+.ovf-gallery-header h2 { font-size: 16px; }
+.ovf-gallery-controls { flex: none; font-weight: 400; color: var(--muted); }
+.ovf-gallery-controls small { margin-right: 6px; font-variant-numeric: tabular-nums; }
+.ovf-store-info .ovf-gallery-controls button {
+  display: grid; place-items: center; height: 30px; width: 30px; border: 1px solid var(--line);
+  font-size: 13px; background: var(--card); color: var(--ink); border-radius: 50%;
+}
+.ovf-gallery-controls button:hover { color: var(--link); box-shadow: 0 2px 6px #12335119; }
+.ovf-gallery-caption {
+  display: grid; align-content: start; gap: 3px; padding: 0 var(--pad) 16px; color: var(--muted);
+  min-height: 84px; font-size: 13px;
+}
+.ovf-gallery-caption strong { color: var(--ink); font-size: 15px; }
+.ovf-gallery-strip { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--pad); padding:var(--pad); }
+.ovf-store-info .ovf-gallery-strip > button { position:relative; border-radius:7px; overflow:hidden; aspect-ratio:16/9; cursor:zoom-in; }
+.ovf-gallery-strip button:focus-visible { outline: 2px solid var(--link); outline-offset:3px; }
+.ovf-product-cover, .ovf-gallery .ovf-demo { width:100%; height:100%; position:relative; overflow:hidden; padding:0; container-type:inline-size; }
+.ovf-product-cover strong { position:absolute; inset: 39% auto auto 6%; color:#fff; font-size:5cqw; width:38%; text-align:left; line-height:1.16; text-shadow:0 1px 9px #001336; }
+.ovf-product-cover::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg,#000b,transparent 64%); }
+.ovf-product-cover strong { z-index:1; }
+.ovf-gallery .ovf-demo { background:linear-gradient(140deg,var(--tone),#fff 49%,var(--tone)); place-items:center; color:#19334e; }
+.ovf-gallery .ovf-preview { width:72%; }
+.ovf-gallery .ovf-demo > .ovf-preview-map { position:absolute; inset:0; }
+.ovf-gallery .ovf-demo-screen { width:83%; border-radius:1.8cqw; background:white; box-shadow:0 1.4cqw 3.5cqw #101b4c38; padding:2cqw; }
+.ovf-demo-screen > div:first-child, .ovf-sample-content span { display:flex; align-items:center; gap:1.2cqw; font:600 2.6cqw/1.3 var(--ov-font); }
+.ovf-demo-screen > div:first-child img { width:4.4cqw; height:4.4cqw; }
+.ovf-sample-content { display:grid; grid-template-columns:1fr 1.05fr; gap:1.6cqw; margin-top:2cqw; }
+.ovf-sample-picture img { display:block; width:100%; height:28cqw; object-fit:cover; object-position:80% 50%; border-radius:1cqw; }
+.ovf-sample-content span { text-align:left; font-size:2cqw; font-weight:500; min-height:9cqw; border-bottom:1px solid #17264614; }
+.ovf-sample-content span svg { flex:none; color:var(--accent); }
+.ovf-gallery .ovf-viewer { width:min(92vw,141vh); max-width:100%; padding:0; border:0; border-radius:10px; background:#101521; color:white; }
+.ovf-viewer::backdrop { background:#080d1bc9; }
+.ovf-viewer header { font-size:14px; gap:6px; padding:8px 12px 8px 18px; display:flex; justify-content:space-between; align-items:center; }
+.ovf-viewer .ovf-large-image { position: relative; aspect-ratio:16/9; touch-action:pan-y; }
+.ovf-store-info .ovf-viewer button { flex:none; color:white; background:#101521bd; display:grid; place-items:center; width:34px; height:34px; border-radius:50%; }
+.ovf-viewer > button { position:absolute; top:50%; left:10px; }
+.ovf-viewer > button:last-child { left:auto; right:10px; }
+.ovf-about > p, .ovf-release-list > :not(h2), .ovf-store-info .ovf-erp-modules, .ovf-feature-list { margin:14px var(--pad); }
+.ovf-store-info .ovf-erp-modules h3 { color:var(--link); margin-bottom:10px; }
+.ovf-feature-list { list-style:none; padding:0; display:grid; column-gap:24px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.ovf-feature-list li, .ovf-store-info .ovf-erp-modules li { border-color:var(--line); color:var(--muted); padding-block:10px; font-size:14px; line-height:1.55; }
+.ovf-feature-list strong, .ovf-store-info .ovf-erp-modules strong { display:block; color:var(--ink); margin-bottom:3px; }
+.ovf-store-info .ovf-erp-modules li { padding: 0; }
+.ovf-store-info .ovf-erp-modules button { text-align: left; width: 100%; padding: 12px; border-radius: 6px; }
+.ovf-store-info .ovf-erp-modules button:hover, .ovf-store-info .ovf-erp-modules li[data-highlight=true] button {
+  background: color-mix(in srgb,var(--link) 8%, transparent);
+}
+.ovf-store-info .ovf-erp-modules li[data-highlight=true] { background: none; box-shadow: inset 3px 0 var(--link); }
+.ovf-erp-modules button strong svg { float:right; color:var(--link); }
+.ovf-feature-list li { border-top: 1px solid var(--line); }
+.ovf-feature-list li strong { display:flex; align-items:center; gap: 9px; }
+.ovf-feature-list li strong::before { content:''; width:4px; height:14px; background:var(--accent); border-radius:2px; }
+.ovf-release-list { overflow-wrap:anywhere; }
+.ovf-release-list a, .ovf-release-list summary { color:var(--link); text-decoration:none; }
+.ovf-release-list code { font-size:12px; }
+.ovf-release-list a { padding: 12px 0; border-block: 1px solid var(--line); flex-wrap: wrap; }
+.ovf-release-list a small { color:var(--muted); }
+.ovf-release-list a span { margin-left:auto; padding:3px 9px; background:var(--line); border-radius:4px; font-size:12px; }
+.ovf-release-list summary { cursor: pointer; }
+.ovf-about:focus-visible, .ovf-store-info button:focus-visible { outline: 2px solid var(--link); outline-offset:-2px; }
+.ovf-downloads:focus { outline: 2px solid var(--link); outline-offset:-2px; }
+.ovf-related h2 { font-size:20px; margin:6px 0 15px; }
+.ovf-related h2 svg { font-size:14px; color:var(--link); }
+.ovf-store-info .ovf-related button { width:100%; display:flex; align-items:center; text-align:left; gap:16px; padding:22px 2px; border-bottom:1px solid var(--line); }
+.ovf-related .ovf-app-mark { height:clamp(46px,3.5cqw,64px); font-size:clamp(25px,2cqw,38px); }
+.ovf-related button > span { flex:1; font-weight:600; }
+.ovf-related small { display:block; font-size:12px; color:var(--muted); margin-top:5px; font-weight:400; }
+.ovf-related button > svg { flex:none; font-size:12px; color:var(--link); }
+@container (max-width: 1360px) {
+  .ovf-store-info { --gutter: 5cqw; }
+  .ovf-detail-intro { width:54%; }
+}
+@container (max-width: 980px) {
+  .ovf-store-info { --gutter: 3cqw; }
+  .ovf-detail-backdrop { left:32%; }
+  .ovf-product-page { grid-template-columns:minmax(0,1fr); }
+  .ovf-related { display:grid; grid-template-columns:1fr 1fr; column-gap:22px; }
+  .ovf-related h2 { grid-column:1/-1; }
+}
+@container (max-width: 680px) {
+  .ovf-detail-hero { padding-top:64px; padding-bottom:22px; }
+  .ovf-detail-intro { width:100%; }
+  .ovf-detail-backdrop { left:16%; opacity:.23; mask-image:linear-gradient(90deg,transparent,black),linear-gradient(0deg,transparent,black 65%); }
+  .ovf-product-links { gap:0; }
+  .ovf-store-info .ovf-product-bar button { padding: 8px 6px; font-size: 12px; gap: 4px; }
+  .ovf-detail-actions { gap:8px; }
+  .ovf-store-info .ovf-action, .ovf-store-info .ovf-detail-actions .ovf-jump {
+    flex: 1; justify-content:center; min-width:120px; padding:8px; text-align:center; font-size:12px;
+  }
+  .ovf-gallery-header h2 { font-size:14px; }
+  .ovf-gallery-controls { gap:3px; }
+  .ovf-gallery-controls small { margin:0; font-size:11px; }
+  .ovf-gallery-strip[data-erp=true] > button:last-child { order:-1; }
+  .ovf-gallery-caption { min-height:114px; }
+  .ovf-platform { margin-top:12px; }
+  .ovf-store-info h1 { font-size:21px; }
+  .ovf-meta span:last-child { display:none; }
+  .ovf-app-mark { height:56px; font-size:32px; }
+  .ovf-detail-copy { margin:14px 0; }
+  .ovf-gallery-strip { display:flex; overflow-x:auto; scroll-snap-type:x mandatory; }
+  .ovf-gallery-strip > button { flex:0 0 90%; scroll-snap-align:center; }
+  .ovf-feature-list, .ovf-store-info .ovf-erp-modules, .ovf-related { grid-template-columns:1fr; }
+  .ovf-store-info .ovf-related button { padding:12px 0; }
+  .ovf-about > p, .ovf-release-list > p { font-size:13px; }
+}
+
+.ovf-store-info .ovf-erp-modules { display:block; }
+.ovf-store-info .ovf-erp-modules ul { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); gap:6px 16px; }
+.ovf-store-info .ovf-erp-modules li { display:flex; align-items:stretch; padding:0; }
+.ovf-store-info .ovf-erp-modules li button:first-child { flex:1; padding:10px; }
+.ovf-store-info .ovf-erp-modules li .erp-zoom { display:grid; place-items:center; width:34px; color:var(--link); }

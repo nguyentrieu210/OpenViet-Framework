@@ -2,6 +2,33 @@ import {expect,test} from "@playwright/test";
 import {loginToWorkbench} from "./helpers.mjs";
 import {readFile} from "node:fs/promises";
 
+test('Direct Cloud API isolates files without document permissions and denies stale updates',async({request})=>{
+  const auth=token=>({Authorization:'Bearer '+token});
+  const headers=auth(process.env.OVF_E2E_TOKEN);
+  const other=auth(process.env.OVF_E2E_GRID_TOKEN);
+  const root='/api/cloud/drive';
+  const id=crypto.randomUUID();
+  const raw=Buffer.from('Cloud fixture');
+  const upload=()=>request.post(root+'?operation='+id,{headers:{...headers,'x-filename-utf8':encodeURIComponent('Tệp kiểm thử.txt'),'content-type':'text/plain'},data:raw});
+  expect((await request.get(root)).status()).toBe(401);
+  expect((await upload()).status()).toBe(201);
+  expect((await upload()).status()).toBe(201);
+  const list=await (await request.get(root,{headers})).json();
+  const files=list.items.filter(item=>item.id===id);
+  expect(files).toHaveLength(1);
+  expect(files[0]).toMatchObject({name:'Tệp kiểm thử.txt',owned:true,organization:false,revision:1});
+  const download=root+'/'+id+'/download';
+  const file=await request.get(download,{headers});
+  expect(file.headers()['x-content-type-options']).toBe('nosniff');
+  expect(await file.body()).toEqual(raw);
+  expect((await request.get(download,{headers:other})).ok()).toBeFalsy();
+  const apply=(revision,action)=>request.post(root+'/actions',{headers,data:{revision,id,operation:crypto.randomUUID(),change:{action}}});
+  expect((await apply(1,'trash')).status()).toBe(204);
+  expect((await apply(1,'restore')).status()).toBe(409);
+  expect((await request.get(download,{headers})).ok()).toBeFalsy();
+  expect((await apply(2,'purge')).status()).toBe(204);
+});
+
 test("Cloud routes attachments and hands a copy to a ready GIS Server",async({page,request,context,baseURL})=>{
   const auth=token=>({Authorization:"Bearer "+token});
   const headers=auth(process.env.OVF_E2E_TOKEN);
@@ -20,6 +47,7 @@ test("Cloud routes attachments and hands a copy to a ready GIS Server",async({pa
   expect(rejected.status()).toBe(400);
   await loginToWorkbench(page,process.env.OVF_E2E_TOKEN);
   await page.getByRole("button",{name:"OpenVietCloud",exact:true}).click();
+  await page.getByRole("button",{name:"Tệp ứng dụng",exact:true}).click();
   await page.getByRole("button",{name:"Tải lên",exact:true}).click();
   await page.getByPlaceholder(/Tìm tên hoặc mã phiếu/).fill(name);
   await page.locator(".ovf-upload").getByRole("button",{name:new RegExp(name)}).click();
@@ -63,6 +91,7 @@ test("Cloud routes attachments and hands a copy to a ready GIS Server",async({pa
   });
   await page.reload();
   await page.getByRole("button",{name:"OpenVietCloud",exact:true}).click();
+  await page.getByRole("button",{name:"Tệp ứng dụng",exact:true}).click();
   page.once("dialog",dialog=>dialog.accept());
   const popup=page.waitForEvent("popup");
   await page.locator(".ovf-cloud-row").filter({hasText:name}).getByText("Xuất bản bản đồ").click();

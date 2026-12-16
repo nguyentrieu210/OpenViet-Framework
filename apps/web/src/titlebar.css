@@ -1,0 +1,45 @@
+/* Desktop PWA only. Keep content inside the rectangle supplied by the OS. */
+@media (display-mode: window-controls-overlay) {
+  :root {
+    --ov-title-left: env(titlebar-area-x, 0px);
+    --ov-title-right: max(0px, 100vw - var(--ov-title-left) - env(titlebar-area-width, calc(100vw - 168px)));
+    --ov-title-height: calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 32px));
+  }
+
+  #root :is(.ovf-workbench .topbar, .ovf-public-store > header) {
+    box-sizing: border-box;
+    min-height: var(--ov-title-height);
+    padding-left: calc(var(--ov-title-left) + 12px);
+    padding-right: calc(var(--ov-title-right) + 12px);
+    -webkit-app-region: drag;
+    app-region: drag;
+    user-select: none;
+  }
+
+  #root :is(.ovf-workbench .topbar, .ovf-public-store > header)
+    :is(button, a, input, label, select, textarea, [tabindex], [role="menu"], [role="dialog"], .topbar-actions, .ovf-store-search) {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+
+  #root .ovf-public-store {
+    grid-template-rows: max(48px, var(--ov-title-height)) minmax(0, 1fr);
+  }
+
+  #root .ovf-public-store > header,
+  #root .ovf-workbench[data-home] .topbar[data-framework] {
+    grid-template-columns: minmax(min-content, 1fr) minmax(60px, min(32vw, 600px)) minmax(max-content, 1fr);
+  }
+  #root .topbar .ovf-store-search { width: 100%; min-width: 0; }
+  #root .topbar .topbar-left { min-width: 0; }
+
+  /* Screens without the Framework header still need a window drag surface. */
+  #root:not(:has(.topbar, .ovf-public-store > header))::before {
+    content: "";
+    position: fixed;
+    inset: 0 var(--ov-title-right) auto var(--ov-title-left);
+    height: var(--ov-title-height);
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+}

@@ -1,5 +1,42 @@
 import { wasm } from "./decimal.generated.js";
-import type { FieldCondition, FieldMetadata } from "./types";
+import type { FieldCondition, FieldMetadata, RegisteredDocType } from "./types";
+
+export function resolveField(field:FieldMetadata, data:Record<string,unknown>, fields:FieldMetadata[]):FieldMetadata {
+  const dynamic=field.target_doctype?.startsWith("@");
+  return {
+    ...field,
+    ...(dynamic ? {target_doctype:String(data[field.target_doctype!.slice(1)]??""),dynamic_link:true}:{}),
+    required:field.required || conditionsMatch(field.required_when,data,fields),
+  };
+}
+
+// Preserve exact server instants while users edit other cells, even after a row moves.
+// A symbol survives object spread but is never emitted as a column or serialized.
+const originals=Symbol('timestamps');
+export type ChildRowValues = Record<string, string | boolean> & {[originals]?:Record<string,string>};
+export function childRowValues(doc:RegisteredDocType,data:Record<string,unknown>):ChildRowValues {
+  const row:ChildRowValues={};
+  for(const f of doc.fields){
+    const value=data[f.name];
+    row[f.name]=f.field_type==='boolean'?value===true:fieldInputValue(f,value);
+    if(f.field_type==='datetime'&&typeof value==='string')(row[originals]??={})[f.name]=value;
+  }
+  return row;
+}
+export function childRowsToPayload(doc: RegisteredDocType, rows: ChildRowValues[]) {
+  return rows.map(row=>{
+    const result:Record<string,unknown>={};
+    for(const f of doc.fields){
+      const value=row[f.name];
+      if(f.field_type==='boolean')result[f.name]=Boolean(value);
+      else if(typeof value==='string'&&value!==''){
+        const original=row[originals]?.[f.name];
+        result[f.name]=original && value===fieldInputValue(f,original)?original:fieldPayload(f,value);
+      }
+    }
+    return result;
+  });
+}
 
 export function fieldInputValue(field: FieldMetadata, value: unknown): string {
   if (value == null) return "";

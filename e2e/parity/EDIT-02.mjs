@@ -1,0 +1,222 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {expect} from '@playwright/test';
+import {session} from './session.mjs';
+
+test('EDIT-02 · polygon, live cursor, Space, undo, right click and cancel',async t=>{
+  const {page,button,service}=await session(t);
+  const row=service.layers[1];
+  row.wire.capabilities=structuredClone(service.layers[0].wire.capabilities);
+  row.wire.source.kind='manual';row.items=[];row.wire.source.feature_count=0;
+  await page.reload();
+  await button('Chỉnh sửa Ranh giới').click();
+  const c=page.getByTestId('gis-map-canvas'),editor=page.locator('.ovg-map-editor');
+  const put=(x,y,button='left')=>c.click({position:{x,y},button});
+  await put(200,200);await put(435,210);await put(415,390,'right');
+  await expect(editor).toContainText('Chọn thêm 1 điểm');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await c.hover({position:{x:408,y:380}});
+  await expect(c.locator('.ovg-measure-tags')).toContainText('Dự kiến');
+  await put(415,390);
+  await expect(editor).toContainText('Diện tích');
+  await expect(editor).toContainText('Chu vi');
+  const summary=await editor.locator('b').innerText();
+  const center=await c.getAttribute('data-center');
+  await page.keyboard.down('Space');
+  await c.hover({position:{x:458,y:401}});
+  await expect(c).not.toHaveAttribute('data-center',center);
+  await page.mouse.down();await page.mouse.move(750,424,{steps:3});await page.mouse.up();
+  await page.keyboard.up('Space');
+  await expect(editor).toContainText('3 đỉnh');
+  await expect(editor.locator('b')).toHaveText(summary);
+  await c.press('Control+z');await expect(editor).toContainText('2 đỉnh');
+  await c.press('Control+y');await expect(editor.locator('b')).toHaveText(summary);
+  const box=await c.boundingBox();
+  await page.mouse.move(box.x+230,box.y+210);await page.mouse.down({button:'right'});
+  await page.mouse.move(box.x+300,box.y+170,{steps:3});await page.mouse.up({button:'right'});
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await put(336,317,'right');
+  const dlg=page.getByRole('dialog',{name:'Đối tượng mới'});
+  await expect(dlg).toBeVisible();
+  const gap=await dlg.evaluate(el=>el.getBoundingClientRect().bottom-el.querySelector('.gis-actions').getBoundingClientRect().bottom);
+  assert.ok(gap<4,'unnecessary space after the footer: '+gap);
+  await expect(dlg.locator('.ovg-facts')).toHaveText(summary);
+  await expect(dlg.locator('details small')).not.toBeVisible();
+  await expect(page.locator('.gis-inspect form')).toHaveCount(0);
+  await dlg.getByRole('button',{name:'Lưu thay đổi'}).click();
+  await expect(dlg).toBeVisible();
+  const name=dlg.getByLabel(/^Tên/);
+  await name.fill('Lô');await name.press('Space');await name.press('A');
+  await expect(name).toHaveValue('Lô A');
+  await name.press('Escape');await expect(dlg).toHaveCount(0);
+  assert.equal(service.writes.length,0);
+});
+
+test('EDIT-02 · point, line, crossed polygon and frozen measure',async t=>{
+  const {page,button,service}=await session(t);
+  const c=page.getByTestId('gis-map-canvas');
+  const click=(x,y,button='left')=>c.click({button,position:{x,y}});
+  await button('Chỉnh sửa Điểm khảo sát').click();
+  await click(210,200);await expect(page.getByRole('dialog',{name:'Đối tượng mới'})).toBeVisible();
+  await expect(page.locator('dialog .ovg-facts')).toContainText('°');
+  await page.keyboard.press('Escape');
+  const row=service.layers[0];
+  row.wire.source.schema={...row.wire.source.schema,geometry_family:'LineString'};
+  row.items=[];row.wire.source.feature_count=0;
+  await page.reload();
+  await button('Chỉnh sửa Điểm khảo sát').click();
+  await click(230,220);await click(424,290);await click(432,308,'right');
+  await expect(page.locator('dialog .ovg-facts')).toContainText('Dài ≈');
+  await page.keyboard.press('Escape');
+  await button('Đo diện tích').click();
+  for(const [x,y] of [[190,190],[440,410],[432,210],[200,380]])await click(x,y);
+  await click(230,226,'right');
+  const result=page.getByTestId('gis-measurement');
+  await expect(result).toContainText('Kiểm tra');
+  await c.press('Control+z');await click(222,230,'right');
+  await expect(result).toContainText('Đã chốt');
+  const value=await result.innerText();
+  await click(245,310);
+  assert.equal(await result.innerText(),value);
+  await button('Đo lại').click();
+  await expect(result).toContainText('Chọn thêm 3 điểm');
+});
+
+test('EDIT-02 · vertex history commands vanish with the draft and never write data',async t=>{
+  const {page,button,find}=await session(t);
+  const undo=button('Hoàn tác nét vẽ'),redo=button('Làm lại nét vẽ');
+  await expect(undo).toBeDisabled();await expect(redo).toBeDisabled();
+  await button('Đo khoảng cách').click();
+  const canvas=page.getByTestId('gis-map-canvas'),v=canvas.locator('[data-vertex-index]');
+  for(const x of [160,260,360])await canvas.click({position:{x,y:260}});
+  await expect(v).toHaveCount(3);
+  await expect(undo).toBeEnabled();
+  await expect((await find('UNDO')).first()).toHaveAttribute('data-command','gis:edit.undo');
+  await page.keyboard.press('Enter');await expect(v).toHaveCount(2);
+  await expect(redo).toBeEnabled();
+  await button('Biên tập').click();
+  await page.getByRole('menuitem',{name:'Làm lại nét vẽ'}).click();
+  await expect(v).toHaveCount(3);await expect(redo).toBeDisabled();
+  await undo.click();await expect(v).toHaveCount(2);
+  await expect((await find('REDO')).first()).toHaveAttribute('data-command','gis:edit.redo');
+  await page.keyboard.press('Enter');await expect(v).toHaveCount(3);
+  await canvas.press('Escape');
+  await expect(undo).toBeDisabled();await expect(redo).toBeDisabled();
+});
+
+test('EDIT-02 · T167 Flycam, capture on the toolbar only, object selection, clipboard and reload',async t=>{
+  const {page,button,service,find}=await session(t);
+  const points=service.layers[0];
+  points.wire.name='Điểm chụp Flycam';
+  points.wire.source.schema.fields=[...points.wire.source.schema.fields,
+    {field_id:'notes',name:'Ghi chú',type:'text',nullable:true,ordinal:1},
+    {field_id:'height',name:'Độ cao',type:'integer',nullable:true,ordinal:2}];
+  Object.assign(points.items[0].attributes,{notes:null,height:0,extra:'not in schema'});
+  await page.reload();
+  const dock=page.locator('.gis-inspect'),add=page.locator('[data-band="edit"] [data-command="gis:edit.add_point"]');
+  const inspect=async()=>{
+    await expect((await find('feature: moc a')).first()).toContainText('Mốc A');
+    await page.keyboard.press('Enter');
+    await expect(dock.locator('h3')).toHaveText('Mốc A');
+    await expect(dock.getByText('Thêm đối tượng')).toHaveCount(0);
+  };
+  await expect(add).toBeEnabled();
+  await expect(add).toHaveAttribute('title',/^Thêm điểm/);
+  await expect(dock).toHaveCount(0);
+  await add.click();
+  await page.getByTestId('gis-map-canvas').click({position:{x:230,y:210}});
+  await expect(page.getByRole('dialog',{name:'Đối tượng mới'})).toBeVisible();
+  await expect(dock).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  assert.equal(service.writes.length,0);
+  await inspect();
+  const data=dock.locator('.ovg-feature-values');
+  await data.getByLabel('Ẩn trống').check();
+  await expect(data.locator('dd')).toHaveText(['Mốc A','0']);
+  await data.getByLabel('Tìm thuộc tính').fill('do cao');
+  await expect(data.locator('dd')).toHaveText(['0']);
+  await data.getByLabel('Tìm thuộc tính').clear();
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+    writeText:async text=>{window.fixtureText=text}
+  }}));
+  await data.locator('summary').click();
+  await button('Sao chép FID').click();
+  assert.equal(await page.evaluate(()=>window.fixtureText),'a');
+  await button('Sao chép thuộc tính JSON').click();
+  assert.deepEqual(JSON.parse(await page.evaluate(()=>window.fixtureText)),{name:'Mốc A',height:0});
+  await button('Bỏ chọn đối tượng').click();
+  await expect(dock).toHaveCount(0);
+  await inspect();
+  await page.locator('[data-tree-layer]').last().click();
+  await expect(dock).toHaveCount(0);
+  await expect(button('Vẽ đối tượng')).toBeDisabled();
+  await expect(button('Vẽ đối tượng')).toHaveAttribute('title',/^Thêm vùng/);
+  await inspect();
+  points.wire.capabilities.find(c=>c.name==='export').actor_authorized=false;
+  await page.reload();
+  await expect(button('Vẽ đối tượng')).toBeVisible();
+  await expect(dock).toHaveCount(0);
+  await inspect();
+  await expect(data.locator('summary')).toHaveCount(0);
+});
+
+test('EDIT-02 · T168 keep inspector through post-create refresh until the saved feature arrives',async t=>{
+  const {page,button,service}=await session(t,{expectedWrites:1});
+  const layer=service.layers[0];
+  const dock=page.locator('.gis-inspect');
+  await expect(button('Vẽ đối tượng')).toBeEnabled();
+  await button('Vẽ đối tượng').click();
+  await page.getByTestId('gis-map-canvas').click({position:{x:242,y:168}});
+  await expect(page.getByRole('dialog',{name:'Đối tượng mới'})).toBeVisible();
+  const dialog=page.getByRole('dialog',{name:'Đối tượng mới'});
+  await dialog.getByLabel(/^Tên/).fill('Điểm đã lưu');
+  let release;
+  const delayed=new Promise(resolve=>{release=resolve});
+  await page.route('**/layers/'+layer.wire.id+'/features?*',async route=>{
+    await delayed;
+    await route.fallback();
+  },{times:1});
+  try{
+    await dialog.getByRole('button',{name:'Lưu thay đổi'}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(()=>service.writes.length).toBe(1);
+  }finally{release()}
+  await expect(dock.getByRole('heading',{name:'Điểm đã lưu'})).toBeVisible();
+  await expect(dock.locator('.ovg-facts')).toContainText('°');
+  await expect(dock.getByText('Thêm đối tượng')).toHaveCount(0);
+  await button('Bỏ chọn đối tượng').click();
+  await expect(dock).toHaveCount(0);
+  assert.equal(service.writes.length,1);
+  assert.equal(service.writes[0].operations.length,1);
+  const [op]=service.writes[0].operations;
+  assert.equal(op.op_type,'create');
+  assert.equal(op.properties.name,'Điểm đã lưu');
+});
+
+test('EDIT-02 · T169 only a fresh left click captures a point, manual mode keeps vertex editing',async t=>{
+  const {page,button,service}=await session(t);
+  const c=page.getByTestId('gis-map-canvas'),dialog=page.getByRole('dialog',{name:'Đối tượng mới'});
+  const click=()=>c.click({position:{x:241,y:224}});
+  await button('Vẽ đối tượng').click();
+  await expect(page.getByLabel('Chốt nhanh')).toBeChecked();
+  await expect(button('Áp dụng')).toHaveCount(0);
+  await c.focus();
+  await page.keyboard.down('Space');
+  try{await click()}finally{await page.keyboard.up('Space')}
+  await expect(dialog).toHaveCount(0);
+  await c.click({button:'right',position:{x:222,y:198}});
+  await expect(dialog).toHaveCount(0);
+  await click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.ovg-facts')).toContainText('°');
+  await page.keyboard.press('Escape');
+  await button('Vẽ đối tượng').click();
+  await page.getByLabel('Chốt nhanh').uncheck();
+  await click();
+  await expect(dialog).toHaveCount(0);
+  await expect(c.locator('[data-vertex-index]')).toHaveCount(1);
+  await button('Áp dụng').click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  assert.equal(service.writes.length,0);
+});

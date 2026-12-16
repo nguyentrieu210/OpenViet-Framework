@@ -1,0 +1,124 @@
+/* The store owns the modal surface, backdrop, typography and theme. */
+.ovf-store-dialog.ovf-org-modal { width: 486px; }
+.ovf-org-modal .org-content { padding: 28px 32px; min-width: 0; overflow-wrap: anywhere; }
+.ovf-org-modal .ovf-dialog-brand { margin-bottom: 18px; }
+.ovf-org-modal .org-content > h1 { padding-right: 18px; }
+.ovf-org-modal .org-content h2 { font: 600 16px/24px var(--ov-font); }
+.ovf-org-modal .org-content button:not(.ovf-entry-button), .ovf-org-modal .org-content a {
+  font: 500 14px/20px var(--ov-font); background: transparent; color: var(--accent);
+  border: none; border-radius: 5px; padding: 6px; min-height: 32px; cursor: pointer;
+}
+.ovf-org-modal .org-content button:not(.ovf-entry-button):hover { background: #8882; }
+.ovf-org-modal .org-content .ovf-entry-button { background: var(--ov-action); color: #fff; border: none; min-height: 39px; padding: 9px 16px; font-weight: 600; border-radius: 6px; }
+.ovf-org-modal .org-content .ovf-entry-button:hover { background: var(--ov-action-hover); }
+.ovf-org-modal .org-content button:disabled { opacity: .55; cursor: default; }
+.ovf-org-modal .org-content .is-destructive { background: #b32830; }
+.ovf-org-modal .org-content .is-destructive:hover { background: #9b2229; }
+.ovf-org-modal .org-content button.org-danger, .ovf-org-modal .org-content [role=alert] { color: #b32830; }
+.ovf-org-modal[data-theme=dark] .org-content :is(button.org-danger,[role=alert]) { color: #ffaba9; }
+.ovf-org-modal .org-content [role=alert] { background: #e2404010; border: 0; border-radius: 6px; padding: 10px 12px; margin: 10px 0 0; }
+.ovf-org-modal .org-content [role=status] { color: var(--accent); font-size: 13px; margin-top: 8px; }
+.ovf-org-modal .org-profile { display: flex; align-items: center; gap: 15px; padding: 18px; margin: 18px 0; background: var(--wash); border-radius: 14px; position: relative; isolation: isolate; overflow: hidden; }
+.ovf-org-modal .org-profile > div, .ovf-org-modal .org-list article > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ovf-org-modal :is(.org-profile div span, small, .org-list article span, .org-note) { font: 400 13px/19px var(--ov-font); color: var(--muted); }
+.ovf-org-modal .org-avatar { display: grid; place-items: center; width: 48px; height: 48px; flex: none; background: linear-gradient(135deg,#218cff,#2647d6); box-shadow: 0 0 0 3px #fffb, 0 4px 12px #224bd82b; color: #fff; border-radius: 50%; font: 600 18px var(--ov-font); }
+.ovf-org-modal .org-profile small.org-badge { display:inline-flex; align-items:center; gap:4px; font-size:12px; font-weight:600; color:#086446; }
+.ovf-org-modal[data-theme=dark] small.org-badge { color: #76efc7; }
+.ovf-org-modal .org-profile::before {
+  content: ''; position:absolute; inset:0 0 0 auto; width:42%; background:url('./brand/flow.svg') right center / cover no-repeat;
+  mask-image:linear-gradient(to right, transparent, #000 78%); z-index:-1;
+}
+.ovf-org-modal .org-profile > div { padding-right: 25%; }
+.ovf-org-modal .org-profile strong { font: 650 17px/23px var(--ov-font); }
+.ovf-org-modal .org-profile small { margin-top: 2px; }
+.ovf-org-modal .org-content .org-note { margin: 12px 0 6px; }
+.ovf-org-modal .org-note svg { vertical-align: middle; margin-right: 6px; }
+.ovf-org-modal :is(.org-options,.org-bar,.org-footer,.org-actions,.org-list article) { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ovf-org-modal .org-options { flex-wrap: nowrap; padding: 4px; gap: 4px; background: var(--soft); border-radius: 8px; margin-top: 18px; }
+.ovf-org-modal .org-content .org-options button { color: var(--muted); flex: 1; padding: 8px 2px; font-size: 13px; }
+.ovf-org-modal .org-options svg { margin-right: 5px; vertical-align: -2px; }
+.ovf-org-modal .org-content .org-options [aria-pressed=true] { color: var(--accent); background: var(--paper); box-shadow: 0 1px 4px #0002; font-weight: 600; }
+.ovf-org-modal .org-bar { justify-content: space-between; margin: 14px 0; }
+.ovf-org-modal .org-bar > :first-child { flex: 1; min-width: 110px; }
+.ovf-org-modal .org-actions { justify-content: flex-end; margin-top: 10px; }
+.ovf-org-modal .org-footer { justify-content: space-between; padding: 12px 26px; background: var(--soft); border-top: 1px solid var(--edge); margin: 22px -32px -28px; }
+.ovf-org-modal .org-list { margin-top: 14px; max-height: 42dvh; overflow-y: auto; }
+.ovf-org-modal .org-list article { padding: 12px 4px; border-bottom: 1px solid var(--edge); }
+.ovf-org-modal .org-list article > div { min-width: min(210px,100%); }
+.ovf-org-modal .ovf-org-form { gap: 9px; margin-top: 16px; }
+.ovf-org-modal .ovf-org-form label { color: var(--ink); font-size: 13px; font-weight: 500; }
+.ovf-org-modal .ovf-org-form label > :is(input:not([type=checkbox]),select) { margin-top: 5px; }
+.ovf-org-modal .org-content :is(input:not([type=checkbox]),textarea,select) {
+  width: 100%; min-width: 0; min-height: 39px; padding: 8px 11px; background: var(--soft);
+  border-radius: 5px; border: 1px solid var(--edge); border-bottom: 1px solid var(--muted);
+  font: 14px/20px var(--ov-font); color: var(--ink);
+}
+.ovf-org-modal .org-content :is(input:not([type=checkbox]),textarea,select):focus { border-bottom-color: var(--accent); box-shadow: inset 0 -1px var(--accent); outline: none; }
+.ovf-org-modal .org-content > textarea { margin: 15px 0; resize: vertical; }
+.ovf-org-modal .ovf-org-form > .ovf-entry-button { width: 100%; margin-top: 12px; }
+.ovf-org-modal .ovf-org-form fieldset { min-width: 0; border-color: var(--edge); margin: 4px 0; padding: 6px 12px; }
+.ovf-org-modal .org-checks { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+.ovf-org-modal :is(.org-checks label, .org-check) { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.ovf-org-modal input[type=checkbox] { width: 16px; min-height: 16px; height: 16px; flex: none; margin: 0; accent-color: var(--accent); }
+.ovf-org-modal .ovf-org-selector { background: var(--soft); border: 1px solid var(--edge); border-radius: 8px; padding: 14px; margin: 12px 0; }
+.ovf-org-modal .ovf-org-selector-heading > div > span { color: var(--muted); }
+.ovf-org-modal .ovf-entry-tenant-icon { background: var(--paper); border-color: var(--edge); }
+.ovf-org-modal .ovf-org-links { margin-top: 8px; justify-content: space-between; }
+@media(max-width:560px) {
+  .ovf-org-modal .org-content { padding: 22px 18px; }
+  .ovf-org-modal .org-footer { margin: 18px -18px -22px; padding: 10px 12px; }
+  .ovf-org-modal .org-profile::before { width: 23%; opacity: .65; }
+  .ovf-org-modal .org-profile > div { padding-right: 8%; }
+  .ovf-org-modal .org-options svg { display: none; }
+  .ovf-org-modal .org-actions { justify-content: space-between; }
+  .ovf-org-modal .org-list { max-height: none; }
+}
+
+.ovf-public-store > header .ovf-store-organization { color: var(--accent, #0067c0); padding: 4px 7px; border-radius: 6px; }
+.ovf-public-store > header .ovf-store-organization:hover { background: #8882; }
+.ovf-public-store > header .ovf-store-organization svg { background: transparent; padding: 0; font-size: 18px; }
+.ovf-public-store[data-theme=dark] > header .ovf-store-organization { color: var(--ov-accent,#8ecfff); }
+@media(max-width:1120px) {
+  .ovf-public-store > header .ovf-store-organization span { display:none; }
+}
+/* Shared surfaces and controls for inline home views and status dialogs. */
+.ovf-store-dialog.ovf-home-tool { width: 1040px; }
+.ovf-home-tool .ovf-tool-content { padding: 28px 32px; overflow-wrap: anywhere; }
+.ovf-home-tool .ovf-entry .ovf-dialog-brand { width: fit-content; padding: 0; font: 650 17px/24px var(--ov-font); color: var(--ink); text-decoration: none; }
+.ovf-home-tool .ovf-entry .ovf-dialog-brand:focus:not(:focus-visible) { outline: none; }
+.ovf-home-tool .ovf-entry-page-heading .ovf-site-actions :is(button, a) {
+  font: 500 13px/20px var(--ov-font); padding: 7px 10px; color: var(--accent);
+  border-radius: 6px; border: 1px solid var(--edge); text-decoration: none;
+}
+.ovf-home-tool .ovf-entry-page-heading .ovf-site-actions { gap: 6px; }
+.ovf-home-tool .ovf-entry-dashboard {
+  margin: 0; color: var(--ink); min-width: 0;
+  --surface-card: var(--paper); --text-primary: var(--ink); --text-muted: var(--muted);
+  --border-control: var(--edge); --border-subtle: var(--edge); --brand-accent: var(--accent);
+}
+.ovf-home-tool .ovf-entry-page-heading { margin-bottom: 16px; align-items: center; flex-wrap: wrap; gap: 12px; }
+.ovf-home-tool .ovf-entry-page-heading .ovf-entry-eyebrow { display: none; }
+.ovf-home-tool .ovf-entry .ovf-entry-button { background: var(--ov-action); color: #fff; border: 1px solid transparent; border-radius: 6px; min-height: 39px; padding: 8px 14px; }
+.ovf-home-tool .ovf-entry .ovf-entry-button.is-secondary { background: var(--soft); border-color: var(--edge); color: var(--accent); }
+.ovf-home-tool .ovf-entry .ovf-entry-button:hover { background: var(--ov-action-hover); color: white; }
+.ovf-home-tool .ovf-entry-status-page { margin: 0; padding: 20px 0; width: auto; min-height: 0; }
+.ovf-home-tool .ovf-entry-dashboard :is(.ovf-entry-account-card,.ovf-entry-app-card,.ovf-entry-empty,.ovf-site-editor,.ovf-site-content-list,.ovf-package-card,.ovf-site-portal,.ovf-site-detail,.ovf-site-block-editor,.ovf-site-record-list button,.ovf-site-content-list button) {
+  color: var(--ink); background: var(--paper); border-color: var(--edge); border-radius: 9px; min-width: 0;
+}
+.ovf-home-tool .ovf-entry-dashboard :is(.ovf-site-tabs,.ovf-site-tabs button,.ovf-site-actions button,.ovf-site-actions a,.ovf-site-toolbar button,.ovf-site-field input,.ovf-site-field textarea,.ovf-site-field select,.ovf-site-toolbar select,.ovf-site-toolbar input,.ovf-site-block-editor textarea) {
+  color: var(--ink); background: var(--soft); border-color: var(--edge); max-width: 100%;
+}
+.ovf-home-tool .ovf-entry-dashboard :is(.ovf-site-tabs [aria-selected=true],.ovf-site-actions button:hover,.ovf-site-actions a:hover,.ovf-site-content-list [aria-current=true]) {
+  color: var(--accent); border-color: var(--accent);
+}
+.ovf-home-tool .ovf-entry-dashboard :is(.ovf-site-help,.ovf-site-field small,.ovf-entry-app-card p) { color: var(--muted); }
+.ovf-home-tool .ovf-entry-section-heading { flex-wrap: wrap; gap: 10px; }
+.ovf-home-tool .ovf-site-tabs { overflow-x: auto; }
+.ovf-home-tool .ovf-site-actions { flex-wrap: wrap; }
+.ovf-home-tool .ovf-tool-content :is(.ovf-entry-app-grid,.ovf-site-columns,.ovf-site-editor-layout,.ovf-site-form-grid) > * { min-width: 0; }
+@media(max-width:760px) {
+  .ovf-home-tool .ovf-tool-content { padding: 22px 18px; }
+  .ovf-home-tool .ovf-entry-page-heading > .ovf-entry-button { max-width: none; }
+  .ovf-home-tool .ovf-tool-content :is(.ovf-site-editor-layout,.ovf-entry-app-grid,.ovf-site-columns,.ovf-site-form-grid,.ovf-site-check-grid) { grid-template-columns: minmax(0,1fr); }
+  .ovf-home-tool .ovf-tool-content .ovf-site-editor { padding: 12px; }
+}

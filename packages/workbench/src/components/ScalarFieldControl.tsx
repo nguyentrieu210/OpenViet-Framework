@@ -1,7 +1,13 @@
+import {useDocumentFetch} from '../WorkbenchContext';
+import { CurrencyField,UnitField } from './ReferenceFields';
+import { MoneyInput } from './MoneyInput';
+import { moneyCurrency } from '../money';
+import { optionLabel,widget } from './doctype/presentation';
 import { useEffect, useState } from "react";
 import { Alert, Button } from "@arco-design/web-react";
 import { useWorkbench } from "../WorkbenchContext";
 import type { AttachmentRecord, FieldMetadata } from "../types";
+import {LookupField} from './LookupField';
 import { LinkInput } from "./LinkInput";
 import { AttachmentPreview } from "./AttachmentPreview";
 
@@ -30,6 +36,7 @@ function AttachmentInput({
   attachment,
   onChange,
 }: Props) {
+  const documentFetch = useDocumentFetch();
   const { authToken } = useWorkbench();
   const [files, setFiles] = useState<AttachmentRecord[]>([]);
   const [error, setError] = useState("");
@@ -47,7 +54,7 @@ function AttachmentInput({
   useEffect(() => {
     if (!base) return;
     const controller = new AbortController();
-    void fetch(base, {
+    void documentFetch(base, {
       headers: { Authorization: "Bearer " + authToken },
       signal: controller.signal,
     })
@@ -66,7 +73,7 @@ function AttachmentInput({
     setBusy(true);
     setError("");
     try {
-      const res = await fetch(base, {
+      const res = await documentFetch(base, {
         method: "POST",
         headers: {
           Authorization: "Bearer " + authToken,
@@ -178,12 +185,14 @@ export function ScalarFieldControl(props: Props) {
     "aria-invalid": hasError || undefined,
     "aria-describedby": describedBy,
   };
-  if (["attach", "image"].includes(field.field_type))
+  const component=widget(field);
+  if (component.editor==="attachment")
     return <AttachmentInput {...props} />;
-  if (field.field_type === "link")
+  if (component.editor==="link")
     return (
       <LinkInput
         {...common}
+        label={field.label}
         value={value}
         targetDoc={
           field.target_doctype
@@ -200,7 +209,12 @@ export function ScalarFieldControl(props: Props) {
         onChange={onChange}
       />
     );
-  if (field.field_type === "select")
+  if (component.editor==="combobox" && (field.options?.length??0)>8)
+    return <LookupField id={id} name={field.name} className={common.className}
+      value={value} onChange={onChange} label={field.label} placeholder="Tìm và chọn…"
+      required={field.required} disabled={locked} invalid={hasError} describedBy={describedBy}
+      commitOnly options={(field.options??[]).map(o=>({value:o,label:optionLabel(parentApp,o)}))}/>;
+  if (component.editor==="combobox")
     return (
       <select
         {...common}
@@ -208,16 +222,17 @@ export function ScalarFieldControl(props: Props) {
         value={value}
         onChange={(e) => onChange(e.target.value)}
       >
-        <option value="">-- Chọn --</option>
+        <option value="">Chọn…</option>
+        {value&&!field.options?.includes(value)&&<option disabled value={value}>{optionLabel(parentApp,value)}</option>}
         {(field.options ?? []).map((o) => (
           <option key={o} value={o}>
-            {o}
+            {optionLabel(parentApp,o)}
           </option>
         ))}
       </select>
     );
   if (
-    ["textarea", "rich_text", "json", "geolocation"].includes(field.field_type)
+    component.editor==="multiline"
   ) {
     let jsonError = "";
     if (value && ["json", "geolocation"].includes(field.field_type)) {
@@ -273,14 +288,16 @@ export function ScalarFieldControl(props: Props) {
       </div>
     );
   }
-  const inputType =
-    field.field_type === "datetime"
-      ? "datetime-local"
-      : field.field_type === "phone"
-        ? "tel"
-        : ["date", "time", "email", "url", "color"].includes(field.field_type)
-          ? field.field_type
-          : "text";
+  if(field.field_type==='text' && !locked){
+    const refProps={id,name:field.name,label:field.label,className:common.className,required:field.required,
+      value,onChange,invalid:hasError,describedBy};
+    if(['currency','currency_code'].includes(field.name))return <CurrencyField {...refProps}/>;
+    if(['uom','stock_uom','unit_of_measure','unit_of_measurement'].includes(field.name) ||
+      /^đơn vị tính$/i.test(field.label))return <UnitField {...refProps}/>;
+  }
+  const currency=moneyCurrency(field);
+  if(currency)return <MoneyInput {...common} currency={currency} value={value} readOnly={locked} onValue={onChange}/>;
+  const inputType=component.type??'text';
   return (
     <input
       {...common}
@@ -301,7 +318,7 @@ export function ScalarFieldControl(props: Props) {
             ? "numeric"
             : undefined
       }
-      placeholder={field.field_type === "decimal" ? "125000.50" : undefined}
+      placeholder={field.field_type === "decimal" ? "0" : undefined}
       onChange={(e) => onChange(e.target.value)}
     />
   );

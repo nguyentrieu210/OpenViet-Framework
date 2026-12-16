@@ -1,0 +1,15 @@
+.erp-module-settings {display:grid;gap:12px;padding:16px 22px;max-height:65vh;overflow:auto}
+.erp-module-settings :is(.erp-module-company,footer,[role=alert]) {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.erp-module-company > div {display:grid;gap:2px;overflow-wrap:anywhere}
+.erp-module-company strong {font-size:15px}
+.erp-module-company > span {white-space:nowrap;font-size:12px;color:var(--wb-active)}
+.erp-module-actions {display:flex;gap:6px}
+.erp-module-options {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px}
+.erp-module-options label {display:flex;align-items:center;gap:9px;min-height:34px;cursor:pointer;border-radius:6px;padding:0 9px}
+.erp-module-options label:hover,.erp-module-options label:focus-within {background:var(--surface-hover)}
+.erp-module-options label:has(:checked) {background:var(--surface-selected)}
+.erp-module-options svg {font-size:15px;color:var(--text-muted)}
+.erp-module-options input[type=checkbox] {flex:none;margin:0;accent-color:var(--ov-action,var(--brand-accent));width:15px;height:15px;cursor:pointer}
+.erp-module-settings footer {border-top:1px solid var(--border-subtle);padding-top:12px}
+.erp-module-settings small {font-size:12px;color:var(--text-muted)}
+.erp-module-settings [role=alert] {color:var(--danger)}

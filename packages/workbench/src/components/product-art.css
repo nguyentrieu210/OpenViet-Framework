@@ -1,0 +1,71 @@
+.ovf-artwork, .ovf-artwork > :is(img,svg) {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; pointer-events: none;
+}
+/* Keep the entire 2:1 AI artwork and its animated paths in the same frame. */
+:is(.ovf-promo,.ovf-tile-picture) .ovf-artwork[data-art=assistant] {
+  container-type: size;
+  background: #02020e;
+}
+:is(.ovf-promo,.ovf-tile-picture) .ovf-artwork[data-art=assistant] > :is(img,svg) {
+  inset: 50% 0 auto auto;
+  transform: translateY(-50%);
+  width: min(100%, 192cqh);
+  height: min(96%, 50cqw);
+  mask-image: linear-gradient(to right, transparent, black 22%), linear-gradient(transparent, black 2%, black 90%, transparent);
+  mask-composite: intersect;
+}
+.ovf-artwork[data-right=true] > img { object-position: right center; }
+.ovf-artwork:is([data-art=openviet_3d],[data-art=openviet_gis_server]) {
+  container-type: size;
+  background: #030424;
+}
+.ovf-artwork[data-art=openviet_gis_server] { background: #00181e; }
+@container (aspect-ratio < 17/10) {
+  .ovf-artwork:is([data-art=openviet_3d],[data-art=openviet_gis_server]) > :is(img,svg) {
+    height: 57cqw; top: 50%; transform: translateY(-50%);
+    mask-image: linear-gradient(transparent,black 10%,black 88%,transparent);
+  }
+}
+.ovf-promo .ovf-artwork { z-index: -1; }
+.ovf-artwork svg { overflow: hidden; contain: paint; }
+.ovf-art-growth, .ovf-art-beam, .ovf-art-flight, .ovf-art-tile { opacity: 0; }
+.ovf-art-growth { fill: #95fff0; transform-box: fill-box; transform-origin: bottom; }
+.ovf-art-beacon { fill: white; stroke-width: 1; transform-origin: center; transform-box: fill-box; }
+.ovf-art-wave { stroke-dasharray: .08 .92; stroke-width: 2.5; }
+.ovf-art-wave + .ovf-art-wave { stroke: #ffc8a2; stroke-width: 1.3; }
+@keyframes ovf-warm {
+  from { transform: scale(1.02); }
+  to { transform: scale(1); }
+}
+@keyframes ovf-art-draw {
+  0% { stroke-dashoffset: 1; fill-opacity: 0; opacity: 1; }
+  42% { stroke-dashoffset: 0; fill-opacity: 0; }
+  53%, 76% { stroke-dashoffset: 0; opacity: 1; fill-opacity: .21; }
+  92%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes ovf-points { 0%,100% { opacity: .95; } 50% { opacity: .4; } }
+@keyframes ovf-beacon { 0%, 100% { transform: scale(.7); } 55% { transform: scale(1.55); opacity: .6; } }
+@keyframes ovf-growth { 0% { transform: scaleY(0); opacity: 0; } 23% { transform: scaleY(1); opacity: .5; } 55%,100% { opacity: 0; } }
+@keyframes ovf-transfer { 0%, 15% { transform: translateY(7px); opacity: 0; } 38%, 68% { transform: none; opacity: 1; } 85%, 100% { transform: translateY(-6px); opacity: 0; } }
+@keyframes ovf-beam { 0%, 95%, 100% { opacity: 0; } 40%, 65% { opacity: .19; } }
+@keyframes ovf-flight { 0% { opacity: 0; } 20%, 65% { opacity: 1; } 86%, 100% { opacity: 0; transform: translate(-10px,15px); } }
+@keyframes ovf-wave { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.ovf-store[data-animated=true] {
+  .ovf-artwork { animation: ovf-warm 1.3s cubic-bezier(.2,.7,.28,1) backwards; }
+  .ovf-art-trace { stroke-dasharray: 1; animation: ovf-art-draw 6.8s linear 1 both; }
+  .ovf-art-beacon { animation: ovf-beacon 2.7s ease-in-out 2; }
+  .ovf-artwork :is(.ovf-point-scan,.ovf-hill-points) .ovf-art-beacon { animation: none; }
+  .ovf-artwork :is(.ovf-point-scan,.ovf-hill-points) { animation: ovf-points 3s ease-in-out 2; }
+  .ovf-art-growth { animation: ovf-growth 4.4s ease-in-out 2; }
+  .ovf-art-upload, .ovf-art-tile { animation: ovf-transfer 3.8s ease-in-out 2; }
+  .ovf-art-beam { animation: ovf-beam 4.8s ease-in-out 2; }
+  .ovf-art-flight { animation: ovf-flight 4.8s ease-in-out 2; }
+  .ovf-art-wave { animation: ovf-wave 3.6s linear 2; }
+  .ovf-art-wave + .ovf-art-wave { animation-direction: reverse; animation-duration: 4.4s; }
+  /* Keep the artwork alive in visible home panels. The warm-up runs only on entry. */
+  .ovf-store-feed .ovf-artwork svg * { animation-iteration-count: infinite; }
+  .ovf-store-feed[data-covered=true] .ovf-artwork,
+  .ovf-store-feed[data-covered=true] .ovf-artwork *,
+  [aria-hidden=true].ovf-slide-frame .ovf-artwork, [aria-hidden=true].ovf-slide-frame .ovf-artwork *,
+  .ovf-store-info[data-motion=false] .ovf-artwork, .ovf-store-info[data-motion=false] .ovf-artwork * { animation-play-state: paused; }
+}

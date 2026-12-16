@@ -1,0 +1,32 @@
+.ovg-create.ovg-personal{
+  width:min(580px,90vw);height:min(630px,90vh);background:var(--surface-card);
+  color:var(--text-primary);line-height:1.5;font-family:inherit;font-size:13px;
+  border:1px solid var(--border-subtle);overflow:hidden;border-radius:10px
+}
+.ovg-personal[open]{display:flex;flex-direction:column}
+.ovg-personal :is(header,nav,footer,.ovg-key-search){display:flex;align-items:center;gap:8px;padding:12px 18px}
+.ovg-personal header{justify-content:space-between;padding-bottom:4px}
+.ovg-personal h2{font-size:17px}
+.ovg-personal nav{padding-block:0;border-bottom:1px solid var(--border-subtle)}
+.ovg-personal :is(button,input:not([type=checkbox]),select){
+  background:var(--surface-card);border:1px solid var(--border-subtle);color:inherit;
+  font-size:13px;min-height:30px;padding:4px 10px
+}
+.ovg-personal button:not(:disabled):hover{background:color-mix(in srgb,var(--ov-action) 10%,var(--surface-card))}
+.ovg-personal :is(input,button,select):focus-visible{outline:2px solid var(--wb-active);outline-offset:-2px}
+.ovg-personal[data-section=display]{height:min(468px,90vh)}
+.ovg-create.ovg-personal nav button{border:0;border-radius:0;border-bottom:2px solid transparent;padding:8px 4px}
+.ovg-create.ovg-personal nav button[aria-pressed=true]{border-color:var(--wb-active);font-weight:600}
+.ovg-personal .ovg-key-search input{flex:1;background:color-mix(in srgb,currentColor 5%,var(--surface-card))}
+.ovg-key-list{overflow:auto;flex:1;padding:0 16px;scrollbar-gutter:stable}
+.ovg-key-list>div{display:grid;align-items:center;gap:6px;grid-template-columns:minmax(0,1fr) 138px 30px 30px;padding:6px 2px;border-bottom:1px solid var(--border-subtle)}
+.ovg-key-list>div button:not(.ovg-combo),.ovg-personal header button{background:transparent;border-color:transparent;padding:4px}
+.ovg-key-list .ovg-combo{font-size:12px;font-weight:550;background:color-mix(in srgb,currentColor 5%,var(--surface-card))}
+.ovg-personal button.ovg-apply,.ovg-personal button.ovg-apply:not(:disabled):hover,.ovg-key-list .ovg-combo[aria-pressed=true]{background:var(--ov-action);color:white;border-color:transparent}
+.ovg-personal .ovg-profile-display>div{grid-template-columns:1fr auto auto;min-height:56px}
+.ovg-personal .ovg-profile-display label{display:flex;align-items:center;gap:8px;padding-block:10px}
+.ovg-personal .ovg-profile-display input[type=color]{width:64px;padding:2px}
+.ovg-personal small{font-size:12px;color:var(--text-primary);margin-right:auto}
+.ovg-personal>small,.ovg-personal>[role=alert]{padding:8px 18px}
+.ovg-personal>[role=alert]{background:color-mix(in srgb,#e99318 16%,var(--surface-card));font-weight:600}
+.ovg-personal footer{border-top:1px solid var(--border-subtle)}

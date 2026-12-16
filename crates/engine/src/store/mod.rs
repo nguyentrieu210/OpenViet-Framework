@@ -1,3 +1,7 @@
+mod references;
+pub use references::ReferenceCatalog;
+mod related;
+pub use related::{RelatedRule, RelatedTarget};
 mod memory;
 mod postgres;
 mod schema;
@@ -6,6 +10,7 @@ pub(crate) use unique_links::link_key;
 
 pub use memory::MemoryDocumentStore;
 pub use postgres::PgDocumentStore;
+pub use postgres::{objects, team_chat};
 
 use crate::error::{EngineError, Result};
 use crate::model::{
@@ -20,6 +25,42 @@ use ovf_core::{AppRegistry, DocType, DocumentState};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
+
+/// Pure business rule run under the store's write lock, before audit/outbox writes.
+/// Receives the current record, target status and *other* submitted records in
+/// the same tenant, type and group. Never expose those records to the client.
+#[derive(Clone, Copy)]
+pub struct SubmittedSetRule {
+    pub app: &'static str,
+    pub doctype: &'static str,
+    /// Required string fields defining independent groups.
+    pub group_by: &'static [&'static str],
+    pub validate: fn(&DocumentRecord, DocumentState, Vec<DocumentRecord>) -> Result<()>,
+}
+
+impl SubmittedSetRule {
+    fn applies(&self, doc: &DocumentRecord, next: DocumentState) -> bool {
+        self.app == doc.app && self.doctype == doc.doctype && doc.status != next
+            && (doc.status == DocumentState::Submitted || next == DocumentState::Submitted)
+    }
+
+    fn group(&self, doc: &DocumentRecord) -> Result<Value> {
+        let mut group = serde_json::json!({});
+        for &field in self.group_by {
+            let value = doc.data[field].as_str()
+                .ok_or_else(|| EngineError::Conflict("missing document group".into()))?;
+            group[field] = Value::String(value.into());
+        }
+        Ok(group)
+    }
+
+    fn check(&self, doc: &DocumentRecord, next: DocumentState, other: Vec<DocumentRecord>) -> Result<()> {
+        if other.len() + usize::from(next == DocumentState::Submitted) > 10_000 {
+            return Err(EngineError::Conflict("document group exceeds validation limit".into()));
+        }
+        (self.validate)(doc, next, other)
+    }
+}
 
 fn check_marketplace_install_update(
     current_version: &str,
@@ -256,6 +297,7 @@ pub struct WorkflowTransitionParams {
     pub next_doc_status: DocumentState,
     pub next_required_role: Option<String>,
     pub next_rule_version: Option<i32>,
+    pub approval_chain: Option<crate::approval::ApprovalChain>,
     pub action: String,
     pub comment: Option<String>,
     pub actor_id: String,
@@ -335,9 +377,13 @@ pub trait DocumentStore:
     Send
     + Sync
     + crate::archives::ArchiveStore
+    + crate::drive::DriveStore
     + crate::organizations::OrganizationStore
     + crate::data_operations::DataOperationStore
 {
+    /// Optional product constraint, rechecked under the write lock by persistent stores.
+    async fn requires_review(&self, _record: &DocumentRecord) -> Result<bool> { Ok(false) }
+
     /// A store must opt into serving traffic. No tenant data is read by probes.
     async fn ready_for_writes(&self) -> bool { false }
 
@@ -754,6 +800,9 @@ pub trait DocumentStore:
         user_id: &str,
     ) -> Result<Option<TenantUserRecord>>;
     async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>>;
+    async fn active_display_names(
+        &self, tenant_id: Uuid, ids: &[String],
+    ) -> Result<BTreeMap<String, String>>;
     async fn upsert_tenant_user(
         &self,
         tenant_id: Uuid,

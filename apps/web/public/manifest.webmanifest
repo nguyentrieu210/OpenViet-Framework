@@ -1,0 +1,37 @@
+{
+  "id": "/",
+  "lang": "vi",
+  "name": "OpenViệt Framework",
+  "short_name": "OpenViệt",
+  "description": "Không gian làm việc OpenViệt cho ứng dụng, tệp và trò chuyện nhóm.",
+  "start_url": "/",
+  "scope": "/",
+  "display_override": ["window-controls-overlay"],
+  "display": "standalone",
+  "theme_color": "#102b3b",
+  "background_color": "#f5f7fb",
+  "icons": [
+    {
+      "src": "/openviet-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/openviet-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Tệp của tôi",
+      "url": "/cloud"
+    },
+    {
+      "name": "Việc của tôi",
+      "url": "/work"
+    }
+  ]
+}

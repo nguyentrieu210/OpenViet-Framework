@@ -9,3 +9,15 @@
 - Frappe/ERPNext/HRMS are reference systems for behavior. Do not copy or mechanically translate upstream code without checking license obligations and recording provenance.
 - No secrets, customer data or copied production databases in this public repository. Keep existing OpenVietGIS, Lotus and Finance AI independent.
 - Verify the full assigned scope before reporting completion; distinguish implemented behavior, passing tests and unimplemented work.
+
+## Spec scope for agents
+
+- Follow docs/spec-gate.md in this checkout. Read the assigned spec, plan and task before writing. Without an assignment stay read-only. Limit edits to the task's listed files. Report a missing prerequisite or a new gap as a separate task.
+- Use node scripts/spec-gate.mjs status to check scope. Hand the same restrictions to any authorized subagent in its own checkout. A task does not authorize deployment, touching production data or changing another agent's scope.
+- Stage only the assigned files. Run the plan's Verification command through the gate, then recheck the staged tree before committing through Git or an API. Record real checks and unresolved gaps. A catalog entry is not a passing acceptance test.
+
+## Batch review for sessions and agents
+
+Trước khi báo cáo, rà yêu cầu gốc, ảnh, mã tham chiếu và những luồng liên quan. Mở rộng kế hoạch và spec theo thiếu sót có bằng chứng trong phạm vi được giao. Nếu còn việc được phép, tiếp tục làm trọn cụm ngay, đừng dừng để hỏi có làm tiếp không. Viết xong cả mã và ca thử, stage cả đợt, chạy review ready với ghi chú đối chiếu rồi mới verify chung một lượt. Nếu lỗi, gom sửa và xác minh lại. Tôn trọng lệnh dừng, yêu cầu chỉ đọc và ranh giới quyền. Ghi review blocked khi thực sự bị chặn.
+- Use only MCP vps1 on ubuntu-sv-lts with Intel i7-14700T for development, builds and testing. Check disk and load first. Use isolated dev directories and synthetic data. Never fall back to the local PC. This grants no deployment permission.
+- After verification, audit remaining work before committing. Use review next and start the next authorized batch immediately. Use review done only when the assigned scope is exhausted. See docs/spec-gate.md.

@@ -1,3 +1,5 @@
+import { LookupField } from './LookupField';
+import {widget,optionLabel} from './doctype/presentation';
 import { useEffect, useState } from "react";
 import { Alert, Button } from "@arco-design/web-react";
 import type { FieldMetadata } from "../types";
@@ -9,7 +11,7 @@ import {
   type FilterOperator,
 } from "../dataQuery";
 
-const labels: Record<FilterOperator, string> = {
+export const filterLabels: Record<FilterOperator, string> = {
   eq: "Bằng",
   ne: "Khác",
   gt: "Lớn hơn",
@@ -35,10 +37,14 @@ const drafts = (filters: DataFilter[]): Draft[] =>
   }));
 export function FilterEditor({
   fields,
+  app="",
+  embedded=false,
   value,
   onApply,
 }: {
   fields: FieldMetadata[];
+  app?: string;
+  embedded?: boolean;
   value: DataFilter[];
   onApply: (filters: DataFilter[]) => void;
 }) {
@@ -68,19 +74,19 @@ export function FilterEditor({
       setError(String(e));
     }
   }
-  return (
-    <details className="wb-filter-editor">
-      <summary>Bộ lọc{value.length ? " (" + value.length + ")" : ""}</summary>
+  const body=(
       <div className="wb-filter-body">
-        <p className="mono-muted">Bản ghi phải thỏa tất cả điều kiện.</p>
+        {rows.length>1&&<p>Khớp tất cả điều kiện</p>}
         {rows.map((row, index) => {
           const field = fields.find(
             (f) => f.name === metadataFieldName(row.field),
           );
+          const renderer=field && widget(field);
+          const single=row.op!=="in";
           const complex = ["json", "geolocation", "table"].includes(
             field?.field_type ?? "",
           );
-          const ops = Object.keys(labels).filter((op) => {
+          const ops = Object.keys(filterLabels).filter((op) => {
             if (complex) return ["is_null", "is_not_null"].includes(op);
             if (
               field?.field_type === "boolean" &&
@@ -135,12 +141,12 @@ export function FilterEditor({
               >
                 {ops.map((op) => (
                   <option key={op} value={op}>
-                    {labels[op]}
+                    {filterLabels[op]}
                   </option>
                 ))}
               </select>
               {!["is_null", "is_not_null"].includes(row.op) &&
-                (field?.field_type === "boolean" && row.op !== "in" ? (
+                (renderer?.editor === "check" && single ? (
                   <select
                     className="control"
                     aria-label={"Giá trị lọc " + (index + 1)}
@@ -151,8 +157,15 @@ export function FilterEditor({
                     <option value="true">Có</option>
                     <option value="false">Không</option>
                   </select>
+                ) : renderer?.editor==="combobox" && single ? (
+                  <LookupField label={"Giá trị lọc " + (index + 1)} allowText
+                    value={row.text} placeholder="Giá trị"
+                    options={(field?.options ?? []).map(value=>({value,label:optionLabel(app,value)}))}
+                    onChange={text => update(index, {text})}/>
                 ) : (
                   <input
+                    type={single && ["date","time"].includes(renderer?.type??"") ? renderer?.type : "text"}
+                    inputMode={single && renderer?.numeric ? "decimal" : undefined}
                     className="control"
                     aria-label={"Giá trị lọc " + (index + 1)}
                     value={row.text}
@@ -194,10 +207,10 @@ export function FilterEditor({
           >
             + Điều kiện
           </Button>
-          <Button size="small" type="primary" onClick={apply}>
+          <Button size="small" type="primary" disabled={!rows.length&&!value.length} onClick={apply}>
             Áp dụng bộ lọc
           </Button>
-          <Button
+          {(rows.length>0||value.length>0)&&<Button
             size="small"
             onClick={() => {
               setRows([]);
@@ -206,9 +219,11 @@ export function FilterEditor({
             }}
           >
             Xóa bộ lọc
-          </Button>
+          </Button>}
         </div>
       </div>
-    </details>
   );
+  return embedded?body:<details className="wb-filter-editor">
+    <summary>Bộ lọc{value.length ? " (" + value.length + ")" : ""}</summary>{body}
+  </details>;
 }

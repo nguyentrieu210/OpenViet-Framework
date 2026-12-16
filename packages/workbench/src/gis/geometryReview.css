@@ -1,0 +1,17 @@
+.ovg-geometry{width:min(760px,90vw);height:auto;max-height:85vh}
+.ovg-geometry section{overflow:auto;flex:1;padding:14px 16px;line-height:1.55;overflow-wrap:anywhere}
+.ovg-geometry section label{display:flex;align-items:center;gap:14px}
+.ovg-geometry select{flex:1;min-width:0;background:var(--surface-card);border:1px solid var(--border-subtle);color:inherit;border-radius:5px;padding:6px}
+.ovg-geometry footer label{flex:1;display:flex;align-items:center;gap:6px}
+.ovg-geometry input{accent-color:var(--wb-active)}
+.ovg-geo-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+.ovg-geo-pair figure{padding:8px;margin:0;border:1px solid var(--border-subtle);border-radius:6px}
+.ovg-geo-pair svg{display:block;width:100%;color:var(--text-secondary)}
+.ovg-geo-pair figure+figure svg{color:var(--wb-active)}
+.ovg-geo-pair circle{fill:currentColor}
+.ovg-geo-pair g:nth-child(even){color:var(--text-primary)}
+.ovg-rule-list,.ovg-shape-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ovg-rule-list{margin:8px 0}
+.ovg-rule-list span,.ovg-rule-list button{padding:4px 8px;border-radius:5px;background:var(--surface-hover)}
+.ovg-shape-row{justify-content:space-between;padding:6px 0;font-variant-numeric:tabular-nums;border-top:1px solid var(--border-subtle)}
+.ovg-geometry [role=alert]{color:var(--danger,var(--text-primary))}

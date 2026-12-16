@@ -1,7 +1,32 @@
 :root {
+  /* Fluent 2 web type ramp and 4px spacing. Keep the scale stable on wide screens. */
   --ov-font: 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --ov-blue: #155ad7;
-  --ov-blue-hover: #1048ab;
+  --ov-caption: 12px;
+  --ov-caption-line: 16px;
+  --ov-body: 14px;
+  --ov-body-line: 20px;
+  --ov-subtitle: 16px;
+  --ov-subtitle-line: 22px;
+  --ov-heading: 20px;
+  --ov-heading-line: 26px;
+  --ov-title: 24px;
+  --ov-title-line: 32px;
+  --ov-space-xs: 4px;
+  --ov-space-s: 8px;
+  --ov-space-m: 12px;
+  --ov-space-l: 16px;
+  --ov-space-xl: 24px;
+  --ov-page-gutter: var(--ov-space-m);
+  --ov-icon-s: 16px;
+  --ov-icon-m: 20px;
+  --ov-icon-l: 24px;
+  --ov-control-s: 24px;
+  --ov-control-m: 32px;
+  --ov-control-touch: 44px;
+  --ov-bar: 48px;
+  --ov-radius: 4px;
+  --ov-blue: var(--ov-action);
+  --ov-blue-hover: var(--ov-action-hover);
   --ov-teal: #087e83;
   --ov-ink: #102b3b;
   --brand-navy: #173249;
@@ -21,6 +46,10 @@
   --danger-bg: #fff5f5;
 }
 
+@media (max-width: 768px) {
+  :root { --ov-page-gutter: var(--ov-space-s); }
+}
+
 .ovf-workbench {
   --wb-header: var(--ov-ink);
   --wb-header-text: #f4f7fa;
@@ -28,8 +57,8 @@
   --wb-rail: #edf1f6;
   --wb-tabbar: #edf1f6;
   --wb-active: var(--ov-blue);
-  --wb-row-height: 32px;
-  --wb-radius: 5px;
+  --wb-row-height: var(--ov-control-m);
+  --wb-radius: var(--ov-radius);
   color: var(--text-primary);
   color-scheme: light;
   font-size: 13px;
@@ -67,4 +96,105 @@
   --wb-rail: #111e2c;
   --wb-tabbar: #152332;
   --wb-active: #8ab8ff;
+}
+
+/* Shared action colors also reach dialogs rendered in document.body. */
+:root {
+  --ov-action-rgb:21,90,215;
+  --ov-action:rgb(var(--ov-action-rgb));
+  --ov-action-hover:color-mix(in srgb,var(--ov-action) 88%,black);
+  --ov-action-pressed:color-mix(in srgb,var(--ov-action) 76%,black);
+  --ov-on-action:#fff;
+}
+/* Paired hues keep the work surface neutral and tint the shell around it. */
+[data-color=classic] {--hue-a:#c4cddc;--hue-b:#eef3fb;--hue-c:#889bb8}
+[data-ovf-palette=rose],[data-color=rose] {--hue-a:#fa98bf;--hue-b:#ffceba;--hue-c:#c5b0ff;--ov-action-rgb:160,40,98}
+[data-ovf-palette=iris],[data-color=iris] {--hue-a:#a395ff;--hue-b:#e5b6fd;--hue-c:#8fcafc;--ov-action-rgb:96,64,184}
+[data-ovf-palette=sky],[data-color=sky] {--hue-a:#73bafc;--hue-b:#90edf0;--hue-c:#b1b0ff;--ov-action-rgb:0,90,159}
+[data-ovf-palette=mint],[data-color=mint] {--hue-a:#50cba9;--hue-b:#c6f1b5;--hue-c:#8bdaf3;--ov-action-rgb:0,105,84}
+[data-ovf-palette=amber],[data-color=amber] {--hue-a:#ffac62;--hue-b:#ffe898;--hue-c:#ffa8b6;--ov-action-rgb:145,69,0}
+[data-ovf-palette=dusk],[data-color=dusk] {--hue-a:#fa8b95;--hue-b:#e296ff;--hue-c:#7a9dfc;--ov-action-rgb:136,54,163}
+
+[data-ovf-palette] body {
+  --primary-6:var(--ov-action-rgb);
+  accent-color:var(--ov-action);
+}
+[data-ovf-palette] :is(body,.ovf-workbench[data-home],.ovf-public-store,.ovf-store-dialog) {
+  --tint-base:#fff;--tint-accent:var(--ov-action);
+  --tint-1:color-mix(in srgb,var(--hue-a) 32%,var(--tint-base));
+  --tint-2:color-mix(in srgb,var(--hue-b) 22%,var(--tint-base));
+  --tint-3:color-mix(in srgb,var(--hue-c) 28%,var(--tint-base));
+  --tint-ribbon:linear-gradient(112deg,var(--tint-1),var(--tint-2) 47%,var(--tint-3));
+  --tint-page:linear-gradient(139deg,color-mix(in srgb,var(--tint-1) 48%,var(--tint-base)),var(--tint-base) 48%,color-mix(in srgb,var(--tint-3) 48%,var(--tint-base)));
+  --ov-accent:var(--tint-accent);--ov-selection:var(--tint-1);
+  --wb-active:var(--tint-accent);--brand-accent:var(--tint-accent);--surface-selected:var(--tint-1);--accent:var(--tint-accent);
+}
+[data-ovf-palette] body:has(.ovf-workbench[data-theme=dark]),
+[data-ovf-palette] :is(.ovf-workbench[data-home],.ovf-public-store,.ovf-store-dialog)[data-theme=dark] {
+  --surface-raised:color-mix(in srgb,var(--tint-1) 45%,#26262a);
+  --border-control:color-mix(in srgb,var(--hue-a) 22%,#38383b);
+  --tint-base:#191a22;--tint-accent:color-mix(in srgb,var(--hue-a) 65%,white);
+  --tint-1:color-mix(in srgb,var(--hue-a) 20%,var(--tint-base));
+  --tint-2:color-mix(in srgb,var(--hue-b) 8%,var(--tint-base));
+  --tint-3:color-mix(in srgb,var(--hue-c) 18%,var(--tint-base));
+}
+[data-ovf-palette] .ovf-workbench[data-home] :is(.topbar,.statusbar),
+[data-ovf-palette] .ovf-public-store>header,
+[data-ovf-palette] .ovf-store-dialog>.ovf-entry:has(.ovf-appearance) {background:var(--tint-ribbon)}
+[data-ovf-palette] .ovf-workbench[data-home] :is(.wb-activity,.sidebar),
+[data-ovf-palette] .ovf-public-store {background:linear-gradient(165deg,var(--tint-1),var(--tint-2) 56%,var(--tint-3))}
+[data-ovf-palette] :is(.ovf-public-store,.ovf-workbench[data-home]) :is(.ovf-store,.ovf-store-content,.ovf-framework-page),
+[data-ovf-palette] .ovf-workbench[data-home] .document-panel:where(:not(.doc-create-form)),
+[data-ovf-palette] .ovf-workbench[data-home] .doc-dialog:has(.metadata-form) {background:var(--tint-page)}
+[data-ovf-palette] .ovf-workbench[data-home] .doc-detail-header {background:var(--tint-ribbon)}
+[data-ovf-palette] .ovf-workbench[data-home] .doc-detail-head {background:transparent}
+[data-ovf-palette] .ovf-workbench[data-home] .wb-data-grid {background:var(--surface-card)}
+[data-ovf-palette] .ovf-workbench[data-home] .wb-data-grid th {background:var(--tint-2)}
+
+[data-ovf-palette] .skip-link {color:var(--brand-accent)}
+[data-ovf-palette] .ovf-store .ovf-discovery {--d-accent:var(--ov-accent);--d-hover:var(--ov-selection)}
+[data-ovf-palette] .ovf-store-dialog:has(.ovf-appearance) .ovf-dialog-note {
+  background:color-mix(in srgb,var(--tint-3) 36%,var(--tint-base))
+}
+
+/* Arco renders some controls in a portal and ships blue hover and disabled
+   defaults. Keep semantic status buttons on the library's own colors. */
+[data-ovf-palette] .arco-btn.arco-btn-primary:not([class*="arco-btn-status-"]) {
+  background:var(--ov-action);color:var(--ov-on-action);
+}
+[data-ovf-palette] .arco-btn.arco-btn-primary:not([class*="arco-btn-status-"]):enabled:hover {background:var(--ov-action-hover)}
+[data-ovf-palette] .arco-btn.arco-btn-primary:not([class*="arco-btn-status-"]):enabled:active {background:var(--ov-action-pressed)}
+[data-ovf-palette] .arco-btn.arco-btn-primary:not([class*="arco-btn-status-"]):disabled {
+  background:color-mix(in srgb,var(--ov-action) 35%,var(--tint-base));
+  color:var(--ov-on-action)
+}
+[data-ovf-palette] :is(.arco-btn-text,.arco-btn-outline,.arco-btn-dashed):not([class*="arco-btn-status-"]):enabled {
+  color:var(--ov-accent)
+}
+[data-ovf-palette] :is(.arco-btn-outline,.arco-btn-dashed):not([class*="arco-btn-status-"]):enabled {border-color:currentColor}
+[data-ovf-palette] :is(.arco-btn-text,.arco-btn-outline,.arco-btn-dashed):not([class*="arco-btn-status-"]):enabled:hover {
+  background:var(--ov-selection)
+}
+[data-ovf-palette] :is(button,a,input,textarea,select,[tabindex]):focus-visible {outline-color:var(--ov-accent)}
+
+/* Shared business header, signed-in and guest wordmarks, and high-contrast selection. */
+.ovf-workbench[data-home] .topbar .brand-meta,
+.ovf-public-store>header .ovf-wordmark-framework {
+  font:600 14px/20px var(--ov-font);color:inherit;opacity:1;letter-spacing:-.2px
+}
+.ovf-workbench[data-home] .topbar .topbar-left {align-items:center;gap:6px}
+.ovf-workbench[data-home] .topbar .wh-org {
+  border-left-color:color-mix(in srgb,currentColor 34%,transparent);font-weight:550;min-height:22px
+}
+.ovf-workbench[data-home] .sidebar .nav-btn {font-size:13px}
+.ovf-workbench[data-home] .sidebar .nav-btn.is-active {
+  background:var(--ov-action);color:var(--ov-on-action);font-weight:650;box-shadow:none
+}
+.ovf-workbench[data-home] .sidebar .nav-btn.is-active .wb-nav-icon {color:inherit}
+.ovf-workbench[data-home] .sidebar .nav-btn:not(.is-active):hover {background:var(--surface-card);color:var(--text-primary)}
+.ovf-theme-warning {display:flex;align-items:center;gap:8px;padding:10px;color:var(--ink,var(--text-primary));font:13px/18px var(--ov-font)}
+.ovf-theme-warning button {border:0;border-radius:6px;cursor:pointer;padding:6px 9px;background:var(--ov-action);color:white}
+.ovf-theme-warning[role=alert]:not(.ovf-appearance *) {
+  position:fixed;right:18px;bottom:30px;z-index:5000;background:var(--surface-card);
+  border:1px solid var(--border-subtle);box-shadow:0 6px 22px #06142d26;border-radius:10px
 }

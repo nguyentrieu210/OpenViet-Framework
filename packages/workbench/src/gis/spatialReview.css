@@ -1,0 +1,27 @@
+.ovg-spatial-review,.ovg-ref-form,.ovg-ref-form fieldset{
+  display:flex;flex-direction:column;min-width:0;gap:7px;margin:0;padding:0;border:0
+}
+.ovg-spatial-review{height:100%;padding:8px;box-sizing:border-box;overflow:auto;font-size:12px;background:var(--surface-card);color:var(--text-primary)}
+.ovg-ref-form{flex:1}
+.ovg-ref-form fieldset{flex:none}
+.ovg-space-actions,.ovg-spatial-review label{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
+.ovg-space-actions{flex:none}
+.ovg-space-actions label:first-child{margin-right:auto}
+.ovg-spatial-review :is(select,input,textarea,button):not(.ovg-relief *){
+  font:inherit;min-width:0;max-width:100%;box-sizing:border-box;color:inherit;accent-color:var(--wb-active)
+}
+.ovg-spatial-review :is(select,textarea,button):not(.ovg-relief *){
+  padding:4px 7px;min-height:27px;background:var(--surface-page);border:1px solid var(--border-control);border-radius:4px
+}
+.ovg-spatial-review :is(select,textarea){flex:1 1 130px}
+.ovg-spatial-review :is(button,summary){cursor:pointer}
+.ovg-spatial-review :is(button:enabled:hover,summary:hover):not(.ovg-relief *){background:var(--surface-selected);color:var(--wb-active)}
+.ovg-spatial-review button:disabled{opacity:.48;cursor:default}
+.ovg-spatial-review small,.ovg-ref-form p{font-size:11px;margin:0;line-height:1.5;color:var(--text-secondary);overflow-wrap:anywhere}
+.ovg-spatial-review input[type=range]{width:90px}
+.ovg-ref-form textarea{flex-basis:100%;resize:vertical}
+.ovg-ref-form details{border-block:1px solid var(--border-control);padding:6px 0}
+.ovg-ref-form details[open]>*+*{margin-top:6px}
+.ovg-ref-model,.ovg-relief{display:block;flex:1 0 190px;min-height:190px;width:100%;border-radius:5px;overflow:hidden;background:#172b3e}
+.ovg-relief{background:var(--surface-page)}
+.ovg-relief canvas{outline-offset:-2px}

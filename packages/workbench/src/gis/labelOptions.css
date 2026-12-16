@@ -1,0 +1,13 @@
+.ovg-label-options-extra{border-top:1px solid var(--border-control);min-width:0;padding-block:6px;font-size:12px}
+.ovg-label-options-extra>summary{cursor:pointer;font-weight:600;padding:4px 0}
+.ovg-label-options-extra[open]>:not(summary){margin-top:7px}
+.ovg-label-options-extra>small{display:block;color:var(--text-secondary);line-height:1.45}
+.ovg-label-options-extra>small[role=alert]{color:var(--danger-text,#b84339)}
+.ovg-label-options-extra>select,.ovg-label-options-extra>input{width:100%;min-width:0}
+.ovg-band-row,.ovg-band-tabs{display:flex;gap:6px;align-items:end}
+.ovg-band-tabs{flex-wrap:wrap;align-items:center}
+.ovg-layer-editor .ovg-label-options-extra .ovg-band-row label{min-width:0;flex:1;display:flex;flex-direction:column;align-items:stretch;gap:3px}
+.ovg-layer-editor .ovg-label-options-extra .ovg-band-tabs label{display:flex;align-items:center;gap:4px}
+.ovg-label-options-extra .ovg-band-row input[type=number]{width:100%;min-width:0;padding-inline:4px;font-variant-numeric:tabular-nums}
+.ovg-label-options-extra .ovg-band-tabs button[aria-pressed=true]{background:var(--surface-selected);font-weight:700}
+.ovg-label-options-extra .ovg-band-row input[type=color]{width:32px;height:30px}

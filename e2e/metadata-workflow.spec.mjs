@@ -83,7 +83,8 @@ test('two workbenches send, return, resubmit, approve, cancel and amend the same
       await palette.getByRole('option').filter({hasText:name}).first().click();
     } else {
       const refreshed=p.waitForResponse(r=>r.url().includes(path+'?') && r.request().method()==='GET');
-      await p.getByRole('tab',{name:/Danh sách/}).click();
+      await button(p,'Đóng chi tiết').click();
+      await button(p.locator('.wb-grid-toolbar'),'Làm mới').click();
       await refreshed;
     }
     await button(p.getByRole('row').filter({hasText:'Mẫu A'}),'Mở').click();
@@ -109,7 +110,7 @@ test('two workbenches send, return, resubmit, approve, cancel and amend the same
     await act(review,'Duyệt phiếu','Đã kiểm');
     await act(review,'Hủy phiếu','Thay bản');
     await open(page,maker.token);
-    await button(page,'Tạo bản sửa đổi').click();
+    await button(page,'Sửa đổi').click();
     await page.locator('form.metadata-form:visible [id$="-field-title"]').fill('Mẫu B');
     const saved=page.waitForResponse(r=>r.url().endsWith(item+'/amend'));
     await button(page,'Lưu bản nháp').click();

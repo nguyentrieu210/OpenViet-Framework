@@ -38,7 +38,7 @@ export function validate(site, {provisioning = false} = {}) {
   assert(site.tenants.length > 0 && site.tenants.length <= 128);
   const apps = Object.keys(site.releases);
   assert(apps.length && apps.every(id=>Object.hasOwn(products,id)));
-  if (apps.includes(gisServer)) {
+  if (apps.includes(gisServer) || site.frameworkOrigin !== undefined) {
     origin(site.frameworkOrigin);
     hosts.add(site.frameworkOrigin);
   }
@@ -53,6 +53,10 @@ export function validate(site, {provisioning = false} = {}) {
       assert(apps.includes(id));
       validateMultipart(site,id,target);
       if (id === "openviet_gis" || id === gisServer) {
+        if (target.ownerIdentityKey !== undefined) {
+          assert(typeof target.ownerIdentityKey === 'string' && /^[a-f0-9]{64}$/.test(target.ownerIdentityKey),
+            "Invalid Framework GIS owner identity key");
+        }
         const setup = target.setupPort;
         assert(Number.isInteger(setup) && setup >= 1024 && setup <= 65535 && !ports.has(setup));
         ports.add(setup);

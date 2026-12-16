@@ -2,7 +2,7 @@ import type { GisGeometry } from './api';
 
 export type XY = [number, number];
 export type MapView = { center: XY; resolution: number };
-export type MapSize = { width: number; height: number };
+export type MapSize = { width: number; height: number; footprint?: XY[] };
 export type DrawKind = 'Point' | 'LineString' | 'Polygon';
 export type Shape = { points: XY[]; lines: XY[][]; polygons: XY[][][] };
 export type Draft = { kind: DrawKind; vertices: XY[] };
@@ -48,6 +48,60 @@ export function readShape(geometry: GisGeometry | null): Shape | null {
   return shape;
 }
 
+export type LocalFeature = {
+  id: string;
+  sourceId?: string | number;
+  geometry: GisGeometry | null;
+  properties: Record<string, unknown>;
+};
+
+const record = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
+
+// Reserve a bounded number of SVG elements and vertices across all local layers.
+// Preserve the source id separately: GeoJSON ids are optional and can collide.
+export function readGeoJson(source: unknown, used = { parts: 0, vertices: 0 }) {
+  function checkCrs(value: Record<string, unknown>) {
+    const crs = value.crs;
+    if (crs == null) return;
+    const name = record(crs) && record(crs.properties) && crs.properties.name;
+    if (typeof name !== 'string' || !/^(?:EPSG:4326|urn:ogc:def:crs:(?:EPSG::4326|OGC:1.3:CRS84))$/i.test(name))
+      throw new Error('Chuyển dữ liệu sang WGS 84 (kinh độ, vĩ độ) trước khi mở.');
+  }
+  if (!record(source)) throw new Error('Tệp không phải GeoJSON.');
+  checkCrs(source);
+  const collection = source.type === 'FeatureCollection';
+  const rows = collection ? source.features : [source];
+  if (!Array.isArray(rows) || !rows.length) throw new Error('Không có đối tượng GeoJSON.');
+  let parts = 0, vertices = 0;
+  const features = rows.map((row: unknown, index): LocalFeature => {
+    if (!record(row) || (collection && row.type !== 'Feature'))
+      throw new Error('Cấu trúc đối tượng GeoJSON không hợp lệ.');
+    checkCrs(row);
+    const feature = row.type === 'Feature';
+    const properties = feature ? row.properties ?? {} : {};
+    if (!record(properties)) throw new Error('Thuộc tính GeoJSON không hợp lệ.');
+    const value = feature ? row.geometry : row;
+    let geometry = null;
+    if (value !== null) {
+      if (!record(value) || typeof value.type !== 'string') throw new Error('Thiếu hình học GeoJSON.');
+      checkCrs(value);
+      geometry = { type: value.type, coordinates: value.coordinates };
+      const shape = readShape(geometry);
+      if (!shape) throw new Error('Đối tượng ' + (index + 1) + ' cần điểm, đường hoặc vùng WGS 84 trong phạm vi Web Mercator.');
+      parts += shape.points.length + shape.lines.length + shape.polygons.length;
+      vertices += shape.points.length;
+      for (const line of shape.lines) vertices += line.length;
+      for (const polygon of shape.polygons) for (const ring of polygon) vertices += ring.length;
+    } else parts++;
+    if (used.parts + parts > 5000 || used.vertices + vertices > 100000)
+      throw new Error('Bản đồ cục bộ hỗ trợ tổng cộng 5.000 phần hình học và 100.000 đỉnh. Hãy đóng bớt lớp hoặc chia nhỏ dữ liệu.');
+    const sourceId = feature && (typeof row.id === 'string' || typeof row.id === 'number') ? row.id : undefined;
+    return { id: String(index + 1), sourceId, geometry, properties };
+  });
+  return { features, parts, vertices };
+}
+
 export function editableDraft(geometry: GisGeometry | null): Draft | null {
   const shape = readShape(geometry);
   if (!shape || !geometry) return null;
@@ -76,7 +130,7 @@ export function finishDraft({ kind, vertices }: Draft): GisGeometry | null {
   return twiceArea === 0 ? null : { type: kind, coordinates: [[...open, open[0]]] };
 }
 
-export function fitShapes(shapes: Shape[], { width, height }: MapSize): MapView {
+export function fitShapes(shapes: Shape[], { width, height }: MapSize, bearing = 0): MapView {
   let left = Infinity, right = -Infinity, bottom = Infinity, top = -Infinity;
   function include(p: XY) {
     const [x, y] = project(p);
@@ -93,8 +147,9 @@ export function fitShapes(shapes: Shape[], { width, height }: MapSize): MapView 
   if (!Number.isFinite(left)) {
     return { center: project([107, 16]), resolution: 2_000_000 / Math.max(100, height) };
   }
-  const dx = (right - left) / Math.max(1, width * 0.72);
-  const dy = (top - bottom) / Math.max(1, height * 0.67);
+  const c = Math.abs(Math.cos(bearing * rad)), s = Math.abs(Math.sin(bearing * rad));
+  const dx = ((right - left)*c + (top - bottom)*s) / Math.max(1, width * 0.72);
+  const dy = ((top - bottom)*c + (right - left)*s) / Math.max(1, height * 0.67);
   return {
     center: [(left + right) / 2, (bottom + top) / 2],
     resolution: clamp(Math.max(dx, dy) || 1, 0.005, 500_000),
@@ -142,4 +197,59 @@ export function scaleBar(view: MapView) {
     pixels: metres / metresPerPixel,
     text: metres >= 1000 ? format.format(metres / 1000) + ' km' : format.format(metres) + ' m',
   };
+}
+
+// Bearing is the clockwise heading of the top of the viewport from north.
+// To query the unrotated Mercator plane, turn screen pixels back by +bearing.
+export function turn([x,y]: XY, degrees: number, [cx,cy]: XY = [0,0]): XY {
+  if (!degrees) return [x,y];
+  const s=Math.sin(degrees*rad), c=Math.cos(degrees*rad);
+  return [cx+(x-cx)*c-(y-cy)*s, cy+(x-cx)*s+(y-cy)*c];
+}
+
+export function heading(value: number) {
+  return Number.isFinite(value) ? ((Math.round(value*10)%3600 + 5400)%3600 - 1800)/10 : 0;
+}
+
+export function zoomWindow(start:XY, end:XY, view:MapView, size:MapSize, bearing:number) {
+  const w = Math.abs(start[0]-end[0]), h = Math.abs(start[1]-end[1]);
+  if (w < 4 || h < 4) return view;
+  const [dx,dy] = turn([(size.width-start[0]-end[0])/2, (size.height-start[1]-end[1])/2],bearing);
+  return {...pan(view,dx,dy), resolution:clamp(view.resolution*Math.max(w/size.width,h/size.height),0.005,500_000)};
+}
+
+// MapLibre Mercator uses a vertical FOV of 2 atan(1/3). Keep the SVG tools,
+// image plane and hit tests on the same camera as the WebGL surface.
+export function clampPitch(angle:number){
+  return Number.isFinite(angle)?clamp(Math.round(angle*10)/10,0,60):0;
+}
+export function mapPlane({width,height}:MapSize,bearing:number,pitch:number){
+  const center:XY=[width/2,height/2];
+  const distance=Math.max(1,height*1.5);
+  const sin=Math.sin(pitch*rad),cos=Math.cos(pitch*rad);
+  function screen(pixel:XY):XY{
+    const [x,y]=turn(pixel,-bearing,center);
+    if(!pitch)return [x,y];
+    const scale=1/Math.max(.001,1-(y-center[1])*sin/distance);
+    return [center[0]+(x-center[0])*scale,center[1]+(y-center[1])*cos*scale];
+  }
+  function ground([x,y]:XY):XY{
+    const scale=1/Math.max(.001,cos+(y-center[1])*sin/distance);
+    return turn([center[0]+(x-center[0])*cos*scale,center[1]+(y-center[1])*scale],bearing,center);
+  }
+  const c=Math.abs(Math.cos(bearing*rad)),s=Math.abs(Math.sin(bearing*rad));
+  const far=1/(cos-sin/3);
+  const w=width*cos*far,h=height*far;
+  // The SVG viewport clips *after* the inner map rotation and before CSS pitch.
+  // The source extent is in north-up pixels, while the clip plane faces the viewer.
+  const frame={width:w,height:h};
+  const cover:MapSize={width:w*c+h*s,height:h*c+w*s};
+  if(pitch||bearing){
+    const corners:XY[]=[[0,0],[width,0],[width,height],[0,height]];
+    cover.footprint=corners.map(point=>{
+      const [x,y]=ground(point);
+      return [x+(cover.width-width)/2,y+(cover.height-height)/2];
+    });
+  }
+  return {screen,ground,cover,frame,distance};
 }

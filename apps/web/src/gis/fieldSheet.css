@@ -1,0 +1,6 @@
+dialog.ov-gis-process.gis-fields {width:min(620px,88vw)}
+.gis-fields .gis-preview {overflow:auto;max-height:30vh;scrollbar-width:thin}
+.gis-fields table {border-collapse:separate;border-spacing:0;width:100%;font:12px/1.5 var(--ov-font);font-variant-numeric:tabular-nums}
+.gis-fields :is(th,td) {padding:5px 8px;max-width:240px;overflow-wrap:anywhere;border-bottom:1px solid var(--border-subtle);text-align:right}
+.gis-fields :is(th,td):first-child {text-align:left}
+.gis-fields th {background:var(--surface-page);position:sticky;top:0;white-space:nowrap}

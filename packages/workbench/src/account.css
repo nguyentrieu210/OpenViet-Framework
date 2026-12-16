@@ -1,0 +1,191 @@
+/* Keep the account navigation and close button in place while long lists scroll. */
+.ovf-store-dialog.ovf-account { width: clamp(880px, 78vw, 1120px); }
+.ovf-account > .ovf-entry > .org-content {
+  display: grid; grid-template-columns: clamp(210px,18vw,260px) minmax(0,1fr); grid-template-rows: auto minmax(0,1fr);
+  height: min(clamp(610px, 76dvh, 730px), calc(100dvh - 36px)); padding: 0;
+}
+.ovf-account .account-sidebar {
+  grid-row: 1 / 3; display: flex; flex-direction: column; padding: 24px 12px 16px;
+  background: var(--soft); border-right: 1px solid var(--edge); overflow-y: auto;
+}
+.ovf-account .account-sidebar .ovf-dialog-brand { margin: 0 4px 28px; font-size: 16px; gap: 6px; }
+.ovf-account .account-sidebar .ovf-wordmark-framework { font-size: 12px; }
+.ovf-account .org-tabs { display: grid; gap: 4px; }
+.ovf-account .org-content .account-sidebar button {
+  display:flex; align-items:center; gap:12px; color:var(--ink); font-weight:500; min-height:42px;
+  border-radius:9px; padding:10px 14px; position:relative;
+}
+.ovf-account .account-sidebar svg { font-size: 18px; }
+.ovf-account .org-content .account-sidebar button[aria-pressed=true] {
+  background:color-mix(in srgb,var(--accent) 10%,transparent); color:var(--accent); font-weight:650;
+}
+.ovf-account .org-tabs [aria-pressed=true]::before {
+  content:""; position:absolute; left:0; height:19px; width:3px; background:currentColor; border-radius:4px;
+}
+.ovf-account .org-content .account-sidebar .account-signout { margin-top:auto; color:var(--muted); }
+.ovf-account .org-content .account-sidebar .account-signout:hover { color:#c22939; background:#ee384411; }
+.ovf-account[data-theme=dark] .org-content .account-sidebar .account-signout:hover { color:#ffa1aa; }
+.ovf-account .ovf-entry .org-content > h1 { padding: 24px 54px 18px 28px; margin:0; font-size:23px; }
+.ovf-account .account-body {
+  min-width:0; padding:0 28px 22px; overflow:auto; scrollbar-width:thin; overscroll-behavior:contain;
+  display:flex; flex-direction:column;
+}
+.ovf-account .account-body > * { flex:none; min-width:0; }
+.ovf-account .account-body .org-profile { padding:22px 24px; margin:0; gap:18px; min-height:120px; }
+.ovf-account .org-avatar { width:62px; height:62px; font-size:23px; font-weight:650; letter-spacing:-.8px; }
+.ovf-account .org-profile strong { font-size:20px; line-height:26px; letter-spacing:-.35px; }
+.ovf-account .account-facts {
+  display:grid; grid-template-columns:1fr 1fr; padding:24px 0; margin:0; border-bottom:1px solid var(--edge);
+}
+.ovf-account .account-facts > div { padding:0 16px 0 0; min-width:0; }
+.ovf-account .account-facts > div + div { padding:0 0 0 24px; border-left:1px solid var(--edge); }
+.ovf-account .account-facts dt { color:var(--muted); font-size:13px; display:flex; gap:8px; align-items:center; }
+.ovf-account .account-facts dt svg, .ovf-account .account-identity h2 svg { font-size:18px; color:var(--accent); }
+.ovf-account .account-facts dd { margin:6px 0 0 26px; font-weight:600; font-size:16px; line-height:22px; }
+.ovf-account .account-identity { padding:20px 0; }
+.ovf-account .account-identity > div, .ovf-account .account-identity h2,
+.ovf-account .account-actions, .ovf-account .account-body :is(.account-copy, .account-actions > *) {
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+}
+.ovf-account .account-identity > div { justify-content:space-between; }
+.ovf-account .org-content .account-identity h2 { margin:0; font-size:15px; }
+.ovf-account .org-content .account-body button.account-copy {
+  border:1px solid var(--edge); padding:6px 11px; font-size:13px; border-radius:8px;
+  box-shadow:0 1px 2px #1424490b; font-weight:600;
+}
+.ovf-account .account-identity p { color:var(--muted); font-size:13px; margin:2px 0 0 26px; }
+.ovf-account .account-identity summary {
+  margin:10px 0 0 26px; width:fit-content; cursor:pointer; font-size:13px; color:var(--accent);
+  display:flex; gap:6px; align-items:center; list-style:none; font-weight:500;
+}
+.ovf-account summary::-webkit-details-marker { display:none; }
+.ovf-account .account-identity summary svg { order:1; }
+.ovf-account .account-identity details[open] summary svg { transform:rotate(180deg); }
+.ovf-account .account-identity .ovf-entry-account-details { margin:12px 0 0; background:var(--soft); padding:8px 16px; border-radius:10px; }
+.ovf-account .account-identity .ovf-entry-account-details > div { display:grid; grid-template-columns:120px minmax(0,1fr); padding:9px 0; gap:6px; border-color:var(--edge); }
+.ovf-account .account-identity .ovf-entry-account-details > div:first-child { border-top:0; }
+.ovf-account .account-identity :is(dt,dd,code) { margin:0; font-size:13px; line-height:19px; }
+.ovf-account .account-identity code { user-select:all; }
+.ovf-account .account-actions { margin-top:auto; padding-top:14px; border-top:1px solid var(--edge); justify-content:space-between; }
+.ovf-account .org-content .account-actions > :is(button,a) { color:var(--ink); font-size:13px; padding:7px 6px; text-decoration:none; }
+.ovf-account .account-actions svg { font-size:17px; color:var(--muted); }
+.ovf-account .account-actions a:hover { background:#8882; }
+.ovf-account .account-body .org-list { max-height:none; overflow:visible; }
+.ovf-account .account-body .org-list > p { color:var(--muted); text-align:center; padding:36px 8px; }
+.ovf-account .account-body > .org-bar:first-child { margin-top:0; }
+@media(min-width:940px) and (min-height:650px) {
+  .ovf-account .account-sidebar { padding:30px 16px 22px; }
+  .ovf-account .account-sidebar .ovf-dialog-brand { margin:0 4px 32px; font-size:17px; }
+  .ovf-account .org-content .account-sidebar button { min-height:48px; font-size:15px; gap:14px; }
+  .ovf-account .account-sidebar svg { font-size:20px; }
+  .ovf-account .ovf-entry .org-content > h1 { font-size:27px; line-height:34px; padding:30px 60px 22px 34px; }
+  .ovf-account .account-body { padding:0 34px 26px; font-size:15px; line-height:22px; }
+  .ovf-account .account-body .org-profile { min-height:clamp(146px,18dvh,174px); padding:24px 30px; gap:24px; }
+  .ovf-account .org-profile > div { gap:5px; padding-right:30%; }
+  .ovf-account .org-profile .org-avatar { width:76px; height:76px; font-size:27px; }
+  .ovf-account .org-profile strong { font-size:24px; line-height:30px; }
+  .ovf-account .org-profile div span { font-size:15px; line-height:22px; }
+  .ovf-account .org-profile small.org-badge { font-size:14px; }
+  .ovf-account .account-facts { padding:clamp(28px,3.8dvh,38px) 0; }
+  .ovf-account .account-facts dt { font-size:15px; }
+  .ovf-account .account-facts dd { font-size:19px; line-height:26px; }
+  .ovf-account .account-identity { padding:26px 0; }
+  .ovf-account .org-content .account-identity h2 { font-size:18px; }
+  .ovf-account .account-identity :is(p,summary) { font-size:15px; }
+  .ovf-account .account-identity summary { margin-top:16px; }
+  .ovf-account .org-content .account-body button.account-copy,
+  .ovf-account .org-content .account-actions > :is(button,a) { font-size:15px; padding:10px 14px; }
+  .ovf-account .account-actions { padding-top:20px; }
+  .ovf-account .account-body .org-list article { padding:17px 5px; }
+  .ovf-account .account-body .org-list article :is(span,small) { font-size:14px; line-height:21px; }
+}
+@media(max-width:720px) {
+  .ovf-account > .ovf-entry > .org-content {
+    grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto minmax(0,1fr) auto;
+    height:calc(100dvh - 36px);
+  }
+  .ovf-account .ovf-entry .org-content > h1 { grid-row:1; font-size:20px; padding:15px 54px 12px 18px; }
+  .ovf-account .account-sidebar { display:contents; }
+  .ovf-account .account-sidebar .ovf-dialog-brand { display:none; }
+  .ovf-account .account-sidebar .org-tabs { grid-row:2; display:flex; padding:0 6px 10px; gap:1px; border-bottom:1px solid var(--edge); }
+  .ovf-account .org-content .org-tabs button {
+    padding:6px 0; gap:2px; flex:1 1 auto; justify-content:center; flex-direction:column; font-size:12px; line-height:18px;
+  }
+  .ovf-account .org-tabs [aria-pressed=true]::before { display:none; }
+  .ovf-account .org-content .account-sidebar .account-signout {
+    grid-row:4; background:var(--soft); border-top:1px solid var(--edge); border-radius:0; justify-content:center;
+  }
+  .ovf-account .account-body { padding:14px 16px; }
+  .ovf-account .account-body .org-profile { padding:15px; gap:12px; min-height:100px; }
+  .ovf-account .account-body .org-profile::before { width:31%; }
+  .ovf-account .org-avatar { width:44px; height:44px; font-size:17px; }
+  .ovf-account .org-profile strong { font-size:17px; line-height:22px; }
+  .ovf-account .account-facts { padding:18px 0; }
+  .ovf-account .account-facts > div + div { padding-left:14px; }
+  .ovf-account .account-facts dt { gap:4px; font-size:12px; }
+  .ovf-account .account-facts dd { margin-left:0; font-size:14px; }
+  .ovf-account .account-identity { padding:14px 0; }
+  .ovf-account .account-identity :is(summary,p) { margin-left:0; }
+  .ovf-account .account-identity p { margin-top:6px; }
+  .ovf-account .org-content .account-identity h2 { font-size:14px; gap:5px; }
+  .ovf-account .org-content .account-body button.account-copy { font-size:12px; padding:5px 7px; gap:4px; }
+  .ovf-account .account-identity .ovf-entry-account-details > div { grid-template-columns:1fr; gap:2px; }
+  .ovf-account .account-actions { justify-content:flex-start; padding-top:8px; gap:4px; }
+}
+@media(max-width:365px) {
+  .ovf-account .org-content .org-tabs button { font-size:11px; }
+  .ovf-account .account-facts dt svg { display:none; }
+}
+
+.org-profile .profile-name { display:flex; align-items:center; min-width:0; gap:6px; }
+.org-profile .profile-name strong { min-width:0; overflow-wrap:anywhere; }
+.ovf-account .org-content .profile-name button {
+  display:grid; place-items:center; flex:none; width:32px; height:32px; border-radius:50%;
+  font-size:17px; color:var(--accent); background:color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.ovf-account .name-editor { padding:18px 20px; border:1px solid var(--edge); border-radius:14px; margin-top:12px; }
+.name-editor label { display:block; font-weight:600; font-size:15px; }
+.name-editor > div { display:flex; align-items:center; gap:12px; margin:8px 0; }
+.ovf-account .name-editor input { min-width:0; flex:1; }
+.name-editor p { margin:0; font-size:13px; line-height:1.5; color:var(--muted); }
+@media (max-width:600px) {
+  .ovf-account .name-editor { padding:14px; }
+  .name-editor > div { flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+  .ovf-account .name-editor input { flex:1 0 100%; }
+}
+
+/* Account photo shared by the shell, workspaces and account panel. */
+img.ovf-account-photo { display:block; width:100%; height:100%; border-radius:50%; object-fit:cover; min-width:0; }
+.ovf-store-account img.ovf-account-photo { width:26px; height:26px; }
+.org-list article > img.ovf-account-photo { width:36px; height:36px; flex:none; }
+.ovf-account .org-content .org-profile button.photo-trigger {
+  position:relative; flex:none; padding:0; border-radius:50%; outline-offset:5px;
+}
+.photo-trigger .photo-camera {
+  position:absolute; right:-4px; bottom:-3px; display:grid; place-items:center; width:26px; height:26px;
+  border-radius:50%; border:2px solid var(--wash); background:var(--ov-action); color:white;
+  font-size:14px; box-shadow:0 2px 5px #102f5726; transition:transform .16s ease;
+}
+.photo-trigger:hover .photo-camera { background:var(--ov-action-hover); transform:scale(1.1); }
+.ovf-account .photo-editor {
+  display:flex; align-items:center; gap:22px; padding:18px; border-radius:14px; background:var(--wash); margin-top:12px;
+}
+.ovf-account .photo-editor canvas {
+  display:block; width:156px; height:156px; flex:none; touch-action:none; border-radius:50%;
+  box-shadow:0 0 0 3px #ffffffc9, 0 3px 14px #17387830; cursor:grab;
+}
+.ovf-account .photo-editor canvas:active { cursor:grabbing; }
+.ovf-account .photo-editor > div { flex:1; min-width:0; }
+.ovf-account .photo-editor h2 { margin:0; }
+.ovf-account .photo-editor p { font-size:14px; line-height:1.5; margin:4px 0; color:var(--muted); }
+.ovf-account .org-content .photo-editor input[type=file] { display:none; }
+.ovf-account .org-content .photo-editor input[type=range] {
+  display:block; accent-color:var(--accent); width:100%; max-width:290px; height:26px; padding:0; margin:8px 0 0; cursor:pointer;
+}
+.photo-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; }
+.ovf-account .org-content .photo-actions button { display:inline-flex; align-items:center; justify-content:center; gap:7px; }
+@media (max-width:720px) {
+  .photo-trigger .photo-camera { width:21px; height:21px; font-size:12px; }
+  .ovf-account .photo-editor { flex-direction:column; align-items:stretch; gap:12px; padding:14px; }
+  .ovf-account .photo-editor canvas { width:128px; height:128px; margin:0 auto; }
+}

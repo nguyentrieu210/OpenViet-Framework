@@ -1,0 +1,41 @@
+.gis-cloud {
+  display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: auto;
+  font: 12px/1.4 var(--ov-font); color: var(--text-primary); background: var(--surface-card);
+}
+.gis-cloud :is(button, input) {
+  min-width: 0; font: inherit; color: inherit; border: 0; margin: 0;
+  background: transparent; box-sizing: border-box;
+}
+.gis-cloud :is(button, form, .gis-cloud-head, .gis-cloud-search) {
+  display: flex; align-items: center; gap: 6px; flex: none;
+}
+.gis-cloud button { cursor: pointer; padding: 0 6px; height: 27px; border-radius: 4px }
+.gis-cloud button:enabled:hover { background: var(--surface-hover); color: var(--brand-accent) }
+.gis-cloud button:disabled { opacity: .5; cursor: default }
+.gis-cloud :is(button, form input):focus-visible, .gis-cloud-search:focus-within {
+  outline: 2px solid var(--brand-accent); outline-offset: -2px;
+}
+.gis-cloud svg { flex: none; width: 15px; height: 15px; font-size: 15px }
+.gis-cloud-head {
+  padding: 2px 7px 2px 10px; background: var(--surface-sidebar); border-bottom: 1px solid var(--border-subtle);
+}
+.gis-cloud-head > svg, .gis-cloud-list button > svg:first-child { color: var(--brand-accent) }
+.gis-cloud-head strong { margin-right: auto }
+.gis-cloud small { color: var(--text-muted); font-size: 11px }
+.gis-cloud form { margin: 8px 8px 6px }
+.gis-cloud form button { white-space: nowrap; color: var(--brand-accent); background: var(--surface-selected); font-weight: 600 }
+.gis-cloud form input, .gis-cloud-search {
+  padding: 0 7px; height: 27px; border-radius: 5px; border: 1px solid var(--border-subtle);
+}
+.gis-cloud input { flex: 1; width: 0 }
+.gis-cloud-search { margin: 0 8px 6px; color: var(--text-muted) }
+.gis-cloud-search input { outline: none; color: var(--text-primary); height: 100% }
+.gis-cloud-list { min-height: 50px; flex: 1; overflow: auto; scrollbar-width: thin }
+.gis-cloud-list button {
+  width: 100%; text-align: left; height: auto; padding: 7px 10px; gap: 9px;
+  border-radius: 0; border-top: 1px solid var(--border-subtle);
+}
+.gis-cloud-list span { display: grid; min-width: 0; flex: 1 }
+.gis-cloud-list strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550 }
+.gis-cloud-empty, .gis-cloud [role] { padding: 6px 10px; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere }
+.gis-cloud [role=alert] { color: var(--danger) }

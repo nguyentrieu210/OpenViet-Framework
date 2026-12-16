@@ -1,0 +1,20 @@
+.ovg-online .ovg-layer-dock .gis-layer:has(.ovg-class-toggle){gap:1px}
+.ovg-online .ovg-layer-dock .gis-layer:has(.ovg-class-toggle) :is(.ovg-row-tools button,.ovg-row-more,.ovg-layer-settings){width:18px;flex-basis:18px}
+.ovg-online .ovg-layer-dock .gis-layer:has(.ovg-class-toggle) strong{font-size:12px}
+.ovg-online .ovg-layer-dock .gis-layer button.ovg-class-toggle{padding:0;flex-basis:13px}
+.ovg-online .ovg-layer-dock .gis-layer:has(.ovg-class-toggle) input[type=checkbox]{margin-inline:1px}
+.ovg-classes{display:grid;gap:1px;max-height:182px;overflow:auto;padding:3px 6px;border:1px solid var(--border-subtle);border-radius:4px}
+.ovg-classes>div{display:grid;grid-template-columns:32px minmax(0,1fr) auto;align-items:center;gap:8px;min-height:24px}
+.ovg-classes>div span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ovg-classes>div small{font-variant-numeric:tabular-nums;color:var(--text-secondary)}
+.ovg-classes input[type=color]{padding:0;border:0;background:transparent;width:32px;height:23px;cursor:pointer}
+.ovg-class-tools{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.ovg-layer-editor .ovg-class-tools label{display:flex;align-items:center;gap:6px}
+.ovg-class-tools select{min-width:52px}
+.ovg-class-legend{border:none;padding:2px 6px 4px 0;max-height:none;font-size:12px}
+.ovg-class-legend>div{grid-template-columns:18px minmax(0,1fr) auto;min-height:20px;gap:5px}
+.ovg-class-legend i{justify-self:center;box-sizing:border-box;width:14px;height:11px;border:1.5px solid;background:color-mix(in srgb,currentColor 32%,transparent)}
+.ovg-class-legend i[data-shape$="Point"]{height:10px;width:10px;border-radius:50%;background:currentColor}
+.ovg-class-legend i[data-shape$="LineString"]{height:2px;transform:rotate(-30deg);background:currentColor}
+.gis-layer button.ovg-class-toggle{flex:0 0 16px;align-items:center;justify-content:center}
+.ovg-class-toggle[aria-expanded=false] svg{transform:rotate(-90deg)}

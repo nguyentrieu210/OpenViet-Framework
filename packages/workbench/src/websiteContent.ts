@@ -28,11 +28,11 @@ class WebsiteRequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-export async function request<T>(path: string, token = "", init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, token = "", init: RequestInit = {}, send:typeof fetch = fetch): Promise<T> {
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", "Bearer " + token);
   if (init.body) headers.set("Content-Type", "application/json");
-  const response = await fetch(path, { ...init, headers, cache: "no-store" });
+  const response = await send(path, { ...init, headers, cache: "no-store" });
   const data = await response.json().catch(() => ({})) as { message?: string; errors?: { field?: string; message: string }[] };
   if (!response.ok) throw new WebsiteRequestError(response.status, data.errors?.map(e => (e.field || "") + ": " + e.message).join("\n") || data.message || (response.status === 404 ? "Nội dung chưa được xuất bản hoặc không tồn tại." : "Không thể thực hiện yêu cầu."));
   return data as T;

@@ -1,4 +1,5 @@
 use super::{authenticate, require_runtime, ApiError, AppState, DocumentRuntime};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use axum::{
     extract::{Path, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
@@ -75,13 +76,129 @@ pub(crate) async fn me(
 ) -> Result<Response, ApiError> {
     let runtime = require_runtime(&state)?;
     let verified = identity(runtime, &headers).await?;
-    let organizations = runtime.service.list_organizations(&verified).await?;
+    let (organizations, fallback) = runtime.service.identity_overview(&verified).await?;
+    let avatar = runtime.service.identity_avatar(&verified).await?;
+    let name = runtime.service.account_name(&verified).await?;
+    let appearance = runtime.service.account_appearance(&verified).await?;
+    let display = name.as_ref().map(|n| n.display_name.as_str()).or(fallback.as_deref());
     Ok(private_json(
         json!({"issuer":verified.issuer(),"subject":verified.subject(),"email":verified.email(),"email_verified":verified.email_verified(),
-        "display_name":verified.display_name(),"expires_at":verified.expires_at(),"organizations":organizations}),
+        "avatar":avatar_json(avatar),"appearance":appearance,
+        "account_name":name,"display_name":display,"expires_at":verified.expires_at(),"organizations":organizations}),
         StatusCode::OK,
     ))
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AppearanceInput {
+    revision: i64,
+    theme: String,
+    palette: String,
+}
+
+pub(crate) async fn save_appearance(
+    State(state): State<AppState>, headers: HeaderMap, Json(input): Json<AppearanceInput>,
+) -> Result<Response, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let owner = identity(runtime, &headers).await?;
+    let value = ovf_engine::organizations::AccountAppearance {
+        theme: input.theme, palette: input.palette, revision: input.revision,
+    };
+    let saved = runtime.service.set_account_appearance(&owner, value).await?;
+    Ok(private_json(json!(saved), StatusCode::OK))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NameInput {
+    revision: i64,
+    display_name: String,
+}
+
+pub(crate) async fn save_name(
+    State(state): State<AppState>, headers: HeaderMap, Json(input): Json<NameInput>,
+) -> Result<Response, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let owner = identity(runtime, &headers).await?;
+    let name = runtime.service.set_account_name(&owner, input.revision, &input.display_name).await?;
+    Ok(private_json(json!(name), StatusCode::OK))
+}
+
+fn avatar_json(avatar: ovf_engine::organizations::IdentityAvatar) -> Value {
+    json!({"revision":avatar.revision,"jpeg":avatar.jpeg.map(|data| STANDARD.encode(data))})
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+pub(crate) enum AvatarInput {
+    Upload { revision: i64, jpeg: String },
+    Remove { revision: i64 },
+}
+
+fn clean_avatar(bytes: &[u8]) -> Result<Vec<u8>, ApiError> {
+    use image::{ImageFormat, ImageReader};
+    use std::io::Cursor;
+    let bad = || ovf_engine::EngineError::BadRequest("Không đọc được ảnh đại diện. Hãy chọn ảnh khác.".into());
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Jpeg);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(256);
+    limits.max_image_height = Some(256);
+    limits.max_alloc = Some(4 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().map_err(|_| bad())?;
+    if (image.width(), image.height()) != (256, 256) {
+        return Err(bad().into());
+    }
+    // Persist only re-encoded pixels, without metadata or appended bytes.
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88)
+        .encode_image(&image).map_err(|_| bad())?;
+    Ok(jpeg)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PhotoQuery {
+    revision: i64,
+}
+
+pub(crate) async fn upload_photo(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<PhotoQuery>,
+    bytes: axum::body::Bytes,
+) -> Result<Response, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let owner = identity(runtime, &headers).await?;
+    if headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) != Some("image/jpeg") {
+        return Err(ovf_engine::EngineError::BadRequest("Cần gửi ảnh JPEG.".into()).into());
+    }
+    let clean = tokio::task::spawn_blocking(move || clean_avatar(&bytes)).await
+        .map_err(|_| ovf_engine::EngineError::Internal("avatar processing failed".into()))??;
+    let avatar = runtime.service.update_identity_avatar(&owner, query.revision, Some(clean)).await?;
+    Ok(private_json(avatar_json(avatar), StatusCode::OK))
+}
+
+pub(crate) async fn update_avatar(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<AvatarInput>,
+) -> Result<Response, ApiError> {
+    let runtime = require_runtime(&state)?;
+    let verified = identity(runtime, &headers).await?;
+    let (revision, jpeg) = match input {
+        AvatarInput::Upload { revision, jpeg } => {
+            let bytes = STANDARD.decode(jpeg).map_err(|_| ovf_engine::EngineError::BadRequest("Ảnh không hợp lệ.".into()))?;
+            let clean = tokio::task::spawn_blocking(move || clean_avatar(&bytes)).await
+                .map_err(|_| ovf_engine::EngineError::Internal("avatar processing failed".into()))??;
+            (revision, Some(clean))
+        }
+        AvatarInput::Remove { revision } => (revision, None),
+    };
+    let avatar = runtime.service.update_identity_avatar(&verified, revision, jpeg).await?;
+    Ok(private_json(avatar_json(avatar), StatusCode::OK))
+}
+
 pub(crate) async fn list(
     State(state): State<AppState>,
     headers: HeaderMap,

@@ -1,5 +1,10 @@
+#[path = "memory_related.rs"]
+mod related;
+use super::related::Mutation;
 #[path = "memory_archives.rs"]
 mod archives;
+#[path = "memory_drive.rs"]
+mod drive;
 #[path = "data_memory.rs"]
 mod data_operations;
 #[path = "memory_organizations.rs"]
@@ -32,6 +37,9 @@ struct MemoryState {
     organization_memberships:
         BTreeMap<(String, Uuid), crate::organizations::OrganizationMembership>,
     organization_creations: BTreeMap<(String, String), crate::organizations::OrganizationCreation>,
+    avatars: BTreeMap<String, crate::organizations::IdentityAvatar>,
+    account_appearances: BTreeMap<String, crate::organizations::AccountAppearance>,
+    account_names: BTreeMap<String, crate::organizations::AccountName>,
     organization_invitations: BTreeMap<String, crate::organizations::OrganizationInvitation>,
     organization_sessions: BTreeMap<String, crate::organizations::OrganizationSession>,
     marketplace_entitlements: BTreeMap<(Uuid, String), crate::marketplace::Entitlement>,
@@ -249,6 +257,10 @@ fn memory_backup_rows_with_limits(
 
 #[derive(Default)]
 pub struct MemoryDocumentStore {
+    references: super::ReferenceCatalog,
+    related: &'static [super::RelatedRule],
+    submitted_rule: Option<super::SubmittedSetRule>,
+    drive: RwLock<BTreeMap<Uuid, drive::Drive>>,
     data_state: RwLock<data_operations::DataMemoryState>,
     state: RwLock<MemoryState>,
     archives: RwLock<archives::MemoryArchives>,
@@ -297,12 +309,31 @@ fn check_marketplace_pin(
 }
 
 impl MemoryDocumentStore {
+    pub fn with_submitted_rule(mut self, rule: super::SubmittedSetRule) -> Self {
+        self.submitted_rule = Some(rule);
+        self
+    }
+
+    fn check_submission(&self, state: &MemoryState, doc: &DocumentRecord, next: DocumentState) -> Result<()> {
+        let Some(rule) = self.submitted_rule.filter(|r| r.applies(doc, next)) else {
+            return Ok(());
+        };
+        let group = rule.group(doc)?;
+        let other = state.docs.values().filter(|d| {
+            d.tenant_id == doc.tenant_id && d.app == doc.app && d.doctype == doc.doctype
+                && d.status == DocumentState::Submitted && d.id != doc.id
+                && rule.group_by.iter().all(|&k| d.data[k] == group[k])
+        }).take(10_001).cloned().collect();
+        rule.check(doc, next, other)
+    }
+
     async fn write_draft(&self, params: UpdateDocumentParams, restore: bool) -> Result<DocumentRecord> {
         let mut guard = self.state.write().await;
-        Self::write_draft_in(&mut guard, params, restore, None)
+        self.write_draft_in(&mut guard, params, restore, None)
     }
 
     fn write_draft_in(
+        &self,
         guard: &mut MemoryState, params: UpdateDocumentParams, restore: bool, source_version: Option<u32>,
     ) -> Result<DocumentRecord> {
         check_marketplace_pin(guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
@@ -315,6 +346,8 @@ impl MemoryDocumentStore {
             return Err(EngineError::NotFound);
         }
         params.check_current(&existing)?;
+        self.check_incoming(guard, &existing, &params.data)?;
+        self.related_check(guard, Mutation::draft(params.tenant_id, Some(params.id), &params.app, &params.doctype, &params.data))?;
         check_link_reservations(guard, params.tenant_id, &params.app, &params.doctype, Some(params.id), &params.unique_values)?;
         if source_version.is_some_and(|v| existing.doctype_version != v) {
             return Err(EngineError::Conflict("source schema changed during migration".into()));
@@ -444,7 +477,7 @@ impl MemoryDocumentStore {
         Ok(Some(record.clone()))
     }
 
-    fn insert_draft(guard: &mut MemoryState, params: CreateDocumentParams) -> Result<super::CreateOutcome> {
+    fn insert_draft(&self, guard: &mut MemoryState, params: CreateDocumentParams) -> Result<super::CreateOutcome> {
         check_marketplace_pin(guard, params.tenant_id, &params.app, params.marketplace_pin.as_ref())?;
         check_current_document_schema(guard, params.tenant_id, &params.app, &params.doctype, params.doctype_version)?;
 
@@ -452,6 +485,7 @@ impl MemoryDocumentStore {
             return Ok(super::CreateOutcome::Replay(existing));
         }
 
+        self.related_check(guard, Mutation::draft(params.tenant_id, None, &params.app, &params.doctype, &params.data))?;
         check_link_reservations(guard, params.tenant_id, &params.app, &params.doctype, None, &params.unique_values)?;
         let source_comment = if let Some(source) = &params.source {
             let record = guard
@@ -519,6 +553,7 @@ impl MemoryDocumentStore {
             workflow_state: params.initial_workflow_state,
             required_role: None,
             workflow_rule_version: None,
+            approval_chain: None,
             version: 1,
             idempotency_key: params.idempotency_key.clone(),
             created_by: params.actor_id.clone(),
@@ -1238,7 +1273,7 @@ impl DocumentStore for MemoryDocumentStore {
 
     async fn create_with_outcome(&self, params: CreateDocumentParams) -> Result<super::CreateOutcome> {
         let mut guard = self.state.write().await;
-        Self::insert_draft(&mut guard, params)
+        self.insert_draft(&mut guard, params)
     }
 
     async fn create_batch(&self, mut batch: super::PreparedBatch) -> Result<super::BatchOutcome> {
@@ -1250,7 +1285,7 @@ impl DocumentStore for MemoryDocumentStore {
         let mut staged = guard.clone();
         let mut docs = Vec::with_capacity(batch.entries.len());
         for entry in std::mem::take(&mut batch.entries) {
-            docs.push(Self::insert_draft(&mut staged, entry)?.into_record());
+            docs.push(self.insert_draft(&mut staged, entry)?.into_record());
         }
         staged.platform_records.insert(key, crate::platform::PlatformRecord {
             tenant_id: batch.tenant, kind: "document_batch".into(), payload: batch.receipt(&docs),
@@ -1367,7 +1402,7 @@ impl DocumentStore for MemoryDocumentStore {
             if row.tenant_id != tenant {
                 return Err(EngineError::Denied);
             }
-            saved.push(Self::write_draft_in(&mut staged, row, false, Some(source_version))?);
+            saved.push(self.write_draft_in(&mut staged, row, false, Some(source_version))?);
         }
         *guard = staged;
         Ok(saved)
@@ -1403,6 +1438,9 @@ impl DocumentStore for MemoryDocumentStore {
                 params.expected_version, existing.version
             )));
         }
+
+        self.related_check(&guard, Mutation::transition(&existing, params.target_state))?;
+        self.check_submission(&guard, &existing, params.target_state)?;
 
         let now = Utc::now();
         let mut updated = existing;
@@ -1508,6 +1546,9 @@ impl DocumentStore for MemoryDocumentStore {
             )));
         }
 
+        self.related_check(&guard, Mutation::transition(&existing, params.next_doc_status))?;
+        self.check_submission(&guard, &existing, params.next_doc_status)?;
+
         let now = Utc::now();
         let mut updated = existing.clone();
         if existing.status != DocumentState::Submitted
@@ -1527,6 +1568,7 @@ impl DocumentStore for MemoryDocumentStore {
         updated.workflow_state = Some(params.next_workflow_state);
         updated.required_role = params.next_required_role;
         updated.workflow_rule_version = params.next_rule_version;
+        updated.approval_chain = params.approval_chain;
         updated.version += 1;
         updated.updated_by = params.actor_id.clone();
         updated.updated_at = now;
@@ -1565,6 +1607,7 @@ impl DocumentStore for MemoryDocumentStore {
                 "status": state_to_str(updated.status),
                 "workflow_state": updated.workflow_state,
                 "required_role": updated.required_role,
+                "approval_step": updated.approval_chain.as_ref().map(|c| c.completed),
                 "action": audit_action,
                 "comment": params.comment,
                 "actor_id": params.actor_id,
@@ -2747,13 +2790,26 @@ impl DocumentStore for MemoryDocumentStore {
         tenant_id: Uuid,
         user_id: &str,
     ) -> Result<Option<TenantUserRecord>> {
-        Ok(self
-            .state
-            .read()
-            .await
-            .tenant_users
-            .get(&(tenant_id, user_id.to_string()))
-            .cloned())
+        let state = self.state.read().await;
+        Ok(state.tenant_users.get(&(tenant_id, user_id.to_string()))
+            .map(|user| organizations::directory_user(&state, user)))
+    }
+
+    async fn active_display_names(
+        &self, tenant_id: Uuid, ids: &[String],
+    ) -> Result<BTreeMap<String, String>> {
+        let state = self.state.read().await;
+        let mut names = BTreeMap::new();
+        for id in ids {
+            if let Some(user) = state.tenant_users.get(&(tenant_id, id.clone())) {
+                if user.status != "active" || state.organization_memberships.values().any(|m|
+                    m.tenant_id == tenant_id && m.user_id == *id && m.status != "active") {
+                    continue;
+                }
+                names.insert(id.clone(), organizations::directory_user(&state, user).display_name);
+            }
+        }
+        Ok(names)
     }
 
     async fn list_tenant_users(&self, tenant_id: Uuid) -> Result<Vec<TenantUserRecord>> {
@@ -2762,7 +2818,7 @@ impl DocumentStore for MemoryDocumentStore {
             .tenant_users
             .values()
             .filter(|u| u.tenant_id == tenant_id)
-            .cloned()
+            .map(|user| organizations::directory_user(&guard, user))
             .collect();
         list.sort_by(|a, b| a.user_id.cmp(&b.user_id));
         Ok(list)

@@ -1,0 +1,17 @@
+.ovg-displays,.ovg-status-window{border:1px solid var(--border-control);border-radius:10px;background:var(--surface-card);color:var(--text-primary);box-shadow:0 10px 42px #07173238;font:13px/1.45 var(--ov-font,system-ui,sans-serif)}
+.ovg-status-window{position:absolute;bottom:40px;right:14px;width:min(330px,90%);max-height:65%;overflow:auto;z-index:5}
+.ovg-displays{margin:auto;padding:18px;width:min(410px,90vw);max-height:85vh;overflow:auto}
+.ovg-displays::backdrop{background:#0d162d55}
+.ovg-displays h2{font-size:16px;margin:0}
+.ovg-displays p{margin:10px 0}
+.ovg-displays footer{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+.ovg-displays button{padding:6px 12px;border:1px solid var(--border-control);border-radius:6px;cursor:pointer;font:inherit}
+.ovg-displays button:not(.gis-primary){color:inherit;background:var(--surface-card)}
+.ovg-screen-list{display:grid;gap:6px}
+.ovg-screen-list button{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left}
+.ovg-screen-list button:is([aria-current=true],:hover){background:var(--surface-selected);border-color:var(--wb-active)}
+.ovg-screen-list button[aria-current=true]{opacity:1;cursor:default}
+.ovg-screen-list span{overflow-wrap:anywhere}
+.ovg-screen-list small{white-space:nowrap}
+.ovg-screen-list label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ovg-screen-list select{font:inherit;color:var(--text-primary);background:var(--surface-card);border:1px solid var(--border-control);padding:4px 6px;border-radius:5px}
