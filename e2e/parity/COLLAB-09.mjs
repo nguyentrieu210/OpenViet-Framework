@@ -2,46 +2,49 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {expect} from '@playwright/test';
 import {session} from './session.mjs';
-test('COLLAB-09 · retain form offline, recheck access, lost receipt cannot post twice',async t=>{
-  const {page,find,button,service}=await session(t);
+
+async function edit(t,expectedWrites=0){
+  const ctx=await session(t,{expectedWrites});
+  const {page,find,button}=ctx;
   await expect((await find('feature: moc a')).first()).toContainText('Mốc A');
   await page.keyboard.press('Enter');
-  await expect(page.locator('.gis-inspect h3')).toHaveText('Mốc A');
   await button('Sửa thuộc tính').click();
-  const dlg=page.getByRole('dialog',{name:'Sửa thuộc tính'}),field=dlg.getByLabel(/^Tên/);
-  await field.fill('Nháp chưa gửi');
-  const save=button('Lưu thay đổi');
-  await page.context().setOffline(true);await expect(save).toBeDisabled();
-  await expect(field).toHaveValue('Nháp chưa gửi');
-  let attempts=0,resume;
-  const pause=new Promise(r=>{resume=r});
-  await page.route('**/session/start',async r=>{await pause;return r.fallback()});
-  await page.context().setOffline(false);
-  await expect(save).toBeDisabled();resume();await expect(save).toBeEnabled();
-  await page.route('**/changesets',r=>{attempts++;return r.abort()});
-  await save.click();
-  await expect(button('Kiểm tra giao dịch')).toBeVisible();
-  await expect(field).toHaveValue('Nháp chưa gửi');await expect(save).toHaveCount(0);
-  await button('Kiểm tra giao dịch').click();await expect(field).toBeDisabled();
-  await expect(dlg).toContainText('Chưa đọc được lịch sử');
-  await page.route('**/changesets?limit=200',r=>r.fulfill({json:{items:[]}}));
-  await button('Kiểm tra giao dịch').click();
-  await expect(dlg).toContainText('Chưa tìm thấy giao dịch');
-  await expect(field).toHaveValue('Nháp chưa gửi');
-  assert.equal(attempts,1);
+  const dlg=page.getByRole('dialog',{name:'Sửa thuộc tính'});
+  const field=dlg.getByLabel(/^Tên/);
+  await field.fill('Bản nháp');
+  await expect(dlg.locator('button[type=submit]')).toHaveCount(1);
+  return {...ctx,dlg,field,save:button('Lưu thay đổi')};
+}
+test('COLLAB-09 · Enter queues once and automatically syncs online',async t=>{
+  const {field,service,button,save}=await edit(t,1);
+  await expect(save).toBeEnabled();
+  await field.press('Enter');
+  await expect(button('Bỏ lô')).toBeVisible();
+  assert.equal(service.writes.length,0);
+  await expect.poll(()=>service.writes.length,{timeout:10000}).toBe(1);
+  await expect(button('Bỏ lô')).toHaveCount(0);
 });
-test('COLLAB-09 · a changed source is rejected before writing on reconnect',async t=>{
-  const {page,find,button,service}=await session(t);
-  await expect((await find('feature: moc a')).first()).toContainText('Mốc A');
-  await page.keyboard.press('Enter');
-  await expect(page.locator('.gis-inspect h3')).toHaveText('Mốc A');
-  await button('Sửa thuộc tính').click();
-  const dlg=page.getByRole('dialog',{name:'Sửa thuộc tính'}),field=dlg.getByLabel(/^Tên/);
-  await field.fill('Giữ bản cũ');
-  const save=button('Lưu thay đổi');
-  await page.context().setOffline(true);await expect(save).toBeDisabled();
+test('COLLAB-09 · changed source on reconnect retains local batch without posting',async t=>{
+  const {page,service,save,button}=await edit(t);
+  let attempts=0;
+  await page.route('**/changesets',r=>{attempts++;return r.abort()});
+  await page.context().setOffline(true);
+  await save.click();
+  await expect(button('Bỏ lô')).toBeVisible();
   service.layers[0].wire.source.content_revision='d'.repeat(64);
-  await page.context().setOffline(false);await expect(save).toBeEnabled();
-  await save.click();await expect(dlg).toContainText('Phiên bản lớp đã thay đổi khi mất mạng');
-  await expect(field).toHaveValue('Giữ bản cũ');await expect(save).toHaveCount(0);
+  await page.context().setOffline(false);
+  await expect(page.getByText(/Xung đột phiên bản/)).toBeVisible({timeout:10000});
+  await expect(button('Tải bản nháp')).toBeVisible();
+  assert.equal(attempts,0);
+});
+test('COLLAB-09 · failed storage transaction keeps the form without direct POST',async t=>{
+  const {page,field,dlg,save}=await edit(t);
+  let attempts=0;
+  await page.route('**/changesets',r=>{attempts++;return r.abort()});
+  await page.evaluate(()=>{IDBObjectStore.prototype.put=function(){this.transaction.abort()}});
+  await save.click();
+  await expect(dlg).toContainText('Kho đầy');
+  await expect(field).toHaveValue('Bản nháp');
+  await expect(save).toBeEnabled();
+  assert.equal(attempts,0);
 });

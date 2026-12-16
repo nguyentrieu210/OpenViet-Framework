@@ -1,3 +1,4 @@
+import {GeometryVertices} from './VertexGrid';
 import {useMetric} from './MeasureOptions';
 import {FeatureAttributes} from './FeatureAttributes';
 import {FeatureTeam} from './FeatureTeam';
@@ -106,6 +107,12 @@ export function MapPanel() {
       e.preventDefault();e.stopPropagation();m.transfer.current=null;
       void m.openSource(item.id);
     }}>
+    {m.delta.batch&&<div role="status" style={{position:'absolute',zIndex:12,bottom:34,left:10,maxWidth:'90%',background:'#15354a',color:'#fff',padding:'6px 10px',borderRadius:6,display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
+      <span>{m.delta.batch.items.length} thay đổi · {m.delta.checking?'Kiểm tra quyền xuất':m.delta.active?'Đang đồng bộ':m.delta.message||(!m.delta.online?'Đã lưu ngoại tuyến':m.delta.batch.sent?'Chờ đối soát':'Đã lưu trên máy')}</span>
+      <button disabled={!!m.draft||m.delta.active||!m.delta.online||!m.connected||!m.delta.available} onClick={()=>void m.delta.flush()}>{m.delta.batch.sent?'Đối soát':'Đồng bộ ngay'}</button>
+      <button disabled={!m.delta.canDownload} title="Cần kết nối và quyền xuất của lớp" onClick={m.delta.download}>Tải bản nháp</button>
+      <button disabled={!!m.draft||m.delta.active} onClick={()=>void m.delta.drop()}>Bỏ lô</button>
+    </div>}
     {region.message&&<div className="ovg-window-notice" role="status">
       <span>{region.message}</span><button type="button" onClick={region.cancel}>{region.message.startsWith('Đang đọc')?'Hủy':region.retry?'Thử lại':'Đóng'}</button>
     </div>}
@@ -140,7 +147,7 @@ export function MapPanel() {
     <GisMap quickCapture={m.desktop&&!m.shapeWork} projectCrs={m.doc.projectCrs} onViewport={region.viewport}
       onCoverage={scope?m.updateCoverage:undefined} trackFrame={m.watchers>0} crsRequest={m.crsRequest} resumeKey={m.desktop&&m.reviewKey&&m.scope.projectId&&m.doc.base&&!m.loading&&!m.failure&&
       (!m.layers.length||m.layers.some(r=>r.meta.readable))?m.reviewKey+':resume-v1':undefined}
-      renderScope={scope} progress={progress} preference={m.reviewKey?m.reviewKey+":crs":undefined} snapPolicy={m.snapping} onSnapping={value=>m.setSnapping(prev=>({...prev,enabled:value}))}
+      renderScope={scope} progress={progress} preference={m.reviewKey?m.reviewKey+":crs":undefined} ortho={m.desktop&&m.ortho} setOrtho={m.desktop?m.setOrtho:undefined} snapPolicy={m.snapping} onSnapping={value=>m.setSnapping(prev=>({...prev,enabled:value}))}
       configureSnap={()=>m.open('snapping')} frame={m.savedGeometry} navigation={globe?null:m.navigation} digitizingHost={m.digitizing} grid={{visible:grid,change:showGrid}} imagery={imagery||terrain==='off'&&m.rasters.length>0}
       background={!workspaceActive||m.loading||globe||(!Background||terrain==='off')&&!m.rasters.length&&!m.cadFrame&&!m.trail?undefined:(view,size,bearing)=><>
         {Background&&terrain!=='off'&&<Suspense fallback={null}><Background progress={m.desktop?reportTiles:undefined} view={view} size={size} bearing={bearing} source={terrain}
@@ -259,7 +266,7 @@ function Field({field}:{field:GisField}) {
   const update=(text:string)=>{
     const changes={...draft.changes,[field.id]:text};
     if (text===initial) delete changes[field.id];
-    m.edit({...draft,changes,operation:crypto.randomUUID()});
+    m.edit({...draft,changes});
   };
   // Rust accepts a non-null empty string. An existing blank must not block unrelated edits.
   const forced=profile(m.layer!).required.includes(field.id);
@@ -284,7 +291,7 @@ export function DetailsPanel() {
     <div className="gis-section"><strong>{meta.name}</strong></div>
     <p>{kinds[meta.geometryType] || meta.geometryType} · EPSG:{meta.nativeCrs} · {meta.editable ? 'Có quyền sửa' : 'Chỉ đọc'}</p>
     <h3>{draft?.action==='add' ? 'Đối tượng mới' : label(f)}</h3>
-    <FeatureFacts feature={f}/>
+    <FeatureFacts feature={f} selected={!m.busy}/>
     {!draft&&m.desktop&&<FeatureTeam key={JSON.stringify([meta.sourceId,meta.contentRevision,f.id])} layer={meta} id={f.id}/>}
     {!draft&&<RecordLinks row={row} item={f} map/>}
     {!fields&&<FeatureAttributes key={JSON.stringify([meta.id,meta.contentRevision,f.id])} feature={f} layer={meta}/>}
@@ -298,7 +305,11 @@ export function DetailsPanel() {
   </section>;
 }
 
-function FeatureFacts({feature}:{feature:GisFeature}){
+function FeatureFacts({feature,selected=false}:{feature:GisFeature;selected?:boolean}){
+  const m=useGis(),layer=m.layer;
+  const geometry=feature.geometry;
+  const canMove=selected&&geometry&&layer?.visible&&layer.meta.canGeometry&&layer.meta.nativeCrs===4326&&
+    !layer.pending&&!layer.error&&!m.delta.batch?.sent&&m.delta.ready&&!editableDraft(geometry);
   const metric=useMetric();
   const value=useMemo(()=>geometryText(feature.geometry,metric),[feature.geometry,metric]);
   return <>
@@ -306,8 +317,10 @@ function FeatureFacts({feature}:{feature:GisFeature}){
     {value&&feature.geometry&&!feature.geometry.type.includes('Point')&&<small>{metric.name}</small>}
     <details className="ovg-tech"><summary>Chi tiết kỹ thuật</summary>
       <small>Mã đối tượng · {feature.id}</small>
-      {feature.geometry&&<><br/>Tọa độ WGS 84<pre>{JSON.stringify(feature.geometry.coordinates)}</pre></>}
     </details>
+    {geometry&&<GeometryVertices key={JSON.stringify([feature.id,layer?.meta.id,layer?.meta.contentRevision])}
+      geometry={geometry} locate={selected?m.locate:undefined}
+      move={canMove?next=>m.prepare('move',{...feature,geometry:next}):undefined}/>}
   </>;
 }
 
@@ -333,19 +346,19 @@ function DraftForm({modal=false}:{modal?:boolean}){
         {draft.action!=='add'&&<strong>{label(draft.feature)}</strong>}
         <FeatureFacts feature={draft.feature}/>
       </>}
-      {!m.connected&&<p role="status">Đang chờ kết nối và kiểm tra quyền. Giữ cửa sổ này mở để giữ bản nháp.</p>}
+      {!m.delta.ready?<p role="status">{m.delta.message||'Đang mở bộ nhớ thiết bị…'}</p>:
+        m.delta.batch?.hold?<p role="alert">Xử lý lô đang chờ trước khi lưu tiếp. {m.delta.batch.hold}</p>:
+        m.delta.batch?.sent?<p role="alert">Cần đối soát lô trước khi lưu tiếp.</p>:
+        <p role="status">{m.connected?'Lưu trên thiết bị và tự động đồng bộ.':'Đang ngoại tuyến. Thay đổi sẽ tự đồng bộ khi có mạng.'}</p>}
       {draft.action==='remove' && <p role="alert">Xóa đối tượng này khỏi lớp?</p>}
       {draft.action==='move' && <p>Kiểm tra hình học mới trước khi lưu.</p>}
-      {fields && <fieldset disabled={m.saving || m.conflict}>{meta.fields.map(field=><Field field={field} key={field.id}/>)}</fieldset>}
+      {fields && <fieldset disabled={m.saving}>{meta.fields.map(field=><Field field={field} key={field.id}/>)}</fieldset>}
       {invalid && fields && <p role="alert">{invalid}</p>}
       {m.warning && <p role="alert">{m.warning}</p>}
       </div>
       <div className="gis-actions">
-        {draft.awaiting&&<button type="button" className="gis-primary" disabled={m.saving||!m.connected} onClick={m.verifyWrite}>
-          {m.saving?'Đang đối soát…':'Kiểm tra giao dịch'}</button>}
-        {m.conflict ? <button type="button" disabled={m.saving} onClick={m.refresh}>Tải lại dữ liệu</button> :
-          <button type="submit" className={draft.action==='remove'?'gis-danger':'gis-primary'} disabled={m.saving||!m.connected}>
-            {m.saving?'Đang lưu…':draft.action==='remove'?'Xác nhận xóa':'Lưu thay đổi'}</button>}
+        <button type="submit" className={draft.action==='remove'?'gis-danger':'gis-primary'} disabled={m.saving||m.delta.active||!m.delta.ready||!!m.delta.batch?.hold||m.delta.batch?.sent}>
+          {m.saving?'Đang lưu…':draft.action==='remove'?'Xác nhận xóa':'Lưu thay đổi'}</button>
         <button type="button" disabled={m.saving} onClick={()=>{m.cancel(); error('');}}>Hủy</button>
       </div>
     </form>;

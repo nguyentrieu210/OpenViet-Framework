@@ -38,3 +38,15 @@ Nạp colmap-wasm 0.1.0 theo yêu cầu, dùng worker cho đặc trưng và bìn
 ## Dựng dày, DEM, Ortho và S3 trong trình duyệt
 Chọn các cặp có đường đáy và vùng chung phù hợp. Nắn ảnh theo hình học camera, so khớp Census hai chiều, ước lượng thị sai dưới pixel và chiếu ngược thành điểm 3D. Chạy worker, xử lý từng cặp và theo dải, lưu PLY nhị phân thành các khối, hợp nhất cao độ theo lưới. Chọn kích thước ô theo độ phân giải mặt đất và bộ nhớ, lọc nhiễu, ước tính mặt đất, chiếu ngược ảnh theo DSM. Dùng lại kết quả trong phiên. Mô hình tương đối chỉ xuất 3D.
 Chỉ gửi bình đồ đã kiểm tra cho worker S3. Dùng SigV4, HEAD và PUT có điều kiện, phân phiên bản theo nội dung, kiểm tra đối tượng trước khi chuyển trang xem. Kiểm tra CORS và chữ ký trên đích HTTPS mô phỏng, không dùng khóa hay dữ liệu người dùng.
+
+## Phục hồi sau gián đoạn
+IndexedDB với giao dịch ghi nghiêm ngặt cho dữ liệu và mốc cùng lúc, chỉ giữ ảnh trong bộ nhớ trang đến lúc chạy. ID riêng cho từng bộ dữ liệu, khóa theo tác vụ giữa các tab, kiểm tra chủ sở hữu. Lưu ma trận dạng số, dải điểm nhị phân theo cặp và vùng ảnh ghép đã chiếu. Lắp lại phần đã lưu, loại dữ liệu trung gian khi đã có sản phẩm thay thế. Kiểm thử bằng hồ sơ Chromium tạm, khởi động lại tiến trình và đối chiếu mã băm.
+
+## Tính thị sai song song
+Nén Census và độ sáng vào một từ 32 bit. Ghép trong dải có biên chồng lấn, gom theo đúng thứ tự trước bước lọc và tạo điểm. Dùng WebGPU Compute khi có, WASM SIMD với worker độc lập và dự phòng JavaScript. Không cần SharedArrayBuffer. So sánh chi phí và kết quả trên i7 với tệp tổng hợp, giữ bộ kiểm thử dừng và phục hồi.
+
+## Mở thư mục kết quả
+Khi chọn nhầm kết quả sau bước Căn ảnh, giữ nguyên bước, mô hình và dự án tự lưu cho tới khi xác minh đủ tệp. Trên web chỉ đưa báo cáo và sản phẩm đã đối chiếu SHA-256 vào trình xem. Băm tệp lớn theo khối 8 MiB như khi tạo sản phẩm. Kiểm tra từ chối tệp thiếu, sai mã, lưới không hợp lệ và bản đồ không đạt mốc. Thử một thư mục có ảnh xem trước từ lần chạy khác, kiểm tra không hiện ảnh thừa và tiếp tục tạo DEM sau lần mở lỗi.
+
+## Cấu hình từng bước web
+Dùng các thông số camera đã căn, đổi tỉ lệ tiêu cự và điểm chính theo kích thước ảnh dựng dày. Đọc lại kích thước JPEG khi bản lưu cũ thiếu thông tin. Chiếu màu bằng nội suy song tuyến tính trên từng ảnh nguồn, giữ nguyên ô thiếu cao độ. Gộp các mẫu cao độ hợp lệ theo ô DEM và chiếu màu từ ảnh lên lưới Ortho riêng. Lưu lựa chọn cùng phiên bản công việc. Chỉ bỏ mốc phụ thuộc khi đổi cấu hình. Kiểm tra bằng điều khiển thật trong Chromium, đọc GeoTIFF độc lập và đối chiếu mã băm trước và sau khôi phục.

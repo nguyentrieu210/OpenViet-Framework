@@ -71,7 +71,7 @@ function Scene({ r }: { r: Result }) {
   return <canvas aria-label="Mô hình điểm và camera" ref={canvas} />;
 }
 function Raster({ run, name }: { run: Run; name: string }) {
-  const grid = run.report.grid!;
+  const grid = (name === 'ortho.png' && run.report.orthoGrid) || run.report.grid!;
   const [url, set] = useState('');
   const [pts, update] = useState<XY[]>([]);
   const [zoom, scale] = useState(1);
@@ -221,7 +221,9 @@ export function Results({
             <p>Ảnh không căn được (số thứ tự) {r.unregistered.map((i) => i + 1).join(', ')}</p>
           )}
           <span>
-            {r.config.threads} luồng · {r.config.memoryMiB} MiB · {r.config.side} px · {r.seconds} giây
+            {r.config.threads} luồng · {r.config.memoryMiB} MiB ·{' '}
+            {r.config.alignmentPixels ? null : r.config.side + ' px · '}
+            {r.seconds} giây
           </span>
           {r.config.acceleration && (
             <>
@@ -248,6 +250,9 @@ export function Results({
             </span>
           ))}
           {!!r.fit.rejected?.length && <span>Mốc loại {r.fit.rejected.join(', ')}</span>}
+          {Array.isArray(r.denseEngines) && r.denseEngines.length > 0 && (
+            <span>Dựng dày · {r.denseEngines.map(String).join(', ')}</span>
+          )}
           {!!r.dense && (
             <span>
               {r.dense.toLocaleString('vi-VN')} điểm dày{' '}
@@ -258,10 +263,18 @@ export function Results({
                   : ''}
             </span>
           )}
+          {r.config.alignmentPixels && <span>Căn ảnh · {r.config.alignmentPixels} px</span>}
+          {r.config.densePixels && <span>Điểm dày · {r.config.densePixels} px</span>}
+          {r.config.orthoPixels && <span>Ảnh nguồn Ortho · {r.config.orthoPixels} px</span>}
+          {r.orthoGrid && (
+            <span>
+              Ortho · {r.orthoGrid.width} × {r.orthoGrid.height} · {r.orthoGrid.gsd.toFixed(3)} m/px
+            </span>
+          )}
           {r.grid && (
             <span>
-              {r.grid.width} × {r.grid.height} · {r.grid.gsd.toFixed(3)} m/px · phủ{' '}
-              {((r.coverage || 0) * 100).toFixed(1)}%
+              DEM{r.demResumed ? ' đã dùng lại' : ''} · {r.grid.width} × {r.grid.height} ·{' '}
+              {r.grid.gsd.toFixed(3)} m/px · phủ {((r.coverage || 0) * 100).toFixed(1)}%
             </span>
           )}
           {stage !== 5 && downloads}

@@ -50,3 +50,105 @@ test('Flycam run cannot cross project, revision, job or file scope', () => {
   ])
     assert.throws(() => parseResult(JSON.stringify({ ...v, ...patch }), ok, 'run'));
 });
+
+test('Flycam result maps require a declared digest, accepted positioning and a usable grid', () => {
+  const project = { id: 'p', source: 'hash' };
+  const grid = { left: 500000, top: 1200000, width: 200, height: 250, gsd: 0.1 };
+  const files = { 'ortho.png': 'a'.repeat(64) };
+  const parse = (changes) =>
+    parseResult(
+      JSON.stringify({
+        version: 1,
+        id: 'run',
+        project: project.id,
+        source: project.source,
+        status: 'complete',
+        config: {},
+        fit: { epsg: 32648 },
+        files,
+        grid,
+        ties: 42,
+        warnings: [],
+        unregistered: [],
+        cameras: [],
+        points: [],
+        error: 0.1,
+        seconds: 1,
+        ...changes,
+      }),
+      project,
+    );
+  assert.deepEqual(parse({}).grid, grid);
+  for (const patch of [
+    { status: 'rejected' },
+    { fit: { mode: 'relative' } },
+    { grid: undefined },
+    { grid: { ...grid, gsd: 0 } },
+    { grid: { ...grid, top: null } },
+    { grid: { ...grid, width: 0.5 } },
+    { files: { 'ortho.png': 'unverified' } },
+    { files: [] },
+  ])
+    assert.throws(() => parse(patch));
+  assert.equal(parse({ status: 'rejected', files: {}, grid: undefined }).status, 'rejected');
+});
+
+test('Flycam hashes large products in bounded chunks, including a short tail and cancellation', async () => {
+  const { createHash } = await import('node:crypto');
+  const { hash } = await import('../src/flycam/photos.ts');
+  const block = new Uint8Array(8 * 1024 * 1024).fill(93);
+  const data = [block, block, block, block, new Uint8Array([17, 36, 255])];
+  const reference = createHash('sha256');
+  for (const row of data) reference.update(row);
+  let reads = 0;
+  class Product extends Blob {
+    arrayBuffer() {
+      throw Error('Unexpected whole product read');
+    }
+    slice(start, end) {
+      assert.ok(end - start <= block.length);
+      reads++;
+      return super.slice(start, end);
+    }
+  }
+  const product = new Product(data);
+  assert.equal(await hash(product), reference.digest('hex'));
+  assert.equal(reads, 5);
+  await assert.rejects(hash(product, AbortSignal.abort()), { name: 'AbortError' });
+  assert.equal(reads, 5);
+});
+
+test('Flycam independent dense intrinsics, grid alignment, partial edges and checkpoint dependencies', async () => {
+  const { sampleColor, cameraFor, changedParts, validQuality, standard, elevations, scaledGrid } =
+    await import('../src/flycam/quality.ts');
+  const cam = { width: 800, height: 600, cx: 400, cy: 300, focal: 720 };
+  assert.deepEqual(cameraFor(cam, 3200, 1600), { width: 1600, height: 1200, cx: 800, cy: 600, focal: 1440 });
+  assert.equal(cameraFor(cam, 0, 2000), cam);
+  assert.deepEqual(standard, { dense: 1800, dem: 1, ortho: 0 });
+  const low = { width: 960, height: 640, cx: 480, cy: 320, focal: 900 };
+  assert.equal(cameraFor(low, 3200, 5472).focal, 3000);
+  const texture = new Uint8ClampedArray([
+    0, 20, 40, 255, 40, 60, 80, 255, 80, 100, 120, 255, 120, 140, 160, 255,
+  ]);
+  const target = new Uint8ClampedArray(12);
+  sampleColor(texture, 2, 2, 1, 1, target, 0);
+  sampleColor(texture, 2, 2, 1.99, 1.99, target, 4);
+  sampleColor(texture, 2, 2, 0.1, 0.1, target, 8);
+  assert.deepEqual([...target], [60, 80, 100, 0, 120, 140, 160, 0, 0, 20, 40, 0]);
+  assert.ok(!validQuality({ ...standard, dem: 0 }));
+  assert.ok(!validQuality({ ...standard, dense: -1 }));
+  const grid = { left: 100, top: 200, width: 3, height: 3, gsd: 0.1 };
+  assert.deepEqual(scaledGrid(grid, 2), { ...grid, width: 2, height: 2, gsd: 0.2 });
+  assert.deepEqual(
+    [...elevations(new Float32Array([3, -9999, 6, 5, 4, 8, -9999, -9999, 9]), grid, 2)],
+    [4, 7, -9999, 9],
+  );
+  assert.deepEqual(changedParts(standard, { ...standard, ortho: 2 }), ['ortho:']);
+  assert.deepEqual(changedParts(standard, { ...standard, dem: 4 }), ['ortho:', 'result']);
+  assert.deepEqual(changedParts(standard, { ...standard, dense: 640 }), [
+    'pair:',
+    'dense',
+    'ortho:',
+    'result',
+  ]);
+});

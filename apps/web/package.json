@@ -24,6 +24,7 @@
     "dockview": "8.11.0",
     "dockview-react": "8.11.0",
     "fflate": "0.8.2",
+    "gdal3.js": "2.8.1",
     "interactjs": "1.10.29",
     "papaparse": "5.7.1",
     "pdfjs-dist": "6.5.438",

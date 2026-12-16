@@ -1,0 +1,18 @@
+[workspace]
+[package]
+name = "direct"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+i_overlay="4.0.7"
+rstar="0.12"
+geojson="0.24"
+geo = { version = "0.31", default-features = false }
+serde_json = {version="1",features=["float_roundtrip"]}
+[profile.release]
+opt-level = 3
+strip = true
+panic = "abort"

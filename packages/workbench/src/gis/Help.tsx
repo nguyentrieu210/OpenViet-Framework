@@ -18,7 +18,7 @@ export function Help({close}:{close:()=>void}){
     projectOpen:!!m.scope.projectId,mapError:!!m.failure,imageryError:!!m.tileError,
     loading:m.loading,layers:m.layers.filter(r=>r.meta.readable).length,
     errors:m.layers.filter(r=>r.meta.readable&&r.error).length,
-    pendingWrite:!!m.draft?.awaiting||!!m.doc.pending,
+    pendingWrite:!!m.delta.batch||!!m.doc.pending,
   },null,2);
   async function copy(text:string,message:string){
     try{await navigator.clipboard.writeText(text);report(message)}
@@ -32,6 +32,8 @@ export function Help({close}:{close:()=>void}){
         <dt>Di chuyển</dt><dd>Giữ Space rồi kéo. Cuộn để thu phóng. Giữ chuột phải và kéo để xoay hoặc nghiêng.</dd>
         <dt>Lớp dữ liệu</dt><dd>Nhấp đúp tên lớp để mở thuộc tính. Nhấp phải để xuất dữ liệu. Chọn đối tượng để xem thuộc tính và trao đổi.</dd>
         <dt>Số hóa</dt><dd>Nhấp để thêm đỉnh. Nhấp phải để kết thúc. Mở Số hóa nâng cao để nhập tọa độ, khoảng cách và phương vị.</dd>
+        <dt>Khóa khi vẽ</dt><dd>Trên bản đồ, nhấn X, Y, D hoặc A để nhập tọa độ, độ dài hoặc góc. Giữ Ctrl và nhấn phím đó để khóa hoặc nhả giá trị tại con trỏ. Shift+X và Shift+Y đổi từng trục sang độ lệch mét chiếu. Shift+A đổi góc theo cạnh trước.</dd>
+        <dt>Làm lại đỉnh</dt><dd>Ctrl+Shift+Z để làm lại. Khi còn đỉnh vừa hoàn tác, Ctrl+Y cũng làm lại và nút khóa Y vẫn dùng được.</dd>
         <dt>Tìm nhanh</dt><dd>Nhấn Ctrl+K để tìm lớp, đối tượng hoặc lệnh. Gõ GPS để mở khung khảo sát và dẫn đường.</dd>
         <dt>Bố cục</dt><dd>Kéo tab để sắp xếp khung. Vào Thiết lập để đổi phím tắt hoặc khôi phục bố cục.</dd>
       </dl>

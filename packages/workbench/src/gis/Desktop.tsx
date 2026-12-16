@@ -35,6 +35,7 @@ import type {GisProject} from './api';
 import {editableDraft} from './mapGeometry';
 import {MapControls,measureTools} from './MapControls';
 import './desktop.css';
+const CogoDialog=lazy(()=>import('./CogoDialog'));
 const ProjectImport=lazy(()=>import('./ProjectImport'));
 const ProjectLocator=lazy(()=>import('./ProjectLocator'));
 const ProjectArchive=lazy(()=>import('./ProjectArchive'));
@@ -115,7 +116,7 @@ function Menus({items,sourceHref}:{sourceHref:string;items:Record<string,Action[
       <button aria-haspopup="menu" aria-expanded={name===menu} onClick={()=>open(menu===name?'':name)}>{name}</button>
       {name===menu&&<div role="menu" aria-label={name} className="ovg-menu">{list.map(({id,title,glyph,run,off,key})=>
         <button role="menuitem" key={id} data-command={'gis:'+id} disabled={off} onClick={e=>{
-          if(id==='workspace.preferences')e.currentTarget.closest('[role=menu]')?.parentElement?.querySelector('button')?.focus({preventScroll:true});
+          if(id==='workspace.preferences'||id==='workspace.cogo')e.currentTarget.closest('[role=menu]')?.parentElement?.querySelector('button')?.focus({preventScroll:true});
           open('');run();
         }}>
           <ToolIcon name={glyph}/>{title}{key&&<small aria-hidden="true">{key}</small>}
@@ -134,11 +135,11 @@ function Strip({actions}:{actions:Action[]}){
 }
 
 type Props={preferenceScope:string;active:boolean;dock?:DockviewApi;projects:GisProject[];select:(id:string)=>void;sourceHref:string;reset?:()=>void;children:ReactNode};
-export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,reset,children}:Props){
+export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,reset,children,openLocal,localActive=false}:Props & {localActive?:boolean;openLocal?:(session:import('./LocalProjectView').LocalSession)=>boolean}){
   const {commands}=useWorkbench();
   const m=useGis(), {projectId,organizationId}=m.scope;
   const [steps,publishSteps]=useState<SketchSteps>();
-  const [mode,show]=useState<'import'|'locate'|'model'|'project'|'layer'|'tools'|'raster'|'paper'|'help'|'layouts'|'sources'|'plugins'|'archive'|'preferences'>();
+  const [mode,show]=useState<'cogo'|'import'|'locate'|'model'|'project'|'layer'|'tools'|'raster'|'paper'|'help'|'layouts'|'sources'|'plugins'|'archive'|'preferences'>();
   const profile=useGisPreferences('ovf:gis:preferences:v1:'+preferenceScope);
   const {keys,color}=profile.settings;
   const preferences:Action={id:'workspace.preferences',title:'Phím tắt và giao diện',glyph:'options',run:()=>show('preferences')};
@@ -151,6 +152,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   const locked=m.busy||m.doc.working||!!m.doc.pending;
   const idle=!projectId||!!m.failure;
   const blocked=locked||idle||m.loading;
+  useEffect(()=>{if(mode==='cogo'&&(!active||blocked))show(undefined)},[mode,active,blocked]);
   const go=(id:string)=>{if(!locked&&(!m.doc.dirty||confirm('Bỏ thay đổi hiển thị chưa lưu?')))select(id)};
   const create=()=>show('project');
   const panel=(id:Panel,glyph:Glyph,title?:string,key?:string):Action=>({
@@ -260,8 +262,10 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   const locateProject:Action={id:'project.locate',title:'Tìm trong dự án',glyph:'layerFit',run:()=>show('locate'),off:blocked};
   const sources:Action={id:'layer.sources',title:'Quản lý nguồn dữ liệu',glyph:'database',run:()=>show('sources'),off:blocked};
   const archive:Action={id:'project.archive',title:'Sao lưu và khôi phục',glyph:'database',run:()=>show('archive'),off:blocked||m.doc.dirty};
-  const items={'Dự án':[...file,archive],'Biên tập':[...edit,...stepActions,...shapeActions],'Xem':panels,'Lớp':[...layers,transfer,sources,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,preferences,settings],
-          'Cơ sở dữ liệu':[locateProject,browser,sources,table,tools],'Xử lý':[tools,modeler,raster,plugins,shapeActions.find(a=>a.id==='edit.topology')!],'Trợ giúp':[help]};
+  const ortho:Action={id:'edit.ortho',title:(m.ortho?'Tắt':'Bật')+' khóa trục ORTHO',glyph:'draw',off:idle||globe||m.loading,run:()=>m.setOrtho(v=>!v)};
+  const cogo:Action={id:'workspace.cogo',title:'Tính tọa độ COGO',glyph:'processing',off:blocked,run:()=>show('cogo')};
+  const items={'Dự án':[...file,archive],'Biên tập':[...edit,ortho,...stepActions,...shapeActions],'Xem':panels,'Lớp':[...layers,transfer,sources,objects,table,panels[5]],'Thiết lập':[options,panel('snapping','options'),layoutAction,preferences,settings],
+          'Cơ sở dữ liệu':[locateProject,browser,sources,table,tools],'Xử lý':[tools,modeler,cogo,raster,plugins,shapeActions.find(a=>a.id==='edit.topology')!],'Trợ giúp':[help]};
   for(const list of Object.values(items)){
     for(const a of list)a.key=keys[bindingId(a.id)]||undefined;
   }
@@ -292,7 +296,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   });
   const trouble=m.doc.problem||m.doc.pending||m.doc.conflict;
   return <DesktopContext.Provider value={{keys,publishSteps,selectionColor:color,commands:active&&projectId&&!m.failure?commands:undefined,projects,select:go,create,locked}}>
-    <header ref={frame} className="ovg-desktop" data-focus={focus} data-icons={chrome.icons}
+    <header inert={localActive} ref={frame} className="ovg-desktop" data-focus={focus} data-icons={chrome.icons}
       onContextMenu={e=>{
         if(!layoutAction.off&&!(e.target as Element).closest('input,select,textarea,a,[role=menu]')){
           e.preventDefault();layoutAction.run();
@@ -334,7 +338,8 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
       {mode==='import'?<ProjectImport key={projectId} close={close} title={projects.find(p=>p.id===projectId)?.name??'Dự án'}/>:
         <ProjectLocator key={projectId} close={close} title={projects.find(p=>p.id===projectId)?.name??'Dự án'}/>}
     </Suspense>,document.body)}
-    {mode==='archive'&&createPortal(<Suspense fallback={null}><ProjectArchive close={close} select={select} title={projects.find(p=>p.id===projectId)?.name??'Dự án'}/></Suspense>,document.body)}
+    {mode==='cogo'&&!blocked&&active&&<Suspense fallback={null}><CogoDialog key={m.reviewKey} close={close}/></Suspense>}
+    {mode==='archive'&&createPortal(<Suspense fallback={null}><ProjectArchive close={close} openLocal={openLocal} select={select} title={projects.find(p=>p.id===projectId)?.name??'Dự án'}/></Suspense>,document.body)}
     {mode==='plugins'&&createPortal(<Suspense fallback={null}><PluginManager close={close}/></Suspense>,document.body)}
     {mode==='sources'&&createPortal(<SourceManager close={close}/>,document.body)}
     {mode==='paper'&&createPortal(<Suspense fallback={<p role="status">Đang mở bố cục…</p>}><PrintStudio key={m.scope.projectId} close={close}/></Suspense>,document.body)}

@@ -1,0 +1,21 @@
+--- a/session7/src/main.rs
++++ b/session7/src/main.rs
+@@ -122,0 +123 @@
++                ("POST", ["cad", "precision", "traverse" | "intersection" | "offset" | "snap"]) => true,
+@@ -570,0 +572,16 @@
++    }
++    #[test]
++    fn cogo_previews_are_project_scoped_and_post_only() {
++        let id = "bf2b58c9-4374-4f0b-9d6d-8cbc41dd42a5";
++        let root = format!("/organizations/{id}/projects/{id}/cad/precision");
++        for op in ["traverse", "intersection", "offset", "snap"] {
++            let path = format!("{root}/{op}");
++            assert!(allowed(&path, "POST", id));
++            assert!(!allowed(&path, "POST", "other"));
++            for verb in ["GET", "PUT", "PATCH", "DELETE"] {
++                assert!(!allowed(&path, verb, id));
++            }
++        }
++        for other in ["write", "traverse/save", "offsets", "Snap"] {
++            assert!(!allowed(&format!("{root}/{other}"), "POST", id));
++        }

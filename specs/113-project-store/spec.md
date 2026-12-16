@@ -1,0 +1,5 @@
+# 113 Kho hình học và dự án PostGIS ngoại tuyến
+FR-001 Mỗi phiên dự án giữ hình học theo lớp và mã, cập nhật, loại bỏ và truy vấn theo phạm vi kể cả nhiều lớp trùng mã. Khi trực tuyến chỉ lập chỉ mục dữ liệu đã tải. Tìm trên máy phải phân biệt với tìm toàn máy chủ.
+FR-002 Người dùng chủ động tải toàn danh mục vector được phép đọc và xuất, kể cả lớp ẩn, rỗng, ngoài khung và chưa mở, với thuộc tính, cấu hình bản đồ và phiên bản. Nếu thiếu quyền, thiếu trang, đổi nguồn hoặc hết chỗ thì không công bố bản dở. Không lưu phiên hay phản hồi API. Mỗi bản mã hóa bằng mật khẩu riêng trên thiết bị, cho phép xóa.
+FR-003 Khi ngắt mạng và mở lại, xem, di chuyển, bật lớp, tra cứu và sửa thuộc tính hoặc hình học vector được phép. Lưu sửa đổi bền vững theo lớp. Khi kết nối, chủ bản tải đồng bộ trong đúng dự án với quyền hiện hành và phiên bản gốc, giữ xung đột và tránh phát lại lô đã ghi.
+SC-001 Đo cùng truy vấn với quét tuần tự, kiểm tra kết quả tương đương, số lớp và đối tượng sau mở lại mất mạng, mật khẩu sai, mất quyền, xung đột và đồng bộ. Dữ liệu giả. Không tải nền, raster, CAD, tệp hay lịch sử quản trị.

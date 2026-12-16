@@ -1,11 +1,14 @@
+import { checkCompute } from './flycam.compute.mjs';
+import { checkResume } from './flycam.resume.mjs';
 import { createServer } from 'node:http';
 import { checkS3, testPin } from './flycam.s3.mjs';
 import { chromium, expect } from '@playwright/test';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+await checkCompute();
 const root = await mkdtemp(join(tmpdir(), 'ovf-wasm-')),
   src = join(root, 'survey.ovfly');
 const browser = await chromium.launch({
@@ -83,12 +86,45 @@ try {
   assert.equal(report.config.acceleration.extraction, 'WASM');
   await download('sparse.zip');
   await download('cloud.ply');
-  await button('Tạo DEM').click();
+  await copyFile(join(root, 'cloud.ply'), join(root, 'original.ply'));
+  const savedIds = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve, reject) => {
+          const db = indexedDB.open('openviet-flycam-resume-v1');
+          db.onerror = () => reject(db.error);
+          db.onsuccess = () => {
+            const jobs = db.result.transaction('jobs').objectStore('jobs').getAllKeys();
+            jobs.onsuccess = () => resolve(jobs.result);
+            jobs.onerror = () => reject(jobs.error);
+            db.result.close();
+          };
+        }),
+    );
+  const alignmentIds = await savedIds();
+  assert.ok(alignmentIds.length);
+  const incoming = await mkdtemp(join(root, 'incoming-'));
+  const loadResult = () => page.getByLabel('Thư mục kết quả').setInputFiles(incoming);
+  for (const f of ['report.json', 'sparse.zip']) await copyFile(join(root, f), join(incoming, f));
+  // A failed import must leave the alignment and its checkpoint usable.
+  for (const invalid of ['missing', 'corrupt']) {
+    if (invalid === 'corrupt') await writeFile(join(incoming, 'cloud.ply'), 'truncated');
+    await loadResult();
+    await expect(page.getByRole('status')).toContainText('Thiếu hoặc sai tệp cloud.ply');
+    await expect(button('Dựng điểm dày')).toBeEnabled();
+    await expect(button('Đám mây 3D')).toHaveAttribute('aria-pressed', 'true');
+  }
+  await button('Dựng điểm dày').click();
   await expect(page.getByRole('status')).toContainText('Dựng điểm dày', { timeout: 30000 });
   await button('Dừng').click();
   await expect(page.getByRole('status')).toContainText('Đã dừng');
+  await button('Dựng điểm dày').click();
+  await expect(button('Tạo DEM')).toBeVisible({ timeout: 150000 });
+  await expect(button('↓ dsm.tif')).toHaveCount(0);
+  await expect(button('Bước 5 Tạo Ortho')).toBeDisabled();
   await button('Tạo DEM').click();
   await expect(button('Tạo Ortho')).toBeVisible({ timeout: 150000 });
+  assert.deepEqual(await savedIds(), alignmentIds);
   await expect(button('Bình đồ')).toHaveCount(0);
   await button('Tạo Ortho').click();
   await expect(button('Bình đồ')).toHaveAttribute('aria-pressed', 'true', { timeout: 150000 });
@@ -97,6 +133,7 @@ try {
   const full = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
   assert.equal(full.resumed, true);
   assert.ok(full.dense > 1000 && full.densePairs >= 2 && full.denseResumed);
+  assert.ok(full.denseEngines.some((name) => name.startsWith('WASM SIMD')));
   console.log('Dense', full.dense, full.densePairs, full.coverage, full.grid, full.dsmRange, full.dtmRange);
   assert.ok(full.coverage > 0.3);
   assert.ok(full.dsmRange[0] > 48 && full.dsmRange[1] < 57 && full.dtmRange[0] > 48);
@@ -130,9 +167,20 @@ try {
     { cwd: root },
   );
   console.log('PASS web DEM Ortho GeoTIFF and PLY');
+  await checkResume(origin, root, src, full);
   await checkS3(page, browser, root, origin, (url) => {
     allowed = url;
   });
+  // A stray preview from another run must never enable a map or measurement.
+  await copyFile(join(root, 'ortho.tif'), join(incoming, 'ortho.png'));
+  await copyFile(join(root, 'original.ply'), join(incoming, 'cloud.ply'));
+  await loadResult();
+  await expect(button('↓ sparse.zip')).toBeVisible();
+  await expect(button('Đám mây 3D')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button('Bình đồ')).toHaveCount(0);
+  await expect(button('↓ ortho.png')).toHaveCount(0);
+  await expect(button('↓ dsm.tif')).toHaveCount(0);
+  console.log('PASS failed result import preserves DEM workflow, unlisted preview ignored');
   await button('Ảnh').click();
   project.marks.find((m) => m.role === 'check').xyz[0] += 5;
   await writeFile(path, JSON.stringify(project));
@@ -178,6 +226,89 @@ try {
     gps.registered,
     gps.ties,
     gps.config.acceleration,
+  );
+  // Change each later step independently, including after restoring from disk.
+  const readReport = async () => {
+    await download('report.json');
+    return JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
+  };
+  await button('Bước 4 Tạo DEM').click();
+  await page.getByLabel('Độ phân giải DEM').selectOption('2');
+  await button('Tạo DEM').click();
+  await expect(button('Tạo Ortho')).toBeEnabled({ timeout: 90000 });
+  const half = await readReport();
+  assert.equal(half.grid.gsd, gps.grid.gsd * 2);
+  assert.equal(half.files['cloud.ply'], gps.files['cloud.ply']);
+  assert.equal(half.files['ortho.tif'], undefined);
+  assert.ok(half.denseResumed && half.resumed);
+  await page.getByLabel('Độ phân giải Ortho').selectOption('4');
+  await button('Tạo Ortho').click();
+  await expect(button('Bình đồ')).toHaveAttribute('aria-pressed', 'true', { timeout: 90000 });
+  const coarse = await readReport();
+  assert.equal(coarse.orthoGrid.gsd, gps.grid.gsd * 4);
+  assert.equal(coarse.files['dsm.tif'], half.files['dsm.tif']);
+  assert.ok(coarse.demResumed);
+  await download('dsm.tif');
+  await download('ortho.tif');
+  execFileSync(
+    'python',
+    [
+      '-c',
+      [
+        'import rasterio',
+        'with rasterio.open("dsm.tif") as a, rasterio.open("ortho.tif") as b:',
+        ' assert a.crs == b.crs and a.transform.c == b.transform.c and a.transform.f == b.transform.f',
+        ' assert b.transform.a == 2*a.transform.a and b.width == (a.width+1)//2',
+        ' assert b.read(4).max() == 255',
+      ].join('\n'),
+    ],
+    { cwd: root },
+  );
+  await page.reload();
+  await page
+    .locator('.fly-recovery article')
+    .filter({ hasText: 'Chuyến bay mới' })
+    .getByRole('button', { name: 'Mở kết quả đã lưu' })
+    .click();
+  await expect(button('Bình đồ')).toBeVisible({ timeout: 30000 });
+  await button('Bước 5 Tạo Ortho').click();
+  await expect(page.getByLabel('Độ phân giải Ortho')).toHaveValue('4');
+  await page.getByLabel('Độ phân giải Ortho').selectOption('1');
+  await button('Tạo Ortho').click();
+  await expect(button('Xuất sản phẩm')).toBeEnabled({ timeout: 90000 });
+  const fine = await readReport();
+  assert.ok(fine.demResumed && fine.denseResumed && fine.resumed);
+  assert.equal(fine.files['dsm.tif'], half.files['dsm.tif']);
+  assert.equal(fine.orthoGrid.gsd, gps.grid.gsd);
+  assert.notEqual(fine.files['ortho.tif'], coarse.files['ortho.tif']);
+  await button('Bước 3 Điểm dày').click();
+  await page.getByLabel('Chất lượng điểm dày').selectOption('640');
+  await button('Dựng điểm dày').click();
+  await expect(button('Tạo DEM')).toBeEnabled({ timeout: 150000 });
+  const fast = await readReport();
+  assert.ok(fast.resumed && !fast.denseResumed);
+  assert.equal(fast.config.densePixels, 640);
+  assert.equal(fast.config.alignmentPixels, gps.config.alignmentPixels);
+  assert.equal(fast.files['sparse.zip'], gps.files['sparse.zip']);
+  assert.notEqual(fast.files['cloud.ply'], gps.files['cloud.ply']);
+  assert.equal(fast.files['dsm.tif'], undefined);
+  await button('Tạo DEM').click();
+  await expect(button('Tạo Ortho')).toBeEnabled({ timeout: 60000 });
+  await page.getByLabel('Độ phân giải Ortho').selectOption('0');
+  await button('Tạo Ortho').click();
+  await expect(button('Xuất sản phẩm')).toBeEnabled({ timeout: 90000 });
+  const sourceGrid = await readReport();
+  assert.equal(sourceGrid.config.quality.ortho, 0);
+  assert.equal(sourceGrid.config.orthoPixels, 800);
+  assert.equal(sourceGrid.config.densePixels, 640);
+  assert.ok(sourceGrid.orthoGrid.gsd < fast.denseGsd && sourceGrid.demResumed);
+  assert.equal(sourceGrid.files['cloud.ply'], fast.files['cloud.ply']);
+  console.log(
+    'PASS independent dense, DEM, Ortho, resume and SHA-256 reuse',
+    gps.config.alignmentPixels,
+    fast.config.densePixels,
+    half.grid,
+    coarse.orthoGrid,
   );
   assert.deepEqual(errors, []);
   assert.deepEqual(blocked, []);

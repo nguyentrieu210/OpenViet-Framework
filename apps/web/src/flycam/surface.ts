@@ -1,6 +1,10 @@
+import { terrain } from './dense';
+import { readPart, writePart, type Key } from './recovery';
 import type { Model } from './browser';
 import type { Photo } from './photos';
-import type { Result } from './results';
+import type { Result, Run } from './results';
+import { cameraFor, sampleColor, scaledGrid, elevations, original, type Quality } from './quality';
+import type { Camera } from 'colmap-wasm';
 import type { Progress } from './desktop';
 
 type Grid = NonNullable<Result['grid']>;
@@ -60,66 +64,150 @@ export async function surface(
   notify: (p: Progress) => void,
   report: Result,
   files: Map<string, File>,
+  job: Key | undefined,
+  denseCam: Camera,
+  quality: Quality,
+  previous?: Run,
 ) {
   signal.throwIfAborted();
-  const { grid, z, ground, coarsened } = model.dense!;
-  if (!grid || !z || !ground) throw Error('Cần đám mây điểm dày đã định vị.');
-  notify({ label: 'Tạo DEM từ điểm dày', percent: 85 });
-  const { width, height, left, top, gsd } = grid;
-  const out = new OffscreenCanvas(width, height),
-    ctx = out.getContext('2d')!;
-  const img = ctx.createImageData(width, height);
+  const { grid: base, z: heights, ground, coarsened } = model.dense!;
+  if (!base || !heights) throw Error('Cần đám mây điểm dày đã định vị.');
+  const dem = scaledGrid(base, quality.dem);
   const epsg = report.fit.epsg!;
-  async function save(name: string, values: Float32Array | Uint8ClampedArray) {
-    ctx.putImageData(img, 0, 0);
-    files.set(name + '.png', new File([await out.convertToBlob()], name + '.png', { type: 'image/png' }));
-    files.set(name + '.tif', tiff(grid!, epsg, values, name + '.tif'));
+  function canvas(grid: Grid) {
+    const out = new OffscreenCanvas(grid.width, grid.height);
+    const ctx = out.getContext('2d')!;
+    const img = ctx.createImageData(grid.width, grid.height);
+    async function save(name: string, values: Float32Array | Uint8ClampedArray) {
+      ctx.putImageData(img, 0, 0);
+      files.set(name + '.png', new File([await out.convertToBlob()], name + '.png', { type: 'image/png' }));
+      files.set(name + '.tif', tiff(grid, epsg, values, name + '.tif'));
+    }
+    return { img, save };
   }
-  report.grid = grid;
+  report.grid = dem;
   if (coarsened)
     report.warnings.push('Đã điều chỉnh kích thước ô theo bộ nhớ và kích thước ảnh trình duyệt hỗ trợ.');
   report.warnings.push('DTM ước tính từ bề mặt nhìn thấy. Không xác định được mặt đất dưới tán cây kín.');
-  for (const [name, values] of [
-    ['dsm', z],
-    ['dtm', ground],
-  ] as const) {
-    signal.throwIfAborted();
-    let low = Infinity,
-      high = -Infinity,
-      valid = 0;
-    for (const v of values)
-      if (v !== -9999) {
-        low = Math.min(v, low);
-        high = Math.max(v, high);
-        valid++;
-      }
-    if (!valid) throw Error('Không có cao độ tin cậy.');
-    if (name === 'dsm') {
-      report.coverage = valid / z.length;
-      report.dsmRange = [low, high];
-    } else report.dtmRange = [low, high];
-    img.data.fill(0);
-    for (let i = 0; i < values.length; i++)
-      if (values[i] !== -9999) {
-        const f = (values[i] - low) / Math.max(0.001, high - low);
-        img.data[4 * i] = 25 + 210 * f;
-        img.data[4 * i + 1] = 104 + 105 * f;
-        img.data[4 * i + 2] = 160 - 94 * f;
-        img.data[4 * i + 3] = 255;
-      }
-    await save(name, values);
+  const layers = ['dsm.tif', 'dsm.png', 'dtm.tif', 'dtm.png'];
+  const prior = previous?.report;
+  const priorQuality = prior?.config.quality ?? original;
+  let z: Float32Array;
+  if (
+    previous &&
+    prior?.grid &&
+    prior.dsmRange &&
+    prior.dtmRange &&
+    priorQuality.dense === quality.dense &&
+    priorQuality.dem === quality.dem &&
+    prior.fit.epsg === epsg &&
+    prior.grid.gsd === dem.gsd &&
+    prior.grid.width === dem.width &&
+    prior.grid.height === dem.height &&
+    prior.grid.left === dem.left &&
+    prior.grid.top === dem.top &&
+    layers.every((file) => previous.files.has(file))
+  ) {
+    notify({ label: 'Dùng lại DEM đã tạo', percent: 85 });
+    for (const name of layers) files.set(name, previous.files.get(name)!);
+    report.dsmRange = prior.dsmRange;
+    report.dtmRange = prior.dtmRange;
+    report.coverage = prior.coverage;
+    report.demResumed = true;
+    // Only our in-session or checkpointed float GeoTIFF can reach this path.
+    z = new Float32Array(await files.get('dsm.tif')!.slice(512).arrayBuffer());
+    if (z.length !== dem.width * dem.height) throw Error('Lưới DEM lưu không đầy đủ.');
+  } else {
+    notify({ label: 'Tạo DEM từ điểm dày', percent: 85 });
+    // Legacy checkpoints already include the filtered surface and ground.
+    const terrainData = ground
+      ? { z: elevations(heights, base, quality.dem), ground: elevations(ground, base, quality.dem) }
+      : await terrain({ elevations: heights, base, factor: quality.dem }, signal);
+    z = terrainData.z;
+    const { img, save } = canvas(dem);
+    for (const [name, values] of [
+      ['dsm', z],
+      ['dtm', terrainData.ground],
+    ] as const) {
+      signal.throwIfAborted();
+      let low = Infinity,
+        high = -Infinity,
+        valid = 0;
+      for (const v of values)
+        if (v !== -9999) {
+          low = Math.min(v, low);
+          high = Math.max(v, high);
+          valid++;
+        }
+      if (!valid) throw Error('Không có cao độ tin cậy.');
+      if (name === 'dsm') {
+        report.coverage = valid / z.length;
+        report.dsmRange = [low, high];
+      } else report.dtmRange = [low, high];
+      img.data.fill(0);
+      for (let i = 0; i < values.length; i++)
+        if (values[i] !== -9999) {
+          const f = (values[i] - low) / Math.max(0.001, high - low);
+          img.data[4 * i] = 25 + 210 * f;
+          img.data[4 * i + 1] = 104 + 105 * f;
+          img.data[4 * i + 2] = 160 - 94 * f;
+          img.data[4 * i + 3] = 255;
+        }
+      await save(name, values);
+    }
   }
   if (!ortho) return;
-  img.data.fill(0);
-  const weights = new Float32Array(z.length);
-  const {
-    camera: cam,
-    geo: { views },
-  } = model;
+  if (job && !report.demResumed) {
+    const maps = new Map(layers.map((name) => [name, files.get(name)!] as const));
+    await writePart(job, 'result', { report, files: maps, local: false }, 'Đã tạo DEM');
+  }
+  // The source-photo option can project more colour pixels than there are elevation cells.
+  const cam = quality.ortho === 0 ? cameraFor(model.camera, 3200, model.originalSide) : denseCam;
+  report.config.orthoPixels = Math.max(cam.width, cam.height);
+  const requested = quality.ortho || denseCam.focal / cam.focal;
+  const cells = Math.min(48000000, (report.config.memoryMiB * 1048576) / 72);
+  const scale = Math.max(
+    requested,
+    Math.min(1, Math.sqrt((base.width * base.height) / cells)),
+    base.width / 16000,
+    base.height / 16000,
+  );
+  if (scale > requested * 1.001)
+    report.warnings.push('Đã giảm độ phân giải Ortho theo bộ nhớ và giới hạn trình duyệt.');
+  if (scale < quality.dem) report.warnings.push('Ortho có ô nhỏ hơn DEM. Độ chi tiết cao độ vẫn theo DEM.');
+  const grid = scaledGrid(base, scale);
+  report.orthoGrid = grid;
+  const { width, height, left, top, gsd } = grid;
+  const { img, save } = canvas(grid);
+  const weights = new Float32Array(width * height);
+  const { views } = model.geo;
   const frame = new OffscreenCanvas(cam.width, cam.height),
     source = frame.getContext('2d', { willReadFrequently: true })!;
+  // Reproduce interrupted legacy projections exactly, including their resize filter.
+  const legacy = !quality.dense && quality.ortho !== 0;
+  if (!legacy) source.imageSmoothingQuality = 'high';
   for (const [i, v] of views.entries()) {
     signal.throwIfAborted();
+    const key = 'ortho:' + i;
+    const cached = await readPart<{ x: number; y: number; w: number; h: number; data: Blob }>(job, key);
+    if (cached) {
+      const { x, y, w, h, data } = cached;
+      if (data.size !== 8 * w * h || x < 0 || y < 0 || x + w > width || y + h > height)
+        throw Error('Vùng ảnh lưu bị hỏng.');
+      const buffer = await data.arrayBuffer();
+      const rgba = new Uint8Array(buffer, 0, 4 * w * h),
+        score = new Float32Array(buffer, 4 * w * h);
+      for (let row = 0; row < h; row++) {
+        const k = (row + y) * width + x;
+        img.data.set(rgba.subarray(4 * w * row, 4 * w * (row + 1)), 4 * k);
+        weights.set(score.subarray(w * row, w * (row + 1)), k);
+      }
+      notify({
+        label: 'Khôi phục Ortho · ' + (i + 1) + '/' + views.length,
+        percent: 86 + (12 * i) / views.length,
+      });
+      continue;
+    }
     notify({ label: 'Tạo Ortho · ' + (i + 1) + '/' + views.length, percent: 86 + (12 * i) / views.length });
     const bitmap = await createImageBitmap(photos[v.index].file);
     try {
@@ -155,10 +243,14 @@ export async function surface(
     for (let row = y0; row < y1; row++)
       for (let col = x0; col < x1; col++) {
         const j = row * width + col;
-        if (z[j] === -9999) continue;
+        const bx = (col + 0.5) * scale,
+          by = (row + 0.5) * scale;
+        if (bx >= base.width || by >= base.height) continue;
+        const elevation = z[Math.floor(by / quality.dem) * dem.width + Math.floor(bx / quality.dem)];
+        if (elevation === -9999) continue;
         const dx = left + ((j % width) + 0.5) * gsd - cx,
           dy = top - (Math.floor(j / width) + 0.5) * gsd - cy,
-          dz = z[j] - cz;
+          dz = elevation - cz;
         const depth = dx * r[6] + dy * r[7] + dz * r[8];
         if (depth <= 0) continue;
         const u = cam.cx + ((dx * r[0] + dy * r[1] + dz * r[2]) * cam.focal) / depth;
@@ -166,12 +258,33 @@ export async function surface(
         const w = Math.min(u, cam.width - u, y, cam.height - y) / depth;
         if (w <= weights[j]) continue;
         weights[j] = w;
-        const k = 4 * (Math.floor(y) * cam.width + Math.floor(u));
-        img.data[4 * j] = colors[k];
-        img.data[4 * j + 1] = colors[k + 1];
-        img.data[4 * j + 2] = colors[k + 2];
+        if (legacy) {
+          const k = 4 * (Math.floor(y) * cam.width + Math.floor(u));
+          img.data[4 * j] = colors[k];
+          img.data[4 * j + 1] = colors[k + 1];
+          img.data[4 * j + 2] = colors[k + 2];
+        } else sampleColor(colors, cam.width, cam.height, u, y, img.data, 4 * j);
         img.data[4 * j + 3] = 255;
       }
+    if (job && x1 > x0 && y1 > y0) {
+      // Only the projected footprint changes in this pass. Replay the
+      // footprints in camera order to preserve the exact blend and tie breaks.
+      const w = x1 - x0,
+        h = y1 - y0;
+      const rgba = new Uint8Array(4 * w * h),
+        score = new Float32Array(w * h);
+      for (let row = 0; row < h; row++) {
+        const k = (row + y0) * width + x0;
+        rgba.set(img.data.subarray(4 * k, 4 * (k + w)), 4 * row * w);
+        score.set(weights.subarray(k, k + w), row * w);
+      }
+      await writePart(
+        job,
+        key,
+        { x: x0, y: y0, w, h, data: new Blob([rgba, score]) },
+        'Ortho · ' + (i + 1) + '/' + views.length + ' ảnh',
+      );
+    }
   }
   if (!weights.some((w) => w > 0)) throw Error('Không có ảnh phủ bề mặt.');
   await save('ortho', img.data);

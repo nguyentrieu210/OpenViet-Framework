@@ -1,6 +1,13 @@
 # DOCK-01 · Kích thước các cạnh
 
-Result: DEV
+Result: PASS
+Commit: 62eb19f9f38013ca30360e028ff8dd399901b493
+Fixture: e2e/parity/DOCK-01.mjs trên i7 với Chromium 141, lớp Điểm khảo sát, F6, AI, Kiểu lớp. Kéo cột trái rồi thử hai độ phân giải và ba bảng màu. Kiểm phím và chuột qua DOCK-07 và STYLE-01.
+Role: Thành viên quản trị mô phỏng. Thu hồi quyền đọc khi cửa sổ tổng quan đang mở. Cửa sổ phụ chỉ đọc.
+Reference: OpenVietGis 0c49d37605ae85cf94e8fbc891e78a1c77313043, dock-sizing.ts, splitter-lifecycle.ts và DesktopDetachedEntry.tsx. Đối chiếu hành vi cố định cạnh, không sao chép chiều rộng mặc định.
+QGIS: Desktop 3.44.16-Solothurn với scripts/check-gis-desktop.py. Mở và đóng Layer Styling 10 lần. Nhấp đúp mở QgsVectorLayerProperties. Alt+Enter tại cây không mở hộp thoại trong lần thử QTest. Web bổ sung phím này cho cùng hộp thoại.
+Metrics: 21 lần đo QGIS đều 294 px. Chromium 60 lần đóng ở 236 CSS px, độ lệch x, y, rộng, cao lớn nhất 0 px cho cả bốn vùng so với mức cho phép 1 px. Qua F5, Esc khi kéo và các phím thay kích thước.
+Failures: Mất quyền đóng PiP thật. Phản hồi muộn sau khi rời dự án không được gắn cửa sổ. Không gửi ID, biểu mẫu hay lớp sang cửa sổ phụ. Chỉ xác nhận trên môi trường thử, chưa đo DPI màn hình vật lý.
 
 Đối chiếu mốc OpenVietGis 0c49d376, tests/fixtures/legacy-qgis/evidence/manifest.json T019, apps/frontend/dock-sizing.test.mjs và packages/ui-react/src/workbench/dock-sizing.ts. Bản gốc ghi nhận thiếu kiểm tra thao tác kéo thực tế và QGIS chạy song song.
 
@@ -26,3 +33,5 @@ T172 · Trên 3759198ad4239326e3cbcc465c93a5e20a2afb5f, dùng Chromium 141 và t
 ### T174 · Bộ đối chiếu mở rộng
 
 Bổ sung kiểm độ lệch cột thật ở QGIS Desktop bằng assert, 21 lần đo gồm một mốc và mười lần mở đóng. Kiểm khung nổi trong DOCK-02.
+
+c657b6c · Chạy cùng bảng phải, AI và bảng dưới, 60 lần đóng không lệch cột trái. 21 mốc đo của QGIS Desktop đều 294 px. Chưa xác minh giao tiếp cửa sổ phụ trên mọi host.

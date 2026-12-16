@@ -1,6 +1,7 @@
+import { original, cameraFor } from './quality';
+import { readPart, writePart, type Key } from './recovery';
+import { Matrix } from 'ml-matrix';
 import { measure, type Dense } from './dense';
-import { sha256 } from '@noble/hashes/sha2';
-import { bytesToHex } from '@noble/hashes/utils';
 import {
   extractFeatures,
   defaultWorkers,
@@ -28,6 +29,7 @@ async function matchCPU(
   count: number,
   signal: AbortSignal,
   onProgress: (n: number, total: number) => void,
+  job?: Key,
 ) {
   const pool: Worker[] = [];
   let next = 0,
@@ -42,6 +44,14 @@ async function matchCPU(
           signal.throwIfAborted();
           const i = next++,
             [a, b] = pairs[i];
+          const part = 'cpu:' + i;
+          const cached = await readPart<PairMatches>(job, part);
+          if (cached) {
+            out[i] = cached;
+            onProgress(++done, pairs.length);
+            continue;
+          }
+          signal.throwIfAborted();
           out[i] = await new Promise<PairMatches>((resolve, reject) => {
             const abort = () => reject(signal.reason);
             signal.addEventListener('abort', abort, { once: true });
@@ -55,6 +65,7 @@ async function matchCPU(
             };
             worker.postMessage({ x: desc[a], y: desc[b] });
           });
+          await writePart(job, part, out[i], 'Ghép điểm · ' + (done + 1) + '/' + pairs.length);
           onProgress(++done, pairs.length);
         }
       }),
@@ -65,7 +76,7 @@ async function matchCPU(
   }
 }
 
-async function align(photos: Photo[], params: Params, signal: AbortSignal, notify: Notify) {
+async function align(photos: Photo[], params: Params, signal: AbortSignal, notify: Notify, job?: Key) {
   const p = params.profile;
   const ids = photos.flatMap((photo, i) => (!photo.unreadable && photo.duplicateOf == null ? [i] : []));
   if (ids.length < 3) throw Error('Cần thêm ảnh JPEG khác nhau có vùng chồng phủ.');
@@ -88,7 +99,19 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
   let width = 0,
     height = 0;
   // Resize and release each batch before decoding the next batch of originals.
-  for (let start = 0; start < ids.length; start += threads * 2) {
+  for (let start = 0; start < ids.length; start = features.length) {
+    const part = 'features:' + start;
+    const cached = await readPart<{ width: number; height: number; batch: Features[] }>(job, part);
+    if (cached) {
+      width = cached.width;
+      height = cached.height;
+      features.push(...cached.batch);
+      notify({
+        label: 'Đã đọc điểm ' + features.length + '/' + ids.length,
+        percent: 5 + (32 * features.length) / ids.length,
+      });
+      continue;
+    }
     const input = [];
     for (const i of ids.slice(start, start + threads * 2)) {
       signal.throwIfAborted();
@@ -122,6 +145,7 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
           percent: 5 + (32 * (start + n)) / ids.length,
         }),
     });
+    if (batch.length !== input.length) throw Error('Thiếu đặc trưng của một số ảnh.');
     for (const f of batch) {
       if (f.count > limit) {
         // The extractor emits rows in scan order. Prefer larger, repeatable
@@ -147,6 +171,7 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
       }
       features.push(f);
     }
+    await writePart(job, part, { width, height, batch }, 'Tìm điểm · ' + features.length + '/' + ids.length);
   }
   const pairs =
     p.pairs === 'sequence' ? sequentialPairs(ids.length, { window: 8 }) : exhaustivePairs(ids.length);
@@ -165,13 +190,22 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
       matches = [];
       for (let start = 0; start < pairs.length; start += 24) {
         signal.throwIfAborted();
+        const part = 'gpu:' + start;
+        const cached = await readPart<PairMatches[]>(job, part);
+        if (cached) {
+          matches.push(...cached);
+          status(matches.length, pairs.length);
+          continue;
+        }
         const chunk = pairs.slice(start, start + 24);
         const indices = [...new Set(chunk.flat())];
         const rows = await gpu.match(
           indices.map((i) => desc[i]),
           chunk.map(([a, b]) => [indices.indexOf(a), indices.indexOf(b)]),
         );
-        matches.push(...rows.map((m) => ({ ...m, a: indices[m.a], b: indices[m.b] })));
+        const result = rows.map((m) => ({ ...m, a: indices[m.a], b: indices[m.b] }));
+        matches.push(...result);
+        await writePart(job, part, result, 'Ghép điểm · ' + matches.length + '/' + pairs.length);
         status(matches.length, pairs.length);
       }
       if (!matches.some((m) => m.ia.length >= 15)) throw Error();
@@ -184,7 +218,7 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
       gpu?.destroy();
     }
   }
-  if (!matches) matches = await matchCPU(desc, pairs, threads, signal, status);
+  if (!matches) matches = await matchCPU(desc, pairs, threads, signal, status, job);
   notify({ label: 'Căn ảnh và bình sai trong trình duyệt', percent: 68 });
   const rec = await reconstruct(
     ids.map((i) => String(i).padStart(9, '0') + '.jpg'),
@@ -227,10 +261,12 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
     pairs: shared,
     strip: Number.isInteger(p.tile) ? Math.max(64, Math.min(768, p.tile)) : 256,
     dense: undefined as Dense | undefined,
-    geo,
+    denseSide: 0,
+    geo: { fit: geo.fit, passed: geo.passed, views: geo.views },
     points,
     model,
     camera: rec.camera,
+    originalSide: Math.max(width, height) as number | undefined,
     summary: {
       registered: cameras.length,
       cameras,
@@ -252,6 +288,24 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
   };
 }
 export type Model = Awaited<ReturnType<typeof align>>;
+type SavedModel = Omit<Model, 'geo' | 'dense'> & {
+  views: { index: number; center: number[]; r: number[] }[];
+  passed: boolean;
+};
+async function restoreModel(job?: Key) {
+  const saved = await readPart<SavedModel>(job, 'aligned');
+  if (!saved) return;
+  const { views, passed, ...base } = saved;
+  return {
+    ...base,
+    geo: {
+      fit: base.summary.fit,
+      passed,
+      views: views.map((v) => ({ ...v, r: Matrix.from1DArray(3, 3, v.r) })),
+    },
+    dense: undefined,
+  } as Model;
+}
 export async function processBrowser(
   photos: Photo[],
   params: Params,
@@ -260,15 +314,62 @@ export async function processBrowser(
   signal: AbortSignal,
   notify: Notify,
   previous?: Model,
+  job?: Key,
+  completed = false,
+  last?: Run,
 ) {
   const start = performance.now();
   signal.throwIfAborted();
-  const model = previous ?? (await align(photos, params, signal, notify));
+  const existing = previous ?? (await restoreModel(job));
+  if (completed) {
+    const run = await readPart<Run>(job, 'result');
+    if (!existing || !run) throw Error('Bản lưu thiếu kết quả.');
+    run.files.set('sparse.zip', existing.model);
+    if (run.report.dense) {
+      const dense = await readPart<Pick<Dense, 'cloud'>>(job, 'dense');
+      if (!dense?.cloud) throw Error('Thiếu tệp điểm dày đã lưu.');
+      run.files.set('cloud.ply', dense.cloud);
+    }
+    return { model: existing, run };
+  }
+  const model = existing ?? (await align(photos, params, signal, notify, job));
+  if (job && !existing) {
+    const { geo, dense, ...base } = model;
+    await writePart(
+      job,
+      'aligned',
+      {
+        ...base,
+        passed: geo.passed,
+        views: geo.views.map((v) => ({ ...v, r: v.r.to1DArray() })),
+      } satisfies SavedModel,
+      'Đã căn ảnh',
+      ['features:', 'cpu:', 'gpu:'],
+    );
+  }
+  signal.throwIfAborted();
   const { summary, points, geo } = model;
+  const quality = params.profile.quality ?? original;
+  // Earlier saves only recorded the reduced alignment camera. Recover the true
+  // image extent before rescaling intrinsics, even after opening a completed job.
+  if (!model.originalSide && (quality.dense || quality.ortho === 0) && geo.views.length) {
+    const source = await createImageBitmap(photos[geo.views[0].index].file);
+    model.originalSide = Math.max(source.width, source.height);
+    source.close();
+    signal.throwIfAborted();
+  }
+  const cam = cameraFor(model.camera, quality.dense, model.originalSide);
+  if ((model.denseSide ?? 0) !== quality.dense) model.dense = undefined;
+  model.denseSide = quality.dense;
   const report: Result & { version: number } = {
     version: 1,
     ...summary,
-    config: { ...summary.config, stage: phase },
+    config: {
+      ...summary.config,
+      stage: phase,
+      quality,
+      alignmentPixels: Math.max(model.camera.width, model.camera.height),
+    },
     warnings: [...summary.warnings],
     id: crypto.randomUUID(),
     project: saved?.id ?? crypto.randomUUID(),
@@ -276,7 +377,7 @@ export async function processBrowser(
     status: geo.passed ? 'complete' : 'rejected',
     colmap: '4.2.1-wasm',
     seconds: 0,
-    resumed: !!previous,
+    resumed: !!existing,
     points: points.filter((_, i) => i % Math.ceil(points.length / 7000) === 0),
     files: {},
   };
@@ -293,13 +394,37 @@ export async function processBrowser(
     phase === 'ortho' ||
     (phase === 'auto' && params.profile.stage === 'full');
   if (geo.passed && wantDense) {
+    if (job && !model.dense) {
+      const cached = await readPart<Omit<Dense, 'z' | 'ground'> & { z?: Blob; ground?: Blob }>(job, 'dense');
+      if (cached)
+        model.dense = {
+          ...cached,
+          z: cached.z && new Float32Array(await cached.z.arrayBuffer()),
+          ground: cached.ground && new Float32Array(await cached.ground.arrayBuffer()),
+        };
+    }
     report.denseResumed = !!model.dense;
-    const dense = (model.dense ??= await measure(model, photos, signal, notify));
+    const dense = model.dense ?? (await measure(model, photos, signal, notify, job, cam));
+    if (job && !report.denseResumed) {
+      const pack = (v?: Float32Array) => v && new Blob([v.buffer as ArrayBuffer]);
+      await writePart(
+        job,
+        'dense',
+        { ...dense, z: pack(dense.z), ground: pack(dense.ground) },
+        'Đã dựng điểm dày và lưới cao độ',
+        ['pair:'],
+      );
+    }
+    model.dense = dense;
+    report.config.densePixels = Math.max(cam.width, cam.height);
+    report.denseGsd = dense.grid?.gsd;
     report.dense = dense.count;
     report.densePairs = dense.pairs;
+    report.denseEngines = dense.engines;
     report.points = dense.sample;
     files.set('cloud.ply', dense.cloud);
-    if (geo.fit.epsg) {
+    if (geo.fit.epsg && phase !== 'dense') {
+      const reuse = report.denseResumed ? (last ?? (await readPart<Run>(job, 'result'))) : undefined;
       await surface(
         model,
         photos,
@@ -308,25 +433,38 @@ export async function processBrowser(
         notify,
         report,
         files,
+        job,
+        cam,
+        quality,
+        reuse,
       );
     }
   }
   notify({ label: 'Xác minh tệp kết quả', percent: 99 });
-  for (const [name, file] of files) {
-    if (file.size < 32 * 1024 * 1024) {
-      report.files[name] = await hash(file);
-      continue;
-    }
-    const digest = sha256.create();
-    for (let i = 0; i < file.size; i += 8388608) {
-      signal.throwIfAborted();
-      digest.update(new Uint8Array(await file.slice(i, i + 8388608).arrayBuffer()));
-    }
-    report.files[name] = bytesToHex(digest.digest());
-  }
+  for (const [name, file] of files) report.files[name] = await hash(file, signal);
   report.seconds = Math.round((performance.now() - start) / 10) / 100;
   files.set('report.json', new File([JSON.stringify(report)], 'report.json', { type: 'application/json' }));
   signal.throwIfAborted();
   const run: Run = { report, files, local: false, webOrtho: files.has('ortho.tif') };
+  // Keep one copy of the potentially multi-gigabyte point cloud.
+  const outputs = new Map(files);
+  outputs.delete('sparse.zip');
+  if (report.dense) outputs.delete('cloud.ply');
+  await writePart(
+    job,
+    'result',
+    { ...run, files: outputs },
+    run.webOrtho
+      ? 'Đã tạo Ortho'
+      : files.has('dsm.tif')
+        ? 'Đã tạo DEM'
+        : report.dense
+          ? 'Đã dựng điểm dày'
+          : geo.passed
+            ? 'Đã căn ảnh'
+            : 'Cần kiểm tra mốc',
+    ['ortho:'],
+    true,
+  );
   return { run, model };
 }

@@ -1,0 +1,2 @@
+Rust WASM R-tree par instance, handle nội bộ ghép khóa lớp và đối tượng. IndexedDB lưu từng trang AES-GCM trong namespace ngẫu nhiên, công bố manifest cuối cùng. Web Locks bảo vệ nhật ký. Dùng API features EPSG:4326, sendDelta và deltaReceipt với giới hạn hiện hành. Chỉ cache tài nguyên tĩnh có phiên bản. Mở lại cần đủ RAM và đúng trình duyệt. Không thể thu hồi dữ liệu đã xuất khi máy mất mạng.
+Verification: node scripts/verify-project.mjs

@@ -60,6 +60,8 @@ Dùng package_windows.py với ba tham số là thư mục tài nguyên, tệp k
 
 Vào Flycam trên Chrome hoặc Edge gần đây qua HTTPS. Chọn các JPEG cùng kích thước có vùng chồng phủ, nhấn Tiếp tục và Căn ảnh hoặc Chạy tự động. Trình duyệt tải mô-đun tính toán cùng nguồn khi cần. Ảnh gốc ở trên máy. Không cần lưu dự án trước. Chỉ bấm Lưu dự án nếu muốn tạo thư mục gồm cả bản sao ảnh. Tải các tệp kết quả trước khi đóng trang.
 
+Với chuyến bay mới, chọn Tiết kiệm khi căn ảnh vẫn giữ mặc định dựng dày 1.800 px và lấy màu Ortho theo ảnh gốc tối đa 3.200 px. Nếu mở kết quả cũ, vào bước 3 và chọn lại chất lượng để chạy từ điểm dày.
+
 Web dùng colmap-wasm 0.1.0 (bản chuyển không chính thức của COLMAP 4.2.1) để tìm đặc trưng, xác minh hình học và dựng mô hình thưa. Dùng WebGPU nếu có hoặc chọn Chỉ CPU. Chế độ Tiết kiệm, Cân bằng và Chất lượng cao xử lý cạnh dài tối đa 960, 1800 và 3200 px với tối đa 1400, 2400 và 4096 đặc trưng mỗi ảnh. Không có hạn ngạch số ảnh, nhưng bộ nhớ và thời gian tính phụ thuộc trình duyệt, máy và cách ghép cặp. Chọn ghép theo tuyến với bộ ảnh lớn.
 
 Tiêu cự bằng 0 để tự ước tính. Với ảnh bay gần thẳng đứng, trục quang học gần song song, có thể nhập tiêu cự đã hiệu chuẩn bằng pixel ảnh gốc. Web hiệu chỉnh tỉ lệ chiều sâu theo trục chung và kiểm tra phép chiếu lại. Mô hình thưa trong sparse.zip dùng hệ cục bộ và tên ảnh theo chỉ số gốc từ 0, kích thước theo ảnh xử lý. PLY dùng tọa độ đã định vị nếu đạt kiểm tra.
@@ -67,9 +69,11 @@ Tiêu cự bằng 0 để tự ước tính. Với ảnh bay gần thẳng đứ
 ### Từ ảnh bay đến bản đồ
 
 1. Chọn ảnh GPS có độ chồng phủ cao hoặc mở dự án có mốc. GPS cho vị trí sơ bộ. Với mốc đo, chọn tối thiểu ba điểm khống chế và một điểm kiểm độc lập. Sai số ngang hoặc đứng vượt 0,5 m sẽ chặn tạo bản đồ.
-2. Bấm **Tiếp tục** rồi **Chạy tự động**. Nếu muốn kiểm tra từng bước, bấm **Căn ảnh**, **Tạo DEM**, **Tạo Ortho**, **Xuất sản phẩm**. Mô hình thiếu định vị chỉ dựng được 3D.
-3. Bước DEM dựng điểm dày bằng khớp stereo thuận nghịch trên CPU trong worker. Mỗi cặp dùng các ảnh đã giảm kích thước theo chế độ xử lý. Tệp cloud.ply sau bước này chứa các điểm đo màu của từng cặp, có thể có nhiều điểm trên cùng một bề mặt. Khi tạo Ortho, ứng dụng dùng lại kết quả trong phiên.
-4. Tải dsm.tif (bề mặt), dtm.tif (địa hình ước tính), ortho.tif (bình đồ UTM) hoặc PNG. GeoTIFF cao độ dùng -9999 cho ô trống. Ortho dùng kênh alpha. Điểm lệch xa dải cao độ của mô hình đã định vị bị loại. Có thể còn lỗ trống hoặc nhiễu tại vùng nước, cây, mái nhà và vùng ít chi tiết. DTM lọc từ bề mặt nhìn thấy, không đo được mặt đất khuất dưới tán. Xem độ phủ, kích thước ô và sai số trong báo cáo. Kiểm định độc lập trước khi dùng cho đo đạc.
+2. Sau **Tiếp tục**, chọn mức căn ảnh. Có thể đặt sẵn các bước sau và bấm **Chạy tự động** hoặc bấm **Căn ảnh** để xem riêng mô hình thưa.
+3. **Dựng điểm dày** từ ảnh gốc với cạnh dài tối đa 640, 1.800 hoặc 3.200 px. Khớp stereo thuận nghịch cho đám mây màu cloud.ply. Có thể dừng tại đây nếu chỉ cần 3D. Mô hình tương đối cần định vị trước khi tạo bản đồ.
+4. **Tạo DEM** từ lưới điểm dày. Chọn ô cơ sở 1× hoặc ô lớn hơn 2×, 4×. Kích thước tính theo cm/px hiển thị khi biết tỉ lệ. Bước này lọc bề mặt và ước tính địa hình.
+5. **Tạo Ortho** trên DEM. Chọn kích thước ô màu độc lập với ô cao độ, hoặc theo ảnh gốc với cạnh dài tối đa 3.200 px. Ảnh có nhiều pixel màu hơn không làm tăng độ chính xác cao độ. Muốn đổi một bước, bấm tên bước đó trên thanh quy trình, chọn mức mới rồi bấm nút thực hiện. Chỉ các bước phụ thuộc cần làm lại.
+6. **Xuất sản phẩm**. Tải dsm.tif (bề mặt), dtm.tif (địa hình ước tính), ortho.tif (bình đồ UTM) hoặc PNG. GeoTIFF cao độ dùng -9999 cho ô trống. Ortho dùng kênh alpha. Điểm lệch xa dải cao độ của mô hình đã định vị bị loại. Có thể còn lỗ trống hoặc nhiễu tại vùng nước, cây, mái nhà và vùng ít chi tiết. DTM lọc từ bề mặt nhìn thấy, không đo được mặt đất khuất dưới tán. Xem độ phủ, kích thước ô và sai số trong báo cáo. Kiểm định độc lập trước khi dùng cho đo đạc.
 
 ### Xuất WebP lên S3
 
@@ -78,3 +82,19 @@ Trong bước Xuất, mở **WebP và S3** sau khi tạo Ortho. Điền vùng, b
 Mở **Cấu hình CORS của kho S3** và ghép quy tắc hiển thị vào cấu hình hiện có của bucket. Cho phép origin của ứng dụng gọi HEAD, PUT và đọc ETag, Content-Length, x-amz-meta-publisher, x-amz-meta-sha256. Khi tự triển khai, chỉ tài nguyên s3.worker-*.js cần connect-src đến endpoint HTTPS của kho.
 
 Bấm **Xuất bản WebP lên S3**. Ứng dụng chuyển bình đồ thành các ô WebP XYZ 256 px trong Web Mercator, kiểm tra tệp và cập nhật index.html sau cùng. Chỉ ô bản đồ, map.json và trang xem được ghi lên kho. Khóa nằm trong bộ nhớ của phiên xuất. Dừng giữa chừng có thể để lại tệp đã tải. Dùng lại cùng cấu hình để tiếp tục. Ứng dụng không xóa các phiên bản trước.
+
+### Tự lưu và chạy tiếp trên web
+
+**Tự lưu trên máy** mặc định bật. Bước chọn ảnh chỉ đọc tệp. Khi bấm chạy lần đầu, trình duyệt lưu cục bộ một bản ảnh, tham số và mốc đo để có thể khôi phục sau khi khởi động lại. Chờ thông báo lưu ảnh ban đầu kết thúc trước khi đóng tab. Ảnh, điểm dày và dữ liệu trung gian có thể chiếm nhiều GiB. Có thể bỏ chọn trước khi chạy trên máy dùng chung.
+
+Mở lại Flycam bằng cùng đường vào (Framework hoặc trang riêng), hồ sơ trình duyệt và tài khoản. Trong **Dự án trên máy này**, chọn **Chạy tiếp** hoặc **Mở kết quả đã lưu**. Khi máy tắt, tác vụ tạm dừng. Lô ảnh, phép bình sai, cặp dựng dày hoặc lượt chiếu đang dở có thể phải chạy lại. Bộ lưu không bao gồm khóa S3. Khi xuất lại, nhập khóa và cùng đích để dùng lại các ô hợp lệ.
+
+Đóng bộ ảnh bằng nút × để xem và xóa từng bản lưu. Khi thay ảnh, mốc hoặc tham số, lần chạy kế tiếp tạo bản riêng. Dữ liệu được tách theo tài khoản trên giao diện, vẫn nằm trong hồ sơ trình duyệt kể cả khi đăng xuất. Xóa dữ liệu trang web, hết chỗ lưu hoặc kết thúc cửa sổ riêng tư có thể làm mất bản lưu. Luôn tải sản phẩm cần giữ. Khi gặp lỗi dung lượng, giải phóng bộ nhớ và chọn chạy tiếp.
+
+### Tăng tốc dựng điểm dày
+
+Trong **Thiết lập**, chọn **Tự động** để dùng WebGPU cho ghép điểm và tính thị sai khi thiết bị hỗ trợ. Nếu ghép trên CPU hoặc mất thiết bị GPU, bộ dựng dày dùng WebAssembly SIMD. **Chỉ CPU** bỏ qua WebGPU. Ảnh được nắn và lọc trên CPU. Các luồng chia hàng có chồng mép, vẫn giữ thứ tự điểm để chạy tiếp với bản tự lưu trước. Báo cáo ghi bộ xử lý đã dùng tại denseEngines. Khi chỉ đọc lại dữ liệu cũ, có thể không có trường này.
+
+Mỗi lần tính sẽ tự giới hạn số luồng theo cấu hình, số hàng và bộ nhớ. Ảnh đã thu nhỏ được giữ tạm theo dung lượng cho phép để tránh giải mã JPEG lặp lại. Nếu không mở được nhiều worker thì dùng một luồng. Trình duyệt thiếu SIMD sẽ dùng đường JavaScript. Hiệu năng thực tế còn phụ thuộc thiết bị, mức tải và kích thước vùng cần dò.
+
+Khi sửa tools/flycam/stereo.c, đặt Clang 21.1.8 và wasm-ld cùng bản trên PATH, chạy `node tools/flycam/build-stereo.mjs` từ thư mục gốc. Dùng thêm `--check` để so khớp mô-đun nhúng. Kiểm thử e2e/flycam.compute.mjs dùng SwiftShader trong môi trường cô lập để đối chiếu kết quả, gồm cả gián đoạn đọc GPU. Không dùng tốc độ thiết bị phần mềm để dự báo GPU vật lý.

@@ -18,11 +18,26 @@ test('EDIT-08 · stale writer cannot overwrite a competing edit',async t=>{
   await expect(page.getByRole('dialog',{name:'Đối tượng mới'})).toBeVisible();
   const dlg=page.getByRole('dialog',{name:'Đối tượng mới'}),name=dlg.getByLabel(/^Tên/);
   await name.fill('Giao dịch 2');await button('Lưu thay đổi').click();
-  await expect(button('Tải lại dữ liệu')).toBeVisible();
-  await expect(name).toBeDisabled();await expect(name).toHaveValue('Giao dịch 2');
-  await expect(button('Kiểm tra giao dịch')).toHaveCount(0);
-  await expect(button('Lưu thay đổi')).toHaveCount(0);
-  await dlg.getByRole('button',{name:'Hủy',exact:true}).click();
+  await expect(dlg).toHaveCount(0);
+  await expect.poll(()=>attempts,{timeout:12000}).toBe(1);
+  await expect(button('Đồng bộ ngay')).toBeEnabled();
+  await expect(page.getByText(/Dữ liệu GIS đã thay đổi/)).toBeVisible();
+  await expect(page.locator('.gis-inspect h3')).toHaveText('Giao dịch 2');
+  await expect(button('Đối soát')).toHaveCount(0);
+  const download=page.waitForEvent('download');
+  await button('Tải bản nháp').click();
+  const draft=JSON.parse((await import('node:fs')).readFileSync(await(await download).path(),'utf8'));
+  assert.equal(draft.items[0].feature.properties.name,'Giao dịch 2');
+  assert.equal(draft.base,wire.source.content_revision);
+  assert.ok(!draft.sent);
+  await page.waitForTimeout(3200);
+  assert.equal(attempts,1);
+  page.once('dialog',d=>d.dismiss());
+  await button('Bỏ lô').click();
+  await expect(button('Tải bản nháp')).toBeEnabled();
+  page.once('dialog',d=>d.accept());
+  await button('Bỏ lô').click();
+  await expect(button('Bỏ lô')).toHaveCount(0);
   assert.equal(attempts,1);
 });
 
@@ -51,3 +66,31 @@ test('EDIT-08 · same operation must also match the scope, snapshot, FID, kind a
   log=[row,row];await assert.rejects(read('remove'));
   log=[{...row,operation:id()}];assert.equal(await read(),false);
 });
+
+for(const status of [403,409]){
+  test('EDIT-08 · explicit rejection '+status+' survives reload and reconnect without a retry',async t=>{
+    const {page,service,button}=await session(t);
+    const attempts=[];
+    await page.route('**/sources/'+service.layers[0].wire.source.id+'/changesets',r=>{
+      attempts.push(r.request().postDataJSON());
+      return r.fulfill({status,json:{detail:'rejected'}});
+    });
+    await button('Chỉnh sửa Điểm khảo sát').click();
+    await page.getByTestId('gis-map-canvas').click({position:{x:256,y:210}});
+    await page.getByRole('dialog',{name:'Đối tượng mới'}).getByLabel(/^Tên/).fill('Chờ kiểm tra');
+    await button('Lưu thay đổi').click();
+    await button('Đồng bộ ngay').click();
+    const warning=page.getByText(status===403?/Máy chủ từ chối ghi/:/Dữ liệu GIS đã thay đổi/);
+    await expect(warning.first()).toBeVisible();
+    await page.reload();
+    await expect(warning.first()).toBeVisible();
+    await page.context().setOffline(true);
+    await page.context().setOffline(false);
+    await page.waitForTimeout(3350);
+    assert.equal(attempts.length,1);
+    await button('Đồng bộ ngay').click();
+    await expect.poll(()=>attempts.length).toBe(2);
+    await expect(button('Đồng bộ ngay')).toBeEnabled();
+    assert.deepEqual(attempts[0],attempts[1]);
+  });
+}

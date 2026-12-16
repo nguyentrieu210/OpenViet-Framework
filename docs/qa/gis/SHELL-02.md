@@ -1,6 +1,13 @@
 # SHELL-02 · Sắp xếp thanh công cụ
 
-Result: DEV
+Result: PASS
+Commit: 62eb19f9f38013ca30360e028ff8dd399901b493
+Fixture: e2e/parity/SHELL-02.mjs, Chromium 141, hai hàng, tám cụm. Chuyển từng cụm bằng phím, tách Góc nhìn, kéo thả bằng chuột, ẩn hàng và khôi phục.
+Role: Quản trị dự án mô phỏng, cấu hình cá nhân theo phiên người dùng. Thử tách biệt tài khoản tại SHELL-05.
+Reference: OpenVietGis 0c49d37605ae85cf94e8fbc891e78a1c77313043, QgisWorkspace.tsx và toolbar/dockable.tsx. So tách, di chuyển và gắn lại, giữ camera và lịch sử.
+QGIS: Desktop 3.44.16, scripts/check-gis-desktop.py dùng mMapNavToolBar qua Qt, thêm ngắt hàng, ẩn, phục hồi hàng ở vùng trên (4) rồi khôi phục trạng thái ban đầu.
+Metrics: Hai ca Chromium trên i7. Chuyển đủ 8 cụm đi và về, giữ focus từng lần. Tăng chiều rộng 17 px và chiều cao tối thiểu 16 px bằng phím, góc cố định lệch không quá 1 px. F5 giữ hàng ẩn và nhóm nổi, đặt lại trả đúng thứ tự hai hàng.
+Failures: Hủy kéo qua Esc, mất focus hoặc pointercancel. Thu khung khi bật AI vẫn tiếp cận được thanh. Thao tác kéo chuột được kiểm trên web. Bên QGIS dùng Qt để đối chiếu vị trí và trạng thái, chưa đánh giá cảm giác kéo trên thiết bị vật lý.
 
 Đối chiếu OpenVietGis 0c49d376, apps/frontend/src/QgisWorkspace.tsx, packages/ui-react/src/toolbar/dockable.tsx và manifest T010. Trên Framework 2bd0d82, Enter chưa tách nhóm và chuyển nhóm Góc nhìn xuống hàng hai làm mất khả năng quay lại góc nhìn trước.
 

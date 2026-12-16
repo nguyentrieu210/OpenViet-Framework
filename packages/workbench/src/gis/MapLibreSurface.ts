@@ -1,3 +1,4 @@
+import {capacity} from './capacity';
 import {dash,marker,hatch} from './symbolGeometry';
 import {registerSymbol} from './symbolSprite';
 import {Map as MapLibre,setWorkerUrl,setWorkerCount,type GeoJSONSource,type LayerSpecification} from 'maplibre-gl';
@@ -8,7 +9,7 @@ import type {GisMapLayer,GisSelection} from './GisMap';
 import type {GisGeometry} from './api';
 
 setWorkerUrl(workerUrl);
-setWorkerCount(Math.max(1,Math.min(4,Math.floor((navigator.hardwareConcurrency||2)/2))));
+setWorkerCount(Math.max(1,Math.min(capacity().workers,Math.floor((navigator.hardwareConcurrency||2)/2))));
 
 type Item={ref:GisSelection;geometry:GisGeometry|null;color:string;style?:GisMapLayer['style']};
 type Batch={key:string;items:Item[]};
@@ -128,7 +129,21 @@ export function mountSurface(host:HTMLDivElement,fail:()=>void,ready:()=>void){
       })){
         const source=map.getSource<GeoJSONSource>(id);
         if(!source)throw Error('Missing map source');
-        void source.setData(geo()).catch(report);
+        const changes:NonNullable<Parameters<GeoJSONSource['updateData']>[0]['update']>=[];
+        const stable=items.length===current.rows.length&&items.every((item,i)=>{
+          const prior=current.rows[i];
+          if(item.ref.featureId!==prior.ref.featureId||!item.geometry||item.color!==prior.color||
+            item.style?.heatWeight!==prior.style?.heatWeight||item.style?.outline!==prior.style?.outline||
+            item.style?.radius!==prior.style?.radius||item.style?.width!==prior.style?.width||item.style?.opacity!==prior.style?.opacity)return false;
+          if(item.geometry!==prior.geometry)changes.push({id:i,newGeometry:item.geometry as NonNullable<typeof changes[number]['newGeometry']>});
+          return changes.length<=Math.max(1,items.length/4);
+        });
+        if(stable&&changes.length&&source.loaded()){
+          void source.updateData({update:changes}).catch(()=>{
+            const active=rendered.get(key);
+            if(active?.id===id&&map.getSource(id)===source)void source.setData(data(active.rows) as ReturnType<typeof geo>).catch(report);
+          });
+        }else void source.setData(geo()).catch(report);
       }
       const specs=paint(id,items[0],map);
       if(!current){

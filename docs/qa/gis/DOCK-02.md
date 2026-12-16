@@ -1,6 +1,13 @@
 # DOCK-02 · Ghép tab, cửa sổ nổi và hồ sơ bố cục
 
-Result: DEV
+Result: PASS
+Commit: 62eb19f9f38013ca30360e028ff8dd399901b493
+Fixture: e2e/parity/DOCK-02.mjs, Chromium 141 i7. Ghép Trình duyệt với Lớp, tách, kéo, F5, nhập xuất hồ sơ, ba bố cục dựng sẵn, hai thứ tự tách, hai màn hình ảo.
+Role: Quản trị viên mô phỏng có quyền đọc dự án, thu hồi rồi cấp lại. Quyền quản lý cửa sổ chỉ cho phép ở ngữ cảnh thử hai màn hình.
+Reference: OpenVietGis 0c49d37605ae85cf94e8fbc891e78a1c77313043, dock-drag.test.ts, chrome-preferences.ts và DesktopDisplayControl.tsx.
+QGIS: Desktop 3.44.16-Solothurn, scripts/check-gis-desktop.py ghép, tách Browser, khôi phục nhóm rồi khôi phục cửa sổ tại (340, 180, 350, 320).
+Metrics: Sáu ca Chromium. Bảo toàn bản đồ, vùng chọn và hồ sơ cá nhân. Sau thu nhỏ 1024 × 560 và cấp quyền lại, cả hai thứ tự đều gắn lại được. Cửa sổ 1280 × 800 di chuyển tới x=1920 rồi về x=0, khớp tọa độ CDP và getScreenDetails.
+Failures: Kiểm quyền bị từ chối, thiếu API, rút đích ngay trong click, đích bị trình duyệt bỏ qua và thu quyền lúc kéo. Không báo thành công khi chưa xác định đúng màn hình. Chưa xác minh ngoài Chromium hoặc trên nhiều màn hình vật lý.
 
 Nguồn đối chiếu OpenVietGis 0c49d376, apps/frontend/src/dock-drag.test.ts, packages/ui-react/src/workbench/splitter.tsx và dock-sizing.ts. Trên Framework 43ab09b, tách Lớp ở 1440 × 900 rồi thu về 1024 × 560 làm cửa sổ cao 583 px nằm tại y=223 trong khi đáy vùng làm việc tại 560. Tách Trình duyệt sau khi ghép tab còn tạo cửa sổ cao 757 px cách đỉnh 80 px ngay trên màn hình lớn.
 
@@ -20,3 +27,5 @@ T166 · Khi danh sách cập nhật sớm, nút màn hình 1920 có thể biến
 Ở 230add5, khi hai bảng tách liên tiếp, cùng x=112 và y=80 có thể làm mất thanh tiêu đề dưới. Kiểm cả hai thứ tự, không đổi tọa độ nút gắn bảng đầu, thử bấm nút không bị che ở 1440 × 900, F5 và 1024 × 560. Rút dự án trong lúc kéo, cấp lại project.read và gắn cả hai bảng. So hành vi ghép, tách, phục hồi nhóm qua QMainWindow.saveState và restoreState trên Qt trong QGIS Desktop tạm, độc lập với phân quyền web.
 
 Cây thử 75e838569e497e5f0937317d23acbadca33aadf6. QGIS 3.44.16 khôi phục Browser với hình chữ nhật (340,180,350,320). Khung web mở lần lượt cho nút gắn ở x=269 và 579 px, đảo thứ tự cho x=268 và 580 px. Cả hai thứ tự qua thử mất quyền khi thu khung.
+
+c657b6c · QGIS Desktop 3.44.16 và Chromium 141 trên i7 xác nhận phục hồi ghép và tách. Hai thứ tự thử gắn lại sau F5, thu nhỏ và rút quyền đều đạt. Kiểm tra này chưa bao phủ phần cứng nhiều màn hình.

@@ -1,0 +1,9 @@
+# GIS trên máy · SPEC 090
+Mở Công cụ PostGIS → Trên máy sau khi chọn hình. Hình học nguồn ở WGS84. Hình cắt chỉ giữ phần cùng chiều hình học, không tạo điểm hoặc đường khi hai vùng chỉ tiếp xúc. Không đồng nhất phép tính này với xử lý cả lớp trên PostGIS.
+Dựng bằng Rust 1.89.0, wasm32-unknown-unknown, Node 26, pnpm workspace, Playwright Chromium. Lệnh trong plan kiểm tra tệp nhị phân, so sánh số đo, kiểm tra kiểu, đóng gói web và chạy trên dữ liệu giả. Mỗi worker tối đa 64 MiB bộ nhớ tuyến tính, 4 MiB mỗi thông điệp và 10 giây. Đo và kiểm tra theo lô dùng tối đa hai worker. Chuyển lại tab Công cụ để sử dụng PostGIS. Không tự gửi lại phép tính.
+
+## Đối chiếu trên i7
+- Bộ thử Chromium dùng hai lớp giả. Chọn Mốc A, đổi sang EPSG:3857, tạo vùng đệm và xuất GeoJSON. Thử lại sau khi rút quyền xuất, chặn tải WASM và hủy khi đang chờ. Kiểm tra không ghi dữ liệu. Không dùng dữ liệu thật.
+- Với đường 10.000 đỉnh, vòng đầu truyền JSON chậm hơn JavaScript (2,69 so với 2,03 ms). Đường đơn hiện được đóng gói Float64 và chuyển quyền sở hữu bộ đệm. Lệnh kiểm tra in trung vị 11 lần sau làm nóng và đo riêng khởi tạo. Thời gian trong Node không bao gồm dựng worker, mạng hay hiển thị. Giữ phép đo trực tiếp lúc vẽ trên JavaScript.
+- Chưa kiểm chứng trên điện thoại, dữ liệu địa chính hoặc tải đồng thời thực tế. Hệ tọa độ VN-2000, xử lý raster, sửa hình và ghi toàn lớp vẫn nằm ngoài phạm vi mô-đun cục bộ.
+- Khi cập nhật mã Rust, chạy tại tools/gis-wasm với Rust 1.89.0 và target đã cài. Dùng CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS='-C link-arg=--max-memory=67108864' cargo build --locked --release --target wasm32-unknown-unknown rồi sao chép target/wasm32-unknown-unknown/release/gis_wasm.wasm sang packages/workbench/src/gis/localGeometry.wasm tại gốc kho. Đặt @playwright/test trong đường dẫn phân giải của Node.

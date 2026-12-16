@@ -10,6 +10,9 @@ export default function ProjectLocator({title,close}:{title:string;close:()=>voi
   const m=useGis(),ref=useRef<HTMLDialogElement>(null),task=useRef<AbortController|null>(null);
   const [query,type]=useState(''),[kind,filter]=useState<'all'|'feature'|'layer'>('all');
   const [result,render]=useState<Results>(),[error,warn]=useState(''),[busy,wait]=useState(false);
+  const [bounds,box]=useState('')
+  const coords=bounds.trim().split(/[, ]+/).map(Number)
+  const local=coords.length===4&&coords.every(Number.isFinite)&&coords[0]<=coords[2]&&coords[1]<=coords[3]?m.projectStore?.query(...coords):undefined
   function clear(){task.current?.abort();task.current=null;render(undefined);wait(false);warn('')}
   useEffect(()=>{ref.current?.showModal();return ()=>task.current?.abort()},[]);
   async function run(work:(signal:AbortSignal)=>Promise<void>){
@@ -53,6 +56,11 @@ export default function ProjectLocator({title,close}:{title:string;close:()=>voi
         <button className="gis-primary" disabled={busy||query.trim().length<2}>Tìm</button>
       </form>
       <small>Tra cứu trên máy chủ, kể cả lớp chưa mở. Đến vị trí giữ nguyên bộ lọc và lớp đang ẩn.</small>
+      {m.projectStore&&<details><summary>Trong phạm vi đã tải · Rust</summary>
+        <input aria-label="Phạm vi EPSG:4326" placeholder="Tây, Nam, Đông, Bắc" value={bounds} onChange={e=>box(e.target.value)}/>
+        {local&&<><small>{local.length} hộp bao giao phạm vi · hiện tối đa 50</small>
+        {local.slice(0,50).map(h=><button key={h.h} onClick={()=>{if(m.projectStore){m.switchView(false);m.open('map');m.frameShape(m.projectStore.geometry(h.h));close()}}}>{m.catalogLayers.find(r=>r.meta.id===h.layer)?.meta.name} · {h.id}</button>)}</>}
+      </details>}
       {busy&&<small role="status">Đang tra cứu…</small>}{error&&<p role="alert">{error}</p>}
       {result&&<>
         <small role="status">{result.hits.length} kết quả{result.truncated?' · Hãy thu hẹp từ khóa để xem thêm.':''}</small>

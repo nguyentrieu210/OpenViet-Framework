@@ -1,3 +1,8 @@
+import {openRuntime,type DraftRuntime} from './runtime';
+import {DraftVertices} from './VertexGrid';
+import {edits} from './mapGeometry';
+import {startFast} from './direct';
+import {changePath,transformPath,finishLocal} from './mapGeometry';
 import {groupPoints,weightOf,type Density} from './density';
 import {hatch,marker,spacing} from './symbolGeometry';
 import {Hatch} from './SymbolKey';
@@ -9,7 +14,7 @@ import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState
 import {createPortal} from 'react-dom';
 import {anchorFor,placeLabel,labelStyle,type LabelStyle} from './mapLabels';
 import {Navigation} from './Navigation';
-import {constrain,constrained,edgeDirection,type Locks} from './sketchConstraints';
+import {constrain,constrained,orthoPoint,edgeDirection,type Locks} from './sketchConstraints';
 import {DigitizingForm,type InputHandle} from './DigitizingPanel';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { GisGeometry,WindowBounds,WindowFeature } from './api';
@@ -56,6 +61,7 @@ export interface GisMapProps {
   progress?:string;
   quickCapture?:boolean;
   preference?:string;
+  ortho?:boolean;setOrtho?:(value:boolean)=>void;
   snapPolicy?:SnapOptions;
   onSnapping?:(enabled:boolean)=>void;
   configureSnap?:()=>void;
@@ -102,6 +108,7 @@ type Drag = {
   index: number;
   moved: boolean;
   before: XY[];
+  insert?: XY;
 };
 
 export const gisPalette = ['#1264c0', '#087e71', '#b56313', '#8154be', '#ca4360'];
@@ -183,7 +190,7 @@ function positionOf(svg: SVGSVGElement, event: { clientX: number; clientY: numbe
 }
 
 function replacePoint(path: XY[], index: number, point: XY): XY[] {
-  return path.map((p, i) => i === index ? point : p);
+  return changePath(path,index,2,point);
 }
 
 function CoordinateInput({ initial, drawing, replacing, onAccept, onClose }: {
@@ -228,7 +235,7 @@ const PaintedScene=memo(function PaintedScene({children}:{paused:boolean;childre
 
 export function GisMap({
   quickCapture,onViewport,onCoverage,trackFrame,projectCrs,crsRequest,resumeKey,renderScope,progress,preference,navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
-  snapPolicy,onSnapping,configureSnap,review, fitSource, tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
+  ortho,setOrtho,snapPolicy,onSnapping,configureSnap,review, fitSource, tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
 }: GisMapProps) {
   const canvas = useRef<SVGSVGElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -250,12 +257,16 @@ export function GisMap({
   const [quick,setQuick]=useState(true);
   const pointTool=quickCapture&&editMode==='Point';
   const metric=useMetric();
+  const [accelerated,accelerate]=useState<boolean>();
+  useEffect(()=>{let live=true;startFast().then(value=>{if(live)accelerate(value)});return()=>{live=false}},[]);
+  const runtime=useRef<DraftRuntime|undefined>(undefined);
   const [vertices, setVertices] = useState<XY[]>([]);
   const [undo, setUndo] = useState<XY[][]>([]);
   const [redo,setRedo]=useState<XY[][]>([]);
   const controls=useRef<InputHandle>(null);
   const [locks,lock]=useState<Locks>({});
   const [lockWarning,warnLock]=useState('');
+  const [vertexGrid,setVertexGrid]=useState(false);
   const [focusIndex, setFocusIndex] = useState(-1);
   const [moving, setMoving] = useState(false);
   const [finished,freeze]=useState(false);
@@ -266,6 +277,7 @@ export function GisMap({
   const spaceStart=useRef<{pixel:XY;view:MapView}|null>(null);
   useEffect(()=>{
     const release=()=>{spaceStart.current=null;setSpace(false)};
+    const interrupt=()=>{release();abortGesture()};
     const up=(e:globalThis.KeyboardEvent)=>{if(e.code==='Space'||e.key===' ')release()};
     const down=(e:globalThis.KeyboardEvent)=>{
       const node=canvas.current;
@@ -278,11 +290,11 @@ export function GisMap({
       if(!e.repeat){spaceStart.current=null;setSpace(true)}
     };
     window.addEventListener('keydown',down);window.addEventListener('keyup',up);
-    const hidden=()=>{if(document.hidden)release()};
+    const hidden=()=>{if(document.hidden)interrupt()};
     document.addEventListener('visibilitychange',hidden);
     window.addEventListener('pointercancel',release);
-    window.addEventListener('blur',release);
-    return ()=>{document.removeEventListener('visibilitychange',hidden);window.removeEventListener('pointercancel',release);window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',release)};
+    window.addEventListener('blur',interrupt);
+    return ()=>{document.removeEventListener('visibilitychange',hidden);window.removeEventListener('pointercancel',release);window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',interrupt)};
   },[disabled]);
   useEffect(()=>{if(disabled){setSpace(false);spaceStart.current=null}},[disabled]);
   const [localGrid,setLocalGrid]=useState(true);
@@ -468,19 +480,21 @@ export function GisMap({
   const baseline=handle<0?vertices:drag.current!.before;
   const origin=handle<0?previous:baseline[handle-1];
   const includeDraft=!!snap&&!!snapPolicy?.draft&&!choosing&&kind!=='Point'&&!finished;
-  const draftTree=useMemo(()=>includeDraft?draftIndex(baseline,activeLayerId??'',handle<0?anchor:handle,handle>=0):undefined,
-    [includeDraft,baseline,activeLayerId,handle,anchor]);
   const match=(position:XY,index=handle,before=baseline)=>{
 
     if(!snap||!isPosition(position))return null;
     const exclude=editing&&!choosing?selected??undefined:undefined;
     if(!snapPolicy&&!choosing)return snap(position,view.resolution*10,exclude);
-    const draft=!includeDraft?undefined:index===handle&&before===baseline?draftTree:
-      draftIndex(before,activeLayerId??'',index<0?anchor:index,index>=0);
+    const draftAt=(limit:number)=>{
+      if(!includeDraft)return;
+      const [x,y]=project(position);
+      const ids=runtime.current?.candidates(before,unproject([x-limit,y-limit]),unproject([x+limit,y+limit]));
+      return draftIndex(before,activeLayerId??'',index<0?anchor:index,index>=0,ids);
+    };
     const from=index<0?previous:before[index-1];
     const mode=choosing?'edge':snapPolicy!.target;
     const tolerance=(layer:string)=>choosing?10:layerTolerance(snapPolicy!,layer,activeLayerId);
-    if(!choosing&&snapPolicy?.unit==='mercator')return snap(position,1000,exclude,{mode,tolerance,draft,origin:from});
+    if(!choosing&&snapPolicy?.unit==='mercator')return snap(position,1000,exclude,{mode,tolerance,draft:draftAt(1000),origin:from});
     // Index in projected metres, compare exact distances in screen pixels even when tilted.
     const cursor=screen(position),ground=(p:XY)=>fromScreen(plane.ground(p),view,size);
     const [x,y]=plane.ground(cursor),radius=choosing?10:25;
@@ -489,13 +503,16 @@ export function GisMap({
       const [u,v]=plane.ground([cursor[0]+dx,cursor[1]+dy]);
       limit=Math.max(limit,Math.hypot(x-u,y-v)*view.resolution);
     }
-    return snap(position,limit,exclude,{mode,tolerance,draft,origin:from,pixels:{screen,ground,cursor}});
+    return snap(position,limit,exclude,{mode,tolerance,draft:draftAt(limit),origin:from,pixels:{screen,ground,cursor}});
   };
   const hitSnap = cursor && !moving && !space && !finished ? match(rawPosition) : null;
   const free=hitSnap?.position??rawPosition;
-  const preview=choosing?free:constrain(free,locks,origin,handle<0?prior:drag.current?.before[handle-2]);
-  const pointer=preview??free;
   const hasLock=constrained(locks);
+  const useAxis=ortho&&drawing&&!finished&&!editing&&!choosing&&!hasLock&&kind!=='Point';
+  const candidate=(point:XY,from:XY|undefined,snapped:boolean,index:number)=>
+    useAxis&&index<0&&!snapped?orthoPoint(point,from):point;
+  const preview=choosing?free:constrain(candidate(free,origin,!!hitSnap,handle),locks,origin,handle<0?prior:drag.current?.before[handle-2]);
+  const pointer=preview??free;
   function resolvePoint(raw:XY,index=-1,before=vertices){
     const from=index<0?anchor:index-1;
     const result=constrain(raw,locks,before[from],before[from-1]);
@@ -504,10 +521,16 @@ export function GisMap({
   }
   function inputPoint(p:XY, baseline:MapView,index=-1,before=vertices) {
     const raw = fromScreen(plane.ground(p), baseline, size);
-    return resolvePoint(match(raw,index,before)?.position ?? raw,index,before);
+    const snapped=match(raw,index,before);
+    const point=candidate(snapped?.position??raw,before[anchor],!!snapped,index);
+    return resolvePoint(point,index,before);
   }
   const measurement=useMemo(()=>measuring?metric.path(vertices,tool==='area'):null,[measuring,vertices,tool,metric]);
-  const complete = useMemo(() => kind ? validSketch(kind,vertices) : null, [kind, vertices]);
+  const complete = useMemo(() => {
+    if(!kind)return null;
+    const local=runtime.current?.finish(kind,vertices,handle>=0?baseline:undefined,edits.get(vertices));
+    return local===undefined?finishLocal(kind,vertices,validSketch):local;
+  },[kind,vertices,accelerated,handle,baseline]);
   const summary=useMemo(()=>complete?geometryText(complete,metric):'', [complete,metric]);
   const guide=drawing&&!finished&&!space&&cursor&&!moving&&preview&&!choosing&&handle<0&&isPosition(pointer)?pointer:undefined;
   function finishSketch(){
@@ -610,12 +633,18 @@ export function GisMap({
   useLayoutEffect(() => {
     freeze(false);explain('');
     if (drawing) setManualView(latest.current.view);
-    setVertices(latest.current.source?.vertices ?? []);
+    const initial=latest.current.source?.vertices ?? [];
+    setVertices(initial);
+    let active=true;
+    if(drawing)void openRuntime().then(store=>{if(active&&store){store.load(initial);runtime.current=store}});
+
     setUndo([]);setRedo([]);lock({});warnLock('');
     setFocusIndex(-1);
+    setVertexGrid(false);
     setLocating(false);
     drag.current = null;
     setMoving(false);
+    return ()=>{active=false;runtime.current=undefined};
     // fitKey changes when background layers finish loading. Do not reset
     // an in-progress edit or its undo history on a viewport refit.
   }, [editMode, chosenId, editMode ? undefined : tool]);
@@ -640,7 +669,9 @@ export function GisMap({
   },[digitizingHost,disabled,drawing]);
   function commit(next: XY[], before = vertices) {
     freeze(false);explain('');setRedo([]);warnLock('');
-    if(!locks.repeat||!next.length||(!locks.reference&&typeof locks.direction==='string'&&next.length<2))lock({});
+    if(!locks.repeat||!next.length||locks.frame==='relative'&&next.length<2||(!locks.reference&&typeof locks.direction==='string'&&next.length<2))lock({});
+    const delta=edits.get(next);
+    runtime.current?.commit(before,next,delta&&!(kind==='Point'&&before.length)?delta:undefined);
     setUndo(stack => [...stack.slice(-49), before]);
     setVertices(next);
     setFocusIndex(-1);
@@ -649,25 +680,27 @@ export function GisMap({
     if (disabled || !undo.length) return;
     freeze(false);explain('');setRedo(stack=>[...stack.slice(-49),vertices]);
     lock({});warnLock('');
-    setVertices(undo[undo.length - 1]);
+    setVertices(runtime.current?.history(5,undo[undo.length-1])??undo[undo.length-1]);
     setUndo(undo.slice(0, -1));
     setFocusIndex(-1);
   }
   function redoStep(){
     if(disabled||!redo.length)return;
     setUndo(stack=>[...stack.slice(-49),vertices]);
-    freeze(false);explain('');setVertices(redo[redo.length-1]);setRedo(redo.slice(0,-1));
+    freeze(false);explain('');setVertices(runtime.current?.history(6,redo[redo.length-1])??redo[redo.length-1]);setRedo(redo.slice(0,-1));
     setFocusIndex(-1);lock({});warnLock('');
   }
   function addVertex(p: XY|null) {
     if (!kind || disabled || finished || !isPosition(p)) return;
-    if (kind === 'Point') commit([p]);
-    else if (focusIndex >= 0) commit([...vertices.slice(0, focusIndex + 1), p, ...vertices.slice(focusIndex + 1)]);
-    else commit([...vertices, p]);
+    if (kind === 'Point') commit(changePath([],0,1,p));
+    else if (focusIndex >= 0) commit(changePath(vertices,focusIndex+1,1,p));
+    else commit(changePath(vertices,vertices.length,1,p));
   }
+  const moveDialog=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{moveDialog.current?.close()},[editMode,selected?.featureId,selected?.layerId]);
   function deleteVertex() {
     if (disabled || focusIndex < 0) return;
-    commit(vertices.filter((_, i) => i !== focusIndex));
+    commit(changePath(vertices,focusIndex,3));
   }
   function stopTool() {
     setVertices([]);
@@ -680,6 +713,49 @@ export function GisMap({
     setLocating(false);
     canvas.current?.focus({ preventScroll: true });
   }
+  // A lost pointer is never a completed edit. Late pointerup must be a no-op.
+  function abortGesture(){
+    const current=drag.current;
+    if(!current)return;
+    drag.current=null;
+    if(current.index>=0)setVertices(current.before);
+    setMoving(false);setBox(null);setCursor(null);
+    const svg=canvas.current;
+    if(svg?.hasPointerCapture(current.id))svg.releasePointerCapture(current.id);
+  }
+  // Show at most one insert handle. Work in the projected map plane even at high pitch.
+  const edgeCenters=useMemo(()=>{
+    const centers:{index:number;point:XY;pixel:XY}[]=[];
+    if(!editing||disabled||space||choosing||hasLock||
+       kind==='Point'||vertices.length<2||finished)return centers;
+    const n=vertices.length;
+    for(let i=1;i<n+Number(kind==='Polygon'&&n>2);i++){
+      const a=vertices[i-1],b=vertices[i%n];
+      const u=screen(a),v=screen(b);
+      const x=project(a),y=project(b);
+      const point=unproject([(x[0]+y[0])/2,(x[1]+y[1])/2]);
+      const pixel=screen(point);
+      if([u,v].some(p=>Math.hypot(p[0]-pixel[0],p[1]-pixel[1])<16))continue;
+      if(pixel[0]>=-10&&pixel[1]>=-10&&pixel[0]<=size.width+10&&pixel[1]<=size.height+10)
+        centers.push({index:i,point,pixel});
+    }
+    return centers;
+  },[editing,disabled,space,choosing,hasLock,kind,vertices,finished,view,size,plane]);
+  function nearMidpoint(){
+    if(!cursor||drag.current)return;
+    let nearest:typeof edgeCenters[number]|undefined;
+    let limit=18;
+    for(const edge of edgeCenters){
+      const d=Math.hypot(cursor[0]-edge.pixel[0],cursor[1]-edge.pixel[1]);
+      if(d<limit){nearest=edge;limit=d}
+    }
+    return nearest;
+  }
+  const midpoint=nearMidpoint();
+  function changedPath(current:Drag,point:XY){
+    return current.insert?changePath(current.before,current.index,1,point):
+      replacePoint(current.before,current.index,point);
+  }
   function onDown(event: PointerEvent<SVGSVGElement>) {
     if (disabled || !event.isPrimary || event.button>2 || drag.current) return;
     spaceStart.current=null;lastPixel.current=positionOf(event.currentTarget,event);
@@ -691,10 +767,11 @@ export function GisMap({
     svg.focus({ preventScroll: true });
     const hit = (event.target as Element).closest('[data-feature-id]') as SVGGElement | null;
     const handle = choosing?null:(event.target as Element).getAttribute('data-vertex-index');
+    const mid=gesture==='normal'&&(event.target as Element).hasAttribute('data-edge-after')?midpoint:undefined;
     drag.current = {
       id: event.pointerId, view, bearing, pitch, gesture, start: positionOf(svg, event), before: vertices, moved: false,
       target: hit ? { layerId: hit.dataset.layerId!, featureId: hit.dataset.featureId! } : null,
-      index: gesture==='normal' && handle !== null && !disabled ? Number(handle) : -1,
+      insert:mid?.point,index:mid?.index??(gesture==='normal' && handle !== null && !disabled ? Number(handle) : -1),
     };
     svg.setPointerCapture(event.pointerId);
   }
@@ -729,7 +806,7 @@ export function GisMap({
       setManualView(pan(current.view,b[0]-a[0],b[1]-a[1]));
     } else if (!disabled) {
       const point = inputPoint(p, current.view,current.index,current.before);
-      if (isPosition(point)) setVertices(replacePoint(current.before, current.index, point));
+      if (isPosition(point)) setVertices(changedPath(current,point));
     }
   }
   function onEnd(event: PointerEvent<SVGSVGElement>) {
@@ -761,9 +838,12 @@ export function GisMap({
       return;
     }
     if (current.index >= 0) {
-      if (current.moved) {
-        const point = inputPoint(positionOf(event.currentTarget, event), current.view,current.index,current.before);
-        if (isPosition(point)) commit(replacePoint(current.before, current.index, point), current.before);
+      if (current.moved||current.insert) {
+        const point = current.moved?inputPoint(positionOf(event.currentTarget, event), current.view,current.index,current.before):current.insert;
+        if (isPosition(point)){
+          commit(changedPath(current,point),current.before);
+          if(current.insert)setFocusIndex(current.index);
+        }
         else setVertices(current.before);
       } else {
         setFocusIndex(focusIndex === current.index ? -1 : current.index);
@@ -778,7 +858,7 @@ export function GisMap({
       else if (drawing) {
         const p=inputPoint(current.start, view);
         if(pointTool&&quick&&onApply&&!vertices.length&&isPosition(p)){
-          const point=validSketch('Point',[p]);
+          const point=finishLocal('Point',[p],validSketch);
           if(point)onApply(point);
         }else addVertex(p);
       }
@@ -802,13 +882,21 @@ export function GisMap({
     }
   }
   function onKey(event: KeyboardEvent<SVGSVGElement>) {
-    if(event.nativeEvent.isComposing)return;
+    if(event.nativeEvent.isComposing||event.defaultPrevented)return;
     const step = event.shiftKey ? 128 : 32;
     const arrows: Record<string, XY> = { ArrowUp: [0, step], ArrowDown: [0, -step], ArrowLeft: [step, 0], ArrowRight: [-step, 0] };
-    if(picking&&event.key==='Escape'&&drag.current){
-      drag.current=null;setMoving(false);setBox(null);event.preventDefault();event.stopPropagation();return;
+    if(event.key==='Escape'&&drag.current){
+      abortGesture();event.preventDefault();event.stopPropagation();return;
     }
     if(disabled || drag.current) return;
+    const letter=event.key.toLowerCase();
+    // A pending redo owns Ctrl+Y. Ctrl+Shift+Z is always available for redo.
+    const modifier=event.ctrlKey&&!event.shiftKey&&['x','y','d','a'].includes(letter)&&!(letter==='y'&&redo.length)
+      ?'lock':event.shiftKey&&!event.ctrlKey&&['x','y','a'].includes(letter)?'relative':null;
+    if(drawing&&digitizingHost&&modifier&&!event.altKey&&!event.metaKey){
+      if(!event.repeat&&!finished&&!space&&!choosing&&kind)controls.current?.shortcut(letter,modifier);
+      event.preventDefault();event.stopPropagation();return;
+    }
     if(drawing&&digitizingHost&&event.key==='Escape'&&(choosing||hasLock)){
       lock({});warnLock('');
     }
@@ -816,9 +904,9 @@ export function GisMap({
       const key=event.key.toLowerCase();
       if(key==='p'&&previous&&kind!=='Point'){
         const direction=locks.direction==='parallel'?'perpendicular':locks.direction==='perpendicular'?undefined:'parallel';
-        lock({direction,distance:locks.distance,repeat:locks.repeat,reference:direction?locks.reference:undefined,picking:!!(direction&&!locks.reference&&!prior)});
+        lock({direction,frame:locks.frame,distance:locks.distance,repeat:locks.repeat,reference:direction?locks.reference:undefined,picking:!!(direction&&!locks.reference&&!prior)});
         warnLock('');
-      }else if(key!=='p')controls.current?.focus(key);
+      }else if(key!=='p'&&!space&&!finished&&!event.repeat)controls.current?.focus(key);
     }
     else if (event.key==='[' || event.key===']') rotate(bearing+(event.key===']'?15:-15));
     else if (event.key.toLowerCase()==='n') rotate(0);
@@ -981,6 +1069,12 @@ export function GisMap({
       {kind && <g className="ovg-map-draft">
         {vertices.length > 1 && <path d={draftPath + (kind === 'Polygon' ? 'Z' : '')}
           fill={kind === 'Polygon' ? '#f47e24' : 'none'} fillOpacity=".18" stroke="#c8510e" strokeWidth="2.5" />}
+        {midpoint&&<g transform={'translate('+midpoint.pixel.join(' ')+')'}>
+          <circle data-edge-after={midpoint.index} r={7} fill="#fff" stroke="#bf4f09" strokeWidth={1.5}>
+            <title>Chèn đỉnh · Nhấp hoặc kéo</title>
+          </circle>
+          <path d="M-4 0H4M0 -4V4" stroke="#943600" strokeWidth={1.6} pointerEvents="none"/>
+        </g>}
         {vertices.map((point, index) => {
           const [cx, cy] = screen(point);
           return <circle key={index} data-vertex-index={index} cx={cx} cy={cy} r={focusIndex === index ? 7 : 5}
@@ -1102,11 +1196,50 @@ export function GisMap({
       <button type="button" disabled={disabled || !vertices.length} onClick={() => commit([])}>Đo lại</button>
       <button type="button" disabled={disabled} onClick={stopTool} title="Esc">Kết thúc</button>
     </div>}
-    {editMode && <div className="ovg-map-editor" role="group" aria-label="Chỉnh sửa hình học">
+    {vertexGrid&&editMode&&kind&&!disabled&&vertices.length>0&&<DraftVertices
+      kind={kind} vertices={vertices} active={focusIndex>=0?focusIndex:vertices.length-1}
+      close={()=>{setVertexGrid(false);canvas.current?.focus({preventScroll:true})}}
+      select={i=>{setFocusIndex(i);setCursor(null)}}
+      locate={p=>{setManualView({center:project(p),resolution:view.resolution});setCursor(null)}}
+      blocked={hasLock||choosing?'Mở khóa dựng hình trước khi nhập tọa độ.':undefined}
+      insert={kind!=='Point'}
+      apply={(i,p,insert)=>{
+        if(disabled||drag.current||choosing||hasLock||!vertices[i])return;
+        const index=i+Number(insert);
+        commit(changePath(vertices,index,insert?1:2,p));setFocusIndex(index);setCursor(null);
+      }}
+      drop={kind!=='Point'&&vertices.length>1?i=>{
+        if(disabled||drag.current||choosing||hasLock||!vertices[i])return;
+        commit(changePath(vertices,i,3));setFocusIndex(Math.min(i,vertices.length-2));setCursor(null);
+      }:undefined}/>}
+    {editMode && <div className="ovg-map-editor" data-engine={accelerated?'wasm':accelerated===false?'js':'loading'} role="group" aria-label="Chỉnh sửa hình học">
       <span aria-live="polite">{kind
         ? <><strong>{kindNames[kind]} · {vertices.length} đỉnh</strong> {space?'Đang di chuyển bản đồ':finishError||<>{summary&&<b className="ovg-sketch-total">{summary}</b>}
           {focusIndex>=0?'Chèn sau đỉnh đã chọn':complete?'Chuột phải để chốt':kind==='Point'?pointTool&&quick?'Nhấp để nhập thuộc tính':'Chọn vị trí':'Nhấn để thêm đỉnh'}</>}</>
         : 'Chỉ sửa trực tiếp điểm, đường và vùng đơn 2D không có lỗ.'}</span>
+      {accelerated===false&&<small>Chế độ dự phòng JS</small>}
+      {kind&&vertices.length>0&&<button type="button" aria-pressed={vertexGrid} disabled={disabled}
+        onClick={()=>{setVertexGrid(!vertexGrid);setLocating(false);setCursor(null)}}>Bảng đỉnh</button>}
+      {editing&&kind&&accelerated&&vertices.length>0&&vertices.length<=65536&&<>
+        <button type="button" disabled={disabled} onClick={()=>moveDialog.current?.showModal()}>Dịch / xoay</button>
+        <dialog ref={moveDialog} aria-label="Dịch và xoay" onKeyDown={e=>e.stopPropagation()}>
+          <form style={{display:'grid',gap:10}} onSubmit={e=>{
+            e.preventDefault();if(disabled)return;
+            const f=new FormData(e.currentTarget);
+            const next=transformPath(vertices,Number(f.get('dx')),Number(f.get('dy')),Number(f.get('angle')));
+            if(!next){explain('Hình vượt phạm vi bản đồ.');moveDialog.current?.close();return}
+            commit(next);moveDialog.current?.close();e.currentTarget.reset()
+          }}>
+            <strong>Dịch và xoay bản nháp</strong>
+            <small>Mét chiếu EPSG:3857 · xoay trái quanh trung bình các đỉnh rồi dịch.</small>
+            <label>ΔX (m) <input name="dx" type="number" step="any" defaultValue="0" required/></label>
+            <label>ΔY (m) <input name="dy" type="number" step="any" defaultValue="0" required/></label>
+            {kind!=='Point'&&<label>Góc (°) <input name="angle" type="number" step="any" defaultValue="0" required/></label>}
+            <button type="submit">Cập nhật bản nháp</button>
+            <button type="button" onClick={()=>moveDialog.current?.close()}>Đóng</button>
+          </form>
+        </dialog>
+      </>}
       {pointTool&&!vertices.length&&<label className="ovg-quick-point"><input type="checkbox" checked={quick}
         onChange={e=>setQuick(e.target.checked)}/>Chốt nhanh</label>}
       {kind&&kind!=='Point'&&<MeasureOptions/>}
@@ -1121,7 +1254,7 @@ export function GisMap({
       <span className="ovg-map-scale" style={{ width: area.pixels }}>{area.text}</span>
       {!imagery && backdrop && <span className="ovg-attrib">Nền tổng quan · Natural Earth</span>}
       {skipped > 0 && <span role="status">{skipped} không hiển thị</span>}
-      {review?<span>{review==='source'?'Xem trước':'Chỉ đọc · WGS 84'}</span>:<MapReadout projectCrs={projectCrs} crsRequest={crsRequest} key={preference} preference={preference} {...{view,size,pointer,bearing,pitch,rotate,snapping,setSnapping}} change={setManualView}
+      {review?<span>{review==='source'?'Xem trước':'Chỉ đọc · WGS 84'}</span>:<MapReadout projectCrs={projectCrs} crsRequest={crsRequest} key={preference} preference={preference} {...{view,size,pointer,bearing,pitch,rotate,snapping,setSnapping,ortho,setOrtho}} change={setManualView}
         display={renderScope===undefined?undefined:{denominator,magnitude,changeMagnifier,
           locked:locked!==undefined,toggleLock,paused,toggleRender,canPause:canPause&&!moving,
           progress:progress||(surface.status==='loading'?'Đang khởi tạo bản đồ':'')}}/>}

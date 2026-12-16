@@ -37,8 +37,9 @@ type Display={
   denominator:number;magnitude:number;changeMagnifier:(percent:number)=>void;
   locked:boolean;toggleLock:()=>void;paused:boolean;toggleRender:()=>void;canPause:boolean;progress:string;
 };
-export function MapReadout({projectCrs,crsRequest,display,preference,view,size,pointer,bearing,pitch=0,rotate,snapping,setSnapping,change}:{
+export function MapReadout({projectCrs,crsRequest,display,preference,view,size,pointer,bearing,pitch=0,rotate,snapping,setSnapping,ortho,setOrtho,change}:{
   projectCrs?:number;crsRequest?:{code:number};display?:Display;preference?:string;view:MapView;size:MapSize;pointer:XY;bearing:number;pitch?:number;rotate:(v:number)=>void;
+  ortho?:boolean;setOrtho?:(v:boolean)=>void;
   snapping:boolean;setSnapping:(v:boolean)=>void;change:(v:MapView)=>void;
 }){
   const position=useRef<HTMLInputElement>(null);
@@ -112,6 +113,11 @@ export function MapReadout({projectCrs,crsRequest,display,preference,view,size,p
       <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M3 3h4v8a3 3 0 006 0V3h4v8a7 7 0 01-14 0ZM3 7h4m6 0h4" stroke="currentColor" strokeWidth="1.7" fill="none"/></svg>
       Bắt dính
     </button>
+    {setOrtho&&<button type="button" className="ovg-magnet" style={{marginLeft:0}} aria-label="Khóa trục ORTHO"
+      aria-pressed={!!ortho} onClick={()=>setOrtho(!ortho)} title="ORTHO · Khóa ngang hoặc dọc khi vẽ và đo. Ưu tiên bắt dính và khóa đã nhập.">
+      <svg width="15" height="15" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 2v13h13M3 10h5v5" fill="none" stroke="currentColor" strokeWidth="1.6"/></svg>
+      ORTHO
+    </button>}
     <select aria-label="Hiển thị tọa độ" value={mode} onChange={e=>setMode(e.target.value)}>
       <option value="cursor">Con trỏ</option><option value="center">Tâm</option><option value="extent">Phạm vi</option>
     </select>

@@ -9,7 +9,9 @@ import {
   IconLeft,
   IconRight,
 } from '@arco-design/web-react/icon';
-import { downloadBlob } from '@openviet-framework/workbench';
+import { Recovery, volume } from './SavedFlights';
+import { begin, exclusive, reopen, type Phase, type Job } from './recovery';
+import { useIdentity, downloadBlob } from '@openviet-framework/workbench';
 import {
   orderedFlight,
   readiness,
@@ -23,7 +25,8 @@ import {
 } from './photos';
 import { native, type Progress } from './desktop';
 import { defaults, filesByName, openProject, saveProject, type Params, type Snapshot } from './project';
-import { Settings } from './Settings';
+import { Settings, WebStageBar } from './Settings';
+import { original, type Quality } from './quality';
 import { Survey } from './Survey';
 import { Results } from './Results';
 import { parseResult, type Run } from './results';
@@ -183,15 +186,20 @@ function Terrain() {
   );
 }
 
-export default function HostedFlycam({
-  active,
-  onCloud,
-  onMap,
-}: {
-  active: boolean;
-  onCloud?: () => void;
-  onMap?: (file: File) => void;
-}) {
+type Props = { active: boolean; onCloud?: () => void; onMap?: (file: File) => void };
+export default function HostedFlycam(props: Props) {
+  return props.onCloud ? <AccountFlycam {...props} /> : <Workspace {...props} owner="standalone" />;
+}
+function AccountFlycam(props: Props) {
+  const { principal, serverUrl } = useIdentity();
+  if (!principal) return null;
+  const owner = JSON.stringify([serverUrl, principal.tenant_id, principal.user_id]);
+  return <Workspace key={owner} {...props} owner={owner} />;
+}
+function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string }) {
+  const checkpoint = useRef<Job | undefined>(undefined);
+  const [autoSave, setAutoSave] = useState(!native);
+  const [pending, setPending] = useState<Phase>();
   const input = useRef<HTMLInputElement>(null),
     directory = useRef<HTMLInputElement>(null),
     folder = useRef<HTMLInputElement>(null),
@@ -218,15 +226,26 @@ export default function HostedFlycam({
   const needGPS = params.ref.mode === 'gps' && !check.gps;
   const blocked = check.missing > 0 || needGPS;
   const [stage, setStage] = useState(2);
+  const [editing, editStep] = useState(false);
   const [working, setWorking] = useState(0);
   const step = working || (tab === 'Kết quả' ? stage : tab === 'Xử lý' ? 2 : 1);
   const mapped = !!run?.report.fit.epsg && run.report.status === 'complete';
   const dem = run?.files.has('dsm.png') || run?.files.has('dtm.png');
   const ortho = run?.files.has('ortho.png');
-  const workflow = ['Chọn ảnh', 'Căn ảnh', 'Tạo DEM', 'Tạo Ortho', 'Xuất'];
+  const workflow = native
+    ? ['Chọn ảnh', 'Căn ảnh', 'Tạo DEM', 'Tạo Ortho', 'Xuất']
+    : ['Chọn ảnh', 'Căn ảnh', 'Điểm dày', 'Tạo DEM', 'Tạo Ortho', 'Xuất'];
   function canVisit(n: number) {
     if (busy) return false;
     if (!photos.length) return n === 1;
+    if (!native) {
+      if (n === 3)
+        return !!run?.report.dense || (!!browserModel.current && run?.report.status === 'complete');
+      if (n === 4) return !!dem || (mapped && !!run?.report.dense && !!browserModel.current);
+      if (n === 5) return !!ortho || (mapped && !!dem && !!browserModel.current);
+      if (n === 6) return !!run;
+      return true;
+    }
     if (n === 3) return !!dem || (mapped && !!(native || browserModel.current));
     if (n === 4) return !!ortho || (!!dem && mapped && !!(native || browserModel.current));
     if (n === 5) return !!run;
@@ -236,6 +255,12 @@ export default function HostedFlycam({
     if (!canVisit(n)) return;
     if (n === 1) return photos.length ? go('Ảnh') : input.current?.click();
     if (n === 2) return go('Xử lý');
+    if (!native) {
+      setStage(n);
+      editStep(n >= 3 && n <= 5);
+      go('Kết quả');
+      return;
+    }
     if (n === 3 && !dem) return void process('dem');
     if (n === 4 && !ortho) return void process('ortho');
     setStage(n);
@@ -259,7 +284,20 @@ export default function HostedFlycam({
     const controller = (stop.current = new AbortController());
     return { signal: controller.signal, progress };
   }
+  function detach() {
+    checkpoint.current = undefined;
+    setPending(undefined);
+  }
+  function qualityChange(quality: Quality) {
+    // Alignment depends on the images, poses and markers, not the later output sizes.
+    setParams({ ...params, profile: { ...params.profile, quality } });
+    save(undefined);
+    result(undefined);
+    setPending(undefined);
+    say('');
+  }
   function change(p: Params) {
+    detach();
     browserModel.current = undefined;
     setParams(p);
     save(undefined);
@@ -291,6 +329,7 @@ export default function HostedFlycam({
     filterBy('Tất cả');
     go('Ảnh');
     setStage(2);
+    editStep(false);
     chooseMark(0);
     change(defaults);
     done('');
@@ -337,7 +376,6 @@ export default function HostedFlycam({
     if (!files.length || busy) return;
     try {
       if (isResult) {
-        setStage(5);
         if (!snapshot) throw Error('Mở đúng dự án đã lưu trước.');
         const tree = filesByName(files),
           manifest = tree.get('report.json');
@@ -353,17 +391,24 @@ export default function HostedFlycam({
               new File([new Uint8Array(data)], name, { type: 'image/png' }),
             ]),
           );
+          setStage(5);
           result({ report: checked, files: previews, local: true });
           go('Kết quả');
           done('');
           return;
         }
-        browserModel.current = undefined;
+        // Only switch sessions once the whole manifest has been verified.
+        const verified = new Map([['report.json', manifest]]);
         for (const [name, expected] of Object.entries(report.files)) {
           const f = tree.get(name);
           if (!f || (await hash(f)) !== expected) throw Error('Thiếu hoặc sai tệp ' + name);
+          verified.set(name, f);
         }
-        result({ report, files: tree, local: false });
+        detach();
+        browserModel.current = undefined;
+        setStage(6);
+        editStep(false);
+        result({ report, files: verified, local: false });
         go('Kết quả');
       } else {
         const opened = await openProject(files, (i) => progress({ label: 'Đọc ảnh ' + (i + 1), percent: 0 }));
@@ -377,37 +422,111 @@ export default function HostedFlycam({
       done(friendlyError(e));
     }
   }
+  async function web(launch: Phase, restore?: Job, choice?: Quality) {
+    if (busy) return;
+    start();
+    setWorking(launch === 'dense' ? 3 : launch === 'dem' ? 4 : launch === 'ortho' ? 5 : 2);
+    const abort = (stop.current = new AbortController());
+    const old = restore ?? checkpoint.current;
+    const cache = !!restore || autoSave;
+    const id = old?.id ?? crypto.randomUUID();
+    const execute = async () => {
+      let input = { photos, params, snapshot };
+      const q = params.profile.quality ?? original;
+      if (choice && (choice.dense !== q.dense || choice.dem !== q.dem || choice.ortho !== q.ortho)) {
+        input = {
+          photos,
+          params: { ...params, profile: { ...params.profile, quality: choice } },
+          snapshot: undefined,
+        };
+      }
+      if (restore) {
+        progress({ label: 'Đang mở bản tự lưu', percent: 0 });
+        const saved = await reopen(restore, owner);
+        abort.signal.throwIfAborted();
+        input = { photos: saved.photos, params: saved.params, snapshot: saved.snapshot };
+        setPhotos(input.photos);
+        setParams(input.params);
+        save(input.snapshot);
+        select(0);
+        go('Xử lý');
+        setAutoSave(true);
+        browserModel.current = undefined;
+        checkpoint.current = restore;
+      }
+      let job: Job | undefined;
+      if (cache) {
+        progress({
+          label: restore?.complete
+            ? 'Đang mở kết quả'
+            : old
+              ? 'Đang đọc mốc tự lưu'
+              : 'Đang lưu ảnh trên máy · giữ tab mở',
+          percent: 1,
+        });
+        job = restore?.complete ? restore : await begin(owner, launch, input, id, old);
+        checkpoint.current = job;
+      }
+      if (choice && input.params !== params) {
+        setParams(input.params);
+        save(undefined);
+        result(undefined);
+        go('Xử lý');
+      }
+      abort.signal.throwIfAborted();
+      const { processBrowser } = await import('./browser');
+      const previous = !restore && (!cache || old) ? browserModel.current : undefined;
+      const built = await processBrowser(
+        input.photos,
+        input.params,
+        launch,
+        input.snapshot,
+        abort.signal,
+        (update) => {
+          if (launch === 'auto' && update.percent < 99)
+            setWorking(update.percent >= 86 ? 5 : update.percent >= 85 ? 4 : update.percent >= 70 ? 3 : 2);
+          progress(update);
+        },
+        previous,
+        job && { id: job.id, revision: job.revision, owner },
+        !!restore?.complete,
+        previous && !restore ? run : undefined,
+      );
+      abort.signal.throwIfAborted();
+      browserModel.current = built.model;
+      setStage(
+        built.run.files.has('ortho.png')
+          ? 5
+          : built.run.files.has('dsm.png')
+            ? 4
+            : built.run.report.dense
+              ? 3
+              : 2,
+      );
+      editStep(false);
+      result(built.run);
+      setPending(undefined);
+      go('Kết quả');
+      done(
+        job
+          ? (restore?.complete ? 'Đã mở kết quả tự lưu.' : 'Đã tự lưu trên máy.') +
+              (job.durable ? '' : ' Trình duyệt có thể dọn dữ liệu khi thiếu chỗ.')
+          : '',
+      );
+    };
+    try {
+      if (cache) await exclusive(id, execute);
+      else await execute();
+    } catch (e) {
+      if (cache && checkpoint.current && !restore?.complete) setPending(launch);
+      done(abort.signal.aborted ? 'Đã dừng. Có thể chạy lại.' : friendlyError(e));
+    }
+  }
   async function process(launch?: 'dense' | 'auto' | 'align' | 'dem' | 'ortho') {
     if (busy || (launch && blocked)) return;
     try {
       progress({ label: 'Chuẩn bị dự án', percent: 0 });
-      if (launch && !native) {
-        start();
-        setWorking(launch === 'dem' ? 3 : launch === 'ortho' ? 4 : 2);
-        const abort = (stop.current = new AbortController());
-        try {
-          const { processBrowser } = await import('./browser');
-          const built = await processBrowser(
-            photos,
-            params,
-            launch,
-            snapshot,
-            abort.signal,
-            progress,
-            launch === 'dense' || launch === 'dem' || launch === 'ortho' ? browserModel.current : undefined,
-          );
-          browserModel.current = built.model;
-          setStage(built.run.files.has('ortho.png') ? 4 : built.run.files.has('dsm.png') ? 3 : 2);
-          result(built.run);
-          go('Kết quả');
-          done('');
-        } catch (e) {
-          done(abort.signal.aborted ? 'Đã dừng. Có thể chạy lại.' : friendlyError(e));
-        } finally {
-          stop.current = undefined;
-        }
-        return;
-      }
+      if (launch && !native) return web(launch);
       if (launch === 'dense') throw Error('Chọn Chạy tự động để dựng điểm dày.');
       const saved =
         snapshot ||
@@ -577,7 +696,7 @@ export default function HostedFlycam({
               aria-label="Bỏ bộ ảnh khỏi phiên"
               icon={<IconClose />}
               onClick={() => {
-                if (snapshot || confirm('Đóng bộ ảnh chưa lưu?')) reset();
+                if (snapshot || checkpoint.current || confirm('Đóng bộ ảnh chưa lưu?')) reset();
               }}
             />
           </>
@@ -586,7 +705,11 @@ export default function HostedFlycam({
       <div className="fly-actions fly-tabs">
         <div className="fly-steps" aria-label="Các bước dựng ảnh">
           {workflow.map((title, i) => {
-            const complete = [!check.missing, !!run, dem, ortho, false][i];
+            const complete = (
+              native
+                ? [!check.missing, !!run, dem, ortho, false]
+                : [!check.missing, !!run, !!run?.report.dense, dem, ortho, false]
+            )[i];
             return (
               <button
                 key={title}
@@ -603,6 +726,30 @@ export default function HostedFlycam({
           })}
         </div>
         <span style={{ flex: 1 }} />
+        {!native && current && (
+          <>
+            <label
+              className="fly-autosave"
+              title="Khi chạy, lưu ảnh và tiến độ trong hồ sơ trình duyệt này. Đóng bộ ảnh để quản lý các bản lưu."
+            >
+              <input
+                disabled={busy}
+                type="checkbox"
+                checked={autoSave}
+                onChange={(e) => {
+                  setAutoSave(e.target.checked);
+                  detach();
+                }}
+              />
+              Tự lưu trên máy
+            </label>
+            {pending && !busy && (
+              <Button type="primary" onClick={() => web(pending)}>
+                Chạy tiếp
+              </Button>
+            )}
+          </>
+        )}
         {current && (
           <>
             <Button disabled={busy} onClick={() => review(true)}>
@@ -623,7 +770,21 @@ export default function HostedFlycam({
           </>
         )}
       </div>
-      {current && tab === 'Kết quả' && run && (
+      {current && tab === 'Kết quả' && run && !native && (
+        <WebStageBar
+          key={run.report.id + '-' + stage + '-' + editing}
+          stage={stage}
+          editing={editing}
+          run={run}
+          busy={busy}
+          quality={params.profile.quality ?? original}
+          available={!!browserModel.current}
+          visit={visit}
+          settings={() => go('Xử lý')}
+          onRun={(phase, q) => web(phase, undefined, q)}
+        />
+      )}
+      {current && tab === 'Kết quả' && run && native && (
         <div className="fly-checkbar">
           <div>
             <strong>
@@ -664,15 +825,6 @@ export default function HostedFlycam({
             <Button type="primary" onClick={() => visit(3)}>
               Tạo DEM
             </Button>
-          ) : stage === 2 &&
-            !native &&
-            !mapped &&
-            run.report.status === 'complete' &&
-            !run.report.dense &&
-            browserModel.current ? (
-            <Button type="primary" disabled={busy} onClick={() => process('dense')}>
-              Dựng điểm dày
-            </Button>
           ) : stage === 3 && canVisit(4) ? (
             <Button type="primary" onClick={() => visit(4)}>
               Tạo Ortho
@@ -705,7 +857,11 @@ export default function HostedFlycam({
                       ? snapshot
                         ? 'Đã lưu dự án. Có thể chạy lại.'
                         : 'Căn ảnh trước hoặc chạy tự động. Chọn nơi lưu khi được hỏi.'
-                      : 'Chạy trên trình duyệt. Ảnh ở lại trên máy.'}
+                      : autoSave
+                        ? 'Khi chạy, lưu ' +
+                          volume(photos.reduce((n, p) => n + p.file.size, 0)) +
+                          ' ảnh và tiến độ trong trình duyệt này.'
+                        : 'Tự lưu đang tắt. Đóng trang sẽ mất tiến độ.'}
             </div>
           </div>
           {step === 1 ? (
@@ -856,6 +1012,7 @@ export default function HostedFlycam({
         </aside>
         {!current ? (
           <div className="ov-fly-start">
+            {!native && <Recovery owner={owner} busy={busy} onOpen={(job) => web(job.phase, job)} />}
             <Terrain />
             <h3>Thêm ảnh vào dự án</h3>
             <p>Kéo thả ảnh JPEG có vùng chồng phủ hoặc chọn cả thư mục.</p>
@@ -872,7 +1029,7 @@ export default function HostedFlycam({
           </div>
         ) : tab === 'Kết quả' && run ? (
           <Results
-            stage={stage}
+            stage={native || stage < 3 ? stage : stage - 1}
             key={run.report.id + '-' + stage}
             run={run}
             busy={busy}
@@ -912,7 +1069,7 @@ export default function HostedFlycam({
                     notice={say}
                   />
                 ) : (
-                  <Settings gps={check.gps} params={params} change={change} />
+                  <Settings qualityChange={qualityChange} gps={check.gps} params={params} change={change} />
                 )}
               </fieldset>
             )}

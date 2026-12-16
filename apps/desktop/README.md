@@ -20,3 +20,6 @@ cargo tauri build
 ```
 
 This runs `corepack pnpm --filter @openviet-framework/web build` and packages `apps/web/dist` into native installers (`.msi`/`.nsis`, `.dmg`, `.deb`/`.AppImage`).
+
+### GIS runtime
+The Tauri webview and browser load the same Rust module from web/dist. Run sh build.sh in tools/runtime before building the web bundle. The native Rust unit test and browser tests exercise the same command journal. No filesystem or shell command is exposed to the webview. Local archives require a webview with OPFS support.
