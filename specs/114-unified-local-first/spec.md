@@ -9,3 +9,5 @@ SC-1141: Kiểm thử Chromium với khóa ghi tạm giữ, nhập hai phiên b�
 
 FR-1142: Sau khi tải bản vector, khi không mở được máy chủ thì URL GIS thông thường có thể mở bản đồ cục bộ đã mã hóa ngay tại địa chỉ đó. Không cache trang đăng nhập, API, dữ liệu dự án hoặc phiên. Nếu URL chỉ định dự án, chỉ mở bản đúng mã tổ chức và dự án. Yêu cầu mật khẩu của bản tải; giữ thay đổi mới khi đã đóng và mở lại trình duyệt. Khi có mạng, người dùng quay về giao diện đăng nhập để đồng bộ theo quy tắc hiện có. Giao diện lạnh là bộ công cụ ngoại tuyến gọn, không phải toàn Workbench; giữ lối 113 nếu bộ ứng dụng chưa được lưu.
 SC-1142: Đóng và mở lại hai lần bằng cùng hồ sơ Chromium, cả khi mất mạng; kiểm tra URL không đổi, mật khẩu sai không mở, bản chỉnh sửa được lưu bền và URL web ngoài GIS không nhận giao diện này.
+
+SC-1143: Trình duyệt phải đọc và đồng bộ qua API GIS dùng PostGIS thử nghiệm, không chỉ qua client mô phỏng. Khi phản hồi ghi bị ngắt sau lúc PostGIS đã ghi, chỉ tra biên nhận và so số lần ghi thực. Đo riêng mở bản tải, lưu bền và kết nối lại; số đo mẫu thử không phải cam kết hiệu năng hiện trường.
