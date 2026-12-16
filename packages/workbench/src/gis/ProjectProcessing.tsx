@@ -1,3 +1,4 @@
+import {LocalGeometry} from './LocalGeometry';
 import {useMemo,useEffect,useRef,useState,type FormEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {GisError,type Algorithm,type GisLayer,type GisScope,type Job,type Parameter} from './api';
@@ -53,8 +54,9 @@ export function Toolbox({scope,expire,close,openModel}:Props&{close:()=>void;ope
   const [changed,markChanged]=useState(false);
   function switchTab(){
     if(changed&&!window.confirm('Bỏ các thay đổi chưa lưu của mô hình?'))return false;
-    markChanged(false);modelBatch(null);return true;
+    setLocal(false);markChanged(false);modelBatch(null);return true;
   }
+  const [local,setLocal]=useState(false);
   const [history,showHistory]=useState(false);
   const [batch,showBatch]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -223,15 +225,16 @@ export function Toolbox({scope,expire,close,openModel}:Props&{close:()=>void;ope
   return <dialog className="ovg-create ovg-process" aria-label="Hộp công cụ PostGIS" ref={dialog}
     onCancel={e=>{e.preventDefault();leave()}}>
     <header><h2>Phân tích không gian</h2>
-      <button disabled={busy} aria-pressed={!model&&!history&&!batch} onClick={()=>switchTab()&&load(false)}>Công cụ ({catalog.length})</button>
+      <button disabled={busy} aria-pressed={local} onClick={()=>{if(switchTab()){showHistory(false);showBatch(false);warn('');setLocal(true)}}}>Trên máy</button>
+      <button disabled={busy} aria-pressed={!local&&!model&&!history&&!batch} onClick={()=>switchTab()&&load(false)}>Công cụ ({catalog.length})</button>
       <button disabled={busy} aria-pressed={!model&&batch} onClick={()=>{if(!switchTab())return;showHistory(false);showBatch(true);warn('')}}>Lô ({rows.length})</button>
-      <button disabled={busy||!list.length} aria-pressed={!!model} onClick={()=>{if(!model){warn('');modelBatch([])}}}>Mô hình</button>
+      <button disabled={busy||!list.length} aria-pressed={!!model} onClick={()=>{if(!model){setLocal(false);warn('');modelBatch([])}}}>Mô hình</button>
       <button disabled={busy} aria-pressed={!model&&history} onClick={()=>switchTab()&&load(true)}>Lịch sử</button>
       <button aria-label="Đóng" disabled={busy} onClick={leave}>✕</button></header>
     {error&&<p role="alert">{error}</p>}
     {!!pending.length&&<div className="ovg-sent">{pending.length} lần gửi cần đối soát. Xem lịch sử hoặc nhập lại cùng cấu hình để kiểm tra mã cũ.</div>}
     {busy&&!model&&<div role="status">{progress||'Đang xử lý trên máy chủ…'}</div>}
-    {model?<ProcessingModeler scope={scope} algorithms={list} batch={model} locked={locked} run={run} busy={busy} dirty={markChanged}/>:history?<section>
+    {local?<LocalGeometry/>:model?<ProcessingModeler scope={scope} algorithms={list} batch={model} locked={locked} run={run} busy={busy} dirty={markChanged}/>:history?<section>
       <div className="ovg-create-actions"><small>50 tác vụ gần nhất</small><button disabled={busy||m.loading} onClick={()=>load(true)}>Làm mới</button></div>
       {!busy&&!error&&!jobs.length&&<small>Chưa có tác vụ.</small>}
       {jobs.map(j=><article key={j.id}>
