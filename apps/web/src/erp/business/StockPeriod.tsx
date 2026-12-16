@@ -128,7 +128,7 @@ function Report({api,ledger=false}:Props & {ledger?:boolean}) {
               {dateLabel(r.expiry_date)} {w.expired?'· Quá hạn':w.soon?'· Sắp hết hạn':''}</span>:'—'}</td>
             {cells.map((x,i)=><td key={i} className="num">{fmt(x)}</td>)}</tr>;
         })}</tbody></table>
-        {!rows.length && <p>{filter==='all'&&!search?'Chưa có tồn đầu kỳ hay phiếu đã duyệt trong kỳ.':'Không có lô phù hợp.'}</p>}
+        {!rows.length && <p>{filter==='all'&&!search?'Chưa có tồn đầu kỳ hay phiếu đã xác nhận trong kỳ.':'Không có lô phù hợp.'}</p>}
       </div>
       <Pager offset={offset} total={rows.length} onChange={move}/>
       <small>Giá vốn tạm tính theo bình quân sau mỗi lần nhập của từng kho, mặt hàng và lô. Hạn dùng tính đến cuối kỳ. Báo cáo không ghi sổ.</small>

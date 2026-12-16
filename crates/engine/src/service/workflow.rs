@@ -48,6 +48,14 @@ fn actor_can_execute_transition(
 }
 
 impl DocumentService {
+    async fn direct_allowed(&self, actor: &Principal, doc: &DocumentRecord) -> Result<bool> {
+        let Some(rule) = actor.approval_rules.iter()
+            .find(|rule| rule.app == doc.app && rule.doctype == doc.doctype)
+        else { return Ok(false) };
+        Ok(doc.status == ovf_core::DocumentState::Draft && doc.approval_chain.is_none()
+            && rule.allows_direct(&doc.data)? && !self.store.requires_review(doc).await?)
+    }
+
     pub async fn available_actions(
         &self,
         actor: &Principal,
@@ -108,7 +116,19 @@ impl DocumentService {
             .or_else(|| wf.initial_state().map(|s| s.name.as_str()))
             .unwrap_or("");
         let mut actions = Vec::new();
+        let direct = wf.find_transition(current_wf, "confirm_direct").is_some()
+            && self.direct_allowed(actor, &record).await?;
         for tr in wf.transitions_from(current_wf) {
+            if tr.action == "confirm_direct" && (!direct
+                || enforce_record_access(actor, &perm_rules, &record, Action::Update).is_err()
+                || enforce_action_and_field_write_rules(actor, &perm_rules, Action::Update, None, None).is_err())
+            {
+                continue;
+            }
+            if !direct && tr.action == "request_signature" { continue; }
+            if direct && matches!(tr.action.as_str(), "request_approval" | "report_completion") {
+                continue;
+            }
             if !actor_can_execute_transition(actor, &record, tr)
                 || !ovf_core::conditions_match(
                     &tr.conditions,
@@ -250,6 +270,13 @@ impl DocumentService {
             .state(&transition.to_state)
             .ok_or_else(|| EngineError::Internal("invalid workflow target state".into()))?;
 
+        if action == "confirm_direct" {
+            if !self.direct_allowed(actor, &record).await? {
+                return Err(EngineError::Conflict("Chứng từ cần duyệt. Hãy tải lại để xem quy trình hiện tại.".into()));
+            }
+            enforce_record_access(actor, &perm_rules, &record, Action::Update)?;
+            enforce_action_and_field_write_rules(actor, &perm_rules, Action::Update, None, None)?;
+        }
         let row_action = match target_state.doc_status {
             DocumentState::Submitted => Action::Submit,
             DocumentState::Cancelled => Action::Cancel,

@@ -435,8 +435,13 @@ async fn insert_operation_audit(
 }
 
 /// Authoritative PostgreSQL store backed by SQLx and mandatory Row-Level Security (SPEC 004).
+type ReviewCheck = for<'a> fn(
+    &'a mut sqlx::PgConnection, &'a DocumentRecord,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<bool>> + Send + 'a>>;
+
 #[derive(Clone)]
 pub struct PgDocumentStore {
+    review_check: Option<ReviewCheck>,
     references: super::ReferenceCatalog,
     related: &'static [super::RelatedRule],
     submitted_rule: Option<super::SubmittedSetRule>,
@@ -446,6 +451,11 @@ pub struct PgDocumentStore {
 }
 
 impl PgDocumentStore {
+    pub fn with_review_check(mut self, check: ReviewCheck) -> Self {
+        self.review_check = Some(check);
+        self
+    }
+
     pub fn with_submitted_rule(mut self, rule: super::SubmittedSetRule) -> Self {
         self.submitted_rule = Some(rule);
         self
@@ -732,6 +742,7 @@ impl PgDocumentStore {
             references: Default::default(),
             related: &[],
             submitted_rule: None,
+            review_check: None,
         })
     }
 
@@ -1083,6 +1094,14 @@ async fn write_permission(
 
 #[async_trait]
 impl DocumentStore for PgDocumentStore {
+    async fn requires_review(&self, record: &DocumentRecord) -> Result<bool> {
+        let Some(check) = self.review_check else { return Ok(false) };
+        let mut tx = self.scoped(record.tenant_id).await?;
+        let result = check(&mut tx, record).await?;
+        tx.commit().await?;
+        Ok(result)
+    }
+
     async fn ready_for_writes(&self) -> bool {
         sqlx::query_scalar::<_, bool>(
             "SELECT NOT pg_is_in_recovery()
@@ -1649,6 +1668,13 @@ impl DocumentStore for PgDocumentStore {
                 "version conflict: expected {}, current {}",
                 params.expected_version, current.version
             )));
+        }
+        if params.action == "confirm_direct" {
+            if let Some(check) = self.review_check {
+                if check(&mut tx, &current).await? {
+                    return Err(EngineError::Conflict("Chứng từ đã liên kết, cần gửi duyệt.".into()));
+                }
+            }
         }
         if current.workflow_state.as_deref() != Some(params.expected_workflow_state.as_str()) {
             return Err(EngineError::Conflict(format!(

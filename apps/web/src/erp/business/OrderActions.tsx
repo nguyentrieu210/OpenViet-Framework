@@ -111,7 +111,7 @@ function Fulfillment({record}:Props) {
         <summary>Phiếu theo quyền xem ({state.rows.length})</summary>
         {state.rows.map(row=><button key={row.id} onClick={()=>open(row)}>
           <strong>{row.doc_no??'Phiếu kho'}</strong>
-          <span>{row.status==='submitted'?'Đã duyệt':row.status==='cancelled'?'Đã hủy':'Chờ xử lý'}</span>
+          <span>{row.status==='submitted'?'Đã xác nhận':row.status==='cancelled'?'Đã hủy':'Chờ xử lý'}</span>
           {typeof row.data.quantity==='string'?formatQuantity(row.data.quantity):'—'} <IconRight/>
         </button>)}
       </details>}

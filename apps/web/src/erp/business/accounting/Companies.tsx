@@ -64,6 +64,10 @@ export function Companies({directory,busy,canLeave}:{directory:Directory;busy:bo
   const {principal}=useWorkbench();
   const {rows,current,select}=directory;
   const [edit,show]=useState(false);
+  const [policy,openPolicy]=useState(false);
+  const [saving,setSaving]=useState(false);
+  const [dirty,setDirty]=useState(false);
+  function dismiss(){setDirty(false);setSaving(false);openPolicy(false);}
   if(!current)return null;
   return <>
     {rows.length>1 && <select aria-label="Công ty" className="control erp-company" value={current.code}
@@ -72,6 +76,13 @@ export function Companies({directory,busy,canLeave}:{directory:Directory;busy:bo
     </select>}
     {principalHasRole(principal,'admin')&&<Button size="small" disabled={busy} aria-label="Quản lý công ty" title="Quản lý công ty"
       icon={<IconSettings/>} onClick={()=>{if(canLeave())show(true);}}/>}
+    {principalHasRole(principal,'admin')&&<Button size="small" disabled={busy}
+      onClick={()=>{if(canLeave())openPolicy(true);}}>Cấu hình duyệt</Button>}
+    {policy&&<DocumentDialog title="Cấu hình duyệt" busy={saving}
+      close={()=>{if(!saving&&(!dirty||window.confirm('Bỏ thay đổi quy trình chưa lưu?')))dismiss();}}>
+      <ApprovalSettings company={current.code} rows={rows} busy={saving} setBusy={setSaving}
+        setDirty={setDirty} close={dismiss}/>
+    </DocumentDialog>}
     {edit&&<Editor directory={directory} close={()=>show(false)}/>}
   </>;
 }
@@ -79,7 +90,7 @@ export function Companies({directory,busy,canLeave}:{directory:Directory;busy:bo
 function Editor({directory,close}:{directory:Directory;close:()=>void}){
   const {authToken,moduleSettings}=useWorkbench();
   const {current,rows}=directory;
-  const [tab,setTab]=useState<'tree'|'rights'|'policy'|'modules'>('tree');
+  const [tab,setTab]=useState<'tree'|'rights'|'modules'>('tree');
   const [modulesDirty,setModulesDirty]=useState(false);
   const modules=moduleSettings?.company===current.code ? moduleSettings : undefined;
   function canLeaveModules(){
@@ -118,11 +129,10 @@ function Editor({directory,close}:{directory:Directory;close:()=>void}){
       <Button size="small" disabled={saving} type={tab==='tree'?'primary':'secondary'} onClick={()=>switchTab('tree')}>Cơ cấu</Button>
       {modules&&<Button size="small" disabled={saving} type={tab==='modules'?'primary':'secondary'} onClick={()=>switchTab('modules')}>Phân hệ</Button>}
       <Button size="small" disabled={saving} type={tab==='rights'?'primary':'secondary'} onClick={()=>switchTab('rights')}>Phân quyền</Button>
-      <Button size="small" disabled={saving} type={tab==='policy'?'primary':'secondary'} onClick={()=>switchTab('policy')}>Duyệt theo giá trị</Button>
     </div>
     {tab==='modules'&&modules?<ModuleSettings company={current} settings={modules} saving={saving} setSaving={save}
       dirty={modulesDirty} setDirty={setModulesDirty} close={close}/>:
-    tab==='policy'?<ApprovalSettings company={editing?.code??current.code} rows={rows} busy={saving} setBusy={save} close={close}/>:tab==='rights'?<CompanyRights rows={rows} busy={saving} setBusy={save} close={close}/>:<div className="erp-companies">
+    tab==='rights'?<CompanyRights rows={rows} busy={saving} setBusy={save} close={close}/>:<div className="erp-companies">
       <div className="erp-tree">
         <Button size="small" disabled={saving} onClick={()=>pick()}>+ Thêm công ty</Button>
         {rows.map(row=><button key={row.code} type="button" disabled={saving} aria-current={row.code===editing?.code}
