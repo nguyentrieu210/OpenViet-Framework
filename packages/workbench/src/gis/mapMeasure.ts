@@ -26,7 +26,9 @@ export function measurePath(vertices: XY[], closed: boolean) {
   for (let i = 1; i < points.length + Number(ring); i++) {
     const a = points[i - 1], b = points[i % points.length];
     const chord = Math.hypot(...difference(a,b));
-    total += 2 * Math.asin(Math.min(1, chord / 2));
+    // Half-angle via the sum stays sensitive when the chord rounds to 2.
+    total += chord <= 1 ? 2 * Math.asin(chord / 2)
+      : 2 * Math.atan2(chord, Math.hypot(a[0]+b[0],a[1]+b[1],a[2]+b[2]));
     if (ring && i > 1 && i < points.length) angle += excess(points[0], a, b);
   }
   const solidAngle = Math.abs(angle) % (4 * Math.PI);

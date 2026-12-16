@@ -14,3 +14,9 @@ T157 · So với desktop/DesktopDisplayControl.tsx ở 0c49d376. Chọn màn hì
 Ca bổ sung tạo hai màn hình ảo 1920 × 1080 và 1600 × 900. Dùng cửa sổ được phép di chuyển do bộ thử tạo, đọc vị trí qua Browser.getWindowForTarget và getScreenDetails sau mỗi lần di chuyển. Trong Chromium headless, khi yêu cầu toàn màn hình bị bỏ qua đích, GIS thoát toàn màn hình và báo chưa xác nhận được. Không khẳng định chuyển toàn màn hình giữa hai màn hình vật lý.
 
 T166 · Khi danh sách cập nhật sớm, nút màn hình 1920 có thể biến mất trước lúc nhấp. Ca thử rút đích tại sự kiện click trước trình xử lý của ứng dụng, kiểm tra thông báo thay đổi, số yêu cầu toàn màn hình vẫn là 0 và khả năng kết nối lại. Giữ nguyên kiểm tra hai màn hình ảo.
+
+### T174 · Bộ đối chiếu mở rộng
+
+Ở 230add5, khi hai bảng tách liên tiếp, cùng x=112 và y=80 có thể làm mất thanh tiêu đề dưới. Kiểm cả hai thứ tự, không đổi tọa độ nút gắn bảng đầu, thử bấm nút không bị che ở 1440 × 900, F5 và 1024 × 560. Rút dự án trong lúc kéo, cấp lại project.read và gắn cả hai bảng. So hành vi ghép, tách, phục hồi nhóm qua QMainWindow.saveState và restoreState trên Qt trong QGIS Desktop tạm, độc lập với phân quyền web.
+
+Cây thử 75e838569e497e5f0937317d23acbadca33aadf6. QGIS 3.44.16 khôi phục Browser với hình chữ nhật (340,180,350,320). Khung web mở lần lượt cho nút gắn ở x=269 và 579 px, đảo thứ tự cho x=268 và 580 px. Cả hai thứ tự qua thử mất quyền khi thu khung.

@@ -26,6 +26,10 @@ type Props = {
   table?:boolean;tableHint?:string;toggleTable:()=>void;busy:boolean;
 };
 type DesktopTool=GisAction & {glyph:Glyph;pressed?:boolean;hint?:string};
+export const measureTools=[
+  {id:'measure_distance',title:'Đo khoảng cách',glyph:'distance'},
+  {id:'measure_area',title:'Đo diện tích',glyph:'area'},
+] as const;
 function DesktopMapTools(p:Props){
   const {busy}=p;
   const tool=(title:string,glyph:Glyph,mode:MapTool,id:string,off=false,hint=title):DesktopTool=>({
@@ -45,10 +49,7 @@ function DesktopMapTools(p:Props){
       tool('Chọn đa giác','poly','poly','poly',!p.visible,'Khoanh vùng · Enter để chọn'),
       tool('Nhận diện tất cả lớp','identify','identify','identify',!p.hasLayer),
     ],
-    'Đo':[
-      tool('Đo khoảng cách','distance','distance','measure_distance'),
-      tool('Đo diện tích','area','area','measure_area'),
-    ],
+    'Đo':measureTools.map(({title,glyph,id})=>tool(title,glyph,glyph,id)),
   };
   const keys=useMapCommands('gis.tools',Object.values(groups).flat());
   return <>{Object.entries(groups).map(([label,actions])=>

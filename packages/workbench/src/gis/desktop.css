@@ -15,7 +15,7 @@
   background:transparent;border-radius:2px;min-width:0;padding:2px 6px;min-height:0;height:23px
 }
 .ovg-desktop .ovg-menu {display:grid;grid-template-columns:minmax(0,1fr);position:absolute;left:0;top:100%;
-  width:max-content;min-width:218px;max-height:calc(100vh - 140px);overflow:auto;padding:3px;z-index:5;
+  width:max-content;min-width:218px;max-height:calc(100vh - 110px);overflow:auto;padding:3px;z-index:5;
   background:var(--surface-card);border:1px solid var(--border-control);box-shadow:0 4px 12px #0002}
 .ovg-desktop .ovg-menu [role=menuitem] {display:flex;align-items:center;width:100%;min-height:27px;justify-content:start;
   gap:9px;text-decoration:none;color:inherit;font:inherit;padding:2px 10px 2px 6px;border:1px solid transparent}

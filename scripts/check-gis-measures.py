@@ -6,7 +6,7 @@ from pathlib import Path
 
 from osgeo import osr
 from qgis.core import (Qgis, QgsApplication, QgsCoordinateReferenceSystem, QgsCoordinateTransformContext,
-                       QgsDistanceArea, QgsPointXY)
+                       QgsDistanceArea, QgsPointXY, QgsGeometry)
 
 
 def ref(code):
@@ -44,6 +44,15 @@ def compare(row):
     errors = [abs(value - row[k]) for value, k in zip(values, ("open", "metres", "squareMetres"))]
     errors.append(abs(math.remainder(bearing - row["azimuth"], 360)))
     assert all(value <= limit for value, limit in zip(errors, (0.002, 0.002, 0.1, 0.000001))), (mode, errors)
+    if "polygons" in row:
+        rings = [[[QgsPointXY(*(project(crs, p) if plane else p)) for p in ring]
+                  for ring in polygon] for polygon in row["polygons"]]
+        geometry = QgsGeometry.fromMultiPolygonXY(rings)
+        assert geometry.isGeosValid() and [len(part) for part in rings] == [2, 1]
+        measured = area.measureArea(geometry), area.measurePerimeter(geometry)
+        assert all(math.isfinite(v) and v > 0 for v in measured)
+        errors.extend(abs(v - row["composite"][k]) for v, k in zip(measured, ("squareMetres", "metres")))
+        assert errors[-2] <= 0.1 and errors[-1] <= 0.002, (mode, row["reverse"], measured, errors)
     return errors
 
 
@@ -54,4 +63,15 @@ assert len(samples) == 21 and {s["id"] for s in samples} == {"sphere", "wgs84", 
 for mode in sorted({s["id"] for s in samples}):
     errors = [compare(s) for s in samples if s["id"] == mode]
     print(Qgis.QGIS_VERSION, mode, len(errors), "max deltas m, m, m², degrees", list(map(max, zip(*errors))))
+expected = {"sphere", "wgs84", "3857", "32648", "32649", "3405", "3406",
+            *map(str, range(5896, 5900)), *map(str, range(9205, 9219))}
+rows = json.loads((Path(sys.argv[1]) / "survey.json").read_text())
+assert len(rows) == 50 and {(r["id"], r["reverse"]) for r in rows} == {
+    (mode, reverse) for mode in expected for reverse in (True, False)}
+errors = []
+for mode in sorted(expected):
+    two = [compare(r) for r in rows if r["id"] == mode]
+    print("EDIT-09", mode, "both directions", list(map(max, zip(*two))))
+    errors.extend(two)
+print("All 50 including multipart with hole, max deltas m m m² deg m² m", list(map(max, zip(*errors))))
 app.exitQgis()

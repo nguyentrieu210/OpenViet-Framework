@@ -230,3 +230,52 @@ test('DOCK-02 · Chromium actually moves one allowed GIS window between virtual 
     console.log('GIS display',x,after.width,after.height);
   }
 });
+
+for(const first of ['Trình duyệt','Lớp dữ liệu'])test('DOCK-02 · T174 two floating groups, first '+first+' and lost access during resize',async t=>{
+  const {page,button,service,open}=await session(t);
+  const second=first==='Trình duyệt'?'Lớp dữ liệu':'Trình duyệt';
+  const frame=page.locator('.ovg-online .dv-resize-container');
+  const pin=name=>button('Gắn lại '+name);
+  const accessible=async name=>{
+    await expect(pin(name)).toBeInViewport();
+    await pin(name).click({trial:true,timeout:3500});
+  };
+  await button('Tách khung '+first).click();
+  await expect(frame).toHaveCount(1);
+  const before=await pin(first).boundingBox();
+  await button('Tách khung '+second).click();
+  await expect(frame).toHaveCount(2);
+  await accessible(first);
+  await accessible(second);
+  const after=await pin(first).boundingBox();
+  assert.ok(Math.abs(before.x-after.x)<=1&&Math.abs(before.y-after.y)<=1);
+  t.diagnostic(first+' '+JSON.stringify(after)+' / '+second+' '+JSON.stringify(await pin(second).boundingBox()));
+  await page.reload();
+  await expect(frame).toHaveCount(2);
+  await accessible(first);
+  await accessible(second);
+  await page.setViewportSize({width:1024,height:560});
+  await accessible(first);
+  await accessible(second);
+  const grip=await frame.filter({has:pin(second)}).locator('.dv-resize-handle-right').boundingBox();
+  await page.mouse.move(grip.x+grip.width/2,grip.y+45);
+  await page.mouse.down();
+  const saved=service.projects.splice(0);
+  try{
+    await page.mouse.move(grip.x-20,grip.y+45,{steps:4});
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await expect(frame).toHaveCount(0);
+    await expect(page.locator('[data-tree-layer]')).toHaveCount(0);
+  }finally{await page.mouse.up()}
+  service.projects.push(...saved);
+  service.readOnly=true;
+  service.layers[0].wire.capabilities.find(c=>c.name==='edit').actor_authorized=false;
+  await open();
+  await expect(button('Lớp mới')).toBeDisabled();
+  await expect(frame).toHaveCount(2);
+  for(const name of [second,first])await pin(name).click();
+  await expect(frame).toHaveCount(0);
+  await expect(page.locator('.ovg-layer-dock')).toBeVisible();
+  await expect(page.locator('.ovg-browser')).toBeVisible();
+  await expect(page.getByTestId('gis-map-canvas')).toBeVisible();
+});

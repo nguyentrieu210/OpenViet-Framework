@@ -22,3 +22,7 @@ T157 · Đối chiếu thêm desktop/DesktopDetachedEntry.tsx ở 0c49d376. Tác
 Chromium 141 trên i7, nguồn mô phỏng. Ca bổ sung yêu cầu PiP thật, kiểm tra đổi chế độ và đóng khi quyền đọc dự án bị thu hồi.
 
 T172 · Trên 3759198ad4239326e3cbcc465c93a5e20a2afb5f, dùng Chromium 141 và tài khoản quản trị mô phỏng. Đổi màu qua bảng Màu chủ đề và kiểm tra trạng thái đã áp dụng. Bật AI và F6, kéo cột trái về 236 px. Với sáng mặc định, tối mặc định, sáng hồng phấn, thử mỗi màu ở 1440 × 870 (125%) và 1920 × 1080 (150%). Sau 10 lần đóng bên phải cho mỗi cặp, cả 60 lần có sai lệch lớn nhất 0 px trên Trình duyệt, Lớp, bản đồ và bảng. Phép so vị trí chưa xác nhận độ tương phản từng thành phần.
+
+### T174 · Bộ đối chiếu mở rộng
+
+Bổ sung kiểm độ lệch cột thật ở QGIS Desktop bằng assert, 21 lần đo gồm một mốc và mười lần mở đóng. Kiểm khung nổi trong DOCK-02.

@@ -402,3 +402,11 @@ Khi tăng chiều rộng bằng phím, ToolPalette thay chiều rộng nhưng gi
 - EXT-03.a Từ ảnh tổng hợp có địa hình biết trước, phân biệt mốc khống chế với điểm kiểm, khớp tọa độ theo đúng CRS của báo cáo. So vị trí và cao độ tại các mốc với ảnh trực giao, DSM và lưới. Kiểm DTM riêng do phần đất dưới vật cản chỉ được ước tính. Đối chiếu bằng QGIS và so dấu vết dữ liệu khi một điểm kiểm bị dịch 5 m. Bản lỗi phải giữ nguyên phép khớp và từ chối xuất sản phẩm. Không dùng kết quả tổng hợp làm chứng nhận độ chính xác thực địa.
 
 - DOCK-01.c Khi có bảng thuộc tính dưới bản đồ và AI, đóng bảng phải mười lần trên từng cặp kích thước và bảng màu. Kiểm bố cục sáng, tối và hồng phấn đã được áp dụng. Giữ độ rộng bên trái 236 px với dung sai 1 px. Tách việc kiểm độ lệch hình học và đánh giá độ đọc được của màu.
+
+### FR-001, FR-044 và FR-009–010 · Tái hiện ở 230add5
+
+- EDIT-09.c Hai lệnh đo có ở thanh công cụ và Ctrl+K nhưng thiếu trong menu Xem. Cho chạy từ cả ba nơi bằng cùng provider, dùng cả khi chỉ đọc, khóa cùng lúc khi đang biên tập. Chạy từng bí danh ở cả hai vai trò, kiểm khi bị thu hồi và số ghi bằng 0.
+- EDIT-09.d Kiểm đủ 23 hệ phẳng, mặt cầu, ellipsoid. Từng hệ có vòng thuận, đảo, lỗ, nhiều phần và đường mở. So QgsDistanceArea cho đường và đa vùng, sai số tối đa 0,002 m, 0,1 m² và 0,000001 độ với cùng dữ liệu và phép chuyển hệ. Bán kính cầu theo sphericalInverse ở 0c49d376. Đo cạnh gần đối cực cách 180° một phần triệu độ cần tránh mất chính xác do làm tròn dây cung về đường kính.
+- DOCK-02.e Đối chiếu ghép hai dock, tách nổi và phục hồi trạng thái bằng QGIS Desktop. Thu hồi quyền đọc dự án khi kéo một trong hai khung nổi phải gỡ nội dung cũ và hủy thao tác. Mở lại sau khi được cấp quyền không được làm mất khả năng gắn lại.
+- DOCK-02.f DockTool.tsx cho cả Trình duyệt và Lớp tọa độ 112,80 khi tách ở 1440 px, hai thanh tiêu đề trùng nhau. Ưu tiên đặt cạnh nhau. Nếu hẹp, đặt lệch đủ cho người dùng chọn và gắn lại từng khung. Giữ nguyên khung người dùng đã kéo.
+- SHELL-01.h Sau khi thêm hai phép đo, Xem có 24 dòng cao 27 px cộng viền và lề, vượt 650 px ở desktop cao 790 px. Giữ nguyên mục, phím và kích thước hàng, dành chỗ dưới thanh menu tới sát thanh trạng thái. Menu dài vẫn cuộn trong khung và mỗi lệnh chỉ một hàng.

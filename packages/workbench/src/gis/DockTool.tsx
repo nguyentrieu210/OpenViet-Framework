@@ -54,6 +54,37 @@ export function sideSlot(dock:DockviewApi,tool:Tool|'objects'|'legend'){
   return {relativeTo:anchor,direction:anchor===above||(!above&&!below&&tool!=='browser')?'below' as const:'above' as const,size};
 }
 
+// A newly detached window must leave the title bars of older ones accessible.
+// Compare only this workspace, in CSS pixels, without moving existing panels.
+function floatBox(dock:DockviewApi,host:HTMLElement,w:number,h:number){
+  const box=host.closest('.dv-shell')?.getBoundingClientRect();
+  const frames=box?dock.groups.filter(g=>g.api.location.type==='floating').map(g=>{
+    const r=g.element.getBoundingClientRect();
+    return {x:r.left-box.left,y:r.top-box.top,right:r.right-box.left,bottom:r.bottom-box.top};
+  }):[];
+  const width=Math.min(dock.width,Math.max(270,w));
+  const height=Math.min(Math.max(0,dock.height-(frames.length?32:0)),Math.max(210,h));
+  const maxX=dock.width-width,maxY=dock.height-height;
+  const xs=[112,...frames.flatMap(f=>[f.right+12,f.x-width-12]),0,maxX];
+  const ys=[80,...frames.flatMap(f=>[f.bottom+12,f.y-height-12,f.y+32]),0,maxY];
+  let best={x:0,y:0,width,height},cost=Infinity;
+  for(const top of ys)for(const left of xs){
+    const x=Math.round(Math.min(maxX,Math.max(0,left)));
+    const y=Math.round(Math.min(maxY,Math.max(0,top)));
+    let overlap=0;
+    for(const f of frames){
+      const dx=Math.min(f.right,x+width)-Math.max(f.x,x);
+      const dy=Math.min(f.bottom,y+height)-Math.max(f.y,y);
+      if(dx<=0||dy<=0)continue;
+      overlap+=dx*dy;
+      if(y<f.y+28)overlap+=dock.width*dock.height;
+    }
+    if(overlap<cost){cost=overlap;best={x,y,width,height}}
+    if(cost===0)return best;
+  }
+  return best;
+}
+
 // Render in Dockview's real tab so dragging, splitting and stacking work natively.
 export function dockTitle(tool:Tool){
   return function DockTitle({api,containerApi:dock}:IDockviewPanelHeaderProps){
@@ -74,9 +105,8 @@ export function dockTitle(tool:Tool){
       const self=dock.getPanel(api.id);
       if(!self)return;
       if(!floating){
-        const width=Math.max(270,self.group.api.width),height=Math.max(210,self.group.api.height);
-        dock.addFloatingGroup(self,{width:Math.min(width,dock.width),height:Math.min(height,dock.height),
-          x:Math.max(0,Math.min(112,dock.width-width)),y:Math.max(0,Math.min(80,dock.height-height))});
+        const group=self.group;
+        dock.addFloatingGroup(self,floatBox(dock,group.element,group.api.width,group.api.height));
         return;
       }
       const {relativeTo,direction,size}=sideSlot(dock,tool);

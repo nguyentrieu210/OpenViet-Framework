@@ -152,7 +152,7 @@ def run_desktop():
             left.append(dock.width())
     print('Style dock', style.objectName(), 'area', int(window.dockWidgetArea(style)),
           'left', left, 'max shift', max(abs(x-left[0]) for x in left), flush=True)
-    assert min(left) > 0
+    assert min(left) > 0 and max(left)-min(left) <= 1
     print('Layer properties shortcuts', [(a.objectName(), a.shortcut().toString())
           for a in window.findChildren(QAction) if 'layerproperties' in a.objectName().lower()])
     result = {}
@@ -214,6 +214,31 @@ def run_desktop():
     assert layers[0].rollBack()
     QTest.qWait(160)
     assert not capture.isEnabled()
+    original = window.saveState()
+    browser = next(item for item in window.findChildren(QDockWidget)
+                   if 'browser' in item.objectName().lower() and item is not dock)
+    browser.show()
+    window.tabifyDockWidget(dock, browser)
+    browser.raise_()
+    QTest.qWait(180)
+    assert browser in window.tabifiedDockWidgets(dock)
+    stacked = window.saveState()
+    browser.setFloating(True)
+    browser.setGeometry(340, 180, 350, 320)
+    QTest.qWait(180)
+    assert browser.isFloating() and browser.isVisible() and dock.isVisible()
+    loose = window.saveState()
+    assert window.restoreState(stacked)
+    QTest.qWait(180)
+    assert not browser.isFloating() and browser in window.tabifiedDockWidgets(dock)
+    assert window.restoreState(loose)
+    QTest.qWait(180)
+    assert browser.isFloating() and browser.isVisible()
+    print('DOCK-02 native stack, float, restore stack and float', browser.objectName(),
+          browser.geometry().getRect(), flush=True)
+    assert window.restoreState(original)
+    QTest.qWait(150)
+    assert not dock.isFloating() and dock.isVisible()
     print('Desktop reference complete', flush=True)
 
 

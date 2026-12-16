@@ -2,7 +2,7 @@ import {useDisplayTools} from './DisplayTools';
 import {Help} from './Help';
 import {GisPreferences,useGisPreferences} from './GisPreferences';
 import {bindingId,combo,owner} from './shortcuts';
-import {useLayoutEffect} from 'react';
+import {useLayoutEffect,useSyncExternalStore} from 'react';
 import {useWorkbench} from '../WorkbenchContext';
 import type {SketchSteps} from './desktopContext';
 import {exportLayer,matchingActions,type GisAction} from './commands';
@@ -33,7 +33,7 @@ import {RasterStudio} from './RasterStudio';
 import {Toolbox} from './ProjectProcessing';
 import type {GisProject} from './api';
 import {editableDraft} from './mapGeometry';
-import {MapControls} from './MapControls';
+import {MapControls,measureTools} from './MapControls';
 import './desktop.css';
 const ProjectImport=lazy(()=>import('./ProjectImport'));
 const ProjectLocator=lazy(()=>import('./ProjectLocator'));
@@ -84,6 +84,18 @@ type Action=GisAction & {glyph:Glyph;hint?:string};
 function Menus({items,sourceHref}:{sourceHref:string;items:Record<string,Action[]>}){
   const ref=useRef<HTMLElement>(null);
   const [menu,open]=useState('');
+  const {commands}=useWorkbench();
+  useSyncExternalStore(commands.subscribe,commands.snapshot);
+  // Map controls own these commands. Resolve availability only while this menu is open.
+  if(menu==='Xem'){
+    const live=commands.search('map.measure_');
+    const measures=measureTools.map(({id,title,glyph}):Action=>{
+      const key='map.'+id;
+      const command=live.find(action=>action.id==='gis:'+key);
+      return {id:key,title,glyph,off:!command,key:command?.shortcut,run:()=>commands.execute('gis:'+key)};
+    });
+    items={...items,Xem:[items.Xem[0],...measures,...items.Xem.slice(1)]};
+  }
   useEffect(()=>{
     if(!menu)return;
     const close=(e:Event)=>{if(!ref.current?.contains(e.target as Node))open('')};
