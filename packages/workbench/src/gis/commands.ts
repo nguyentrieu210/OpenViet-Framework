@@ -25,6 +25,7 @@ const aliases:Record<string,string[]>={
   'edit.split':['split','cut'], 'edit.merge':['merge'], 'edit.hole':['add ring'],
   'edit.fill':['delete ring'], 'edit.append':['add part'], 'edit.detach':['delete part'],
   'edit.topology':['topology','geometry checker'], 'edit.delete_batch':['bulk delete'],
+  'edit.ortho':['ortho','vẽ vuông góc','khóa trục'],'workspace.cogo':['cogo','trắc địa','giao điểm','dịch song song'],
   'edit.vertex':['vertex'], 'edit.snap':['snap','osnap'],
   'map.measure_distance':['di','dist','distance','measure distance'],
   'map.measure_area':['area','measure area'], 'map.navigation':['pan','mappan'],

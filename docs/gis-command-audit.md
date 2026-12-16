@@ -50,7 +50,7 @@ Từng dòng liên kết yêu cầu trong [SPEC 029](../specs/029-gis-parity/spe
 | EDIT-04 | FR-039 | P | edit.snap | SNAP OSNAP | mapSnap.ts | apps/frontend/src/LayerProperties.tsx |
 | EDIT-05 | FR-040 | P | edit.topology | TOPOLOGY TOPOCHECK | sketchConstraints.ts | packages/spatial-workspace/src/digitizing.ts |
 | EDIT-06 | FR-041 | P | edit.split edit.merge | SPLIT MERGE DELSEL | geometryPlan.ts | apps/frontend/src/editing/AdvancedEditor.tsx |
-| EDIT-07 | FR-042 | P | — | ORTHO COGO | DigitizingPanel.tsx | apps/frontend/src/CoreMapTools.tsx |
+| EDIT-07 | FR-042 | P | — | ORTHO COGO | GisMap.tsx | apps/frontend/src/CoreMapTools.tsx |
 | EDIT-08 | FR-043 | B | edit.undo edit.redo edit.history | UNDO REDO EDITHISTORY HISTORY | EditHistory.tsx | apps/frontend/src/editing/AdvancedEditor.tsx |
 | EDIT-09 | FR-044 | P | map.measure_distance map.measure_area | DIST AREA | mapMeasure.ts | packages/spatial-workspace/src/digitizing.ts |
 | PROC-01 | FR-045 | P | workspace.processing | TOOLBOX | ProjectProcessing.tsx | apps/frontend/src/processing/ProcessingToolbox.tsx |

@@ -33,6 +33,8 @@ test('EDIT-03 · interrupted commit keeps a locked draft until a matching receip
   await expect(dlg).toHaveCount(0);
   await expect(button('Đối soát')).toBeEnabled({timeout:12000});
   assert.equal(body.operations[0].properties.name,'Điểm mới');
+  await expect(page.locator('.gis-inspect h3')).toHaveText('Điểm mới');
+  await expect(button('Tải bản nháp')).toBeEnabled();
   await expect(button('Đồng bộ ngay')).toHaveCount(0);
   await button('Đối soát').click();
   await expect(page.getByText(/Chưa xác nhận được giao dịch/)).toBeVisible();

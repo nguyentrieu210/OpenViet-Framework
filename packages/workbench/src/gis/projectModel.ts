@@ -301,6 +301,8 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     }finally{setSaving(false)}
   }
 
+  const [ortho,setOrtho]=useState(false);
+  useEffect(()=>setOrtho(false),[reviewKey]);
   const snapKey=reviewKey&&reviewKey+':snap';
   const [snapping,setSnapping]=useState(()=>{
     try{return snapOptions(snapKey?JSON.parse(localStorage.getItem(snapKey)??'null'):null)}
@@ -309,7 +311,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   useEffect(()=>{
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
-  return { ...data,delta,addTool,layerTitles,coverage,watchFrame,watchers,updateCoverage,rowMatches,filteredLayerId,trail,trace,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,delta,ortho,setOrtho,addTool,layerTitles,coverage,watchFrame,watchers,updateCoverage,rowMatches,filteredLayerId,trail,trace,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, selectRows, refresh, cancel, draft, edit, saving, submit, warning, notice,
     validateAttribute(row:LayerState,f:GisFeature,field:GisField,value:string){
       const next=fieldValue(field,value);

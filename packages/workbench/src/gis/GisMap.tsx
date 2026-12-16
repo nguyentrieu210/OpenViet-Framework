@@ -11,7 +11,7 @@ import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState
 import {createPortal} from 'react-dom';
 import {anchorFor,placeLabel,labelStyle,type LabelStyle} from './mapLabels';
 import {Navigation} from './Navigation';
-import {constrain,constrained,edgeDirection,type Locks} from './sketchConstraints';
+import {constrain,constrained,orthoPoint,edgeDirection,type Locks} from './sketchConstraints';
 import {DigitizingForm,type InputHandle} from './DigitizingPanel';
 import type { KeyboardEvent, PointerEvent } from 'react';
 import type { GisGeometry,WindowBounds,WindowFeature } from './api';
@@ -58,6 +58,7 @@ export interface GisMapProps {
   progress?:string;
   quickCapture?:boolean;
   preference?:string;
+  ortho?:boolean;setOrtho?:(value:boolean)=>void;
   snapPolicy?:SnapOptions;
   onSnapping?:(enabled:boolean)=>void;
   configureSnap?:()=>void;
@@ -230,7 +231,7 @@ const PaintedScene=memo(function PaintedScene({children}:{paused:boolean;childre
 
 export function GisMap({
   quickCapture,onViewport,onCoverage,trackFrame,projectCrs,crsRequest,resumeKey,renderScope,progress,preference,navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
-  snapPolicy,onSnapping,configureSnap,review, fitSource, tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
+  ortho,setOrtho,snapPolicy,onSnapping,configureSnap,review, fitSource, tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
 }: GisMapProps) {
   const canvas = useRef<SVGSVGElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -497,9 +498,12 @@ export function GisMap({
   };
   const hitSnap = cursor && !moving && !space && !finished ? match(rawPosition) : null;
   const free=hitSnap?.position??rawPosition;
-  const preview=choosing?free:constrain(free,locks,origin,handle<0?prior:drag.current?.before[handle-2]);
-  const pointer=preview??free;
   const hasLock=constrained(locks);
+  const useAxis=ortho&&drawing&&!finished&&!editing&&!choosing&&!hasLock&&kind!=='Point';
+  const candidate=(point:XY,from:XY|undefined,snapped:boolean,index:number)=>
+    useAxis&&index<0&&!snapped?orthoPoint(point,from):point;
+  const preview=choosing?free:constrain(candidate(free,origin,!!hitSnap,handle),locks,origin,handle<0?prior:drag.current?.before[handle-2]);
+  const pointer=preview??free;
   function resolvePoint(raw:XY,index=-1,before=vertices){
     const from=index<0?anchor:index-1;
     const result=constrain(raw,locks,before[from],before[from-1]);
@@ -508,7 +512,9 @@ export function GisMap({
   }
   function inputPoint(p:XY, baseline:MapView,index=-1,before=vertices) {
     const raw = fromScreen(plane.ground(p), baseline, size);
-    return resolvePoint(match(raw,index,before)?.position ?? raw,index,before);
+    const snapped=match(raw,index,before);
+    const point=candidate(snapped?.position??raw,before[anchor],!!snapped,index);
+    return resolvePoint(point,index,before);
   }
   const measurement=useMemo(()=>measuring?metric.path(vertices,tool==='area'):null,[measuring,vertices,tool,metric]);
   const complete = useMemo(() => kind ? finishLocal(kind,vertices,validSketch) : null, [kind, vertices,accelerated]);
@@ -644,7 +650,7 @@ export function GisMap({
   },[digitizingHost,disabled,drawing]);
   function commit(next: XY[], before = vertices) {
     freeze(false);explain('');setRedo([]);warnLock('');
-    if(!locks.repeat||!next.length||(!locks.reference&&typeof locks.direction==='string'&&next.length<2))lock({});
+    if(!locks.repeat||!next.length||locks.frame==='relative'&&next.length<2||(!locks.reference&&typeof locks.direction==='string'&&next.length<2))lock({});
     setUndo(stack => [...stack.slice(-49), before]);
     setVertices(next);
     setFocusIndex(-1);
@@ -822,7 +828,7 @@ export function GisMap({
       const key=event.key.toLowerCase();
       if(key==='p'&&previous&&kind!=='Point'){
         const direction=locks.direction==='parallel'?'perpendicular':locks.direction==='perpendicular'?undefined:'parallel';
-        lock({direction,distance:locks.distance,repeat:locks.repeat,reference:direction?locks.reference:undefined,picking:!!(direction&&!locks.reference&&!prior)});
+        lock({direction,frame:locks.frame,distance:locks.distance,repeat:locks.repeat,reference:direction?locks.reference:undefined,picking:!!(direction&&!locks.reference&&!prior)});
         warnLock('');
       }else if(key!=='p')controls.current?.focus(key);
     }
@@ -1148,7 +1154,7 @@ export function GisMap({
       <span className="ovg-map-scale" style={{ width: area.pixels }}>{area.text}</span>
       {!imagery && backdrop && <span className="ovg-attrib">Nền tổng quan · Natural Earth</span>}
       {skipped > 0 && <span role="status">{skipped} không hiển thị</span>}
-      {review?<span>{review==='source'?'Xem trước':'Chỉ đọc · WGS 84'}</span>:<MapReadout projectCrs={projectCrs} crsRequest={crsRequest} key={preference} preference={preference} {...{view,size,pointer,bearing,pitch,rotate,snapping,setSnapping}} change={setManualView}
+      {review?<span>{review==='source'?'Xem trước':'Chỉ đọc · WGS 84'}</span>:<MapReadout projectCrs={projectCrs} crsRequest={crsRequest} key={preference} preference={preference} {...{view,size,pointer,bearing,pitch,rotate,snapping,setSnapping,ortho,setOrtho}} change={setManualView}
         display={renderScope===undefined?undefined:{denominator,magnitude,changeMagnifier,
           locked:locked!==undefined,toggleLock,paused,toggleRender,canPause:canPause&&!moving,
           progress:progress||(surface.status==='loading'?'Đang khởi tạo bản đồ':'')}}/>}

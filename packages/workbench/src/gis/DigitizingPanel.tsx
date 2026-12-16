@@ -1,7 +1,7 @@
 import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
 import {IconLocation,IconSettings,IconUndo,IconRedo,IconCheck,IconLock,IconUnlock,IconClose} from '@arco-design/web-react/icon';
 import {isPosition,type XY} from './mapGeometry';
-import {along,relativeXY,constrained,decimal,inverse,validLock,type Direction,type Locks} from './sketchConstraints';
+import {gridReading,gridEndpoint,edgeDirection,type AngleFrame,along,relativeXY,constrained,decimal,inverse,validLock,type Direction,type Locks} from './sketchConstraints';
 import {useGis} from './projectModel';
 
 export function DigitizingPanel(){
@@ -21,6 +21,7 @@ export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle
   construction,setConstruction,locks={},lock=()=>{},warning,controls,focusMap,configureSnap}:Input){
   const [relative,setRelative]=useState(false);
   const [polar,setPolar]=useState(false);
+  const [frame,chooseFrame]=useState<AngleFrame>('bearing');
   const [values,setValues]=useState<Partial<Record<Key,string>>>({});
   const [requested,request]=useState<Key>();
   const form=useRef<HTMLFormElement>(null);
@@ -29,9 +30,13 @@ export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle
   const keys:Key[]=offset?['distance','azimuth']:['x','y'];
   const value=(key:Key)=>values[key]??(locks[key]!=null?String(locks[key]):'');
   const read=(key:Key)=>decimal(value(key));
-  const segment=previous&&inverse(previous,pointer);
-  const point:XY=delta?(relativeXY(previous,read('x'),read('y'))??[NaN,NaN]):offset?along(previous,read('distance'),read('azimuth')):[read('x'),read('y')];
-  const valid=enabled&&!locks.picking&&isPosition(point)&&(delta?read('x')!==0||read('y')!==0:keys.every(k=>validLock(k,read(k))));
+  const hasPrior=!!previous&&!!prior&&!!edgeDirection(prior,previous);
+  const basis=frame==='relative'&&!hasPrior?'grid':frame;
+  const reference=basis==='relative'?prior:undefined;
+  const segment=previous&&(basis==='bearing'?inverse(previous,pointer):gridReading(previous,pointer,reference));
+  const polarPoint=basis==='bearing'?along:gridEndpoint;
+  const point:XY=delta?(relativeXY(previous,read('x'),read('y'))??[NaN,NaN]):offset?polarPoint(previous,read('distance'),read('azimuth'),reference):[read('x'),read('y')];
+  const valid=enabled&&!locks.picking&&isPosition(point)&&(delta?read('x')!==0||read('y')!==0:keys.every(k=>validLock(k,read(k),basis)));
   const clear=()=>{setValues({});lock({})};
   const mode=(next:boolean,shift=false)=>{
     if(next!==offset||shift!==delta){clear();setPolar(next);setRelative(shift)}
@@ -47,12 +52,12 @@ export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle
     const input=form.current?.querySelector<HTMLInputElement>('input[name="'+requested+'"]');
     input?.focus();input?.select();request(undefined);
   },[requested]);
-  useEffect(()=>{setValues({});if(!previous){setPolar(false);setRelative(false)}},[previous]);
+  useEffect(()=>{setValues({});if(!previous){setPolar(false);setRelative(false);chooseFrame('bearing')}else if(!hasPrior&&frame==='relative')chooseFrame('grid')},[previous,hasPrior]);
   useEffect(()=>{if(locks.direction){setRelative(false);setPolar(true);setValues(old=>({distance:old.distance}))}},[locks.direction]);
   function toggleLock(key:Key){
     if(locks[key]!=null){lock({...locks,[key]:undefined});return}
-    if(!validLock(key,read(key)))return;
-    const next={...locks,[key]:read(key)};
+    if(!validLock(key,read(key),basis))return;
+    const next={...locks,frame:offset?basis:undefined,[key]:read(key)};
     if(key==='azimuth'){next.direction=undefined;next.reference=undefined;next.picking=false}
     if(key==='x'||key==='y'){next.distance=undefined;next.azimuth=undefined;next.direction=undefined;next.reference=undefined;next.picking=false}
     lock(next);focusMap?.();
@@ -61,7 +66,7 @@ export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle
     const relative=next==='parallel'||next==='perpendicular';
     const reference=relative&&!pick?locks.reference:undefined;
     if(next&&!polar){setValues({});setPolar(true)}
-    lock({direction:next,distance:locks.distance,reference,repeat:locks.repeat,picking:relative&&!reference&&(pick||!prior)});
+    lock({frame:basis,direction:next,distance:locks.distance,reference,repeat:locks.repeat,picking:relative&&!reference&&(pick||!prior)});
     focusMap?.();
   }
   const relation=locks.direction==='parallel'||locks.direction==='perpendicular';
@@ -81,16 +86,23 @@ export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle
       <button type="submit" aria-label="Thêm đỉnh theo thông số" title="Thêm đỉnh theo thông số" disabled={!valid}><IconCheck/></button>
     </div>
     {enabled?<>
+      {offset&&<div className="ovg-constraint-row">
+        <select aria-label="Quy ước góc" value={basis} onChange={e=>{const next=e.target.value as AngleFrame;setValues({});lock({frame:next});chooseFrame(next)}}>
+          <option value="bearing">Cầu · từ Bắc ↻</option>
+          <option value="grid">EPSG:3857 · từ Đông ↺</option>
+          <option value="relative" disabled={!hasPrior}>EPSG:3857 · từ cạnh trước ↺</option>
+        </select>
+      </div>}
       {keys.map(key=>{
-        const text=value(key),held=locks[key]!=null,ok=delta?Number.isFinite(read(key)):validLock(key,read(key));
-        const placeholder=delta?'Mét chiếu':key==='distance'?'Khoảng cách':key==='azimuth'?'Phương vị':pointer[key==='x'?0:1].toFixed(7);
+        const text=value(key),held=locks[key]!=null,ok=delta?Number.isFinite(read(key)):validLock(key,read(key),basis);
+        const placeholder=delta?'Mét chiếu':key==='distance'?'Khoảng cách':key==='azimuth'?(basis==='bearing'?'Phương vị':'Góc phẳng'):pointer[key==='x'?0:1].toFixed(7);
         const title=(held?'Mở khóa ':'Khóa ')+names[key];
         return <div key={key} className="ovg-constraint-row">
           <label>{delta?'Δ':''}{names[key]}<input name={key} inputMode="decimal" value={text} placeholder={placeholder}
             readOnly={held} aria-invalid={!!text&&!ok}
             onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(delta)form.current?.requestSubmit();else toggleLock(key)}}}
             onChange={e=>{
-              if(key==='azimuth'&&locks.direction)lock({distance:locks.distance,repeat:locks.repeat});
+              if(key==='azimuth'&&locks.direction)lock({frame:basis,distance:locks.distance,repeat:locks.repeat});
               setValues({...values,[key]:e.target.value});
             }}/></label>
           {!delta&&<button type="button" title={title} aria-label={title} aria-pressed={held} disabled={!ok} onClick={()=>toggleLock(key)}>
@@ -116,7 +128,7 @@ export function DigitizingForm({enabled,previous,prior,add,undo,redo,snap,toggle
         <button type="button" title="Xóa khóa (Esc)" aria-label="Xóa khóa" disabled={!constrained(locks)&&!locks.repeat} onClick={clear}><IconClose/></button>
       </div>
       <small role={warning?'alert':undefined}>{warning||(!locks.picking&&segment&&offset&&!relation
-        ?segment.distance.toFixed(2)+' m · '+segment.azimuth.toFixed(2)+'°':hint)}</small>
+        ?segment.distance.toFixed(2)+(basis==='bearing'?' m · ':' m chiếu · ')+segment.azimuth.toFixed(2)+'°':hint)}</small>
     </>:null}
   </form>;
 }
