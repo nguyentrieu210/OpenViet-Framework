@@ -12,6 +12,7 @@ RUN corepack pnpm install --frozen-lockfile
 
 COPY packages/workbench ./packages/workbench
 COPY apps/web ./apps/web
+COPY tools/flycam/viewer.html ./tools/flycam/viewer.html
 
 RUN corepack pnpm build
 
