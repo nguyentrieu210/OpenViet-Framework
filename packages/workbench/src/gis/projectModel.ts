@@ -1,3 +1,4 @@
+import {useProjectStore} from './projectStore';
 import {overlay as applyDelta,useDelta} from './delta';
 import type {Trail} from './fieldRoute';
 import type {Surface} from './raster';
@@ -82,6 +83,8 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   const delta=useDelta(reviewKey&&scope.projectId?reviewKey:undefined,viewer,scope,gis,data.layers,connected&&!draft,data.refresh);
   const localRows=useMemo(()=>applyDelta(data.layers,delta.batch),[data.layers,delta.batch]);
   const layers=useMemo(()=>prefs.size?localRows.map(row=>personalLayer(row,prefs.get(row.meta.id))):localRows,[localRows,prefs]);
+  const indexedRows=useMemo(()=>applyDelta(data.catalogLayers,delta.batch),[data.catalogLayers,delta.batch]);
+  const projectStore=useProjectStore(rasterKey,indexedRows);
   const [path,trace]=useState<Trail>();
   const trail=path&&layers.some(r=>r.visible&&r.meta.readable&&r.meta.id===path.layer&&
     r.meta.contentRevision===path.revision&&!r.error&&!r.pending)?path:undefined;
@@ -311,7 +314,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   useEffect(()=>{
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
-  return { ...data,delta,ortho,setOrtho,addTool,layerTitles,coverage,watchFrame,watchers,updateCoverage,rowMatches,filteredLayerId,trail,trace,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,projectStore,delta,ortho,setOrtho,addTool,layerTitles,coverage,watchFrame,watchers,updateCoverage,rowMatches,filteredLayerId,trail,trace,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, selectRows, refresh, cancel, draft, edit, saving, submit, warning, notice,
     validateAttribute(row:LayerState,f:GisFeature,field:GisField,value:string){
       const next=fieldValue(field,value);

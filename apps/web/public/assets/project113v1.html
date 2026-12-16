@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="vi">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <meta name="referrer" content="no-referrer" /><title>
+    OpenViệt GIS · Dự án ngoại tuyến
+  </title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #173739;
+      background: #eef4ef;
+      font: 15px/1.5 system-ui;
+      display: grid;
+      grid-template-columns: 320px 1fr;
+    }
+    aside {
+      background: white;
+      padding: 18px;
+      height: 100dvh;
+      overflow: auto;
+    }
+    canvas {
+      width: 100%;
+      height: 100dvh;
+      touch-action: none;
+      cursor: grab;
+    }
+    button,
+    input,
+    select,
+    textarea {
+      font: inherit;
+      color: inherit;
+      max-width: 100%;
+      padding: 6px;
+      border: 1px solid #a7bfba;
+      border-radius: 6px;
+      margin: 3px 0;
+    }
+    button {
+      cursor: pointer;
+      background: #def3ed;
+    }
+    button:hover {
+      background: #bee5db;
+    }
+    input:not([type="checkbox"]),
+    select,
+    textarea,
+    label {
+      display: block;
+      width: 100%;
+    }
+    textarea {
+      font: 13px monospace;
+      min-height: 90px;
+    }
+    h1 {
+      font-size: 18px;
+    }
+    #status {
+      color: #914600;
+    }
+    #results {
+      max-height: 160px;
+      overflow: auto;
+    }
+    #results button {
+      display: block;
+    }
+    small {
+      display: block;
+    }
+    @media (max-width: 700px) {
+      body {
+        grid-template-columns: 1fr;
+      }
+      aside {
+        height: 48dvh;
+      }
+      canvas {
+        height: 52dvh;
+      }
+    }
+  </style>
+  <aside>
+    <h1>OpenViệt GIS · Ngoại tuyến</h1>
+    <form id="login">
+      <select aria-label="Bản tải" id="copy"></select
+      ><input
+        required
+        type="password"
+        id="pass"
+        placeholder="Mật khẩu bản tải"
+        autocomplete="off"
+      /><button>Mở dự án</button
+      ><button type="button" id="remove">Xóa bản tải</button>
+    </form>
+    <p role="status" id="status"></p>
+    <section hidden id="project">
+      <strong id="title"></strong><small id="date"></small>
+      <button id="fit">Toàn cảnh</button> <button id="plus">+</button>
+      <button id="minus">−</button> <button id="close">Khóa</button>
+      <div id="layers"></div>
+      <input id="search" placeholder="Tìm mã hoặc thuộc tính" />
+      <div id="results"></div>
+      <form id="edit" hidden>
+        <strong id="feature"></strong>
+        <label>Thuộc tính<textarea id="props"></textarea></label>
+        <label>GeoJSON · EPSG:4326<textarea id="shape"></textarea></label>
+        <label
+          ><input id="move" type="checkbox" /> Chọn đỉnh rồi chạm vị trí
+          mới</label
+        >
+        <button id="save">Lưu trên máy</button>
+      </form>
+      <small
+        >Sửa JSON cho đối tượng hiện có. Tối đa 100 đối tượng hoặc 4 MB mỗi lớp.
+        Khi có mạng, vào Sao lưu và khôi phục để đồng bộ theo mã bản tải.</small
+      >
+    </section>
+  </aside>
+  <canvas></canvas>
+  <script type="module" src="./project113v1.js"></script>
+</html>
