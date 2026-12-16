@@ -1,5 +1,6 @@
 //! One isolated instance per worker. The host copies UTF-8 into a bounded
 //! exchange buffer and reads the response before reusing the same buffer.
+mod analysis;
 use geo::{
     BooleanOps, Buffer, Coord, Geometry, LineString, MapCoords, MultiLineString, MultiPoint,
     MultiPolygon, Point, Polygon, Validation,

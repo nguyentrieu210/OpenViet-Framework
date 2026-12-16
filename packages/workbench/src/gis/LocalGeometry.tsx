@@ -1,3 +1,4 @@
+import {Analysis} from "./AnalysisPanel";
 import {useEffect,useState} from 'react';
 import type {GisLayer} from './api';
 import {packPath} from './packPath';
@@ -38,7 +39,8 @@ function compute(items:Shape[],op:Action,distance:number,signal:AbortSignal):Pro
   });
 }
 
-export function LocalGeometry(){
+export function LocalGeometry(){return <Analysis><SelectedGeometry/></Analysis>}
+function SelectedGeometry(){
   const m=useGis();
   const selection=m.selection.length?m.selection:m.selected?[m.selected]:[];
   const selected=selection.length>100?[]:selection.map(p=>{
