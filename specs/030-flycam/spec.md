@@ -92,5 +92,12 @@ Báo cáo kiểm tra ảnh bay theo WGS84 và phép khớp 2D trên từng ảnh
 
 ## Xử lý cục bộ trong trình duyệt
 - **FR-020** Căn ảnh bằng WebAssembly ngay trong Framework và trang Flycam, không cài ứng dụng, không tải ảnh lên máy chủ, không yêu cầu lưu trước. Hỗ trợ WebGPU, CPU khi thiếu WebGPU, dừng, tiến độ, thử lại và xem camera, điểm màu, tải báo cáo, PLY và mô hình thưa. Không đổi quy trình Windows.
-- **FR-021** Cho phép DEM bề mặt và Ortho xem trước trên mô hình đã định vị. Từ chối bản đồ khi thiếu định vị hoặc sai điểm kiểm. Khi đổi ảnh hay tham số phải hủy kết quả trước. Nêu rõ giới hạn mô hình điểm thưa và phần cần bản Windows.
+- **FR-021** Cho phép DEM bề mặt và Ortho xem trước trên mô hình đã định vị. Từ chối bản đồ khi thiếu định vị hoặc sai điểm kiểm. Khi đổi ảnh hay tham số phải hủy kết quả trước. Bước tạo DEM dùng kết quả dựng dày theo FR-022 và FR-023.
 - **SC-014** Chạy thực mã WASM bằng Chromium với 8 JPEG có mốc, kiểm tra dừng và chạy lại, ít nhất 6 camera và 100 điểm, tải sản phẩm, giữ ảnh tại máy. Kiểm tra dùng lại mô hình, DEM và Ortho, chặn điểm kiểm dịch 5 m. Ghi riêng môi trường chưa thử.
+
+## Dựng dày và xuất bản trên web
+- **FR-022** Sau căn ảnh, dùng các cặp camera đã định hướng và ảnh gốc để tính chiều sâu, kiểm tra khớp thuận nghịch, loại điểm kém tin cậy, lưu điểm dày màu PLY. Hỗ trợ dừng, tái sử dụng kết quả trong phiên và báo thiếu dữ liệu. Không thay thế bằng nội suy điểm thưa khi xử lý thất bại.
+- **FR-023** Với mô hình định vị đạt kiểm tra, tạo DSM, DTM ước tính và Ortho từ điểm dày. Xuất GeoTIFF có hệ chiếu, kích thước ô, giá trị trống và ảnh PNG. Nêu rõ độ phân giải thực tế, vùng không có dữ liệu và giới hạn DTM. Giữ khả năng xử lý theo bước hoặc tự động.
+- **FR-024** Cấu hình S3 trong trình duyệt, xuất bản một nút sau khi có Ortho. Áp dụng FR-012 đến FR-014. Chỉ tiến trình gửi bản đồ mới kết nối đích HTTPS. Không lưu khóa ở trình duyệt, không chuyển khóa qua Framework, không gửi ảnh gốc. Báo rõ yêu cầu CORS, không ghi đè trang bên thứ ba, chỉ cập nhật trang hiện hành sau khi kiểm tra đủ sản phẩm.
+- **SC-015** Với 8 ảnh thử có mốc, vượt 1.000 điểm đo dày, đo được nhiều mức cao độ, đọc được PLY, GeoTIFF DSM, DTM, Ortho đúng hệ tọa độ, không chạy lại ghép dày khi chuyển từ DEM sang Ortho. Lỗi mốc 5 m phải chặn bản đồ. Thử cả chế độ tự động với JPEG GPS.
+- **SC-016** Từ Chromium xuất bản lên đích HTTPS thử nghiệm khác nguồn, kiểm tra chữ ký, loại và nội dung tệp, độ trong suốt, xem và phóng bản đồ, thử lại, từ chối truy cập, dừng, thay đổi đồng thời. Phân biệt kiểm thử mô phỏng với kho thật.

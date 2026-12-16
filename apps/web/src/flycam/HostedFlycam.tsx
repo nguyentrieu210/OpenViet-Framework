@@ -243,6 +243,7 @@ export default function HostedFlycam({
   }
 
   function done(msg: string) {
+    stop.current = undefined;
     setWorking(0);
     executing(false);
     progress(undefined);
@@ -252,6 +253,11 @@ export default function HostedFlycam({
     executing(true);
     progress({ label: 'Đang chuẩn bị', percent: 0 });
     say('');
+  }
+  function publishWeb() {
+    start();
+    const controller = (stop.current = new AbortController());
+    return { signal: controller.signal, progress };
   }
   function change(p: Params) {
     browserModel.current = undefined;
@@ -371,7 +377,7 @@ export default function HostedFlycam({
       done(friendlyError(e));
     }
   }
-  async function process(launch?: 'auto' | 'align' | 'dem' | 'ortho') {
+  async function process(launch?: 'dense' | 'auto' | 'align' | 'dem' | 'ortho') {
     if (busy || (launch && blocked)) return;
     try {
       progress({ label: 'Chuẩn bị dự án', percent: 0 });
@@ -388,7 +394,7 @@ export default function HostedFlycam({
             snapshot,
             abort.signal,
             progress,
-            launch === 'dem' || launch === 'ortho' ? browserModel.current : undefined,
+            launch === 'dense' || launch === 'dem' || launch === 'ortho' ? browserModel.current : undefined,
           );
           browserModel.current = built.model;
           setStage(built.run.files.has('ortho.png') ? 4 : built.run.files.has('dsm.png') ? 3 : 2);
@@ -402,6 +408,7 @@ export default function HostedFlycam({
         }
         return;
       }
+      if (launch === 'dense') throw Error('Chọn Chạy tự động để dựng điểm dày.');
       const saved =
         snapshot ||
         (await saveProject(params, photos, (i) =>
@@ -628,13 +635,15 @@ export default function HostedFlycam({
                     ? 'Bình đồ trực giao'
                     : stage === 3
                       ? 'Mô hình độ cao'
-                      : 'Đã căn ' + run.report.registered + ' ảnh'}
+                      : run.report.dense
+                        ? 'Đã dựng đám mây điểm dày'
+                        : 'Đã căn ' + run.report.registered + ' ảnh'}
             </strong>
             <div>
               {stage === 5
                 ? native
                   ? 'Chọn tệp ở bên phải để lưu. Bình đồ đã định vị có thể xuất lên WebP và S3.'
-                  : 'Chọn tệp bên phải để tải về. Bản Windows hỗ trợ xuất WebP lên S3.'
+                  : 'Tải tệp bên phải hoặc chọn WebP và S3 để xuất bản bình đồ.'
                 : !mapped
                   ? run.report.status === 'rejected'
                     ? 'Sai số mốc vượt ngưỡng. Kiểm tra tọa độ và dấu đo trước khi chạy lại.'
@@ -644,7 +653,7 @@ export default function HostedFlycam({
                     : stage === 3
                       ? native
                         ? 'Xem lớp bề mặt và địa hình ước tính trước khi tạo bình đồ.'
-                        : 'Xem bề mặt nội suy từ điểm thưa trước khi tạo bình đồ.'
+                        : 'Kiểm tra DSM và DTM ước tính từ điểm dày trước khi tạo bình đồ.'
                       : 'Kiểm tra độ phủ và đo trên bình đồ trước khi xuất.'}
             </div>
           </div>
@@ -654,6 +663,15 @@ export default function HostedFlycam({
           {stage === 2 && mapped && canVisit(3) ? (
             <Button type="primary" onClick={() => visit(3)}>
               Tạo DEM
+            </Button>
+          ) : stage === 2 &&
+            !native &&
+            !mapped &&
+            run.report.status === 'complete' &&
+            !run.report.dense &&
+            browserModel.current ? (
+            <Button type="primary" disabled={busy} onClick={() => process('dense')}>
+              Dựng điểm dày
             </Button>
           ) : stage === 3 && canVisit(4) ? (
             <Button type="primary" onClick={() => visit(4)}>
@@ -859,6 +877,7 @@ export default function HostedFlycam({
             run={run}
             busy={busy}
             start={start}
+            publishWeb={publishWeb}
             done={done}
           />
         ) : (

@@ -1,5 +1,47 @@
 import { useState, useEffect } from 'react';
-import { native, type Destination } from './desktop';
+import type { Run } from './results';
+import type { Upload } from './s3.worker';
+import { native, type Progress, type Destination } from './desktop';
+export type StartWeb = () => { signal: AbortSignal; progress: (p: Progress) => void };
+function publishBrowser(run: Run, settings: Destination, { signal, progress }: ReturnType<StartWeb>) {
+  const r = run.report,
+    image = run.files.get('ortho.png');
+  if (
+    !run.webOrtho ||
+    r.status !== 'complete' ||
+    !r.dense ||
+    !r.fit.epsg ||
+    !r.grid ||
+    !image ||
+    !r.files['ortho.png']
+  )
+    throw Error('Chỉ xuất bình đồ đã định vị và kiểm tra trong phiên.');
+  signal.throwIfAborted();
+  const worker = new Worker(new URL('./s3.worker.ts', import.meta.url), { type: 'module' });
+  const data: Upload = { settings, grid: r.grid, epsg: r.fit.epsg, image, digest: r.files['ortho.png'] };
+  return new Promise<{ url: string; uploaded: number; reused: number }>((resolve, reject) => {
+    function close() {
+      worker.terminate();
+      signal.removeEventListener('abort', abort);
+    }
+    function abort() {
+      close();
+      reject(Error('Đã dừng xuất bản. Bấm xuất lại để dùng tiếp các ô đã xác minh.'));
+    }
+    signal.addEventListener('abort', abort, { once: true });
+    worker.onmessage = ({ data }) => {
+      if (data.progress) return progress(data.progress);
+      close();
+      if (data.error) reject(Error(data.error));
+      else resolve(data.result);
+    };
+    worker.onerror = () => {
+      close();
+      reject(Error('Không mở được bộ xuất bản. Kiểm tra kết nối.'));
+    };
+    worker.postMessage(data);
+  });
+}
 const empty: Destination = {
   endpoint: '',
   region: 'us-east-1',
@@ -16,11 +58,15 @@ const empty: Destination = {
   remember: false,
 };
 export function Publish({
+  run,
+  publishWeb,
   busy,
   start,
   done,
 }: {
   busy: boolean;
+  run: Run;
+  publishWeb: StartWeb;
   start: () => void;
   done: (s: string) => void;
 }) {
@@ -52,10 +98,18 @@ export function Publish({
     </label>
   );
   async function publish() {
-    start();
+    if (native) start();
     link('');
     try {
-      const result = await native!.publish(s);
+      if (!native) {
+        const { url, uploaded, reused } = await publishBrowser(run, s, publishWeb());
+        link(url);
+        done(
+          'Đã ghi S3 · ' + uploaded + ' ô mới · dùng lại ' + reused + ' ô. Kiểm tra quyền xem tại URL web.',
+        );
+        return;
+      }
+      const result = await native.publish(s);
       link(result);
       done('Đã ghi S3. Kiểm tra quyền xem tại URL web.');
     } catch (e) {
@@ -65,65 +119,112 @@ export function Publish({
   return (
     <div className="fly-form">
       <h3>Đích xuất bản</h3>
-      {field('endpoint', 'Endpoint HTTPS · để trống nếu dùng AWS')}
-      <div className="fly-grid">
-        {field('region', 'Vùng')}
-        {field('bucket', 'Bucket')}
-      </div>
-      {field('prefix', 'Thư mục bản đồ riêng')}
-      {field('web', 'URL gốc phục vụ bucket (HTTPS)')}
-      <label className="fly-check">
-        <input
-          type="checkbox"
-          checked={s.pathStyle}
-          onChange={(e) => set({ ...s, pathStyle: e.target.checked })}
-        />
-        Địa chỉ dạng đường dẫn
-      </label>
-      {field('access', 'Access key', 'password')}
-      {field('secret', 'Secret key', 'password')}
-      {field('token', 'Session token (nếu có)', 'password')}
-      <label className="fly-check">
-        <input
-          type="checkbox"
-          checked={s.remember}
-          onChange={(e) => set({ ...s, remember: e.target.checked })}
-        />
-        Lưu khóa với bảo vệ của hệ điều hành
-      </label>
-      <div className="fly-grid">
-        {field('minZoom', 'Zoom từ', 'number')}
-        {field('maxZoom', 'Đến', 'number')}
-        {field('quality', 'WebP (1–100)', 'number')}
-      </div>
-      <p>Chỉ gửi ô ảnh, thông tin bản đồ và trang xem. Quyền đọc và tên miền do chủ kho quản lý.</p>
-      <strong>
-        s3://{s.bucket}/{s.prefix}/index.html
-      </strong>
-      <button
-        className="fly-primary"
-        disabled={busy || !s.access || !s.secret || !s.bucket || !s.web || !s.prefix}
-        onClick={publish}
-      >
-        Xuất bản WebP lên S3
-      </button>
-      <button
-        disabled={busy}
-        onClick={async () => {
-          try {
-            await native?.forget();
-            set(empty);
-            link('');
-          } catch (e) {
-            done(String(e));
-          }
-        }}
-      >
-        Xóa cấu hình
-      </button>
+      {!native && (
+        <small>Khóa chỉ dùng khi bảng này mở. Ưu tiên khóa tạm thời, giới hạn vào thư mục bản đồ.</small>
+      )}
+      <fieldset disabled={busy} style={{ display: 'contents' }}>
+        {field('endpoint', 'Endpoint HTTPS · để trống nếu dùng AWS')}
+        <div className="fly-grid">
+          {field('region', 'Vùng')}
+          {field('bucket', 'Bucket')}
+        </div>
+        {field('prefix', 'Thư mục bản đồ riêng')}
+        {field('web', 'URL gốc phục vụ bucket (HTTPS)')}
+        <label className="fly-check">
+          <input
+            type="checkbox"
+            checked={s.pathStyle}
+            onChange={(e) => set({ ...s, pathStyle: e.target.checked })}
+          />
+          Địa chỉ dạng đường dẫn
+        </label>
+        {field('access', 'Access key', 'password')}
+        {field('secret', 'Secret key', 'password')}
+        {field('token', 'Session token (nếu có)', 'password')}
+        {native ? (
+          <label className="fly-check">
+            <input
+              type="checkbox"
+              checked={s.remember}
+              onChange={(e) => set({ ...s, remember: e.target.checked })}
+            />
+            Lưu khóa với bảo vệ của hệ điều hành
+          </label>
+        ) : (
+          <details>
+            <summary>Cấu hình CORS của kho S3</summary>
+            <p>
+              Cho phép nguồn {location.origin} dùng HEAD và PUT. Hiển thị ETag, x-amz-meta-sha256 và
+              x-amz-meta-publisher.
+            </p>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(
+                    JSON.stringify(
+                      [
+                        {
+                          AllowedOrigins: [location.origin],
+                          AllowedMethods: ['HEAD', 'PUT'],
+                          AllowedHeaders: ['*'],
+                          ExposeHeaders: ['ETag', 'x-amz-meta-sha256', 'x-amz-meta-publisher'],
+                          MaxAgeSeconds: 300,
+                        },
+                      ],
+                      null,
+                      2,
+                    ),
+                  );
+                  done('Đã sao chép quy tắc. Ghép với CORS hiện có của bucket.');
+                } catch {
+                  done('Không có quyền sao chép. Kiểm tra quyền trình duyệt.');
+                }
+              }}
+            >
+              Sao chép quy tắc CORS
+            </button>
+          </details>
+        )}
+        <div className="fly-grid">
+          {field('minZoom', 'Zoom từ', 'number')}
+          {field('maxZoom', 'Đến', 'number')}
+          {field('quality', 'WebP (1–100)', 'number')}
+        </div>
+        <p>Chỉ gửi ô ảnh, thông tin bản đồ và trang xem. Quyền đọc và tên miền do chủ kho quản lý.</p>
+        <strong>
+          s3://{s.bucket}/{s.prefix}/index.html
+        </strong>
+        <button
+          className="fly-primary"
+          disabled={busy || !s.access || !s.secret || !s.bucket || !s.web || !s.prefix}
+          onClick={publish}
+        >
+          Xuất bản WebP lên S3
+        </button>
+        <button
+          disabled={busy}
+          onClick={async () => {
+            try {
+              await native?.forget();
+              set(empty);
+              link('');
+            } catch (e) {
+              done(String(e));
+            }
+          }}
+        >
+          Xóa cấu hình
+        </button>
+      </fieldset>
       {url && (
         <label>
           Đường dẫn bản đồ
+          {!native && (
+            <a href={url} target="_blank" rel="noopener noreferrer">
+              Mở bản đồ
+            </a>
+          )}
           <input readOnly onFocus={(e) => e.target.select()} value={url} />
         </label>
       )}

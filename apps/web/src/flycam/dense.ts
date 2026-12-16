@@ -1,0 +1,66 @@
+import type { Camera } from 'colmap-wasm';
+import type { Result } from './results';
+import type { Progress } from './desktop';
+import type { Photo } from './photos';
+import type { Model } from './browser';
+import type { Frame } from './stereo';
+export type Input = {
+  views: Frame[];
+  cam: Camera;
+  points: number[][];
+  mapped: boolean;
+  memory: number;
+  strip: number;
+  pairs: [number, number, number][];
+};
+export type Dense = {
+  cloud: File;
+  count: number;
+  sample: number[][];
+  pairs: number;
+  grid?: Result['grid'];
+  z?: Float32Array;
+  ground?: Float32Array;
+  coarsened?: boolean;
+};
+
+export function measure(model: Model, photos: Photo[], signal: AbortSignal, notify: (p: Progress) => void) {
+  signal.throwIfAborted();
+  const input: Input = {
+    views: model.geo.views.map((v) => ({
+      index: v.index,
+      center: v.center,
+      r: v.r.to1DArray(),
+      file: photos[v.index].file,
+    })),
+    cam: model.camera,
+    points: model.points.filter((_, i) => i % Math.ceil(model.points.length / 25000) === 0),
+    mapped: !!model.geo.fit.epsg,
+    memory: model.summary.config.memoryMiB,
+    strip: model.strip,
+    pairs: model.pairs,
+  };
+  const worker = new Worker(new URL('./dense.worker.ts', import.meta.url), { type: 'module' });
+  return new Promise<Dense>((resolve, reject) => {
+    function close() {
+      signal.removeEventListener('abort', abort);
+      worker.terminate();
+    }
+    function abort() {
+      close();
+      reject(signal.reason);
+    }
+    signal.addEventListener('abort', abort, { once: true });
+    worker.onmessage = ({ data }) => {
+      if (data.progress) return notify(data.progress);
+      close();
+      if (data.error) reject(Error(data.error));
+      else resolve(data.result);
+    };
+    worker.onerror = () => {
+      close();
+      reject(Error('Không dựng được điểm dày. Thử chế độ Tiết kiệm và kiểm tra RAM.'));
+    };
+    worker.postMessage(input);
+  });
+}

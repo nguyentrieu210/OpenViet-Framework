@@ -17,6 +17,8 @@ export type Result = {
   colmap: string;
   ties: number;
   dense?: number;
+  densePairs?: number;
+  denseResumed?: boolean;
   error: number;
   registered: number;
   total: number;
@@ -51,7 +53,7 @@ export type Result = {
   dsmRange?: number[];
   dtmRange?: number[];
 };
-export type Run = { report: Result; files: Map<string, File>; local: boolean };
+export type Run = { report: Result; files: Map<string, File>; webOrtho?: boolean; local: boolean };
 export function parseResult(json: string, snapshot: { id: string; source: string }, job?: string): Result {
   const v = JSON.parse(json);
   const vector = (a: unknown, n: number) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
