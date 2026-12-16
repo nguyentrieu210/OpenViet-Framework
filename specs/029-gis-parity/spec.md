@@ -352,3 +352,7 @@ Khi tăng chiều rộng bằng phím, ToolPalette thay chiều rộng nhưng gi
 - Giữ mép trái và trên trong sai số 1 CSS px khi đổi kích thước bằng phím hoặc chuột. Giới hạn theo chỗ còn trống và kích thước hợp lệ của hồ sơ. Thử phím thường và Shift, chạm cạnh, F5.
 - Esc, pointercancel, mất bắt con trỏ hay chuyển cửa sổ khi đang kéo phải khôi phục trạng thái ngay. Không lưu thao tác dở, không chuyển Esc xuống bản đồ làm mất nháp. Không bắt các thao tác tiếp theo sau khi đã hủy.
 - Gắn cả thanh nổi về hàng gốc từ nút của thanh phải trả focus tới tay nắm của cụm đầu tiên hiển thị, kể cả hàng gốc bị ẩn. Giữ thứ tự, lịch sử góc nhìn và công cụ đang dùng.
+
+### T161 · Phím tắt khi Địa cầu đang mở
+
+Ở chế độ Địa cầu, controls.css ẩn .ovg-map và useGisLayout chỉ tìm gis-map-canvas. F7 và F8 phải đặt focus vào bề mặt có thể thao tác đang hiển thị. Đổi giữa 2D và Địa cầu khi đang tập trung phải cho điều khiển đúng canvas, kể cả khi tải mã Địa cầu chậm. Không lấy focus khỏi hộp thoại, ô nhập và điều khiển khác nếu người dùng đã tiếp tục thao tác. Trả focus về khung ban đầu nếu còn hiển thị khi thoát. Không làm mất góc nhìn, công cụ, nét dở hay lựa chọn. Thử phím Space, mũi tên, F7, F8 và đóng mở lại.

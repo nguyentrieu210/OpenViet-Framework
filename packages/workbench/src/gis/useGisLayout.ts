@@ -4,7 +4,7 @@ import {useDockEdges} from './useDockEdges';
 import {panelKey} from '../registries';
 import {chromeOptions,type Chrome} from './layoutProfiles';
 
-export function useGisLayout(dock:DockviewApi|undefined,scope?:string){
+export function useGisLayout(dock:DockviewApi|undefined,scope?:string,globe=false){
   useDockEdges(dock);
   const key=scope&&scope+':bars';
   const [chrome,set]=useState(()=>{
@@ -38,10 +38,35 @@ export function useGisLayout(dock:DockviewApi|undefined,scope?:string){
     if(!center)return;
     const muted=dock.groups.filter(g=>g!==center&&!g.element.inert);
     for(const group of muted)group.element.inert=true;
-    const canvas=center.element.querySelector<SVGSVGElement>('[data-testid="gis-map-canvas"]');
-    (canvas?.getClientRects().length?canvas:center.element).focus({preventScroll:true});
-    return ()=>{for(const group of muted)group.element.inert=false};
-  },[dock,focus]);
+    const host=center.element;
+    const selector=globe?'[data-testid="gis-globe-canvas"]':'[data-testid="gis-map-canvas"]';
+    const origin=document.activeElement;
+    function focusSurface(){
+      const canvas=host.querySelector<SVGSVGElement|HTMLCanvasElement>(selector);
+      if(!canvas?.getClientRects().length)return false;
+      if(!canvas.closest('[inert]')&&!document.querySelector('dialog[open]')&&
+        (document.activeElement===origin||document.activeElement===document.body)){
+        canvas.focus({preventScroll:true});
+      }
+      return true;
+    }
+    // A lazy globe may arrive after the shortcut. Never take focus back from a later interaction.
+    let observer:MutationObserver|undefined;
+    function stop(){
+      observer?.disconnect();
+      document.removeEventListener('focusin',stop,true);
+      document.removeEventListener('pointerdown',stop,true);
+      window.removeEventListener('blur',stop);
+    }
+    if(!focusSurface()){
+      observer=new MutationObserver(()=>{if(focusSurface())stop()});
+      observer.observe(host,{childList:true,subtree:true,attributes:true,attributeFilter:['data-globe','hidden']});
+      document.addEventListener('focusin',stop,true);
+      document.addEventListener('pointerdown',stop,true);
+      window.addEventListener('blur',stop);
+    }
+    return ()=>{stop();for(const group of muted)group.element.inert=false};
+  },[dock,focus,globe]);
   useLayoutEffect(()=>{
     if(focus||!previous.current)return;
     const el=previous.current;

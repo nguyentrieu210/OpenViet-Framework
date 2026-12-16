@@ -132,7 +132,8 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   const {keys,color}=profile.settings;
   const preferences:Action={id:'workspace.preferences',title:'Phím tắt và giao diện',glyph:'options',run:()=>show('preferences')};
   const library=m.reviewKey&&m.reviewKey+':layouts';
-  const {focus,restore,toggle,chrome,change}=useGisLayout(dock,m.reviewKey);
+  const globe=m.alternate&&!m.busy;
+  const {focus,restore,toggle,chrome,change}=useGisLayout(dock,m.reviewKey,globe);
   const full=focus==='canvas';
   const layoutAction:Action={id:'workspace.layout',title:'Bố cục làm việc',glyph:'panel',off:!dock||!library||!!m.failure,
     run:()=>{restore();show('layouts')}};
@@ -262,7 +263,6 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
     ]);
   });
   const cartography=useContext(SpatialTools)?.cartography;
-  const globe=m.alternate&&!m.busy;
   useEffect(()=>{
     const handler=(e:KeyboardEvent)=>{
       if(!active||!projectId||!frame.current?.getClientRects().length||frame.current.closest('[inert]')||e.defaultPrevented||
