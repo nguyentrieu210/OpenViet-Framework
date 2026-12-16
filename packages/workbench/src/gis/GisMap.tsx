@@ -1,3 +1,5 @@
+import {openRuntime,type DraftRuntime} from './runtime';
+import {edits} from './mapGeometry';
 import {startFast} from './direct';
 import {changePath,transformPath,finishLocal} from './mapGeometry';
 import {groupPoints,weightOf,type Density} from './density';
@@ -255,6 +257,7 @@ export function GisMap({
   const metric=useMetric();
   const [accelerated,accelerate]=useState<boolean>();
   useEffect(()=>{let live=true;startFast().then(value=>{if(live)accelerate(value)});return()=>{live=false}},[]);
+  const runtime=useRef<DraftRuntime|undefined>(undefined);
   const [vertices, setVertices] = useState<XY[]>([]);
   const [undo, setUndo] = useState<XY[][]>([]);
   const [redo,setRedo]=useState<XY[][]>([]);
@@ -473,19 +476,21 @@ export function GisMap({
   const baseline=handle<0?vertices:drag.current!.before;
   const origin=handle<0?previous:baseline[handle-1];
   const includeDraft=!!snap&&!!snapPolicy?.draft&&!choosing&&kind!=='Point'&&!finished;
-  const draftTree=useMemo(()=>includeDraft?draftIndex(baseline,activeLayerId??'',handle<0?anchor:handle,handle>=0):undefined,
-    [includeDraft,baseline,activeLayerId,handle,anchor]);
   const match=(position:XY,index=handle,before=baseline)=>{
 
     if(!snap||!isPosition(position))return null;
     const exclude=editing&&!choosing?selected??undefined:undefined;
     if(!snapPolicy&&!choosing)return snap(position,view.resolution*10,exclude);
-    const draft=!includeDraft?undefined:index===handle&&before===baseline?draftTree:
-      draftIndex(before,activeLayerId??'',index<0?anchor:index,index>=0);
+    const draftAt=(limit:number)=>{
+      if(!includeDraft)return;
+      const [x,y]=project(position);
+      const ids=runtime.current?.candidates(before,unproject([x-limit,y-limit]),unproject([x+limit,y+limit]));
+      return draftIndex(before,activeLayerId??'',index<0?anchor:index,index>=0,ids);
+    };
     const from=index<0?previous:before[index-1];
     const mode=choosing?'edge':snapPolicy!.target;
     const tolerance=(layer:string)=>choosing?10:layerTolerance(snapPolicy!,layer,activeLayerId);
-    if(!choosing&&snapPolicy?.unit==='mercator')return snap(position,1000,exclude,{mode,tolerance,draft,origin:from});
+    if(!choosing&&snapPolicy?.unit==='mercator')return snap(position,1000,exclude,{mode,tolerance,draft:draftAt(1000),origin:from});
     // Index in projected metres, compare exact distances in screen pixels even when tilted.
     const cursor=screen(position),ground=(p:XY)=>fromScreen(plane.ground(p),view,size);
     const [x,y]=plane.ground(cursor),radius=choosing?10:25;
@@ -494,7 +499,7 @@ export function GisMap({
       const [u,v]=plane.ground([cursor[0]+dx,cursor[1]+dy]);
       limit=Math.max(limit,Math.hypot(x-u,y-v)*view.resolution);
     }
-    return snap(position,limit,exclude,{mode,tolerance,draft,origin:from,pixels:{screen,ground,cursor}});
+    return snap(position,limit,exclude,{mode,tolerance,draft:draftAt(limit),origin:from,pixels:{screen,ground,cursor}});
   };
   const hitSnap = cursor && !moving && !space && !finished ? match(rawPosition) : null;
   const free=hitSnap?.position??rawPosition;
@@ -517,7 +522,11 @@ export function GisMap({
     return resolvePoint(point,index,before);
   }
   const measurement=useMemo(()=>measuring?metric.path(vertices,tool==='area'):null,[measuring,vertices,tool,metric]);
-  const complete = useMemo(() => kind ? finishLocal(kind,vertices,validSketch) : null, [kind, vertices,accelerated]);
+  const complete = useMemo(() => {
+    if(!kind)return null;
+    const local=runtime.current?.finish(kind,vertices,handle>=0?baseline:undefined,edits.get(vertices));
+    return local===undefined?finishLocal(kind,vertices,validSketch):local;
+  },[kind,vertices,accelerated,handle,baseline]);
   const summary=useMemo(()=>complete?geometryText(complete,metric):'', [complete,metric]);
   const guide=drawing&&!finished&&!space&&cursor&&!moving&&preview&&!choosing&&handle<0&&isPosition(pointer)?pointer:undefined;
   function finishSketch(){
@@ -620,12 +629,17 @@ export function GisMap({
   useLayoutEffect(() => {
     freeze(false);explain('');
     if (drawing) setManualView(latest.current.view);
-    setVertices(latest.current.source?.vertices ?? []);
+    const initial=latest.current.source?.vertices ?? [];
+    setVertices(initial);
+    let active=true;
+    if(drawing)void openRuntime().then(store=>{if(active&&store){store.load(initial);runtime.current=store}});
+
     setUndo([]);setRedo([]);lock({});warnLock('');
     setFocusIndex(-1);
     setLocating(false);
     drag.current = null;
     setMoving(false);
+    return ()=>{active=false;runtime.current=undefined};
     // fitKey changes when background layers finish loading. Do not reset
     // an in-progress edit or its undo history on a viewport refit.
   }, [editMode, chosenId, editMode ? undefined : tool]);
@@ -651,6 +665,8 @@ export function GisMap({
   function commit(next: XY[], before = vertices) {
     freeze(false);explain('');setRedo([]);warnLock('');
     if(!locks.repeat||!next.length||locks.frame==='relative'&&next.length<2||(!locks.reference&&typeof locks.direction==='string'&&next.length<2))lock({});
+    const delta=edits.get(next);
+    runtime.current?.commit(before,next,delta&&!(kind==='Point'&&before.length)?delta:undefined);
     setUndo(stack => [...stack.slice(-49), before]);
     setVertices(next);
     setFocusIndex(-1);
@@ -659,14 +675,14 @@ export function GisMap({
     if (disabled || !undo.length) return;
     freeze(false);explain('');setRedo(stack=>[...stack.slice(-49),vertices]);
     lock({});warnLock('');
-    setVertices(changePath(undo[undo.length - 1]));
+    setVertices(runtime.current?.history(5,undo[undo.length-1])??undo[undo.length-1]);
     setUndo(undo.slice(0, -1));
     setFocusIndex(-1);
   }
   function redoStep(){
     if(disabled||!redo.length)return;
     setUndo(stack=>[...stack.slice(-49),vertices]);
-    freeze(false);explain('');setVertices(changePath(redo[redo.length-1]));setRedo(redo.slice(0,-1));
+    freeze(false);explain('');setVertices(runtime.current?.history(6,redo[redo.length-1])??redo[redo.length-1]);setRedo(redo.slice(0,-1));
     setFocusIndex(-1);lock({});warnLock('');
   }
   function addVertex(p: XY|null) {

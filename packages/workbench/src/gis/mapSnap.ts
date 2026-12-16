@@ -176,7 +176,18 @@ function index(entries: Array<{ref: Ref; shape: Shape}>) {
   return {vertices:pack(points),segments:pack(edges)};
 }
 
-export function draftIndex(vertices:XY[],layerId:string,skip:number,dragging:boolean){
+export function draftIndex(vertices:XY[],layerId:string,skip:number,dragging:boolean,ids?:Uint32Array){
+  if(ids){
+    const ref={layerId,featureId:'$sketch'};
+    const points:XY[]=[],lines:XY[][]=[];
+    for(const id of ids){
+      const i=id>>>1;
+      if(id%2===0){if(i!==skip)points.push(vertices[i])}
+      else if(!dragging||i!==skip&&i+1!==skip)lines.push([vertices[i],vertices[i+1]]);
+    }
+    return {vertices:index([{ref,shape:{points,lines:[],polygons:[]}}]).vertices,
+      segments:index([{ref,shape:{points:[],lines,polygons:[]}}]).segments}
+  }
   const lines:XY[][]=[];
   if(dragging){
     lines.push(vertices.slice(0,skip),vertices.slice(skip+1));

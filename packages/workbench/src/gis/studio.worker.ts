@@ -1,36 +1,42 @@
 export {};
+async function load(url: URL) {
+  return (await WebAssembly.instantiate(await (await fetch(url)).arrayBuffer()))
+    .instance.exports as any;
+}
+let speed: ReturnType<typeof load> | undefined,
+  studio: ReturnType<typeof load> | undefined;
 self.onmessage = async ({ data }) => {
   try {
     if (data.coords) {
       const coords: Float64Array = data.coords;
+      const rad = ((data.angle || 0) * Math.PI) / 180,
+        a = Math.cos(rad),
+        s = Math.sin(rad);
       try {
-        const { instance } = await WebAssembly.instantiate(
-          await (
-            await fetch(new URL("./speed.wasm?no-inline", import.meta.url))
-          ).arrayBuffer(),
-        );
-        const k = instance.exports as any;
+        const k = await (speed ??= load(
+          new URL("./speed.wasm?no-inline", import.meta.url),
+        ));
         const b = new Float64Array(k.memory.buffer, k.base(), coords.length);
         b.set(coords);
-        k.shift(coords.length / 2, data.x, data.y);
+        if (rad) k.affine(coords.length / 2, a, s, data.x, data.y);
+        else k.shift(coords.length / 2, data.x, data.y);
         coords.set(b);
-        self.postMessage({ coords, simd: true });
+        postMessage({ coords, simd: true }, { transfer: [coords.buffer] });
         return;
       } catch {
         for (let i = 0; i < coords.length; i += 2) {
-          coords[i] += data.x;
-          coords[i + 1] += data.y;
+          const x = coords[i],
+            y = coords[i + 1];
+          coords[i] = a * x - s * y + data.x;
+          coords[i + 1] = s * x + a * y + data.y;
         }
-        self.postMessage({ coords, simd: false });
+        postMessage({ coords, simd: false }, { transfer: [coords.buffer] });
         return;
       }
     }
-    const { instance } = await WebAssembly.instantiate(
-      await (
-        await fetch(new URL("./studio.wasm", import.meta.url))
-      ).arrayBuffer(),
-    );
-    const k = instance.exports as any;
+    const k = await (studio ??= load(
+      new URL("./studio.wasm", import.meta.url),
+    ));
     const bytes = new TextEncoder().encode(JSON.stringify(data));
     if (bytes.length > 8388608) throw Error("Tối đa 8 MiB JSON.");
     const addr = k.base();
