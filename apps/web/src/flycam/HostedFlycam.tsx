@@ -25,7 +25,8 @@ import {
 } from './photos';
 import { native, type Progress } from './desktop';
 import { defaults, filesByName, openProject, saveProject, type Params, type Snapshot } from './project';
-import { Settings } from './Settings';
+import { Settings, WebStageBar } from './Settings';
+import { original, type Quality } from './quality';
 import { Survey } from './Survey';
 import { Results } from './Results';
 import { parseResult, type Run } from './results';
@@ -225,15 +226,26 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
   const needGPS = params.ref.mode === 'gps' && !check.gps;
   const blocked = check.missing > 0 || needGPS;
   const [stage, setStage] = useState(2);
+  const [editing, editStep] = useState(false);
   const [working, setWorking] = useState(0);
   const step = working || (tab === 'Kết quả' ? stage : tab === 'Xử lý' ? 2 : 1);
   const mapped = !!run?.report.fit.epsg && run.report.status === 'complete';
   const dem = run?.files.has('dsm.png') || run?.files.has('dtm.png');
   const ortho = run?.files.has('ortho.png');
-  const workflow = ['Chọn ảnh', 'Căn ảnh', 'Tạo DEM', 'Tạo Ortho', 'Xuất'];
+  const workflow = native
+    ? ['Chọn ảnh', 'Căn ảnh', 'Tạo DEM', 'Tạo Ortho', 'Xuất']
+    : ['Chọn ảnh', 'Căn ảnh', 'Điểm dày', 'Tạo DEM', 'Tạo Ortho', 'Xuất'];
   function canVisit(n: number) {
     if (busy) return false;
     if (!photos.length) return n === 1;
+    if (!native) {
+      if (n === 3)
+        return !!run?.report.dense || (!!browserModel.current && run?.report.status === 'complete');
+      if (n === 4) return !!dem || (mapped && !!run?.report.dense && !!browserModel.current);
+      if (n === 5) return !!ortho || (mapped && !!dem && !!browserModel.current);
+      if (n === 6) return !!run;
+      return true;
+    }
     if (n === 3) return !!dem || (mapped && !!(native || browserModel.current));
     if (n === 4) return !!ortho || (!!dem && mapped && !!(native || browserModel.current));
     if (n === 5) return !!run;
@@ -243,6 +255,12 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     if (!canVisit(n)) return;
     if (n === 1) return photos.length ? go('Ảnh') : input.current?.click();
     if (n === 2) return go('Xử lý');
+    if (!native) {
+      setStage(n);
+      editStep(n >= 3 && n <= 5);
+      go('Kết quả');
+      return;
+    }
     if (n === 3 && !dem) return void process('dem');
     if (n === 4 && !ortho) return void process('ortho');
     setStage(n);
@@ -269,6 +287,14 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
   function detach() {
     checkpoint.current = undefined;
     setPending(undefined);
+  }
+  function qualityChange(quality: Quality) {
+    // Alignment depends on the images, poses and markers, not the later output sizes.
+    setParams({ ...params, profile: { ...params.profile, quality } });
+    save(undefined);
+    result(undefined);
+    setPending(undefined);
+    say('');
   }
   function change(p: Params) {
     detach();
@@ -303,6 +329,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     filterBy('Tất cả');
     go('Ảnh');
     setStage(2);
+    editStep(false);
     chooseMark(0);
     change(defaults);
     done('');
@@ -379,7 +406,8 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         }
         detach();
         browserModel.current = undefined;
-        setStage(5);
+        setStage(6);
+        editStep(false);
         result({ report, files: verified, local: false });
         go('Kết quả');
       } else {
@@ -394,16 +422,24 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       done(friendlyError(e));
     }
   }
-  async function web(launch: Phase, restore?: Job) {
+  async function web(launch: Phase, restore?: Job, choice?: Quality) {
     if (busy) return;
     start();
-    setWorking(launch === 'dem' ? 3 : launch === 'ortho' ? 4 : 2);
+    setWorking(launch === 'dense' ? 3 : launch === 'dem' ? 4 : launch === 'ortho' ? 5 : 2);
     const abort = (stop.current = new AbortController());
     const old = restore ?? checkpoint.current;
     const cache = !!restore || autoSave;
     const id = old?.id ?? crypto.randomUUID();
     const execute = async () => {
       let input = { photos, params, snapshot };
+      const q = params.profile.quality ?? original;
+      if (choice && (choice.dense !== q.dense || choice.dem !== q.dem || choice.ortho !== q.ortho)) {
+        input = {
+          photos,
+          params: { ...params, profile: { ...params.profile, quality: choice } },
+          snapshot: undefined,
+        };
+      }
       if (restore) {
         progress({ label: 'Đang mở bản tự lưu', percent: 0 });
         const saved = await reopen(restore, owner);
@@ -430,8 +466,14 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         });
         job = restore?.complete ? restore : await begin(owner, launch, input, id, old);
         checkpoint.current = job;
-        abort.signal.throwIfAborted();
       }
+      if (choice && input.params !== params) {
+        setParams(input.params);
+        save(undefined);
+        result(undefined);
+        go('Xử lý');
+      }
+      abort.signal.throwIfAborted();
       const { processBrowser } = await import('./browser');
       const previous = !restore && (!cache || old) ? browserModel.current : undefined;
       const built = await processBrowser(
@@ -440,14 +482,28 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         launch,
         input.snapshot,
         abort.signal,
-        progress,
+        (update) => {
+          if (launch === 'auto' && update.percent < 99)
+            setWorking(update.percent >= 86 ? 5 : update.percent >= 85 ? 4 : update.percent >= 70 ? 3 : 2);
+          progress(update);
+        },
         previous,
         job && { id: job.id, revision: job.revision, owner },
         !!restore?.complete,
+        previous && !restore ? run : undefined,
       );
       abort.signal.throwIfAborted();
       browserModel.current = built.model;
-      setStage(built.run.files.has('ortho.png') ? 4 : built.run.files.has('dsm.png') ? 3 : 2);
+      setStage(
+        built.run.files.has('ortho.png')
+          ? 5
+          : built.run.files.has('dsm.png')
+            ? 4
+            : built.run.report.dense
+              ? 3
+              : 2,
+      );
+      editStep(false);
       result(built.run);
       setPending(undefined);
       go('Kết quả');
@@ -649,7 +705,11 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       <div className="fly-actions fly-tabs">
         <div className="fly-steps" aria-label="Các bước dựng ảnh">
           {workflow.map((title, i) => {
-            const complete = [!check.missing, !!run, dem, ortho, false][i];
+            const complete = (
+              native
+                ? [!check.missing, !!run, dem, ortho, false]
+                : [!check.missing, !!run, !!run?.report.dense, dem, ortho, false]
+            )[i];
             return (
               <button
                 key={title}
@@ -710,7 +770,21 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
           </>
         )}
       </div>
-      {current && tab === 'Kết quả' && run && (
+      {current && tab === 'Kết quả' && run && !native && (
+        <WebStageBar
+          key={run.report.id + '-' + stage + '-' + editing}
+          stage={stage}
+          editing={editing}
+          run={run}
+          busy={busy}
+          quality={params.profile.quality ?? original}
+          available={!!browserModel.current}
+          visit={visit}
+          settings={() => go('Xử lý')}
+          onRun={(phase, q) => web(phase, undefined, q)}
+        />
+      )}
+      {current && tab === 'Kết quả' && run && native && (
         <div className="fly-checkbar">
           <div>
             <strong>
@@ -750,15 +824,6 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
           {stage === 2 && mapped && canVisit(3) ? (
             <Button type="primary" onClick={() => visit(3)}>
               Tạo DEM
-            </Button>
-          ) : stage === 2 &&
-            !native &&
-            !mapped &&
-            run.report.status === 'complete' &&
-            !run.report.dense &&
-            browserModel.current ? (
-            <Button type="primary" disabled={busy} onClick={() => process('dense')}>
-              Dựng điểm dày
             </Button>
           ) : stage === 3 && canVisit(4) ? (
             <Button type="primary" onClick={() => visit(4)}>
@@ -964,7 +1029,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
           </div>
         ) : tab === 'Kết quả' && run ? (
           <Results
-            stage={stage}
+            stage={native || stage < 3 ? stage : stage - 1}
             key={run.report.id + '-' + stage}
             run={run}
             busy={busy}
@@ -1004,7 +1069,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
                     notice={say}
                   />
                 ) : (
-                  <Settings gps={check.gps} params={params} change={change} />
+                  <Settings qualityChange={qualityChange} gps={check.gps} params={params} change={change} />
                 )}
               </fieldset>
             )}

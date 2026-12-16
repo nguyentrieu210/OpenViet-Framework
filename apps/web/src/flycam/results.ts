@@ -1,3 +1,4 @@
+import type { Quality } from './quality';
 export type XY = [number, number];
 export function metrics(points: XY[]) {
   let distance = 0,
@@ -18,6 +19,7 @@ export type Result = {
   ties: number;
   dense?: number;
   densePairs?: number;
+  denseGsd?: number;
   denseEngines?: string[];
   denseResumed?: boolean;
   error: number;
@@ -29,6 +31,10 @@ export type Result = {
   coverage?: number;
   resumed?: boolean;
   config: {
+    quality?: Quality;
+    alignmentPixels?: number;
+    densePixels?: number;
+    orthoPixels?: number;
     acceleration?: { device: string; extraction: string; matching: string; reason?: string };
     mode: string;
     memoryMiB: number;
@@ -51,6 +57,8 @@ export type Result = {
   points: number[][];
   cameras: { index: number; center: number[] }[];
   files: Record<string, string>;
+  orthoGrid?: Result['grid'];
+  demResumed?: boolean;
   dsmRange?: number[];
   dtmRange?: number[];
 };
@@ -88,15 +96,18 @@ export function parseResult(json: string, snapshot: { id: string; source: string
   const raster = Object.keys(v.files).some((name) => /^(ortho|dtm|dsm)\.(png|tif)$/.test(name));
   if (
     (raster && (v.status !== 'complete' || !Number.isSafeInteger(v.fit.epsg) || v.fit.epsg <= 0 || !grid)) ||
-    (grid != null &&
-      (!Number.isFinite(grid.left) ||
-        !Number.isFinite(grid.top) ||
-        !Number.isFinite(grid.gsd) ||
-        grid.gsd <= 0 ||
-        !Number.isSafeInteger(grid.width) ||
-        grid.width <= 0 ||
-        !Number.isSafeInteger(grid.height) ||
-        grid.height <= 0))
+    [grid, v.orthoGrid].some(
+      (grid) =>
+        grid != null &&
+        (!Number.isFinite(grid.left) ||
+          !Number.isFinite(grid.top) ||
+          !Number.isFinite(grid.gsd) ||
+          grid.gsd <= 0 ||
+          !Number.isSafeInteger(grid.width) ||
+          grid.width <= 0 ||
+          !Number.isSafeInteger(grid.height) ||
+          grid.height <= 0),
+    )
   )
     throw Error('Kết quả bản đồ thiếu định vị, không đạt kiểm tra hoặc sai lưới đo.');
   return v;

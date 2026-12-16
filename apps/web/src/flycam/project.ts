@@ -1,8 +1,10 @@
+import { standard, validQuality, type Quality } from './quality';
 import { hash, inspectPhoto, photoName, type Photo } from './photos';
 import { checkMarkers, type Marker, type Reference } from './survey';
 import { native } from './desktop';
 
 export type Profile = {
+  quality?: Quality;
   accelerator?: 'auto' | 'cpu' | 'cuda' | 'opencl' | 'hybrid';
   mode: 'low' | 'balanced' | 'high' | 'custom';
   threads: number;
@@ -13,6 +15,7 @@ export type Profile = {
   stage: 'align' | 'full';
   outputs: string[];
 };
+export const presets = { low: [960, 2, 2, 480], balanced: [1800, 4, 4, 768], high: [3200, 8, 8, 1024] };
 export type Params = { name: string; ref: Reference; marks: Marker[]; profile: Profile };
 export const defaults: Params = {
   name: 'Chuyến bay mới',
@@ -20,6 +23,7 @@ export const defaults: Params = {
   marks: [],
   profile: {
     mode: 'balanced',
+    quality: native ? undefined : standard,
     threads: 4,
     ram: 4,
     side: 1800,
@@ -103,6 +107,7 @@ export async function openProject(files: File[], step: (n: number) => void) {
     !['low', 'balanced', 'high', 'custom'].includes(p.profile?.mode) ||
     (p.profile.accelerator !== undefined &&
       !['auto', 'cpu', 'cuda', 'opencl', 'hybrid'].includes(p.profile.accelerator)) ||
+    (p.profile.quality !== undefined && !validQuality(p.profile.quality)) ||
     !Array.isArray(p.profile.outputs) ||
     !['relative', 'gps', 'gcp'].includes(p.ref?.mode) ||
     typeof p.ref.height !== 'string' ||
@@ -156,6 +161,7 @@ export async function openProject(files: File[], step: (n: number) => void) {
     photos.push({ ...photo, name: item.name });
   }
   if (!links) await native?.activate(manifest, source);
+  const [side, threads, ram, tile] = presets[p.profile.mode as keyof typeof presets] ?? presets.balanced;
   return {
     photos,
     snapshot: { id: p.id, source },
@@ -163,7 +169,7 @@ export async function openProject(files: File[], step: (n: number) => void) {
       name: p.name,
       ref: p.ref,
       marks: p.marks,
-      profile: { ...defaults.profile, ...p.profile },
+      profile: { ...defaults.profile, side, threads, ram, tile, ...p.profile },
     } as Params,
   };
 }

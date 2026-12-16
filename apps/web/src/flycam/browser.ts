@@ -1,3 +1,4 @@
+import { original, cameraFor } from './quality';
 import { readPart, writePart, type Key } from './recovery';
 import { Matrix } from 'ml-matrix';
 import { measure, type Dense } from './dense';
@@ -260,10 +261,12 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
     pairs: shared,
     strip: Number.isInteger(p.tile) ? Math.max(64, Math.min(768, p.tile)) : 256,
     dense: undefined as Dense | undefined,
+    denseSide: 0,
     geo: { fit: geo.fit, passed: geo.passed, views: geo.views },
     points,
     model,
     camera: rec.camera,
+    originalSide: Math.max(width, height) as number | undefined,
     summary: {
       registered: cameras.length,
       cameras,
@@ -313,6 +316,7 @@ export async function processBrowser(
   previous?: Model,
   job?: Key,
   completed = false,
+  last?: Run,
 ) {
   const start = performance.now();
   signal.throwIfAborted();
@@ -345,10 +349,27 @@ export async function processBrowser(
   }
   signal.throwIfAborted();
   const { summary, points, geo } = model;
+  const quality = params.profile.quality ?? original;
+  // Earlier saves only recorded the reduced alignment camera. Recover the true
+  // image extent before rescaling intrinsics, even after opening a completed job.
+  if (!model.originalSide && (quality.dense || quality.ortho === 0) && geo.views.length) {
+    const source = await createImageBitmap(photos[geo.views[0].index].file);
+    model.originalSide = Math.max(source.width, source.height);
+    source.close();
+    signal.throwIfAborted();
+  }
+  const cam = cameraFor(model.camera, quality.dense, model.originalSide);
+  if ((model.denseSide ?? 0) !== quality.dense) model.dense = undefined;
+  model.denseSide = quality.dense;
   const report: Result & { version: number } = {
     version: 1,
     ...summary,
-    config: { ...summary.config, stage: phase },
+    config: {
+      ...summary.config,
+      stage: phase,
+      quality,
+      alignmentPixels: Math.max(model.camera.width, model.camera.height),
+    },
     warnings: [...summary.warnings],
     id: crypto.randomUUID(),
     project: saved?.id ?? crypto.randomUUID(),
@@ -383,7 +404,7 @@ export async function processBrowser(
         };
     }
     report.denseResumed = !!model.dense;
-    const dense = model.dense ?? (await measure(model, photos, signal, notify, job));
+    const dense = model.dense ?? (await measure(model, photos, signal, notify, job, cam));
     if (job && !report.denseResumed) {
       const pack = (v?: Float32Array) => v && new Blob([v.buffer as ArrayBuffer]);
       await writePart(
@@ -395,12 +416,15 @@ export async function processBrowser(
       );
     }
     model.dense = dense;
+    report.config.densePixels = Math.max(cam.width, cam.height);
+    report.denseGsd = dense.grid?.gsd;
     report.dense = dense.count;
     report.densePairs = dense.pairs;
     report.denseEngines = dense.engines;
     report.points = dense.sample;
     files.set('cloud.ply', dense.cloud);
-    if (geo.fit.epsg) {
+    if (geo.fit.epsg && phase !== 'dense') {
+      const reuse = report.denseResumed ? (last ?? (await readPart<Run>(job, 'result'))) : undefined;
       await surface(
         model,
         photos,
@@ -410,6 +434,9 @@ export async function processBrowser(
         report,
         files,
         job,
+        cam,
+        quality,
+        reuse,
       );
     }
   }

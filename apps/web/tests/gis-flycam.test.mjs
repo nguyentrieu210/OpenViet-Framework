@@ -117,3 +117,38 @@ test('Flycam hashes large products in bounded chunks, including a short tail and
   await assert.rejects(hash(product, AbortSignal.abort()), { name: 'AbortError' });
   assert.equal(reads, 5);
 });
+
+test('Flycam independent dense intrinsics, grid alignment, partial edges and checkpoint dependencies', async () => {
+  const { sampleColor, cameraFor, changedParts, validQuality, standard, elevations, scaledGrid } =
+    await import('../src/flycam/quality.ts');
+  const cam = { width: 800, height: 600, cx: 400, cy: 300, focal: 720 };
+  assert.deepEqual(cameraFor(cam, 3200, 1600), { width: 1600, height: 1200, cx: 800, cy: 600, focal: 1440 });
+  assert.equal(cameraFor(cam, 0, 2000), cam);
+  assert.deepEqual(standard, { dense: 1800, dem: 1, ortho: 0 });
+  const low = { width: 960, height: 640, cx: 480, cy: 320, focal: 900 };
+  assert.equal(cameraFor(low, 3200, 5472).focal, 3000);
+  const texture = new Uint8ClampedArray([
+    0, 20, 40, 255, 40, 60, 80, 255, 80, 100, 120, 255, 120, 140, 160, 255,
+  ]);
+  const target = new Uint8ClampedArray(12);
+  sampleColor(texture, 2, 2, 1, 1, target, 0);
+  sampleColor(texture, 2, 2, 1.99, 1.99, target, 4);
+  sampleColor(texture, 2, 2, 0.1, 0.1, target, 8);
+  assert.deepEqual([...target], [60, 80, 100, 0, 120, 140, 160, 0, 0, 20, 40, 0]);
+  assert.ok(!validQuality({ ...standard, dem: 0 }));
+  assert.ok(!validQuality({ ...standard, dense: -1 }));
+  const grid = { left: 100, top: 200, width: 3, height: 3, gsd: 0.1 };
+  assert.deepEqual(scaledGrid(grid, 2), { ...grid, width: 2, height: 2, gsd: 0.2 });
+  assert.deepEqual(
+    [...elevations(new Float32Array([3, -9999, 6, 5, 4, 8, -9999, -9999, 9]), grid, 2)],
+    [4, 7, -9999, 9],
+  );
+  assert.deepEqual(changedParts(standard, { ...standard, ortho: 2 }), ['ortho:']);
+  assert.deepEqual(changedParts(standard, { ...standard, dem: 4 }), ['ortho:', 'result']);
+  assert.deepEqual(changedParts(standard, { ...standard, dense: 640 }), [
+    'pair:',
+    'dense',
+    'ortho:',
+    'result',
+  ]);
+});
