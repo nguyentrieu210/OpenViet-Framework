@@ -7,6 +7,8 @@ export async function checkRenewal(browser,origin,principal,points) {
   const page=await browser.newPage({viewport:{width:1440,height:870}});
   const issuer=origin+'/auth/v1/',clientId='example',binding='b'.repeat(43);
   let nonce,attempts=0,issued=0,clock=Date.now(),error;
+  let releaseFailure;
+  const pendingFailure=new Promise(resolve=>{releaseFailure=resolve});
   const fulfill=(route,json,status=200)=>route.fulfill({status,json});
   await page.clock.install();
   await page.route('**/*',async route=>{
@@ -16,7 +18,10 @@ export async function checkRenewal(browser,origin,principal,points) {
     if(path==='/__ovf/id/renew'){
       nonce=req.postDataJSON();
       if(nonce.binding!==binding)error='invalid binding';
-      if(++attempts===1)return fulfill(route,{},503);
+      if(++attempts===1){
+        await pendingFailure;
+        return fulfill(route,{},503);
+      }
       return fulfill(route,{query:'?state='+nonce.state+'&code=temporary'});
     }
     if(path==='/auth/v1/oidc/token'){
@@ -47,21 +52,45 @@ export async function checkRenewal(browser,origin,principal,points) {
     await page.locator('[data-tool=openviet_gis] input[type=file]').setInputFiles({name:'flight.geojson',mimeType:'application/geo+json',buffer:points});
     const marker=await page.getByTestId('gis-local-feature').first().elementHandle();
     const token=()=>page.evaluate(()=>sessionStorage.getItem('ovf:session:token'));
+    // Only observe the clock installed in this isolated page. Always delegate
+    // unchanged. The route receiving a request does not mean that React has
+    // consumed the response and scheduled a retry yet.
+    await page.evaluate(()=>{
+      const schedule=window.setTimeout;
+      const timers=window.renewalTimers=[];
+      window.setTimeout=function(handler,delay,...args){
+        const id=schedule.call(window,handler,delay,...args);
+        if(delay===15000||delay>=100000)timers.push(delay);
+        return id;
+      };
+    });
+    const scheduled=(min,max)=>page.evaluate(([a,b])=>window.renewalTimers.some(d=>d>=a&&d<=b),[min,max]);
+    const resetLog=()=>page.evaluate(()=>{window.renewalTimers.length=0});
     await page.clock.fastForward(781000);
     await expect.poll(()=>attempts).toBe(1);
-    await page.waitForTimeout(120);
     assert.equal(await token(),'ovf_session_first');
+    await resetLog();
+    releaseFailure();
+    await expect.poll(()=>scheduled(15000,15000)).toBe(true);
+    assert.equal(await token(),'ovf_session_first');
+    await resetLog();
     clock=await page.evaluate(()=>Date.now()+16000);
     await page.clock.fastForward(16000);
     await expect.poll(token).toBe('ovf_session_renewed');
+    assert.equal(attempts,2);
+    await expect.poll(()=>scheduled(750000,780000)).toBe(true);
     assert.equal(await marker.evaluate(n=>n.isConnected),true);
+    await resetLog();
     await page.clock.fastForward(781000);
     await expect.poll(()=>attempts).toBe(3);
-    await page.waitForTimeout(200);
+    await expect.poll(()=>scheduled(100000,120000)).toBe(true);
+    assert.equal(await token(),'ovf_session_renewed');
     assert.equal(error,undefined);
     assert.equal(issued,1);
     await page.clock.fastForward(121000);
     await expect.poll(token).toBe(null);
+    assert.equal(attempts,3);
+    assert.equal(issued,1);
     console.log('13-minute renewal, retry, PKCE, GIS retention, membership mismatch and expiry passed.');
-  }finally{await page.close()}
+  }finally{releaseFailure();await page.close()}
 }

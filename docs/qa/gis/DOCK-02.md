@@ -20,3 +20,5 @@ T166 · Khi danh sách cập nhật sớm, nút màn hình 1920 có thể biến
 Ở 230add5, khi hai bảng tách liên tiếp, cùng x=112 và y=80 có thể làm mất thanh tiêu đề dưới. Kiểm cả hai thứ tự, không đổi tọa độ nút gắn bảng đầu, thử bấm nút không bị che ở 1440 × 900, F5 và 1024 × 560. Rút dự án trong lúc kéo, cấp lại project.read và gắn cả hai bảng. So hành vi ghép, tách, phục hồi nhóm qua QMainWindow.saveState và restoreState trên Qt trong QGIS Desktop tạm, độc lập với phân quyền web.
 
 Cây thử 75e838569e497e5f0937317d23acbadca33aadf6. QGIS 3.44.16 khôi phục Browser với hình chữ nhật (340,180,350,320). Khung web mở lần lượt cho nút gắn ở x=269 và 579 px, đảo thứ tự cho x=268 và 580 px. Cả hai thứ tự qua thử mất quyền khi thu khung.
+
+c657b6c · QGIS Desktop 3.44.16 và Chromium 141 trên i7 xác nhận phục hồi ghép và tách. Hai thứ tự thử gắn lại sau F5, thu nhỏ và rút quyền đều đạt. Kiểm tra này chưa bao phủ phần cứng nhiều màn hình.

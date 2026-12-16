@@ -26,3 +26,5 @@ T172 · Trên 3759198ad4239326e3cbcc465c93a5e20a2afb5f, dùng Chromium 141 và t
 ### T174 · Bộ đối chiếu mở rộng
 
 Bổ sung kiểm độ lệch cột thật ở QGIS Desktop bằng assert, 21 lần đo gồm một mốc và mười lần mở đóng. Kiểm khung nổi trong DOCK-02.
+
+c657b6c · Chạy cùng bảng phải, AI và bảng dưới, 60 lần đóng không lệch cột trái. 21 mốc đo của QGIS Desktop đều 294 px. Chưa xác minh giao tiếp cửa sổ phụ trên mọi host.

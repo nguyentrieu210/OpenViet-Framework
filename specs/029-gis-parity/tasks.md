@@ -73,7 +73,7 @@ Hai người sửa hai đa giác chung cạnh và một đối tượng có lỗ
 - [ ] T043 [US5] FR-041 EDIT-06 Đối chiếu chia, ghép, sửa vòng trong, đa phần và xóa tập chọn. Đặt ca chạy tại `e2e/parity/EDIT-06.mjs` và kết quả tại `docs/qa/gis/EDIT-06.md`. | check: EDIT-06
 - [ ] T044 [US5] FR-042 EDIT-07 Đối chiếu khóa XY, tọa độ tương đối, góc, dài, song song, vuông góc và đường dựng. Đặt ca chạy tại `e2e/parity/EDIT-07.mjs` và kết quả tại `docs/qa/gis/EDIT-07.md`. | check: EDIT-07
 - [ ] T045 [US5] FR-043 EDIT-08 Đối chiếu hai phiên sửa cùng phiên bản. Đặt ca chạy tại `e2e/parity/EDIT-08.mjs` và kết quả tại `docs/qa/gis/EDIT-08.md`. | check: EDIT-08
-- [ ] T046 [US5] FR-044 EDIT-09 Đối chiếu so chiều dài, diện tích và phương vị với hình chuẩn QGIS cùng ellipsoid, đơn vị, CRS và chế độ phẳng hay trắc địa. Đặt ca chạy tại `e2e/parity/EDIT-09.mjs` và kết quả tại `docs/qa/gis/EDIT-09.md`. | check: EDIT-09
+- [x] T046 [US5] FR-044 EDIT-09 Đối chiếu so chiều dài, diện tích và phương vị với hình chuẩn QGIS cùng ellipsoid, đơn vị, CRS và chế độ phẳng hay trắc địa. Đặt ca chạy tại `e2e/parity/EDIT-09.mjs` và kết quả tại `docs/qa/gis/EDIT-09.md`. | check: EDIT-09
 
 ## US6 · Xử lý không gian và raster
 
@@ -269,13 +269,14 @@ T001 → T002 → US1 và US2 là lát cắt đầu. Sau đó tuân theo các ph
 
 - [ ] T169 [US5] FR-037 FR-038 Chốt điểm mới ngay sau nhấp chuột, cho giữ nháp thủ công và giữ nguyên sửa đỉnh, nhập số. Kiểm quyền và hủy tại `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/src/gis/drawing.css`, `e2e/parity/EDIT-02.mjs`, `e2e/parity/EDIT-03.mjs`, `e2e/parity/EDIT-08.mjs`, `e2e/parity/SHELL-06.mjs`, `e2e/parity/COLLAB-03.mjs`, `docs/qa/gis/EDIT-02.md`. | check: EDIT-02, EDIT-03, EDIT-08, SHELL-06, COLLAB-03
 
-- [ ] T170 [US5] FR-044 Chế độ đo cầu, ellipsoid WGS 84, hệ phẳng, đơn vị, cảnh báo và đối chiếu phương vị với QGIS ở `packages/workbench/src/gis/mapMeasure.ts`, `packages/workbench/src/gis/MeasureOptions.tsx`, `packages/workbench/src/gis/LiveMeasurements.tsx`, `packages/workbench/src/gis/OnlineGis.tsx`, `packages/workbench/src/gis/Panels.tsx`, `packages/workbench/src/gis/GeometryReview.tsx`, `packages/workbench/package.json`, `pnpm-lock.yaml`, `scripts/check-gis-measures.py`, `e2e/parity/EDIT-09.mjs`, `docs/qa/gis/EDIT-09.md`. | check: EDIT-09, EDIT-02, PyQGIS
+- [x] T170 [US5] FR-044 Chế độ đo cầu, ellipsoid WGS 84, hệ phẳng, đơn vị, cảnh báo và đối chiếu phương vị với QGIS ở `packages/workbench/src/gis/mapMeasure.ts`, `packages/workbench/src/gis/MeasureOptions.tsx`, `packages/workbench/src/gis/LiveMeasurements.tsx`, `packages/workbench/src/gis/OnlineGis.tsx`, `packages/workbench/src/gis/Panels.tsx`, `packages/workbench/src/gis/GeometryReview.tsx`, `packages/workbench/package.json`, `pnpm-lock.yaml`, `scripts/check-gis-measures.py`, `e2e/parity/EDIT-09.mjs`, `docs/qa/gis/EDIT-09.md`. | check: EDIT-09, EDIT-02, PyQGIS
 
 - [ ] T171 [US9] FR-074 Sinh cảnh Flycam tạm, so mô hình và mốc độc lập với QGIS, ghi kết quả và kiểm tra lỗi qua `scripts/fixture-gis-flight.py`, `scripts/check-gis-flight.py`, `docs/qa/gis/EXT-03.md`, `docs/qa/gis/acceptance.md`. | check: EXT-03, Flycam, PyQGIS
 
 - [ ] T172 [US2] FR-009 FR-070 Đo độ lệch và khôi phục dock bằng giao diện sáng, tối và hồng phấn trên hai cỡ desktop, báo riêng phép đo kéo 10 giây và khi tải cao. `e2e/parity/DOCK-01.mjs`, `docs/qa/gis/DOCK-01.md`, `docs/qa/gis/COLLAB-08.md`. | check: DOCK-01 COLLAB-08
 
-- [ ] T173 [US5] FR-001 FR-044 Dùng chung lệnh đo qua menu, toolbar và tìm kiếm, cân bằng độ chính xác đoạn rất dài, đối chiếu 25 phương pháp và đa vùng ở `packages/workbench/src/gis/Desktop.tsx`, `packages/workbench/src/gis/MapControls.tsx`, `packages/workbench/src/gis/mapMeasure.ts`, `scripts/check-gis-measures.py`, `e2e/parity/EDIT-09.mjs`, `docs/qa/gis/EDIT-09.md`. | check: EDIT-09, SHELL-01, PyQGIS
+- [x] T173 [US5] FR-001 FR-044 Dùng chung lệnh đo qua menu, toolbar và tìm kiếm, cân bằng độ chính xác đoạn rất dài, đối chiếu 25 phương pháp và đa vùng ở `packages/workbench/src/gis/Desktop.tsx`, `packages/workbench/src/gis/MapControls.tsx`, `packages/workbench/src/gis/mapMeasure.ts`, `scripts/check-gis-measures.py`, `e2e/parity/EDIT-09.mjs`, `docs/qa/gis/EDIT-09.md`. | check: EDIT-09, SHELL-01, PyQGIS
 - [ ] T174 [US2] FR-009 FR-010 Đối chiếu nhóm ghép và khung nổi khi mất quyền với `scripts/check-gis-desktop.py`, `e2e/parity/DOCK-02.mjs`, `docs/qa/gis/DOCK-02.md`, `docs/qa/gis/DOCK-01.md`. | check: DOCK-01, DOCK-02, QGIS Desktop
 - [ ] T175 [US2] FR-010 Bố trí hai bảng nổi tách lần lượt, kiểm thanh tiêu đề và gắn lại ở `packages/workbench/src/gis/DockTool.tsx`, `e2e/parity/DOCK-02.mjs`, `docs/qa/gis/DOCK-02.md`. | check: DOCK-02
 - [ ] T176 [US1] FR-001 FR-044 Căn menu Xem để 24 dòng nằm vừa ở desktop cao 790 px trong `packages/workbench/src/gis/desktop.css`, ghi tại `docs/qa/gis/SHELL-01.md`. | check: SHELL-01, EDIT-09, spatial-tools.local
+- [ ] T177 [US9] FR-076 Đồng bộ đồng hồ thử với phản hồi gia hạn trong `e2e/renew.local.mjs`, ghi bằng chứng ở `docs/qa/gis/EXT-05.md`. | check: EXT-05, spatial-tools.local
