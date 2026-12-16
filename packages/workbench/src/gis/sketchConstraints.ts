@@ -1,4 +1,4 @@
-import {isPosition,project,unproject,type XY} from './mapGeometry';
+import {fast,fastPair,isPosition,project,unproject,type XY} from './mapGeometry';
 
 export type Direction='parallel'|'perpendicular'|number;
 export type Locks={
@@ -14,7 +14,7 @@ export const decimal=(raw:string)=>/^[+-]?(?:\d+[.,]?\d*|[.,]\d+)$/.test(raw.tri
 export function relativeXY(origin:XY,dx:number,dy:number):XY|null{
   if(!isPosition(origin)||!Number.isFinite(dx)||!Number.isFinite(dy))return null;
   const [x,y]=project(origin);
-  const point=unproject([x+dx,y+dy]);
+  const point=unproject(fast?[fast.offset(x,dx,1),fast.offset(y,dy,1)]:[x+dx,y+dy]);
   return isPosition(point)?point:null;
 }
 export function validLock(key:'x'|'y'|'distance'|'azimuth',value:number){
@@ -29,6 +29,7 @@ export function validLock(key:'x'|'y'|'distance'|'azimuth',value:number){
 
 const radius=6371008.8,rad=Math.PI/180;
 export function inverse([x,y]:XY,[u,v]:XY){
+  if(fast){fast.inverse(x,y,u,v);const [distance,azimuth]=fastPair(fast);return {distance,azimuth}}
   const a=y*rad,b=v*rad,d=(u-x)*rad;
   const east=Math.cos(b)*Math.sin(d);
   const north=Math.cos(a)*Math.sin(b)-Math.sin(a)*Math.cos(b)*Math.cos(d);
@@ -38,6 +39,7 @@ export function inverse([x,y]:XY,[u,v]:XY){
 
 // Spherical offsets are measured in metres, not in projected map units.
 export function along([lon,lat]:XY,metres:number,azimuth:number):XY{
+  if(fast){fast.along(lon,lat,metres,azimuth);return fastPair(fast)}
   const a=lat*rad,b=azimuth*rad,d=metres/radius;
   const end=Math.asin(Math.sin(a)*Math.cos(d)+Math.cos(a)*Math.sin(d)*Math.cos(b));
   const delta=Math.atan2(Math.sin(b)*Math.sin(d)*Math.cos(a),Math.cos(d)-Math.sin(a)*Math.sin(end));
@@ -55,7 +57,7 @@ function projectedOffset(origin:XY,target:XY,axis:XY,metres?:number):XY|null{
   const [x,y]=project(origin),[u,v]=project(target);
   const dot=(u-x)*axis[0]+(v-y)*axis[1];
   if(Math.abs(dot)<1e-7)return null;
-  const point=(length:number)=>unproject([x+axis[0]*length*Math.sign(dot),y+axis[1]*length*Math.sign(dot)]);
+  const point=(length:number)=>unproject(fast?[fast.offset(x,axis[0],length*Math.sign(dot)),fast.offset(y,axis[1],length*Math.sign(dot))]:[x+axis[0]*length*Math.sign(dot),y+axis[1]*length*Math.sign(dot)]);
   if(metres===undefined)return point(Math.abs(dot));
   // Solve along the straight projected ray so a locked length remains a ground distance.
   // Only use the local, monotonic part of that ray; never clamp at the map boundary.
