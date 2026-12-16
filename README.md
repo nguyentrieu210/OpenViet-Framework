@@ -1,8 +1,10 @@
 # OpenViet-Framework
 
-[Frontend OpenViet và ERP](docs/frontend.md) · [Workbench](specs/006-universal-workbench/spec.md) · [Nghiệm thu metadata](docs/nghiem-thu-metadata.md) · [Nghiệm thu bổ sung v16](docs/nghiem-thu-metadata-v16.md) · [Nhập DocPerm v16](docs/nghiem-thu-docperm-v16.md) · [Kiểm chứng mở rộng v16](docs/nghiem-thu-mo-rong-v16.md) · [Nghiệm thu 5 nhóm và đối chứng v16.10.0](docs/nghiem-thu-5-nhom-v16.md) · [Mua hàng](examples/procurement/README.md) · [App mẫu Kho dụng cụ](examples/toolroom/README.md)
+[Tổng quan OpenViệt và bản đồ mã nguồn](docs/ban-do-ma-nguon.md) · [Giao diện dùng chung](docs/frontend.md) · [Tích hợp ứng dụng](docs/ecosystem-integration.md) · [Workbench](specs/006-universal-workbench/spec.md)
 
-A domain-neutral, metadata-driven application framework in Rust and React, inspired by Frappe Framework.
+[Nghiệm thu metadata](docs/nghiem-thu-metadata.md) · [Nghiệm thu bổ sung v16](docs/nghiem-thu-metadata-v16.md) · [Nhập DocPerm v16](docs/nghiem-thu-docperm-v16.md) · [Kiểm chứng mở rộng v16](docs/nghiem-thu-mo-rong-v16.md) · [Nghiệm thu 5 nhóm và đối chứng v16.10.0](docs/nghiem-thu-5-nhom-v16.md) · [Mua hàng](examples/procurement/README.md) · [App mẫu Kho dụng cụ](examples/toolroom/README.md)
+
+OpenViet Framework is a metadata-driven application platform built with Rust and React, inspired by Frappe Framework. It provides organization management, document workflows, a shared Workbench and an app catalog. The web build selects a [portal, ERP or GIS entry point](apps/web/src/App.tsx). [ERP](https://github.com/nguyentrieu210/OpenViet-ERP) and [GIS](https://github.com/nguyentrieu210/OpenVietGis) maintain their own domain APIs. [CAD](https://github.com/nguyentrieu210/OpenVietCAD) and the [3D viewer](deploy/service-apps/viewer) are optional services.
 
 Downstream business suites (such as `OpenViet-ERP` for Accounting, HRM, and enterprise modules) build on top of `OpenViet-Framework` without modifying framework core.
 
