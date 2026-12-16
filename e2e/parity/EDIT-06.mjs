@@ -70,3 +70,44 @@ test('EDIT-06 · map cut previews both parts, supports retaining part two, cance
   await expect(dialog).toContainText('Giữ mã · Phần 2');
   await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
 });
+
+test('Direct WASM split with precise WGS84 inputs and no preview request',async t=>{
+ const {page,button,service}=await session(t);
+ const {wire}=service.layers[1];
+ wire.capabilities=structuredClone(service.layers[0].wire.capabilities);
+ wire.source.kind='manual';await page.reload();
+ await page.locator('.gis-layer button[title="Ranh giới"]').click();
+ await button('Bảng thuộc tính').click();
+ await page.locator('.ovg-table').getByLabel('Chọn dòng boundary',{exact:true}).check();
+ let sent=0;await page.route('**/geometry-preview',r=>{sent++;return r.abort()});
+ await button('Chia đối tượng').click();
+ await expect(page.locator('.ovg-map-editor')).toHaveAttribute('data-engine','wasm');
+ for(const lat of ['11.93','11.95']){
+   await button('Nhập tọa độ').click();
+   const loc=page.locator('.ovg-map-locate');
+   await loc.getByLabel('Kinh độ').fill('108.441');
+   await loc.getByLabel('Vĩ độ').fill(lat);
+   await button('Dùng điểm').click();
+ }
+ await button('Áp dụng').click();
+ await expect(page.locator('.ovg-geometry')).toContainText('Xem trước · WASM');
+ await expect(page.locator('.ovg-shape-row')).toHaveCount(2);
+ assert.equal(sent,0);
+ await page.keyboard.press('Escape');
+});
+test('Translate, undo, redo and save one point through local journal',async t=>{
+ const {page,button,find,service}=await session(t,{expectedWrites:1});
+ await expect((await find('feature: moc a')).first()).toContainText('Mốc A');
+ await page.keyboard.press('Enter');await button('Sửa hình học').click();
+ await button('Dịch / xoay').click();
+ const modal=page.getByRole('dialog',{name:'Dịch và xoay'});
+ await modal.locator('[name=dx]').fill('100');await button('Cập nhật bản nháp').click();
+ await page.locator('.ovg-map-editor').getByText('Hoàn tác',{exact:true}).click();
+ await page.getByTestId('gis-map-canvas').focus();await page.keyboard.press('Control+y');
+ await button('Áp dụng').click();
+ await button('Lưu thay đổi').click();
+ await expect.poll(()=>service.writes.length,{timeout:12000}).toBe(1);
+ const op=service.writes[0].operations[0];assert.equal(op.feature_id,'a');
+ assert(Math.abs(op.geometry.coordinates[0]-108.438-100*180/Math.PI/6378137)<1e-9);
+ assert(!('properties' in op));
+});

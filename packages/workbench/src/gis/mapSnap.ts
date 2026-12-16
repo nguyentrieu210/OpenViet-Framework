@@ -1,4 +1,4 @@
-import { isPosition, project, unproject, type Shape, type XY } from './mapGeometry';
+import { fast, isPosition, project, unproject, type Shape, type XY } from './mapGeometry';
 
 type Ref = {layerId: string; featureId: string};
 type Hit = {position: XY; kind: 'vertex' | 'edge' | 'midpoint' | 'intersection' | 'perpendicular';segment?:[XY,XY]};
@@ -69,12 +69,12 @@ function nearest(root:Node|undefined,x:number,y:number,limit:number,exclude?:Ref
     if (b) {
       const [bx,by]=pixels?pixels.screen([b.lon,b.lat]):[b.x,b.y];
       const vx=bx-ax,vy=by-ay;
-      const t=((tx-ax)*vx+(ty-ay)*vy)/(vx*vx+vy*vy);
+      const t=(fast?fast.t(tx,ty,ax,ay,vx,vy):((tx-ax)*vx+(ty-ay)*vy)/(vx*vx+vy*vy));
       // Endpoints are handled by the vertex index.
       if(!(t>0&&t<1))return;
       px+=t*vx;py+=t*vy;
     }
-    const squared=(px-tx)**2+(py-ty)**2;
+    const squared=(fast?fast.sq(px,py,tx,ty):(px-tx)**2+(py-ty)**2);
     if(!Number.isFinite(squared)||squared>tolerance*tolerance||squared>best||(squared===best&&node.order>=order))return;
     best = squared;
     order = node.order;
@@ -92,7 +92,7 @@ function special(roots:(Node|undefined)[],cursor:XY,limit:number,exclude:Ref|und
   const [x,y]=project(cursor),[cx,cy]=filter.pixels?.cursor??[x,y];
   const distance=(p:XY)=>{
     const [u,v]=filter.pixels?filter.pixels.screen(p):project(p);
-    return (u-cx)**2+(v-cy)**2;
+    return (fast?fast.sq(u,v,cx,cy):(u-cx)**2+(v-cy)**2);
   };
   let best=vertex?distance(vertex.position):Infinity;
   const result:{hit:Hit|null}={hit:vertex};
@@ -110,11 +110,11 @@ function special(roots:(Node|undefined)[],cursor:XY,limit:number,exclude:Ref|und
     const radius=filter.tolerance(node.ref.layerId);
     if(!(radius>0&&Number.isFinite(radius)))return;
     const a:XY=[node.a.lon,node.a.lat],b:XY=[node.b.lon,node.b.lat];
-    if(smart||mode==='midpoint')candidate('midpoint',[(a[0]+b[0])/2,(a[1]+b[1])/2],radius);
+    if(smart||mode==='midpoint')candidate('midpoint',(fast?[fast.mid(a[0],b[0]),fast.mid(a[1],b[1])]:[(a[0]+b[0])/2,(a[1]+b[1])/2]),radius);
     if(filter.origin&&(smart||mode==='perpendicular')){
       const [ox,oy]=project(filter.origin);
       const dx=node.b.x-node.a.x,dy=node.b.y-node.a.y;
-      const t=((ox-node.a.x)*dx+(oy-node.a.y)*dy)/(dx*dx+dy*dy);
+      const t=(fast?fast.t(ox,oy,node.a.x,node.a.y,dx,dy):((ox-node.a.x)*dx+(oy-node.a.y)*dy)/(dx*dx+dy*dy));
       const px=node.a.x+t*dx,py=node.a.y+t*dy;
       if(t>=0&&t<=1&&Math.hypot(px-ox,py-oy)>1e-6)candidate('perpendicular',unproject([px,py]),radius);
     }
@@ -122,7 +122,7 @@ function special(roots:(Node|undefined)[],cursor:XY,limit:number,exclude:Ref|und
       const [ax,ay]=filter.pixels?filter.pixels.screen(a):[node.a.x,node.a.y];
       const [bx,by]=filter.pixels?filter.pixels.screen(b):[node.b.x,node.b.y];
       const dx=bx-ax,dy=by-ay;
-      const t=Math.max(0,Math.min(1,((cx-ax)*dx+(cy-ay)*dy)/(dx*dx+dy*dy)));
+      const t=Math.max(0,Math.min(1,(fast?fast.t(cx,cy,ax,ay,dx,dy):((cx-ax)*dx+(cy-ay)*dy)/(dx*dx+dy*dy))));
       const range=(ax+t*dx-cx)**2+(ay+t*dy-cy)**2;
       if(range<=radius*radius)local.push({a,b,radius,range});
     }
@@ -136,8 +136,8 @@ function special(roots:(Node|undefined)[],cursor:XY,limit:number,exclude:Ref|und
       const other=local[j],[bx,by]=other.a,ex=other.b[0]-bx,ey=other.b[1]-by;
       const denominator=dx*ey-dy*ex;
       if(Math.abs(denominator)<1e-16)continue;
-      const t=((bx-ax)*ey-(by-ay)*ex)/denominator;
-      const u=((bx-ax)*dy-(by-ay)*dx)/denominator;
+      const t=(fast?fast.ratio(bx-ax,by-ay,ex,ey,denominator):((bx-ax)*ey-(by-ay)*ex)/denominator);
+      const u=(fast?fast.ratio(bx-ax,by-ay,dx,dy,denominator):((bx-ax)*dy-(by-ay)*dx)/denominator);
       if(t<0||t>1||u<0||u>1)continue;
       if(Math.min(t,1-t)<1e-9&&Math.min(u,1-u)<1e-9)continue;
       candidate('intersection',[ax+t*dx,ay+t*dy],Math.min(first.radius,other.radius));
@@ -201,7 +201,7 @@ export function buildSnapIndex(entries:Array<{ref:Ref;shape:Shape}>){
       const d=(p:XY)=>{
         const [u,v]=filter?.pixels?filter.pixels.screen(p):project(p);
         const [cx,cy]=filter?.pixels?.cursor??[x,y];
-        return (u-cx)**2+(v-cy)**2;
+        return (fast?fast.sq(u,v,cx,cy):(u-cx)**2+(v-cy)**2);
       };
       return d(a.position)<=d(b.position)?a:b;
     };

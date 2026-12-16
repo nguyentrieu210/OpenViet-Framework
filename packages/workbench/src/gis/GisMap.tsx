@@ -1,3 +1,5 @@
+import {startFast} from './direct';
+import {changePath,transformPath,finishLocal} from './mapGeometry';
 import {groupPoints,weightOf,type Density} from './density';
 import {hatch,marker,spacing} from './symbolGeometry';
 import {Hatch} from './SymbolKey';
@@ -183,7 +185,7 @@ function positionOf(svg: SVGSVGElement, event: { clientX: number; clientY: numbe
 }
 
 function replacePoint(path: XY[], index: number, point: XY): XY[] {
-  return path.map((p, i) => i === index ? point : p);
+  return changePath(path,index,2,point);
 }
 
 function CoordinateInput({ initial, drawing, replacing, onAccept, onClose }: {
@@ -250,6 +252,8 @@ export function GisMap({
   const [quick,setQuick]=useState(true);
   const pointTool=quickCapture&&editMode==='Point';
   const metric=useMetric();
+  const [accelerated,accelerate]=useState<boolean>();
+  useEffect(()=>{let live=true;startFast().then(value=>{if(live)accelerate(value)});return()=>{live=false}},[]);
   const [vertices, setVertices] = useState<XY[]>([]);
   const [undo, setUndo] = useState<XY[][]>([]);
   const [redo,setRedo]=useState<XY[][]>([]);
@@ -507,7 +511,7 @@ export function GisMap({
     return resolvePoint(match(raw,index,before)?.position ?? raw,index,before);
   }
   const measurement=useMemo(()=>measuring?metric.path(vertices,tool==='area'):null,[measuring,vertices,tool,metric]);
-  const complete = useMemo(() => kind ? validSketch(kind,vertices) : null, [kind, vertices]);
+  const complete = useMemo(() => kind ? finishLocal(kind,vertices,validSketch) : null, [kind, vertices,accelerated]);
   const summary=useMemo(()=>complete?geometryText(complete,metric):'', [complete,metric]);
   const guide=drawing&&!finished&&!space&&cursor&&!moving&&preview&&!choosing&&handle<0&&isPosition(pointer)?pointer:undefined;
   function finishSketch(){
@@ -649,25 +653,27 @@ export function GisMap({
     if (disabled || !undo.length) return;
     freeze(false);explain('');setRedo(stack=>[...stack.slice(-49),vertices]);
     lock({});warnLock('');
-    setVertices(undo[undo.length - 1]);
+    setVertices(changePath(undo[undo.length - 1]));
     setUndo(undo.slice(0, -1));
     setFocusIndex(-1);
   }
   function redoStep(){
     if(disabled||!redo.length)return;
     setUndo(stack=>[...stack.slice(-49),vertices]);
-    freeze(false);explain('');setVertices(redo[redo.length-1]);setRedo(redo.slice(0,-1));
+    freeze(false);explain('');setVertices(changePath(redo[redo.length-1]));setRedo(redo.slice(0,-1));
     setFocusIndex(-1);lock({});warnLock('');
   }
   function addVertex(p: XY|null) {
     if (!kind || disabled || finished || !isPosition(p)) return;
-    if (kind === 'Point') commit([p]);
-    else if (focusIndex >= 0) commit([...vertices.slice(0, focusIndex + 1), p, ...vertices.slice(focusIndex + 1)]);
-    else commit([...vertices, p]);
+    if (kind === 'Point') commit(changePath([],0,1,p));
+    else if (focusIndex >= 0) commit(changePath(vertices,focusIndex+1,1,p));
+    else commit(changePath(vertices,vertices.length,1,p));
   }
+  const moveDialog=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{moveDialog.current?.close()},[editMode,selected?.featureId,selected?.layerId]);
   function deleteVertex() {
     if (disabled || focusIndex < 0) return;
-    commit(vertices.filter((_, i) => i !== focusIndex));
+    commit(changePath(vertices,focusIndex,3));
   }
   function stopTool() {
     setVertices([]);
@@ -778,7 +784,7 @@ export function GisMap({
       else if (drawing) {
         const p=inputPoint(current.start, view);
         if(pointTool&&quick&&onApply&&!vertices.length&&isPosition(p)){
-          const point=validSketch('Point',[p]);
+          const point=finishLocal('Point',[p],validSketch);
           if(point)onApply(point);
         }else addVertex(p);
       }
@@ -1102,11 +1108,32 @@ export function GisMap({
       <button type="button" disabled={disabled || !vertices.length} onClick={() => commit([])}>Đo lại</button>
       <button type="button" disabled={disabled} onClick={stopTool} title="Esc">Kết thúc</button>
     </div>}
-    {editMode && <div className="ovg-map-editor" role="group" aria-label="Chỉnh sửa hình học">
+    {editMode && <div className="ovg-map-editor" data-engine={accelerated?'wasm':accelerated===false?'js':'loading'} role="group" aria-label="Chỉnh sửa hình học">
       <span aria-live="polite">{kind
         ? <><strong>{kindNames[kind]} · {vertices.length} đỉnh</strong> {space?'Đang di chuyển bản đồ':finishError||<>{summary&&<b className="ovg-sketch-total">{summary}</b>}
           {focusIndex>=0?'Chèn sau đỉnh đã chọn':complete?'Chuột phải để chốt':kind==='Point'?pointTool&&quick?'Nhấp để nhập thuộc tính':'Chọn vị trí':'Nhấn để thêm đỉnh'}</>}</>
         : 'Chỉ sửa trực tiếp điểm, đường và vùng đơn 2D không có lỗ.'}</span>
+      {accelerated===false&&<small>Chế độ dự phòng JS</small>}
+      {editing&&kind&&accelerated&&vertices.length>0&&vertices.length<=65536&&<>
+        <button type="button" disabled={disabled} onClick={()=>moveDialog.current?.showModal()}>Dịch / xoay</button>
+        <dialog ref={moveDialog} aria-label="Dịch và xoay" onKeyDown={e=>e.stopPropagation()}>
+          <form style={{display:'grid',gap:10}} onSubmit={e=>{
+            e.preventDefault();if(disabled)return;
+            const f=new FormData(e.currentTarget);
+            const next=transformPath(vertices,Number(f.get('dx')),Number(f.get('dy')),Number(f.get('angle')));
+            if(!next){explain('Hình vượt phạm vi bản đồ.');moveDialog.current?.close();return}
+            commit(next);moveDialog.current?.close();e.currentTarget.reset()
+          }}>
+            <strong>Dịch và xoay bản nháp</strong>
+            <small>Mét chiếu EPSG:3857 · xoay trái quanh trung bình các đỉnh rồi dịch.</small>
+            <label>ΔX (m) <input name="dx" type="number" step="any" defaultValue="0" required/></label>
+            <label>ΔY (m) <input name="dy" type="number" step="any" defaultValue="0" required/></label>
+            {kind!=='Point'&&<label>Góc (°) <input name="angle" type="number" step="any" defaultValue="0" required/></label>}
+            <button type="submit">Cập nhật bản nháp</button>
+            <button type="button" onClick={()=>moveDialog.current?.close()}>Đóng</button>
+          </form>
+        </dialog>
+      </>}
       {pointTool&&!vertices.length&&<label className="ovg-quick-point"><input type="checkbox" checked={quick}
         onChange={e=>setQuick(e.target.checked)}/>Chốt nhanh</label>}
       {kind&&kind!=='Point'&&<MeasureOptions/>}

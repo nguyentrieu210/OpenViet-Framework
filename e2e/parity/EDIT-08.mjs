@@ -18,11 +18,17 @@ test('EDIT-08 · stale writer cannot overwrite a competing edit',async t=>{
   await expect(page.getByRole('dialog',{name:'Đối tượng mới'})).toBeVisible();
   const dlg=page.getByRole('dialog',{name:'Đối tượng mới'}),name=dlg.getByLabel(/^Tên/);
   await name.fill('Giao dịch 2');await button('Lưu thay đổi').click();
-  await expect(button('Tải lại dữ liệu')).toBeVisible();
-  await expect(name).toBeDisabled();await expect(name).toHaveValue('Giao dịch 2');
-  await expect(button('Kiểm tra giao dịch')).toHaveCount(0);
-  await expect(button('Lưu thay đổi')).toHaveCount(0);
-  await dlg.getByRole('button',{name:'Hủy',exact:true}).click();
+  await expect(dlg).toHaveCount(0);
+  await expect.poll(()=>attempts,{timeout:12000}).toBe(1);
+  await expect(button('Đồng bộ ngay')).toBeEnabled();
+  await expect(button('Đối soát')).toHaveCount(0);
+  const download=page.waitForEvent('download');
+  await button('Tải bản nháp').click();
+  const draft=JSON.parse((await import('node:fs')).readFileSync(await(await download).path(),'utf8'));
+  assert.equal(draft.items[0].feature.properties.name,'Giao dịch 2');
+  assert.equal(draft.base,wire.source.content_revision);
+  assert.ok(!draft.sent);
+  await page.waitForTimeout(3200);
   assert.equal(attempts,1);
 });
 

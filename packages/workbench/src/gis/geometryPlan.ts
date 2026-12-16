@@ -65,6 +65,12 @@ export function planShapes(work:Work,remote:GisGeometry[],index:number):ShapeOpe
     if(remote.length!==1||!rows[index])throw Error('Cần một hình liền và một đối tượng giữ lại.');
     return [update(rows[index],remote[0]),...rows.filter((_,i)=>i!==index).map(drop)];
   }
+  if(remote.length===1){
+    // Only use the worker result after the same dimension and strict ring checks.
+    if(kind==='hole')insertHole(first.geometry!.coordinates as XY[][],(checked(sketch!,'Polygon').coordinates as XY[][])[0]);
+    if(kind==='append')checked(sketch!,pencil(kind,type)!);
+    return [update(first,remote[0])];
+  }
   const parts=first.geometry!.coordinates as unknown[];
   let coordinates:unknown[];
   if(kind==='hole'||kind==='append'){

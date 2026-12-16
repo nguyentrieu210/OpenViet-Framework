@@ -253,3 +253,48 @@ export function mapPlane({width,height}:MapSize,bearing:number,pitch:number){
   }
   return {screen,ground,cover,frame,distance};
 }
+
+// One synchronous kernel per map realm. No buffer views escape a call.
+type Fast={memory:WebAssembly.Memory;base():number;edit(n:number,i:number,op:number,x:number,y:number):number;
+ finish(n:number,k:number):number;transform(n:number,x:number,y:number,angle:number):void;
+ t:(...args:number[])=>number;sq:(...args:number[])=>number;mid:(a:number,b:number)=>number;
+ ratio:(...args:number[])=>number;offset:(x:number,y:number,l:number)=>number;
+ inverse:(...args:number[])=>void;along:(...args:number[])=>void};
+export let fast:Fast|undefined;
+export function installFast(k:Fast){fast=k}
+export function fastPair(k:Fast):XY{
+ const a=new Float64Array(k.memory.buffer,k.base(),2);return [a[0],a[1]]
+}
+function writePath(k:Fast,p:XY[]){
+ const a=new Float64Array(k.memory.buffer,k.base(),p.length*2);
+ for(let i=0;i<p.length;i++){a[2*i]=p[i][0];a[2*i+1]=p[i][1]}
+}
+function readPath(k:Fast,n:number):XY[]{
+ const a=new Float64Array(k.memory.buffer,k.base(),n*2),out:XY[]=[];
+ for(let i=0;i<n;i++)out.push([a[2*i],a[2*i+1]]);
+ return out
+}
+export function changePath(path:XY[],i=0,op=0,p:XY=[0,0]):XY[]{
+ if(fast&&path.length<65536){
+   writePath(fast,path);
+   const n=fast.edit(path.length,i,op,p[0],p[1]);
+   if(n>=0)return readPath(fast,n)
+ }
+ const next=path.slice();
+ if(op===3)next.splice(i,1);else if(op)next.splice(i,op===2?1:0,p);
+ return next
+}
+export function transformPath(path:XY[],x:number,y:number,angle:number){
+ if(!fast||!path.length||path.length>65536||![x,y,angle].every(Number.isFinite))return;
+ writePath(fast,path.map(project));fast.transform(path.length,x,y,angle);
+ const result=readPath(fast,path.length).map(unproject);
+ if(result.every(isPosition))return result
+}
+export function finishLocal(kind:DrawKind,p:XY[],fallback:(k:DrawKind,v:XY[])=>GisGeometry|null):GisGeometry|null{
+ if(!fast||p.length>65536)return fallback(kind,p);
+ writePath(fast,p);
+ const n=fast.finish(p.length,kind==='Point'?1:kind==='LineString'?2:3);
+ if(!n)return null;
+ const result=readPath(fast,n);
+ return {type:kind,coordinates:kind==='Point'?result[0]:kind==='Polygon'?[result]:result}
+}

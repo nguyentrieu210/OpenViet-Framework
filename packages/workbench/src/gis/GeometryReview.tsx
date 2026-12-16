@@ -1,3 +1,4 @@
+import {computePlan} from './direct';
 import {useMetric} from './MeasureOptions';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
@@ -45,6 +46,7 @@ export function Compare({before,after}:{before:GisGeometry[];after:GisGeometry[]
 export function GeometryReview({work}:{work:Work}){
   const m=useGis(),{kind,rows,layer,sketch}=work;
   const el=useRef<HTMLDialogElement>(null),job=useRef<AbortController|null>(null);
+  const [engine,mark]=useState('');
   const [index,pick]=useState(kind==='fill'?1:0),[fixing,fix]=useState(false);
   const [shapes,preview]=useState<GisGeometry[]>(),[audit,report]=useState<Audit>();
   const [issueSource,source]=useState<GisGeometry>();
@@ -68,8 +70,8 @@ export function GeometryReview({work}:{work:Work}){
     rows.slice(0,32).flatMap(f=>f.geometry?[f.geometry]:[]);
   const after=ops?.flatMap(op=>op.kind==='delete'?[]:[op.geometry])??[];
   const leave=()=>{if(!busy)m.endShapes(stale||!!pending,pending?'Mở lịch sử lớp để kiểm tra lần ghi vừa rồi.':'')};
-  const choose=(i:number)=>{pick(i);confirm(false);fix(false);source(undefined);warn('')};
-  async function run(step:'preview'|'fix'|'write'|'verify'){
+  const choose=(i:number)=>{if(kind==='fill'||kind==='detach'){preview(undefined);void run('preview',i)}pick(i);confirm(false);fix(false);source(undefined);warn('')};
+  async function run(step:'preview'|'fix'|'write'|'verify',part=index){
     if(job.current)return;
     const ctrl=new AbortController(),signal=ctrl.signal;
     job.current=ctrl;warn('');wait(step==='write'?'Đang ghi…':step==='verify'?'Đang đối soát…':'Đang kiểm tra…');
@@ -86,14 +88,23 @@ export function GeometryReview({work}:{work:Work}){
         if(kind==='topology'){
           const result=await m.gis.topologyErrors(layer,signal);
           if(!signal.aborted)report(result);
-        }else if(kind==='split'||kind==='merge'){
-          const remote=await m.gis.geometryPreview(layer,kind,rows.map(f=>f.id),
-            kind==='split'?sketch!.coordinates as XY[]:[],signal);
-          if(!signal.aborted)preview(remote);
-        }else preview([]);
+        }else{
+          if(!enabled(kind,layer,rows))throw Error('Kiểm tra quyền và tập chọn.');
+          const local=await computePlan(work,part,signal);
+          signal.throwIfAborted();
+          if(local){mark('Xem trước · WASM');preview(local)}
+          else if(kind==='split'||kind==='merge'){
+            const remote=await m.gis.geometryPreview(layer,kind,rows.map(f=>f.id),
+              kind==='split'?sketch!.coordinates as XY[]:[],signal);
+            if(!signal.aborted){mark('Xem trước · Máy chủ');preview(remote)}
+          }else{mark('Xem trước · JS');preview([])}
+        }
         return;
       }
       if(step==='fix'&&issue?.fixId&&canFix){
+        const checked=await computePlan({...work,rows:[{type:'Feature',id:issue.fixId,geometry:issue.fix!,properties:{}}]},0,signal);
+        signal.throwIfAborted();
+        mark(checked?'Đã kiểm tra hình sửa · WASM':'Đề xuất máy chủ');
         const feature=await m.gis.original(layer,layer,issue.fixId,signal);
         if(!signal.aborted&&feature.geometry){source(feature.geometry);fix(true);confirm(false)}
         return;
@@ -130,6 +141,7 @@ export function GeometryReview({work}:{work:Work}){
   return createPortal(<dialog ref={el} className="ovg-journal ovg-geometry" aria-label={title} onCancel={e=>{e.preventDefault();leave()}}>
     <header><h2>{title} · {layer.name}</h2><button aria-label="Đóng" disabled={busy} onClick={leave}><IconClose/></button></header>
     <section>
+      {engine&&<small>{engine}</small>}
       {audit&&<>
         <div className="ovg-rule-list">{audit.rules.map(r=><span key={r.id}>{kinds[r.kind]??r.kind} · {r.count}{r.truncated?'+':''}</span>)}</div>
         {!audit.rules.length?<p>Lớp chưa có quy tắc kiểm tra trên máy chủ.</p>:!audit.issues.length?<p>Không phát hiện lỗi theo các quy tắc đã lưu.</p>:
