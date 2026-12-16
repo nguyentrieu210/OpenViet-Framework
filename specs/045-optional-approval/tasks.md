@@ -1,0 +1,4 @@
+# 045
+
+- [X] T001 FR-001 SC-001 `specs/045-optional-approval/tasks.md`, `specs/045-optional-approval/plan.md`, `specs/045-optional-approval/quickstart.md`, `specs/045-optional-approval/spec.md`, `specs/045-optional-approval/prompt.md` | check: Spec Kit
+- [X] T002 FR-002 SC-001 `crates/engine/src/approval.rs`, `crates/engine/src/service/workflow.rs`, `crates/engine/src/store/mod.rs`, `crates/engine/src/store/postgres.rs`, `apps/web/src/erp/business/accounting/Companies.tsx`, `apps/web/src/erp/business/accounting/ApprovalSettings.tsx`, `apps/web/src/erp/business/accounting/companies.css`, `apps/web/src/erp/business/OrderActions.tsx`, `apps/web/src/erp/business/StockBalances.tsx`, `apps/web/src/erp/business/StockPeriod.tsx`, `apps/web/src/erp/business/orderFlow.ts`, `packages/workbench/src/components/DocTypePanel.tsx`, `e2e/erp-order-cycle.local.mjs` | check: Kiểm tra bản ghép fw

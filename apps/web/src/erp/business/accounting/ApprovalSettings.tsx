@@ -43,9 +43,9 @@ export function UnitPicker({code,value,onChange,disabled}:{code:string;value?:Gr
 
 type Level={minimum:string;reviewer:string};
 type Policy={version:number;rules:Record<string,Level[]>};
-type Settings={policy:Policy;documents:{id:string;name:string}[]};
+type Settings={policy:Policy;documents:{id:string;name:string;amount?:boolean}[]};
 
-export function ApprovalSettings({company,rows,busy,setBusy,close}:{company:string;rows:Company[];busy:boolean;setBusy:(v:boolean)=>void;close:()=>void}){
+export function ApprovalSettings({company,rows,busy,setBusy,setDirty,close}:{setDirty:(dirty:boolean)=>void;company:string;rows:Company[];busy:boolean;setBusy:(v:boolean)=>void;close:()=>void}){
   const {authToken}=useWorkbench();
   const [code,choose]=useState(company);
   const [revision,reload]=useState(0);
@@ -60,18 +60,23 @@ export function ApprovalSettings({company,rows,busy,setBusy,close}:{company:stri
   const doc=docs.find(d=>d.id===selected)??docs[0];
   const policy=draft??result?.data?.policy;
   const levels=doc&&policy?.rules[doc.id]||[];
-  function update(next:Level[]){
+  const mode=!doc||!policy||!(doc.id in policy.rules)?'off':levels.length?'amount':'role';
+  function update(next:Level[]|null){
     if(!doc||!policy)return;
-    const rules={...policy.rules,[doc.id]:next};
-    if(!next.length)delete rules[doc.id];
+    const rules={...policy.rules};
+    if(next===null)delete rules[doc.id];else rules[doc.id]=next;
+    setDirty(true);
     edit({...policy,rules});notify('');
   }
   function patch(index:number,change:Partial<Level>){
     update(levels.map((level,i)=>index===i?{...level,...change}:level));
   }
-  function reset(){edit(undefined);notify('');reload(v=>v+1);}
+  function reset(){setDirty(false);edit(undefined);notify('');reload(v=>v+1);}
+  const invalid=Object.values(draft?.rules??{}).some(steps=>steps.some((s,i)=>
+    !s.reviewer||!/^\d{1,24}$/.test(s.minimum)||steps.slice(0,i).some(prev=>prev.reviewer===s.reviewer)||
+    (i>0&&BigInt(s.minimum)<=BigInt(steps[i-1].minimum))));
   async function save(){
-    if(!draft||busy)return;
+    if(!draft||busy||invalid)return;
     setBusy(true);notify('');
     try{
       const response=await erpFetch(url,{method:'PUT',headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify(draft)});
@@ -89,13 +94,23 @@ export function ApprovalSettings({company,rows,busy,setBusy,close}:{company:stri
         choose(e.target.value);select('');reset();
       }}>{rows.map(row=><option key={row.code} value={row.code}>{row.name}</option>)}</select></label>
       <label>Loại chứng từ<select className="control" disabled={!doc||busy} value={doc?.id??''} onChange={e=>select(e.target.value)}>
-        {docs.map(item=><option key={item.id} value={item.id}>{item.name}{policy?.rules[item.id]?.length?' · '+policy.rules[item.id].length+' cấp':''}</option>)}
+        {docs.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
     </div>
-    {result?.error||users?.error?<p role="alert">Không tải được cấu hình.</p>:!result||!users?<p>Đang tải…</p>:!doc?<p>Chưa có chứng từ hỗ trợ duyệt theo giá trị.</p>:<>
-      <small>Phiếu đi lần lượt qua các cấp có ngưỡng nhỏ hơn hoặc bằng giá trị phiếu. Dưới ngưỡng đầu tiên, phiếu dùng quy trình gốc.</small>
-      {doc.id==='erp_core.ExpenseClaim'&&<small>Đề nghị thanh toán vẫn phải thỏa quy tắc vai trò hiện có ở từng cấp.</small>}
-      {!levels.length&&<strong>Đang dùng quy trình gốc</strong>}
+    {result?.error||users?.error?<p role="alert">Không tải được cấu hình.</p>:!result||!users?<p>Đang tải…</p>:!doc?<p>Chưa có chứng từ hỗ trợ duyệt.</p>:<>
+      <fieldset className="erp-review-modes" disabled={busy}>
+        <legend>Quy trình áp dụng</legend>
+        <label><input type="radio" name="approval-mode" checked={mode==='off'} onChange={()=>update(null)}/>Không cần duyệt</label>
+        <label><input type="radio" name="approval-mode" checked={mode==='role'} onChange={()=>update([])}/>Duyệt theo vai trò</label>
+        {doc.amount&&<label><input type="radio" name="approval-mode" checked={mode==='amount'}
+          onChange={()=>update([{minimum:'0',reviewer:''}])}/>Duyệt theo giá trị</label>}
+      </fieldset>
+      <small>{mode==='off'?'Lưu nháp rồi chọn Xác nhận để hoàn tất. Đây là thiết lập mặc định.':
+        mode==='role'?'Người có quyền duyệt xử lý phiếu sau khi người lập gửi.':
+        'Dưới ngưỡng đầu tiên, người lập có thể xác nhận trực tiếp. Nhập 0 để mọi phiếu đều cần duyệt. Các cấp áp dụng lần lượt theo ngưỡng.'}</small>
+      {doc.id==='erp_core.ExpenseClaim'&&<small>Khoản chi liên kết GIS vẫn cần duyệt. Khi có duyệt, người xử lý phải đủ quyền theo quy tắc chi phí.</small>}
+      {doc.id==='digital_office.OutgoingDocument'&&mode==='off'&&<small>Nếu cần chữ ký, chọn Trình ký thay cho Xác nhận.</small>}
+      {mode==='amount'&&<>
       {levels.map((level,i)=><div className="erp-policy-step" key={i}>
         <span>{i+1}</span>
         <label>Từ số tiền (VND)<MoneyInput className="control" currency="VND" disabled={busy} value={level.minimum} onValue={minimum=>patch(i,{minimum})}/></label>
@@ -106,9 +121,11 @@ export function ApprovalSettings({company,rows,busy,setBusy,close}:{company:stri
         <Button size="small" aria-label={'Xóa cấp '+(i+1)} disabled={busy} onClick={()=>update(levels.filter((_,j)=>i!==j))}>×</Button>
       </div>)}
       {levels.length<5&&<Button size="small" disabled={busy} onClick={()=>update([...levels,{minimum:levels.length?'':'0',reviewer:''}])}>+ Thêm cấp duyệt</Button>}
-      <small>Chỉ áp dụng cho lần gửi duyệt tiếp theo. Người lập và người gửi không được tự duyệt.</small>
+      {invalid&&<span role="alert">Chọn đủ người duyệt, không lặp người và nhập ngưỡng tiền nguyên tăng dần.</span>}
+      </>}
+      <small>Phiếu đang chờ giữ nguyên quy trình. Cấu hình mới áp dụng khi xử lý bản nháp.</small>
     </>}
     {error&&<span role="alert">{error}</span>}
-    <footer><Button disabled={busy} onClick={reset}>Tải lại</Button><Button loading={busy} type="primary" disabled={!draft||Object.values(draft.rules).some(steps=>steps.some(s=>!s.minimum||!s.reviewer))} onClick={save}>Lưu quy trình</Button></footer>
+    <footer><Button disabled={busy} onClick={()=>{if(!draft||window.confirm('Bỏ thay đổi chưa lưu?'))reset();}}>Tải lại</Button><Button loading={busy} type="primary" disabled={!draft||invalid||busy} onClick={save}>Lưu quy trình</Button></footer>
   </div>;
 }

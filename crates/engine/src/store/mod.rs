@@ -381,6 +381,9 @@ pub trait DocumentStore:
     + crate::organizations::OrganizationStore
     + crate::data_operations::DataOperationStore
 {
+    /// Optional product constraint, rechecked under the write lock by persistent stores.
+    async fn requires_review(&self, _record: &DocumentRecord) -> Result<bool> { Ok(false) }
+
     /// A store must opt into serving traffic. No tenant data is read by probes.
     async fn ready_for_writes(&self) -> bool { false }
 

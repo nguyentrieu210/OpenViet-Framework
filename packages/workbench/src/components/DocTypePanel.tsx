@@ -1036,6 +1036,7 @@ function DocumentContent(props:ContentProps) {
         return;
       }
       if (!res.ok) {
+        if (res.status === 409) void fetchAvailableActions(activeRecord.id);
         throw new Error(
           body.message || `Thao tác quy trình thất bại (HTTP ${res.status})`,
         );
@@ -1047,8 +1048,8 @@ function DocumentContent(props:ContentProps) {
       setWorkflowComment("");
       setFeedback({
         type: "success",
-        title: `Đã thực hiện: ${action.label}`,
-        text: `${updated.doc_no ? `${updated.doc_no} · ` : ""}quy trình: ${updated.workflow_state ?? updated.status}${updated.required_role ? ` (cần duyệt: ${updated.required_role})` : ""} · v${updated.version}.`,
+        title: action.action === "confirm_direct" ? "Đã xác nhận" : `Đã thực hiện: ${action.label}`,
+        text: `${updated.doc_no ? `${updated.doc_no} · ` : ""}${workflowStateLabel(updated.workflow_state ?? updated.status)}${updated.required_role ? ` (cần duyệt: ${updated.required_role})` : ""} · v${updated.version}.`,
       });
       invalidateList();
       void fetchAvailableActions(updated.id);

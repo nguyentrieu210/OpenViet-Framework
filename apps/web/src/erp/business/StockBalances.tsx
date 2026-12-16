@@ -55,12 +55,12 @@ function StockCard({row,unit,back,open,reload,card,select}:{
       <select aria-label="Nghiệp vụ" value={direction} onChange={e=>select({...card,direction:e.target.value,offset:0})}>
         <option value="">Nhập và xuất</option><option>Nhập</option><option>Xuất</option>
       </select>
-      <span>Phiếu đã duyệt</span>
+      <span>Phiếu đã xác nhận</span>
       <button onClick={reload} aria-label="Cập nhật thẻ kho" title="Cập nhật thẻ kho"><IconRefresh/></button>
     </div>
     {error ? <p role="alert">{error} <button onClick={()=>refresh(n=>n+1)}>Thử lại</button></p> :
       !data ? <p role="status">Đang tải phiếu…</p> : <>
-        <div className="erp-stock-scroll"><table aria-label="Phiếu đã duyệt">
+        <div className="erp-stock-scroll"><table aria-label="Phiếu đã xác nhận">
           <thead><tr><th>Ngày ghi nhận</th><th>Số phiếu</th><th>Chứng từ nguồn</th><th>Nghiệp vụ</th><th className="num">Số lượng</th></tr></thead>
           <tbody>{data.items.map(doc=>{
             const {posting_date,reference,direction,quantity}=doc.data;
@@ -148,7 +148,7 @@ function StockReport({api,containerApi}:Props) {
         <button onClick={back}>Quay lại tồn kho</button></p> : <>
       <header>
         <h2><IconStorage/>Tồn kho</h2>
-        {data && <span>Tổng hợp từ {data.movements} phiếu đã duyệt</span>}
+        {data && <span>Tổng hợp từ {data.movements} phiếu đã xác nhận</span>}
         <div>
           <button onClick={reload} aria-label="Cập nhật tồn kho" title="Cập nhật tồn kho"><IconRefresh/></button>
           <button disabled={!rows.length} onClick={()=>exportStock(rows)} title="Xuất tất cả dòng đang lọc"><IconDownload/>CSV</button>
@@ -172,7 +172,7 @@ function StockReport({api,containerApi}:Props) {
         !data ? <p role="status">Đang tải tồn kho…</p> :
         !rows.length ? <p role="status">{data.rows.length?<>{'Không tìm thấy mặt hàng. '}
           <button onClick={()=>{choose('');search('');filter('all');move(0);}}>Xóa bộ lọc</button></>:
-          <>Chưa có phiếu nhập xuất được duyệt. {doc && <button onClick={()=>commands.execute(panelIdForDocType('inventory',movementId))}>Xem phiếu</button>}</>}</p> :
+          <>Chưa có phiếu nhập xuất được xác nhận. {doc && <button onClick={()=>commands.execute(panelIdForDocType('inventory',movementId))}>Xem phiếu</button>}</>}</p> :
         <>
           <div key={start} className="erp-stock-scroll">
             <table aria-label="Số lượng tồn theo kho"><thead><tr>

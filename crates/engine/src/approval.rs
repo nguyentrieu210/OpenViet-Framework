@@ -71,13 +71,7 @@ impl ApprovalRule {
         Ok(())
     }
 
-    pub(crate) fn route(
-        &self,
-        data: &Value,
-        owner: &str,
-        sender: &str,
-    ) -> Result<Option<ApprovalChain>> {
-        Self::validate(&self.levels)?;
+    fn amount(&self, data: &Value) -> Result<BigDecimal> {
         let invalid = || {
             EngineError::BadRequest(
                 "Không xác định được giá trị chứng từ để phân cấp duyệt.".into(),
@@ -92,6 +86,28 @@ impl ApprovalRule {
             _ => return Err(invalid()),
         }
         .abs();
+        Ok(amount)
+    }
+
+    /// Only product workflows that explicitly declare a direct transition use this.
+    /// An empty reviewer list on a server-issued rule means review is off.
+    pub(crate) fn allows_direct(&self, data: &Value) -> Result<bool> {
+        Self::validate(&self.levels)?;
+        let Some(first) = self.levels.first() else { return Ok(true) };
+        let minimum = BigDecimal::from_str(&first.minimum).map_err(|_| EngineError::Denied)?;
+        Ok(self.amount(data)? < minimum)
+    }
+
+    pub(crate) fn route(
+        &self,
+        data: &Value,
+        owner: &str,
+        sender: &str,
+    ) -> Result<Option<ApprovalChain>> {
+        Self::validate(&self.levels)?;
+        if self.levels.is_empty() { return Ok(None); }
+        let amount = self.amount(data)?;
+        let invalid = || EngineError::BadRequest("Ngưỡng duyệt không hợp lệ.".into());
         let mut reviewers = vec![];
         for level in &self.levels {
             if amount < BigDecimal::from_str(&level.minimum).map_err(|_| invalid())? {

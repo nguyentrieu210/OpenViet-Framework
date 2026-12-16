@@ -16,7 +16,7 @@ export function orderFields(order:DocumentRecord) {
   const {item,warehouse,unit_price}=order.data;
   if(!direction || order.status!=='submitted' || !order.doc_no ||
     !item || typeof item!=='string' || !warehouse || typeof warehouse!=='string')
-    throw Error('Cần đơn đã duyệt, có số đơn, mã hàng và kho.');
+    throw Error('Cần đơn đã xác nhận, có số đơn, mã hàng và kho.');
   return {item,warehouse,direction,reference:order.doc_no,unit_price:decimal(unit_price,true)};
 }
 
@@ -50,14 +50,14 @@ export function progress(order:DocumentRecord,list:ListResult) {
   const scale=Math.max(scaleOf(ordered),...posted.map(scaleOf));
   const done=posted.reduce((n,s)=>n+units(s,scale),0n);
   const left=units(ordered,scale)-done;
-  if(left<0n)throw Error('Số lượng đã duyệt vượt số đặt. Hãy đối chiếu phiếu kho.');
+  if(left<0n)throw Error('Số lượng đã xác nhận vượt số đặt. Hãy đối chiếu phiếu kho.');
   return {fields,ordered,done:print(done,scale),remaining:print(left,scale),pending,rows:list.items,
     key:['order-stock',order.id,order.version,list.total,print(done,scale)].join(':')};
 }
 
 export function validateTransfer(state:ReturnType<typeof progress>,data:Record<string,unknown>,stock?:string) {
   if(state.pending.length)throw Error('Đã có phiếu đang xử lý cho đơn này.');
-  if(Object.entries(state.fields).some(([k,v])=>data[k]!==v))throw Error('Phiếu không khớp đơn đã duyệt.');
+  if(Object.entries(state.fields).some(([k,v])=>data[k]!==v))throw Error('Phiếu không khớp đơn đã xác nhận.');
   const q=decimal(data.quantity);
   const scale=Math.max(scaleOf(q),scaleOf(state.remaining),scaleOf(stock??'0'));
   if(units(q,scale)>units(state.remaining,scale))throw Error('Số lượng vượt phần còn lại của đơn.');
