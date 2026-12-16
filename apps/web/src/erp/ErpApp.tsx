@@ -29,9 +29,11 @@ export default function ErpApp() {
     window.addEventListener('popstate', restore);
     return () => window.removeEventListener('popstate', restore);
   }, []);
+  // Registration can filter panels by creating a new workspace object.
+  const registered = enabled?.find(item => item.id === app?.id);
   useEffect(() => {
-    document.title = app && enabled?.includes(app) ? app.title + ' · OpenViệt ERP · Quản trị doanh nghiệp' : 'OpenViệt ERP · Quản trị doanh nghiệp';
-  }, [app, enabled]);
+    document.title = registered ? registered.title + ' · OpenViệt ERP · Quản trị doanh nghiệp' : 'OpenViệt ERP · Quản trị doanh nghiệp';
+  }, [registered]);
   const navigate = useCallback((id?: string) => {
     const url = appUrl(id);
     if (url.href !== window.location.href) {
@@ -40,7 +42,7 @@ export default function ErpApp() {
     }
     setApp(currentApp());
   }, [embedded]);
-  const route = useMemo(() => ({ id: app && enabled?.includes(app) ? app.id : undefined, navigate }), [app, enabled, navigate]);
+  const route = useMemo(() => ({ id: registered?.id, navigate }), [registered?.id, navigate]);
 
 
 
