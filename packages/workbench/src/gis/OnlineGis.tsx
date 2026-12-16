@@ -123,10 +123,10 @@ export default function OnlineGis(props:Props){
       {new URLSearchParams(location.search).has('ovg_project')&&<button onClick={()=>void load('home')}>Danh sách dự án</button>}</>}
   </div>;
   return <section className="ovg-online">
-    {!connected&&!error&&<div role="status">Mất kết nối · Bản nháp chỉ còn trong phiên này.</div>}
+    {!connected&&!error&&<div role="status">Mất kết nối · Chọn lưu cục bộ để giữ thay đổi trên máy.</div>}
     {error&&<div role="alert">{error} <button onClick={()=>void load('',false,catalog)}>Kết nối lại</button></div>}
     <div className="ovg-online-body" inert={!!error||loading}>
-      <Workspace {...props} connected={connected&&!error&&!loading} active={props.active&&!error&&!loading&&connected} key={JSON.stringify([tenant,user,catalog.org,catalog.project])} catalog={catalog} client={api.client}
+      <Workspace {...props} connected={connected&&!error&&!loading} active={props.active&&!error&&!loading} key={JSON.stringify([tenant,user,catalog.org,catalog.project])} catalog={catalog} client={api.client}
         user={tenant+':'+user} expire={expire} select={id=>void load(id)}/>
     </div>
   </section>;

@@ -445,6 +445,7 @@ export class GisClient {
   async logout(signal?: AbortSignal): Promise<void> {
     await this.request('/auth/logout', signal, {});
   }
+  async deltaIdentity(signal:AbortSignal){return (await this.session(signal)).id}
   async session(signal?: AbortSignal) {
     const result = object(await this.request('/me', signal));
     const user = object(result.user ?? result);
@@ -1219,6 +1220,36 @@ export class GisClient {
     const row=checkedChange(layer,object(await this.request(path,signal,payload)),true);
     check(isReversal(row,entry,operation));
     return row;
+  }
+  async sendDelta(layer:GisLayer,id:string,items:{bits:number;feature:GisFeature}[],signal:AbortSignal){
+    check(layer.readable&&layer.editable&&items.length>0&&items.length<=100);
+    const ops=items.map(({bits,feature:f})=>{
+      const feature_id=featureId(f.id);
+      if(bits===8){check(layer.canDelete);return {op_type:'delete',feature_id}}
+      check([1,2,3,7].includes(bits));
+      if(bits===7)check(layer.canCreate);
+      if(bits&1)check((bits===7||layer.canAttributes)&&layer.fields.every(field=>Object.hasOwn(f.properties,field.id)));
+      if(bits&2)check((bits===7||layer.canGeometry)&&layer.nativeCrs===4326&&f.geometry?.type===layer.geometryType);
+      return {op_type:bits===7?'create':'update',feature_id,...(bits&1?{properties:f.properties}:{}),...(bits&2?{geometry:f.geometry}:{})};
+    });
+    await this.commit(layer,layer,id,ops,signal,'Đồng bộ thay đổi cục bộ');
+  }
+  async deltaReceipt(layer:GisLayer,id:string,base:string,items:{bits:number;feature:GisFeature}[],signal:AbortSignal){
+    const matches=(await this.editHistory(layer,signal)).filter(r=>r.operation===id);
+    if(matches.length!==1)return false;
+    const entry=await this.changeDetails(layer,matches[0],signal);
+    if(entry.base!==base||entry.reverts||entry.count!==items.length)return false;
+    const same=(a:unknown,b:unknown):boolean=>Array.isArray(a)
+      ?Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>same(v,b[i]))
+      :typeof a==='number'&&typeof b==='number'&&Math.abs(a-b)<=1e-9;
+    return items.every(({bits,feature:f})=>{
+      const op=entry.operations.find(o=>o.feature===f.id);
+      if(!op||op.kind!==(bits===7?'create':bits===8?'delete':'update'))return false;
+      if(bits===8)return !op.after&&!op.afterGeometry;
+      if(bits&1&&(!op.after||Object.keys(op.after).length!==Object.keys(f.properties).length||
+        !Object.entries(f.properties).every(([k,v])=>op.after?.[k]===v)))return false;
+      return !(bits&2)||!!f.geometry&&op.afterGeometry?.type===f.geometry.type&&same(f.geometry.coordinates,op.afterGeometry.coordinates);
+    });
   }
   private async commit(scope: GisScope, layer: GisLayer, operationId: string, operation: Row|Row[], signal?: AbortSignal, summary?:string) {
     const operations=Array.isArray(operation)?operation:[operation];

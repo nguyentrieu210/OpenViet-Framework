@@ -1,3 +1,4 @@
+import {overlay as applyDelta,useDelta} from './delta';
 import type {Trail} from './fieldRoute';
 import type {Surface} from './raster';
 import {pencil,type Work} from './geometryPlan';
@@ -77,7 +78,10 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     setPrefs(next);
     try{localStorage.setItem(prefKey,JSON.stringify([...next]))}catch{/* In-memory settings only. */}
   }
-  const layers=useMemo(()=>prefs.size?data.layers.map(row=>personalLayer(row,prefs.get(row.meta.id))):data.layers,[data.layers,prefs]);
+  const [draft, edit] = useState<Draft|null>(null);
+  const delta=useDelta(reviewKey&&scope.projectId?reviewKey:undefined,viewer,scope,gis,data.layers,connected&&!draft,data.refresh);
+  const localRows=useMemo(()=>applyDelta(data.layers,delta.batch),[data.layers,delta.batch]);
+  const layers=useMemo(()=>prefs.size?localRows.map(row=>personalLayer(row,prefs.get(row.meta.id))):localRows,[localRows,prefs]);
   const [path,trace]=useState<Trail>();
   const trail=path&&layers.some(r=>r.visible&&r.meta.readable&&r.meta.id===path.layer&&
     r.meta.contentRevision===path.revision&&!r.error&&!r.pending)?path:undefined;
@@ -119,7 +123,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   const [picks,setPicks]=useState<GisSelection[]>([]);
   useEffect(()=>setPicks([]),[data.revision]);
   const [drawing, draw] = useState<GisEditMode>(null);
-  const [draft, edit] = useState<Draft|null>(null);
+
   const resumeDraft=useRef(false);
   useEffect(()=>{
     if(!draft)resumeDraft.current=false;
@@ -156,7 +160,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   const [progress,showProgress]=useState('');
   const [sourceError,failSource]=useState('');
   const blocked=!!(shapeWork||saving||draft||drawing||data.doc.pending||data.doc.working||data.loading||data.failure);
-  const busy = Boolean(shapeWork||saving || draft || drawing || progress);
+  const busy = Boolean(delta.active||shapeWork||saving || draft || drawing || progress);
   const stopSource=()=>{
     opening.current?.abort();opening.current=null;
     showProgress('');failSource('');
@@ -330,7 +334,17 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       if(!signal.aborted)setSaving(false);
     }
   }
-  async function submit(values:Record<string,unknown>) {
+  async function submit(values:Record<string,unknown>,local=false) {
+    if(delta.active)return;
+    if(local&&draft&&layer&&!draft.awaiting&&!conflict&&!saving&&!prefs.get(layer.meta.id)?.locked){
+      setSaving(true);
+      try{
+        await delta.save(layer.meta,draft.action,{...draft.feature,properties:{...draft.feature.properties,...values}});
+        edit(null);draw(null);warn('');stale(false);
+      }catch(e){warn((e as Error).message)}finally{setSaving(false)}
+      return;
+    }
+    if(delta.batch){warn('Đang có lô cục bộ. Hãy lưu vào lô hoặc đồng bộ trước.');return}
     if (!connected || (desktop&&!navigator.onLine) || request.current || !draft || !layer || conflict || prefs.get(layer.meta.id)?.locked) return;
     const {action,feature:source,operation} = draft;
     const target={...source,properties:{...source.properties,...values}};
@@ -383,7 +397,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   useEffect(()=>{
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
-  return { ...data,addTool,layerTitles,coverage,watchFrame,watchers,updateCoverage,rowMatches,filteredLayerId,trail,trace,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,delta,addTool,layerTitles,coverage,watchFrame,watchers,updateCoverage,rowMatches,filteredLayerId,trail,trace,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, selectRows, refresh, cancel, draft, edit, saving, submit, verifyWrite, warning, notice, conflict,
     validateAttribute(row:LayerState,f:GisFeature,field:GisField,value:string){
       const next=fieldValue(field,value);
