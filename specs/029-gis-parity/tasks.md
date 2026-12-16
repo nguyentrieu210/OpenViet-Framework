@@ -295,3 +295,6 @@ T001 → T002 → US1 và US2 là lát cắt đầu. Sau đó tuân theo các ph
 
 - [ ] T186 [US5] FR-037 Tự động hóa đối chiếu thao tác tạo trong QGIS Desktop, hủy, xác nhận và đọc lại ở `scripts/check-gis-capture-desktop.py`, `e2e/parity/EDIT-02.mjs`, `docs/qa/gis/EDIT-02.md`. | check: EDIT-02, QGIS Desktop
 - [ ] T187 [US5] FR-037 FR-041 Bảng đỉnh và sửa chính xác theo phần, vòng, quyền và lịch sử ở `packages/workbench/src/gis/vertexPaths.ts`, `packages/workbench/src/gis/VertexGrid.tsx`, `packages/workbench/src/gis/vertexGrid.css`, `packages/workbench/src/gis/GisMap.tsx`, `packages/workbench/src/gis/Panels.tsx`, `scripts/check-gis-capture-desktop.py`, `e2e/parity/EDIT-02.mjs`, `docs/qa/gis/EDIT-02.md`. | check: EDIT-02, EDIT-06, QGIS Desktop
+
+- [ ] T188 [US5] FR-036 FR-037 Chèn và kéo đỉnh giữa cạnh, Esc và hủy cử chỉ trong `packages/workbench/src/gis/GisMap.tsx`, `e2e/parity/EDIT-02.mjs`, `e2e/parity/EDIT-01.mjs`, `scripts/check-gis-capture-desktop.py`, `docs/qa/gis/EDIT-02.md`. | check: EDIT-01, EDIT-02
+- [ ] T189 [US5] FR-038 FR-043 Giữ đúng phạm vi nháp và khóa gửi lại khi đã bị từ chối ở `packages/workbench/src/gis/projectModel.ts`, `packages/workbench/src/gis/delta.ts`, `packages/workbench/src/gis/Panels.tsx`, `e2e/parity/EDIT-03.mjs`, `e2e/parity/EDIT-08.mjs`, `docs/qa/gis/EDIT-03.md`, `docs/qa/gis/EDIT-08.md`. | check: EDIT-03, EDIT-08

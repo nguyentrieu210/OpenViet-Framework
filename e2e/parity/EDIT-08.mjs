@@ -66,3 +66,31 @@ test('EDIT-08 · same operation must also match the scope, snapshot, FID, kind a
   log=[row,row];await assert.rejects(read('remove'));
   log=[{...row,operation:id()}];assert.equal(await read(),false);
 });
+
+for(const status of [403,409]){
+  test('EDIT-08 · explicit rejection '+status+' survives reload and reconnect without a retry',async t=>{
+    const {page,service,button}=await session(t);
+    const attempts=[];
+    await page.route('**/sources/'+service.layers[0].wire.source.id+'/changesets',r=>{
+      attempts.push(r.request().postDataJSON());
+      return r.fulfill({status,json:{detail:'rejected'}});
+    });
+    await button('Chỉnh sửa Điểm khảo sát').click();
+    await page.getByTestId('gis-map-canvas').click({position:{x:256,y:210}});
+    await page.getByRole('dialog',{name:'Đối tượng mới'}).getByLabel(/^Tên/).fill('Chờ kiểm tra');
+    await button('Lưu thay đổi').click();
+    await button('Đồng bộ ngay').click();
+    const warning=page.getByText(status===403?/Máy chủ từ chối ghi/:/Dữ liệu GIS đã thay đổi/);
+    await expect(warning.first()).toBeVisible();
+    await page.reload();
+    await expect(warning.first()).toBeVisible();
+    await page.context().setOffline(true);
+    await page.context().setOffline(false);
+    await page.waitForTimeout(3350);
+    assert.equal(attempts.length,1);
+    await button('Đồng bộ ngay').click();
+    await expect.poll(()=>attempts.length).toBe(2);
+    await expect(button('Đồng bộ ngay')).toBeEnabled();
+    assert.deepEqual(attempts[0],attempts[1]);
+  });
+}

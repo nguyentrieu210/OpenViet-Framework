@@ -108,6 +108,7 @@ type Drag = {
   index: number;
   moved: boolean;
   before: XY[];
+  insert?: XY;
 };
 
 export const gisPalette = ['#1264c0', '#087e71', '#b56313', '#8154be', '#ca4360'];
@@ -276,6 +277,7 @@ export function GisMap({
   const spaceStart=useRef<{pixel:XY;view:MapView}|null>(null);
   useEffect(()=>{
     const release=()=>{spaceStart.current=null;setSpace(false)};
+    const interrupt=()=>{release();abortGesture()};
     const up=(e:globalThis.KeyboardEvent)=>{if(e.code==='Space'||e.key===' ')release()};
     const down=(e:globalThis.KeyboardEvent)=>{
       const node=canvas.current;
@@ -288,11 +290,11 @@ export function GisMap({
       if(!e.repeat){spaceStart.current=null;setSpace(true)}
     };
     window.addEventListener('keydown',down);window.addEventListener('keyup',up);
-    const hidden=()=>{if(document.hidden)release()};
+    const hidden=()=>{if(document.hidden)interrupt()};
     document.addEventListener('visibilitychange',hidden);
     window.addEventListener('pointercancel',release);
-    window.addEventListener('blur',release);
-    return ()=>{document.removeEventListener('visibilitychange',hidden);window.removeEventListener('pointercancel',release);window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',release)};
+    window.addEventListener('blur',interrupt);
+    return ()=>{document.removeEventListener('visibilitychange',hidden);window.removeEventListener('pointercancel',release);window.removeEventListener('keydown',down);window.removeEventListener('keyup',up);window.removeEventListener('blur',interrupt)};
   },[disabled]);
   useEffect(()=>{if(disabled){setSpace(false);spaceStart.current=null}},[disabled]);
   const [localGrid,setLocalGrid]=useState(true);
@@ -711,6 +713,49 @@ export function GisMap({
     setLocating(false);
     canvas.current?.focus({ preventScroll: true });
   }
+  // A lost pointer is never a completed edit. Late pointerup must be a no-op.
+  function abortGesture(){
+    const current=drag.current;
+    if(!current)return;
+    drag.current=null;
+    if(current.index>=0)setVertices(current.before);
+    setMoving(false);setBox(null);setCursor(null);
+    const svg=canvas.current;
+    if(svg?.hasPointerCapture(current.id))svg.releasePointerCapture(current.id);
+  }
+  // Show at most one insert handle. Work in the projected map plane even at high pitch.
+  const edgeCenters=useMemo(()=>{
+    const centers:{index:number;point:XY;pixel:XY}[]=[];
+    if(!editing||disabled||space||choosing||hasLock||
+       kind==='Point'||vertices.length<2||finished)return centers;
+    const n=vertices.length;
+    for(let i=1;i<n+Number(kind==='Polygon'&&n>2);i++){
+      const a=vertices[i-1],b=vertices[i%n];
+      const u=screen(a),v=screen(b);
+      const x=project(a),y=project(b);
+      const point=unproject([(x[0]+y[0])/2,(x[1]+y[1])/2]);
+      const pixel=screen(point);
+      if([u,v].some(p=>Math.hypot(p[0]-pixel[0],p[1]-pixel[1])<16))continue;
+      if(pixel[0]>=-10&&pixel[1]>=-10&&pixel[0]<=size.width+10&&pixel[1]<=size.height+10)
+        centers.push({index:i,point,pixel});
+    }
+    return centers;
+  },[editing,disabled,space,choosing,hasLock,kind,vertices,finished,view,size,plane]);
+  function nearMidpoint(){
+    if(!cursor||drag.current)return;
+    let nearest:typeof edgeCenters[number]|undefined;
+    let limit=18;
+    for(const edge of edgeCenters){
+      const d=Math.hypot(cursor[0]-edge.pixel[0],cursor[1]-edge.pixel[1]);
+      if(d<limit){nearest=edge;limit=d}
+    }
+    return nearest;
+  }
+  const midpoint=nearMidpoint();
+  function changedPath(current:Drag,point:XY){
+    return current.insert?changePath(current.before,current.index,1,point):
+      replacePoint(current.before,current.index,point);
+  }
   function onDown(event: PointerEvent<SVGSVGElement>) {
     if (disabled || !event.isPrimary || event.button>2 || drag.current) return;
     spaceStart.current=null;lastPixel.current=positionOf(event.currentTarget,event);
@@ -722,10 +767,11 @@ export function GisMap({
     svg.focus({ preventScroll: true });
     const hit = (event.target as Element).closest('[data-feature-id]') as SVGGElement | null;
     const handle = choosing?null:(event.target as Element).getAttribute('data-vertex-index');
+    const mid=gesture==='normal'&&(event.target as Element).hasAttribute('data-edge-after')?midpoint:undefined;
     drag.current = {
       id: event.pointerId, view, bearing, pitch, gesture, start: positionOf(svg, event), before: vertices, moved: false,
       target: hit ? { layerId: hit.dataset.layerId!, featureId: hit.dataset.featureId! } : null,
-      index: gesture==='normal' && handle !== null && !disabled ? Number(handle) : -1,
+      insert:mid?.point,index:mid?.index??(gesture==='normal' && handle !== null && !disabled ? Number(handle) : -1),
     };
     svg.setPointerCapture(event.pointerId);
   }
@@ -760,7 +806,7 @@ export function GisMap({
       setManualView(pan(current.view,b[0]-a[0],b[1]-a[1]));
     } else if (!disabled) {
       const point = inputPoint(p, current.view,current.index,current.before);
-      if (isPosition(point)) setVertices(replacePoint(current.before, current.index, point));
+      if (isPosition(point)) setVertices(changedPath(current,point));
     }
   }
   function onEnd(event: PointerEvent<SVGSVGElement>) {
@@ -792,9 +838,12 @@ export function GisMap({
       return;
     }
     if (current.index >= 0) {
-      if (current.moved) {
-        const point = inputPoint(positionOf(event.currentTarget, event), current.view,current.index,current.before);
-        if (isPosition(point)) commit(replacePoint(current.before, current.index, point), current.before);
+      if (current.moved||current.insert) {
+        const point = current.moved?inputPoint(positionOf(event.currentTarget, event), current.view,current.index,current.before):current.insert;
+        if (isPosition(point)){
+          commit(changedPath(current,point),current.before);
+          if(current.insert)setFocusIndex(current.index);
+        }
         else setVertices(current.before);
       } else {
         setFocusIndex(focusIndex === current.index ? -1 : current.index);
@@ -836,8 +885,8 @@ export function GisMap({
     if(event.nativeEvent.isComposing||event.defaultPrevented)return;
     const step = event.shiftKey ? 128 : 32;
     const arrows: Record<string, XY> = { ArrowUp: [0, step], ArrowDown: [0, -step], ArrowLeft: [step, 0], ArrowRight: [-step, 0] };
-    if(picking&&event.key==='Escape'&&drag.current){
-      drag.current=null;setMoving(false);setBox(null);event.preventDefault();event.stopPropagation();return;
+    if(event.key==='Escape'&&drag.current){
+      abortGesture();event.preventDefault();event.stopPropagation();return;
     }
     if(disabled || drag.current) return;
     const letter=event.key.toLowerCase();
@@ -1020,6 +1069,12 @@ export function GisMap({
       {kind && <g className="ovg-map-draft">
         {vertices.length > 1 && <path d={draftPath + (kind === 'Polygon' ? 'Z' : '')}
           fill={kind === 'Polygon' ? '#f47e24' : 'none'} fillOpacity=".18" stroke="#c8510e" strokeWidth="2.5" />}
+        {midpoint&&<g transform={'translate('+midpoint.pixel.join(' ')+')'}>
+          <circle data-edge-after={midpoint.index} r={7} fill="#fff" stroke="#bf4f09" strokeWidth={1.5}>
+            <title>Chèn đỉnh · Nhấp hoặc kéo</title>
+          </circle>
+          <path d="M-4 0H4M0 -4V4" stroke="#943600" strokeWidth={1.6} pointerEvents="none"/>
+        </g>}
         {vertices.map((point, index) => {
           const [cx, cy] = screen(point);
           return <circle key={index} data-vertex-index={index} cx={cx} cy={cy} r={focusIndex === index ? 7 : 5}

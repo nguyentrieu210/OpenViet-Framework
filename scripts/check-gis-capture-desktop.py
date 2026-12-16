@@ -29,6 +29,15 @@ def vertex_edits():
             assert geom.insertVertex(108.442,11.943,1)
             assert geom.deleteVertex(1)
             assert geom.isGeosEqual(original)
+        if kind=='Polygon':
+            # Last edge connects the last distinct vertex and the ring origin.
+            assert geom.insertVertex(108.438,11.947,4)
+            assert geom.moveVertex(108.437,11.947,4)
+            coords=list(geom.vertices())
+            assert len(coords)==6 and coords[0]==coords[-1]
+            assert coords[4].distance(108.437,11.947)<1e-7
+            assert geom.deleteVertex(4) and geom.isGeosEqual(original)
+            print('PASS closing-edge insert, move, delete',flush=True)
         x,y=(1.25,1.125) if kind=='MultiPolygon' else (108.439,11.941)
         assert geom.moveVertex(x,y,index)
         assert geom.isGeosValid() and not geom.isGeosEqual(original)

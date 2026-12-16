@@ -1,5 +1,5 @@
 import {useProjectStore} from './projectStore';
-import {overlay as applyDelta,useDelta} from './delta';
+import {overlay as applyDelta,useDelta,writable} from './delta';
 import type {Trail} from './fieldRoute';
 import type {Surface} from './raster';
 import {pencil,type Work} from './geometryPlan';
@@ -25,7 +25,8 @@ import { describe, gis as defaultClient, useProject } from './useProject';
 
 export type Panel = 'map' | 'layers' | 'details' | 'style' | 'table' | 'browser' | 'legend' | 'digitizing' | 'objects' | 'project' | 'compare' | 'scene' | 'drawingRef' | 'points3d' | 'temporal' | 'snapping' | 'field';
 export type Write = 'save' | 'move' | 'add' | 'remove';
-type Draft = { feature:GisFeature; action: Write; changes:Record<string,string> };
+const pinDraft=(row:LayerState)=>JSON.stringify([row.meta.organizationId,row.meta.projectId,row.meta.id,row.meta.sourceId,row.meta.schemaRevision,row.meta.contentRevision]);
+type Draft = { pin:string; feature:GisFeature; action: Write; changes:Record<string,string> };
 export function label(feature:GisFeature) {
   return String(feature.properties.name ?? Object.values(feature.properties).find(v => typeof v === 'string' && v.trim()) ?? feature.id);
 }
@@ -80,7 +81,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     try{localStorage.setItem(prefKey,JSON.stringify([...next]))}catch{/* In-memory settings only. */}
   }
   const [draft, edit] = useState<Draft|null>(null);
-  const delta=useDelta(reviewKey&&scope.projectId?reviewKey:undefined,viewer,scope,gis,data.layers,connected&&!draft,data.refresh);
+  const delta=useDelta(reviewKey&&scope.projectId?reviewKey:undefined,viewer,scope,gis,data.layers,connected&&!draft,data.refresh,data.revokeWindow);
   const localRows=useMemo(()=>applyDelta(data.layers,delta.batch),[data.layers,delta.batch]);
   const layers=useMemo(()=>prefs.size?localRows.map(row=>personalLayer(row,prefs.get(row.meta.id))):localRows,[localRows,prefs]);
   const indexedRows=useMemo(()=>applyDelta(data.catalogLayers,delta.batch),[data.catalogLayers,delta.batch]);
@@ -273,8 +274,8 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     reviewShapes(null);draw(null); edit(null); warn('');
   }
   function prepare(action:Write, current:GisFeature, changes:Record<string,string>={}) {
-    if(!layer||prefs.get(layer.meta.id)?.locked)return;
-    edit({action,feature:current,changes});
+    if(!layer||!writable(layer.meta,action)||prefs.get(layer.meta.id)?.locked)return;
+    edit({action,feature:current,changes,pin:pinDraft(layer)});
     draw(null); warn(''); report(''); if(!desktop && action==='save')open('details');
   }
   function geometry(value:GisGeometry) {
@@ -289,6 +290,10 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   async function submit(values:Record<string,unknown>) {
     if(delta.active||!draft||!layer||saving||prefs.get(layer.meta.id)?.locked)return;
     const {action,feature}=draft;
+    if(draft.pin!==pinDraft(layer)||!writable(layer.meta,action)){
+      warn('Lớp, phiên bản hoặc quyền chỉnh sửa đã thay đổi. Hãy kiểm tra lại trước khi sửa.');
+      return;
+    }
     const target={...feature,properties:{...feature.properties,...values}};
     setSaving(true);
     warn('');

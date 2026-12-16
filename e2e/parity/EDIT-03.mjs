@@ -39,6 +39,55 @@ test('EDIT-03 · interrupted commit keeps a locked draft until a matching receip
   await button('Đối soát').click();
   await expect(page.getByText(/Chưa xác nhận được giao dịch/)).toBeVisible();
   assert.equal(writes,1);
+  await page.reload();
+  await expect(button('Đối soát')).toBeEnabled();
+  await expect(button('Đồng bộ ngay')).toHaveCount(0);
+  await page.route('**/sources/*/changesets?limit=200',r=>r.fulfill({status:404,json:{}}),{times:1});
+  await button('Đối soát').click();
+  await expect(button('Đối soát')).toBeEnabled();
+  await expect(button('Đồng bộ ngay')).toHaveCount(0);
+  assert.equal(writes,1);
+  wire.access_actions=['export'];
   ready=true;await button('Đối soát').click();
   await expect(button('Bỏ lô')).toHaveCount(0);assert.equal(writes,1);
 });
+
+for(const permission of ['read','create','export']){
+  test('EDIT-03 · permission revoked with open form · '+permission,async t=>{
+    const {page,service,button}=await session(t);
+    const row=service.layers[0].wire;
+    await button('Chỉnh sửa Điểm khảo sát').click();
+    await page.getByTestId('gis-map-canvas').click({position:{x:220,y:205}});
+    const dialog=page.getByRole('dialog',{name:'Đối tượng mới'});
+    await dialog.getByLabel(/^Tên/).fill('Nháp thử quyền');
+    if(permission==='create')row.access_actions=['attributes','export'];
+    else row.capabilities.find(c=>c.name===(permission==='read'?'feature_read':'export')).actor_authorized=false;
+    let writes=0,downloads=0;
+    page.on('download',()=>downloads++);
+    await page.route('**/changesets',r=>{writes++;return r.abort()});
+    await button('Lưu thay đổi').click();
+    await expect(button('Bỏ lô')).toBeVisible();
+    if(permission==='export'){
+      await button('Tải bản nháp').click();
+      await expect(page.getByText(/Không có quyền xuất bản nháp/)).toBeVisible();
+      await expect(button('Tải bản nháp')).toBeDisabled();
+    }else{
+      await button('Đồng bộ ngay').click();
+      const warning=page.getByText(permission==='read'?/Không còn quyền đọc lớp/:/Quyền chỉnh sửa đã thay đổi/);
+      await expect(warning.first()).toBeVisible();
+      if(permission==='read'){
+        await expect(button('Đồng bộ ngay')).toBeDisabled();
+        await expect(button('Tải bản nháp')).toBeDisabled();
+        await expect(page.locator('.gis-inspect h3')).toHaveCount(0);
+      }else{
+        await expect(button('Tải bản nháp')).toBeEnabled();
+        row.access_actions=undefined;
+        await page.reload();
+        await expect(warning.first()).toBeVisible();
+        await page.waitForTimeout(3400);
+      }
+    }
+    assert.equal(writes,0);
+    assert.equal(downloads,0);
+  });
+}

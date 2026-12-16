@@ -47,3 +47,37 @@ test('EDIT-01 · gestures, camera undo, layer fit, focus and IME do not eat Spac
   await page.keyboard.up('Space');
   await expect(input).toHaveValue(' ');
 });
+
+test('EDIT-01 · blur and Escape roll back only the unfinished drag, Space preserves vertices',async t=>{
+  const {page,button,service}=await session(t);
+  const row=service.layers[1];
+  row.wire.capabilities=structuredClone(service.layers[0].wire.capabilities);
+  row.wire.source.kind='manual';
+  await page.reload();
+  await button('Chỉnh sửa Ranh giới').click();
+  const canvas=page.getByTestId('gis-map-canvas');
+  const vertices=canvas.locator('[data-vertex-index]');
+  for(const x of [136,285,410])await canvas.click({position:{x,y:x===285?365:216}});
+  await expect(vertices).toHaveCount(3);
+  const handle=vertices.nth(1);
+  const start=await handle.getAttribute('cx'),pos=await handle.boundingBox();
+  for(const exit of ['blur','Escape']){
+    await page.mouse.move(pos.x+pos.width/2,pos.y+pos.height/2);
+    await page.mouse.down();
+    await page.mouse.move(pos.x+45,pos.y-24,{steps:4});
+    await expect(handle).not.toHaveAttribute('cx',start);
+    if(exit==='blur')await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    else await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await expect(handle).toHaveAttribute('cx',start);
+    await expect(vertices).toHaveCount(3);
+  }
+  await canvas.focus();await page.keyboard.down('Space');
+  await page.mouse.move(pos.x+90,pos.y+40,{steps:3});
+  await page.keyboard.up('Space');
+  await expect(vertices).toHaveCount(3);
+  await canvas.press('Control+z');
+  await expect(vertices).toHaveCount(2);
+  await canvas.press('Escape');
+  await expect(vertices).toHaveCount(0);
+});

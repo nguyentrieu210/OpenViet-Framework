@@ -108,9 +108,9 @@ export function MapPanel() {
       void m.openSource(item.id);
     }}>
     {m.delta.batch&&<div role="status" style={{position:'absolute',zIndex:12,bottom:34,left:10,maxWidth:'90%',background:'#15354a',color:'#fff',padding:'6px 10px',borderRadius:6,display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
-      <span>{m.delta.batch.items.length} thay đổi · {m.delta.active?'Đang đồng bộ':m.delta.message||(!m.delta.online?'Đã lưu ngoại tuyến':m.delta.batch.sent?'Chờ đối soát':'Đã lưu trên máy')}</span>
+      <span>{m.delta.batch.items.length} thay đổi · {m.delta.checking?'Kiểm tra quyền xuất':m.delta.active?'Đang đồng bộ':m.delta.message||(!m.delta.online?'Đã lưu ngoại tuyến':m.delta.batch.sent?'Chờ đối soát':'Đã lưu trên máy')}</span>
       <button disabled={!!m.draft||m.delta.active||!m.delta.online||!m.connected||!m.delta.available} onClick={()=>void m.delta.flush()}>{m.delta.batch.sent?'Đối soát':'Đồng bộ ngay'}</button>
-      <button disabled={!m.delta.available} onClick={m.delta.download}>Tải bản nháp</button>
+      <button disabled={!m.delta.canDownload} title="Cần kết nối và quyền xuất của lớp" onClick={m.delta.download}>Tải bản nháp</button>
       <button disabled={!!m.draft||m.delta.active} onClick={()=>void m.delta.drop()}>Bỏ lô</button>
     </div>}
     {region.message&&<div className="ovg-window-notice" role="status">
@@ -347,6 +347,7 @@ function DraftForm({modal=false}:{modal?:boolean}){
         <FeatureFacts feature={draft.feature}/>
       </>}
       {!m.delta.ready?<p role="status">{m.delta.message||'Đang mở bộ nhớ thiết bị…'}</p>:
+        m.delta.batch?.hold?<p role="alert">Xử lý lô đang chờ trước khi lưu tiếp. {m.delta.batch.hold}</p>:
         m.delta.batch?.sent?<p role="alert">Cần đối soát lô trước khi lưu tiếp.</p>:
         <p role="status">{m.connected?'Lưu trên thiết bị và tự động đồng bộ.':'Đang ngoại tuyến. Thay đổi sẽ tự đồng bộ khi có mạng.'}</p>}
       {draft.action==='remove' && <p role="alert">Xóa đối tượng này khỏi lớp?</p>}
@@ -356,7 +357,7 @@ function DraftForm({modal=false}:{modal?:boolean}){
       {m.warning && <p role="alert">{m.warning}</p>}
       </div>
       <div className="gis-actions">
-        <button type="submit" className={draft.action==='remove'?'gis-danger':'gis-primary'} disabled={m.saving||m.delta.active||!m.delta.ready||m.delta.batch?.sent}>
+        <button type="submit" className={draft.action==='remove'?'gis-danger':'gis-primary'} disabled={m.saving||m.delta.active||!m.delta.ready||!!m.delta.batch?.hold||m.delta.batch?.sent}>
           {m.saving?'Đang lưu…':draft.action==='remove'?'Xác nhận xóa':'Lưu thay đổi'}</button>
         <button type="button" disabled={m.saving} onClick={()=>{m.cancel(); error('');}}>Hủy</button>
       </div>

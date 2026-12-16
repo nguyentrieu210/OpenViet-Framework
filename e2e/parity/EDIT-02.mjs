@@ -419,3 +419,55 @@ test('EDIT-02 · XY keeps sibling rings, rejects stale indices, overlaps and ext
   assert.throws(()=>moveXY({type:'Polygon',coordinates:[outer,hole,second]},1,2,[3,1.8]));
   assert.deepEqual(g,before);
 });
+
+test('EDIT-02 · midpoint handle, closing edge, undo and single PostGIS update contract',async t=>{
+  const {page,button,save}=await opened(t,'Polygon',[[start,east,north,west,start]]);
+  await button('Sửa hình học').click();
+  const canvas=page.getByTestId('gis-map-canvas'),points=canvas.locator('[data-vertex-index]');
+  await expect(points).toHaveCount(4);
+  const center=async i=>{
+    const r=await points.nth(i).boundingBox();
+    return [r.x+r.width/2,r.y+r.height/2];
+  };
+  async function mid(i,j){
+    const a=await center(i),b=await center(j);
+    const p=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+    await page.mouse.move(...p);
+    await expect(canvas.locator('[data-edge-after="'+(i+1)+'"]')).toBeVisible();
+    return p;
+  }
+  const pos=await mid(0,1);
+  await page.mouse.click(...pos);
+  await expect(points).toHaveCount(5);
+  await canvas.press('Delete');
+  await expect(points).toHaveCount(4);
+  await canvas.press('Control+z');
+  await expect(points).toHaveCount(5);
+  await canvas.press('Control+z');
+  await expect(points).toHaveCount(4);
+  const [x,y]=await mid(3,0);
+  await page.mouse.down();
+  await page.mouse.move(x-22,y,{steps:5});
+  await expect(points).toHaveCount(5);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(points).toHaveCount(4);
+  await expect(page.locator('.ovg-map-editor [data-command="gis:edit.undo"]')).toBeDisabled();
+  const a=await center(0),b=await center(1);
+  await mid(3,0);
+  await page.mouse.down();
+  const dx=(b[0]-a[0])/10;
+  await page.mouse.move(x-dx,y,{steps:5});
+  await page.mouse.up();
+  await expect(points).toHaveCount(5);
+  await canvas.press('Control+z');await expect(points).toHaveCount(4);
+  await canvas.press('Control+Shift+z');await expect(points).toHaveCount(5);
+  await button('Áp dụng').click();
+  const [ring]=(await save()).coordinates;
+  assert.deepEqual(ring.slice(0,4),[start,east,north,west]);
+  assert.equal(ring.length,6);
+  assert.deepEqual(ring[5],start);
+  const degreePerPixel=.01/Math.abs(b[0]-a[0]);
+  assert.ok(Math.abs(ring[4][0]-108.437)<=degreePerPixel,JSON.stringify(ring));
+  assert.ok(Math.abs(ring[4][1]-11.947)<=degreePerPixel);
+});
