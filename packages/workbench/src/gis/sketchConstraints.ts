@@ -3,6 +3,7 @@ import {fast,fastPair,isPosition,project,unproject,type XY} from './mapGeometry'
 export type Direction='parallel'|'perpendicular'|number;
 export type Locks={
   frame?:AngleFrame;
+  relativeX?:boolean;relativeY?:boolean;
   x?:number;y?:number;distance?:number;azimuth?:number;
   direction?:Direction;
   // Unit vector in the unrotated Web Mercator plane. No source geometry is retained.
@@ -18,6 +19,16 @@ export function relativeXY(origin:XY,dx:number,dy:number):XY|null{
   const point=unproject(fast?[fast.offset(x,dx,1),fast.offset(y,dy,1)]:[x+dx,y+dy]);
   return isPosition(point)?point:null;
 }
+// Absolute axes stay in degrees. Independent deltas are plane offsets, not ground distance.
+export function axisPoint(raw:XY,origin:XY|undefined,locks:Locks):XY|null{
+  const {x,y}=locks;
+  const dx=locks.relativeX&&x!=null,dy=locks.relativeY&&y!=null;
+  const moved=dx||dy?origin&&isPosition(origin)&&relativeXY(origin,dx?x:0,dy?y:0):undefined;
+  if((dx||dy)&&!moved)return null;
+  const result:XY=[dx&&moved?moved[0]:x??raw[0],dy&&moved?moved[1]:y??raw[1]];
+  return isPosition(result)?result:null;
+}
+
 export function validLock(key:'x'|'y'|'distance'|'azimuth',value:number,frame:AngleFrame='bearing'){
   if(!Number.isFinite(value))return false;
   switch(key){
@@ -132,13 +143,13 @@ export function orthoPoint(raw:XY,origin?:XY):XY{
 export function constrain(raw:XY,locks:Locks,origin?:XY,prior?:XY):XY|null{
   if(!isPosition(raw))return null;
   const {x,y,distance,azimuth,direction}=locks;
-  for(const key of ['x','y','distance','azimuth'] as const){
+  for(const key of ['distance','azimuth'] as const){
     const value=locks[key];
     if(value!=null&&!validLock(key,value,locks.frame))return null;
   }
   if(x!=null||y!=null){
     if(distance!=null||azimuth!=null||direction)return null;
-    return [x??raw[0],y??raw[1]];
+    return axisPoint(raw,origin,locks);
   }
   if(!constrained(locks))return raw;
   if(!origin||!isPosition(origin))return null;

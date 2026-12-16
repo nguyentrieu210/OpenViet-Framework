@@ -2,7 +2,7 @@
 
 Chưa đủ bằng chứng để công bố ngang frontend cũ và QGIS. Bảng này dẫn đến từng hồ sơ hiện hành. Đọc dòng `Result` của hồ sơ để biết mức kiểm chứng. Lệnh `node scripts/spec-gate.mjs status` tổng hợp hồ sơ theo nhiệm vụ. Khi rà toàn bộ, chọn T086.
 
-Mốc rà trong môi trường riêng trên i7 có 83 bộ thử, một hồ sơ đạt đối chiếu EDIT-09 và 82 hồ sơ DEV. Mã đối chiếu cũ là 0c49d376. Dữ liệu đều do bộ thử tạo. Các ca Chromium có mô phỏng dịch vụ. Một số luồng đã chạy thêm với PostGIS thật ở dev như xử lý vùng, lịch sử, khôi phục dự án và nạp điểm ảnh bay. Đây chưa phải kiểm chứng dữ liệu thực tế của khách hàng.
+Mốc rà trong môi trường riêng trên i7 có 83 bộ thử, sáu hồ sơ đạt đối chiếu SHELL-02, SHELL-04, DOCK-01, DOCK-02, EDIT-07, EDIT-09 và 77 hồ sơ DEV. Mã đối chiếu cũ là 0c49d376. Dữ liệu đều do bộ thử tạo. Các ca Chromium có mô phỏng dịch vụ. Một số luồng đã chạy thêm với PostGIS thật ở dev như xử lý vùng, lịch sử, khôi phục dự án và nạp điểm ảnh bay. Đây chưa phải kiểm chứng dữ liệu thực tế của khách hàng.
 
 QGIS 3.44.16 đọc được QGS và QGZ cấu hình, mỗi tệp có hai lớp bộ nhớ trống EPSG:5899. GeoPackage EPSG:9210 có hai đối tượng, khoảng cách tới điểm kiểm là 0 m. So 72 phép chiếu cùng tham số với PROJ cho sai khác dưới 0,01 m. Phép so số này không chứng nhận độ chính xác khảo sát.
 

@@ -1,6 +1,13 @@
 # SHELL-04 · Thanh trạng thái bản đồ 2D
 
-Result: DEV
+Result: PASS
+Commit: 62eb19f9f38013ca30360e028ff8dd399901b493
+Fixture: e2e/parity/SHELL-04.mjs, Chromium 141, MapLibre, Mốc A, tọa độ con trỏ, tâm, phạm vi, DMS, EPSG:3857 và ảnh nền mô phỏng. Tỷ lệ 1/5000, phóng 200% và 400%, tạm dừng hiển thị rồi xoay 33°.
+Role: Quản trị dự án mô phỏng. Đổi chế độ hiển thị tại máy khách, không cập nhật lớp.
+Reference: OpenVietGis 0c49d37605ae85cf94e8fbc891e78a1c77313043, apps/frontend/src/QgisWorkspace.tsx phần qgis-status-controls. Bản cũ ẩn canvas khi dừng. Bản này giữ khung đã vẽ trong lúc tạm dừng.
+QGIS: Desktop 3.44.16-Solothurn, scripts/check-gis-desktop.py, QgsMapCanvas EPSG:3857 với mốc A. Khóa tỷ lệ rồi thay hệ số phóng, bật lại Render sau khi xoay.
+Metrics: QGIS trả mẫu số 4999,999999991753 và 5000,000000016497, sai khác dưới ngưỡng 1, lệch tâm 0 m. Web giữ số hiển thị 5000, tâm hiển thị không đổi. Sau bật lại đều xoay 33° và giữ điểm đã chọn. Không tràn ngang với thanh hẹp dưới 500 CSS px.
+Failures: Kiểm ảnh tải chậm, ngắt tải, chỉ báo lỗi và thu gọn khi bật AI. Áp dụng cho 2D và nguồn ảnh giả lập, chưa đánh giá tốc độ dịch vụ ảnh trực tuyến hay DPI vật lý.
 
 Đối chiếu OpenVietGis 0c49d376, apps/frontend/src/QgisWorkspace.tsx, phần qgis-status-controls. Bản cũ dùng mức zoom gốc để đổi độ phóng đại, ẩn canvas khi bỏ Render. Framework c0df85a đã có tọa độ, tỷ lệ và xoay. Chưa có khóa, phóng đại và Render.
 

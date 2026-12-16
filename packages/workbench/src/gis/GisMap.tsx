@@ -830,13 +830,21 @@ export function GisMap({
     }
   }
   function onKey(event: KeyboardEvent<SVGSVGElement>) {
-    if(event.nativeEvent.isComposing)return;
+    if(event.nativeEvent.isComposing||event.defaultPrevented)return;
     const step = event.shiftKey ? 128 : 32;
     const arrows: Record<string, XY> = { ArrowUp: [0, step], ArrowDown: [0, -step], ArrowLeft: [step, 0], ArrowRight: [-step, 0] };
     if(picking&&event.key==='Escape'&&drag.current){
       drag.current=null;setMoving(false);setBox(null);event.preventDefault();event.stopPropagation();return;
     }
     if(disabled || drag.current) return;
+    const letter=event.key.toLowerCase();
+    // A pending redo owns Ctrl+Y. Ctrl+Shift+Z is always available for redo.
+    const modifier=event.ctrlKey&&!event.shiftKey&&['x','y','d','a'].includes(letter)&&!(letter==='y'&&redo.length)
+      ?'lock':event.shiftKey&&!event.ctrlKey&&['x','y','a'].includes(letter)?'relative':null;
+    if(drawing&&digitizingHost&&modifier&&!event.altKey&&!event.metaKey){
+      if(!event.repeat&&!finished&&!space&&!choosing&&kind)controls.current?.shortcut(letter,modifier);
+      event.preventDefault();event.stopPropagation();return;
+    }
     if(drawing&&digitizingHost&&event.key==='Escape'&&(choosing||hasLock)){
       lock({});warnLock('');
     }
@@ -846,7 +854,7 @@ export function GisMap({
         const direction=locks.direction==='parallel'?'perpendicular':locks.direction==='perpendicular'?undefined:'parallel';
         lock({direction,frame:locks.frame,distance:locks.distance,repeat:locks.repeat,reference:direction?locks.reference:undefined,picking:!!(direction&&!locks.reference&&!prior)});
         warnLock('');
-      }else if(key!=='p')controls.current?.focus(key);
+      }else if(key!=='p'&&!space&&!finished&&!event.repeat)controls.current?.focus(key);
     }
     else if (event.key==='[' || event.key===']') rotate(bearing+(event.key===']'?15:-15));
     else if (event.key.toLowerCase()==='n') rotate(0);
