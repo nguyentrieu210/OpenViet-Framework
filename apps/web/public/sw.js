@@ -7,7 +7,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || !['/', '/app', '/apps', '/cloud', '/work'].includes(url.pathname)) return;
   event.respondWith(fetch(request).catch(() => new Response(
-    '<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenViệt · Ngoại tuyến</title><style>body{color-scheme:light dark;font:16px/1.5 system-ui;margin:15vh auto;max-width:26rem;padding:24px}a{color:#156be0}</style><h1>OpenViệt</h1><p>Đang ngoại tuyến. Kết nối lại mạng để tiếp tục làm việc.</p><a href="">Thử lại</a></html>',
+    '<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenViệt · Ngoại tuyến</title><style>body{color-scheme:light dark;font:16px/1.5 system-ui;margin:15vh auto;max-width:26rem;padding:24px}a{color:#156be0}</style><h1>OpenViệt</h1><p>Đang ngoại tuyến. Kết nối lại mạng để tiếp tục làm việc.</p><a href="/assets/project113v1.html">Mở dự án đã tải</a> · <a href="">Thử lại</a></html>',
     {status:503,headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"}}
   )));
 });
@@ -26,4 +26,15 @@ self.addEventListener('fetch',e=>{
    return await c.match(u.pathname)||r
   }catch{return await c.match(u.pathname)||Response.error()}
  })())
+});
+
+// Only immutable application files. Never accept arbitrary query strings or API routes.
+const projectFiles=['project113v1.html','project113v1.js','store113v1.js','project113v1.wasm'].map(n=>'/assets/'+n);
+self.addEventListener('fetch',event=>{
+ const url=new URL(event.request.url);
+ if(event.request.method!=='GET'||url.origin!==self.location.origin||url.search||!projectFiles.includes(url.pathname))return;
+ event.respondWith(caches.open('ovg-113-v1').then(async cache=>await cache.match(url.pathname)||fetch(event.request)));
+});
+self.addEventListener('message',event=>{
+ if(event.data==='project113')event.ports[0]?.postMessage('ready');
 });

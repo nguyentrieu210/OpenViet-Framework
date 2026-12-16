@@ -1,3 +1,4 @@
+import {projectModule} from './projectStore';
 import {useEffect,useRef,useState} from 'react';
 import {useWorkbench} from '../WorkbenchContext';
 import {ShareReaders} from '../components/ShareReaders';
@@ -11,7 +12,7 @@ import './archive.css';
 type Info=Awaited<ReturnType<typeof inspectArchive>>;
 export default function ProjectArchive({close,select,title}:{close:()=>void;select:(id:string)=>void;title:string}){
   const {authToken,principal}=useWorkbench();
-  const {scope,gis,doc}=useGis();
+  const {scope,gis,doc,delta,refresh:reloadProject}=useGis();
   const dialog=useRef<HTMLDialogElement>(null);
   const op=useRef<AbortController|null>(null);
   const [files,list]=useState<Copy[]>([]),[busy,wait]=useState(''),[error,warn]=useState(''),[notice,say]=useState('');
@@ -43,6 +44,26 @@ export default function ProjectArchive({close,select,title}:{close:()=>void;sele
     reset();list([]);void run('Đang đọc Cloud…',scan);
     return ()=>{op.current?.abort();op.current=null};
   },[authToken,member,tenant,scope.organizationId,scope.projectId,reload]);
+  const [copies,setCopies]=useState<string[]>([]),[copy,setCopy]=useState('')
+  const secret=useRef<HTMLInputElement>(null)
+  useEffect(()=>{void projectModule().then(m=>m.copies()).then(setCopies).catch(()=>{})},[])
+  function offline(sync:boolean){
+    const base=doc.base,pass=secret.current?.value??''
+    if(!base||!secret.current)return
+    secret.current.value=''
+    void run('Đang kiểm tra bản ngoại tuyến…',async signal=>{
+      const mod=await projectModule(),owner=JSON.stringify([tenant,member])
+      if(sync){
+        const count=await mod.sync(gis,scope,owner,copy,pass,signal)
+        say('Đã xác nhận '+count+' đối tượng mới đồng bộ. Tải bản mới để cập nhật dữ liệu.')
+        reloadProject()
+      }else{
+        const result=await mod.download(gis,scope,base,owner,title,pass,signal,wait)
+        setCopies(await mod.copies());setCopy(result.id)
+        say('Đã tải '+result.count+' lớp · '+result.total+' đối tượng. Mở và đánh dấu trang ngoại tuyến.')
+      }
+    })
+  }
   function save(){
     const base=doc.base;
     if(!base||!confirm('Lưu lớp vector của bản đồ '+title+' cùng hình học và thuộc tính vào kho cá nhân?'))return;
@@ -74,6 +95,15 @@ export default function ProjectArchive({close,select,title}:{close:()=>void;sele
     <header><strong>Bản sao trên Cloud</strong><button disabled={!!busy} onClick={close}>Đóng</button></header>
     <section>
       <aside>
+        <details><summary>Dự án PostGIS ngoại tuyến</summary>
+        <small>Toàn bộ lớp vector có quyền xuất. Dùng máy riêng. Mất mật khẩu hoặc xóa dữ liệu trang sẽ mất bản tải và sửa đổi.</small>
+        <input placeholder="Mật khẩu riêng ≥ 12 ký tự" type="password" autoComplete="new-password" ref={secret}/>
+        <button disabled={!!busy||!doc.base||doc.dirty||!!doc.conflict||!!delta.batch} onClick={()=>offline(false)}>Tải toàn dự án</button>
+        {busy&&<button onClick={()=>op.current?.abort()}>Hủy</button>}
+        <select aria-label="Bản ngoại tuyến" value={copy} onChange={e=>setCopy(e.target.value)}><option value="">Bản trên thiết bị</option>{copies.map(id=><option key={id} value={id}>{id.slice(0,12)}</option>)}</select>
+        <a target="_blank" rel="noopener" href={'/assets/project113v1.html#'+copy}>Mở ngoại tuyến</a>
+        <button disabled={!copy||!!busy||!!delta.batch||doc.dirty||!!doc.conflict} onClick={()=>{if(confirm('Ghi các lô sửa ngoại tuyến vào dự án theo từng lớp?'))offline(true)}}>Đồng bộ bản sửa</button>
+        </details>
         <div><button disabled={!!busy||!doc.base||doc.dirty||!!doc.conflict} onClick={save}>Sao lưu bản đồ</button>
           <button disabled={!!busy} onClick={()=>refresh(n=>n+1)}>Làm mới</button></div>
         {!files.length&&!busy&&!error&&<small>Chưa có bản sao vector.</small>}

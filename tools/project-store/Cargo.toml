@@ -1,0 +1,15 @@
+[workspace]
+[package]
+name = "project_store"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+rstar="0.12"
+serde_json = {version="1",features=["float_roundtrip"]}
+[profile.release]
+opt-level = 3
+strip = true
+panic = "abort"
