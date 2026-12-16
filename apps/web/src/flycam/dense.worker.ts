@@ -1,3 +1,4 @@
+import { readPart, writePart } from './recovery';
 import { stereo, sub, dot, pixels } from './stereo';
 import type { Input, Dense } from './dense';
 const missing = -9999;
@@ -154,6 +155,9 @@ async function build(input: Input) {
     data.setUint8(offset + 25, g);
     data.setUint8(offset + 26, b);
     offset += 27;
+    fuse(x, y, height, r, g, b);
+  }
+  function fuse(x: number, y: number, height: number, r: number, g: number, b: number) {
     count++;
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     const pick = count <= 14000 ? count - 1 : Math.floor((seed * count) / 4294967296);
@@ -168,16 +172,46 @@ async function build(input: Input) {
     if (counts[i] < 65535) counts[i]++;
   }
   for (const [i, j] of selected.values()) {
+    const part = 'pair:' + i + ':' + j;
+    const cached = await readPart<Blob>(input.job, part);
     self.postMessage({
       progress: {
-        label: 'Dựng điểm dày · cặp ' + ++completed + '/' + selected.size,
+        label:
+          (cached ? 'Khôi phục điểm dày · cặp ' : 'Dựng điểm dày · cặp ') + ++completed + '/' + selected.size,
         percent: 70 + (13 * completed) / selected.size,
       },
     });
     const a = views[i],
       b = views[j],
       before = count;
-    stereo(cam, a, b, await pixels(a, cam), await pixels(b, cam), points, strip, emit);
+    if (cached) {
+      if (cached.size % 27) throw Error('Dữ liệu điểm dày bị hỏng.');
+      chunks.push(cached);
+      for (let start = 0; start < cached.size; start += 27 * 65536) {
+        const view = new DataView(await cached.slice(start, start + 27 * 65536).arrayBuffer());
+        for (let k = 0; k < view.byteLength; k += 27)
+          fuse(
+            view.getFloat64(k, true),
+            view.getFloat64(k + 8, true),
+            view.getFloat64(k + 16, true),
+            view.getUint8(k + 24),
+            view.getUint8(k + 25),
+            view.getUint8(k + 26),
+          );
+      }
+    } else {
+      const first = chunks.length;
+      stereo(cam, a, b, await pixels(a, cam), await pixels(b, cam), points, strip, emit);
+      if (input.job) {
+        flush();
+        await writePart(
+          input.job,
+          part,
+          new Blob(chunks.slice(first)),
+          'Điểm dày · ' + completed + '/' + selected.size + ' cặp',
+        );
+      }
+    }
     if (count > before) used++;
   }
   flush();

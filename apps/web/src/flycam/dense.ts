@@ -1,3 +1,4 @@
+import type { Key } from './recovery';
 import type { Camera } from 'colmap-wasm';
 import type { Result } from './results';
 import type { Progress } from './desktop';
@@ -5,6 +6,7 @@ import type { Photo } from './photos';
 import type { Model } from './browser';
 import type { Frame } from './stereo';
 export type Input = {
+  job?: Key;
   views: Frame[];
   cam: Camera;
   points: number[][];
@@ -24,9 +26,16 @@ export type Dense = {
   coarsened?: boolean;
 };
 
-export function measure(model: Model, photos: Photo[], signal: AbortSignal, notify: (p: Progress) => void) {
+export function measure(
+  model: Model,
+  photos: Photo[],
+  signal: AbortSignal,
+  notify: (p: Progress) => void,
+  job?: Key,
+) {
   signal.throwIfAborted();
   const input: Input = {
+    job,
     views: model.geo.views.map((v) => ({
       index: v.index,
       center: v.center,

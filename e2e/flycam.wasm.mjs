@@ -1,3 +1,4 @@
+import { checkResume } from './flycam.resume.mjs';
 import { createServer } from 'node:http';
 import { checkS3, testPin } from './flycam.s3.mjs';
 import { chromium, expect } from '@playwright/test';
@@ -130,6 +131,7 @@ try {
     { cwd: root },
   );
   console.log('PASS web DEM Ortho GeoTIFF and PLY');
+  await checkResume(origin, root, src, full);
   await checkS3(page, browser, root, origin, (url) => {
     allowed = url;
   });

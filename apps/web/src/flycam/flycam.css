@@ -493,3 +493,30 @@
 .ov-fly .fly-strip button[aria-pressed=true] {border-color:var(--fly-action)}
 .fly-form button[aria-expanded]:after {content:'+'}
 .fly-form button[aria-expanded=true]:after {content:'−'}
+
+.ov-fly .fly-recovery {
+  display: grid;
+  gap: 8px;
+  padding: 14px 18px;
+  width: min(650px, 92%);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  text-align: left;
+  max-height: 34vh;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.fly-recovery header, .fly-recovery article {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.fly-recovery article { padding-top: 8px; border-top: 1px solid var(--border-subtle); }
+.fly-recovery article > div { flex: 1; overflow-wrap: anywhere; }
+.ov-fly .fly-recovery .arco-btn { height: 32px; padding: 0 12px; }
+.fly-autosave { display: flex; gap: 5px; align-items: center; font-size: 13px; white-space: nowrap; }
+.fly-autosave input { accent-color: var(--fly-action); }
+.ov-fly-start:has(.fly-recovery) { align-content: safe center; overflow: auto; }
+.ov-fly-start:has(.fly-recovery) .fly-terrain { display: none; }
