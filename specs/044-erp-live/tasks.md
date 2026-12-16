@@ -1,0 +1,4 @@
+# 044
+
+- [X] T001 FR-001 SC-001 `specs/044-erp-live/tasks.md`, `specs/044-erp-live/plan.md`, `specs/044-erp-live/quickstart.md`, `specs/044-erp-live/spec.md`, `specs/044-erp-live/prompt.md` | check: Spec Kit
+- [X] T002 FR-002 SC-001 `apps/web/src/erp/business/OrderActions.tsx`, `apps/web/src/erp/business/RelatedActions.tsx`, `apps/web/src/erp/business/accounting/AccountingPanel.tsx`, `apps/web/src/erp/business/operations.ts`, `apps/web/src/erp/business/people/index.ts`, `crates/engine/src/store/memory.rs`, `crates/engine/src/store/memory_related.rs`, `crates/engine/src/store/mod.rs`, `crates/engine/src/store/postgres.rs`, `crates/engine/src/store/postgres_related.rs`, `crates/engine/src/store/reference_tests.rs`, `crates/engine/src/store/references.rs`, `crates/engine/src/store/related.rs`, `e2e/erp-order-cycle.local.mjs`, `packages/workbench/src/components/DocTypePanel.tsx`, `specs/003-doctype-document-engine/spec.md` | check: Kiểm tra bản ghép fw

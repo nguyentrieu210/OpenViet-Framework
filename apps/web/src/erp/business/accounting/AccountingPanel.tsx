@@ -71,6 +71,17 @@ export function AccountingPanel({ view,api,params,containerApi }: WorkspacePanel
 // Lists, detail panes and reports share the company and the current draft.
 export function AccountingProvider({ children }: React.PropsWithChildren) {
   const directory=useCompanyDirectory();
+  const {principal}=useWorkbench();
+  const scope=JSON.stringify([principal?.tenant_id,principal?.user_id,directory?.current?.code]);
+  return <CompanyAccounting key={scope}>{children}</CompanyAccounting>;
+}
+
+type UnconfirmedJournal =
+  | {kind:'draft';key:string;payload:string}
+  | {kind:'post'|'reverse';id:string;version:number};
+
+function CompanyAccounting({ children }: React.PropsWithChildren) {
+  const directory=useCompanyDirectory();
   const {authToken, principal,openSessionDialog,health}=useWorkbench();
   const baseId=useId();
   const company=directory?.current?.code??'';
@@ -102,6 +113,15 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
 
   const [revision,refreshFinancial]=useState(0);
   // Journals state
+  const inFlight=React.useRef(false);
+  const [pending,setPending]=useState<UnconfirmedJournal>();
+  const journalRequest=React.useRef(0);
+  useEffect(()=>{
+    if(!pending)return;
+    const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true;};
+    window.addEventListener('beforeunload',warn);
+    return ()=>window.removeEventListener('beforeunload',warn);
+  },[pending]);
   const [journals, setJournals] = useState<JournalEntryRecord[]>([]);
   const [postingDate, setPostingDate] = useState(localToday);
   const [memo, setMemo] = useState('');
@@ -137,14 +157,15 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
   }, [authToken, canUse, company]);
 
   const loadJournals = useCallback(async (signal?: AbortSignal) => {
+    const revision=++journalRequest.current;
     if (!canUse) return;
     const res = await erpFetch(
       `/api/accounting/journals?company=${encodeURIComponent(company)}`,
       { headers: { Authorization: `Bearer ${authToken}` }, signal }
     );
-    if (!res.ok) {if(!signal?.aborted)setJournals([]);throw Error('Không đọc được nhật ký.');}
+    if (!res.ok) {if(!signal?.aborted && revision===journalRequest.current)setJournals([]);throw Error('Không đọc được nhật ký.');}
     const records = (await res.json()) as JournalEntryRecord[];
-    if (!signal?.aborted) setJournals(records);
+    if (!signal?.aborted && revision===journalRequest.current) setJournals(records);
   }, [authToken, canUse, company]);
 
   useEffect(() => {
@@ -207,115 +228,147 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
     }
   }
 
-  async function handleCreateJournal(e: React.FormEvent) {
+  function checkedEntry(entry:JournalEntryRecord,id?:string){
+    if(!entry?.id || (id && entry.id!==id) || entry.tenant_id!==principal?.tenant_id ||
+       entry.company_code!==company || !Number.isSafeInteger(entry.version) ||
+       !['draft','posted','reversed'].includes(entry.status) || !Array.isArray(entry.lines))
+      throw Error('Không xác nhận được bút toán của công ty này.');
+    return entry;
+  }
+
+  async function refreshAfterReceipt(message:string){
+    setPending(undefined);
+    setFeedback({type:'success',text:message});
+    refreshReports();
+    refreshFinancial(n=>n+1);
+    try{await loadJournals(AbortSignal.timeout(15000));}
+    catch{setFeedback({type:'error',text:message+' Chưa cập nhật được danh sách. Hãy làm mới nhật ký.'});}
+  }
+
+  // A missing receipt never means that the ledger write failed. Only the draft
+  // endpoint supports an identical replay. For post/reverse, read by ID instead.
+  async function writeJournal(attempt:UnconfirmedJournal,body:string){
+    if(!canUse || busy || inFlight.current)return;
+    inFlight.current=true;
+    setBusy(true);
+    setFeedback(null);
+    let uncertain=true;
+    try{
+      const path='/api/accounting/journals'+(attempt.kind==='draft'?'':'/'+encodeURIComponent(attempt.id)+'/'+attempt.kind);
+      const headers:Record<string,string>=authHeaders();
+      if(attempt.kind==='draft')headers['Idempotency-Key']=attempt.key;
+      const res=await erpFetch(path,{method:'POST',headers,body,signal:AbortSignal.timeout(20000)});
+      if(res.status>=400 && res.status<500 && res.status!==408)uncertain=false;
+      const data=await res.json();
+      if(!res.ok)throw Error(data?.message || 'HTTP '+res.status);
+      let message:string;
+      if(attempt.kind==='draft'){
+        const saved=checkedEntry(data);
+        message=saved.status==='draft'?'Đã lưu một bút toán nháp.':
+          (saved.status==='posted'?'Bút toán đã ghi sổ ':'Bút toán đã đảo ')+(saved.entry_no??'')+'.';
+        create(undefined);
+        setMemo('');
+        setLines(DEFAULT_LINES);
+      }else if(attempt.kind==='post'){
+        const saved=checkedEntry(data,attempt.id);
+        if(saved.status!=='posted' || !saved.entry_no)throw Error('Chưa xác nhận được số chứng từ.');
+        message='Đã ghi sổ '+saved.entry_no+'.';
+      }else{
+        const original=checkedEntry(data.original,attempt.id);
+        const offset=checkedEntry(data.reversal);
+        if(original.status!=='reversed' || original.reversed_by_id!==offset.id ||
+           offset.reverses_id!==original.id || !offset.entry_no)throw Error('Chưa xác nhận được liên kết đảo.');
+        message='Đã tạo bút toán đảo '+offset.entry_no+' ngày '+offset.posting_date+' cho '+original.entry_no+'.';
+        clearReversal();
+      }
+      uncertain=false;
+      await refreshAfterReceipt(message);
+    }catch(err){
+      if(uncertain){
+        setPending(attempt);
+        if(attempt.kind==='reverse')setReverseTarget(null);
+      }else{
+        setFeedback({type:'error',text:err instanceof Error?err.message:'Không xử lý được bút toán.'});
+      }
+    }finally{
+      inFlight.current=false;
+      setBusy(false);
+    }
+  }
+
+  async function reconcileJournal(){
+    if(!canUse || busy || inFlight.current || !pending || pending.kind==='draft')return;
+    inFlight.current=true;
+    setBusy(true);
+    setFeedback(null);
+    try{
+      const read=async(id:string)=>{
+        const path='/api/accounting/journals/'+encodeURIComponent(id)+'?company='+encodeURIComponent(company);
+        const res=await erpFetch(path,{headers:authHeaders(),cache:'no-store',signal:AbortSignal.timeout(15000)});
+        if(!res.ok)throw Error('Không đọc được bút toán (HTTP '+res.status+').');
+        return checkedEntry(await res.json(),id);
+      };
+      const original=await read(pending.id);
+      if(original.version<pending.version)throw Error('Chưa nhận được phiên bản hiện hành.');
+      let message:string;
+      if(original.status==='reversed' && original.reversed_by_id){
+        const offset=await read(original.reversed_by_id);
+        if(offset.reverses_id!==original.id || !offset.entry_no)throw Error('Không khớp bút toán đảo.');
+        message='Bút toán '+original.entry_no+' đã đảo bằng '+offset.entry_no+'.';
+        clearReversal();
+      }else if(original.status==='posted' && original.entry_no){
+        message='Bút toán '+original.entry_no+' đã ghi sổ, chưa đảo.';
+        if(pending.kind==='reverse')setReverseTarget(original);
+      }else if(original.status==='draft' && pending.kind==='post'){
+        message='Máy chủ vẫn giữ bản nháp. Kiểm tra lại trước khi ghi sổ.';
+      }else throw Error('Chưa xác minh được trạng thái.');
+      await refreshAfterReceipt(message);
+    }catch(err){
+      setFeedback({type:'error',text:err instanceof Error && err.name==='Error'?err.message:'Chưa đối chiếu được. Kiểm tra kết nối.'});
+    }finally{
+      inFlight.current=false;
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateJournal(e:React.FormEvent){
     e.preventDefault();
-    if (!canUse || busy) return;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const res = await erpFetch('/api/accounting/journals', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({
-          company_code: company,
-          posting_date: postingDate,
-          currency,
-          memo,
-          lines: lines.map((l) => ({
-            account_code: l.account_code,
-            debit: l.debit || '0',
-            credit: l.credit || '0',
-            description: l.description || undefined,
-          })),
-        }),
-      });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
-      create(undefined);
-      setMemo('');
-      setLines(DEFAULT_LINES);
-      setFeedback({ type: 'success', text: 'Đã tạo bút toán nháp.' });
-      await loadJournals();
-    } catch (err) {
-      setFeedback({ type: 'error', text: String(err) });
-    } finally {
-      setBusy(false);
-    }
+    if(pending && pending.kind!=='draft')return;
+    const payload=pending?.payload??JSON.stringify({
+      company_code:company,posting_date:postingDate,currency,memo,
+      lines:lines.map(l=>({account_code:l.account_code,debit:l.debit||'0',credit:l.credit||'0',
+        description:l.description||undefined})),
+    });
+    await writeJournal(pending??{kind:'draft',payload,key:crypto.randomUUID()},payload);
   }
 
-  async function handlePost(je: JournalEntryRecord) {
-    if (!canUse || busy) return;
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const res = await erpFetch(`/api/accounting/journals/${encodeURIComponent(je.id)}/post`, {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ company_code: company, expected_version: je.version }),
-      });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
-      setFeedback({ type: 'success', text: `Đã ghi sổ ${body.entry_no}.` });
-      refreshReports();
-      refreshFinancial(n=>n+1);
-      await loadJournals();
-    } catch (err) {
-      setFeedback({ type: 'error', text: String(err) });
-    } finally {
-      setBusy(false);
-    }
+  async function handlePost(je:JournalEntryRecord){
+    if(pending || je.company_code!==company)return;
+    await writeJournal({kind:'post',id:je.id,version:je.version},
+      JSON.stringify({company_code:company,expected_version:je.version}));
   }
 
-  async function handleReverse(event: React.FormEvent<HTMLFormElement>) {
+  async function handleReverse(event:React.FormEvent<HTMLFormElement>){
     event.preventDefault();
-    if (!canUse || busy || !reverseTarget || reverseTarget.company_code !== company.trim()) return;
-    const journal = reverseTarget;
-    if (!reversalDate || reversalDate < journal.posting_date) {
-      setFeedback({
-        type: 'error',
-        text: `Ngày đảo phải từ ngày ghi sổ ${journal.posting_date} trở đi.`,
-      });
+    if(pending || !reverseTarget || reverseTarget.company_code!==company)return;
+    if(!reversalDate || reversalDate<reverseTarget.posting_date){
+      setFeedback({type:'error',text:'Ngày đảo phải từ ngày ghi sổ '+reverseTarget.posting_date+' trở đi.'});
       return;
     }
-    if (!reverseReason.trim()) {
-      setFeedback({ type: 'error', text: 'Vui lòng nhập lý do đảo bút toán.' });
+    if(!reverseReason.trim()){
+      setFeedback({type:'error',text:'Vui lòng nhập lý do đảo bút toán.'});
       return;
     }
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const res = await erpFetch(`/api/accounting/journals/${encodeURIComponent(journal.id)}/reverse`, {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({
-          company_code: journal.company_code,
-          expected_version: journal.version,
-          reversal_date: reversalDate,
-          reason: reverseReason.trim(),
-        }),
-      });
-      const body = await res.json();
-      if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
-      clearReversal();
-      setFeedback({
-        type: 'success',
-        text: `Đã tạo bút toán đảo ${body.reversal.entry_no} ngày ${reversalDate} cho ${journal.entry_no}.`,
-      });
-      refreshReports();
-      refreshFinancial(n=>n+1);
-      await loadJournals();
-    } catch (err) {
-      setFeedback({ type: 'error', text: String(err) });
-    } finally {
-      setBusy(false);
-    }
+    await writeJournal({kind:'reverse',id:reverseTarget.id,version:reverseTarget.version},
+      JSON.stringify({company_code:company,expected_version:reverseTarget.version,
+        reversal_date:reversalDate,reason:reverseReason.trim()}));
   }
 
   const toolbar = <>
     <strong>Kế toán & Sổ cái</strong>
     <div className="list-filters no-print">
       {directory&&<Companies directory={directory} busy={busy} canLeave={()=>{
-        const draft=acctName||acctCode||memo||lines.some(row=>row.account_code||row.debit||row.credit||row.description);
+        const draft=pending||acctName||acctCode||memo||lines.some(row=>row.account_code||row.debit||row.credit||row.description);
         return !draft||window.confirm('Biểu mẫu chưa lưu sẽ bị xóa khi đổi công ty hoặc lưu cơ cấu. Tiếp tục?');
       }}/>}
       {canUse && <ChartPicker sme={sme} setSme={setSme} key={company} company={company} accounts={accounts} busy={busy} setBusy={setBusy} reload={loadAccounts}/>}
@@ -352,7 +405,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
       <JournalLines lines={journal.lines} currency={journal.currency} accounts={accounts}/>
       <div className="panel-actions">
         <strong>{{draft:'Nháp',posted:'Đã ghi sổ',reversed:'Đã đảo'}[journal.status]}</strong>
-      {journal.status === 'draft' && (
+      {!pending && journal.status === 'draft' && (
         <Button
           size="mini"
           type="primary"
@@ -363,7 +416,7 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
           Ghi sổ
         </Button>
       )}
-      {journal.status === 'posted' && (
+      {!pending && journal.status === 'posted' && (
         <Button
           size="mini"
           status="danger"
@@ -400,7 +453,8 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
       </select>
       <Button size="small" icon={<IconRefresh/>} aria-label="Làm mới nhật ký" onClick={()=>void loadJournals().catch(()=>setFeedback({type:'error',text:'Chưa tải được nhật ký.'}))}/>
     </div>}
-    <Button size="small" type="primary" disabled={busy} onClick={()=>{setFeedback(null);create(view);}}>+ Tạo mới</Button>
+    <Button size="small" type="primary" disabled={busy || (view==='journals' && !!pending && pending.kind!=='draft')} onClick={()=>{setFeedback(null);create(view);}}>
+      {view==='journals' && pending?.kind==='draft'?'Mở nháp chờ xác nhận':'+ Tạo mới'}</Button>
   </header>;
   const error = feedback?.type==='error' && <Alert type="error" content={feedback.text}/>;
   const pages: Record<View, React.ReactNode> = !canUse ? {
@@ -485,11 +539,18 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
 
     'journals': <>
       {listHeader('journals','Bút toán nhật ký')}
+      {pending && !creating && <div role="alert">
+        {pending.kind==='draft'?'Chưa xác nhận lưu nháp. Mở lại nháp để gửi đúng yêu cầu cũ.':<>
+          Chưa xác nhận {pending.kind==='post'?'ghi sổ':'đảo sổ'}. Kiểm tra trước khi thao tác tiếp.
+          <Button size="small" loading={busy} onClick={()=>void reconcileJournal()}>Đối chiếu bút toán</Button>
+        </>}
+      </div>}
       {journals.length>=100 && <small>Đang lọc trên 100 bút toán gần nhất. Xem sổ cái để tra cứu các kỳ trước.</small>}
       {creating==='journals' && <DocumentDialog title="Tạo bút toán nháp" busy={busy} close={()=>create(undefined)}>
       {error}
       <form className="metadata-form erp-journal-form" onSubmit={handleCreateJournal}>
-        <fieldset className="form-fieldset">
+        {pending?.kind==='draft' && <p role="alert">Chưa xác nhận lưu nháp. Lưu lại để nhận đúng bút toán đã gửi.</p>}
+        <fieldset className="form-fieldset" disabled={busy || !!pending}>
           <legend className="form-legend">Tổng Nợ phải bằng tổng Có</legend>
           <div className="inline-create-bar">
             <label htmlFor={`${baseId}-posting-date`} className="field-label">
@@ -577,11 +638,18 @@ export function AccountingProvider({ children }: React.PropsWithChildren) {
             >
               + Thêm dòng
             </Button>
-            <Button htmlType="submit" type="primary" size="small" loading={busy}>
+            {!pending && <Button htmlType="submit" type="primary" size="small" loading={busy}>
               Lưu bút toán nháp
-            </Button>
+            </Button>}
           </div>
         </fieldset>
+        {pending?.kind==='draft' && <div className="form-actions">
+          <Button htmlType="button" disabled={busy} onClick={()=>{
+            if(!window.confirm('Chỉ bỏ nội dung đang nhập. Bút toán có thể đã được lưu trên máy chủ. Bạn đã kiểm tra nhật ký?'))return;
+            setPending(undefined);setFeedback(null);setMemo('');setLines(DEFAULT_LINES);create(undefined);
+          }}>Bỏ sau khi kiểm tra</Button>
+          <Button htmlType="submit" type="primary" size="small" loading={busy}>Lưu bút toán nháp</Button>
+        </div>}
       </form>
 
       </DocumentDialog>}

@@ -1,3 +1,6 @@
+#[path = "postgres_related.rs"]
+mod related;
+use super::related::Mutation;
 use crate::ecosystem::{DeliveryClaim, DeliveryDestination, DeliveryResult, DeliveryStatus, WorkspaceEventRow, WorkspaceLink, WorkspaceLinkInput};
 #[path = "postgres_archives.rs"]
 mod archives;
@@ -434,20 +437,56 @@ async fn insert_operation_audit(
 /// Authoritative PostgreSQL store backed by SQLx and mandatory Row-Level Security (SPEC 004).
 #[derive(Clone)]
 pub struct PgDocumentStore {
+    references: super::ReferenceCatalog,
+    related: &'static [super::RelatedRule],
+    submitted_rule: Option<super::SubmittedSetRule>,
     pool: PgPool,
     blob_guard_pool: PgPool,
     directory: Option<Box<Self>>,
 }
 
 impl PgDocumentStore {
+    pub fn with_submitted_rule(mut self, rule: super::SubmittedSetRule) -> Self {
+        self.submitted_rule = Some(rule);
+        self
+    }
+
+    async fn check_submission(
+        &self, tx: &mut Transaction<'_, Postgres>, doc: &DocumentRecord, next: DocumentState,
+    ) -> Result<()> {
+        let Some(rule) = self.submitted_rule.filter(|r| r.applies(doc, next)) else {
+            return Ok(());
+        };
+        let group = rule.group(doc)?;
+        // The second statement needs a fresh snapshot after any lock wait.
+        let isolation: String = sqlx::query_scalar("SHOW transaction_isolation")
+            .fetch_one(&mut **tx).await?;
+        if isolation != "read committed" {
+            return Err(EngineError::Conflict("submission requires read committed".into()));
+        }
+        let key = serde_json::json!(["submission", doc.tenant_id, doc.app, doc.doctype, group]);
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(key.to_string()).execute(&mut **tx).await?;
+        let sql = format!(
+            "SELECT {DOC_COLS} FROM ovf.document WHERE tenant_id=$1 AND app=$2 AND doctype=$3
+             AND status='submitted' AND id<>$4 AND data @> $5 LIMIT 10001"
+        );
+        let other = sqlx::query_as::<_, PgDocumentRow>(&sql)
+            .bind(doc.tenant_id).bind(&doc.app).bind(&doc.doctype).bind(doc.id).bind(group)
+            .fetch_all(&mut **tx).await?.into_iter()
+            .map(DocumentRecord::try_from).collect::<Result<Vec<_>>>()?;
+        rule.check(doc, next, other)
+    }
+
     async fn write_draft(&self, params: UpdateDocumentParams, restore: bool) -> Result<DocumentRecord> {
         let mut tx = self.scoped(params.tenant_id).await?;
-        let doc = Self::write_draft_in(&mut tx, params, restore, None).await?;
+        let doc = self.write_draft_in(&mut tx, params, restore, None).await?;
         tx.commit().await?;
         Ok(doc)
     }
 
     async fn write_draft_in(
+        &self,
         tx: &mut Transaction<'_, Postgres>,
         params: UpdateDocumentParams,
         restore: bool,
@@ -469,6 +508,8 @@ impl PgDocumentStore {
         };
 
         params.check_current(&current)?;
+        self.check_incoming(tx, &current, &params.data).await?;
+        self.related_check(tx, Mutation::draft(params.tenant_id, Some(params.id), &params.app, &params.doctype, &params.data)).await?;
         check_link_reservations(tx, params.tenant_id, &params.app, &params.doctype, Some(params.id), &params.unique_values).await?;
         if source_version.is_some_and(|v| current.doctype_version != v) {
             return Err(EngineError::Conflict("source schema changed during migration".into()));
@@ -566,7 +607,7 @@ impl PgDocumentStore {
         Ok(Some(record))
     }
 
-    async fn insert_draft(tx: &mut Transaction<'_, Postgres>, params: CreateDocumentParams) -> Result<super::CreateOutcome> {
+    async fn insert_draft(&self, tx: &mut Transaction<'_, Postgres>, params: CreateDocumentParams) -> Result<super::CreateOutcome> {
         Self::check_marketplace_pin(tx, params.tenant_id, &params.app, params.marketplace_pin.as_ref(), true).await?;
         Self::current_document_schema(
             tx, params.tenant_id, &params.app, &params.doctype, params.doctype_version,
@@ -630,6 +671,7 @@ impl PgDocumentStore {
         let doc = match inserted {
             Some(row) => {
                 let doc = DocumentRecord::try_from(row)?;
+                self.related_check(tx, Mutation::draft(params.tenant_id, Some(doc.id), &params.app, &params.doctype, &params.data)).await?;
                 check_link_reservations(tx, params.tenant_id, &params.app, &params.doctype, None, &params.unique_values).await?;
                 Self::reserve_uniques(
                     tx,
@@ -687,6 +729,9 @@ impl PgDocumentStore {
             pool,
             blob_guard_pool,
             directory: None,
+            references: Default::default(),
+            related: &[],
+            submitted_rule: None,
         })
     }
 
@@ -1334,7 +1379,7 @@ impl DocumentStore for PgDocumentStore {
 
     async fn create_with_outcome(&self, params: CreateDocumentParams) -> Result<super::CreateOutcome> {
         let mut tx = self.scoped(params.tenant_id).await?;
-        let outcome = Self::insert_draft(&mut tx, params).await?;
+        let outcome = self.insert_draft(&mut tx, params).await?;
         if matches!(&outcome, super::CreateOutcome::Replay(_)) {
             // A concurrent winner may have committed after we allocated a number.
             // Release our speculative counter increment along with the row lock.
@@ -1362,7 +1407,7 @@ impl DocumentStore for PgDocumentStore {
         }
         let mut docs = Vec::with_capacity(batch.entries.len());
         for entry in std::mem::take(&mut batch.entries) {
-            docs.push(Self::insert_draft(&mut tx, entry).await?.into_record());
+            docs.push(self.insert_draft(&mut tx, entry).await?.into_record());
         }
         sqlx::query("UPDATE ovf.platform_record SET payload=$3
             WHERE tenant_id=$1 AND kind='document_batch' AND key=$2")
@@ -1482,7 +1527,7 @@ impl DocumentStore for PgDocumentStore {
             if row.tenant_id != tenant {
                 return Err(EngineError::Denied);
             }
-            saved.push(Self::write_draft_in(&mut tx, row, false, Some(source_version)).await?);
+            saved.push(self.write_draft_in(&mut tx, row, false, Some(source_version)).await?);
         }
         tx.commit().await?;
         Ok(saved)
@@ -1524,6 +1569,9 @@ impl DocumentStore for PgDocumentStore {
                 params.expected_version, current.version
             )));
         }
+
+        self.related_check(&mut tx, Mutation::transition(&current, params.target_state)).await?;
+        self.check_submission(&mut tx, &current, params.target_state).await?;
 
         let (sql, action, event_type) = match params.target_state {
             DocumentState::Submitted => (
@@ -1617,6 +1665,9 @@ impl DocumentStore for PgDocumentStore {
                 current.status, params.next_doc_status
             )));
         }
+
+        self.related_check(&mut tx, Mutation::transition(&current, params.next_doc_status)).await?;
+        self.check_submission(&mut tx, &current, params.next_doc_status).await?;
 
         let set_submitted = current.status != DocumentState::Submitted
             && params.next_doc_status == DocumentState::Submitted;

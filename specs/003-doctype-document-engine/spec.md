@@ -75,3 +75,9 @@ GET /api/docs/{app}/{doctype}/trash lists authorized tombstone identifiers, dele
 ## Aggregate formulas
 
 A mandatory Table may supply a sum of one mandatory numeric child column (sum) or a sum of per-row products (sum_product). The left operand is the Table field name. The right operand is a single child field name or two names separated by one comma, respectively. There is no expression evaluator. Registration resolves the exact child schema and rejects references outside that child, optional columns and nonnumeric inputs. The server calculates in exact decimal arithmetic and validates the read-only Decimal result. Later formulas may reference earlier outputs. Hiding the parent Table hides dependent totals through permission-rule projection. A child schema may declare reject rules, evaluated on each row with indexed errors. It cannot allocate naming series or declare formulas.
+
+### Native related-record checks
+
+A store may opt in to additional trusted native rules. They resolve active tenant-local targets by unique value, UUID or document number and evaluate related records before committing a new draft, draft change, restore or workflow action. A matching creation retry still returns the existing record. Sibling writes and a protected parent's cancellation serialize on the same parent. At most 10,000 peers per related check. Ambiguous links, excessive groups and unsupported isolation fail closed. No peer payload is returned. This supplements the value-based composite keys and does not reinterpret other applications' metadata.
+
+Contextual draft actions open the standard editor with a source-scoped draft, prefilled links and a fresh version check on save. The application service remains authoritative for permissions and invariants.
