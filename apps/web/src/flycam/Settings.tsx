@@ -1,3 +1,4 @@
+import notices from './wasm-notices.txt?url';
 import { native, type Hardware } from './desktop';
 import { useEffect, useState } from 'react';
 import type { Params, Profile } from './project';
@@ -20,7 +21,7 @@ function HardwareHint({ mode = 'auto' }: { mode: Profile['accelerator'] }) {
         .catch(() => setHW({}));
   }, [mode]);
   if (mode === 'cpu') return <small>Tìm và ghép điểm bằng CPU.</small>;
-  if (!native) return <small>Bản Windows sẽ kiểm tra GPU khi mở dự án.</small>;
+  if (!native) return <small>Tự chọn WebGPU khi có hỗ trợ, dự phòng CPU. Ảnh ở lại trên máy.</small>;
   if (!hw) return <small>Đang kiểm tra GPU…</small>;
   const cuda = mode !== 'opencl' && hw.cuda;
   const device = cuda || (mode !== 'cuda' && hw.opencl);
@@ -89,17 +90,29 @@ export function Settings({
         Bộ xử lý
         <select
           aria-label="Bộ xử lý"
-          value={p.accelerator ?? 'auto'}
+          value={!native && p.accelerator !== 'cpu' ? 'auto' : (p.accelerator ?? 'auto')}
           onChange={(e) => update({ accelerator: e.target.value as Profile['accelerator'] })}
         >
           <option value="auto">Tự động</option>
           <option value="cpu">Chỉ CPU</option>
-          <option value="cuda">NVIDIA CUDA</option>
-          <option value="opencl">GPU phổ thông (OpenCL)</option>
-          <option value="hybrid">CPU + GPU</option>
+          {native && (
+            <>
+              <option value="cuda">NVIDIA CUDA</option>
+              <option value="opencl">GPU phổ thông (OpenCL)</option>
+              <option value="hybrid">CPU + GPU</option>
+            </>
+          )}
         </select>
       </label>
       <HardwareHint mode={p.accelerator} />
+      {!native && (
+        <small>
+          Web · Căn ảnh 3D, DEM và Ortho xem trước từ điểm thưa.{' '}
+          <a href={notices} download="Giay-phep.txt">
+            Giấy phép
+          </a>
+        </small>
+      )}
       <div className="fly-modes">
         {Object.entries(modes).map(([key, title]) => (
           <button
@@ -145,7 +158,11 @@ export function Settings({
               </label>
             ))}
           </div>
-          <small>Ứng dụng điều chỉnh theo tài nguyên còn trống. Báo cáo ghi cấu hình đã chạy.</small>
+          <small>
+            {native
+              ? 'Ứng dụng điều chỉnh theo tài nguyên còn trống. Báo cáo ghi cấu hình đã chạy.'
+              : 'Tiêu cự cố định dành cho ảnh chụp song song. Cạnh ảnh xử lý tối đa 3200 px. Thông số ô dành cho Windows.'}
+          </small>
           <h3>Căn ảnh</h3>
           <div className="fly-grid">
             <label>
@@ -172,7 +189,7 @@ export function Settings({
               </select>
             </label>
           </div>
-          {p.stage === 'full' && (
+          {native && p.stage === 'full' && (
             <>
               <h3>Sản phẩm</h3>
               {ref.mode === 'relative' && (

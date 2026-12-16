@@ -74,7 +74,7 @@ export function parseResult(json: string, snapshot: { id: string; source: string
     !Number.isFinite(v.error) ||
     !Number.isFinite(v.seconds) ||
     Object.keys(v.files).some(
-      (f) => !/^(cloud\.ply|model\.(obj|mtl)|texture\.png|(ortho|dtm|dsm)\.(png|tif))$/.test(f),
+      (f) => !/^(sparse\.zip|cloud\.ply|model\.(obj|mtl)|texture\.png|(ortho|dtm|dsm)\.(png|tif))$/.test(f),
     )
   )
     throw Error('Kết quả sai phiên bản, dự án hoặc lần chạy.');

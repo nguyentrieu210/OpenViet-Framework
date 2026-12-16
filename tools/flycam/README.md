@@ -55,3 +55,13 @@ Chương trình không đặt hạn ngạch tổng số ảnh hoặc kích thư�
 Dùng checkout Framework có SPEC 030. Đặt mã OpenVietGis tại ../gis theo research.md. Dựng tools/flycam bằng cargo build --locked và thêm --target x86_64-pc-windows-gnu cho bản Windows. Biến FLYCAM_KERNEL dùng trong kiểm thử trỏ tới bản cùng hệ điều hành. Cài requirements.txt trong môi trường Python 3.12 riêng. Chạy scripts/verify-flycam.mjs từ gốc sau khi chuẩn bị phụ thuộc theo docs/spec-gate.md. Dùng e2e/flycam.desktop.mjs với FLYCAM_ELECTRON trỏ đến Electron 45.7.0 trong môi trường desktop kiểm thử riêng.
 
 Dùng package_windows.py với ba tham số là thư mục tài nguyên, tệp kernel Windows và thư mục đầu ra mới. Tài nguyên gồm electron-v45.7.0-win32-x64.zip từ Electron Releases, colmap-x64-windows-cuda.zip từ bản phát hành 3.13.0 (mã SHA-256 cố định trong trình đóng gói), python.zip từ bộ nhúng CPython 3.12.10 x64 và wheels/ từ requirements.txt cho Windows x64 CPython 3.12, gồm colorama. Không đóng gói dữ liệu khách hàng, khóa, bộ nhớ đệm và dự án thử.
+
+## Chạy trực tiếp trong Framework
+
+Vào Flycam trên Chrome hoặc Edge gần đây qua HTTPS. Chọn các JPEG cùng kích thước có vùng chồng phủ, nhấn Tiếp tục và Căn ảnh hoặc Chạy tự động. Trình duyệt tải mô-đun tính toán cùng nguồn khi cần. Ảnh gốc ở trên máy. Không cần lưu dự án trước. Chỉ bấm Lưu dự án nếu muốn tạo thư mục gồm cả bản sao ảnh. Tải các tệp kết quả trước khi đóng trang.
+
+Web dùng colmap-wasm 0.1.0 (bản chuyển không chính thức của COLMAP 4.2.1) để tìm đặc trưng, xác minh hình học và dựng mô hình thưa. Dùng WebGPU nếu có hoặc chọn Chỉ CPU. Chế độ Tiết kiệm, Cân bằng và Chất lượng cao xử lý cạnh dài tối đa 960, 1800 và 3200 px với tối đa 1400, 2400 và 4096 đặc trưng mỗi ảnh. Không có hạn ngạch số ảnh, nhưng bộ nhớ và thời gian tính phụ thuộc trình duyệt, máy và cách ghép cặp. Chọn ghép theo tuyến với bộ ảnh lớn.
+
+Tiêu cự bằng 0 để tự ước tính. Với ảnh bay gần thẳng đứng, trục quang học gần song song, có thể nhập tiêu cự đã hiệu chuẩn bằng pixel ảnh gốc. Web hiệu chỉnh tỉ lệ chiều sâu theo trục chung và kiểm tra phép chiếu lại. Mô hình thưa trong sparse.zip dùng hệ cục bộ và tên ảnh theo chỉ số gốc từ 0, kích thước theo ảnh xử lý. PLY dùng tọa độ đã định vị nếu đạt kiểm tra.
+
+Tạo DEM nội suy tam giác từ điểm thưa rồi chiếu ngược ảnh để tạo Ortho xem trước theo UTM. GeoTIFF bề mặt đánh dấu vùng thiếu dữ liệu bằng -9999. Ortho dùng alpha. GPS chỉ để xem sơ bộ. Với mốc đo, chọn tối thiểu ba điểm khống chế và một điểm kiểm độc lập. Ngưỡng ngang và đứng 0,5 m. Không dùng bản xem trước cho đo đạc chính thức. Dùng Windows khi cần dựng dày, DTM, lưới hoặc WebP và S3.

@@ -21,3 +21,5 @@ Windows phải làm việc trực tiếp với ảnh gốc, không nhân đôi t
 Ưu tiên giao diện theo ảnh chụp từ chủ máy với 176 ảnh đã nhận GPS. Quy trình trực quan 1 Chọn ảnh, 2 Căn ảnh, 3 Tạo DEM, 4 Tạo Ortho, 5 Xuất. Cùng thiết kế trên web và Windows. Duy trì lựa chọn chạy tự động. Kiểm tra khả năng đọc JPEG từ máy ảnh khi EXIF lỗi hoặc có nhiều khung.
 
 16/12/2026 · Thêm tự chọn thiết bị, CPU, NVIDIA CUDA, GPU phổ thông qua OpenCL và kết hợp CPU + GPU cho bản Flycam Windows. Trình bày tên GPU, công đoạn tăng tốc, cách chuyển về CPU và kết quả thực tế. Giữ luồng năm bước và khả năng chạy không có card rời.
+
+16/12/2026 · Dựng trực tiếp trong Framework, không cần tải bộ cài. Dùng WebAssembly cho khâu căn ảnh và tối ưu camera, giữ ảnh trong trình duyệt. Chỉ tải tài nguyên chương trình từ cùng nguồn. Bảo toàn bản Windows cho xử lý chuyên sâu.

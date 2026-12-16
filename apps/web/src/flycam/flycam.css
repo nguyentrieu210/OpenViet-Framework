@@ -393,19 +393,10 @@
 
 .fly-downloads { display: inline-flex; align-items: center; gap: 12px; }
 .fly-downloads a { color: var(--text-primary); font-size: 12px; text-underline-offset: 3px; }
-.fly-downloads a:first-child {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 12px;
-  background: var(--fly-action);
-  color: white;
-  border-radius: 6px;
-  text-decoration: none;
-  font-weight: 600;
-  font-size: 13px;
-}
-.fly-downloads a:first-child:hover { background: var(--fly-hover); }
+.fly-downloads span { color:var(--fly-action); font-weight:600; white-space:nowrap; }
+.fly-downloads a {display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.fly-downloads a:hover {color:var(--fly-hover)}
+@media(max-width:1280px){.fly-downloads span{display:none}}
 .fly-downloads a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 
 /* Desktop workspace */

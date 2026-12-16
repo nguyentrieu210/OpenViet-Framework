@@ -89,3 +89,8 @@ Báo cáo kiểm tra ảnh bay theo WGS84 và phép khớp 2D trên từng ảnh
 
 
 - **SC-013** Kiểm tra chọn thiết bị với cấu hình giả lập và khi không có GPU. Đối chiếu ghép SIFT hai chiều trên OpenCL với kết quả tham chiếu, kiểm tra dữ liệu ít điểm và ảnh trùng. Chạy thử chuyển về CPU khi lỗi, phân biệt cache và không sử dụng lại cơ sở dữ liệu ghi dở. Thử bản Windows đóng gói và ghi riêng kết quả bộ thực thi phần mềm, lớp tương thích và GPU vật lý.
+
+## Xử lý cục bộ trong trình duyệt
+- **FR-020** Căn ảnh bằng WebAssembly ngay trong Framework và trang Flycam, không cài ứng dụng, không tải ảnh lên máy chủ, không yêu cầu lưu trước. Hỗ trợ WebGPU, CPU khi thiếu WebGPU, dừng, tiến độ, thử lại và xem camera, điểm màu, tải báo cáo, PLY và mô hình thưa. Không đổi quy trình Windows.
+- **FR-021** Cho phép DEM bề mặt và Ortho xem trước trên mô hình đã định vị. Từ chối bản đồ khi thiếu định vị hoặc sai điểm kiểm. Khi đổi ảnh hay tham số phải hủy kết quả trước. Nêu rõ giới hạn mô hình điểm thưa và phần cần bản Windows.
+- **SC-014** Chạy thực mã WASM bằng Chromium với 8 JPEG có mốc, kiểm tra dừng và chạy lại, ít nhất 6 camera và 100 điểm, tải sản phẩm, giữ ảnh tại máy. Kiểm tra dùng lại mô hình, DEM và Ortho, chặn điểm kiểm dịch 5 m. Ghi riêng môi trường chưa thử.

@@ -208,6 +208,8 @@ export default function HostedFlycam({
   const [tab, go] = useState<Tab>('Ảnh');
   const [params, setParams] = useState<Params>(defaults);
   const [snapshot, save] = useState<Snapshot>();
+  const browserModel = useRef<import('./browser').Model | undefined>(undefined);
+  const stop = useRef<AbortController | undefined>(undefined);
   const [run, result] = useState<Run>();
   const [state, progress] = useState<Progress>();
   const [processing, executing] = useState(false);
@@ -225,8 +227,8 @@ export default function HostedFlycam({
   function canVisit(n: number) {
     if (busy) return false;
     if (!photos.length) return n === 1;
-    if (n === 3) return !!dem || (mapped && !!native);
-    if (n === 4) return !!ortho || (!!dem && mapped && !!native);
+    if (n === 3) return !!dem || (mapped && !!(native || browserModel.current));
+    if (n === 4) return !!ortho || (!!dem && mapped && !!(native || browserModel.current));
     if (n === 5) return !!run;
     return true;
   }
@@ -252,6 +254,7 @@ export default function HostedFlycam({
     say('');
   }
   function change(p: Params) {
+    browserModel.current = undefined;
     setParams(p);
     save(undefined);
     result(undefined);
@@ -262,6 +265,7 @@ export default function HostedFlycam({
       if (p.label) progress(p);
     });
     return () => {
+      stop.current?.abort();
       unsubscribe?.();
       batch.current++;
     };
@@ -348,6 +352,7 @@ export default function HostedFlycam({
           done('');
           return;
         }
+        browserModel.current = undefined;
         for (const [name, expected] of Object.entries(report.files)) {
           const f = tree.get(name);
           if (!f || (await hash(f)) !== expected) throw Error('Thiếu hoặc sai tệp ' + name);
@@ -370,6 +375,33 @@ export default function HostedFlycam({
     if (busy || (launch && blocked)) return;
     try {
       progress({ label: 'Chuẩn bị dự án', percent: 0 });
+      if (launch && !native) {
+        start();
+        setWorking(launch === 'dem' ? 3 : launch === 'ortho' ? 4 : 2);
+        const abort = (stop.current = new AbortController());
+        try {
+          const { processBrowser } = await import('./browser');
+          const built = await processBrowser(
+            photos,
+            params,
+            launch,
+            snapshot,
+            abort.signal,
+            progress,
+            launch === 'dem' || launch === 'ortho' ? browserModel.current : undefined,
+          );
+          browserModel.current = built.model;
+          setStage(built.run.files.has('ortho.png') ? 4 : built.run.files.has('dsm.png') ? 3 : 2);
+          result(built.run);
+          go('Kết quả');
+          done('');
+        } catch (e) {
+          done(abort.signal.aborted ? 'Đã dừng. Có thể chạy lại.' : friendlyError(e));
+        } finally {
+          stop.current = undefined;
+        }
+        return;
+      }
       const saved =
         snapshot ||
         (await saveProject(params, photos, (i) =>
@@ -384,7 +416,7 @@ export default function HostedFlycam({
       }
       save(saved);
       if (!launch || !native) {
-        done('Đã lưu dự án .ovfly' + (native ? '' : '. Dùng bản Windows để dựng ảnh.'));
+        done('Đã lưu dự án .ovfly');
         return;
       }
       start();
@@ -507,6 +539,7 @@ export default function HostedFlycam({
         )}
         {!native && (
           <div className="fly-downloads">
+            <span>Chạy trên web</span>
             <a href={windowsZip} download>
               <IconDownload /> Tải Windows x64
             </a>
@@ -599,13 +632,19 @@ export default function HostedFlycam({
             </strong>
             <div>
               {stage === 5
-                ? 'Chọn tệp ở bên phải để lưu. Bình đồ đã định vị có thể xuất lên WebP và S3.'
+                ? native
+                  ? 'Chọn tệp ở bên phải để lưu. Bình đồ đã định vị có thể xuất lên WebP và S3.'
+                  : 'Chọn tệp bên phải để tải về. Bản Windows hỗ trợ xuất WebP lên S3.'
                 : !mapped
-                  ? 'Chọn nguồn tọa độ ở Mốc đo để tạo bản đồ. Có thể xuất kết quả hiện tại.'
+                  ? run.report.status === 'rejected'
+                    ? 'Sai số mốc vượt ngưỡng. Kiểm tra tọa độ và dấu đo trước khi chạy lại.'
+                    : 'Chọn nguồn tọa độ ở Mốc đo để tạo bản đồ. Có thể xuất kết quả hiện tại.'
                   : stage === 2
                     ? 'Kiểm tra camera và các điểm liên kết trước khi dựng bề mặt.'
                     : stage === 3
-                      ? 'Xem lớp bề mặt và địa hình ước tính trước khi tạo bình đồ.'
+                      ? native
+                        ? 'Xem lớp bề mặt và địa hình ước tính trước khi tạo bình đồ.'
+                        : 'Xem bề mặt nội suy từ điểm thưa trước khi tạo bình đồ.'
                       : 'Kiểm tra độ phủ và đo trên bình đồ trước khi xuất.'}
             </div>
           </div>
@@ -648,7 +687,7 @@ export default function HostedFlycam({
                       ? snapshot
                         ? 'Đã lưu dự án. Có thể chạy lại.'
                         : 'Căn ảnh trước hoặc chạy tự động. Chọn nơi lưu khi được hỏi.'
-                      : 'Lưu dự án rồi mở bằng bản Windows để dựng ảnh.'}
+                      : 'Chạy trên trình duyệt. Ảnh ở lại trên máy.'}
             </div>
           </div>
           {step === 1 ? (
@@ -660,22 +699,16 @@ export default function HostedFlycam({
               <Button disabled={busy} onClick={() => go('Ảnh')}>
                 Quay lại
               </Button>
-              {native ? (
-                <>
-                  {params.profile.stage === 'full' && (
-                    <Button disabled={busy || blocked} onClick={() => process('auto')}>
-                      Chạy tự động
-                    </Button>
-                  )}
-                  <Button type="primary" disabled={busy || blocked} onClick={() => process('align')}>
-                    Căn ảnh
+              <>
+                {params.profile.stage === 'full' && (
+                  <Button disabled={busy || blocked} onClick={() => process('auto')}>
+                    Chạy tự động
                   </Button>
-                </>
-              ) : (
-                <Button type="primary" disabled={busy || !!snapshot} onClick={() => process()}>
-                  Lưu để mở trên Windows
+                )}
+                <Button type="primary" disabled={busy || blocked} onClick={() => process('align')}>
+                  Căn ảnh
                 </Button>
-              )}
+              </>
             </>
           )}
         </div>
@@ -700,7 +733,7 @@ export default function HostedFlycam({
               <progress value={state.percent} max={100} />
               {state.label}
               {processing ? (
-                <button onClick={() => native?.cancel()}>Dừng</button>
+                <button onClick={() => (native ? native.cancel() : stop.current?.abort())}>Dừng</button>
               ) : (
                 state.label.startsWith('Kiểm tra ảnh') && (
                   <button
@@ -816,7 +849,7 @@ export default function HostedFlycam({
             <small>
               {native
                 ? 'Thử nhanh bằng Mở dự án → Du-an-mau.ovfly trong thư mục ứng dụng.'
-                : 'Kiểm tra ảnh ngay trên web. Dùng bản Windows để dựng 3D và bản đồ.'}
+                : 'Căn ảnh và dựng 3D ngay trên web. Ảnh không tải lên máy chủ.'}
             </small>
           </div>
         ) : tab === 'Kết quả' && run ? (
