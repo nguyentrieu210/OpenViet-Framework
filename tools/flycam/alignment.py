@@ -6,6 +6,7 @@ import numpy as np
 from PIL import Image, ImageOps
 import cv2
 import pycolmap as pc
+from accelerator import cuda_run, match_opencl, AccelerationError
 from rasterio.warp import transform
 
 KERNEL = Path(
@@ -113,28 +114,70 @@ def align(project, source, work, profile, progress, sources=None):
     options.max_image_size = profile["side"]
     options.use_gpu = False
     options.sift.max_num_features = 8192 if profile["mode"] != "low" else 4096
-    progress("Tìm đặc trưng", 12)
-    pc.extract_features(
-        db,
-        str(images),
-        camera_mode=pc.CameraMode.SINGLE,
-        camera_model="PINHOLE" if focal else "SIMPLE_RADIAL",
-        reader_options=reader,
-        extraction_options=options,
-        device=pc.Device.cpu,
-    )
-    progress("Ghép cặp ảnh", 23)
-    matching = pc.FeatureMatchingOptions()
-    matching.num_threads = threads
-    matching.use_gpu = False
-    if profile["pairs"] == "sequence":
-        pairs = pc.SequentialPairingOptions()
-        pairs.num_threads = threads
-        pc.match_sequential(
-            db, matching_options=matching, pairing_options=pairs, device=pc.Device.cpu
-        )
-    else:
-        pc.match_exhaustive(db, matching_options=matching, device=pc.Device.cpu)
+    hardware = profile.get("acceleration", {})
+    backend = hardware.get("backend", "cpu")
+    try:
+        progress("Tìm đặc trưng · " + hardware.get("extraction", "CPU"), 12)
+        if backend == "cuda":
+            params = (
+                ["--ImageReader.camera_params", reader.camera_params] if focal else []
+            )
+            cuda_run(
+                "feature_extractor",
+                db,
+                threads,
+                "--image_path",
+                str(images),
+                "--ImageReader.single_camera",
+                "1",
+                "--ImageReader.camera_model",
+                "PINHOLE" if focal else "SIMPLE_RADIAL",
+                "--SiftExtraction.max_image_size",
+                str(profile["side"]),
+                "--SiftExtraction.max_num_features",
+                str(options.sift.max_num_features),
+                *params,
+            )
+        else:
+            pc.extract_features(
+                db,
+                str(images),
+                camera_mode=pc.CameraMode.SINGLE,
+                camera_model="PINHOLE" if focal else "SIMPLE_RADIAL",
+                reader_options=reader,
+                extraction_options=options,
+                device=pc.Device.cpu,
+            )
+        progress("Ghép cặp ảnh · " + hardware.get("matching", "CPU"), 23)
+        if backend in ("cuda", "hybrid"):
+            cuda_run(
+                "sequential_matcher"
+                if profile["pairs"] == "sequence"
+                else "exhaustive_matcher",
+                db,
+                threads,
+            )
+        elif backend == "opencl":
+            match_opencl(db, profile["pairs"])
+        else:
+            matching = pc.FeatureMatchingOptions()
+            matching.num_threads = threads
+            matching.use_gpu = False
+            if profile["pairs"] == "sequence":
+                pairs = pc.SequentialPairingOptions()
+                pairs.num_threads = threads
+                pc.match_sequential(
+                    db,
+                    matching_options=matching,
+                    pairing_options=pairs,
+                    device=pc.Device.cpu,
+                )
+            else:
+                pc.match_exhaustive(db, matching_options=matching, device=pc.Device.cpu)
+    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+        if backend == "cpu":
+            raise
+        raise AccelerationError() from exc
     progress("Căn ảnh và bình sai", 35)
     opts = pc.IncrementalPipelineOptions()
     opts.random_seed = 42
@@ -148,12 +191,16 @@ def align(project, source, work, profile, progress, sources=None):
     out = work / "models"
     out.mkdir()
     models = pc.incremental_mapping(db, str(images), str(out), options=opts)
+    if not models and backend != "cpu":
+        raise AccelerationError()
     if not models:
         raise ValueError(
             "Không ghép được ảnh. Chọn các ảnh liên tiếp có cùng chi tiết mặt đất hoặc thử ghép tất cả cặp trong Nâng cao."
         )
     model = max(models.values(), key=lambda m: m.num_reg_images())
     if model.num_reg_images() < 3 or model.num_points3D() < 10:
+        if backend != "cpu":
+            raise AccelerationError()
         raise ValueError("Chưa đủ camera hoặc điểm liên kết. Bổ sung ảnh chồng phủ.")
     views = []
     for image in sorted(model.images.values(), key=lambda im: im.name):

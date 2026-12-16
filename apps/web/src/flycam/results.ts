@@ -24,7 +24,16 @@ export type Result = {
   seconds: number;
   faces?: number;
   coverage?: number;
-  config: { mode: string; memoryMiB: number; side: number; threads: number; stage: string; pairs: string };
+  resumed?: boolean;
+  config: {
+    acceleration?: { device: string; extraction: string; matching: string; reason?: string };
+    mode: string;
+    memoryMiB: number;
+    side: number;
+    threads: number;
+    stage: string;
+    pairs: string;
+  };
   fit: {
     mode: string;
     epsg?: number;

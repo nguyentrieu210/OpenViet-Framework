@@ -14,7 +14,9 @@ export type Destination = {
   token: string;
   remember: boolean;
 };
+export type Hardware = { cuda?: string | null; opencl?: string | null };
 type Bridge = {
+  hardware: () => Promise<Hardware>;
   begin: (id: string) => Promise<boolean>;
   image: (index: number, file: File, prior?: number) => Promise<void>;
   finish: (json: string) => Promise<string>;

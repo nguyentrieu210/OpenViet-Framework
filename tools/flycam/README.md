@@ -8,6 +8,12 @@ Giải nén toàn bộ OpenViet-Flycam-Windows-x64.zip vào thư mục riêng c�
 
 Bấm Mở dự án, chọn cả thư mục Du-an-mau.ovfly bên cạnh ứng dụng. Nhấn Tiếp tục rồi Căn ảnh, Tạo DEM, Tạo Ortho và Xuất sản phẩm. Hoặc chọn Chạy tự động. Tám ảnh tổng hợp có sẵn mốc để thử xem 3D, bình đồ và đo khoảng cách. Giải nén vào nơi bạn có quyền ghi.
 
+## Chọn bộ xử lý
+
+Vào bước 2 Căn ảnh → Hiệu năng → Bộ xử lý. Tự động ưu tiên CUDA rồi OpenCL rồi CPU. NVIDIA CUDA tìm và ghép điểm. GPU phổ thông dùng OpenCL để ghép điểm trên card có trình điều khiển và trình biên dịch phù hợp, kể cả Intel và AMD. CPU + GPU tìm điểm trên CPU và ghép bằng CUDA hoặc OpenCL. Chỉ CPU bỏ qua dò thiết bị khi chạy. Dựng chiều sâu, DEM, Ortho và xuất dùng CPU.
+
+Nếu trình điều khiển hoặc ghép điểm gặp lỗi, ứng dụng thử lại bằng CPU. Xem thiết bị thực tế và thông báo dùng lại mô hình ở Kết quả. Khi chỉ căn lại với bộ đệm hợp lệ, ứng dụng kiểm tra dung lượng dự phòng tối thiểu 128 MiB trên mỗi ổ liên quan. Lần căn mới vẫn cần chỗ cho các ảnh đã thu nhỏ và dữ liệu trung gian.
+
 ## Dự án đầu tiên
 
 1. Chọn ảnh hoặc Chọn thư mục. Khi chọn thư mục, ứng dụng xếp theo đường dẫn và số trong tên ảnh. Thêm từng đợt nếu cần giữ thứ tự riêng. Dùng JPEG cùng máy ảnh, cùng kích thước, gần thẳng đứng và chồng phủ. Kiểm tra số ảnh đọc được, bản trùng và ảnh hỏng. Chọn Tiếp tục.
@@ -48,4 +54,4 @@ Chương trình không đặt hạn ngạch tổng số ảnh hoặc kích thư�
 
 Dùng checkout Framework có SPEC 030. Đặt mã OpenVietGis tại ../gis theo research.md. Dựng tools/flycam bằng cargo build --locked và thêm --target x86_64-pc-windows-gnu cho bản Windows. Biến FLYCAM_KERNEL dùng trong kiểm thử trỏ tới bản cùng hệ điều hành. Cài requirements.txt trong môi trường Python 3.12 riêng. Chạy scripts/verify-flycam.mjs từ gốc sau khi chuẩn bị phụ thuộc theo docs/spec-gate.md. Dùng e2e/flycam.desktop.mjs với FLYCAM_ELECTRON trỏ đến Electron 45.7.0 trong môi trường desktop kiểm thử riêng.
 
-Dùng package_windows.py với ba tham số là thư mục tài nguyên, tệp kernel Windows và thư mục đầu ra mới. Tài nguyên gồm electron-v45.7.0-win32-x64.zip từ Electron Releases, python.zip từ bộ nhúng CPython 3.12.10 x64 và wheels/ từ requirements.txt cho Windows x64 CPython 3.12, gồm colorama. Không đóng gói dữ liệu khách hàng, khóa, bộ nhớ đệm và dự án thử.
+Dùng package_windows.py với ba tham số là thư mục tài nguyên, tệp kernel Windows và thư mục đầu ra mới. Tài nguyên gồm electron-v45.7.0-win32-x64.zip từ Electron Releases, colmap-x64-windows-cuda.zip từ bản phát hành 3.13.0 (mã SHA-256 cố định trong trình đóng gói), python.zip từ bộ nhúng CPython 3.12.10 x64 và wheels/ từ requirements.txt cho Windows x64 CPython 3.12, gồm colorama. Không đóng gói dữ liệu khách hàng, khóa, bộ nhớ đệm và dự án thử.

@@ -17,6 +17,7 @@ import cv2
 from alignment import align, locate, convert
 from products import process
 from profiles import settings, space
+from accelerator import select, AccelerationError
 
 
 def progress(label, percent):
@@ -133,6 +134,14 @@ def cache_lock(work):
 
 def run(root, job=None, cache_dir=None, sources=None, phase="auto"):
     start = time.monotonic()
+    try:
+        return _run(root, job, cache_dir, sources, phase, start, False)
+    except AccelerationError:
+        progress("GPU gặp lỗi, thử lại bằng CPU", 1)
+        return _run(root, job, cache_dir, sources, phase, start, True)
+
+
+def _run(root, job, cache_dir, sources, phase, start, retry):
     progress("Xác minh ảnh nguồn", 2)
     p, total, source_hash = inspect(root, sources)
     job = job or str(uuid.uuid4())
@@ -154,11 +163,14 @@ def run(root, job=None, cache_dir=None, sources=None, phase="auto"):
         raise ValueError("Bước xử lý không hợp lệ.")
     cfg = settings(options)
     cfg["phase"] = phase
+    hw = cfg["acceleration"] = select(options.get("accelerator", "auto"), retry)
+    if hw["reason"]:
+        progress(hw["reason"], 4)
     cv2.setNumThreads(cfg["threads"])
     key = hashlib.sha256(
         json.dumps(
             [
-                4,
+                4 if hw["backend"] == "cpu" else [5, hw["backend"]],
                 [f["sha256"] for f in p["photos"]],
                 p["ref"]["focal"],
                 cfg["side"],
@@ -172,13 +184,16 @@ def run(root, job=None, cache_dir=None, sources=None, phase="auto"):
     work = cache_dir / key
     work.mkdir(parents=True, exist_ok=True)
     with cache_lock(work):
-        space(work, max(128 * 2**20, total * 2))
-        space(root, max(128 * 2**20, total))
+        reserve = 128 * 2**20
+        align_only = cfg["stage"] == "align"
+        space(root, reserve if align_only else max(reserve, total))
         receipt = work / "model.json"
         model_dir = work / "aligned"
         model = cached_model(receipt, model_dir)
         resumed = model is not None
+        space(work, reserve if resumed and align_only else max(reserve, total * 2))
         if resumed:
+            hw["device"] = model.get("device", "CPU")
             progress("Tiếp tục từ mô hình đã xác minh", 38)
 
         else:
@@ -186,6 +201,7 @@ def run(root, job=None, cache_dir=None, sources=None, phase="auto"):
                 stage = Path(temp) / "stage"
                 stage.mkdir()
                 model = align(p, root, stage, cfg, progress, sources)
+                model["device"] = hw["device"]
                 if model_dir.exists():
                     shutil.rmtree(model_dir)
                 stage.replace(model_dir)

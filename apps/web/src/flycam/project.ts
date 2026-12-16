@@ -3,6 +3,7 @@ import { checkMarkers, type Marker, type Reference } from './survey';
 import { native } from './desktop';
 
 export type Profile = {
+  accelerator?: 'auto' | 'cpu' | 'cuda' | 'opencl' | 'hybrid';
   mode: 'low' | 'balanced' | 'high' | 'custom';
   threads: number;
   ram: number;
@@ -23,6 +24,7 @@ export const defaults: Params = {
     ram: 4,
     side: 1800,
     tile: 768,
+    accelerator: 'auto',
     pairs: 'sequence',
     stage: 'full',
     outputs: ['cloud', 'ortho', 'dsm', 'dtm', 'mesh'],
@@ -99,6 +101,8 @@ export async function openProject(files: File[], step: (n: number) => void) {
     !Array.isArray(p.photos) ||
     !p.photos.length ||
     !['low', 'balanced', 'high', 'custom'].includes(p.profile?.mode) ||
+    (p.profile.accelerator !== undefined &&
+      !['auto', 'cpu', 'cuda', 'opencl', 'hybrid'].includes(p.profile.accelerator)) ||
     !Array.isArray(p.profile.outputs) ||
     !['relative', 'gps', 'gcp'].includes(p.ref?.mode) ||
     typeof p.ref.height !== 'string' ||

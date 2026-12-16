@@ -42,7 +42,7 @@ Thiếu ảnh chung, ảnh trắng, tệp bị sửa, trùng mã mốc, mốc th
 - **FR-008** Hiển thị tiến độ từng bước, dừng, báo lỗi, chạy lại không ghi đè. Chỉ đọc kết quả đúng dự án và lần chạy. Không tự tải tệp lên mạng, không tự chạy lệnh từ tệp, không ghi vào dự án GIS quản lý. Có hướng dẫn khi bộ xử lý chưa sẵn sàng.
 
 - **FR-009** Không áp hạn ngạch ảnh, tổng byte hoặc giới hạn theo gói đăng ký. Đọc tệp tuần tự hoặc theo nhóm, điều chỉnh tài nguyên, tách ô sản phẩm và khôi phục từ bước hoàn tất. Kiểm tra nguồn, thông số, sản lượng đĩa dự kiến và tài nguyên trước khi dùng lại. Dừng có thông báo cụ thể khi không đủ, không cắt bộ ảnh âm thầm.
-- **FR-010** Có Tiết kiệm, Cân bằng, Chất lượng cao và Tùy chỉnh. Mức chọn có tác động đo được tới cạnh ảnh tính toán, số luồng, ngân sách RAM và độ phân giải bề mặt. Chọn ghép cặp theo tuyến hoặc toàn bộ, chỉ căn hoặc chạy chuỗi, bật tắt xuất từng sản phẩm phụ thuộc. Ghi tham số thực vào báo cáo. Chạy COLMAP trên CPU, không quảng cáo tăng tốc GPU khi chưa có bằng chứng.
+- **FR-010** Có Tiết kiệm, Cân bằng, Chất lượng cao và Tùy chỉnh. Mức chọn có tác động đo được tới cạnh ảnh tính toán, số luồng, ngân sách RAM và độ phân giải bề mặt. Chọn ghép cặp theo tuyến hoặc toàn bộ, chỉ căn hoặc chạy chuỗi, bật tắt xuất từng sản phẩm phụ thuộc. Ghi tham số thực vào báo cáo. Duy trì chế độ CPU, không công bố tốc độ GPU khi chưa đo trên phần cứng thực.
 - **FR-011** Người dùng web có đường tải trực tiếp gói Windows x64 và tệp SHA-256. Gói gồm giao diện dùng chung, COLMAP, bộ xử lý, hướng dẫn tiếng Việt, thông báo giấy phép và SHA-256. Mở ứng dụng không yêu cầu máy chủ hoặc kết nối mạng. Từ giao diện chọn thư mục, xử lý, hủy, xem lỗi và mở kết quả. Không yêu cầu người dùng thực thi lệnh cho quy trình thông thường.
 - **FR-012** Cấu hình S3 riêng theo người dùng máy, gồm endpoint HTTPS hoặc mặc định AWS, region, bucket, prefix, chế độ địa chỉ, URL web và thông tin xác thực. Không ghi bí mật vào dự án, nhật ký hoặc tệp web. Chỉ lưu bí mật khi có bảo vệ của hệ điều hành, hỗ trợ nhập lại và xóa cấu hình. Không thay ACL, chính sách hoặc bật công khai bucket.
 - **FR-013** Một nút xuất bản bình đồ đã định vị tạo tháp XYZ Web Mercator 256 px, WebP có alpha, siêu dữ liệu phạm vi và mức zoom, trình xem web tự chứa có kéo và phóng. Cho chọn chất lượng WebP và dải zoom. Hiển thị tiến độ, đích và URL. Không tự gửi ảnh nguồn, dữ liệu mốc, mô hình hoặc tệp dự án.
@@ -52,6 +52,9 @@ Thiếu ảnh chung, ảnh trắng, tệp bị sửa, trùng mã mốc, mốc th
 
 - **FR-016** Trên Windows, nhập và lưu dự án chỉ liên kết tệp gốc. Không sao chép toàn bộ ảnh sang dự án hay ghi đè bản gốc. Mở lại giữ đường dẫn, mốc và thứ tự. Khi ảnh di chuyển cho chọn lại nguồn và đối chiếu nội dung. Chặn nguồn đã sửa. Duy trì khả năng đọc dự án di động đời trước và các dẫn xuất tạm cho căn ảnh.
 - **FR-017** Dùng ma trận đối chiếu Metashape Professional tại [metashape.md](metashape.md) cho trải nghiệm máy tính và các năng lực chuyên môn mở rộng. Mỗi dòng cần dữ liệu và bằng chứng riêng. Không công bố tương đương nếu còn thiếu.
+
+- **FR-018** Ở bước Căn ảnh cho chọn tự động, chỉ CPU, NVIDIA CUDA, GPU OpenCL hoặc phối hợp CPU + GPU. Tự dò thiết bị từ trình điều khiển cục bộ. Cấu hình cũ dùng mặc định tự động. Không nhận chương trình, đường dẫn thực thi hoặc mã từ dự án. Khớp điểm phải qua kiểm định hình học, định vị và điểm kiểm như chế độ CPU.
+- **FR-019** Cho biết thiết bị và công đoạn thực hiện trong báo cáo. Khi thiếu trình điều khiển, lỗi khởi tạo hoặc khớp trên GPU thất bại, thông báo và thử lại trên CPU bằng dữ liệu sạch. Lệnh dừng phải kết thúc cả tiến trình con. Phân biệt tính mới với dùng lại bộ đệm đã xác minh. Tách bộ đệm theo thuật toán sử dụng. Giữ bước dựng chiều sâu và xuất trên CPU.
 
 ### Key Entities
 
@@ -83,3 +86,6 @@ Báo cáo kiểm tra ảnh bay theo WGS84 và phép khớp 2D trên từng ảnh
 ### Nghiệm thu giao diện ưu tiên
 
 - **SC-012** Bấm tuần tự 5 bước trong dự án thử có mốc. Sau căn có camera, sau DEM có lưới độ cao và chưa có ảnh trực giao, sau Ortho có bình đồ, sau Xuất mở được tệp và báo cáo. Mở lại cả dự án phiên bản 1 và 2. Không hiển thị thành công giả cho ảnh tương đối, mốc sai hay ảnh không giải mã được. Thử JPEG nhiều khung và lỗi siêu dữ liệu.
+
+
+- **SC-013** Kiểm tra chọn thiết bị với cấu hình giả lập và khi không có GPU. Đối chiếu ghép SIFT hai chiều trên OpenCL với kết quả tham chiếu, kiểm tra dữ liệu ít điểm và ảnh trùng. Chạy thử chuyển về CPU khi lỗi, phân biệt cache và không sử dụng lại cơ sở dữ liệu ghi dở. Thử bản Windows đóng gói và ghi riêng kết quả bộ thực thi phần mềm, lớp tương thích và GPU vật lý.

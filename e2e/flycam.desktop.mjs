@@ -103,6 +103,7 @@ try {
   await button('Tiếp tục').click();
   if (process.env.FLYCAM_PREVIEW)
     await page.screenshot({ path: process.env.FLYCAM_PREVIEW + '.workspace.png' });
+  await expect(page.getByLabel('Bộ xử lý')).toHaveValue('auto');
   await button('Chạy tự động').click();
   await expect(page.locator('canvas'))
     .toBeVisible({ timeout: 120000 })
@@ -124,9 +125,11 @@ try {
   await expect(button('Dừng')).toBeVisible();
   await button('Dừng').click();
   await expect(page.getByRole('status')).toContainText('Đã dừng');
+  await page.getByLabel('Bộ xử lý').selectOption('cpu');
   await button('Căn ảnh').click();
   await expect(button('Tạo DEM')).toBeVisible({ timeout: 120000 });
   await expect(button('Bình đồ')).toHaveCount(0);
+  await expect(root).toContainText('Ghép điểm bằng CPU');
   await button('Tạo DEM').click();
   await expect(button('Tạo Ortho')).toBeVisible({ timeout: 180000 });
   await expect(button('Bề mặt')).toHaveAttribute('aria-pressed', 'true');
@@ -154,7 +157,9 @@ try {
   assert.ok(report.fit.passed && report.dense > 1000);
   console.log('desktop result', report.registered, report.ties, report.dense, report.coverage);
   await button('Ảnh').click();
-  await page.getByLabel('Thư mục kết quả').setInputFiles(join(src, report.id + '.ovresult'));
+  await page
+    .getByLabel('Thư mục kết quả')
+    .setInputFiles(join(base, report.project + '.ovfly', report.id + '.ovresult'));
   await expect(page.getByText('Báo cáo xử lý', { exact: true })).toBeVisible();
   await button('WebP và S3').click();
   await expect(button('Xuất bản WebP lên S3')).toBeDisabled();

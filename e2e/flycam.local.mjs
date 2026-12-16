@@ -52,6 +52,12 @@ try {
   await button('Bỏ dấu ảnh này').click();
   await expect(page.locator('.fly-frame text')).toHaveCount(0);
   await button('Xử lý').click();
+  const accelerator = page.getByLabel('Bộ xử lý');
+  await expect(accelerator).toHaveValue('auto');
+  for (const mode of ['cpu', 'cuda', 'hybrid', 'opencl', 'auto']) {
+    await accelerator.selectOption(mode);
+    await expect(accelerator).toHaveValue(mode);
+  }
   await button('Nâng cao').click();
   await expect(page.locator('.ov-fly')).not.toContainText(/colmap/i);
   for (const [name, px] of [
