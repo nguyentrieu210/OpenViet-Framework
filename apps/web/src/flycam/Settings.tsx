@@ -20,8 +20,17 @@ function HardwareHint({ mode = 'auto' }: { mode: Profile['accelerator'] }) {
         .then(setHW)
         .catch(() => setHW({}));
   }, [mode]);
+  if (!native)
+    return (
+      <small>
+        {mode === 'cpu'
+          ? 'Ghép bằng CPU. Dựng dày dùng SIMD đa luồng khi hỗ trợ.'
+          : 'Tự chọn WebGPU để ghép điểm và dựng dày. Khi không dùng được GPU, chuyển sang CPU.'}{' '}
+        Ảnh ở lại trên máy.
+      </small>
+    );
   if (mode === 'cpu') return <small>Tìm và ghép điểm bằng CPU.</small>;
-  if (!native) return <small>Tự chọn WebGPU khi có hỗ trợ, dự phòng CPU. Ảnh ở lại trên máy.</small>;
+
   if (!hw) return <small>Đang kiểm tra GPU…</small>;
   const cuda = mode !== 'opencl' && hw.cuda;
   const device = cuda || (mode !== 'cuda' && hw.opencl);

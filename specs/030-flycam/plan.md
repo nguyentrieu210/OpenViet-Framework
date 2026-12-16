@@ -41,3 +41,6 @@ Chỉ gửi bình đồ đã kiểm tra cho worker S3. Dùng SigV4, HEAD và PUT
 
 ## Phục hồi sau gián đoạn
 IndexedDB với giao dịch ghi nghiêm ngặt cho dữ liệu và mốc cùng lúc, chỉ giữ ảnh trong bộ nhớ trang đến lúc chạy. ID riêng cho từng bộ dữ liệu, khóa theo tác vụ giữa các tab, kiểm tra chủ sở hữu. Lưu ma trận dạng số, dải điểm nhị phân theo cặp và vùng ảnh ghép đã chiếu. Lắp lại phần đã lưu, loại dữ liệu trung gian khi đã có sản phẩm thay thế. Kiểm thử bằng hồ sơ Chromium tạm, khởi động lại tiến trình và đối chiếu mã băm.
+
+## Tính thị sai song song
+Nén Census và độ sáng vào một từ 32 bit. Ghép trong dải có biên chồng lấn, gom theo đúng thứ tự trước bước lọc và tạo điểm. Dùng WebGPU Compute khi có, WASM SIMD với worker độc lập và dự phòng JavaScript. Không cần SharedArrayBuffer. So sánh chi phí và kết quả trên i7 với tệp tổng hợp, giữ bộ kiểm thử dừng và phục hồi.

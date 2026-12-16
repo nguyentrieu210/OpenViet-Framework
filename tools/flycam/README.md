@@ -86,3 +86,11 @@ Bấm **Xuất bản WebP lên S3**. Ứng dụng chuyển bình đồ thành c�
 Mở lại Flycam bằng cùng đường vào (Framework hoặc trang riêng), hồ sơ trình duyệt và tài khoản. Trong **Dự án trên máy này**, chọn **Chạy tiếp** hoặc **Mở kết quả đã lưu**. Khi máy tắt, tác vụ tạm dừng. Lô ảnh, phép bình sai, cặp dựng dày hoặc lượt chiếu đang dở có thể phải chạy lại. Bộ lưu không bao gồm khóa S3. Khi xuất lại, nhập khóa và cùng đích để dùng lại các ô hợp lệ.
 
 Đóng bộ ảnh bằng nút × để xem và xóa từng bản lưu. Khi thay ảnh, mốc hoặc tham số, lần chạy kế tiếp tạo bản riêng. Dữ liệu được tách theo tài khoản trên giao diện, vẫn nằm trong hồ sơ trình duyệt kể cả khi đăng xuất. Xóa dữ liệu trang web, hết chỗ lưu hoặc kết thúc cửa sổ riêng tư có thể làm mất bản lưu. Luôn tải sản phẩm cần giữ. Khi gặp lỗi dung lượng, giải phóng bộ nhớ và chọn chạy tiếp.
+
+### Tăng tốc dựng điểm dày
+
+Trong **Thiết lập**, chọn **Tự động** để dùng WebGPU cho ghép điểm và tính thị sai khi thiết bị hỗ trợ. Nếu ghép trên CPU hoặc mất thiết bị GPU, bộ dựng dày dùng WebAssembly SIMD. **Chỉ CPU** bỏ qua WebGPU. Ảnh được nắn và lọc trên CPU. Các luồng chia hàng có chồng mép, vẫn giữ thứ tự điểm để chạy tiếp với bản tự lưu trước. Báo cáo ghi bộ xử lý đã dùng tại denseEngines. Khi chỉ đọc lại dữ liệu cũ, có thể không có trường này.
+
+Mỗi lần tính sẽ tự giới hạn số luồng theo cấu hình, số hàng và bộ nhớ. Ảnh đã thu nhỏ được giữ tạm theo dung lượng cho phép để tránh giải mã JPEG lặp lại. Nếu không mở được nhiều worker thì dùng một luồng. Trình duyệt thiếu SIMD sẽ dùng đường JavaScript. Hiệu năng thực tế còn phụ thuộc thiết bị, mức tải và kích thước vùng cần dò.
+
+Khi sửa tools/flycam/stereo.c, đặt Clang 21.1.8 và wasm-ld cùng bản trên PATH, chạy `node tools/flycam/build-stereo.mjs` từ thư mục gốc. Dùng thêm `--check` để so khớp mô-đun nhúng. Kiểm thử e2e/flycam.compute.mjs dùng SwiftShader trong môi trường cô lập để đối chiếu kết quả, gồm cả gián đoạn đọc GPU. Không dùng tốc độ thiết bị phần mềm để dự báo GPU vật lý.

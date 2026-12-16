@@ -18,6 +18,7 @@ export type Result = {
   ties: number;
   dense?: number;
   densePairs?: number;
+  denseEngines?: string[];
   denseResumed?: boolean;
   error: number;
   registered: number;

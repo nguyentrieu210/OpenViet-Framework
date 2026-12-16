@@ -399,6 +399,7 @@ export async function processBrowser(
     model.dense = dense;
     report.dense = dense.count;
     report.densePairs = dense.pairs;
+    report.denseEngines = dense.engines;
     report.points = dense.sample;
     files.set('cloud.ply', dense.cloud);
     if (geo.fit.epsg) {

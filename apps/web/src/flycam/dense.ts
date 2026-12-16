@@ -12,6 +12,8 @@ export type Input = {
   points: number[][];
   mapped: boolean;
   memory: number;
+  threads: number;
+  useGPU: boolean;
   strip: number;
   pairs: [number, number, number][];
 };
@@ -24,6 +26,7 @@ export type Dense = {
   z?: Float32Array;
   ground?: Float32Array;
   coarsened?: boolean;
+  engines?: string[];
 };
 
 export function measure(
@@ -46,6 +49,8 @@ export function measure(
     points: model.points.filter((_, i) => i % Math.ceil(model.points.length / 25000) === 0),
     mapped: !!model.geo.fit.epsg,
     memory: model.summary.config.memoryMiB,
+    threads: model.summary.config.threads,
+    useGPU: model.summary.config.acceleration.matching === 'WebGPU',
     strip: model.strip,
     pairs: model.pairs,
   };

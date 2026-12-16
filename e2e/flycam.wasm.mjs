@@ -1,3 +1,4 @@
+import { checkCompute } from './flycam.compute.mjs';
 import { checkResume } from './flycam.resume.mjs';
 import { createServer } from 'node:http';
 import { checkS3, testPin } from './flycam.s3.mjs';
@@ -7,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+await checkCompute();
 const root = await mkdtemp(join(tmpdir(), 'ovf-wasm-')),
   src = join(root, 'survey.ovfly');
 const browser = await chromium.launch({
@@ -98,6 +100,7 @@ try {
   const full = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
   assert.equal(full.resumed, true);
   assert.ok(full.dense > 1000 && full.densePairs >= 2 && full.denseResumed);
+  assert.ok(full.denseEngines.some((name) => name.startsWith('WASM SIMD')));
   console.log('Dense', full.dense, full.densePairs, full.coverage, full.grid, full.dsmRange, full.dtmRange);
   assert.ok(full.coverage > 0.3);
   assert.ok(full.dsmRange[0] > 48 && full.dsmRange[1] < 57 && full.dtmRange[0] > 48);
