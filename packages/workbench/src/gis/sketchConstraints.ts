@@ -2,6 +2,7 @@ import {isPosition,project,unproject,type XY} from './mapGeometry';
 
 export type Direction='parallel'|'perpendicular'|number;
 export type Locks={
+  frame?:AngleFrame;
   x?:number;y?:number;distance?:number;azimuth?:number;
   direction?:Direction;
   // Unit vector in the unrotated Web Mercator plane. No source geometry is retained.
@@ -17,11 +18,11 @@ export function relativeXY(origin:XY,dx:number,dy:number):XY|null{
   const point=unproject([x+dx,y+dy]);
   return isPosition(point)?point:null;
 }
-export function validLock(key:'x'|'y'|'distance'|'azimuth',value:number){
+export function validLock(key:'x'|'y'|'distance'|'azimuth',value:number,frame:AngleFrame='bearing'){
   if(!Number.isFinite(value))return false;
   switch(key){
     case 'distance':return value>0&&value<=20000000;
-    case 'azimuth':return value>=0&&value<360;
+    case 'azimuth':return value>=(frame==='bearing'?0:-360)&&value<360;
     case 'x':return isPosition([value,0]);
     case 'y':return isPosition([0,value]);
   }
@@ -70,12 +71,68 @@ function projectedOffset(origin:XY,target:XY,axis:XY,metres?:number):XY|null{
   return Math.abs(inverse(origin,result).distance-metres)<1e-5?result:null;
 }
 
+export type AngleFrame='bearing'|'grid'|'relative';
+export function gridReading(origin:XY,point:XY,prior?:XY){
+  const [x,y]=project(origin),[u,v]=project(point);
+  const previous=prior&&edgeDirection(prior,origin);
+  const base=previous?Math.atan2(previous[1],previous[0]):0;
+  return {distance:Math.hypot(u-x,v-y),azimuth:((Math.atan2(v-y,u-x)-base)/rad+540)%360-180};
+}
+
+export function gridEndpoint(origin:XY,metres:number,degrees:number,prior?:XY):XY{
+  const previous=prior&&edgeDirection(prior,origin);
+  if(prior&&!previous)return [NaN,NaN];
+  const theta=degrees*rad+(previous?Math.atan2(previous[1],previous[0]):0);
+  return relativeXY(origin,metres*Math.cos(theta),metres*Math.sin(theta))??[NaN,NaN];
+}
+
+// Like QgsCadUtils, a locked angle defines a line. The cursor chooses its side.
+// Direct numeric entry uses gridEndpoint, which follows the entered direction.
+function gridLock(raw:XY,origin:XY,prior:XY|undefined,locks:Locks):XY|null{
+  const {direction,distance,azimuth,frame}=locks;
+  const [x,y]=project(origin),[u,v]=project(raw);
+  const dx=u-x,dy=v-y,len=Math.hypot(dx,dy);
+  if(len<1e-7||frame==='relative'&&!prior)return null;
+  let axis:XY;
+  if(direction&&typeof direction!=='number'){
+    const edge=locks.reference??(prior&&edgeDirection(prior,origin));
+    if(!edge||azimuth!=null)return null;
+    axis=direction==='parallel'?edge:[-edge[1],edge[0]];
+  }else if(azimuth!=null||direction!=null){
+    const edge=frame==='relative'&&prior?edgeDirection(prior,origin):undefined;
+    if(frame==='relative'&&!edge)return null;
+    const base=edge?Math.atan2(edge[1],edge[0]):0;
+    let angle:number;
+    if(azimuth!=null){
+      if(direction!=null)return null;
+      angle=azimuth*rad+base;
+    }else{
+      if(typeof direction!=='number'||!Number.isFinite(direction)||direction<=0||direction>180)return null;
+      const step=direction*rad;
+      angle=Math.round((Math.atan2(dy,dx)-base)/step)*step+base;
+    }
+    axis=[Math.cos(angle),Math.sin(angle)];
+  }else axis=[dx/len,dy/len];
+  const dot=dx*axis[0]+dy*axis[1];
+  if(Math.abs(dot)<1e-7)return null;
+  const scalar=distance==null?dot:Math.sign(dot)*distance;
+  return relativeXY(origin,axis[0]*scalar,axis[1]*scalar);
+}
+
+// Legacy ORTHO compares the local east/north components, independent of the camera.
+// Explicit dimension locks, typed coordinates and existing snap targets take priority.
+export function orthoPoint(raw:XY,origin?:XY):XY{
+  if(!origin||!isPosition(raw)||!isPosition(origin))return raw;
+  const east=Math.abs(raw[0]-origin[0])*Math.cos(origin[1]*rad);
+  return east>=Math.abs(raw[1]-origin[1])?[raw[0],origin[1]]:[origin[0],raw[1]];
+}
+
 export function constrain(raw:XY,locks:Locks,origin?:XY,prior?:XY):XY|null{
   if(!isPosition(raw))return null;
   const {x,y,distance,azimuth,direction}=locks;
   for(const key of ['x','y','distance','azimuth'] as const){
     const value=locks[key];
-    if(value!=null&&!validLock(key,value))return null;
+    if(value!=null&&!validLock(key,value,locks.frame))return null;
   }
   if(x!=null||y!=null){
     if(distance!=null||azimuth!=null||direction)return null;
@@ -83,6 +140,7 @@ export function constrain(raw:XY,locks:Locks,origin?:XY,prior?:XY):XY|null{
   }
   if(!constrained(locks))return raw;
   if(!origin||!isPosition(origin))return null;
+  if(locks.frame&&locks.frame!=='bearing')return gridLock(raw,origin,prior,locks);
   let result:XY|null;
   if(direction&&typeof direction!=='number'){
     if(azimuth!=null)return null;

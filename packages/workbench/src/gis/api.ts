@@ -515,6 +515,10 @@ export class GisClient {
     check(actual===digest);
     return {file:new Blob([bytes],{type:mime}),scale:revision(meta.scale_denominator),note:text(meta.scale_accuracy_note),digest};
   }
+  async cogo(scope:GisScope,operation:import('./cogo').Operation,input:Row,signal:AbortSignal){
+    check(['traverse','intersection','offset','snap'].includes(operation));
+    return this.request(projectPath(scope)+'/cad/precision/'+operation,signal,input);
+  }
   async drawings(scope:GisScope,signal:AbortSignal,id?:string){
     const path=projectPath(scope)+'/cad/documents'+(id?'/'+uuid(id)+'/versions':'');
     const result=object(await this.request(path,signal));

@@ -16,6 +16,7 @@ export const titles:Record<string,string>={
   'map.identify':'Nhận diện tất cả lớp','map.clear_selection':'Bỏ chọn đối tượng',
   'map.measure_distance':'Đo khoảng cách','map.measure_area':'Đo diện tích',
   'edit.add':'Vẽ đối tượng','edit.vertex':'Sửa đỉnh đối tượng','edit.delete':'Xóa đối tượng đang chọn',
+  'edit.ortho':'Khóa trục ORTHO','workspace.cogo':'Tính tọa độ COGO',
   'edit.history':'Lịch sử chỉnh sửa lớp','edit.snap':'Thiết lập bắt dính',
   'map.compare':'Bản đồ so sánh','map.temporal':'Bản đồ theo thời gian',
   'workspace.processing':'Công cụ PostGIS','workspace.layout':'Bố cục làm việc',

@@ -18,11 +18,19 @@ test('EDIT-08 · stale writer cannot overwrite a competing edit',async t=>{
   await expect(page.getByRole('dialog',{name:'Đối tượng mới'})).toBeVisible();
   const dlg=page.getByRole('dialog',{name:'Đối tượng mới'}),name=dlg.getByLabel(/^Tên/);
   await name.fill('Giao dịch 2');await button('Lưu thay đổi').click();
-  await expect(button('Tải lại dữ liệu')).toBeVisible();
-  await expect(name).toBeDisabled();await expect(name).toHaveValue('Giao dịch 2');
-  await expect(button('Kiểm tra giao dịch')).toHaveCount(0);
-  await expect(button('Lưu thay đổi')).toHaveCount(0);
-  await dlg.getByRole('button',{name:'Hủy',exact:true}).click();
+  await expect(dlg).toHaveCount(0);
+  await button('Đồng bộ ngay').click();
+  await expect(page.getByText(/Dữ liệu GIS đã thay đổi/)).toBeVisible();
+  await expect(page.locator('.gis-inspect h3')).toHaveText('Giao dịch 2');
+  await expect(button('Đối soát')).toHaveCount(0);
+  await expect(button('Tải bản nháp')).toBeEnabled();
+  assert.equal(attempts,1);
+  page.once('dialog',d=>d.dismiss());
+  await button('Bỏ lô').click();
+  await expect(button('Tải bản nháp')).toBeEnabled();
+  page.once('dialog',d=>d.accept());
+  await button('Bỏ lô').click();
+  await expect(button('Bỏ lô')).toHaveCount(0);
   assert.equal(attempts,1);
 });
 

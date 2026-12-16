@@ -194,7 +194,14 @@ try {
   await page.getByLabel('Kinh độ').fill('108.437');
   await page.getByRole('button', { name: /Đổi đỉnh|Dùng điểm/ }).click();
   await click('Áp dụng');
-  await click('Lưu thay đổi');
+  async function saveAndSync(label='Lưu thay đổi'){
+    const previous=fixture.writes.length;
+    await click(label);
+    await click('Đồng bộ ngay');
+    await expect(button('Bỏ lô')).toHaveCount(0);
+    expect(fixture.writes.length).toBe(previous+1);
+  }
+  await saveAndSync();
   await expect(button('Sửa thuộc tính')).toBeVisible();
   expect(fixture.writes[0].operations[0].geometry.coordinates[0]).toBeCloseTo(108.437, 5);
   await click('Sửa thuộc tính');
@@ -211,7 +218,7 @@ try {
   await page.keyboard.press('Escape');
   await page.getByLabel('Chuỗi rỗng').fill('tạm');
   await page.getByLabel('Chuỗi rỗng').clear();
-  await click('Lưu thay đổi');
+  await saveAndSync();
   await click('Mốc AA');
   expect(fixture.writes[1].operations[0].properties).toEqual({ name: 'Mốc AA', ...extra });
   expect(pointLayer.items[0].attributes).toEqual({ name: 'Mốc AA', ...extra });
@@ -225,21 +232,25 @@ try {
   await name.fill('Mốc C');
   await page.getByLabel(/^Mã cũ/).fill('C');
   await page.getByLabel('Khoảng trắng').fill('  ');
-  await click('Lưu thay đổi');
+  await saveAndSync();
   await click('Mốc C');
   expect(fixture.writes[2].operations[0].properties).toEqual({
     name: 'Mốc C', code: 'C', empty: null, spaces: '  ', absent: null, approved: null, amount: null,
   });
   await click('Xóa');
-  await click('Xác nhận xóa');
+  await saveAndSync('Xác nhận xóa');
   await expect(button('Mốc C')).toHaveCount(0);
   await click('Mốc B');
   await click('Sửa thuộc tính');
   fixture.conflict = true;
   await name.fill('Không ghi đè');
   await click('Lưu thay đổi');
+  await click('Đồng bộ ngay');
+  await expect(page.getByText(/Dữ liệu GIS đã thay đổi/)).toBeVisible();
+  await expect(button('Tải bản nháp')).toBeEnabled();
   page.once('dialog', dialog => dialog.accept());
-  await click('Tải lại dữ liệu');
+  await click('Bỏ lô');
+  await expect(button('Bỏ lô')).toHaveCount(0);
   await expect(button('Mốc B')).toBeVisible();
   expect(fixture.writes.map(w => w.operations[0].op_type)).toEqual(['update', 'update', 'create', 'delete']);
   const log=page.locator('.ovg-journal');

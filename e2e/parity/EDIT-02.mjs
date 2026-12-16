@@ -179,7 +179,10 @@ test('EDIT-02 · T168 keep inspector through post-create refresh until the saved
   try{
     await dialog.getByRole('button',{name:'Lưu thay đổi'}).click();
     await expect(dialog).toHaveCount(0);
+    await expect(dock.getByRole('heading',{name:'Điểm đã lưu'})).toBeVisible();
+    await button('Đồng bộ ngay').click();
     await expect.poll(()=>service.writes.length).toBe(1);
+    await expect(button('Bỏ lô')).toHaveCount(0);
   }finally{release()}
   await expect(dock.getByRole('heading',{name:'Điểm đã lưu'})).toBeVisible();
   await expect(dock.locator('.ovg-facts')).toContainText('°');
