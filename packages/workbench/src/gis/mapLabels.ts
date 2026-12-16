@@ -16,6 +16,10 @@ export function labelStyle(display:Record<string,unknown>={}):LabelStyle{
     labelPartial:display.labelPartial===true
   };
 }
+export function hasLabels(row:LayerState){
+  const d=row.ref?.display;
+  return !!(labelField(row)||d?.labelExpression||d?.labelRules||d?.labelOverrides);
+}
 export function labelField(row:LayerState){
   return row.meta.fields.find(f=>f.id===row.ref?.display?.labelField)?.id;
 }
@@ -65,6 +69,8 @@ export function glyph(row:LayerState){
 }
 
 export type StylePatch={
+  labelRules?:import('./labelPlan').Band[];
+  labelOverrides?:import('./labelPlan').RevisionLabels|null;
   density?:import('./density').Density|null;
   glyph?:string|null;
   profile?:import('./layerProfiles').Profile;
@@ -121,7 +127,17 @@ export function patchStyle(row:LayerState,change:StylePatch):LayerState{
     if(display[key]!==val){display[key]=val;changed=true}
   }
   const labels={...change.labels};
-  if(change.hidden!==undefined&&(labelField(row)||display.labelExpression)&&change.hidden!==(display.labelHidden===true)){
+  if(change.labelRules!==undefined){
+    if(change.labelRules.length){display.labelRules=change.labelRules;display.labelHidden=false}
+    else delete display.labelRules;
+    changed=true;
+  }
+  if(change.labelOverrides!==undefined){
+    if(change.labelOverrides){display.labelOverrides=change.labelOverrides;display.labelHidden=false}
+    else delete display.labelOverrides;
+    changed=true;
+  }
+  if(change.hidden!==undefined&&(labelField(row)||display.labelExpression||display.labelRules||display.labelOverrides)&&change.hidden!==(display.labelHidden===true)){
     display.labelHidden=change.hidden;changed=true;
   }
   if(Object.keys(labels).length){
@@ -204,15 +220,16 @@ export function anchorFor(shape:Shape,screen:(p:XY)=>XY,size:MapSize,partial:boo
 }
 
 type Box={x:number;y:number;width:number;height:number};
-export function placeLabel(occupied:Box[],size:MapSize,[x,y]:XY,radius:number,width:number,height:number){
+export function placeLabel(occupied:Box[],size:MapSize,[x,y]:XY,radius:number,width:number,height:number,angle=0){
+  const rad=angle*Math.PI/180,s=Math.abs(Math.sin(rad)),c=Math.abs(Math.cos(rad));
+  const w=width*c+height*s,h=height*c+width*s;
   const candidates=radius>0?
-    [[x+radius+4,y-height/2],[x-radius-4-width,y-height/2],[x-width/2,y-radius-4-height],[x-width/2,y+radius+4]]:
-    [[x-width/2,y-height/2]];
+    [[x+radius+4,y-h/2],[x-radius-4-w,y-h/2],[x-w/2,y-radius-4-h],[x-w/2,y+radius+4]]:
+    [[x-w/2,y-h/2]];
   for(const [left,top] of candidates){
-    if(left<0||top<0||left+width>size.width||top+height>size.height)continue;
-    if(occupied.some(b=>left+width>b.x&&left<b.x+b.width&&top+height>b.y&&top<b.y+b.height))continue;
-    const box={x:left,y:top,width,height};
-    occupied.push(box);
-    return box;
+    if(left<0||top<0||left+w>size.width||top+h>size.height)continue;
+    if(occupied.some(b=>left+w>b.x&&left<b.x+b.width&&top+h>b.y&&top<b.y+b.height))continue;
+    occupied.push({x:left,y:top,width:w,height:h});
+    return {x:left+(w-width)/2,y:top+(h-height)/2,width,height};
   }
 }

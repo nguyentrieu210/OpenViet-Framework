@@ -215,7 +215,8 @@ try {
   await click('Mốc AA');
   expect(fixture.writes[1].operations[0].properties).toEqual({ name: 'Mốc AA', ...extra });
   expect(pointLayer.items[0].attributes).toEqual({ name: 'Mốc AA', ...extra });
-  await click('Thêm đối tượng');
+  await expect(button('Thêm đối tượng')).toHaveCount(0);
+  await mapTool.getByRole('button',{name:'Vẽ đối tượng',exact:true}).click();
   await click('Nhập tọa độ');
   await page.getByLabel('Kinh độ').fill('108.44');
   await page.getByLabel('Vĩ độ').fill('11.941');
@@ -288,7 +289,8 @@ try {
   }, { times: 1 });
   await page.goto(route);
   await click('Mốc B');
-  await click('Thêm đối tượng');
+  await expect(button('Thêm đối tượng')).toHaveCount(0);
+  await mapTool.getByRole('button',{name:'Vẽ đối tượng',exact:true}).click();
   await click('Nhập tọa độ');
   await page.getByLabel('Kinh độ').fill('108.443');
   await expect(page.getByText('Đang tải bản đồ…', {exact:true})).toBeVisible();

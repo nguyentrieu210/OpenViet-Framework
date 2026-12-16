@@ -155,8 +155,12 @@ test('DOCK-02 · explicit authorization, unplugged and ignored targets, switch a
   await expect(picker).toContainText('Kiểm tra quyền');
   await button('Xem danh sách màn hình').click();
   await expect(current).toBeDisabled();
-  await page.evaluate(()=>{const {details,home}=window.displayFixture;details.screens=[home]});
+  // Simulate an unplug after the button is rendered, before React receives this click.
+  await second.evaluate(el=>el.addEventListener('click',()=>{
+    const {details,home}=window.displayFixture;details.screens=[home];
+  },{once:true,capture:true}));
   await second.click();
+  await expect(picker).toContainText('Màn hình đích đã thay đổi');
   await expect(second).toHaveCount(0);
   assert.equal(await read('requests'),0);
   await page.evaluate(()=>{

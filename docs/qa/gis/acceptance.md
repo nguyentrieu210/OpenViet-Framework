@@ -125,3 +125,5 @@ Mốc be142ec qua bộ kiểm tra 104 ca đơn vị, 159 ca chức năng, 1 ca h
 Mốc 6c8e387 qua 104 ca đơn vị, 160 ca chức năng, một ca hiệu năng, tích hợp và PostGIS dev. SHELL-02 kiểm thanh nổi sau Esc, mất focus, pointercancel, gắn lại và F5. T161 kiểm thêm F7 và F8 khi Địa cầu tải chậm.
 
 T162 · Tiếp tục rà bộ lọc vùng nhìn theo 0c49d376 và thứ tự vẽ riêng. Dùng DOCK-07, DOCK-09, STYLE-03 và OUTPUT-03 trên cùng cây. Các ca với dữ liệu mô phỏng không thay thế kiểm tra quyền thật.
+
+T165 mở rộng STYLE-04, STYLE-05 và OUTPUT-03 với dải zoom, nhãn từng đối tượng, kiểm tra phiên bản và khung in. Cần nghiệm thu trên dữ liệu được cấp quyền và máy in thực.

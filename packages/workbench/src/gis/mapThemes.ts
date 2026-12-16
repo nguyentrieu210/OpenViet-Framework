@@ -33,7 +33,7 @@ export const nameKey=(name:string)=>name.trim().normalize('NFC').toLocaleLowerCa
 export const legalName=(name:string)=>!!name.trim()&&name.length<=60&&!/[\u0000-\u001f\u007f]/.test(name)&&
   !['__proto__','constructor','prototype'].includes(nameKey(name));
 const keys=['labelSize','labelColor','labelPriority','labelBackground','labelSelectedOnly','labelPartial','labelField',
-  'labelHidden','filterField','filterOp','filterValue','minZoom','maxZoom','classes'];
+  'labelHidden','labelExpression','labelRules','filterField','filterOp','filterValue','minZoom','maxZoom','classes'];
 function presentation(display:Record<string,unknown>={}){
   const out:Record<string,unknown>={};
   for(const k of keys)if(Object.hasOwn(display,k))out[k]=display[k];
@@ -55,6 +55,13 @@ export function snapshot(name:string,rows:LayerState[]):Theme{
 function validDisplay(value:Record<string,unknown>){
   for(const [key,v] of Object.entries(value)){
     if(!keys.includes(key))return false;
+    if(key==='labelRules'){
+      if(!Array.isArray(v)||v.length>8||!v.every(b=>b&&typeof b==='object'&&
+        Object.keys(b).every(k=>['min','max','field','expression','size','color'].includes(k))&&
+        typeof b.field==='string'&&typeof b.expression==='string'&&typeof b.color==='string'&&
+        [b.min,b.max,b.size].every(Number.isFinite)))return false;
+      continue;
+    }
     if(key!=='classes'){
       if(typeof v!=='string'&&typeof v!=='boolean'&&!Number.isFinite(v))return false;
       continue;

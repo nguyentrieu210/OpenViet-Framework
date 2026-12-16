@@ -36,6 +36,7 @@ export type GisMapLayer = {
   color?: string;
   tip?:string;
   paintFor?:(p:Record<string,unknown>,fallback:string)=>import('./styleRules').Paint|undefined;
+  labelPlan?:import('./labelPlan').LabelPlan;
   textFor?:(p:Record<string,unknown>)=>string;
   colorFor?:(props:Record<string,unknown>)=>string;
   visible?: boolean;
@@ -306,7 +307,8 @@ export function GisMap({
         const tip=valueTip!=null&&typeof valueTip!=='object'?String(valueTip).trim().slice(0,160):'';
         const computed=paint?{...layer.style,...paint}:layer.style;
         const style=field?{...computed,heatWeight:maximum&&Object.hasOwn(props,field)?weightOf(props[field])/maximum:0}:computed;
-        return [{ preview, tip, style, caption, ref: { layerId: layer.id, featureId: feature.id }, shape, color:paint?.color??tint, label: layer.name, geometry: feature.geometry }];
+        const atZoom=preview?undefined:layer.labelPlan?.(feature.id,props,caption);
+        return [{ preview, tip, style, caption, atZoom, ref: { layerId: layer.id, featureId: feature.id }, shape, color:paint?.color??tint, label: layer.name, geometry: feature.geometry }];
       });
     });
     // Paint fills before strokes and symbols so a survey point inside a
@@ -890,7 +892,7 @@ export function GisMap({
   const labels=useMemo(()=>{
     const result:React.ReactNode[]=[];
     const occupied:Parameters<typeof placeLabel>[0]=[];
-    const candidates=(surface.active?display.visible:features).filter(f=>f.caption&&
+    const candidates=(surface.active?display.visible:features).filter(f=>(f.caption||f.atZoom)&&
       (!surface.active||f.style?.density?.mode!=='heat')&&(!f.style?.labels?.labelSelectedOnly||
       equal(selected,f.ref)||marked?.has(targetKey(f.ref))));
     if(!candidates.length)return result;
@@ -900,24 +902,31 @@ export function GisMap({
     const family=canvas.current?getComputedStyle(canvas.current).fontFamily:'sans-serif';
     for(const f of candidates){
       const style=f.style?.labels??labelStyle();
-      const anchor=anchorFor(f.shape,screen,size,style.labelPartial);
-      if(!anchor)continue;
-      const px=style.labelSize*magnitude;
+      const custom=f.atZoom?.(zoom);
+      if(f.atZoom&&!custom)continue;
+      const text=custom?.text??f.caption,angle=custom?.rotation??0;
+      const origin=anchorFor(f.shape,screen,size,style.labelPartial);
+      const anchor=custom?.position?screen(custom.position):origin;
+      if(!anchor||!anchor.every(Number.isFinite))continue;
+      const px=(custom?.size??style.labelSize)*magnitude;
       if(measure)measure.font='600 '+px+'px '+family;
-      const width=Math.ceil(measure?.measureText(f.caption).width??f.caption.length*px)+10;
+      const width=Math.ceil(measure?.measureText(text).width??text.length*px)+10;
       const height=Math.ceil(px*1.3)+4;
-      const box=placeLabel(occupied,size,anchor,f.shape.points.length?(f.style?.radius??5):0,width,height);
+      const box=placeLabel(occupied,size,anchor,!custom?.position&&f.shape.points.length?(f.style?.radius??5):0,width,height,angle);
       if(!box)continue;
       const {x,y}=box;
+      const ink=custom?.color??style.labelColor;
       result.push(<g key={targetKey(f.ref)} data-label-layer={f.ref.layerId}>
+        {custom?.position&&custom.callout&&origin&&<line x1={origin[0]} y1={origin[1]} x2={anchor[0]} y2={anchor[1]} stroke={ink} strokeWidth={1}/>}
+        <g transform={angle?'rotate('+angle+' '+(x+width/2)+' '+(y+height/2)+')':undefined}>
         {style.labelBackground&&<rect x={x+1} y={y+1} width={width-2} height={height-2} rx={3} fill="white" fillOpacity=".93" stroke="none"/>}
         <text x={x+5} y={y+height/2} dominantBaseline="central" fontSize={px} fontFamily={family}
-          fill={style.labelColor}>{f.caption}</text>
+          fill={ink}>{text}</text></g>
       </g>);
       if(result.length===350)break;
     }
     return result;
-  },[features,display.visible,surface.active,view,size,plane,selected,marked,magnitude]);
+  },[features,display.visible,surface.active,view,size,plane,selected,marked,magnitude,zoom]);
   const draftPath = useMemo(() => pathData(vertices,screen), [vertices,view,size,plane]);
   return <div className="ovg-map" data-tool={tool} data-drawing={drawing} data-moving={moving} data-space={space||undefined}>
     {digitizingHost&&createPortal(<DigitizingForm key={(editMode??tool)+chosenId}

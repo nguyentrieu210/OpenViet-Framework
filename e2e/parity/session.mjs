@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import {gisFixture} from '../gis-fixtures.mjs';
 
-export async function session(t,{sandbox=false,imagePolicy=false,twoDisplays=false,deviceScaleFactor}={}){
+export async function session(t,{expectedWrites=0,sandbox=false,imagePolicy=false,twoDisplays=false,deviceScaleFactor}={}){
   const dist=resolve(process.env.OVF_GIS_DIST || '../maphost');
   const html=await readFile(resolve(dist,'index.html'),'utf8');
   const browser=await chromium.launch({args:['--enable-unsafe-swiftshader',...(twoDisplays?['--screen-info={1920x1080}{1600x900}']:[])]});
@@ -51,6 +51,6 @@ export async function session(t,{sandbox=false,imagePolicy=false,twoDisplays=fal
     return page.locator('dialog[open] [role=option]');
   }
   await open();
-  t.after(()=>{assert.deepEqual(errors,[]);assert.deepEqual(searches,[]);assert.deepEqual(service.writes,[])});
+  t.after(()=>{assert.deepEqual(errors,[]);assert.deepEqual(searches,[]);assert.equal(service.writes.length,expectedWrites,'unexpected number of GIS writes')});
   return {page,button,find,open,service,input};
 }

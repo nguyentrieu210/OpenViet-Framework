@@ -113,7 +113,7 @@ function frame(i:Item,layers:Ink[],crs:number){
   };
   const path=(line:XY[])=>'M'+line.map(v=>point(xy(v))).join('L');
   let content='',seq=0;
-  const candidates:{anchor:XY;priority:number;text:string;color:string;px:number;radius:number;background:boolean}[]=[];
+  const candidates:{anchor:XY;origin?:XY;angle:number;priority:number;text:string;color:string;px:number;radius:number;background:boolean}[]=[];
   // The map placement algorithm uses screen pixels. Each frame has its own collision domain.
   const mm=.28;
   const extent={width:i.w/mm,height:i.h/mm};
@@ -150,14 +150,19 @@ function frame(i:Item,layers:Ink[],crs:number){
       }
       content+='</g>';
       const key=l.view?.style?.label;
-      const label=l.view?.textFor?.(f.properties)??(key&&Object.hasOwn(f.properties,key)?f.properties[key]:null);
+      const fallback=l.view?.textFor?.(f.properties)??(key&&Object.hasOwn(f.properties,key)?f.properties[key]:null);
+      const baseText=fallback==null||typeof fallback==='object'?'':String(fallback).slice(0,96);
+      const custom=l.view?.labelPlan?.(f.id,f.properties,baseText)(c.zoom);
+      const label=l.view?.labelPlan?custom?.text:baseText;
       const labels=l.view?.style?.labels;
       if(label!=null&&label!==''&&typeof label!=='object'&&(!labels?.labelSelectedOnly||l.marked?.has(f.id))){
-        const anchor=anchorFor(s,xy,{width:i.w,height:i.h},labels?.labelPartial??false);
+        const origin=anchorFor(s,xy,{width:i.w,height:i.h},labels?.labelPartial??false);
+        const anchor=custom?.position?xy(custom.position):origin;
         if(anchor)candidates.push({
           anchor:[anchor[0]/mm,anchor[1]/mm],priority:labels?.labelPriority??5,
-          text:String(label).slice(0,96),color:labels?.labelColor??'#142638',px:labels?.labelSize??12,
-          radius:s.points.length?radius/mm:0,background:!!labels?.labelBackground
+          angle:custom?.rotation??0,origin:custom?.position&&custom.callout?origin:undefined,
+          text:label,color:custom?.color??labels?.labelColor??'#142638',px:custom?.size??labels?.labelSize??12,
+          radius:!custom?.position&&s.points.length?radius/mm:0,background:!!labels?.labelBackground
         });
       }
     }
@@ -175,16 +180,19 @@ function frame(i:Item,layers:Ink[],crs:number){
   if(candidates.length){
     const measure=typeof document==='undefined'?null:document.createElement('canvas').getContext('2d');
     candidates.reverse().sort((a,b)=>b.priority-a.priority);
-    for(const {text,color,px,anchor,radius,background} of candidates){
+    for(const {text,color,px,anchor,radius,background,origin,angle} of candidates){
       if(measure)measure.font='600 '+px+'px "DejaVu Sans", sans-serif';
       const width=Math.ceil(measure?.measureText(text).width??text.length*px)+10,height=Math.ceil(px*1.3)+4;
-      const box=placeLabel(occupied,extent,anchor,radius,width,height);
+      const box=placeLabel(occupied,extent,anchor,radius,width,height,angle);
       if(!box)continue;
       const {x,y}=box;
+      if(origin)content+='<line x1="'+n(origin[0])+'" y1="'+n(origin[1])+'" x2="'+n(anchor[0]*mm)+'" y2="'+n(anchor[1]*mm)+'" stroke="'+color+'" stroke-width=".25"/>';
+      if(angle)content+='<g transform="rotate('+angle+' '+n((x+width/2)*mm)+' '+n((y+height/2)*mm)+')">';
       if(background)content+='<rect fill="white" fill-opacity=".93" rx=".7" x="'+n((x+1)*mm)+'" y="'+n((y+1)*mm)+
         '" width="'+n((width-2)*mm)+'" height="'+n((height-2)*mm)+'"/>';
       content+='<text x="'+n((x+width/2)*mm)+'" y="'+n((y+height/2+px*.34)*mm)+'" text-anchor="middle" font-weight="600"'+
         ' fill="'+color+'" font-size="'+n(px*mm)+'">'+esc(text)+'</text>';
+      if(angle)content+='</g>';
     }
   }
   return content;

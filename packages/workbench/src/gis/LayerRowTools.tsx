@@ -3,7 +3,7 @@ import {IconEdit,IconLock,IconMore,IconUnlock} from '@arco-design/web-react/icon
 import {useRef} from 'react';
 import type {GisEditMode} from './GisMap';
 import {editableDraft} from './mapGeometry';
-import {labelField,rulesFor} from './mapLabels';
+import {hasLabels,rulesFor} from './mapLabels';
 import {useGis} from './projectModel';
 import type {LayerState} from './useProject';
 
@@ -42,7 +42,7 @@ export function LayerRowTools({row,disabled,more}:{row:LayerState;disabled:boole
   const pref=m.prefs.get(id);
   const locked=!!pref?.locked;
   const picking=!pref?.skip;
-  const field=labelField(row)||!!row.ref?.display?.labelExpression;
+  const field=hasLabels(row);
   const visible=!!field&&!row.ref?.display?.labelHidden;
   const first=fields.find(f=>f.id==='name')??fields.find(f=>f.type==='text')??fields[0];
   const pen=m.layer===row&&!!m.drawing;
@@ -50,7 +50,7 @@ export function LayerRowTools({row,disabled,more}:{row:LayerState;disabled:boole
   const create=canCreate&&['Point','LineString','Polygon'].includes(geometryType);
   const hint=locked?'Lớp đã khóa':!editable?'Lớp chỉ đọc':!row.visible?'Hiện lớp trước khi sửa':
     pen?'Dừng chỉnh sửa':vertex?'Sửa đỉnh đối tượng đang chọn':create?'Vẽ đối tượng mới':'Chọn đối tượng để sửa đỉnh';
-  const style=()=>{m.activate(id,false);m.open('style')};
+  const style=()=>{if(m.layer?.meta.id!==id)m.activate(id,false);m.open('style')};
   function edit(){
     if(pen){if(window.confirm('Dừng chỉnh sửa và bỏ nét vẽ chưa lưu?'))m.cancel();return}
     if(!vertex)m.activate(id);

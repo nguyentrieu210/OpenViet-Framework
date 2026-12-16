@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
+import {displayBytes} from './labelPlan';
 import {catalog,projectCode} from './displayCrs';
 import {GisError,type GisClient,type GisScope,type ProjectMap,type MapChange,type ProjectConfig,
   type ProjectViewpoint,type ProjectReference,type ProjectRevision,type ViewIntent} from './api';
@@ -146,8 +147,15 @@ export function useMapDocument(client:GisClient,scope:GisScope,rows:LayerState[]
     const refs=layerReferences(rows,base!.config);
     if(!refs.length&&projectCrs!==projectCode(base!.config.layers))
       throw Error('Cần một lớp để lưu hệ tọa độ dự án.');
-    if(projectCrs===4326&&!refs.some(l=>l.display?.projectCrs!==undefined))return refs;
-    return refs.map(l=>({...l,display:{...l.display,projectCrs}}));
+    const withCrs=projectCrs!==4326||refs.some(l=>l.display?.projectCrs!==undefined);
+    return refs.map(l=>{
+      const display=withCrs?{...l.display,projectCrs}:l.display;
+      if(display&&displayBytes(display)>16000){
+        const name=rows.find(r=>r.meta.id===l.layer_id&&r.meta.readable)?.meta.name??'đang chọn';
+        throw Error('Cấu hình lớp '+name+' vượt 16.000 byte. Giảm nhãn riêng hoặc quy tắc rồi lưu lại.');
+      }
+      return withCrs?{...l,display}:l;
+    });
   }
   function save(){
     if(!base||!allowed||conflict||op.current)return;

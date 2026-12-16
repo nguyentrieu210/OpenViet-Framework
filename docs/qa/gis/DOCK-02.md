@@ -12,3 +12,5 @@ Mã cũ packages/ui-react/src/workbench/chrome-preferences.ts có ba mẫu QGIS,
 T157 · So với desktop/DesktopDisplayControl.tsx ở 0c49d376. Chọn màn hình theo thao tác, thoát bằng Esc. Ca Chromium mô phỏng danh sách và từ chối quyền, đích bị tháo, bỏ qua đích, chuyển thành công và giữ camera. Dùng API toàn màn hình thật. Chưa chứng minh trên nhiều màn hình vật lý, không di chuyển cửa sổ hệ điều hành khi thoát toàn màn hình.
 
 Ca bổ sung tạo hai màn hình ảo 1920 × 1080 và 1600 × 900. Dùng cửa sổ được phép di chuyển do bộ thử tạo, đọc vị trí qua Browser.getWindowForTarget và getScreenDetails sau mỗi lần di chuyển. Trong Chromium headless, khi yêu cầu toàn màn hình bị bỏ qua đích, GIS thoát toàn màn hình và báo chưa xác nhận được. Không khẳng định chuyển toàn màn hình giữa hai màn hình vật lý.
+
+T166 · Khi danh sách cập nhật sớm, nút màn hình 1920 có thể biến mất trước lúc nhấp. Ca thử rút đích tại sự kiện click trước trình xử lý của ứng dụng, kiểm tra thông báo thay đổi, số yêu cầu toàn màn hình vẫn là 0 và khả năng kết nối lại. Giữ nguyên kiểm tra hai màn hình ảo.

@@ -200,6 +200,20 @@ def run_desktop():
     assert {'apply', 'cancel', 'ok'} <= set(result['double'][2])
     assert len(left) == 21 and max(abs(x-left[0]) for x in left) <= 1
     reference_controls(window, tree, nodes, layers)
+    from qgis.PyQt.QtWidgets import QToolBar, QToolButton
+    iface.setActiveLayer(layers[0])
+    capture = iface.actionAddFeature()
+    owners = [bar.objectName() for bar in window.findChildren(QToolBar)
+              if capture in bar.actions() or any(btn.defaultAction() == capture for btn in bar.findChildren(QToolButton))]
+    assert not capture.isEnabled(), capture.text()
+    assert layers[0].startEditing()
+    QTest.qWait(160)
+    print('EDIT-02 capture', capture.objectName(), capture.text(), owners, capture.isEnabled(), flush=True)
+    assert any('digitiz' in name.lower() for name in owners), owners
+    assert capture.isEnabled()
+    assert layers[0].rollBack()
+    QTest.qWait(160)
+    assert not capture.isEnabled()
     print('Desktop reference complete', flush=True)
 
 

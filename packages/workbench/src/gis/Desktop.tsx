@@ -32,7 +32,6 @@ import {lazy,Suspense} from 'react';
 import {RasterStudio} from './RasterStudio';
 import {Toolbox} from './ProjectProcessing';
 import type {GisProject} from './api';
-import type {GisEditMode} from './GisMap';
 import {editableDraft} from './mapGeometry';
 import {MapControls} from './MapControls';
 import './desktop.css';
@@ -81,7 +80,7 @@ function Welcome(){
   </main>;
 }
 
-type Action=GisAction & {glyph:Glyph};
+type Action=GisAction & {glyph:Glyph;hint?:string};
 function Menus({items,sourceHref}:{sourceHref:string;items:Record<string,Action[]>}){
   const ref=useRef<HTMLElement>(null);
   const [menu,open]=useState('');
@@ -118,8 +117,8 @@ function Menus({items,sourceHref}:{sourceHref:string;items:Record<string,Action[
 }
 
 function Strip({actions}:{actions:Action[]}){
-  return <div className="ovg-strip">{actions.map(({id,title,glyph,run,off,key})=>
-    <button key={id} data-command={'gis:'+id} disabled={off} aria-label={title} title={title+(key?' · '+key:'')} onClick={run}><ToolIcon name={glyph}/></button>)}</div>;
+  return <div className="ovg-strip">{actions.map(({id,title,glyph,run,off,key,hint})=>
+    <button key={id} data-command={'gis:'+id} disabled={off} aria-label={title} title={(hint??title)+(key?' · '+key:'')} onClick={run}><ToolIcon name={glyph}/></button>)}</div>;
 }
 
 type Props={preferenceScope:string;active:boolean;dock?:DockviewApi;projects:GisProject[];select:(id:string)=>void;sourceHref:string;reset?:()=>void;children:ReactNode};
@@ -145,7 +144,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   const panel=(id:Panel,glyph:Glyph,title?:string,key?:string):Action=>({
     id:id==='field'?'workspace.survey':id==='table'?'view.attributes':id==='temporal'?'map.temporal':id==='compare'?'map.compare':id==='snapping'?'edit.snap':'view.'+id,
     title:title??tabs.find(t=>t.id===id)!.title,glyph,run:()=>m.open(id),key,
-    off:!!m.failure||(!projectId&&(id==='digitizing'||!homeLayout.panels?.some(t=>t.id===id)))
+    off:!!m.failure||(id==='details'&&!m.feature)||(!projectId&&(id==='digitizing'||!homeLayout.panels?.some(t=>t.id===id)))
   });
   const objects=panel('objects','list','Danh sách đối tượng');
   const table=panel('table','table','Bảng thuộc tính');
@@ -170,9 +169,9 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
     {id:'layer.properties',title:'Thông tin lớp hiện tại',glyph:'style',off:!row?.meta.readable||blocked,run:()=>{if(row)m.showProperties(row.meta.id)}},
   ];
   const edit:Action[]=[
-    {id:row?.meta.geometryType==='Polygon'?'edit.add_polygon':row?.meta.geometryType==='LineString'?'edit.add_line':'edit.add_point',title:'Vẽ đối tượng',glyph:'draw',off:blocked||!row?.visible||!row.meta.canCreate||row.pending||!!row.error||
-      !['Point','LineString','Polygon'].includes(row.meta.geometryType),
-      run:()=>{if(row){m.draw(row.meta.geometryType as GisEditMode);m.open('map')}}},
+    {id:m.addTool.id,title:'Vẽ đối tượng',hint:m.addTool.title,
+      glyph:m.addTool.id==='edit.add_point'?'addPoint':m.addTool.id==='edit.add_line'?'addLine':'draw',
+      off:blocked||!m.addTool.enabled,run:m.addTool.run},
     {id:'edit.vertex',title:'Sửa đỉnh đối tượng',glyph:'edit',off:blocked||!row?.visible||!row.meta.canGeometry||!m.feature||!editableDraft(m.feature.geometry),
       run:()=>{m.draw('edit');m.open('map')}},
     {id:'edit.delete',title:'Xóa đối tượng đang chọn',glyph:'delete',off:blocked||!row?.visible||!row.meta.canDelete||!m.feature||m.selection.length>1,

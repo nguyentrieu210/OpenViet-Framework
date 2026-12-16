@@ -20,7 +20,12 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
   mkdirSync(join(cwd,'specs/test'),{recursive:true});
   file('specs/test/spec.md','FR-001 A');
   file('specs/test/plan.md','Verification: node check.mjs');
-  file('specs/test/tasks.md','- [ ] T001 FR-001 `source` | check: fixture');
+  file('specs/test/tasks.md',[
+    '- [ ] T001 FR-001 `source` | check: fixture',
+    '- [ ] T002 FR-001 Extra DO_NOT_FORWARD `other` | check: linked',
+    '- [x] T003 FR-001 `other` | check: already',
+    '- [ ] T004 FR-0011 `other` | check: different'
+  ].join('\n'));
   const patch=command=>JSON.parse(run(['hook'],JSON.stringify({hook_event_name:'PreToolUse',cwd,tool_input:{command}})).stdout||'{}').hookSpecificOutput?.permissionDecision;
   const valid='*** Update File: source';
   assert.equal(patch(valid),'deny');
@@ -40,6 +45,11 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
   const shell=command=>hook('PreToolUse',{tool_name:'Bash',tool_input:{command}}).hookSpecificOutput?.permissionDecision;
   const review=kind=>run(['review',kind,'Checked reference, included all fixes in this batch']).status;
   assert.match(hook('UserPromptSubmit').hookSpecificOutput.additionalContext,/spec/);
+  for(const name of ['SessionStart','SubagentStart','UserPromptSubmit','Stop','SubagentStop']){
+    const event=hook(name),guide=event.reason??event.hookSpecificOutput.additionalContext;
+    assert.ok(guide.includes('T002 FR-001 specs/test/tasks.md:2'));
+    assert.doesNotMatch(guide,/T003|T004|DO_NOT_FORWARD/);
+  }
   assert.equal(hook('Stop').decision,'block');
   assert.equal(hook('SubagentStop').decision,'block');
   assert.equal(hook('Stop',{stop_hook_active:true}).decision,undefined);

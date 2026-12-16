@@ -372,3 +372,22 @@ Khi tăng chiều rộng bằng phím, ToolPalette thay chiều rộng nhưng gi
 
 - STYLE-04.a Giữ nhãn trên hình của các lớp, vẽ trên cùng và tránh đè chữ theo độ ưu tiên trong từng khung. Nếu cùng mức ưu tiên thì ưu tiên lớp ở trên. Dùng neo nhìn thấy, chừa khoảng trống quanh điểm và không ghi nhãn ngoài khung.
 - OUTPUT-03.d Nhãn dành riêng cho đối tượng đã chọn sử dụng lựa chọn trong bản đồ khi mở bố cục. Không truyền danh sách ID vào mẫu chung và không mở rộng quyền đọc hoặc xuất.
+
+### T165 · Nhãn theo tỷ lệ và hiệu chỉnh từng đối tượng
+
+- STYLE-04.b Đối chiếu label-rules.ts và label-overrides.ts ở 0c49d376. Trong thuộc tính lớp và bảng kiểu nhanh cho cấu hình tối đa tám dải zoom từ 0 đến 24. Mỗi dải dùng trường hoặc biểu thức, cỡ chữ và màu riêng. Không chồng dải, nhận đầu dưới và loại đầu trên trừ mốc 24. Ngoài các dải thì không vẽ nhãn. Dùng cỡ và màu của lớp khi chưa cấu hình dải.
+- STYLE-04.c Người dùng chọn đối tượng trên bản đồ, chỉnh văn bản, góc xoay, ẩn, vị trí WGS 84 và đường dẫn tới hình gốc. Có thể bỏ chỉnh riêng. Chỉ dùng nhãn riêng khi trùng lớp, nguồn, cấu trúc và phiên bản nội dung. Cảnh báo khi hết hiệu lực. Không tự sao chép dữ liệu thuộc tính vào cấu hình. Không xuất chỉnh riêng qua mẫu dùng lại hoặc chủ đề cá nhân. Giới hạn 500 đối tượng và 16.000 byte hiển thị mỗi lớp theo giới hạn máy chủ. Tôn trọng quyền lưu và xung đột.
+- STYLE-05.a Kiểm trường và biểu thức theo schema trước khi áp dụng. Từ chối dải sai cả khi đọc lại hoặc nhập mẫu. Giữ số 0, false và tiếng Việt, ẩn kết quả rỗng. Không tạo mã thực thi từ nội dung trường.
+- OUTPUT-03.e Dùng mức zoom của từng khung in và cùng quy tắc với bản đồ. Giữ tâm xoay và đường dẫn, không che nhãn đã đặt. Địa cầu chọn dải theo độ phân giải tại tâm chiếu và không hiện nhãn bị ẩn.
+
+### T166 · Mở rộng gợi ý cho các phiên dùng chung hook
+
+- FR-001.f Khi phiên Framework làm spec khác 029, lấy tối đa sáu nhiệm vụ mở cùng mã yêu cầu, ưu tiên mã được bàn giao. Đưa mã và số dòng vào hướng dẫn trước báo cáo, khi nhận việc và sau kiểm thử. Không chuyển câu lệnh tự do, không tự cấp quyền, không trộn mã gần giống hoặc task đã xong. Giữ cách rà chuyên biệt cho GIS.
+- DOCK-02.d Mô phỏng rút màn hình đích ngay khi nhận cú nhấp, trước khi xử lý yêu cầu chuyển. Xác nhận thông báo đổi đích, không gọi API toàn màn hình, cho phép kết nối lại. Giữ kiểm tra riêng với hai màn hình ảo.
+
+### T167 · Phân biệt thêm mới và xem đối tượng
+
+- EDIT-02.d Đối chiếu 0c49d376 ở QgisWorkspace.tsx, LiveApp.tsx, FeatureInfo.tsx và thanh Số hóa trong QGIS 3.44. Không tạo đối tượng trong bảng Thuộc tính. Thanh công cụ và menu Biên tập dùng cùng lệnh theo loại hình học, kiểm quyền sửa, khóa, tải và hiển thị lớp. Không hiện nút thêm hay hủy vẽ ở bảng phải. Sau khi kết thúc hình học dùng hộp thoại nhập thuộc tính. Hủy không ghi dữ liệu.
+- EDIT-02.e Không mở lại cột Thuộc tính trống sau F5 ở bố cục mặc định. Khi bỏ chọn hoặc chuyển lớp, đóng bảng tự mở. Giữ các bảng bên cạnh, bố cục ghép tab và cửa sổ người dùng đã tách. Đối tượng đã chọn cho phép tìm theo tên hoặc giá trị không phân biệt dấu, ẩn trường trống, sao chép FID và thuộc tính JSON trong phạm vi quyền xuất. Không đưa trường ngoài schema vào bản sao. Thử cả bản GIS độc lập và Framework.
+
+- EDIT-02.f Đối tượng mới vừa ghi còn chờ truy vấn lại không phải thao tác bỏ chọn. Giữ bảng tự mở đến khi nhận dữ liệu của đúng lớp và đúng đối tượng. Kiểm tra ghi đúng một lần và đóng được khi bỏ chọn sau đó.

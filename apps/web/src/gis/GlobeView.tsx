@@ -12,7 +12,7 @@ type XY = [number,number];
 type Camera = {center:XY; zoom:number};
 type Item = {
   key:string; target:GisSelection; shape:GeoPermissibleObjects; center:XY; layer:GlobeLayer;
-  point:boolean; line:boolean; label:string; color:string;
+  point:boolean; line:boolean; label:string; atZoom?:ReturnType<NonNullable<GlobeLayer['labelPlan']>>; color:string;
 };
 const land = feature(world as unknown as Parameters<typeof feature>[0], 'land');
 const graticule = geoGraticule10();
@@ -45,9 +45,10 @@ function scene(layers:GlobeLayer[]) {
       const props=f.properties??{},tint=layer.colorFor?.(props)??layer.color,paint=layer.paintFor?.(props,tint);
       const label = layer.textFor?layer.textFor(props):layer.style?.label && f.properties && Object.hasOwn(f.properties,layer.style.label) ? f.properties[layer.style.label] : null;
       const target={layerId:layer.id,featureId:f.id};
+      const base=label==null || typeof label==='object'?'':String(label).slice(0,96);
       items.push({shape,key:targetKey(target),layer:paint?{...layer,style:{...layer.style,...paint}}:layer,color:paint?.color??tint,center:geoCentroid(shape),target,
         point:g.type.endsWith('Point'),line:g.type.endsWith('LineString'),
-        label:label==null || typeof label==='object' ? '' : String(label).slice(0,72)});
+        label:base,atZoom:layer.labelPlan?.(f.id,props,base)});
     }
   }
   return items;
@@ -187,33 +188,58 @@ function paint(canvas:HTMLCanvasElement, camera:Camera, items:Item[], selected:G
   ctx.stroke();
 
   // Reserve space for selected labels before other features and city names.
-  const boxes:[number,number,number][]=[];
-  ctx.font='600 12px "Segoe UI", sans-serif';
+  const boxes:[number,number,number,number][]=[];
   ctx.textBaseline='middle';
-  function annotate(point:XY,text:string,city:boolean,left=false) {
-    if (!ctx || !text || !point.every(Number.isFinite) || geoDistance(center,point)>1.46 || boxes.length>=100) return;
-    const projected=projection(point);
+  const level=clamp(Math.log2(2*Math.PI*r/512),0,24);
+  function annotate(point:XY,base:string,item?:Item,left=false) {
+    if (!ctx || !point.every(Number.isFinite) || geoDistance(center,point)>1.46 || boxes.length>=100) return;
+    const labels=item?.layer.style?.labels;
+    if(item&&labels?.labelSelectedOnly&&item!==focus&&!marked?.has(item.key))return;
+    const custom=item?.atZoom?.(level);
+    const text=item?.atZoom?custom?.text:base;
+    const position=custom?.position??point;
+    if(!text||geoDistance(center,position)>1.46)return;
+    const projected=projection(position);
     if (!projected) return;
-    const [x,y]=projected;
+    const [x,y]=projected,px=custom?.size??labels?.labelSize??12;
+    ctx.font='600 '+px+'px "Segoe UI", sans-serif';
     const len=ctx.measureText(text).width;
-    const start=left ? x-len-10 : x+10;
-    if (start<3 || start+len>w-3 || y<10 || y>h-10 ||
-      boxes.some(([a,b,c])=>Math.abs(c-y)<18 && start<b+5 && start+len>a-5)) return;
-    boxes.push([start,start+len,y]);
-    if (city) {
+    const mid=custom?.position?x:x+(left?-1:1)*(10+len/2);
+    const angle=(custom?.rotation??0)*Math.PI/180;
+    const cos=Math.abs(Math.cos(angle)),sin=Math.abs(Math.sin(angle));
+    const dx=(len*cos+px*sin)/2+2,dy=(px*cos+len*sin)/2+2;
+    if (mid-dx<3 || mid+dx>w-3 || y-dy<2 || y+dy>h-2 ||
+      boxes.some(([a,b,c,d])=>Math.abs(c-y)<d+dy+2 && Math.abs(mid-a)<b+dx+2)) return;
+    boxes.push([mid,dx,y,dy]);
+    ctx.save();
+    const ink=custom?.color??labels?.labelColor;
+    if (!item) {
       ctx.beginPath(); ctx.arc(x,y,2.5,0,Math.PI*2);
       ctx.strokeStyle='#123549'; ctx.lineWidth=2; ctx.stroke();
       ctx.fillStyle='#fff9d5'; ctx.fill();
+    }else if(custom?.position&&custom.callout){
+      const origin=projection(point);
+      if(origin){
+        ctx.beginPath();ctx.moveTo(...origin);ctx.lineTo(x,y);
+        ctx.lineWidth=1;ctx.strokeStyle=ink??'#142638';ctx.stroke();
+      }
     }
+    ctx.translate(mid,y);ctx.rotate(angle);
+    if(labels?.labelBackground){
+      ctx.fillStyle='rgba(255,255,255,.93)';ctx.fillRect(-len/2-2,-px/2-2,len+4,px+4);
+    }
+    const rgb=ink?parseInt(ink.slice(1),16):0xffffff;
+    const dark=(rgb>>16)*.3+((rgb>>8)&255)*.59+(rgb&255)*.11<146;
     ctx.lineWidth=3;
-    ctx.strokeStyle='rgba(0,20,36,.85)';
-    ctx.strokeText(text,start,y);
-    ctx.fillStyle=city ? '#fff9de' : '#fff';
-    ctx.fillText(text,start,y);
+    ctx.strokeStyle=dark?'rgba(255,255,255,.9)':'rgba(0,20,36,.85)';
+    ctx.strokeText(text,-len/2,0);
+    ctx.fillStyle=ink??(item?'#fff':'#fff9de');
+    ctx.fillText(text,-len/2,0);
+    ctx.restore();
   }
-  if (focus) annotate(focus.center,focus.label,false);
-  for (const item of items) if (item!==focus) annotate(item.center,item.label,false);
-  cities.forEach(([name,point],i)=>{if (i<3 || zoom>=2) annotate(point,name,true,i===0 || i===3 || i===4);});
+  if (focus) annotate(focus.center,focus.label,focus);
+  for (const item of items) if (item!==focus&&(item.label||item.atZoom)) annotate(item.center,item.label,item);
+  cities.forEach(([name,point],i)=>{if (i<3 || zoom>=2) annotate(point,name,undefined,i===0 || i===3 || i===4);});
 }
 
 export default function GlobeView({active,layers,selected,choose,grid,focusKey,center,pick,marked,toggleGrid,resume}:Props) {

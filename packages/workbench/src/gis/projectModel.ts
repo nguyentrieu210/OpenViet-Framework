@@ -4,6 +4,8 @@ import {pencil,type Work} from './geometryPlan';
 import {useMapThemes} from './useMapThemes';
 import type {LayerState} from './useProject';
 import {checkForm,profile} from './layerProfiles';
+import {planLabels} from './labelPlan';
+import {formula} from './expressions';
 import {paintFor,caption} from './styleRules';
 import {classesFor,featureColor} from './classification';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -44,7 +46,7 @@ import {glyph} from './mapLabels';
 export function mapViewLayer(row:LayerState,items=row.features,selectable=true){
   const rule=rulesFor(row),classes=classesFor(row);
   return {
-    tip:profile(row).tip,paintFor:paintFor(row),textFor:caption(row),
+    tip:profile(row).tip,paintFor:paintFor(row),textFor:caption(row),labelPlan:planLabels(row,formula),
     colorFor:classes?(props:Record<string,unknown>)=>featureColor(classes,props):undefined,
     selectable,id:row.meta.id,name:row.meta.name,color:row.color,visible:row.visible,
     style:{...row.ref?.style,glyph:glyph(row),density:density(row),minZoom:rule.minZoom,maxZoom:rule.maxZoom,label:row.ref?.display?.labelHidden===true?undefined:
@@ -240,6 +242,17 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     if(center)choose({layerId,featureId:center},true);
     else select(targets.find(t=>t.featureId===selected?.featureId)??targets[0]??null);
   }
+  const capture=layer?.meta.geometryType;
+  const addTool={
+    id:capture==='Polygon'?'edit.add_polygon':capture==='LineString'?'edit.add_line':'edit.add_point',
+    title:capture==='Polygon'?'Thêm vùng':capture==='LineString'?'Thêm đường':capture==='Point'?'Thêm điểm':'Vẽ đối tượng',
+    enabled:!!layer?.visible&&layer.meta.readable&&layer.meta.canCreate&&!busy&&!layer.pending&&!layer.error&&
+      (capture==='Point'||capture==='LineString'||capture==='Polygon'),
+    run(){
+      if(!addTool.enabled)return;
+      draw(capture as GisEditMode);open('map');
+    }
+  };
   function choose(target:GisSelection|null, center=false) {
     if (busy) return;
     if(!target)setPicks([]);
@@ -370,7 +383,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   useEffect(()=>{
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
-  return { ...data,layerTitles,coverage,watchFrame,watchers,updateCoverage,rowMatches,filteredLayerId,trail,trace,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,addTool,layerTitles,coverage,watchFrame,watchers,updateCoverage,rowMatches,filteredLayerId,trail,trace,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, selectRows, refresh, cancel, draft, edit, saving, submit, verifyWrite, warning, notice, conflict,
     validateAttribute(row:LayerState,f:GisFeature,field:GisField,value:string){
       const next=fieldValue(field,value);

@@ -117,6 +117,26 @@ function committed(scope){
   return !git('ls-files','--others','--exclude-standard','-z','--',...files);
 }
 const gis=scope=>scope.dir==='specs/029-gis-parity';
+// Scope stays read-only outside assigned tasks. Show identifiers, never other tasks' instructions.
+function related(scope){
+  if(gis(scope))return '';
+  const requirements=line=>line.match(/\b(?:FR|SC)-\d+\b/g)??[];
+  const activeIds=new Set(scope.tasks.flatMap(t=>requirements(t.summary)));
+  const nextIds=new Set(pending(scope)?scope.followup.note.match(/\bT\d{3,}\b/g):[]);
+  const lines=read(pathInRepo(root,scope.dir+'/tasks.md')).split(/\r?\n/);
+  const targets=[],siblings=[];
+  for(const [i,line] of lines.entries()){
+    const m=/^- \[ \] (T\d{3,}) (.+?) \| check: \S/.exec(line);
+    if(!m||scope.ids.includes(m[1]))continue;
+    const refs=[...new Set(requirements(m[2]))];
+    if(!refs.length)continue;
+    const explicit=nextIds.has(m[1]);
+    if(!explicit&&!refs.some(k=>activeIds.has(k)))continue;
+    (explicit?targets:siblings).push(m[1]+' '+refs.slice(0,6).join(' ')+' '+scope.dir+'/tasks.md:'+(i+1));
+  }
+  const batch=[...targets,...siblings].slice(0,6);
+  return batch.length?'Cùng phạm vi cần đối chiếu trước khi báo cáo. Đọc yêu cầu, kiểm tra luồng liên quan, ghi sai lệch tái hiện được vào spec và gom ca thử. Chỉ chuyển sang nhiệm vụ đã được giao.\n'+batch.join('\n'):'';
+}
 function gaps(scope){
   if(!gis(scope))return '';
   const rows=inspect(root);
@@ -162,7 +182,7 @@ function brief(scope){
     'Đối chiếu cây đã kiểm trước khi ghi commit và chuyển cụm.';
   else if(verified)phase=reviewed(scope)?'Đối chiếu lần cuối với phạm vi được giao.':
     'Đã kiểm cả đợt. Rà thiếu sót có thể tái hiện và ghi review next trước khi chuyển cụm.';
-  return [policy,scope.dir+' '+scope.ids.join(' '),phase,pending(scope),handoff(scope),gaps(scope)].filter(Boolean).join('\n');
+  return [policy,scope.dir+' '+scope.ids.join(' '),phase,pending(scope),handoff(scope),related(scope),gaps(scope)].filter(Boolean).join('\n');
 }
 function beforeReport(){
   if(event.stop_hook_active||!existsSync(state))return;

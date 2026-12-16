@@ -148,6 +148,8 @@ export function useProject(scope: GisScope, expired: () => void, gis = defaultCl
   function refresh() {
     last.current = new Map(catalogLayers.map(l => [l.meta.id,{outside:l.outside,visible:l.visible,color:l.color,ref:l.ref}]));
     task.current?.abort();
+    // A saved ID may precede its row by one render. Mark that gap as loading too.
+    if(scope.projectId)setLoading(true);
     setRevision(n => n+1);
   }
   return {

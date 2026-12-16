@@ -63,3 +63,7 @@ Khi duyệt toàn bộ GIS bằng T086, từng hồ sơ và từng ca thử ph�
 
 ### Theo dõi yêu cầu bổ sung
 Khi rà cụm GIS, phiên chính và phiên con nhận cả mã mục bổ sung trong spec.md và nhiệm vụ liên quan trong tasks.md, kèm số dòng. Mỗi danh sách ưu tiên sáu mục cuối tệp. Đọc tiếp khi có dấu ba chấm. Hook chỉ trích mã và vị trí, không chạy nội dung ghi chú. Một mã mục bổ sung chỉ được đặt một lần. Nếu trùng, sửa mã sau khi xác định đúng yêu cầu rồi chọn lại nhiệm vụ.
+
+### Gợi ý cho spec khác trong Framework
+
+Khi đã chọn nhiệm vụ ngoài SPEC 029, brief và các hook của phiên chính và phiên con đưa tối đa sáu task chưa đánh dấu hoàn thành, cùng mã FR hoặc SC. Mã mở được chỉ đích danh trong review next được ưu tiên. Chỉ trích mã và dòng trong tasks.md để phiên đọc lại, đối chiếu phạm vi, bổ sung spec nếu có sai lệch và làm tiếp cả nhóm được giao. Chọn nhiệm vụ bằng start trước khi sửa. Gợi ý không mở rộng quyền ghi.

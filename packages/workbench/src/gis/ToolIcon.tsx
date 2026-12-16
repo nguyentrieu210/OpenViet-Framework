@@ -37,6 +37,8 @@ const glyphs={
   grid:<path stroke={blue} d="M2 2H22V22H2ZM2 9H22M2 16H22M9 2V22M16 2V22"/>,
   locate:<><circle cx="12" cy="12" r="8" fill={paper}/><path stroke={red} strokeWidth="2" d="M12 1V9M12 15V23M1 12H9M15 12H23"/><circle cx="12" cy="12" r="1.5" fill={red}/></>,
   layer:<><path d="M1 13L12 9L22 13L12 20Z" fill={blue}/><path d="M1 8L12 2L22 8L12 14Z" fill={leaf}/>{add}</>,
+  addPoint:<><circle cx="9" cy="9" r="6" fill={sun}/>{add}</>,
+  addLine:<><path d="M3 18L9 5L19 8" fill="none" stroke={blue} strokeWidth="2"/>{square(1,16)}{square(7,3)}{square(17,6)}{add}</>,
   draw:<>{vertices}{add}</>,
   edit:<><path d="M2 21L4 15L17 2L22 7L9 20Z" fill={sun}/><path d="M14 5L19 10M4 15L9 20M2 21L3 18L5 20Z"/></>,
   delete:<><path d="M5 7H19L17 22H7Z" fill="#c7d6da"/><path d="M3 6H21M9 3H15" strokeWidth="2"/><path stroke={red} strokeWidth="2" d="M9 11L15 17M15 11L9 17"/></>,

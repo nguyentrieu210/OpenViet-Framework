@@ -103,3 +103,93 @@ test('EDIT-02 · vertex history commands vanish with the draft and never write d
   await canvas.press('Escape');
   await expect(undo).toBeDisabled();await expect(redo).toBeDisabled();
 });
+
+test('EDIT-02 · T167 Flycam, capture on the toolbar only, object selection, clipboard and reload',async t=>{
+  const {page,button,service,find}=await session(t);
+  const points=service.layers[0];
+  points.wire.name='Điểm chụp Flycam';
+  points.wire.source.schema.fields=[...points.wire.source.schema.fields,
+    {field_id:'notes',name:'Ghi chú',type:'text',nullable:true,ordinal:1},
+    {field_id:'height',name:'Độ cao',type:'integer',nullable:true,ordinal:2}];
+  Object.assign(points.items[0].attributes,{notes:null,height:0,extra:'not in schema'});
+  await page.reload();
+  const dock=page.locator('.gis-inspect'),add=page.locator('[data-band="edit"] [data-command="gis:edit.add_point"]');
+  const inspect=async()=>{
+    await expect((await find('feature: moc a')).first()).toContainText('Mốc A');
+    await page.keyboard.press('Enter');
+    await expect(dock.locator('h3')).toHaveText('Mốc A');
+    await expect(dock.getByText('Thêm đối tượng')).toHaveCount(0);
+  };
+  await expect(add).toBeEnabled();
+  await expect(add).toHaveAttribute('title',/^Thêm điểm/);
+  await expect(dock).toHaveCount(0);
+  await add.click();
+  await page.getByTestId('gis-map-canvas').click({position:{x:230,y:210}});
+  await button('Áp dụng').click();
+  await expect(page.getByRole('dialog',{name:'Đối tượng mới'})).toBeVisible();
+  await expect(dock).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  assert.equal(service.writes.length,0);
+  await inspect();
+  const data=dock.locator('.ovg-feature-values');
+  await data.getByLabel('Ẩn trống').check();
+  await expect(data.locator('dd')).toHaveText(['Mốc A','0']);
+  await data.getByLabel('Tìm thuộc tính').fill('do cao');
+  await expect(data.locator('dd')).toHaveText(['0']);
+  await data.getByLabel('Tìm thuộc tính').clear();
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+    writeText:async text=>{window.fixtureText=text}
+  }}));
+  await data.locator('summary').click();
+  await button('Sao chép FID').click();
+  assert.equal(await page.evaluate(()=>window.fixtureText),'a');
+  await button('Sao chép thuộc tính JSON').click();
+  assert.deepEqual(JSON.parse(await page.evaluate(()=>window.fixtureText)),{name:'Mốc A',height:0});
+  await button('Bỏ chọn đối tượng').click();
+  await expect(dock).toHaveCount(0);
+  await inspect();
+  await page.locator('[data-tree-layer]').last().click();
+  await expect(dock).toHaveCount(0);
+  await expect(button('Vẽ đối tượng')).toBeDisabled();
+  await expect(button('Vẽ đối tượng')).toHaveAttribute('title',/^Thêm vùng/);
+  await inspect();
+  points.wire.capabilities.find(c=>c.name==='export').actor_authorized=false;
+  await page.reload();
+  await expect(button('Vẽ đối tượng')).toBeVisible();
+  await expect(dock).toHaveCount(0);
+  await inspect();
+  await expect(data.locator('summary')).toHaveCount(0);
+});
+
+test('EDIT-02 · T168 keep inspector through post-create refresh until the saved feature arrives',async t=>{
+  const {page,button,service}=await session(t,{expectedWrites:1});
+  const layer=service.layers[0];
+  const dock=page.locator('.gis-inspect');
+  await expect(button('Vẽ đối tượng')).toBeEnabled();
+  await button('Vẽ đối tượng').click();
+  await page.getByTestId('gis-map-canvas').click({position:{x:242,y:168}});
+  await button('Áp dụng').click();
+  const dialog=page.getByRole('dialog',{name:'Đối tượng mới'});
+  await dialog.getByLabel(/^Tên/).fill('Điểm đã lưu');
+  let release;
+  const delayed=new Promise(resolve=>{release=resolve});
+  await page.route('**/layers/'+layer.wire.id+'/features?*',async route=>{
+    await delayed;
+    await route.fallback();
+  },{times:1});
+  try{
+    await dialog.getByRole('button',{name:'Lưu thay đổi'}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(()=>service.writes.length).toBe(1);
+  }finally{release()}
+  await expect(dock.getByRole('heading',{name:'Điểm đã lưu'})).toBeVisible();
+  await expect(dock.locator('.ovg-facts')).toContainText('°');
+  await expect(dock.getByText('Thêm đối tượng')).toHaveCount(0);
+  await button('Bỏ chọn đối tượng').click();
+  await expect(dock).toHaveCount(0);
+  assert.equal(service.writes.length,1);
+  assert.equal(service.writes[0].operations.length,1);
+  const [op]=service.writes[0].operations;
+  assert.equal(op.op_type,'create');
+  assert.equal(op.properties.name,'Điểm đã lưu');
+});

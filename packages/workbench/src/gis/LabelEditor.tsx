@@ -1,7 +1,8 @@
 import {LabelFormula} from './RuleEditor';
 import {useState} from 'react';
 import {IconCopy,IconEye,IconEyeInvisible,IconPalette} from '@arco-design/web-react/icon';
-import {labelField,labelStyle,type StylePatch} from './mapLabels';
+import {LabelOptions} from './LabelOptions';
+import {labelField,hasLabels,labelStyle,type StylePatch} from './mapLabels';
 import {useGis} from './projectModel';
 import type {LayerState} from './useProject';
 
@@ -17,7 +18,7 @@ function Slider({title,min,max,value,unit='',set,step=1,mixed=false}:{
 
 export function LabelEditor({row,apply,expanded}:{row:LayerState;apply?:(change:StylePatch)=>void;expanded?:boolean}){
   const m=useGis();
-  const label=labelField(row),has=!!label||!!row.ref?.display?.labelExpression;
+  const label=labelField(row),has=hasLabels(row);
   const style=labelStyle(row.ref?.display);
   const update=apply??((change:StylePatch)=>m.restyle([row.meta.id],change));
   const hidden=row.ref?.display?.labelHidden===true;
@@ -36,6 +37,7 @@ export function LabelEditor({row,apply,expanded}:{row:LayerState;apply?:(change:
       </button>
     </span></label>
     <LabelFormula row={row} apply={update}/>
+    <LabelOptions row={row} apply={update}/>
     <details open={expanded} className="ovg-label-design" onChange={()=>setCopied(false)}>
       <summary>Kiểu nhãn <span style={{color:style.labelColor}}>Aa</span></summary>
       <div className="ovg-label-options">
@@ -61,7 +63,7 @@ export function BatchStyle({ids,locked}:{ids:string[];locked:boolean}){
   const [expanded,expand]=useState(false);
   const selection=new Set(ids);
   const rows=m.layers.filter(r=>r.meta.readable&&selection.has(r.meta.id));
-  const labeled=rows.filter(r=>labelField(r)||!!r.ref?.display?.labelExpression);
+  const labeled=rows.filter(hasLabels);
   const on=rows.filter(r=>r.visible).length;
   const shown=labeled.filter(r=>r.ref?.display?.labelHidden!==true).length;
   const update=(change:StylePatch)=>m.restyle(ids,change);

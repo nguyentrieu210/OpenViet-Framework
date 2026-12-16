@@ -3,9 +3,9 @@ import {projectRef,projectLink} from './projectLink';
 import {FeatureDialog} from './Panels';
 import {LayerExport} from './LayerExport';
 import {LayerProperties} from './LayerProperties';
-import {openDigitizing} from './projectPanels';
+import {closeEmptyInspector,openDigitizing} from './projectPanels';
 import {useSideStack} from './DockTool';
-import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {lazy,Suspense,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {DockviewApi} from 'dockview-react';
 import {useWorkbench} from '../WorkbenchContext';
 import {WorkspaceStack,initializeSurface} from '../WorkspaceDock';
@@ -142,6 +142,11 @@ function Workspace({active,connected,incoming,consumed,dark,bind,catalog,client,
   const open=useCallback((id:Panel)=>showPanel(dock,id),[dock]);
   const m=useProjectModel(scope,expire,open,client,user,user,connected);
   useSideStack(dock,surface.key+':'+ user,m.sketching,m.digitizing,openDigitizing);
+  const inspecting=!!(m.selected&&m.layer?.visible&&m.layer.meta.id===m.selected.layerId&&
+    (m.feature||m.layer.pending||m.loading));
+  useLayoutEffect(()=>{
+    if(active&&project&&!inspecting&&!m.draft&&!m.loading)closeEmptyInspector(dock);
+  },[dock,active,project,inspecting,m.draft,m.loading]);
   const [run]=useState(mapTools);
   useEffect(()=>{
     if(active&&project&&dock)return bind(()=>{},async(tool,signal)=>{

@@ -36,6 +36,13 @@ export const tabs = [
 export const definition:BusinessWorkspace={id:'openviet_gis',title:'OpenViet GIS',panels:tabs,desktopSplit:true,canvasPanel:'map'};
 export const gisSurface=(org:string,project:string)=>'gis:desktop-3:'+org+':'+project;
 
+// Transient inspector only. Do not dismantle a user's tab group or floating window.
+export function closeEmptyInspector(dock:DockviewApi|undefined){
+  const panel=dock?.getPanel(panelKey(definition.id,'details'));
+  if(!dock||!panel||panel.api.location.type!=='grid'||panel.group.panels.length!==1||dock.panels.length<2)return;
+  panel.api.close();
+}
+
 export function openDigitizing(dock:DockviewApi){showPanel(dock,'digitizing',false,true)}
 
 export function showPanel(dock:DockviewApi|null|undefined,id:Panel,compact=false,temporary=false){

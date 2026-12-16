@@ -1,3 +1,4 @@
+import {FeatureAttributes} from './FeatureAttributes';
 import {FeatureTeam} from './FeatureTeam';
 import {CadOverlay} from './SpatialReview';
 import {RasterSurface} from './RasterSurface';
@@ -20,7 +21,7 @@ import {EditHistory} from './EditHistory';
 import {MapControls} from './MapControls';
 import {FieldCalculator} from './FieldCalculator';
 import {targetKey} from './mapSelection';
-import { GisMap, type MapTool,type GisEditMode } from './GisMap';
+import { GisMap, type MapTool } from './GisMap';
 import { editableDraft,toScreen } from './mapGeometry';
 import { fieldValue, label, useGis } from './projectModel';
 import type { GisFeature, GisField } from './api';
@@ -80,6 +81,8 @@ export function MapPanel() {
       <MapControls desktop={m.desktop} globe={globe} tool={tool} setTool={setTool} busy={m.busy} hasLayer={!!m.mapLayers.length}
         visible={!!m.layer?.visible} fit={()=>fitAll(n=>n+1)} fitLayer={()=>m.fitLayer(n=>n+1)}
         toggleTable={()=>m.open('table')}/>
+      {!m.desktop&&!globe&&<button type="button" aria-label="Vẽ đối tượng" title={m.addTool.title}
+        disabled={!m.addTool.enabled} onClick={m.addTool.run}><IconPlus/>{m.addTool.title}</button>}
       <span role="status" title="Phép phân tích trong Công cụ PostGIS áp dụng cho toàn lớp">{incomplete?'Chỉ chọn phần đã tải':''}</span>
     </div>;
   const [overSource,highlight]=useState(false);
@@ -273,28 +276,23 @@ export function DetailsPanel() {
   if (!row?.visible) return <p className="gis-empty">Chọn lớp để xem thông tin.</p>;
   const meta=row.meta, f=draft?.feature ?? m.feature;
   const fields=draft?.action==='add'||draft?.action==='save';
-  const drawable=Object.hasOwn(kinds,meta.geometryType);
+  if(!f||!meta.readable)return <section className="gis-panel gis-inspect">
+    <p className="gis-empty">Chưa chọn đối tượng.</p>
+  </section>;
   return <section className="gis-panel gis-inspect">
     <div className="gis-section"><strong>{meta.name}</strong></div>
     <p>{kinds[meta.geometryType] || meta.geometryType} · EPSG:{meta.nativeCrs} · {meta.editable ? 'Có quyền sửa' : 'Chỉ đọc'}</p>
-    {!draft && !m.drawing && meta.canCreate && drawable && <button disabled={row.pending || !!row.error}
-      onClick={()=>{m.draw(meta.geometryType as GisEditMode); m.open('map');}}><IconPlus/> Thêm đối tượng</button>}
-    {m.drawing && <button onClick={m.cancel}>Hủy vẽ</button>}
-    {!f && !m.drawing && <p>Chọn một đối tượng trên bản đồ hoặc trong danh sách để xem thuộc tính.</p>}
-    {f && <>
-      <h3>{draft?.action==='add' ? 'Đối tượng mới' : label(f)}</h3>
-      <FeatureFacts feature={f}/>
-      {!draft&&m.desktop&&<FeatureTeam key={JSON.stringify([meta.sourceId,meta.contentRevision,f.id])} layer={meta} id={f.id}/>}
-      {!draft&&<RecordLinks row={row} item={f} map/>}
-      {!fields && <dl>{meta.fields.map(field=><div key={field.id}>
-        <dt>{field.name}</dt><dd>{display(f.properties[field.id])}</dd></div>)}</dl>}
+    <h3>{draft?.action==='add' ? 'Đối tượng mới' : label(f)}</h3>
+    <FeatureFacts feature={f}/>
+    {!draft&&m.desktop&&<FeatureTeam key={JSON.stringify([meta.sourceId,meta.contentRevision,f.id])} layer={meta} id={f.id}/>}
+    {!draft&&<RecordLinks row={row} item={f} map/>}
+    {!fields&&<FeatureAttributes key={JSON.stringify([meta.id,meta.contentRevision,f.id])} feature={f} layer={meta}/>}
 
       {!m.busy && <div className="gis-actions">
         {meta.canAttributes && meta.fields.length>0 && <button className="gis-primary" onClick={()=>m.prepare('save',f)}><IconEdit/> Sửa thuộc tính</button>}
         {meta.canGeometry && editableDraft(f.geometry) && <button onClick={()=>{m.draw('edit');m.open('map');}}>Sửa hình học</button>}
         {meta.canDelete && <button className="gis-danger" onClick={()=>m.prepare('remove',f)}><IconDelete/> Xóa</button>}
       </div>}
-    </>}
     {draft && <DraftForm/>}
   </section>;
 }
