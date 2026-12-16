@@ -13,3 +13,5 @@ QgisWorkspace.tsx ở 0c49d376 đặt POINT, LINE, POLYGON trong Số hóa. Live
 Với lớp Điểm chụp Flycam mô phỏng, kiểm tra không có nút thêm trong Thuộc tính, tạo từ thanh công cụ, hủy hộp thoại, chọn, bỏ chọn, chuyển lớp và F5. Kiểm tra lọc không dấu, số 0, null, trường ngoài schema và quyền xuất bằng clipboard giả. Phiên bản web dùng quyền tạo trên lớp, khóa chỉnh sửa và xác nhận hình trước khi nhập thuộc tính.
 
 T168 · Trên PostGIS dev, sau khi lưu vùng Thửa 1, dữ liệu đã ghi nhưng bảng tự đóng trước lần đọc lại. Giữ trạng thái tải từ thời điểm lên lịch làm mới. Ca thử làm chậm GET đối tượng sau khi thêm điểm và xác nhận chỉ một changeset. Đối chiếu vùng bằng năm đỉnh, tên, ngày đo và diện tích.
+
+T169 · Điểm mới trong GIS desktop mở mẫu ngay khi nhấp trái trên bản đồ. Tắt Chốt nhanh để dùng nháp di chuyển được. Giữ xác nhận thủ công khi nhập số, sửa điểm cũ và dựng hình nhiều đỉnh. Kiểm cùng thao tác Space, hủy, lưu đúng một lần, giao dịch gián đoạn, xung đột, toàn màn hình và chuyển ứng dụng.

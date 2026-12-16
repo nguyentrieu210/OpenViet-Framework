@@ -17,6 +17,7 @@ test('SHELL-06 · F7, F8 and GIS fullscreen preserve drafts, focus and dock stat
   await expect(left).toBeFocused();
   await expect.poll(async()=>(await map.boundingBox()).width).toBe(width);
   await button('Vẽ đối tượng').click();
+  await page.getByLabel('Chốt nhanh').uncheck();
   await canvas.click({position:{x:234,y:211}});
   await expect(canvas.locator('[data-vertex-index]')).toHaveCount(1);
   await canvas.press('F8');

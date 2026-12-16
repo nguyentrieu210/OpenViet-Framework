@@ -24,7 +24,7 @@ test('EDIT-03 · interrupted commit keeps a locked draft until a matching receip
   const create=async()=>{
     await button('Chỉnh sửa Điểm khảo sát').click();
     await page.getByTestId('gis-map-canvas').click({position:{x:220,y:200}});
-    await button('Áp dụng').click();
+    await expect(page.getByRole('dialog',{name:'Đối tượng mới'})).toBeVisible();
   };
   const dlg=page.getByRole('dialog',{name:'Đối tượng mới'}),name=dlg.getByLabel(/^Tên/);
   await create();await name.fill('Bỏ nháp');await page.keyboard.press('Escape');

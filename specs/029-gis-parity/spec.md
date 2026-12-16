@@ -391,3 +391,8 @@ Khi tăng chiều rộng bằng phím, ToolPalette thay chiều rộng nhưng gi
 - EDIT-02.e Không mở lại cột Thuộc tính trống sau F5 ở bố cục mặc định. Khi bỏ chọn hoặc chuyển lớp, đóng bảng tự mở. Giữ các bảng bên cạnh, bố cục ghép tab và cửa sổ người dùng đã tách. Đối tượng đã chọn cho phép tìm theo tên hoặc giá trị không phân biệt dấu, ẩn trường trống, sao chép FID và thuộc tính JSON trong phạm vi quyền xuất. Không đưa trường ngoài schema vào bản sao. Thử cả bản GIS độc lập và Framework.
 
 - EDIT-02.f Đối tượng mới vừa ghi còn chờ truy vấn lại không phải thao tác bỏ chọn. Giữ bảng tự mở đến khi nhận dữ liệu của đúng lớp và đúng đối tượng. Kiểm tra ghi đúng một lần và đóng được khi bỏ chọn sau đó.
+
+## Chốt điểm và đo trên bản đồ
+
+- EDIT-02.c Nhấp trái một lần vào bản đồ khi thêm điểm mới mở hộp thoại thuộc tính tại tọa độ đã bắt dính và áp khóa. Kéo, giữ Space, chọn cạnh, nhập tọa độ và sửa điểm cũ không chốt sớm. Có thể tắt chốt nhanh để di chuyển đỉnh trước khi xác nhận. Chỉ gửi thay đổi khi người dùng lưu.
+- EDIT-09.b Giữ phép đo cầu mặc định của frontend cũ. Cho chuyển sang ellipsoid WGS 84 hoặc mặt phẳng có EPSG theo mét. Ghi rõ phép đo, đơn vị, phương vị từ hướng Bắc theo chiều kim đồng hồ. Không trộn độ với mét hoặc tính ngầm theo cầu khi thiếu phép chuyển hệ. Báo ngoài múi chiếu hoặc biến dạng Web Mercator. Chuyển phương pháp không thay tọa độ, lịch sử đỉnh hay dữ liệu dự án. Tôn trọng vòng trong, nhiều phần và hướng vòng. Phép đo độc lập với khóa dựng hình cầu.

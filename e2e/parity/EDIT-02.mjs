@@ -57,7 +57,7 @@ test('EDIT-02 · point, line, crossed polygon and frozen measure',async t=>{
   const c=page.getByTestId('gis-map-canvas');
   const click=(x,y,button='left')=>c.click({button,position:{x,y}});
   await button('Chỉnh sửa Điểm khảo sát').click();
-  await click(210,200);await button('Áp dụng').click();
+  await click(210,200);await expect(page.getByRole('dialog',{name:'Đối tượng mới'})).toBeVisible();
   await expect(page.locator('dialog .ovg-facts')).toContainText('°');
   await page.keyboard.press('Escape');
   const row=service.layers[0];
@@ -125,7 +125,6 @@ test('EDIT-02 · T167 Flycam, capture on the toolbar only, object selection, cli
   await expect(dock).toHaveCount(0);
   await add.click();
   await page.getByTestId('gis-map-canvas').click({position:{x:230,y:210}});
-  await button('Áp dụng').click();
   await expect(page.getByRole('dialog',{name:'Đối tượng mới'})).toBeVisible();
   await expect(dock).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -168,7 +167,7 @@ test('EDIT-02 · T168 keep inspector through post-create refresh until the saved
   await expect(button('Vẽ đối tượng')).toBeEnabled();
   await button('Vẽ đối tượng').click();
   await page.getByTestId('gis-map-canvas').click({position:{x:242,y:168}});
-  await button('Áp dụng').click();
+  await expect(page.getByRole('dialog',{name:'Đối tượng mới'})).toBeVisible();
   const dialog=page.getByRole('dialog',{name:'Đối tượng mới'});
   await dialog.getByLabel(/^Tên/).fill('Điểm đã lưu');
   let release;
@@ -192,4 +191,32 @@ test('EDIT-02 · T168 keep inspector through post-create refresh until the saved
   const [op]=service.writes[0].operations;
   assert.equal(op.op_type,'create');
   assert.equal(op.properties.name,'Điểm đã lưu');
+});
+
+test('EDIT-02 · T169 only a fresh left click captures a point, manual mode keeps vertex editing',async t=>{
+  const {page,button,service}=await session(t);
+  const c=page.getByTestId('gis-map-canvas'),dialog=page.getByRole('dialog',{name:'Đối tượng mới'});
+  const click=()=>c.click({position:{x:241,y:224}});
+  await button('Vẽ đối tượng').click();
+  await expect(page.getByLabel('Chốt nhanh')).toBeChecked();
+  await expect(button('Áp dụng')).toHaveCount(0);
+  await c.focus();
+  await page.keyboard.down('Space');
+  try{await click()}finally{await page.keyboard.up('Space')}
+  await expect(dialog).toHaveCount(0);
+  await c.click({button:'right',position:{x:222,y:198}});
+  await expect(dialog).toHaveCount(0);
+  await click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.ovg-facts')).toContainText('°');
+  await page.keyboard.press('Escape');
+  await button('Vẽ đối tượng').click();
+  await page.getByLabel('Chốt nhanh').uncheck();
+  await click();
+  await expect(dialog).toHaveCount(0);
+  await expect(c.locator('[data-vertex-index]')).toHaveCount(1);
+  await button('Áp dụng').click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  assert.equal(service.writes.length,0);
 });

@@ -12,7 +12,8 @@ test('COLLAB-03 · the same shell and one GIS sketch survive CAD and 3D sandbox 
     const id=route.request().url().split('/').at(-2);
     return route.fulfill({contentType:'text/html',body:'<script>parent.postMessage({protocol:"openviet.workspace.v1",id:"openviet_'+id+'",type:"ready"},"*")</script>'});
   });
-  await button('Vẽ đối tượng').click();await canvas.click({position:{x:238,y:178}});
+  await button('Vẽ đối tượng').click();
+  await page.getByLabel('Chốt nhanh').uncheck();await canvas.click({position:{x:238,y:178}});
   const vertex=canvas.locator('[data-vertex-index]');
   await expect(vertex).toHaveCount(1);
   for(const id of ['cad','3d']){

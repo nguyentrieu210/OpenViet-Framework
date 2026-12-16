@@ -1,3 +1,4 @@
+import {MeasureProvider} from './MeasureOptions';
 import {navigate} from '../identity/navigation';
 import {projectRef,projectLink} from './projectLink';
 import {FeatureDialog} from './Panels';
@@ -157,6 +158,7 @@ function Workspace({active,connected,incoming,consumed,dark,bind,catalog,client,
   const sourceVersion=document.querySelector<HTMLMetaElement>('meta[name="openviet-gis-source"]')?.content;
   const sourceHref='/gis/source.tar.gz?v='+encodeURIComponent(sourceVersion||new URL(import.meta.url).pathname.split('/').pop()||'dev');
   return <ProjectContext.Provider value={m}>
+    <MeasureProvider scope={JSON.stringify([user,org,project])} project={m.doc.projectCrs}>
       {active&&incoming&&consumed&&!!project&&!m.loading&&!m.busy&&!m.failure&&!m.doc.working&&!m.doc.pending&&!m.doc.dirty&&
         <Suspense fallback={null}><FlightImport projects={projects} select={select} file={incoming} close={consumed} project={projects.find(v=>v.id===project)?.name??'Dự án hiện tại'}/></Suspense>}
       {m.modalDraft&&m.layer&&<FeatureDialog/>}
@@ -167,5 +169,5 @@ function Workspace({active,connected,incoming,consumed,dark,bind,catalog,client,
       {m.failure?<div className="gis-empty" role="alert">{m.failure} <button onClick={m.refresh}>Thử lại</button></div>:
         <WorkspaceStack surface={surface} user={user} visible={active} home={false} dark={dark} components={components} onFocus={focus}/>}
     </Desktop>
-  </ProjectContext.Provider>;
+  </MeasureProvider></ProjectContext.Provider>;
 }

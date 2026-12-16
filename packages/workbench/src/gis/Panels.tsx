@@ -1,3 +1,4 @@
+import {useMetric} from './MeasureOptions';
 import {FeatureAttributes} from './FeatureAttributes';
 import {FeatureTeam} from './FeatureTeam';
 import {CadOverlay} from './SpatialReview';
@@ -136,7 +137,7 @@ export function MapPanel() {
         pick={pick} marked={marked} toggleGrid={m.desktop?()=>showGrid(!grid):undefined} layers={m.mapLayers} grid={grid} selected={m.selected}
         choose={target=>pick(target?[target]:[],'replace')} center={m.doc.live.current?.center??[107,16]} focusKey={m.zoom}/>
     </Suspense>}
-    <GisMap projectCrs={m.doc.projectCrs} onViewport={region.viewport}
+    <GisMap quickCapture={m.desktop&&!m.shapeWork} projectCrs={m.doc.projectCrs} onViewport={region.viewport}
       onCoverage={scope?m.updateCoverage:undefined} trackFrame={m.watchers>0} crsRequest={m.crsRequest} resumeKey={m.desktop&&m.reviewKey&&m.scope.projectId&&m.doc.base&&!m.loading&&!m.failure&&
       (!m.layers.length||m.layers.some(r=>r.meta.readable))?m.reviewKey+':resume-v1':undefined}
       renderScope={scope} progress={progress} preference={m.reviewKey?m.reviewKey+":crs":undefined} snapPolicy={m.snapping} onSnapping={value=>m.setSnapping(prev=>({...prev,enabled:value}))}
@@ -298,9 +299,11 @@ export function DetailsPanel() {
 }
 
 function FeatureFacts({feature}:{feature:GisFeature}){
-  const value=useMemo(()=>geometryText(feature.geometry),[feature.geometry]);
+  const metric=useMetric();
+  const value=useMemo(()=>geometryText(feature.geometry,metric),[feature.geometry,metric]);
   return <>
-    {value&&<div className="ovg-facts" title="WGS 84 · Số đo ước tính trên mặt cầu">{value}</div>}
+    {value&&<div className="ovg-facts" title={feature.geometry?.type==='Point'?'WGS 84':metric.description}>{value}</div>}
+    {value&&feature.geometry&&!feature.geometry.type.includes('Point')&&<small>{metric.name}</small>}
     <details className="ovg-tech"><summary>Chi tiết kỹ thuật</summary>
       <small>Mã đối tượng · {feature.id}</small>
       {feature.geometry&&<><br/>Tọa độ WGS 84<pre>{JSON.stringify(feature.geometry.coordinates)}</pre></>}

@@ -1,23 +1,24 @@
 import type {GisGeometry} from './api';
 import {readShape,type XY,type DrawKind,type MapSize,finishDraft} from './mapGeometry';
 import {simpleRegion} from './mapSelection';
-import {measurePath,distanceText,areaText} from './mapMeasure';
-import {inverse} from './sketchConstraints';
+import {bearingText,polygonReading} from './mapMeasure';
+import {original,useMetric,type Measuring} from './MeasureOptions';
 import './drawing.css';
 
 const coord=([x,y]:XY)=>x.toFixed(6)+'°, '+y.toFixed(6)+'°';
-export function geometryText(geometry:GisGeometry|null){
+export function geometryText(geometry:GisGeometry|null,metric:Measuring=original){
   const shape=readShape(geometry);
   if(!shape)return '';
   if(shape.points.length)return shape.points.length===1?coord(shape.points[0]):shape.points.length+' điểm';
-  if(shape.lines.length)return 'Dài ≈ '+distanceText(shape.lines.reduce((m,path)=>m+measurePath(path,false).metres,0));
-  let perimeter=0,area=0;
-  for(const polygon of shape.polygons)polygon.forEach((ring,i)=>{
-    const value=measurePath(ring.slice(0,-1),true);
-    perimeter+=value.metres;
-    area+=(i?-1:1)*value.squareMetres;
-  });
-  return 'Diện tích ≈ '+areaText(area)+' · Chu vi ≈ '+distanceText(perimeter);
+  if(shape.lines.length){
+    const parts=shape.lines.map(line=>metric.path(line,false));
+    const error=parts.find(v=>!Number.isFinite(v.metres));
+    if(error)return error.warning??'Không đo được';
+    return 'Dài ≈ '+metric.distance(parts.reduce((sum,v)=>sum+v.metres,0))+(parts[0].warning?' · '+parts[0].warning:'');
+  }
+  const value=polygonReading(shape.polygons,metric);
+  if(!Number.isFinite(value.metres))return value.warning??'Không đo được';
+  return 'Diện tích ≈ '+metric.area(value.squareMetres)+' · Chu vi ≈ '+metric.distance(value.metres)+(value.warning?' · '+value.warning:'');
 }
 
 export function validSketch(kind:DrawKind,vertices:XY[]){
@@ -28,6 +29,7 @@ export function validSketch(kind:DrawKind,vertices:XY[]){
 }
 type Props={kind:DrawKind;vertices:XY[];anchor:number;pointer?:XY;screen:(p:XY)=>XY;size:MapSize};
 export function LiveMeasurements({kind,vertices,anchor,pointer,screen,size}:Props){
+  const metric=useMetric();
   const start=vertices[anchor],polygon=kind==='Polygon';
   const point=kind==='Point';
   const before=start&&screen(start);
@@ -56,18 +58,23 @@ export function LiveMeasurements({kind,vertices,anchor,pointer,screen,size}:Prop
   if(point)add('point',x,y-26,coord(path[0]),true);
   else if(path.length>1){
     const closed=polygon&&path.length>=3;
-    const value=measurePath(path,closed);
+    const value=metric.path(path,closed);
+    if(!Number.isFinite(value.metres))return null;
     const valid=!closed||!!validSketch(kind,path);
     const mid=pixels.reduce(([a,b],[u,v])=>[a+u/path.length,b+v/path.length],[0,0] as XY);
-    if(closed)add('area',mid[0],mid[1],valid?(preview?'Dự kiến ≈ ':'≈ ')+areaText(value.squareMetres):'Kiểm tra đường bao',true);
-    if(preview&&start)add('next',x,y-30,'+ '+distanceText(measurePath([start,preview],false).metres)+' · '+inverse(start,preview).azimuth.toFixed(1)+'°',true);
-    if(!polygon)add('total',x,y+28,'Dài ≈ '+distanceText(value.metres),true);
+    if(closed)add('area',mid[0],mid[1],valid?(preview?'Dự kiến ≈ ':'≈ ')+metric.area(value.squareMetres):'Kiểm tra đường bao',true);
+    if(preview&&start){
+      const edge=metric.path([start,preview],false);
+      const direction=bearingText(edge.azimuth);
+      add('next',x,y-30,'+ '+metric.distance(edge.metres)+(direction?' · '+direction:''),true);
+    }
+    if(!polygon)add('total',x,y+28,'Dài ≈ '+metric.distance(value.metres),true);
     for(let i=1;i<path.length+Number(closed)&&boxes.length<32;i++){
       const j=i%path.length;
       if(preview&&i===anchor+1)continue;
       const [a,b]=pixels[i-1],[c,d]=pixels[j];
       if(Math.hypot(c-a,d-b)<88)continue;
-      add('edge'+i,(a+c)/2,(b+d)/2-12,distanceText(measurePath([path[i-1],path[j]],false).metres));
+      add('edge'+i,(a+c)/2,(b+d)/2-12,metric.distance(metric.path([path[i-1],path[j]],false).metres));
     }
   }
   return <g pointerEvents="none" className="ovg-measure-tags" aria-hidden="true">{tags}</g>;

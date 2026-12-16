@@ -1,3 +1,4 @@
+import {useMetric} from './MeasureOptions';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {IconClose} from '@arco-design/web-react/icon';
@@ -48,6 +49,7 @@ export function GeometryReview({work}:{work:Work}){
   const [shapes,preview]=useState<GisGeometry[]>(),[audit,report]=useState<Audit>();
   const [issueSource,source]=useState<GisGeometry>();
   const [error,warn]=useState(''),[phase,wait]=useState(''),[stale,conflict]=useState(false);
+  const metric=useMetric();
   const [approved,confirm]=useState(false);
   const [pending,retain]=useState<{id:string;ops:ShapeOperation[]}>();
   const issue=audit?.issues[index],busy=!!phase;
@@ -144,18 +146,18 @@ export function GeometryReview({work}:{work:Work}){
       {kind==='merge'&&<label>Giữ mã và thuộc tính của<select value={index} disabled={fixed} onChange={e=>choose(Number(e.target.value))}>
         {rows.map((r,i)=><option key={r.id} value={i}>{label(r)} · #{r.id}</option>)}</select></label>}
       {kind==='split'&&shapes&&<label>Phần giữ mã gốc #{rows[0].id}<select value={index} disabled={fixed} onChange={e=>choose(Number(e.target.value))}>
-        {shapes.map((g,i)=><option key={i} value={i}>Phần {i+1} · {geometryText(g)}</option>)}</select></label>}
+        {shapes.map((g,i)=><option key={i} value={i}>Phần {i+1} · {geometryText(g,metric)}</option>)}</select></label>}
       {!!parts.length&&<label>Phần cần gỡ<select value={index} disabled={fixed} onChange={e=>choose(Number(e.target.value))}>
         {parts.map((_,i)=>(kind==='detach'||i>0)&&<option key={i} value={i}>{kind==='fill'?'Vòng '+i:'Phần '+(i+1)}</option>)}</select></label>}
       {kind==='delete'?<><strong>Xóa {rows.length} đối tượng trong lớp {layer.name}</strong>
         <ul>{rows.map(r=><li key={r.id}>{label(r)} · #{r.id}</li>)}</ul></>:
-        kind==='topology'&&!fixing?issue?.location&&<p>{geometryText(issue.location)}</p>:
+        kind==='topology'&&!fixing?issue?.location&&<p>{geometryText(issue.location,metric)}</p>:
         ops&&<><Compare before={before} after={after}/>
           {kind==='split'&&<p>Các phần mới nhận bản sao thuộc tính của đối tượng gốc.</p>}
           {kind==='merge'&&<p>Gỡ {rows.length-1} đối tượng còn lại trong cùng giao dịch.</p>}
           {ops.map((op,i)=><div className="ovg-shape-row" key={op.id}>
             <b>{op.kind==='delete'?'Xóa':op.kind==='create'?'Tạo mới':'Giữ mã'} · {kind==='split'?'Phần '+(i+1):'#'+op.id}</b>
-            {op.kind!=='delete'&&<span>{geometryText(op.geometry)}</span>}</div>)}
+            {op.kind!=='delete'&&<span>{geometryText(op.geometry,metric)}</span>}</div>)}
         </>}
       {(error||plan.error)&&<p role="alert">{error||plan.error}</p>}
     </section>

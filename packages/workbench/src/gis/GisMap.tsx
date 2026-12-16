@@ -18,7 +18,8 @@ import {
   readShape, scaleBar, toScreen, unproject, zoomAt, turn, heading, zoomWindow, mapPlane, clampPitch,
   type DrawKind, type MapSize, type MapView, type Shape, type XY,
 } from './mapGeometry';
-import { areaText, distanceText, measurePath } from './mapMeasure';
+import {bearingText} from './mapMeasure';
+import {MeasureOptions,useMetric} from './MeasureOptions';
 import {layerTolerance,type SnapOptions} from './snapOptions';
 import {buildSnapIndex,draftIndex} from './mapSnap';
 import {identify,overlaps,rectangle,simpleRegion,targetKey,type Change} from './mapSelection';
@@ -53,6 +54,7 @@ export interface GisMapProps {
   onViewport?:(view:MapView,size:MapSize,bearing:number,pitch:number,zoom:number,paused:boolean)=>(()=>void)|void;
   renderScope?:string;
   progress?:string;
+  quickCapture?:boolean;
   preference?:string;
   snapPolicy?:SnapOptions;
   onSnapping?:(enabled:boolean)=>void;
@@ -225,7 +227,7 @@ const PaintedScene=memo(function PaintedScene({children}:{paused:boolean;childre
 },(_,next)=>next.paused);
 
 export function GisMap({
-  onViewport,onCoverage,trackFrame,projectCrs,crsRequest,resumeKey,renderScope,progress,preference,navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
+  quickCapture,onViewport,onCoverage,trackFrame,projectCrs,crsRequest,resumeKey,renderScope,progress,preference,navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
   snapPolicy,onSnapping,configureSnap,review, fitSource, tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
 }: GisMapProps) {
   const canvas = useRef<SVGSVGElement>(null);
@@ -245,6 +247,9 @@ export function GisMap({
   const snapping=snapPolicy?.enabled??localSnap;
   const setSnapping=onSnapping??setLocalSnap;
   const [cursor, setCursor] = useState<XY | null>(null);
+  const [quick,setQuick]=useState(true);
+  const pointTool=quickCapture&&editMode==='Point';
+  const metric=useMetric();
   const [vertices, setVertices] = useState<XY[]>([]);
   const [undo, setUndo] = useState<XY[][]>([]);
   const [redo,setRedo]=useState<XY[][]>([]);
@@ -501,9 +506,9 @@ export function GisMap({
     const raw = fromScreen(plane.ground(p), baseline, size);
     return resolvePoint(match(raw,index,before)?.position ?? raw,index,before);
   }
-  const measurement = useMemo(() => measuring ? measurePath(vertices, tool === 'area') : null, [measuring, vertices, tool]);
+  const measurement=useMemo(()=>measuring?metric.path(vertices,tool==='area'):null,[measuring,vertices,tool,metric]);
   const complete = useMemo(() => kind ? validSketch(kind,vertices) : null, [kind, vertices]);
-  const summary=useMemo(()=>complete?geometryText(complete):'', [complete]);
+  const summary=useMemo(()=>complete?geometryText(complete,metric):'', [complete,metric]);
   const guide=drawing&&!finished&&!space&&cursor&&!moving&&preview&&!choosing&&handle<0&&isPosition(pointer)?pointer:undefined;
   function finishSketch(){
     if(!kind||disabled||choosing||finished)return;
@@ -770,7 +775,13 @@ export function GisMap({
         if(axis){lock({...locks,reference:axis,picking:false});warnLock('')}
         else warnLock('Bấm gần giữa một cạnh đang hiển thị.');
       }
-      else if (drawing) addVertex(inputPoint(current.start, view));
+      else if (drawing) {
+        const p=inputPoint(current.start, view);
+        if(pointTool&&quick&&onApply&&!vertices.length&&isPosition(p)){
+          const point=validSketch('Point',[p]);
+          if(point)onApply(point);
+        }else addVertex(p);
+      }
       else if(picking&&tool==='poly'){
         const p=fromScreen(plane.ground(current.start),view,size);
         if(region.length>=3&&Math.hypot(region[0][0]-current.start[0],region[0][1]-current.start[1])<6)pick(region,event);
@@ -1075,15 +1086,18 @@ export function GisMap({
       <button type="button" onClick={stopTool} title="Esc">Xong</button>
     </div>}
     {measurement && <div className="ovg-map-editor ovg-map-measure" role="group" aria-label="Đo trên bản đồ">
-      <span aria-live="polite" data-testid="gis-measurement" title="Ước tính trên mặt cầu, bỏ qua độ cao">
-        <strong>{tool === 'area' ? 'Diện tích' : 'Khoảng cách'}</strong>
-        {finishError|| (finished?'Đã chốt · '+summary:vertices.length < (tool === 'area' ? 3 : 2)
+      <span aria-live="polite" data-testid="gis-measurement" title={metric.description}>
+        <strong>{finished?'Đã chốt':tool === 'area' ? 'Diện tích' : 'Khoảng cách'}</strong>{' '}
+        {finishError|| (!Number.isFinite(measurement.metres)?measurement.warning:finished?summary:vertices.length < (tool === 'area' ? 3 : 2)
           ? 'Chọn thêm ' + ((tool === 'area' ? 3 : 2) - vertices.length) + ' điểm'
           : tool === 'area' ? complete
-            ? '≈ ' + areaText(measurement.squareMetres) + ' · Chu vi ≈ ' + distanceText(measurement.metres)
+            ? '≈ ' + metric.area(measurement.squareMetres) + ' · Chu vi ≈ ' + metric.distance(measurement.metres)
             : 'Kiểm tra lại các đỉnh của vùng'
-          : '≈ ' + distanceText(measurement.metres))}
+          : '≈ ' + metric.distance(measurement.metres))}
+        {measurement.azimuth!=null&&<small>Phương vị cạnh cuối · {bearingText(measurement.azimuth)}</small>}
+        {!finished&&measurement.warning&&Number.isFinite(measurement.metres)&&<small>{measurement.warning}</small>}
       </span>
+      <MeasureOptions/>
       <button type="button" data-command="gis:edit.undo" disabled={disabled || !undo.length} onClick={undoStep} title="Ctrl+Z">Hoàn tác</button>
       <button type="button" disabled={disabled || !vertices.length} onClick={() => commit([])}>Đo lại</button>
       <button type="button" disabled={disabled} onClick={stopTool} title="Esc">Kết thúc</button>
@@ -1091,12 +1105,15 @@ export function GisMap({
     {editMode && <div className="ovg-map-editor" role="group" aria-label="Chỉnh sửa hình học">
       <span aria-live="polite">{kind
         ? <><strong>{kindNames[kind]} · {vertices.length} đỉnh</strong> {space?'Đang di chuyển bản đồ':finishError||<>{summary&&<b className="ovg-sketch-total">{summary}</b>}
-          {focusIndex>=0?'Chèn sau đỉnh đã chọn':complete?'Chuột phải để chốt':kind==='Point'?'Chọn vị trí':'Nhấn để thêm đỉnh'}</>}</>
+          {focusIndex>=0?'Chèn sau đỉnh đã chọn':complete?'Chuột phải để chốt':kind==='Point'?pointTool&&quick?'Nhấp để nhập thuộc tính':'Chọn vị trí':'Nhấn để thêm đỉnh'}</>}</>
         : 'Chỉ sửa trực tiếp điểm, đường và vùng đơn 2D không có lỗ.'}</span>
-      {kind && <button type="button" data-command="gis:edit.undo" disabled={disabled || !undo.length} onClick={undoStep}>Hoàn tác</button>}
+      {pointTool&&!vertices.length&&<label className="ovg-quick-point"><input type="checkbox" checked={quick}
+        onChange={e=>setQuick(e.target.checked)}/>Chốt nhanh</label>}
+      {kind&&kind!=='Point'&&<MeasureOptions/>}
+      {kind && !(pointTool&&quick&&!vertices.length) && <button type="button" data-command="gis:edit.undo" disabled={disabled || !undo.length} onClick={undoStep}>Hoàn tác</button>}
       {focusIndex >= 0 && <button type="button" disabled={disabled} onClick={deleteVertex}>Xóa đỉnh</button>}
       <button type="button" disabled={disabled} onClick={onCancel}>Hủy</button>
-      {kind && <button type="button" className="ovg-map-primary" disabled={disabled || choosing || !complete || !onApply}
+      {kind && !(pointTool&&quick&&!vertices.length) && <button type="button" className="ovg-map-primary" disabled={disabled || choosing || !complete || !onApply}
         onClick={finishSketch}>Áp dụng</button>}
     </div>}
     <div className="ovg-map-status">
