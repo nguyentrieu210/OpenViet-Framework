@@ -20,6 +20,8 @@ import {ProjectContext,useProjectModel,type Panel} from './projectModel';
 import {gisSurface,showPanel} from './projectPanels';
 import './gis.css';
 import './online.css';
+import {projectModule} from './projectStore';
+import {LocalProjectView,type LocalSession} from './LocalProjectView';
 
 export type Bind=(send:(command:string)=>void,map?:MapRequest)=>()=>void;
 const FlightImport=lazy(()=>import('./FlightImport'));
@@ -96,6 +98,7 @@ export default function OnlineGis(props:Props){
     }catch(e){
       if(signal.aborted)return;
       if(e instanceof GisError && [401,403,404].includes(e.status)){setCatalog(undefined);setSetup(false);}
+      if(probe&&!(e instanceof GisError)){online(false);warn('');return;}
       warn(describe(e));
     }finally{if(!signal.aborted){request.current=null;wait(false);}}
   },[api,lastProject]);
@@ -141,7 +144,16 @@ function Workspace({active,connected,incoming,consumed,dark,bind,catalog,client,
   const [dock,attach]=useState<DockviewApi>();
   const focus=useCallback((_:string,d:DockviewApi)=>attach(d),[]);
   const open=useCallback((id:Panel)=>showPanel(dock,id),[dock]);
-  const m=useProjectModel(scope,expire,open,client,user,user,connected);
+  const [local,setLocal]=useState<LocalSession>();
+  const prepared=useRef(false);
+  useEffect(()=>{
+    if(!connected||!project||prepared.current)return;
+    prepared.current=true;
+    void projectModule().then(mod=>mod.prepare?.()).catch(()=>{prepared.current=false;});
+  },[connected,project]);
+
+  const m=useProjectModel(scope,expire,open,client,user,user,connected&&!local);
+  function openLocal(s:LocalSession){if(!m.delta.batch&&!m.doc.dirty&&!m.doc.pending&&!m.doc.conflict&&!m.busy){setLocal(s);return true;}return false;}
   useSideStack(dock,surface.key+':'+ user,m.sketching,m.digitizing,openDigitizing);
   const inspecting=!!(m.selected&&m.layer?.visible&&m.layer.meta.id===m.selected.layerId&&
     (m.feature||m.layer.pending||m.loading));
@@ -150,23 +162,24 @@ function Workspace({active,connected,incoming,consumed,dark,bind,catalog,client,
   },[dock,active,project,inspecting,m.draft,m.loading]);
   const [run]=useState(mapTools);
   useEffect(()=>{
-    if(active&&project&&dock)return bind(()=>{},async(tool,signal)=>{
+    if(active&&!local&&project&&dock)return bind(()=>{},async(tool,signal)=>{
       if(signal.aborted||!safeTool(tool,true))throw Error();
       return run(m,tool);
     });
-  },[active,project,dock,bind,run,m]);
+  },[active,local,project,dock,bind,run,m]);
   const sourceVersion=document.querySelector<HTMLMetaElement>('meta[name="openviet-gis-source"]')?.content;
   const sourceHref='/gis/source.tar.gz?v='+encodeURIComponent(sourceVersion||new URL(import.meta.url).pathname.split('/').pop()||'dev');
   return <ProjectContext.Provider value={m}>
     <MeasureProvider scope={JSON.stringify([user,org,project])} project={m.doc.projectCrs}>
-      {active&&incoming&&consumed&&!!project&&!m.loading&&!m.busy&&!m.failure&&!m.doc.working&&!m.doc.pending&&!m.doc.dirty&&
+      {active&&!local&&incoming&&consumed&&!!project&&!m.loading&&!m.busy&&!m.failure&&!m.doc.working&&!m.doc.pending&&!m.doc.dirty&&
         <Suspense fallback={null}><FlightImport projects={projects} select={select} file={incoming} close={consumed} project={projects.find(v=>v.id===project)?.name??'Dự án hiện tại'}/></Suspense>}
       {m.modalDraft&&m.layer&&<FeatureDialog/>}
       {m.exportId&&<LayerExport key={m.exportId}/>}
       {m.properties&&<LayerProperties key={m.properties}/> }
-    <Desktop preferenceScope={JSON.stringify([user,org])} active={active} dock={dock} projects={projects} select={select} sourceHref={sourceHref}
-      reset={dock?()=>{dock.clear();initializeSurface(dock,surface);}:undefined}>
-      {m.failure?<div className="gis-empty" role="alert">{m.failure} <button onClick={m.refresh}>Thử lại</button></div>:
+    <Desktop preferenceScope={JSON.stringify([user,org])} active={active&&!local} localActive={!!local} dock={dock} projects={projects} select={select} sourceHref={sourceHref}
+      openLocal={openLocal} reset={dock?()=>{dock.clear();initializeSurface(dock,surface);}:undefined}>
+      {local?<LocalProjectView session={local} connected={connected} scope={scope} gis={client}
+          close={()=>{setLocal(undefined);m.refresh();}}/>:m.failure?<div className="gis-empty" role="alert">{m.failure} <button onClick={m.refresh}>Thử lại</button></div>:
         <WorkspaceStack surface={surface} user={user} visible={active} home={false} dark={dark} components={components} onFocus={focus}/>}
     </Desktop>
   </MeasureProvider></ProjectContext.Provider>;

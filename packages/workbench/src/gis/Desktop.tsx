@@ -135,7 +135,7 @@ function Strip({actions}:{actions:Action[]}){
 }
 
 type Props={preferenceScope:string;active:boolean;dock?:DockviewApi;projects:GisProject[];select:(id:string)=>void;sourceHref:string;reset?:()=>void;children:ReactNode};
-export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,reset,children}:Props){
+export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,reset,children,openLocal,localActive=false}:Props & {localActive?:boolean;openLocal?:(session:import('./LocalProjectView').LocalSession)=>boolean}){
   const {commands}=useWorkbench();
   const m=useGis(), {projectId,organizationId}=m.scope;
   const [steps,publishSteps]=useState<SketchSteps>();
@@ -296,7 +296,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
   });
   const trouble=m.doc.problem||m.doc.pending||m.doc.conflict;
   return <DesktopContext.Provider value={{keys,publishSteps,selectionColor:color,commands:active&&projectId&&!m.failure?commands:undefined,projects,select:go,create,locked}}>
-    <header ref={frame} className="ovg-desktop" data-focus={focus} data-icons={chrome.icons}
+    <header inert={localActive} ref={frame} className="ovg-desktop" data-focus={focus} data-icons={chrome.icons}
       onContextMenu={e=>{
         if(!layoutAction.off&&!(e.target as Element).closest('input,select,textarea,a,[role=menu]')){
           e.preventDefault();layoutAction.run();
@@ -339,7 +339,7 @@ export function Desktop({preferenceScope,active,dock,projects,select,sourceHref,
         <ProjectLocator key={projectId} close={close} title={projects.find(p=>p.id===projectId)?.name??'Dự án'}/>}
     </Suspense>,document.body)}
     {mode==='cogo'&&!blocked&&active&&<Suspense fallback={null}><CogoDialog key={m.reviewKey} close={close}/></Suspense>}
-    {mode==='archive'&&createPortal(<Suspense fallback={null}><ProjectArchive close={close} select={select} title={projects.find(p=>p.id===projectId)?.name??'Dự án'}/></Suspense>,document.body)}
+    {mode==='archive'&&createPortal(<Suspense fallback={null}><ProjectArchive close={close} openLocal={openLocal} select={select} title={projects.find(p=>p.id===projectId)?.name??'Dự án'}/></Suspense>,document.body)}
     {mode==='plugins'&&createPortal(<Suspense fallback={null}><PluginManager close={close}/></Suspense>,document.body)}
     {mode==='sources'&&createPortal(<SourceManager close={close}/>,document.body)}
     {mode==='paper'&&createPortal(<Suspense fallback={<p role="status">Đang mở bố cục…</p>}><PrintStudio key={m.scope.projectId} close={close}/></Suspense>,document.body)}

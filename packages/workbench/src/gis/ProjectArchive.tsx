@@ -1,3 +1,4 @@
+import type {LocalSession} from './LocalProjectView';
 import {projectModule} from './projectStore';
 import {useEffect,useRef,useState} from 'react';
 import {useWorkbench} from '../WorkbenchContext';
@@ -10,7 +11,7 @@ import {archiveDrive,type Copy} from './archiveDrive';
 import {snapshot,inspectArchive,restoreArchive} from './archive';
 import './archive.css';
 type Info=Awaited<ReturnType<typeof inspectArchive>>;
-export default function ProjectArchive({close,select,title}:{close:()=>void;select:(id:string)=>void;title:string}){
+export default function ProjectArchive({close,select,title,openLocal}:{close:()=>void;select:(id:string)=>void;title:string;openLocal?:(s:LocalSession)=>boolean}){
   const {authToken,principal}=useWorkbench();
   const {scope,gis,doc,delta,refresh:reloadProject}=useGis();
   const dialog=useRef<HTMLDialogElement>(null);
@@ -101,7 +102,13 @@ export default function ProjectArchive({close,select,title}:{close:()=>void;sele
         <button disabled={!!busy||!doc.base||doc.dirty||!!doc.conflict||!!delta.batch} onClick={()=>offline(false)}>Tải toàn dự án</button>
         {busy&&<button onClick={()=>op.current?.abort()}>Hủy</button>}
         <select aria-label="Bản ngoại tuyến" value={copy} onChange={e=>setCopy(e.target.value)}><option value="">Bản trên thiết bị</option>{copies.map(id=><option key={id} value={id}>{id.slice(0,12)}</option>)}</select>
-        <a target="_blank" rel="noopener" href={'/assets/project113v1.html#'+copy}>Mở ngoại tuyến</a>
+        {openLocal&&<button disabled={!copy||!tenant||!member||!scope.projectId||!!busy||!!delta.batch||doc.dirty||!!doc.pending||!!doc.conflict} onClick={()=>{
+          const pass=secret.current?.value??'';
+          if(!pass){warn('Nhập mật khẩu của bản trên thiết bị.');return;}
+          if(openLocal({id:copy,pass,nonce:crypto.randomUUID(),owner:JSON.stringify([tenant,member]),viewer:tenant+':'+member})){if(secret.current)secret.current.value='';close();}
+          else warn('Lưu hoặc đối soát bản đang mở trước khi đổi nguồn.');
+        }}>Mở trong GIS</button>}
+        <a target="_blank" rel="noopener" href={'/assets/project113v1.html#'+copy}>Mở dự phòng khi không tải được GIS</a>
         <button disabled={!copy||!!busy||!!delta.batch||doc.dirty||!!doc.conflict} onClick={()=>{if(confirm('Ghi các lô sửa ngoại tuyến vào dự án theo từng lớp?'))offline(true)}}>Đồng bộ bản sửa</button>
         </details>
         <div><button disabled={!!busy||!doc.base||doc.dirty||!!doc.conflict} onClick={save}>Sao lưu bản đồ</button>
