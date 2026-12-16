@@ -1,3 +1,4 @@
+import { RelatedActions } from "./RelatedActions";
 import {useEffect, useRef, useState} from 'react';
 import {Button} from '@arco-design/web-react';
 import {IconRefresh, IconRight} from '@arco-design/web-react/icon';
@@ -29,6 +30,7 @@ async function snapshot(record:DocumentRecord,token:string,signal:AbortSignal) {
 
 export function OrderActions({record}:Props) {
   const {metadata,workspaceActive,moduleSettings}=useWorkbench();
+  if(record.doctype==="Supplier" || record.doctype==="Quotation")return <RelatedActions record={record}/>;
   if(moduleSettings && !moduleSettings.enabled.includes('inventory'))return null;
   const target=metadata.getDocType('inventory','StockMovement');
   if(!target || !workspaceActive || !directionOf(record) || record.status!=='submitted')return null;
@@ -70,13 +72,16 @@ function Fulfillment({record}:Props) {
       title:title+' · '+record.doc_no,key:state.key,idempotencyKey:state.key,
       values:{...state.fields,posting_date:today(),quantity:state.remaining},
       locked:Object.keys(state.fields),
-      async validate(data,signal){
+      async validate(data,signal,retryKey){
         validateTransfer(state,data,state.stock);
         const order:DocumentRecord=await get('/api/docs/'+record.app+'/'+record.doctype+'/'+encodeURIComponent(record.id),authToken,signal);
         if(order.id!==record.id || order.tenant_id!==record.tenant_id || order.version!==record.version ||
            order.status!=='submitted' || order.doc_no!==record.doc_no)
           throw Error('Đơn đã thay đổi. Hãy mở lại đơn.');
         const current=await snapshot(order,authToken,signal);
+        // The previous POST may have committed before the connection dropped.
+        // The server still verifies the original actor and complete payload.
+        if(retryKey===state.key && current.rows.some(row=>row.idempotency_key===retryKey))return;
         if(current.key!==state.key || current.pending.length){
           reload();
           throw Error('Phiếu kho đã thay đổi. Hãy đóng và kiểm tra lại đơn.');
