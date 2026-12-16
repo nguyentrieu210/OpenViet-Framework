@@ -1,0 +1,5 @@
+# SPEC 090 — Tính hình học tại máy người dùng
+FR-001 Trong hộp công cụ GIS, người dùng có thể đo chiều dài, chu vi, diện tích, kiểm tra hình học và xem tọa độ Web Mercator của hình đã chọn trên bản đồ WGS84. Số đo trên mặt cầu là ước tính, không dùng thay số liệu địa chính.
+FR-002 Cho phép tạo vùng đệm theo mét trong phạm vi địa phương, cắt đường hoặc vùng theo vùng, lấy giao và hợp hai vùng. Hiển thị rõ thứ tự, kết quả rỗng, lỗi hình học và giới hạn dữ liệu. Cho tải kết quả hình học WGS84 không kèm thuộc tính.
+FR-003 Không gửi hình học đi. Trước khi xuất phải đối chiếu quyền và phiên bản nguồn trên máy chủ, không ghi vào dự án. Chỉ dùng hình 2D đọc được, đã tải và được chọn. Hủy khi đổi đầu vào hoặc đóng. Giới hạn thời gian, bộ nhớ và độ phức tạp. Khi trình duyệt không hỗ trợ hoặc vượt giới hạn, giữ công cụ PostGIS để người dùng quyết định chạy trên lớp.
+SC-001 Đối chiếu số đo với giao diện cũ, kiểm tra lỗ, đảo chiều, tập rỗng, dữ liệu hỏng, cắt và giới hạn. Ghi riêng chi phí khởi động và xử lý. Chưa thay mặc định nếu chưa chứng minh hiệu năng.
