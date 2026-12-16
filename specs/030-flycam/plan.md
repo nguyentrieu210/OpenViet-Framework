@@ -38,3 +38,6 @@ Nạp colmap-wasm 0.1.0 theo yêu cầu, dùng worker cho đặc trưng và bìn
 ## Dựng dày, DEM, Ortho và S3 trong trình duyệt
 Chọn các cặp có đường đáy và vùng chung phù hợp. Nắn ảnh theo hình học camera, so khớp Census hai chiều, ước lượng thị sai dưới pixel và chiếu ngược thành điểm 3D. Chạy worker, xử lý từng cặp và theo dải, lưu PLY nhị phân thành các khối, hợp nhất cao độ theo lưới. Chọn kích thước ô theo độ phân giải mặt đất và bộ nhớ, lọc nhiễu, ước tính mặt đất, chiếu ngược ảnh theo DSM. Dùng lại kết quả trong phiên. Mô hình tương đối chỉ xuất 3D.
 Chỉ gửi bình đồ đã kiểm tra cho worker S3. Dùng SigV4, HEAD và PUT có điều kiện, phân phiên bản theo nội dung, kiểm tra đối tượng trước khi chuyển trang xem. Kiểm tra CORS và chữ ký trên đích HTTPS mô phỏng, không dùng khóa hay dữ liệu người dùng.
+
+## Phục hồi sau gián đoạn
+IndexedDB với giao dịch ghi nghiêm ngặt cho dữ liệu và mốc cùng lúc, chỉ giữ ảnh trong bộ nhớ trang đến lúc chạy. ID riêng cho từng bộ dữ liệu, khóa theo tác vụ giữa các tab, kiểm tra chủ sở hữu. Lưu ma trận dạng số, dải điểm nhị phân theo cặp và vùng ảnh ghép đã chiếu. Lắp lại phần đã lưu, loại dữ liệu trung gian khi đã có sản phẩm thay thế. Kiểm thử bằng hồ sơ Chromium tạm, khởi động lại tiến trình và đối chiếu mã băm.

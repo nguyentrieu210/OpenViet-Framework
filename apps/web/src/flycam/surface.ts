@@ -1,3 +1,4 @@
+import { readPart, writePart, type Key } from './recovery';
 import type { Model } from './browser';
 import type { Photo } from './photos';
 import type { Result } from './results';
@@ -60,6 +61,7 @@ export async function surface(
   notify: (p: Progress) => void,
   report: Result,
   files: Map<string, File>,
+  job?: Key,
 ) {
   signal.throwIfAborted();
   const { grid, z, ground, coarsened } = model.dense!;
@@ -120,6 +122,26 @@ export async function surface(
     source = frame.getContext('2d', { willReadFrequently: true })!;
   for (const [i, v] of views.entries()) {
     signal.throwIfAborted();
+    const key = 'ortho:' + i;
+    const cached = await readPart<{ x: number; y: number; w: number; h: number; data: Blob }>(job, key);
+    if (cached) {
+      const { x, y, w, h, data } = cached;
+      if (data.size !== 8 * w * h || x < 0 || y < 0 || x + w > width || y + h > height)
+        throw Error('Vùng ảnh lưu bị hỏng.');
+      const buffer = await data.arrayBuffer();
+      const rgba = new Uint8Array(buffer, 0, 4 * w * h),
+        score = new Float32Array(buffer, 4 * w * h);
+      for (let row = 0; row < h; row++) {
+        const k = (row + y) * width + x;
+        img.data.set(rgba.subarray(4 * w * row, 4 * w * (row + 1)), 4 * k);
+        weights.set(score.subarray(w * row, w * (row + 1)), k);
+      }
+      notify({
+        label: 'Khôi phục Ortho · ' + (i + 1) + '/' + views.length,
+        percent: 86 + (12 * i) / views.length,
+      });
+      continue;
+    }
     notify({ label: 'Tạo Ortho · ' + (i + 1) + '/' + views.length, percent: 86 + (12 * i) / views.length });
     const bitmap = await createImageBitmap(photos[v.index].file);
     try {
@@ -172,6 +194,25 @@ export async function surface(
         img.data[4 * j + 2] = colors[k + 2];
         img.data[4 * j + 3] = 255;
       }
+    if (job && x1 > x0 && y1 > y0) {
+      // Only the projected footprint changes in this pass. Replay the
+      // footprints in camera order to preserve the exact blend and tie breaks.
+      const w = x1 - x0,
+        h = y1 - y0;
+      const rgba = new Uint8Array(4 * w * h),
+        score = new Float32Array(w * h);
+      for (let row = 0; row < h; row++) {
+        const k = (row + y0) * width + x0;
+        rgba.set(img.data.subarray(4 * k, 4 * (k + w)), 4 * row * w);
+        score.set(weights.subarray(k, k + w), row * w);
+      }
+      await writePart(
+        job,
+        key,
+        { x: x0, y: y0, w, h, data: new Blob([rgba, score]) },
+        'Ortho · ' + (i + 1) + '/' + views.length + ' ảnh',
+      );
+    }
   }
   if (!weights.some((w) => w > 0)) throw Error('Không có ảnh phủ bề mặt.');
   await save('ortho', img.data);

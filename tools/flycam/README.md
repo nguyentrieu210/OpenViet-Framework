@@ -78,3 +78,11 @@ Trong bước Xuất, mở **WebP và S3** sau khi tạo Ortho. Điền vùng, b
 Mở **Cấu hình CORS của kho S3** và ghép quy tắc hiển thị vào cấu hình hiện có của bucket. Cho phép origin của ứng dụng gọi HEAD, PUT và đọc ETag, Content-Length, x-amz-meta-publisher, x-amz-meta-sha256. Khi tự triển khai, chỉ tài nguyên s3.worker-*.js cần connect-src đến endpoint HTTPS của kho.
 
 Bấm **Xuất bản WebP lên S3**. Ứng dụng chuyển bình đồ thành các ô WebP XYZ 256 px trong Web Mercator, kiểm tra tệp và cập nhật index.html sau cùng. Chỉ ô bản đồ, map.json và trang xem được ghi lên kho. Khóa nằm trong bộ nhớ của phiên xuất. Dừng giữa chừng có thể để lại tệp đã tải. Dùng lại cùng cấu hình để tiếp tục. Ứng dụng không xóa các phiên bản trước.
+
+### Tự lưu và chạy tiếp trên web
+
+**Tự lưu trên máy** mặc định bật. Bước chọn ảnh chỉ đọc tệp. Khi bấm chạy lần đầu, trình duyệt lưu cục bộ một bản ảnh, tham số và mốc đo để có thể khôi phục sau khi khởi động lại. Chờ thông báo lưu ảnh ban đầu kết thúc trước khi đóng tab. Ảnh, điểm dày và dữ liệu trung gian có thể chiếm nhiều GiB. Có thể bỏ chọn trước khi chạy trên máy dùng chung.
+
+Mở lại Flycam bằng cùng đường vào (Framework hoặc trang riêng), hồ sơ trình duyệt và tài khoản. Trong **Dự án trên máy này**, chọn **Chạy tiếp** hoặc **Mở kết quả đã lưu**. Khi máy tắt, tác vụ tạm dừng. Lô ảnh, phép bình sai, cặp dựng dày hoặc lượt chiếu đang dở có thể phải chạy lại. Bộ lưu không bao gồm khóa S3. Khi xuất lại, nhập khóa và cùng đích để dùng lại các ô hợp lệ.
+
+Đóng bộ ảnh bằng nút × để xem và xóa từng bản lưu. Khi thay ảnh, mốc hoặc tham số, lần chạy kế tiếp tạo bản riêng. Dữ liệu được tách theo tài khoản trên giao diện, vẫn nằm trong hồ sơ trình duyệt kể cả khi đăng xuất. Xóa dữ liệu trang web, hết chỗ lưu hoặc kết thúc cửa sổ riêng tư có thể làm mất bản lưu. Luôn tải sản phẩm cần giữ. Khi gặp lỗi dung lượng, giải phóng bộ nhớ và chọn chạy tiếp.
