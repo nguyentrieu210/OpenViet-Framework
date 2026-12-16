@@ -1,7 +1,7 @@
 import { createServer } from 'node:https';
 import { _electron as electron, expect, chromium } from '@playwright/test';
 import { resolve, join } from 'node:path';
-import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile, copyFile, rename } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
@@ -77,6 +77,42 @@ try {
   const button = (name) => page.getByRole('button', { name, exact: true });
   const root = page.locator('.ov-fly');
   await expect(root).toBeVisible({ timeout: 10000 });
+  const img = (i) => join(src, 'images', i + '.jpg');
+  const copy = join(base, 'bản sao.jpg'),
+    broken = join(base, 'lỗi.jpg');
+  await copyFile(img(0), copy);
+  await writeFile(broken, Buffer.from([255, 216, 255, 217]));
+  await page.getByLabel('Chọn ảnh JPEG').setInputFiles([img(0), img(1), copy, broken]);
+  await expect(root).toContainText('Cần thêm 1 ảnh');
+  await expect(root).toContainText('1 trùng');
+  await expect(root).toContainText('1 không đọc được');
+  await button('Xử lý').click();
+  await expect(button('Chạy tự động')).toBeDisabled();
+  await page.getByLabel('Chọn ảnh JPEG').setInputFiles(img(2));
+  await button('Tiếp tục').click();
+  await expect(button('Chạy tự động')).toBeEnabled();
+  await expect(root).not.toContainText(/colmap|invoking remote/i);
+  await page.getByLabel('Thư mục ảnh').setInputFiles(join(src, 'images'));
+  await expect(page.locator('.ov-fly-list button')).toHaveCount(13);
+  await expect(page.locator('.fly-film img').first()).toBeVisible();
+  await expect(page.locator('.ov-fly-list button').nth(5)).toContainText('0.jpg');
+  await expect(page.locator('.ov-fly-list button').last()).toContainText('7.jpg');
+  await app.evaluate(({ dialog }, base) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [base] });
+  }, base);
+  await button('Tiếp tục').click();
+  if (process.env.FLYCAM_PREVIEW)
+    await page.screenshot({ path: process.env.FLYCAM_PREVIEW + '.workspace.png' });
+  await button('Chạy tự động').click();
+  await expect(page.locator('canvas'))
+    .toBeVisible({ timeout: 120000 })
+    .catch(async (err) => {
+      console.log(await root.innerText());
+      throw err;
+    });
+  await expect(root).toContainText('Hệ tương đối');
+  await expect(root).not.toContainText(/colmap|invoking remote/i);
+  console.log('PASS Windows workflow in Electron, invalid and duplicate, add folder and run defaults');
   await page.getByLabel('Thư mục dự án').setInputFiles(src);
   await expect(page.locator('.ov-fly-list button')).toHaveCount(8);
   console.log('opened', await page.locator('figcaption').textContent());
@@ -84,19 +120,26 @@ try {
   await expect(page.getByLabel('Mốc đang đo')).toBeVisible();
   await button('Xử lý').click();
   await expect(button('Tiết kiệm')).toHaveAttribute('aria-pressed', 'true');
-  await button('Chạy COLMAP').click();
+  await button('Chạy tự động').click();
   await expect(button('Dừng')).toBeVisible();
   await button('Dừng').click();
   await expect(page.getByRole('status')).toContainText('Đã dừng');
-  await button('Chạy COLMAP').click();
-  await expect(page.getByText('Báo cáo xử lý', { exact: true }))
-    .toBeVisible({ timeout: 120000 })
-    .catch(async (err) => {
-      console.log(await root.innerText());
-      throw err;
-    });
+  await button('Căn ảnh').click();
+  await expect(button('Tạo DEM')).toBeVisible({ timeout: 120000 });
+  await expect(button('Bình đồ')).toHaveCount(0);
+  await button('Tạo DEM').click();
+  await expect(button('Tạo Ortho')).toBeVisible({ timeout: 180000 });
+  await expect(button('Bề mặt')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button('Bình đồ')).toHaveCount(0);
+  await button('Tạo Ortho').click();
+  await expect(button('Bình đồ')).toHaveAttribute('aria-pressed', 'true', { timeout: 180000 });
+  await button('Xuất sản phẩm').click();
+  await expect(page.getByRole('heading', { name: 'Tệp kết quả' })).toBeVisible();
+  await button('Đám mây 3D').click();
+  console.log('PASS 5 steps, alignment, DEM alone, orthomosaic and export');
   await expect(page.locator('canvas')).toBeVisible();
   if (process.env.FLYCAM_PREVIEW) await page.screenshot({ path: process.env.FLYCAM_PREVIEW });
+  await expect(root).not.toContainText(/colmap|invoking remote/i);
   await button('Bình đồ').click();
   await expect(page.locator('.fly-raster img')).toBeVisible();
   await page.locator('.fly-raster img').click({ position: { x: 100, y: 100 } });
@@ -173,13 +216,34 @@ try {
   await app.evaluate(({ dialog }, base) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [base] });
   }, base);
+  const before = new Set(await readdir(base));
   await button('Lưu dự án').click();
   await expect(page.getByRole('status')).toContainText('Đã lưu');
-  const path = (await readdir(base)).find((x) => x.endsWith('.ovfly') && x !== 'survey.ovfly');
+  const path = (await readdir(base)).filter((x) => x.endsWith('.ovfly')).find((x) => !before.has(x));
   assert.ok(path);
   await button('Bỏ bộ ảnh khỏi phiên').click();
   await page.getByLabel('Thư mục dự án').setInputFiles(join(base, path));
   await expect(page.getByLabel('Tên dự án')).toHaveValue('Dự án lưu lại');
+  const linked = join(base, path);
+  assert.deepEqual(await readdir(linked), ['project.json']);
+  const manifest = await readFile(join(linked, 'project.json'), 'utf8');
+  assert.equal(JSON.parse(manifest).version, 2);
+  assert.ok(!manifest.includes(base));
+  await expect(page.locator('.ov-fly-image img')).toHaveJSProperty('naturalWidth', 800);
+  await button('Bỏ bộ ảnh khỏi phiên').click();
+  const moved = join(base, 'Ảnh đã chuyển');
+  await rename(join(src, 'images'), moved);
+  await app.evaluate(({ dialog }, dir) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [dir] });
+  }, moved);
+  await page.getByLabel('Thư mục dự án').setInputFiles(linked);
+  await expect(page.locator('.ov-fly-image img')).toHaveJSProperty('naturalWidth', 800);
+  await button('Bỏ bộ ảnh khỏi phiên').click();
+  await writeFile(join(moved, '0.jpg'), 'changed');
+  await page.getByLabel('Thư mục dự án').setInputFiles(linked);
+  await expect(page.getByRole('status')).toContainText('ảnh bị thay đổi');
+  await expect(root).not.toContainText(/invoking remote/i);
+  console.log('PASS no originals copied, linked preview, move, relink, changed photo rejected');
   console.log(
     'PASS cancel, retry, processing, controls, raster, measurement, downloads, settings, invalidation, save and reopen',
   );

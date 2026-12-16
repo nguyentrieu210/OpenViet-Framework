@@ -15,3 +15,16 @@ Giữ một Workbench, không đổi quyền, API, danh tính hay dự án quả
 Ứng dụng tại apps/web/src/flycam. Bộ xử lý ngoại tuyến tại tools/flycam. Ca kiểm thử tại e2e/parity, scripts và tools/flycam. Chạy với Python môi trường riêng và FLYCAM_KERNEL trỏ tới bản dựng Rust. Chỉ dùng ảnh tổng hợp.
 
 Verification: node scripts/verify-flycam.mjs
+
+## Bổ sung hướng dẫn Windows
+Đọc tuần tự, so mã băm và giải mã từng JPEG khi nhập hoặc mở lại. Tách lỗi EXIF khỏi khả năng dựng ảnh. Kiểm tra lại ảnh trong tiến trình tính. Duy trì chỉ số gốc cho mốc và báo cáo. Tạo ảnh thu nhỏ theo vùng nhìn. Dùng cảnh tổng hợp của bộ thử để tạo dự án mẫu trong gói Windows. Kiểm tra riêng trình duyệt, ứng dụng Electron và nội dung gói Windows.
+
+## Ảnh liên kết
+Liên kết Windows lưu riêng tại hồ sơ người dùng theo SHA-256 bản dự án. Không nhận đường dẫn từ nội dung dự án. Mở lại xác minh từng tệp và cho người dùng chọn thư mục mới nếu không còn liên kết. Dùng đường ống riêng truyền danh sách đã duyệt tới bộ xử lý. Chỉ chế độ di động trên trình duyệt lưu kèm ảnh. Kiểm chứng với dữ liệu có dấu và đổi tên tệp. Theo dõi phần mở rộng bằng ma trận đối chiếu.
+
+## Năm bước
+Bộ xử lý nhận chế độ từ giao diện. Căn ảnh không dựng địa hình. DEM tạo DSM và DTM từ dữ liệu đã định vị. Ortho dùng bộ đệm khớp ảnh và chiều sâu, dựng lại bề mặt trên cùng lưới và xuất kèm lớp cao độ. Cấu hình không đổi thì giữ nguyên dự án. Tách lần chạy và kiểm tra nguồn ở mọi bước. Ảnh thiếu GPS vẫn xem được mô hình tương đối. Cho xem sản phẩm sẵn có và tải ở bước cuối. Xử lý JPEG nhiều khung bằng khung đầu và thử bộ giải mã thứ hai nếu bộ đọc đầu tiên thất bại.
+
+Với 176 tệp JPEG nhiều khung giả lập 5472 × 3648, trình chọn thư mục trên máy thử trả ảnh 0089 trước ảnh 0000. Sắp theo đường dẫn tương đối và thứ tự số trong tên cho từng thư mục vừa thêm. Chọn tệp riêng và mở dự án cũ phải giữ thứ tự có sẵn, đặc biệt với dự án đã đánh dấu.
+
+Bộ thử trộn ảnh trùng và JPEG lỗi sau khi xếp thư mục tạo một cặp rộng 800 px, thị sai bắt đầu 556 với 304 mức. Khoảng kết thúc 860 vượt bề rộng và gây giá trị kích thước âm khi cấp phát. Từ chối cặp không còn vùng hợp lệ cho cửa sổ khớp theo cả hai hướng. Tiếp tục các cặp còn lại. Nếu không có cặp đủ vùng chung, dừng với thông báo kiểm tra độ chồng phủ.

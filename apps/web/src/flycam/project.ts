@@ -57,8 +57,13 @@ export async function saveProject(
   const json = JSON.stringify({
     ...params,
     id,
-    version: 1,
-    photos: photos.map((p) => ({ sha256: p.sha256, name: photoName(p), position: p.position })),
+    version: native ? 2 : 1,
+    photos: photos.map((p) => ({
+      sha256: p.sha256,
+      name: photoName(p),
+      position: p.position,
+      ...(native ? { camera: p.camera, captured: p.captured, error: p.error, unreadable: p.unreadable } : {}),
+    })),
   });
   let root: Directory | undefined, dir: Directory | undefined;
   if (native) {
@@ -72,7 +77,7 @@ export async function saveProject(
   }
   for (const [i, photo] of photos.entries()) {
     step(i);
-    if (native) await native.image(i, photo.file);
+    if (native) await native.image(i, photo.file, photo.link?.index);
     else await write(dir!, i + '.jpg', photo.file);
   }
   if (native) await native.finish(json);
@@ -88,7 +93,7 @@ export async function openProject(files: File[], step: (n: number) => void) {
   if (!manifest) throw Error('Chọn đúng thư mục .ovfly có project.json.');
   const p = JSON.parse(await manifest.text());
   if (
-    p.version !== 1 ||
+    ![1, 2].includes(p.version) ||
     typeof p.name !== 'string' ||
     !/^([a-f0-9-]{36})$/.test(p.id) ||
     !Array.isArray(p.photos) ||
@@ -101,18 +106,52 @@ export async function openProject(files: File[], step: (n: number) => void) {
   )
     throw Error('Dự án không hợp lệ hoặc sai phiên bản.');
   checkMarkers(p.marks, p.photos.length);
+  const source = await hash(manifest);
+  if (p.version === 2) {
+    if (!native) throw Error('Mở dự án liên kết bằng bản Windows để đọc ảnh gốc.');
+    for (const item of p.photos) {
+      if (
+        typeof item.name !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(item.sha256) ||
+        [item.camera, item.error, item.captured].some((x) => x != null && typeof x !== 'string') ||
+        (item.position &&
+          (!Number.isFinite(item.position.longitude) ||
+            !Number.isFinite(item.position.latitude) ||
+            (item.position.altitude != null && !Number.isFinite(item.position.altitude))))
+      )
+        throw Error('Dữ liệu ảnh không hợp lệ.');
+    }
+  }
+  const links = p.version === 2 ? await native!.activate(manifest, source) : undefined;
   const photos: Photo[] = [],
     seen = new Map<string, number>();
   for (const [i, item] of p.photos.entries()) {
     step(i);
+    if (links) {
+      const { sha256, name, camera, captured, error, position, unreadable } = item;
+      const duplicateOf = seen.get(sha256);
+      if (duplicateOf == null) seen.set(sha256, i);
+      photos.push({
+        file: new File([], name),
+        link: { ...links[i], index: i },
+        name,
+        sha256,
+        camera,
+        captured,
+        error,
+        position,
+        unreadable,
+        duplicateOf,
+      });
+      continue;
+    }
     const file = tree.get('images/' + i + '.jpg');
     if (!file || typeof item.name !== 'string') throw Error('Thiếu ảnh số ' + (i + 1));
     const photo = await inspectPhoto(file, seen, i);
     if (photo.sha256 !== item.sha256) throw Error('Ảnh số ' + (i + 1) + ' đã thay đổi.');
     photos.push({ ...photo, name: item.name });
   }
-  const source = await hash(manifest);
-  await native?.activate(manifest);
+  if (!links) await native?.activate(manifest, source);
   return {
     photos,
     snapshot: { id: p.id, source },

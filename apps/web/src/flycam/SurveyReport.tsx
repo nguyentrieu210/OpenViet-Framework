@@ -17,6 +17,7 @@ export default function SurveyReport({photos,selected,select,close}:{photos:Phot
     return ()=>job.abort();
   },[photos]);
   useEffect(()=>{
+    if(photo.link){preview(photo.link.url);point(undefined);warn('');return}
     const src=URL.createObjectURL(photo.file);preview(src);point(undefined);warn('');
     return ()=>URL.revokeObjectURL(src);
   },[photo]);

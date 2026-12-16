@@ -124,17 +124,27 @@ function Raster({ run, name }: { run: Run; name: string }) {
   );
 }
 export function Results({
+  stage,
   run,
   busy,
   start,
   done,
 }: {
+  stage: number;
   run: Run;
   busy: boolean;
   start: () => void;
   done: (s: string) => void;
 }) {
-  const [view, select] = useState('3d');
+  const [view, select] = useState(
+    stage >= 4 && run.files.has('ortho.png')
+      ? 'ortho.png'
+      : stage >= 3 && run.files.has('dsm.png')
+        ? 'dsm.png'
+        : stage >= 3 && run.files.has('dtm.png')
+          ? 'dtm.png'
+          : '3d',
+  );
   const [publish, toggle] = useState(false);
   const r = run.report;
   const labels: Record<string, string> = {
@@ -142,6 +152,23 @@ export function Results({
     'dsm.png': 'Bề mặt',
     'dtm.png': 'Địa hình',
   };
+  const downloads = (
+    <>
+      <h3>Tệp kết quả</h3>
+      {run.local && <button onClick={() => native?.reveal()}>Mở thư mục kết quả</button>}
+      {['report.json', ...Object.keys(r.files)].map((f) => (
+        <button
+          key={f}
+          onClick={() => {
+            if (run.local) native?.exportFile(f).catch((e) => done(String(e)));
+            else downloadBlob(run.files.get(f)!, f);
+          }}
+        >
+          ↓ {f}
+        </button>
+      ))}
+    </>
+  );
   const available = run.local && r.status === 'complete' && r.files['ortho.tif'] && r.fit.epsg;
   return (
     <div className="fly-result">
@@ -176,12 +203,13 @@ export function Results({
         <Publish busy={busy} start={start} done={done} />
       ) : (
         <div className="fly-form">
+          {stage === 5 && downloads}
           <h3>{r.status === 'rejected' ? 'Điểm kiểm không đạt' : 'Báo cáo xử lý'}</h3>
           {r.warnings.map((w, i) => (
             <p key={i}>{w}</p>
           ))}
           <strong>
-            COLMAP {r.colmap} · {r.registered}/{r.total} ảnh
+            Đã căn {r.registered}/{r.total} ảnh
           </strong>
           <span>
             {r.ties.toLocaleString('vi-VN')} điểm liên kết · {r.error.toFixed(3)} px
@@ -216,19 +244,7 @@ export function Results({
               {((r.coverage || 0) * 100).toFixed(1)}%
             </span>
           )}
-          <h3>Tệp kết quả</h3>
-          {run.local && <button onClick={() => native?.reveal()}>Mở thư mục kết quả</button>}
-          {['report.json', ...Object.keys(r.files)].map((f) => (
-            <button
-              key={f}
-              onClick={() => {
-                if (run.local) native?.exportFile(f).catch((e) => done(String(e)));
-                else downloadBlob(run.files.get(f)!, f);
-              }}
-            >
-              ↓ {f}
-            </button>
-          ))}
+          {stage !== 5 && downloads}
         </div>
       )}
     </div>

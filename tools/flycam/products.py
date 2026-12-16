@@ -13,6 +13,13 @@ from alignment import convert, kernel, matrix
 from profiles import space
 
 
+def fits_stereo_window(extent, start, count):
+    # SGBM reserves max(start+count,0) on one side, max(-start,0)
+    # on the other. The reverse pass starts at 1-start-count.
+    reserved = max(count, start + count, 1 - start)
+    return 0 < count < extent * 0.7 and extent - reserved > 5
+
+
 def stereo(a, b, work, sparse):
     ra, rb = np.array(a["r"]), np.array(b["r"])
     r = rb @ ra.T
@@ -37,7 +44,7 @@ def stereo(a, b, work, sparse):
         return
     d0 = math.floor(low - max(6, abs(low) * 0.12))
     count = math.ceil((high + max(6, abs(high) * 0.12) - d0) / 16) * 16
-    if count >= pixel_extent * 0.7:
+    if not fits_stereo_window(pixel_extent, d0, count):
         return
 
     def rect(v, k, rv, p):

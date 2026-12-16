@@ -16,11 +16,14 @@ export type Destination = {
 };
 type Bridge = {
   begin: (id: string) => Promise<boolean>;
-  image: (index: number, file: File) => Promise<void>;
+  image: (index: number, file: File, prior?: number) => Promise<void>;
   finish: (json: string) => Promise<string>;
-  activate: (manifest: File) => Promise<void>;
+  activate: (manifest: File, expected: string) => Promise<{ url: string; size: number }[] | undefined>;
   reopen: (file: File) => Promise<{ json: string; previews: Record<string, Uint8Array> }>;
-  run: (job: string) => Promise<{ json: string; previews: Record<string, Uint8Array> }>;
+  run: (
+    job: string,
+    phase: 'auto' | 'align' | 'dem' | 'ortho',
+  ) => Promise<{ json: string; previews: Record<string, Uint8Array> }>;
   exportFile: (file: string) => Promise<void>;
   reveal: () => Promise<void>;
   subscribe: (f: (p: Progress) => void) => () => void;

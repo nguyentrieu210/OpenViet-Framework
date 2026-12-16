@@ -48,6 +48,11 @@ Thiếu ảnh chung, ảnh trắng, tệp bị sửa, trùng mã mốc, mốc th
 - **FR-013** Một nút xuất bản bình đồ đã định vị tạo tháp XYZ Web Mercator 256 px, WebP có alpha, siêu dữ liệu phạm vi và mức zoom, trình xem web tự chứa có kéo và phóng. Cho chọn chất lượng WebP và dải zoom. Hiển thị tiến độ, đích và URL. Không tự gửi ảnh nguồn, dữ liệu mốc, mô hình hoặc tệp dự án.
 - **FR-014** Tách từng lần xuất bản theo nội dung. Tải và xác minh sản phẩm trước khi chuyển trang hiện hành. Thử lại dùng lại ô đã kiểm tra. Tránh ghi đè khi có thay đổi đồng thời. Xử lý từ chối truy cập, gián đoạn, hủy, ảnh không có hệ và kết quả không đạt. Tách trạng thái ghi kho khỏi xác nhận truy cập URL web.
 
+- **FR-015** Tổ chức không gian làm việc trên máy tính với cây dự án, khung xem giữa và dải ảnh thu nhỏ. Năm bước Chọn ảnh → Căn ảnh → Tạo DEM → Tạo Ortho → Xuất. Mỗi bước có nút thực hiện và xem sản phẩm riêng. Hỗ trợ chạy tự động. Dùng hệ màu và điều khiển chung với web. Chọn được cả thư mục. Sắp xếp theo số trong tên tệp khi nhập thư mục, giữ nguyên thứ tự khi thêm từng tệp. Tách cấu hình nâng cao. Trước khi chạy trên Windows, đếm JPEG khác nhau đọc được, chỉ rõ ảnh trùng, ảnh hỏng và lượng còn thiếu, tách kiểm tra chồng phủ sang bước căn ảnh. Có bộ mẫu ngoại tuyến và lỗi dễ hiểu, không hiện tên bộ máy hay chuỗi lỗi giao tiếp nội bộ.
+
+- **FR-016** Trên Windows, nhập và lưu dự án chỉ liên kết tệp gốc. Không sao chép toàn bộ ảnh sang dự án hay ghi đè bản gốc. Mở lại giữ đường dẫn, mốc và thứ tự. Khi ảnh di chuyển cho chọn lại nguồn và đối chiếu nội dung. Chặn nguồn đã sửa. Duy trì khả năng đọc dự án di động đời trước và các dẫn xuất tạm cho căn ảnh.
+- **FR-017** Dùng ma trận đối chiếu Metashape Professional tại [metashape.md](metashape.md) cho trải nghiệm máy tính và các năng lực chuyên môn mở rộng. Mỗi dòng cần dữ liệu và bằng chứng riêng. Không công bố tương đương nếu còn thiếu.
+
 ### Key Entities
 
 Dự án chứa nhóm ảnh cùng máy, mốc đo, quan sát theo ảnh và cấu hình. Mỗi lần xử lý tham chiếu đúng bản dự án và tạo một báo cáo cùng các sản phẩm có hệ quy chiếu xác định.
@@ -66,6 +71,15 @@ Dự án chứa nhóm ảnh cùng máy, mốc đo, quan sát theo ảnh và cấ
 - **SC-007** Kiểm tra gói Windows, kiến trúc tệp thực thi, thư viện, mã băm, khởi động và luồng ứng dụng. Ghi riêng bằng chứng kiểm thử trên hệ điều hành đích, lớp tương thích và môi trường phát triển.
 - **SC-008** Trên kho thử độc lập, một lần bấm xuất bản cho ra một đường dẫn mở được. Đọc bằng trình duyệt, giải mã WebP, so phạm vi, mức zoom, màu và vùng trong suốt. Gây lỗi 403, gián đoạn, ghi đồng thời và thử lại. Trang cũ giữ nguyên khi lỗi, không có ảnh gốc hoặc khóa trong đối tượng đã phát hành.
 
+- **SC-009** Hai ảnh khác nhau, một bản sao đổi tên và một JPEG hỏng không được phép chạy. Thêm ảnh thứ ba hợp lệ thì cho chạy. Trên ứng dụng máy tính chạy bộ mẫu qua giao diện, thử dừng, chạy lại, xem mô hình và bình đồ, xuất thử WebP. Kiểm tra giao diện và báo cáo không hiện tên bộ máy.
+
+- **SC-010** Chọn ảnh ở thư mục khác ổ dự án hoặc thư mục có dấu, lưu, đổi tham số và mở lại trên desktop. Không có images/N.jpg mới, tệp gốc bất biến. Kiểm tra di chuyển, sửa nội dung, tệp dự án không tin cậy, mở dự án đời trước và chạy bằng liên kết.
+- **SC-011** Chỉ chấp nhận tương đương đầy đủ khi mọi mục của ma trận đối chiếu có kiểm thử thành công với dữ liệu đại diện và được kiểm tra trên Windows.
+
 ## Assumptions
 
 Báo cáo kiểm tra ảnh bay theo WGS84 và phép khớp 2D trên từng ảnh được giữ riêng với kết quả khống chế 3D. Bản này tập trung vào nhóm ảnh khảo sát RGB chồng phủ, một camera kiểu khung hình, chụp gần thẳng đứng. Dùng CPU và bộ xử lý cài tại máy có ảnh. Không đặt trần tổng số ảnh, dung lượng dự án hoặc số lần chạy. Giới hạn phần cứng, độ phủ, định dạng và bằng chứng đo được phải được thông báo trung thực. Không xác nhận độ chính xác địa chính, không chứng nhận tương đương mọi dòng máy, cảm biến nhiệt, đa phổ, LiDAR, cụm máy hoặc toàn bộ Metashape. Đo mốc thực địa và lựa chọn hệ cao do người khảo sát chịu trách nhiệm.
+
+### Nghiệm thu giao diện ưu tiên
+
+- **SC-012** Bấm tuần tự 5 bước trong dự án thử có mốc. Sau căn có camera, sau DEM có lưới độ cao và chưa có ảnh trực giao, sau Ortho có bình đồ, sau Xuất mở được tệp và báo cáo. Mở lại cả dự án phiên bản 1 và 2. Không hiển thị thành công giả cho ảnh tương đối, mốc sai hay ảnh không giải mã được. Thử JPEG nhiều khung và lỗi siêu dữ liệu.

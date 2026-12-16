@@ -22,7 +22,7 @@ export async function audit(photos:Photo[],hash:(b:Blob)=>Promise<string>,signal
     signal.throwIfAborted();
     const key=p.sha256 ?? await hash(p.file);
     signal.throwIfAborted();
-    rows.push({index:i,name:p.name||p.file.name,size:p.file.size,position:p.position??null,issue:p.error??null,
+    rows.push({index:i,name:p.name||p.file.name,size:p.link?.size??p.file.size,position:p.position??null,issue:p.error??null,
       sha256:key,duplicate:key?seen.get(key)??null:null,sameName:names.has(p.name||p.file.name)});
     names.add(p.name||p.file.name);
     if(key&&!seen.has(key))seen.set(key,i);

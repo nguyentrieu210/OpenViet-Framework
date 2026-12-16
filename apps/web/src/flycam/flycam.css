@@ -9,7 +9,7 @@
   font: 14px/1.45 var(--ov-font);
 }
 .ov-fly[data-over='true'] {
-  outline: 2px dashed var(--wb-active);
+  outline: 2px dashed var(--wb-active,var(--fly-action));
   outline-offset: -5px;
 }
 .ov-fly h2,
@@ -53,7 +53,7 @@
   background: radial-gradient(ellipse at center, var(--surface-selected), transparent 68%);
 }
 .ov-fly-start > svg {
-  color: var(--wb-active);
+  color: var(--wb-active,var(--fly-action));
   font-size: 42px;
 }
 .ov-fly-start h3 {
@@ -100,7 +100,7 @@
 }
 .ov-fly-list [aria-pressed='true'] {
   background: var(--surface-selected);
-  color: var(--wb-active);
+  color: var(--wb-active,var(--fly-action));
   font-weight: 600;
 }
 .ov-fly-list span {
@@ -195,13 +195,13 @@
 .fly-actions button:not(.arco-btn)[aria-pressed='true'],
 .fly-form button[aria-pressed='true'],
 .fly-form .fly-primary {
-  background: #086a69;
+  background: var(--fly-action);
   color: #fff;
-  border-color: #086a69;
+  border-color: var(--fly-action);
 }
 .fly-actions button:not(:disabled):hover,
 .fly-form button:not(:disabled):hover {
-  border-color: #159b94;
+  border-color: var(--fly-action);
 }
 .ov-fly-main[data-panel='true'] {
   grid-template-columns: clamp(196px, 20%, 290px) minmax(120px, 1fr) clamp(272px, 26%, 375px);
@@ -310,7 +310,7 @@
 }
 .ov-fly .fly-brand {
   font-size: 23px;
-  color: #119185;
+  color: var(--fly-action);
   vertical-align: -1px;
 }
 .ov-fly .ov-fly-tools .arco-btn span {
@@ -319,11 +319,11 @@
 }
 .ov-fly .arco-btn-primary:not(:disabled) {
   color: white;
-  background: #086a69;
-  border-color: #086a69;
+  background: var(--fly-action);
+  border-color: var(--fly-action);
 }
 .ov-fly .arco-btn-primary:not(:disabled):hover {
-  background: #085a5a;
+  background: var(--fly-hover);
 }
 .ov-fly .arco-btn {
   border-radius: 5px;
@@ -343,7 +343,7 @@
 .ov-fly-start .fly-terrain {
   width: clamp(180px, 26vw, 350px);
   height: auto;
-  color: #119185;
+  color: var(--fly-action);
 }
 .ov-fly-start .fly-actions {
   margin-block: 6px;
@@ -398,12 +398,107 @@
   align-items: center;
   gap: 6px;
   padding: 7px 12px;
-  background: #086851;
+  background: var(--fly-action);
   color: white;
   border-radius: 6px;
   text-decoration: none;
   font-weight: 600;
   font-size: 13px;
 }
-.fly-downloads a:first-child:hover { background: #06513f; }
+.fly-downloads a:first-child:hover { background: var(--fly-hover); }
 .fly-downloads a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+/* Desktop workspace */
+.fly-desktop {
+  flex: 1 1 0;
+  min-height: 335px;
+  display:grid;
+  grid-template-columns:clamp(208px,19vw,310px) minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr);
+  background:#263749;
+}
+.fly-desktop .ov-fly-main { grid-template-columns:minmax(0,1fr); }
+.fly-desktop .ov-fly-main[data-panel='true'] {grid-template-columns:minmax(0,1fr) clamp(265px,24vw,370px)}
+.fly-desktop .ov-fly-start {
+  --surface-card:#243649;
+  background:radial-gradient(ellipse at center,#30495d,transparent 72%),radial-gradient(circle at 1px 1px,#ffffff15 1px,transparent 1.3px);
+  background-size:auto,22px 22px;
+  color:#fff;
+  padding:14px;
+  overflow:auto;
+  gap:6px;
+}
+.fly-desktop .ov-fly-start :is(p,small) {color:#d2deed}
+.fly-desktop .ov-fly-start .fly-terrain {max-height:clamp(85px,16vh,180px);color:#54d6bc}
+.fly-desktop .fly-view>small {background:var(--surface-card)}
+.fly-desktop .ov-fly-tools {padding:6px 10px;gap:4px}
+.fly-desktop .ov-fly-list button {padding:5px 8px;font-size:13px;border-radius:2px}
+.fly-desktop .ov-fly-image {color:#dce8f5}
+.fly-desktop figcaption {padding:6px 12px;gap:1px}
+.fly-desktop figcaption span {font-size:12px}
+.fly-desktop aside {overflow:auto}
+.fly-desktop .ov-fly-list {min-height:65px}
+.fly-tree {border-bottom:1px solid var(--border-subtle); padding:0 0 6px; font-size:13px}
+.fly-tree strong {display:block;padding:7px 12px;background:var(--surface-page);border-bottom:1px solid var(--border-subtle)}
+.fly-tree div {margin:8px 10px 4px;font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.fly-tree div svg {color:#ca8c2e;margin-right:4px}
+.fly-tree button, .fly-film button {
+  display:flex; align-items:center;gap:8px;
+  color:inherit;cursor:pointer;background:transparent;font:inherit;border:0;
+}
+.fly-tree button {padding:5px 10px 5px 31px;width:100%;position:relative}
+.fly-tree button:before {content:"";position:absolute;left:16px;top:0;height:50%;width:9px;border:solid var(--border-control);border-width:0 0 1px 1px}
+.fly-tree button small {margin-left:auto;font-size:12px}
+.fly-tree button svg {color:var(--fly-action);font-size:15px}
+.fly-tree button:hover:not(:disabled),.fly-film button:hover:not(:disabled) {background:var(--surface-hover)}
+.fly-tree button[aria-pressed=true] {background:var(--surface-selected);box-shadow:inset 3px 0 var(--fly-action);font-weight:600}
+.fly-tree button:disabled,.fly-film button:disabled {opacity:.55;cursor:default}
+.ov-fly>.ov-fly-tools,.ov-fly>.fly-tabs {padding:6px 12px;justify-content:flex-start}
+.ov-fly>.ov-fly-tools h2 {margin-right:8px}
+.ov-fly>.ov-fly-tools .fly-downloads {margin-left:auto}
+.ov-fly>.ov-fly-tools .fly-title {width:clamp(134px,16vw,270px)}
+.ov-fly .arco-btn {padding-inline:11px}
+.fly-steps {display:flex;gap:6px}
+.ov-fly .fly-steps button {display:flex;gap:6px;align-items:center;border:none;background:transparent;padding:4px 8px;font-size:13px}
+.ov-fly .fly-steps button[aria-current="step"] {color:var(--wb-active,var(--fly-action));font-weight:600;opacity:1}
+.fly-steps b {width:22px;height:22px;display:grid;place-items:center;border-radius:50%;background:var(--surface-page);box-shadow:inset 0 0 0 1px var(--border-control)}
+.fly-steps [aria-current="step"] b {background:var(--fly-action);color:#fff;box-shadow:none}
+.fly-checkbar {display:flex;align-items:center;gap:8px;padding:6px 14px;font-size:13px;background:var(--surface-selected);border-bottom:1px solid var(--border-subtle)}
+.fly-checkbar>div {margin-right:auto}
+.fly-checkbar[data-blocked=true] {box-shadow:inset 4px 0 #d79527;background:color-mix(in srgb,#d79527 11%,var(--surface-card))}
+.fly-film {border-top:1px solid var(--border-control);background:var(--surface-card);height:106px;flex:none;display:flex;align-items:center;padding:6px 12px;gap:6px}
+.fly-film>div:first-child {display:grid;min-width:90px;gap:3px}
+.fly-strip {display:flex;align-items:center;flex:1;min-width:0;gap:6px}
+.fly-strip button {width:102px;min-width:0;flex-direction:column;padding:4px;gap:2px;border:2px solid transparent;border-radius:4px}
+.fly-strip button[aria-pressed=true] {border-color:var(--fly-action);background:var(--surface-selected)}
+.fly-strip img,.fly-strip span {width:100%;height:55px;object-fit:contain;background:#202e3e;color:white}
+.fly-strip small {font-size:11px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;width:100%}
+.fly-form button[aria-expanded] {display:flex;justify-content:space-between;align-items:center}
+.fly-form button[aria-expanded]:after {content:'＋'}
+.fly-form button[aria-expanded=true]:after {content:'−'}
+@media (max-height:740px) {
+  .fly-film {height:83px}
+  .fly-strip img,.fly-strip span {height:42px}
+  .fly-desktop {min-height:325px}
+  .fly-tree button {padding-block:2px}
+  .fly-desktop .ov-fly-tools {padding-block:3px}
+}
+.ov-fly {--fly-action:var(--ov-action,#1263ac);--fly-hover:var(--ov-action-hover,#0c4f90)}
+.ov-fly .fly-steps {gap:2px;align-items:center;flex-wrap:wrap}
+.ov-fly .fly-steps button {height:38px;padding:5px 10px;color:var(--text-primary);font-size:14px;font-weight:500}
+.ov-fly .fly-steps button:not(:disabled):hover {background:var(--surface-hover)}
+.ov-fly .fly-steps button[aria-current="step"] {background:var(--surface-selected);color:var(--fly-action)}
+.ov-fly .fly-steps button[data-ready=true]:not([aria-current]) b {color:var(--fly-action);box-shadow:inset 0 0 0 1px var(--fly-action)}
+.ov-fly .fly-steps button+button {margin-left:8px;position:relative}
+.ov-fly .fly-steps button+button:before {content:'';position:absolute;left:-10px;top:15px;border:solid var(--border-control);border-width:1.5px 1.5px 0 0;width:6px;height:6px;transform:rotate(45deg)}
+.ov-fly .fly-steps button:disabled {opacity:.7}
+.ov-fly .fly-steps button[aria-current] {opacity:1}
+.ov-fly .fly-checkbar .arco-btn-primary {min-width:130px}
+.ov-fly button {border-radius:var(--ov-radius,4px)}
+.ov-fly .fly-status {background:var(--surface-raised);border-left:3px solid var(--fly-action)}
+.fly-status progress {accent-color:var(--fly-action)}
+.ov-fly .fly-form {gap:8px;padding:12px}
+.ov-fly .fly-form h3 {font-size:var(--ov-subtitle)}
+.ov-fly .fly-strip button[aria-pressed=true] {border-color:var(--fly-action)}
+.fly-form button[aria-expanded]:after {content:'+'}
+.fly-form button[aria-expanded=true]:after {content:'−'}

@@ -30,21 +30,55 @@ def kernel(payload, cwd):
     return json.loads(call.stdout)
 
 
-def align(project, source, work, profile, progress):
+def camera_image(file):
+    """Read the primary JPEG frame even in an MPF container."""
+    with file.open("rb") as stream:
+        if stream.read(2) != bytes((255, 216)):
+            raise ValueError("Tệp không có đầu JPEG.")
+    try:
+        with Image.open(file) as im:
+            if im.format in ("JPEG", "MPO"):
+                im.seek(0)
+                return ImageOps.exif_transpose(im).convert("RGB")
+    except (OSError, SyntaxError, ValueError, TypeError, KeyError, IndexError):
+        pass
+    # Some camera metadata cannot be parsed by the first decoder. Read bytes
+    # via pathlib to handle Unicode Windows paths, and leave the original intact.
+    try:
+        mat = cv2.imdecode(np.frombuffer(file.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+    except cv2.error as error:
+        raise ValueError("Lỗi giải mã JPEG.") from error
+    if mat is None:
+        raise ValueError("Lỗi giải mã JPEG.")
+    return Image.fromarray(cv2.cvtColor(mat, cv2.COLOR_BGR2RGB))
+
+
+def align(project, source, work, profile, progress, sources=None):
     pc.logging.minloglevel = pc.logging.WARNING
     images = work / "input"
     images.mkdir()
     unique = set()
     size = None
+    broken = duplicates = 0
+    seen = set()
     for i, photo in enumerate(project["photos"]):
-        if photo["sha256"] in unique:
+        if photo["sha256"] in seen:
+            duplicates += 1
             continue
+        seen.add(photo["sha256"])
         try:
-            with Image.open(source / "images" / f"{i}.jpg") as im:
-                if im.format != "JPEG":
-                    continue
-                img = ImageOps.exif_transpose(im).convert("RGB")
+            file = (
+                Path(sources[i])
+                if sources is not None
+                else source / "images" / f"{i}.jpg"
+            )
+            progress(
+                f"Đọc ảnh {i + 1}/{len(project['photos'])}",
+                3 + int(8 * i / len(project["photos"])),
+            )
+            img = camera_image(file)
         except (OSError, ValueError):
+            broken += 1
             continue
         if size and size != img.size:
             raise ValueError("Tách các ảnh khác kích thước thành nhóm cùng camera.")
@@ -53,8 +87,16 @@ def align(project, source, work, profile, progress):
         w, h = img.size
         img.save(images / f"{i:09d}.jpg", quality=97)
         unique.add(photo["sha256"])
+    if not unique and broken:
+        raise ValueError(
+            f"Không giải mã được {broken} ảnh. Kiểm tra tệp JPEG gốc và quyền đọc thư mục ảnh."
+        )
     if len(unique) < 3:
-        raise ValueError("Cần ít nhất ba ảnh JPEG khác nhau có vùng chồng phủ.")
+        raise ValueError(
+            f"Dùng được {len(unique)}/{len(project['photos'])} ảnh, "
+            f"{duplicates} trùng, {broken} không đọc được. "
+            f"Cần thêm {3 - len(unique)} ảnh JPEG khác nhau chụp cùng khu vực."
+        )
     scale = [w / size[0], h / size[1]]
     threads = profile["threads"]
     db = str(work / "matches.db")
@@ -71,7 +113,7 @@ def align(project, source, work, profile, progress):
     options.max_image_size = profile["side"]
     options.use_gpu = False
     options.sift.max_num_features = 8192 if profile["mode"] != "low" else 4096
-    progress("COLMAP · Tìm đặc trưng", 12)
+    progress("Tìm đặc trưng", 12)
     pc.extract_features(
         db,
         str(images),
@@ -81,7 +123,7 @@ def align(project, source, work, profile, progress):
         extraction_options=options,
         device=pc.Device.cpu,
     )
-    progress("COLMAP · Ghép cặp ảnh", 23)
+    progress("Ghép cặp ảnh", 23)
     matching = pc.FeatureMatchingOptions()
     matching.num_threads = threads
     matching.use_gpu = False
@@ -93,7 +135,7 @@ def align(project, source, work, profile, progress):
         )
     else:
         pc.match_exhaustive(db, matching_options=matching, device=pc.Device.cpu)
-    progress("COLMAP · Căn ảnh và bình sai", 35)
+    progress("Căn ảnh và bình sai", 35)
     opts = pc.IncrementalPipelineOptions()
     opts.random_seed = 42
     opts.num_threads = threads
@@ -108,7 +150,7 @@ def align(project, source, work, profile, progress):
     models = pc.incremental_mapping(db, str(images), str(out), options=opts)
     if not models:
         raise ValueError(
-            "COLMAP không tìm được vùng ảnh chung. Kiểm tra độ phủ và tiêu cự."
+            "Không ghép được ảnh. Chọn các ảnh liên tiếp có cùng chi tiết mặt đất hoặc thử ghép tất cả cặp trong Nâng cao."
         )
     model = max(models.values(), key=lambda m: m.num_reg_images())
     if model.num_reg_images() < 3 or model.num_points3D() < 10:

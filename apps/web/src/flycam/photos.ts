@@ -1,8 +1,10 @@
 export type Photo = {
   file: File;
+  link?: { url: string; size: number; index: number };
   name?: string;
   sha256?: string;
   duplicateOf?: number;
+  unreadable?: boolean;
   camera?: string;
   captured?: string;
   position?: { longitude: number; latitude: number; altitude?: number };
@@ -151,7 +153,7 @@ export function photoPoints(photos: Photo[]) {
 
 export const photoName = (p: Photo) => p.name || p.file.name;
 export const photoStatus = (p: Photo) =>
-  p.duplicateOf != null ? 'Bản trùng' : p.error ? 'Lỗi' : p.position ? 'GPS' : 'Thiếu GPS';
+  p.duplicateOf != null ? 'Bản trùng' : p.error || p.unreadable ? 'Lỗi' : p.position ? 'GPS' : 'Thiếu GPS';
 
 export async function hash(file: Blob) {
   const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
@@ -164,5 +166,68 @@ export async function inspectPhoto(file: File, seen: Map<string, number>, index:
   const sha256 = await hash(file);
   const duplicateOf = seen.get(sha256);
   if (duplicateOf == null) seen.set(sha256, index);
-  return { ...photo, sha256, duplicateOf };
+  // Do not discard photos solely because location or EXIF metadata is missing.
+  let unreadable = photo.error === 'Không phải JPEG';
+  if (!unreadable && duplicateOf == null && typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file, { resizeWidth: 128 });
+      bitmap.close();
+    } catch {
+      unreadable = true;
+    }
+  }
+  return { ...photo, sha256, duplicateOf, unreadable };
+}
+
+export function readiness(photos: Photo[]) {
+  let valid = 0,
+    duplicates = 0,
+    broken = 0,
+    gps = false;
+  type Fix = NonNullable<Photo['position']>;
+  let first: Fix | undefined, second: Fix | undefined;
+  for (const p of photos) {
+    if (p.duplicateOf != null) {
+      duplicates++;
+      continue;
+    }
+    if (p.unreadable) {
+      broken++;
+      continue;
+    }
+    valid++;
+    const q = p.position;
+    if (!q || q.altitude == null || q.latitude < -80 || q.latitude > 84) continue;
+    if (!first) first = q;
+    else if (!second) {
+      if (first.latitude !== q.latitude || first.longitude !== q.longitude) second = q;
+    } else if (
+      Math.abs(
+        (second.longitude - first.longitude) * (q.latitude - first.latitude) -
+          (second.latitude - first.latitude) * (q.longitude - first.longitude),
+      ) > 1e-14
+    )
+      gps = true;
+  }
+  return { valid, duplicates, broken, missing: Math.max(0, 3 - valid), gps };
+}
+
+export function friendlyError(e: unknown) {
+  const msg = (e instanceof Error ? e.message : String(e))
+    .replace(/^(?:Error: |Error invoking remote method '[^']+': )+/i, '')
+    .replace(/(?:py)?colmap/gi, 'bộ xử lý');
+  if (/ENOSPC/.test(msg)) return 'Ổ đĩa đã đầy. Chọn nơi lưu khác hoặc giải phóng dung lượng.';
+  if (/EPERM|EACCES/.test(msg)) return 'Không có quyền đọc hoặc ghi. Chọn thư mục riêng có quyền ghi.';
+  if (/ENOENT/.test(msg)) return 'Không tìm thấy tệp. Kiểm tra thư mục dự án và giải nén đầy đủ ứng dụng.';
+  return msg;
+}
+
+// Directory enumeration order varies across file systems. Keep manual batches, existing
+// photo indices and marker observations intact when another flight is appended.
+export function orderedFlight(files: File[], folder: boolean) {
+  if (!folder) return files;
+  const collator = new Intl.Collator('vi', { numeric: true });
+  return [...files].sort((left, right) =>
+    collator.compare(left.webkitRelativePath, right.webkitRelativePath),
+  );
 }
