@@ -71,7 +71,7 @@ export function useDelta(key:string|undefined,viewer:string|undefined,scope:GisS
     if(!key)return;
     let live=true;
     journal(key).then(b=>{if(live){set(b);enable(true)}},()=>{if(live)note('Không mở được kho cục bộ.')});
-    const update=()=>network(navigator.onLine);
+    const update=()=>{network(navigator.onLine);if(navigator.onLine&&live&&key&&!lock.current)note('')};
     window.addEventListener('online',update);window.addEventListener('offline',update);
     return ()=>{live=false;window.removeEventListener('online',update);window.removeEventListener('offline',update)};
   },[key]);

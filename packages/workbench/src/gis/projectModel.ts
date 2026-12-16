@@ -24,7 +24,7 @@ import { describe, gis as defaultClient, useProject } from './useProject';
 
 export type Panel = 'map' | 'layers' | 'details' | 'style' | 'table' | 'browser' | 'legend' | 'digitizing' | 'objects' | 'project' | 'compare' | 'scene' | 'drawingRef' | 'points3d' | 'temporal' | 'snapping' | 'field';
 export type Write = 'save' | 'move' | 'add' | 'remove';
-type Draft = { awaiting?:GisFeature; feature:GisFeature; action: Write; operation:string; changes:Record<string,string> };
+type Draft = { feature:GisFeature; action: Write; changes:Record<string,string> };
 export function label(feature:GisFeature) {
   return String(feature.properties.name ?? Object.values(feature.properties).find(v => typeof v === 'string' && v.trim()) ?? feature.id);
 }
@@ -124,11 +124,6 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   useEffect(()=>setPicks([]),[data.revision]);
   const [drawing, draw] = useState<GisEditMode>(null);
 
-  const resumeDraft=useRef(false);
-  useEffect(()=>{
-    if(!draft)resumeDraft.current=false;
-    else if(!connected)resumeDraft.current=true;
-  },[connected,draft]);
   const [shapeWork,reviewShapes]=useState<Work|null>(null);
   function beginShapes(work:Work){
     const kind=pencil(work.kind,work.layer.geometryType);
@@ -152,8 +147,6 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   const [layerFit,fitLayer]=useState(0);
   const [zoom, focus] = useState(0);
   const [savedGeometry,frame]=useState<{geometry:GisGeometry}|undefined>();
-  const [conflict, stale] = useState(false);
-  const request = useRef<AbortController|null>(null);
   const [crsRequest,setDisplayCrs]=useState<{code:number}>();
   const transfer=useRef<{id:string;nonce:string}|null>(null);
   const opening=useRef<AbortController|null>(null);
@@ -216,7 +209,6 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     mapViewLayer(row,filteredLayerId===row.meta.id?rows:row.features,!prefs.get(row.meta.id)?.skip)
   ),[themes.ordered,rows,filteredLayerId,prefs]);
 
-  useEffect(()=>()=>request.current?.abort(),[]);
   useEffect(()=>{
     if (!busy||opening.current) return;
     const leave = (event:BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
@@ -270,17 +262,17 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   function refresh() {
     if (saving) return;
     if (busy && !window.confirm('Bỏ thay đổi chưa lưu và tải lại dữ liệu?')) return;
-    reviewShapes(null);draw(null); edit(null); warn(''); stale(false); report(''); data.refresh();
+    reviewShapes(null);draw(null); edit(null); warn(''); report(''); data.refresh();
   }
   function cancel() {
     stopSource();
     if (saving) return;
-    reviewShapes(null);draw(null); edit(null); warn(''); stale(false);
+    reviewShapes(null);draw(null); edit(null); warn('');
   }
   function prepare(action:Write, current:GisFeature, changes:Record<string,string>={}) {
     if(!layer||prefs.get(layer.meta.id)?.locked)return;
-    edit({action,feature:current,operation:crypto.randomUUID(),changes});
-    draw(null); warn(''); stale(false); report(''); if(!desktop && action==='save')open('details');
+    edit({action,feature:current,changes});
+    draw(null); warn(''); report(''); if(!desktop && action==='save')open('details');
   }
   function geometry(value:GisGeometry) {
     if (!layer || saving) return;
@@ -291,102 +283,22 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       prepare('add',{type:'Feature',id:crypto.randomUUID(),geometry:value,properties});
     }
   }
-  function finishWrite(action:Write,target:GisFeature,layerId:string,verified:boolean){
-    if(desktop&&(action==='add'||action==='move')&&target.geometry)frame({geometry:target.geometry});
-    edit(null);stale(false);warn('');
-    if(action==='add')open('details');
-    select(action==='remove'?null:{layerId,featureId:target.id});
-    report(verified?'Đã xác nhận giao dịch trong lịch sử.':action==='remove'?'Đã xóa đối tượng.':'Đã lưu thay đổi.');
-    data.refresh();
-  }
-  async function verifyWrite(){
-    if(!connected||request.current||!draft?.awaiting||!layer)return;
-    const controller=new AbortController(),{signal}=controller;
-    request.current=controller;setSaving(true);warn('');
+  async function submit(values:Record<string,unknown>) {
+    if(delta.active||!draft||!layer||saving||prefs.get(layer.meta.id)?.locked)return;
+    const {action,feature}=draft;
+    const target={...feature,properties:{...feature.properties,...values}};
+    setSaving(true);
+    warn('');
     try{
-      const confirmed=await gis.featureReceipt(layer.meta,draft.operation,draft.action,draft.awaiting,signal);
-      if(signal.aborted)return;
-      if(confirmed)finishWrite(draft.action,draft.awaiting,layer.meta.id,true);
-      else warn('Chưa tìm thấy giao dịch trong 200 lần ghi gần nhất. Bản nháp vẫn được giữ. Chưa gửi lại.');
-    }catch(error){
-      if(signal.aborted)return;
-      if(error instanceof GisError&&error.status===401)return expire();
-      if(error instanceof GisError&&error.status===404){
-        // A history resource can be unavailable while the source remains readable.
-        try{
-          await gis.resolveSource(scope,layer.meta.id,signal);
-          if(!signal.aborted)warn('Chưa đọc được lịch sử. Đã giữ bản nháp và chưa gửi lại.');
-          return;
-        }catch(probe){
-          if(signal.aborted)return;
-          if(probe instanceof GisError&&probe.status===401)return expire();
-          if(!(probe instanceof GisError)||![403,404].includes(probe.status)){
-            warn('Chưa xác minh được quyền và giao dịch. Chưa gửi lại.');return;
-          }
-        }
-      }
-      if(error instanceof GisError&&[403,404].includes(error.status)){
-        edit(null);stale(false);data.revokeWindow(layer.meta.id);data.refresh();return;
-      }
-      warn(describe(error));
-    }finally{
-      request.current=null;
-      if(!signal.aborted)setSaving(false);
-    }
-  }
-  async function submit(values:Record<string,unknown>,local=false) {
-    if(delta.active)return;
-    if(local&&draft&&layer&&!draft.awaiting&&!conflict&&!saving&&!prefs.get(layer.meta.id)?.locked){
-      setSaving(true);
-      try{
-        await delta.save(layer.meta,draft.action,{...draft.feature,properties:{...draft.feature.properties,...values}});
-        edit(null);draw(null);warn('');stale(false);
-      }catch(e){warn((e as Error).message)}finally{setSaving(false)}
-      return;
-    }
-    if(delta.batch){warn('Đang có lô cục bộ. Hãy lưu vào lô hoặc đồng bộ trước.');return}
-    if (!connected || (desktop&&!navigator.onLine) || request.current || !draft || !layer || conflict || prefs.get(layer.meta.id)?.locked) return;
-    const {action,feature:source,operation} = draft;
-    const target={...source,properties:{...source.properties,...values}};
-    const controller = new AbortController();
-    request.current = controller;
-    setSaving(true); warn('');
-    try {
-      if (resumeDraft.current){
-        let now;
-        try{now=await gis.resolveSource(scope,layer.meta.id,controller.signal)}
-        catch(e){
-          if(e instanceof GisError&&[401,403,404].includes(e.status))throw e;
-          if(!controller.signal.aborted)warn('Chưa kiểm tra được lớp sau khi kết nối lại. Chưa gửi dữ liệu.');
-          return;
-        }
-        if(controller.signal.aborted)return;
-        if(now.sourceId!==layer.meta.sourceId||now.contentRevision!==layer.meta.contentRevision||now.schemaRevision!==layer.meta.schemaRevision){
-          stale(true);warn('Phiên bản lớp đã thay đổi khi mất mạng. Chưa gửi dữ liệu.');return;
-        }
-        resumeDraft.current=false;
-      }
-      if (action === 'remove') await gis.remove(scope,layer.meta,target.id,operation,controller.signal);
-      else await gis[action](scope,layer.meta,target,operation,controller.signal);
-      if (controller.signal.aborted) return;
-      finishWrite(action,target,layer.meta.id,false);
-    } catch(error) {
-      if (controller.signal.aborted) return;
-      if (error instanceof GisError && error.status===401) return expire();
-      // A lost receipt is not a failed edit. Don't send a second mutation.
-      const status=error instanceof GisError?error.status:0;
-      if(status===403||status===404){
-        edit(null);stale(false);data.revokeWindow(layer.meta.id);data.refresh();return;
-      }
-      const uncertain=!status||status>=500||status===408;
-      if(uncertain)edit({...draft,awaiting:target});
-      else if(status===400||status===422)edit({...draft,operation:crypto.randomUUID()});
-      stale(status!==400&&status!==422);
-      warn(uncertain?'Chưa nhận được biên nhận. Kiểm tra lịch sử trước khi bỏ bản nháp.':describe(error));
-    } finally {
-      request.current=null;
-      if (!controller.signal.aborted) setSaving(false);
-    }
+      await delta.save(layer.meta,action,target);
+      edit(null);
+      draw(null);
+      if(desktop&&(action==='add'||action==='move')&&target.geometry)frame({geometry:target.geometry});
+      if(action==='add')open('details');
+      select(action==='remove'?null:{layerId:layer.meta.id,featureId:target.id});
+    }catch(e){
+      warn(e instanceof Error?e.message:'Chưa lưu được trên thiết bị. Hãy thử lại.');
+    }finally{setSaving(false)}
   }
 
   const snapKey=reviewKey&&reviewKey+':snap';
@@ -398,7 +310,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
   return { ...data,delta,addTool,layerTitles,coverage,watchFrame,watchers,updateCoverage,rowMatches,filteredLayerId,trail,trace,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
-    choose, selectRows, refresh, cancel, draft, edit, saving, submit, verifyWrite, warning, notice, conflict,
+    choose, selectRows, refresh, cancel, draft, edit, saving, submit, warning, notice,
     validateAttribute(row:LayerState,f:GisFeature,field:GisField,value:string){
       const next=fieldValue(field,value);
       checkForm(row,{...f.properties,[field.id]:next},new Set([field.id]));

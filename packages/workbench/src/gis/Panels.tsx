@@ -265,7 +265,7 @@ function Field({field}:{field:GisField}) {
   const update=(text:string)=>{
     const changes={...draft.changes,[field.id]:text};
     if (text===initial) delete changes[field.id];
-    m.edit({...draft,changes,operation:crypto.randomUUID()});
+    m.edit({...draft,changes});
   };
   // Rust accepts a non-null empty string. An existing blank must not block unrelated edits.
   const forced=profile(m.layer!).required.includes(field.id);
@@ -330,7 +330,7 @@ function DraftForm({modal=false}:{modal?:boolean}){
           .filter(field=>Object.hasOwn(draft.changes,field.id))
           .map(field=>[field.id,fieldValue(field,draft.changes[field.id])])) : {};
         if(fields)checkForm(m.layer!,{...draft.feature.properties,...values},draft.action==='save'?new Set(Object.keys(values)):undefined);
-        void m.submit(values,((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement|null)?.value==='local');
+        void m.submit(values);
       } catch(e){error((e as Error).message);}
     }}>
       <div className="ovg-data-body">
@@ -339,20 +339,18 @@ function DraftForm({modal=false}:{modal?:boolean}){
         {draft.action!=='add'&&<strong>{label(draft.feature)}</strong>}
         <FeatureFacts feature={draft.feature}/>
       </>}
-      {!m.connected&&<p role="status">Đang chờ kết nối và kiểm tra quyền. Lưu cục bộ trên máy riêng để giữ bản nháp.</p>}
+      {!m.delta.ready?<p role="status">{m.delta.message||'Đang mở bộ nhớ thiết bị…'}</p>:
+        m.delta.batch?.sent?<p role="alert">Cần đối soát lô trước khi lưu tiếp.</p>:
+        <p role="status">{m.connected?'Lưu trên thiết bị và tự động đồng bộ.':'Đang ngoại tuyến. Thay đổi sẽ tự đồng bộ khi có mạng.'}</p>}
       {draft.action==='remove' && <p role="alert">Xóa đối tượng này khỏi lớp?</p>}
       {draft.action==='move' && <p>Kiểm tra hình học mới trước khi lưu.</p>}
-      {fields && <fieldset disabled={m.saving || m.conflict}>{meta.fields.map(field=><Field field={field} key={field.id}/>)}</fieldset>}
+      {fields && <fieldset disabled={m.saving}>{meta.fields.map(field=><Field field={field} key={field.id}/>)}</fieldset>}
       {invalid && fields && <p role="alert">{invalid}</p>}
       {m.warning && <p role="alert">{m.warning}</p>}
       </div>
       <div className="gis-actions">
-      {draft.awaiting&&<button type="button" className="gis-primary" disabled={m.saving||!m.connected} onClick={m.verifyWrite}>
-          {m.saving?'Đang đối soát…':'Kiểm tra giao dịch'}</button>}
-        {m.conflict ? <button type="button" disabled={m.saving} onClick={m.refresh}>Tải lại dữ liệu</button> :
-          <button type="submit" className={draft.action==='remove'?'gis-danger':'gis-primary'} disabled={m.saving||!m.connected||!!m.delta.batch}>
-            {m.saving?'Đang lưu…':draft.action==='remove'?'Xác nhận xóa':'Lưu thay đổi'}</button>}
-        {!m.conflict&&!draft.awaiting&&m.delta.ready&&<button type="submit" value="local" title="Lưu trên thiết bị này và tự đồng bộ khi có mạng. Chỉ dùng trên máy riêng." disabled={m.saving||m.delta.active||m.delta.batch?.sent}>{draft.action==='remove'?'Xóa cục bộ và đồng bộ':'Lưu cục bộ và đồng bộ'}</button>}
+        <button type="submit" className={draft.action==='remove'?'gis-danger':'gis-primary'} disabled={m.saving||m.delta.active||!m.delta.ready||m.delta.batch?.sent}>
+          {m.saving?'Đang lưu…':draft.action==='remove'?'Xác nhận xóa':'Lưu thay đổi'}</button>
         <button type="button" disabled={m.saving} onClick={()=>{m.cancel(); error('');}}>Hủy</button>
       </div>
     </form>;
