@@ -127,3 +127,32 @@ test('malformed datum and status tags are not equivalent to absent metadata', as
     assert.equal(photo.position, undefined);
   }
 });
+
+test('desktop counts decodable distinct photos, independent of missing GPS or EXIF', async () => {
+  const { readiness, friendlyError } = await import('../apps/web/src/flycam/photos.ts');
+  const rows = [{ error: 'EXIF' }, {}, { duplicateOf: 0 }, { unreadable: true }];
+  assert.deepEqual(readiness(rows), { valid: 2, duplicates: 1, broken: 1, missing: 1, gps: false });
+  const pos = (longitude, latitude) => ({ position: { longitude, latitude, altitude: 55 } });
+  const line = [pos(1, 1), pos(2, 2), pos(3, 3)];
+  assert.equal(readiness(line).gps, false);
+  assert.equal(readiness([...line, pos(1, 2)]).gps, true);
+  assert.equal(readiness([...rows, {}]).missing, 0);
+  assert.equal(
+    friendlyError(new Error("Error invoking remote method 'run': Error: Cần thêm 1 ảnh.")),
+    'Cần thêm 1 ảnh.',
+  );
+});
+
+test('folder import orders numeric camera names by path without reordering manual selections', async () => {
+  const { orderedFlight } = await import('../apps/web/src/flycam/photos.ts');
+  const paths = ['Đợt 2/MAX_89.JPG', 'Đợt 2/MAX_10.JPG', 'Đợt 1/MAX_100.JPG', 'Đợt 2/MAX_2.JPG'];
+  const files = paths.map((webkitRelativePath) => ({ webkitRelativePath }));
+  assert.deepEqual(
+    orderedFlight(files, true).map((f) => f.webkitRelativePath),
+    [paths[2], paths[3], paths[1], paths[0]],
+  );
+  assert.deepEqual(
+    orderedFlight(files, false).map((f) => f.webkitRelativePath),
+    paths,
+  );
+});

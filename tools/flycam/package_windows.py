@@ -35,6 +35,9 @@ def x64(file):
 def package(assets, kernel, out, strip):
     root = out / "OpenViet-Flycam"
     root.mkdir(parents=True)
+    from fixture import make
+
+    make(root / "Du-an-mau.ovfly")
     extract(
         assets / "electron-v45.7.0-win32-x64.zip",
         root,

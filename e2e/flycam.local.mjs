@@ -40,6 +40,10 @@ try {
   await page.getByLabel('Lọc ảnh').selectOption('Bản trùng');
   await expect(page.locator('figcaption')).toContainText('Trùng ảnh số 1');
   await page.getByLabel('Lọc ảnh').selectOption('Tất cả');
+  await expect(page.locator('.fly-tree')).toContainText('3 ảnh');
+  await expect(page.locator('.fly-strip button')).toHaveCount(3);
+  await page.locator('.fly-strip button').nth(1).click();
+  await expect(page.locator('figcaption')).toContainText('copy.jpg');
   await button('Mốc đo').click();
   await page.getByLabel('Nguồn tọa độ').selectOption('gcp');
   await button('+ Thêm mốc').click();
@@ -48,6 +52,8 @@ try {
   await button('Bỏ dấu ảnh này').click();
   await expect(page.locator('.fly-frame text')).toHaveCount(0);
   await button('Xử lý').click();
+  await button('Nâng cao').click();
+  await expect(page.locator('.ov-fly')).not.toContainText(/colmap/i);
   for (const [name, px] of [
     ['Tiết kiệm', '960'],
     ['Cân bằng', '1800'],

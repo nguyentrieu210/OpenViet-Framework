@@ -2,16 +2,27 @@
 
 ## Mở ứng dụng
 
-Giải nén toàn bộ OpenViet-Flycam-Windows-x64.zip vào thư mục riêng có quyền ghi. Mở OpenViet-Flycam.exe bên trong. Giữ nguyên thư mục resources. Chương trình có sẵn COLMAP CPU qua PyCOLMAP, bộ máy Rust OpenViệt và các thư viện xử lý ảnh. Không cần cài Python, máy chủ web hay gói GPU. Bản thử chưa ký mã. So SHA-256 với tệp đi kèm trước khi dùng.
+Giải nén toàn bộ OpenViet-Flycam-Windows-x64.zip vào thư mục riêng có quyền ghi. Mở OpenViet-Flycam.exe bên trong. Giữ nguyên thư mục resources. Bộ xử lý ảnh ngoại tuyến đã có sẵn. Không cần cài Python, máy chủ web hay gói GPU. Bản thử chưa ký mã. So SHA-256 với tệp đi kèm trước khi dùng.
+
+## Thử nhanh
+
+Bấm Mở dự án, chọn cả thư mục Du-an-mau.ovfly bên cạnh ứng dụng. Nhấn Tiếp tục rồi Căn ảnh, Tạo DEM, Tạo Ortho và Xuất sản phẩm. Hoặc chọn Chạy tự động. Tám ảnh tổng hợp có sẵn mốc để thử xem 3D, bình đồ và đo khoảng cách. Giải nén vào nơi bạn có quyền ghi.
 
 ## Dự án đầu tiên
 
-1. Kéo thả JPEG hoặc bấm Chọn ảnh. Có thể thêm nhiều đợt. Dùng bộ lọc tìm bản trùng, ảnh lỗi và thiếu GPS. Mỗi bản trùng khớp toàn bộ nội dung chỉ tham gia tính toán một lần. Nên dùng cùng kích thước và camera, ảnh chụp gần thẳng đứng, có độ chồng phủ. Chọn ít nhất ba ảnh khác nhau.
-2. Đặt tên dự án. Trong Mốc đo, chọn Tương đối để căn thử và xem đám mây trong hệ mô hình. GPS ảnh cần ít nhất ba tâm chụp không thẳng hàng có độ cao. Sản phẩm GPS là sơ bộ, hệ cao EXIF chưa được kiểm chứng. Muốn kiểm tra sai số độc lập, dùng GCP.
-3. Trong Xử lý, chọn Tiết kiệm, Cân bằng, Chất lượng cao hoặc Tùy chỉnh. Giữ thứ tự theo tuyến bay cho bộ ảnh lớn. Ghép tất cả cặp tăng nhanh theo số ảnh. Tiêu cự tính bằng pixel theo ảnh gốc. Để 0 khi không có hiệu chuẩn. Chỉ nhập tiêu cự cố định khi dùng ảnh đã khử méo phù hợp.
-4. Bấm Chạy COLMAP. Lần đầu chọn nơi lưu. Mỗi lần đổi dữ liệu sẽ lưu bản dự án mới trong thư mục có đuôi .ovfly. Đợi chạy lần lượt, hoặc bấm Dừng và chạy lại. Nhật ký tiến độ cho biết bước đang làm. Mô hình căn ảnh và cặp chiều sâu đã hoàn tất có thể được dùng lại sau kiểm tra. Nếu dung lượng thấp, chuyển cả thư mục dự án sang ổ còn trống. Bộ nhớ đệm tính toán nằm trong .openviet-flycam/work thuộc hồ sơ người dùng. Chỉ dọn bộ nhớ đệm khi ứng dụng đã đóng và không cần chạy tiếp.
-5. Trong Kết quả, kéo để xoay đám mây, cuộn để phóng, nhấp đúp để đặt lại. Ô vàng là camera. Trên bình đồ, bấm các đỉnh để đo. Đường đo là tổng chiều dài các đoạn liên tiếp. Diện tích tự khép kín. Đo chỉ để tham khảo theo độ phân giải và chất lượng ảnh.
-6. Chọn Mở thư mục kết quả. Từng lần chạy tạo thư mục .ovresult riêng trong dự án. Giữ chung model.obj, model.mtl và texture.png để đọc mô hình có phủ ảnh. Đọc report.json để xem cấu hình, chỉ số ảnh từ 0, mức phủ, sai số và cảnh báo. Mở lại bằng Mở dự án rồi Mở kết quả, chọn đúng thư mục gốc mỗi lần. Ảnh gốc không bị ghi đè.
+1. Chọn ảnh hoặc Chọn thư mục. Khi chọn thư mục, ứng dụng xếp theo đường dẫn và số trong tên ảnh. Thêm từng đợt nếu cần giữ thứ tự riêng. Dùng JPEG cùng máy ảnh, cùng kích thước, gần thẳng đứng và chồng phủ. Kiểm tra số ảnh đọc được, bản trùng và ảnh hỏng. Chọn Tiếp tục.
+2. Căn ảnh. Mặc định Cân bằng. Khi có đủ vị trí GPS và độ cao, ứng dụng chọn bản đồ sơ bộ. Có thể chọn Mốc đo để dùng điểm khống chế và điểm kiểm. Ảnh thiếu tọa độ vẫn có thể dựng 3D trong hệ tương đối. Lần đầu chọn nơi lưu dự án. Sau khi căn, kéo để xoay, cuộn để thu phóng, nhấp đúp để đặt lại. Ô vàng là camera.
+3. Tạo DEM khi đã định vị. Xem Bề mặt và Địa hình. Lớp địa hình chỉ là ước tính từ những gì ảnh nhìn thấy.
+4. Tạo Ortho để ghép bình đồ trực giao. Bấm các đỉnh trên bình đồ để đo. Đường đo là tổng các đoạn liên tiếp. Diện tích tự khép kín.
+5. Xuất sản phẩm. Mở thư mục kết quả hoặc bấm tệp để lưu riêng. Giữ chung model.obj, model.mtl và texture.png. Với bình đồ đã định vị, dùng WebP và S3 để xuất bản web.
+
+Chạy tự động dùng các sản phẩm đã chọn. Mở Nâng cao để chọn ghép theo tuyến hoặc tất cả cặp, hiệu chuẩn tiêu cự và đầu ra. Dùng Tiết kiệm cho máy ít RAM. Có thể Dừng, chạy lại và dùng lại các bước đã kiểm tra.
+
+## Lưu ảnh liên kết
+
+Dự án Windows mới chỉ liên kết tệp gốc. Không xóa ảnh sau khi lưu. Khi ảnh đổi vị trí hoặc chuyển dự án sang máy khác, chọn Mở dự án rồi chọn thư mục trực tiếp chứa ảnh khi được hỏi. Có thể chọn nhiều thư mục. Mã kiểm tra phải khớp kể cả khi tên ảnh đổi. Nếu đã sửa nội dung, khôi phục ảnh gốc hoặc tạo dự án mới.
+
+Mỗi lần thay đổi dữ liệu và lưu sẽ tạo một phiên bản .ovfly. Mỗi lần xử lý có thư mục .ovresult riêng. Chọn Mở dự án trước Mở kết quả. Bộ đệm trong .openviet-flycam/work thuộc hồ sơ người dùng chứa ảnh đã chuẩn hóa, mô hình và chiều sâu. Bộ đệm và kết quả cần dung lượng đĩa riêng. Chỉ dọn bộ đệm sau khi đóng ứng dụng. Gói di động từ web và mẫu cũ lưu kèm ảnh.
 
 ## Mốc khống chế và điểm kiểm
 
@@ -31,7 +42,7 @@ Chọn zoom, chất lượng, rồi bấm Xuất bản WebP lên S3. Máy tạo 
 
 ## Phạm vi kiểm chứng
 
-Chương trình không đặt hạn ngạch tổng số ảnh hoặc kích thước dự án. Khả năng thực tế phụ thuộc RAM, đĩa, độ phân giải, độ phủ và đặc tính COLMAP. RAM là ngân sách dự kiến, không phải trần cưỡng chế. Ảnh rất lớn còn chịu giới hạn giải mã của thư viện. Bộ khớp cho mỗi mốc chọn 64 tia trải đều khi có nhiều dấu hơn. Mỗi ô bình đồ dùng một nhóm camera gần nhất. Lưới là bề mặt địa hình 2,5D. Không có mặt dưới hoặc mô hình vật thể mọi hướng. DTM ước tính không thay phép đo đất dưới tán. Không có chứng nhận đo đạc, tăng tốc CUDA hoặc cam kết tương đương mọi tính năng Metashape.
+Chương trình không đặt hạn ngạch tổng số ảnh hoặc kích thước dự án. Khả năng thực tế phụ thuộc RAM, đĩa, độ phân giải, độ phủ và đặc tính của bộ ảnh. RAM là ngân sách dự kiến, không phải trần cưỡng chế. Ảnh rất lớn còn chịu giới hạn giải mã của thư viện. Bộ khớp cho mỗi mốc chọn 64 tia trải đều khi có nhiều dấu hơn. Mỗi ô bình đồ dùng một nhóm camera gần nhất. Lưới là bề mặt địa hình 2,5D. Không có mặt dưới hoặc mô hình vật thể mọi hướng. DTM ước tính không thay phép đo đất dưới tán. Không có chứng nhận đo đạc, tăng tốc CUDA hoặc cam kết tương đương mọi tính năng Metashape.
 
 ## Dựng lại trong môi trường phát triển
 

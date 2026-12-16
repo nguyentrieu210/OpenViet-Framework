@@ -36,17 +36,26 @@ def write(path, value):
     temp.replace(path)
 
 
-def inspect(root):
+def inspect(root, sources=None):
     path = root / "project.json"
     if path.is_symlink() or (root / "images").is_symlink():
         raise ValueError("Không mở liên kết tệp.")
     data = path.read_bytes()
     project = json.loads(data)
-    if project["version"] != 1 or str(uuid.UUID(project["id"])) != project["id"]:
+    if (
+        project["version"] != (1 if sources is None else 2)
+        or str(uuid.UUID(project["id"])) != project["id"]
+    ):
         raise ValueError("Sai phiên bản hoặc định danh dự án.")
+    if sources is not None and (
+        not isinstance(sources, list)
+        or len(sources) != len(project["photos"])
+        or any(not isinstance(s, str) or not Path(s).is_absolute() for s in sources)
+    ):
+        raise ValueError("Liên kết ảnh không hợp lệ. Mở lại dự án.")
     total = 0
     for i, photo in enumerate(project["photos"]):
-        f = root / "images" / f"{i}.jpg"
+        f = Path(sources[i]) if sources is not None else root / "images" / f"{i}.jpg"
         if f.is_symlink() or not f.is_file() or digest(f) != photo["sha256"]:
             raise ValueError(f"Ảnh số {i + 1} thay đổi hoặc không còn tồn tại.")
         total += f.stat().st_size
@@ -122,19 +131,34 @@ def cache_lock(work):
             marker.unlink()
 
 
-def run(root, job=None, cache_dir=None):
+def run(root, job=None, cache_dir=None, sources=None, phase="auto"):
     start = time.monotonic()
     progress("Xác minh ảnh nguồn", 2)
-    p, total, source_hash = inspect(root)
+    p, total, source_hash = inspect(root, sources)
     job = job or str(uuid.uuid4())
     if str(uuid.UUID(job)) != job:
         raise ValueError("Mã chạy không hợp lệ.")
-    cfg = settings(p["profile"])
+    options = dict(p["profile"])
+    if phase == "align":
+        options.update(stage="align", outputs=[])
+    elif phase in ("dem", "ortho"):
+        if p["ref"]["mode"] == "relative":
+            raise ValueError("Chọn GPS hoặc mốc đo trước khi tạo bản đồ.")
+        outputs = ["cloud", "dsm", "dtm"]
+        if phase == "ortho":
+            outputs.append("ortho")
+            if "mesh" in options["outputs"]:
+                outputs.append("mesh")
+        options.update(stage="full", outputs=outputs)
+    elif phase != "auto":
+        raise ValueError("Bước xử lý không hợp lệ.")
+    cfg = settings(options)
+    cfg["phase"] = phase
     cv2.setNumThreads(cfg["threads"])
     key = hashlib.sha256(
         json.dumps(
             [
-                3,
+                4,
                 [f["sha256"] for f in p["photos"]],
                 p["ref"]["focal"],
                 cfg["side"],
@@ -155,13 +179,13 @@ def run(root, job=None, cache_dir=None):
         model = cached_model(receipt, model_dir)
         resumed = model is not None
         if resumed:
-            progress("Tiếp tục từ mô hình COLMAP đã xác minh", 38)
+            progress("Tiếp tục từ mô hình đã xác minh", 38)
 
         else:
             with tempfile.TemporaryDirectory(dir=work) as temp:
                 stage = Path(temp) / "stage"
                 stage.mkdir()
-                model = align(p, root, stage, cfg, progress)
+                model = align(p, root, stage, cfg, progress, sources)
                 if model_dir.exists():
                     shutil.rmtree(model_dir)
                 stage.replace(model_dir)
@@ -260,7 +284,7 @@ def run(root, job=None, cache_dir=None):
                         "DTM ước tính từ bề mặt nhìn thấy, không đo được đất dưới tán kín."
                     )
             progress("Kiểm tra toàn vẹn và đóng kết quả", 97)
-            if inspect(root)[2] != source_hash:
+            if inspect(root, sources)[2] != source_hash:
                 raise ValueError("Dự án đã thay đổi khi xử lý.")
             report["files"] = {f.name: digest(f) for f in dest.iterdir()}
             report["seconds"] = round(time.monotonic() - start, 2)
@@ -272,7 +296,15 @@ def run(root, job=None, cache_dir=None):
 
 if __name__ == "__main__":
     try:
-        run(Path(sys.argv[1]).resolve(), sys.argv[2] if len(sys.argv) > 2 else None)
+        raw = sys.stdin.buffer.read() if "--linked" in sys.argv[3:] else None
+        run(
+            Path(sys.argv[1]).resolve(),
+            sys.argv[2] if len(sys.argv) > 2 else None,
+            sources=json.loads(raw) if raw else None,
+            phase=next(
+                (x[8:] for x in sys.argv[3:] if x.startswith("--phase=")), "auto"
+            ),
+        )
     except Exception as error:
         print(json.dumps(dict(error=str(error)[:600])), flush=True)
         sys.exit(1)

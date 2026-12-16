@@ -114,12 +114,23 @@ except ValueError as error:
 
 
 class DepthCache(unittest.TestCase):
+    def test_bounded_stereo_search(self):
+        from products import fits_stereo_window
+
+        self.assertFalse(fits_stereo_window(800, 556, 304))
+        self.assertFalse(fits_stereo_window(800, -859, 304))
+        self.assertFalse(fits_stereo_window(800, -795, 128))
+        self.assertTrue(fits_stereo_window(800, 56, 304))
+        self.assertTrue(fits_stereo_window(800, -359, 304))
+        self.assertTrue(fits_stereo_window(600, -96, 192))
+
     def test_repair_only_damaged_pairs(self):
         views = [{"i": i, "c": [i, 0, 0], "r": np.eye(3)} for i in range(3)]
         result = (np.ones((2, 3)), np.zeros((2, 3), dtype=np.uint8))
-        with tempfile.TemporaryDirectory() as directory, patch(
-            "products.stereo", return_value=result
-        ) as stereo:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("products.stereo", return_value=result) as stereo,
+        ):
             work = Path(directory)
             np.save(work / "sparse.npy", np.ones((3, 3)))
 
@@ -296,8 +307,60 @@ class Workflow(unittest.TestCase):
     def test_blank_and_corrupt(self):
         root = self.base / "blank"
         make(root, True)
-        with self.assertRaisesRegex(ValueError, "COLMAP|điểm"):
+        with self.assertRaisesRegex(ValueError, "Không ghép được ảnh|điểm"):
             run(root, cache_dir=self.cache)
         (root / "images/0.jpg").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "thay đổi"):
             inspect(root)
+
+
+class InputReview(unittest.TestCase):
+    def test_distinct_readable_before_matching(self):
+        from alignment import align
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            p = make(root)
+            p["photos"] = p["photos"][:4]
+            p["photos"][2] = p["photos"][1]
+            (root / "images/3.jpg").write_bytes(b"corrupt")
+            with self.assertRaisesRegex(
+                ValueError, "2/4.*1 trùng.*1 không đọc được.*thêm 1"
+            ):
+                align(p, root, root, settings(p["profile"]), lambda *_: None)
+
+    def test_multi_picture_and_exif_fallback(self):
+        from alignment import camera_image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "ảnh.JPG"
+            frame = Image.new("RGB", (32, 16), "red")
+            frame.save(f, format="MPO", save_all=True, append_images=[frame.copy()])
+            with Image.open(f) as sample:
+                self.assertEqual(sample.format, "MPO")
+            self.assertEqual(camera_image(f).size, frame.size)
+            frame.save(f, "JPEG")
+            with patch(
+                "alignment.ImageOps.exif_transpose", side_effect=ValueError("EXIF")
+            ):
+                self.assertGreater(camera_image(f).getpixel((1, 1))[0], 240)
+
+    def test_linked_sources_are_out_of_band(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            f = root / "ảnh ngoài.jpg"
+            f.write_bytes(b"sample")
+            from flight import digest
+
+            p = dict(
+                id="fa74aa19-5de9-4ff1-ac8c-f2a8aeab3092",
+                version=2,
+                photos=[dict(sha256=digest(f), path=str(f))],
+            )
+            (root / "project.json").write_text(json.dumps(p))
+            with self.assertRaises(ValueError):
+                inspect(root)
+            self.assertEqual(inspect(root, [str(f)])[1], 6)
+            f.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "thay đổi"):
+                inspect(root, [str(f)])

@@ -12,3 +12,10 @@ Xây dựng một ứng dụng đo ảnh hàng không tiếng Việt cho ngườ
 
 ## Điều kiện thực hiện
 Làm việc trong thư mục phát triển riêng trên ubuntu-sv-lts, i7-14700T qua vps1, kiểm tra tải và đĩa. Không dùng dữ liệu thật, không chạy trên PC chủ máy, không triển khai, không công khai mã hay tải dữ liệu lên kho thật. Dùng Spec Kit, tuân thủ AGENTS.md và luồng kiểm tra của dự án. Đối chiếu từng FR và SC của [SPEC 030](spec.md) với thao tác thực tế, ghi rõ sai lệch rồi sửa và chạy lại.
+
+## Phản hồi Windows 16/12/2026
+Sau khi bấm chạy, thông báo nội bộ yêu cầu ba JPEG khác nhau dù số tệp đủ. Cần làm rõ ngay lúc chọn ảnh. Dùng bố cục máy tính kiểu Metashape với cây dự án, vùng xem ảnh và mô hình, dải ảnh nhỏ. Hướng dẫn ba bước, giữ công cụ chuyên sâu và giấu tên bộ tính trong giao diện.
+
+Windows phải làm việc trực tiếp với ảnh gốc, không nhân đôi thư viện khi tạo dự án. Đối chiếu toàn bộ giao diện, thao tác và tính năng Metashape Professional. Ghi rõ từng năng lực, điều kiện kiểm chứng và phần chưa đạt.
+
+Ưu tiên giao diện theo ảnh chụp từ chủ máy với 176 ảnh đã nhận GPS. Quy trình trực quan 1 Chọn ảnh, 2 Căn ảnh, 3 Tạo DEM, 4 Tạo Ortho, 5 Xuất. Cùng thiết kế trên web và Windows. Duy trì lựa chọn chạy tự động. Kiểm tra khả năng đọc JPEG từ máy ảnh khi EXIF lỗi hoặc có nhiều khung.
