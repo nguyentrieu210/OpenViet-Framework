@@ -68,6 +68,9 @@ export function parseResult(json: string, snapshot: { id: string; source: string
     !v.fit ||
     !v.config ||
     !v.files ||
+    typeof v.files !== 'object' ||
+    Array.isArray(v.files) ||
+    Object.values(v.files).some((sum) => typeof sum !== 'string' || !/^[a-f0-9]{64}$/.test(sum)) ||
     !Array.isArray(v.warnings) ||
     !Array.isArray(v.points) ||
     !v.points.every((a: unknown) => vector(a, 6)) ||
@@ -81,5 +84,20 @@ export function parseResult(json: string, snapshot: { id: string; source: string
     )
   )
     throw Error('Kết quả sai phiên bản, dự án hoặc lần chạy.');
+  const grid = v.grid;
+  const raster = Object.keys(v.files).some((name) => /^(ortho|dtm|dsm)\.(png|tif)$/.test(name));
+  if (
+    (raster && (v.status !== 'complete' || !Number.isSafeInteger(v.fit.epsg) || v.fit.epsg <= 0 || !grid)) ||
+    (grid != null &&
+      (!Number.isFinite(grid.left) ||
+        !Number.isFinite(grid.top) ||
+        !Number.isFinite(grid.gsd) ||
+        grid.gsd <= 0 ||
+        !Number.isSafeInteger(grid.width) ||
+        grid.width <= 0 ||
+        !Number.isSafeInteger(grid.height) ||
+        grid.height <= 0))
+  )
+    throw Error('Kết quả bản đồ thiếu định vị, không đạt kiểm tra hoặc sai lưới đo.');
   return v;
 }

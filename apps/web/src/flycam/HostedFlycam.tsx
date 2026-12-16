@@ -349,7 +349,6 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     if (!files.length || busy) return;
     try {
       if (isResult) {
-        setStage(5);
         if (!snapshot) throw Error('Mở đúng dự án đã lưu trước.');
         const tree = filesByName(files),
           manifest = tree.get('report.json');
@@ -365,18 +364,23 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
               new File([new Uint8Array(data)], name, { type: 'image/png' }),
             ]),
           );
+          setStage(5);
           result({ report: checked, files: previews, local: true });
           go('Kết quả');
           done('');
           return;
         }
-        detach();
-        browserModel.current = undefined;
+        // Only switch sessions once the whole manifest has been verified.
+        const verified = new Map([['report.json', manifest]]);
         for (const [name, expected] of Object.entries(report.files)) {
           const f = tree.get(name);
           if (!f || (await hash(f)) !== expected) throw Error('Thiếu hoặc sai tệp ' + name);
+          verified.set(name, f);
         }
-        result({ report, files: tree, local: false });
+        detach();
+        browserModel.current = undefined;
+        setStage(5);
+        result({ report, files: verified, local: false });
         go('Kết quả');
       } else {
         const opened = await openProject(files, (i) => progress({ label: 'Đọc ảnh ' + (i + 1), percent: 0 }));

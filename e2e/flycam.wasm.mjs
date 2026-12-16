@@ -6,7 +6,7 @@ import { chromium, expect } from '@playwright/test';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 await checkCompute();
 const root = await mkdtemp(join(tmpdir(), 'ovf-wasm-')),
@@ -86,12 +86,41 @@ try {
   assert.equal(report.config.acceleration.extraction, 'WASM');
   await download('sparse.zip');
   await download('cloud.ply');
+  await copyFile(join(root, 'cloud.ply'), join(root, 'original.ply'));
+  const savedIds = () =>
+    page.evaluate(
+      () =>
+        new Promise((resolve, reject) => {
+          const db = indexedDB.open('openviet-flycam-resume-v1');
+          db.onerror = () => reject(db.error);
+          db.onsuccess = () => {
+            const jobs = db.result.transaction('jobs').objectStore('jobs').getAllKeys();
+            jobs.onsuccess = () => resolve(jobs.result);
+            jobs.onerror = () => reject(jobs.error);
+            db.result.close();
+          };
+        }),
+    );
+  const alignmentIds = await savedIds();
+  assert.ok(alignmentIds.length);
+  const incoming = await mkdtemp(join(root, 'incoming-'));
+  const loadResult = () => page.getByLabel('Thư mục kết quả').setInputFiles(incoming);
+  for (const f of ['report.json', 'sparse.zip']) await copyFile(join(root, f), join(incoming, f));
+  // A failed import must leave the alignment and its checkpoint usable.
+  for (const invalid of ['missing', 'corrupt']) {
+    if (invalid === 'corrupt') await writeFile(join(incoming, 'cloud.ply'), 'truncated');
+    await loadResult();
+    await expect(page.getByRole('status')).toContainText('Thiếu hoặc sai tệp cloud.ply');
+    await expect(button('Tạo DEM')).toBeEnabled();
+    await expect(button('Đám mây 3D')).toHaveAttribute('aria-pressed', 'true');
+  }
   await button('Tạo DEM').click();
   await expect(page.getByRole('status')).toContainText('Dựng điểm dày', { timeout: 30000 });
   await button('Dừng').click();
   await expect(page.getByRole('status')).toContainText('Đã dừng');
   await button('Tạo DEM').click();
   await expect(button('Tạo Ortho')).toBeVisible({ timeout: 150000 });
+  assert.deepEqual(await savedIds(), alignmentIds);
   await expect(button('Bình đồ')).toHaveCount(0);
   await button('Tạo Ortho').click();
   await expect(button('Bình đồ')).toHaveAttribute('aria-pressed', 'true', { timeout: 150000 });
@@ -138,6 +167,16 @@ try {
   await checkS3(page, browser, root, origin, (url) => {
     allowed = url;
   });
+  // A stray preview from another run must never enable a map or measurement.
+  await copyFile(join(root, 'ortho.tif'), join(incoming, 'ortho.png'));
+  await copyFile(join(root, 'original.ply'), join(incoming, 'cloud.ply'));
+  await loadResult();
+  await expect(button('↓ sparse.zip')).toBeVisible();
+  await expect(button('Đám mây 3D')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button('Bình đồ')).toHaveCount(0);
+  await expect(button('↓ ortho.png')).toHaveCount(0);
+  await expect(button('↓ dsm.tif')).toHaveCount(0);
+  console.log('PASS failed result import preserves DEM workflow, unlisted preview ignored');
   await button('Ảnh').click();
   project.marks.find((m) => m.role === 'check').xyz[0] += 5;
   await writeFile(path, JSON.stringify(project));
