@@ -21,6 +21,8 @@ test('EDIT-08 · stale writer cannot overwrite a competing edit',async t=>{
   await expect(dlg).toHaveCount(0);
   await expect.poll(()=>attempts,{timeout:12000}).toBe(1);
   await expect(button('Đồng bộ ngay')).toBeEnabled();
+  await expect(page.getByText(/Dữ liệu GIS đã thay đổi/)).toBeVisible();
+  await expect(page.locator('.gis-inspect h3')).toHaveText('Giao dịch 2');
   await expect(button('Đối soát')).toHaveCount(0);
   const download=page.waitForEvent('download');
   await button('Tải bản nháp').click();
@@ -29,6 +31,13 @@ test('EDIT-08 · stale writer cannot overwrite a competing edit',async t=>{
   assert.equal(draft.base,wire.source.content_revision);
   assert.ok(!draft.sent);
   await page.waitForTimeout(3200);
+  assert.equal(attempts,1);
+  page.once('dialog',d=>d.dismiss());
+  await button('Bỏ lô').click();
+  await expect(button('Tải bản nháp')).toBeEnabled();
+  page.once('dialog',d=>d.accept());
+  await button('Bỏ lô').click();
+  await expect(button('Bỏ lô')).toHaveCount(0);
   assert.equal(attempts,1);
 });
 

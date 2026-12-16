@@ -146,7 +146,7 @@ export function MapPanel() {
     <GisMap quickCapture={m.desktop&&!m.shapeWork} projectCrs={m.doc.projectCrs} onViewport={region.viewport}
       onCoverage={scope?m.updateCoverage:undefined} trackFrame={m.watchers>0} crsRequest={m.crsRequest} resumeKey={m.desktop&&m.reviewKey&&m.scope.projectId&&m.doc.base&&!m.loading&&!m.failure&&
       (!m.layers.length||m.layers.some(r=>r.meta.readable))?m.reviewKey+':resume-v1':undefined}
-      renderScope={scope} progress={progress} preference={m.reviewKey?m.reviewKey+":crs":undefined} snapPolicy={m.snapping} onSnapping={value=>m.setSnapping(prev=>({...prev,enabled:value}))}
+      renderScope={scope} progress={progress} preference={m.reviewKey?m.reviewKey+":crs":undefined} ortho={m.desktop&&m.ortho} setOrtho={m.desktop?m.setOrtho:undefined} snapPolicy={m.snapping} onSnapping={value=>m.setSnapping(prev=>({...prev,enabled:value}))}
       configureSnap={()=>m.open('snapping')} frame={m.savedGeometry} navigation={globe?null:m.navigation} digitizingHost={m.digitizing} grid={{visible:grid,change:showGrid}} imagery={imagery||terrain==='off'&&m.rasters.length>0}
       background={!workspaceActive||m.loading||globe||(!Background||terrain==='off')&&!m.rasters.length&&!m.cadFrame&&!m.trail?undefined:(view,size,bearing)=><>
         {Background&&terrain!=='off'&&<Suspense fallback={null}><Background progress={m.desktop?reportTiles:undefined} view={view} size={size} bearing={bearing} source={terrain}
