@@ -190,7 +190,7 @@ function show({ title, store, layers, base, date, edit, total }, id) {
     el("layers").append(label);
   }
   let vertex;
-  let dirty=false,saving=false,saveTimer;
+  let dirty=false,saving=false,saveTimer,editVersion=0;
   function choose(row) {
     if(embedded&&(dirty||saving))return;
     vertex = null;
@@ -207,7 +207,14 @@ function show({ title, store, layers, base, date, edit, total }, id) {
     el("save").disabled = el("props").readOnly && el("shape").readOnly;
     render();
   }
-  const changed=()=>{if(!embedded||!selected)return;dirty=true;notify('dirty');clearTimeout(saveTimer);saveTimer=setTimeout(()=>el('edit').requestSubmit(),650);};
+  const scheduleSave=()=>{clearTimeout(saveTimer);saveTimer=setTimeout(()=>el('edit').requestSubmit(),650);};
+  const changed=()=>{
+    if(!embedded||!selected)return;
+    editVersion++;
+    dirty=true;
+    notify('dirty');
+    if(!saving)scheduleSave();
+  };
   if(embedded){
     el('props').oninput=changed;el('shape').oninput=changed;
     addEventListener('beforeunload',e=>{if(dirty||saving){e.preventDefault();e.returnValue='';}});
@@ -217,7 +224,7 @@ function show({ title, store, layers, base, date, edit, total }, id) {
     run(async () => {
       if(saving||!selected)return;
       clearTimeout(saveTimer);
-      const row = selected;
+      const row = selected, version = editVersion;
       saving=true;
       try{await edit(row.layer, {
         type: "Feature",
@@ -225,7 +232,11 @@ function show({ title, store, layers, base, date, edit, total }, id) {
         properties: JSON.parse(el("props").value),
         geometry: JSON.parse(el("shape").value),
       });
-      }finally{saving=false;}
+      }finally{
+        saving=false;
+        if(version!==editVersion)scheduleSave();
+      }
+      if(version!==editVersion)return;
       dirty=false;notify('saved');
       if (row === selected) choose(store.rows.get(row.h));
       el("results").replaceChildren();
