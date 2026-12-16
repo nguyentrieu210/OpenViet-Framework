@@ -8,7 +8,8 @@ import {TreeActions,GroupDialog,DetachDialog,type TreeMenu} from './LayerActions
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {IconDown,IconFolder,IconSearch,IconSettings} from '@arco-design/web-react/icon';
 import {normalizeSearchText} from '../registries';
-import {useGis} from './projectModel';
+import {outsideScale} from './symbolLegend';
+import {useFrameFilter,useGis} from './projectModel';
 import type {LayerState} from './useProject';
 import {LayerTools,Swatch} from './LayerDock';
 import {MapDocumentPanel} from './MapDocumentPanel';
@@ -49,9 +50,11 @@ export function LayerTree(){
     }
     return tree;
   },[m.layers]);
+  const inFrame=useFrameFilter(state==='view'&&!m.alternate);
+  useEffect(()=>{if(m.alternate&&state==='view')setState('all')},[m.alternate,state]);
   const filtered=!!query||state!=='all';
   const ordered=useMemo(()=>treeRows(m.layers),[m.layers]);
-  const rows=ordered.filter(r=>(state==='all'||(state==='on'?r.visible:state==='off'?!r.visible:r.meta.editable))
+  const rows=ordered.filter(r=>(state==='all'||(state==='view'?r.visible&&r.meta.readable&&inFrame?.has(r.meta.id):state==='on'?r.visible:state==='off'?!r.visible:r.meta.editable))
     &&(!query||normalizeSearchText([r.meta.name,m.prefs.get(r.meta.id)?.alias,r.ref?.group,kinds[r.meta.geometryType]].join(' ')).includes(query)));
   const locked=m.loading||m.busy||m.doc.working||!!m.doc.pending;
   const hidden=(path:string)=>!filtered&&closed.has(path);
@@ -171,8 +174,9 @@ export function LayerTree(){
       <select aria-label="Lọc lớp" value={state} onChange={e=>setState(e.target.value)}>
         <option value="all">Tất cả</option><option value="on">Đang hiện</option><option value="off">Đang ẩn</option>
         <option value="edit">Được sửa</option>
+        {m.desktop&&!m.alternate&&<option value="view">Trong khung 2D</option>}
       </select></div>}
-    {!rows.length&&filtered&&<small>Không có lớp phù hợp.</small>}
+    {!rows.length&&filtered&&<small>{state==='view'&&!inFrame?'Đang xác định vùng nhìn…':state==='view'?'Không có hình đã tải phù hợp trong khung.':'Không có lớp phù hợp.'}</small>}
     {rows.map((row,index)=>{
       const parts=row.meta.readable?row.ref?.group?.split('/')??[]:[];
       const prev=rows[index-1];
@@ -181,6 +185,7 @@ export function LayerTree(){
       const count=featureCount??(row.features.length?row.features.length+'+':'—');
       const chosen=selectionCounts.get(id)??(m.selected?.layerId===id?1:0);
       const classified=classesFor(row)||!!renderer(row)?.rules.length;
+      const distant=readable&&outsideScale(row,m.coverage?.zoom);
       const indicator=readable?indicators(row):'';
       const paths=parts.map((_,i)=>parts.slice(0,i+1).join('/'));
       return <div key={row.meta.id}>
@@ -256,14 +261,14 @@ export function LayerTree(){
             {readable?count+(chosen?'/'+chosen:''):'—'}</button>}
           {alias===id&&readable?<LayerAlias row={row} finish={()=>rename('')}/>:
           <button disabled={locked||!row.meta.readable} onDoubleClick={e=>{if(!e.shiftKey&&!e.ctrlKey&&!e.metaKey){m.showProperties(row.meta.id)}}}
-            data-tree-layer={row.meta.id} aria-pressed={batch.includes(row.meta.id)}
+            data-tree-layer={row.meta.id} data-out-of-scale={distant||undefined} aria-pressed={batch.includes(row.meta.id)}
             onClick={e=>select(row.meta.id,e)} title={row.meta.name}
             draggable={!locked&&!filtered} aria-keyshortcuts="F2 F7 Alt+Enter Alt+ArrowUp Alt+ArrowDown Shift+F10 Control+A"
             aria-description="Ctrl hoặc Shift để chọn nhiều lớp. Kéo hoặc dùng Alt và mũi tên để đổi thứ tự."
             onDragStart={e=>dragStart(e,targets(row.meta.id))} onDragEnd={endDrag}
             onKeyDown={e=>key(e,row.meta.id)}>
             <strong title={readable?[display,kinds[row.meta.geometryType]||row.meta.geometryType,
-              'EPSG:'+row.meta.nativeCrs,count+' đối tượng',m.prefs.get(id)?.locked?'Đã khóa':row.meta.editable?'Có thể sửa':'Chỉ đọc',indicator].filter(Boolean).join(' · '):undefined}>{display}</strong>
+              'EPSG:'+row.meta.nativeCrs,count+' đối tượng',m.prefs.get(id)?.locked?'Đã khóa':row.meta.editable?'Có thể sửa':'Chỉ đọc',indicator,distant?'Ngoài tỷ lệ':''].filter(Boolean).join(' · '):undefined}>{display}</strong>
             <small>{!row.meta.readable?'Không thể đọc':[kinds[row.meta.geometryType]||row.meta.geometryType,
               row.meta.featureCount,row.meta.editable?'':'Chỉ đọc'].filter(v=>v!==null&&v!=='').join(' · ')}</small>
           </button>}
@@ -276,7 +281,7 @@ export function LayerTree(){
             <IconSettings/>
           </button>
         </div>}
-        {classified&&!folded.has(id)&&!paths.some(hidden)&&<ClassLegend row={row} indent={Math.min(4,parts.length)*9+8}/>}
+        {classified&&!folded.has(id)&&!paths.some(hidden)&&<ClassLegend row={row} items={id===m.filteredLayerId?m.rows:undefined} indent={Math.min(4,parts.length)*9+8}/>}
       </div>;
     })}
     {!m.desktop&&<MapDocumentPanel/>}

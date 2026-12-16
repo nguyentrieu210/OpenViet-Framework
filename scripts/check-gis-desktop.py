@@ -118,6 +118,14 @@ def run_desktop():
         group.addLayer(layer)
         layers.append(layer)
     nodes = group.children()
+    root = project.layerTreeRoot()
+    root.setCustomLayerOrder(list(reversed(layers)))
+    root.setHasCustomLayerOrder(True)
+    assert [item.id() for item in root.layerOrder()] == [item.id() for item in reversed(layers)]
+    assert [item.layerId() for item in group.children()] == [item.id() for item in layers]
+    root.setHasCustomLayerOrder(False)
+    assert [item.id() for item in root.layerOrder()] == [item.id() for item in layers]
+    print('Custom order independent of duplicate-name tree', flush=True)
     nodes[1].setItemVisibilityChecked(False)
     assert [node.layerId() for node in nodes] == [layer.id() for layer in layers]
     assert not group.isItemVisibilityCheckedRecursive()

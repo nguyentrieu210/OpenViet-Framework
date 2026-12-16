@@ -58,8 +58,8 @@ export function ClassificationEditor({row,apply}:{row:LayerState;apply:(patch:St
   </>;
 }
 
-export function ClassLegend({row,indent=0}:{row:LayerState;indent?:number}){
-  const {entries,variable}=useMemo(()=>symbolLegend(displaySet(row)),[row]);
+export function ClassLegend({row,items=row.features,indent=0}:{row:LayerState;items?:LayerState['features'];indent?:number}){
+  const {entries,variable}=useMemo(()=>symbolLegend(displaySet({...row,features:items}),row),[row,items]);
   if(!entries.length)return null;
   const custom=glyph(row);
   const partial=row.next||row.meta.featureCount!==row.features.length;
@@ -72,7 +72,7 @@ export function ClassLegend({row,indent=0}:{row:LayerState;indent?:number}){
       const diameter=Math.min(16,Math.max(6,size*2));
       return <div role="listitem" key={i} data-color={color}>
         {custom?<svg width="18" height="16" viewBox="0 0 20 18" style={{color,opacity}} aria-hidden>
-          <SymbolKey glyph={custom} kind={row.meta.geometryType}/></svg>:<i data-shape={row.meta.geometryType} style={{color,opacity,borderColor:outline,
+          <SymbolKey glyph={custom} kind={row.meta.geometryType} outline={outline} size={size}/></svg>:<i data-shape={row.meta.geometryType} style={{color,opacity,borderColor:outline,
           width:point?diameter:undefined,height:point?diameter:line?Math.min(9,size):undefined}}/>}
         <span title={name}>{name}</span><small>{count}</small>
       </div>;

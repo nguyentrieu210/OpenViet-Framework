@@ -78,7 +78,7 @@ function bucket(c:Classes,v:unknown){
 export function featureColor(c:Classes,props:Record<string,unknown>){
   return c.colors.at(bucket(c,get(props,c.field)))!;
 }
-export function distribution(row:LayerState,c:Classes):Bucket[]{
+export function distribution(row:LayerState,c:Classes,source=row):Bucket[]{
   const result=c.colors.map((color,i)=>({color,count:0,name:i===c.colors.length-1?'Giá trị khác':
     c.mode==='category'?c.keys[i]==='null'?'NULL':'Chưa có dữ liệu':
       (i?'(':'[')+c.edges[i]+' – '+c.edges[i+1]+']'}));
@@ -87,6 +87,15 @@ export function distribution(row:LayerState,c:Classes):Bucket[]{
     const entry=result.at(i)!;
     if(c.mode==='category'&&i>=0&&!entry.count&&value!=null)entry.name=value===''?'Chuỗi rỗng':String(value);
     entry.count++;
+  }
+  // A display filter can hide the last visible instance of a known category.
+  if(c.mode==='category'&&source.features!==row.features&&source.meta.readable&&source.meta.id===row.meta.id){
+    const missing=new Set(c.keys.flatMap((key,i)=>!result[i].count&&key!=='null'?[i]:[]));
+    for(const f of source.features){
+      if(!missing.size)break;
+      const value=get(f.properties,c.field),i=bucket(c,value);
+      if(missing.delete(i))result[i].name=value===''?'Chuỗi rỗng':String(value);
+    }
   }
   return result;
 }

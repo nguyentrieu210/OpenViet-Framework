@@ -13,3 +13,5 @@ PyQGIS 3.44.16-Solothurn, cây Điểm khảo sát rồi Ranh giới. Sau setCus
 Bộ thử Rust/PostGIS biệt lập 277af6fb. Chọn hai lớp khác nhau giữa hai khung, bật theo góc xoay rồi quay bản đồ chính bằng phím ]. Góc hiển thị trên khung phụ bằng góc chính.
 
 T158 · Địa cầu. Đo RGB tâm canvas trên hai lớp điểm chồng, kiểm tra cả trước và sau khi đảo thứ tự trong khi lớp dưới đang được chọn. Bấm lại phải chọn lớp vẽ trên. Ghi tâm sau kéo, mức phóng 1,25 và trạng thái dừng xoay, trở lại bản đồ phẳng đã xoay 15° rồi mở Địa cầu và so ba giá trị. Lưới dùng chung ở hai chế độ. Camera chỉ giữ trong vòng đời khung bản đồ dự án.
+
+T162 · Ca OUTPUT-03 thay thứ tự vẽ, giữ thứ tự cây, chuyển riêng thứ tự chú giải và in bằng tên cá nhân. check-gis-desktop.py so thứ tự của hai lớp bộ nhớ trùng tên khi chuyển cờ thứ tự tùy chỉnh.

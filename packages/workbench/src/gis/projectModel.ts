@@ -8,7 +8,7 @@ import {paintFor,caption} from './styleRules';
 import {classesFor,featureColor} from './classification';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {sameSource} from './sourceCatalog';
-import {preferences,personalLayer,type LayerPreference} from './layerPreferences';
+import {displayTitles,preferences,personalLayer,type LayerPreference} from './layerPreferences';
 import {matchesRule,rulesFor,labelField,labelStyle,type LabelStyle} from './mapLabels';
 import {snapOptions} from './snapOptions';
 import {instant} from './timeSeries';
@@ -104,6 +104,8 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   const [navigation,mountNavigation]=useState<HTMLDivElement|null>(null);
   const [tileError,failed]=useState(false);
   const [cadFrame,displayCad]=useState<import('./cadFrame').CadFrame>();
+  const [coverage,updateCoverage]=useState<{zoom:number;ids?:Set<string>}>();
+  const [watchers,watchFrame]=useState(0);
   const [alternate,switchView]=useState(false);
   const [sketching,setSketching]=useState(false);
   const [digitizing,mountDigitizing]=useState<HTMLDivElement|null>(null);
@@ -194,16 +196,19 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   }
   const feature = layer?.meta.id === selected?.layerId
     ? layer?.features.find(f=>f.id===selected?.featureId) : undefined;
-  const rows = useMemo(() => {
+  const rowMatches = useMemo(() => {
     const key = normalizeSearchText(filter);
-    return (layer?.features ?? []).filter(f => !key || (searchField
+    return (f:GisFeature)=>!key || (searchField
       ? [f.properties[searchField]] : [f.id,...Object.values(f.properties)])
-      .some(value=>normalizeSearchText(String(value ?? '')).includes(key)));
-  },[filter,layer,searchField]);
+      .some(value=>normalizeSearchText(String(value ?? '')).includes(key));
+  },[filter,searchField]);
+  const rows=useMemo(()=>(layer?.features??[]).filter(rowMatches),[layer,rowMatches]);
+  const filteredLayerId=filteredMap&&!busy?layer?.meta.id:undefined;
   const themes=useMapThemes(scope.projectId?reviewKey:undefined,layers);
+  const layerTitles=useMemo(()=>displayTitles(layers.filter(r=>r.meta.readable).map(r=>r.meta),prefs),[layers,prefs]);
   const mapLayers=useMemo(()=>themes.ordered.filter(row=>row.visible).map(row=>
-    mapViewLayer(row,filteredMap&&!busy&&layer===row?rows:row.features,!prefs.get(row.meta.id)?.skip)
-  ),[themes.ordered,layer,rows,filteredMap,busy,prefs]);
+    mapViewLayer(row,filteredLayerId===row.meta.id?rows:row.features,!prefs.get(row.meta.id)?.skip)
+  ),[themes.ordered,rows,filteredLayerId,prefs]);
 
   useEffect(()=>()=>request.current?.abort(),[]);
   useEffect(()=>{
@@ -365,7 +370,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   useEffect(()=>{
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
-  return { ...data,trail,trace,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
+  return { ...data,layerTitles,coverage,watchFrame,watchers,updateCoverage,rowMatches,filteredLayerId,trail,trace,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
     choose, selectRows, refresh, cancel, draft, edit, saving, submit, verifyWrite, warning, notice, conflict,
     validateAttribute(row:LayerState,f:GisFeature,field:GisField,value:string){
       const next=fieldValue(field,value);
@@ -386,6 +391,17 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       setPicks([]); select(null); search(''); data.setActive(id);
     },
   };
+}
+
+// The tree and legend can be docked independently. Only intersect geometry on demand.
+export function useFrameFilter(enabled:boolean){
+  const {coverage,watchFrame}=useGis();
+  useEffect(()=>{
+    if(!enabled)return;
+    watchFrame(n=>n+1);
+    return ()=>watchFrame(n=>n-1);
+  },[enabled,watchFrame]);
+  return enabled?coverage?.ids:undefined;
 }
 
 export const ProjectContext = createContext<ReturnType<typeof useProjectModel>|null>(null);

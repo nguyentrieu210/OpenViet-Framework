@@ -15,7 +15,9 @@ import {useContext,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {IconInfoCircle,IconSearch,IconBranch,IconStorage,IconFolder,IconDown,IconRight,IconLocation,IconRefresh,IconPlus,IconFolderAdd,IconEye,IconEyeInvisible,IconExpand,IconShrink} from '@arco-design/web-react/icon';
 import {GisError,type GisClient} from './api';
-import {useGis} from './projectModel';
+import {treeRows} from './layerTree';
+import {outsideScale} from './symbolLegend';
+import {useFrameFilter,useGis} from './projectModel';
 import {describe,type LayerState} from './useProject';
 import {CreateDialog} from './ProjectTools';
 import {normalizeSearchText} from '../registries';
@@ -26,19 +28,29 @@ export function Swatch({row}:{row:LayerState}){
   const colors=rules?.length?rules.slice(0,3).map(r=>r.color):classesFor(row)?.colors.slice(0,3);
   return <svg className="ovg-layer-key" width="19" height="18" viewBox="0 0 20 18" aria-hidden="true"
     style={{color:row.color,opacity:row.ref?.style?.opacity??1}}>
-    {custom?<SymbolKey kind={kind} glyph={custom}/>:colors?colors.map((fill,i)=><rect key={i} fill={fill} x={1+i*18/colors.length} y="3" width={18/colors.length} height="12" rx="1"/>):kind.endsWith('Point')?<circle cx="10" cy="9" r={Math.min(7,row.ref?.style?.radius??5)} fill="currentColor"/>:
+    {custom?<SymbolKey kind={kind} glyph={custom} size={kind.endsWith("Point")?row.ref?.style?.radius:row.ref?.style?.width}/>:colors?colors.map((fill,i)=><rect key={i} fill={fill} x={1+i*18/colors.length} y="3" width={18/colors.length} height="12" rx="1"/>):kind.endsWith('Point')?<circle cx="10" cy="9" r={Math.min(7,row.ref?.style?.radius??5)} fill="currentColor"/>:
       kind.endsWith('LineString')?<path d="M1 13L7 5L12 10L19 3" fill="none" stroke="currentColor" strokeWidth={Math.min(5,row.ref?.style?.width??2)}/>:
       <path d="M2 14L4 4L13 2L18 8L15 15Z" stroke="currentColor" fill="currentColor" fillOpacity=".3" strokeWidth="1.6"/>}
   </svg>;
 }
 export function Legend(){
   const m=useGis();
-  const rows=m.layers.filter(r=>r.visible&&r.meta.readable);
+  const [frame,limit]=useState(false),[tree,follow]=useState(false);
+  const scoped=frame&&!m.alternate;
+  const inFrame=useFrameFilter(scoped);
+  const ordered=tree&&m.themes.custom?treeRows(m.layers):m.themes.ordered;
+  const rows=ordered.filter(r=>r.visible&&r.meta.readable&&(!scoped||inFrame?.has(r.meta.id)));
   return <div className="gis-panel ovg-catalog ovg-legend" aria-label="Ký hiệu các lớp">
-    {!rows.length&&<p>Chưa có lớp đang hiển thị.</p>}
+    {m.desktop&&<div className="ovg-legend-options">
+      {!m.alternate&&<label title="Chỉ lớp có hình đã tải trong vùng nhìn"><input type="checkbox" checked={frame} onChange={e=>limit(e.target.checked)}/>Trong khung 2D</label>}
+      {m.themes.custom&&<select aria-label="Thứ tự chú giải" value={tree?'tree':'draw'} onChange={e=>follow(e.target.value==='tree')}>
+        <option value="draw">Thứ tự vẽ</option><option value="tree">Cây lớp</option>
+      </select>}
+    </div>}
+    {!rows.length&&<p>{scoped?inFrame?'Không có hình đã tải trong khung.':'Đang xác định vùng nhìn…':'Chưa có lớp đang hiển thị.'}</p>}
     {rows.map(row=><Fragment key={row.meta.id}><button disabled={m.busy||m.doc.working||!!m.doc.pending} onClick={()=>{
       m.activate(row.meta.id,false);m.open('style');
-    }}><Swatch row={row}/><span>{row.ref?.group&&<small>{row.ref.group.split('/').join(' › ')}</small>}{m.prefs.get(row.meta.id)?.alias||row.meta.name}{indicators(row)&&<small>{indicators(row)}</small>}</span></button><ClassLegend row={row}/></Fragment>)}
+    }}><Swatch row={row}/><span>{row.ref?.group&&<small>{row.ref.group.split('/').join(' › ')}</small>}{m.layerTitles.get(row.meta.id)}{outsideScale(row,m.coverage?.zoom)&&<small>Ngoài tỷ lệ</small>}{indicators(row)&&<small>{indicators(row)}</small>}</span></button><ClassLegend row={row} items={m.filteredLayerId===row.meta.id?m.rows:undefined}/></Fragment>)}
   </div>;
 }
 

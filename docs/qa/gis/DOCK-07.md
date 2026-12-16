@@ -9,3 +9,5 @@ Còn thiếu kiểm chứng trực tiếp QGIS, quy tắc ký hiệu nhiều h�
 Đợt T145 dùng cùng điều kiện hiển thị ở cây và chú giải in. Kiểm thêm nhãn vùng có lỗ và số lượng sau khi lọc. Cần so dấu, nét đứt và họa tiết native.
 
 T147 dùng chung hình mẫu cho dòng lớp, tab Chú giải và từng hạng màu. Màu tự động theo thuộc tính vẫn chỉ minh họa mẫu gốc.
+
+T162 · LiveApp.tsx dòng 521–523 và QgisWorkspace.tsx ở 0c49d376 dùng vùng nhìn sau di chuyển. Ca mới tách bộ lọc cây và chú giải, kiểm pan, xoay, nghiêng, ẩn lớp và ngoài tỷ lệ. Đo trên hình đã nạp, không đo số điểm ảnh bị che bởi lớp khác.

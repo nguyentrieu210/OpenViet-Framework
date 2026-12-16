@@ -38,3 +38,54 @@ test('DOCK-07 · polygon anchor stays on the surface, outside interior rings',()
   expect(x>0&&x<100&&y>0&&y<100).toBeTruthy();
   expect(x>20&&x<80&&y>20&&y<80).toBeFalsy();
 });
+
+test('DOCK-07 · lọc khung 2D độc lập giữa cây và chú giải khi di chuyển, xoay, nghiêng',async t=>{
+  const {page,button}=await session(t);
+  const canvas=page.getByTestId('gis-map-canvas');
+  const tree=page.locator('[data-tree-layer]');
+  await button('Lọc cây lớp').click();
+  const mode=page.getByLabel('Lọc lớp',{exact:true});
+  await mode.selectOption('view');
+  await expect(tree).toHaveCount(2);
+  await button('Xem').click();
+  await page.getByRole('menuitem',{name:'Chú giải',exact:true}).click();
+  const legend=page.locator('.ovg-legend'),items=legend.locator(':scope > button');
+  await expect(items).toHaveCount(2);
+  await canvas.press(']');await canvas.press('Shift+ArrowUp');
+  for(let i=0;i<12;i++)await canvas.press('Shift+ArrowRight');
+  await expect(tree).toHaveCount(0);
+  await expect(items).toHaveCount(2);
+  await legend.getByLabel('Trong khung 2D').check();
+  await expect(items).toHaveCount(0);
+  await expect(legend).toContainText('Không có hình đã tải trong khung.');
+  await mode.selectOption('all');
+  await expect(tree).toHaveCount(2);
+  await expect(items).toHaveCount(0);
+  await canvas.press('Home');
+  await expect(items).toHaveCount(2);
+  await page.getByLabel('Hiển thị Ranh giới',{exact:true}).uncheck();
+  await expect(items).toHaveCount(1);
+  await expect(tree).toHaveCount(2);
+  await expect(items.first()).toContainText('Điểm khảo sát');
+});
+
+test('DOCK-07 · ngoài tỷ lệ vẫn giữ lớp, về đúng tỷ lệ tự hiện lại',async t=>{
+  const {page,button}=await session(t);
+  const name=page.locator('[data-tree-layer]').first(),dlg=page.locator('.ovg-layer-dialog');
+  await name.dblclick();
+  await dlg.getByRole('button',{name:'Hiển thị',exact:true}).click();
+  await dlg.getByLabel('Zoom tối thiểu',{exact:true}).press('End');
+  await dlg.getByRole('button',{name:'OK',exact:true}).click();
+  await expect(name).toHaveAttribute('data-out-of-scale','true');
+  await button('Xem').click();
+  await page.getByRole('menuitem',{name:'Chú giải',exact:true}).click();
+  const legend=page.locator('.ovg-legend');
+  await expect(legend).toContainText('Ngoài tỷ lệ');
+  await expect(page.getByLabel('Hiển thị Điểm khảo sát',{exact:true})).toBeChecked();
+  await name.dblclick();
+  await dlg.getByRole('button',{name:'Hiển thị',exact:true}).click();
+  await dlg.getByLabel('Zoom tối thiểu',{exact:true}).press('Home');
+  await dlg.getByRole('button',{name:'OK',exact:true}).click();
+  await expect(legend).not.toContainText('Ngoài tỷ lệ');
+  await expect(name).not.toHaveAttribute('data-out-of-scale','true');
+});

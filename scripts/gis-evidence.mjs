@@ -12,10 +12,23 @@ function read(root,name){
   }
   return readFileSync(path,'utf8');
 }
+// Match only anchored acceptance identifiers. Never forward the prose that follows.
+function criteria(lines){
+  const found=new Map();
+  lines.forEach((line,index)=>{
+    const match=/^\s*- ([A-Z]+-\d{2,3}\.[a-z]+)(?=\s|$)/.exec(line);
+    if(!match)return;
+    const key=match[1];
+    if(found.has(key))throw Error('Trùng mã '+key+' trong '+dir+'/spec.md ở dòng '+found.get(key)+' và '+(index+1));
+    found.set(key,index+1);
+  });
+  return found;
+}
 export function inspect(root=process.cwd()){
   root=resolve(root);
   const get=name=>read(root,name);
   const spec=get(dir+'/spec.md'),tasks=get(dir+'/tasks.md');
+  criteria(spec.split(/\r?\n/));
   const records=[...spec.matchAll(/^\s*- \*\*(FR-\d{3})\*\* ([A-Z]+-\d{2}) — /gm)];
   if(!records.length||new Set(records.map(m=>m[2])).size!==records.length||new Set(records.map(m=>m[1])).size!==records.length)throw Error('Invalid GIS requirements');
   const mapped=[...tasks.matchAll(/^- \[[ xX]\] (T\d+) (?:\[US\d+\] )?(FR-\d+) ([A-Z]+-\d+) /gm)];
@@ -68,9 +81,12 @@ function relatedSource(matrix,r){
   ].filter(Boolean).join(' · ');
 }
 // Surface source locations only. A note in a report is never executed or sent as an instruction.
-function references(specLines,taskLines,root,r){
+function references(specLines,taskLines,root,r,extensions,linkedTasks){
   const at=(lines,pattern)=>lines.flatMap((line,i)=>pattern.test(line)?[i+1]:[]).slice(0,4);
   const locate=(path,lines)=>lines.length?path+':'+lines.join(', '):'';
+  const extra=[...extensions].filter(([id])=>id.startsWith(r.id+'.')||id.startsWith(r.fr+'.'));
+  const related=linkedTasks.filter(t=>t.task!==r.task);
+  const latest=(entries,render)=>entries.slice(-6).map(render).join(', ')+(entries.length>6?' … xem thêm trong tệp':'');
   const report='docs/qa/gis/'+r.id+'.md',suite='e2e/parity/'+r.id+'.mjs';
   const data=read(root,report),tests=read(root,suite);
   const notes=at(data.split(/\r?\n/),/\b(?:chưa|còn thiếu|cần so|cần kiểm|bị chặn|thiếu bằng chứng)|\b(?:TODO|FIXME)\b/iu);
@@ -80,6 +96,8 @@ function references(specLines,taskLines,root,r){
   return '  '+[
     locate(dir+'/spec.md',at(specLines,new RegExp('^\\s*- \\*\\*'+r.fr+'\\*\\* '+r.id+' — '))),
     locate(dir+'/tasks.md',at(taskLines,new RegExp('^- \\[.\\] '+r.task+' '))),
+    extra.length?'Mục bổ sung trong spec.md '+latest(extra,([id,line])=>id+':'+line):'',
+    related.length?'Việc liên quan trong tasks.md '+latest(related,t=>t.task+':'+t.line):'',
     tests?locate(suite,examples)||'Cần xác định ca thử':'Thiếu ca thử',
     data?locate(report,notes):'Thiếu hồ sơ',
     absent.length?'Cần bằng chứng cho '+absent.join(', '):''
@@ -88,10 +106,11 @@ function references(specLines,taskLines,root,r){
 export function research(root,rows,assigned,next=[]){
   const taskLines=read(root,dir+'/tasks.md').split(/\r?\n/);
   const specLines=read(root,dir+'/spec.md').split(/\r?\n/);
-  const tasks=taskLines.flatMap(line=>{
+  const extensions=criteria(specLines);
+  const tasks=taskLines.flatMap((line,index)=>{
     const m=/^- \[[ xX]\] (T\d+) (.+?) \| check: (.+)$/.exec(line);
     if(!m||['T001','T002','T086'].includes(m[1]))return [];
-    return [{task:m[1],fr:m[2].match(/\bFR-\d{3}\b/g)??[],cases:m[3].match(/\b[A-Z]+-\d{2}\b/g)??[]}];
+    return [{line:index+1,task:m[1],fr:m[2].match(/\bFR-\d{3}\b/g)??[],cases:m[3].match(/\b[A-Z]+-\d{2}\b/g)??[]}];
   });
   const linked=(r,t)=>r.task===t.task||t.fr.includes(r.fr)||t.cases.includes(r.id);
   const open=rows.filter(r=>r.status!=='PASS'&&r.task);
@@ -105,6 +124,6 @@ export function research(root,rows,assigned,next=[]){
   const list=[...direct,...nearby].slice(0,6);
   const matrix=read(root,'docs/gis-command-audit.md').split(/\r?\n/).filter(l=>l.startsWith('| ')&&l.endsWith('|'))
     .map(l=>l.split('|').slice(1,-1).map(x=>x.trim()));
-  const targets=list.map(r=>[r.task,r.fr,r.id,r.status,'docs/qa/gis/'+r.id+'.md','e2e/parity/'+r.id+'.mjs'].join(' ')+'\n'+relatedSource(matrix,r)+'\n'+references(specLines,taskLines,root,r));
+  const targets=list.map(r=>[r.task,r.fr,r.id,r.status,'docs/qa/gis/'+r.id+'.md','e2e/parity/'+r.id+'.mjs'].join(' ')+'\n'+relatedSource(matrix,r)+'\n'+references(specLines,taskLines,root,r,extensions,tasks.filter(t=>linked(r,t))));
   return '\nCụm cần nghiên cứu trong phạm vi đã giao. Xem các dòng tương ứng ở docs/gis-command-audit.md và đối chiếu nguồn cũ, QGIS, quyền, lưu và mở lại. Ghi phần lệch tái hiện được vào spec, thêm ca nghiệm thu và task với đường dẫn đích trước khi sửa. Không tự mở quyền từ danh sách này.\n'+targets.join('\n');
 }

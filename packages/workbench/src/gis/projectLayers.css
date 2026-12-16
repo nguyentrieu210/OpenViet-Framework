@@ -134,3 +134,7 @@
 .ovg-batch-settings output{font-size:11px;min-width:36px;text-align:right;font-variant-numeric:tabular-nums}
 .ovg-label-options input[type=color],.ovg-batch-settings input[type=color]{width:36px;height:23px;min-width:0;padding:1px;cursor:pointer}
 .gis-panel :is(.ovg-label-copy,.ovg-batch-settings) button{font-size:12px;padding:3px 6px;min-height:24px}
+.ovg-layer-dock [data-out-of-scale] strong{font-style:italic;color:var(--text-secondary)}
+.ovg-legend-options{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;margin-bottom:5px}
+.ovg-legend-options label{display:inline-flex;align-items:center;gap:4px}
+.ovg-legend-options select{min-width:0;width:auto;margin-left:auto;font:inherit}

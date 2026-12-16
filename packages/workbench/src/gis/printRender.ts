@@ -3,6 +3,11 @@ function strokes(glyph:string|undefined,width:number){
   const pattern=spacing(glyph,width);
   return pattern?' stroke-dasharray="'+pattern+'"':'';
 }
+function casing(shape:string,tone:string|undefined,width:number,area:boolean){
+  if(!tone||!/^#[\da-f]{6}$/i.test(tone))return '';
+  return '<'+shape+' fill="none" stroke="'+tone+'" stroke-opacity="'+(area?.78:.85)+'" stroke-width="'+
+    (width+(area?2:2.5)*.19)+'"/>';
+}
 function areaPaint(glyph:string|undefined,id:string){
   if(glyph==='none')return ' fill="none"';
   return hatch(glyph)?' fill="url(#'+id+')"':' fill-opacity=".26"';
@@ -11,7 +16,7 @@ function inkPattern(glyph:string|undefined,id:string,tone:string){
   const line=hatch(glyph);
   return !line?'':'<defs><pattern id="'+id+'" width="2" height="2" patternUnits="userSpaceOnUse" viewBox="0 0 8 8"><path fill="none" stroke="'+tone+'" stroke-width="'+(glyph==='dots'?2.4:1)+'" d="'+line+'" stroke-linecap="round"/></pattern></defs>';
 }
-import {anchorFor} from './mapLabels';
+import {anchorFor,placeLabel} from './mapLabels';
 import {project,unproject,readShape,type XY} from './mapGeometry';
 import type {GisFeature} from './api';
 import {size,valid,scale,groundScale,world,clamp,type Item,type Ink,type Page} from './printPlan';
@@ -62,7 +67,7 @@ function legend(i:Item,layers:Ink[],zoom:number){
   let symbols=0;
   const rows:{title:string;icon?:string;bold?:boolean}[]=[];
   for(const l of layers){
-    if(!atZoom(l,zoom))continue;
+    if(!l.features.length||!atZoom(l,zoom))continue;
     const icon=(tint:string,opacity:number,outline?:string,size=2)=>{
       const fill=/^#[\da-f]{6}$/i.test(tint)?tint:'#157899';
       const stroke=outline&&/^#[\da-f]{6}$/i.test(outline)?outline:fill;
@@ -70,13 +75,16 @@ function legend(i:Item,layers:Ink[],zoom:number){
       const glyph=l.view?.style?.glyph,pointPath=marker(glyph),id='k-'+i.id+'-'+(++symbols);
       if(l.meta.geometryType.endsWith('Point')&&pointPath)return '<path d="'+pointPath+'" transform="translate(4.5 -1.3) scale('+clamp(size*.025,.08,.2)+')" fill-rule="evenodd" stroke-width=".5"'+attrs+'/>';
       if(l.meta.geometryType.endsWith('Point'))return '<circle cx="4.5" cy="-1.3" r="'+clamp(size*.25,.8,2)+'"'+attrs+' stroke-width=".3"/>';
-      if(l.meta.geometryType.endsWith('LineString'))return '<path d="M2 0L7 -3" stroke="'+fill+'" opacity="'+opacity+'" stroke-width="'+clamp(size*.19,.2,2)+'"'+strokes(glyph,.38)+'/>';
-      return inkPattern(glyph,id,fill)+'<rect x="2" y="-3" width="5" height="3" stroke="'+stroke+'" opacity="'+opacity+'"'+
-        (glyph?'':' fill="'+fill+'"')+areaPaint(glyph,id)+' stroke-width=".4"/>';
+      const width=clamp(size*.19,.2,2);
+      const line=l.meta.geometryType.endsWith('LineString');
+      const shape=line?'path d="M2 0L7 -3"'+strokes(glyph,width):'rect x="2" y="-3" width="5" height="3"';
+      const paint=line?' fill="none"':(glyph==='none'||hatch(glyph)?'':' fill="'+fill+'"')+areaPaint(glyph,id);
+      return (line?'':inkPattern(glyph,id,fill))+'<g opacity="'+opacity+'">'+casing(shape,outline,width,!line)+
+        '<'+shape+' stroke="'+fill+'" stroke-width="'+width+'"'+paint+'/></g>';
     };
     const entries=l.legend?.entries.filter(e=>e.count)??[];
     const point=l.meta.geometryType.endsWith('Point'),style=l.view?.style;
-    rows.push({title:l.meta.name+(l.legend?.variable?' *':''),bold:!!entries.length,
+    rows.push({title:(l.title??l.meta.name)+(l.legend?.variable?' *':''),bold:!!entries.length,
       icon:entries.length?undefined:icon(l.color,style?.opacity??1,style?.outline,point?style?.radius??5:style?.width)});
     for(const e of entries)rows.push({title:e.name,icon:icon(e.color,e.opacity,e.outline,e.size)});
     if(l.legend?.variable)rows.push({title:'* Theo dữ liệu'});
@@ -105,6 +113,12 @@ function frame(i:Item,layers:Ink[],crs:number){
   };
   const path=(line:XY[])=>'M'+line.map(v=>point(xy(v))).join('L');
   let content='',seq=0;
+  const candidates:{anchor:XY;priority:number;text:string;color:string;px:number;radius:number;background:boolean}[]=[];
+  // The map placement algorithm uses screen pixels. Each frame has its own collision domain.
+  const mm=.28;
+  const extent={width:i.w/mm,height:i.h/mm};
+  const occupied:Parameters<typeof placeLabel>[0]=[];
+
   for(const l of layers.slice().reverse()){
     if(!atZoom(l,c.zoom))continue;
     const base=/^#[\da-f]{6}$/i.test(l.color)?l.color:'#157899';
@@ -125,21 +139,26 @@ function frame(i:Item,layers:Ink[],crs:number){
         if(pointPath)content+='<path d="'+pointPath+'" fill-rule="evenodd" transform="translate('+n(x)+' '+n(y)+') scale('+radius/10+')" stroke-width="1" stroke="'+(styled?.outline??'white')+'"/>';
         else content+='<circle cx="'+n(x)+'" cy="'+n(y)+'" r="'+radius+'" stroke="'+(styled?.outline??'white')+'"/>';
       }
-      for(const line of s.lines)content+='<path d="'+path(line)+'" fill="none"'+strokes(glyph,thickness)+'/>';
-      for(const poly of s.polygons)content+='<path d="'+poly.map(r=>path(r)+'Z').join('')+'"'+areaPaint(glyph,id)+' fill-rule="evenodd"/>';
+      const outline=styled?.outline??l.view?.style?.outline;
+      for(const line of s.lines){
+        const mark='path d="'+path(line)+'"'+strokes(glyph,thickness);
+        content+=casing(mark,outline,thickness,false)+'<'+mark+' fill="none"/>';
+      }
+      for(const poly of s.polygons){
+        const mark='path d="'+poly.map(r=>path(r)+'Z').join('')+'"';
+        content+=casing(mark,outline,thickness,true)+'<'+mark+areaPaint(glyph,id)+' fill-rule="evenodd"/>';
+      }
       content+='</g>';
       const key=l.view?.style?.label;
       const label=l.view?.textFor?.(f.properties)??(key&&Object.hasOwn(f.properties,key)?f.properties[key]:null);
       const labels=l.view?.style?.labels;
-      if(label!=null&&typeof label!=='object'&&!labels?.labelSelectedOnly){
+      if(label!=null&&label!==''&&typeof label!=='object'&&(!labels?.labelSelectedOnly||l.marked?.has(f.id))){
         const anchor=anchorFor(s,xy,{width:i.w,height:i.h},labels?.labelPartial??false);
-        if(anchor){
-          const [x,y]=anchor,isPoint=s.points.length>0;
-          const fill=labels?.labelColor??'#142638';
-          const backdrop=labels?.labelBackground?' paint-order="stroke" stroke="white" stroke-width="1"':'';
-          content+='<text x="'+n(x+(isPoint?radius+1:0))+'" y="'+n(y)+'" text-anchor="'+(isPoint?'start':'middle')+
-            '" fill="'+fill+'" font-size="'+n((labels?.labelSize??12)*.28)+'"'+backdrop+'>'+esc(String(label).slice(0,96))+'</text>';
-        }
+        if(anchor)candidates.push({
+          anchor:[anchor[0]/mm,anchor[1]/mm],priority:labels?.labelPriority??5,
+          text:String(label).slice(0,96),color:labels?.labelColor??'#142638',px:labels?.labelSize??12,
+          radius:s.points.length?radius/mm:0,background:!!labels?.labelBackground
+        });
       }
     }
   }
@@ -151,6 +170,21 @@ function frame(i:Item,layers:Ink[],crs:number){
       const label=crs===4326?unproject(p)[axis].toFixed(5)+'°':Math.round(p[axis])+' m';
       content+='<path d="'+(axis?'M0,'+v+'h'+i.w:'M'+u+',0v'+i.h)+'" stroke="#5b7382" stroke-opacity=".55" stroke-width=".15"/>'+
         '<text x="'+(axis?1:u+1)+'" y="'+(axis?v-1:4)+'" font-size="2.8">'+label+'</text>';
+    }
+  }
+  if(candidates.length){
+    const measure=typeof document==='undefined'?null:document.createElement('canvas').getContext('2d');
+    candidates.reverse().sort((a,b)=>b.priority-a.priority);
+    for(const {text,color,px,anchor,radius,background} of candidates){
+      if(measure)measure.font='600 '+px+'px "DejaVu Sans", sans-serif';
+      const width=Math.ceil(measure?.measureText(text).width??text.length*px)+10,height=Math.ceil(px*1.3)+4;
+      const box=placeLabel(occupied,extent,anchor,radius,width,height);
+      if(!box)continue;
+      const {x,y}=box;
+      if(background)content+='<rect fill="white" fill-opacity=".93" rx=".7" x="'+n((x+1)*mm)+'" y="'+n((y+1)*mm)+
+        '" width="'+n((width-2)*mm)+'" height="'+n((height-2)*mm)+'"/>';
+      content+='<text x="'+n((x+width/2)*mm)+'" y="'+n((y+height/2+px*.34)*mm)+'" text-anchor="middle" font-weight="600"'+
+        ' fill="'+color+'" font-size="'+n(px*mm)+'">'+esc(text)+'</text>';
     }
   }
   return content;

@@ -104,6 +104,24 @@ test('Spec gate validates assigned files, patch paths, verification and exact tr
     const h=hook(event);
     assert.match(h.reason??h.hookSpecificOutput.additionalContext,/T003 FR-001 SHELL-01 MISSING docs\/qa\/gis\/SHELL-01.md e2e\/parity\/SHELL-01.mjs/);
   }
+  const originalSpec='- **FR-001** SHELL-01 — Sample';
+  const extraTasks='- [ ] T003 [US1] FR-001 SHELL-01 `source` | check: fixture\n- [ ] T086 FR-001 `source` | check: all';
+  file(d+'/tasks.md',extraTasks+'\n- [ ] T135 [US1] FR-004 unrelated text `source` | check: SHELL-01');
+  file(d+'/spec.md',originalSpec+'\n- SHELL-01.a do not forward\n- FR-001.b never echo\n- SHELL-02.a unrelated');
+  assert.equal(run(['start',d,'T003','T086']).status,0);
+  for(const name of ['SessionStart','SubagentStart','UserPromptSubmit','Stop','SubagentStop']){
+    const h=hook(name),out=h.reason??h.hookSpecificOutput.additionalContext;
+    assert.match(out,/SHELL-01\.a:2, FR-001\.b:3/);
+    assert.match(out,/T135:3/);
+    assert.doesNotMatch(out,/do not forward|never echo|SHELL-02\.a/);
+  }
+  file(d+'/spec.md',originalSpec+'\n- SHELL-01.a one\n- SHELL-01.a two');
+  assert.equal(run(['start',d,'T086']).status,0);
+  assert.match(hook('Stop').reason,/Trùng mã SHELL-01\.a .* dòng 2 và 3/);
+  file(d+'/spec.md',originalSpec);
+  file(d+'/tasks.md',extraTasks);
+  setup();
+  assert.equal(run(['review','next','T003 check shell command aliases and permissions']).status,0);
   const matrix='docs/gis-command-audit.md';
   file(matrix,'| SHELL-01 | FR-001 | P | workspace.gis | WORKSPACE | Desktop.tsx | apps/frontend/src/CoreCommandBar.tsx |');
   const first=brief();

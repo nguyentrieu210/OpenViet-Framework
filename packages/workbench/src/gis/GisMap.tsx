@@ -47,6 +47,8 @@ export type GisMapLayer = {
 };
 export type MapTool = 'zoomBox' | 'rect' | 'poly' | 'identify' | 'select' | 'pan' | 'distance' | 'area';
 export interface GisMapProps {
+  trackFrame?:boolean;
+  onCoverage?:React.Dispatch<React.SetStateAction<{zoom:number;ids?:Set<string>}|undefined>>;
   onViewport?:(view:MapView,size:MapSize,bearing:number,pitch:number,zoom:number,paused:boolean)=>(()=>void)|void;
   renderScope?:string;
   progress?:string;
@@ -142,7 +144,7 @@ function FeatureShape({ shape, color, active, project, style, selectionColor }: 
   const id=useId(),glyph=style?.glyph,pointPath=marker(glyph),lineDash=spacing(glyph,width);
   const stroke = active ? selectionColor??'#e6670a' : color;
   return <>
-    {shape.polygons.length>0&&glyph&&hatch(glyph)&&<Hatch id={id} glyph={glyph}/>}
+    {shape.polygons.length>0&&glyph&&hatch(glyph)&&<Hatch id={id} glyph={glyph} tone={stroke}/>}
     {shape.polygons.map((rings, i) => {
       const d = rings.map(ring => pathData(ring, project) + 'Z').join('');
       return <g key={i}>
@@ -222,7 +224,7 @@ const PaintedScene=memo(function PaintedScene({children}:{paused:boolean;childre
 },(_,next)=>next.paused);
 
 export function GisMap({
-  onViewport,projectCrs,crsRequest,resumeKey,renderScope,progress,preference,navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
+  onViewport,onCoverage,trackFrame,projectCrs,crsRequest,resumeKey,renderScope,progress,preference,navigation,frame,digitizingHost, layers, selected, marked, onPick, fitSetKey, onSelect, editMode, onApply, onCancel, fitKey, fitSelectionKey, disabled, grid, topLayerFirst,
   snapPolicy,onSnapping,configureSnap,review, fitSource, tool, onToolChange, fitLayerKey, activeLayerId, background, onCenter, imagery, restoreCamera,
 }: GisMapProps) {
   const canvas = useRef<SVGSVGElement>(null);
@@ -394,6 +396,24 @@ export function GisMap({
   const [sketch,draw]=useState<XY[]>([]);
   const [hint,report]=useState('');
   const [method,setMethod]=useState<Change>('replace');
+  useEffect(()=>()=>onCoverage?.(undefined),[onCoverage,renderScope]);
+  useEffect(()=>{
+    if(!onCoverage||moving||paused||!size.width||!size.height)return;
+    const timer=setTimeout(()=>{
+      const ids=trackFrame?new Set<string>():undefined;
+      if(ids){
+        const frame=rectangle([0,0],[size.width,size.height]);
+        const projectPoint=(point:XY)=>plane.screen(toScreen(point,view,size));
+        for(const f of visible){
+          if(!ids.has(f.ref.layerId)&&overlaps(f.shape,frame,projectPoint))ids.add(f.ref.layerId);
+        }
+      }
+      onCoverage(prev=>prev?.zoom===zoom&&(ids===prev.ids||ids&&prev.ids&&ids.size===prev.ids.size&&
+        [...ids].every(id=>prev.ids!.has(id)))?prev:{zoom,ids});
+    },140);
+    return ()=>clearTimeout(timer);
+  },[onCoverage,renderScope,trackFrame,visible,zoom,view.center[0],view.center[1],view.resolution,
+    size.width,size.height,bearing,pitch,moving,paused]);
   const screen=(point:XY)=>plane.screen(toScreen(point,view,size));
   const region=sketch.map(screen);
   function pick(area:XY[],event:{ctrlKey:boolean;metaKey:boolean;shiftKey:boolean;altKey:boolean}){

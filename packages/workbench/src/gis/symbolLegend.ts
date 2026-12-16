@@ -9,10 +9,15 @@ export function displaySet(row:LayerState){
   const features=rule.filterField?row.features.filter(f=>matchesRule(f.properties,rule)):row.features;
   return features===row.features?row:{...row,features};
 }
-export function symbolLegend(row:LayerState){
+export function outsideScale(row:LayerState,zoom?:number){
+  if(!row.visible||zoom===undefined)return false;
+  const {minZoom,maxZoom}=rulesFor(row);
+  return zoom<minZoom||zoom>maxZoom;
+}
+export function symbolLegend(row:LayerState,source=row){
   const spec=renderer(row),style=row.ref?.style,classes=classesFor(row);
   const point=row.meta.geometryType.endsWith('Point');
-  const items=spec?.rules.length?counts(row,spec):classes?distribution(row,classes):[];
+  const items=spec?.rules.length?counts(row,spec):classes?distribution(row,classes,source):[];
   const entries:KeyEntry[]=[];
   for(const [index,item] of items.entries()){
     if(index===items.length-1&&!item.count)continue;

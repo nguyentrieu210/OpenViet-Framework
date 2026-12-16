@@ -29,7 +29,7 @@ export default function PrintStudio({close}:{close:()=>void}){
   const chosen=p.items.filter(i=>ids.includes(i.id)),item=chosen.at(-1);
   const cover=ink.find(l=>l.meta.id===source);
   const mode=!!cover;
-  const layers=m.layers.filter(l=>l.meta.readable&&l.meta.canExport&&l.visible);
+  const layers=m.themes.ordered.filter(l=>l.meta.readable&&l.meta.canExport&&l.visible);
   async function work(fn:(signal:AbortSignal)=>Promise<void>){
     request.current?.abort();const c=new AbortController();request.current=c;
     spin(true);fail('');tell('');
@@ -42,10 +42,13 @@ export default function PrintStudio({close}:{close:()=>void}){
     const all=await m.gis.sheets(m.scope,signal);
     signal.throwIfAborted();list(all);if(!all.some(r=>r.id===library))browse('');
     const selected=layers.filter(l=>!omit.includes(l.meta.id));
-    const loaded=await loadInk(m.gis,m.scope,selected.map(l=>({meta:l.meta,color:l.color})),signal);
+    const loaded=await loadInk(m.gis,m.scope,selected.map(l=>({meta:l.meta,color:l.color,title:m.layerTitles.get(l.meta.id)})),signal);
     const next=loaded.map((layer,index)=>{
-      const row=displaySet({...selected[index],features:layer.features});
-      return {...layer,features:row.features,view:mapViewLayer(row,[]),legend:symbolLegend(row)};
+      const marked=new Set(m.selection.filter(hit=>hit.layerId===layer.meta.id).map(hit=>hit.featureId));
+      if(m.selected?.layerId===layer.meta.id)marked.add(m.selected.featureId);
+      const base={...selected[index],features:layer.features};
+      const row=displaySet(layer.meta.id===m.filteredLayerId?{...base,features:layer.features.filter(m.rowMatches)}:base);
+      return {...layer,marked,features:row.features,view:mapViewLayer(row,[]),legend:symbolLegend(row,base)};
     });
     vertexCount(next);signal.throwIfAborted();draw(next);seek(0);
   });
@@ -202,7 +205,7 @@ export default function PrintStudio({close}:{close:()=>void}){
         <b>Lớp có quyền xuất</b>
         {ink.some(r=>r.view?.style?.density)&&<small>Bản in dùng từng điểm gốc thay cho cụm và mật độ.</small>}
         {layers.map(l=><label key={l.meta.id}><input type="checkbox" checked={!omit.includes(l.meta.id)}
-          onChange={e=>exclude(e.target.checked?omit.filter(id=>id!==l.meta.id):[...omit,l.meta.id])}/>{l.meta.name}</label>)}
+          onChange={e=>exclude(e.target.checked?omit.filter(id=>id!==l.meta.id):[...omit,l.meta.id])}/>{m.layerTitles.get(l.meta.id)}{l.meta.id===m.filteredLayerId&&<small> · Theo kết quả tìm kiếm</small>}</label>)}
       </div>
       <div className="ovg-board">
         <div><label><input type="checkbox" checked={guides} onChange={e=>guide(e.target.checked)}/>Lưới 5 mm</label>
@@ -272,7 +275,7 @@ export default function PrintStudio({close}:{close:()=>void}){
         </>}
         <b>Atlas</b>
         <select aria-label="Lớp phủ atlas" value={cover?.meta.id??''} onChange={e=>{pick(e.target.value);by('');search('');seek(0)}}>
-          <option value="">Trang đơn</option>{ink.map(l=><option key={l.meta.id} value={l.meta.id}>{l.meta.name}</option>)}</select>
+          <option value="">Trang đơn</option>{ink.map(l=><option key={l.meta.id} value={l.meta.id}>{l.title??l.meta.name}</option>)}</select>
         {cover&&<>
           <select aria-label="Tiêu đề atlas" value={field} onChange={e=>{by(e.target.value);seek(0)}}>
             <option value="">Mã đối tượng</option>{cover.meta.fields.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select>

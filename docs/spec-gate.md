@@ -60,3 +60,6 @@ Với SPEC 029, đọc thêm đường dẫn mã cũ, tệp hiện tại, mã l�
 Hook và brief chỉ đến dòng yêu cầu, task, tối đa bốn vị trí khai báo test và bốn dòng có nhắc khoảng thiếu trong từng hồ sơ. Đây là gợi ý đọc lại. Câu có từ “chưa” có thể đang nói về phiên bản cũ. Phải đối chiếu lại mã và hành vi trước khi bổ sung nhiệm vụ. Hook không trích nội dung tự do từ các dòng này.
 
 Khi duyệt toàn bộ GIS bằng T086, từng hồ sơ và từng ca thử phải có cùng nội dung với cây Git của bước verify. Hook kiểm tra cả tệp chưa theo dõi và thay đổi sau khi đã ghi review done. Nếu lệch, rà bản đã kiểm, đưa đúng tệp vào nhiệm vụ được giao rồi kiểm chung. Tệp đầy đủ về cấu trúc vẫn cần người duyệt xác nhận bằng chứng thực tế.
+
+### Theo dõi yêu cầu bổ sung
+Khi rà cụm GIS, phiên chính và phiên con nhận cả mã mục bổ sung trong spec.md và nhiệm vụ liên quan trong tasks.md, kèm số dòng. Mỗi danh sách ưu tiên sáu mục cuối tệp. Đọc tiếp khi có dấu ba chấm. Hook chỉ trích mã và vị trí, không chạy nội dung ghi chú. Một mã mục bổ sung chỉ được đặt một lần. Nếu trùng, sửa mã sau khi xác định đúng yêu cầu rồi chọn lại nhiệm vụ.
