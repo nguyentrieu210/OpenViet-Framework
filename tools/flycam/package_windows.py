@@ -51,6 +51,23 @@ def package(assets, kernel, out, strip):
         runtime,
         "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
     )
+    cuda = assets / "colmap-x64-windows-cuda.zip"
+    expected = "60f77bd8e9823e6d2b39082ee665f69c91900011d5321fc54a4dfebe3de110b7"
+    if checksum(cuda) != expected:
+        raise ValueError("Unexpected SHA256 " + cuda.name)
+    with zipfile.ZipFile(cuda) as archive:
+        for name in archive.namelist():
+            if Path(name).parent == Path("bin") and (
+                name.endswith(".dll") or name == "bin/colmap.exe"
+            ):
+                archive.extract(name, runtime / "cuda")
+        license_text = "\n".join(
+            line[3:].strip()
+            for line in archive.read("COLMAP.bat").decode().splitlines()
+            if line.startswith("rem")
+        )
+    if not x64(runtime / "cuda/bin/colmap.exe"):
+        raise ValueError("Missing CUDA executable")
     requirements = {
         s.split("==")[0]: s.split("==")[1].split()[0]
         for s in (here / "requirements.txt").read_text().splitlines()
@@ -76,6 +93,7 @@ def package(assets, kernel, out, strip):
         "flight.py",
         "profiles.py",
         "alignment.py",
+        "accelerator.py",
         "products.py",
         "publish.py",
         "viewer.html",
@@ -102,7 +120,13 @@ def package(assets, kernel, out, strip):
     )
     (root / "THIRD-PARTY.txt").write_text(
         "Electron 45.7.0 (LICENSE, LICENSES.chromium.html)\nCPython 3.12.10 (resources/runtime/LICENSE.txt)\nPython packages: resources/runtime/*.dist-info\nRust kernel: AGPL-3.0-or-later (source/kernel/LICENSE)\nOpenViet Framework: Apache-2.0 (source/LICENSE)\n\n"
-        + "\n".join(v + "  " + k for k, v in wheels.items()),
+        + "\n".join(v + "  " + k for k, v in wheels.items())
+        + "\n\nCOLMAP 3.13.0 Windows CUDA (https://github.com/colmap/colmap/releases/tag/3.13.0)\n"
+        + expected
+        + "  "
+        + cuda.name
+        + "\n"
+        + license_text,
         encoding="utf8",
     )
     source = root / "source"

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { native, type Hardware } from './desktop';
+import { useEffect, useState } from 'react';
 import type { Params, Profile } from './project';
 const presets = { low: [960, 2, 2, 480], balanced: [1800, 4, 4, 768], high: [3200, 8, 8, 1024] };
 const modes = { low: 'Tiết kiệm', balanced: 'Cân bằng', high: 'Chất lượng cao', custom: 'Tùy chỉnh' };
@@ -9,6 +10,31 @@ const outputs = {
   dtm: 'Địa hình ước tính DTM',
   mesh: 'Lưới OBJ phủ ảnh',
 };
+function HardwareHint({ mode = 'auto' }: { mode: Profile['accelerator'] }) {
+  const [hw, setHW] = useState<Hardware>();
+  useEffect(() => {
+    if (mode !== 'cpu')
+      native
+        ?.hardware()
+        .then(setHW)
+        .catch(() => setHW({}));
+  }, [mode]);
+  if (mode === 'cpu') return <small>Tìm và ghép điểm bằng CPU.</small>;
+  if (!native) return <small>Bản Windows sẽ kiểm tra GPU khi mở dự án.</small>;
+  if (!hw) return <small>Đang kiểm tra GPU…</small>;
+  const cuda = mode !== 'opencl' && hw.cuda;
+  const device = cuda || (mode !== 'cuda' && hw.opencl);
+  if (!device) return <small>Chưa thấy GPU tương thích. Ứng dụng sẽ dùng CPU.</small>;
+  return (
+    <small>
+      {device} ·{' '}
+      {cuda && mode !== 'hybrid'
+        ? 'Tìm và ghép điểm bằng CUDA.'
+        : 'CPU tìm điểm, ' + (cuda ? 'CUDA' : 'OpenCL') + ' ghép điểm.'}{' '}
+      DEM và Ortho dùng CPU.
+    </small>
+  );
+}
 export function Settings({
   params,
   change,
@@ -59,6 +85,21 @@ export function Settings({
               : 'Dùng các mốc đã đánh dấu trên ảnh.'}
       </p>
       <h3>Hiệu năng</h3>
+      <label>
+        Bộ xử lý
+        <select
+          aria-label="Bộ xử lý"
+          value={p.accelerator ?? 'auto'}
+          onChange={(e) => update({ accelerator: e.target.value as Profile['accelerator'] })}
+        >
+          <option value="auto">Tự động</option>
+          <option value="cpu">Chỉ CPU</option>
+          <option value="cuda">NVIDIA CUDA</option>
+          <option value="opencl">GPU phổ thông (OpenCL)</option>
+          <option value="hybrid">CPU + GPU</option>
+        </select>
+      </label>
+      <HardwareHint mode={p.accelerator} />
       <div className="fly-modes">
         {Object.entries(modes).map(([key, title]) => (
           <button

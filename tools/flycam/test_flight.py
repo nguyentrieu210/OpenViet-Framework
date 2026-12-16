@@ -164,12 +164,52 @@ class Workflow(unittest.TestCase):
         cls.root = cls.base / "survey.ovfly"
         cls.p = make(cls.root)
         cls.cache = cls.base / "cache"
-        cls.result = run(cls.root, cache_dir=cls.cache)
+        with patch("accelerator.probe", return_value={}):
+            cls.result = run(cls.root, cache_dir=cls.cache)
         cls.r = json.loads((cls.result / "report.json").read_text(encoding="utf8"))
 
     @classmethod
     def tearDownClass(cls):
         cls.temp.cleanup()
+
+    @patch("accelerator.probe", return_value={})
+    def test_cached_align_disk_budget(self, probe):
+        def large(root, sources):
+            p, _, sha = inspect(root, sources)
+            return p, 2**31, sha
+
+        with (
+            patch("flight.inspect", side_effect=large),
+            patch("profiles.shutil.disk_usage") as disk,
+        ):
+            disk.return_value.free = 256 * 2**20
+            out = run(self.root, cache_dir=self.cache, phase="align")
+            self.assertTrue(json.loads((out / "report.json").read_text())["resumed"])
+            for phase, cache in (("align", self.base / "empty"), ("auto", self.cache)):
+                with self.assertRaisesRegex(ValueError, "Thiếu dung lượng"):
+                    run(self.root, cache_dir=cache, phase=phase)
+            disk.return_value.free = 5
+            with self.assertRaisesRegex(ValueError, "Thiếu dung lượng"):
+                run(self.root, cache_dir=self.cache, phase="align")
+
+    @patch("accelerator.probe", return_value={"cuda": "GPU test"})
+    def test_gpu_fault_has_clean_cpu_fallback(self, probe):
+        partial = []
+
+        def fail(cmd, db, *args):
+            partial.append(Path(db))
+            Path(db).write_bytes(b"partial")
+            raise subprocess.CalledProcessError(1, cmd)
+
+        with patch("alignment.cuda_run", side_effect=fail):
+            out = run(self.root, cache_dir=self.cache, phase="align")
+        result = json.loads((out / "report.json").read_text())
+        self.assertEqual(len(partial), 1)
+        self.assertFalse(partial[0].exists())
+        self.assertTrue(result["resumed"])
+        self.assertEqual(result["config"]["acceleration"]["backend"], "cpu")
+        self.assertIn("thất bại", result["config"]["acceleration"]["reason"])
+        self.assertTrue(result["fit"]["passed"])
 
     def test_success(self):
         r = self.r

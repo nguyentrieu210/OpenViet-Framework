@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 const run = (cmd, args, cwd = '.') => execFileSync(cmd, args, { stdio: 'inherit', cwd });
 if (!existsSync(process.env.FLYCAM_KERNEL || '')) throw Error('Build the native kernel first');
 run('node', ['--test', 'scripts/flycam.test.mjs', 'apps/web/tests/gis-flycam.test.mjs']);
-run('python', ['-m', 'unittest', 'test_flight', 'test_publish'], 'tools/flycam');
+run('python', ['-m', 'unittest', 'test_accelerator', 'test_flight', 'test_publish'], 'tools/flycam');
 run(
   'node',
   [

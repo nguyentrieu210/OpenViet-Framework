@@ -220,6 +220,18 @@ export function Results({
           <span>
             {r.config.threads} luồng · {r.config.memoryMiB} MiB · {r.config.side} px · {r.seconds} giây
           </span>
+          {r.config.acceleration && (
+            <>
+              <strong>
+                {r.resumed ? 'Dùng lại kết quả căn ảnh' : 'Căn ảnh'} · {String(r.config.acceleration.device)}
+              </strong>
+              <span>
+                Tìm điểm bằng {String(r.config.acceleration.extraction)} · Ghép điểm bằng{' '}
+                {String(r.config.acceleration.matching)}
+              </span>
+              {r.config.acceleration.reason && <span>{String(r.config.acceleration.reason)}</span>}
+            </>
+          )}
           <strong>{r.fit.epsg && r.status === 'complete' ? 'EPSG:' + r.fit.epsg : 'Hệ tương đối'}</strong>
           {r.fit.height && <span>{r.fit.height}</span>}
           {r.fit.xy != null && (

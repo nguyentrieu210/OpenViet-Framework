@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const { createReadStream, constants } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { spawn } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const { createHash } = require('node:crypto');
 const page = path.join(__dirname, 'dist', 'flycam.html');
@@ -133,26 +133,72 @@ action('activate', async (file, expected) => {
   last = undefined;
   return links?.metadata;
 });
+function workerEnv() {
+  const env = {
+    ...process.env,
+    OPENBLAS_NUM_THREADS: '1',
+    OMP_NUM_THREADS: '2',
+    PYTHONDONTWRITEBYTECODE: '1',
+    PYTHONUTF8: '1',
+  };
+  if (app.isPackaged) {
+    for (const key of [
+      'PYTHONHOME',
+      'PYTHONPATH',
+      'FLYCAM_KERNEL',
+      'AWS_PROFILE',
+      'AWS_CONFIG_FILE',
+      'AWS_ENDPOINT_URL',
+    ])
+      delete env[key];
+  }
+  return env;
+}
+let discovery;
+action('hardware', () => {
+  discovery ??= new Promise((resolve) => {
+    execFile(
+      python,
+      [path.join(runtime, 'accelerator.py')],
+      {
+        env: workerEnv(),
+        cwd: runtime,
+        windowsHide: true,
+        timeout: 15000,
+        maxBuffer: 65536,
+      },
+      (error, stdout) => {
+        try {
+          resolve(error ? {} : JSON.parse(stdout));
+        } catch {
+          resolve({});
+        }
+      },
+    );
+  });
+  return discovery;
+});
+function stopWorker() {
+  const proc = child;
+  if (!proc?.pid || proc.exitCode !== null || proc.cancelled) return;
+  proc.cancelled = true;
+  if (process.platform === 'win32') {
+    try {
+      execFileSync(
+        path.join(process.env.SystemRoot, 'System32', 'taskkill.exe'),
+        ['/PID', String(proc.pid), '/T', '/F'],
+        { windowsHide: true, stdio: 'ignore', timeout: 5000 },
+      );
+      return;
+    } catch {
+      /* The worker may have already exited. */
+    }
+  }
+  proc.kill();
+}
 function execute(script, args, input) {
   return new Promise((resolve, reject) => {
-    const env = {
-      ...process.env,
-      OPENBLAS_NUM_THREADS: '1',
-      OMP_NUM_THREADS: '2',
-      PYTHONDONTWRITEBYTECODE: '1',
-      PYTHONUTF8: '1',
-    };
-    if (app.isPackaged) {
-      for (const key of [
-        'PYTHONHOME',
-        'PYTHONPATH',
-        'FLYCAM_KERNEL',
-        'AWS_PROFILE',
-        'AWS_CONFIG_FILE',
-        'AWS_ENDPOINT_URL',
-      ])
-        delete env[key];
-    }
+    const env = workerEnv();
     const proc = (child = spawn(python, ['-u', path.join(runtime, script), ...args], {
       env,
       cwd: runtime,
@@ -179,7 +225,7 @@ function execute(script, args, input) {
     });
     proc.on('close', (code) => {
       child = undefined;
-      if (proc.killed) return reject(Error('Đã dừng. Có thể chạy lại để tiếp tục.'));
+      if (proc.cancelled || proc.killed) return reject(Error('Đã dừng. Có thể chạy lại để tiếp tục.'));
       if (code !== 0 || error)
         return reject(Error(error || 'Bộ xử lý dừng. Kiểm tra bộ nhớ và dung lượng đĩa.'));
       resolve(url);
@@ -220,9 +266,7 @@ action('run', async (id, phase) => {
   const dir = path.join(project, id + '.ovresult');
   return openResult(dir, id);
 });
-action('cancel', () => {
-  child?.kill();
-});
+action('cancel', stopWorker);
 action('reveal', async () => {
   required(last);
   await shell.openPath(last.dir);
@@ -309,7 +353,7 @@ app.whenReady().then(() => {
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  win.on('close', () => child?.kill());
+  win.on('close', stopWorker);
   win.loadFile(page);
 });
 app.on('window-all-closed', () => app.quit());

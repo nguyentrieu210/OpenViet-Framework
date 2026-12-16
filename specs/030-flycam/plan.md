@@ -28,3 +28,6 @@ Bộ xử lý nhận chế độ từ giao diện. Căn ảnh không dựng đ�
 Với 176 tệp JPEG nhiều khung giả lập 5472 × 3648, trình chọn thư mục trên máy thử trả ảnh 0089 trước ảnh 0000. Sắp theo đường dẫn tương đối và thứ tự số trong tên cho từng thư mục vừa thêm. Chọn tệp riêng và mở dự án cũ phải giữ thứ tự có sẵn, đặc biệt với dự án đã đánh dấu.
 
 Bộ thử trộn ảnh trùng và JPEG lỗi sau khi xếp thư mục tạo một cặp rộng 800 px, thị sai bắt đầu 556 với 304 mức. Khoảng kết thúc 860 vượt bề rộng và gây giá trị kích thước âm khi cấp phát. Từ chối cặp không còn vùng hợp lệ cho cửa sổ khớp theo cả hai hướng. Tiếp tục các cặp còn lại. Nếu không có cặp đủ vùng chung, dừng với thông báo kiểm tra độ chồng phủ.
+
+## Chọn thiết bị khi căn ảnh
+Dùng bản CUDA Windows x64 3.13.0 đồng phiên bản với thư viện đọc cơ sở dữ liệu. Khóa SHA-256 trước khi giải nén. Phối hợp cho phép trích đặc trưng trên CPU và ghép trên GPU. Với OpenCL tính láng giềng gần nhất theo khối, lọc tỉ lệ và kiểm tra chéo, xác minh hình học bằng bộ xử lý cục bộ. Chỉ chọn GPU do trình điều khiển cung cấp. Kiểm chứng riêng qua thiết bị OpenCL phần mềm trong môi trường thử. Khi không có GPU hoặc khi lỗi, chạy CPU và nêu rõ trong báo cáo. Kiểm tra dung lượng theo bước và mô hình đã xác minh khi chỉ căn lại.

@@ -19,3 +19,5 @@ Sau khi bấm chạy, thông báo nội bộ yêu cầu ba JPEG khác nhau dù s
 Windows phải làm việc trực tiếp với ảnh gốc, không nhân đôi thư viện khi tạo dự án. Đối chiếu toàn bộ giao diện, thao tác và tính năng Metashape Professional. Ghi rõ từng năng lực, điều kiện kiểm chứng và phần chưa đạt.
 
 Ưu tiên giao diện theo ảnh chụp từ chủ máy với 176 ảnh đã nhận GPS. Quy trình trực quan 1 Chọn ảnh, 2 Căn ảnh, 3 Tạo DEM, 4 Tạo Ortho, 5 Xuất. Cùng thiết kế trên web và Windows. Duy trì lựa chọn chạy tự động. Kiểm tra khả năng đọc JPEG từ máy ảnh khi EXIF lỗi hoặc có nhiều khung.
+
+16/12/2026 · Thêm tự chọn thiết bị, CPU, NVIDIA CUDA, GPU phổ thông qua OpenCL và kết hợp CPU + GPU cho bản Flycam Windows. Trình bày tên GPU, công đoạn tăng tốc, cách chuyển về CPU và kết quả thực tế. Giữ luồng năm bước và khả năng chạy không có card rời.

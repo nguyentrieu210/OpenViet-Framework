@@ -20,3 +20,8 @@ scipy==1.16.3
 tzdata==2026.6
 urllib3==2.8.1
 colorama==0.4.6 ; sys_platform == "win32"
+pyopencl==2026.1.5
+pytools==2026.1.1
+siphash24==1.9
+platformdirs==4.15.1
+typing-extensions==4.16.0

@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 const call = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
 contextBridge.exposeInMainWorld('flycamNative', {
+  hardware: () => call('hardware'),
   begin: (id) => call('begin', id),
   image: (i, file, prior) => call('image', i, prior == null ? webUtils.getPathForFile(file) : '', prior),
   finish: (json) => call('finish', json),
