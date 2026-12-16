@@ -1,0 +1,95 @@
+import { scalar, simd, vector, type Tile, planes } from './sweep';
+import { gpuSweep } from './webgpu';
+
+function slice(t: Tile, start: number, end: number): Tile {
+  const copy = (a: Uint32Array) => a.slice(start * t.w, (end + 4) * t.w);
+  return { ...t, h: end - start, left: copy(t.left), right: copy(t.right) };
+}
+function dispatch(worker: Worker, t: Tile) {
+  return new Promise<Uint16Array>((resolve, reject) => {
+    worker.onmessage = ({ data }) => (data instanceof Uint16Array ? resolve(data) : reject(Error('SIMD')));
+    worker.onerror = (e) => {
+      e.preventDefault();
+      reject(Error('Worker'));
+    };
+    worker.onmessageerror = () => reject(Error('Transfer'));
+    worker.postMessage(t, [t.left.buffer, t.right.buffer]);
+  });
+}
+export function createComputer(threads: number, memory: number, useGPU: boolean) {
+  const pool: Worker[] = [];
+  const max = Math.max(1, Math.min(threads, 8, Math.floor(memory / 256)));
+  let gpu: Awaited<ReturnType<typeof gpuSweep>>,
+    tryGPU = useGPU;
+  let parallel = true;
+  const used = new Set<string>();
+  function stop() {
+    for (const worker of pool) worker.terminate();
+    pool.length = 0;
+    gpu?.close();
+    gpu = undefined;
+  }
+  async function run(t: Tile) {
+    if (tryGPU) {
+      tryGPU = false;
+      try {
+        gpu = await gpuSweep();
+      } catch {
+        gpu = undefined;
+      }
+    }
+    const n = t.w * t.h;
+    if (gpu) {
+      try {
+        // Bound submission duration even for wide disparity ranges.
+        const rows = Math.max(4, Math.min(256, Math.floor(12000000 / (t.w * (t.hi - t.lo + 1)) / 4) * 4));
+        const output = new Uint16Array(6 * n),
+          dest = planes(output, n);
+        for (let y = 0; y < t.h; y += rows) {
+          const tile = slice(t, y, Math.min(t.h, y + rows));
+          const data = await gpu.run(tile);
+          planes(data, t.w * tile.h).forEach((p, i) => dest[i].set(p, t.w * y));
+        }
+        used.add('WebGPU');
+        return output;
+      } catch {
+        stop();
+      } // No partial GPU output escapes a failed strip.
+    }
+    const lanes = Math.min(max, Math.floor(t.h / 32));
+    if (parallel && lanes > 1 && simd()) {
+      try {
+        while (pool.length < lanes)
+          pool.push(new Worker(new URL('./sweep.worker.ts', import.meta.url), { type: 'module' }));
+        const output = new Uint16Array(6 * n),
+          dest = planes(output, n);
+        await Promise.all(
+          pool.slice(0, lanes).map(async (worker, i) => {
+            const start = Math.floor((t.h * i) / lanes),
+              end = Math.floor((t.h * (i + 1)) / lanes);
+            const result = await dispatch(worker, slice(t, start, end));
+            planes(result, t.w * (end - start)).forEach((p, k) => dest[k].set(p, t.w * start));
+          }),
+        );
+        used.add('WASM SIMD × ' + lanes);
+        return output;
+      } catch {
+        parallel = false;
+        stop();
+      }
+    }
+    if (simd()) {
+      try {
+        const data = vector(t);
+        used.add('WASM SIMD');
+        return data;
+      } catch {
+        /* compatibility below */
+      }
+    }
+    used.add('JavaScript');
+    return scalar(t);
+  }
+  return { run, stop, used };
+}
+export type Computer = ReturnType<typeof createComputer>;

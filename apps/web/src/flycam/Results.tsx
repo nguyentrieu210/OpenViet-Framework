@@ -248,6 +248,9 @@ export function Results({
             </span>
           ))}
           {!!r.fit.rejected?.length && <span>Mốc loại {r.fit.rejected.join(', ')}</span>}
+          {Array.isArray(r.denseEngines) && r.denseEngines.length > 0 && (
+            <span>Dựng dày · {r.denseEngines.map(String).join(', ')}</span>
+          )}
           {!!r.dense && (
             <span>
               {r.dense.toLocaleString('vi-VN')} điểm dày{' '}

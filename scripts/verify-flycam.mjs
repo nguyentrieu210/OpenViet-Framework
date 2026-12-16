@@ -10,7 +10,7 @@ run(
   [
     '--input-type=module',
     '-e',
-    `import {build} from 'vite'; await build({configFile:false,base:'./',publicDir:false,build:{outDir:'../../tools/flycam/desktop/dist',emptyOutDir:true,rollupOptions:{input:'flycam.html'}}})`,
+    `import {build} from 'vite'; await build({configFile:false,base:'./',publicDir:false,worker:{format:'es'},build:{outDir:'../../tools/flycam/desktop/dist',emptyOutDir:true,rollupOptions:{input:'flycam.html'}}})`,
   ],
   'apps/web',
 );

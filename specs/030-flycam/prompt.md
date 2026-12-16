@@ -27,3 +27,5 @@ Windows phải làm việc trực tiếp với ảnh gốc, không nhân đôi t
 16/12/2026 · Dựng điểm dày từ ảnh gốc trong trình duyệt, tạo DEM và Ortho từ dữ liệu chiều sâu, xuất bản tháp WebP lên S3 một nút sau khi cấu hình. Không yêu cầu tải ứng dụng Windows.
 
 Ngày 16/12/2026. Khi đang dựng trên web, cho phép tắt máy, mở lại và tiếp tục từ công việc đã lưu. Không bắt người dùng dựng lại từ đầu. Không tải ảnh lên máy chủ.
+
+Ngày 16/12/2026. Triển khai tăng tốc dựng dày bằng WebGPU Compute và WebAssembly SIMD đa luồng. Đo lại cùng ảnh và kiểm tra tự lưu, ghép và phát hành bản web.

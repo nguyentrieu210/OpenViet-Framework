@@ -1,3 +1,5 @@
+import type { Computer } from './compute';
+import { planes } from './sweep';
 import type { Camera } from 'colmap-wasm';
 export type Frame = { center: number[]; r: number[]; file: File; index: number };
 export type PointSink = (x: number, y: number, z: number, r: number, g: number, b: number) => void;
@@ -53,8 +55,7 @@ function rectify(data: Uint8ClampedArray, v: Frame, cam: Camera, axes: number[][
       color[y * w + x] = data[i] | (data[i + 1] << 8) | (data[i + 2] << 16);
     }
   // Census signature over a 5x5 patch. Zero intensity means outside the image.
-  const bits = new Uint32Array(gray.length),
-    valid = new Uint8Array(gray.length);
+  const packed = new Uint32Array(gray.length);
   for (let y = 2; y < h - 2; y++)
     for (let x = 2; x < w - 2; x++) {
       const i = y * w + x,
@@ -70,20 +71,13 @@ function rectify(data: Uint8ClampedArray, v: Frame, cam: Camera, axes: number[][
           min = Math.min(min, a);
           max = Math.max(max, a);
         }
-      bits[i] = code;
-      valid[i] = min > 0 && max - min >= 6 ? 1 : 0;
+      // Omit the center comparison (always false) to fit 24 bits + gray.
+      if (min > 0 && max - min >= 6) packed[i] = ((((code >>> 13) << 12) | (code & 4095)) << 8) | m;
     }
-  return { bits, gray, valid, color };
+  return { packed, color };
 }
-function hamming(n: number) {
-  n -= (n >>> 1) & 0x55555555;
-  n = (n & 0x33333333) + ((n >>> 2) & 0x33333333);
-  return (((n + (n >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
-}
-
-// Sweep integer disparities one at a time. The two directions share a
-// symmetric patch cost and only a strip of best costs is kept in memory.
-export function stereo(
+export async function stereo(
+  computer: Computer,
   cam: Camera,
   a: Frame,
   b: Frame,
@@ -123,53 +117,16 @@ export function stereo(
   for (let start = 4; start < h - 4; start += rows) {
     const end = Math.min(start + rows, h - 4),
       n = (end - start) * w;
-    const cost = new Uint16Array(n).fill(65535),
-      next = new Uint16Array(n).fill(65535);
-    const prev = new Uint16Array(n).fill(65535),
-      minus = new Uint16Array(n),
-      plus = new Uint16Array(n);
-    const win = new Uint16Array(n),
-      reverse = new Uint16Array(n),
-      backCost = new Uint16Array(n).fill(65535);
-    const sums = new Int32Array(w),
-      ring = new Uint8Array(w * 5);
-    for (let d = dMin; d <= dMax; d++) {
-      sums.fill(0);
-      ring.fill(0);
-      for (let y = start - 2; y < end + 2; y++) {
-        const k = y * w,
-          slot = (y % 5) * w;
-        let score = 0;
-        for (let x = d + 2; x < w - 2; x++) {
-          const i = k + x,
-            j = i - d;
-          const value =
-            !L.valid[i] || !R.valid[j]
-              ? 42
-              : hamming(L.bits[i] ^ R.bits[j]) + Math.min(12, Math.abs(L.gray[i] - R.gray[j]) >> 2);
-          sums[x] += value - ring[slot + x];
-          ring[slot + x] = value;
-          score += sums[x];
-          if (x >= d + 7) score -= sums[x - 5];
-          if (y < start + 2 || x < d + 6) continue;
-          const p = (y - start - 2) * w + x - 2,
-            q = p - d;
-          if (score < backCost[q]) {
-            backCost[q] = score;
-            reverse[q] = d;
-          }
-          if (win[p] === d - 1) plus[p] = score;
-          if (score < cost[p]) {
-            next[p] = cost[p];
-            cost[p] = score;
-            win[p] = d;
-            minus[p] = prev[p];
-            plus[p] = 65535;
-          } else if (score < next[p]) next[p] = score;
-          prev[p] = score;
-        }
-      }
-    }
+    const tile = (image: Uint32Array) => image.subarray((start - 2) * w, (end + 2) * w);
+    const result = await computer.run({
+      left: tile(L.packed),
+      right: tile(R.packed),
+      w,
+      h: end - start,
+      lo: dMin,
+      hi: dMax,
+    });
+    const [cost, next, minus, plus, win, reverse] = planes(result, n);
     for (let y = start; y < end; y++)
       for (let x = 4; x < w - 4; x++) {
         const p = (y - start) * w + x,
@@ -178,8 +135,8 @@ export function stereo(
         if (
           d <= dMin ||
           d >= dMax ||
-          !L.valid[i] ||
-          !R.valid[i - d] ||
+          !L.packed[i] ||
+          !R.packed[i - d] ||
           cost[p] > 235 ||
           next[p] - cost[p] < Math.max(5, cost[p] * 0.06) ||
           Math.abs(reverse[p - d] - d) > 1 ||

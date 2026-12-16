@@ -1,3 +1,4 @@
+import { createComputer } from './compute';
 import { readPart, writePart } from './recovery';
 import { stereo, sub, dot, pixels } from './stereo';
 import type { Input, Dense } from './dense';
@@ -171,48 +172,70 @@ async function build(input: Input) {
     else z[i] += (height - z[i]) / (counts[i] + 1);
     if (counts[i] < 65535) counts[i]++;
   }
-  for (const [i, j] of selected.values()) {
-    const part = 'pair:' + i + ':' + j;
-    const cached = await readPart<Blob>(input.job, part);
-    self.postMessage({
-      progress: {
-        label:
-          (cached ? 'Khôi phục điểm dày · cặp ' : 'Dựng điểm dày · cặp ') + ++completed + '/' + selected.size,
-        percent: 70 + (13 * completed) / selected.size,
-      },
-    });
-    const a = views[i],
-      b = views[j],
-      before = count;
-    if (cached) {
-      if (cached.size % 27) throw Error('Dữ liệu điểm dày bị hỏng.');
-      chunks.push(cached);
-      for (let start = 0; start < cached.size; start += 27 * 65536) {
-        const view = new DataView(await cached.slice(start, start + 27 * 65536).arrayBuffer());
-        for (let k = 0; k < view.byteLength; k += 27)
-          fuse(
-            view.getFloat64(k, true),
-            view.getFloat64(k + 8, true),
-            view.getFloat64(k + 16, true),
-            view.getUint8(k + 24),
-            view.getUint8(k + 25),
-            view.getUint8(k + 26),
+  const computer = createComputer(input.threads, input.memory, input.useGPU);
+  const decoded = new Map<number, Uint8ClampedArray>();
+  const capacity = Math.max(
+    2,
+    Math.min(16, Math.floor((input.memory * 1048576) / (32 * cam.width * cam.height))),
+  );
+  async function image(index: number) {
+    const existing = decoded.get(index);
+    decoded.delete(index);
+    if (decoded.size >= capacity) decoded.delete(decoded.keys().next().value!);
+    const data = existing ?? (await pixels(views[index], cam));
+    decoded.set(index, data);
+    return data;
+  }
+  try {
+    for (const [i, j] of selected.values()) {
+      const part = 'pair:' + i + ':' + j;
+      const cached = await readPart<Blob>(input.job, part);
+      self.postMessage({
+        progress: {
+          label:
+            (cached ? 'Khôi phục điểm dày · cặp ' : 'Dựng điểm dày · cặp ') +
+            ++completed +
+            '/' +
+            selected.size,
+          percent: 70 + (13 * completed) / selected.size,
+        },
+      });
+      const a = views[i],
+        b = views[j],
+        before = count;
+      if (cached) {
+        if (cached.size % 27) throw Error('Dữ liệu điểm dày bị hỏng.');
+        chunks.push(cached);
+        for (let start = 0; start < cached.size; start += 27 * 65536) {
+          const view = new DataView(await cached.slice(start, start + 27 * 65536).arrayBuffer());
+          for (let k = 0; k < view.byteLength; k += 27)
+            fuse(
+              view.getFloat64(k, true),
+              view.getFloat64(k + 8, true),
+              view.getFloat64(k + 16, true),
+              view.getUint8(k + 24),
+              view.getUint8(k + 25),
+              view.getUint8(k + 26),
+            );
+        }
+      } else {
+        const first = chunks.length;
+        await stereo(computer, cam, a, b, await image(i), await image(j), points, strip, emit);
+        if (input.job) {
+          flush();
+          await writePart(
+            input.job,
+            part,
+            new Blob(chunks.slice(first)),
+            'Điểm dày · ' + completed + '/' + selected.size + ' cặp',
           );
+        }
       }
-    } else {
-      const first = chunks.length;
-      stereo(cam, a, b, await pixels(a, cam), await pixels(b, cam), points, strip, emit);
-      if (input.job) {
-        flush();
-        await writePart(
-          input.job,
-          part,
-          new Blob(chunks.slice(first)),
-          'Điểm dày · ' + completed + '/' + selected.size + ' cặp',
-        );
-      }
+      if (count > before) used++;
     }
-    if (count > before) used++;
+  } finally {
+    computer.stop();
+    decoded.clear();
   }
   flush();
   if (count < 1000) throw Error('Không đủ điểm dày khớp hai chiều. Kiểm tra độ phủ, độ nét và tiêu cự.');
@@ -224,7 +247,17 @@ async function build(input: Input) {
   self.postMessage({ progress: { label: 'Lọc bề mặt và ước tính địa hình', percent: 84 } });
   const ground = z && grid ? filter(z, grid.width, grid.height, grid.gsd) : undefined;
   if (z && !z.some((v) => v !== missing)) throw Error('Điểm dày chưa tạo được vùng phủ liên tục.');
-  return { cloud, count, sample, pairs: used, grid, z, ground, coarsened } satisfies Dense;
+  return {
+    cloud,
+    count,
+    sample,
+    engines: [...computer.used],
+    pairs: used,
+    grid,
+    z,
+    ground,
+    coarsened,
+  } satisfies Dense;
 }
 self.onmessage = async (e: MessageEvent<Input>) => {
   try {
