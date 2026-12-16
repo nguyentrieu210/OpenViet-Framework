@@ -11,3 +11,19 @@ self.addEventListener('fetch', event => {
     {status:503,headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"}}
   )));
 });
+
+// Cache only the two public viewer assets. Authorised data never goes into Cache Storage.
+const shell=['/assets/offline-map-112v1.html','/assets/offline-map-112v1.js'];
+const cacheName='ovg-offline-112-v1';
+self.addEventListener('install',e=>e.waitUntil(caches.open(cacheName).then(c=>c.addAll(shell)).catch(()=>{})));
+self.addEventListener('fetch',e=>{
+ const u=new URL(e.request.url);
+ if(e.request.method!=='GET'||u.origin!==self.location.origin||u.search||!shell.includes(u.pathname))return;
+ e.respondWith((async()=>{
+  const c=await caches.open(cacheName);
+  try{const r=await fetch(e.request);if(r.ok&&!r.redirected&&r.headers.get('content-type')?.includes(u.pathname.endsWith('.js')?'javascript':'html')){
+   await c.put(u.pathname,r.clone()).catch(()=>{});return r}
+   return await c.match(u.pathname)||r
+  }catch{return await c.match(u.pathname)||Response.error()}
+ })())
+});

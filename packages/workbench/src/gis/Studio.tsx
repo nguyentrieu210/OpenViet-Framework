@@ -1,3 +1,5 @@
+import { archives, archive, removeMap, type SavedMap } from "./localArchive";
+import { capacity } from "./capacity";
 import { useEffect, useState, useRef } from "react";
 import { zipSync } from "fflate";
 const ops = {
@@ -9,6 +11,7 @@ const ops = {
   split: "Tách đường tại đỉnh",
   merge: "Hợp hai vùng",
   box: "Tìm đỉnh trong khung",
+  affine: "Xoay và dịch lô quanh gốc tọa độ",
   batch: "Dịch toàn tệp song song",
 };
 function download(blob: Blob, name: string) {
@@ -31,6 +34,8 @@ async function folder(scope?: string) {
   );
 }
 export function Studio({ scope }: { scope?: string }) {
+  const [projects, showProjects] = useState<SavedMap[]>([]);
+  const session = useRef(new AbortController());
   const [files, setFiles] = useState<File[]>([]),
     [names, list] = useState<string[]>([]),
     [op, action] = useState("validate"),
@@ -39,16 +44,25 @@ export function Studio({ scope }: { scope?: string }) {
     [busy, setBusy] = useState(false);
   const [params, set] = useState({ i: 0, j: 0, m: 1, x: 0, y: 0, d: 0.001 });
   const [result, output] = useState<File>();
+  const idle = useRef<Worker[]>([]);
+  const profile = capacity();
   const workers = useRef(new Set<Worker>());
   async function refresh() {
     const names: string[] = [];
     for await (const name of ((await folder(scope)) as any).keys())
       names.push(name);
     list(names.sort());
+    if (scope) showProjects(await archives(scope));
   }
   useEffect(() => {
+    session.current = new AbortController();
     refresh().catch(() => {});
-    return () => workers.current.forEach((w) => w.terminate());
+    return () => {
+      session.current.abort();
+      idle.current = [];
+      workers.current.forEach((w) => w.terminate());
+      workers.current.clear();
+    };
   }, [scope]);
   async function task(fn: () => Promise<string>) {
     setBusy(true);
@@ -65,12 +79,19 @@ export function Studio({ scope }: { scope?: string }) {
     return new Promise((resolve, reject) => {
       const w = data.format
         ? new Worker("/assets/convert-281.js")
-        : new Worker(new URL("./studio.worker.ts", import.meta.url), {
+        : (idle.current.pop() ??
+          new Worker(new URL("./studio.worker.ts", import.meta.url), {
             type: "module",
-          });
+          }));
       workers.current.add(w);
-      function stop() {
+      function stop(reuse = false) {
         clearTimeout(timer);
+        w.onmessage = null;
+        w.onerror = null;
+        if (reuse && idle.current.length < profile.workers) {
+          idle.current.push(w);
+          return;
+        }
         w.terminate();
         workers.current.delete(w);
       }
@@ -82,11 +103,12 @@ export function Studio({ scope }: { scope?: string }) {
         stop();
         reject(Error(e.message || "Không chạy được worker."));
       };
+      const reusable = !data.format;
       w.onmessage = ({ data }) => {
-        stop();
+        stop(reusable && !data.error);
         data.error ? reject(Error(data.error)) : resolve(data);
       };
-      w.postMessage(data);
+      w.postMessage(data, data.coords ? [data.coords.buffer] : []);
     });
   }
   function select(f: File[]) {
@@ -105,7 +127,7 @@ export function Studio({ scope }: { scope?: string }) {
       throw Error("Cần FeatureCollection có dữ liệu.");
     const request = { op, ...params, fc };
     let label = "";
-    if (op === "batch") {
+    if (op === "batch" || op === "affine") {
       fc = (await run({ ...request, op: "validate" })).fc;
       const points: number[][] = [];
       function collect(a: any) {
@@ -113,12 +135,11 @@ export function Studio({ scope }: { scope?: string }) {
         else a.forEach(collect);
       }
       for (const f of fc.features) collect(f.geometry.coordinates);
-      const count = Math.min(
-        4,
-        navigator.hardwareConcurrency || 2,
-        Math.ceil(points.length / 16384),
+      const count = Math.min(profile.workers, Math.ceil(points.length / 16384));
+      const chunkSize = Math.min(
+        profile.chunk,
+        Math.ceil(points.length / count),
       );
-      const chunkSize = Math.min(65536, Math.ceil(points.length / count));
       let simd = true;
       await Promise.all(
         Array.from({ length: count }, async (_, k) => {
@@ -130,6 +151,7 @@ export function Studio({ scope }: { scope?: string }) {
             const chunk = points.slice(offset, offset + chunkSize);
             const r = await run({
               coords: Float64Array.from(chunk.flat()),
+              angle: op === "affine" ? params.d : 0,
               x: params.x,
               y: params.y,
             });
@@ -146,7 +168,7 @@ export function Studio({ scope }: { scope?: string }) {
     const r = await run({
       ...request,
       fc,
-      op: op === "batch" ? "validate" : op,
+      op: op === "batch" || op === "affine" ? "validate" : op,
     });
     if (r.hits)
       return (
@@ -195,6 +217,49 @@ export function Studio({ scope }: { scope?: string }) {
         {files.map((f) => f.name).join(", ") ||
           "Chọn tệp hoặc mở từ bộ nhớ trình duyệt."}
       </small>
+      <strong>Bản đồ ngoại tuyến cá nhân</strong>
+      <small>
+        Chọn một hoặc nhiều lớp GeoJSON WGS84. Trên 32 MiB dùng GeoJSONL. Lưu
+        dấu trang sau khi mở. Người có liên kết trên cùng hồ sơ trình duyệt có
+        thể xem sau khi đăng xuất.
+      </small>
+      <button
+        type="button"
+        disabled={!scope || !files.length}
+        onClick={() =>
+          task(async () => {
+            await archive(scope!, files, session.current.signal);
+            await refresh();
+            return "Đã lưu bản đồ trên thiết bị.";
+          })
+        }
+      >
+        Tạo bản đồ ngoại tuyến
+      </button>
+      {projects.map((p) => (
+        <div key={p.id}>
+          <a
+            href={"/assets/offline-map-112v1.html#" + p.id}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {p.name}
+          </a>{" "}
+          <button
+            type="button"
+            onClick={() =>
+              task(async () => {
+                if (!confirm("Xóa bản đồ trên máy?")) return "Đã hủy.";
+                await removeMap(p.id);
+                await refresh();
+                return "Đã xóa bản đồ.";
+              })
+            }
+          >
+            Xóa bản đồ
+          </button>
+        </div>
+      ))}
       <strong>Biên tập GeoJSON 2D</strong>
       <select
         aria-label="Phép biên tập"
@@ -222,6 +287,7 @@ export function Studio({ scope }: { scope?: string }) {
               ({
                 validate: "",
                 batch: "xy",
+                affine: "xyd",
                 move: "ixy",
                 vertex: "ijxy",
                 snap: "ijxyd",
@@ -241,7 +307,12 @@ export function Studio({ scope }: { scope?: string }) {
                   j: "Đỉnh",
                   x: op === "rotate" ? "Góc (°)" : "X",
                   y: "Y",
-                  d: op === "box" ? "Nửa cạnh" : "Khoảng bắt",
+                  d:
+                    op === "affine"
+                      ? "Góc (°)"
+                      : op === "box"
+                        ? "Nửa cạnh"
+                        : "Khoảng bắt",
                 }[k]
               }{" "}
               <input

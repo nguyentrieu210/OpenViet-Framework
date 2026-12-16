@@ -274,14 +274,14 @@ function readPath(k:Fast,n:number):XY[]{
  for(let i=0;i<n;i++)out.push([a[2*i],a[2*i+1]]);
  return out
 }
+// Immutable reference array for React. The persistent store consumes only the changed tuple.
+export const edits=new WeakMap<XY[],{op:number;i:number;p:XY}>();
 export function changePath(path:XY[],i=0,op=0,p:XY=[0,0]):XY[]{
- if(fast&&path.length<65536){
-   writePath(fast,path);
-   const n=fast.edit(path.length,i,op,p[0],p[1]);
-   if(n>=0)return readPath(fast,n)
- }
  const next=path.slice();
- if(op===3)next.splice(i,1);else if(op)next.splice(i,op===2?1:0,p);
+ if(op===2)next[i]=p;
+ else if(op===3)next.splice(i,1);
+ else if(op===1)next.splice(i,0,p);
+ if(op)edits.set(next,{op,i,p});
  return next
 }
 export function transformPath(path:XY[],x:number,y:number,angle:number){
@@ -295,6 +295,6 @@ export function finishLocal(kind:DrawKind,p:XY[],fallback:(k:DrawKind,v:XY[])=>G
  writePath(fast,p);
  const n=fast.finish(p.length,kind==='Point'?1:kind==='LineString'?2:3);
  if(!n)return null;
- const result=readPath(fast,n);
+ const result=kind==='Polygon'? (n===p.length?p:[...p,p[0]]):p;
  return {type:kind,coordinates:kind==='Point'?result[0]:kind==='Polygon'?[result]:result}
 }

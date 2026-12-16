@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Bản đồ ngoại tuyến · OpenViệt GIS</title>
+    <style>
+      body {
+        margin: 0;
+        background: #102831;
+        color: #e6f1ef;
+        font: 15px system-ui;
+      }
+      canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        cursor: grab;
+      }
+      aside {
+        position: absolute;
+        top: 14px;
+        left: 14px;
+        background: #102831e6;
+        border: 1px solid #41636a;
+        border-radius: 12px;
+        padding: 14px;
+        max-width: min(300px, 78vw);
+        max-height: 55vh;
+        overflow: auto;
+      }
+      b {
+        font-size: 12px;
+        letter-spacing: 1.6px;
+        color: #81deca;
+      }
+      h1 {
+        font-size: 16px;
+        overflow-wrap: anywhere;
+      }
+      button {
+        border: 1px solid #507079;
+        background: #1b3b45;
+        color: white;
+        padding: 8px 12px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      section {
+        margin: 10px 0;
+        overflow-wrap: anywhere;
+      }
+      a {
+        color: #80d9d0;
+      }
+      footer {
+        position: absolute;
+        bottom: 12px;
+        left: 14px;
+        padding: 6px;
+        background: #102831cc;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas aria-label="Bản đồ các lớp đã lưu"></canvas>
+    <aside>
+      <b>OPENVIỆT GIS · NGOẠI TUYẾN</b>
+      <h1>Đang mở dữ liệu…</h1>
+      <div id="layers"></div>
+      <button id="fit">Toàn cảnh</button> <button id="in">＋</button>
+      <button id="out">−</button>
+    </aside>
+    <footer role="status">Đang tải…</footer>
+    <script src="/assets/offline-map-112v1.js"></script>
+  </body>
+</html>
