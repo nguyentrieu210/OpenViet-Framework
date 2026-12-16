@@ -1,4 +1,5 @@
 import {openRuntime,type DraftRuntime} from './runtime';
+import {DraftVertices} from './VertexGrid';
 import {edits} from './mapGeometry';
 import {startFast} from './direct';
 import {changePath,transformPath,finishLocal} from './mapGeometry';
@@ -264,6 +265,7 @@ export function GisMap({
   const controls=useRef<InputHandle>(null);
   const [locks,lock]=useState<Locks>({});
   const [lockWarning,warnLock]=useState('');
+  const [vertexGrid,setVertexGrid]=useState(false);
   const [focusIndex, setFocusIndex] = useState(-1);
   const [moving, setMoving] = useState(false);
   const [finished,freeze]=useState(false);
@@ -636,6 +638,7 @@ export function GisMap({
 
     setUndo([]);setRedo([]);lock({});warnLock('');
     setFocusIndex(-1);
+    setVertexGrid(false);
     setLocating(false);
     drag.current = null;
     setMoving(false);
@@ -1138,12 +1141,30 @@ export function GisMap({
       <button type="button" disabled={disabled || !vertices.length} onClick={() => commit([])}>Đo lại</button>
       <button type="button" disabled={disabled} onClick={stopTool} title="Esc">Kết thúc</button>
     </div>}
+    {vertexGrid&&editMode&&kind&&!disabled&&vertices.length>0&&<DraftVertices
+      kind={kind} vertices={vertices} active={focusIndex>=0?focusIndex:vertices.length-1}
+      close={()=>{setVertexGrid(false);canvas.current?.focus({preventScroll:true})}}
+      select={i=>{setFocusIndex(i);setCursor(null)}}
+      locate={p=>{setManualView({center:project(p),resolution:view.resolution});setCursor(null)}}
+      blocked={hasLock||choosing?'Mở khóa dựng hình trước khi nhập tọa độ.':undefined}
+      insert={kind!=='Point'}
+      apply={(i,p,insert)=>{
+        if(disabled||drag.current||choosing||hasLock||!vertices[i])return;
+        const index=i+Number(insert);
+        commit(changePath(vertices,index,insert?1:2,p));setFocusIndex(index);setCursor(null);
+      }}
+      drop={kind!=='Point'&&vertices.length>1?i=>{
+        if(disabled||drag.current||choosing||hasLock||!vertices[i])return;
+        commit(changePath(vertices,i,3));setFocusIndex(Math.min(i,vertices.length-2));setCursor(null);
+      }:undefined}/>}
     {editMode && <div className="ovg-map-editor" data-engine={accelerated?'wasm':accelerated===false?'js':'loading'} role="group" aria-label="Chỉnh sửa hình học">
       <span aria-live="polite">{kind
         ? <><strong>{kindNames[kind]} · {vertices.length} đỉnh</strong> {space?'Đang di chuyển bản đồ':finishError||<>{summary&&<b className="ovg-sketch-total">{summary}</b>}
           {focusIndex>=0?'Chèn sau đỉnh đã chọn':complete?'Chuột phải để chốt':kind==='Point'?pointTool&&quick?'Nhấp để nhập thuộc tính':'Chọn vị trí':'Nhấn để thêm đỉnh'}</>}</>
         : 'Chỉ sửa trực tiếp điểm, đường và vùng đơn 2D không có lỗ.'}</span>
       {accelerated===false&&<small>Chế độ dự phòng JS</small>}
+      {kind&&vertices.length>0&&<button type="button" aria-pressed={vertexGrid} disabled={disabled}
+        onClick={()=>{setVertexGrid(!vertexGrid);setLocating(false);setCursor(null)}}>Bảng đỉnh</button>}
       {editing&&kind&&accelerated&&vertices.length>0&&vertices.length<=65536&&<>
         <button type="button" disabled={disabled} onClick={()=>moveDialog.current?.showModal()}>Dịch / xoay</button>
         <dialog ref={moveDialog} aria-label="Dịch và xoay" onKeyDown={e=>e.stopPropagation()}>

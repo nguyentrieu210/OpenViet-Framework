@@ -1,3 +1,4 @@
+import {GeometryVertices} from './VertexGrid';
 import {useMetric} from './MeasureOptions';
 import {FeatureAttributes} from './FeatureAttributes';
 import {FeatureTeam} from './FeatureTeam';
@@ -290,7 +291,7 @@ export function DetailsPanel() {
     <div className="gis-section"><strong>{meta.name}</strong></div>
     <p>{kinds[meta.geometryType] || meta.geometryType} · EPSG:{meta.nativeCrs} · {meta.editable ? 'Có quyền sửa' : 'Chỉ đọc'}</p>
     <h3>{draft?.action==='add' ? 'Đối tượng mới' : label(f)}</h3>
-    <FeatureFacts feature={f}/>
+    <FeatureFacts feature={f} selected={!m.busy}/>
     {!draft&&m.desktop&&<FeatureTeam key={JSON.stringify([meta.sourceId,meta.contentRevision,f.id])} layer={meta} id={f.id}/>}
     {!draft&&<RecordLinks row={row} item={f} map/>}
     {!fields&&<FeatureAttributes key={JSON.stringify([meta.id,meta.contentRevision,f.id])} feature={f} layer={meta}/>}
@@ -304,7 +305,11 @@ export function DetailsPanel() {
   </section>;
 }
 
-function FeatureFacts({feature}:{feature:GisFeature}){
+function FeatureFacts({feature,selected=false}:{feature:GisFeature;selected?:boolean}){
+  const m=useGis(),layer=m.layer;
+  const geometry=feature.geometry;
+  const canMove=selected&&geometry&&layer?.visible&&layer.meta.canGeometry&&layer.meta.nativeCrs===4326&&
+    !layer.pending&&!layer.error&&!m.delta.batch?.sent&&m.delta.ready&&!editableDraft(geometry);
   const metric=useMetric();
   const value=useMemo(()=>geometryText(feature.geometry,metric),[feature.geometry,metric]);
   return <>
@@ -312,8 +317,10 @@ function FeatureFacts({feature}:{feature:GisFeature}){
     {value&&feature.geometry&&!feature.geometry.type.includes('Point')&&<small>{metric.name}</small>}
     <details className="ovg-tech"><summary>Chi tiết kỹ thuật</summary>
       <small>Mã đối tượng · {feature.id}</small>
-      {feature.geometry&&<><br/>Tọa độ WGS 84<pre>{JSON.stringify(feature.geometry.coordinates)}</pre></>}
     </details>
+    {geometry&&<GeometryVertices key={JSON.stringify([feature.id,layer?.meta.id,layer?.meta.contentRevision])}
+      geometry={geometry} locate={selected?m.locate:undefined}
+      move={canMove?next=>m.prepare('move',{...feature,geometry:next}):undefined}/>}
   </>;
 }
 

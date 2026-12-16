@@ -223,3 +223,199 @@ test('EDIT-02 · T169 only a fresh left click captures a point, manual mode keep
   await page.keyboard.press('Escape');
   assert.equal(service.writes.length,0);
 });
+
+for(const [kind,id,label,n] of [['Point','point','điểm',1],['LineString','line','đường',3],['Polygon','polygon','vùng',4]]){
+  test('EDIT-02 · GIS real clicks, modal and wire '+kind,async t=>{
+    const {service,page,button}=await session(t,{expectedWrites:1});
+    const row=service.layers[0];row.wire.name='Điểm chụp Flycam';
+    row.wire.source.schema={...row.wire.source.schema,geometry_family:kind};
+    row.items=[];row.wire.source.feature_count=0;
+    await page.reload();
+    const add=page.locator('[data-band="edit"] [data-command="gis:edit.add_'+id+'"]');
+    const dialog=page.getByRole('dialog',{name:'Đối tượng mới'}),c=page.getByTestId('gis-map-canvas');
+    const dock=page.locator('.gis-inspect');
+    const points=[[140,130],[430,130],[430,370],[140,370]].slice(0,n);
+    for(const save of [false,true]){
+      await expect(add).toHaveAttribute('title',new RegExp('^Thêm '+label));
+      await add.click();
+      for (const [x,y] of points) await c.click({position:{x,y}});
+      if(n>1){
+        await expect(dialog).toHaveCount(0);
+        await c.click({button:'right',position:{x:200,y:260}});
+      }
+      await expect(dialog).toBeVisible();await expect(dock).toHaveCount(0);
+      assert.equal(service.writes.length,0);
+      if(!save){await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);continue}
+      await dialog.getByLabel(/^Tên/).fill('Test '+kind);
+      await dialog.getByRole('button',{name:'Lưu thay đổi'}).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(dock.getByRole('heading',{name:'Test '+kind})).toBeVisible();
+      await button('Đồng bộ ngay').click();
+      await expect.poll(()=>service.writes.length).toBe(1);
+      await expect(button('Bỏ lô')).toHaveCount(0);
+      await expect(dock.getByText('Thêm đối tượng')).toHaveCount(0);
+      const [op]=service.writes[0].operations;
+      assert.equal(op.geometry.type,kind);
+      const coords=kind==='Polygon'?op.geometry.coordinates[0]:kind==='Point'?[op.geometry.coordinates]:op.geometry.coordinates;
+      assert.equal(coords.length,n+(kind==='Polygon'?1:0));
+      if(kind==='Polygon')assert.deepEqual(coords[0],coords.at(-1));
+      assert.deepEqual(row.items[0].geometry,op.geometry);
+    }
+    await page.reload();await expect(add).toBeEnabled();await expect(dock).toHaveCount(0);
+    assert.equal(service.writes.length,1);
+  });
+}
+test('EDIT-02 · Layer digitizing grant, hidden, local lock, reader and reload',async t=>{
+ const {service,page,button}=await session(t);
+ const name='Điểm chụp Flycam', layer=service.layers[0];layer.wire.name=name;
+ await page.reload();
+ const add=page.locator('[data-band="edit"] [data-command="gis:edit.add_point"]');
+ const dock=page.locator('.gis-inspect');
+ const click=()=>page.locator('[data-tree-layer][title="'+name+'"]').click();
+ const lock=button('Khóa chỉnh sửa '+name);
+ const show=page.getByLabel('Hiển thị '+name,{exact:true});
+ await click();
+ await expect(add).toBeEnabled();await expect(dock).toHaveCount(0);
+ await lock.click();await expect(add).toBeDisabled();
+ await page.reload();await expect(add).toBeDisabled();
+ await click();await lock.click();await expect(add).toBeEnabled();
+ await show.uncheck();await expect(add).toBeDisabled();
+ await show.check();await expect(add).toBeEnabled();
+ service.readOnly=true;
+ layer.wire.capabilities.find(c=>c.name==='edit').actor_authorized=false;
+ await page.reload();await click();await expect(add).toBeDisabled();
+ await expect(dock).toHaveCount(0);await expect(page.getByRole('dialog')).toHaveCount(0);
+ assert.equal(service.writes.length,0);
+});
+const start=[108.438,11.942],east=[108.448,11.942],north=[108.448,11.952],west=[108.438,11.952];
+const hole=[[1,1],[1,2],[2,2],[2,1],[1,1]],outer=[[0,0],[5,0],[5,5],[0,5],[0,0]];
+const island=[[7,7],[8,7],[8,8],[7,8],[7,7]];
+async function opened(t,kind,coordinates,expectedWrites=1){
+  const {page,service,button,find}=await session(t,{expectedWrites});
+  const row=service.layers[0];
+  row.wire.source.schema={...row.wire.source.schema,geometry_family:kind};
+  row.items=[{...row.items[0],geometry:{type:kind,coordinates}}];
+  row.wire.source.feature_count=1;
+  const inspect=async()=>{
+    await page.reload();
+    await expect(page.locator('.gis-layer')).toHaveCount(2);
+    await expect((await find('feature: moc a')).first()).toContainText('Mốc A');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.gis-inspect h3')).toHaveText('Mốc A');
+  };
+  await inspect();
+  const save=async()=>{
+    const modal=page.getByRole('dialog',{name:'Cập nhật hình học'});
+    await expect(modal).toBeVisible();
+    assert.equal(service.writes.length,0);
+    await modal.getByRole('button',{name:'Lưu thay đổi'}).click();
+    await button('Đồng bộ ngay').click();
+    await expect.poll(()=>service.writes.length).toBe(1);
+    await expect(button('Bỏ lô')).toHaveCount(0);
+    const [op]=service.writes[0].operations;
+    assert.equal(op.feature_id,'a');assert.equal(op.op_type,'update');
+    assert.equal(row.items[0].attributes.name,'Mốc A');
+    assert.deepEqual(row.items[0].geometry,op.geometry);
+    await inspect();
+    return op.geometry;
+  };
+  const view=page.locator('.gis-inspect .ovg-v-saved');
+  return {page,service,button,view,save};
+}
+
+for(const [kind,coordinates] of [['Point',start],['LineString',[start,east,north]],['Polygon',[[start,east,north,west,start]]]]){
+  test('EDIT-02 · XY input, history, commit and readback · '+kind,async t=>{
+    const {page,button,view,save}=await opened(t,kind,coordinates);
+    await button('Sửa hình học').click();
+    await button('Bảng đỉnh').click();
+    const canvas=page.getByTestId('gis-map-canvas'),box=page.locator('.ovg-v-map');
+    const field=box.getByLabel('X · Kinh độ'),y=box.getByLabel('Y · Vĩ độ');
+    await box.getByRole('button',{name:'Đỉnh 1',exact:true}).click();
+    await expect(field).toHaveValue('108.438');
+    await expect(box.getByText(/Cạnh trước/)).toHaveCount(kind==='Polygon'?1:0);
+    if(kind==='LineString'){
+      await field.fill('108,442');await y.fill('11,943');await button('Chèn sau').click();
+      await expect(canvas.locator('[data-vertex-index]')).toHaveCount(4);
+      await button('Xóa đỉnh 2').click();
+      await expect(canvas.locator('[data-vertex-index]')).toHaveCount(3);
+      await box.getByRole('button',{name:'Đỉnh 1',exact:true}).click();
+    }
+    await field.fill('181');await expect(button('Đổi tọa độ')).toBeDisabled();
+    await y.fill('');await expect(button('Đổi tọa độ')).toBeDisabled();
+    await field.fill('108,439');await y.fill('11.941');await button('Đổi tọa độ').click();
+    await canvas.press('Control+z');
+    await box.getByRole('button',{name:'Đỉnh 1',exact:true}).click();
+    await expect(field).toHaveValue('108.438');
+    await canvas.press('Control+Shift+z');
+    await box.getByRole('button',{name:'Đỉnh 1',exact:true}).click();
+    await expect(field).toHaveValue('108.439');
+    await button('Đóng bảng đỉnh').click();
+    await expect(canvas).toBeFocused();
+    await button('Áp dụng').click();
+    const geometry=await save(),p=[108.439,11.941];
+    assert.deepEqual(geometry,{type:kind,coordinates:kind==='Point'?p:kind==='Polygon'?[[p,east,north,west,p]]:[p,east,north]});
+    await view.locator('summary').click();
+    await expect(view.getByRole('button',{name:'Đỉnh 1',exact:true})).toHaveAttribute('title','108.439 · 11.941');
+    await view.getByRole('button',{name:'Đến đỉnh'}).click();
+  });
+}
+
+test('EDIT-02 · hole start closes, preserves other parts, rejects crossing, cancel never writes',async t=>{
+  const {page,view,button,save}=await opened(t,'MultiPolygon',[[outer,hole],[island]]);
+  await view.locator('summary').click();
+  await view.getByLabel('Phần và vòng').selectOption('1');
+  await expect(view.locator('.ovg-v-list button')).toHaveCount(4);
+  const set=async(x,y)=>{
+    await view.getByLabel('X · Kinh độ').fill(x);
+    await view.getByLabel('Y · Vĩ độ').fill(y);
+    await view.getByRole('button',{name:'Đổi tọa độ'}).click();
+  };
+  await set('-1','1');await expect(view.getByRole('alert')).toBeVisible();
+  await set('1,25','1,125');
+  const dialog=page.getByRole('dialog',{name:'Cập nhật hình học'});
+  await expect(dialog).toBeVisible();await page.keyboard.press('Escape');await expect(dialog).toHaveCount(0);
+  if(!await view.evaluate(e=>e.open))await view.locator('summary').click();
+  await view.getByLabel('Phần và vòng').selectOption('1');
+  await set('1.25','1.125');
+  const geometry=await save();
+  const a=[1.25,1.125];
+  assert.deepEqual(geometry.coordinates,[[outer,[a,...hole.slice(1,-1),a]],[island]]);
+  assert.deepEqual(hole[0],[1,1]);
+  await button('Khóa chỉnh sửa Điểm khảo sát').click();
+  await view.locator('summary').click();
+  await expect(view.getByLabel('Phần và vòng')).toBeVisible();
+  await expect(view.getByRole('button',{name:'Đổi tọa độ'})).toHaveCount(0);
+});
+
+test('EDIT-02 · a long line renders a bounded page and jumps directly to the last vertex',async t=>{
+  const {view,button}=await opened(t,'LineString',Array.from({length:2051},(_,i)=>[108+i/100000,11]),0);
+  await view.locator('summary').click();
+  await expect(view.locator('.ovg-v-list button')).toHaveCount(32);
+  const target=view.getByLabel('Số thứ tự đỉnh');
+  await target.fill('2051');await target.press('Enter');
+  await expect(view.getByRole('button',{name:'Đỉnh 2051'})).toHaveAttribute('aria-pressed','true');
+  await expect(view.locator('.ovg-v-list button')).toHaveCount(3);
+  await expect(view.getByText(/Cạnh sau/)).toHaveCount(0);
+  await expect(button('Đỉnh tiếp')).toBeDisabled();
+});
+
+test('EDIT-02 · XY keeps sibling rings, rejects stale indices, overlaps and extra ordinates',async()=>{
+  const {registerHooks}=await import('node:module');
+  const hooks=registerHooks({resolve(n,c,next){return next(['./mapGeometry','./mapSelection'].includes(n)?n+'.ts':n,c)}});
+  let mod;
+  try{mod=await import('../../packages/workbench/src/gis/vertexPaths.ts')}finally{hooks.deregister()}
+  const {moveXY,pathsOf,neighbours}=mod;
+  const g={type:'MultiPolygon',coordinates:[[outer,hole],[island]]};
+  const before=structuredClone(g),xy=[1.25,1.125];
+  const moved=moveXY(g,1,0,xy);
+  assert.deepEqual(g,before);
+  assert.deepEqual(moved.coordinates,[[outer,[xy,...hole.slice(1,-1),xy]],[island]]);
+  assert.deepEqual(neighbours(pathsOf(moved)[1],0),{previous:hole[3],next:hole[1]});
+  for(const p of [-1,3,'1',0.5,NaN])assert.throws(()=>moveXY(g,p,0,xy));
+  for(const i of [-1,4,1.5])assert.throws(()=>moveXY(g,1,i,xy));
+  for(const p of [[-1,1],[200,0],[1,2],[1,1,3]])assert.throws(()=>moveXY(g,1,0,p));
+  for(const p of [[1,1,42],[1,1,42,2]])assert.throws(()=>moveXY({type:'LineString',coordinates:[[0,0],p]},0,0,xy));
+  const second=hole.map(([x,y])=>[x+1.5,y]);
+  assert.throws(()=>moveXY({type:'Polygon',coordinates:[outer,hole,second]},1,2,[3,1.8]));
+  assert.deepEqual(g,before);
+});
