@@ -658,4 +658,51 @@ test.describe("Workbench complete data experience", () => {
       page.getByText("Hợp lệ theo kiểm định máy chủ", { exact: true }),
     ).toBeVisible();
   });
+
+  test("maps a real server 422 onto the field, the indexed child cell and the summary", async ({
+    page,
+  }) => {
+    await loginToWorkbench(page, TOKEN);
+    await openDoc(page, dataLabel);
+    await page
+      .getByRole("button", { name: "+ Tạo mới", exact: true })
+      .first()
+      .click();
+    await page.locator("input[name=code]").fill("INVALID" + tag);
+    await page.getByRole("button", { name: "+ Thêm dòng", exact: true }).click();
+    // Compact child cells carry the column label only; the row is the table row.
+    const cell = (name) => page.locator(`.child-table input[name=${name}]`).first();
+    await cell("quantity").fill("1.25");
+    const responsePromise = page.waitForResponse(
+      (r) =>
+        r.url().endsWith(`/api/docs/custom/${dataName}`) &&
+        r.request().method() === "POST",
+    );
+    await page
+      .getByRole("button", { name: "Lưu bản nháp", exact: true })
+      .click();
+    const response = await responsePromise;
+    expect(response.status()).toBe(422);
+    const { errors } = await response.json();
+    expect(errors.map((error) => error.field)).toEqual(
+      expect.arrayContaining(["title", "amount", "lines[0].description"]),
+    );
+    const summary = page.locator(".error-summary");
+    await expect(summary).toContainText(
+      `Kiểm tra lại ${errors.length} mục trước khi lưu`,
+    );
+    await expect(page.locator("input[name=title]")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    await expect(cell("description")).toHaveAttribute("aria-invalid", "true");
+    const cellError = errors.find(
+      (error) => error.field === "lines[0].description",
+    );
+    await expect(page.locator(".child-table .field-error").first()).toContainText(
+      cellError.message,
+    );
+    await summary.getByRole("button", { name: "title", exact: true }).click();
+    await expect(page.locator("input[name=title]")).toBeFocused();
+  });
 });

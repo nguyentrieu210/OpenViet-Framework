@@ -8,12 +8,12 @@ Reports query authoritative server-side data under the same tenant isolation, Ro
 
 - Every report endpoint requires an authenticated `Principal` and explicit Cedar authorization within the actor's tenant. Cross-tenant reporting is unconditionally forbidden.
 - Report queries use parameterized SQL or typed application services; arbitrary user SQL is forbidden.
-- CSV exports escape values per RFC 4180 and neutralize spreadsheet formula injection by prefixing non-numeric text cells beginning with `=`, `+`, `-`, `@`, `\t`, or `\r` with a leading single quote (`'`).
-- CSV download responses set `Content-Type: text/csv; charset=utf-8` and `Content-Disposition: attachment`.
+- FR-001 CSV exports escape values per RFC 4180 and neutralize spreadsheet formula injection by prefixing non-numeric text cells beginning with `=`, `+`, `-`, `@`, `\t`, or `\r` with a leading single quote (`'`).
+- FR-002 CSV download responses set `Content-Type: text/csv; charset=utf-8` and `Content-Disposition: attachment`.
 
 ## Print contract
 
-- Workbench report views support browser print styling (`@media print`) hiding shell chrome (top bar, sidebar, tab strip, status bar, and `.no-print` controls) so reports print cleanly without duplicating UI layout.
+- FR-003 Workbench report views support browser print styling (`@media print`) hiding shell chrome (top bar, sidebar, tab strip, status bar, and `.no-print` controls) so reports print cleanly without duplicating UI layout.
 - Downstream business applications (such as `OpenViet-ERP`) implement domain-specific financial and operational reports on top of these security, CSV, and print invariants.
 
 ## Native server PDF

@@ -15,7 +15,7 @@ Metadata-driven views generate DocType inspection and form experiences directly 
   - `boolean`: checkbox control
   - `date`: native ISO date input (`YYYY-MM-DD`)
   - `select`: single-select dropdown populated strictly from metadata `options`
-  - `link`: reference text input annotated with its `target_doctype`, backed by `/api/docs/{app}/{doctype}/lookup` suggestions when authenticated (via `<datalist>`) and quick jump to open the linked DocType when registered
+  - `link`: reference text input annotated with its `target_doctype`, backed by `/api/docs/{app}/{doctype}/lookup` suggestions in an accessible combobox when authenticated, and quick jump to open the linked DocType when registered
   - `table`: editable child-table grid generated from the referenced `child_doctype` fields, supporting row add/remove, indexed row-level validation error highlighting, and read-only locking when the parent record is submitted or cancelled
 - Child DocTypes (`is_child == true`) are embedded within parent forms rather than opened as standalone document entries in primary navigation.
 - Fields honor `section` grouping (rendered in declaration order), `description` helper text, `default` initial values, `read_only`, and `required` indicators.
@@ -24,7 +24,7 @@ Metadata-driven views generate DocType inspection and form experiences directly 
 ## Authoritative validation boundary
 
 - Client-side validation cues assist usability, never replace server validation.
-- Submitting the preview form invokes `POST /api/doctypes/{app}/{name}/validate` with typed JSON values (sending `decimal` values as strings, omitting blank optional fields unless explicitly set) and displays structured server-side `ValidationError` feedback mapped to both the affected field and a summary banner.
-- Until tenant-scoped persistence and authorization are implemented, the UI clearly communicates preview/validation-only mode and never simulates persistence.
+- FR-001 Submitting the preview form invokes `POST /api/doctypes/{app}/{name}/validate` with typed JSON values (sending `decimal` values as strings, omitting blank optional fields unless explicitly set) and displays structured server-side `ValidationError` feedback mapped to both the affected field and a summary banner.
+- Without configured storage and authentication the UI offers only validation and never simulates persistence. With them, saves use the persistent document API (SPEC 003, SPEC 005).
 
 Studio offers required child Tables and their required numeric columns for totals. Calculations can be chained in declaration order. The child editor offers conditional row rejection. The server rechecks all rules on persistence.
