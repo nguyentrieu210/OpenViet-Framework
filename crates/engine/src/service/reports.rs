@@ -291,3 +291,23 @@ impl DocumentService {
         self.store.delete_saved_report(actor.tenant_id(), id).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{csv_escape_cell, report_csv_cell};
+    use serde_json::json;
+
+    #[test]
+    fn csv_cells_neutralize_every_formula_prefix() {
+        for raw in ["=1+1", "+1", "-1", "@SUM(A1)", "\tcmd", "\rcmd", "  =1+1", "\n=cmd", " \t@x"] {
+            let cell = csv_escape_cell(raw);
+            assert!(cell.trim_start_matches('"').starts_with('\''), "{raw:?} -> {cell:?}");
+        }
+        assert_eq!(csv_escape_cell("plain text"), "plain text");
+        assert_eq!(csv_escape_cell("=a,\"b\""), "\"'=a,\"\"b\"\"\"");
+        assert_eq!(report_csv_cell(Some(&json!("-5")), false), "'-5");
+        assert_eq!(report_csv_cell(Some(&json!(-5)), false), "'-5");
+        assert_eq!(report_csv_cell(Some(&json!("-5")), true), "-5");
+        assert_eq!(report_csv_cell(Some(&json!(-5)), true), "-5");
+    }
+}
