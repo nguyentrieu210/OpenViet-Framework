@@ -17,17 +17,28 @@ function epsg(v:string){
 export type Settings={member:string;source:string;target:string;encoding:string};
 export const initial:Settings={member:'',source:'',target:'',encoding:''};
 export type Report=ReturnType<typeof report>;
-type FilePin={size:number;sha:string;format:string};
+type FilePin={size:number;sha:string;format:string;source?:string};
+// The server converts these to GeoJSON on upload (OpenVietGis SPEC 091).
+const converted=['kml','kmz','csv','fgb','parquet'];
 export async function filePin(file:File){
   requireValue(file.size>0&&file.size<=8*1024*1024-8192,'Tệp trống hoặc vượt giới hạn 8 MiB gồm cả dữ liệu gửi kèm.');
-  const ext=file.name.toLowerCase().split('.').pop();
-  const format=ext==='gpkg'?'geopackage':ext==='zip'?'shapefile_zip':ext==='geojson'||ext==='json'?'geojson':'';
-  requireValue(format,'Chọn GeoJSON, GeoPackage hoặc Shapefile ZIP.');
+  const ext=file.name.toLowerCase().split('.').pop()??'';
+  const source=converted.includes(ext)?ext:undefined;
+  const format=source?'geojson':ext==='gpkg'?'geopackage':ext==='zip'?'shapefile_zip':ext==='geojson'||ext==='json'?'geojson':'';
+  requireValue(format,'Chọn GeoJSON, GeoPackage, Shapefile ZIP, KML, KMZ, CSV, FlatGeobuf hoặc GeoParquet.');
   const bytes=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
-  return {size:file.size,sha:Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join(''),format};
+  return {size:file.size,sha:Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join(''),format,...(source?{source}:{})};
 }
-export function report(scope:GisScope,data:Wire,file:FilePin,settings:Settings,previous?:string){
+export function report(scope:GisScope,data:Wire,uploaded:FilePin,settings:Settings,previous?:string){
   const asset=obj(data.asset),r=obj(data.inspection);
+  let file=uploaded;
+  if(uploaded.source){
+    // A converted upload stores GeoJSON: tie it to the bytes sent, then pin the stored asset from here on.
+    const sent=obj(data.source_file);
+    requireValue(sent.format===uploaded.source&&sent.sha256===uploaded.sha&&sent.byte_size===uploaded.size&&
+      typeof asset.sha256==='string'&&hex.test(asset.sha256));
+    file={size:count(asset.byte_size),sha:asset.sha256,format:'geojson'};
+  }
   const id=str(asset.id),fingerprint=str(r.inspection_fingerprint);
   requireValue(asset.organization_id===scope.organizationId&&asset.project_id===scope.projectId&&
     /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)&&(!previous||id===previous)&&
@@ -93,7 +104,7 @@ export function pendingSource(key:string,storage:Storage):PendingSource|undefine
     const id=str(r.id),operation=str(r.operation),digest=str(r.digest);
     const file={size:count(f.size),format:str(f.format),sha:str(f.sha)};
     requireValue(guid.test(id)&&guid.test(operation)&&hex.test(digest)&&hex.test(file.sha)&&
-      file.size>0&&file.size<=8*1024*1024-8192&&['geopackage','geojson','shapefile_zip'].includes(file.format));
+      file.size>0&&file.size<=25*1024*1024&&['geopackage','geojson','shapefile_zip'].includes(file.format));
     return {id,file,operation,digest};
   }catch{throw Error(damaged)}
 }
@@ -125,4 +136,9 @@ export function clearSource(key:string,storage:Storage,previous:PendingSource){
   const now=pendingSource(key,storage);
   requireValue(now?.operation===previous.operation&&now?.digest===previous.digest,damaged);
   storage.removeItem(key);
+}
+// A raster report result enters the usual GeoJSON import (upload, inspect, confirm) with its attributes.
+export function reportFile(collection:{type:'FeatureCollection';features:unknown[]},name:string){
+  const base=name.trim().replace(/[^\p{L}\p{N} _-]+/gu,'').slice(0,120)||'ket-qua-raster';
+  return new File([JSON.stringify(collection)],base+'.geojson',{type:'application/geo+json'});
 }

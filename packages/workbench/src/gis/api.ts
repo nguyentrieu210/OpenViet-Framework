@@ -8,10 +8,6 @@ import type {Model,Step,Link} from './processingModel';
 // OpenVietGIS api-rust v1. Cookies remain on the GIS origin. Layer pins describe
 // the source snapshot, not a single feature or the order of a map's layers.
 export type GisScope = { organizationId: string; projectId: string };
-/** Extended VN-2000 stored CRS (same set as `compatible` in processing.ts): only these take
- * `acknowledge_native_crs`; the server refuses it on others. Copied, since node tests load api.ts
- * without a resolver for runtime imports. */
-const extendedVn2000=(crs:number)=>crs===3405||crs===3406||crs>=5896&&crs<=5898||crs>=9205&&crs<=9218;
 export type ProviderSource=GisScope&{id:string;name:string;layer:string;protocol:string;codes:number[];generation:number};
 export type ProviderSample={crs:number;attribution:string;license:string;image?:string;features:GisFeature[]};
 export type GisOrganization = { id: string; name: string };
@@ -26,7 +22,7 @@ export type GisLayer = GisScope & {
   revision?:number;
   id: string; name: string; sourceId: string; contentRevision: string; schemaRevision: string;
   readable: boolean; canExport?:boolean; windowSource?:boolean; processable:boolean; editable: boolean; canCreate: boolean; canDelete: boolean;
-  canGeometry: boolean; canAttributes: boolean; geometryType: string; nativeCrs: number;
+  canGeometry: boolean; canAttributes: boolean; canNative?: boolean; geometryType: string; nativeCrs: number;
   fields: GisField[]; featureCount: number | null;
   // Catalog lifecycle and render capability for read-only references (SPEC 033); absent on local layers.
   renderable?: boolean; state?: 'active'|'retired'|'not_ready';
@@ -79,6 +75,16 @@ function text(value: unknown): string {
   check(typeof value === 'string' && value.length > 0);
   return value;
 }
+const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
+// Nested WGS 84 positions, as GeoJSON coordinates.
+function lonLat(c:unknown):boolean{
+  return Array.isArray(c)&&c.length>0&&(typeof c[0]==='number'?c.length===2&&finite(c[0])&&finite(c[1])&&
+    Math.abs(c[0])<=180&&Math.abs(c[1])<=90:c.every(lonLat));
+}
+export type RasterReportMethod='profile'|'streams'|'polygonize';
+export type ReportCollection={type:'FeatureCollection';features:{type:'Feature';geometry:GisGeometry;properties:Row}[]};
+export type RasterReport={method:'profile';samples:{distance:number;lon:number;lat:number;elevation:number|null}[]}|
+  {method:'streams'|'polygonize';geojson:ReportCollection};
 function uuid(value: unknown): string {
   check(typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value));
   return value;
@@ -97,17 +103,22 @@ function scoped(row: Row, scope: GisScope) {
 function projectPath(scope: GisScope) {
   return '/organizations/' + uuid(scope.organizationId) + '/projects/' + uuid(scope.projectId);
 }
+// The service token goes in the Authorization header, never in these URLs.
+export function ogcUrls(scope:GisScope,origin:string){
+  const base=new URL(origin).origin+'/api/v1'+projectPath(scope)+'/ogc';
+  return {features:base+'/features',wfs:base+'/wfs',wms:base+'/wms'};
+}
 function requireScope(scope: GisScope, layer: GisLayer) {
   if (layer.organizationId !== scope.organizationId || layer.projectId !== scope.projectId)
     throw new GisError(409, 'Lớp dữ liệu thuộc dự án khác. Hãy tải lại bản đồ.');
 }
 
-function checkedRead(data:unknown,scope:GisScope,layer:GisLayer){
+function checkedRead(data:unknown,scope:GisScope,layer:GisLayer,crs=4326){
   const page=object(data),context=object(page.context);
   scoped(context,scope);
   check(context.layer_id===layer.id&&context.source_id===layer.sourceId
     &&context.content_revision===layer.contentRevision&&context.schema_revision===layer.schemaRevision
-    &&context.geometry_included===true&&object(context.response_crs).code===4326);
+    &&context.geometry_included===true&&object(context.response_crs).code===crs);
   return page;
 }
 function readQuery(scope:GisScope,layer:GisLayer){
@@ -124,6 +135,29 @@ function bounds(value:unknown,allowPoint:boolean):WindowBounds{
   return [w,s,e,n];
 }
 
+// SPEC 086 SC-008: the server requires this acknowledgement on extended VN-2000 zones and refuses it on every other CRS.
+export const extendedVn2000=(code:number)=>code===3405||code===3406||code>=5896&&code<=5898||code>=9205&&code<=9218;
+// SPEC 086 FR-010: VN-2000 layers are edited in their stored coordinates only.
+export const nativeVn2000=(code:number)=>code===4756||code===5899||extendedVn2000(code);
+// One "x y" vertex per line, polygon rings split by a blank line. Numbers pass through unchanged.
+export function typedCoordinates(type:string,input:string){
+  const rings=input.trim().split(/\n\s*\n/).map(ring=>ring.trim().split('\n').map(line=>{
+    const v=line.trim().split(/\s+/);
+    if(v.length!==2||!v.every(n=>/^[-+]?\d+(\.\d+)?$/.test(n)))
+      throw new GisError(422,'Mỗi dòng cần đúng hai số, dấu chấm thập phân. Ví dụ: 601234.56 1234567.89');
+    return v.map(Number);
+  }));
+  const closed=(r:number[][])=>r.length>=4&&r[0][0]===r.at(-1)![0]&&r[0][1]===r.at(-1)![1];
+  if(type==='Point'&&rings.length===1&&rings[0].length===1)return rings[0][0];
+  if(type==='LineString'&&rings.length===1&&rings[0].length>=2)return rings[0];
+  if(type==='Polygon'&&rings.every(closed))return rings;
+  throw new GisError(422,'Số đỉnh không hợp với '+type+'. Mỗi vòng đa giác cần ít nhất 4 đỉnh, đỉnh cuối trùng đỉnh đầu.');
+}
+export function coordinateText(type:string,coordinates:unknown){
+  const line=(v:unknown)=>(v as number[]).join(' '),c=coordinates as unknown[];
+  return type==='Point'?line(c):type==='LineString'?c.map(line).join('\n'):type==='Polygon'?(c as unknown[][]).map(r=>r.map(line).join('\n')).join('\n\n'):'';
+}
+const nativeAck=(layer:GisLayer)=>extendedVn2000(layer.nativeCrs)?{acknowledge_native_crs:layer.nativeCrs}:{};
 function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
   const source = object(row.source);
   const schema = object(source.schema);
@@ -142,6 +176,7 @@ function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
   const canGeometry = edit && nativeCrs === 4326 && allowed('geometry');
   const canDelete = edit && allowed('delete');
   const canAttributes = edit && allowed('attributes');
+  const canNative = edit && nativeVn2000(nativeCrs) && allowed('geometry');
   return {
     ...scope, id: uuid(row.id), sourceId: uuid(source.id), name: text(row.name),
     revision:row.layer_revision==null?undefined:revision(row.layer_revision),
@@ -153,7 +188,7 @@ function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
     featureCount: typeof source.feature_count === 'number' ? source.feature_count : null,
     canExport:readable&&can('export')&&(actions===undefined||Array.isArray(actions)&&actions.includes('export')),
     readable, processable:readable&&row.lifecycle==='active'&&source.lifecycle==='active'&&source.validation_state==='ready', editable: canCreate || canGeometry || canDelete || canAttributes,
-    canAttributes, canCreate, canDelete, canGeometry, renderable: can('render'),
+    canAttributes, canCreate, canDelete, canGeometry, canNative, renderable: can('render'),
     state: row.lifecycle !== 'active' || source.lifecycle !== 'active' ? 'retired' : source.validation_state === 'ready' ? 'active' : 'not_ready',
     fields: items(schema.fields).map(f => ({
       id: text(f.field_id), name: text(f.name), type: text(f.type), nullable: f.nullable === true,
@@ -596,15 +631,22 @@ export class GisClient {
     return {hits,truncated:page.truncated};
   }
   async uploadSource(scope:GisScope,file:File,signal:AbortSignal){
-    if(!file.size||file.size>8*1024*1024-8192||!(/\.(?:geojson|json|gpkg|zip)$/i.test(file.name)))
-      throw new GisError(422,'Chọn GeoJSON, GeoPackage hoặc Shapefile ZIP dưới 8 MiB.');
+    if(!file.size||file.size>8*1024*1024-8192||!(/\.(?:geojson|json|gpkg|zip|kml|kmz|csv|fgb|parquet)$/i.test(file.name)))
+      throw new GisError(422,'Chọn GeoJSON, GeoPackage, Shapefile ZIP, KML, KMZ, CSV, FlatGeobuf hoặc GeoParquet dưới 8 MiB.');
     const csrf=object(await this.request('/auth/csrf',signal));
     const form=new FormData();form.set('file',file);
     const res=await this.send('/api/v1'+projectPath(scope)+'/imports/upload',{
       headers:{Accept:'application/json','X-OpenVietGIS-CSRF':text(csrf.token)},method:'POST',
       cache:'no-store',mode:'same-origin',credentials:'same-origin',redirect:'error',signal,body:form});
-    if(!res.ok)throw new GisError(res.status,res.status===422?'Không đọc được dữ liệu. Kiểm tra định dạng hoặc cấu trúc tệp.':
-      messages[res.status]??'Không xác minh được lần tải lên.');
+    if(!res.ok){
+      const body=(await res.json().catch(()=>null)??{}) as {code?:unknown;message?:unknown};
+      const code=typeof body.code==='string'?body.code:'';
+      // Conversion refusals reach the user as the server words them.
+      const refusal=/^(?:CRS_MISMATCH|UNSUPPORTED_CRS|INVALID_KML|NULL_GEOMETRY)$/.test(code)&&typeof body.message==='string';
+      throw new GisError(res.status,refusal?code+' · '+String(body.message).slice(0,300):
+        res.status===422?'Không đọc được dữ liệu. Kiểm tra định dạng hoặc cấu trúc tệp.':
+        messages[res.status]??'Không xác minh được lần tải lên.',code);
+    }
     return object(await res.json());
   }
   async inspectSource(scope:GisScope,data:Row,signal:AbortSignal){
@@ -640,7 +682,7 @@ export class GisClient {
     const row=object(await this.request(projectPath(scope)+'/raster/layers',signal));
     return items(row.items);
   }
-  async computeRaster(scope:GisScope,mode:'layers'|'georeference',form:FormData,signal:AbortSignal){
+  async computeRaster(scope:GisScope,mode:'layers'|'georeference'|'reports',form:FormData,signal:AbortSignal){
     let size=0;
     form.forEach(v=>{size+=typeof v==='string'?new TextEncoder().encode(v).length:v.size});
     if(size>8*1024*1024-8192)throw new GisError(413,'Tổng yêu cầu cần nhỏ hơn 8 MiB.');
@@ -651,6 +693,32 @@ export class GisClient {
     if(!res.ok)throw new GisError(res.status,res.status===422?'Không xử lý được. Kiểm tra hệ tọa độ, băng và tham số.':
       messages[res.status]??'Không nhận được kết quả từ máy chủ raster.');
     return object(await res.json());
+  }
+  async rasterReport(scope:GisScope,method:RasterReportMethod,source:string,band:number,params:Row|undefined,signal:AbortSignal):Promise<RasterReport>{
+    check(Number.isInteger(band)&&band>=1&&band<=16);
+    const form=new FormData();
+    form.set('method',method);form.set('source_id',uuid(source));form.set('band',String(band));
+    if(params)form.set('params',JSON.stringify(params));
+    const row=await this.computeRaster(scope,'reports',form,signal);
+    check(row.method===method);
+    if(method==='profile'){
+      const samples=items(row.points).map(p=>{
+        const [distance,lon,lat,elevation]=[p.distance_m,p.lon,p.lat,p.elevation_m];
+        check(finite(distance)&&finite(lon)&&finite(lat)&&Math.abs(lon)<=180&&Math.abs(lat)<=90&&(elevation===null||finite(elevation)));
+        return {distance,lon,lat,elevation};
+      });
+      check(samples.length>0);
+      return {method,samples};
+    }
+    const collection=object(row.geojson),kinds=method==='streams'?['LineString']:['Polygon','MultiPolygon'];
+    check(collection.type==='FeatureCollection');
+    const features=items(collection.features).map(f=>{
+      const geometry=object(f.geometry),properties=object(f.properties);
+      check(f.type==='Feature'&&kinds.includes(geometry.type as string)&&lonLat(geometry.coordinates)&&
+        (method==='streams'||finite(properties.value)));
+      return {type:'Feature' as const,geometry:geometry as GisGeometry,properties};
+    });
+    return {method,geojson:{type:'FeatureCollection',features}};
   }
   async rasterTile(scope:GisScope,id:string,z:number,x:number,y:number,signal:AbortSignal){
     check([z,x,y].every(v=>Number.isSafeInteger(v)&&v>=0)&&z<=20&&x<2**z&&y<2**z);
@@ -794,6 +862,37 @@ export class GisClient {
     const after=await this.publications(scope,signal);
     if(after.includes(id)!==published)throw new GisError(409,'Không xác nhận được trạng thái công bố. Hãy làm mới.');
     return after;
+  }
+  // OGC-only tokens: a service principal with a project viewer grant and credentials with an empty permission ceiling.
+  async ogcTokens(scope:GisScope,signal:AbortSignal){
+    const org='/organizations/'+uuid(scope.organizationId);
+    const [grants,principals]=await Promise.all([this.request(org+'/grants',signal),this.request(org+'/service-principals',signal)]);
+    const mine=(row:Row)=>{check(row.organization_id===scope.organizationId);return row};
+    const names=new Map(items(principals).map(mine).filter(p=>p.status==='active').map(p=>[uuid(p.id),text(p.name)]));
+    const ids=new Set(items(grants).map(mine).filter(g=>g.subject_kind==='service_principal'&&g.scope_kind==='project'&&
+      g.project_id===scope.projectId&&g.role==='viewer'&&g.revoked_at==null).map(g=>uuid(g.subject_id)).filter(id=>names.has(id)));
+    return Promise.all([...ids].map(async id=>({id,name:names.get(id)!,credentials:
+      items(await this.request(org+'/service-principals/'+id+'/credentials',signal))
+        .filter(c=>Array.isArray(c.permission_ceiling)&&!c.permission_ceiling.length)
+        .map(c=>({id:uuid(c.id),name:text(c.name),prefix:text(c.prefix),revoked:c.revoked_at!=null}))})));
+  }
+  async createOgcToken(scope:GisScope,name:string,signal:AbortSignal){
+    const org='/organizations/'+uuid(scope.organizationId),label=name.trim();
+    if(!label||label.length>200)throw new GisError(422,'Nhập tên token, tối đa 200 ký tự.');
+    const principal=object(await this.request(org+'/service-principals',signal,{name:label,description:'OGC · '+uuid(scope.projectId)}));
+    check(principal.organization_id===scope.organizationId&&principal.status==='active');
+    const id=uuid(principal.id);
+    const grant=object(await this.request(org+'/grants',signal,{subject_kind:'service_principal',subject_id:id,
+      scope_kind:'project',project_id:scope.projectId,role:'viewer'}));
+    check(grant.organization_id===scope.organizationId&&grant.project_id===scope.projectId&&grant.subject_id===id&&
+      grant.scope_kind==='project'&&grant.role==='viewer');
+    const credential=object(await this.request(org+'/service-principals/'+id+'/credentials',signal,{name:label,permission_ceiling:[]}));
+    check(Array.isArray(credential.permission_ceiling)&&!credential.permission_ceiling.length);
+    return {principal:id,credential:uuid(credential.id),secret:text(credential.secret)};
+  }
+  async revokeOgcToken(scope:GisScope,principal:string,credential:string,signal:AbortSignal){
+    await this.request('/organizations/'+uuid(scope.organizationId)+'/service-principals/'+uuid(principal)+
+      '/credentials/'+uuid(credential)+'/revoke',signal,{});
   }
   async providers(scope:GisScope,signal:AbortSignal){
     const data=object(await this.request(projectPath(scope)+'/processing/algorithms',signal));
@@ -1050,6 +1149,22 @@ export class GisClient {
     check(feature.id===id&&feature.geometry?.type===layer.geometryType);
     return feature;
   }
+  // SPEC 086 FR-010: one feature in its stored CRS; any other reference is refused, never converted.
+  async nativeFeature(layer:GisLayer,id:string,signal:AbortSignal){
+    if(!layer.canNative)throw new GisError(403,'Không sửa được lớp này theo tọa độ gốc.');
+    const {base,pins}=readQuery(layer,layer);
+    pins.set('response_crs',String(layer.nativeCrs));pins.set('include_geometry','true');
+    const page=checkedRead(await this.request(base+'/features/'+featureId(id)+'?'+pins,signal),layer,layer,layer.nativeCrs);
+    const row=object(page.feature);
+    check(row.geometry==null||object(object(row.geometry).coordinate_reference).code===layer.nativeCrs);
+    const feature=parseFeature(row);
+    check(feature.id===id);
+    return feature;
+  }
+  async nativeSave(layer:GisLayer,feature:GisFeature,operationId:string,signal:AbortSignal){
+    if(!layer.canNative||feature.geometry?.type!==layer.geometryType)throw new GisError(403,'Không sửa được hình học này theo tọa độ gốc.');
+    await this.commit(layer,layer,operationId,{op_type:'update',feature_id:featureId(feature.id),geometry:feature.geometry},signal,'Sửa tọa độ gốc');
+  }
   async features(scope: GisScope, layer: GisLayer, after?: string, signal?: AbortSignal, exporting=false): Promise<GisFeaturePage> {
     requireScope(scope, layer);
     if (!layer.readable) throw new GisError(403, 'Lớp này chưa thể đọc dữ liệu.');
@@ -1113,6 +1228,27 @@ export class GisClient {
     check(offset===bytes&&Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')===hash);
     return new Blob([buffer],{type:mime});
   }
+  // Whole-layer FlatGeobuf (stored EPSG) or GeoParquet (EPSG:4326, from 4326 or 3857 layers) through the integration hub.
+  async hubExport(layer:GisLayer,format:'flatgeobuf'|'geoparquet',signal:AbortSignal){
+    check(layer.canExport);
+    const output=format==='geoparquet'?4326:layer.nativeCrs;
+    if(format==='geoparquet'&&layer.nativeCrs!==4326&&layer.nativeCrs!==3857)
+      throw new GisError(422,'GeoParquet chỉ xuất lớp EPSG:4326 hoặc EPSG:3857. Chọn FlatGeobuf để giữ hệ gốc.');
+    const mime=format==='flatgeobuf'?'application/flatgeobuf':'application/vnd.apache.parquet';
+    const response=await this.send('/api/v1'+projectPath(layer)+'/integration-hub/adapters/qgis/layers/'+uuid(layer.id)+'/export?format='+format,
+      {signal,method:'GET',headers:{Accept:mime},credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store'});
+    if(!response.ok)throw new GisError(response.status,messages[response.status]??'Máy chủ chưa xuất được lớp.');
+    const head=(name:string)=>response.headers.get(name),hash=head('x-content-sha256'),declared=head('content-length');
+    check(head('content-type')?.split(';')[0]===mime&&typeof hash==='string'&&/^[a-f0-9]{64}$/.test(hash)&&
+      head('x-openvietgis-crs')==='EPSG:'+output&&head('x-openvietgis-content-revision')===layer.contentRevision&&
+      head('x-openvietgis-schema-revision')===layer.schemaRevision&&
+      (layer.featureCount===null||head('x-openvietgis-feature-count')===String(layer.featureCount)));
+    const buffer=new Uint8Array(await response.arrayBuffer());
+    const digest=await crypto.subtle.digest('SHA-256',buffer);
+    check(buffer.byteLength>0&&buffer.byteLength<=64*1024*1024&&(declared===null||Number(declared)===buffer.byteLength)&&
+      Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')===hash);
+    return new Blob([buffer],{type:mime});
+  }
   async dataRules(scope:GisScope,signal?:AbortSignal):Promise<DataRules>{
     const row=object(await this.request(projectPath(scope)+'/editing/data-rules',signal));
     return {revision:revision(row.revision),document:object(row.document)};
@@ -1143,7 +1279,7 @@ export class GisClient {
     const body={operation_id:uuid(input.operation),base_content_revision:pin(layer.contentRevision),
       base_schema_revision:pin(layer.schemaRevision),field,expression,dry_run:preview,
       ...(ids===null?{}:{feature_ids:ids.map(featureId)}),
-      ...(extendedVn2000(layer.nativeCrs)?{acknowledge_native_crs:layer.nativeCrs}:{})};
+      ...nativeAck(layer)};
     const path=projectPath(layer)+'/sources/'+uuid(layer.sourceId)+'/field-calculation';
     try{return parseCalculation(await this.request(path,signal,body),layer,input,preview);}
     catch(e){
@@ -1355,7 +1491,7 @@ export class GisClient {
     const response = object(await this.request(projectPath(scope) + '/sources/' + uuid(layer.sourceId) +
       '/changesets', signal, {
       operation_id: operationId, base_content_revision: pin(layer.contentRevision),
-      base_schema_revision: pin(layer.schemaRevision), operations, ...(lease?{lease_token:uuid(lease)}:{}),
+      base_schema_revision: pin(layer.schemaRevision), operations, ...nativeAck(layer), ...(lease?{lease_token:uuid(lease)}:{}),
       summary: summary??(first.op_type==='create'?'Thêm đối tượng':first.op_type==='delete'?'Xóa đối tượng':
         first.geometry?'Sửa hình học':'Sửa thuộc tính'),
     }));

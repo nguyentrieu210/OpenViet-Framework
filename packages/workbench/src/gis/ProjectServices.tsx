@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {useGis} from './projectModel';
 import {describe} from './useProject';
-import type {GisClient,ProviderSource} from './api';
+import {GisError,ogcUrls,type GisClient,type ProviderSource} from './api';
 import './services.css';
 
 type Host=Awaited<ReturnType<GisClient['approvedHosts']>>[number];
@@ -50,12 +50,12 @@ export function ProjectServices({target,done}:{target:Target;done:()=>void}){
       {!allow&&<p role="status">Không có quyền thay đổi cấu hình này.</p>}
       {target.mode==='publish'?<>
         <p role="status">{published?'Đang công bố':'Chưa công bố'}</p>
-        <p>OGC API Features · WFS 2.0 · WMS 1.3.0</p>
         <p>Các ứng dụng ngoài có thông tin xác thực và quyền đọc dự án có thể truy cập lớp được công bố.</p>
         <div><button disabled={!allow||busy} onClick={()=>void submit((published?'Ngừng công bố ':'Cho phép đọc qua OGC · ')+target.name+'?',async signal=>{
           const list=await gis.publish(scope,target.id,!published,signal);
           if(!signal.aborted)set(list.includes(target.id));
         })}>{published?'Ngừng công bố':'Công bố lớp'}</button></div>
+        <OgcAccess/>
       </>:target.mode==='manage'?<>
         <p>{target.source.protocol.toUpperCase()} · {target.source.layer} · Phiên bản bộ nhớ đệm {target.source.generation}</p>
         <div className="ovg-service-actions">{(['invalidate-cache','revoke'] as const).map(action=>{
@@ -86,4 +86,60 @@ export function ProjectServices({target,done}:{target:Target;done:()=>void}){
       </form>}
     </>}
   </section>;
+}
+
+type OgcToken=Awaited<ReturnType<GisClient['ogcTokens']>>[number];
+const services={features:'OGC API Features',wfs:'WFS 2.0',wms:'WMS 1.3.0'};
+function OgcAccess(){
+  const {gis,scope}=useGis();
+  // shortcut: assumes the OpenVietGis API is same-origin at /api/v1 (project GIS mode); a Framework-hosted session behind /gis needs the public API origin from config.
+  const urls=ogcUrls(scope,location.origin);
+  // undefined while loading, null when hidden (organization admins only), text when loading failed.
+  const [tokens,load]=useState<OgcToken[]|null|string>(),[reload,refresh]=useState(0);
+  const [name,rename]=useState(''),[secret,reveal]=useState<string>();
+  const [busy,wait]=useState(false),[error,warn]=useState('');
+  const life=useRef<AbortController|null>(null);
+  useEffect(()=>{
+    const ctl=new AbortController();life.current=ctl;load(undefined);
+    gis.ogcTokens(scope,ctl.signal).then(load,e=>{
+      if(ctl.signal.aborted)return;
+      load(e instanceof GisError&&(e.status===403||e.status===404)?null:describe(e));
+    });
+    return ()=>ctl.abort();
+  },[gis,scope.organizationId,scope.projectId,reload]);
+  async function act(label:string,run:(signal:AbortSignal)=>Promise<void>){
+    const signal=life.current?.signal;
+    if(!signal||signal.aborted||busy||!confirm(label))return;
+    wait(true);warn('');
+    try{await run(signal)}catch(e){if(!signal.aborted)warn(describe(e))}
+    finally{if(!signal.aborted){wait(false);refresh(n=>n+1)}}
+  }
+  const copy=(text:string)=>void navigator.clipboard.writeText(text).catch(()=>warn('Không sao chép được. Hãy chọn và sao chép thủ công.'));
+  return <>
+    <ul aria-label="Địa chỉ dịch vụ OGC" className="ovg-service-list">{(Object.keys(services) as (keyof typeof services)[]).map(key=>
+      <li key={key}>{services[key]} · <code>{urls[key]}</code> <button onClick={()=>copy(urls[key])}>Sao chép</button></li>)}</ul>
+    <small>Đặt token ở tiêu đề <code>Authorization: Bearer &lt;token&gt;</code> (QGIS: API Header). Không đưa token vào URL: máy chủ từ chối tham số <code>access_token</code>.</small>
+    {tokens===null?null:tokens===undefined?<p role="status">Đang tải token…</p>:typeof tokens==='string'?<p role="status">{tokens}</p>:<section aria-label="Token OGC">
+      <strong>Token chỉ đọc OGC</strong>
+      {!tokens.some(t=>t.credentials.length)&&<p>Chưa có token.</p>}
+      {tokens.flatMap(t=>t.credentials.map(c=><div key={c.id} className="ovg-transfer-row">
+        <span>{t.name} · <code>{c.prefix}…</code> · {c.revoked?'Đã thu hồi':'Đang dùng'}</span>
+        {!c.revoked&&<button disabled={busy} onClick={()=>void act('Thu hồi token '+t.name+' ('+c.prefix+'…)? Ứng dụng đang dùng token sẽ mất quyền đọc.',
+          signal=>gis.revokeOgcToken(scope,t.id,c.id,signal))}>Thu hồi</button>}
+      </div>))}
+      <form className="ovg-service-actions" onSubmit={e=>{e.preventDefault();void act('Tạo token chỉ đọc OGC '+name.trim()+'?',async signal=>{
+        const made=await gis.createOgcToken(scope,name,signal);
+        if(!signal.aborted){reveal(made.secret);rename('')}
+      })}}>
+        <label>Tên token<input required maxLength={200} value={name} onChange={e=>rename(e.target.value)}/></label>
+        <button type="submit" disabled={busy||!name.trim()}>Tạo token</button>
+      </form>
+    </section>}
+    {secret&&<dialog open aria-label="Token mới">
+      <p>Sao chép token ngay. Token chỉ hiện một lần và không được lưu trên máy này.</p>
+      <code>{secret}</code>
+      <div className="ovg-service-actions"><button onClick={()=>copy(secret)}>Sao chép</button><button onClick={()=>reveal(undefined)}>Đóng</button></div>
+    </dialog>}
+    {error&&<p role="alert">{error}</p>}
+  </>;
 }

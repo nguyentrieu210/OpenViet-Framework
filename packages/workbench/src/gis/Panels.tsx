@@ -23,6 +23,7 @@ import {LayerTree} from './ProjectLayers';
 import {EditHistory} from './EditHistory';
 import {MapControls} from './MapControls';
 import {FieldCalculator} from './FieldCalculator';
+import {NativeEditor} from './NativeEditor';
 import {targetKey} from './mapSelection';
 import { GisMap, type MapTool } from './GisMap';
 import { editableDraft,toScreen } from './mapGeometry';
@@ -316,6 +317,8 @@ export function DetailsPanel() {
         {meta.canGeometry && editableDraft(f.geometry) && <button onClick={()=>{m.draw('edit');m.open('map');}}>Sửa hình học</button>}
         {meta.canDelete && <button className="gis-danger" onClick={()=>m.prepare('remove',f)}><IconDelete/> Xóa</button>}
       </div>}
+    {/* Outside the busy-gated actions so a background sync cannot unmount an open native edit. */}
+    {meta.canNative && !draft && <NativeEditor key={f.id} layer={meta} id={f.id} disabled={m.busy}/>}
     {draft && <DraftForm/>}
   </section>;
 }

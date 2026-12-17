@@ -2,12 +2,13 @@ import {useEffect,useRef,useState} from 'react';
 import {IconClose,IconUpload} from '@arco-design/web-react/icon';
 import {useGis} from './projectModel';
 import {initial,inspect,confirmation,pendingSource,reopenSource,reserveSource,clearSource,type PendingSource,type Report,type Settings} from './projectTransfer';
+import {crsLabel,exchange,storage} from './displayCrs';
 import './projectImport.css';
 
 type Intent=ReturnType<typeof confirmation>;
-export default function ProjectImport({title,close}:{title:string;close:()=>void}){
+export default function ProjectImport({title,close,file:given}:{title:string;close:()=>void;file?:File}){
   const m=useGis(),ref=useRef<HTMLDialogElement>(null),task=useRef<AbortController|null>(null);
-  const [name,rename]=useState(''),[file,pick]=useState<File>(),[preview,review]=useState<Report>();
+  const [name,rename]=useState(given?.name.replace(/\.[^.]+$/,'')??''),[file,pick]=useState(given),[preview,review]=useState<Report>();
   const [settings,set]=useState(initial),[approved,approve]=useState<string[]>([]);
   const [busy,wait]=useState(''),[error,warn]=useState(''),[retry,remember]=useState<Intent>();
   const [finished,finish]=useState('');
@@ -76,9 +77,9 @@ export default function ProjectImport({title,close}:{title:string;close:()=>void
         {pending===null?<p role="alert">Không đọc được mã nhập của phiên. Kiểm tra danh mục lớp trước khi nhập.</p>:pending&&!retry&&
           <p role="status">Lần nhập trước chưa được xác minh. Kiểm tra lại nguồn, nhập đúng tên lớp và thông số cũ để gửi cùng mã. <code>{pending.operation}</code></p>}
         <fieldset disabled={locked||!!retry}>
-          {!preview?pending!==undefined?null:<><label>Nguồn dữ liệu<input type="file" accept=".geojson,.json,.gpkg,.zip"
+          {!preview?pending!==undefined?null:<><label>Nguồn dữ liệu<input type="file" accept=".geojson,.json,.gpkg,.zip,.kml,.kmz,.csv,.fgb,.parquet"
             onChange={e=>{const f=e.currentTarget.files?.[0];pick(f);rename(f?.name.replace(/\.[^.]+$/,'').slice(0,200)??'');warn('')}}/></label>
-            <small>GeoJSON, GeoPackage hoặc Shapefile ZIP · dưới 8 MiB. Tải lên sẽ lưu tệp nguồn trong dự án. Chỉ tạo lớp sau khi xác nhận.</small></>:
+            <small>GeoJSON, GeoPackage, Shapefile ZIP, KML, KMZ, CSV, FlatGeobuf hoặc GeoParquet · dưới 8 MiB. Máy chủ chuyển KML, KMZ, CSV, FlatGeobuf và GeoParquet sang GeoJSON; các tệp này phải ở WGS 84. Tải lên sẽ lưu tệp nguồn trong dự án. Chỉ tạo lớp sau khi xác nhận.</small></>:
             <>
               {!pending&&<div className="ovg-transfer-row"><span>{file?.name}</span><button onClick={()=>{pick(undefined);review(undefined);set(initial);approve([]);warn('')}}>Chọn tệp khác</button></div>}
               <div className="ovg-transfer-grid">
@@ -86,8 +87,12 @@ export default function ProjectImport({title,close}:{title:string;close:()=>void
                   <option value="">Chọn lớp…</option>{preview.members.map(item=><option key={item.name} disabled={!item.enabled} value={item.name}>{item.name} · {item.type} {item.dims} · {item.count}{item.crs?' · EPSG:'+item.crs:''}</option>)}
                 </select></label>
                 <label>Tên lớp mới<input value={name} maxLength={200} onChange={e=>rename(e.target.value)}/></label>
-                <label>EPSG nguồn<input value={settings.source} placeholder={String(detected??'Cần chỉ định')} onChange={e=>update('source',e.target.value)}/></label>
-                <label>EPSG lưu trữ<input value={settings.target} placeholder={String((!stale&&preview.target)||'Theo nguồn')} onChange={e=>update('target',e.target.value)}/></label>
+                <label>EPSG nguồn<select value={settings.source} onChange={e=>update('source',e.target.value)}>
+                  <option value="">{detected?'Phát hiện · '+(exchange.find(c=>c.code===detected)?crsLabel(exchange.find(c=>c.code===detected)!):'EPSG:'+detected):'Cần chỉ định'}</option>
+                  {exchange.map(c=><option key={c.code} value={c.code}>{crsLabel(c)}</option>)}</select></label>
+                <label>EPSG lưu trữ<select value={settings.target} onChange={e=>update('target',e.target.value)}>
+                  <option value="">{!stale&&preview.target?'Mặc định · EPSG:'+preview.target:'Theo nguồn'}</option>
+                  {storage.map(c=><option key={c.code} value={c.code}>{crsLabel(c)}</option>)}</select></label>
                 {(preview.file.format==='shapefile_zip'||preview.needEncoding)&&<label>Mã hóa<input value={settings.encoding} placeholder={(!stale&&preview.encoding)||'Ví dụ UTF-8'} onChange={e=>update('encoding',e.target.value)}/></label>}
               </div>
               {preview.members.filter(x=>!x.enabled).map(x=><small key={x.name}>{x.name} · {x.reason||'Chưa hỗ trợ'}</small>)}

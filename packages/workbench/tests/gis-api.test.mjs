@@ -87,6 +87,25 @@ test('attribute edits preserve geometry and reject incomplete records, stale wri
   assert.equal((await client.features(scope, updated)).features[0].properties.name, 'Mốc đã sửa');
 });
 
+test('changesets acknowledge the stored EPSG on extended VN-2000 zones only', async () => {
+  const { client, scope, state } = setup();
+  const [plain] = await client.layers(scope);
+  const [feature] = (await client.features(scope, plain)).features;
+  const write = async code => {
+    state.layers[0].wire.source.stored_crs = { code };
+    const [layer] = await client.layers(scope);
+    await client.save(scope, layer, feature, 'ack-' + code);
+    return state.writes.at(-1);
+  };
+  for (const code of [9210, 3405, 5897]) assert.equal((await write(code)).acknowledge_native_crs, code);
+  for (const code of [4326, 3857, 4756, 5899]) assert.equal('acknowledge_native_crs' in await write(code), false);
+  state.layers[0].wire.source.stored_crs = { code: 9218 };
+  const [extended] = await client.layers(scope);
+  await client.remove(scope, extended, feature.id, 'ack-delete');
+  assert.equal(state.writes.at(-1).acknowledge_native_crs, 9218);
+  assert.equal(state.writes.at(-1).base_schema_revision, extended.schemaRevision);
+});
+
 test('point creation, movement and deletion issue separate operations against the current source', async () => {
   const { client, scope, state } = setup();
   const feature = { type: 'Feature', id: 'new_point', properties: { name: 'Mốc mới' },

@@ -1,3 +1,5 @@
+import type {GisFeature} from './api';
+
 export type Stats={valid:number;nodata:number;min:number;max:number;mean:number;std:number};
 export type Raster={id:string;name:string;method:string;width:number;height:number;epsg:number;bands:number;
   output_bands?:number;channels?:Stats[];pixel_size?:[number,number];stats:Stats;bounds:[number,number,number,number];
@@ -7,9 +9,12 @@ export const methods={
   calculator:'Máy tính raster',change:'Biến động',mosaic:'Ghép ảnh',clip:'Cắt theo vùng chọn',resample:'Đổi độ phân giải',
   hillshade:'Bóng địa hình',slope:'Độ dốc',aspect:'Hướng dốc',curvature:'Độ cong',flow_direction:'Hướng dòng chảy',
   flow_accumulation:'Tích lũy dòng chảy',watershed:'Lưu vực',cut_fill:'Đào đắp',reproject:'Chuyển hệ tọa độ',
-  reclassify:'Phân loại lại',viewshed:'Vùng nhìn thấy'
+  reclassify:'Phân loại lại',viewshed:'Vùng nhìn thấy',interpolate:'DEM từ điểm (IDW, TIN)',rasterize:'Raster hóa vector'
 };
 export type Method=keyof typeof methods;
+// These two read a project vector layer instead of a source raster.
+export const fromVector=(v:Method)=>v==='interpolate'||v==='rasterize';
+export const vectorLimit={interpolate:50_000,rasterize:10_000};
 export const dual=(v:Method)=>['ndvi','ndwi','ndbi','rgb','calculator','change','mosaic','cut_fill'].includes(v);
 export const limit=8*1024*1024-65536;
 const count=(n:number)=>Number.isSafeInteger(n)&&n>=0;
@@ -47,7 +52,7 @@ export function colorize(bytes:Uint8ClampedArray,r:Raster,p:Paint){
     for(let k=0;k<3;k++)bytes[i+k]=colors[j][k]+(colors[j+1][k]-colors[j][k])*(t-j);
   }
 }
-export function rasterForm(values:FormData,source:File|undefined,clip:unknown,items:Raster[]){
+export function rasterForm(values:FormData,source:File|undefined,clip:unknown,items:Raster[],vector?:{features:GisFeature[];crs:number[]}){
   const value=(k:string)=>String(values.get(k)??'').trim();
   const method=value('method') as Method;
   const number=(k:string)=>{
@@ -59,6 +64,34 @@ export function rasterForm(values:FormData,source:File|undefined,clip:unknown,it
   const set=(k:string,v:unknown)=>result.set(k,String(v));
   if(!Object.hasOwn(methods,method)||!value('name')||value('name').length>160)throw Error('Chọn phép tính và đặt tên lớp.');
   set('method',method);set('name',value('name'));
+  const params=(v:unknown)=>set('params',JSON.stringify(v));
+  if(fromVector(method)){
+    // The worker's bounds, checked before the upload.
+    const pixel=number('pixel_size'),epsg=number('epsg'),field=value('field');
+    if(!(pixel>=.01&&pixel<=100_000))throw Error('Cỡ điểm ảnh từ 0,01 đến 100 000 m.');
+    if(!vector?.crs.includes(epsg))throw Error('Chọn hệ tọa độ phẳng theo mét.');
+    const numeric=(f:GisFeature)=>{
+      const v=f.properties[field];
+      if(typeof v!=='number'||!Number.isFinite(v))throw Error('Trường '+field+' phải có giá trị số ở mọi đối tượng.');
+      return v;
+    };
+    const rows=vector.features.filter(f=>f.geometry);
+    if(method==='interpolate'){
+      const algorithm=value('algorithm');
+      if(rows.length<3||rows.length>vectorLimit.interpolate)throw Error('Nội suy cần 3–50 000 điểm.');
+      if(!field||algorithm!=='idw'&&algorithm!=='tin')throw Error('Chọn trường cao độ và thuật toán IDW hoặc TIN.');
+      params({algorithm,pixel_size:pixel,epsg,points:rows.map(f=>{
+        const c=f.geometry!.coordinates;
+        if(f.geometry!.type!=='Point'||!Array.isArray(c)||!Number.isFinite(c[0])||!Number.isFinite(c[1]))throw Error('Nội suy cần lớp điểm.');
+        return [c[0],c[1],numeric(f)];
+      })});
+    }else{
+      if(rows.length<1||rows.length>vectorLimit.rasterize)throw Error('Raster hóa cần 1–10 000 đối tượng có hình.');
+      params({pixel_size:pixel,epsg,all_touched:values.get('all_touched')==='on',...(field?{field}:{}),
+        features:rows.map(f=>({type:'Feature',geometry:f.geometry,properties:field?{[field]:numeric(f)}:{}}))});
+    }
+    return result;
+  }
   const primary=value('source_id');
   if(!primary){
     if(!source?.size||source.size>limit||!/[.]tiff?$/i.test(source.name))throw Error('Chọn GeoTIFF nhỏ hơn 8 MiB hoặc lớp dự án.');
@@ -76,7 +109,6 @@ export function rasterForm(values:FormData,source:File|undefined,clip:unknown,it
     set(band,index);
   }
   if(method==='mosaic'&&!value('second_id'))throw Error('Ghép ảnh cần lớp thứ hai.');
-  const params=(v:unknown)=>set('params',JSON.stringify(v));
   if(method==='calculator'){
     if(!value('formula')||value('formula').length>200)throw Error('Nhập biểu thức raster.');
     set('formula',value('formula'));

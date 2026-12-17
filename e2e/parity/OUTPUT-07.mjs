@@ -91,11 +91,12 @@ test('OUTPUT-07 · inspect explicitly, require fresh parameters and approvals, r
   await expect(d).toContainText('Sai kiểu');
   const input=label=>d.getByLabel(label);
   await input('Lớp trong tệp').selectOption('A');
-  await input('EPSG nguồn').fill('3857');
-  await input('EPSG lưu trữ').fill('32648');
+  await input('EPSG nguồn').selectOption('3857');
+  await expect(input('EPSG lưu trữ').locator('option[value="32648"]')).toHaveCount(0);
+  await input('EPSG lưu trữ').selectOption('5899');
   await input('Lớp trong tệp').selectOption('B');
   await expect(input('EPSG nguồn')).toHaveValue('');
-  await expect(input('EPSG nguồn')).toHaveAttribute('placeholder','9210');
+  await expect(input('EPSG nguồn').locator('option').first()).toContainText('Phát hiện · EPSG:9210');
   await expect(input('EPSG lưu trữ')).toHaveValue('');
   await expect(button('Xác nhận nhập lớp')).toBeDisabled();
   await button('Kiểm tra lại').click();

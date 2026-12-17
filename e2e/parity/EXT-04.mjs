@@ -53,3 +53,53 @@ test('EXT-04 · allowlisted HTTPS, no keys, source creation and revocation',asyn
   await click('Quản lý kết nối');await click('Thu hồi kết nối');await expect(dlg).toContainText('Chưa có kết nối');
   assert.deepEqual(calls,['wms','revoke']);
 });
+test('EXT-04 · OGC token secret shows once and is gone after closing',async t=>{
+  const {page,dlg,click,wire:{organization_id}}=await sources(t);
+  const secret='ovgsk_e2e.'+crypto.randomUUID(),principals=[],grants=[],credentials=[];
+  const add=(list,row)=>{list.push(row);return row};
+  await page.route('**/ogc/publications**',r=>r.fulfill({json:{layer_ids:[]}}));
+  await page.route('**/grants',r=>{
+    const q=r.request();
+    return r.fulfill(q.method()==='GET'?{json:grants}:{status:201,json:add(grants,{...q.postDataJSON(),id:crypto.randomUUID(),organization_id,workspace_id:null,revoked_at:null})});
+  });
+  await page.route('**/service-principals**',r=>{
+    const q=r.request(),get=q.method()==='GET';
+    if(q.url().endsWith('/credentials'))return r.fulfill(get?{json:credentials}:{status:201,json:{...add(credentials,
+      {id:crypto.randomUUID(),name:q.postDataJSON().name,prefix:'ovgsk_e2e',permission_ceiling:[],revoked_at:null}),secret}});
+    return r.fulfill(get?{json:principals}:{status:201,json:add(principals,{id:crypto.randomUUID(),organization_id,name:q.postDataJSON().name,status:'active'})});
+  });
+  await dlg.getByRole('button',{name:/Ranh giới/}).click();await click('Công bố OGC');
+  await expect(dlg).toContainText('Chưa có token.');
+  page.on('dialog',d=>d.accept());
+  await dlg.getByLabel('Tên token').fill('QGIS');await click('Tạo token');
+  const shown=page.getByRole('dialog',{name:'Token mới'});
+  await expect(shown).toContainText(secret);
+  await shown.getByRole('button',{name:'Đóng'}).click();
+  await expect(shown).toHaveCount(0);
+  await expect(dlg).toContainText('ovgsk_e2e…');
+  const kept=await page.evaluate(()=>document.documentElement.outerHTML+JSON.stringify({...localStorage})+JSON.stringify({...sessionStorage}));
+  assert.ok(!kept.includes(secret),'the secret leaves the page and browser storage on close');
+  // A hidden dialog could still hold the secret in React state: search the committed fiber tree's props and hook states.
+  const held=await page.evaluate(secret=>{
+    const seen=new WeakSet(),key=e=>Object.keys(e).find(k=>k.startsWith('__reactContainer$'));
+    const has=(v,depth)=>{
+      if(typeof v==='string')return v.includes(secret);
+      if(!v||typeof v!=='object'||depth<1||v instanceof Node||seen.has(v))return false;
+      seen.add(v);
+      try{return Object.values(v).some(x=>has(x,depth-1))}catch{return false}
+    };
+    const host=[...document.querySelectorAll('*')].find(key);
+    const stack=[host[key(host)].stateNode.current];
+    let fibers=0;
+    while(stack.length){
+      const f=stack.pop();fibers++;
+      if(has(f.memoizedProps,4))return 'props';
+      for(let h=f.memoizedState;h&&typeof h==='object';h='next' in h?h.next:null)
+        if([h.memoizedState,h.baseState,h.queue?.lastRenderedState].some(v=>has(v,4)))return 'state';
+      if(f.sibling)stack.push(f.sibling);
+      if(f.child)stack.push(f.child);
+    }
+    return fibers;
+  },secret);
+  assert.ok(typeof held==='number'&&held>100,'no React props or state hold the secret after closing: '+held);
+});

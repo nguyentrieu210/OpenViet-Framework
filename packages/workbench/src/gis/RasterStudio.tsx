@@ -1,8 +1,11 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {GisError} from './api';
+import {GisError,type GisFeature,type GisLayer,type RasterReport,type RasterReportMethod} from './api';
 import {useGis} from './projectModel';
 import {ControlPoints} from './ControlPoints';
-import {canStretch,dual,methods,metadata,native,rasterForm,type Paint,type Raster,type Method} from './raster';
+import {catalog} from './displayCrs';
+import ProjectImport from './ProjectImport';
+import {reportFile} from './projectTransfer';
+import {canStretch,dual,fromVector,methods,metadata,native,rasterForm,vectorLimit,type Paint,type Raster,type Method} from './raster';
 import './raster.css';
 
 function NumberField({name,label,v,min,max,optional}:{name:string;label:string;v?:number;min?:number;max?:number;optional?:boolean}){
@@ -30,6 +33,77 @@ function Fields({method,other}:{method:Method;other:boolean}){
         <NumberField name="distance" label="Khoảng cách tối đa (m)" min={0} v={0}/></>}
     </>}
   </>;
+}
+const projected=catalog.filter(c=>c.code!==4326);
+function VectorFields({method,layers}:{method:Method;layers:GisLayer[]}){
+  const usable=layers.filter(l=>l.readable&&(method!=='interpolate'||/point/i.test(l.geometryType)));
+  const [id,choose]=useState(usable[0]?.id??'');
+  const layer=usable.find(l=>l.id===id);
+  return <>
+    <label>Lớp vector · WGS 84<select name="vector_id" required value={id} onChange={e=>choose(e.target.value)}>
+      {!usable.length&&<option value="">Chưa có lớp phù hợp</option>}
+      {usable.map(l=><option key={l.id} value={l.id}>{l.name} · {l.geometryType}</option>)}</select></label>
+    <label>{method==='interpolate'?'Trường cao độ z':'Trường giá trị'}<select name="field" key={id}>
+      {method==='rasterize'&&<option value="">Giá trị 1</option>}
+      {layer?.fields.map(f=><option key={f.id} value={f.id}>{f.name} · {f.type}</option>)}</select></label>
+    {method==='interpolate'?<label>Thuật toán<select name="algorithm"><option value="idw">IDW</option><option value="tin">TIN</option></select></label>:
+      <label><span><input type="checkbox" name="all_touched"/> Ghi mọi ô chạm hình</span></label>}
+    <NumberField name="pixel_size" label="Cỡ điểm ảnh (m)" min={.01} max={100000} v={10}/>
+    <label>Hệ tọa độ phẳng<select name="epsg">{projected.map(c=><option key={c.code} value={c.code}>EPSG:{c.code} · {c.name}</option>)}</select></label>
+  </>;
+}
+const reportNames:Record<RasterReportMethod,string>={profile:'Mặt cắt',streams:'Dòng chảy',polygonize:'Đa giác hóa'};
+function Preview({features}:{features:{geometry:{type:string;coordinates:unknown}}[]}){
+  const lines=features.flatMap(f=>f.geometry.type==='LineString'?[f.geometry.coordinates as number[][]]:
+    f.geometry.type==='Polygon'?f.geometry.coordinates as number[][][]:(f.geometry.coordinates as number[][][][]).flat());
+  const box=lines.flat().reduce((b,[x,y])=>[Math.min(b[0],x),Math.min(b[1],y),Math.max(b[2],x),Math.max(b[3],y)],[Infinity,Infinity,-Infinity,-Infinity]);
+  if(!lines.length)return <p>Không có đối tượng.</p>;
+  const k=300/Math.max(box[2]-box[0],box[3]-box[1],1e-9);
+  return <svg viewBox={'0 0 '+Math.max(1,(box[2]-box[0])*k)+' '+Math.max(1,(box[3]-box[1])*k)} role="img" aria-label="Xem trước kết quả">
+    {lines.map((l,i)=><polyline key={i} fill="none" stroke="currentColor" vectorEffect="non-scaling-stroke"
+      points={l.map(([x,y])=>((x-box[0])*k).toFixed(1)+','+((box[3]-y)*k).toFixed(1)).join(' ')}/>)}
+  </svg>;
+}
+function Reports({row,busy,run}:{row:Raster;busy:boolean;run:(task:(signal:AbortSignal)=>Promise<void>)=>void}){
+  const m=useGis();
+  const [kind,choose]=useState<RasterReportMethod>('profile'),[result,show]=useState<RasterReport>(),[saving,save]=useState<File>();
+  const write=m.doc.allowed&&!m.doc.dirty&&!m.busy;
+  function submit(e:FormEvent<HTMLFormElement>){
+    e.preventDefault();
+    const v=new FormData(e.currentTarget),n=(k:string)=>Number(v.get(k));
+    run(async signal=>{
+      let line=m.feature?.geometry;
+      if(kind==='profile'){
+        if(!m.layer||!m.feature||m.selection.length>1||line?.type!=='LineString')throw Error('Chọn một đường trên bản đồ để lấy mặt cắt.');
+        if(m.layer.meta.windowSource)line=(await m.gis.original(m.scope,m.layer.meta,m.feature.id,signal)).geometry;
+      }
+      const params=kind==='profile'?{line:line!.coordinates,step_m:n('step')}:kind==='streams'?{min_area_m2:n('area')}:undefined;
+      const report=await m.gis.rasterReport(m.scope,kind,row.id,n('band'),params,signal);
+      if(!signal.aborted)show(report);
+    });
+  }
+  return <><form onSubmit={submit} aria-label="Báo cáo raster">
+    <fieldset disabled={busy}>
+      <label>Báo cáo<select value={kind} onChange={e=>{choose(e.target.value as RasterReportMethod);show(undefined)}}>
+        {Object.entries(reportNames).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+      <NumberField name="band" label="Băng" v={1} min={1} max={row.output_bands??1}/>
+      {kind==='profile'&&<NumberField name="step" label="Bước mẫu (m)" min={.001} max={100000} v={row.pixel_size?.[0]??10}/>}
+      {kind==='streams'&&<NumberField name="area" label="Diện tích lưu vực tối thiểu (m²)" min={0} v={10000}/>}
+      <button type="submit">Lập báo cáo</button>
+    </fieldset>
+    {kind==='profile'&&<small>Đường mặt cắt là đường đang chọn trên bản đồ.</small>}
+    {result?.method==='profile'&&<details open><summary>{result.samples.length} mẫu · khoảng cách và cao độ</summary>
+      <table aria-label="Mặt cắt"><thead><tr><th scope="col">Khoảng cách (m)</th><th scope="col">Cao độ (m)</th></tr></thead>
+        <tbody>{result.samples.slice(0,1000).map((s,i)=><tr key={i}><td>{s.distance.toFixed(2)}</td><td>{s.elevation?.toFixed(2)??'NoData'}</td></tr>)}</tbody></table>
+      {result.samples.length>1000&&<small>Hiện 1000 mẫu đầu.</small>}</details>}
+    {result&&result.method!=='profile'&&<>
+      <small>{result.geojson.features.length} {result.method==='streams'?'đoạn dòng chảy':'đa giác'} · WGS 84</small>
+      <Preview features={result.geojson.features}/>
+      <button type="button" disabled={!write||busy||!result.geojson.features.length}
+        onClick={()=>save(reportFile(result.geojson,row.name+' '+reportNames[result.method]))}>Lưu thành lớp mới</button>
+    </>}
+  </form>
+  {saving&&<ProjectImport title={row.name} file={saving} close={()=>save(undefined)}/>}</>;
 }
 const pages=['Lớp dự án','Tạo raster','Nắn tọa độ'];
 export function RasterStudio({close}:{close:()=>void}){
@@ -85,7 +159,18 @@ export function RasterStudio({close}:{close:()=>void}){
         if(!m.layer||!m.feature||m.selection.length>1||clip?.type!=='Polygon')throw Error('Chọn một đa giác để cắt raster.');
         if(m.layer.meta.windowSource)clip=(await m.gis.original(m.scope,m.layer.meta,m.feature.id,signal)).geometry;
       }
-      const data=rasterForm(values,file,clip,items);
+      let vector:{features:GisFeature[];crs:number[]}|undefined;
+      if(fromVector(method)){
+        const layer=m.layers.find(r=>r.meta.id===values.get('vector_id'))?.meta;
+        if(!layer)throw Error('Chọn lớp vector của dự án.');
+        vector={features:[],crs:projected.map(c=>c.code)};
+        let after:string|null=null;
+        do{
+          const page=await m.gis.features(m.scope,layer,after??undefined,signal);
+          vector.features.push(...page.features);after=page.next;
+        }while(after&&vector.features.length<=vectorLimit[method as keyof typeof vectorLimit]);
+      }
+      const data=rasterForm(values,file,clip,items,vector);
       if(!window.confirm('Tạo lớp '+data.get('name')+' trong dự án bằng '+methods[method]+'?'))return;
       try{
         const next=metadata(await m.gis.computeRaster(m.scope,'layers',data,signal));
@@ -126,6 +211,7 @@ export function RasterStudio({close}:{close:()=>void}){
         {style.palette!=='native'&&<><small>Hiển thị theo ô ảnh 8 bit. Thống kê lấy từ raster gốc.</small>
           <div className="ovg-gcp-row">{(['low','high'] as const).map(k=><label key={k}>{k==='low'?'Min':'Max'}
             <input type="number" step="any" value={style[k]} onChange={e=>set({...style,[k]:Number(e.target.value)})}/></label>)}</div></>}</>}
+        <Reports key={row.id} row={row} busy={busy} run={run}/>
         <div className="ovg-create-actions">
           {shown(row)&&<button onClick={()=>{m.paintRaster(m.rasters.filter(v=>v.item.id!==row.id));close()}}>Ẩn lớp</button>}
           <button disabled={busy||style.palette!=='native'&&style.low>=style.high} onClick={()=>display(row,style,!shown(row))}>{shown(row)?'Áp dụng':'Hiện trên bản đồ'}</button>
@@ -137,9 +223,10 @@ export function RasterStudio({close}:{close:()=>void}){
         <label>Phép tính<select value={method} name="method" onChange={e=>{change(e.target.value as Method);pair('')}}>
           {Object.entries(methods).map(([id,text])=><option key={id} value={id}>{text}</option>)}</select></label>
         <label>Tên lớp kết quả<input name="name" maxLength={160} required/></label>
+        {fromVector(method)?<VectorFields key={method} method={method} layers={m.layers.map(r=>r.meta)}/>:<>
         <label>Nguồn A<select value={source} name="source_id" onChange={e=>pick(e.target.value)}><option value="">GeoTIFF mới</option>{option}</select></label>
         {!source&&<label>{file?.name??'Chọn GeoTIFF dưới 8 MiB'}<input type="file" accept=".tif,.tiff" onChange={e=>upload(e.target.files?.[0])}/></label>}
-        <NumberField name="band_a" label={method==='rgb'?'Đỏ · Băng A':'Băng A'} v={1} min={1} max={16}/>
+        <NumberField name="band_a" label={method==='rgb'?'Đỏ · Băng A':'Băng A'} v={1} min={1} max={16}/></>}
         {dual(method)&&<>
           <label>Nguồn B<select name="second_id" value={second} onChange={e=>pair(e.target.value)}>
             <option value="">{method==='cut_fill'?'Cao độ thiết kế':method==='mosaic'?'Chọn lớp…':'Cùng ảnh A'}</option>{option}</select></label>
