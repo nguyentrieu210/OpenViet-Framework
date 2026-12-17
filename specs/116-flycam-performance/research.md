@@ -156,7 +156,7 @@ Chưa đo hoặc chưa đạt:
 - Mọi số trên là SwiftShader; chưa đo trên GPU thật, Windows hoặc Electron (Electron chỉ chạy luồng e2e trên Linux, xem mục dưới).
 - Ortho PNG 10000×9000: RSS 1,07 × main (SC chỉ yêu cầu mở, phóng, dịch được); kim tự tháp PNG giữ ảnh gốc đã giải mã trong worker.
 - TIFF lát ô của bộ đo nén deflate có tổng quan như FR-1168 sẽ ghi; web hiện ghi TIFF một dải không nén nên đi đường một dải (đo lại ở 8192² trong mục dưới).
-- Các dòng TIFF lát ô, PNG và 10000×9000 ở bảng trên chưa đo lại sau các sửa ở mục dưới.
+- Các dòng TIFF lát ô, PNG và 10000×9000 ở bảng trên chưa đo lại sau các sửa ở mục dưới. Đã đo lại ở mục “Đo lại khi máy rảnh (18/12/2026)”.
 
 #### Đo lại sau review PR 80
 Bộ đo đã sửa: `ortho-strip.tif` (mới) và `dsm-strip.tif` nay là 8192², một dải không nén như surface.ts ghi; kịch bản `ortho-strip` là ortho.png cạnh ortho.tif một dải, đúng như kết quả web hiện nay. Mỗi bộ dữ liệu chỉ ghi tệp cần (dưới 320 MB) rồi xóa:
@@ -178,6 +178,47 @@ Main là fa3ae14 với cùng bộ đo, "trước" là 1158021, "sau" là commit 
 - Thử bỏ 3 worker phụ khi mở ortho-strip: 1148 ms (tải 5,9 đến 6,8) so với 1300 ms (tải 4,9 đến 5,4). Giữ nguyên vì TIFF lát ô cần chúng ngay từ đầu.
 - e2e/flycam.desktop.mjs đạt trên Electron 45.7.0 linux-x64 (SHA-256 khớp SHASUMS256.txt, `--ozone-platform=headless`, GTK 3 từ môi trường riêng, `sandbox: true`, trang file://). Python của perf-desktop-env, nhân `ov-flycam-kernel-dc`. Ortho dùng `canvas.fly-raster` và chờ hết `data-busy` mà không có thông báo lỗi; module worker chạy được từ file://. Trên main fa3ae14 luồng này hỏng ở dòng 97 (`getByLabel('Thư mục ảnh')` khớp thêm nút 'Thêm thư mục ảnh…' của SPEC 115), nên dòng đó nay dùng `exact`. Chưa chạy trên Windows.
 - Worker không khởi động được (chặn script) thì Bình đồ, Bề mặt và 3D báo lỗi, bỏ `data-busy`; e2e/flycam.viewer.mjs chặn tiles.worker và cloud.worker để kiểm.
+
+#### Đo lại khi máy rảnh (18/12/2026)
+T010 và T013 chưa đánh dấu vì các số trước lấy khi host bận. Đo lại trên main 6874b3f (đã gộp PR 77 đến 81) và trên main trước khung xem mới 18cf7b0 (cha thứ nhất của commit gộp PR 80, worktree tách rời có chép bộ đo của 6874b3f), chạy liền nhau từ 00:10 đến 00:19 ngày 18/12/2026. SwiftShader, 1440×900, DPR 1, Chromium 160.0.8195.19, `nice -n 10`, RUNS=3, không COUNT, trung vị 3 trình duyệt mới. Trước mỗi lần chạy, bộ đo chờ tới khi tải 1 phút ≤ 3 (bản sao cục bộ của run.mjs, chỉ đổi ngưỡng chờ 14 thành 3, không commit). Tổng thời gian chờ 100 s; mọi lần chạy bắt đầu ở tải 1,29 đến 2,96. Hai bộ dữ liệu, mỗi bộ chỉ ghi tệp cần rồi xóa:
+```sh
+PROJ_DATA=$GISBIN/../share/proj nice -n 10 $GISBIN/python apps/web/bench/flycam-viewer/make-data.py <dữ liệu> ortho.png ortho.tif ortho-strip.tif big.png   # 495 MB
+RUNS=3 withchrome nice -n 10 node apps/web/bench/flycam-viewer/run.mjs <dữ liệu> out.json points-7k points-14k ply-2m ortho-tif ortho-png ortho-strip ortho-big ortho-audit
+PROJ_DATA=$GISBIN/../share/proj nice -n 10 $GISBIN/python apps/web/bench/flycam-viewer/make-data.py <dữ liệu> dsm.png dsm.tif dsm-strip.tif   # 452 MB
+RUNS=3 withchrome nice -n 10 node apps/web/bench/flycam-viewer/run.mjs <dữ liệu> out.json dsm-tif dsm-png dsm-strip
+```
+Kết quả thô trên i7: ~/ov/wt/flycam-remeasure-{base,main}-{A,B}.json, mỗi lần chạy giữ tải của nó.
+
+Chế độ nhanh (10 kịch bản của `quick`, chia hai tiến trình theo bộ dữ liệu, gồm cả dựng trang, không tính thời gian chờ): 18cf7b0 3 phút 43 giây, 6874b3f 2 phút 50 giây, cả hai gồm thêm 3 lần ortho-audit và đều dưới 10 phút.
+
+SC-1161: CPU luồng chính mỗi thao tác của main trước khung xem mới, so với đợt kiểm tra:
+
+| Kịch bản | Đợt kiểm tra (mục 1, tải 11 đến 13,5) | 18cf7b0 lúc rảnh, trung vị (từng lần) | Lệch | Tải 1 phút từng lần | Lần main trước ở tải thấp |
+|---|---|---|---|---|---|
+| 3D 7000 điểm | 14,9 ms | 8,2 ms (8,3; 7,9; 8,2) | −45% | 1,36; 2,03; 1,87 | 8,1 ms ở tải 3,4 đến 5,5 (+1%) |
+| 3D 14000 điểm | 28,6 ms | 14,9 ms (14,8; 14,9; 15,5) | −48% | 2,30; 2,82; 2,96 | 16,9 ms ở tải 3,4 đến 5,5 (−12%) |
+| ortho-audit (PNG 8192²) | 4,04 ms | 2,17 ms (2,3; 1,9; 2,2) | −46% | 1,65; 1,60; 1,55 | 2,21 ms ở tải khoảng 2,1 (−2%) |
+
+T010 vẫn chưa đạt, không đánh dấu. Chế độ nhanh dưới 10 phút, nhưng CPU luồng chính của cả ba kịch bản thấp hơn đợt kiểm tra 45 đến 48%, ngoài mức 20%. Ở cùng mức tải, bộ đo lặp lại được: lệch +1%, −12% và −2% so với các lần main trước ở tải thấp. Nguyên nhân khả dĩ nhất: đợt kiểm tra đo khi tải 11 đến 13,5, và trên VM này cùng một thao tác tốn CPU luồng chính ở tải khoảng 12 gấp khoảng 1,8 đến 1,9 lần ở tải khoảng 2 (suy luận như trên: xung nhịp và luồng SwiftShader dùng chung nhân, chưa kiểm). Đo lúc rảnh vì vậy không thể khớp số gốc lấy lúc bận. Muốn đóng T010, chủ spec cần chọn một trong hai: lấy số đo lúc rảnh ở trên làm số gốc mới, hoặc sửa SC-1161 để so ở cùng mức tải.
+
+SC-1163: main trước khung xem mới (18cf7b0) và main hiện tại (6874b3f), chạy liền nhau. p95 ghi theo thứ tự nút phóng / cuộn phóng / kéo; RSS là tiến trình hiển thị + GPU khi xong thao tác.
+
+| Kịch bản | 18cf7b0 | 6874b3f | Tải 1 phút 18cf7b0 / 6874b3f |
+|---|---|---|---|
+| Ortho 8192² TIFF lát ô có tổng quan | chỉ hiện PNG: img 61 ms, giải mã xong 516 ms; phóng p95 450 ms; tác vụ dài 436 ms; RSS 958 + 876 MiB | ô thấy được 150 ms (150, 167, 150); p95 31,2 / 17,0 / 17,6 ms; không tác vụ dài; RSS 409 + 180 MiB (0,32 ×) | 2,63; 2,50; 2,54 / 1,80; 1,65; 1,52 |
+| DSM 8192² TIFF lát ô float32 | chỉ hiện PNG: img 50 ms, giải mã xong 394 ms; phóng p95 317 ms; tác vụ dài 303 ms; RSS 939 + 875 MiB | ô thấy được 217 ms (217, 217, 217); p95 31,5 / 16,9 / 17,6 ms; không tác vụ dài; RSS 421 + 180 MiB (0,33 ×) | 1,46; 1,35; 1,32 / 2,57; 2,65; 2,60 |
+| Ortho PNG 8192² | img 62 ms, giải mã xong 522 ms; phóng p95 421 ms; tác vụ dài 407 ms; RSS 956 + 876 MiB | 700 ms (700, 700, 733); p95 32,0 / 17,1 / 17,0 ms; không tác vụ dài; RSS 672 + 189 MiB (0,47 ×) | 2,50; 2,30; 2,19 / 1,56; 1,51; 1,47 |
+| DSM PNG 8192² | img 48 ms, giải mã xong 406 ms; phóng p95 335 ms; tác vụ dài 320 ms; RSS 937 + 876 MiB | 667 ms (617, 667, 683); p95 31,6 / 17,1 / 16,9 ms; không tác vụ dài; RSS 671 + 195 MiB (0,48 ×) | 1,29; 1,83; 1,86 / 2,85; 2,70; 2,57 |
+| Ortho PNG + TIFF một dải 8192² | img 61 ms, giải mã xong 511 ms; phóng p95 430 ms; tác vụ dài 415 ms; RSS 958 + 876 MiB | 1117 ms (1100, 1200, 1117); p95 31,8 / 17,1 / 16,9 ms; không tác vụ dài; RSS 894 + 184 MiB (0,59 ×) | 2,01; 1,93; 1,77 / 1,91; 1,92; 1,93 |
+| DSM float32 TIFF một dải 8192² | img 46 ms, giải mã xong 503 ms; phóng p95 325 ms; tác vụ dài 310 ms; RSS 943 + 875 MiB | 600 ms (600, 617, 567); p95 31,5 / 17,6 / 17,3 ms; không tác vụ dài; RSS 678 + 225 MiB (0,50 ×) | 2,19; 2,34; 2,15 / 2,68; 2,63; 2,58 |
+| Ortho PNG 10000×9000 | img 80 ms, giải mã xong 729 ms; phóng p95 636 ms; tác vụ dài 621 ms; RSS 551 + 363 MiB | 966 ms (966, 967, 950); p95 32,0 / 17,1 / 17,0 ms; một tác vụ 50 ms khi mở ở lần 1, không tác vụ dài khi thao tác; RSS 828 + 186 MiB (1,11 ×) | 1,63; 1,58; 1,53 / 1,85; 1,79; 1,72 |
+
+T013 đạt (các lần chạy 6874b3f ở tải 1,47 đến 2,85) và được đánh dấu: TIFF lát ô hiện ô thấy được sau 150 và 217 ms (ngưỡng 300 ms); chỉ PNG và TIFF một dải 600 đến 1117 ms (ngưỡng 1,5 s), không tác vụ dài ≥ 100 ms; p95 mọi thao tác ≤ 32 ms (ngưỡng 50 ms), không tác vụ dài khi thao tác; RSS 0,32 đến 0,59 × main với ảnh 8192² (ngưỡng 0,7); ảnh 10000×9000 mở, phóng và dịch được, không lỗi. So với các lần đo khi bận: Ortho TIFF lát ô 234 ms xuống 150 ms, DSM TIFF lát ô 250 và 350 ms xuống 217 ms, ortho-strip 1333 ms xuống 1117 ms, dsm-strip 716 đến 833 ms xuống 600 ms.
+
+Còn lưu ý:
+- DSM TIFF lát ô chỉ còn dư khoảng 80 ms so với ngưỡng 300 ms (trước đây 350 ms ở tải khoảng 8). Bộ đo trong repo chỉ chờ tải ≤ 14, nên khi host bận số này có thể vượt ngưỡng lại.
+- Ortho 10000×9000: RSS 1,11 × main (lần trước 1,07 ×); SC-1163 chỉ yêu cầu mở, phóng, dịch được.
+- Lần này không chạy COUNT nên không đếm lệnh vẽ; vẫn chỉ là SwiftShader.
 
 ### Xử lý web
 Ngày 17/12/2026 trên i7, Chromium 160 headless (--disable-gpu, hardwareConcurrency 8, deviceMemory 16). main là 227c179: mã ứng dụng của main 81d6e6b cộng bộ đo T020, worktree ~/ov/wt/flycam-perf-web-compute-main (khi đo xen kẽ chép thêm e2e/flycam.bench.mjs và e2e/flycam-bench/main.ts của nhánh, chỉ bộ đo). Số 24 ảnh, tiêu cự và điểm ảnh trùng đo lại sau review PR 81 bằng mã của commit ghi đoạn này; tự lưu đo trên e0ea921, căn 40 ảnh trên 58cc30b. Kết quả thô ở ~/ov/wt/flycam-perf-web-compute-runs (abf-*, fxf-*, ov-*, id-*; ab-* là lần đo trước với bản chọn cặp chỉ theo đáy/sâu), mỗi tệp JSON giữ tải từng lần.
