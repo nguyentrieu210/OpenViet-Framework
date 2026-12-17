@@ -162,3 +162,23 @@ pub(crate) async fn blog_post(
     let rt = require_runtime(&state)?;
     Ok(Json(rt.service.public_blog_post(tenant, &key).await?))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn form_limit_allows_sixty_submissions_per_tenant_form_each_minute() {
+        let (tenant, other) = (Uuid::new_v4(), Uuid::new_v4());
+        for _ in 0..60 {
+            assert!(check_form_limit(tenant, "contact").is_ok());
+        }
+        let Err(ApiError(status, body)) = check_form_limit(tenant, "contact") else {
+            panic!("the 61st submission in a minute was accepted");
+        };
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(body["error"], "rate_limit_exceeded");
+        assert!(check_form_limit(tenant, "survey").is_ok());
+        assert!(check_form_limit(other, "contact").is_ok());
+    }
+}

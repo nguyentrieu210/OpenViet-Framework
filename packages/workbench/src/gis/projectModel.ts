@@ -1,5 +1,6 @@
 import {useProjectStore} from './projectStore';
 import {overlay as applyDelta,useDelta,writable} from './delta';
+import {leaseFor,useEditLocks,usePresence} from './featureTeam';
 import type {Trail} from './fieldRoute';
 import type {Surface} from './raster';
 import {pencil,type Work} from './geometryPlan';
@@ -81,7 +82,9 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     try{localStorage.setItem(prefKey,JSON.stringify([...next]))}catch{/* In-memory settings only. */}
   }
   const [draft, edit] = useState<Draft|null>(null);
-  const delta=useDelta(reviewKey&&scope.projectId?reviewKey:undefined,viewer,scope,gis,data.layers,connected&&!draft,data.refresh,data.revokeWindow);
+  const lease=useRef<(items:{bits:number;feature:GisFeature}[])=>string|undefined>(()=>undefined);
+  const delta=useDelta(reviewKey&&scope.projectId?reviewKey:undefined,viewer,scope,gis,data.layers,connected&&!draft,data.refresh,data.revokeWindow,
+    items=>lease.current(items));
   const localRows=useMemo(()=>applyDelta(data.layers,delta.batch),[data.layers,delta.batch]);
   const layers=useMemo(()=>prefs.size?localRows.map(row=>personalLayer(row,prefs.get(row.meta.id))):localRows,[localRows,prefs]);
   const indexedRows=useMemo(()=>applyDelta(data.catalogLayers,delta.batch),[data.catalogLayers,delta.batch]);
@@ -199,6 +202,15 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
   }
   const feature = layer?.meta.id === selected?.layerId
     ? layer?.features.find(f=>f.id===selected?.featureId) : undefined;
+  // SPEC 031 FR-003: lease the feature being edited and every unsynced change to an existing feature.
+  const pending=delta.batch,editing=draft?draft.action==='add'?undefined:draft.feature.id
+    :drawing==='edit'?feature?.id:undefined;
+  const lockLayer=editing?layer?.meta:pending&&data.layers.find(r=>r.meta.id===pending.layer)?.meta;
+  const wanted=lockLayer?[...new Set([...(editing?[editing]:[]),...(pending?.layer===lockLayer.id
+    ?pending.items.filter(i=>i.bits!==7).map(i=>i.feature.id):[])])]:[];
+  const locks=useEditLocks(gis,scope,lockLayer,wanted);
+  lease.current=items=>lockLayer&&pending?.source===lockLayer.sourceId?leaseFor(locks.token,locks.held,items):undefined;
+  const peers=usePresence(gis,scope);
   const rowMatches = useMemo(() => {
     const key = normalizeSearchText(filter);
     return (f:GisFeature)=>!key || (searchField
@@ -294,6 +306,8 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
       warn('Lớp, phiên bản hoặc quyền chỉnh sửa đã thay đổi. Hãy kiểm tra lại trước khi sửa.');
       return;
     }
+    const other=action==='add'?undefined:locks.holder(layer.meta.sourceId,feature.id);
+    if(other){warn('Đối tượng đang được '+other.name+' sửa. Bản nháp vẫn được giữ; lưu lại khi họ xong.');return}
     const target={...feature,properties:{...feature.properties,...values}};
     setSaving(true);
     warn('');
@@ -320,7 +334,7 @@ export function useProjectModel(scope:GisScope, expire:()=>void, open:(id:Panel)
     if(snapKey)try{localStorage.setItem(snapKey,JSON.stringify(snapping))}catch{/* Session only. */}
   },[snapKey,snapping]);
   return { ...data,projectStore,delta,ortho,setOrtho,addTool,layerTitles,coverage,watchFrame,watchers,updateCoverage,rowMatches,filteredLayerId,trail,trace,connected,cadFrame,displayCad,rasters,paintRaster,shapeWork,beginShapes,endShapes,frameShape:(geometry:GisGeometry)=>frame({geometry}),exportId,showExport,modalDraft:!!draft&&(desktop||draft.action!=='save'),themes,crsRequest,setDisplayCrs,layers,layer,prefs,changePref,openSource,stopSource,sourceError,progress,transfer,canvasHost,mountCanvas,copiedLabel,copyLabel,scope,reviewKey,desktop,snapping,setSnapping,navigation,mountNavigation,savedGeometry,unavailable,fallback,terrain,change,tileError,failed,alternate,switchView,sketching,setSketching,digitizing,mountDigitizing,mapTools,mountTools,layerFit,fitLayer,selection, pick, gis, expire, properties, showProperties, searchField, setColumn, limitMap, setLimitMap, open, mapLayers, zoom, busy, drawing, draw, selected, feature, rows, filter, search, prepare, geometry,
-    choose, selectRows, refresh, cancel, draft, edit, saving, submit, warning, notice,
+    choose, selectRows, refresh, cancel, draft, edit, saving, submit, warning, notice, locks, peers,
     validateAttribute(row:LayerState,f:GisFeature,field:GisField,value:string){
       const next=fieldValue(field,value);
       checkForm(row,{...f.properties,[field.id]:next},new Set([field.id]));

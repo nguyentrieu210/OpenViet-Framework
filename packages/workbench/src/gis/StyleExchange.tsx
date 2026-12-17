@@ -47,10 +47,10 @@ export function StyleExchange({row,apply}:{row:LayerState;apply:(v:StylePatch)=>
   }
   return <div className="ovg-style-io">
     <strong>Nhập kiểu</strong>
-    <input aria-label="Chọn tệp kiểu" type="file" accept=".qml,.sld,.ovstyle" disabled={working} onChange={e=>{
+    <input aria-label="Chọn tệp kiểu" type="file" accept=".qml,.sld,.lyrx,.ovstyle" disabled={working} onChange={e=>{
       const f=e.target.files?.[0];e.target.value='';if(f)void input(f);
     }}/>
-    <small>QML, SLD hoặc mẫu OpenViệt · Tối đa 512 KiB</small>
+    <small>QML, SLD, LYRX (ArcGIS Pro) hoặc mẫu OpenViệt · Tối đa 512 KiB</small>
     <strong>Xuất kiểu đang xem</strong>
     <div>{(['qml','sld','ovstyle'] as const).map(fmt=><button key={fmt} disabled={working||!row.meta.canExport}
       onClick={()=>prepare(fmt)}>{fmt==='ovstyle'?'Mẫu OpenViệt':fmt.toUpperCase()}</button>)}</div>

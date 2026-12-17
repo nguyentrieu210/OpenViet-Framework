@@ -264,4 +264,76 @@ mod tests {
         assert_eq!(file.rows[0]["amount"], "9007199254740993.01");
         assert!(parse_xlsx(b"not a workbook", None).is_err());
     }
+
+    #[test]
+    fn csv_bounds_rows_columns_and_cells() {
+        let rows = |count: usize| format!("code\n{}", "1\n".repeat(count));
+        assert_eq!(parse_csv(rows(MAX_ROWS).as_bytes()).unwrap().rows.len(), MAX_ROWS);
+        assert!(parse_csv(rows(MAX_ROWS + 1).as_bytes()).is_err());
+        let header = |count: usize| (0..count).map(|i| format!("c{i}")).collect::<Vec<_>>().join(",");
+        assert_eq!(parse_csv(header(MAX_COLUMNS).as_bytes()).unwrap().columns.len(), MAX_COLUMNS);
+        assert!(parse_csv(header(MAX_COLUMNS + 1).as_bytes()).is_err());
+        let cell = |bytes: usize| format!("code\n{}\n", "x".repeat(bytes));
+        assert!(parse_csv(cell(MAX_CELL_BYTES).as_bytes()).is_ok());
+        assert!(parse_csv(cell(MAX_CELL_BYTES + 1).as_bytes()).is_err());
+    }
+
+    fn column(index: usize) -> String {
+        let letter = |n: usize| char::from(b'A' + n as u8);
+        if index < 26 {
+            letter(index).to_string()
+        } else {
+            format!("{}{}", letter(index / 26 - 1), letter(index % 26))
+        }
+    }
+
+    // A header row with `headers` columns and one value at a 1-based row and 0-based column.
+    fn sheet(headers: usize, row: usize, col: usize) -> String {
+        let cell = |r: usize, c: usize, text: String| {
+            format!(r#"<c r="{}{r}" t="inlineStr"><is><t>{text}</t></is></c>"#, column(c))
+        };
+        let header: String = (0..headers).map(|c| cell(1, c, format!("c{c}"))).collect();
+        format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">{header}</row><row r="{row}">{}</row></sheetData></worksheet>"#,
+            cell(row, col, "x".into())
+        )
+    }
+
+    // Rebuild the fixture workbook with another sheet and an optional padding member.
+    fn workbook(sheet: &str, padding: usize) -> Vec<u8> {
+        use std::io::Write;
+        let fixture: &[u8] = include_bytes!("../tests/fixtures/import.xlsx");
+        let mut source = zip::ZipArchive::new(Cursor::new(fixture)).unwrap();
+        let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for index in 0..source.len() {
+            let file = source.by_index(index).unwrap();
+            if file.name_raw() != b"xl/worksheets/sheet1.xml" {
+                out.raw_copy_file(file).unwrap();
+            }
+        }
+        out.start_file("xl/worksheets/sheet1.xml", options).unwrap();
+        out.write_all(sheet.as_bytes()).unwrap();
+        if padding > 0 {
+            out.start_file("xl/media/padding.bin", options).unwrap();
+            out.write_all(&vec![b' '; padding]).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn xlsx_bounds_expansion_rows_and_columns() {
+        let rows = parse_xlsx(&workbook(&sheet(1, MAX_ROWS + 1, 0), 0), None).unwrap();
+        assert_eq!(rows.rows.len(), 1);
+        assert!(parse_xlsx(&workbook(&sheet(1, MAX_ROWS + 2, 0), 0), None).is_err());
+        let wide = parse_xlsx(&workbook(&sheet(MAX_COLUMNS, 2, MAX_COLUMNS - 1), 0), None).unwrap();
+        assert_eq!(wide.columns.len(), MAX_COLUMNS);
+        assert!(parse_xlsx(&workbook(&sheet(MAX_COLUMNS + 1, 2, 0), 0), None).is_err());
+        // The padding member alone expands past the limit; the check runs before any sheet is read.
+        let bomb = workbook("not a worksheet", EXPANDED_BYTES as usize + 1);
+        assert!(bomb.len() < IMPORT_FILE_BYTES);
+        let error = parse_xlsx(&bomb, None).unwrap_err();
+        assert!(error.contains("32 MiB"), "{error}");
+    }
 }

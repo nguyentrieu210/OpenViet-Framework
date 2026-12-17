@@ -253,6 +253,39 @@ try {
   await expect(button('Bỏ lô')).toHaveCount(0);
   await expect(button('Mốc B')).toBeVisible();
   expect(fixture.writes.map(w => w.operations[0].op_type)).toEqual(['update', 'update', 'create', 'delete']);
+  // SPEC 031 US3: an open draft leases its feature, renews the lease every 15 s and releases it on cancel.
+  await click('Mốc B');
+  await click('Sửa thuộc tính');
+  await expect.poll(() => fixture.locks.get('b')?.renewals, { timeout: 20000 }).toBeGreaterThan(0);
+  await click('Hủy');
+  await expect.poll(() => fixture.locks.has('b')).toBe(false);
+  await expect(page.locator('.ovg-lock')).toHaveCount(0);
+  // Another person's lease blocks saving online. Offline the lease list is cleared, so the draft is
+  // saved on the device; the server still refuses that sync while the lease is held.
+  fixture.locks.set('a', { source: pointLayer.wire.source_id, token: 'binh', actor: '00000000-0000-4000-8000-000000000099',
+    name: 'Bình', expires: new Date(Date.now() + 600000).toISOString() });
+  await click('Mốc AA');
+  await click('Sửa thuộc tính');
+  await expect(page.locator('.ovg-lock')).toContainText('Đang được Bình sửa');
+  await name.fill('Mốc A ngoại tuyến');
+  await click('Lưu thay đổi');
+  await expect(page.getByText(/^Đối tượng đang được Bình sửa/)).toBeVisible();
+  await expect(button('Bỏ lô')).toHaveCount(0);
+  fixture.offline = true;
+  await page.context().setOffline(true);
+  await expect(page.locator('.ovg-lock')).toHaveCount(0, { timeout: 20000 });
+  await click('Lưu thay đổi');
+  await expect(page.getByText('1 thay đổi · Đã lưu ngoại tuyến')).toBeVisible();
+  fixture.offline = false;
+  await page.context().setOffline(false);
+  await click('Đồng bộ ngay');
+  await expect(page.getByText(/phiên khác sửa\. Bản nháp vẫn được giữ/)).toBeVisible();
+  expect(fixture.writes).toHaveLength(4);
+  page.once('dialog', dialog => dialog.accept());
+  await click('Bỏ lô');
+  await expect(button('Bỏ lô')).toHaveCount(0);
+  fixture.locks.delete('a');
+  console.log('PASS SPEC 031 US3 Workbench: lease acquired, renewed, released; foreign lease blocks online save; offline save kept and refused on sync');
   const log=page.locator('.ovg-journal');
   let attempts=0;
   const source=pointLayer.wire.source;
@@ -384,8 +417,20 @@ try {
   await page.locator('.session-pill').click();
   await click('Đăng xuất');
   await expect(page.getByRole('link', { name: /OpenViet ID/ })).toBeVisible();
+  // SPEC 031 US5: the sign-in screen shows the server's provider limit; logout-all asks first.
+  await expect(page.getByText('chỉ nhận tài khoản đã liên kết')).toBeVisible();
+  fixture.signedIn = true;
+  await page.goto(route);
+  await page.locator('.session-pill').click();
+  page.once('dialog', dialog => dialog.dismiss());
+  await click('Đăng xuất mọi thiết bị');
+  expect(fixture.loggedOutEverywhere).toBeUndefined();
+  page.once('dialog', dialog => dialog.accept());
+  await click('Đăng xuất mọi thiết bị');
+  await expect(page.getByRole('link', { name: /OpenViet ID/ })).toBeVisible();
+  expect(fixture.loggedOutEverywhere).toBe(true);
   expect(errors).toEqual([]);
-  console.log('PASS GIS Workbench Chromium — deep link, map, CRUD, conflict, project and layer creation, reader, mobile, invalid scope, logout');
+  console.log('PASS GIS Workbench Chromium — deep link, map, CRUD, conflict, project and layer creation, reader, mobile, invalid scope, logout, logout-all');
 } catch (error) {
   console.error(errors, (await page.locator('body').innerText()).slice(-1000));
   throw error;

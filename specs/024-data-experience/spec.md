@@ -4,11 +4,11 @@
 
 List pagination, search, filters and sorting execute against server-side data. A field identifier must belong to the DocType or an allowlisted envelope field; fields and values are bound safely, never interpreted as SQL. A hidden field cannot be searched, filtered, grouped, sorted or aggregated to infer its contents. Count and row retrieval apply the same tenant and row-permission scope.
 
-Report row pagination controls presentation only. Aggregates cover the complete permitted result set; the response distinguishes total matching documents, total result rows and returned page rows. A resource limit must produce an explicit error, never a successful partial business total. CSV export has the same query scope and field permissions and covers the complete supported result. Decimal computations preserve exact values and detect arithmetic overflow.
+FR-001 Report row pagination controls presentation only. Aggregates cover the complete permitted result set; the response distinguishes total matching documents, total result rows and returned page rows. A resource limit must produce an explicit error, never a successful partial business total. CSV export has the same query scope and field permissions and covers the complete supported result. Decimal computations preserve exact values and detect arithmetic overflow.
 
 ## Import
 
-CSV and XLSX file parsing is separate from data preview and apply. Parsing never executes macros, formulas or links. Uploads are limited to 5 MiB, decompressed XLSX content to 32 MiB, and batches to 5,000 data rows and 100 columns. Duplicate or missing headers, invalid encoding and malformed data fail visibly. Spreadsheet text values preserve identifiers and exact decimals; numeric Excel cells retain only the precision already present in the workbook.
+FR-002 CSV and XLSX file parsing is separate from data preview and apply. Parsing never executes macros, formulas or links. Uploads are limited to 5 MiB, decompressed XLSX content to 32 MiB, and batches to 5,000 data rows and 100 columns. Duplicate or missing headers, invalid encoding and malformed data fail visibly. Spreadsheet text values preserve identifiers and exact decimals; numeric Excel cells retain only the precision already present in the workbook.
 
 Preview maps named source columns to declared fields and returns per-row validation. Applying repeats authoritative validation and reports per-row success or failure. A stable batch identifier and row identity make retries idempotent; identical replays cannot create duplicate records, and changed payloads cannot silently reuse earlier results. Import does not implicitly submit or approve records.
 

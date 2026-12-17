@@ -1,0 +1,3 @@
+# SPEC 008 tasks
+- [x] T001 FR-001 Thử rào lease chuyển tiếp hoàn tất GIS trên PostgreSQL: lease hết hạn được nhận lại với mã mới, lệnh kết thúc của lease cũ không đổi trạng thái hay số lần thử, lệnh kết thúc của lease mới chốt kết quả `crates/engine/tests/ecosystem_events.rs` `specs/008-workflow-and-automation/tasks.md` | check: cargo test -p ovf-engine --test ecosystem_events -- --include-ignored
+- [x] T002 FR-002 Thử OVF_SMTP_CA_FILE không đọc được hoặc PEM sai làm cấu hình thư lỗi, PEM hợp lệ tạo bộ gửi TLS, chế độ không mã hóa vẫn bị từ chối khi có chứng chỉ gốc `crates/engine/src/mail.rs` `crates/engine/tests/fixtures/smtp-test-ca.pem` `specs/008-workflow-and-automation/tasks.md` | check: cargo test -p ovf-engine --lib mail

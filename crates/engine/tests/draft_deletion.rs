@@ -190,6 +190,46 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
         service.delete_draft(&admin, "qa", "Kind", kind.id, 1).await,
         Err(EngineError::Conflict(_))
     ));
+
+    let attached = service
+        .create(&admin, "qa", "Form", json!({"code":"C3"}), None)
+        .await
+        .unwrap();
+    service
+        .upload_attachment(
+            &admin,
+            "qa",
+            "Form",
+            attached.id,
+            "note.txt",
+            Some("text/plain"),
+            b"keep".to_vec(),
+        )
+        .await
+        .unwrap();
+    let current = service.read(&admin, "qa", "Form", attached.id).await.unwrap();
+    let events = store.list_outbox(tenant, 500).await.unwrap().len();
+    assert!(matches!(
+        service
+            .delete_draft(&admin, "qa", "Form", attached.id, current.version)
+            .await,
+        Err(EngineError::Conflict(_))
+    ));
+    assert_eq!(
+        service.read(&admin, "qa", "Form", attached.id).await.unwrap(),
+        current
+    );
+    assert!(store
+        .audit(tenant, "qa", "Form", attached.id)
+        .await
+        .unwrap()
+        .iter()
+        .all(|e| e.action != "delete"));
+    assert_eq!(store.list_outbox(tenant, 500).await.unwrap().len(), events);
+    assert!(service
+        .create(&admin, "qa", "Form", json!({"code":"C3"}), None)
+        .await
+        .is_err());
 }
 
 #[tokio::test]

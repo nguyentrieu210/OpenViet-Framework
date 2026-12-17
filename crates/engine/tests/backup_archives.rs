@@ -1,11 +1,15 @@
 use ovf_core::{AppManifest, AppRegistry};
 use ovf_engine::blob::BlobStore;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use ovf_engine::{
-    archives::{ArchiveCreateInput, ArchiveStore},
-    CedarAuthorizer, DocumentService, DocumentStore, MemoryDocumentStore, PgDocumentStore,
-    Principal, Role, UpsertPermissionInput,
+    archives::{
+        empty_chain, next_chain, ArchiveChunkUpload, ArchiveCreateInput, ArchiveStore,
+        BackupArchive,
+    },
+    CedarAuthorizer, DocumentQuery, DocumentService, DocumentStore, EngineError,
+    MemoryDocumentStore, PgDocumentStore, Principal, Role, UpsertPermissionInput,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -643,4 +647,170 @@ async fn attachment_restore_rechecks_cancel_lease_and_admin_after_blocked_lookup
             "{change}"
         );
     }
+}
+
+async fn ready_archive(
+    svc: &DocumentService,
+    actor: &Principal,
+) -> (BackupArchive, Vec<ArchiveChunkUpload>) {
+    let input = ArchiveCreateInput {
+        label: None,
+        import_manifest: None,
+    };
+    let created = svc.create_backup_archive(actor, input).await.unwrap();
+    svc.run_backup_archives(actor.tenant_id(), 1).await.unwrap();
+    let ready = svc.read_backup_archive(actor, created.id).await.unwrap();
+    assert_eq!(ready.status, "ready", "{:?}", ready.error);
+    let mut chunks = Vec::new();
+    for index in 0..ready.chunks {
+        chunks.push(svc.backup_archive_chunk(actor, ready.id, index).await.unwrap());
+    }
+    (ready, chunks)
+}
+
+fn with_data(chunk: &ArchiveChunkUpload, data: &[u8], rows: u64) -> ArchiveChunkUpload {
+    let mut changed = chunk.clone();
+    changed.info.rows = rows;
+    changed.info.bytes = data.len() as u64;
+    changed.info.sha256 = ovf_engine::blob::sha256_hex(data);
+    changed.data_base64 = STANDARD.encode(data);
+    changed
+}
+
+// Upload every chunk, verify, and restore if verification passed. Returns the final status.
+async fn import_and_restore(
+    svc: &DocumentService,
+    actor: &Principal,
+    manifest: ovf_engine::archives::ArchiveManifest,
+    chunks: &[ArchiveChunkUpload],
+) -> String {
+    let input = ArchiveCreateInput {
+        label: None,
+        import_manifest: Some(manifest),
+    };
+    let id = svc.create_backup_archive(actor, input).await.unwrap().id;
+    for chunk in chunks {
+        svc.upload_backup_archive_chunk(actor, id, chunk.clone())
+            .await
+            .unwrap();
+    }
+    svc.backup_archive_action(actor, id, "finalize").await.unwrap();
+    svc.run_backup_archives(actor.tenant_id(), 1).await.unwrap();
+    if svc.read_backup_archive(actor, id).await.unwrap().status == "ready" {
+        svc.backup_archive_action(actor, id, "restore").await.unwrap();
+        svc.run_backup_archives(actor.tenant_id(), 1).await.unwrap();
+    }
+    svc.read_backup_archive(actor, id).await.unwrap().status
+}
+
+// FR-001 FR-002: rejected uploads keep stored chunks; duplicate archive keys never write rows.
+async fn verify_upload_rejections(store: Arc<dyn DocumentStore>) {
+    let svc = service(store);
+    let tenant = Uuid::new_v4();
+    let actor = admin(tenant);
+    let other = admin(Uuid::new_v4());
+    for owner in [&actor, &other] {
+        svc.create(owner, "demo", "Note", json!({"title":"Lưu trữ"}), None)
+            .await
+            .unwrap();
+    }
+    let (ready, chunks) = ready_archive(&svc, &actor).await;
+    let (_, foreign_chunks) = ready_archive(&svc, &other).await;
+    let manifest = ready.manifest.clone().unwrap();
+    let input = ArchiveCreateInput {
+        label: None,
+        import_manifest: Some(manifest.clone()),
+    };
+    let imported = svc.create_backup_archive(&actor, input).await.unwrap().id;
+    svc.upload_backup_archive_chunk(&actor, imported, chunks[0].clone())
+        .await
+        .unwrap();
+    let mut changed = STANDARD.decode(&chunks[0].data_base64).unwrap();
+    changed.push(b'\n');
+    let changed = with_data(&chunks[0], &changed, chunks[0].info.rows);
+    assert!(matches!(
+        svc.upload_backup_archive_chunk(&actor, imported, changed).await,
+        Err(EngineError::Conflict(_))
+    ));
+    let mut foreign = foreign_chunks
+        .iter()
+        .find(|c| c.info.kind == "table" && c.info.rows > 0)
+        .unwrap()
+        .clone();
+    foreign.info.index = 1;
+    assert!(matches!(
+        svc.upload_backup_archive_chunk(&actor, imported, foreign).await,
+        Err(EngineError::Denied)
+    ));
+    let mut extra = chunks[chunks.len() - 1].clone();
+    extra.info.index = ready.chunks;
+    assert!(matches!(
+        svc.upload_backup_archive_chunk(&actor, imported, extra).await,
+        Err(EngineError::BadRequest(_))
+    ));
+    // The stored first chunk survived the rejected retry, so the chain still verifies.
+    for chunk in &chunks {
+        svc.upload_backup_archive_chunk(&actor, imported, chunk.clone())
+            .await
+            .unwrap();
+    }
+    svc.backup_archive_action(&actor, imported, "finalize")
+        .await
+        .unwrap();
+    svc.run_backup_archives(tenant, 1).await.unwrap();
+    let verified = svc.read_backup_archive(&actor, imported).await.unwrap();
+    assert_eq!(verified.status, "ready", "{:?}", verified.error);
+
+    // A consistent manifest over a chunk that repeats a new primary key still cannot restore.
+    let ghost = Uuid::new_v4();
+    let mut tampered = chunks.clone();
+    let target = tampered
+        .iter_mut()
+        .find(|c| c.info.name == "document" && c.info.rows > 0)
+        .unwrap();
+    let data = STANDARD.decode(&target.data_base64).unwrap();
+    let mut lines: Vec<Vec<u8>> = data
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(<[u8]>::to_vec)
+        .collect();
+    let mut row: Value = serde_json::from_slice(&lines[0]).unwrap();
+    row["id"] = json!(ghost);
+    let duplicate = serde_json::to_vec(&row).unwrap();
+    lines.extend([duplicate.clone(), duplicate]);
+    *target = with_data(target, &lines.join(&b'\n'), target.info.rows + 2);
+    let mut manifest = manifest;
+    *manifest.tables.get_mut("document").unwrap() += 2;
+    manifest.byte_count = tampered.iter().map(|c| c.info.bytes).sum();
+    manifest.chain_sha256 = tampered
+        .iter()
+        .try_fold(empty_chain(), |chain, c| next_chain(&chain, &c.info))
+        .unwrap();
+    assert_eq!(
+        import_and_restore(&svc, &actor, manifest, &tampered).await,
+        "failed"
+    );
+    assert!(matches!(
+        svc.read(&actor, "demo", "Note", ghost).await,
+        Err(EngineError::NotFound)
+    ));
+    let notes = svc
+        .query_documents(&actor, "demo", "Note", DocumentQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(notes.total, 1);
+}
+
+#[tokio::test]
+async fn memory_archive_upload_rejects_changed_foreign_extra_and_duplicate_content() {
+    verify_upload_rejections(Arc::new(MemoryDocumentStore::new())).await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable NOBYPASSRLS PostgreSQL"]
+async fn postgres_archive_upload_rejects_changed_foreign_extra_and_duplicate_content() {
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL");
+    let store = PgDocumentStore::connect(&url).await.unwrap();
+    store.migrate().await.unwrap();
+    verify_upload_rejections(Arc::new(store)).await;
 }

@@ -1,6 +1,6 @@
 import { standard, validQuality, type Quality } from './quality';
 import { hash, inspectPhoto, photoName, type Photo } from './photos';
-import { checkMarkers, type Marker, type Reference } from './survey';
+import { checkMarkers, validReference, type Marker, type Reference } from './survey';
 import { native } from './desktop';
 
 export type Profile = {
@@ -109,8 +109,7 @@ export async function openProject(files: File[], step: (n: number) => void) {
       !['auto', 'cpu', 'cuda', 'opencl', 'hybrid'].includes(p.profile.accelerator)) ||
     (p.profile.quality !== undefined && !validQuality(p.profile.quality)) ||
     !Array.isArray(p.profile.outputs) ||
-    !['relative', 'gps', 'gcp'].includes(p.ref?.mode) ||
-    typeof p.ref.height !== 'string' ||
+    !validReference(p.ref) ||
     !Array.isArray(p.marks)
   )
     throw Error('Dự án không hợp lệ hoặc sai phiên bản.');

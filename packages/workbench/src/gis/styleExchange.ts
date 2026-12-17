@@ -134,6 +134,87 @@ function readTemplate(raw:string,row:LayerState):Preview{
   return {style,patch:{...style,density:mode,glyph:o.glyph??null,classes:classes??null,symbols:symbols??null,labels:labelStyle(o.labels??{}),
     field:o.label,labelRules:bands(o.labelRules,fields,formula),labelExpression:o.expression,hidden:o.hidden===true},warnings:['Thay cả ký hiệu và nhãn của lớp.']};
 }
+// ArcGIS Pro .lyrx is CIM JSON. Read the one feature layer's simple, unique-value or class-break renderer.
+// Nothing is fetched: picture symbols (files, links, embedded images) are refused.
+type Cim=Record<string,any>;
+function lyrx(raw:string):Cim|null{
+  const o=JSON.parse(raw);
+  if(o?.type!=='CIMLayerDocument')return null;
+  const nested=(v:unknown,depth:number):void=>{
+    if(depth>40)fail('Tệp LYRX lồng quá sâu.');
+    if(v&&typeof v==='object')for(const x of Object.values(v))nested(x,depth+1);
+  };
+  nested(o,0);
+  const layers=o.layerDefinitions;
+  if(!Array.isArray(layers)||layers.length!==1||layers[0]?.type!=='CIMFeatureLayer')fail('Cần đúng một lớp đối tượng ArcGIS.');
+  const r=layers[0].renderer;
+  if(!['CIMSimpleRenderer','CIMUniqueValueRenderer','CIMClassBreaksRenderer'].includes(r?.type))fail('Chưa hỗ trợ bộ vẽ ArcGIS này.');
+  if(/"type":"CIMPicture/.test(JSON.stringify(r)))fail('Không nhận ảnh hoặc liên kết trong ký hiệu ArcGIS.');
+  return r;
+}
+const px=(pt:unknown)=>Number(pt)*4/3;
+function cimColor(c:Cim|undefined){
+  const v=c?.values;
+  if(c?.type!=='CIMRGBColor'||!Array.isArray(v)||v.length<3||v.length>4)fail('Chỉ nhận màu RGB của ArcGIS.');
+  return {color:clean('#'+v.slice(0,3).map((n:unknown)=>Math.round(range(Number(n),0,255)).toString(16).padStart(2,'0')).join('')),
+    opacity:range(Number(v[3]??100)/100,0,1)};
+}
+function cimMarker(g:Cim|undefined,warnings:Set<string>){
+  if(g?.curveRings)return null;
+  const ring:number[][]|undefined=Array.isArray(g?.rings)&&g.rings.length===1?g.rings[0]:undefined;
+  const closed=ring&&ring.length>1&&ring[0][0]===ring.at(-1)![0]&&ring[0][1]===ring.at(-1)![1];
+  const p=closed?ring.slice(0,-1):[];
+  if(p.length===3)return 'triangle';
+  if(p.length===10)return 'star';
+  if(p.length===4)return p.every((a,i)=>a[0]===p[(i+1)%4][0]||a[1]===p[(i+1)%4][1])?'square':'diamond';
+  const lines:number[][][]|undefined=g?.paths;
+  if(Array.isArray(lines)&&lines.length===2&&lines.every(l=>l.length===2))
+    return lines.every(([a,b])=>a[0]===b[0]||a[1]===b[1])?'cross':'x';
+  warnings.add('Hình điểm ArcGIS chưa hỗ trợ. Sẽ dùng hình tròn.');
+  return null;
+}
+function cimSymbol(ref:Cim,kind:string,initial:Snapshot,warnings:Set<string>){
+  const s=ref?.type==='CIMSymbolReference'?ref.symbol:fail('Thiếu ký hiệu ArcGIS.');
+  if(s?.type!==({marker:'CIMPointSymbol',line:'CIMLineSymbol',fill:'CIMPolygonSymbol'} as Cim)[kind])fail('Kiểu không cùng loại hình học.');
+  const layers:Cim[]=(Array.isArray(s.symbolLayers)?s.symbolLayers:fail('Thiếu lớp ký hiệu.')).filter((l:Cim)=>l?.enable!==false);
+  const style={...initial},stroke=layers.find(l=>l?.type==='CIMSolidStroke'),used=new Set([stroke]);
+  const width=(w:unknown)=>{
+    const n=px(w);
+    if(n>=1)return range(n,1,12);
+    range(n,0,1);warnings.add('Nét dưới 1 px được nâng lên 1 px.');
+    return 1;
+  };
+  let symbol:string|null=null;
+  if(kind==='marker'){
+    const m=layers[0],g=m?.markerGraphics?.[0];
+    if(m?.type!=='CIMVectorMarker')fail('Chỉ nhận ký hiệu điểm dạng vector của ArcGIS.');
+    used.add(m);
+    style.radius=range(px(m.size)/2,2,20);
+    const parts:Cim[]=(g?.symbol?.symbolLayers??[]).filter((l:Cim)=>l?.enable!==false);
+    // ArcGIS lists the outline stroke before the fill: the marker colour is the fill's, the stroke's only without a fill.
+    Object.assign(style,cimColor((parts.find(l=>l?.type==='CIMSolidFill')??parts.find(l=>l?.type==='CIMSolidStroke'))?.color));
+    symbol=cimMarker(g?.geometry,warnings);
+  }else if(kind==='line'){
+    Object.assign(style,cimColor((stroke??fail('Thiếu nét ArcGIS.')).color));
+    style.width=width(stroke!.width);
+    const dashes=(stroke!.effects??[]).find((e:Cim)=>e?.type==='CIMGeometricEffectDashes')?.dashTemplate;
+    symbol=sldGlyph('line','',0,false,false,Array.isArray(dashes)?dashes.map(px).join(' '):'',style.width,warnings);
+  }else{
+    const solid=layers.find(l=>l?.type==='CIMSolidFill'),hatches=layers.filter(l=>l?.type==='CIMHatchFill');
+    if(stroke)style.width=width(stroke.width);
+    if(hatches.length){
+      hatches.forEach(h=>used.add(h));
+      const angles=hatches.map(h=>(Math.round(Number(h.rotation)||0)%180+180)%180).sort((a,b)=>a-b).join(',');
+      const names:Record<string,string>={'0':'horizontal','90':'vertical','45':'diagonal-up','135':'diagonal-down','0,90':'cross','45,135':'diagonal-cross'};
+      symbol=Object.hasOwn(names,angles)?names[angles]:'solid';
+      if(symbol==='solid')warnings.add('Mẫu ký hiệu chưa hỗ trợ. Sẽ dùng hình mặc định.');
+      Object.assign(style,cimColor((hatches[0].lineSymbol?.symbolLayers??[]).find((l:Cim)=>l?.type==='CIMSolidStroke')?.color));
+    }else if(solid){used.add(solid);Object.assign(style,cimColor(solid.color))}
+    else{symbol='none';Object.assign(style,cimColor((stroke??fail('Thiếu nét hoặc màu tô ArcGIS.')).color))}
+  }
+  if(layers.some(l=>!used.has(l)))warnings.add('Chỉ lấy lớp ký hiệu chính.');
+  return {style,symbol:symbol==='solid'?null:symbol};
+}
 function parseSymbol(node:Element,qgis:boolean,kind:string,initial:Snapshot,warnings:Set<string>){
   const style={...initial};
   let symbol:string|null=null;
@@ -178,17 +259,21 @@ function parseSymbol(node:Element,qgis:boolean,kind:string,initial:Snapshot,warn
 export function decode(text:string,row:LayerState):Preview{
   if(!row.meta.readable)fail('Không có quyền đọc.');
   const raw=limit(text).trim();
-  if(raw.startsWith('{'))return readTemplate(raw,row);
-  if(/<!ENTITY|<!DOCTYPE[^>]*(?:\[|SYSTEM)|<\?(?!xml\s)/i.test(raw))fail('Không cho phép thực thể hoặc tài nguyên ngoài.');
-  const stripped=raw.replace(/<!DOCTYPE\s+qgis\s+PUBLIC\s+['"][^'"]*['"]\s+['"][^'"]*['"]\s*>/i,'');
-  if(/<!DOCTYPE/i.test(stripped))fail('Khai báo XML không được hỗ trợ.');
-  const root=new DOMParser().parseFromString(stripped,'application/xml').documentElement;
-  if(root.getElementsByTagName('*').length>12000||one(root,'parsererror')||!['qgis','StyledLayerDescriptor'].includes(root.localName))fail('Cần QML hoặc SLD hợp lệ.');
-  if(['ExternalGraphic','OnlineResource','Include','script','ResourceLocator'].some(k=>one(root,k)))fail('Không nhận liên kết hoặc mã từ tệp kiểu.');
-  const q=root.localName==='qgis',kind=group(row),initial=base(row),warnings=new Set<string>();
+  const cim=raw.startsWith('{')?lyrx(raw):undefined;
+  if(cim===null)return readTemplate(raw,row);
+  let root:Element|undefined;
+  if(!cim){
+    if(/<!ENTITY|<!DOCTYPE[^>]*(?:\[|SYSTEM)|<\?(?!xml\s)/i.test(raw))fail('Không cho phép thực thể hoặc tài nguyên ngoài.');
+    const stripped=raw.replace(/<!DOCTYPE\s+qgis\s+PUBLIC\s+['"][^'"]*['"]\s+['"][^'"]*['"]\s*>/i,'');
+    if(/<!DOCTYPE/i.test(stripped))fail('Khai báo XML không được hỗ trợ.');
+    root=new DOMParser().parseFromString(stripped,'application/xml').documentElement;
+    if(root.getElementsByTagName('*').length>12000||one(root,'parsererror')||!['qgis','StyledLayerDescriptor'].includes(root.localName))fail('Cần QML hoặc SLD hợp lệ.');
+    if(['ExternalGraphic','OnlineResource','Include','script','ResourceLocator'].some(k=>one(root!,k)))fail('Không nhận liên kết hoặc mã từ tệp kiểu.');
+  }
+  const q=root?.localName==='qgis',kind=group(row),initial=base(row),warnings=new Set<string>();
   const glyphs=new Set<string|null>();
-  const read=(e:Element)=>{
-    const parsed=parseSymbol(e,q,kind,initial,warnings);
+  const read=(e:Element|Cim)=>{
+    const parsed=cim?cimSymbol(e as Cim,kind,initial,warnings):parseSymbol(e as Element,q,kind,initial,warnings);
     glyphs.add(parsed.symbol);
     return parsed.style;
   };
@@ -200,8 +285,30 @@ export function decode(text:string,row:LayerState):Preview{
     if(!edges.length)edges.push(lo);
     edges.push(hi);
   }
-  if(q){
-    const r=one(root,'renderer-v2')??fail('Thiếu renderer-v2.');
+  if(cim){
+    if(cim.type==='CIMSimpleRenderer')styles.push(read(cim.symbol));
+    else if(cim.type==='CIMUniqueValueRenderer'){
+      category=true;
+      if(!Array.isArray(cim.fields)||cim.fields.length!==1)fail('Chỉ nhận phân loại theo một trường.');
+      field=String(cim.fields[0]);
+      for(const c of (Array.isArray(cim.groups)?cim.groups:[]).flatMap((g:Cim)=>Array.isArray(g?.classes)?g.classes:[])){
+        const v=c?.values?.[0]?.fieldValues;
+        if(styles.length>=32)fail('Quá nhiều lớp màu.');
+        if(!Array.isArray(c?.values)||c.values.length!==1||!Array.isArray(v)||v.length!==1)fail('Mỗi nhóm ArcGIS cần đúng một giá trị.');
+        if(v[0]==='<Null>')fail('Chưa hỗ trợ nhóm <Null> của ArcGIS.');
+        labels.push(String(v[0]));styles.push(read(c.symbol));
+      }
+    }else{
+      field=String(cim.field??'');
+      let lower=String(cim.minimumBreak??'');
+      for(const b of Array.isArray(cim.breaks)?cim.breaks:[]){
+        const upper=String(b?.upperBound??'');
+        interval(lower,upper);lower=upper;styles.push(read(b.symbol));
+      }
+    }
+    warnings.add('Quy đổi điểm (pt) sang pixel ở 96 dpi. Bỏ hiệu ứng, nhãn và mức tỷ lệ.');
+  }else if(q){
+    const r=one(root!,'renderer-v2')??fail('Thiếu renderer-v2.');
     const type=attr(r,'type');
     const symbols=one(r,'symbols')??fail('Thiếu danh sách ký hiệu.');
     const list=Array.from(symbols.children).filter(e=>e.localName==='symbol');
@@ -217,10 +324,10 @@ export function decode(text:string,row:LayerState):Preview{
         styles.push(read(list.find(el=>attr(el,'name')===attr(entry,'symbol'))??fail('Sai mã ký hiệu.')));
       }
     }
-    if(one(root,'labeling'))warnings.add('Giữ nhãn đang có của lớp.');
+    if(one(root!,'labeling'))warnings.add('Giữ nhãn đang có của lớp.');
   }else{
-    const rules=all(root,'Rule');
-    if(rules.length>32||all(root,'NamedLayer').length!==1)fail('Chỉ nhận một lớp và tối đa 32 nhóm.');
+    const rules=all(root!,'Rule');
+    if(rules.length>32||all(root!,'NamedLayer').length!==1)fail('Chỉ nhận một lớp và tối đa 32 nhóm.');
     for(const r of rules){
       const f=one(r,'Filter');
       if(f){

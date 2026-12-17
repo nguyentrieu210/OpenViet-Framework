@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { metrics, parseResult } from '../src/flycam/results.ts';
-import { parseMarks, checkMarkers } from '../src/flycam/survey.ts';
+import { parseMarks, checkMarkers, similarityCrs, validReference } from '../src/flycam/survey.ts';
 
 test('Flycam metre grid uses open distances and closed polygon area at UTM offset', () => {
   const base = [500000, 1200000];
@@ -151,4 +151,106 @@ test('Flycam independent dense intrinsics, grid alignment, partial edges and che
     'ortho:',
     'result',
   ]);
+});
+
+test('Flycam GCP table maps headers, separators and CRS and names the bad line (OpenVietGis 096 T005)', () => {
+  const vn = parseMarks('N;E;H;id;role\r\n2323049,8;583174,6;0,7;G1;control\n\n2323100;583200;1,5;G2;check', 5897);
+  assert.deepEqual(
+    vn.map((m) => [m.id, m.role, m.xyz]),
+    [
+      ['G1', 'control', [583174.6, 2323049.8, 0.7]],
+      ['G2', 'check', [583200, 2323100, 1.5]],
+    ],
+  );
+  const tab = parseMarks('id\trole\tx\ty\tz\tsigma\nP1\tcontrol\t500000\t1200000\t20\t0,02', 32648);
+  assert.equal(tab[0].sigma, 0.02);
+  assert.equal(parseMarks('P1,control,500000,1200000,20,0.03')[0].sigma, 0.03);
+  for (const epsg of [4326, 4756]) {
+    assert.deepEqual(parseMarks('id,role,lat,lon,h\nG1,control,21.0285,105.8542,12.5', epsg)[0].xyz, [
+      105.8542, 21.0285, 12.5,
+    ]);
+    assert.deepEqual(parseMarks('G1,control,105.8542,21.0285,12.5', epsg)[0].xyz, [105.8542, 21.0285, 12.5]);
+    assert.throws(() => parseMarks('G1,control,21.0285,105.8542,12.5', epsg), /dòng 1:.*kinh độ/);
+  }
+  assert.throws(() => parseMarks('id,role,x,y,z\nP1,control,1,2,3\n\nP2,check,1,,3', 32648), /dòng 4:/);
+  assert.throws(() => parseMarks('id,role,x,y,z\nP1,control,1,2,3\nP1,check,4,5,6', 32648), /dòng 3:/);
+  assert.throws(() => parseMarks('id,role,x,y\nP1,control,1,2', 32648), /Thiếu cột z ở dòng 1/);
+  assert.throws(() => parseMarks('P1,control,1,2,3,0', 32648), /dòng 1:.*σ/);
+  assert.throws(() => parseMarks('P1,control,1,2,3', 3857), /4326, 4756/);
+  similarityCrs(32648, 'Hòn Dấu');
+  assert.throws(() => similarityCrs(5897, 'Hòn Dấu'), /Tối ưu camera/);
+  assert.throws(() => similarityCrs(3857, 'Hòn Dấu'), /WGS84\/UTM/);
+  // A project saved before the CRS and height kind fields reopens unchanged.
+  const v2 = { mode: 'gcp', epsg: 32648, height: 'Hòn Dấu', focal: 0 };
+  const saved = structuredClone(v2);
+  assert.ok(validReference(v2));
+  assert.deepEqual(v2, saved);
+  assert.ok(validReference({ ...v2, epsg: 5897, heightKind: 'orthometric' }));
+  assert.ok(!validReference({ ...v2, heightKind: 'geoid' }));
+  assert.throws(() => checkMarkers([{ id: 'P', role: 'check', xyz: [1, 2, 3], observations: [], sigma: 0 }], 0));
+});
+
+test('Flycam textured scene GLB is read strictly (OpenVietGis 098 T002)', async () => {
+  const { parseScene, MAX_TRIANGLES } = await import('../src/flycam/glb.ts');
+  // SOI and a baseline SOF0 header: height 2, width 3, three components.
+  const jpeg = (w = 3, h = 2) =>
+    Uint8Array.of(255, 216, 255, 192, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 34, 0, 2, 17, 1, 3, 17, 1, 255, 217);
+  const pad = (b) => Uint8Array.from({ length: Math.ceil(b.length / 4) * 4 }, (_, i) => b[i] ?? 0);
+  const build = ({ triangles = 1, mime = 'image/jpeg', image = jpeg(), uvCount = 3, uri, edit = (d) => d } = {}) => {
+    const parts = [
+      new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, -1]),
+      new Float32Array([0, 0, 1, 0, 0, 1]),
+      Uint32Array.from({ length: triangles * 3 }, (_, i) => i % 3),
+      image,
+    ].map((a) => pad(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)));
+    let offset = 0;
+    const views = parts.map((p, i) => {
+      const v = { buffer: 0, byteOffset: offset, byteLength: i === 3 ? image.length : p.length };
+      offset += p.length;
+      return v;
+    });
+    const doc = edit({
+      asset: { version: '2.0' },
+      meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: 2, mode: 4, material: 0 }] }],
+      buffers: [{ byteLength: offset }],
+      bufferViews: views,
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+        { bufferView: 1, componentType: 5126, count: uvCount, type: 'VEC2' },
+        { bufferView: 2, componentType: 5125, count: triangles * 3, type: 'SCALAR' },
+      ],
+      images: [{ bufferView: 3, mimeType: mime, ...(uri ? { uri } : {}) }],
+    });
+    const json = new TextEncoder().encode(JSON.stringify(doc));
+    const head = pad(json).map((b, i) => (i < json.length ? b : 32));
+    const bin = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    parts.reduce((at, p) => (bin.set(p, at), at + p.length), 0);
+    const out = new Uint8Array(28 + head.length + bin.length);
+    const v = new DataView(out.buffer);
+    out.set(new TextEncoder().encode('glTF'), 0);
+    v.setUint32(4, 2, true);
+    v.setUint32(8, out.length, true);
+    v.setUint32(12, head.length, true);
+    out.set(new TextEncoder().encode('JSON'), 16);
+    out.set(head, 20);
+    v.setUint32(20 + head.length, bin.length, true);
+    out.set(new TextEncoder().encode('BIN\0'), 24 + head.length);
+    out.set(bin, 28 + head.length);
+    return out.buffer;
+  };
+  const scene = parseScene(build());
+  assert.deepEqual([...scene.indices], [0, 1, 2]);
+  assert.deepEqual([scene.positions.length, scene.uvs.length, scene.width, scene.height], [9, 6, 3, 2]);
+  assert.deepEqual([...scene.jpeg.slice(0, 2)], [255, 216]);
+  assert.throws(() => parseScene(build({ uri: 'texture.jpg' })), /tệp ngoài/);
+  assert.throws(
+    () => parseScene(build({ edit: (d) => ({ ...d, buffers: [{ ...d.buffers[0], uri: 'data.bin' }] }) })),
+    /tệp ngoài/,
+  );
+  assert.throws(() => parseScene(build({ uvCount: 4 })), /vượt ra ngoài bộ đệm/);
+  assert.throws(() => parseScene(build({ mime: 'image/png' })), /JPEG/);
+  assert.throws(() => parseScene(build({ image: Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10) })), /JPEG/);
+  assert.throws(() => parseScene(build({ image: jpeg(4097, 2) })), /4096 px/);
+  assert.equal(parseScene(build({ triangles: MAX_TRIANGLES })).indices.length, MAX_TRIANGLES * 3);
+  assert.throws(() => parseScene(build({ triangles: MAX_TRIANGLES + 1 })), /tam giác/);
 });

@@ -285,13 +285,17 @@ export function DetailsPanel() {
   if (!row?.visible) return <p className="gis-empty">Chọn lớp để xem thông tin.</p>;
   const meta=row.meta, f=draft?.feature ?? m.feature;
   const fields=draft?.action==='add'||draft?.action==='save';
+  const peers=m.peers.length>0&&<p className="ovg-presence"><small>Đang mở dự án: {m.peers.join(', ')}</small></p>;
   if(!f||!meta.readable)return <section className="gis-panel gis-inspect">
-    <p className="gis-empty">Chưa chọn đối tượng.</p>
+    <p className="gis-empty">Chưa chọn đối tượng.</p>{peers}
   </section>;
+  const lock=draft?.action==='add'?undefined:m.locks.holder(meta.sourceId,f.id);
   return <section className="gis-panel gis-inspect">
     <div className="gis-section"><strong>{meta.name}</strong></div>
     <p>{kinds[meta.geometryType] || meta.geometryType} · EPSG:{meta.nativeCrs} · {meta.editable ? 'Có quyền sửa' : 'Chỉ đọc'}</p>
     <h3>{draft?.action==='add' ? 'Đối tượng mới' : label(f)}</h3>
+    {lock&&<p role="status" className="ovg-lock">Đang được {lock.name} sửa · khóa đến {new Date(lock.expires).toLocaleTimeString('vi-VN')}</p>}
+    {peers}
     <FeatureFacts feature={f} selected={!m.busy}/>
     {!draft&&m.desktop&&<FeatureTeam key={JSON.stringify([meta.sourceId,meta.contentRevision,f.id])} layer={meta} id={f.id}/>}
     {!draft&&<RecordLinks row={row} item={f} map/>}

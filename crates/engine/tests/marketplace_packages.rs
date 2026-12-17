@@ -89,6 +89,28 @@ fn signature_publisher_capability_tampering_and_breaking_upgrades_are_rejected()
     second = payload(2, false, Some("wrong_digest".into()));
     assert!(MarketplaceCatalog::from_packages(vec![one, package(&second)]).is_err());
 }
+#[test]
+fn signed_hooks_may_only_target_the_package_own_declared_doctypes() {
+    let mut publishers = trust();
+    publishers[0].capabilities.push("validate_hook".into());
+    let hooked = |app: &str, doctype: &str| {
+        let mut signed_payload = payload(1, false, None);
+        signed_payload.capabilities.push("validate_hook".into());
+        signed_payload.plugins = vec![PackagePlugin {
+            manifest: json!({"capabilities":["validate_hook"],
+                "document_hooks":[{"app":app,"doctype":doctype,"phases":["create"]}]}),
+            wasm_base64: STANDARD.encode(b"\0asm\x01\0\0\0"),
+        }];
+        verify_package(&signed(&signed_payload), &publishers)
+    };
+    for (app, doctype) in [("other_app", "Note"), ("market_app", "Undeclared")] {
+        let Err(EngineError::BadRequest(message)) = hooked(app, doctype) else {
+            panic!("hook on {app}.{doctype} was accepted");
+        };
+        assert!(message.contains("own declared DocTypes"), "{message}");
+    }
+    assert!(hooked("market_app", "Note").is_ok());
+}
 async fn verify_install(store: Arc<dyn DocumentStore>) {
     let one = package(&payload(1, false, None));
     let catalog = MarketplaceCatalog::from_packages(vec![one.clone()]).unwrap();

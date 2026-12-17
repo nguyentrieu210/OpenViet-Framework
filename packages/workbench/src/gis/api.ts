@@ -46,11 +46,14 @@ export type GisFeaturePage = { features: GisFeature[]; next: string | null };
 export class GisError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, message: string, code = '') {
+  /** The refusal body as sent (`{code, message, details}`), e.g. a data-rules violation list. */
+  readonly body: unknown;
+  constructor(status: number, message: string, code = '', body: unknown = null) {
     super(message);
     this.name = 'GisError';
     this.status = status;
     this.code = code;
+    this.body = body;
   }
 }
 
@@ -404,6 +407,10 @@ function requireChange(layer:GisLayer,row?:LayerChange){
   }
 }
 
+/** SPEC 092 project data rules: one versioned document; the server validates its content. */
+export type DataRules={revision:number;document:Row};
+export type RuleViolation={featureId:string;rule:string;field?:string;message:string};
+export type RuleViolations={scanned:number;truncated:boolean;items:RuleViolation[]};
 export type CalculationInput={
   field:string; expression:string; ids:string[]|null; operation:string;
 };
@@ -474,18 +481,29 @@ export class GisClient {
     if (!res.ok) {
       const code = (value as {code?: unknown} | null)?.code;
       const message = code === 'NO_MATERIAL_CHANGE' ? 'Không có thay đổi để lưu.'
+        : code === 'FEATURE_LOCKED' ? 'Đối tượng đang được người khác hoặc phiên khác sửa. Bản nháp vẫn được giữ.'
         : messages[res.status] ?? 'Dịch vụ GIS chưa xử lý được yêu cầu.';
-      throw new GisError(res.status, message, typeof code === 'string' ? code : '');
+      throw new GisError(res.status, message, typeof code === 'string' ? code : '', value);
     }
     check(value != null);
     return value;
   }
-  loginUrl(returnTo = '/') {
+  loginUrl(returnTo = '/', provider = 'rauthy') {
     const safe = /^\/(?!\/)/.test(returnTo) && !/[\\\u0000-\u001f\u007f]|:\/\//.test(returnTo);
-    return '/api/v1/auth/login/rauthy?return_to=' + encodeURIComponent(safe ? returnTo : '/');
+    return '/api/v1/auth/login/' + encodeURIComponent(provider) + '?return_to=' + encodeURIComponent(safe ? returnTo : '/');
+  }
+  /** Sign-in providers the server has configured, with their limits (public auth/providers). */
+  async signInProviders(signal?: AbortSignal) {
+    return items(await this.request('/auth/providers', signal)).map(p => ({
+      id: text(p.id), name: text(p.display_name), existingOnly: p.existing_accounts_only === true,
+    }));
   }
   async logout(signal?: AbortSignal): Promise<void> {
     await this.request('/auth/logout', signal, {});
+  }
+  /** Revokes every browser and native session of this account (auth/logout-all). */
+  async logoutAll(signal?: AbortSignal): Promise<void> {
+    await this.request('/auth/logout-all', signal, {});
   }
   async deltaIdentity(signal:AbortSignal){return (await this.session(signal)).id}
   async session(signal?: AbortSignal) {
@@ -948,6 +966,27 @@ export class GisClient {
         {status:action.status,decision_note:action.note.trim()});
     }
   }
+  // SPEC 085 edit leases last 45 s; posting the same token again renews one.
+  async editLocks(scope:GisScope,signal?:AbortSignal){
+    return items(object(await this.request(projectPath(scope)+'/collaboration/edit-locks',signal)).items).map(r=>({
+      source:uuid(r.source_id),feature:featureId(r.feature_id),actor:uuid(r.actor_id),
+      name:typeof r.actor_name==='string'&&r.actor_name?r.actor_name:'Người dùng khác',expires:text(r.expires_at)}));
+  }
+  async lockFeature(layer:GisLayer,id:string,token:string,signal?:AbortSignal){
+    await this.request(projectPath(layer)+'/collaboration/edit-locks',signal,
+      {source_id:uuid(layer.sourceId),feature_id:featureId(id),token:uuid(token)});
+  }
+  async unlockFeature(layer:GisLayer,id:string,token:string,signal?:AbortSignal){
+    await this.request(projectPath(layer)+'/collaboration/edit-locks/release',signal,
+      {source_id:uuid(layer.sourceId),feature_id:featureId(id),token:uuid(token)});
+  }
+  // Older servers reject an unknown lease_token field, so send one only when they announce it.
+  async leaseTokens(scope:GisScope,signal?:AbortSignal){
+    return object(await this.request(projectPath(scope)+'/editing/capabilities',signal)).lease_token===true;
+  }
+  presenceUrl(scope:GisScope,page:{protocol:string;host:string}){
+    return (page.protocol==='https:'?'wss://':'ws://')+page.host+'/api/v1'+projectPath(scope)+'/collaboration/presence';
+  }
   async plugins(scope:GisScope,signal?:AbortSignal){
     const org='/organizations/'+uuid(scope.organizationId)+'/extensions/';
     const list=async(path:string)=>items(object(await this.request(path,signal)).items);
@@ -1197,6 +1236,26 @@ export class GisClient {
       Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')===hash);
     return new Blob([buffer],{type:mime});
   }
+  async dataRules(scope:GisScope,signal?:AbortSignal):Promise<DataRules>{
+    const row=object(await this.request(projectPath(scope)+'/editing/data-rules',signal));
+    return {revision:revision(row.revision),document:object(row.document)};
+  }
+  /** Manager save pinned to the read revision. A 409 `RULES_REVISION_CONFLICT` or a 422
+   * `INVALID_DATA_RULES` refusal keeps its body in `GisError.body`; the caller keeps the draft. */
+  async saveDataRules(scope:GisScope,rules:DataRules,signal?:AbortSignal):Promise<DataRules>{
+    const body={base_revision:revision(rules.revision),document:object(rules.document)};
+    const row=object(await this.request(projectPath(scope)+'/editing/data-rules',signal,body,'PUT'));
+    check(row.revision===rules.revision+1);
+    return {revision:rules.revision+1,document:object(row.document)};
+  }
+  /** Read-only audit: the server scans at most 50 000 features and lists at most 500 violations. */
+  async ruleViolations(layer:GisLayer,signal?:AbortSignal):Promise<RuleViolations>{
+    const row=object(await this.request(projectPath(layer)+'/sources/'+uuid(layer.sourceId)+'/rule-violations',signal));
+    const scanned=revision(row.scanned),list=items(row.items);
+    check(row.source_id===layer.sourceId&&scanned<=50000&&list.length<=500&&typeof row.truncated==='boolean');
+    return {scanned,truncated:row.truncated,items:list.map(v=>({featureId:featureId(v.feature_id),rule:text(v.rule),
+      ...(v.field===undefined?{}:{field:text(v.field)}),message:text(v.message)}))};
+  }
   async calculate(layer:GisLayer,input:CalculationInput,preview:boolean,signal?:AbortSignal){
     if(!layer.readable||!layer.canAttributes)throw new GisError(403,'Bạn không thể tính trường trên lớp này.');
     const {ids,field,expression}=input;
@@ -1381,7 +1440,7 @@ export class GisClient {
     check(isReversal(row,entry,operation));
     return row;
   }
-  async sendDelta(layer:GisLayer,id:string,items:{bits:number;feature:GisFeature}[],signal:AbortSignal){
+  async sendDelta(layer:GisLayer,id:string,items:{bits:number;feature:GisFeature}[],signal:AbortSignal,lease?:string){
     check(layer.readable&&layer.editable&&items.length>0&&items.length<=100);
     const ops=items.map(({bits,feature:f})=>{
       const feature_id=featureId(f.id);
@@ -1392,7 +1451,7 @@ export class GisClient {
       if(bits&2)check((bits===7||layer.canGeometry)&&layer.nativeCrs===4326&&f.geometry?.type===layer.geometryType);
       return {op_type:bits===7?'create':'update',feature_id,...(bits&1?{properties:f.properties}:{}),...(bits&2?{geometry:f.geometry}:{})};
     });
-    await this.commit(layer,layer,id,ops,signal,'Đồng bộ thay đổi cục bộ');
+    await this.commit(layer,layer,id,ops,signal,'Đồng bộ thay đổi cục bộ',lease);
   }
   async deltaReceipt(layer:GisLayer,id:string,base:string,items:{bits:number;feature:GisFeature}[],signal:AbortSignal){
     const matches=(await this.editHistory(layer,signal)).filter(r=>r.operation===id);
@@ -1411,7 +1470,7 @@ export class GisClient {
       return !(bits&2)||!!f.geometry&&op.afterGeometry?.type===f.geometry.type&&same(f.geometry.coordinates,op.afterGeometry.coordinates);
     });
   }
-  private async commit(scope: GisScope, layer: GisLayer, operationId: string, operation: Row|Row[], signal?: AbortSignal, summary?:string) {
+  private async commit(scope: GisScope, layer: GisLayer, operationId: string, operation: Row|Row[], signal?: AbortSignal, summary?:string, lease?:string) {
     const operations=Array.isArray(operation)?operation:[operation];
     const first=operations[0];
     requireScope(scope, layer);
@@ -1419,7 +1478,7 @@ export class GisClient {
     const response = object(await this.request(projectPath(scope) + '/sources/' + uuid(layer.sourceId) +
       '/changesets', signal, {
       operation_id: operationId, base_content_revision: pin(layer.contentRevision),
-      base_schema_revision: pin(layer.schemaRevision), operations, ...nativeAck(layer),
+      base_schema_revision: pin(layer.schemaRevision), operations, ...nativeAck(layer), ...(lease?{lease_token:uuid(lease)}:{}),
       summary: summary??(first.op_type==='create'?'Thêm đối tượng':first.op_type==='delete'?'Xóa đối tượng':
         first.geometry?'Sửa hình học':'Sửa thuộc tính'),
     }));

@@ -4,7 +4,7 @@ import type { Reconstruction } from 'colmap-wasm';
 import type { Params } from './project';
 import type { Photo } from './photos';
 import type { Result } from './results';
-import { checkMarkers } from './survey';
+import { checkMarkers, similarityCrs } from './survey';
 
 export type View = { index: number; center: number[]; r: Matrix };
 type Control = { local: number[]; target: number[]; id: string };
@@ -80,14 +80,7 @@ export function locate(
       controls.push({ local: v.center, target: [...utm.forward([lon, lat]), z], id: String(v.index + 1) });
   } else {
     checkMarkers(params.marks, photos.length);
-    if (
-      !Number.isInteger(epsg) ||
-      ![326, 327].includes(Math.floor(epsg / 100)) ||
-      epsg % 100 < 1 ||
-      epsg % 100 > 60 ||
-      !height.trim()
-    )
-      throw Error('Chọn WGS84/UTM và khai báo hệ cao.');
+    similarityCrs(epsg, height);
     for (const m of params.marks) {
       const lhs = Matrix.zeros(3, 3),
         rhs = Matrix.zeros(3, 1);

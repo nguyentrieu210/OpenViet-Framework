@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Params } from './project';
-import { parseMarks, type Marker, type Reference } from './survey';
+import { gcpCrs, parseMarks, type Marker, type Reference } from './survey';
 
 export function Survey({
   params,
@@ -20,6 +20,10 @@ export function Survey({
   const { ref, marks } = params;
   const m = marks[index];
   const [pasting, setPasting] = useState(false);
+  const axes =
+    gcpCrs(ref.epsg) === 'geographic'
+      ? ['Kinh độ (°)', 'Vĩ độ (°)', 'Cao (m)']
+      : ['Đông (m)', 'Bắc (m)', 'Cao (m)'];
   const update = (values: Partial<Marker>) =>
     change({ ...params, marks: marks.map((item, i) => (i === index ? { ...item, ...values } : item)) });
   return (
@@ -43,12 +47,33 @@ export function Survey({
       ) : (
         <>
           <label>
-            WGS84 / UTM · EPSG
+            Hệ tọa độ mốc · EPSG
             <input
               type="number"
               value={ref.epsg}
+              aria-invalid={!gcpCrs(ref.epsg)}
               onChange={(e) => change({ ...params, ref: { ...ref, epsg: +e.target.value } })}
             />
+          </label>
+          <p>
+            WGS84/UTM (326xx, 327xx) dùng được ở mọi nơi. WGS84 4326, VN-2000 4756 và các múi VN-2000 (3405, 3406,
+            5896–5899, 9205–9218) chỉ dùng cho bước “Tối ưu camera” trên Flycam desktop.
+          </p>
+          <label>
+            Loại độ cao
+            <select
+              value={ref.heightKind ?? ''}
+              onChange={(e) =>
+                change({
+                  ...params,
+                  ref: { ...ref, heightKind: (e.target.value || undefined) as Reference['heightKind'] },
+                })
+              }
+            >
+              <option value="">Chưa khai báo</option>
+              <option value="orthometric">Độ cao chuẩn (thủy chuẩn)</option>
+              <option value="ellipsoidal">Độ cao elipxoit</option>
+            </select>
           </label>
           <label>
             Hệ cao (m)
@@ -81,7 +106,7 @@ export function Survey({
           </div>
           {pasting && (
             <label>
-              id,role,x,y,z · control hoặc check
+              Bảng id,role,x,y,z[,σ] hoặc có dòng tiêu đề (E,N,H; lon,lat,h) · phân cách , ; hoặc tab
               <input
                 type="file"
                 accept=".csv,.txt"
@@ -89,7 +114,7 @@ export function Survey({
                   const file = e.currentTarget.files?.[0];
                   if (!file) return;
                   try {
-                    const next = parseMarks(await file.text());
+                    const next = parseMarks(await file.text(), ref.epsg);
                     if (marks.length && !confirm('Thay toàn bộ mốc và dấu đo hiện tại?')) return;
                     change({ ...params, marks: next });
                     setIndex(0);
@@ -126,7 +151,7 @@ export function Survey({
                   </select>
                 </label>
               </div>
-              {['Đông (m)', 'Bắc (m)', 'Cao (m)'].map((label, k) => (
+              {axes.map((label, k) => (
                 <label key={label}>
                   {label}
                   <input

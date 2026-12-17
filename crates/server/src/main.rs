@@ -106,6 +106,10 @@ mod tests {
     }
 
     fn authenticated_app() -> (Router, Hs256JwtVerifier) {
+        app_with_authorizer(CedarAuthorizer::new().unwrap())
+    }
+
+    fn app_with_authorizer(authorizer: CedarAuthorizer) -> (Router, Hs256JwtVerifier) {
         let registry = Arc::new(build_demo_registry().unwrap());
         let plugins = Arc::new(build_plugin_runtime().unwrap());
         let verifier =
@@ -117,7 +121,7 @@ mod tests {
             documents: Some(DocumentRuntime {
                 service: Arc::new(DocumentService::new(
                     registry,
-                    Arc::new(CedarAuthorizer::new().unwrap()),
+                    Arc::new(authorizer),
                     Arc::new(MemoryDocumentStore::new()),
                 )),
                 verifier: Arc::new(verifier.clone()),
@@ -131,6 +135,160 @@ mod tests {
     async fn json_body(response: Response) -> Value {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn mcp_request(token: Option<&str>, name: &str, arguments: Value) -> Request<Body> {
+        let mut request = Request::post("/api/mcp").header(header::CONTENT_TYPE, "application/json");
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":name,"arguments":arguments}});
+        request.body(Body::from(body.to_string())).unwrap()
+    }
+
+    async fn mcp_call(app: &Router, token: &str, name: &str, arguments: Value) -> Value {
+        let response = app
+            .clone()
+            .oneshot(mcp_request(Some(token), name, arguments))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        json_body(response).await["result"].clone()
+    }
+
+    fn tool_payload(result: &Value) -> Value {
+        assert_eq!(result["isError"], false, "{result}");
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn mcp_lists_custom_doctypes_reads_documents_and_runs_workflow() {
+        // Viewers lack the business role guarding custom schemas, so listing them is denied.
+        let (app, verifier) = app_with_authorizer(
+            CedarAuthorizer::new()
+                .unwrap()
+                .require_app_role("custom", "schema_reader"),
+        );
+        let tenant = Uuid::new_v4();
+        let token = |user: &str, role: Role| {
+            let principal = Principal::from_verified(tenant, user.into(), [role]).unwrap();
+            verifier.issue_token(&principal, 300).unwrap()
+        };
+        let (admin, editor, viewer) = (
+            token("admin", Role::Admin),
+            token("editor", Role::Editor),
+            token("viewer", Role::Viewer),
+        );
+        let schema = json!({"name":"SupportTicket","label":"Ticket","version":1,
+            "fields":[{"name":"subject","label":"Subject","field_type":"text","required":true}]});
+        let created = app
+            .clone()
+            .oneshot(
+                Request::post("/api/custom-doctypes")
+                    .header(header::AUTHORIZATION, format!("Bearer {admin}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(schema.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let names = |result: &Value| -> Vec<String> {
+            tool_payload(result)["doctypes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| format!("{}.{}", d["app"].as_str().unwrap(), d["name"].as_str().unwrap()))
+                .collect()
+        };
+        let all = names(&mcp_call(&app, &admin, "list_doctypes", json!({})).await);
+        assert!(all.contains(&"custom.SupportTicket".into()) && all.contains(&"demo.Note".into()));
+        let base = names(&mcp_call(&app, &viewer, "list_doctypes", json!({})).await);
+        assert!(base.contains(&"demo.Note".into()) && !base.contains(&"custom.SupportTicket".into()));
+
+        let note = tool_payload(
+            &mcp_call(&app, &admin, "create_document",
+                json!({"app":"demo","doctype":"Note","data":{"title":"Read through MCP"}})).await,
+        );
+        let read = tool_payload(
+            &mcp_call(&app, &viewer, "get_document",
+                json!({"app":"demo","doctype":"Note","id":note["id"]})).await,
+        );
+        assert_eq!(read["id"], note["id"]);
+        assert_eq!(read["data"]["title"], "Read through MCP");
+
+        tool_payload(
+            &mcp_call(&app, &editor, "create_document", json!({"app":"demo","doctype":"Category",
+                "data":{"category_code":"OPS","category_name":"Operations","active":true}})).await,
+        );
+        let request = tool_payload(
+            &mcp_call(&app, &editor, "create_document", json!({"app":"demo","doctype":"ApprovalRequest",
+                "data":{"category":"OPS","request_date":"2026-12-08","priority":"normal","amount":"2500000",
+                    "items":[{"item_type":"service","description":"DNS","qty":1,"amount":"2500000"}],
+                    "summary":"Gia hạn tên miền"}})).await,
+        );
+        let transition = json!({"app":"demo","doctype":"ApprovalRequest","id":request["id"],
+            "expected_version":1,"action":"request_approval"});
+        let moved = tool_payload(&mcp_call(&app, &editor, "execute_workflow", transition.clone()).await);
+        assert_eq!(moved["version"], 2);
+        assert_eq!(moved["workflow_state"], "pending_approval");
+        let stale = mcp_call(&app, &editor, "execute_workflow", transition).await;
+        assert_eq!(stale["isError"], true);
+    }
+
+    #[tokio::test]
+    async fn mcp_requires_bearer_engine_and_tenant_and_audits_the_caller() {
+        let (app, verifier) = authenticated_app();
+        let args = json!({});
+        for token in [None, Some("not-a-jwt")] {
+            let response = app
+                .clone()
+                .oneshot(mcp_request(token, "list_doctypes", args.clone()))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{token:?}");
+        }
+        let (tenant, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let token = |tenant: Uuid, user: &str| {
+            let principal = Principal::from_verified(tenant, user.into(), [Role::Admin]).unwrap();
+            verifier.issue_token(&principal, 300).unwrap()
+        };
+        let (caller, outsider) = (token(tenant, "mcp-agent"), token(other, "outsider"));
+        let response = metadata_only_app()
+            .oneshot(mcp_request(Some(&caller), "list_doctypes", args))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let note = tool_payload(
+            &mcp_call(&app, &caller, "create_document",
+                json!({"app":"demo","doctype":"Note","data":{"title":"Tenant secret"}})).await,
+        );
+        let id = note["id"].as_str().unwrap();
+        let foreign = mcp_call(&app, &outsider, "get_document",
+            json!({"app":"demo","doctype":"Note","id":id})).await;
+        assert_eq!(foreign["isError"], true);
+        assert!(!foreign.to_string().contains("Tenant secret"));
+
+        let get = |uri: String| {
+            app.clone().oneshot(
+                Request::get(uri)
+                    .header(header::AUTHORIZATION, format!("Bearer {caller}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+        };
+        let audit = json_body(get(format!("/api/docs/demo/Note/{id}/audit")).await.unwrap()).await;
+        assert_eq!(audit[0]["actor_id"], "mcp-agent");
+        let outbox = json_body(get("/api/outbox".into()).await.unwrap()).await;
+        let event = outbox
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["document_id"] == id)
+            .unwrap();
+        assert_eq!(event["payload"]["actor_id"], "mcp-agent");
     }
 
     #[tokio::test]
@@ -193,6 +351,22 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn ready_endpoint_reports_the_store_and_is_never_cached() {
+        for (app, status) in [
+            (authenticated_app().0, StatusCode::OK),
+            (metadata_only_app(), StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            let res = app
+                .oneshot(Request::get("/api/ready").body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), status);
+            assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+            assert_eq!(json_body(res).await["ready"], status == StatusCode::OK);
+        }
     }
 
     #[tokio::test]
@@ -1357,6 +1531,15 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(csv_res.status(), StatusCode::OK);
+        assert_eq!(
+            csv_res.headers()[header::CONTENT_TYPE],
+            "text/csv; charset=utf-8"
+        );
+        assert!(csv_res.headers()[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment; filename="));
+        assert_eq!(csv_res.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         let csv_bytes = csv_res.into_body().collect().await.unwrap().to_bytes();
         let csv_text = String::from_utf8(csv_bytes.to_vec()).unwrap();
         assert!(csv_text.contains("RPT"));

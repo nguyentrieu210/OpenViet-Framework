@@ -195,6 +195,33 @@ async fn verify_cms(store: Arc<dyn DocumentStore>) {
         .await
         .unwrap();
     assert!(service.public_blog_post(tenant, "news").await.is_err());
+
+    // FR-004: at most 100 blocks in total and three section levels; menus stay two levels deep.
+    let paragraph = json!({"type":"paragraph","text":"x"});
+    let section =
+        |inner: Value| json!({"type":"section","columns":[inner],"tone":"plain","spacing":"normal"});
+    let flat = |count: usize| json!([section(Value::Array(vec![paragraph.clone(); count]))]);
+    let deep = |levels: usize| (0..levels).fold(json!([paragraph]), |inner, _| json!([section(inner)]));
+    for (key, blocks, accepted) in [
+        ("blocks-100", flat(99), true),
+        ("blocks-101", flat(100), false),
+        ("depth-3", deep(3), true),
+        ("depth-4", deep(4), false),
+    ] {
+        let saved = service
+            .save_site_content(&admin, "page", key, input(json!({"title":key,"blocks":blocks}), None, None))
+            .await;
+        match saved {
+            Ok(_) => assert!(accepted, "{key} was accepted"),
+            Err(error) => assert!(!accepted && matches!(error, EngineError::BadRequest(_)), "{key}: {error}"),
+        }
+    }
+    let item = |children: Value| json!({"label":"Mục","url":"https://example.com/menu","children":children});
+    let menu = json!({"title":"Deep","items":[item(json!([item(json!([item(json!([]))]))]))]});
+    assert!(matches!(
+        service.save_site_content(&admin, "menu", "deep", input(menu, None, None)).await,
+        Err(EngineError::BadRequest(_))
+    ));
 }
 async fn verify_views_and_print(store: Arc<dyn DocumentStore>) {
     let service = service(store);

@@ -56,6 +56,7 @@ jobs:
       - name: Run PostgreSQL RLS integration tests
         env:
           DATABASE_URL: postgres://ovf_app:ci_app_password@127.0.0.1:5432/openviet_framework
+          OVF_TEST_ADMIN_DATABASE_URL: postgres://postgres:ci_admin_password@127.0.0.1:5432/openviet_framework
         run: cargo test -p ovf-engine -- --ignored --test-threads=1
       - uses: actions/setup-node@v4
         with:
@@ -137,7 +138,7 @@ jobs:
           if-no-files-found: error
           retention-days: 5
       - name: Workbench and replica client contracts
-        run: node --test packages/workbench/tests/*.test.mjs scripts/replica-client.test.mjs
+        run: node --test packages/workbench/tests/*.test.mjs scripts/replica-client.test.mjs deploy/ai-gateway/gateway.test.mjs
       - name: Validate production Compose stacks and optional Marketplace mounts
         run: node scripts/check-production-compose.mjs
 
