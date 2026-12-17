@@ -750,3 +750,68 @@ async fn source_snapshot_never_bypasses_changed_link_scope_on_processing_or_down
         Err(EngineError::Denied)
     ));
 }
+
+// FR-002: removal drops only the operation, its staging and its results, never imported records.
+async fn verify_remove_keeps_imported_records(store: Arc<dyn DocumentStore>) {
+    let service = service(store.clone());
+    let actor = actor(Uuid::new_v4(), "importer", Role::Admin);
+    let tenant = actor.tenant_id();
+    let csv = "code,amount\nKEEP-1,1.20\nKEEP-2,2.40\n";
+    let mut request = input(DataOperationKind::Import, None);
+    request.filename = Some("keep.csv".into());
+    request.format = Some("csv".into());
+    request.file_size = Some(csv.len() as u64);
+    let op = service.create_data_operation(&actor, request).await.unwrap();
+    upload(&service, &actor, op.id, csv.as_bytes()).await;
+    assert!(store
+        .data_operation_chunk(tenant, op.id, "input", 0)
+        .await
+        .unwrap()
+        .is_some());
+    service
+        .start_data_operation(&actor, op.id, StartDataOperation::default())
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.remove_data_operation(&actor, op.id).await,
+        Err(EngineError::Conflict(_))
+    ));
+    assert_eq!(
+        finish(&service, &actor, op.id).await.status,
+        DataOperationStatus::Completed
+    );
+    service.remove_data_operation(&actor, op.id).await.unwrap();
+    assert!(matches!(
+        service.read_data_operation(&actor, op.id).await,
+        Err(EngineError::NotFound)
+    ));
+    assert!(matches!(
+        store.read_data_operation(tenant, op.id).await,
+        Err(EngineError::NotFound)
+    ));
+    for stream in ["input", "result", "errors"] {
+        assert!(store
+            .data_operation_chunk(tenant, op.id, stream, 0)
+            .await
+            .unwrap()
+            .is_none());
+    }
+    let imported = service
+        .query_documents(&actor, "bulk_test", "Entry", DocumentQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(imported.total, 2);
+}
+#[tokio::test]
+async fn memory_remove_data_operation_keeps_imported_records() {
+    verify_remove_keeps_imported_records(Arc::new(MemoryDocumentStore::new())).await;
+}
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL DATABASE_URL with NOBYPASSRLS"]
+async fn postgres_remove_data_operation_keeps_imported_records() {
+    let store = PgDocumentStore::connect(&std::env::var("DATABASE_URL").expect("DATABASE_URL"))
+        .await
+        .unwrap();
+    store.migrate().await.unwrap();
+    verify_remove_keeps_imported_records(Arc::new(store)).await;
+}
