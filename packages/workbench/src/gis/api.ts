@@ -88,6 +88,11 @@ function scoped(row: Row, scope: GisScope) {
 function projectPath(scope: GisScope) {
   return '/organizations/' + uuid(scope.organizationId) + '/projects/' + uuid(scope.projectId);
 }
+// The service token goes in the Authorization header, never in these URLs.
+export function ogcUrls(scope:GisScope,origin:string){
+  const base=new URL(origin).origin+'/api/v1'+projectPath(scope)+'/ogc';
+  return {features:base+'/features',wfs:base+'/wfs',wms:base+'/wms'};
+}
 function requireScope(scope: GisScope, layer: GisLayer) {
   if (layer.organizationId !== scope.organizationId || layer.projectId !== scope.projectId)
     throw new GisError(409, 'Lớp dữ liệu thuộc dự án khác. Hãy tải lại bản đồ.');
@@ -769,6 +774,37 @@ export class GisClient {
     const after=await this.publications(scope,signal);
     if(after.includes(id)!==published)throw new GisError(409,'Không xác nhận được trạng thái công bố. Hãy làm mới.');
     return after;
+  }
+  // OGC-only tokens: a service principal with a project viewer grant and credentials with an empty permission ceiling.
+  async ogcTokens(scope:GisScope,signal:AbortSignal){
+    const org='/organizations/'+uuid(scope.organizationId);
+    const [grants,principals]=await Promise.all([this.request(org+'/grants',signal),this.request(org+'/service-principals',signal)]);
+    const mine=(row:Row)=>{check(row.organization_id===scope.organizationId);return row};
+    const names=new Map(items(principals).map(mine).filter(p=>p.status==='active').map(p=>[uuid(p.id),text(p.name)]));
+    const ids=new Set(items(grants).map(mine).filter(g=>g.subject_kind==='service_principal'&&g.scope_kind==='project'&&
+      g.project_id===scope.projectId&&g.role==='viewer'&&g.revoked_at==null).map(g=>uuid(g.subject_id)).filter(id=>names.has(id)));
+    return Promise.all([...ids].map(async id=>({id,name:names.get(id)!,credentials:
+      items(await this.request(org+'/service-principals/'+id+'/credentials',signal))
+        .filter(c=>Array.isArray(c.permission_ceiling)&&!c.permission_ceiling.length)
+        .map(c=>({id:uuid(c.id),name:text(c.name),prefix:text(c.prefix),revoked:c.revoked_at!=null}))})));
+  }
+  async createOgcToken(scope:GisScope,name:string,signal:AbortSignal){
+    const org='/organizations/'+uuid(scope.organizationId),label=name.trim();
+    if(!label||label.length>200)throw new GisError(422,'Nhập tên token, tối đa 200 ký tự.');
+    const principal=object(await this.request(org+'/service-principals',signal,{name:label,description:'OGC · '+uuid(scope.projectId)}));
+    check(principal.organization_id===scope.organizationId&&principal.status==='active');
+    const id=uuid(principal.id);
+    const grant=object(await this.request(org+'/grants',signal,{subject_kind:'service_principal',subject_id:id,
+      scope_kind:'project',project_id:scope.projectId,role:'viewer'}));
+    check(grant.organization_id===scope.organizationId&&grant.project_id===scope.projectId&&grant.subject_id===id&&
+      grant.scope_kind==='project'&&grant.role==='viewer');
+    const credential=object(await this.request(org+'/service-principals/'+id+'/credentials',signal,{name:label,permission_ceiling:[]}));
+    check(Array.isArray(credential.permission_ceiling)&&!credential.permission_ceiling.length);
+    return {principal:id,credential:uuid(credential.id),secret:text(credential.secret)};
+  }
+  async revokeOgcToken(scope:GisScope,principal:string,credential:string,signal:AbortSignal){
+    await this.request('/organizations/'+uuid(scope.organizationId)+'/service-principals/'+uuid(principal)+
+      '/credentials/'+uuid(credential)+'/revoke',signal,{});
   }
   async providers(scope:GisScope,signal:AbortSignal){
     const data=object(await this.request(projectPath(scope)+'/processing/algorithms',signal));
