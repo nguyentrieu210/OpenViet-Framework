@@ -22,7 +22,7 @@ export type GisLayer = GisScope & {
   revision?:number;
   id: string; name: string; sourceId: string; contentRevision: string; schemaRevision: string;
   readable: boolean; canExport?:boolean; windowSource?:boolean; processable:boolean; editable: boolean; canCreate: boolean; canDelete: boolean;
-  canGeometry: boolean; canAttributes: boolean; geometryType: string; nativeCrs: number;
+  canGeometry: boolean; canAttributes: boolean; canNative?: boolean; geometryType: string; nativeCrs: number;
   fields: GisField[]; featureCount: number | null;
 };
 export type AttributeCondition={field:string;op:string;value:boolean|string|number};
@@ -108,12 +108,12 @@ function requireScope(scope: GisScope, layer: GisLayer) {
     throw new GisError(409, 'Lớp dữ liệu thuộc dự án khác. Hãy tải lại bản đồ.');
 }
 
-function checkedRead(data:unknown,scope:GisScope,layer:GisLayer){
+function checkedRead(data:unknown,scope:GisScope,layer:GisLayer,crs=4326){
   const page=object(data),context=object(page.context);
   scoped(context,scope);
   check(context.layer_id===layer.id&&context.source_id===layer.sourceId
     &&context.content_revision===layer.contentRevision&&context.schema_revision===layer.schemaRevision
-    &&context.geometry_included===true&&object(context.response_crs).code===4326);
+    &&context.geometry_included===true&&object(context.response_crs).code===crs);
   return page;
 }
 function readQuery(scope:GisScope,layer:GisLayer){
@@ -132,6 +132,26 @@ function bounds(value:unknown,allowPoint:boolean):WindowBounds{
 
 // SPEC 086 SC-008: the server requires this acknowledgement on extended VN-2000 zones and refuses it on every other CRS.
 export const extendedVn2000=(code:number)=>code===3405||code===3406||code>=5896&&code<=5898||code>=9205&&code<=9218;
+// SPEC 086 FR-010: VN-2000 layers are edited in their stored coordinates only.
+export const nativeVn2000=(code:number)=>code===4756||code===5899||extendedVn2000(code);
+// One "x y" vertex per line, polygon rings split by a blank line. Numbers pass through unchanged.
+export function typedCoordinates(type:string,input:string){
+  const rings=input.trim().split(/\n\s*\n/).map(ring=>ring.trim().split('\n').map(line=>{
+    const v=line.trim().split(/\s+/);
+    if(v.length!==2||!v.every(n=>/^[-+]?\d+(\.\d+)?$/.test(n)))
+      throw new GisError(422,'Mỗi dòng cần đúng hai số, dấu chấm thập phân. Ví dụ: 601234.56 1234567.89');
+    return v.map(Number);
+  }));
+  const closed=(r:number[][])=>r.length>=4&&r[0][0]===r.at(-1)![0]&&r[0][1]===r.at(-1)![1];
+  if(type==='Point'&&rings.length===1&&rings[0].length===1)return rings[0][0];
+  if(type==='LineString'&&rings.length===1&&rings[0].length>=2)return rings[0];
+  if(type==='Polygon'&&rings.every(closed))return rings;
+  throw new GisError(422,'Số đỉnh không hợp với '+type+'. Mỗi vòng đa giác cần ít nhất 4 đỉnh, đỉnh cuối trùng đỉnh đầu.');
+}
+export function coordinateText(type:string,coordinates:unknown){
+  const line=(v:unknown)=>(v as number[]).join(' '),c=coordinates as unknown[];
+  return type==='Point'?line(c):type==='LineString'?c.map(line).join('\n'):type==='Polygon'?(c as unknown[][]).map(r=>r.map(line).join('\n')).join('\n\n'):'';
+}
 const nativeAck=(layer:GisLayer)=>extendedVn2000(layer.nativeCrs)?{acknowledge_native_crs:layer.nativeCrs}:{};
 function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
   const source = object(row.source);
@@ -151,6 +171,7 @@ function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
   const canGeometry = edit && nativeCrs === 4326 && allowed('geometry');
   const canDelete = edit && allowed('delete');
   const canAttributes = edit && allowed('attributes');
+  const canNative = edit && nativeVn2000(nativeCrs) && allowed('geometry');
   return {
     ...scope, id: uuid(row.id), sourceId: uuid(source.id), name: text(row.name),
     revision:row.layer_revision==null?undefined:revision(row.layer_revision),
@@ -162,7 +183,7 @@ function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
     featureCount: typeof source.feature_count === 'number' ? source.feature_count : null,
     canExport:readable&&can('export')&&(actions===undefined||Array.isArray(actions)&&actions.includes('export')),
     readable, processable:readable&&row.lifecycle==='active'&&source.lifecycle==='active'&&source.validation_state==='ready', editable: canCreate || canGeometry || canDelete || canAttributes,
-    canAttributes, canCreate, canDelete, canGeometry,
+    canAttributes, canCreate, canDelete, canGeometry, canNative,
     fields: items(schema.fields).map(f => ({
       id: text(f.field_id), name: text(f.name), type: text(f.type), nullable: f.nullable === true,
     })),
@@ -1075,6 +1096,22 @@ export class GisClient {
     const feature=parseFeature(object(page.feature));
     check(feature.id===id&&feature.geometry?.type===layer.geometryType);
     return feature;
+  }
+  // SPEC 086 FR-010: one feature in its stored CRS; any other reference is refused, never converted.
+  async nativeFeature(layer:GisLayer,id:string,signal:AbortSignal){
+    if(!layer.canNative)throw new GisError(403,'Không sửa được lớp này theo tọa độ gốc.');
+    const {base,pins}=readQuery(layer,layer);
+    pins.set('response_crs',String(layer.nativeCrs));pins.set('include_geometry','true');
+    const page=checkedRead(await this.request(base+'/features/'+featureId(id)+'?'+pins,signal),layer,layer,layer.nativeCrs);
+    const row=object(page.feature);
+    check(row.geometry==null||object(object(row.geometry).coordinate_reference).code===layer.nativeCrs);
+    const feature=parseFeature(row);
+    check(feature.id===id);
+    return feature;
+  }
+  async nativeSave(layer:GisLayer,feature:GisFeature,operationId:string,signal:AbortSignal){
+    if(!layer.canNative||feature.geometry?.type!==layer.geometryType)throw new GisError(403,'Không sửa được hình học này theo tọa độ gốc.');
+    await this.commit(layer,layer,operationId,{op_type:'update',feature_id:featureId(feature.id),geometry:feature.geometry},signal,'Sửa tọa độ gốc');
   }
   async features(scope: GisScope, layer: GisLayer, after?: string, signal?: AbortSignal, exporting=false): Promise<GisFeaturePage> {
     requireScope(scope, layer);
