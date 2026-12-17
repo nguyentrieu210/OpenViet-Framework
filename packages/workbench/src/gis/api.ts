@@ -564,15 +564,22 @@ export class GisClient {
     return {hits,truncated:page.truncated};
   }
   async uploadSource(scope:GisScope,file:File,signal:AbortSignal){
-    if(!file.size||file.size>8*1024*1024-8192||!(/\.(?:geojson|json|gpkg|zip)$/i.test(file.name)))
-      throw new GisError(422,'Chọn GeoJSON, GeoPackage hoặc Shapefile ZIP dưới 8 MiB.');
+    if(!file.size||file.size>8*1024*1024-8192||!(/\.(?:geojson|json|gpkg|zip|kml|kmz|csv|fgb|parquet)$/i.test(file.name)))
+      throw new GisError(422,'Chọn GeoJSON, GeoPackage, Shapefile ZIP, KML, KMZ, CSV, FlatGeobuf hoặc GeoParquet dưới 8 MiB.');
     const csrf=object(await this.request('/auth/csrf',signal));
     const form=new FormData();form.set('file',file);
     const res=await this.send('/api/v1'+projectPath(scope)+'/imports/upload',{
       headers:{Accept:'application/json','X-OpenVietGIS-CSRF':text(csrf.token)},method:'POST',
       cache:'no-store',mode:'same-origin',credentials:'same-origin',redirect:'error',signal,body:form});
-    if(!res.ok)throw new GisError(res.status,res.status===422?'Không đọc được dữ liệu. Kiểm tra định dạng hoặc cấu trúc tệp.':
-      messages[res.status]??'Không xác minh được lần tải lên.');
+    if(!res.ok){
+      const body=(await res.json().catch(()=>null)??{}) as {code?:unknown;message?:unknown};
+      const code=typeof body.code==='string'?body.code:'';
+      // Conversion refusals reach the user as the server words them.
+      const refusal=/^(?:CRS_MISMATCH|UNSUPPORTED_CRS|INVALID_KML|NULL_GEOMETRY)$/.test(code)&&typeof body.message==='string';
+      throw new GisError(res.status,refusal?code+' · '+String(body.message).slice(0,300):
+        res.status===422?'Không đọc được dữ liệu. Kiểm tra định dạng hoặc cấu trúc tệp.':
+        messages[res.status]??'Không xác minh được lần tải lên.',code);
+    }
     return object(await res.json());
   }
   async inspectSource(scope:GisScope,data:Row,signal:AbortSignal){

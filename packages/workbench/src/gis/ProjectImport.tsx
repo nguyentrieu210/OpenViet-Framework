@@ -76,9 +76,9 @@ export default function ProjectImport({title,close}:{title:string;close:()=>void
         {pending===null?<p role="alert">Không đọc được mã nhập của phiên. Kiểm tra danh mục lớp trước khi nhập.</p>:pending&&!retry&&
           <p role="status">Lần nhập trước chưa được xác minh. Kiểm tra lại nguồn, nhập đúng tên lớp và thông số cũ để gửi cùng mã. <code>{pending.operation}</code></p>}
         <fieldset disabled={locked||!!retry}>
-          {!preview?pending!==undefined?null:<><label>Nguồn dữ liệu<input type="file" accept=".geojson,.json,.gpkg,.zip"
+          {!preview?pending!==undefined?null:<><label>Nguồn dữ liệu<input type="file" accept=".geojson,.json,.gpkg,.zip,.kml,.kmz,.csv,.fgb,.parquet"
             onChange={e=>{const f=e.currentTarget.files?.[0];pick(f);rename(f?.name.replace(/\.[^.]+$/,'').slice(0,200)??'');warn('')}}/></label>
-            <small>GeoJSON, GeoPackage hoặc Shapefile ZIP · dưới 8 MiB. Tải lên sẽ lưu tệp nguồn trong dự án. Chỉ tạo lớp sau khi xác nhận.</small></>:
+            <small>GeoJSON, GeoPackage, Shapefile ZIP, KML, KMZ, CSV, FlatGeobuf hoặc GeoParquet · dưới 8 MiB. Máy chủ chuyển KML, KMZ, CSV, FlatGeobuf và GeoParquet sang GeoJSON; các tệp này phải ở WGS 84. Tải lên sẽ lưu tệp nguồn trong dự án. Chỉ tạo lớp sau khi xác nhận.</small></>:
             <>
               {!pending&&<div className="ovg-transfer-row"><span>{file?.name}</span><button onClick={()=>{pick(undefined);review(undefined);set(initial);approve([]);warn('')}}>Chọn tệp khác</button></div>}
               <div className="ovg-transfer-grid">

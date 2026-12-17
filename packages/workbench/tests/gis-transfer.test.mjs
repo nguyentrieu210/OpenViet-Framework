@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {GisClient} from '../src/gis/api.ts';
-import {filePin,report,initial,inspect,confirmation} from '../src/gis/projectTransfer.ts';
+import {filePin,report,initial,inspect,confirmation,pendingSource,reserveSource} from '../src/gis/projectTransfer.ts';
 import {gisFixture} from '../../../e2e/gis-fixtures.mjs';
 
 const id=crypto.randomUUID(),scope={organizationId:crypto.randomUUID(),projectId:crypto.randomUUID()};
@@ -106,4 +106,35 @@ test('multi-layer import retains canonical field ids and refuses inconsistent di
       assert.throws(()=>confirmation(plan,'Tên',['CRS'],id));
     }
   }
+});
+
+test('converted uploads pin the sent file through source_file, then the stored GeoJSON',async()=>{
+  const sent=await filePin(new File(['<kml></kml>'],'Ranh.KML'));
+  assert.deepEqual([sent.format,sent.source],['geojson','kml']);
+  for(const name of ['a.kmz','a.csv','a.fgb','a.parquet'])assert.equal((await filePin(new File(['x'],name))).source,name.slice(2));
+  assert.equal((await filePin(new File(['{}'],'a.geojson'))).source,undefined);
+  const stored={size:9*1024*1024,sha:'c'.repeat(64),format:'geojson'};
+  const data={asset:{...wire.asset,byte_size:stored.size,sha256:stored.sha,detected_format:'geojson'},
+    inspection:{...wire.inspection,asset_sha256:stored.sha,detected_format:'geojson'},
+    source_file:{format:'kml',sha256:sent.sha,byte_size:sent.size}};
+  const row=report(scope,data,sent,initial);
+  assert.deepEqual(row.file,stored);
+  assert.equal(report(scope,data,row.file,initial,id).id,id);
+  for(const source_file of [undefined,{...data.source_file,sha256:'d'.repeat(64)},{...data.source_file,byte_size:1},{...data.source_file,format:'csv'}])
+    assert.throws(()=>report(scope,{...data,source_file},sent,initial));
+  assert.throws(()=>report(scope,{...data,asset:{...data.asset,detected_format:'geopackage'}},sent,initial));
+  assert.throws(()=>report(scope,{...data,asset:{...data.asset,sha256:'C'.repeat(64)}},sent,initial));
+  const store=new Map(),storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
+  const intent=confirmation(row,'Ranh',['CRS'],crypto.randomUUID());
+  await reserveSource('k',storage,row,intent);
+  assert.deepEqual(pendingSource('k',storage).file,stored);
+});
+test('upload shows conversion refusals with the server code',async()=>{
+  let reply={code:'INVALID_KML',message:'KML has no Placemark'};
+  const client=new GisClient(async url=>url.endsWith('/auth/csrf')?Response.json({token:'t'}):Response.json(reply,{status:422}));
+  const send=()=>client.uploadSource(scope,new File(['<kml/>'],'a.kml'),new AbortController().signal);
+  await assert.rejects(send(),{name:'GisError',code:'INVALID_KML',message:'INVALID_KML · KML has no Placemark'});
+  reply={code:'INTERNAL',message:'stack trace'};
+  await assert.rejects(send(),{message:'Không đọc được dữ liệu. Kiểm tra định dạng hoặc cấu trúc tệp.'});
+  await assert.rejects(client.uploadSource(scope,new File(['x'],'a.exe'),new AbortController().signal),{status:422});
 });
