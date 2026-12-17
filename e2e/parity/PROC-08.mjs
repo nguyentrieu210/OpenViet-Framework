@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {GisClient} from '../../packages/workbench/src/gis/api.ts';
-import {methods,rasterForm} from '../../packages/workbench/src/gis/raster.ts';
+import {fromVector,methods,rasterForm} from '../../packages/workbench/src/gis/raster.ts';
 
 const id=()=>crypto.randomUUID();
 const a={id:id(),output_bands:3},b={id:id(),output_bands:1};
@@ -14,7 +14,8 @@ function form(method,values={}){
   return rasterForm(data,undefined,source,[a,b]);
 }
 test('PROC-08 · method-specific plans, no stale parameters, validate bands and clip interior',()=>{
-  for(const name of Object.keys(methods)){
+  // interpolate and rasterize read a vector layer; gis-raster.test.mjs covers their forms.
+  for(const name of Object.keys(methods).filter(name=>!fromVector(name))){
     const req=form(name,name==='mosaic'?{second_id:b.id,band_b:1}:{});
     assert.equal(req.get('method'),name);assert.equal(req.get('source_id'),a.id);
     assert.equal(req.has('formula'),name==='calculator');assert.equal(req.has('factor'),name==='resample');
