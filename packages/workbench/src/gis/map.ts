@@ -10,3 +10,4 @@ export {loadPersistedLayout, savePersistedLayout, clearPersistedLayout} from '..
 export {combineSelection,targetKey,type Change as SelectionChange} from './mapSelection';
 export {MapControls, MapAction, MapShape} from './MapControls';
 export {fit as fitImage,sha as hashImage} from './controlPoints';
+export {ToolIcon,type Glyph} from './ToolIcon';
