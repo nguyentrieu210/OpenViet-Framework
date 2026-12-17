@@ -28,6 +28,10 @@ try {
 
   // Default layout: tree and reference left, document centre, photos and log below.
   await expect(page.locator('.fly-appbar')).toHaveCount(1);
+  const toolbar = page.getByRole('toolbar', { name: 'Thanh công cụ Flycam' });
+  await expect(toolbar.getByRole('group')).toHaveCount(4);
+  await expect(toolbar.getByRole('separator')).toHaveCount(3);
+  await expect(toolbar.getByRole('group', { name: 'Quy trình' }).getByRole('button')).toHaveCount(5);
   for (const name of ['Không gian làm việc', 'Tham chiếu', 'Ảnh', 'Báo cáo / Nhật ký', 'Bắt đầu'])
     await expect(tab(name)).toHaveCount(1);
   const box = async (name) => tab(name).boundingBox();
@@ -59,17 +63,31 @@ try {
   await expect(flow.nth(1)).toContainText('Chưa có ảnh');
   await page.keyboard.press('Escape');
 
-  // Shortcut from the shared action list: Ctrl+O adds photos.
+  // Shortcuts from the shared action list: Ctrl+O asks for photos, PageDown and PageUp move between them.
   const img = Buffer.from(
     await page.evaluate(() => document.createElement('canvas').toDataURL('image/jpeg').split(',')[1]),
     'base64',
   );
   const header = Buffer.from(await fixture().arrayBuffer());
   const f = { name: 'test.jpg', mimeType: 'image/jpeg', buffer: Buffer.concat([header.subarray(0, -2), img.subarray(2)]) };
-  const chooser = page.waitForEvent('filechooser');
+  // Count the picker request instead of opening the native dialog, which headless Chrome may refuse.
+  const picker = page.getByLabel('Chọn ảnh JPEG');
+  await picker.evaluate((input) =>
+    input.addEventListener('click', (e) => {
+      e.preventDefault();
+      input.dataset.picked = String(Number(input.dataset.picked ?? 0) + 1);
+    }),
+  );
+  await page.locator('.fly-appbar small').click();
   await page.keyboard.press('Control+o');
-  await (await chooser).setFiles([f, { ...f, name: 'copy.jpg' }, { ...f, name: 'plain.jpg', buffer: img }]);
+  await expect(picker).toHaveAttribute('data-picked', '1');
+  await picker.setInputFiles([f, { ...f, name: 'copy.jpg' }, { ...f, name: 'plain.jpg', buffer: img }]);
   await expect(page.locator('.fly-tree')).toContainText('Ảnh (3)');
+  await page.locator('.fly-appbar small').click();
+  await page.keyboard.press('PageDown');
+  await expect(page.locator('figcaption')).toContainText('copy.jpg');
+  await page.keyboard.press('PageUp');
+  await expect(page.locator('figcaption')).toContainText('test.jpg');
 
   // Photos pane: grid and list of the same thumbnails.
   const list = page.locator('.ov-fly-list');

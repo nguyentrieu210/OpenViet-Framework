@@ -116,6 +116,11 @@
   border: 1px solid var(--border-control);
   border-radius: 2px;
 }
+/* Group dividers are drawn by .ovg-strip; the separator is for assistive technology. */
+.fly-toolbar [role='separator'] {
+  width: 0;
+  overflow: hidden;
+}
 .fly-toolbar {
   display: flex;
   flex: none;

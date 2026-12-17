@@ -1076,10 +1076,10 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
           <Toolbar
             label="Thanh công cụ Flycam"
             groups={[
-              [steps[0], file.folder, file.open, file.save, file.result, file.close],
-              steps.slice(1),
-              [tools.audit, file.geojson, ...(onMap ? [tools.map] : [])],
-              docs,
+              ['Tệp', [steps[0], file.folder, file.open, file.save, file.result, file.close]],
+              ['Quy trình', steps.slice(1)],
+              ['Công cụ', [tools.audit, file.geojson, ...(onMap ? [tools.map] : [])]],
+              ['Chế độ xem', docs],
             ]}
           />
           {!native && current && (

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { normalizeSearchText, type CommandRegistry } from '@openviet-framework/workbench';
 import { ToolIcon, type Glyph } from '@openviet-framework/workbench/gis/map';
 
@@ -206,10 +206,10 @@ export function Menubar({ items, label }: { items: Record<string, Action[]>; lab
 
 const nativeGroup = typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype;
 // Icon toolbar: focusgroup where the browser has it, otherwise a roving tab stop.
-export function Toolbar({ groups, label, children }: { groups: Action[][]; label: string; children?: ReactNode }) {
+export function Toolbar({ groups, label, children }: { groups: [string, Action[]][]; label: string; children?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [stop, setStop] = useState(0);
-  const all = groups.flat();
+  const all = groups.flatMap(([, group]) => group);
   return (
     <div
       ref={ref}
@@ -229,28 +229,31 @@ export function Toolbar({ groups, label, children }: { groups: Action[][]; label
         buttons[next].focus();
       }}
     >
-      {groups.map((group, g) => (
-        <div className="ovg-strip" key={g}>
-          {group.map((a) => {
-            const i = all.indexOf(a);
-            return (
-              <button
-                key={a.id}
-                type="button"
-                data-command={'flycam:' + a.id}
-                tabIndex={nativeGroup ? undefined : i === Math.min(stop, all.length - 1) ? 0 : -1}
-                aria-label={a.title}
-                aria-disabled={!!a.off || undefined}
-                aria-pressed={a.pressed}
-                title={a.title + (a.key ? ' · ' + a.key : '') + (a.off ? ' · ' + a.off : '')}
-                onFocus={() => setStop(i)}
-                onClick={() => !a.off && a.run()}
-              >
-                <ToolIcon name={a.glyph} />
-              </button>
-            );
-          })}
-        </div>
+      {groups.map(([name, group], g) => (
+        <Fragment key={name}>
+          {g > 0 && <span role="separator" aria-orientation="vertical" />}
+          <div className="ovg-strip" role="group" aria-label={name}>
+            {group.map((a) => {
+              const i = all.indexOf(a);
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  data-command={'flycam:' + a.id}
+                  tabIndex={nativeGroup ? undefined : i === Math.min(stop, all.length - 1) ? 0 : -1}
+                  aria-label={a.title}
+                  aria-disabled={!!a.off || undefined}
+                  aria-pressed={a.pressed}
+                  title={a.title + (a.key ? ' · ' + a.key : '') + (a.off ? ' · ' + a.off : '')}
+                  onFocus={() => setStop(i)}
+                  onClick={() => !a.off && a.run()}
+                >
+                  <ToolIcon name={a.glyph} />
+                </button>
+              );
+            })}
+          </div>
+        </Fragment>
       ))}
       {children}
     </div>
