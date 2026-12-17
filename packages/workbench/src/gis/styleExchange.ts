@@ -196,7 +196,7 @@ export function decode(text:string,row:LayerState):Preview{
   const styles:Snapshot[]=[],labels:string[]=[],edges:number[]=[];
   function interval(a:string,b:string){
     const lo=Number(a),hi=Number(b);
-    if(!a||!b||!Number.isFinite(lo)||!Number.isFinite(hi)||hi<=lo||edges.length&&edges.at(-1)!==lo)fail('Khoảng phân lớp không liên tục.');
+    if(!a||!b||!Number.isFinite(lo)||!Number.isFinite(hi)||hi<lo||hi===lo&&edges.length||edges.length&&edges.at(-1)!==lo)fail('Khoảng phân lớp không liên tục.');
     if(!edges.length)edges.push(lo);
     edges.push(hi);
   }

@@ -1,4 +1,7 @@
 import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
 import {expect} from '@playwright/test';
 import {session} from './session.mjs';
 
@@ -68,6 +71,20 @@ test('STYLE-02 · category, NULL, interval edge, legend and rendered colors afte
   await expect(list.locator('span')).toHaveText(['A','B','NULL']);
   await expect(list.locator('small')).toHaveText(['2','1','2']);
   await checkPaint([2,1,2]);
+  // The globe fills each feature with the same class colour after reload.
+  await page.evaluate(()=>{
+    const fill=CanvasRenderingContext2D.prototype.fill;
+    window.globeFills=new Set();
+    CanvasRenderingContext2D.prototype.fill=function(...args){
+      if(this.canvas.dataset.testid==='gis-globe-canvas')window.globeFills.add(this.fillStyle);
+      return fill.apply(this,args);
+    };
+  });
+  await button('Địa cầu').click();
+  await button('Về Việt Nam').click();
+  await expect.poll(()=>page.evaluate(()=>['#123456','#abcdef','#999999'].every(c=>window.globeFills.has(c)))).toBe(true);
+  await button('2D').click();
+  await checkPaint([2,1,2]);
   await edit();
   await mode.selectOption('equal');
   await dlg.getByLabel('Số khoảng').selectOption('2');
@@ -79,6 +96,29 @@ test('STYLE-02 · category, NULL, interval edge, legend and rendered colors afte
   await save();
   await expect(list.locator('small')).toHaveText(['2','2','1']);
   await checkPaint([2,2,1]);
+  // QgsClassificationJenks keeps 0 alone: [0, 0] then (0, 20].
+  await edit();
+  await mode.selectOption('jenks');
+  await dlg.getByLabel('Số khoảng').selectOption('2');
+  await colors.nth(0).fill('#123456');await colors.nth(1).fill('#abcdef');await colors.nth(2).fill('#999999');
+  await dlg.getByRole('button',{name:'OK',exact:true}).click();
+  const jenks=['[0 – 0]','(0 – 20]','Giá trị khác'];
+  await expect(list.locator('span')).toHaveText(jenks);
+  await expect(list.locator('small')).toHaveText(['1','3','1']);
+  await checkPaint([1,3,1]);
+  await edit();
+  await expect(mode).toHaveValue('jenks');
+  await dlg.locator('summary').filter({hasText:'Trao đổi kiểu'}).click();
+  await dlg.getByRole('button',{name:'QML',exact:true}).click();
+  const [download]=await Promise.all([page.waitForEvent('download'),button('Tải kiểu').click()]);
+  const qml=await readFile(await download.path(),'utf8');
+  assert.match(qml,/<range lower="0" upper="0" symbol="0"/);
+  if(process.env.OVF_QGIS_STYLE_DIR)await writeFile(join(process.env.OVF_QGIS_STYLE_DIR,'jenks.qml'),qml,{flag:'wx'});
+  await dlg.getByLabel('Chọn tệp kiểu').setInputFiles({name:'jenks.qml',mimeType:'application/octet-stream',buffer:Buffer.from(qml)});
+  await button('Dùng kiểu này').click();
+  await dlg.getByRole('button',{name:'OK',exact:true}).click();
+  await expect(list.locator('span')).toHaveText(jenks);
+  await expect(list.locator('small')).toHaveText(['1','3','1']);
   await edit();await mode.selectOption('single');
   await dlg.getByRole('button',{name:'OK',exact:true}).click();
   await expect(list).toHaveCount(0);

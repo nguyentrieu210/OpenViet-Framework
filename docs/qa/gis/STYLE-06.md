@@ -13,3 +13,7 @@ Mẫu OpenViệt giữ mật độ. Kiểm từ chối bán kính ngoài giới 
 T149 thay phần xuất hình mặc định ở T147 cho bảy mẫu điểm cơ bản, sáu kiểu nét và tám kiểu nền vùng. Mỗi ca đổi sang một hình khác trước khi đọc lại cùng tệp. QML và SLD lưu theo quy ước của từng định dạng. Dấu chuyên ngành và chấm vùng dùng mẫu OpenViệt. Không suy ra ảnh kết xuất giống từng điểm ảnh.
 
 Kiểm bằng Python của QGIS 3.44.16 trong vùng dev không nối mạng, với lệnh `python3 scripts/check-gis-styles.py "$OVF_QGIS_STYLE_DIR"` trên đúng bộ tệp tổng hợp. Không chạy với thư mục tệp ngoài. Bản đầu QGIS đã mở được cả 42 tệp nhưng nhầm lưới chéo QML thành tô đặc và sáu kiểu gạch SLD thành chấm. Kiểm từng tên hình, góc, kiểu bút hoặc mẫu nét, kể cả khi mở tệp không báo lỗi.
+
+### Kiểm lại bằng QGIS 3.44.3
+
+Nhánh claude/029-style trên nền f54fefb. OVF_QGIS_STYLE_DIR là thư mục mới tạo bằng mktemp trên i7. e2e/parity/STYLE-06.mjs đạt 4/4, rồi `python scripts/check-gis-styles.py` chạy bằng Python của QGIS 3.44.3-Solothurn trong conda, đặt PYTHONPATH tới share/qgis/python và QT_QPA_PLATFORM=offscreen. Đạt 14 kiểm điểm, 12 kiểm nét và 16 kiểm vùng. ov.qml nạp thành singleSymbol #6a3388 cỡ 2,6458333 mm, ov.sld thành #6a3388 cỡ 10 px, groups.qml thành categorizedSymbol theo name với Mốc A #1475ca và Mốc B #dc7230. Đây là bản 3.44.3, khác bản 3.44.16 nêu ở trên. Khoảng Jenks có lớp chỉ chứa giá trị nhỏ nhất được ghi ở STYLE-02.
