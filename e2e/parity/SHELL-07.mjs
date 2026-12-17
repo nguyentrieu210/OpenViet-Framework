@@ -34,3 +34,31 @@ test('SHELL-07 · reload resumes personal viewpoint, not edits or permissions',a
   await expect(button('Nhãn lớp Điểm khảo sát')).toBeDisabled();
   await expect(page.locator('.ovg-selection > *')).toHaveCount(0);
 });
+
+test('SHELL-07 · switching project waits for the sketch and confirms unsaved display changes',async t=>{
+  const {page,button,service,open}=await session(t);
+  const [first]=service.projects,other={...first,id:'00000000-0000-4000-8000-000000002999',name:'Dự án rỗng',slug:'rong'};
+  service.projects.push(other);
+  await open();
+  const picker=page.locator('select[aria-label="Dự án"]'),canvas=page.getByTestId('gis-map-canvas'),layers=page.locator('.gis-layer');
+  await button('Vẽ đối tượng').click();
+  await page.getByLabel('Chốt nhanh').uncheck();
+  await canvas.click({position:{x:234,y:211}});
+  await expect(canvas.locator('[data-vertex-index]')).toHaveCount(1);
+  await expect(picker).toBeDisabled();
+  await page.locator('.ovg-project-map').getByRole('button',{name:'Hủy',exact:true}).click();
+  await expect(canvas.locator('[data-vertex-index]')).toHaveCount(0);
+  await expect(picker).toBeEnabled();
+  await layers.filter({hasText:'Ranh giới'}).locator('input[type=checkbox]').uncheck();
+  await expect(button('Lưu bản đồ')).toBeEnabled();
+  const asked=[];
+  page.once('dialog',d=>{asked.push(d.message());void d.dismiss()});
+  await picker.selectOption(other.id);
+  await expect.poll(()=>asked).toEqual(['Bỏ thay đổi hiển thị chưa lưu?']);
+  await expect(picker).toHaveValue(first.id);
+  await expect(layers).toHaveCount(2);
+  page.once('dialog',d=>void d.accept());
+  await picker.selectOption(other.id);
+  await expect(picker).toHaveValue(other.id);
+  await expect(layers).toHaveCount(0);
+});
