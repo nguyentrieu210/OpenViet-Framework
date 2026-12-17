@@ -537,35 +537,28 @@ try{
     await expect(online.locator('.ovg-map[data-space]')).toHaveCount(0);
     // Stall every new level. The loaded, geometrically aligned level must
     // remain in the DOM until its replacement has painted, in both directions.
-    // Chromium reuses images this document already loaded without a request,
-    // so a level served that way paints at once. Only stalled cells test the rule.
-    let stalled=0;
+    // Chromium paints cells this page already loaded without a request, so
+    // both steps go to levels not seen yet, then the scale is restored.
+    const scale=online.getByLabel('Mẫu số tỷ lệ'),initial=await scale.inputValue();
     for(const factor of [.35,1/.35]){
       const sample=tiles.locator('image[data-loaded]').first();
       const original=await sample.elementHandle();
-      const before=await original.getAttribute('href');
-      let resume,held=0;
+      let resume;
       const gate=new Promise(r=>resume=r);
-      const hold=async r=>{held++;await gate;await r.fulfill({body:image,contentType:'image/jpeg'})};
+      const hold=async r=>{await gate;await r.fulfill({body:image,contentType:'image/jpeg'})};
       await online.route('https://mt0.google.com/**',hold);
-      const scale=online.getByLabel('Mẫu số tỷ lệ');
       try{
-        await scale.fill(String(Math.round(Number(await scale.inputValue())*factor)));
+        await scale.fill(String(Math.round(Number(initial)*factor)));
         await scale.press('Enter');
-        const level=href=>href?.split('&z=')[1];
-        await expect.poll(async()=>level(await tiles.locator('image').first().getAttribute('href'))).not.toBe(level(before));
-        await expect.poll(async()=>await tiles.locator('image:not([data-loaded])').count()===held).toBe(true);
-        if(held){
-          stalled++;
-          const prev=online.getByTestId('gis-previous-tiles');
-          await expect(prev.locator('image[data-loaded]').first()).toBeVisible();
-          assert.ok(await original.evaluate(el=>el.isConnected&&el.closest('[data-testid]').dataset.testid==='gis-previous-tiles'));
-        }
+        const prev=online.getByTestId('gis-previous-tiles');
+        await expect(prev.locator('image[data-loaded]').first()).toBeVisible();
+        assert.ok(await original.evaluate(el=>el.isConnected&&el.closest('[data-testid]').dataset.testid==='gis-previous-tiles'));
+        await expect(tiles.locator('image[data-loaded]')).toHaveCount(0);
       }finally{resume();await online.unroute('https://mt0.google.com/**',hold)}
       await expect(online.getByTestId('gis-previous-tiles')).toHaveCount(0);
       await expect(sample).toBeVisible();
     }
-    assert.ok(stalled>0,'No zoom level waited for the network');
+    await scale.fill(initial);await scale.press('Enter');
     console.log('Zoom in and out retain loaded imagery during stalled tile requests.');
     const first=online.getByRole('toolbar',{name:'Dự án GIS'}).locator('[data-band]').first();
     await onlineButton('Di chuyển cụm Biên tập').dragTo(first,{targetPosition:{x:3,y:6}});
