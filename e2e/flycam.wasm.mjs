@@ -255,7 +255,8 @@ try {
   assert.equal(gps.fit.cameras.length, gps.registered);
   assert.ok(Math.abs(rms(gps.fit.cameras) - gps.fit.xy) < 1e-6);
   assert.equal(gps.config.focalSource, 'estimated');
-  console.log('Stages', JSON.stringify(gps.stages), gps.config.pairing, gps.coverageBefore, '->', gps.coverage);
+  assert.ok(gps.warnings.some((w) => /^Căn ảnh · tiêu cự tự tính \d+ px\.$/.test(w)));
+  console.log('Stages', JSON.stringify(gps.stages), gps.config.pairing, gps.coverageBefore, '->', gps.coverage, gps.warnings[0]);
   assert.ok(gps.dense > 1000 && gps.files['dtm.tif']);
   assert.ok(gps.files['ortho.tif'] && gps.files['dsm.tif']);
   console.log(

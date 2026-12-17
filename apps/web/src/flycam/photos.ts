@@ -1,5 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex } from '@noble/hashes/utils';
+import type { Features } from 'colmap-wasm';
 
 export type Photo = {
   file: File;
@@ -168,6 +169,33 @@ export const photoStatus = (p: Photo) =>
 // SPEC 116 FR-1168: the 35 mm equivalent spans the 43.27 mm full-frame diagonal.
 export const exifFocal = (focal35: number, width: number, height: number) =>
   (focal35 * Math.hypot(width, height)) / 43.27;
+
+// The extractor emits rows in scan order. Keep the `limit` largest features across the whole
+// frame, ties in scan order, never just the top scan lines. In place: a saved batch holds the
+// kept features. SPEC 116 FR-1166: plain loops and a native sort; the comparator sort and
+// per-row copies ran interpreted on the first photo of a batch and held the page 50 to 100 ms.
+export function strongest(f: Features, limit: number) {
+  const n = f.count,
+    { keypoints: kp, descriptors: desc, colors: rgb } = f;
+  if (n <= limit) return f;
+  const scale = new Float64Array(n);
+  for (let i = 0; i < n; i++) scale[i] = Math.hypot(kp[6 * i + 2], kp[6 * i + 4]);
+  const cut = scale.slice().sort()[n - limit];
+  let ties = limit;
+  for (let i = 0; i < n; i++) if (scale[i] > cut) ties--;
+  const keypoints = new Float32Array(6 * limit),
+    descriptors = new Uint8Array(128 * limit),
+    colors = new Uint8Array(3 * limit);
+  for (let src = 0, dst = 0; src < n; src++) {
+    if (scale[src] < cut || (scale[src] === cut && ties-- <= 0)) continue;
+    for (let k = 0; k < 6; k++) keypoints[6 * dst + k] = kp[6 * src + k];
+    for (let k = 0; k < 3; k++) colors[3 * dst + k] = rgb[3 * src + k];
+    descriptors.set(desc.subarray(128 * src, 128 * src + 128), 128 * dst);
+    dst++;
+  }
+  Object.assign(f, { count: limit, keypoints, descriptors, colors });
+  return f;
+}
 
 // SPEC 116 FR-1168: with GPS on at least 80% of the photos, match each photo with its
 // k nearest by ground distance and the next two in flight order. Otherwise undefined.

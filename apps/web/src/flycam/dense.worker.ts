@@ -2,7 +2,7 @@ import { elevations, fillHoles, scaledGrid } from './quality';
 import { hash } from './photos';
 import { Voxels, sub, dot } from './stereo';
 import type { Setup } from './pair.worker';
-import type { Input, Dense, TerrainInput } from './dense';
+import { densePairs, type Input, type Dense, type TerrainInput } from './dense';
 const missing = -9999;
 function percentile(a: number[], q: number) {
   return a.sort((a, b) => a - b)[Math.floor((a.length - 1) * q)];
@@ -19,35 +19,7 @@ function plan({ points, views, cam, pairs, memory, mapped }: Input) {
     0.5,
   );
   if (!(depth > 0)) throw Error('Không xác định được chiều sâu vùng chụp.');
-  const candidates = views.map(() => [] as { score: number; other: number }[]);
-  const lookup = new Map(views.map((v, i) => [v.index, i]));
-  for (const [ia, ib, tracks] of pairs) {
-    const i = lookup.get(ia),
-      j = lookup.get(ib);
-    if (i == null || j == null || tracks < 8) continue;
-    const a = views[i],
-      b = views[j],
-      d = sub(b.center, a.center);
-    const ratio = Math.hypot(...d) / depth;
-    if (
-      ratio < 0.015 ||
-      ratio > 0.75 ||
-      Math.abs(dot(d, a.r.slice(6))) > depth * ratio * 0.55 ||
-      dot(a.r.slice(6), b.r.slice(6)) < 0.8
-    )
-      continue;
-    const score = Math.log(1 + tracks) - 6 * Math.abs(ratio - 0.19);
-    candidates[i].push({ score, other: j });
-    candidates[j].push({ score, other: i });
-  }
-  const selected = new Map<string, [number, number]>();
-  for (const [i, links] of candidates.entries()) {
-    for (const { other: j } of links.sort((a, b) => b.score - a.score).slice(0, 2)) {
-      const a = Math.min(i, j),
-        b = Math.max(i, j);
-      selected.set(a + '-' + b, [a, b]);
-    }
-  }
+  const selected = densePairs(views, pairs, depth, cam);
   if (!selected.size)
     throw Error('Thiếu cặp ảnh chung điểm có góc nhìn phù hợp để dựng dày. Bổ sung ảnh chồng phủ.');
   // SPEC 116 FR-1165: fuse within 1.5 cells; depth noise across pairs otherwise stacks voxels.

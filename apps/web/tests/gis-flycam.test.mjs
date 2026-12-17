@@ -347,6 +347,53 @@ test('Flycam fills DEM holes within 8 cells only, never at the edge (SPEC 116 T0
   );
 });
 
+test('Flycam dense pairs follow camera geometry, not sparse track counts (SPEC 116 T024)', async () => {
+  const { densePairs } = await import('../src/flycam/dense.ts');
+  // Three strips of six nadir cameras: 10 m apart along a strip, 14 m across, 100 m above ground.
+  const r = [1, 0, 0, 0, -1, 0, 0, 0, -1];
+  const views = Array.from({ length: 18 }, (_, i) => ({ index: i, center: [10 * (i % 6), 14 * Math.floor(i / 6), 100], r }));
+  const pairs = [];
+  for (let a = 0; a < 18; a++) for (let b = a + 1; b < 18; b++) pairs.push([a, b, 50]);
+  const cam = { focal: 3600, width: 4000, height: 3000 };
+  const chosen = densePairs(views, pairs, 100, cam);
+  // GPS matching finds far more tracks across strips; the dense pairs must not move.
+  const across = pairs.map(([a, b]) => [a, b, Math.floor(a / 6) === Math.floor(b / 6) ? 9 : 900]);
+  assert.deepEqual(densePairs(views, across, 100, cam), chosen);
+  // Flat ground lets bundle adjustment scale focal and depth together; the pairs must not move.
+  assert.deepEqual(densePairs(views, pairs, 190, { focal: 6840, width: 4000, height: 3000 }), chosen);
+  // A 20 m baseline is 0.2 of the depth with 82% overlap: two photos apart on a strip always pair.
+  for (let i = 0; i < 18; i++) if (i % 6 < 4) assert.ok(chosen.has(i + '-' + (i + 2)), 'pair ' + i);
+  // Fewer than 8 shared tracks is no overlap.
+  assert.equal(densePairs(views, pairs.map(([a, b]) => [a, b, 7]), 100, cam).size, 0);
+});
+
+test('Flycam keeps the largest features like the stable sort it replaced (SPEC 116 T023)', async () => {
+  const { strongest } = await import('../src/flycam/photos.ts');
+  let seed = 3;
+  const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  for (const [count, limit] of [[500, 120], [64, 64], [40, 80], [300, 1]]) {
+    // Few distinct scales, so many features tie at the cut.
+    const keypoints = Float32Array.from({ length: 6 * count }, (_, i) =>
+      i % 6 === 2 || i % 6 === 4 ? Math.floor(8 * next()) : next(),
+    );
+    const descriptors = Uint8Array.from({ length: 128 * count }, () => 256 * next());
+    const colors = Uint8Array.from({ length: 3 * count }, () => 256 * next());
+    const scale = Array.from({ length: count }, (_, i) => Math.hypot(keypoints[6 * i + 2], keypoints[6 * i + 4]));
+    const order = scale
+      .map((_, i) => i)
+      .sort((a, b) => scale[b] - scale[a])
+      .slice(0, limit)
+      .sort((a, b) => a - b);
+    const pick = (data, stride) => order.flatMap((i) => [...data.subarray(i * stride, (i + 1) * stride)]);
+    const copy = { count, keypoints: keypoints.slice(), descriptors: descriptors.slice(), colors: colors.slice() };
+    const kept = strongest(copy, limit);
+    assert.equal(kept.count, Math.min(count, limit));
+    assert.deepEqual([...kept.keypoints], pick(keypoints, 6));
+    assert.deepEqual([...kept.descriptors], pick(descriptors, 128));
+    assert.deepEqual([...kept.colors], pick(colors, 3));
+  }
+});
+
 test('Flycam GPS pairs, EXIF 35 mm focal and sequence fallback (SPEC 116 T021)', async () => {
   const { gpsPairs, exifFocal, readPhoto } = await import('../src/flycam/photos.ts');
   const { fixture } = await import('../../../e2e/spatial-jpeg.mjs');

@@ -279,7 +279,9 @@ try {
       const result = await page.evaluate((x) => window.bench(x), options);
       const samples = stop();
       const rows = summarise(result, samples, result.cores);
-      runs.push({ load, loadAfter: loadavg()[0], report: result.report, gpu: result.gpu, rows, errors, marks: result.marks });
+      // Long tasks as [start ms, duration ms] on the marks clock, to find what held the page.
+      const longtasks = result.events.filter((e) => e.kind === 'longtask').map((e) => [Math.round(e.t), Math.round(e.d)]);
+      runs.push({ load, loadAfter: loadavg()[0], report: result.report, gpu: result.gpu, rows, errors, marks: result.marks, longtasks });
       const total = rows.at(-1);
       console.log(
         `run ${k + 1}: ${total.wall.toFixed(1)} s, load ${load.toFixed(1)} -> ${loadavg()[0].toFixed(1)}, ` +

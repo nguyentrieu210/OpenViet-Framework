@@ -159,8 +159,17 @@ async function bench(o: Options) {
   const cells = async (f: Blob) => (read ? (await read(f)).z : new Float32Array(await f.slice(512).arrayBuffer()));
   const hex = (b: ArrayBuffer) => Array.from(new Uint8Array(b), (v) => v.toString(16).padStart(2, '0')).join('');
   const pixels: Record<string, string> = {};
+  let ground: number | undefined;
   for (const name of ['dsm.tif', 'dtm.tif'])
-    if (run.files.has(name)) pixels[name] = hex(await crypto.subtle.digest('SHA-256', await cells(run.files.get(name)!)));
+    if (run.files.has(name)) {
+      const z = await cells(run.files.get(name)!);
+      pixels[name] = hex(await crypto.subtle.digest('SHA-256', z));
+      if (name === 'dtm.tif') {
+        // The synthetic ground plane lies at 50 m: the median DTM height checks the depth scale.
+        const v = z.filter((h) => h > -9999).sort();
+        ground = v[v.length >> 1];
+      }
+    }
   return {
     origin: performance.timeOrigin,
     cores: navigator.hardwareConcurrency,
@@ -178,6 +187,8 @@ async function bench(o: Options) {
       grid: r.grid,
       orthoGrid: r.orthoGrid,
       coverage: r.coverage,
+      // GPS or marker fit: camera residuals show how the block geometry changed.
+      fit: r.fit,
       config: r.config,
       warnings: r.warnings,
       seconds: r.seconds,
@@ -187,6 +198,7 @@ async function bench(o: Options) {
       stages: (r as { stages?: unknown }).stages,
       coverageBefore: (r as { coverageBefore?: number }).coverageBefore,
       pixels,
+      ground,
     },
   };
 }

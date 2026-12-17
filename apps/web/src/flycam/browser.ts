@@ -14,7 +14,7 @@ import {
   type PairMatches,
 } from 'colmap-wasm';
 import { zipSync } from 'fflate';
-import { exifFocal, gpsPairs, type Photo } from './photos';
+import { exifFocal, gpsPairs, strongest, type Photo } from './photos';
 import { machine, type Params, type Snapshot } from './project';
 import type { Result, Run } from './results';
 import type { Progress } from './desktop';
@@ -206,29 +206,7 @@ async function align(
       for (const f of batch) {
         // SPEC 116 FR-1166: one photo per task; trimming a whole batch held the page 250 ms.
         await new Promise((r) => setTimeout(r));
-        if (f.count > limit) {
-          // The extractor emits rows in scan order. Prefer larger, repeatable
-          // features across the whole frame, never just the top scan lines.
-          const scale = Array.from({ length: f.count }, (_, i) =>
-            Math.hypot(f.keypoints[6 * i + 2], f.keypoints[6 * i + 4]),
-          );
-          const order = scale
-            .map((_, i) => i)
-            .sort((a, b) => scale[b] - scale[a])
-            .slice(0, limit)
-            .sort((a, b) => a - b);
-          for (const [dst, src] of order.entries()) {
-            for (const data of [f.keypoints, f.descriptors, f.colors]) {
-              const stride = data.length / f.count;
-              data.copyWithin(dst * stride, src * stride, (src + 1) * stride);
-            }
-          }
-          f.count = limit;
-          f.keypoints = f.keypoints.slice(0, 6 * limit);
-          f.descriptors = f.descriptors.slice(0, 128 * limit);
-          f.colors = f.colors.slice(0, 3 * limit);
-        }
-        features.push(f);
+        features.push(strongest(f, limit));
       }
       await writePart(job, part, { width, height, batch }, 'Tìm điểm · ' + features.length + '/' + ids.length);
     }
@@ -292,14 +270,19 @@ async function align(
     { signal },
   );
   signal.throwIfAborted();
+  // Focals in original pixels: the report shows the estimate beside the focal in use.
+  const px = (f: number) => Math.round((f * width) / rec.camera.width);
+  const estimated = px(rec.camera.focal);
   let focalSource: 'user' | 'exif' | 'estimated' = 'estimated';
   const f35 = photos[ids[0]].focal35;
   if (params.ref.focal) {
     calibrate(rec, features, (params.ref.focal * rec.camera.width) / width);
     focalSource = 'user';
   } else if (f35 && ids.every((i) => photos[i].focal35 === f35)) {
-    // shortcut: colmap-wasm takes no focal prior, so the EXIF focal sets the depth scale of a
-    // nadir flight like a declared focal; other flights keep the estimate. Upgrade with a prior API.
+    // shortcut: colmap-wasm 0.1.0 takes no initial focal, so the EXIF focal sets the depth scale of a
+    // nadir flight like a declared focal; other flights keep the estimate. Pass it as the initial
+    // focal once colmap-wasm accepts one (SPEC 116 T028). Over flat ground the estimate trades focal
+    // for depth: 6926 px against the true 3600 px put the bench ground 37 m low.
     const trial = structuredClone(rec);
     try {
       calibrate(trial, features, (exifFocal(f35, width, height) * rec.camera.width) / width);
@@ -316,8 +299,15 @@ async function align(
     throw Error('Không xác minh được mô hình.');
   const cameras = geo.views.map(({ index, center }) => ({ index, center }));
   const registered = new Set(cameras.map((v) => v.index));
+  const focal = px(rec.camera.focal);
   const warnings = [
-    'Căn ảnh · ' + { user: 'tiêu cự khai báo', exif: 'tiêu cự EXIF', estimated: 'tiêu cự tự tính' }[focalSource] + '.',
+    'Căn ảnh · tiêu cự ' +
+      { user: 'khai báo', exif: 'EXIF', estimated: 'tự tính' }[focalSource] +
+      ' ' +
+      focal +
+      ' px' +
+      (focal === estimated ? '' : ', tự tính ' + estimated + ' px') +
+      '.',
   ];
   if (!geo.passed) warnings.push('Sai số mốc vượt ngưỡng 0,5 m. Đã chặn tạo bản đồ.');
   if (geo.fit.mode === 'gps')
