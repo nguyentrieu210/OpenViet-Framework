@@ -1,0 +1,157 @@
+{
+ "type": "CIMLayerDocument",
+ "version": "3.3.0",
+ "build": 52636,
+ "layers": [
+  "CIMPATH=map/thua_dat.json"
+ ],
+ "layerDefinitions": [
+  {
+   "type": "CIMFeatureLayer",
+   "name": "Thửa đất",
+   "uRI": "CIMPATH=map/thua_dat.json",
+   "renderer": {
+    "type": "CIMUniqueValueRenderer",
+    "fields": [
+     "loai"
+    ],
+    "useDefaultSymbol": true,
+    "defaultSymbol": {
+     "type": "CIMSymbolReference",
+     "symbol": {
+      "type": "CIMPolygonSymbol",
+      "symbolLayers": [
+       {
+        "type": "CIMSolidFill",
+        "enable": true,
+        "color": {
+         "type": "CIMRGBColor",
+         "values": [
+          130,
+          130,
+          130,
+          100
+         ]
+        }
+       }
+      ]
+     }
+    },
+    "groups": [
+     {
+      "type": "CIMUniqueValueGroup",
+      "heading": "loai",
+      "classes": [
+       {
+        "type": "CIMUniqueValueClass",
+        "label": "Đất ở",
+        "values": [
+         {
+          "type": "CIMUniqueValue",
+          "fieldValues": [
+           "ODT"
+          ]
+         }
+        ],
+        "symbol": {
+         "type": "CIMSymbolReference",
+         "symbol": {
+          "type": "CIMPolygonSymbol",
+          "symbolLayers": [
+           {
+            "type": "CIMSolidStroke",
+            "enable": true,
+            "width": 1.5,
+            "color": {
+             "type": "CIMRGBColor",
+             "values": [
+              0,
+              0,
+              0,
+              100
+             ]
+            }
+           },
+           {
+            "type": "CIMSolidFill",
+            "enable": true,
+            "color": {
+             "type": "CIMRGBColor",
+             "values": [
+              255,
+              170,
+              0,
+              100
+             ]
+            }
+           }
+          ]
+         }
+        }
+       },
+       {
+        "type": "CIMUniqueValueClass",
+        "label": "Lúa",
+        "values": [
+         {
+          "type": "CIMUniqueValue",
+          "fieldValues": [
+           "LUC"
+          ]
+         }
+        ],
+        "symbol": {
+         "type": "CIMSymbolReference",
+         "symbol": {
+          "type": "CIMPolygonSymbol",
+          "symbolLayers": [
+           {
+            "type": "CIMSolidStroke",
+            "enable": true,
+            "width": 1.5,
+            "color": {
+             "type": "CIMRGBColor",
+             "values": [
+              0,
+              0,
+              0,
+              100
+             ]
+            }
+           },
+           {
+            "type": "CIMHatchFill",
+            "enable": true,
+            "rotation": 45,
+            "separation": 5,
+            "lineSymbol": {
+             "type": "CIMLineSymbol",
+             "symbolLayers": [
+              {
+               "type": "CIMSolidStroke",
+               "enable": true,
+               "width": 1,
+               "color": {
+                "type": "CIMRGBColor",
+                "values": [
+                 0,
+                 128,
+                 0,
+                 100
+                ]
+               }
+              }
+             ]
+            }
+           }
+          ]
+         }
+        }
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -8,6 +8,10 @@ import type {Model,Step,Link} from './processingModel';
 // OpenVietGIS api-rust v1. Cookies remain on the GIS origin. Layer pins describe
 // the source snapshot, not a single feature or the order of a map's layers.
 export type GisScope = { organizationId: string; projectId: string };
+/** Extended VN-2000 stored CRS (same set as `compatible` in processing.ts): only these take
+ * `acknowledge_native_crs`; the server refuses it on others. Copied, since node tests load api.ts
+ * without a resolver for runtime imports. */
+const extendedVn2000=(crs:number)=>crs===3405||crs===3406||crs>=5896&&crs<=5898||crs>=9205&&crs<=9218;
 export type ProviderSource=GisScope&{id:string;name:string;layer:string;protocol:string;codes:number[];generation:number};
 export type ProviderSample={crs:number;attribution:string;license:string;image?:string;features:GisFeature[]};
 export type GisOrganization = { id: string; name: string };
@@ -46,11 +50,14 @@ export type GisFeaturePage = { features: GisFeature[]; next: string | null };
 export class GisError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, message: string, code = '') {
+  /** The refusal body as sent (`{code, message, details}`), e.g. a data-rules violation list. */
+  readonly body: unknown;
+  constructor(status: number, message: string, code = '', body: unknown = null) {
     super(message);
     this.name = 'GisError';
     this.status = status;
     this.code = code;
+    this.body = body;
   }
 }
 
@@ -365,6 +372,10 @@ function requireChange(layer:GisLayer,row?:LayerChange){
   }
 }
 
+/** SPEC 092 project data rules: one versioned document; the server validates its content. */
+export type DataRules={revision:number;document:Row};
+export type RuleViolation={featureId:string;rule:string;field?:string;message:string};
+export type RuleViolations={scanned:number;truncated:boolean;items:RuleViolation[]};
 export type CalculationInput={
   field:string; expression:string; ids:string[]|null; operation:string;
 };
@@ -436,7 +447,7 @@ export class GisClient {
       const code = (value as {code?: unknown} | null)?.code;
       const message = code === 'NO_MATERIAL_CHANGE' ? 'Không có thay đổi để lưu.'
         : messages[res.status] ?? 'Dịch vụ GIS chưa xử lý được yêu cầu.';
-      throw new GisError(res.status, message, typeof code === 'string' ? code : '');
+      throw new GisError(res.status, message, typeof code === 'string' ? code : '', value);
     }
     check(value != null);
     return value;
@@ -1057,6 +1068,26 @@ export class GisClient {
     check(offset===bytes&&Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')===hash);
     return new Blob([buffer],{type:mime});
   }
+  async dataRules(scope:GisScope,signal?:AbortSignal):Promise<DataRules>{
+    const row=object(await this.request(projectPath(scope)+'/editing/data-rules',signal));
+    return {revision:revision(row.revision),document:object(row.document)};
+  }
+  /** Manager save pinned to the read revision. A 409 `RULES_REVISION_CONFLICT` or a 422
+   * `INVALID_DATA_RULES` refusal keeps its body in `GisError.body`; the caller keeps the draft. */
+  async saveDataRules(scope:GisScope,rules:DataRules,signal?:AbortSignal):Promise<DataRules>{
+    const body={base_revision:revision(rules.revision),document:object(rules.document)};
+    const row=object(await this.request(projectPath(scope)+'/editing/data-rules',signal,body,'PUT'));
+    check(row.revision===rules.revision+1);
+    return {revision:rules.revision+1,document:object(row.document)};
+  }
+  /** Read-only audit: the server scans at most 50 000 features and lists at most 500 violations. */
+  async ruleViolations(layer:GisLayer,signal?:AbortSignal):Promise<RuleViolations>{
+    const row=object(await this.request(projectPath(layer)+'/sources/'+uuid(layer.sourceId)+'/rule-violations',signal));
+    const scanned=revision(row.scanned),list=items(row.items);
+    check(row.source_id===layer.sourceId&&scanned<=50000&&list.length<=500&&typeof row.truncated==='boolean');
+    return {scanned,truncated:row.truncated,items:list.map(v=>({featureId:featureId(v.feature_id),rule:text(v.rule),
+      ...(v.field===undefined?{}:{field:text(v.field)}),message:text(v.message)}))};
+  }
   async calculate(layer:GisLayer,input:CalculationInput,preview:boolean,signal?:AbortSignal){
     if(!layer.readable||!layer.canAttributes)throw new GisError(403,'Bạn không thể tính trường trên lớp này.');
     const {ids,field,expression}=input;
@@ -1067,7 +1098,7 @@ export class GisClient {
     const body={operation_id:uuid(input.operation),base_content_revision:pin(layer.contentRevision),
       base_schema_revision:pin(layer.schemaRevision),field,expression,dry_run:preview,
       ...(ids===null?{}:{feature_ids:ids.map(featureId)}),
-      ...(layer.nativeCrs!==4326?{acknowledge_native_crs:layer.nativeCrs}:{})};
+      ...(extendedVn2000(layer.nativeCrs)?{acknowledge_native_crs:layer.nativeCrs}:{})};
     const path=projectPath(layer)+'/sources/'+uuid(layer.sourceId)+'/field-calculation';
     try{return parseCalculation(await this.request(path,signal,body),layer,input,preview);}
     catch(e){

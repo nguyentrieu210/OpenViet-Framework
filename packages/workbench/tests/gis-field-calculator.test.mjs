@@ -31,7 +31,13 @@ test('Calculator pins source revisions and explicit IDs for preview and commit',
     base_content_revision:pin(2),base_schema_revision:pin(1),feature_ids:req.ids,dry_run})));
   await client.calculate({...layer,nativeCrs:3857},{...req,ids:null},true);
   assert.ok(!('feature_ids' in calls[2]));
-  assert.equal(calls[2].acknowledge_native_crs,3857);
+  // The server refuses the acknowledgement (UNSUPPORTED_CRS) except on extended VN-2000 layers.
+  for(const nativeCrs of [4326,3857,4756,5899])await client.calculate({...layer,nativeCrs},req,true);
+  assert.ok(calls.slice(2).every(body=>!('acknowledge_native_crs' in body)));
+  for(const nativeCrs of [9210,3405,5897]){
+    await client.calculate({...layer,nativeCrs},req,true);
+    assert.equal(calls.at(-1).acknowledge_native_crs,nativeCrs);
+  }
 });
 test('Calculator never expands missing, duplicate or empty subsets to full source',async()=>{
   const {client,calls}=make();
