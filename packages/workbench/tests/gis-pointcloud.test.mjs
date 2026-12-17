@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {registerHooks} from 'node:module';
 import {createLazPerf} from 'laz-perf';
 import {collector,lasHeader,lasCloud,vertex} from '../src/gis/cloudLoad.ts';
+
+// pointCloud.ts imports its sibling without an extension, as the bundler expects.
+registerHooks({resolve(name,ctx,next){return next(name==='./displayCrs'?name+'.ts':name,ctx)}});
 
 const strides={1:28,3:34,6:30,7:36};
 function vlr(user,id,payload){
@@ -99,4 +103,62 @@ test('SPEC 032 FR-002 FR-003 · legend counts, inclusive filter ends, hidden cla
   assert.deepEqual(span('1,5','2','Độ cao'),[1.5,2]);assert.deepEqual(span('','2','Độ cao'),[-Infinity,2]);assert.deepEqual(span('3','3','x'),[3,3]);
   assert.throws(()=>span('3','2','Cường độ'),/Cường độ: giá trị nhỏ nhất lớn hơn lớn nhất/);
   for(const bad of [['a','2'],['Infinity','2'],['1','1e999']])assert.throws(()=>span(...bad,'Độ cao'),/nhập số hữu hạn/);
+});
+
+test('SPEC 032 FR-004 · picking, SD/HD/ΔH, polyline, polygon area, self-intersection, CRS frames',async()=>{
+  const {pick,measure,area,frame}=await import('../src/gis/pointCloud.ts');
+  // Three points within 6 px: the nearest to the viewer wins over the nearest to the cursor; hidden points never.
+  const xy=Float32Array.from([10,10, 14,10, 11,11, 40,40]),depth=Float32Array.from([1,5,1,9]);
+  assert.equal(pick(xy,depth,Uint8Array.from([1,1,1,1]),10,10,6),1);
+  assert.equal(pick(xy,depth,Uint8Array.from([1,0,1,1]),10,10,6),0);
+  assert.equal(pick(xy,depth,Uint8Array.from([1,1,1,1]),25,25,6),-1);
+  const m=measure([[500000,1200000,10],[500030,1200040,25]],32648);
+  assert.equal(m.unit,'m');assert.ok(Math.abs(m.sd-Math.hypot(30,40,15))<1e-9);
+  assert.ok(Math.abs(m.hd-50)<1e-9);assert.equal(m.dh,15);assert.equal(m.area,undefined);
+  const line=measure([[0,0,0],[3,4,0],[3,4,12]],undefined);
+  assert.equal(line.unit,'đơn vị nguồn');assert.deepEqual([line.sd,line.hd,line.dh],[17,5,12]);
+  const square=measure([[0,0,1],[10,0,1],[10,10,2],[0,10,2]],9210,true);
+  assert.equal(square.area,100);assert.equal(square.legs.length,4);assert.ok(Math.abs(square.hd-40)<1e-9);
+  assert.throws(()=>measure([[0,0,0],[10,10,0],[10,0,0],[0,10,0]],9210,true),/tự cắt/);
+  assert.throws(()=>area([[0,0],[1,0],[0,0]]),/trùng đỉnh/);
+  assert.throws(()=>measure([[0,0,0]],9210),/2–500/);
+  // Geographic: 0.001° of latitude at the equator is 110.574 m on the WGS 84 ellipsoid (tangent plane).
+  const g=measure([[105,0,0],[105,0.001,0],[105.001,0.001,0]],4326,true);
+  assert.equal(frame(4326),'geographic');assert.equal(frame(4756),'geographic');assert.equal(frame(3405),'metric');assert.equal(frame(2154),'source');
+  assert.ok(Math.abs(g.legs[0].hd-110.574)<0.01,String(g.legs[0].hd));assert.ok(Math.abs(g.area-110.574*111.319/2)<1);
+  assert.throws(()=>measure([[500000,1200000,0],[500001,1200000,0]],4326),/kinh độ, vĩ độ/);
+});
+const scene=(rows,cls)=>({points:Float64Array.from(rows.flat()),classes:Uint8Array.from(cls),count:rows.length,inside:rows.length,kind:'LAS'});
+test('SPEC 032 FR-005 · corridor selection, station order, CSV and bounds',async()=>{
+  const {profile,profileCsv,visibleMask}=await import('../src/gis/pointCloud.ts');
+  const {inversion,exchange}=await import('../src/gis/displayCrs.ts');
+  const rows=[[500020,1200001,3],[500005,1199999.5,1],[500030,1200003,9],[499999,1200000,5],[500012,1200000,7],[500040,1200000,2]];
+  const c=scene(rows,[2,2,2,2,6,1]),a=[500000,1200000,0],b=[500040,1200000,0];
+  const all=profile(c,visibleMask(c,{hidden:[]}).mask,a,b,4,32648);
+  assert.equal(all.length,40);
+  assert.deepEqual(all.rows.map(r=>[r.station,r.offset,r.classification]),[[5,-0.5,2],[12,0,6],[20,1,2],[40,0,1]]);
+  const shown=profile(c,visibleMask(c,{hidden:[6]}).mask,a,b,4,32648).rows;
+  assert.ok(!shown.some(r=>r.classification===6));
+  const csv=profileCsv(shown,await inversion(exchange.find(e=>e.code===32648))).trim().split('\n');
+  assert.equal(csv[0],'station_m,offset_m,height_m,classification,longitude,latitude');
+  assert.equal(csv.length,4);assert.match(csv[1],/^5\.000,-0\.500,1\.000,2,105\.\d{8},10\.8\d{7}$/);
+  assert.equal(profileCsv(shown).split('\n')[1],'5.000,-0.500,1.000,2,,');
+  for(const w of [0.05,1001,NaN])assert.throws(()=>profile(c,visibleMask(c,{hidden:[]}).mask,a,b,w,32648),/0,1–1000/);
+  assert.throws(()=>profile(c,visibleMask(c,{hidden:[]}).mask,a,[500000,1200000,9],4,32648),/trùng nhau/);
+});
+test('SPEC 032 FR-009 · line of sight visible, blocked at the first roof sample, unknown without points',async()=>{
+  const {lineOfSight,visibleMask}=await import('../src/gis/pointCloud.ts');
+  const rows=[],cls=[];
+  for(let x=0;x<=40;x+=0.5){rows.push([x,20,0]);cls.push(2)}
+  for(let x=18;x<=22;x+=0.5)for(let y=18;y<=22;y+=0.5){rows.push([x,y,8]);cls.push(6)}
+  const c=scene(rows,cls),a=[0,20,2],b=[40,20,5],mask=f=>visibleMask(c,f).mask;
+  const blocked=lineOfSight(c,mask({hidden:[]}),a,b,32648);
+  assert.equal(blocked.state,'blocked');assert.ok(Math.abs(blocked.station-18)<=0.5,String(blocked.station));
+  assert.equal(blocked.height,8);assert.equal(blocked.samples,80);assert.ok(Math.abs(blocked.fraction-blocked.station/40)<1e-12);
+  assert.deepEqual(lineOfSight(c,mask({hidden:[6]}),a,b,32648),{state:'visible',length:40,samples:80,unknown:0});
+  const none=lineOfSight(c,mask({hidden:[2,6]}),a,b,32648);
+  assert.deepEqual([none.state,none.unknown],['unknown',79]);
+  // A gap in the ground leaves samples unknown; a roof behind them still blocks.
+  assert.equal(lineOfSight(c,mask({hidden:[2]}),a,b,32648).state,'blocked');
+  assert.throws(()=>lineOfSight(c,mask({hidden:[]}),a,[0,20,9],32648),/trùng nhau/);
 });

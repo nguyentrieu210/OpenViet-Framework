@@ -40,12 +40,21 @@ export function outside(c:Crs,[lon,lat]:number[]){
 }
 // PROJ uses coordinate-frame rotations for EPSG:6960. The proj4js towgs84
 // parameter uses the position-vector convention, so reverse all three signs.
-export async function conversion(c:Crs){
-  if(c.code===4326)return (p:[number,number]):[number,number]=>[...p];
+async function transformer(c:Crs){
   const {default:proj4}=await import('proj4');
   const shift=c.vn?' +towgs84=-191.90441429,-39.30318279,-111.45032835,0.00928836,-0.01975479,0.00427372,0.252906278':' +datum=WGS84';
-  const dest=c.code===3857?'EPSG:3857':'+proj=tmerc +lat_0=0 +lon_0='+c.meridian+
+  const dest=c.code===3857?'EPSG:3857':c.code===4756?'+proj=longlat +ellps=WGS84'+shift:'+proj=tmerc +lat_0=0 +lon_0='+c.meridian+
     ' +k='+(c.tm3?0.9999:0.9996)+' +x_0=500000 +y_0=0 +ellps=WGS84 +units=m'+shift;
-  const transform=proj4('EPSG:4326',dest);
+  return proj4('EPSG:4326',dest);
+}
+export async function conversion(c:Crs){
+  if(c.code===4326)return (p:[number,number]):[number,number]=>[...p];
+  const transform=await transformer(c);
   return (point:[number,number])=>transform.forward([...point]);
+}
+// Inverse of conversion for every code of exchange: source x, y to WGS 84 longitude, latitude.
+export async function inversion(c:Crs){
+  if(c.code===4326)return (p:[number,number]):[number,number]=>[...p];
+  const transform=await transformer(c);
+  return (point:[number,number])=>transform.inverse([...point]) as [number,number];
 }
