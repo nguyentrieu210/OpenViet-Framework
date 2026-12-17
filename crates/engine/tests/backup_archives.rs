@@ -740,7 +740,7 @@ async fn verify_upload_rejections(store: Arc<dyn DocumentStore>) {
     foreign.info.index = 1;
     assert!(matches!(
         svc.upload_backup_archive_chunk(&actor, imported, foreign).await,
-        Err(EngineError::BadRequest(_))
+        Err(EngineError::Denied)
     ));
     let mut extra = chunks[chunks.len() - 1].clone();
     extra.info.index = ready.chunks;
