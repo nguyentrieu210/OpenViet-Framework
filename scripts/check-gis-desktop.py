@@ -1,6 +1,8 @@
 """Run only in disposable QGIS Desktop 3.44 with a new profile, via --code.
 
 Xvfb at 1600x1000x24. The test terminates the disposable process, without saving.
+Without Xvfb, QT_QPA_PLATFORM=offscreen works but QGIS still refuses to start unless DISPLAY is set:
+OVF_DISPOSABLE_QGIS=1 DISPLAY=:0 QT_QPA_PLATFORM=offscreen qgis --profiles-path "$(mktemp -d)" --nologo --noversioncheck --code scripts/check-gis-desktop.py
 """
 import json
 import os
