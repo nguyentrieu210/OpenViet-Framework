@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { metrics, parseResult } from '../src/flycam/results.ts';
-import { parseMarks, checkMarkers } from '../src/flycam/survey.ts';
+import { parseMarks, checkMarkers, similarityCrs, validReference } from '../src/flycam/survey.ts';
 
 test('Flycam metre grid uses open distances and closed polygon area at UTM offset', () => {
   const base = [500000, 1200000];
@@ -151,4 +151,41 @@ test('Flycam independent dense intrinsics, grid alignment, partial edges and che
     'ortho:',
     'result',
   ]);
+});
+
+test('Flycam GCP table maps headers, separators and CRS and names the bad line (OpenVietGis 096 T005)', () => {
+  const vn = parseMarks('N;E;H;id;role\r\n2323049,8;583174,6;0,7;G1;control\n\n2323100;583200;1,5;G2;check', 5897);
+  assert.deepEqual(
+    vn.map((m) => [m.id, m.role, m.xyz]),
+    [
+      ['G1', 'control', [583174.6, 2323049.8, 0.7]],
+      ['G2', 'check', [583200, 2323100, 1.5]],
+    ],
+  );
+  const tab = parseMarks('id\trole\tx\ty\tz\tsigma\nP1\tcontrol\t500000\t1200000\t20\t0,02', 32648);
+  assert.equal(tab[0].sigma, 0.02);
+  assert.equal(parseMarks('P1,control,500000,1200000,20,0.03')[0].sigma, 0.03);
+  for (const epsg of [4326, 4756]) {
+    assert.deepEqual(parseMarks('id,role,lat,lon,h\nG1,control,21.0285,105.8542,12.5', epsg)[0].xyz, [
+      105.8542, 21.0285, 12.5,
+    ]);
+    assert.deepEqual(parseMarks('G1,control,105.8542,21.0285,12.5', epsg)[0].xyz, [105.8542, 21.0285, 12.5]);
+    assert.throws(() => parseMarks('G1,control,21.0285,105.8542,12.5', epsg), /dòng 1:.*kinh độ/);
+  }
+  assert.throws(() => parseMarks('id,role,x,y,z\nP1,control,1,2,3\n\nP2,check,1,,3', 32648), /dòng 4:/);
+  assert.throws(() => parseMarks('id,role,x,y,z\nP1,control,1,2,3\nP1,check,4,5,6', 32648), /dòng 3:/);
+  assert.throws(() => parseMarks('id,role,x,y\nP1,control,1,2', 32648), /Thiếu cột z ở dòng 1/);
+  assert.throws(() => parseMarks('P1,control,1,2,3,0', 32648), /dòng 1:.*σ/);
+  assert.throws(() => parseMarks('P1,control,1,2,3', 3857), /4326, 4756/);
+  similarityCrs(32648, 'Hòn Dấu');
+  assert.throws(() => similarityCrs(5897, 'Hòn Dấu'), /Tối ưu camera/);
+  assert.throws(() => similarityCrs(3857, 'Hòn Dấu'), /WGS84\/UTM/);
+  // A project saved before the CRS and height kind fields reopens unchanged.
+  const v2 = { mode: 'gcp', epsg: 32648, height: 'Hòn Dấu', focal: 0 };
+  const saved = structuredClone(v2);
+  assert.ok(validReference(v2));
+  assert.deepEqual(v2, saved);
+  assert.ok(validReference({ ...v2, epsg: 5897, heightKind: 'orthometric' }));
+  assert.ok(!validReference({ ...v2, heightKind: 'geoid' }));
+  assert.throws(() => checkMarkers([{ id: 'P', role: 'check', xyz: [1, 2, 3], observations: [], sigma: 0 }], 0));
 });
