@@ -23,6 +23,9 @@ export const catalog:Crs[]=[
 ];
 // The storage service also accepts geographic VN-2000 for exchange.
 export const exchange:Crs[]=[...catalog,{code:4756,vn:true,name:'VN-2000 · Kinh độ, vĩ độ'}];
+// Layers are not stored in WGS 84 UTM (OpenVietGis SPEC 086 FR-001).
+export const storage=exchange.filter(c=>c.code!==32648&&c.code!==32649);
+export const crsLabel=(c:Crs)=>'EPSG:'+c.code+' · '+c.name+(c.areas?' · '+c.areas:'');
 export function projectCode(layers:{display?:Record<string,unknown>}[]){
   const code=layers.find(r=>catalog.some(c=>c.code===r.display?.projectCrs))?.display?.projectCrs;
   return typeof code==='number'?code:4326;

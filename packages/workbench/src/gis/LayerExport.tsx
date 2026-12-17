@@ -1,7 +1,7 @@
 import {useLayoutEffect,useRef,useState,useId} from 'react';
 import {createPortal} from 'react-dom';
 import {IconClose,IconDownload} from '@arco-design/web-react/icon';
-import {catalog,exchange,outside,conversion} from './displayCrs';
+import {catalog,crsLabel,exchange,outside,conversion} from './displayCrs';
 import {GisError,type GisClient} from './api';
 import {useGis} from './projectModel';
 import {checkSource,collectFeatures,encode,formats,offered,type Format} from './layerExport';
@@ -99,7 +99,7 @@ export function LayerExport(){
           <label className="gis-field">Tên tệp (.{format})<input required maxLength={120} value={name} onChange={e=>rename(e.target.value)}/></label>
           {(binary||format==='dxf')&&<label className="gis-field">Hệ tọa độ đầu ra<select value={binary?output:drawing} onChange={e=>{
             (binary?destination:units)(Number(e.target.value));preview(null);approve(false);warn('');
-          }}>{(binary?exchange:catalog).map(c=><option key={c.code} value={c.code}>EPSG:{c.code} · {c.name}{c.code===layer.nativeCrs?' · Gốc':''}{c.code===m.doc.projectCrs?' · Dự án':''}</option>)}</select></label>}
+          }}>{(binary?exchange:catalog).map(c=><option key={c.code} value={c.code}>{crsLabel(c)}{c.code===layer.nativeCrs?' · Gốc':''}{c.code===m.doc.projectCrs?' · Dự án':''}</option>)}</select></label>}
           {hub?<p>Máy chủ tạo tệp cho toàn lớp · EPSG:{format==='fgb'?layer.nativeCrs:4326}, đủ trường thuộc tính. Tệp được kiểm tra mã băm trước khi lưu.</p>:
           binary?<p>Máy chủ tạo tệp cho toàn lớp · EPSG:{layer.nativeCrs} → EPSG:{output}. Kiểm tra trường dữ liệu trước khi xác nhận.</p>:<>
             <label className="gis-field">Phạm vi<select value={only?'selected':'all'} onChange={e=>limit(e.target.value==='selected')}>

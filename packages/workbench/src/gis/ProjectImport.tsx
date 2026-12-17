@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {IconClose,IconUpload} from '@arco-design/web-react/icon';
 import {useGis} from './projectModel';
 import {initial,inspect,confirmation,pendingSource,reopenSource,reserveSource,clearSource,type PendingSource,type Report,type Settings} from './projectTransfer';
+import {crsLabel,exchange,storage} from './displayCrs';
 import './projectImport.css';
 
 type Intent=ReturnType<typeof confirmation>;
@@ -86,8 +87,12 @@ export default function ProjectImport({title,close,file:given}:{title:string;clo
                   <option value="">Chọn lớp…</option>{preview.members.map(item=><option key={item.name} disabled={!item.enabled} value={item.name}>{item.name} · {item.type} {item.dims} · {item.count}{item.crs?' · EPSG:'+item.crs:''}</option>)}
                 </select></label>
                 <label>Tên lớp mới<input value={name} maxLength={200} onChange={e=>rename(e.target.value)}/></label>
-                <label>EPSG nguồn<input value={settings.source} placeholder={String(detected??'Cần chỉ định')} onChange={e=>update('source',e.target.value)}/></label>
-                <label>EPSG lưu trữ<input value={settings.target} placeholder={String((!stale&&preview.target)||'Theo nguồn')} onChange={e=>update('target',e.target.value)}/></label>
+                <label>EPSG nguồn<select value={settings.source} onChange={e=>update('source',e.target.value)}>
+                  <option value="">{detected?'Phát hiện · '+(exchange.find(c=>c.code===detected)?crsLabel(exchange.find(c=>c.code===detected)!):'EPSG:'+detected):'Cần chỉ định'}</option>
+                  {exchange.map(c=><option key={c.code} value={c.code}>{crsLabel(c)}</option>)}</select></label>
+                <label>EPSG lưu trữ<select value={settings.target} onChange={e=>update('target',e.target.value)}>
+                  <option value="">{!stale&&preview.target?'Mặc định · EPSG:'+preview.target:'Theo nguồn'}</option>
+                  {storage.map(c=><option key={c.code} value={c.code}>{crsLabel(c)}</option>)}</select></label>
                 {(preview.file.format==='shapefile_zip'||preview.needEncoding)&&<label>Mã hóa<input value={settings.encoding} placeholder={(!stale&&preview.encoding)||'Ví dụ UTF-8'} onChange={e=>update('encoding',e.target.value)}/></label>}
               </div>
               {preview.members.filter(x=>!x.enabled).map(x=><small key={x.name}>{x.name} · {x.reason||'Chưa hỗ trợ'}</small>)}
