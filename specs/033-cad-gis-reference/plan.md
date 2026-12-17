@@ -1,4 +1,4 @@
-# Kế hoạch SPEC 032
+# Kế hoạch SPEC 033
 
 Mã thuần (hợp đồng, phép đặt, lý do từ chối, kiểm trang đọc lớp, kế hoạch ô) đặt trong `packages/workbench/src/gis/cadFrame.ts`. Lấy mẫu từ mã đã gỡ của OpenVietGis ở `f4b07bde^`: `packages/spatial-workspace/src/spatial-reference.ts`, `apps/frontend/src/cad/gis-reference.ts`, `apps/frontend/src/cad/raster-underlay.ts` và các test `.test.mjs` đi kèm. Giao diện ở `CadReference.tsx`, `SpatialReview.tsx` và `Panels.tsx`; lời gọi qua `api.ts` hiện có (CSRF, kiểm phạm vi, ghim phiên bản, `rasters`, `rasterTile`). Không tạo Dockview, registry hay kho trạng thái mới; panel `drawingRef` giữ nguyên.
 
