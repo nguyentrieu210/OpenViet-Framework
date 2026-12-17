@@ -670,7 +670,9 @@ test.describe("Workbench complete data experience", () => {
       .click();
     await page.locator("input[name=code]").fill("INVALID" + tag);
     await page.getByRole("button", { name: "+ Thêm dòng", exact: true }).click();
-    await page.getByLabel("quantity dòng 1", { exact: true }).fill("1.25");
+    // Compact child cells carry the column label only; the row is the table row.
+    const cell = (name) => page.locator(`.child-table input[name=${name}]`).first();
+    await cell("quantity").fill("1.25");
     const responsePromise = page.waitForResponse(
       (r) =>
         r.url().endsWith(`/api/docs/custom/${dataName}`) &&
@@ -693,9 +695,7 @@ test.describe("Workbench complete data experience", () => {
       "aria-invalid",
       "true",
     );
-    await expect(
-      page.getByLabel("description dòng 1", { exact: true }),
-    ).toHaveAttribute("aria-invalid", "true");
+    await expect(cell("description")).toHaveAttribute("aria-invalid", "true");
     const cellError = errors.find(
       (error) => error.field === "lines[0].description",
     );
