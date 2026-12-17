@@ -1,7 +1,8 @@
 """CPU stereo in bounded pairs. Store intermediate points on disk, rasterize by tile."""
 
-import math, shutil
+import math, os, shutil
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 import rasterio as rio
@@ -110,10 +111,9 @@ def dense(views, work, progress):
                 pairs.add(pair)
     cache = work / "depth"
     cache.mkdir(exist_ok=True)
-    for seq, (a, b) in enumerate(sorted(pairs)):
-        progress(
-            f"Chiều sâu · cặp {seq + 1}/{len(pairs)}", 45 + int(25 * seq / len(pairs))
-        )
+
+    def build(pair):
+        a, b = pair
         path = cache / f"{a}-{b}.npz"
         signature = path.with_suffix(".sha256")
         if path.is_file() and signature.is_file():
@@ -124,16 +124,33 @@ def dense(views, work, progress):
                 with path.open("rb") as f:
                     actual = hashlib.file_digest(f, "sha256").hexdigest()
                 if actual.encode("ascii") == expected:
-                    continue
+                    return
         path.unlink(missing_ok=True)
         result = stereo(views[a], views[b], work, sparse)
         if result is None:
-            continue
-        temp = cache / "next.npz"
-        np.savez(temp, xyz=result[0], rgb=result[1])
+            return
+        # float32 offsets from the left camera centre: 15 instead of 27 bytes a point.
+        origin = np.asarray(views[a]["c"], float)
+        temp = cache / f"{a}-{b}.next.npz"
+        np.savez(
+            temp, xyz=(result[0] - origin).astype("<f4"), rgb=result[1], origin=origin
+        )
         temp.replace(path)
         with path.open("rb") as f:
-            signature.write_text(hashlib.file_digest(f, "sha256").hexdigest())
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+        receipt = cache / f"{a}-{b}.next"
+        receipt.write_text(digest)
+        receipt.replace(signature)
+
+    # SGBM and numpy release the GIL, so pairs overlap in threads.
+    todo = sorted(pairs)
+    progress(f"Chiều sâu · cặp 0/{len(todo)}", 45)
+    with ThreadPoolExecutor(max(1, min(4, (os.cpu_count() or 1) // 2))) as pool:
+        for seq, _ in enumerate(pool.map(build, todo)):
+            progress(
+                f"Chiều sâu · cặp {seq + 1}/{len(todo)}",
+                45 + int(25 * (seq + 1) / len(todo)),
+            )
     paths = [
         cache / f"{a}-{b}.npz"
         for a, b in sorted(pairs)
@@ -146,6 +163,11 @@ def dense(views, work, progress):
     return paths
 
 
+def depth(block):
+    """Absolute float64 points of a cached pair; older caches stored them directly."""
+    return block["xyz"] + block.get("origin", 0)
+
+
 def process(views, fit, work, dest, profile, progress, report, scratch):
     paths = dense(views, work, progress)
     outputs = profile["outputs"]
@@ -153,7 +175,7 @@ def process(views, fit, work, dest, profile, progress, report, scratch):
     count = 0
     for path in paths:
         with np.load(path) as block:
-            xyz = block["xyz"]
+            xyz = depth(block)
             count += len(xyz)
             step = max(1, len(xyz) // max(10, 30000 // len(paths)))
             sample.append(
@@ -182,7 +204,7 @@ end_header
             )
             for path in paths:
                 with np.load(path) as part:
-                    xyz = convert(part["xyz"], fit)
+                    xyz = convert(depth(part), fit)
                     packed = np.empty(
                         len(xyz), dtype=[("xyz", "<f8", 3), ("rgb", "u1", 3)]
                     )
@@ -211,6 +233,7 @@ end_header
         raise ValueError("Vùng phủ quá nhỏ.")
     area = w * h
     space(dest, area * 180 + count * 16)
+    space(scratch, len(views) * views[0]["w"] * views[0]["h"] * 3)
     x0, y0 = bottom[0], top[1]
     tile = profile["tile"]
     report["grid"] = dict(left=x0, top=y0, gsd=gsd, width=w, height=h)
@@ -221,7 +244,7 @@ end_header
     progress("Lập chỉ mục bề mặt", 71)
     for path in paths:
         with np.load(path) as block:
-            pts = convert(block["xyz"], fit)
+            pts = convert(depth(block), fit)
         x = np.floor((pts[:, 0] - x0) / gsd).astype("i8")
         y = np.floor((y0 - pts[:, 1]) / gsd).astype("i8")
         ok = (x >= 0) & (x < w) & (y >= 0) & (y < h)
@@ -338,15 +361,19 @@ end_header
                         )[1]
                     )
                 ]
-                for j, v in enumerate(selected):
-                    cv2.imread(str(work / f"{v['i']}.png"))[:, :, ::-1].copy().tofile(
-                        scratch / f"{j}.rgb"
-                    )
+                # Raw RGB per camera, staged once per job and shared by later tiles.
+                for v in selected:
+                    raw = scratch / f"{v['i']}.rgb"
+                    if not raw.exists():
+                        image = cv2.imread(str(work / f"{v['i']}.png"))
+                        image[:, :, ::-1].copy().tofile(raw)
                 stats = kernel(
                     dict(
                         views=selected,
                         grid=[x1, y1, gsd, tw, th],
                         threads=profile["threads"],
+                        # The kernel writes the OBJ text of the tile (same text as np.savetxt).
+                        obj=[x0, y0, w * gsd, h * gsd, vertices + 1] if obj else None,
                     ),
                     scratch,
                 )
@@ -369,25 +396,11 @@ end_header
                             data, window=rio.windows.Window(ox, oy, tw, th)
                         )
                 if obj:
-                    n = stats["vertices"]
-                    with (scratch / "mesh.bin").open("rb") as f:
-                        v = np.fromfile(f, "<f4", n * 5).reshape(n, 5).astype(float)
-                        tris = np.fromfile(f, "<u4").reshape(-1, 3) + vertices + 1
-                    v[:, 0] += x1
-                    v[:, 1] += y1
-                    np.savetxt(obj, v[:, :3], fmt="v %.5f %.5f %.5f")
-                    np.savetxt(
-                        obj,
-                        np.column_stack(
-                            ((v[:, 0] - x0) / (w * gsd), 1 - (y0 - v[:, 1]) / (h * gsd))
-                        ),
-                        fmt="vt %.8f %.8f",
-                    )
-                    np.savetxt(
-                        obj, np.repeat(tris, 2, axis=1), fmt="f %d/%d %d/%d %d/%d"
-                    )
-                    vertices += n
-                    faces += len(tris)
+                    # Text mode on both sides keeps the CRLF line ends of Windows.
+                    with (scratch / "mesh.obj").open(encoding="ascii") as part:
+                        shutil.copyfileobj(part, obj, 1 << 20)
+                    vertices += stats["vertices"]
+                    faces += stats["faces"]
         report.update(faces=faces, coverage=covered / area)
         if "ortho" in layers and not covered:
             raise ValueError("Không có vùng ảnh phủ bề mặt.")
