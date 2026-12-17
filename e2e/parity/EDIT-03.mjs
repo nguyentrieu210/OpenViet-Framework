@@ -4,7 +4,7 @@ import {expect} from '@playwright/test';
 import {session} from './session.mjs';
 
 test('EDIT-03 · interrupted commit keeps a locked draft until a matching receipt is found',async t=>{
-  const {page,button,service}=await session(t);
+  const {page,button,service,find}=await session(t);
   const {wire}=service.layers[0],id=crypto.randomUUID();
   let body,writes=0,ready=false;
   await page.route('**/sources/'+wire.source.id+'/changesets',route=>{
@@ -42,6 +42,12 @@ test('EDIT-03 · interrupted commit keeps a locked draft until a matching receip
   await page.reload();
   await expect(button('Đối soát')).toBeEnabled();
   await expect(button('Đồng bộ ngay')).toHaveCount(0);
+  // Leaving for the project list and reopening keeps the held batch without a resend.
+  await (await find('mở dự án')).first().click();
+  await page.locator('.ovg-welcome button').filter({hasText:service.projects[0].name}).click();
+  await expect(button('Đối soát')).toBeEnabled();
+  await expect(button('Đồng bộ ngay')).toHaveCount(0);
+  assert.equal(writes,1);
   await page.route('**/sources/*/changesets?limit=200',r=>r.fulfill({status:404,json:{}}),{times:1});
   await button('Đối soát').click();
   await expect(button('Đối soát')).toBeEnabled();
