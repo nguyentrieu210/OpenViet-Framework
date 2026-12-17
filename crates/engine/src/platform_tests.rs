@@ -129,6 +129,60 @@ async fn directory_overrides_stale_jwt_and_role_profile_updates() {
     assert!(service.list_role_profiles(&other).await.unwrap().is_empty());
 }
 
+async fn tenant_user_audits(store: &MemoryDocumentStore, tenant: Uuid) -> usize {
+    store
+        .platform_records(tenant, "security_audit", "tenant_user", 100)
+        .await
+        .unwrap()
+        .len()
+}
+
+#[tokio::test]
+async fn current_admin_cannot_suspend_demote_or_convert_themselves() {
+    let (service, store) = setup();
+    let tenant = Uuid::new_v4();
+    let root = actor(tenant, "root", Role::Admin);
+    service
+        .upsert_tenant_user(&root, member("root", &["admin"]))
+        .await
+        .unwrap();
+    let directory = store.list_tenant_users(tenant).await.unwrap();
+    let audited = tenant_user_audits(&store, tenant).await;
+    for change in [
+        UpsertTenantUserInput {
+            status: "suspended".into(),
+            ..member("root", &["admin"])
+        },
+        member("root", &["editor"]),
+        member(" root ", &["viewer"]),
+        UpsertTenantUserInput {
+            user_type: "website".into(),
+            ..member("root", &["admin"])
+        },
+    ] {
+        assert!(matches!(
+            service.upsert_tenant_user(&root, change).await,
+            Err(EngineError::BadRequest(_))
+        ));
+    }
+    assert_eq!(store.list_tenant_users(tenant).await.unwrap(), directory);
+    assert_eq!(tenant_user_audits(&store, tenant).await, audited);
+    let ops = actor(tenant, "ops", Role::Admin);
+    service
+        .upsert_tenant_user(&ops, member("root", &["editor"]))
+        .await
+        .unwrap();
+    let root_row = store
+        .list_tenant_users(tenant)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|u| u.user_id == "root")
+        .unwrap();
+    assert_eq!(root_row.roles, ["editor"]);
+    assert_eq!(tenant_user_audits(&store, tenant).await, audited + 1);
+}
+
 #[tokio::test]
 async fn website_members_are_distinct_and_require_explicit_doctype_grants() {
     let (service, _) = setup();
