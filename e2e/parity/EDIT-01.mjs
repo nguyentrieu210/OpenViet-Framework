@@ -48,7 +48,7 @@ test('EDIT-01 · gestures, camera undo, layer fit, focus and IME do not eat Spac
   await expect(input).toHaveValue(' ');
 });
 
-test('EDIT-01 · blur and Escape roll back only the unfinished drag, Space preserves vertices',async t=>{
+test('EDIT-01 · blur, hidden tab, lost capture and Escape roll back only the unfinished drag, Space preserves vertices',async t=>{
   const {page,button,service}=await session(t);
   const row=service.layers[1];
   row.wire.capabilities=structuredClone(service.layers[0].wire.capabilities);
@@ -61,19 +61,31 @@ test('EDIT-01 · blur and Escape roll back only the unfinished drag, Space prese
   await expect(vertices).toHaveCount(3);
   const handle=vertices.nth(1);
   const start=await handle.getAttribute('cx'),pos=await handle.boundingBox();
-  for(const exit of ['blur','Escape']){
+  const hide=()=>{
+    Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});
+    document.dispatchEvent(new Event('visibilitychange'));delete document.hidden;
+  };
+  for(const exit of ['blur','hidden','capture','Escape']){
     await page.mouse.move(pos.x+pos.width/2,pos.y+pos.height/2);
     await page.mouse.down();
     await page.mouse.move(pos.x+45,pos.y-24,{steps:4});
     await expect(handle).not.toHaveAttribute('cx',start);
     if(exit==='blur')await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+    else if(exit==='hidden')await page.evaluate(hide);
+    // Chromium mouse is pointer 1. Releasing it fires a real lostpointercapture.
+    else if(exit==='capture')await canvas.evaluate(svg=>svg.releasePointerCapture(1));
     else await page.keyboard.press('Escape');
     await page.mouse.up();
     await expect(handle).toHaveAttribute('cx',start);
     await expect(vertices).toHaveCount(3);
   }
   await canvas.focus();await page.keyboard.down('Space');
+  const panning=page.locator('.ovg-map[data-space]');
+  await expect(panning).toHaveCount(1);
   await page.mouse.move(pos.x+90,pos.y+40,{steps:3});
+  // A hidden tab ends the temporary pan, never the tool or its vertices.
+  await page.evaluate(hide);
+  await expect(panning).toHaveCount(0);
   await page.keyboard.up('Space');
   await expect(vertices).toHaveCount(3);
   await canvas.press('Control+z');
