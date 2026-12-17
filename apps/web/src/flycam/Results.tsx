@@ -1,167 +1,163 @@
-import { useState, useRef, useEffect, type ReactNode } from 'react';
+import { useState } from 'react';
 import { downloadBlob } from '@openviet-framework/workbench';
-import { metrics, type Run, type Result, type XY } from './results';
+import type { Result, Run } from './results';
 import { native } from './desktop';
 import { Publish, type StartWeb } from './Publish';
-
-function Scene({ r }: { r: Result }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const el = canvas.current!,
-      ctx = el.getContext('2d')!;
-    const data = [...r.points, ...r.cameras.map((v) => v.center)];
-    const center = [0, 1, 2].map((k) => data.reduce((s, v) => s + v[k], 0) / data.length);
-    const local = data.map((p) => p.map((v, i) => (i < 3 ? v - center[i] : v)));
-    const radius = local.reduce((a, p) => Math.max(a, Math.hypot(p[0], p[1], p[2])), 0.001);
-    let yaw = 0,
-      pitch = -0.42,
-      zoom = 1.28;
-    function draw() {
-      const w = (el.width = el.clientWidth * devicePixelRatio),
-        h = (el.height = el.clientHeight * devicePixelRatio);
-      const scale = (Math.min(w, h) * zoom * 0.45) / radius;
-      const a = Math.cos(yaw),
-        b = Math.sin(yaw),
-        c = Math.cos(pitch),
-        d = Math.sin(pitch);
-      const projected = local.map(([x, y, z, ...rgb], i) => ({
-        x: w / 2 + (a * x - b * y) * scale,
-        y: h / 2 - ((b * x + a * y) * c - z * d) * scale,
-        depth: (b * x + a * y) * d + z * c,
-        rgb,
-        i,
-      }));
-      const camera = getComputedStyle(el).getPropertyValue('--fly-camera').trim() || 'orange';
-      ctx.clearRect(0, 0, w, h);
-      for (const p of projected.sort((a, b) => a.depth - b.depth)) {
-        ctx.fillStyle = 'rgb(' + p.rgb.join(',') + ')';
-        if (p.i < r.points.length) ctx.fillRect(p.x, p.y, 2.5 * devicePixelRatio, 2.5 * devicePixelRatio);
-      }
-      for (const p of projected)
-        if (p.i >= r.points.length) {
-          ctx.fillStyle = camera;
-          ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
-          ctx.font = 12 * devicePixelRatio + 'px sans-serif';
-          ctx.fillText(String(1 + r.cameras[p.i - r.points.length].index), p.x + 6, p.y - 4);
-        }
-    }
-    el.onpointerdown = (e) => el.setPointerCapture(e.pointerId);
-    el.onpointermove = (e) => {
-      if (el.hasPointerCapture(e.pointerId)) {
-        yaw += e.movementX * 0.01;
-        pitch += e.movementY * 0.01;
-        draw();
-      }
-    };
-    el.onwheel = (e) => {
-      e.preventDefault();
-      zoom = Math.min(40, Math.max(0.1, zoom * Math.exp(-e.deltaY * 0.001)));
-      draw();
-    };
-    el.ondblclick = () => {
-      yaw = 0;
-      pitch = -0.42;
-      zoom = 1.28;
-      draw();
-    };
-    const obs = new ResizeObserver(draw);
-    obs.observe(el);
-    // Redraw with the new camera colour when the theme changes.
-    const theme = new MutationObserver(draw);
-    const host = el.closest('[data-theme]');
-    if (host) theme.observe(host, { attributeFilter: ['data-theme'] });
-    draw();
-    return () => {
-      obs.disconnect();
-      theme.disconnect();
-    };
-  }, [r]);
-  return <canvas aria-label="Mô hình điểm và camera" ref={canvas} />;
-}
-function Raster({ run, name, children }: { run: Run; name: string; children?: ReactNode }) {
-  const grid = (name === 'ortho.png' && run.report.orthoGrid) || run.report.grid!;
-  const [url, set] = useState('');
-  const [pts, update] = useState<XY[]>([]);
-  const [zoom, scale] = useState(1);
-  useEffect(() => {
-    const src = URL.createObjectURL(run.files.get(name)!);
-    set(src);
-    return () => URL.revokeObjectURL(src);
-  }, [run, name]);
-  const { area, distance } = metrics(
-    pts.map(([x, y]) => [grid.left + x * grid.width * grid.gsd, grid.top - y * grid.height * grid.gsd]),
-  );
-  const range = name === 'dtm.png' ? run.report.dtmRange : run.report.dsmRange;
-  return (
-    <div className="fly-view">
-      <div className="fly-viewbar" role="toolbar" aria-label="Công cụ xem và đo">
-        {children}
-        <button type="button" aria-label="Phóng to" onClick={() => scale(Math.min(8, zoom * 1.5))}>
-          +
-        </button>
-        <button type="button" aria-label="Thu nhỏ" onClick={() => scale(Math.max(1, zoom / 1.5))}>
-          −
-        </button>
-        <button type="button" disabled={!pts.length} onClick={() => update(pts.slice(0, -1))}>
-          Lùi điểm
-        </button>
-        <button type="button" disabled={!pts.length} onClick={() => update([])}>
-          Đo lại
-        </button>
-        <span>
-          Đường đo {distance.toFixed(2)} m · Diện tích {area.toFixed(2)} m²
-        </span>
-        {name !== 'ortho.png' && range && (
-          <span>Thang màu {range.map((v) => v.toFixed(2)).join(' – ')} m</span>
-        )}
-      </div>
-      <div className="fly-raster">
-        <div
-          style={{ width: 100 * zoom + '%', position: 'relative' }}
-          onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            update([...pts, [(e.clientX - rect.x) / rect.width, (e.clientY - rect.y) / rect.height]]);
-          }}
-        >
-          {url && <img alt={name} src={url} draggable={false} />}
-          <svg viewBox="0 0 1000 1000" preserveAspectRatio="none">
-            <polygon points={pts.map(([x, y]) => x * 1000 + ',' + y * 1000).join(' ')} />
-            {pts.map(([x, y], i) => (
-              <circle key={i} cx={x * 1000} cy={y * 1000} r={5} />
-            ))}
-          </svg>
-        </div>
-      </div>
-    </div>
-  );
-}
+import { PointView } from './viewer/PointView';
+import { RasterView } from './viewer/RasterView';
+import { utmWkt } from './viewer/las';
+import type { CloudReply, CloudRequest } from './viewer/cloud.worker';
 
 // One boundary per document so a renderer can be swapped in a single place.
 export function ModelView({ run }: { run: Run }) {
-  return (
-    <div className="fly-view">
-      <Scene r={run.report} />
-      <small className="fly-hint">Kéo để xoay · Cuộn để thu phóng · Nhấp đúp để đặt lại · Ô màu là tâm chụp</small>
-    </div>
-  );
+  return <PointView run={run} />;
 }
 export function OrthoView({ run }: { run: Run }) {
-  return <Raster run={run} name="ortho.png" />;
+  return <RasterView run={run} name="ortho" />;
 }
 export function DemView({ run }: { run: Run }) {
-  const layers = (['dsm.png', 'dtm.png'] as const).filter((f) => run.files.has(f));
-  const [layer, choose] = useState<string>(layers[0]);
+  const layers = (['dsm', 'dtm'] as const).filter((f) => run.files.has(f + '.png'));
+  const [layer, choose] = useState(layers[0]);
   return (
-    <Raster key={layer} run={run} name={layer}>
+    <RasterView key={layer} run={run} name={layer}>
       {layers.length > 1 &&
         layers.map((f) => (
           <button type="button" key={f} aria-pressed={layer === f} onClick={() => choose(f)}>
-            {f === 'dsm.png' ? 'DSM' : 'DTM'}
+            {f.toUpperCase()}
           </button>
         ))}
-    </Raster>
+    </RasterView>
   );
 }
+
+const STAGES: Record<string, string> = {
+  inspect: 'Kiểm tra ảnh',
+  features: 'Tìm điểm đặc trưng',
+  matching: 'Ghép điểm',
+  align: 'Căn ảnh',
+  dense: 'Điểm dày',
+  dem: 'DEM',
+  ortho: 'Ortho',
+  finalize: 'Hoàn tất',
+};
+const m3 = (v: number) => v.toFixed(3);
+const rmse = (rows: { dx: number; dy: number; dz: number }[]) => {
+  const n = Math.max(1, rows.length);
+  return [Math.sqrt(rows.reduce((s, r) => s + r.dx ** 2 + r.dy ** 2, 0) / n), Math.sqrt(rows.reduce((s, r) => s + r.dz ** 2, 0) / n)];
+};
+/** Stage times, marker and camera residuals of report.json (SPEC 116); old reports have none. */
+function Tables({ r }: { r: Result }) {
+  const total = r.stages?.reduce((s, x) => s + x.seconds, 0) ?? 0;
+  const roles = [
+    ['control', 'Mốc khống chế'],
+    ['check', 'Điểm kiểm'],
+  ] as const;
+  return (
+    <>
+      {!!r.stages?.length && (
+        <table aria-label="Thời gian từng bước">
+          <caption>Thời gian từng bước</caption>
+          <thead>
+            <tr>
+              <th>Bước</th>
+              <th>Giây</th>
+              <th>Tỉ trọng</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.stages.map((x, i) => (
+              <tr key={i}>
+                <td>{STAGES[x.name] ?? x.name}</td>
+                <td>{x.seconds.toFixed(1)}</td>
+                <td>{total ? ((100 * x.seconds) / total).toFixed(1) + '%' : '-'}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th>Tổng</th>
+              <td>{total.toFixed(1)}</td>
+              <td>{r.seconds} giây cả lần chạy</td>
+            </tr>
+          </tfoot>
+        </table>
+      )}
+      {!!r.fit.markers?.length && (
+        <table aria-label="Sai số mốc">
+          <caption>Sai số mốc (m, trong hệ của kết quả)</caption>
+          <thead>
+            <tr>
+              <th>Mốc</th>
+              <th>Vai trò</th>
+              <th>dX</th>
+              <th>dY</th>
+              <th>dZ</th>
+              <th>Ngang</th>
+              <th>Số tia</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.fit.markers.map((x) => (
+              <tr key={x.id}>
+                <td>{x.id}</td>
+                <td>{x.role === 'check' ? 'Điểm kiểm' : 'Khống chế'}</td>
+                <td>{m3(x.dx)}</td>
+                <td>{m3(x.dy)}</td>
+                <td>{m3(x.dz)}</td>
+                <td>{m3(Math.hypot(x.dx, x.dy))}</td>
+                <td>{x.rays}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            {roles.map(([role, label]) => {
+              const rows = r.fit.markers!.filter((x) => x.role === role);
+              if (!rows.length) return null;
+              const [xy, z] = rmse(rows);
+              return (
+                <tr key={role}>
+                  <th colSpan={2}>RMSE {label.toLowerCase()} ({rows.length})</th>
+                  <td colSpan={3}>đứng {m3(z)}</td>
+                  <td colSpan={2}>ngang {m3(xy)}</td>
+                </tr>
+              );
+            })}
+          </tfoot>
+        </table>
+      )}
+      {!!r.fit.cameras?.length && (
+        <details>
+          <summary>
+            Sai số tâm chụp so với GPS ({r.fit.cameras.length} ảnh) · RMSE ngang {m3(rmse(r.fit.cameras)[0])} m · đứng{' '}
+            {m3(rmse(r.fit.cameras)[1])} m
+          </summary>
+          <table aria-label="Sai số tâm chụp">
+            <thead>
+              <tr>
+                <th>Ảnh</th>
+                <th>dX</th>
+                <th>dY</th>
+                <th>dZ</th>
+              </tr>
+            </thead>
+            <tbody>
+              {r.fit.cameras.map((x) => (
+                <tr key={x.index}>
+                  <td>{x.index + 1}</td>
+                  <td>{m3(x.dx)}</td>
+                  <td>{m3(x.dy)}</td>
+                  <td>{m3(x.dz)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      )}
+    </>
+  );
+}
+const FOCAL = { user: 'người dùng nhập', exif: 'EXIF tiêu cự 35 mm', estimated: 'ước tính' };
+const PAIRING = { sequence: 'ảnh liên tiếp', gps: 'gần nhau theo GPS', all: 'mọi cặp' };
 
 export function Report({ run }: { run: Run }) {
   const r = run.report;
@@ -188,6 +184,16 @@ export function Report({ run }: { run: Run }) {
           {r.config.alignmentPixels ? null : r.config.side + ' px · '}
           {r.seconds} giây
         </dd>
+        {(r.config.focalSource || r.config.pairing) && (
+          <>
+            <dt>Khởi tạo</dt>
+            <dd>
+              {[r.config.focalSource && 'Tiêu cự theo ' + FOCAL[r.config.focalSource], r.config.pairing && 'Chọn cặp ' + PAIRING[r.config.pairing]]
+                .filter(Boolean)
+                .join(' · ')}
+            </dd>
+          </>
+        )}
         {r.config.acceleration && (
           <>
             <dt>{r.resumed ? 'Dùng lại kết quả căn ảnh' : 'Bộ xử lý'}</dt>
@@ -268,7 +274,44 @@ export function Report({ run }: { run: Run }) {
           </>
         )}
       </dl>
+      <Tables r={r} />
     </div>
+  );
+}
+
+/** cloud.las (LAS 1.4, PDRF 7) converted from cloud.ply in a worker, on demand. */
+function LasExport({ run, done }: { run: Run; done: (s: string) => void }) {
+  const [state, set] = useState('');
+  const file = run.report.files['cloud.ply'] && !run.local && run.files.get('cloud.ply');
+  if (!file) return null;
+  const epsg = run.report.status === 'complete' ? run.report.fit.epsg : undefined;
+  return (
+    <>
+      <button
+        type="button"
+        disabled={!!state}
+        onClick={() => {
+          const worker = new Worker(new URL('./viewer/cloud.worker.ts', import.meta.url), { type: 'module' });
+          set('0%');
+          worker.onmessage = ({ data }: MessageEvent<CloudReply>) => {
+            if (data.type === 'progress') return set(Math.floor((100 * data.done) / data.count) + '%');
+            worker.terminate();
+            set('');
+            if (data.type === 'las') downloadBlob(data.blob, 'cloud.las');
+            else if (data.type === 'error') done('Không xuất được cloud.las: ' + data.message);
+          };
+          worker.onerror = (e) => (worker.terminate(), set(''), done('Không xuất được cloud.las: ' + (e.message || 'không chạy được luồng nền')));
+          worker.postMessage({ type: 'las', file, epsg } satisfies CloudRequest);
+        }}
+      >
+        ↓ cloud.las{state && ` (đang chuyển ${state})`}
+      </button>
+      {!utmWkt(epsg) && (
+        <small>
+          {epsg ? `LAS không kèm WKT vì EPSG:${epsg} không phải WGS 84 / UTM.` : 'Kết quả tương đối: LAS không có hệ tọa độ.'}
+        </small>
+      )}
+    </>
   );
 }
 
@@ -327,6 +370,7 @@ export function ExportPane({
                 ↓ {f}
               </button>
             ))}
+            <LasExport run={run} done={done} />
           </div>
         </div>
       )}
