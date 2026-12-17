@@ -3,9 +3,9 @@ import { writeFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 const file = (path) => fileURLToPath(new URL(path, import.meta.url));
 // The plane sweep and the SIFT matcher: same flags, one generated module each.
-for (const [source, name, target] of [
-  ['stereo.c', 'sweep', 'simd.generated.ts'],
-  ['match.c', 'match', 'match.generated.ts'],
+for (const [source, names, target] of [
+  ['stereo.c', ['sweep', 'census', 'resample'], 'simd.generated.ts'],
+  ['match.c', ['match'], 'match.generated.ts'],
 ]) {
   const wasm = execFileSync(process.env.CLANG || 'clang', [
     '--target=wasm32',
@@ -14,7 +14,7 @@ for (const [source, name, target] of [
     '-nostdlib',
     '-fno-builtin',
     '-Wl,--no-entry',
-    '-Wl,--export=' + name,
+    ...names.map((name) => '-Wl,--export=' + name),
     '-Wl,--export=__heap_base',
     '-Wl,--strip-all',
     file(source),

@@ -89,17 +89,21 @@ async function decode({ cam, legacy, ports, views }: Decode) {
     const colors = source.getImageData(0, 0, cam.width, cam.height).data;
     while (waiting) await new Promise<void>((r) => (wake = r));
     waiting = v.bands.length;
-    // Every band gets a copy; the last one takes the buffer.
-    v.bands.forEach((b, i) =>
-      ports[b].postMessage({ order: v.order, colors }, i === v.bands.length - 1 ? [colors.buffer] : []),
-    );
+    // Every band gets its own buffer, moved: one copy here instead of a clone in each band.
+    v.bands.forEach((b, i) => {
+      const own = i === v.bands.length - 1 ? colors : colors.slice();
+      ports[b].postMessage({ order: v.order, colors: own }, [own.buffer]);
+    });
   }
   return { decoded: views.length };
 }
 
 async function band(m: Band) {
   const [r0, r1] = m.rows,
-    { width, left, top, gsd, scale, cam, across, done, last } = m;
+    { width, left, top, gsd, scale, cam, across, done, last, z, zRow, factor, demWidth, legacy } = m;
+  // SPEC 116 T029: plain locals in the loop over every cell of every photo.
+  const [baseWidth, baseHeight] = m.base,
+    { focal, cx: u0, cy: v0, width: camWidth, height: camHeight } = cam;
   const out = new Uint8ClampedArray(4 * width * (r1 - r0)),
     weights = new Float32Array(width * (r1 - r0));
   const ready = new Map<number, { colors: Uint8ClampedArray; port: MessagePort }>();
@@ -118,35 +122,36 @@ async function band(m: Band) {
     while (!ready.has(v.order)) await new Promise<void>((r) => (wake = r));
     const { colors, port } = ready.get(v.order)!;
     ready.delete(v.order);
-    const r = v.r,
+    const [r00, r01, r02, r10, r11, r12, r20, r21, r22] = v.r,
       [cx, cy, cz] = v.center;
     for (let row = ya; row < yb; row++) {
-      const ty = Math.floor(row / T);
+      const ty = Math.floor(row / T),
+        by = (row + 0.5) * scale,
+        dy = top - (row + 0.5) * gsd - cy,
+        zAt = (Math.floor(by / factor) - zRow) * demWidth;
       for (let tx = columns[0]; tx <= columns[1]; tx++) {
         if (done[ty * across + tx]) continue;
         for (let col = Math.max(x0, tx * T); col < Math.min(x1, tx * T + T); col++) {
           const j = (row - r0) * width + col;
-          const bx = (col + 0.5) * scale,
-            by = (row + 0.5) * scale;
-          if (bx >= m.base[0] || by >= m.base[1]) continue;
-          const elevation = m.z[(Math.floor(by / m.factor) - m.zRow) * m.demWidth + Math.floor(bx / m.factor)];
+          const bx = (col + 0.5) * scale;
+          if (bx >= baseWidth || by >= baseHeight) continue;
+          const elevation = z[zAt + Math.floor(bx / factor)];
           if (elevation === -9999) continue;
           const dx = left + (col + 0.5) * gsd - cx,
-            dy = top - (row + 0.5) * gsd - cy,
             dz = elevation - cz;
-          const depth = dx * r[6] + dy * r[7] + dz * r[8];
+          const depth = dx * r20 + dy * r21 + dz * r22;
           if (depth <= 0) continue;
-          const u = cam.cx + ((dx * r[0] + dy * r[1] + dz * r[2]) * cam.focal) / depth;
-          const y = cam.cy + ((dx * r[3] + dy * r[4] + dz * r[5]) * cam.focal) / depth;
-          const w = Math.min(u, cam.width - u, y, cam.height - y) / depth;
+          const u = u0 + ((dx * r00 + dy * r01 + dz * r02) * focal) / depth;
+          const y = v0 + ((dx * r10 + dy * r11 + dz * r12) * focal) / depth;
+          const w = Math.min(u, camWidth - u, y, camHeight - y) / depth;
           if (w <= weights[j]) continue;
           weights[j] = w;
-          if (m.legacy) {
-            const k = 4 * (Math.floor(y) * cam.width + Math.floor(u));
+          if (legacy) {
+            const k = 4 * (Math.floor(y) * camWidth + Math.floor(u));
             out[4 * j] = colors[k];
             out[4 * j + 1] = colors[k + 1];
             out[4 * j + 2] = colors[k + 2];
-          } else sampleColor(colors, cam.width, cam.height, u, y, out, 4 * j);
+          } else sampleColor(colors, camWidth, camHeight, u, y, out, 4 * j);
           out[4 * j + 3] = 255;
         }
       }

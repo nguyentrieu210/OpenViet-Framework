@@ -63,3 +63,86 @@ void sweep(const u32 *left, const u32 *right, u16 *out, int w, int h, int lo, in
         }
     }
 }
+
+// SPEC 116 T029: Census signatures of the rectified gray image, as census() in stereo.ts. For
+// columns 2..w-3 of rows 2..h-3: the 24 neighbours of the 5x5 patch darker than the centre,
+// first neighbour in the top bit, above the centre's gray in the low byte; 0 when the patch
+// touches a zero pixel (outside the photo) or spans less than 6 levels. Caller zeroes out.
+typedef unsigned char u8;
+void census(const u8 *gray, u32 *out, int w, int h) {
+    V one = wasm_i8x16_splat(1), zero = wasm_i8x16_splat(0), six = wasm_i8x16_splat(6);
+    for (int y = 2; y < h - 2; y++) {
+        int x = 2;
+        for (; x + 16 <= w - 2; x += 16) {
+            const u8 *c = gray + y*w + x;
+            V m = load(c), lo = m, hi = m, top = zero, mid = zero, low = zero;
+            int n = 0;
+            for (int dy = -2; dy <= 2; dy++)
+                for (int dx = -2; dx <= 2; dx++, n++) {
+                    if (!dy && !dx) { n--; continue; }
+                    V a = load(c + dy*w + dx);
+                    lo = wasm_u8x16_min(lo, a);
+                    hi = wasm_u8x16_max(hi, a);
+                    V bit = wasm_v128_and(wasm_u8x16_lt(a, m), one);
+                    if (n < 8) top = wasm_v128_or(wasm_i8x16_shl(top, 1), bit);
+                    else if (n < 16) mid = wasm_v128_or(wasm_i8x16_shl(mid, 1), bit);
+                    else low = wasm_v128_or(wasm_i8x16_shl(low, 1), bit);
+                }
+            V valid = wasm_v128_and(wasm_u8x16_gt(lo, zero), wasm_u8x16_ge(wasm_u8x16_sub_sat(hi, lo), six));
+            m = wasm_v128_and(m, valid);
+            low = wasm_v128_and(low, valid);
+            mid = wasm_v128_and(mid, valid);
+            top = wasm_v128_and(top, valid);
+            // Little-endian words: gray, low, mid, top.
+            V a0 = wasm_i8x16_shuffle(m, low, 0,16,1,17,2,18,3,19,4,20,5,21,6,22,7,23);
+            V a1 = wasm_i8x16_shuffle(m, low, 8,24,9,25,10,26,11,27,12,28,13,29,14,30,15,31);
+            V b0 = wasm_i8x16_shuffle(mid, top, 0,16,1,17,2,18,3,19,4,20,5,21,6,22,7,23);
+            V b1 = wasm_i8x16_shuffle(mid, top, 8,24,9,25,10,26,11,27,12,28,13,29,14,30,15,31);
+            u32 *o = out + y*w + x;
+            store(o, wasm_i16x8_shuffle(a0, b0, 0,8,1,9,2,10,3,11));
+            store(o+4, wasm_i16x8_shuffle(a0, b0, 4,12,5,13,6,14,7,15));
+            store(o+8, wasm_i16x8_shuffle(a1, b1, 0,8,1,9,2,10,3,11));
+            store(o+12, wasm_i16x8_shuffle(a1, b1, 4,12,5,13,6,14,7,15));
+        }
+        for (; x < w - 2; x++) {
+            int i = y*w + x, m = gray[i], lo = m, hi = m;
+            u32 code = 0;
+            for (int dy = -2; dy <= 2; dy++)
+                for (int dx = -2; dx <= 2; dx++) {
+                    if (!dy && !dx) continue;
+                    int a = gray[i + dy*w + dx];
+                    lo = a < lo ? a : lo;
+                    hi = a > hi ? a : hi;
+                    code = (code << 1) | (a < m);
+                }
+            if (lo > 0 && hi - lo >= 6) out[i] = (code << 8) | m;
+        }
+    }
+}
+
+// SPEC 116 T029: the resampling of rectify() in stereo.ts with the same double operations in the
+// same order, so gray and colour match it bit for bit. t: the 3x3 transform, row major; W x H RGBA
+// source; w x h outputs, zeroed by the caller. Math.round is floor plus one from a half up.
+void resample(const u8 *rgba, int W, int H, const double *t, double f, double cx, double cy,
+              u8 *gray, u32 *color, int w, int h) {
+#pragma clang fp contract(off)
+    double hw = w / 2.0, hh = h / 2.0;
+    for (int y = 0; y < h; y++) {
+        double b = y + 0.5 - hh;
+        for (int x = 0; x < w; x++) {
+            double u = x + 0.5 - hw, z = t[6]*u + t[7]*b + t[8]*f;
+            if (z <= 0) continue;
+            double px = ((t[0]*u + t[1]*b + t[2]*f) * f) / z + cx - 0.5;
+            double py = ((t[3]*u + t[4]*b + t[5]*f) * f) / z + cy - 0.5;
+            if (px < 0 || px >= W - 1 || py < 0 || py >= H - 1) continue;
+            int fx = (int)px, fy = (int)py, i = 4*(fy*W + fx), j = i + 4*W;
+            double a = px - fx, c = py - fy;
+            #define LUM(k) ((rgba[k]*77 + rgba[(k)+1]*150 + rgba[(k)+2]*29) / 256.0)
+            double g = ((LUM(i)*(1 - a) + LUM(i+4)*a)*(1 - c) + (LUM(j)*(1 - a) + LUM(j+4)*a)*c) * 0.995;
+            #undef LUM
+            double r = __builtin_floor(g);
+            gray[y*w + x] = (u8)(1 + (int)(g - r >= 0.5 ? r + 1 : r));
+            color[y*w + x] = rgba[i] | rgba[i+1] << 8 | rgba[i+2] << 16;
+        }
+    }
+}

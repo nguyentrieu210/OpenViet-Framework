@@ -101,26 +101,47 @@ export function elevations(src: Float32Array, grid: Grid, factor: number) {
 
 type Pixels = Float32Array | Uint8ClampedArray;
 // 2x2 mean that skips NoData (Float32) or transparent pixels (RGBA); odd edges average what exists.
-function half(src: Pixels, width: number, height: number) {
-  const bands = src instanceof Float32Array ? 1 : 4;
+// SPEC 116 T029: one loop per pixel type, summing in the same order as the generic loop it replaced.
+export function half(src: Pixels, width: number, height: number) {
   const w = Math.ceil(width / 2),
     h = Math.ceil(height / 2);
-  const dst = bands === 1 ? new Float32Array(w * h).fill(-9999) : new Uint8ClampedArray(w * h * 4);
-  const sum = [0, 0, 0, 0];
+  if (src instanceof Float32Array) {
+    const dst = new Float32Array(w * h).fill(-9999);
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        let sum = 0,
+          count = 0;
+        for (let i = 2 * y; i < Math.min(2 * y + 2, height); i++)
+          for (let k = i * width + 2 * x, end = i * width + Math.min(2 * x + 2, width); k < end; k++)
+            if (src[k] !== -9999) {
+              sum += src[k];
+              count++;
+            }
+        if (count) dst[y * w + x] = sum / count;
+      }
+    return { pixels: dst, width: w, height: h };
+  }
+  const dst = new Uint8ClampedArray(w * h * 4);
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
-      let count = 0;
-      sum.fill(0);
+      let r = 0,
+        g = 0,
+        b = 0,
+        count = 0;
       for (let i = 2 * y; i < Math.min(2 * y + 2, height); i++)
-        for (let j = 2 * x; j < Math.min(2 * x + 2, width); j++) {
-          const k = (i * width + j) * bands;
-          if (bands === 1 ? src[k] === -9999 : !src[k + 3]) continue;
-          for (let b = 0; b < bands; b++) sum[b] += src[k + b];
-          count++;
-        }
+        for (let k = 4 * (i * width + 2 * x), end = 4 * (i * width + Math.min(2 * x + 2, width)); k < end; k += 4)
+          if (src[k + 3]) {
+            r += src[k];
+            g += src[k + 1];
+            b += src[k + 2];
+            count++;
+          }
       if (!count) continue;
-      for (let b = 0; b < bands; b++) dst[(y * w + x) * bands + b] = sum[b] / count;
-      if (bands === 4) dst[(y * w + x) * 4 + 3] = 255;
+      const o = 4 * (y * w + x);
+      dst[o] = r / count;
+      dst[o + 1] = g / count;
+      dst[o + 2] = b / count;
+      dst[o + 3] = 255;
     }
   return { pixels: dst, width: w, height: h };
 }

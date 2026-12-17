@@ -11,6 +11,20 @@ type Kernel = {
   memory: WebAssembly.Memory;
   __heap_base: WebAssembly.Global;
   sweep: (l: number, r: number, o: number, w: number, h: number, lo: number, hi: number) => void;
+  census: (gray: number, out: number, w: number, h: number) => void;
+  resample: (
+    rgba: number,
+    W: number,
+    H: number,
+    t: number,
+    f: number,
+    cx: number,
+    cy: number,
+    gray: number,
+    color: number,
+    w: number,
+    h: number,
+  ) => void;
 };
 let kernel: Kernel | null | undefined;
 export function simd() {
@@ -23,7 +37,8 @@ export function simd() {
   }
   return kernel;
 }
-export function vector(t: Tile) {
+// The six result planes as views into module memory, valid until the next call.
+export function sweepPlanes(t: Tile) {
   const k = simd();
   if (!k) throw Error('SIMD unavailable');
   const { left, right, w, h, lo, hi } = t;
@@ -41,9 +56,49 @@ export function vector(t: Tile) {
   state.fill(65535);
   state.fill(0, 4 * step, 6 * step);
   k.sweep(a, b, out, w, h, lo, hi);
-  const result = new Uint16Array(n * 6);
-  planes(state, n, step).forEach((p, i) => result.set(p, i * n));
+  return planes(state, n, step);
+}
+export function vector(t: Tile) {
+  const n = t.w * t.h,
+    result = new Uint16Array(n * 6);
+  sweepPlanes(t).forEach((p, i) => result.set(p, i * n));
   return result;
+}
+// SPEC 116 FR-1165: rectify() in WASM, bit for bit: resampling, then the Census in SIMD over strips
+// of rows with a 2-row halo, so one strip of signatures sits in module memory. Null without SIMD.
+export function rectifyVector(
+  data: Uint8ClampedArray,
+  t: number[],
+  cam: { width: number; height: number; focal: number; cx: number; cy: number },
+  w: number,
+  h: number,
+) {
+  const k = simd();
+  if (!k) return null;
+  const n = w * h,
+    rows = Math.max(1, Math.floor(65536 / w)),
+    a = Number(k.__heap_base.value),
+    at = a + ((data.length + 15) & ~15),
+    gray = at + 80,
+    color = gray + ((n + 15) & ~15),
+    out = color + 4 * n,
+    needed = out + 4 * w * (rows + 4),
+    m = k.memory;
+  if (m.buffer.byteLength < needed) m.grow(Math.ceil((needed - m.buffer.byteLength) / 65536));
+  new Uint8Array(m.buffer, a, data.length).set(data);
+  new Float64Array(m.buffer, at, 9).set(t);
+  new Uint8Array(m.buffer, gray, n).fill(0);
+  new Uint32Array(m.buffer, color, n).fill(0);
+  k.resample(a, cam.width, cam.height, at, cam.focal, cam.cx, cam.cy, gray, color, w, h);
+  const packed = new Uint32Array(n);
+  for (let s = 2; s < h - 2; s += rows) {
+    const e = Math.min(h - 2, s + rows),
+      o = new Uint32Array(m.buffer, out, w * (e - s + 4));
+    o.fill(0);
+    k.census(gray + (s - 2) * w, out, w, e - s + 4);
+    packed.set(o.subarray(2 * w, (e - s + 2) * w), s * w);
+  }
+  return { packed, color: new Uint32Array(m.buffer, color, n).slice() };
 }
 
 function hamming(n: number) {
