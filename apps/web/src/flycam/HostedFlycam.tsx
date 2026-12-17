@@ -10,7 +10,7 @@ import {
   readiness,
   friendlyError,
   hash,
-  inspectPhoto,
+  inspectPhotos,
   photoName,
   photoPoints,
   photoStatus,
@@ -24,7 +24,7 @@ import { Survey } from './Survey';
 import { DemView, ExportPane, ModelView, OrthoView, Report } from './Results';
 import { parseResult, type Run } from './results';
 import type { Marker } from './survey';
-import { PhotoPane, Tree, type Tone, type TreeNode } from './Workspace';
+import { PhotoPane, Tree, photoWorker, type Tone, type TreeNode } from './Workspace';
 import { Reference } from './Reference';
 import { FlySpace, useFlySpace, type Pane } from './FlySpace';
 import { Dialog, Menubar, Toolbar, useCommands, type Action } from './Chrome';
@@ -417,16 +417,15 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     photos.forEach((p, i) => {
       if (p.sha256 && p.duplicateOf == null) seen.set(p.sha256, i);
     });
-    const group: Photo[] = [];
+    const tick = (n: number) =>
+      progress({
+        label: 'Kiểm tra ảnh ' + Math.min(n + 1, additions.length) + '/' + additions.length,
+        percent: (100 * n) / additions.length,
+      });
     try {
-      for (const [i, file] of additions.entries()) {
-        progress({
-          label: 'Kiểm tra ảnh ' + (i + 1) + '/' + additions.length,
-          percent: (100 * i) / additions.length,
-        });
-        group.push(await inspectPhoto(file, seen, photos.length + i));
-        if (token !== batch.current) return;
-      }
+      tick(0);
+      const group = await inspectPhotos(additions, seen, photos.length, photoWorker, tick, () => token === batch.current);
+      if (!group) return;
       setPhotos([...photos, ...group]);
       filterBy('Tất cả');
       space.open('photo');

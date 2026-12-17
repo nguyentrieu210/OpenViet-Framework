@@ -15,6 +15,8 @@ export type Photo = {
   error?: string;
   // EXIF FocalLengthIn35mmFilm, millimetres.
   focal35?: number;
+  // SPEC 116 FR-1169: 128 px JPEG from the import decode, shown by the Photos pane.
+  thumb?: Blob;
 };
 
 // Offsets in JPEG APP1 are relative to the embedded TIFF header, never the whole file.
@@ -239,23 +241,121 @@ export async function hash(file: Blob, signal?: AbortSignal, whole = 32 * 1024 *
   return Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, '0')).join('');
 }
 
-// Read and release one image at a time, including when adding a second flight.
-export async function inspectPhoto(file: File, seen: Map<string, number>, index: number) {
+// SPEC 116 FR-1169: the import decode, kept as a small JPEG. Undefined when the photo does not
+// decode; no thumb when this context cannot encode (no OffscreenCanvas).
+export async function thumbnail(file: Blob): Promise<{ thumb?: Blob } | undefined> {
+  const bitmap = await createImageBitmap(file, { resizeWidth: 128 }).catch(() => undefined);
+  if (!bitmap) return;
+  try {
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
+    return { thumb: await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 }) };
+  } catch {
+    return {};
+  } finally {
+    bitmap.close();
+  }
+}
+
+// Read and release one image at a time, including when adding a second flight. Without `seen`
+// (photos.worker.ts) every photo is decoded and inspectPhotos marks the copies afterwards.
+export async function inspectPhoto(file: File, seen: Map<string, number> | undefined, index: number): Promise<Photo> {
   const photo = await readPhoto(file);
   const sha256 = await hash(file);
-  const duplicateOf = seen.get(sha256);
-  if (duplicateOf == null) seen.set(sha256, index);
+  const duplicateOf = seen?.get(sha256);
+  if (duplicateOf == null) seen?.set(sha256, index);
   // Do not discard photos solely because location or EXIF metadata is missing.
-  let unreadable = photo.error === 'Không phải JPEG';
+  let unreadable = photo.error === 'Không phải JPEG',
+    thumb: Blob | undefined;
   if (!unreadable && duplicateOf == null && typeof createImageBitmap === 'function') {
+    const shown = await thumbnail(file);
+    unreadable = !shown;
+    thumb = shown?.thumb;
+  }
+  return { ...photo, sha256, duplicateOf, unreadable, thumb };
+}
+
+// One request at a time per worker (photos.worker.ts): a file to inspect, or `only` its thumbnail.
+function ask<T>(worker: Worker, file: Blob, only = false) {
+  return new Promise<T>((resolve, reject) => {
+    worker.onmessage = ({ data }) => (data?.failed ? reject(Error(data.failed)) : resolve(data));
+    worker.onerror = (e) => {
+      e.preventDefault();
+      reject(Error(e.message));
+    };
+    worker.postMessage({ file, only });
+  });
+}
+
+// SPEC 116 FR-1169: inspect a batch in 2 to 4 workers. Results keep file order and the first copy
+// of the same bytes wins, as with inspectPhoto one by one. A file the worker fails on is inspected
+// on the page, so errors stay the same. `spawn` lives with the caller: Vite rejects a worker
+// whose own bundle (this module) starts it again. Undefined once `live` turns false.
+export async function inspectPhotos(
+  files: File[],
+  seen: Map<string, number>,
+  offset: number,
+  spawn: (() => Worker) | undefined,
+  step: (done: number) => void = () => {},
+  live = () => true,
+) {
+  const out: Photo[] = [];
+  let next = 0,
+    done = 0,
+    failed = false;
+  async function lane() {
+    const worker = spawn?.();
     try {
-      const bitmap = await createImageBitmap(file, { resizeWidth: 128 });
-      bitmap.close();
-    } catch {
-      unreadable = true;
+      while (next < files.length && !failed && live()) {
+        const i = next++,
+          file = files[i];
+        const page = () => inspectPhoto(file, undefined, 0);
+        const photo = worker ? await ask<Photo>(worker, file).catch(page) : await page();
+        out[i] = { ...photo, file };
+        step(++done);
+      }
+    } catch (e) {
+      failed = true;
+      throw e;
+    } finally {
+      worker?.terminate();
     }
   }
-  return { ...photo, sha256, duplicateOf, unreadable };
+  const lanes = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
+  await Promise.all(Array.from({ length: Math.min(lanes, files.length) }, lane));
+  if (!live()) return;
+  return out.map((p, i) => {
+    const duplicateOf = seen.get(p.sha256!);
+    if (duplicateOf == null) seen.set(p.sha256!, offset + i);
+    // inspectPhoto does not decode a copy, so only "not a JPEG" makes it unreadable.
+    return duplicateOf == null ? p : { ...p, duplicateOf, unreadable: p.error === 'Không phải JPEG' };
+  });
+}
+
+let painter: Worker | undefined,
+  queue: Promise<unknown> = Promise.resolve(),
+  waiting = 0;
+// SPEC 116 FR-1169: a photo saved without a thumbnail (an autosave from before) gets one from a
+// single worker, one 12 MP decode at a time, kept on the photo. The photo itself on failure.
+export function thumbOf(photo: Photo, spawn: () => Worker): Promise<Blob> {
+  if (photo.thumb) return Promise.resolve(photo.thumb);
+  waiting++;
+  const job = queue.then(async () => {
+    try {
+      const thumb = await ask<Blob | undefined>((painter ??= spawn()), photo.file, true);
+      if (thumb) photo.thumb = thumb;
+      return thumb ?? photo.file;
+    } catch {
+      return photo.file;
+    } finally {
+      if (!--waiting) {
+        painter?.terminate();
+        painter = undefined;
+      }
+    }
+  });
+  queue = job;
+  return job;
 }
 
 export function readiness(photos: Photo[]) {

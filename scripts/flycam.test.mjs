@@ -156,3 +156,104 @@ test('folder import orders numeric camera names by path without reordering manua
     paths,
   );
 });
+
+// SPEC 116 FR-1169: a stand-in for photos.worker.ts that answers in reverse order (or fails to
+// load), with a decoder that rejects files named broken*.
+async function decoding(run) {
+  const saved = [globalThis.createImageBitmap, globalThis.OffscreenCanvas];
+  globalThis.createImageBitmap = async (file) => {
+    if (file.name?.startsWith('broken')) throw Error('decode');
+    return { width: 128, height: 96, close() {} };
+  };
+  globalThis.OffscreenCanvas = class {
+    getContext = () => ({ drawImage() {} });
+    convertToBlob = async () => new Blob(['thumb'], { type: 'image/jpeg' });
+  };
+  try {
+    await run();
+  } finally {
+    [globalThis.createImageBitmap, globalThis.OffscreenCanvas] = saved;
+  }
+}
+function workers(order, broken = () => false) {
+  const made = [];
+  const spawn = () => {
+    const fail = broken(made.length);
+    const w = {
+      postMessage({ file, only }) {
+        const reply = (data) => setTimeout(() => w.onmessage({ data }), 5 * (order.length - order.indexOf(file)));
+        if (fail) return setTimeout(() => w.onerror({ preventDefault() {}, message: 'load' }));
+        photos.then((m) => (only ? m.thumbnail(file).then((r) => r?.thumb) : m.inspectPhoto(file, undefined, 0))).then(reply, (e) => reply({ failed: String(e) }));
+      },
+      terminate: () => (w.closed = true),
+    };
+    made.push(w);
+    return w;
+  };
+  return { made, spawn };
+}
+const photos = import('../apps/web/src/flycam/photos.ts');
+
+test('SPEC 116 FR-1169: inspectPhotos keeps file order, first copy wins, same flags and errors as one by one', async () => {
+  const { inspectPhoto, inspectPhotos, photoStatus } = await photos;
+  const other = (s) => fixture(true, ({ text }) => text(188, '2026:12:15 06:00:0' + s));
+  await decoding(async () => {
+    const old = new File([other(9)], 'old.jpg');
+    const files = [
+      new File([fixture()], 'a.jpg'),
+      new File([other(1)], 'b.jpg'),
+      new File([fixture()], 'broken-copy-of-a.jpg'),
+      new File([other(9)], 'copy-of-old.jpg'),
+      new File([other(2)], 'broken.jpg'),
+      new File([Uint8Array.of(1, 2, 3)], 'not.jpg'),
+    ];
+    const one = new Map(),
+      expected = [await inspectPhoto(old, one, 0)];
+    for (const [i, f] of files.entries()) expected.push(await inspectPhoto(f, one, 1 + i));
+    const strip = ({ file, thumb, ...rest }) => ({ name: file.name, ...rest });
+    // One worker fails to load: its lane inspects on the page.
+    for (const broken of [() => false, (n) => n === 0, () => true]) {
+      const seen = new Map([[expected[0].sha256, 0]]);
+      const { made, spawn } = workers(files, broken);
+      const got = await inspectPhotos(files, seen, 1, spawn);
+      assert.deepEqual(got.map(strip), expected.slice(1).map(strip));
+      assert.ok(got.every((p, i) => p.file === files[i]));
+      assert.deepEqual(seen, one);
+      assert.ok(made.length >= 2 && made.length <= 4 && made.every((w) => w.closed));
+    }
+    const got = await inspectPhotos(files, new Map([[expected[0].sha256, 0]]), 1, workers(files).spawn);
+    assert.deepEqual(got.map((p) => p.duplicateOf), [undefined, undefined, 1, 0, undefined, undefined]);
+    assert.deepEqual(got.map(photoStatus), ['GPS', 'GPS', 'Bản trùng', 'Bản trùng', 'Lỗi', 'Lỗi']);
+    assert.deepEqual(got.map((p) => !!p.thumb), [true, true, false, true, false, false]);
+    assert.ok(expected[1].thumb instanceof Blob);
+    // Without workers the lanes run on the page.
+    assert.deepEqual((await inspectPhotos(files, new Map([[expected[0].sha256, 0]]), 1, undefined)).map(strip), expected.slice(1).map(strip));
+    // A stale batch stops and returns nothing.
+    assert.equal(await inspectPhotos(files, new Map(), 0, workers(files).spawn, () => {}, () => false), undefined);
+  });
+  class Gone extends File {
+    arrayBuffer = () => Promise.reject(Error('gone'));
+  }
+  const gone = [new Gone([fixture()], 'gone.jpg')];
+  await assert.rejects(inspectPhoto(gone[0], new Map(), 0), /gone/);
+  await assert.rejects(inspectPhotos(gone, new Map(), 0, workers(gone).spawn), /gone/);
+});
+
+test('SPEC 116 FR-1169: a photo saved without a thumbnail gets one from a single worker, else shows itself', async () => {
+  const { thumbOf } = await photos;
+  await decoding(async () => {
+    const list = ['a', 'b'].map((n) => ({ file: new File([fixture()], n + '.jpg') }));
+    const { made, spawn } = workers(list.map((p) => p.file));
+    const thumbs = await Promise.all(list.map((p) => thumbOf(p, spawn)));
+    assert.equal(made.length, 1);
+    assert.ok(made[0].closed);
+    assert.ok(thumbs.every((t, i) => t instanceof Blob && t !== list[i].file && list[i].thumb === t));
+    assert.equal(await thumbOf(list[0], spawn), thumbs[0]);
+    assert.equal(made.length, 1);
+    const lost = [{ file: new File([fixture()], 'broken.jpg') }, { file: new File([fixture()], 'c.jpg') }];
+    const failing = workers(lost.map((p) => p.file), () => true);
+    assert.equal(await thumbOf(lost[0], workers([lost[0].file]).spawn), lost[0].file);
+    assert.equal(await thumbOf(lost[1], failing.spawn), lost[1].file);
+    assert.equal(lost[0].thumb ?? lost[1].thumb, undefined);
+  });
+});
