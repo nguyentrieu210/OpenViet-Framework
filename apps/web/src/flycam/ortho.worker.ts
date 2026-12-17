@@ -1,8 +1,8 @@
 import { sampleColor, tiff } from './quality';
 import type { Camera } from 'colmap-wasm';
 import type { Result } from './results';
-// SPEC 116 FR-1166: image work off the main thread. A band worker projects every camera
-// that reaches its rows in camera order, so each cell keeps the same winner and colour.
+// SPEC 116 FR-1166: image work off the main thread. Decoders resize each photo once; one
+// band worker projects them in camera order, so each cell keeps the same winner and colour.
 type Grid = NonNullable<Result['grid']>;
 export type Band = {
   kind: 'band';
@@ -26,6 +26,15 @@ export type Band = {
   done: Uint8Array;
   last: Int32Array;
   checkpoint: boolean;
+  // One port per decoder; each listed view arrives once as resized RGBA.
+  ports: MessagePort[];
+};
+export type Decode = {
+  kind: 'decode';
+  cam: Camera;
+  legacy: boolean;
+  port: MessagePort;
+  views: { order: number; file: File }[];
 };
 export type Raster = {
   kind: 'raster';
@@ -53,66 +62,90 @@ async function shrink({ file, side }: { file: Blob; side: number }) {
   }
 }
 
+// Resize a photo exactly as the projection used to, then hand it over. At most one photo
+// per decoder waits in the band worker, which acknowledges each one after use.
+async function decode({ cam, legacy, port, views }: Decode) {
+  const frame = new OffscreenCanvas(cam.width, cam.height),
+    source = frame.getContext('2d', { willReadFrequently: true })!;
+  // Reproduce interrupted legacy projections exactly, including their resize filter.
+  if (!legacy) source.imageSmoothingQuality = 'high';
+  let waiting = 0,
+    wake = () => {};
+  port.onmessage = () => {
+    waiting--;
+    wake();
+  };
+  for (const v of views) {
+    const bitmap = await createImageBitmap(v.file);
+    try {
+      source.drawImage(bitmap, 0, 0, cam.width, cam.height);
+    } finally {
+      bitmap.close();
+    }
+    const colors = source.getImageData(0, 0, cam.width, cam.height).data;
+    while (waiting) await new Promise<void>((r) => (wake = r));
+    waiting++;
+    port.postMessage({ order: v.order, colors }, [colors.buffer]);
+  }
+  return { decoded: views.length };
+}
+
 async function band(m: Band) {
   const [r0, r1] = m.rows,
     { width, left, top, gsd, scale, cam, across, done, last } = m;
   const out = new Uint8ClampedArray(4 * width * (r1 - r0)),
     weights = new Float32Array(width * (r1 - r0));
-  const frame = new OffscreenCanvas(cam.width, cam.height),
-    source = frame.getContext('2d', { willReadFrequently: true })!;
-  // Reproduce interrupted legacy projections exactly, including their resize filter.
-  if (!m.legacy) source.imageSmoothingQuality = 'high';
+  const ready = new Map<number, { colors: Uint8ClampedArray; port: MessagePort }>();
+  let wake = () => {};
+  for (const port of m.ports)
+    port.onmessage = ({ data }) => {
+      ready.set(data.order, { colors: data.colors, port });
+      wake();
+    };
   const rowsOfTiles = [Math.floor(r0 / T), Math.ceil(r1 / T)];
   for (const v of m.views) {
     const [x0, x1, y0, y1] = v.box,
       ya = Math.max(y0, r0),
       yb = Math.min(y1, r1);
     const columns = [Math.floor(x0 / T), Math.floor((x1 - 1) / T)];
-    let needed = false;
-    for (let ty = Math.floor(ya / T); ty <= Math.floor((yb - 1) / T); ty++)
-      for (let tx = columns[0]; tx <= columns[1]; tx++) needed ||= !done[ty * across + tx];
-    if (needed) {
-      const bitmap = await createImageBitmap(v.file);
-      try {
-        source.drawImage(bitmap, 0, 0, cam.width, cam.height);
-      } finally {
-        bitmap.close();
-      }
-      const colors = source.getImageData(0, 0, cam.width, cam.height).data;
-      const r = v.r,
-        [cx, cy, cz] = v.center;
-      for (let row = ya; row < yb; row++) {
-        const ty = Math.floor(row / T);
-        for (let tx = columns[0]; tx <= columns[1]; tx++) {
-          if (done[ty * across + tx]) continue;
-          for (let col = Math.max(x0, tx * T); col < Math.min(x1, tx * T + T); col++) {
-            const j = (row - r0) * width + col;
-            const bx = (col + 0.5) * scale,
-              by = (row + 0.5) * scale;
-            if (bx >= m.base[0] || by >= m.base[1]) continue;
-            const elevation = m.z[(Math.floor(by / m.factor) - m.zRow) * m.demWidth + Math.floor(bx / m.factor)];
-            if (elevation === -9999) continue;
-            const dx = left + (col + 0.5) * gsd - cx,
-              dy = top - (row + 0.5) * gsd - cy,
-              dz = elevation - cz;
-            const depth = dx * r[6] + dy * r[7] + dz * r[8];
-            if (depth <= 0) continue;
-            const u = cam.cx + ((dx * r[0] + dy * r[1] + dz * r[2]) * cam.focal) / depth;
-            const y = cam.cy + ((dx * r[3] + dy * r[4] + dz * r[5]) * cam.focal) / depth;
-            const w = Math.min(u, cam.width - u, y, cam.height - y) / depth;
-            if (w <= weights[j]) continue;
-            weights[j] = w;
-            if (m.legacy) {
-              const k = 4 * (Math.floor(y) * cam.width + Math.floor(u));
-              out[4 * j] = colors[k];
-              out[4 * j + 1] = colors[k + 1];
-              out[4 * j + 2] = colors[k + 2];
-            } else sampleColor(colors, cam.width, cam.height, u, y, out, 4 * j);
-            out[4 * j + 3] = 255;
-          }
+    while (!ready.has(v.order)) await new Promise<void>((r) => (wake = r));
+    const { colors, port } = ready.get(v.order)!;
+    ready.delete(v.order);
+    const r = v.r,
+      [cx, cy, cz] = v.center;
+    for (let row = ya; row < yb; row++) {
+      const ty = Math.floor(row / T);
+      for (let tx = columns[0]; tx <= columns[1]; tx++) {
+        if (done[ty * across + tx]) continue;
+        for (let col = Math.max(x0, tx * T); col < Math.min(x1, tx * T + T); col++) {
+          const j = (row - r0) * width + col;
+          const bx = (col + 0.5) * scale,
+            by = (row + 0.5) * scale;
+          if (bx >= m.base[0] || by >= m.base[1]) continue;
+          const elevation = m.z[(Math.floor(by / m.factor) - m.zRow) * m.demWidth + Math.floor(bx / m.factor)];
+          if (elevation === -9999) continue;
+          const dx = left + (col + 0.5) * gsd - cx,
+            dy = top - (row + 0.5) * gsd - cy,
+            dz = elevation - cz;
+          const depth = dx * r[6] + dy * r[7] + dz * r[8];
+          if (depth <= 0) continue;
+          const u = cam.cx + ((dx * r[0] + dy * r[1] + dz * r[2]) * cam.focal) / depth;
+          const y = cam.cy + ((dx * r[3] + dy * r[4] + dz * r[5]) * cam.focal) / depth;
+          const w = Math.min(u, cam.width - u, y, cam.height - y) / depth;
+          if (w <= weights[j]) continue;
+          weights[j] = w;
+          if (m.legacy) {
+            const k = 4 * (Math.floor(y) * cam.width + Math.floor(u));
+            out[4 * j] = colors[k];
+            out[4 * j + 1] = colors[k + 1];
+            out[4 * j + 2] = colors[k + 2];
+          } else sampleColor(colors, cam.width, cam.height, u, y, out, 4 * j);
+          out[4 * j + 3] = 255;
         }
       }
     }
+    // Done with this photo: its decoder may send the next one.
+    port.postMessage(0);
     // No later camera reaches these tiles: they are final and can be saved.
     if (m.checkpoint)
       for (let ty = rowsOfTiles[0]; ty < rowsOfTiles[1]; ty++)
@@ -167,10 +200,11 @@ async function raster({ grid, epsg, name, values }: Raster) {
   return { png, tif: tiff(grid, epsg, values, name + '.tif'), low, high, valid };
 }
 
-self.onmessage = async ({ data }: MessageEvent<Band | Raster | { kind: 'shrink'; file: Blob; side: number }>) => {
+self.onmessage = async ({ data }: MessageEvent<Band | Decode | Raster | { kind: 'shrink'; file: Blob; side: number }>) => {
   try {
     if (data.kind === 'shrink') post(await shrink(data));
     else if (data.kind === 'raster') post(await raster(data));
+    else if (data.kind === 'decode') post(await decode(data));
     else await band(data);
   } catch (e) {
     post({

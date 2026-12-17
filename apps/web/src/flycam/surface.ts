@@ -6,7 +6,7 @@ import type { Result, Run } from './results';
 import { cameraFor, scaledGrid, elevations, original, readTiff, type Quality } from './quality';
 import type { Camera } from 'colmap-wasm';
 import type { Progress } from './desktop';
-import type { Band, Raster } from './ortho.worker';
+import type { Band, Decode, Raster } from './ortho.worker';
 
 export type Shrunk = { width: number; height: number; data: Blob };
 type Layer = { png: File; tif: File; low: number; high: number; valid: number };
@@ -204,62 +204,63 @@ export async function surface(
     if (restored.length)
       notify({ label: 'Khôi phục Ortho · ' + restored.length + '/' + done.length + ' ô', percent: 86 });
     const legacy = !quality.dense && quality.ortho !== 0;
-    const lanes = Math.max(1, Math.min(model.summary.config.threads, down));
+    // SPEC 116 FR-1166: resizing each photo is most of the Ortho time, so decoders share it and
+    // hand every photo once, in camera order, to one projecting worker. Skip finished tiles.
+    const list = views.flatMap((v, order) => {
+      const [x0, x1, y0, y1] = boxes[order];
+      let needed = false;
+      if (x1 > x0 && y1 > y0)
+        for (let ty = Math.floor(y0 / T); ty <= Math.floor((y1 - 1) / T); ty++)
+          for (let tx = Math.floor(x0 / T); tx <= Math.floor((x1 - 1) / T); tx++) needed ||= !done[ty * across + tx];
+      return needed
+        ? [{ order, r: v.r.to1DArray(), center: v.center, file: photos[v.index].file, box: boxes[order] }]
+        : [];
+    });
+    const decoders = Math.max(1, Math.min(4, model.summary.config.threads - 1));
+    const channels = Array.from({ length: decoders }, () => new MessageChannel());
     let steps = 0,
       flushed = 0,
       sequence = saved.length,
       saving = Promise.resolve();
     const pending: [number, Uint8ClampedArray<ArrayBuffer>][] = [];
-    const bands = Array.from({ length: lanes }, (_, k) => {
-      const r0 = Math.floor((down * k) / lanes) * T,
-        r1 = Math.min(height, Math.floor((down * (k + 1)) / lanes) * T);
-      return {
-        r0,
-        r1,
-        views: views.flatMap((v, order) => {
-          const [x0, x1, y0, y1] = boxes[order];
-          return x1 > x0 && Math.max(y0, r0) < Math.min(y1, r1)
-            ? [{ order, r: v.r.to1DArray(), center: v.center, file: photos[v.index].file, box: boxes[order] }]
-            : [];
-        }),
-      };
-    });
-    const total = bands.reduce((s, b) => s + b.views.length, 0);
-    const parts = await Promise.all(
-      bands.map(({ r0, r1, views: list }, k) => {
-        const zRow = Math.floor(((r0 + 0.5) * scale) / quality.dem),
-          zEnd = Math.min(dem.height, Math.floor(((r1 - 0.5) * scale) / quality.dem) + 1);
-        const slice = z.slice(zRow * dem.width, Math.max(zRow, zEnd) * dem.width);
-        const message: Band = {
-          kind: 'band',
-          rows: [r0, r1],
-          width,
-          left,
-          top,
-          gsd,
-          scale,
-          base: [base.width, base.height],
-          factor: quality.dem,
-          demWidth: dem.width,
-          z: slice,
-          zRow,
-          cam,
-          legacy,
-          views: list,
-          across,
-          done,
-          last,
-          checkpoint: !!job,
-        };
-        return call<{ band: Uint8ClampedArray }>(worker(k), message, signal, [slice.buffer], (e) => {
+    const elevation = z.slice();
+    const message: Band = {
+      kind: 'band',
+      rows: [0, height],
+      width,
+      left,
+      top,
+      gsd,
+      scale,
+      base: [base.width, base.height],
+      factor: quality.dem,
+      demWidth: dem.width,
+      z: elevation,
+      zRow: 0,
+      cam,
+      legacy,
+      views: list,
+      across,
+      done,
+      last,
+      checkpoint: !!job,
+      ports: channels.map((c) => c.port1),
+    };
+    const [{ band: image }] = await Promise.all([
+      call<{ band: Uint8ClampedArray<ArrayBuffer> }>(
+        worker(0),
+        message,
+        signal,
+        [elevation.buffer, ...message.ports],
+        (e) => {
           if (e.event === 'tile') return pending.push([e.tile!, e.rgba!]);
           steps++;
           notify({
-            label: 'Tạo Ortho · ' + Math.max(1, Math.round((views.length * steps) / total)) + '/' + views.length,
-            percent: 86 + (12 * steps) / total,
+            label: 'Tạo Ortho · ' + Math.max(1, Math.round((views.length * steps) / list.length)) + '/' + views.length,
+            percent: 86 + (12 * steps) / list.length,
           });
-          // Final tiles every four views per lane, relaxed: they can be projected again.
-          if (job && pending.length && steps - flushed >= 4 * lanes) {
+          // Final tiles every four photos, relaxed: they can be projected again.
+          if (job && pending.length && steps - flushed >= 4) {
             flushed = steps;
             const batch = pending.splice(0);
             saving = saving.then(() =>
@@ -267,19 +268,31 @@ export async function surface(
                 job,
                 'ortho:tiles:' + sequence++,
                 { width, height, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
-                'Ortho · ' + Math.round((views.length * steps) / total) + '/' + views.length + ' ảnh',
+                'Ortho · ' + Math.round((views.length * steps) / list.length) + '/' + views.length + ' ảnh',
                 [],
                 false,
                 'relaxed',
               ),
             );
           }
-        });
-      }),
-    );
+        },
+      ),
+      ...channels.map(({ port2 }, d) =>
+        call(
+          worker(d + 1),
+          {
+            kind: 'decode',
+            cam,
+            legacy,
+            port: port2,
+            views: list.flatMap((v, i) => (i % decoders === d ? [{ order: v.order, file: v.file }] : [])),
+          } satisfies Decode,
+          signal,
+          [port2],
+        ),
+      ),
+    ]);
     await saving;
-    const image = new Uint8ClampedArray(4 * width * height);
-    for (const [k, { band }] of parts.entries()) image.set(band, 4 * bands[k].r0 * width);
     for (const [t, rgba] of restored) {
       const [x, y, w, h] = rect(t);
       for (let row = 0; row < h; row++)

@@ -53,9 +53,18 @@ export async function checkResume(origin, root, src, reference) {
     await button('Chạy tự động').click();
     await expect(page.locator('.fly-recovery article')).toContainText('Ghép điểm', { timeout: 180000 });
     await listen();
+    // Parallel pairs finish within one poll, so stop the run from the page at the first pair.
+    await page.evaluate(() => {
+      new MutationObserver(() => {
+        if (/Dựng điểm dày · cặp \d+\//.test(document.querySelector('.fly-status')?.textContent || '')) {
+          sessionStorage.setItem('stages', JSON.stringify(window.stages));
+          location.reload();
+        }
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
     await button('Chạy tiếp').click();
-    await expect(status()).toContainText(/Dựng điểm dày · cặp [3-9]\//, { timeout: 210000 });
-    const resumed = await page.evaluate(() => window.stages);
+    await expect(page.locator('.fly-recovery article')).toContainText('Đã căn ảnh', { timeout: 210000 });
+    const resumed = await page.evaluate(() => JSON.parse(sessionStorage.getItem('stages')));
     assert.ok(resumed.every((t) => !t.startsWith('Tìm điểm')));
     // Every pair comes back from the batches: progress starts at n/n.
     assert.ok(resumed.filter((t) => t.startsWith('Ghép điểm')).every((t) => /(\d+)\/\1\b/.test(t)), resumed.join('\n'));
@@ -70,26 +79,29 @@ export async function checkResume(origin, root, src, reference) {
     await second.goto(url);
     await expect(button('Chạy tiếp', second)).toBeVisible();
     await listen();
+    // Simulate F5 while the orthomosaic is being assembled, keeping the stages seen so far.
+    // Progress may skip numbers between renders; any count from 5 on is mid-Ortho.
+    await page.evaluate(() => {
+      new MutationObserver(() => {
+        if (+(/Tạo Ortho · (\d+)\//.exec(document.querySelector('.fly-status')?.textContent || '')?.[1] ?? 0) >= 5) {
+          sessionStorage.setItem('stages', JSON.stringify(window.stages));
+          location.reload();
+        }
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
     await button('Chạy tiếp').click();
     await button('Chạy tiếp', second).click();
     await expect(second.locator('.fly-status')).toContainText('tab khác');
     await second.close();
-    await expect(status()).toContainText(/Dựng điểm dày · cặp /, { timeout: 60000 });
-    const dense = await page.evaluate(() => window.stages);
-    // SPEC 116 FR-1166 saves the fused cloud once, so interrupted pairs run again; alignment does not.
-    assert.ok(
-      dense.every((t) => !/(Tìm điểm|Ghép điểm|bình sai)/.test(t)),
-      JSON.stringify(dense),
-    );
-    // Simulate F5 while the orthomosaic is being assembled.
-    await page.evaluate(() => {
-      new MutationObserver(() => {
-        if (/Tạo Ortho · [3-8]\//.test(document.querySelector('.fly-status')?.textContent || ''))
-          location.reload();
-      }).observe(document.body, { childList: true, subtree: true, characterData: true });
-    });
     // Before the first final tile is saved the newest checkpoint is the DEM (SPEC 116 FR-1166).
     await expect(page.locator('.fly-recovery article')).toContainText(/Ortho|Đã tạo DEM/, { timeout: 180000 });
+    const dense = await page.evaluate(() => JSON.parse(sessionStorage.getItem('stages')));
+    // SPEC 116 FR-1166 saves the fused cloud once, so interrupted pairs run again; alignment does not.
+    assert.ok(
+      dense.some((t) => t.startsWith('Dựng điểm dày · cặp ')) &&
+        dense.every((t) => !/(Tìm điểm|Ghép điểm|bình sai)/.test(t)),
+      JSON.stringify(dense),
+    );
     await listen();
     await button('Chạy tiếp').click();
     await expect(button('Bình đồ')).toBeEnabled({ timeout: 120000 });

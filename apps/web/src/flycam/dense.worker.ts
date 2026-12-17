@@ -50,7 +50,8 @@ function plan({ points, views, cam, pairs, memory, mapped }: Input) {
   }
   if (!selected.size)
     throw Error('Thiếu cặp ảnh chung điểm có góc nhìn phù hợp để dựng dày. Bổ sung ảnh chồng phủ.');
-  if (!mapped) return { selected, voxel: depth / cam.focal };
+  // SPEC 116 FR-1165: fuse within 1.5 cells; depth noise across pairs otherwise stacks voxels.
+  if (!mapped) return { selected, voxel: (1.5 * depth) / cam.focal };
   // Estimate ground spacing from camera range, then account for grid memory and canvas size.
   const bounds = [0, 1].map((k) => {
     const a = points.map((p) => p[k]),
@@ -68,7 +69,7 @@ function plan({ points, views, cam, pairs, memory, mapped }: Input) {
   const width = Math.ceil(w / gsd),
     height = Math.ceil(h / gsd);
   if (!(width > 0 && height > 0 && Number.isFinite(gsd))) throw Error('Kiểm tra phạm vi và đơn vị của mốc.');
-  return { selected, grid: { left, top, gsd, width, height }, coarsened: gsd > nominal * 1.001, voxel: gsd };
+  return { selected, grid: { left, top, gsd, width, height }, coarsened: gsd > nominal * 1.001, voxel: 1.5 * gsd };
 }
 
 // Fill isolated holes only: the median, then holes within 8 cells of a value (SPEC 116 FR-1168).
