@@ -20,7 +20,7 @@ Nếu trình điều khiển hoặc ghép điểm gặp lỗi, ứng dụng th�
 2. Căn ảnh. Mặc định Cân bằng. Khi có đủ vị trí GPS và độ cao, ứng dụng chọn bản đồ sơ bộ. Có thể chọn Mốc đo để dùng điểm khống chế và điểm kiểm. Ảnh thiếu tọa độ vẫn có thể dựng 3D trong hệ tương đối. Lần đầu chọn nơi lưu dự án. Sau khi căn, kéo để xoay, cuộn để thu phóng, nhấp đúp để đặt lại. Ô vàng là camera.
 3. Tạo DEM khi đã định vị. Xem Bề mặt và Địa hình. Lớp địa hình chỉ là ước tính từ những gì ảnh nhìn thấy.
 4. Tạo Ortho để ghép bình đồ trực giao. Bấm các đỉnh trên bình đồ để đo. Đường đo là tổng các đoạn liên tiếp. Diện tích tự khép kín.
-5. Xuất sản phẩm. Mở thư mục kết quả hoặc bấm tệp để lưu riêng. Giữ chung model.obj, model.mtl và texture.png. Với bình đồ đã định vị, dùng WebP và S3 để xuất bản web.
+5. Xuất sản phẩm. Mở thư mục kết quả hoặc bấm tệp để lưu riêng. Giữ chung model.obj, model.mtl và texture.png. Với bình đồ đã định vị, dùng WebP và S3 để xuất bản web. dsm.tif, dtm.tif và ortho.tif là Cloud Optimized GeoTIFF có ảnh tổng quan. DSM và DTM dùng -9999 cho ô trống. Lỗ trong vùng phủ mà mọi ô cách ô có giá trị tối đa 8 ô được nội suy; lỗ lớn hơn và vùng ngoài giữ -9999. Báo cáo ghi độ phủ trước và sau khi lấp tại dsmCoverage, dtmCoverage.
 
 Chạy tự động dùng các sản phẩm đã chọn. Mở Nâng cao để chọn ghép theo tuyến hoặc tất cả cặp, hiệu chuẩn tiêu cự và đầu ra. Dùng Tiết kiệm cho máy ít RAM. Có thể Dừng, chạy lại và dùng lại các bước đã kiểm tra.
 

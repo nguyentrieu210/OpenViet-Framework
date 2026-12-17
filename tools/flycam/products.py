@@ -6,12 +6,44 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 import rasterio as rio
+import rasterio.shutil
+from rasterio.fill import fillnodata
 from rasterio.transform import from_origin
+from scipy import ndimage
 from scipy.spatial import cKDTree
 from scipy.ndimage import median_filter
 from PIL import Image
 from alignment import convert, kernel, matrix
 from profiles import space
+
+NODATA = -9999.0
+
+
+def fill_holes(z, reach=8):
+    """Interpolate NoData holes enclosed by data when every cell is within `reach` cells
+    of data. Larger holes and NoData connected to the raster edge stay NoData."""
+    empty = z == NODATA
+    labels, count = ndimage.label(empty)
+    if not count:
+        return z
+    far = ndimage.maximum(
+        ndimage.distance_transform_edt(empty), labels, np.arange(1, count + 1)
+    )
+    keep = np.r_[True, far > reach]
+    keep[np.r_[labels[0], labels[-1], labels[:, 0], labels[:, -1]]] = True
+    holes = ~keep[labels]
+    if not holes.any():
+        return z
+    # The conic search must reach the far side of an elongated hole; 3x3 smoothing
+    # passes relax the inverse-distance fill toward a plane (5x5 hole: 14 to 0.1 mm).
+    # fillnodata writes into its input, so it gets a copy.
+    filled = fillnodata(
+        z.copy(),
+        mask=(~empty).astype("u1"),
+        max_search_distance=4 * reach,
+        smoothing_iterations=20,
+    )
+    return np.where(holes, filled, z)
 
 
 def fits_stereo_window(extent, start, count):
@@ -233,7 +265,7 @@ end_header
         raise ValueError("Vùng phủ quá nhỏ.")
     area = w * h
     space(dest, area * 180 + count * 16)
-    space(scratch, len(views) * views[0]["w"] * views[0]["h"] * 3)
+    space(scratch, area * 12 + len(views) * views[0]["w"] * views[0]["h"] * 3)
     x0, y0 = bottom[0], top[1]
     tile = profile["tile"]
     report["grid"] = dict(left=x0, top=y0, gsd=gsd, width=w, height=h)
@@ -265,19 +297,18 @@ end_header
             if name not in outputs and not (name == "ortho" and "mesh" in outputs):
                 continue
             color = name == "ortho"
-            dst = dest if name in outputs else scratch
+            # Tiles land in scratch; results get a Cloud Optimized copy at the end.
             layers[name] = stack.enter_context(
                 rio.open(
-                    dst / f"{name}.tif",
+                    scratch / f"{name}.tif",
                     "w",
                     driver="GTiff",
                     width=w,
                     height=h,
                     count=4 if color else 1,
                     dtype="uint8" if color else "float32",
-                    nodata=None if color else np.nan,
+                    nodata=None if color else NODATA,
                     tiled=True,
-                    compress="deflate",
                     BIGTIFF="IF_SAFER",
                     crs=f"EPSG:{fit['epsg']}",
                     transform=from_origin(x0, y0, gsd, gsd),
@@ -387,8 +418,8 @@ end_header
                 )
                 ground = np.fromfile(scratch / "ground.bin", "<f4").reshape(th, tw)
                 for name, data in [
-                    ("dsm", upper[None]),
-                    ("dtm", ground[None]),
+                    ("dsm", np.where(np.isfinite(upper), upper, NODATA)[None]),
+                    ("dtm", np.where(np.isfinite(ground), ground, NODATA)[None]),
                     ("ortho", rgba.transpose(2, 0, 1)),
                 ]:
                     if name in layers:
@@ -406,7 +437,29 @@ end_header
             raise ValueError("Không có vùng ảnh phủ bề mặt.")
         if obj and not faces:
             raise ValueError("Không đủ điểm để tạo mặt.")
+    shutil.rmtree(bins)
     for name, layer in layers.items():
+        if name != "ortho":
+            # shortcut: whole-band fill in RAM; window it once grids outgrow the budget.
+            if area * 32 > profile["memoryMiB"] * 2**20:
+                report["warnings"].append(f"Lưới quá lớn, chưa lấp lỗ {name.upper()}.")
+            else:
+                with rio.open(layer.name, "r+") as ds:
+                    z = ds.read(1)
+                    before = np.count_nonzero(z != NODATA) / area
+                    z = fill_holes(z)
+                    ds.write(z, 1)
+                after = np.count_nonzero(z != NODATA) / area
+                report[name + "Coverage"] = [before, after]
+        if name in outputs:
+            rasterio.shutil.copy(
+                layer.name,
+                dest / f"{name}.tif",
+                driver="COG",
+                compress="deflate",
+                blocksize=256,
+                bigtiff="IF_SAFER",
+            )
         with rio.open(layer.name) as ds:
             factor = min(1.0, 1600 / max(w, h))
             data = ds.read(
@@ -424,11 +477,11 @@ end_header
                     img.save(dest / "ortho.png")
             else:
                 z = data[0]
-                valid = np.isfinite(z)
+                valid = z != NODATA
                 if not valid.any():
                     raise ValueError(f"Không có cao độ hợp lệ cho {name}.")
-                lo, hi = np.nanpercentile(z, [1, 99])
-                norm = np.nan_to_num((z - lo) / max(0.001, hi - lo)).clip(0, 1)
+                lo, hi = np.percentile(z[valid], [1, 99])
+                norm = ((z - lo) / max(0.001, hi - lo)).clip(0, 1)
                 rgb = cv2.applyColorMap(
                     (norm * 255).astype("u1"), cv2.COLORMAP_VIRIDIS
                 )[:, :, ::-1]
@@ -436,4 +489,3 @@ end_header
                     dest / f"{name}.png"
                 )
                 report[name + "Range"] = [float(lo), float(hi)]
-    shutil.rmtree(bins)

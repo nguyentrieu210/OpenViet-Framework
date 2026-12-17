@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 import numpy as np
 from package_windows import package
-from products import dense, depth
+from products import NODATA, dense, depth, fill_holes
 
 
 class Packaging(unittest.TestCase):
@@ -51,6 +51,23 @@ class DepthBlocks(unittest.TestCase):
             np.savez(old, xyz=pts, rgb=rgb)
             with np.load(old) as block:
                 self.assertTrue(np.array_equal(depth(block), pts))
+
+
+class HoleFill(unittest.TestCase):
+    def test_fills_small_enclosed_holes_only(self):
+        y, x = np.mgrid[:90, :90]
+        plane = (50 + 0.01 * x - 0.005 * y).astype("f4")
+        z = plane.copy()
+        z[10:15, 20:25] = NODATA
+        z[40:70, 40:70] = NODATA
+        z[:, :3] = NODATA
+        out = fill_holes(z)
+        self.assertLessEqual(np.abs(out[10:15, 20:25] - plane[10:15, 20:25]).max(), 0.01)
+        self.assertTrue((out[40:70, 40:70] == NODATA).all())
+        self.assertTrue((out[:, :3] == NODATA).all())
+        kept = z != NODATA
+        self.assertTrue(np.array_equal(out[kept], z[kept]))
+        self.assertTrue(np.isfinite(out).all())
 
 
 if __name__ == "__main__":
