@@ -1,5 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex } from '@noble/hashes/utils';
+import type { Features } from 'colmap-wasm';
 
 export type Photo = {
   file: File;
@@ -12,6 +13,8 @@ export type Photo = {
   captured?: string;
   position?: { longitude: number; latitude: number; altitude?: number };
   error?: string;
+  // EXIF FocalLengthIn35mmFilm, millimetres.
+  focal35?: number;
 };
 
 // Offsets in JPEG APP1 are relative to the embedded TIFF header, never the whole file.
@@ -59,6 +62,10 @@ function metadata(view: DataView): Partial<Photo> {
         const p = entry(tag, 1, 1, 1);
         return p && view.getUint8(p);
       },
+      short(tag: number) {
+        const p = entry(tag, 3, 1, 2);
+        return (p && u16(p)) || undefined;
+      },
       rational(tag: number, length: number) {
         const p = entry(tag, 5, length, length * 8);
         if (!p) return;
@@ -94,6 +101,7 @@ function metadata(view: DataView): Partial<Photo> {
   return {
     camera: root.text(0x110) || root.text(0x10f),
     captured: exif.text(0x9003)?.replace(/^(\d{4}):(\d{2}):(\d{2})/, '$3/$2/$1'),
+    focal35: exif.short(0xa405),
     error:
       error ||
       ((gps.has(2) || gps.has(4)) && (latitude === undefined || longitude === undefined)
@@ -158,10 +166,66 @@ export const photoName = (p: Photo) => p.name || p.file.name;
 export const photoStatus = (p: Photo) =>
   p.duplicateOf != null ? 'Bản trùng' : p.error || p.unreadable ? 'Lỗi' : p.position ? 'GPS' : 'Thiếu GPS';
 
-export async function hash(file: Blob, signal?: AbortSignal) {
+// SPEC 116 FR-1168: the 35 mm equivalent spans the 43.27 mm full-frame diagonal.
+export const exifFocal = (focal35: number, width: number, height: number) =>
+  (focal35 * Math.hypot(width, height)) / 43.27;
+
+// The extractor emits rows in scan order. Keep the `limit` largest features across the whole
+// frame, ties in scan order, never just the top scan lines. In place: a saved batch holds the
+// kept features. SPEC 116 FR-1166: plain loops and a native sort; the comparator sort and
+// per-row copies ran interpreted on the first photo of a batch and held the page 50 to 100 ms.
+export function strongest(f: Features, limit: number) {
+  const n = f.count,
+    { keypoints: kp, descriptors: desc, colors: rgb } = f;
+  if (n <= limit) return f;
+  const scale = new Float64Array(n);
+  for (let i = 0; i < n; i++) scale[i] = Math.hypot(kp[6 * i + 2], kp[6 * i + 4]);
+  const cut = scale.slice().sort()[n - limit];
+  let ties = limit;
+  for (let i = 0; i < n; i++) if (scale[i] > cut) ties--;
+  const keypoints = new Float32Array(6 * limit),
+    descriptors = new Uint8Array(128 * limit),
+    colors = new Uint8Array(3 * limit);
+  for (let src = 0, dst = 0; src < n; src++) {
+    if (scale[src] < cut || (scale[src] === cut && ties-- <= 0)) continue;
+    for (let k = 0; k < 6; k++) keypoints[6 * dst + k] = kp[6 * src + k];
+    for (let k = 0; k < 3; k++) colors[3 * dst + k] = rgb[3 * src + k];
+    descriptors.set(desc.subarray(128 * src, 128 * src + 128), 128 * dst);
+    dst++;
+  }
+  Object.assign(f, { count: limit, keypoints, descriptors, colors });
+  return f;
+}
+
+// SPEC 116 FR-1168: with GPS on at least 80% of the photos, match each photo with its
+// k nearest by ground distance and the next two in flight order. Otherwise undefined.
+export function gpsPairs(photos: Photo[], k = 10): [number, number][] | undefined {
+  const n = photos.length,
+    fixes = photos.map((p) => p.position);
+  const known = fixes.filter((p): p is NonNullable<Photo['position']> => !!p);
+  if (!n || known.length < 0.8 * n) return;
+  const cos = Math.cos((known.reduce((s, p) => s + p.latitude, 0) / known.length) * (Math.PI / 180));
+  const keys = new Set<number>();
+  const add = (a: number, b: number) => keys.add(Math.min(a, b) * n + Math.max(a, b));
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j <= Math.min(n - 1, i + 2); j++) add(i, j);
+    const p = fixes[i];
+    if (!p) continue;
+    const near = fixes
+      .flatMap((q, j) =>
+        q && j !== i ? [{ j, d: Math.hypot((q.longitude - p.longitude) * cos, q.latitude - p.latitude) }] : [],
+      )
+      .sort((x, y) => x.d - y.d || x.j - y.j);
+    for (const { j } of near.slice(0, k)) add(i, j);
+  }
+  return [...keys].sort((x, y) => x - y).map((key) => [Math.floor(key / n), key % n]);
+}
+
+// Workers pass whole = 1 GiB: WebCrypto reads the file at once and is ten times faster.
+export async function hash(file: Blob, signal?: AbortSignal, whole = 32 * 1024 * 1024) {
   signal?.throwIfAborted();
   // A dense cloud can exceed the maximum size of a single ArrayBuffer.
-  if (file.size >= 32 * 1024 * 1024) {
+  if (file.size >= whole) {
     const digest = sha256.create();
     const block = 8 * 1024 * 1024;
     for (let i = 0; i < file.size; i += block) {

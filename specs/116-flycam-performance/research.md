@@ -180,7 +180,74 @@ Main là fa3ae14 với cùng bộ đo, "trước" là 1158021, "sau" là commit 
 - Worker không khởi động được (chặn script) thì Bình đồ, Bề mặt và 3D báo lỗi, bỏ `data-busy`; e2e/flycam.viewer.mjs chặn tiles.worker và cloud.worker để kiểm.
 
 ### Xử lý web
-Chưa đo.
+Ngày 17/12/2026 trên i7, Chromium 160 headless (--disable-gpu, hardwareConcurrency 8, deviceMemory 16). main là 227c179: mã ứng dụng của main 81d6e6b cộng bộ đo T020, worktree ~/ov/wt/flycam-perf-web-compute-main (khi đo xen kẽ chép thêm e2e/flycam.bench.mjs và e2e/flycam-bench/main.ts của nhánh, chỉ bộ đo). Số 24 ảnh, tiêu cự và điểm ảnh trùng đo lại sau review PR 81 bằng mã của commit ghi đoạn này; tự lưu đo trên e0ea921, căn 40 ảnh trên 58cc30b. Kết quả thô ở ~/ov/wt/flycam-perf-web-compute-runs (abf-*, fxf-*, ov-*, id-*; ab-* là lần đo trước với bản chọn cặp chỉ theo đáy/sâu), mỗi tệp JSON giữ tải từng lần.
+
+Lệnh, chạy trong checkout sau `. ~/ov/env.sh`, mỗi lệnh `nice -n 10 withchrome`:
+- Dữ liệu: `python tools/flycam/bench_set.py DATA` (54 ảnh 4000×3000 JPEG q92 có GPS, 142 MiB), `python tools/flycam/bench_set.py DATA27 --rows 3` (27 ảnh đầu của cùng tuyến bay; 24 ảnh của nó cho main đúng số của DATA: 4851 điểm liên kết, độ phủ 0,6019) và `--rows 3 --focal35 31` (thêm FocalLengthIn35mmFilm 31 mm, tức 3582 px; cảnh dùng 3600 px, mặt đất phẳng ở 50 m, máy ảnh ở 90 đến 92,6 m).
+- Chế độ nhanh: `node e2e/flycam.bench.mjs --set DATA27 --runs 1` (24 ảnh, cân bằng, tắt tự lưu), xen kẽ main và nhánh M B M B M B rồi B M B M B M, mỗi bên dựng một lần rồi `--skip-build`. Ba lần của main mất khoảng 6 phút kể cả dựng.
+- Tự lưu: `--autosave --runs 1` và `--count 12 --runs 1` xen kẽ bật, tắt, tắt, bật, bật, tắt với cùng `--tmp`, từ lần thứ hai thêm `--skip-build`.
+- Căn 40 ảnh: `--set DATA --count 40 --phase align --runs 1`.
+- Điểm ảnh trùng: `--count 12 --runs 1 --profile '{"pairs":"all","mode":"custom"}'` (cùng cặp ghép, 4 luồng, 4 GB) trên main và trên nhánh với cách xếp cặp dựng dày cũ và dòng `fillHoles(z, w, h)` của dense.worker.ts tạm tắt rồi trả lại.
+- Tiêu cự: lệnh chế độ nhanh (khai báo 3600 px) và `--ref '{"focal":0}'` trên bộ có EXIF, với browser.ts của commit này và với bản chỉ dùng tiêu cự tự tính. `report.ground` của bộ đo là trung vị DTM.
+- Vi đo: `node e2e/flycam.micro.mjs`.
+
+SC-1165 và SC-1166, 24 ảnh, hai bộ ba lần xen kẽ. Bộ 1 từ 23:26 tới 23:36, tải 1 phút từng lần: main 1,7→2,3, 3,3→3,0, 4,0→2,5; nhánh 2,3→3,3, 3,0→4,0, 2,5→5,0. Bộ 2 từ 23:36 tới 23:45: nhánh 4,7→5,7, 2,8→3,6, 2,5→3,4; main 5,7→2,8, 3,7→2,5, 3,4→2,3. Trung vị bộ 1; bộ 2:
+
+| Chỉ số | main | nhánh | Tỉ lệ | Mục tiêu |
+|---|---|---|---|---|
+| Tổng thời gian | 121,2; 122,0 s | 65,4; 65,4 s | 0,539; 0,536 | ≤ 0,7 |
+| Tổng CPU-s | 334,6; 336,4 | 252,0; 253,1 | 0,753; 0,752 | ≤ 0,7, chưa đạt |
+| CPU-s ghép điểm | 130,7; 131,7 | 7,3; 5,4 | 0,055; 0,041 | ≤ 0,25 |
+| Worker, đỉnh PSS | 4, 3397 MB | 6, 5112; 5116 MB | | 6, ≤ 5,5 GB |
+| Điểm dày | 28333307 | 5546070 | 0,196 | ≤ 0,25 |
+| Dựng dày | 17,4 s, 32,3 CPU-s; 17,4 s, 31,9 CPU-s | 9,4 s, 52,2 CPU-s; 9,4 s, 52,8 CPU-s | 0,540; 0,542 | ≤ 0,7 |
+| Độ phủ DSM trước lấp lỗ | 0,6019: 3,273 triệu ô, 2127 m² | 0,6106: 3,417 triệu ô, 2221 m² | +0,9 điểm, diện tích +4,4% | không giảm quá 1 điểm |
+| Độ phủ sau lấp lỗ | main không lấp | 0,6596 | | |
+| Tác vụ dài luồng chính mỗi lần | 13,9 đến 14,2 s, dài nhất 304 đến 342 ms | 0,24 đến 0,32 s, dài nhất 82, 112, 101; 135, 126, 129 ms | | ≤ 2 s, không cái nào ≥ 200 ms |
+| Hoàn tất | 9,31; 9,36 s | 0,31; 0,29 s | 0,033; 0,031 | ≤ 0,2 |
+| Ortho | 6,32; 6,26 s | 3,52; 3,49 s, 13,3; 13,1 CPU-s trong worker | 0,557; 0,556 | ≤ 0,6 |
+| CPU-s tìm đặc trưng | 135,5; 135,3 | 153,2; 153,6 | 1,13; 1,14 | |
+
+Cả 12 lần: nhánh 24/24 ảnh, 4910 điểm liên kết, sai số 0,259 px, khớp tâm ảnh GPS 5,7 mm ngang và 0,75 mm đứng; main 24/24, 4851, 0,263 px, 5,7 mm và 0,67 mm.
+
+Tổng CPU-s chưa đạt SC-1165. Số 0,698 ghi trước review đo main rồi nhánh liền nhau, main gặp tải tới 7,7 nên CPU-s của main phình; đo xen kẽ cho 0,753 và 0,752 (lần đo xen kẽ trước đó, còn chọn cặp chỉ theo đáy/sâu: 0,745 và 0,744), khớp hai lần đo lại của người review (0,716 và 0,772). Ghép điểm bớt 124 CPU-s, nhưng 6 worker trên 8 nhân của i7-14700T 35 W chạy xung thấp hơn 4 worker nên cùng việc tốn thêm: tìm đặc trưng +18 CPU-s (cùng SIFT), dựng dày +20 CPU-s (ít điểm hơn 5 lần nhưng các làn cùng kéo bộ nhớ), Ortho +6 CPU-s (giải mã trong worker). Việc này mở ở T029.
+
+Tác vụ dài: hai lần đo lại của người review thấy 233 và 325 ms ở bước tìm đặc trưng. Hồ sơ CDP ở cuối mỗi lô cho hai phần: vòng cắt đặc trưng của ảnh đầu lô chạy khi JIT còn lạnh (sort có hàm so sánh và copyWithin từng hàng, khoảng 51 ms) và một lần MajorGC 55 đến 103 ms, trong đó khoảng 53 ms là quét bảng con trỏ mã WASM sau khi colmap-wasm 0.1.0 dừng các worker của nó. strongest() trong photos.ts cắt bằng vòng lặp thường và sort gốc của Float64Array, giữ đúng tập đặc trưng của bản cũ (kiểm thử đơn vị so với sort ổn định cũ, có điểm bằng nhau). Sau sửa, qua 12 lần của hai đợt đo xen kẽ (tải 2,3 đến 5,7), tác vụ dài nhất là 81 đến 170 ms; phần còn lại là GC mà trang không điều khiển được. Biên còn 30 ms và chưa đo ở tải cao hơn. Gộp lô lớn gấp 4 và 3 bộ giải mã Ortho đã thử, không giảm.
+
+Độ phủ DSM: số 0,6105 trước review là độ phủ sau lấp lỗ so với main không lấp; trước lấp lỗ nhánh chỉ 0,5663, giảm 3,6 điểm (3,17 so với 3,27 triệu ô). Phép căn không đổi (cặp liên tiếp cho đúng 0,6019 của main, khớp tâm ảnh 5,7 mm cả hai, điểm dày thô 28,30 so với 28,33 triệu), nhưng điểm xếp hạng cặp dựng dày log(1 + số điểm liên kết chung) − 6 × |đáy/sâu − 0,19| phụ thuộc cách ghép: ghép theo GPS đổi số điểm liên kết nên 2 trong 30 cặp đổi sang cặp phủ kém. densePairs() trong dense.ts giữ công thức đó nhưng thay số điểm liên kết bằng phần chồng phủ của hai khung ảnh; số điểm liên kết chỉ là bằng chứng chồng phủ (≥ 8) và để phân định khi bằng nhau. Chồng phủ và đáy/sâu đều tính theo bề rộng ảnh, nên không đổi khi bình sai đổi tiêu cự lấy độ sâu. Bản đầu chỉ xếp theo |đáy/sâu − 0,19| được bộ đo nhưng làm hai fixture e2e giảm, nên không giữ. Độ phủ trước lấp lỗ (bộ đo: trung vị 6 lần đo xen kẽ, các số khác 1 lần; độ phủ không đổi giữa các lần):
+
+| Bộ dữ liệu | main hoặc cách cũ | Chỉ theo đáy/sâu | Chồng phủ (giữ) |
+|---|---|---|---|
+| Bộ đo 24 ảnh, ghép theo GPS | 0,6019 (main, ghép liên tiếp); nhánh cũ 0,5663 | 0,6120 | 0,6106 |
+| Bộ đo 24 ảnh, ghép liên tiếp | 0,6019 | 0,6303 | 0,6287 |
+| Fixture mốc e2e, 8 ảnh, khai báo tiêu cự | 0,6575 | 0,6263 | 0,6666 |
+| Fixture GPS e2e, 8 ảnh, tiêu cự tự tính 938 px (thật 720 px) | 0,5759 | 0,4450 | 0,6348 |
+
+Trên bộ đo, ghép theo GPS và ghép liên tiếp cho 3,417 và 3,418 triệu ô có giá trị (main 3,273 triệu, +4,4%), nên DSM không còn phụ thuộc cách ghép. Kiểm thử đơn vị: ba dải 6 ảnh; đổi số điểm liên kết 900 so với 9 hoặc nhân cả tiêu cự và độ sâu với 1,9 đều không đổi tập cặp; dưới 8 điểm thì không chọn.
+
+Điểm ảnh trùng (12 ảnh, mọi cặp, 4 luồng; đo lại từ 22:48 tới 22:51 với mã sau review, trước khi đổi sang điểm chồng phủ; phần dựng dày, DEM và Ortho không đổi sau đó; nhánh tải 1,3→2,2, main 2,2→3,6): băm điểm ảnh giải mã của ortho.png 633fb314462c, dsm.png 3cf7365d8c98, dtm.png 59b98a567f19, ô của dsm.tif e837729b211c và dtm.tif 5b1cd8a33223 trùng main; 12/12 ảnh, 6112 điểm liên kết, sai số 0,238 px, độ phủ 0,5438 cả hai. Phép so này cho thấy dựng dày, DEM và Ortho song song giữ nguyên điểm ảnh khi cùng cặp; với cách chọn cặp mới DSM và Ortho khác main có chủ đích. e2e flycam.wasm.mjs kiểm thêm ortho.tif bằng ortho.png ở mọi điểm có alpha.
+
+Căn 40 ảnh (FR-1168, chế độ liên tiếp): main (tải 10,6→6,7) 222,5 s, 623,6 CPU-s, 316 cặp, 40/40 ảnh, 6101 điểm liên kết; nhánh 58cc30b (tải 6,7→7,5; mã căn ảnh không đổi sau đó ngoài cách cắt đặc trưng cho cùng tập điểm) 123,1 s, 356,1 CPU-s, 231 cặp (0,73 lần), 40/40 ảnh, 6452 điểm liên kết (106%).
+
+Tiêu cự (FR-1168, 24 ảnh, đủ chuỗi, mã cuối: dòng khai báo là abf-B2 của bộ 1, hai dòng sau chạy từ 23:45 tới 23:48, tải 2,3 đến 4,7). Người review thấy đặt tiêu cự EXIF sau bình sai làm sai số chiếu lại tăng từ 0,230 lên 0,259 px. Đúng, nhưng tiêu cự tự tính không tốt hơn: với khối bay thẳng đứng trên mặt đất phẳng, bình sai đổi tiêu cự lấy độ sâu và tự tính ra 6926 px trong khi cảnh dùng 3600 px.
+
+| Tiêu cự | Sai số | Khớp tâm ảnh GPS ngang; đứng | Trung vị DTM (đúng 50 m) | Độ phủ trước lấp lỗ | Điểm dày |
+|---|---|---|---|---|---|
+| Khai báo 3600 px | 0,259 px | 5,7; 0,8 mm | 49,83 m | 0,6106 | 5546070 |
+| EXIF 31 mm, 3582 px | 0,259 px | 5,8; 5,1 mm | 50,04 m | 0,6108 | 5539701 |
+| Chỉ tự tính, 6926 px | 0,230 px | 185; 941 mm | 13,07 m | 0,5319 | 5219899 |
+
+Cả ba căn 24/24 ảnh với 4910 điểm liên kết. EXIF đưa mặt đất về đúng 50 m và giữ độ phủ; bỏ EXIF thì mặt đất thấp 37 m và mất 8 điểm độ phủ (2,976 so với 3,418 triệu ô). Với bản chọn cặp chỉ theo đáy/sâu, bỏ EXIF còn mất 19 điểm. Vì vậy giữ EXIF: "căn ảnh không kém" của SC-1168 đạt theo vị trí camera và cao độ, còn sai số chiếu lại cao hơn 0,03 px vì tiêu cự không được bình sai lại sau khi đặt. Đây vẫn là đường tắt: colmap-wasm 0.1.0 không nhận tiêu cự khởi tạo (`_cw_map_begin(width, height)`), nên EXIF chỉ áp cho chuyến bay có trục máy ảnh song song; calibrate() từ chối khi trục lệch quá khoảng 1,1° và khi đó giữ tiêu cự tự tính. Báo cáo nay ghi cả tiêu cự đang dùng và tiêu cự tự tính, ví dụ "Căn ảnh · tiêu cự EXIF 3582 px, tự tính 6926 px.". Đưa EXIF vào làm tiêu cự khởi tạo của bình sai là T028. Kiểm thử đơn vị: 24 mm trên 5472×3648 cho 3648 px, sai ≤ 1 px.
+
+Tự lưu (SC-1166, 12 ảnh): nhánh e0ea921, chạy xen kẽ bật, tắt, tắt, bật, bật, tắt từ 21:04 tới 21:08, tải 1,3 đến 5,6. Bật: 28,0; 35,0; 32,1 s, trung vị 32,1 s và 131,5 CPU-s, ghi đĩa 324 MB mỗi lần. Tắt: 30,4; 34,5; 32,0 s, trung vị 32,0 s và 128,8 CPU-s, ghi 50 MB. Chậm thêm 0,3% (mục tiêu ≤ 5%); byte ghi bằng 0,20 lần main (mục tiêu ≤ 0,25). Số gốc main0 (tải 9,5 đến 12,9): bật 88,0 s, 196,0 CPU-s, 1599 MB; tắt 71,6 s, 188,2 CPU-s, 63 MB; chậm thêm 23%. So với đợt kiểm tra (B3 191,8 và B4 179,9 CPU-s) main0 lệch +2,2% và +4,6%, trong 20% (T020). Trước khi bỏ ortho.tif khỏi bản lưu hoàn tất (be76de1) cùng phép đo cho 423 MB (0,26 lần). Ba lần bật rồi ba lần tắt liền nhau cho 37,2 so với 31,1 s chỉ vì tải trôi trong lúc đo, nên phép so dùng thứ tự xen kẽ. Không đo lại main bật tự lưu trong đợt này vì mỗi lần ghi 1,6 GB lên đĩa còn khoảng 6 GB; số byte không phụ thuộc tải. Chưa đo lại tự lưu sau review; strongest() và densePairs() không đổi những gì được lưu.
+
+Vi đo (tải 5,1 đến 5,4): ghép một cặp JavaScript so với WASM SIMD 250 so với 9,1 ms ở 1400², 728 so với 28,8 ms ở 2400², 2019 so với 63,9 ms ở 4096²; quét 1800×768, 71 mức: JavaScript 1139 ms, SIMD 1 luồng 140 ms, 4 worker 60 ms. e2e flycam.compute.mjs: nhân ghép SIMD trùng bit bản JavaScript ở 20 ca.
+
+GeoTIFF (SC-1168): gdalinfo 3.11.4 trên tệp tiff() ghi: dsm 1038×787 Float32, Block=256x256, NoData -9999, Overviews 519x394, 260x197; ortho 2100×1500 bốn kênh, Block=256x256, Overviews 1050x750, 525x375, 263x188; rasterio đọc lại trùng mảng gốc. Cảnh báo EPSG của gdalinfo là do môi trường gis thiếu proj.db, không do tệp. e2e flycam.wasm.mjs kiểm bằng rasterio: ô 256, tổng quan tới cạnh ≤ 512, không nén, đọc thu nhỏ được. Lấp lỗ: kiểm thử đơn vị lỗ 5×5 trên mặt phẳng sai ≤ 1 cm, lỗ 30×30 và viền ngoài vẫn NoData; report.json ghi coverageBefore và coverage.
+
+Báo cáo (FR-1168): e2e kiểm stages cộng lại bằng seconds trong 5%, focalSource và pairing hợp lệ, dòng tiêu cự của cảnh báo, RMS của bảng fit.markers bằng fit.xy, fit.cameras có một dòng mỗi ảnh đã căn và RMS bằng fit.xy khi định vị GPS. Phép so phần dư chạy trong Chromium trên lần căn thật, không phải node --test, vì georef.ts nạp module không có đuôi tệp mà node --test không đọc được.
+
+Nguyên nhân đã sửa: dựng dày song song ban đầu tốn 2,3 lần CPU mỗi cặp vì nhân quét đi cả dải 768 hàng mỗi mức thị sai, các làn cùng kéo dữ liệu từ RAM; chia lát khoảng 2 MiB trạng thái đưa về 25,4 CPU-s ở phép so cùng cặp (trước đó 40,7). Ortho với mỗi dải tự giải mã ảnh tốn 29,8 CPU-s; bộ giải mã dùng chung rồi chia dải hàng còn 13,2 CPU-s và 3,4 s. Vòng cắt đặc trưng của cả lô trên luồng chính giữ trang 230 đến 280 ms; nay nhường sau mỗi ảnh và cắt bằng strongest().
 
 ### Xử lý Windows: căn ảnh
 Nhánh claude/flycam-perf-desktop-compute, mã ở commit 50a5159, main là origin/main cùng ngày (git archive). Bộ 27 ảnh 4000×3000 từ `bench_flight.py make DIR --count 27` (140 MB), chế độ cân bằng, chỉ căn ảnh, nhân release dựng từ cùng mã. Lệnh: `DATA=<bộ> PY=<python> OUT=<thư mục> [SRC=<tools/flycam của main>] [OMP=2] RUNS=3 tools/flycam/bench.sh <nhãn> <nhân> --mode balanced --phase align`, rồi `python tools/flycam/bench_flight.py table <OUT>/<nhãn>-*.json`. Main chạy với OMP 2 như Electron hiện tại; nhánh để flight.py tự đặt OMP bằng số luồng. Tải là tải 1 phút lúc bắt đầu từng lần.

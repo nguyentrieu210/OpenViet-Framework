@@ -80,9 +80,17 @@ export function createComputer(threads: number, memory: number, useGPU: boolean)
     }
     if (simd()) {
       try {
-        const data = vector(t);
+        // SPEC 116 FR-1165: each disparity streams the whole tile, so slices of about 2 MiB of
+        // sweep state stay in cache while pair lanes run side by side. Halo rows keep it exact.
+        const rows = Math.max(16, Math.floor(2 ** 21 / (40 * t.w)));
+        const output = new Uint16Array(6 * n),
+          dest = planes(output, n);
+        for (let start = 0; start < t.h; start += rows) {
+          const end = Math.min(t.h, start + rows);
+          planes(vector(slice(t, start, end)), t.w * (end - start)).forEach((p, k) => dest[k].set(p, t.w * start));
+        }
         used.add('WASM SIMD');
-        return data;
+        return output;
       } catch {
         /* compatibility below */
       }

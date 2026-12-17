@@ -7,7 +7,13 @@ import type { Result } from './results';
 import { checkMarkers, similarityCrs } from './survey';
 
 export type View = { index: number; center: number[]; r: Matrix };
-type Control = { local: number[]; target: number[]; id: string };
+type Control = { local: number[]; target: number[]; id: string; index?: number; rays?: number };
+type Residual = { dx: number; dy: number; dz: number };
+// SPEC 116 FR-1168: per-marker and per-camera residuals of the same fit, metres in its CRS.
+export type Fit = Result['fit'] & {
+  markers?: (Residual & { id: string; role: 'control' | 'check'; rays: number })[];
+  cameras?: (Residual & { index: number })[];
+};
 const sub = (x: number[], y: number[]) => x.map((v, i) => v - y[i]);
 const add = (x: number[], y: number[]) => x.map((v, i) => v + y[i]);
 const mul = (x: number[], k: number) => x.map((v) => v * k);
@@ -61,7 +67,7 @@ export function locate(
   if (mode === 'relative') return relative;
   const controls: Control[] = [],
     checks: Control[] = [];
-  const fit: Result['fit'] = { mode, epsg, height };
+  const fit: Fit = { mode, epsg, height };
   if (mode === 'gps') {
     const fixes = views.flatMap((v) => {
       const p = photos[v.index].position;
@@ -77,7 +83,12 @@ export function locate(
     fit.height = 'GPS ảnh · chưa kiểm định hệ cao';
     const utm = proj4('+proj=utm +zone=' + zone + (south ? ' +south' : '') + ' +datum=WGS84 +units=m');
     for (const { v, lon, lat, z } of fixes)
-      controls.push({ local: v.center, target: [...utm.forward([lon, lat]), z], id: String(v.index + 1) });
+      controls.push({
+        local: v.center,
+        target: [...utm.forward([lon, lat]), z],
+        id: String(v.index + 1),
+        index: v.index,
+      });
   } else {
     checkMarkers(params.marks, photos.length);
     similarityCrs(epsg, height);
@@ -99,7 +110,7 @@ export function locate(
       if (n < 2 || new SVD(lhs).condition > 1e6)
         throw Error('Mốc ' + m.id + ' cần hai ảnh đã căn có góc nhìn khác nhau.');
       const local = solve(lhs, rhs).to1DArray();
-      (m.role === 'check' ? checks : controls).push({ local, target: m.xyz, id: m.id });
+      (m.role === 'check' ? checks : controls).push({ local, target: m.xyz, id: m.id, rays: n });
     }
     if (!checks.length) throw Error('Cần ít nhất một điểm kiểm độc lập.');
   }
@@ -109,6 +120,16 @@ export function locate(
   fit.xy = Math.sqrt(residuals.reduce((s, [x, y]) => s + x * x + y * y, 0) / residuals.length);
   fit.z = Math.sqrt(residuals.reduce((s, [, , z]) => s + z * z, 0) / residuals.length);
   fit.residuals = checks.map((c, i) => ({ id: c.id, distance_m: Math.hypot(...residuals[i]) }));
+  const table = (c: Control) => {
+    const [dx, dy, dz] = error(c);
+    return { dx, dy, dz };
+  };
+  if (mode === 'gps') fit.cameras = controls.map((c) => ({ index: c.index!, ...table(c) }));
+  else
+    fit.markers = [
+      ...controls.map((c) => ({ id: c.id, role: 'control' as const, ...table(c), rays: c.rays! })),
+      ...checks.map((c) => ({ id: c.id, role: 'check' as const, ...table(c), rays: c.rays! })),
+    ];
   const passed =
     mode === 'gps' ||
     (fit.xy <= 0.5 && fit.z <= 0.5 && controls.every((c) => Math.hypot(...error(c)) <= 0.5));

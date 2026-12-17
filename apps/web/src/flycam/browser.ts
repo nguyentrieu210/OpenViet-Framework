@@ -14,15 +14,49 @@ import {
   type PairMatches,
 } from 'colmap-wasm';
 import { zipSync } from 'fflate';
-import { hash, type Photo } from './photos';
-import type { Params, Snapshot } from './project';
+import { exifFocal, gpsPairs, strongest, type Photo } from './photos';
+import { machine, type Params, type Snapshot } from './project';
 import type { Result, Run } from './results';
 import type { Progress } from './desktop';
 import { calibrate, locate } from './georef';
-import { surface } from './surface';
+import { surface, call, type Shrunk } from './surface';
+import type { Retiff } from './ortho.worker';
 
 type Pair = [number, number];
 type Notify = (progress: Progress) => void;
+// SPEC 116 FR-1166: SHA-256 off the main thread. The dense worker already hashed its cloud.
+async function digests(files: Map<string, File>, cloud: string | undefined, signal: AbortSignal) {
+  const out: Record<string, string> = {};
+  const worker = new Worker(new URL('./hash.worker.ts', import.meta.url), { type: 'module' });
+  try {
+    for (const [name, file] of files) {
+      signal.throwIfAborted();
+      out[name] =
+        name === 'cloud.ply' && cloud
+          ? cloud
+          : await new Promise<string>((resolve, reject) => {
+              const abort = () => reject(signal.reason);
+              signal.addEventListener('abort', abort, { once: true });
+              worker.onmessage = ({ data }) => {
+                signal.removeEventListener('abort', abort);
+                if (data.sum) resolve(data.sum);
+                else reject(Error(data.error));
+              };
+              worker.onerror = (e) => {
+                e.preventDefault();
+                signal.removeEventListener('abort', abort);
+                reject(Error('Không xác minh được tệp ' + name));
+              };
+              worker.postMessage(file);
+            });
+    }
+    return out;
+  } finally {
+    worker.terminate();
+  }
+}
+// SPEC 116 FR-1165: each worker receives an image's descriptors once; checkpoints
+// cover 32 pairs in one relaxed transaction, since matches can be computed again.
 async function matchCPU(
   desc: Uint8Array[],
   pairs: Pair[],
@@ -32,26 +66,32 @@ async function matchCPU(
   job?: Key,
 ) {
   const pool: Worker[] = [];
+  const out: PairMatches[] = [],
+    left: number[] = [],
+    pending: number[] = [];
   let next = 0,
     done = 0;
-  const out: PairMatches[] = [];
+  for (let start = 0; start < pairs.length; start += 32) {
+    const size = Math.min(32, pairs.length - start);
+    const cached = await readPart<PairMatches[]>(job, 'match:' + start);
+    if (cached?.length === size) {
+      cached.forEach((m, k) => (out[start + k] = m));
+      done += size;
+    } else for (let k = 0; k < size; k++) left.push(start + k);
+    pending.push(cached?.length === size ? 0 : size);
+  }
+  if (done) onProgress(done, pairs.length);
   try {
     await Promise.all(
-      Array.from({ length: Math.min(count, pairs.length) }, async () => {
+      Array.from({ length: Math.min(count, left.length) }, async () => {
         const worker = new Worker(new URL('./matcher.worker.ts', import.meta.url), { type: 'module' });
         pool.push(worker);
-        while (next < pairs.length) {
+        const sent = new Set<number>();
+        while (next < left.length) {
           signal.throwIfAborted();
-          const i = next++,
+          const i = left[next++],
             [a, b] = pairs[i];
-          const part = 'cpu:' + i;
-          const cached = await readPart<PairMatches>(job, part);
-          if (cached) {
-            out[i] = cached;
-            onProgress(++done, pairs.length);
-            continue;
-          }
-          signal.throwIfAborted();
+          const cache = [a, b].filter((k) => !sent.has(k)).map((k) => (sent.add(k), [k, desc[k].slice()] as const));
           out[i] = await new Promise<PairMatches>((resolve, reject) => {
             const abort = () => reject(signal.reason);
             signal.addEventListener('abort', abort, { once: true });
@@ -63,10 +103,23 @@ async function matchCPU(
               signal.removeEventListener('abort', abort);
               reject(Error('Lỗi ghép điểm trên CPU.'));
             };
-            worker.postMessage({ x: desc[a], y: desc[b] });
+            worker.postMessage(
+              { a, b, cache },
+              cache.map(([, d]) => d.buffer),
+            );
           });
-          await writePart(job, part, out[i], 'Ghép điểm · ' + (done + 1) + '/' + pairs.length);
           onProgress(++done, pairs.length);
+          const start = i - (i % 32);
+          if (!--pending[start / 32])
+            await writePart(
+              job,
+              'match:' + start,
+              out.slice(start, start + 32),
+              'Ghép điểm · ' + done + '/' + pairs.length,
+              [],
+              false,
+              'relaxed',
+            );
         }
       }),
     );
@@ -76,7 +129,14 @@ async function matchCPU(
   }
 }
 
-async function align(photos: Photo[], params: Params, signal: AbortSignal, notify: Notify, job?: Key) {
+async function align(
+  photos: Photo[],
+  params: Params,
+  signal: AbortSignal,
+  notify: Notify,
+  job: Key | undefined,
+  lap: (stage: string) => void,
+) {
   const p = params.profile;
   const ids = photos.flatMap((photo, i) => (!photo.unreadable && photo.duplicateOf == null ? [i] : []));
   if (ids.length < 3) throw Error('Cần thêm ảnh JPEG khác nhau có vùng chồng phủ.');
@@ -92,89 +152,71 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
     )
   )
     throw Error('Kiểm tra cạnh ảnh, luồng và RAM.');
-  const threads = Math.min(p.threads, defaultWorkers(), p.ram, ids.length);
+  const budget = machine(p, defaultWorkers());
+  const threads = Math.min(budget.threads, defaultWorkers(), budget.ram, ids.length);
   const side = Math.min(3200, p.side);
   const limit = p.mode === 'low' ? 1400 : p.mode === 'balanced' ? 2400 : 4096;
   const features: Features[] = [];
   let width = 0,
     height = 0;
+  // SPEC 116 FR-1166: decode and shrink the originals in workers, not on the main thread.
+  const shrinkers: Worker[] = [];
   // Resize and release each batch before decoding the next batch of originals.
-  for (let start = 0; start < ids.length; start = features.length) {
-    const part = 'features:' + start;
-    const cached = await readPart<{ width: number; height: number; batch: Features[] }>(job, part);
-    if (cached) {
-      width = cached.width;
-      height = cached.height;
-      features.push(...cached.batch);
-      notify({
-        label: 'Đã đọc điểm ' + features.length + '/' + ids.length,
-        percent: 5 + (32 * features.length) / ids.length,
-      });
-      continue;
-    }
-    const input = [];
-    for (const i of ids.slice(start, start + threads * 2)) {
-      signal.throwIfAborted();
-      const file = photos[i].file;
-      const image = await createImageBitmap(file);
-      let data: Blob = file;
-      try {
-        if (width && (width !== image.width || height !== image.height))
-          throw Error('Chọn ảnh cùng kích thước và cùng máy ảnh.');
-        width = image.width;
-        height = image.height;
-        const scale = side / Math.max(width, height);
-        if (scale < 1) {
-          const canvas = new OffscreenCanvas(Math.round(width * scale), Math.round(height * scale));
-          const ctx = canvas.getContext('2d')!;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-          data = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.96 });
-        }
-      } finally {
-        image.close();
-      }
-      input.push({ name: i + '.jpg', data });
-    }
-    const batch = await extractFeatures(input, {
-      workers: threads,
-      signal,
-      onProgress: (n) =>
+  try {
+    for (let start = 0; start < ids.length; start = features.length) {
+      const part = 'features:' + start;
+      const cached = await readPart<{ width: number; height: number; batch: Features[] }>(job, part);
+      if (cached) {
+        width = cached.width;
+        height = cached.height;
+        features.push(...cached.batch);
         notify({
-          label: 'Tìm điểm ' + (start + n) + '/' + ids.length,
-          percent: 5 + (32 * (start + n)) / ids.length,
-        }),
-    });
-    if (batch.length !== input.length) throw Error('Thiếu đặc trưng của một số ảnh.');
-    for (const f of batch) {
-      if (f.count > limit) {
-        // The extractor emits rows in scan order. Prefer larger, repeatable
-        // features across the whole frame, never just the top scan lines.
-        const scale = Array.from({ length: f.count }, (_, i) =>
-          Math.hypot(f.keypoints[6 * i + 2], f.keypoints[6 * i + 4]),
-        );
-        const order = scale
-          .map((_, i) => i)
-          .sort((a, b) => scale[b] - scale[a])
-          .slice(0, limit)
-          .sort((a, b) => a - b);
-        for (const [dst, src] of order.entries()) {
-          for (const data of [f.keypoints, f.descriptors, f.colors]) {
-            const stride = data.length / f.count;
-            data.copyWithin(dst * stride, src * stride, (src + 1) * stride);
-          }
-        }
-        f.count = limit;
-        f.keypoints = f.keypoints.slice(0, 6 * limit);
-        f.descriptors = f.descriptors.slice(0, 128 * limit);
-        f.colors = f.colors.slice(0, 3 * limit);
+          label: 'Đã đọc điểm ' + features.length + '/' + ids.length,
+          percent: 5 + (32 * features.length) / ids.length,
+        });
+        continue;
       }
-      features.push(f);
+      const chosen = ids.slice(start, start + threads * 2);
+      while (shrinkers.length < threads)
+        shrinkers.push(new Worker(new URL('./ortho.worker.ts', import.meta.url), { type: 'module' }));
+      const shrunk: Shrunk[] = [];
+      await Promise.all(
+        shrinkers.map(async (worker, k) => {
+          for (let n = k; n < chosen.length; n += threads)
+            shrunk[n] = await call<Shrunk>(worker, { kind: 'shrink', file: photos[chosen[n]].file, side }, signal);
+        }),
+      );
+      const input = chosen.map((i, n) => {
+        if (width && (width !== shrunk[n].width || height !== shrunk[n].height))
+          throw Error('Chọn ảnh cùng kích thước và cùng máy ảnh.');
+        width = shrunk[n].width;
+        height = shrunk[n].height;
+        return { name: i + '.jpg', data: shrunk[n].data };
+      });
+      const batch = await extractFeatures(input, {
+        workers: threads,
+        signal,
+        onProgress: (n) =>
+          notify({
+            label: 'Tìm điểm ' + (start + n) + '/' + ids.length,
+            percent: 5 + (32 * (start + n)) / ids.length,
+          }),
+      });
+      if (batch.length !== input.length) throw Error('Thiếu đặc trưng của một số ảnh.');
+      for (const f of batch) {
+        // SPEC 116 FR-1166: one photo per task; trimming a whole batch held the page 250 ms.
+        await new Promise((r) => setTimeout(r));
+        features.push(strongest(f, limit));
+      }
+      await writePart(job, part, { width, height, batch }, 'Tìm điểm · ' + features.length + '/' + ids.length);
     }
-    await writePart(job, part, { width, height, batch }, 'Tìm điểm · ' + features.length + '/' + ids.length);
+  } finally {
+    shrinkers.forEach((w) => w.terminate());
   }
+  lap('features');
+  const located = p.pairs === 'sequence' ? gpsPairs(ids.map((i) => photos[i])) : undefined;
   const pairs =
-    p.pairs === 'sequence' ? sequentialPairs(ids.length, { window: 8 }) : exhaustivePairs(ids.length);
+    p.pairs === 'sequence' ? (located ?? sequentialPairs(ids.length, { window: 8 })) : exhaustivePairs(ids.length);
   const desc = features.map((f) => f.descriptors);
   let matches: PairMatches[] | undefined,
     reason = '',
@@ -219,15 +261,37 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
     }
   }
   if (!matches) matches = await matchCPU(desc, pairs, threads, signal, status, job);
+  lap('matching');
   notify({ label: 'Căn ảnh và bình sai trong trình duyệt', percent: 68 });
-  const rec = await reconstruct(
+  let rec = await reconstruct(
     ids.map((i) => String(i).padStart(9, '0') + '.jpg'),
     features,
     matches,
     { signal },
   );
   signal.throwIfAborted();
-  if (params.ref.focal) calibrate(rec, features, (params.ref.focal * rec.camera.width) / width);
+  // Focals in original pixels: the report shows the estimate beside the focal in use.
+  const px = (f: number) => Math.round((f * width) / rec.camera.width);
+  const estimated = px(rec.camera.focal);
+  let focalSource: 'user' | 'exif' | 'estimated' = 'estimated';
+  const f35 = photos[ids[0]].focal35;
+  if (params.ref.focal) {
+    calibrate(rec, features, (params.ref.focal * rec.camera.width) / width);
+    focalSource = 'user';
+  } else if (f35 && ids.every((i) => photos[i].focal35 === f35)) {
+    // shortcut: colmap-wasm 0.1.0 takes no initial focal, so the EXIF focal sets the depth scale of a
+    // nadir flight like a declared focal; other flights keep the estimate. Pass it as the initial
+    // focal once colmap-wasm accepts one (SPEC 116 T028). Over flat ground the estimate trades focal
+    // for depth: 6926 px against the true 3600 px put the bench ground 37 m low.
+    const trial = structuredClone(rec);
+    try {
+      calibrate(trial, features, (exifFocal(f35, width, height) * rec.camera.width) / width);
+      rec = trial;
+      focalSource = 'exif';
+    } catch {
+      /* keep the estimated focal */
+    }
+  }
   const geo = locate(rec, ids, photos, params, rec.camera.width / width, rec.camera.height / height);
   const points = rec.points.map((q) => [...geo.transform(q.xyz), ...q.color]);
   const error = rec.points.reduce((s, q) => s + q.error, 0) / points.length;
@@ -235,7 +299,16 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
     throw Error('Không xác minh được mô hình.');
   const cameras = geo.views.map(({ index, center }) => ({ index, center }));
   const registered = new Set(cameras.map((v) => v.index));
-  const warnings = ['Căn ảnh · ' + (params.ref.focal ? 'tiêu cự khai báo' : 'tiêu cự tự tính') + '.'];
+  const focal = px(rec.camera.focal);
+  const warnings = [
+    'Căn ảnh · tiêu cự ' +
+      { user: 'khai báo', exif: 'EXIF', estimated: 'tự tính' }[focalSource] +
+      ' ' +
+      focal +
+      ' px' +
+      (focal === estimated ? '' : ', tự tính ' + estimated + ' px') +
+      '.',
+  ];
   if (!geo.passed) warnings.push('Sai số mốc vượt ngưỡng 0,5 m. Đã chặn tạo bản đồ.');
   if (geo.fit.mode === 'gps')
     warnings.push('Định vị GPS sơ bộ. Sai số hiển thị là độ khớp tâm ảnh, chưa có điểm kiểm độc lập.');
@@ -279,9 +352,12 @@ async function align(photos: Photo[], params: Params, signal: AbortSignal, notif
       config: {
         mode: p.mode,
         threads,
-        memoryMiB: p.ram * 1024,
+        memoryMiB: budget.ram * 1024,
         side,
         pairs: p.pairs,
+        pairing: (p.pairs === 'all' ? 'all' : located ? 'gps' : 'sequence') as 'sequence' | 'gps' | 'all',
+        matchedPairs: pairs.length,
+        focalSource,
         acceleration: { device: 'Trình duyệt', extraction: 'WASM', matching, reason },
       },
     },
@@ -319,6 +395,14 @@ export async function processBrowser(
   last?: Run,
 ) {
   const start = performance.now();
+  // SPEC 116 FR-1168: consecutive stage times that add up to report.seconds.
+  const stages: { name: string; seconds: number }[] = [];
+  let lapped = start;
+  const lap = (name: string) => {
+    const now = performance.now();
+    stages.push({ name, seconds: Math.round(now - lapped) / 1000 });
+    lapped = now;
+  };
   signal.throwIfAborted();
   const existing = previous ?? (await restoreModel(job));
   if (completed) {
@@ -330,9 +414,19 @@ export async function processBrowser(
       if (!dense?.cloud) throw Error('Thiếu tệp điểm dày đã lưu.');
       run.files.set('cloud.ply', dense.cloud);
     }
+    const png = run.files.get('ortho.png');
+    if (run.webOrtho && !run.files.has('ortho.tif') && png && run.report.orthoGrid) {
+      const worker = new Worker(new URL('./ortho.worker.ts', import.meta.url), { type: 'module' });
+      try {
+        const retiff: Retiff = { kind: 'retiff', png, grid: run.report.orthoGrid, epsg: run.report.fit.epsg! };
+        run.files.set('ortho.tif', (await call<{ tif: File }>(worker, retiff, signal)).tif);
+      } finally {
+        worker.terminate();
+      }
+    }
     return { model: existing, run };
   }
-  const model = existing ?? (await align(photos, params, signal, notify, job));
+  const model = existing ?? (await align(photos, params, signal, notify, job, lap));
   if (job && !existing) {
     const { geo, dense, ...base } = model;
     await writePart(
@@ -344,9 +438,10 @@ export async function processBrowser(
         views: geo.views.map((v) => ({ ...v, r: v.r.to1DArray() })),
       } satisfies SavedModel,
       'Đã căn ảnh',
-      ['features:', 'cpu:', 'gpu:'],
+      ['features:', 'cpu:', 'gpu:', 'match:'],
     );
   }
+  if (!existing) lap('align');
   signal.throwIfAborted();
   const { summary, points, geo } = model;
   const quality = params.profile.quality ?? original;
@@ -361,7 +456,7 @@ export async function processBrowser(
   const cam = cameraFor(model.camera, quality.dense, model.originalSide);
   if ((model.denseSide ?? 0) !== quality.dense) model.dense = undefined;
   model.denseSide = quality.dense;
-  const report: Result & { version: number } = {
+  const report: Result & { version: number; stages?: typeof stages } = {
     version: 1,
     ...summary,
     config: {
@@ -404,7 +499,7 @@ export async function processBrowser(
         };
     }
     report.denseResumed = !!model.dense;
-    const dense = model.dense ?? (await measure(model, photos, signal, notify, job, cam));
+    const dense = model.dense ?? (await measure(model, photos, signal, notify, cam));
     if (job && !report.denseResumed) {
       const pack = (v?: Float32Array) => v && new Blob([v.buffer as ArrayBuffer]);
       await writePart(
@@ -415,6 +510,7 @@ export async function processBrowser(
         ['pair:'],
       );
     }
+    lap('dense');
     model.dense = dense;
     report.config.densePixels = Math.max(cam.width, cam.height);
     report.denseGsd = dense.grid?.gsd;
@@ -436,13 +532,16 @@ export async function processBrowser(
         job,
         cam,
         quality,
+        lap,
         reuse,
       );
     }
   }
   notify({ label: 'Xác minh tệp kết quả', percent: 99 });
-  for (const [name, file] of files) report.files[name] = await hash(file, signal);
-  report.seconds = Math.round((performance.now() - start) / 10) / 100;
+  report.files = await digests(files, model.dense?.cloud === files.get('cloud.ply') ? model.dense?.hash : undefined, signal);
+  lap('finalize');
+  report.stages = stages;
+  report.seconds = Math.round((lapped - start) / 10) / 100;
   files.set('report.json', new File([JSON.stringify(report)], 'report.json', { type: 'application/json' }));
   signal.throwIfAborted();
   const run: Run = { report, files, local: false, webOrtho: files.has('ortho.tif') };
@@ -450,6 +549,8 @@ export async function processBrowser(
   const outputs = new Map(files);
   outputs.delete('sparse.zip');
   if (report.dense) outputs.delete('cloud.ply');
+  // SPEC 116 FR-1166: ortho.tif holds the ortho.png pixels; reopening rebuilds it.
+  if (run.webOrtho && report.orthoGrid) outputs.delete('ortho.tif');
   await writePart(
     job,
     'result',

@@ -254,3 +254,167 @@ test('Flycam textured scene GLB is read strictly (OpenVietGis 098 T002)', async 
   assert.equal(parseScene(build({ triangles: MAX_TRIANGLES })).indices.length, MAX_TRIANGLES * 3);
   assert.throws(() => parseScene(build({ triangles: MAX_TRIANGLES + 1 })), /tam giác/);
 });
+
+test('Flycam GeoTIFF is tiled with overviews and reads back, also from a single strip (SPEC 116 T026)', async () => {
+  const { tiff, readTiff } = await import('../src/flycam/quality.ts');
+  const grid = { left: 500000, top: 1200000, width: 700, height: 300, gsd: 0.05 };
+  const z = Float32Array.from({ length: 700 * 300 }, (_, i) => (i % 7 === 3 ? -9999 : 40 + (i % 1013) / 10));
+  const file = tiff(grid, 32648, z, 'dsm.tif');
+  const d = new DataView(await file.arrayBuffer());
+  const levels = [];
+  for (let ifd = d.getUint32(4, true); ifd; ifd = d.getUint32(ifd + 2 + 12 * d.getUint16(ifd, true), true)) {
+    const tags = {};
+    for (let k = 0; k < d.getUint16(ifd, true); k++) {
+      const e = ifd + 2 + 12 * k;
+      tags[d.getUint16(e, true)] = [d.getUint16(e + 2, true), d.getUint32(e + 4, true), d.getUint32(e + 8, true)];
+    }
+    levels.push(tags);
+  }
+  // 700 x 300, then 350 x 150; NewSubfileType marks the overview; geokeys and NoData on the first.
+  assert.deepEqual(
+    levels.map((t) => [t[254][2], t[256][2], t[257][2], t[322][2], t[323][2], t[324][1]]),
+    [
+      [0, 700, 300, 256, 256, 6],
+      [1, 350, 150, 256, 256, 2],
+    ],
+  );
+  assert.ok(levels[0][34735] && levels[0][33550] && levels[0][33922] && !levels[1][34735]);
+  const text = (t) => new TextDecoder().decode(new Uint8Array(d.buffer, t[42113][2], 5));
+  assert.equal(text(levels[0]), '-9999');
+  assert.deepEqual((await readTiff(file)).z, z);
+  // The second overview cell averages cells 2 and 702; 3 and 703 are NoData.
+  const second = new Float32Array(d.buffer, d.getUint32(levels[1][324][2], true), 2)[1];
+  assert.deepEqual([3, 703].map((i) => z[i]), [-9999, -9999]);
+  assert.ok(Math.abs(second - (z[2] + z[702]) / 2) < 1e-4);
+  // A colour ortho below 512 px has no overview.
+  const rgba = tiff({ ...grid, width: 300, height: 20 }, 32648, new Uint8ClampedArray(300 * 20 * 4).fill(9), 'o.tif');
+  const o = new DataView(await rgba.arrayBuffer());
+  assert.equal(o.getUint32(o.getUint32(4, true) + 2 + 12 * o.getUint16(o.getUint32(4, true), true), true), 0);
+  // GeoTIFF of a project saved before SPEC 116: one strip at byte 512.
+  const head = new DataView(new ArrayBuffer(512));
+  const tags = [
+    [256, 4, 3],
+    [257, 4, 2],
+    [258, 3, 32],
+    [259, 3, 1],
+    [273, 4, 512],
+    [277, 3, 1],
+    [278, 4, 2],
+    [279, 4, 24],
+    [339, 3, 3],
+  ];
+  head.setUint16(0, 0x4949, true);
+  head.setUint16(2, 42, true);
+  head.setUint32(4, 8, true);
+  head.setUint16(8, tags.length, true);
+  tags.forEach(([id, type, value], k) => {
+    head.setUint16(10 + 12 * k, id, true);
+    head.setUint16(12 + 12 * k, type, true);
+    head.setUint32(14 + 12 * k, 1, true);
+    if (type === 3) head.setUint16(18 + 12 * k, value, true);
+    else head.setUint32(18 + 12 * k, value, true);
+  });
+  const old = new Float32Array([1, 2, 3, 4, -9999, 6]);
+  assert.deepEqual(await readTiff(new Blob([head.buffer, old])), { width: 3, height: 2, z: old });
+  await assert.rejects(readTiff(rgba), /DEM/);
+});
+
+test('Flycam fills DEM holes within 8 cells only, never at the edge (SPEC 116 T026)', async () => {
+  const { fillHoles } = await import('../src/flycam/quality.ts');
+  const plane = (w, h) => Float32Array.from({ length: w * h }, (_, i) => 50 + 0.3 * (i % w) + 0.2 * Math.floor(i / w));
+  const hole = (z, w, x0, y0, size) => {
+    for (let y = y0; y < y0 + size; y++) for (let x = x0; x < x0 + size; x++) z[y * w + x] = -9999;
+  };
+  const small = plane(40, 40),
+    truth = small.slice();
+  hole(small, 40, 10, 20, 5);
+  assert.equal(fillHoles(small, 40, 40), 25);
+  assert.ok(small.every((v, i) => Math.abs(v - truth[i]) <= 0.01));
+  const large = plane(60, 60);
+  hole(large, 60, 15, 15, 30);
+  assert.equal(fillHoles(large, 60, 60), 0);
+  assert.equal(large.filter((v) => v === -9999).length, 900);
+  // The border ring and a small notch touching it are outside the covered area.
+  const edge = plane(20, 20);
+  for (let i = 0; i < 20; i++) edge[i] = edge[i * 20] = edge[i * 20 + 19] = edge[380 + i] = -9999;
+  hole(edge, 20, 1, 5, 3);
+  const corner = edge.slice();
+  hole(edge, 20, 8, 8, 2);
+  assert.equal(fillHoles(edge, 20, 20), 4);
+  assert.deepEqual(
+    [...edge].map((v, i) => (v === -9999) === (corner[i] === -9999)),
+    Array(400).fill(true),
+  );
+});
+
+test('Flycam dense pairs follow camera geometry, not sparse track counts (SPEC 116 T024)', async () => {
+  const { densePairs } = await import('../src/flycam/dense.ts');
+  // Three strips of six nadir cameras: 10 m apart along a strip, 14 m across, 100 m above ground.
+  const r = [1, 0, 0, 0, -1, 0, 0, 0, -1];
+  const views = Array.from({ length: 18 }, (_, i) => ({ index: i, center: [10 * (i % 6), 14 * Math.floor(i / 6), 100], r }));
+  const pairs = [];
+  for (let a = 0; a < 18; a++) for (let b = a + 1; b < 18; b++) pairs.push([a, b, 50]);
+  const cam = { focal: 3600, width: 4000, height: 3000 };
+  const chosen = densePairs(views, pairs, 100, cam);
+  // GPS matching finds far more tracks across strips; the dense pairs must not move.
+  const across = pairs.map(([a, b]) => [a, b, Math.floor(a / 6) === Math.floor(b / 6) ? 9 : 900]);
+  assert.deepEqual(densePairs(views, across, 100, cam), chosen);
+  // Flat ground lets bundle adjustment scale focal and depth together; the pairs must not move.
+  assert.deepEqual(densePairs(views, pairs, 190, { focal: 6840, width: 4000, height: 3000 }), chosen);
+  // A 20 m baseline is 0.2 of the depth with 82% overlap: two photos apart on a strip always pair.
+  for (let i = 0; i < 18; i++) if (i % 6 < 4) assert.ok(chosen.has(i + '-' + (i + 2)), 'pair ' + i);
+  // Fewer than 8 shared tracks is no overlap.
+  assert.equal(densePairs(views, pairs.map(([a, b]) => [a, b, 7]), 100, cam).size, 0);
+});
+
+test('Flycam keeps the largest features like the stable sort it replaced (SPEC 116 T023)', async () => {
+  const { strongest } = await import('../src/flycam/photos.ts');
+  let seed = 3;
+  const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  for (const [count, limit] of [[500, 120], [64, 64], [40, 80], [300, 1]]) {
+    // Few distinct scales, so many features tie at the cut.
+    const keypoints = Float32Array.from({ length: 6 * count }, (_, i) =>
+      i % 6 === 2 || i % 6 === 4 ? Math.floor(8 * next()) : next(),
+    );
+    const descriptors = Uint8Array.from({ length: 128 * count }, () => 256 * next());
+    const colors = Uint8Array.from({ length: 3 * count }, () => 256 * next());
+    const scale = Array.from({ length: count }, (_, i) => Math.hypot(keypoints[6 * i + 2], keypoints[6 * i + 4]));
+    const order = scale
+      .map((_, i) => i)
+      .sort((a, b) => scale[b] - scale[a])
+      .slice(0, limit)
+      .sort((a, b) => a - b);
+    const pick = (data, stride) => order.flatMap((i) => [...data.subarray(i * stride, (i + 1) * stride)]);
+    const copy = { count, keypoints: keypoints.slice(), descriptors: descriptors.slice(), colors: colors.slice() };
+    const kept = strongest(copy, limit);
+    assert.equal(kept.count, Math.min(count, limit));
+    assert.deepEqual([...kept.keypoints], pick(keypoints, 6));
+    assert.deepEqual([...kept.descriptors], pick(descriptors, 128));
+    assert.deepEqual([...kept.colors], pick(colors, 3));
+  }
+});
+
+test('Flycam GPS pairs, EXIF 35 mm focal and sequence fallback (SPEC 116 T021)', async () => {
+  const { gpsPairs, exifFocal, readPhoto } = await import('../src/flycam/photos.ts');
+  const { fixture } = await import('../../../e2e/spatial-jpeg.mjs');
+  // A two-line snake: lines are 0.0005 deg apart, photos 0.001 deg along a line.
+  const at = [0, 1, 2, 3, 3, 2, 1, 0].map((x, i) => ({
+    position: { longitude: 105 + 0.001 * x, latitude: i < 4 ? 0 : 0.0005 },
+  }));
+  const sequence = [];
+  for (let i = 0; i < 8; i++) for (let j = i + 1; j <= Math.min(7, i + 2); j++) sequence.push([i, j]);
+  const expected = [...sequence, [0, 7], [1, 6], [2, 5]].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  assert.deepEqual(gpsPairs(at, 1), expected);
+  assert.equal(gpsPairs([...at.slice(0, 6), {}, {}], 1), undefined);
+  assert.equal(gpsPairs([]), undefined);
+  // 24 mm equivalent on a 5472 x 3648 sensor of 13.2 mm width at 8.8 mm: 3648 px.
+  assert.ok(Math.abs(exifFocal(24, 5472, 3648) - 3648) < 1);
+  const tagged = await readPhoto(
+    fixture(true, ({ u16, entry }) => {
+      u16(52, 2);
+      entry(66, 0xa405, 3, 1, 24);
+    }),
+  );
+  assert.equal(tagged.focal35, 24);
+  assert.equal((await readPhoto(fixture())).focal35, undefined);
+});

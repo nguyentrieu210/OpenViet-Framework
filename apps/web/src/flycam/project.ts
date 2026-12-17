@@ -16,6 +16,17 @@ export type Profile = {
   outputs: string[];
 };
 export const presets = { low: [960, 2, 2, 480], balanced: [1800, 4, 4, 768], high: [3200, 8, 8, 1024] };
+// SPEC 116 FR-1165: presets size the browser pool to the machine, about 0.8 GB per SIFT
+// worker within half the device memory (at least 4 GB). Custom keeps the user's numbers.
+export function machine(profile: Profile, cap: number) {
+  if (profile.mode === 'custom') return { threads: profile.threads, ram: profile.ram };
+  const nav = globalThis.navigator as (Navigator & { deviceMemory?: number }) | undefined;
+  const ram = Math.max(4, (nav?.deviceMemory ?? 8) / 2);
+  return {
+    threads: Math.max(1, Math.min((nav?.hardwareConcurrency || 4) - 1, Math.floor(ram / 0.8), cap)),
+    ram,
+  };
+}
 export type Params = { name: string; ref: Reference; marks: Marker[]; profile: Profile };
 export const defaults: Params = {
   name: 'Chuyến bay mới',
