@@ -60,6 +60,24 @@
            "type": "CIMPolygonSymbol",
            "symbolLayers": [
             {
+             "type": "CIMSolidStroke",
+             "enable": true,
+             "capStyle": "Round",
+             "joinStyle": "Round",
+             "lineStyle3D": "Strip",
+             "miterLimit": 10,
+             "width": 0.7,
+             "color": {
+              "type": "CIMRGBColor",
+              "values": [
+               0,
+               0,
+               0,
+               100
+              ]
+             }
+            },
+            {
              "type": "CIMSolidFill",
              "enable": true,
              "color": {

@@ -17,6 +17,10 @@ test('SPEC 093 FR-014 · lyrx simple renderer: colour, opacity, size in points a
   assert.deepEqual(style,{color:'#ff0000',opacity:.5,radius:6,width:2});
   assert.equal(patch.glyph,'square');
   assert.equal(patch.classes,null);
+  // The fixture's marker lists its black outline stroke before the red fill, as ArcGIS Pro writes it.
+  const outline=JSON.parse(fixture('simple-point.lyrx')),marker=outline.layerDefinitions[0].renderer.symbol.symbol.symbolLayers[0].markerGraphics[0].symbol;
+  marker.symbolLayers.pop();
+  assert.deepEqual(decode(JSON.stringify(outline),row('Point')).style,{color:'#000000',opacity:1,radius:6,width:2},'stroke colour only without a fill');
   assert.ok(warnings.includes('Quy đổi điểm (pt) sang pixel ở 96 dpi. Bỏ hiệu ứng, nhãn và mức tỷ lệ.'));
 });
 
@@ -58,7 +62,7 @@ test('SPEC 093 FR-014 · lyrx refusals: pictures, other renderers, nesting, size
   refused(JSON.stringify({...doc,extra:deep}),point,'Tệp LYRX lồng quá sâu.');
   refused(JSON.stringify({...doc,pad:'x'.repeat(524288)}),point,'Tệp kiểu trống, quá lớn hoặc có ký tự lạ.');
   const hsv=structuredClone(doc);
-  hsv.layerDefinitions[0].renderer.symbol.symbol.symbolLayers[0].markerGraphics[0].symbol.symbolLayers[0].color={type:'CIMHSVColor',values:[0,100,100,100]};
+  hsv.layerDefinitions[0].renderer.symbol.symbol.symbolLayers[0].markerGraphics[0].symbol.symbolLayers[1].color={type:'CIMHSVColor',values:[0,100,100,100]};
   refused(JSON.stringify(hsv),point,'Chỉ nhận màu RGB của ArcGIS.');
   refused(fixture('simple-point.lyrx'),row('Polygon'),'Kiểu không cùng loại hình học.');
   // Other JSON is still an OpenViệt template.

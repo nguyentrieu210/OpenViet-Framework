@@ -190,7 +190,9 @@ function cimSymbol(ref:Cim,kind:string,initial:Snapshot,warnings:Set<string>){
     if(m?.type!=='CIMVectorMarker')fail('Chỉ nhận ký hiệu điểm dạng vector của ArcGIS.');
     used.add(m);
     style.radius=range(px(m.size)/2,2,20);
-    Object.assign(style,cimColor((g?.symbol?.symbolLayers??[]).find((l:Cim)=>['CIMSolidFill','CIMSolidStroke'].includes(l?.type))?.color));
+    const parts:Cim[]=(g?.symbol?.symbolLayers??[]).filter((l:Cim)=>l?.enable!==false);
+    // ArcGIS lists the outline stroke before the fill: the marker colour is the fill's, the stroke's only without a fill.
+    Object.assign(style,cimColor((parts.find(l=>l?.type==='CIMSolidFill')??parts.find(l=>l?.type==='CIMSolidStroke'))?.color));
     symbol=cimMarker(g?.geometry,warnings);
   }else if(kind==='line'){
     Object.assign(style,cimColor((stroke??fail('Thiếu nét ArcGIS.')).color));
