@@ -150,7 +150,7 @@ class DepthCache(unittest.TestCase):
                     self.assertEqual(build(), paths)
                     stereo.assert_called_once()
                     pair = stereo.call_args.args[:2]
-                    self.assertEqual(target.stem, "-".join(str(v["i"]) for v in pair))
+                    self.assertEqual(target.name.split(".")[0], "-".join(str(v["i"]) for v in pair))
                     stereo.reset_mock()
                     self.assertEqual(build(), paths)
                     stereo.assert_not_called()
@@ -261,13 +261,21 @@ class Workflow(unittest.TestCase):
                 self.assertAlmostEqual(ds.transform.c, grid["left"])
                 self.assertTrue(ds.bounds.left < 500000 < ds.bounds.right)
                 self.assertTrue(ds.bounds.bottom < 1200000 < ds.bounds.top)
+                self.assertEqual(ds.tags(ns="IMAGE_STRUCTURE").get("LAYOUT"), "COG")
+                self.assertTrue(ds.overviews(1))
                 if name == "ortho":
                     self.assertEqual(ds.count, 4)
                     self.assertGreater(ds.read(4).std(), 0)
                 else:
+                    self.assertEqual(ds.nodata, -9999)
                     z = ds.read(1)
-                    self.assertTrue(np.isnan(z).any() and np.isfinite(z).any())
-                    self.assertLess(abs(float(np.nanmedian(z)) - 50), 1)
+                    self.assertTrue(np.isfinite(z).all())
+                    valid = z != -9999
+                    self.assertTrue(valid.any() and not valid.all())
+                    self.assertLess(abs(float(np.median(z[valid])) - 50), 1)
+                    before, after = r[name + "Coverage"]
+                    self.assertLessEqual(before, after)
+                    self.assertAlmostEqual(after, valid.sum() / z.size)
 
     def test_independent_check_and_resume(self):
         p = copy.deepcopy(self.p)

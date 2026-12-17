@@ -1,16 +1,49 @@
 """CPU stereo in bounded pairs. Store intermediate points on disk, rasterize by tile."""
 
-import math, shutil
+import math, os, shutil
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import cv2
 import numpy as np
 import rasterio as rio
+import rasterio.shutil
+from rasterio.fill import fillnodata
 from rasterio.transform import from_origin
+from scipy import ndimage
 from scipy.spatial import cKDTree
 from scipy.ndimage import median_filter
 from PIL import Image
 from alignment import convert, kernel, matrix
 from profiles import space
+
+NODATA = -9999.0
+
+
+def fill_holes(z, reach=8):
+    """Interpolate NoData holes enclosed by data when every cell is within `reach` cells
+    of data. Larger holes and NoData connected to the raster edge stay NoData."""
+    empty = z == NODATA
+    labels, count = ndimage.label(empty)
+    if not count:
+        return z
+    far = ndimage.maximum(
+        ndimage.distance_transform_edt(empty), labels, np.arange(1, count + 1)
+    )
+    keep = np.r_[True, far > reach]
+    keep[np.r_[labels[0], labels[-1], labels[:, 0], labels[:, -1]]] = True
+    holes = ~keep[labels]
+    if not holes.any():
+        return z
+    # The conic search must reach the far side of an elongated hole; 3x3 smoothing
+    # passes relax the inverse-distance fill toward a plane (5x5 hole: 14 to 0.1 mm).
+    # fillnodata writes into its input, so it gets a copy.
+    filled = fillnodata(
+        z.copy(),
+        mask=(~empty).astype("u1"),
+        max_search_distance=4 * reach,
+        smoothing_iterations=20,
+    )
+    return np.where(holes, filled, z)
 
 
 def fits_stereo_window(extent, start, count):
@@ -110,11 +143,11 @@ def dense(views, work, progress):
                 pairs.add(pair)
     cache = work / "depth"
     cache.mkdir(exist_ok=True)
-    for seq, (a, b) in enumerate(sorted(pairs)):
-        progress(
-            f"Chiều sâu · cặp {seq + 1}/{len(pairs)}", 45 + int(25 * seq / len(pairs))
-        )
-        path = cache / f"{a}-{b}.npz"
+
+    def build(pair):
+        a, b = pair
+        # Older builds trust {a}-{b}.npz as absolute points: offset blocks never take that name.
+        path = cache / f"{a}-{b}.f32.npz"
         signature = path.with_suffix(".sha256")
         if path.is_file() and signature.is_file():
             # A partial or non-ASCII receipt invalidates just this pair.
@@ -124,26 +157,48 @@ def dense(views, work, progress):
                 with path.open("rb") as f:
                     actual = hashlib.file_digest(f, "sha256").hexdigest()
                 if actual.encode("ascii") == expected:
-                    continue
+                    return
         path.unlink(missing_ok=True)
         result = stereo(views[a], views[b], work, sparse)
         if result is None:
-            continue
-        temp = cache / "next.npz"
-        np.savez(temp, xyz=result[0], rgb=result[1])
+            return
+        # float32 offsets from the left camera centre: 15 instead of 27 bytes a point.
+        origin = np.asarray(views[a]["c"], float)
+        temp = cache / f"{a}-{b}.f32.next.npz"
+        np.savez(
+            temp, xyz=(result[0] - origin).astype("<f4"), rgb=result[1], origin=origin
+        )
         temp.replace(path)
         with path.open("rb") as f:
-            signature.write_text(hashlib.file_digest(f, "sha256").hexdigest())
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+        receipt = cache / f"{a}-{b}.f32.next"
+        receipt.write_text(digest)
+        receipt.replace(signature)
+
+    # SGBM and numpy release the GIL, so pairs overlap in threads.
+    todo = sorted(pairs)
+    progress(f"Chiều sâu · cặp 0/{len(todo)}", 45)
+    with ThreadPoolExecutor(max(1, min(4, (os.cpu_count() or 1) // 2))) as pool:
+        for seq, _ in enumerate(pool.map(build, todo)):
+            progress(
+                f"Chiều sâu · cặp {seq + 1}/{len(todo)}",
+                45 + int(25 * (seq + 1) / len(todo)),
+            )
     paths = [
-        cache / f"{a}-{b}.npz"
+        cache / f"{a}-{b}.f32.npz"
         for a, b in sorted(pairs)
-        if (cache / f"{a}-{b}.npz").is_file()
+        if (cache / f"{a}-{b}.f32.npz").is_file()
     ]
     if not paths:
         raise ValueError(
             "Không tạo được chiều sâu. Kiểm tra đường bay và độ chồng phủ."
         )
     return paths
+
+
+def depth(block):
+    """Absolute float64 points of a cached pair."""
+    return block["xyz"] + block["origin"]
 
 
 def process(views, fit, work, dest, profile, progress, report, scratch):
@@ -153,7 +208,7 @@ def process(views, fit, work, dest, profile, progress, report, scratch):
     count = 0
     for path in paths:
         with np.load(path) as block:
-            xyz = block["xyz"]
+            xyz = depth(block)
             count += len(xyz)
             step = max(1, len(xyz) // max(10, 30000 // len(paths)))
             sample.append(
@@ -182,7 +237,7 @@ end_header
             )
             for path in paths:
                 with np.load(path) as part:
-                    xyz = convert(part["xyz"], fit)
+                    xyz = convert(depth(part), fit)
                     packed = np.empty(
                         len(xyz), dtype=[("xyz", "<f8", 3), ("rgb", "u1", 3)]
                     )
@@ -211,6 +266,7 @@ end_header
         raise ValueError("Vùng phủ quá nhỏ.")
     area = w * h
     space(dest, area * 180 + count * 16)
+    space(scratch, area * 12 + len(views) * views[0]["w"] * views[0]["h"] * 3)
     x0, y0 = bottom[0], top[1]
     tile = profile["tile"]
     report["grid"] = dict(left=x0, top=y0, gsd=gsd, width=w, height=h)
@@ -221,7 +277,7 @@ end_header
     progress("Lập chỉ mục bề mặt", 71)
     for path in paths:
         with np.load(path) as block:
-            pts = convert(block["xyz"], fit)
+            pts = convert(depth(block), fit)
         x = np.floor((pts[:, 0] - x0) / gsd).astype("i8")
         y = np.floor((y0 - pts[:, 1]) / gsd).astype("i8")
         ok = (x >= 0) & (x < w) & (y >= 0) & (y < h)
@@ -242,19 +298,18 @@ end_header
             if name not in outputs and not (name == "ortho" and "mesh" in outputs):
                 continue
             color = name == "ortho"
-            dst = dest if name in outputs else scratch
+            # Tiles land in scratch; results get a Cloud Optimized copy at the end.
             layers[name] = stack.enter_context(
                 rio.open(
-                    dst / f"{name}.tif",
+                    scratch / f"{name}.tif",
                     "w",
                     driver="GTiff",
                     width=w,
                     height=h,
                     count=4 if color else 1,
                     dtype="uint8" if color else "float32",
-                    nodata=None if color else np.nan,
+                    nodata=None if color else NODATA,
                     tiled=True,
-                    compress="deflate",
                     BIGTIFF="IF_SAFER",
                     crs=f"EPSG:{fit['epsg']}",
                     transform=from_origin(x0, y0, gsd, gsd),
@@ -338,12 +393,21 @@ end_header
                         )[1]
                     )
                 ]
-                for j, v in enumerate(selected):
-                    cv2.imread(str(work / f"{v['i']}.png"))[:, :, ::-1].copy().tofile(
-                        scratch / f"{j}.rgb"
-                    )
+                # Raw RGB per camera, staged once per job and shared by later tiles.
+                for v in selected:
+                    raw = scratch / f"{v['i']}.rgb"
+                    if not raw.exists():
+                        image = cv2.imread(str(work / f"{v['i']}.png"))
+                        image[:, :, ::-1].copy().tofile(raw)
                 stats = kernel(
-                    dict(views=selected, grid=[x1, y1, gsd, tw, th]), scratch
+                    dict(
+                        views=selected,
+                        grid=[x1, y1, gsd, tw, th],
+                        threads=profile["threads"],
+                        # The kernel writes the OBJ text of the tile (same text as np.savetxt).
+                        obj=[x0, y0, w * gsd, h * gsd, vertices + 1] if obj else None,
+                    ),
+                    scratch,
                 )
                 rgba = np.fromfile(scratch / "ortho.rgba", "u1").reshape(th, tw, 4)
                 covered += np.count_nonzero(
@@ -355,8 +419,8 @@ end_header
                 )
                 ground = np.fromfile(scratch / "ground.bin", "<f4").reshape(th, tw)
                 for name, data in [
-                    ("dsm", upper[None]),
-                    ("dtm", ground[None]),
+                    ("dsm", np.where(np.isfinite(upper), upper, NODATA)[None]),
+                    ("dtm", np.where(np.isfinite(ground), ground, NODATA)[None]),
                     ("ortho", rgba.transpose(2, 0, 1)),
                 ]:
                     if name in layers:
@@ -364,31 +428,39 @@ end_header
                             data, window=rio.windows.Window(ox, oy, tw, th)
                         )
                 if obj:
-                    n = stats["vertices"]
-                    with (scratch / "mesh.bin").open("rb") as f:
-                        v = np.fromfile(f, "<f4", n * 5).reshape(n, 5).astype(float)
-                        tris = np.fromfile(f, "<u4").reshape(-1, 3) + vertices + 1
-                    v[:, 0] += x1
-                    v[:, 1] += y1
-                    np.savetxt(obj, v[:, :3], fmt="v %.5f %.5f %.5f")
-                    np.savetxt(
-                        obj,
-                        np.column_stack(
-                            ((v[:, 0] - x0) / (w * gsd), 1 - (y0 - v[:, 1]) / (h * gsd))
-                        ),
-                        fmt="vt %.8f %.8f",
-                    )
-                    np.savetxt(
-                        obj, np.repeat(tris, 2, axis=1), fmt="f %d/%d %d/%d %d/%d"
-                    )
-                    vertices += n
-                    faces += len(tris)
+                    # Text mode on both sides keeps the CRLF line ends of Windows.
+                    with (scratch / "mesh.obj").open(encoding="ascii") as part:
+                        shutil.copyfileobj(part, obj, 1 << 20)
+                    vertices += stats["vertices"]
+                    faces += stats["faces"]
         report.update(faces=faces, coverage=covered / area)
         if "ortho" in layers and not covered:
             raise ValueError("Không có vùng ảnh phủ bề mặt.")
         if obj and not faces:
             raise ValueError("Không đủ điểm để tạo mặt.")
+    shutil.rmtree(bins)
     for name, layer in layers.items():
+        if name != "ortho":
+            # shortcut: whole-band fill in RAM; window it once grids outgrow the budget.
+            if area * 32 > profile["memoryMiB"] * 2**20:
+                report["warnings"].append(f"Lưới quá lớn, chưa lấp lỗ {name.upper()}.")
+            else:
+                with rio.open(layer.name, "r+") as ds:
+                    z = ds.read(1)
+                    before = np.count_nonzero(z != NODATA) / area
+                    z = fill_holes(z)
+                    ds.write(z, 1)
+                after = np.count_nonzero(z != NODATA) / area
+                report[name + "Coverage"] = [before, after]
+        if name in outputs:
+            rasterio.shutil.copy(
+                layer.name,
+                dest / f"{name}.tif",
+                driver="COG",
+                compress="deflate",
+                blocksize=256,
+                bigtiff="IF_SAFER",
+            )
         with rio.open(layer.name) as ds:
             factor = min(1.0, 1600 / max(w, h))
             data = ds.read(
@@ -406,11 +478,11 @@ end_header
                     img.save(dest / "ortho.png")
             else:
                 z = data[0]
-                valid = np.isfinite(z)
+                valid = z != NODATA
                 if not valid.any():
                     raise ValueError(f"Không có cao độ hợp lệ cho {name}.")
-                lo, hi = np.nanpercentile(z, [1, 99])
-                norm = np.nan_to_num((z - lo) / max(0.001, hi - lo)).clip(0, 1)
+                lo, hi = np.percentile(z[valid], [1, 99])
+                norm = ((z - lo) / max(0.001, hi - lo)).clip(0, 1)
                 rgb = cv2.applyColorMap(
                     (norm * 255).astype("u1"), cv2.COLORMAP_VIRIDIS
                 )[:, :, ::-1]
@@ -418,4 +490,3 @@ end_header
                     dest / f"{name}.png"
                 )
                 report[name + "Range"] = [float(lo), float(hi)]
-    shutil.rmtree(bins)

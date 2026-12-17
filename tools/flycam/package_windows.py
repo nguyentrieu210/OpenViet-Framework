@@ -33,6 +33,9 @@ def x64(file):
 
 
 def package(assets, kernel, out, strip):
+    # A debug kernel is ~90 MB and 5x slower per tile than release (SPEC 116).
+    if kernel.stat().st_size > 20 * 2**20:
+        raise ValueError("Kernel over 20 MB. Build it with cargo build --release.")
     root = out / "OpenViet-Flycam"
     root.mkdir(parents=True)
     from fixture import make
@@ -157,7 +160,7 @@ def package(assets, kernel, out, strip):
         + (gis / "Cargo.toml").read_text().split("[workspace.package]")[1]
     )
     (source / "BUILD.txt").write_text(
-        "OpenVietGis 277af6fb062c72a25c0ddd7d5a3c72eefc68d053. Run cargo build --locked --target x86_64-pc-windows-gnu from kernel with Rust 1.100.1 and MinGW-w64. Sources for numerical dependencies are identified by Cargo.lock and requirements.txt. See HUONG-DAN.txt for the host build.\n"
+        "OpenVietGis 277af6fb062c72a25c0ddd7d5a3c72eefc68d053. Run cargo build --release --locked --target x86_64-pc-windows-gnu from kernel with Rust 1.100.1 and MinGW-w64. Sources for numerical dependencies are identified by Cargo.lock and requirements.txt. See HUONG-DAN.txt for the host build.\n"
     )
     notices = []
     for dep in sorted(

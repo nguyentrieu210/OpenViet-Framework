@@ -10,10 +10,13 @@ use serde_json::{json, Value};
 use std::{
     fs,
     io::{self, BufWriter, Read, Write},
+    sync::atomic::AtomicBool,
 };
 type XYZ = [f64; 3];
 #[derive(Deserialize)]
 struct View {
+    /// Camera number; the tile reads its raw image from `{i}.rgb`.
+    i: usize,
     r: [XYZ; 3],
     c: XYZ,
     k: [f64; 4],
@@ -48,6 +51,12 @@ struct Request {
     #[serde(default)]
     gps: Vec<(usize, XYZ)>,
     grid: Option<(f64, f64, f64, u32, u32)>,
+    /// Thread budget of the job; every core when absent.
+    #[serde(default)]
+    threads: Option<usize>,
+    /// OBJ frame of the whole grid: left, top, width and height in metres, first vertex number.
+    #[serde(default)]
+    obj: Option<(f64, f64, f64, f64, u64)>,
 }
 fn align(q: &Request) -> Result<Value, String> {
     if q.marks.is_empty() {
@@ -166,8 +175,7 @@ fn surface(q: &Request, grid: Grid) -> Result<Value, String> {
     let buffers = q
         .views
         .iter()
-        .enumerate()
-        .map(|(i, _)| fs::read(format!("{i}.rgb")))
+        .map(|v| fs::read(format!("{}.rgb", v.i)))
         .collect::<io::Result<Vec<_>>>()
         .map_err(|e| e.to_string())?;
     let images = q
@@ -181,9 +189,26 @@ fn surface(q: &Request, grid: Grid) -> Result<Value, String> {
             rgb,
         })
         .collect::<Vec<_>>();
-    let rgba = ortho::render(grid, &dem, &images, None, 32 << 20, 1_024_000_000)
+    let threads = q
+        .threads
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
+    let rgba = ortho::Renderer::new(threads.clamp(1, 32))
+        .and_then(|r| {
+            r.render(
+                grid,
+                &dem,
+                &images,
+                None,
+                32 << 20,
+                1_024_000_000,
+                &AtomicBool::new(false),
+            )
+        })
         .map_err(|e| format!("render {e:?}"))?;
     write("ortho.rgba", &rgba)?;
+    let Some((left, top, width_m, height_m, first)) = q.obj else {
+        return Ok(json!({"accepted":dtm.accepted,"vertices":0,"faces":0}));
+    };
     let model = mesh::terrain(
         grid,
         &dem,
@@ -193,18 +218,33 @@ fn surface(q: &Request, grid: Grid) -> Result<Value, String> {
         (grid.gsd * 12.).max(2.) as f32,
     )
     .map_err(|e| format!("mesh {e:?}"))?;
-    let mut out = BufWriter::new(fs::File::create("mesh.bin").map_err(|e| e.to_string())?);
-    for v in &model.vertices {
-        for n in v.xyz.into_iter().chain(v.uv) {
-            out.write_all(&n.to_le_bytes()).map_err(|e| e.to_string())?;
+    // Same text and arithmetic as the former np.savetxt writer in products.py: both
+    // print the exact decimal rounded half to even, and serde_json parses floats exactly
+    // (float_roundtrip), so the f64 inputs match Python's.
+    let mut out = BufWriter::new(fs::File::create("mesh.obj").map_err(|e| e.to_string())?);
+    let at = |v: &mesh::Vertex| {
+        (
+            v.xyz[0] as f64 + grid.origin_x,
+            v.xyz[1] as f64 + grid.origin_y,
+        )
+    };
+    let mut text = || -> io::Result<()> {
+        for v in &model.vertices {
+            let (x, y) = at(v);
+            writeln!(out, "v {x:.5} {y:.5} {:.5}", v.xyz[2] as f64)?;
         }
-    }
-    for face in &model.triangles {
-        for i in face {
-            out.write_all(&i.to_le_bytes()).map_err(|e| e.to_string())?;
+        for v in &model.vertices {
+            let (x, y) = at(v);
+            let (u, w) = ((x - left) / width_m, 1. - (top - y) / height_m);
+            writeln!(out, "vt {u:.8} {w:.8}")?;
         }
-    }
-    out.flush().map_err(|e| e.to_string())?;
+        for face in &model.triangles {
+            let [a, b, c] = face.map(|i| u64::from(i) + first);
+            writeln!(out, "f {a}/{a} {b}/{b} {c}/{c}")?;
+        }
+        out.flush()
+    };
+    text().map_err(|e| e.to_string())?;
     Ok(
         json!({"accepted":dtm.accepted,"vertices":model.vertices.len(),"faces":model.triangles.len()}),
     )

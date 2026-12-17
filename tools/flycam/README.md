@@ -20,7 +20,7 @@ Nếu trình điều khiển hoặc ghép điểm gặp lỗi, ứng dụng th�
 2. Căn ảnh. Mặc định Cân bằng. Khi có đủ vị trí GPS và độ cao, ứng dụng chọn bản đồ sơ bộ. Có thể chọn Mốc đo để dùng điểm khống chế và điểm kiểm. Ảnh thiếu tọa độ vẫn có thể dựng 3D trong hệ tương đối. Lần đầu chọn nơi lưu dự án. Sau khi căn, kéo để xoay, cuộn để thu phóng, nhấp đúp để đặt lại. Ô vàng là camera.
 3. Tạo DEM khi đã định vị. Xem Bề mặt và Địa hình. Lớp địa hình chỉ là ước tính từ những gì ảnh nhìn thấy.
 4. Tạo Ortho để ghép bình đồ trực giao. Bấm các đỉnh trên bình đồ để đo. Đường đo là tổng các đoạn liên tiếp. Diện tích tự khép kín.
-5. Xuất sản phẩm. Mở thư mục kết quả hoặc bấm tệp để lưu riêng. Giữ chung model.obj, model.mtl và texture.png. Với bình đồ đã định vị, dùng WebP và S3 để xuất bản web.
+5. Xuất sản phẩm. Mở thư mục kết quả hoặc bấm tệp để lưu riêng. Giữ chung model.obj, model.mtl và texture.png. Với bình đồ đã định vị, dùng WebP và S3 để xuất bản web. dsm.tif, dtm.tif và ortho.tif là Cloud Optimized GeoTIFF có ảnh tổng quan. DSM và DTM dùng -9999 cho ô trống. Lỗ trong vùng phủ mà mọi ô cách ô có giá trị tối đa 8 ô được nội suy; lỗ lớn hơn và vùng ngoài giữ -9999. Báo cáo ghi độ phủ trước và sau khi lấp tại dsmCoverage, dtmCoverage.
 
 Chạy tự động dùng các sản phẩm đã chọn. Mở Nâng cao để chọn ghép theo tuyến hoặc tất cả cặp, hiệu chuẩn tiêu cự và đầu ra. Dùng Tiết kiệm cho máy ít RAM. Có thể Dừng, chạy lại và dùng lại các bước đã kiểm tra.
 
@@ -52,7 +52,7 @@ Chương trình không đặt hạn ngạch tổng số ảnh hoặc kích thư�
 
 ## Dựng lại trong môi trường phát triển
 
-Dùng checkout Framework có SPEC 030. Đặt mã OpenVietGis tại ../gis theo research.md. Dựng tools/flycam bằng cargo build --locked và thêm --target x86_64-pc-windows-gnu cho bản Windows. Biến FLYCAM_KERNEL dùng trong kiểm thử trỏ tới bản cùng hệ điều hành. Cài requirements.txt trong môi trường Python 3.12 riêng. Chạy scripts/verify-flycam.mjs từ gốc sau khi chuẩn bị phụ thuộc theo docs/spec-gate.md. Dùng e2e/flycam.desktop.mjs với FLYCAM_ELECTRON trỏ đến Electron 45.7.0 trong môi trường desktop kiểm thử riêng.
+Dùng checkout Framework có SPEC 030. Đặt mã OpenVietGis tại ../gis theo research.md. Dựng tools/flycam bằng cargo build --release --locked và thêm --target x86_64-pc-windows-gnu cho bản Windows. Bản debug chậm hơn khoảng 5 lần mỗi ô và trình đóng gói từ chối nhân lớn hơn 20 MB. Biến FLYCAM_KERNEL dùng trong kiểm thử trỏ tới bản release cùng hệ điều hành. Cài requirements.txt trong môi trường Python 3.12 riêng. Chạy scripts/verify-flycam.mjs từ gốc sau khi chuẩn bị phụ thuộc theo docs/spec-gate.md. Dùng e2e/flycam.desktop.mjs với FLYCAM_ELECTRON trỏ đến Electron 45.7.0 trong môi trường desktop kiểm thử riêng.
 
 Dùng package_windows.py với ba tham số là thư mục tài nguyên, tệp kernel Windows và thư mục đầu ra mới. Tài nguyên gồm electron-v45.7.0-win32-x64.zip từ Electron Releases, colmap-x64-windows-cuda.zip từ bản phát hành 3.13.0 (mã SHA-256 cố định trong trình đóng gói), python.zip từ bộ nhúng CPython 3.12.10 x64 và wheels/ từ requirements.txt cho Windows x64 CPython 3.12, gồm colorama. Không đóng gói dữ liệu khách hàng, khóa, bộ nhớ đệm và dự án thử.
 
