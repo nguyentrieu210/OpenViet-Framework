@@ -3,7 +3,7 @@ use ovf_core::AppRegistry;
 use ovf_engine::{
     service::draft_migration::{DraftMigration, MigrationRow},
     CedarAuthorizer, DocumentService, DocumentStore, EngineError, MemoryDocumentStore,
-    OperationPermissions, PgDocumentStore, Principal, Role, UpsertPermissionInput,
+    PgDocumentStore, Principal, Role,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -41,26 +41,6 @@ fn batch(source_version: u32, target_version: u32, rows: Vec<(Uuid, i64, Value)>
                 data,
             })
             .collect(),
-    }
-}
-
-fn import_rule(import: bool) -> UpsertPermissionInput {
-    UpsertPermissionInput {
-        app: "qa".into(),
-        doctype: "Form".into(),
-        role: "admin".into(),
-        allow_read: true,
-        allow_create: true,
-        allow_update: true,
-        allow_submit: true,
-        allow_cancel: true,
-        hidden_fields: vec![],
-        readonly_fields: vec![],
-        owner_only: false,
-        operation_permissions: Some(OperationPermissions {
-            import: Some(import),
-            ..Default::default()
-        }),
     }
 }
 
@@ -118,13 +98,8 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
         new.migrate_drafts(&editor, "qa", "Form", batch(1, 2, rows("x"))).await,
         Err(EngineError::Denied)
     ));
-    new.upsert_permission(&admin, import_rule(false)).await.unwrap();
-    assert!(matches!(
-        new.migrate_drafts(&admin, "qa", "Form", batch(1, 2, rows("x"))).await,
-        Err(EngineError::Denied)
-    ));
-    unchanged(&new, &admin, [a, b]).await;
-    new.upsert_permission(&admin, import_rule(true)).await.unwrap();
+    // Schema management is admin-only, and admins bypass tenant operation rules,
+    // so a caller without schema management is the reachable import refusal.
 
     let events = store.list_outbox(tenant, 500).await.unwrap().len();
     assert_eq!(

@@ -196,7 +196,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn readiness_reports_the_store_and_is_never_cached() {
+    async fn ready_endpoint_reports_the_store_and_is_never_cached() {
         for (app, status) in [
             (authenticated_app().0, StatusCode::OK),
             (metadata_only_app(), StatusCode::SERVICE_UNAVAILABLE),
