@@ -41,7 +41,8 @@ export function visibleMask(c:Cloud,f:Filter){
 
 export type XYZ=readonly [number,number,number];
 type XY=readonly [number,number];
-/** Metric for projected codes of displayCrs.ts, geographic for 4326 and 4756, otherwise source units. */
+/** Metric for projected codes of displayCrs.ts (3857 measured on the ellipsoid, see local), geographic for 4326 and 4756,
+ * otherwise source units. */
 export const frame=(epsg?:number)=>epsg===4326||epsg===4756?'geographic':catalog.some(c=>c.code===epsg)?'metric':'source';
 const A=6378137,E2=(2-1/298.257223563)/298.257223563,D=Math.PI/180;
 function ecef([lon,lat,h]:XYZ){
@@ -49,8 +50,12 @@ function ecef([lon,lat,h]:XYZ){
   const s=Math.sin(lat*D),n=A/Math.sqrt(1-E2*s*s),r=(n+h)*Math.cos(lat*D);
   return [r*Math.cos(lon*D),r*Math.sin(lon*D),(n*(1-E2)+h)*s];
 }
-/** Cartesian offsets from `origin`: east, north, up of the local tangent plane for geographic CRS, source axes otherwise. */
+const mercator=([x,y,h]:XYZ):XYZ=>[x/A/D,Math.atan(Math.sinh(y/A))/D,h];
+/** Cartesian offsets from `origin`: east, north, up of the local tangent plane for geographic CRS and Web Mercator,
+ * source axes otherwise. */
 export function local(epsg:number|undefined,origin:XYZ):(p:XYZ)=>XYZ{
+  // Web Mercator grid lengths grow by 1/cos(latitude): go back to longitude, latitude (exact spherical inverse).
+  if(epsg===3857){const to=local(4326,mercator(origin));return p=>to(mercator(p))}
   if(frame(epsg)!=='geographic')return p=>[p[0]-origin[0],p[1]-origin[1],p[2]-origin[2]];
   const o=ecef(origin),sl=Math.sin(origin[1]*D),cl=Math.cos(origin[1]*D),so=Math.sin(origin[0]*D),co=Math.cos(origin[0]*D);
   return p=>{

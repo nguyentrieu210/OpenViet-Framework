@@ -62,16 +62,26 @@ test('SPEC 032 FR-001 · sampling keeps each attribute with its own point',async
   for(let i=0;i<3;i++)vertex(view(b),h.offset+h.stride*i,h,out);
   const xyz=out.finish();assert.deepEqual([...xyz.points],[0,0,0,1,-1,1,2,-2,2]);assert.equal(xyz.classes,undefined);
 });
-test('SPEC 032 FR-001 · EPSG from GeoKey 3072 or 2048 and from the last WKT authority',async()=>{
+test('SPEC 032 FR-001 · EPSG from GeoKey 3072, or 2048 for model type 2, and from the root WKT authority',async()=>{
   const proj=k=>vlr('LASF_Projection',34735,geoKeys(k));
   assert.equal((await decode(las(2,1,3,[proj([[1024,1],[3072,32648]])]))).epsg,32648);
   assert.equal((await decode(las(2,3,3,[proj([[1024,2],[2048,4326]])]))).epsg,4326);
   assert.equal((await decode(las(2,1,3,[proj([[2048,4326],[3072,9210]])]))).epsg,9210);
   assert.equal((await decode(las(2,1,3,[proj([[3072,32767]])]))).epsg,undefined);
+  // A user-defined projection on a VN-2000 base: the geographic base is not the CRS of the points.
+  assert.equal((await decode(las(2,1,3,[proj([[1024,1],[3072,32767],[2048,4756]])]))).epsg,undefined);
+  assert.equal((await decode(las(2,1,3,[proj([[1024,1],[2048,4756]])]))).epsg,undefined);
+  assert.equal((await decode(las(2,1,3,[proj([[1024,2],[2048,4756],[3072,32648]])]))).epsg,4756);
   const wkt1='PROJCS["VN-2000 / UTM zone 48N",GEOGCS["VN-2000",AUTHORITY["EPSG","4756"]],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AUTHORITY["EPSG","3405"]]';
   assert.equal((await decode(las(4,6,3,[vlr('LASF_Projection',2112,Buffer.from(wkt1+'\0'))]))).epsg,3405);
   const wkt2='PROJCRS["VN-2000 / TM-3 105-45",BASEGEOGCRS["VN-2000",ID["EPSG",4756]],ID["EPSG",9210]]';
   assert.equal((await decode(las(4,7,3,[vlr('other',1,Buffer.alloc(8)),vlr('LASF_Projection',2112,Buffer.from(wkt2))]))).epsg,9210);
+  // Compound CRS: the horizontal part, not the vertical one written last; no root code means none, never a nested one.
+  const wkt=t=>decode(las(4,6,3,[vlr('LASF_Projection',2112,Buffer.from(t+'\0'))])).then(c=>c.epsg);
+  const utm='PROJCS["WGS 84 / UTM zone 48N",GEOGCS["WGS 84",DATUM["WGS_1984",AUTHORITY["EPSG","6326"]],AUTHORITY["EPSG","4326"]],AUTHORITY["EPSG","32648"]]';
+  assert.equal(await wkt('COMPD_CS["UTM 48N + EGM96",'+utm+',VERT_CS["EGM96 height",VERT_DATUM["EGM96",2005,AUTHORITY["EPSG","5171"]],AUTHORITY["EPSG","5773"]]]'),32648);
+  assert.equal(await wkt('COMPOUNDCRS["x",PROJCRS["a [b]",BASEGEOGCRS["VN-2000",ID["EPSG",4756]],ID["EPSG",9210,URI["urn:ogc:def:crs:EPSG::9210"]]],VERTCRS["h",ID["EPSG",5773]],ID["EPSG",9999]]'),9210);
+  assert.equal(await wkt('PROJCS["custom TM",GEOGCS["VN-2000",AUTHORITY["EPSG","4756"]],UNIT["metre",1,AUTHORITY["EPSG","9001"]]]'),undefined);
   // A VLR running past the point offset is refused.
   const bad=las(2,1,3,[proj([[3072,32648]])]);bad.writeUInt16LE(400,227+20);
   await assert.rejects(decode(bad));
@@ -131,6 +141,13 @@ test('SPEC 032 FR-004 · picking, SD/HD/ΔH, polyline, polygon area, self-inters
   assert.equal(frame(4326),'geographic');assert.equal(frame(4756),'geographic');assert.equal(frame(3405),'metric');assert.equal(frame(2154),'source');
   assert.ok(Math.abs(g.legs[0].hd-110.574)<0.01,String(g.legs[0].hd));assert.ok(Math.abs(g.area-110.574*111.319/2)<1);
   assert.throws(()=>measure([[500000,1200000,0],[500001,1200000,0]],4326),/kinh độ, vĩ độ/);
+  // Web Mercator near Hà Nội (21°): the same points as longitude, latitude give the same metres, not grid units 1/cos(21°) larger.
+  const R=6378137,D=Math.PI/180,merc=([lon,lat,h])=>[R*lon*D,R*Math.log(Math.tan(Math.PI/4+lat*D/2)),h];
+  const ll=[[105.8,21,3],[105.8004,21.0003,10],[105.8,21.0004,5]],w=measure(ll.map(merc),3857,true),e=measure(ll,4326,true);
+  assert.equal(frame(3857),'metric');assert.equal(w.unit,'m');
+  for(const k of ['sd','hd','dh','area'])assert.ok(Math.abs(w[k]-e[k])<1e-6*Math.max(1,e[k]),k+' '+w[k]+' '+e[k]);
+  const [p,q]=ll.slice(0,2).map(merc);
+  assert.ok(Math.abs(w.legs[0].hd/Math.hypot(q[0]-p[0],q[1]-p[1])/Math.cos(21*D)-1)<0.01);
 });
 const scene=(rows,cls)=>({points:Float64Array.from(rows.flat()),classes:Uint8Array.from(cls),count:rows.length,inside:rows.length,kind:'LAS'});
 test('SPEC 032 FR-005 · corridor selection, station order, CSV and bounds',async()=>{
@@ -149,6 +166,11 @@ test('SPEC 032 FR-005 · corridor selection, station order, CSV and bounds',asyn
   assert.equal(profileCsv(shown).split('\n')[1],'5.000,-0.500,1.000,2,,');
   for(const w of [0.05,1001,NaN])assert.throws(()=>profile(c,visibleMask(c,{hidden:[]}).mask,a,b,w,32648),/0,1–1000/);
   assert.throws(()=>profile(c,visibleMask(c,{hidden:[]}).mask,a,[500000,1200000,9],4,32648),/trùng nhau/);
+  // Web Mercator at 21°: 40 grid units are about 40·cos(21°) m; a 2 m corridor takes 1.07 grid units (1.00 m) aside, not 1.08.
+  const k=Math.cos(21*Math.PI/180),y=6378137*Math.log(Math.tan(Math.PI/4+21*Math.PI/360));
+  const m=scene([[10,y+1.07,0],[20,y-1.08,0],[30,y,0]],[2,2,2]),s=profile(m,visibleMask(m,{hidden:[]}).mask,[0,y,0],[40,y,0],2,3857);
+  assert.ok(Math.abs(s.length/(40*k)-1)<1e-3,String(s.length));
+  assert.deepEqual(s.rows.map(r=>r.x),[10,30]);
 });
 test('SPEC 032 FR-009 · line of sight visible, blocked at the first roof sample, unknown without points',async()=>{
   const {lineOfSight,visibleMask}=await import('../src/gis/pointCloud.ts');

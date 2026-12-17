@@ -30,22 +30,32 @@ export function collector(count:number,limit:number,kind:string,box?:Bounds,attr
     }
   };
 }
-// EPSG of a GeoKey directory (projected 3072 over geographic 2048) or the last EPSG authority of OGC WKT.
+// EPSG of a GeoKey directory: geographic 2048 only when the model type 1024 is 2, otherwise projected 3072
+// (32767, user-defined, is none). For OGC WKT see root().
 function declared(view:DataView,at:number,size:number,id:number){
-  let code=0;
+  let code:number|undefined;
   if(id===34735&&size>=8){
-    const keys=Math.min(view.getUint16(at+6,true),Math.floor((size-8)/8));
-    for(let k=0;k<keys;k++){
-      const p=at+8+k*8,key=view.getUint16(p,true),value=view.getUint16(p+6,true);
-      if(view.getUint16(p+2,true)===0&&value>0&&value<32767&&(key===3072||key===2048&&!code))code=value;
+    const keys=new Map<number,number>(),n=Math.min(view.getUint16(at+6,true),Math.floor((size-8)/8));
+    for(let k=0;k<n;k++){
+      const p=at+8+k*8;
+      if(view.getUint16(p+2,true)===0)keys.set(view.getUint16(p,true),view.getUint16(p+6,true));
     }
+    code=keys.get(keys.get(1024)===2?2048:3072);
   }
-  if(id===2112){
-    const wkt=new TextDecoder().decode(new Uint8Array(view.buffer,view.byteOffset+at,size));
-    const ids=[...wkt.matchAll(/(?:AUTHORITY|ID)\[\s*"EPSG"\s*,\s*"?(\d+)"?\s*\]/gi)];
-    code=Number(ids[ids.length-1]?.[1]??0);
+  if(id===2112)code=root(new TextDecoder().decode(new Uint8Array(view.buffer,view.byteOffset+at,size)));
+  return code&&code>0&&code<32767?code:undefined;
+}
+// EPSG AUTHORITY or ID directly inside the root of OGC WKT 1 or 2, or inside the first (horizontal) part of a
+// compound CRS. Datum, unit, base or vertical codes nested deeper never count.
+function root(wkt:string){
+  const compound=/^\s*(?:COMPD_CS|COMPOUNDCRS)\s*[[(]/i.test(wkt);
+  let depth=0,parts=0;
+  for(const [token,code] of wkt.matchAll(/"(?:[^"]|"")*"|(?:AUTHORITY|ID)\s*[[(]\s*"EPSG"\s*,\s*"?(\d+)"?|[[(]|[\])]/gi)){
+    if(token[0]==='"')continue;
+    if(code&&depth===(compound?2:1)&&parts<=1)return Number(code);
+    if(token===']'||token===')')depth--;
+    else if(++depth===2&&compound)parts++;
   }
-  return code>0&&code<32767?code:undefined;
 }
 export function lasHeader(view:DataView){
   guard(view.byteLength>=227&&view.getUint32(0)===0x4c415346&&view.getUint8(24)===1);

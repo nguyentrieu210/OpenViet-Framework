@@ -6,7 +6,7 @@ Ngoài phạm vi: tải COPC hoặc EPT từ xa theo cấp chi tiết (SPEC 029 
 
 ## US1 (P1) Đọc lớp ASPRS và lọc điểm
 
-- FR-001 Worker đọc LAS, LAZ, COPC và ô gốc EPT giữ phân loại, số thứ tự phản xạ và cường độ của định dạng điểm 0–3 và 6–8. Worker đọc mã EPSG khai báo trong VLR GeoKey hoặc WKT nếu có. Khi lấy mẫu theo giới hạn điểm, thuộc tính đi cùng tọa độ của chính điểm đó.
+- FR-001 Worker đọc LAS, LAZ, COPC và ô gốc EPT giữ phân loại, số thứ tự phản xạ và cường độ của định dạng điểm 0–3 và 6–8. Worker đọc mã EPSG của hệ ngang khai báo trong VLR GeoKey hoặc WKT nếu có, chỉ mã gốc, không lấy mã lồng của datum, hệ cơ sở hay hệ độ cao. Khi lấy mẫu theo giới hạn điểm, thuộc tính đi cùng tọa độ của chính điểm đó.
 - FR-002 Chế độ màu "Lớp ASPRS" dùng bảng chuẩn 0–18. Chú giải liệt kê các lớp có trong mẫu kèm số điểm. Người dùng ẩn hoặc hiện được từng lớp.
 - FR-003 Lọc hiển thị theo lớp bị ẩn, khoảng độ cao và khoảng cường độ, tính cả hai đầu. Bộ lọc áp lên mọi khung mới (đổi vùng, đổi giới hạn điểm) và không đọc lại nguồn chỉ để lọc.
 - SC-001 Test đơn vị phủ: giải mã LAS 1.2 (định dạng 1 và 3) và LAS 1.4 (định dạng 6 và 7) có lớp, phản xạ, cường độ và EPSG; LAZ thật của bộ dữ liệu cũ; số đếm của chú giải; biên của bộ lọc; phép đo; chọn điểm mặt cắt và CSV; tầm nhìn; OBJ sang GLB rồi đọc lại.
@@ -14,7 +14,7 @@ Ngoài phạm vi: tải COPC hoặc EPT từ xa theo cấp chi tiết (SPEC 029 
 
 ## US2 (P1) Đo 3D và mặt cắt
 
-- FR-004 Phép đo chọn điểm thật đang hiển thị gần con trỏ nhất, trong 6 px, ưu tiên điểm gần người xem. Không trúng điểm nào thì không chọn và báo rõ. Không lấy độ cao từ ảnh hiển thị (SPEC 029 US8). Kết quả gồm khoảng cách nghiêng SD, khoảng cách ngang √(SD²−ΔH²), ΔH, chiều dài đường gấp khúc (3D và ngang) và diện tích ngang của đa giác. Đa giác tự cắt bị từ chối. Hệ phẳng theo mét thì tính trực tiếp. Hệ địa lý thì đổi sang mặt phẳng tiếp tuyến cục bộ. Không rõ hệ thì ghi kết quả theo đơn vị nguồn, không gọi là mét.
+- FR-004 Phép đo chọn điểm thật đang hiển thị gần con trỏ nhất, trong 6 px, ưu tiên điểm gần người xem. Không trúng điểm nào thì không chọn và báo rõ. Không lấy độ cao từ ảnh hiển thị (SPEC 029 US8). Kết quả gồm khoảng cách nghiêng SD, khoảng cách ngang √(SD²−ΔH²), ΔH, chiều dài đường gấp khúc (3D và ngang) và diện tích ngang của đa giác. Đa giác tự cắt bị từ chối. Hệ phẳng theo mét thì tính trực tiếp. Hệ địa lý và Web Mercator (EPSG:3857) thì đổi sang mặt phẳng tiếp tuyến cục bộ. Không rõ hệ thì ghi kết quả theo đơn vị nguồn, không gọi là mét.
 - FR-005 Mặt cắt dùng hai điểm đã chọn và bề rộng hành lang 0,1–1000 m. Lấy các điểm đang hiển thị (sau lọc) nằm giữa hai đầu và lệch ngang không quá nửa bề rộng. Sắp theo lý trình, vẽ biểu đồ và xuất CSV `station_m,offset_m,height_m,classification,longitude,latitude`. Kinh độ, vĩ độ đổi bằng `displayCrs.ts`. Không rõ hệ thì để trống hai cột này và cảnh báo.
 - SC-003 Chromium: đo hai điểm cho SD, HD và ΔH đúng tới 0,01 m. CSV mặt cắt tải về có đúng tiêu đề, sắp theo lý trình, chỉ có điểm trong hành lang và không có lớp đã ẩn.
 
