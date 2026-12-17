@@ -83,3 +83,20 @@ test('SPEC 032 FR-001 · LAZ and COPC of 0c49d376 match PDAL 2.9.2 class, return
     assert.equal(c.intensity.reduce((a,v)=>a+v,0),sum);
   }
 });
+
+test('SPEC 032 FR-002 FR-003 · legend counts, inclusive filter ends, hidden classes, invalid ranges',async()=>{
+  const {ASPRS,asprs,classCounts,span,visibleMask}=await import('../src/gis/pointCloud.ts');
+  assert.equal(ASPRS.length,19);assert.deepEqual(asprs(6),['Nhà, công trình','#e2533a']);assert.equal(asprs(40)[0],'Lớp 40 (người dùng)');
+  assert.deepEqual(classCounts(Uint8Array.from([6,2,2,9,6,2,40])),[[2,3],[6,2],[9,1],[40,1]]);
+  const cloud={points:Float64Array.from([0,0,1, 0,0,2, 0,0,3, 0,0,4]),classes:Uint8Array.from([2,6,2,5]),intensity:Uint16Array.from([10,20,30,40]),count:4,inside:4,kind:'LAS'};
+  assert.deepEqual([...visibleMask(cloud,{hidden:[]}).mask],[1,1,1,1]);
+  assert.deepEqual(visibleMask(cloud,{hidden:[6]}),{mask:Uint8Array.from([1,0,1,1]),shown:3});
+  assert.deepEqual([...visibleMask(cloud,{hidden:[],height:[2,3]}).mask],[0,1,1,0]);
+  assert.deepEqual([...visibleMask(cloud,{hidden:[2],intensity:[20,40]}).mask],[0,1,0,1]);
+  // A source without classes or intensity (GLB, NetCDF) is filtered by height only.
+  assert.equal(visibleMask({...cloud,classes:undefined,intensity:undefined},{hidden:[6],intensity:[99,99]}).shown,4);
+  assert.equal(span('',' ','Độ cao'),undefined);
+  assert.deepEqual(span('1,5','2','Độ cao'),[1.5,2]);assert.deepEqual(span('','2','Độ cao'),[-Infinity,2]);assert.deepEqual(span('3','3','x'),[3,3]);
+  assert.throws(()=>span('3','2','Cường độ'),/Cường độ: giá trị nhỏ nhất lớn hơn lớn nhất/);
+  for(const bad of [['a','2'],['Infinity','2'],['1','1e999']])assert.throws(()=>span(...bad,'Độ cao'),/nhập số hữu hạn/);
+});

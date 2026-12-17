@@ -1,2 +1,6 @@
 .ovg-cloud-canvas{display:block;width:100%;min-height:190px;flex:1 1 260px;height:0;background:#102235;touch-action:none;cursor:grab;border-radius:6px}
 .ovg-cloud-canvas:active{cursor:grabbing}
+.ovg-cloud-legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:2px 10px;margin:0;padding:4px 8px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:6px}
+.ovg-cloud-legend label{display:flex;align-items:center;gap:6px}
+.ovg-cloud-legend i{width:10px;height:10px;border-radius:2px;flex:none}
+.ovg-cloud-filter input{width:6.5em}
