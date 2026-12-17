@@ -126,7 +126,7 @@ class DepthCache(unittest.TestCase):
 
     def test_repair_only_damaged_pairs(self):
         views = [{"i": i, "c": [i, 0, 0], "r": np.eye(3)} for i in range(3)]
-        result = (np.ones((2, 3)), np.zeros((2, 3), dtype=np.uint8))
+        result = (np.ones((2, 3), "f4"), np.zeros((2, 3), dtype=np.uint8), np.eye(3))
         with (
             tempfile.TemporaryDirectory() as directory,
             patch("products.stereo", return_value=result) as stereo,
