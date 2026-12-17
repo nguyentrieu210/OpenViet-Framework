@@ -196,6 +196,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn readiness_reports_the_store_and_is_never_cached() {
+        for (app, status) in [
+            (authenticated_app().0, StatusCode::OK),
+            (metadata_only_app(), StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            let res = app
+                .oneshot(Request::get("/api/ready").body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(res.status(), status);
+            assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
+            assert_eq!(json_body(res).await["ready"], status == StatusCode::OK);
+        }
+    }
+
+    #[tokio::test]
     async fn validate_endpoint_accepts_valid_and_rejects_invalid_payloads() {
         let app = metadata_only_app();
 
@@ -1357,6 +1373,15 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(csv_res.status(), StatusCode::OK);
+        assert_eq!(
+            csv_res.headers()[header::CONTENT_TYPE],
+            "text/csv; charset=utf-8"
+        );
+        assert!(csv_res.headers()[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment; filename="));
+        assert_eq!(csv_res.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
         let csv_bytes = csv_res.into_body().collect().await.unwrap().to_bytes();
         let csv_text = String::from_utf8(csv_bytes.to_vec()).unwrap();
         assert!(csv_text.contains("RPT"));

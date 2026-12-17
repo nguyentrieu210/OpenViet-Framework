@@ -17,7 +17,7 @@ PostgreSQL is the authoritative transactional datastore for OpenVietFramework do
 
 ## Row-Level Security and runtime privileges
 
-- FR-001 All tables in `ovf` enable both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`.
+- FR-001 All tables in `ovf` enable both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`. The only read exception is `ovf.tenant_index`, which holds nothing but tenant ids and activity times: the background worker reads it without a tenant scope to rediscover tenants, while inserts and updates require the current `app.tenant_id` and no policy allows deletion.
 - Tenant policies require `tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid` for both `USING` and `WITH CHECK`.
 - Every repository transaction sets `SELECT set_config('app.tenant_id', $1, true)` before reading or writing any row.
 - FR-002 `PgDocumentStore::connect` checks `SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user` and rejects connections from roles that can bypass RLS.

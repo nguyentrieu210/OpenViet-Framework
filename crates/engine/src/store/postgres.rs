@@ -2342,14 +2342,16 @@ impl DocumentStore for PgDocumentStore {
     }
 
     async fn record_tenant(&self, tenant_id: Uuid) -> Result<()> {
+        let mut tx = self.scoped(tenant_id).await?;
         sqlx::query(
             "INSERT INTO ovf.tenant_index (tenant_id, last_seen_at)
              VALUES ($1, now())
              ON CONFLICT (tenant_id) DO UPDATE SET last_seen_at = now()",
         )
         .bind(tenant_id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(())
     }
 

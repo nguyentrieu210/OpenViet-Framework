@@ -1081,6 +1081,98 @@ async fn live_postgres_platform_authority_leases_schedules_and_complete_snapshot
     tx.rollback().await.unwrap();
 }
 
+async fn set_tenant(tx: &mut sqlx::PgConnection, tenant: Uuid) {
+    sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
+        .bind(tenant.to_string())
+        .execute(tx)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires live PostgreSQL DATABASE_URL with a NOBYPASSRLS role"]
+async fn live_postgres_every_ovf_table_forces_rls_and_tenant_index_writes_are_scoped() {
+    let store = PgDocumentStore::connect(&env::var("DATABASE_URL").unwrap())
+        .await
+        .unwrap();
+    store.migrate().await.unwrap();
+    let open: Vec<String> = sqlx::query_scalar(
+        "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'ovf' AND c.relkind IN ('r', 'p')
+           AND NOT (c.relrowsecurity AND c.relforcerowsecurity) ORDER BY 1",
+    )
+    .fetch_all(store.pool())
+    .await
+    .unwrap();
+    assert!(open.is_empty(), "ovf tables without ENABLE and FORCE RLS: {open:?}");
+    assert!(
+        store.ready_for_writes().await,
+        "a writable primary with the application role must report ready"
+    );
+
+    let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+    for tenant in [a, b, a] {
+        store.record_tenant(tenant).await.unwrap();
+    }
+    let mut tx = store.pool().begin().await.unwrap();
+    set_tenant(&mut tx, a).await;
+    for (sql, target) in [
+        ("UPDATE ovf.tenant_index SET last_seen_at = now() WHERE tenant_id = $1", b),
+        ("DELETE FROM ovf.tenant_index WHERE tenant_id = $1", a),
+    ] {
+        let changed = sqlx::query(sql)
+            .bind(target)
+            .execute(&mut *tx)
+            .await
+            .unwrap()
+            .rows_affected();
+        assert_eq!(changed, 0, "{sql}");
+    }
+    tx.rollback().await.unwrap();
+    for scope in [Some(a), None] {
+        let mut tx = store.pool().begin().await.unwrap();
+        if let Some(tenant) = scope {
+            set_tenant(&mut tx, tenant).await;
+        }
+        let insert = sqlx::query("INSERT INTO ovf.tenant_index (tenant_id) VALUES ($1)")
+            .bind(Uuid::new_v4())
+            .execute(&mut *tx)
+            .await;
+        assert!(insert.is_err(), "tenant_index accepted a write for another tenant ({scope:?})");
+    }
+    let discovered = store.list_indexed_tenants().await.unwrap();
+    assert!(discovered.contains(&a) && discovered.contains(&b));
+}
+
+#[tokio::test]
+#[ignore = "requires OVF_TEST_ADMIN_DATABASE_URL for a PostgreSQL superuser"]
+async fn live_postgres_connect_rejects_superuser_and_bypassrls_roles() {
+    let admin_url = env::var("OVF_TEST_ADMIN_DATABASE_URL")
+        .expect("OVF_TEST_ADMIN_DATABASE_URL must name a superuser of the test database");
+    assert!(
+        matches!(PgDocumentStore::connect(&admin_url).await, Err(EngineError::Internal(_))),
+        "a superuser connection was accepted"
+    );
+    let admin = sqlx::PgPool::connect(&admin_url).await.unwrap();
+    let role = format!("ovf_bypass_{}", Uuid::new_v4().simple());
+    let password = Uuid::new_v4().simple().to_string();
+    sqlx::query(&format!(
+        "CREATE ROLE {role} LOGIN NOSUPERUSER BYPASSRLS PASSWORD '{password}'"
+    ))
+    .execute(&admin)
+    .await
+    .unwrap();
+    let mut url = url::Url::parse(&admin_url).unwrap();
+    url.set_username(&role).unwrap();
+    url.set_password(Some(&password)).unwrap();
+    let result = PgDocumentStore::connect(url.as_str()).await;
+    let _ = sqlx::query(&format!("DROP ROLE {role}")).execute(&admin).await;
+    assert!(
+        matches!(result, Err(EngineError::Internal(_))),
+        "a BYPASSRLS connection was accepted"
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires live PostgreSQL DATABASE_URL with a NOBYPASSRLS role"]
 async fn live_postgres_blob_guard_serializes_across_store_instances_and_releases_on_drop() {
