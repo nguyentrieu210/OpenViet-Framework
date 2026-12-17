@@ -4,6 +4,8 @@ import {formatMoney, moneyCurrency, parseMoney, previewProduct} from '../src/mon
 import {currencies,stockUnits} from '../src/referenceData.ts';
 import {progress,validateTransfer} from '../../../apps/web/src/erp/business/orderFlow.ts';
 import {regimes} from '../../../apps/web/src/erp/business/accounting/charts.ts';
+import {checkSource,relatedActions,sourceKey} from '../../../apps/web/src/erp/business/relatedActionRules.ts';
+import {draftKey} from '../src/draftKey.ts';
 
 test('group money without floating point coercion or rounding stored fractions',()=>{
   assert.equal(formatMoney('-9007199254740993.50','USD'),'-9.007.199.254.740.993,50');
@@ -78,4 +80,29 @@ test('never infer outstanding quantities from incomplete, duplicate or mismatche
   assert.throws(()=>progress(order,list({...row,tenant_id:'other'})));
   for(const change of [{quantity:undefined},{quantity:'1001'},{direction:'Nhập'},{reference:'SO-2'},{item:'B'}])
     assert.throws(()=>progress(order,list({...row,data:{...row.data,...change}})));
+});
+
+test('a customer opens locked opportunity and contact drafts that recheck their source before saving',()=>{
+  const customer={app:'crm',doctype:'Customer',id:'c1',version:2,status:'draft',tenant_id:'t',data:{code:'KH01'}};
+  const next=relatedActions(customer);
+  assert.deepEqual(next.map(n=>[n.title,n.target,n.values.customer,n.locked]),[
+    ['Tạo cơ hội','crm.Opportunity','KH01',['customer']],
+    ['Ghi liên hệ','crm.ContactLog','KH01',['customer']],
+  ]);
+  assert.deepEqual(relatedActions({...customer,status:'cancelled'}),[]);
+  checkSource(customer,{...customer});
+  for(const change of [{version:3},{status:'cancelled'},{tenant_id:'other'},{id:'c2'}])
+    assert.throws(()=>checkSource(customer,{...customer,...change}),/Hồ sơ nguồn đã thay đổi/);
+  const key=(record,target,user='u1',tenant='t')=>{
+    const [app,name]=target.split('.');
+    return draftKey(tenant,user,'crm',app,name,undefined,sourceKey(record,target));
+  };
+  const keys=[
+    key(customer,'crm.Opportunity'),key(customer,'crm.ContactLog'),
+    key({...customer,id:'c2'},'crm.Opportunity'),key({...customer,version:3},'crm.Opportunity'),
+    key(customer,'crm.Opportunity','u2'),key(customer,'crm.Opportunity','u1','t2'),
+    draftKey('t','u1','crm','crm','Opportunity'),draftKey('t','u1','crm','crm','Opportunity','record-1'),
+  ];
+  assert.equal(new Set(keys).size,keys.length);
+  assert.equal(keys[0],key(customer,'crm.Opportunity'));
 });

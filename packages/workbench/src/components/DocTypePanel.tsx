@@ -42,6 +42,7 @@ import {
   DocTypeSchemaView,
 } from "./doctype/DocTypeAuditAndSchemaTabs";
 import { DraftTrash } from "./doctype/DraftTrash";
+import { draftKey as makeDraftKey } from "../draftKey";
 import { DocTypeListTab } from "./doctype/DocTypeListTab";
 import { queryParams, readListQuery, type ListQuery } from "../dataQuery";
 import {
@@ -193,7 +194,7 @@ function DocumentContent(props:ContentProps) {
   const baseId = useId();
   const errorSummaryRef = useRef<HTMLDivElement | null>(null);
   const editorRef=useRef<HTMLFormElement>(null);
-  const draftKey=JSON.stringify([principal?.tenant_id,principal?.user_id,documentScope,app,name,props.api?.id??(source?'create:'+source.key:'create')]);
+  const draftKey=makeDraftKey(principal?.tenant_id,principal?.user_id,documentScope,app,name,props.api?.id,source?.key);
   const drafts=useMemo(()=>{
     if(creation)return creation.drafts;
     let current=pending.get(props.containerApi);
