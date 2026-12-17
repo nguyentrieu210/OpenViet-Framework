@@ -1114,3 +1114,62 @@ async fn live_postgres_blob_guard_serializes_across_store_instances_and_releases
     .await
     .unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires live PostgreSQL DATABASE_URL with a NOBYPASSRLS role"]
+async fn live_postgres_custom_doctype_history_is_immutable() {
+    let store = PgDocumentStore::connect(&env::var("DATABASE_URL").expect("DATABASE_URL"))
+        .await
+        .unwrap();
+    store.migrate().await.unwrap();
+    let store = Arc::new(store);
+    let service = DocumentService::new(
+        build_test_registry(),
+        Arc::new(CedarAuthorizer::new().unwrap()),
+        store.clone(),
+    );
+    let tenant = Uuid::new_v4();
+    let admin = Principal::from_verified(tenant, "schema-admin".into(), [Role::Admin]).unwrap();
+    let schema = serde_json::from_value(json!({
+        "name": "HistoryProbe", "label": "History probe", "version": 1,
+        "fields": [{"name": "title", "label": "Title", "field_type": "text"}]
+    }))
+    .unwrap();
+    let mut changed = service
+        .create_custom_doctype(&admin, schema)
+        .await
+        .unwrap()
+        .metadata;
+    changed.label = "History probe v2".into();
+    service
+        .update_custom_doctype(&admin, "HistoryProbe", changed, None)
+        .await
+        .unwrap();
+    // SPEC 022 FR-002: snapshots cannot be rewritten or removed, even by the application role.
+    for statement in [
+        "UPDATE ovf.custom_doctype_history SET change_note = 'tampered' WHERE tenant_id = $1",
+        "DELETE FROM ovf.custom_doctype_history WHERE tenant_id = $1",
+    ] {
+        let mut tx = store.pool().begin().await.unwrap();
+        sqlx::query("SELECT set_config('app.tenant_id', $1, true)")
+            .bind(tenant.to_string())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let result = sqlx::query(statement).bind(tenant).execute(&mut *tx).await;
+        assert!(result.is_err(), "{statement} must be blocked by the trigger");
+        tx.rollback().await.unwrap();
+    }
+    service
+        .delete_custom_doctype(&admin, "HistoryProbe", 2)
+        .await
+        .unwrap();
+    let history = service
+        .list_custom_doctype_history(&admin, "HistoryProbe")
+        .await
+        .unwrap();
+    assert_eq!(history.len(), 2);
+    assert!(history
+        .iter()
+        .all(|entry| entry.change_note.as_deref() != Some("tampered")));
+}
