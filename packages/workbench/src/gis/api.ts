@@ -70,6 +70,16 @@ function text(value: unknown): string {
   check(typeof value === 'string' && value.length > 0);
   return value;
 }
+const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
+// Nested WGS 84 positions, as GeoJSON coordinates.
+function lonLat(c:unknown):boolean{
+  return Array.isArray(c)&&c.length>0&&(typeof c[0]==='number'?c.length===2&&finite(c[0])&&finite(c[1])&&
+    Math.abs(c[0])<=180&&Math.abs(c[1])<=90:c.every(lonLat));
+}
+export type RasterReportMethod='profile'|'streams'|'polygonize';
+export type ReportCollection={type:'FeatureCollection';features:{type:'Feature';geometry:GisGeometry;properties:Row}[]};
+export type RasterReport={method:'profile';samples:{distance:number;lon:number;lat:number;elevation:number|null}[]}|
+  {method:'streams'|'polygonize';geojson:ReportCollection};
 function uuid(value: unknown): string {
   check(typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value));
   return value;
@@ -620,7 +630,7 @@ export class GisClient {
     const row=object(await this.request(projectPath(scope)+'/raster/layers',signal));
     return items(row.items);
   }
-  async computeRaster(scope:GisScope,mode:'layers'|'georeference',form:FormData,signal:AbortSignal){
+  async computeRaster(scope:GisScope,mode:'layers'|'georeference'|'reports',form:FormData,signal:AbortSignal){
     let size=0;
     form.forEach(v=>{size+=typeof v==='string'?new TextEncoder().encode(v).length:v.size});
     if(size>8*1024*1024-8192)throw new GisError(413,'Tổng yêu cầu cần nhỏ hơn 8 MiB.');
@@ -631,6 +641,32 @@ export class GisClient {
     if(!res.ok)throw new GisError(res.status,res.status===422?'Không xử lý được. Kiểm tra hệ tọa độ, băng và tham số.':
       messages[res.status]??'Không nhận được kết quả từ máy chủ raster.');
     return object(await res.json());
+  }
+  async rasterReport(scope:GisScope,method:RasterReportMethod,source:string,band:number,params:Row|undefined,signal:AbortSignal):Promise<RasterReport>{
+    check(Number.isInteger(band)&&band>=1&&band<=16);
+    const form=new FormData();
+    form.set('method',method);form.set('source_id',uuid(source));form.set('band',String(band));
+    if(params)form.set('params',JSON.stringify(params));
+    const row=await this.computeRaster(scope,'reports',form,signal);
+    check(row.method===method);
+    if(method==='profile'){
+      const samples=items(row.points).map(p=>{
+        const [distance,lon,lat,elevation]=[p.distance_m,p.lon,p.lat,p.elevation_m];
+        check(finite(distance)&&finite(lon)&&finite(lat)&&Math.abs(lon)<=180&&Math.abs(lat)<=90&&(elevation===null||finite(elevation)));
+        return {distance,lon,lat,elevation};
+      });
+      check(samples.length>0);
+      return {method,samples};
+    }
+    const collection=object(row.geojson),kinds=method==='streams'?['LineString']:['Polygon','MultiPolygon'];
+    check(collection.type==='FeatureCollection');
+    const features=items(collection.features).map(f=>{
+      const geometry=object(f.geometry),properties=object(f.properties);
+      check(f.type==='Feature'&&kinds.includes(geometry.type as string)&&lonLat(geometry.coordinates)&&
+        (method==='streams'||finite(properties.value)));
+      return {type:'Feature' as const,geometry:geometry as GisGeometry,properties};
+    });
+    return {method,geojson:{type:'FeatureCollection',features}};
   }
   async rasterTile(scope:GisScope,id:string,z:number,x:number,y:number,signal:AbortSignal){
     check([z,x,y].every(v=>Number.isSafeInteger(v)&&v>=0)&&z<=20&&x<2**z&&y<2**z);

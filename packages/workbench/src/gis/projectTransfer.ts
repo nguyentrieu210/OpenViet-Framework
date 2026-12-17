@@ -137,3 +137,8 @@ export function clearSource(key:string,storage:Storage,previous:PendingSource){
   requireValue(now?.operation===previous.operation&&now?.digest===previous.digest,damaged);
   storage.removeItem(key);
 }
+// A raster report result enters the usual GeoJSON import (upload, inspect, confirm) with its attributes.
+export function reportFile(collection:{type:'FeatureCollection';features:unknown[]},name:string){
+  const base=name.trim().replace(/[^\p{L}\p{N} _-]+/gu,'').slice(0,120)||'ket-qua-raster';
+  return new File([JSON.stringify(collection)],base+'.geojson',{type:'application/geo+json'});
+}

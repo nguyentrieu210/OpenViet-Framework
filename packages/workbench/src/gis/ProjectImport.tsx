@@ -5,9 +5,9 @@ import {initial,inspect,confirmation,pendingSource,reopenSource,reserveSource,cl
 import './projectImport.css';
 
 type Intent=ReturnType<typeof confirmation>;
-export default function ProjectImport({title,close}:{title:string;close:()=>void}){
+export default function ProjectImport({title,close,file:given}:{title:string;close:()=>void;file?:File}){
   const m=useGis(),ref=useRef<HTMLDialogElement>(null),task=useRef<AbortController|null>(null);
-  const [name,rename]=useState(''),[file,pick]=useState<File>(),[preview,review]=useState<Report>();
+  const [name,rename]=useState(given?.name.replace(/\.[^.]+$/,'')??''),[file,pick]=useState(given),[preview,review]=useState<Report>();
   const [settings,set]=useState(initial),[approved,approve]=useState<string[]>([]);
   const [busy,wait]=useState(''),[error,warn]=useState(''),[retry,remember]=useState<Intent>();
   const [finished,finish]=useState('');

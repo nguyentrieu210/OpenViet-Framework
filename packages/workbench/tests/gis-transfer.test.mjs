@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {GisClient} from '../src/gis/api.ts';
-import {filePin,report,initial,inspect,confirmation,pendingSource,reserveSource} from '../src/gis/projectTransfer.ts';
+import {filePin,report,initial,inspect,confirmation,pendingSource,reserveSource,reportFile} from '../src/gis/projectTransfer.ts';
 import {gisFixture} from '../../../e2e/gis-fixtures.mjs';
 
 const id=crypto.randomUUID(),scope={organizationId:crypto.randomUUID(),projectId:crypto.randomUUID()};
@@ -137,4 +137,16 @@ test('upload shows conversion refusals with the server code',async()=>{
   reply={code:'INTERNAL',message:'stack trace'};
   await assert.rejects(send(),{message:'Không đọc được dữ liệu. Kiểm tra định dạng hoặc cấu trúc tệp.'});
   await assert.rejects(client.uploadSource(scope,new File(['x'],'a.exe'),new AbortController().signal),{status:422});
+});
+test('a raster report becomes a pinned GeoJSON upload that keeps its value field',async()=>{
+  const collection={type:'FeatureCollection',features:[{type:'Feature',properties:{value:3.5},
+    geometry:{type:'Polygon',coordinates:[[[106,10],[106.1,10],[106.1,10.1],[106,10]]]}}]};
+  const file=reportFile(collection,'DEM / Đa giác hóa?');
+  assert.equal(file.name,'DEM  Đa giác hóa.geojson');
+  assert.deepEqual(JSON.parse(await file.text()),collection);
+  const pin=await filePin(file);
+  assert.equal(pin.format,'geojson');assert.equal(pin.source,undefined);assert.equal(pin.size,file.size);
+  const digest=Buffer.from(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())).toString('hex');
+  assert.equal(pin.sha,digest);
+  assert.equal(reportFile(collection,'***').name,'ket-qua-raster.geojson');
 });
