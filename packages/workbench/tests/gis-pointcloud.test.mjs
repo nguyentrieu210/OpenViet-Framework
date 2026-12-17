@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {existsSync} from 'node:fs';
 import {registerHooks} from 'node:module';
 import {createLazPerf} from 'laz-perf';
 import {collector,lasHeader,lasCloud,vertex} from '../src/gis/cloudLoad.ts';
@@ -75,8 +76,11 @@ test('SPEC 032 FR-001 · EPSG from GeoKey 3072 or 2048 and from the last WKT aut
   const bad=las(2,1,3,[proj([[3072,32648]])]);bad.writeUInt16LE(400,227+20);
   await assert.rejects(decode(bad));
 });
-test('SPEC 032 FR-001 · LAZ and COPC of 0c49d376 match PDAL 2.9.2 class, return and intensity',async()=>{
-  const fixture=name=>execFileSync('git',['-C',process.env.OVF_LEGACY_GIS||'../legacy-gis','show','0c49d376:apps/frontend/src/fixtures/point-cloud/'+name],{maxBuffer:2000000});
+// The fixtures come from the OpenVietGis checkout the parity suite uses; plain CI runs without it.
+const legacy=process.env.OVF_LEGACY_GIS||'../legacy-gis';
+test('SPEC 032 FR-001 · LAZ and COPC of 0c49d376 match PDAL 2.9.2 class, return and intensity',
+  {skip:!existsSync(legacy)&&'needs OVF_LEGACY_GIS or ../legacy-gis'},async()=>{
+  const fixture=name=>execFileSync('git',['-C',legacy,'show','0c49d376:apps/frontend/src/fixtures/point-cloud/'+name],{maxBuffer:2000000});
   const classes=[[2,1656],[3,5135],[4,10307],[5,32904],[15,1656],[16,5135],[17,10307],[18,32900]];
   for(const [name,kind,sum] of [['ellipsoid-1.4.laz','LAZ',4915100000],['ellipsoid.copc.laz','COPC',19150000]]){
     const b=fixture(name);
