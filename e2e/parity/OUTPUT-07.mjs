@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import {expect} from '@playwright/test';
 import {session} from './session.mjs';
 
-import {readFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {registerHooks} from 'node:module';
+const hook=registerHooks({resolve(id,c,next){return next(/^\.\/\w+$/.test(id)?id+'.ts':id,c)}});
+const {encode}=await import('../../packages/workbench/src/gis/layerExport.ts');
+hook.deregister();
 test('OUTPUT-07 · current selection, full pinned pages, empty and revoked layers',async t=>{
   const {page,service,button}=await session(t);
   const row=service.layers[0],tree=page.locator('[data-tree-layer]').first();
@@ -134,4 +139,28 @@ test('OUTPUT-07 · inspect explicitly, require fresh parameters and approvals, r
   await page.reload();
   await expect(page.locator('[data-tree-layer]').first()).toBeVisible();
   await expect((await find('IMPORT')).filter({hasText:'Nhập lớp vào PostGIS'})).toHaveCount(0);
+});
+
+test('OUTPUT-07 · text exports keep IDs, Vietnamese text, nulls, holes and XY for an independent reader',async()=>{
+  const ring=[[106,10],[106.02,10],[106.02,10.02],[106,10.02],[106,10]];
+  const hole=[[106.005,10.005],[106.01,10.005],[106.01,10.01],[106.005,10.01],[106.005,10.005]];
+  const row=(id,type,coordinates,name,so,ghi_chu)=>({id,type:'Feature',geometry:{type,coordinates},properties:{name,so,ghi_chu}});
+  const layers={
+    Point:[row('pt-1','Point',[106.1,10.2],'Mốc Đắk Lắk',17,null),row('pt-2','Point',[106.2,10.3],'=1+1 & <a>',0,'Ghi chú')],
+    LineString:[row('ln-1','LineString',[[106,10],[106.01,10.02]],'Đường "A"',2,null)],
+    Polygon:[row('pg-1','Polygon',[ring,hole],'Thửa 1',3,null)],
+  };
+  const fields=['name','so','ghi_chu'],dir=process.env.OVF_QGIS_STYLE_DIR;
+  for(const [kind,features] of Object.entries(layers))for(const format of ['csv','kml','gpx','dxf']){
+    if(format==='gpx'&&kind==='Polygon'){assert.throws(()=>encode(format,features,fields),/GPX/);continue}
+    const text=Buffer.from(await encode(format,features,fields).arrayBuffer()).toString();
+    if(format==='csv')assert.ok(text.startsWith('\ufeff"_id","_wkt","name","so","ghi_chu"'));
+    for(const f of format==='csv'||format==='kml'?features:[])assert.ok(text.includes(format==='csv'?'"'+f.id+'"':'<Data name="_id"><value>'+f.id+'</value></Data>'));
+    if(format==='dxf')assert.doesNotMatch(text,/\r\n30\r\n/);
+    if(dir)await writeFile(join(dir,'export-'+kind+'.'+format),text,{flag:'wx'});
+  }
+  // A layer field named _id moves the reserved column instead of overwriting the value.
+  const own=await encode('kml',[row('x','Point',[106,10],'A',1,null)].map(f=>({...f,properties:{_id:'mine'}})),['_id']).text();
+  assert.match(own,/<Data name="__id"><value>x<\/value><\/Data><Data name="_id"><value>mine<\/value>/);
+  if(dir)await writeFile(join(dir,'export.json'),JSON.stringify(layers),{flag:'wx'});
 });
