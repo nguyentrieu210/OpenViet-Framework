@@ -145,6 +145,8 @@ export async function checkS3(page, browser, root, origin, allow) {
     await expect(status).toContainText('S3 từ chối', { timeout: 15000 });
     mode = 'stall';
     await publish();
+    // Switching to the file list mid-upload would unmount the publish form.
+    await expect(button('Tệp kết quả')).toBeDisabled();
     await button('Dừng').click();
     await expect(status).toContainText('Đã dừng');
     mode = 'race';

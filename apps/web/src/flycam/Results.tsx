@@ -9,7 +9,6 @@ function Scene({ r }: { r: Result }) {
   useEffect(() => {
     const el = canvas.current!,
       ctx = el.getContext('2d')!;
-    const camera = getComputedStyle(el).getPropertyValue('--fly-camera').trim() || 'orange';
     const data = [...r.points, ...r.cameras.map((v) => v.center)];
     const center = [0, 1, 2].map((k) => data.reduce((s, v) => s + v[k], 0) / data.length);
     const local = data.map((p) => p.map((v, i) => (i < 3 ? v - center[i] : v)));
@@ -32,6 +31,7 @@ function Scene({ r }: { r: Result }) {
         rgb,
         i,
       }));
+      const camera = getComputedStyle(el).getPropertyValue('--fly-camera').trim() || 'orange';
       ctx.clearRect(0, 0, w, h);
       for (const p of projected.sort((a, b) => a.depth - b.depth)) {
         ctx.fillStyle = 'rgb(' + p.rgb.join(',') + ')';
@@ -66,8 +66,15 @@ function Scene({ r }: { r: Result }) {
     };
     const obs = new ResizeObserver(draw);
     obs.observe(el);
+    // Redraw with the new camera colour when the theme changes.
+    const theme = new MutationObserver(draw);
+    const host = el.closest('[data-theme]');
+    if (host) theme.observe(host, { attributeFilter: ['data-theme'] });
     draw();
-    return () => obs.disconnect();
+    return () => {
+      obs.disconnect();
+      theme.disconnect();
+    };
   }, [r]);
   return <canvas aria-label="Mô hình điểm và camera" ref={canvas} />;
 }
@@ -287,7 +294,8 @@ export function ExportPane({
   return (
     <div className="fly-export">
       <div className="fly-viewbar">
-        <button type="button" aria-pressed={!s3} onClick={() => toggle(false)}>
+        {/* Switching away mid-publish would unmount the upload and its form. */}
+        <button type="button" aria-pressed={!s3} onClick={() => toggle(false)} disabled={busy}>
           Tệp kết quả
         </button>
         {available && (

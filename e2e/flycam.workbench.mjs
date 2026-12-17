@@ -56,6 +56,16 @@ try {
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(trigger('Chỉnh sửa')).toBeFocused();
+  // Enter and Space enter the menu, also when keyboard focus has already previewed it.
+  for (const key of ['Enter', 'Space']) {
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowRight');
+    await expect(menu('Chỉnh sửa')).toBeVisible();
+    await page.keyboard.press(key);
+    await expect(menu('Chỉnh sửa').getByRole('menuitem').first()).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  }
   await trigger('Quy trình').click();
   const flow = menu('Quy trình').getByRole('menuitem');
   await expect(flow).toHaveText([/^Thêm ảnh…/, /^Căn ảnh…/, /^Dựng điểm dày…/, /^Tạo DEM…/, /^Tạo Ortho…/, /^Xuất…/, /^Dừng xử lý/]);
@@ -89,6 +99,34 @@ try {
   await page.keyboard.press('PageUp');
   await expect(page.locator('figcaption')).toContainText('test.jpg');
 
+  // Only file drags light up the drop zone; Dockview tab drags carry text.
+  const over = (files) =>
+    page.locator('.ov-fly').evaluate((el, files) => {
+      const data = new DataTransfer();
+      if (files) data.items.add(new File(['x'], 'a.jpg', { type: 'image/jpeg' }));
+      else data.setData('text/plain', 'tab');
+      el.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data }));
+    }, files);
+  await over(false);
+  await expect(page.locator('.ov-fly')).toHaveAttribute('data-over', 'false');
+  await over(true);
+  await expect(page.locator('.ov-fly')).toHaveAttribute('data-over', 'true');
+  await page.locator('.ov-fly').dispatchEvent('dragleave');
+  await expect(page.locator('.ov-fly')).toHaveAttribute('data-over', 'false');
+
+  // Ctrl+K lists each command once, even when two menus share it.
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Bảng lệnh Workbench' }).getByRole('combobox');
+  for (const [query, name] of [
+    ['Thêm ảnh', /Thêm ảnh/],
+    ['GeoJSON', /Xuất GeoJSON/],
+  ]) {
+    await search.fill(query);
+    await expect(page.getByRole('option', { name })).toHaveCount(1);
+  }
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
   // Photos pane: grid and list of the same thumbnails.
   const list = page.locator('.ov-fly-list');
   await expect(list.locator('button')).toHaveCount(3);
@@ -105,6 +143,26 @@ try {
   await cameras.getByRole('button', { name: /copy\.jpg/ }).click();
   await expect(page.locator('figcaption')).toContainText('copy.jpg');
   await expect(tab('copy.jpg')).toHaveCount(1);
+
+  // PageDown inside a pane that scrolls is left to the pane, not taken for the next photo.
+  await page.setViewportSize({ width: 1440, height: 560 });
+  const thumb = page.locator('.ov-fly-list button').first();
+  assert.ok(
+    await thumb.evaluate((e) => {
+      for (; e; e = e.parentElement)
+        if (e.scrollHeight > e.clientHeight && /auto|scroll/.test(getComputedStyle(e).overflowY)) return true;
+      return false;
+    }),
+    'photo grid scrolls',
+  );
+  await thumb.focus();
+  await page.evaluate(() =>
+    addEventListener('keydown', (e) => setTimeout(() => (window.pagedPrevented = e.defaultPrevented)), { once: true }),
+  );
+  await page.keyboard.press('PageDown');
+  await expect.poll(() => page.evaluate(() => window.pagedPrevented)).toBe(false);
+  await expect(page.locator('figcaption')).toContainText('copy.jpg');
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   // Workspace tree: arrows, context menu with Shift+F10.
   await tab('Không gian làm việc').click();
@@ -142,14 +200,14 @@ try {
 
   // Ctrl+K runs the same command: restore the default layout.
   await page.keyboard.press('Control+k');
-  await page.getByRole('dialog', { name: 'Bảng lệnh Workbench' }).getByRole('combobox').fill('Khôi phục bố cục');
+  await search.fill('Khôi phục bố cục');
   await expect(page.getByRole('option', { name: /Khôi phục bố cục mặc định/ })).toBeVisible();
   await page.keyboard.press('Enter');
   await expect.poll(() => top('Tham chiếu')).toBe(await top('Không gian làm việc'));
 
   // Light and dark: theme tokens with AA text contrast in the chrome, tree and tabs.
-  const contrast = () =>
-    page.evaluate(() => {
+  const contrast = (extra = []) =>
+    page.evaluate((extra) => {
       const rgb = (c) => {
         const m = c.match(/^rgba?\(([^)]+)\)/) || c.match(/^color\(srgb ([^)]+)\)/);
         const v = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);
@@ -168,19 +226,27 @@ try {
           .map((x) => x / 255)
           .map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4))
           .reduce((s, x, i) => s + x * [0.2126, 0.7152, 0.0722][i], 0);
-      return ['[role=menubar] [role=menuitem]', '.fly-tree .fly-node span', '.dv-tab', '.fly-empty', '.fly-appbar small']
+      return ['[role=menubar] [role=menuitem]', '.fly-tree .fly-node span', '.dv-tab', '.fly-empty', '.fly-appbar small', ...extra]
         .map((sel) => {
           const e = document.querySelector(sel);
           const [a, b] = [lum(rgb(getComputedStyle(e).color).c), lum(back(e))].sort((x, y) => y - x);
           return [sel, Math.round(((a + 0.05) / (b + 0.05)) * 100) / 100];
         });
-    });
+    }, extra);
   for (const [sel, ratio] of await contrast()) assert.ok(ratio >= 4.5, 'light ' + sel + ' ' + ratio);
   await button('Giao diện tối').click();
   await expect(page.locator('.ovf-workbench')).toHaveAttribute('data-theme', 'dark');
   await page.reload();
   await expect(page.locator('.ovf-workbench')).toHaveAttribute('data-theme', 'dark');
-  for (const [sel, ratio] of await contrast()) assert.ok(ratio >= 4.5, 'dark ' + sel + ' ' + ratio);
+  // Arco buttons on the start page and in dialogs follow the theme too.
+  await expect(page.locator('body')).toHaveAttribute('arco-theme', 'dark');
+  const arco = await page.locator('.fly-begin .arco-btn-secondary').first().evaluate((e) => {
+    const s = getComputedStyle(e);
+    return [s.color, s.backgroundColor];
+  });
+  assert.notEqual(arco[1], 'rgb(242, 243, 245)', 'dark Arco button background ' + arco);
+  for (const [sel, ratio] of await contrast(['.fly-begin .arco-btn-secondary']))
+    assert.ok(ratio >= 4.5, 'dark ' + sel + ' ' + ratio);
 
   assert.deepEqual(errors, []);
   console.log('PASS Flycam workbench layout, menus, shortcuts, palette, reference, photos, persistence, themes');

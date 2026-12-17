@@ -8,17 +8,20 @@ import {
   CommandPalette,
   CommandRegistry,
   MetadataRegistry,
+  normalizeSearchText,
   ProductMark,
   WorkbenchContext,
 } from '@openviet-framework/workbench';
 import HostedFlycam from './HostedFlycam';
 import { native } from './desktop';
 
-// Same saved appearance as the Framework shell, which owns it when Flycam is embedded.
+// Starts from the Framework shell's appearance; the standalone toggle keeps its own key so it
+// never overwrites the shell's choice (for example 'enterprise').
 const appearance = 'ovf:appearance:v1';
+const own = 'ovf:flycam:theme:v1';
 function savedTheme(): 'light' | 'dark' {
   try {
-    const v = localStorage.getItem(appearance);
+    const v = localStorage.getItem(own) ?? localStorage.getItem(appearance);
     if (v === 'dark' || v === 'light' || v === 'enterprise') return v === 'dark' ? 'dark' : 'light';
   } catch {
     /* Storage may be blocked; fall back to the system choice. */
@@ -40,7 +43,7 @@ function Standalone() {
       /* Default colours. */
     }
     const sync = (e: StorageEvent) => {
-      if (e.key === appearance) setTheme(savedTheme());
+      if (e.key === appearance || e.key === own) setTheme(savedTheme());
     };
     const find = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
@@ -58,16 +61,22 @@ function Standalone() {
   const next = theme === 'dark' ? 'light' : 'dark';
   const toggle = () => {
     try {
-      localStorage.setItem(appearance, next);
+      localStorage.setItem(own, next);
     } catch {
       /* Keep the choice for this tab only. */
     }
     setTheme(next);
   };
+  // Arco dialogs and buttons read the theme from body, as in the Framework shell.
+  useEffect(() => {
+    document.body.setAttribute('arco-theme', theme);
+  }, [theme]);
   useEffect(
     () =>
       commands.mount('flycam.theme', (q) =>
-        'giao dien sang toi theme'.includes(q.toLowerCase().trim())
+        normalizeSearchText(q)
+          .split(/\s+/)
+          .every((w) => 'giao dien sang toi theme'.includes(w))
           ? [{ id: 'flycam:theme', title: next === 'dark' ? 'Giao diện tối' : 'Giao diện sáng', group: 'Flycam', keywords: ['theme'], run: toggle }]
           : [],
       ),

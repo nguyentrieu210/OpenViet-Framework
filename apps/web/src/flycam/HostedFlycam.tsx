@@ -1,4 +1,4 @@
-import { lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@arco-design/web-react';
 import { IconLocation } from '@arco-design/web-react/icon';
 import { Recovery, volume } from './SavedFlights';
@@ -334,11 +334,13 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     setWorking(0);
     executing(false);
     progress(undefined);
+    setPlacing(false);
     say(friendlyError(msg));
   }
   function start() {
     executing(true);
     setFault(0);
+    setPlacing(false);
     progress({ label: 'Đang chuẩn bị', percent: 0 });
     say('');
   }
@@ -365,6 +367,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     setParams(p);
     save(undefined);
     result(undefined);
+    setFault(0);
     say('');
   }
   useEffect(() => {
@@ -396,8 +399,6 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     select(0);
     filterBy('Tất cả');
     chooseMark(0);
-    setPlacing(false);
-    setFault(0);
     change(defaults);
     done('');
   }
@@ -461,6 +462,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
           );
           const next = { report: checked, files: previews, local: true };
           result(next);
+          setFault(0);
           reveal(next);
           done('');
           return;
@@ -476,6 +478,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         browserModel.current = undefined;
         const next = { report, files: verified, local: false };
         result(next);
+        setFault(0);
         reveal(next);
       } else {
         const opened = await openProject(files, (i) => progress({ label: 'Đọc ảnh ' + (i + 1), percent: 0 }));
@@ -634,9 +637,12 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
   const m = params.marks[mark];
   const gcp = params.ref.mode === 'gcp';
   const canPlace = gcp && !!m && !busy;
-  const aligned = run
-    ? (i: number) => !run.report.unregistered.includes(i) && run.report.cameras.some((c) => c.index === i)
-    : undefined;
+  const aligned = useMemo(() => {
+    if (!run) return undefined;
+    const ok = new Set(run.report.cameras.map((c) => c.index));
+    run.report.unregistered.forEach((i) => ok.delete(i));
+    return (i: number) => ok.has(i);
+  }, [run]);
   function move(n: number) {
     if (n >= 0 && n < visible.length) select(visible[n]);
   }
@@ -787,7 +793,13 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     Object.values(menus).flat().filter((a) => a.id !== 'palette'),
     active,
   );
-  if (!active) return null;
+  // Flycam stays mounted behind other tools so its Dockview, photos and results survive.
+  useEffect(() => {
+    if (!active) {
+      setDialog(undefined);
+      review(false);
+    }
+  }, [active]);
 
   const node = (id: string, label: string, glyph: Action['glyph'], n: number, open: () => void, menu: Action[], text?: string): TreeNode => {
     const s = step(n);
@@ -1009,6 +1021,8 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       data-over={over}
       aria-label="OpenViệt Flycam"
       onDragOver={(e) => {
+        // Dockview tab drags carry no files and must not light up the drop zone.
+        if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
         drag(!busy);
       }}

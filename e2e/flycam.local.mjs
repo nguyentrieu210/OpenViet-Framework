@@ -50,6 +50,14 @@ try {
   await expect(page.locator('.fly-frame text')).toHaveText('M1');
   await button('Bỏ dấu ảnh này').click();
   await expect(page.locator('.fly-frame text')).toHaveCount(0);
+  // Placing stays off until chosen again: the control-point checkbox must not re-arm it.
+  await button('Đặt mốc M1').click();
+  await expect(button('Đặt mốc M1')).toHaveAttribute('aria-pressed', 'false');
+  await page.getByLabel('Dùng M1 làm mốc khống chế').click();
+  await expect(page.getByLabel('Dùng M1 làm mốc khống chế')).not.toBeChecked();
+  await expect(button('Đặt mốc M1')).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('.fly-frame img').click();
+  await expect(page.locator('.fly-frame text')).toHaveCount(0);
   await page.getByRole('menuitem', { name: 'Quy trình', exact: true }).click();
   const flow = page.getByRole('menu', { name: 'Quy trình' });
   await expect(flow.getByRole('menuitem')).toHaveCount(7);

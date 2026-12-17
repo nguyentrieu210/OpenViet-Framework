@@ -22,7 +22,16 @@ const combo = (e: globalThis.KeyboardEvent) =>
     .filter(Boolean)
     .join('+');
 
-export function useCommands(registry: CommandRegistry | undefined, actions: Action[], active: boolean) {
+// True when the key would scroll a pane (log, tables, photo grid) under the focus.
+const scrolls = (el: Element | null) => {
+  for (; el instanceof HTMLElement; el = el.parentElement)
+    if (el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)) return true;
+  return false;
+};
+
+export function useCommands(registry: CommandRegistry | undefined, all: Action[], active: boolean) {
+  // Menus share actions (Thêm ảnh, GeoJSON); register each id once.
+  const actions = [...new Map(all.map((a) => [a.id, a])).values()];
   const current = useRef(actions);
   current.current = actions;
   const signature = actions.map((a) => a.id + (a.off ? '!' : '') + a.title).join();
@@ -51,6 +60,10 @@ export function useCommands(registry: CommandRegistry | undefined, actions: Acti
       if (e.target instanceof Element && e.target.closest('input,select,textarea,[contenteditable],[role=menu]')) return;
       const action = current.current.find((a) => a.key && a.key === combo(e));
       if (!action) return;
+      // Plain keys (PageUp/PageDown) only act when they run and nothing under the focus scrolls.
+      // Ctrl shortcuts always claim the key so the browser's own Save/Open never opens.
+      const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+      if (plain && (action.off || scrolls(e.target as Element))) return;
       e.preventDefault();
       if (!e.repeat && !action.off) action.run();
     };
@@ -170,12 +183,13 @@ export function Menubar({ items, label }: { items: Record<string, Action[]>; lab
                 e.currentTarget.focus({ preventScroll: true });
               }
             }}
-            onClick={() => setOpen(open === name ? '' : name)}
+            // Keyboard activation (detail 0) is handled in onKeyDown; only a pointer click toggles.
+            onClick={(e) => e.detail && setOpen(open === name ? '' : name)}
             onKeyDown={(e) => {
               if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
                 e.preventDefault();
                 move(i, e.key === 'ArrowLeft' ? -1 : 1);
-              } else if (e.key === 'ArrowDown' || e.key === 'Home' || e.key === 'End') {
+              } else if (['ArrowDown', 'Home', 'End', 'Enter', ' '].includes(e.key)) {
                 e.preventDefault();
                 enter.current = e.key === 'End' ? 'last' : 'first';
                 if (open === name) {

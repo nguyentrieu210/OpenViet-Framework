@@ -99,6 +99,8 @@ export function Reference({
                         type="checkbox"
                         aria-label={'Dùng ' + m.id + ' làm mốc khống chế'}
                         checked={m.role === 'control'}
+                        // The row click arms mark placing; the role toggle must not.
+                        onClick={(e) => e.stopPropagation()}
                         onChange={(e) =>
                           change({
                             ...params,

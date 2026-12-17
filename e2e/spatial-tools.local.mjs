@@ -163,6 +163,7 @@ try{
   await page.getByRole('button',{name:/Xuất GeoJSON/}).click();
   const points=await readFile(await (await download).path());
   assert.deepEqual(JSON.parse(points).features[0].geometry.coordinates,[105.25,10.5]);
+  const fly=await page.locator('.ov-fly').elementHandle();
   await page.getByRole('button',{name:'Xem trên GIS'}).click();
   await expect(page.getByTestId('gis-local-feature').first()).toContainText('flight.jpg');
   await view('gis').locator('input[type=file]').setInputFiles({name:'flight.geojson',mimeType:'application/geo+json',buffer:points});
@@ -288,6 +289,8 @@ try{
   await page.locator('[data-tone=openviet_flycam] .eco-action').click();
   await expect(page.locator('figcaption')).toContainText('10.5000000');
   assert.equal(await shell.evaluate(e=>e.isConnected),true);
+  // Flycam stays mounted behind other tools, so its Dockview never runs on a disposed api.
+  assert.equal(await fly.evaluate(e=>e.isConnected),true);
   assert.deepEqual(uploads,[]);
   await rail('gis').click();
   await tool('Công cụ và plugin').click();
