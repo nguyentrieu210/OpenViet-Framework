@@ -37,3 +37,27 @@ test('OUTPUT-01 · independent frames, scale lock, portrait and reopening the re
   await btn('+ Trang').click();await btn('Mở').click();await expect(btn('Dọc')).toBeVisible();
   await expect(btn('7 · Bản đồ')).toBeVisible();
 });
+
+test('OUTPUT-01 · two saved pages reopen after F5 with their own names, orientation and frames',async t=>{
+  const {page,btn,input,rows,dialog}=await studio(t);
+  const status=dialog.getByRole('status'),size=dialog.locator('header small');
+  await input('Tên trang').fill('Trang A ngang');
+  await input('Vật phẩm mới').selectOption('map');await btn('Thêm').click();
+  await btn('Lưu trang').click();await expect(status).toContainText('phiên bản 1');
+  await btn('+ Trang').click();
+  await input('Tên trang').fill('Trang B dọc');
+  await btn('Ngang').click();
+  await btn('Lưu trang').click();await expect(status).toContainText('phiên bản 1');
+  assert.deepEqual(rows.map(r=>[r.name,r.document.landscape,r.document.items.filter(i=>i.camera).length]),
+    [['Trang A ngang',true,2],['Trang B dọc',false,1]]);
+  await page.reload();
+  await page.getByRole('button',{name:'Dự án',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Bố cục in'}).click();
+  await expect(dialog.getByText(/2 lớp vector/)).toBeVisible();
+  for(const r of rows){await dialog.getByLabel('Trang đã lưu').selectOption(r.id);await btn('Mở').click()}
+  await btn('2 · Trang A ngang').click();
+  await expect(size).toContainText('297 × 210 mm');await expect(btn('7 · Bản đồ')).toBeVisible();
+  await btn('3 · Trang B dọc').click();
+  await expect(size).toContainText('210 × 297 mm');await expect(btn('7 · Bản đồ')).toHaveCount(0);
+  await expect(btn('Dọc')).toBeVisible();
+});

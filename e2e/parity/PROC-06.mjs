@@ -85,3 +85,31 @@ test('PROC-06 · create and reopen saved branches after reload, refuse cycle bef
   await expect(d.locator('svg path')).toHaveCount(2);
   await expect(button('Chạy mô hình')).toBeEnabled();
 });
+test('PROC-06 · a stale revision is refused without overwrite, then the draft is saved as a copy',async t=>{
+  const {page,button}=await session(t);
+  const buffer={provider_id:'openvietgis',provider_name:'Lõi GIS',id:'buffer',name:'Buffer',category:'vector',
+    capabilities:['vector.read'],required_inputs:['input_layer_id'],parameters_schema:{distance_meters:{type:'number',min:1,max:200}}};
+  await page.route('**/processing/algorithms',r=>r.fulfill({json:{items:[buffer]}}));
+  const saved=[],writes=[];
+  await page.route(/\/processing\/models(\/[^/?]+)?$/,r=>{
+    const req=r.request(),body=req.postDataJSON();
+    if(req.method()==='GET')return r.fulfill({json:{items:saved}});
+    writes.push([req.method(),body.revision??null]);
+    // Another session already moved the saved model to revision 2.
+    if(req.method()==='PUT'){saved[0]={...saved[0],revision:2};return r.fulfill({status:409,json:{code:'STALE_REVISION'}})}
+    const row={...body,id:id(),revision:1};saved.push(row);return r.fulfill({status:201,json:row});
+  });
+  await button('Công cụ PostGIS').click();await button('Mô hình').click();
+  const d=page.locator('.ovg-model');
+  await d.getByLabel('Thêm bước').selectOption('buffer');
+  await d.getByLabel('Tên mô hình').fill('Vùng đệm Đà Lạt');
+  await button('Lưu mô hình').click();await expect(d).toContainText('Đã lưu phiên bản 1');
+  await d.getByLabel('Tên mô hình').fill('Vùng đệm Đà Lạt sửa');
+  await button('Lưu mô hình').click();
+  await expect(d).toContainText('Phiên bản đã đổi');
+  await expect(d.getByLabel('Mở mô hình').locator('option')).toHaveText(['Mô hình mới','Vùng đệm Đà Lạt · v2']);
+  await button('Lưu bản sao').click();
+  await expect(d).toContainText('Đã lưu phiên bản 1');
+  assert.deepEqual(writes,[['POST',null],['PUT',1],['POST',null]]);
+  assert.deepEqual(saved.map(m=>[m.name,m.revision]),[['Vùng đệm Đà Lạt',2],['Vùng đệm Đà Lạt sửa',1]]);
+});
