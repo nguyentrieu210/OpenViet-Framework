@@ -138,7 +138,7 @@ jobs:
           if-no-files-found: error
           retention-days: 5
       - name: Workbench and replica client contracts
-        run: node --test packages/workbench/tests/*.test.mjs scripts/replica-client.test.mjs
+        run: node --test packages/workbench/tests/*.test.mjs scripts/replica-client.test.mjs deploy/ai-gateway/gateway.test.mjs
       - name: Validate production Compose stacks and optional Marketplace mounts
         run: node scripts/check-production-compose.mjs
 
