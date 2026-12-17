@@ -55,11 +55,13 @@ export function gisFixture() {
     const { pathname, searchParams } = new URL(url, 'http://localhost');
     const path = pathname.replace(/^\/api\/v1/, '');
     const out = (json, status = 200) => ({ status, json: structuredClone(json) });
+    if (path === '/auth/providers') return out([{ id: 'rauthy', display_name: 'OpenViet ID', existing_accounts_only: true }]);
     if (!state.signedIn) return out({}, 401);
     if (method !== 'GET' && new Headers(headers).get('x-openvietgis-csrf') !== token) return out({}, 403);
     if (path === '/me') return out({ id: user, display_name: 'An Nguyễn', status: 'active', identity_provider: 'rauthy' });
     if (path === '/auth/csrf') return out({ token });
     if (path === '/auth/logout' && method === 'POST') { state.signedIn = false; return out(null, 204); }
+    if (path === '/auth/logout-all' && method === 'POST') { state.signedIn = false; state.loggedOutEverywhere = true; return out(null, 204); }
     if (path === '/me/organizations') return out([{ id: org, name: 'Tổ chức khảo sát', slug: 'survey', status: 'active', role: 'member' }]);
     if (path === orgPath + '/projects') {
       if (method === 'GET') return out(projects);

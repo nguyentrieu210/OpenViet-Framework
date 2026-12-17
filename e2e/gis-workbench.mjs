@@ -384,8 +384,20 @@ try {
   await page.locator('.session-pill').click();
   await click('Đăng xuất');
   await expect(page.getByRole('link', { name: /OpenViet ID/ })).toBeVisible();
+  // SPEC 031 US5: the sign-in screen shows the server's provider limit; logout-all asks first.
+  await expect(page.getByText('chỉ nhận tài khoản đã liên kết')).toBeVisible();
+  fixture.signedIn = true;
+  await page.goto(route);
+  await page.locator('.session-pill').click();
+  page.once('dialog', dialog => dialog.dismiss());
+  await click('Đăng xuất mọi thiết bị');
+  expect(fixture.loggedOutEverywhere).toBeUndefined();
+  page.once('dialog', dialog => dialog.accept());
+  await click('Đăng xuất mọi thiết bị');
+  await expect(page.getByRole('link', { name: /OpenViet ID/ })).toBeVisible();
+  expect(fixture.loggedOutEverywhere).toBe(true);
   expect(errors).toEqual([]);
-  console.log('PASS GIS Workbench Chromium — deep link, map, CRUD, conflict, project and layer creation, reader, mobile, invalid scope, logout');
+  console.log('PASS GIS Workbench Chromium — deep link, map, CRUD, conflict, project and layer creation, reader, mobile, invalid scope, logout, logout-all');
 } catch (error) {
   console.error(errors, (await page.locator('body').innerText()).slice(-1000));
   throw error;

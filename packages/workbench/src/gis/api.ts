@@ -441,12 +441,22 @@ export class GisClient {
     check(value != null);
     return value;
   }
-  loginUrl(returnTo = '/') {
+  loginUrl(returnTo = '/', provider = 'rauthy') {
     const safe = /^\/(?!\/)/.test(returnTo) && !/[\\\u0000-\u001f\u007f]|:\/\//.test(returnTo);
-    return '/api/v1/auth/login/rauthy?return_to=' + encodeURIComponent(safe ? returnTo : '/');
+    return '/api/v1/auth/login/' + encodeURIComponent(provider) + '?return_to=' + encodeURIComponent(safe ? returnTo : '/');
+  }
+  /** Sign-in providers the server has configured, with their limits (public auth/providers). */
+  async signInProviders(signal?: AbortSignal) {
+    return items(await this.request('/auth/providers', signal)).map(p => ({
+      id: text(p.id), name: text(p.display_name), existingOnly: p.existing_accounts_only === true,
+    }));
   }
   async logout(signal?: AbortSignal): Promise<void> {
     await this.request('/auth/logout', signal, {});
+  }
+  /** Revokes every browser and native session of this account (auth/logout-all). */
+  async logoutAll(signal?: AbortSignal): Promise<void> {
+    await this.request('/auth/logout-all', signal, {});
   }
   async deltaIdentity(signal:AbortSignal){return (await this.session(signal)).id}
   async session(signal?: AbortSignal) {

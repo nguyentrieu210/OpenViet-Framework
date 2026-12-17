@@ -28,6 +28,7 @@ const metadata=new MetadataRegistry([],[]);
 const empty=async()=>{};
 const panelComponents={};
 type User = {id:string;name:string};
+type Provider = {id:string;name:string;existingOnly:boolean};
 type Catalog={user:User;organizations:GisOrganization[];projects:GisProject[];org:string;project:string;problem?:string};
 function path(org:string,project:string) {
   return org && project ? '/app/organizations/'+org+'/projects/'+project+'/map' : '/';
@@ -44,6 +45,15 @@ export default function GisWorkbench() {
   const [failure,fail]=useState('');
   const [login,askLogin]=useState(false);
   const expire=useCallback(()=>{setCatalog(undefined);askLogin(true);},[]);
+  // Only providers the server configured are offered; a failure offers none.
+  const [providers,setProviders]=useState<Provider[]|string>();
+  useEffect(()=>{
+    if(!login)return;
+    const controller=new AbortController();
+    setProviders(undefined);
+    gis.signInProviders(controller.signal).then(setProviders,error=>{if(!controller.signal.aborted)setProviders(describe(error));});
+    return ()=>controller.abort();
+  },[login]);
   function navigate(org='',project=''){
     askLogin(false); setCatalog(undefined); fail('');
     history.replaceState(null,'',path(org,project));
@@ -75,8 +85,14 @@ export default function GisWorkbench() {
   if(!catalog)return <main className="gis-welcome"><section>
     <div><ProductMark/></div><h1>OpenViet GIS</h1>
     {login ? <>
-        <a className="gis-primary" target={host ? '_blank' : undefined} rel="noopener noreferrer"
-          href={gis.loginUrl(location.pathname)}>Đăng nhập với OpenViet ID</a>
+        {providers===undefined ? <p role="status">Đang tải cách đăng nhập…</p> :
+          typeof providers==='string' ? <><p role="alert">{providers}</p>
+            <button onClick={()=>navigate(route.org,route.project)}>Thử lại</button></> :
+          providers.length ? providers.map(p=><p key={p.id}>
+            <a className="gis-primary" target={host ? '_blank' : undefined} rel="noopener noreferrer"
+              href={gis.loginUrl(location.pathname,p.id)}>Đăng nhập với {p.name}</a>
+            {p.existingOnly && <><br/><small>{p.name} chỉ nhận tài khoản đã liên kết với OpenViet GIS.</small></>}</p>) :
+          <p role="alert">Máy chủ GIS chưa cấu hình cách đăng nhập.</p>}
         {host && <p><button onClick={()=>navigate(route.org,route.project)}>Đã đăng nhập, mở bản đồ</button></p>}
       </> :
       failure ? <><p role="alert">{failure}</p><button onClick={()=>navigate()}>Mở danh sách dự án</button></> :
@@ -94,6 +110,15 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
   const { closeMobile, setSessionOpen } = frame;
   const [signingOut, setSigningOut] = useState(false);
   const [logoutError,setError]=useState('');
+  const signOutEverywhere=async()=>{
+    if(signingOut||!window.confirm('Đăng xuất khỏi mọi thiết bị? Mọi phiên OpenViet GIS của tài khoản này sẽ bị thu hồi. Phiên tại nhà cung cấp danh tính không bị kết thúc.'))return;
+    setSigningOut(true); setError('');
+    try { await gis.logoutAll(); expire(); }
+    catch(e) {
+      setError(e instanceof GisError&&e.status===404 ? 'Máy chủ GIS này chưa hỗ trợ đăng xuất mọi thiết bị.' : describe(e));
+      setSigningOut(false);
+    }
+  };
   // Keep this key stable while resizing so the mounted panels retain any edits.
   const [compact] = useState(() => window.matchMedia('(max-width: 768px)').matches);
   const surface=useMemo(()=>({key:gisSurface(org,project)+(compact ? ':mobile' : ''),definition}),[org,project,compact]);
@@ -202,6 +227,7 @@ function Workspace({catalog,scope,navigate,expire}:{catalog:Catalog;scope:GisSco
             <strong>{user.name}</strong> · OpenViet ID
             {m.doc.dirty && <p>Lưu hoặc tải lại cấu hình bản đồ trước khi đăng xuất.</p>}
             {m.busy && <p>Hoàn tất hoặc hủy chỉnh sửa trước khi đăng xuất.</p>}
+            <p><button type="button" disabled={dirty} onClick={()=>void signOutEverywhere()}>Đăng xuất mọi thiết bị</button></p>
             {logoutError && <p role="alert">{logoutError}</p>}
           </Modal>
         </WorkbenchFrame>
