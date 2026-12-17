@@ -49,24 +49,26 @@ export function useEditLocks(gis:GisClient,scope:GisScope,layer:GisLayer|undefin
   useEffect(()=>{
     if(!scope.projectId)return;
     let live=true;
-    const drop=(l:GisLayer,id:string)=>{own.current.ids.delete(id);void gis.unlockFeature(l,id,token).catch(()=>{})};
+    const drop=(l:GisLayer,id:string)=>{own.current.ids.delete(id);return gis.unlockFeature(l,id,token).catch(()=>{})};
     // Ticks run one after another, so a late answer never undoes a newer one.
     const tick=()=>{queue.current=queue.current.then(async()=>{
       if(!live)return;
       const was=own.current;
-      if(was.layer&&was.layer.sourceId!==layer?.sourceId)for(const id of [...was.ids])drop(was.layer,id);
+      // Release before reading the list, so a lease this tab gave up is not shown as someone else's.
+      if(was.layer&&was.layer.sourceId!==layer?.sourceId)for(const id of [...was.ids])await drop(was.layer,id);
       own.current.layer=layer;
       if(layer){
-        for(const id of [...own.current.ids])if(!wanted.includes(id))drop(layer,id);
+        for(const id of [...own.current.ids])if(!wanted.includes(id))await drop(layer,id);
         for(const id of wanted){
           // 409 means someone else holds it; offline keeps the local draft and syncs without a token.
           try{await gis.lockFeature(layer,id,token);own.current.ids.add(id)}catch{own.current.ids.delete(id)}
           if(!live)return;
         }
       }
-      const list=await gis.editLocks(scope).catch(()=>null);
+      // A list that fails to load is cleared, never kept: stale leases must not block a local save (FR-003).
+      const list=await gis.editLocks(scope).catch(()=>[]);
       if(!live)return;
-      if(list)setLocks(list);
+      setLocks(list);
       setHeld(new Set(own.current.ids));
     })};
     tick();
@@ -79,8 +81,10 @@ export function useEditLocks(gis:GisClient,scope:GisScope,layer:GisLayer|undefin
     own.current={ids:new Set()};
   },[gis]);
   const mine=(source:string,id:string)=>held.has(id)&&own.current.layer?.sourceId===source;
+  // A lease not renewed within its 45 s has lapsed; the server, not this clock, still decides on sync.
   return {token:fenced?token:undefined,held,locks,
-    holder:(source:string,id:string)=>mine(source,id)?undefined:locks.find(l=>l.source===source&&l.feature===id)};
+    holder:(source:string,id:string)=>mine(source,id)?undefined:
+      locks.find(l=>l.source===source&&l.feature===id&&Date.parse(l.expires)>Date.now())};
 }
 /** Other accounts that have the project open, from the SPEC 058 presence socket. */
 export function usePresence(gis:GisClient,scope:GisScope){

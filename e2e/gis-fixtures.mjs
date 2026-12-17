@@ -48,7 +48,8 @@ export function gisFixture() {
   const projects = [{ organization_id: org, id: project, workspace_id: null, name: 'Địa chính Đà Lạt', slug: 'da-lat', status: 'active' }];
   const state = { signedIn: true, readOnly: false, conflict: false, layers, writes, projects };
   const maps=new Map(),history=[],intents=new Map();
-  Object.assign(state,{maps,history});
+  const locks=new Map();
+  Object.assign(state,{maps,history,locks});
   const manual = new Map();
   const token = 'csrf-local-gis-test';
   function respond(url, method = 'GET', headers = {}, payload) {
@@ -79,6 +80,20 @@ export function gisFixture() {
     const projectPath = orgPath + '/projects/' + current.id;
     if (path === orgPath + '/effective-permissions') {
       return out({ permissions: state.readOnly ? ['project.read'] : ['project.read', 'project.edit'] });
+    }
+    // SPEC 085 edit leases: one token per feature for 45 s; another token gets FEATURE_LOCKED.
+    if (path === projectPath + '/collaboration/edit-locks') {
+      if (method === 'GET') return out({ items: [...locks].map(([feature_id, l]) => ({ source_id: l.source, feature_id,
+        actor_id: l.actor, actor_name: l.name, expires_at: l.expires })) });
+      const held = locks.get(payload.feature_id);
+      if (held && held.token !== payload.token) return out({ code: 'FEATURE_LOCKED' }, 409);
+      locks.set(payload.feature_id, { source: payload.source_id, token: payload.token, actor: user, name: 'An Nguyễn',
+        expires: new Date(Date.now() + 45000).toISOString(), renewals: held ? held.renewals + 1 : 0 });
+      return out({});
+    }
+    if (path === projectPath + '/collaboration/edit-locks/release') {
+      if (locks.get(payload.feature_id)?.token === payload.token) locks.delete(payload.feature_id);
+      return out({ released: true });
     }
     const visible = layers.filter(l => l.wire.project_id === current.id);
     if(path===projectPath+'/spatial/sources'&&method==='GET'){
@@ -165,6 +180,8 @@ export function gisFixture() {
       if (!operation_id || operations?.length !== 1) return out({}, 422);
       const previous = receipts.get(operation_id);
       if (previous) return previous.body === JSON.stringify(payload) ? out(previous.receipt, 201) : out({}, 409);
+      const lease = locks.get(operations[0].feature_id);
+      if (lease && lease.actor !== user) return out({ code: 'FEATURE_LOCKED' }, 409);
       if (state.conflict || base_content_revision !== source.content_revision || base_schema_revision !== schema)
         return out({ code: 'CONTENT_REVISION_CONFLICT' }, 409);
       const op = operations[0];
@@ -195,6 +212,7 @@ export function gisFixture() {
 export async function mockGis(page) {
   const fixture = gisFixture();
   await page.route('**/api/v1/**', async route => {
+    if (fixture.offline) return route.abort('internetdisconnected');
     const req = route.request();
     const { status, json } = fixture.respond(req.url(), req.method(), req.headers(), req.postDataJSON());
     await route.fulfill(status === 204 ? { status } : { status, json });
