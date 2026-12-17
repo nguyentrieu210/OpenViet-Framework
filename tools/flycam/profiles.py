@@ -12,6 +12,13 @@ MODES = {
 PRODUCTS = {"cloud", "ortho", "dsm", "dtm", "mesh"}
 
 
+def preset_threads(side, free, cores):
+    """SIFT holds about 0.69 GB per thread at 1800 px, growing with the image area
+    (research.md section 3); keep 35% of free RAM and 0.2 GB for everything else."""
+    gb = 2**30
+    return max(1, min(cores, int((free * 0.65 - 0.2 * gb) / (0.69 * gb * (side / 1800) ** 2))))
+
+
 def settings(options):
     mode = options["mode"]
     if mode == "custom":
@@ -32,16 +39,22 @@ def settings(options):
     outputs = sorted(set(options["outputs"]))
     if not set(outputs) <= PRODUCTS or (not outputs and options["stage"] == "full"):
         raise ValueError("Hãy chọn sản phẩm đầu ra.")
-    memory = min(ram * 1024, int(psutil.virtual_memory().available * 0.65 / 2**20))
+    free = psutil.virtual_memory().available
+    memory = min(ram * 1024, int(free * 0.65 / 2**20))
     if memory < 512:
         raise ValueError("Không đủ RAM trống. Đóng ứng dụng khác rồi tiếp tục.")
     side = min(side, int((memory * 2**20 / 160) ** 0.5))
-    threads = min(os.cpu_count() or 1, threads, max(1, memory // 384))
+    cores = os.cpu_count() or 1
+    if mode == "custom":
+        threads = min(cores, threads, max(1, memory // 384))
+    else:
+        threads = preset_threads(side, free, cores)
     return dict(
         mode=mode,
         side=side,
         threads=threads,
         memoryMiB=memory,
+        freeMiB=free // 2**20,
         tile=tile,
         pairs=options["pairs"],
         stage=options["stage"],

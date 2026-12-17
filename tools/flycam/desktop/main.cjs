@@ -137,7 +137,7 @@ function workerEnv() {
   const env = {
     ...process.env,
     OPENBLAS_NUM_THREADS: '1',
-    OMP_NUM_THREADS: '2',
+    // flight.py sets OMP_NUM_THREADS to its own thread count (cores and free RAM) before pycolmap loads.
     PYTHONDONTWRITEBYTECODE: '1',
     PYTHONUTF8: '1',
   };
