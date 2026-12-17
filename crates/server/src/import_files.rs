@@ -309,7 +309,7 @@ mod tests {
             .compression_method(zip::CompressionMethod::Deflated);
         for index in 0..source.len() {
             let file = source.by_index(index).unwrap();
-            if file.name() != "xl/worksheets/sheet1.xml" {
+            if file.name_raw() != b"xl/worksheets/sheet1.xml" {
                 out.raw_copy_file(file).unwrap();
             }
         }
