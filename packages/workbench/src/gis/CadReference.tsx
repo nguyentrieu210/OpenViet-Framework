@@ -43,7 +43,7 @@ function DrawingView({frame,set}:{frame:CadFrame;set:(f:CadFrame)=>void}){
       const result=gisLayerReference(m.scope,meta);
       if(!result.ok)throw new Refusal(result.reason);
       const ref=result.reference,layer=meta as GisLayer;
-      const rows=await layerRows(after=>m.gis.features(m.scope,layer,after,undefined,false,3857));
+      const rows=await layerRows(after=>m.gis.features(m.scope,layer,after));
       if(rows==='limit'){drop(id);say(layer.name+': vượt giới hạn xem trước (10 trang, 5000 đối tượng). Không vẽ một phần lớp.');return}
       const inside=rows.filter(row=>{try{for(const part of row.parts)for(const p of part.points)toDrawing(frame,p);return true}catch{return false}});
       setLayers(s=>({...s,[id]:{ref,on:true,outside:rows.length-inside.length,rows:inside.map(row=>({...row,layer:id,name:layer.name}))}}));

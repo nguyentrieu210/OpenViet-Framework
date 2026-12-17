@@ -165,24 +165,25 @@ test('SC-003 links are read for one version and handle and checked against docum
   assert.ok(calls.every(c=>c.method==='GET'),'links never write');
 });
 
-test('SC-004 GIS pages are pinned to the layer revision in EPSG:3857, capped without truncation and re-checked',async()=>{
-  const meta=layer(),feature=(n,coordinates=project([105.85+n/1e4,21.03]))=>({feature_id:'f'+n,attributes:{},geometry_state:'present',
-    geometry:{type:'Point',coordinates,coordinate_reference:{code:3857}}});
+test('SC-004 GIS pages are pinned to the layer revision in EPSG:4326 for any stored CRS, capped without truncation and re-checked',async()=>{
+  const meta=layer(),feature=(n,coordinates=[105.85+n/1e4,21.03])=>({feature_id:'f'+n,attributes:{},geometry_state:'present',
+    geometry:{type:'Point',coordinates,coordinate_reference:{code:4326}}});
   const context=(over={})=>({organization_id:org,project_id:prj,layer_id:meta.id,source_id:meta.sourceId,content_revision:meta.contentRevision,
-    schema_revision:meta.schemaRevision,geometry_included:true,response_crs:{code:3857},...over});
+    schema_revision:meta.schemaRevision,geometry_included:true,response_crs:{code:4326},...over});
   let page={context:context(),items:[feature(1),feature(2)],next_after_feature_id:null};
-  const {gis,calls}=client(()=>[200,page]);
-  const read=await gis.features(scope,meta,undefined,undefined,false,3857);
-  assert.equal(read.features.length,2);
+  // As ovg_core::crs: a 5899 layer has a 4326 edge but none to 3857 (422 UNSUPPORTED_TRANSFORMATION).
+  const {gis,calls}=client(url=>new URL(url,'http://x').searchParams.get('response_crs')==='4326'?[200,page]:[422,{code:'UNSUPPORTED_TRANSFORMATION'}]);
+  const read=await F.layerRows(after=>gis.features(scope,meta,after));
+  assert.equal(read.length,2);near(read[1].parts[0].points[0][0],105.8502,1e-9);
   const params=new URL(calls[0].url,'http://x').searchParams;
-  assert.equal(params.get('response_crs'),'3857');assert.equal(params.get('content_revision'),meta.contentRevision);
+  assert.equal(params.get('response_crs'),'4326');assert.equal(params.get('content_revision'),meta.contentRevision);
   assert.equal(params.get('schema_revision'),meta.schemaRevision);
-  for(const over of [{content_revision:'e'.repeat(64)},{schema_revision:'e'.repeat(64)},{project_id:uuid(9)},{layer_id:uuid(9)},{response_crs:{code:4326}}]){
+  for(const over of [{content_revision:'e'.repeat(64)},{schema_revision:'e'.repeat(64)},{project_id:uuid(9)},{layer_id:uuid(9)},{response_crs:{code:3857}}]){
     page={context:context(over),items:[feature(1)],next_after_feature_id:null};
-    await assert.rejects(gis.features(scope,meta,undefined,undefined,false,3857),e=>e.status===502,JSON.stringify(over));
+    await assert.rejects(gis.features(scope,meta),e=>e.status===502,JSON.stringify(over));
   }
-  await assert.rejects(gis.features({...scope,projectId:uuid(9)},meta,undefined,undefined,false,3857),e=>e.status===409);
-  const pages=(n,size,make=i=>({id:'f'+i,geometry:{type:'Point',coordinates:project([105.85,21.03])},properties:{}}))=>async after=>{
+  await assert.rejects(gis.features({...scope,projectId:uuid(9)},meta),e=>e.status===409);
+  const pages=(n,size,make=i=>({id:'f'+i,geometry:{type:'Point',coordinates:[105.85,21.03]},properties:{}}))=>async after=>{
     const start=after?Number(after.slice(1))+1:0,features=Array.from({length:Math.min(size,n-start)},(_,i)=>make(start+i));
     return {features,next:start+size<n?features.at(-1).id:null};
   };
@@ -192,7 +193,8 @@ test('SC-004 GIS pages are pinned to the layer revision in EPSG:3857, capped wit
   assert.equal(await F.layerRows(pages(7,3),{pages:10,features:6,vertices:100}),'limit','feature cap');
   assert.equal(await F.layerRows(pages(7,3),{pages:10,features:100,vertices:6}),'limit','vertex cap');
   assert.equal((await F.layerRows(pages(7,3),{pages:3,features:7,vertices:7})).length,7,'exactly at the caps');
-  await assert.rejects(F.layerRows(pages(2,3,i=>({id:'f'+i,geometry:{type:'Point',coordinates:[WORLD*2,0]}}))),e=>e instanceof F.Refusal&&e.reason==='invalid');
+  for(const coordinates of [[181,21],[105.85,91],project([105.85,21.03])])
+    await assert.rejects(F.layerRows(pages(2,3,i=>({id:'f'+i,geometry:{type:'Point',coordinates}}))),e=>e instanceof F.Refusal&&e.reason==='invalid');
   await assert.rejects(F.layerRows(pages(2,3,i=>({id:'f'+i,geometry:{type:'GeometryCollection',coordinates:[]}}))),e=>e.reason==='invalid');
   const ref=F.gisLayerReference(scope,meta).reference;
   assert.deepEqual(F.layerState(ref,meta,scope),{ok:true});

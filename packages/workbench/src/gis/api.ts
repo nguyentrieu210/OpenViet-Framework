@@ -95,12 +95,12 @@ function requireScope(scope: GisScope, layer: GisLayer) {
     throw new GisError(409, 'Lớp dữ liệu thuộc dự án khác. Hãy tải lại bản đồ.');
 }
 
-function checkedRead(data:unknown,scope:GisScope,layer:GisLayer,crs:4326|3857=4326){
+function checkedRead(data:unknown,scope:GisScope,layer:GisLayer){
   const page=object(data),context=object(page.context);
   scoped(context,scope);
   check(context.layer_id===layer.id&&context.source_id===layer.sourceId
     &&context.content_revision===layer.contentRevision&&context.schema_revision===layer.schemaRevision
-    &&context.geometry_included===true&&object(context.response_crs).code===crs);
+    &&context.geometry_included===true&&object(context.response_crs).code===4326);
   return page;
 }
 function readQuery(scope:GisScope,layer:GisLayer){
@@ -1007,15 +1007,15 @@ export class GisClient {
     check(feature.id===id&&feature.geometry?.type===layer.geometryType);
     return feature;
   }
-  async features(scope: GisScope, layer: GisLayer, after?: string, signal?: AbortSignal, exporting=false, crs:4326|3857=4326): Promise<GisFeaturePage> {
+  async features(scope: GisScope, layer: GisLayer, after?: string, signal?: AbortSignal, exporting=false): Promise<GisFeaturePage> {
     requireScope(scope, layer);
     if (!layer.readable) throw new GisError(403, 'Lớp này chưa thể đọc dữ liệu.');
     const query = new URLSearchParams({
       content_revision: pin(layer.contentRevision), schema_revision: pin(layer.schemaRevision),
-      response_crs: String(crs), include_geometry: 'true', limit: '500',
+      response_crs: '4326', include_geometry: 'true', limit: '500',
     });
     if (after) query.set('after_feature_id', featureId(after));
-    const page=checkedRead(await this.request(projectPath(scope)+'/layers/'+uuid(layer.id)+'/features?'+query,signal),scope,layer,crs);
+    const page=checkedRead(await this.request(projectPath(scope)+'/layers/'+uuid(layer.id)+'/features?'+query,signal),scope,layer);
     const features = items(page.items).map(row=>{
       if(exporting)check(row.geometry_state==='present'&&row.geometry!=null||row.geometry_state==='null'&&row.geometry==null);
       return parseFeature(row);

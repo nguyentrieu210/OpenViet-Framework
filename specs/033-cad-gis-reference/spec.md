@@ -19,8 +19,8 @@ Ngoài phạm vi: ghi ngược sang CAD hay GIS, giải mã DWG, Layout, đo đ�
 
 ## US3 (P2) GIS và raster dưới bản vẽ
 
-- FR-004 Trong panel tham chiếu, người dùng chọn lớp dự án, bật, tắt và làm mới từng lớp. Đối tượng lấy từ trang đọc chuẩn ghim content_revision và schema_revision, response_crs 3857, có trần số trang và số đối tượng; vượt trần thì báo giới hạn, không cắt bớt. Lớp đổi phiên bản được đánh dấu cũ cho tới khi người dùng làm mới; mất render hoặc feature_read thì gỡ lớp.
-- SC-004 Test node: trang khác phiên bản hoặc khác phạm vi bị từ chối, vượt trần trả limit, mất quyền gỡ lớp, đổi phiên bản thành cũ.
+- FR-004 Trong panel tham chiếu, người dùng chọn lớp dự án, bật, tắt và làm mới từng lớp. Đối tượng lấy từ trang đọc chuẩn ghim content_revision và schema_revision, response_crs 4326 như bản đồ, rồi máy khách đổi sang EPSG:3857 bằng Pseudo-Mercator giải tích (cùng phép EPSG:1024 của máy chủ), vì lõi OpenVietGis không có phép đổi trực tiếp từ 4756, VN-2000 hay UTM sang 3857 và trả 422 UNSUPPORTED_TRANSFORMATION; có trần số trang và số đối tượng; vượt trần thì báo giới hạn, không cắt bớt. Lớp đổi phiên bản được đánh dấu cũ cho tới khi người dùng làm mới; mất render hoặc feature_read thì gỡ lớp.
+- SC-004 Test node: lớp lưu EPSG:5899 đọc bằng response_crs 4326 và vẽ được, trang khác phiên bản, khác phạm vi hoặc khác CRS phản hồi bị từ chối, vượt trần trả limit, mất quyền gỡ lớp, đổi phiên bản thành cũ.
 
 - FR-005 Nền raster dưới bản vẽ chỉ từ raster dự án người dùng đọc được, qua route ô hiện có (không tải tệp raster): zoom không quá maxzoom và 20, tối đa 64 ô mỗi khung, chỉ trong biên raster, đặt qua cùng phép đặt; không có phép đặt thì từ chối unsupported.
 - SC-005 Test node cho kế hoạch ô: biên, trần 64 ô, kẹp zoom, khung ngoài biên, không có phép đặt.

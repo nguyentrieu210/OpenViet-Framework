@@ -154,16 +154,17 @@ export function traces(g:GisGeometry|null):Trace[]{
   for(const poly of shape.polygons)for(const points of poly)out.push({kind:'area',points});
   return out;
 }
-// EPSG:3857 coordinates of a bounded geometry to lon/lat; the budget counts vertices.
-function fromMercator(points:unknown,budget:{left:number},depth=0):unknown{
+// Positions of a bounded geometry through read; the budget counts vertices.
+function positions(points:unknown,budget:{left:number},read:(p:XY)=>XY,depth=0):unknown{
   if(pair(points)){
     if(--budget.left<0)throw new Refusal('invalid');
-    if(points.some(x=>Math.abs(x)>WORLD+1e-6))throw new Refusal('invalid');
-    return unproject(points);
+    return read(points);
   }
   if(!Array.isArray(points)||depth>3||!points.length)throw new Refusal('invalid');
-  return points.map(p=>fromMercator(p,budget,depth+1));
+  return points.map(p=>positions(p,budget,read,depth+1));
 }
+const fromMercator=(p:XY)=>p.every(x=>Math.abs(x)<=WORLD+1e-6)?unproject(p):refuse('invalid');
+const lonLat=(p:XY)=>Math.abs(p[0])<=180&&Math.abs(p[1])<=90?p:refuse('invalid');
 export function parseFrame(raw:unknown,drawing:Drawing,scope:GisScope):CadFrame{
   if(drawing.format.toLowerCase()!=='dxf')refuse('unsupported_format');
   const a=raw as Row;
@@ -180,7 +181,7 @@ export function parseFrame(raw:unknown,drawing:Drawing,scope:GisScope):CadFrame{
     const g=r.geometry as Row;
     if(typeof r.handle!=='string'||!/^[0-9A-F]{1,32}$/.test(r.handle)||keys.has(r.handle)||!g||typeof g.type!=='string')return refuse('invalid');
     keys.add(r.handle);
-    return {id:r.handle,layer:String(r.layer),name:String(r.entity),parts:traces({type:g.type,coordinates:fromMercator(g.coordinates,budget)})};
+    return {id:r.handle,layer:String(r.layer),name:String(r.entity),parts:traces({type:g.type,coordinates:positions(g.coordinates,budget,fromMercator)})};
   });
   const counts=Object.values((a.entity_counts??{}) as Row);
   const total=counts.length&&counts.every(valid)?counts.reduce((n,x)=>n+x,0):0;
@@ -198,7 +199,8 @@ export function toDrawing(f:CadFrame,point:XY):XY{
   return [u,-v];
 }
 
-/** One GIS layer read page by page in EPSG:3857; over the page, feature or vertex cap → 'limit', never a cut layer. */
+/** One GIS layer read page by page in EPSG:4326, the map's read: the core has no VN-2000/UTM → 3857 edge, so toDrawing projects.
+ * Over the page, feature or vertex cap → 'limit', never a cut layer. */
 export async function layerRows(read:(after?:string)=>Promise<GisFeaturePage>,limit={pages:10,features:5000,vertices:100000}):Promise<Entities[]|'limit'>{
   const rows:Entities[]=[],budget={left:limit.vertices};
   let after:string|undefined;
@@ -207,7 +209,7 @@ export async function layerRows(read:(after?:string)=>Promise<GisFeaturePage>,li
     for(const f of result.features){
       if(!f.geometry)continue;
       if(rows.length>=limit.features)return 'limit';
-      try{rows.push({id:f.id,layer:'',name:'',parts:traces({type:f.geometry.type,coordinates:fromMercator(f.geometry.coordinates,budget)})})}
+      try{rows.push({id:f.id,layer:'',name:'',parts:traces({type:f.geometry.type,coordinates:positions(f.geometry.coordinates,budget,lonLat)})})}
       catch(e){if(budget.left<0)return 'limit';throw e instanceof Refusal?e:new Refusal('invalid')}
     }
     if(!result.next)return rows;

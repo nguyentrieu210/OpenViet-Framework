@@ -4,7 +4,6 @@ import {expect} from '@playwright/test';
 import {session} from './session.mjs';
 
 const merc=([lon,lat])=>[lon*Math.PI/180*6378137,6378137*Math.asinh(Math.tan(lat*Math.PI/180))];
-const mercator=c=>typeof c[0]==='number'?merc(c):c.map(mercator);
 // 1×1 PNG tile; the route under test only checks type and size.
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64');
 
@@ -34,13 +33,8 @@ test('COLLAB-02 · reference by version, typed refusals, map identify with links
   });
   await page.route(u=>u.pathname.endsWith('/versions/1/links'),r=>
     r.fulfill({json:{items:new URL(r.request().url()).searchParams.get('handle')==='A1'?[link]:[]}}));
-  await page.route(u=>u.pathname.endsWith('/features')&&u.searchParams.get('response_crs')==='3857',r=>{
-    const u=new URL(r.request().url()),entry=service.layers.find(l=>u.pathname.includes('/layers/'+l.wire.id+'/')),s=entry.wire.source;
-    if(u.searchParams.get('content_revision')!==s.content_revision)return r.fulfill({status:409,json:{code:'STALE_READ_PIN'}});
-    return r.fulfill({json:{context:{organization_id:s.organization_id,project_id:s.project_id,layer_id:entry.wire.id,source_id:s.id,
-      content_revision:s.content_revision,schema_revision:s.schema_revision,geometry_included:true,response_crs:{code:3857},transformation:null},
-      items:entry.items.map(f=>({...f,geometry:{type:f.geometry.type,coordinates:mercator(f.geometry.coordinates)}})),next_after_feature_id:null}});
-  });
+  // GIS underlay pages come from the fixture read: pinned revisions, and 422 for any response_crs but 4326,
+  // as the core answers for a VN-2000 or UTM layer (no direct edge to 3857).
   await page.route(u=>u.pathname.endsWith('/raster/layers'),r=>r.fulfill({json:{items:[raster]}}));
   await page.route(u=>/\/raster\/layers\/[^/]+\/tiles\/\d+\/\d+\/\d+\.png$/.test(u.pathname),r=>r.fulfill({body:png,contentType:'image/png'}));
 
