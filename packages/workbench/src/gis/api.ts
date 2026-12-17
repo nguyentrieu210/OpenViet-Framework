@@ -115,6 +115,9 @@ function bounds(value:unknown,allowPoint:boolean):WindowBounds{
   return [w,s,e,n];
 }
 
+// SPEC 086 SC-008: the server requires this acknowledgement on extended VN-2000 zones and refuses it on every other CRS.
+export const extendedVn2000=(code:number)=>code===3405||code===3406||code>=5896&&code<=5898||code>=9205&&code<=9218;
+const nativeAck=(layer:GisLayer)=>extendedVn2000(layer.nativeCrs)?{acknowledge_native_crs:layer.nativeCrs}:{};
 function parseLayer(row: Row, scope: GisScope, projectEdit: boolean): GisLayer {
   const source = object(row.source);
   const schema = object(source.schema);
@@ -1067,7 +1070,7 @@ export class GisClient {
     const body={operation_id:uuid(input.operation),base_content_revision:pin(layer.contentRevision),
       base_schema_revision:pin(layer.schemaRevision),field,expression,dry_run:preview,
       ...(ids===null?{}:{feature_ids:ids.map(featureId)}),
-      ...(layer.nativeCrs!==4326?{acknowledge_native_crs:layer.nativeCrs}:{})};
+      ...nativeAck(layer)};
     const path=projectPath(layer)+'/sources/'+uuid(layer.sourceId)+'/field-calculation';
     try{return parseCalculation(await this.request(path,signal,body),layer,input,preview);}
     catch(e){
@@ -1279,7 +1282,7 @@ export class GisClient {
     const response = object(await this.request(projectPath(scope) + '/sources/' + uuid(layer.sourceId) +
       '/changesets', signal, {
       operation_id: operationId, base_content_revision: pin(layer.contentRevision),
-      base_schema_revision: pin(layer.schemaRevision), operations,
+      base_schema_revision: pin(layer.schemaRevision), operations, ...nativeAck(layer),
       summary: summary??(first.op_type==='create'?'Thêm đối tượng':first.op_type==='delete'?'Xóa đối tượng':
         first.geometry?'Sửa hình học':'Sửa thuộc tính'),
     }));
