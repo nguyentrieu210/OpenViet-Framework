@@ -140,7 +140,7 @@ Số gốc main ở chế độ nhanh và nhánh, trung vị 3 lần:
 | Ortho PNG 10000×9000 | 500 ms, giải mã xong 1423 ms; phóng p95 865 ms; tác vụ dài 850 ms; RSS 552 + 392 MiB | 1083 ms; p95 31,3 ms; không tác vụ dài; RSS 828 + 183 MiB (1,07 ×) | 7,0 đến 7,1 / 6,6 đến 6,8 |
 | DSM 8192² TIFF lát ô float32 | main chỉ có PNG: 394 ms, giải mã xong 608 ms; phóng p95 495 ms; RSS 938 + 897 MiB | ô thấy được 250 ms (250, 284, 250); p95 29,4 ms; không tác vụ dài; RSS 411 + 184 MiB (0,32 ×) | 6,3 đến 6,7 / 6,1 đến 6,5 |
 | DSM PNG 8192² | 297 ms, giải mã xong 695 ms; phóng p95 359 ms; RSS 936 + 873 MiB | 733 ms; p95 31,4 ms; không tác vụ dài; RSS 671 + 191 MiB (0,48 ×) | 5,2 đến 5,9 / 5,3 đến 6,0 |
-| DSM TIFF một dải | 67 ms, giải mã xong 536 ms; phóng p95 396 ms; RSS 938 + 878 MiB | 517 ms; p95 30,1 ms; không tác vụ dài; RSS 357 + 171 MiB (0,29 ×) | 4,8 đến 5,4 / 4,7 đến 5,0 |
+| DSM TIFF một dải 4096² (sai cỡ: bộ đo cũ ghi 4096², main vẫn hiện PNG 8192²; đo lại 8192² ở mục dưới) | 67 ms, giải mã xong 536 ms; phóng p95 396 ms; RSS 938 + 878 MiB | 517 ms; p95 30,1 ms; không tác vụ dài; RSS 357 + 171 MiB (0,29 ×) | 4,8 đến 5,4 / 4,7 đến 5,0 |
 
 Khung đầu raster của main là lúc thẻ img hiện, trước khi giải mã xong; của nhánh là khi các ô thấy được đã vẽ. Lần đo liền nhau trước đó (cùng mã, bộ đo chưa chờ 1,5 s, main tải 5,7 đến 13,3, nhánh 7,0 đến 10,1) cho cùng xu hướng, trừ DSM TIFF lát ô 350 ms (417, 300, 350) ở tải khoảng 8; ở tải khoảng 2 là 233 ms. Ngưỡng 300 ms của SC-1163 vì vậy chưa vững khi host bận.
 
@@ -153,10 +153,31 @@ Lần chạy riêng trên nhánh:
 So với đợt kiểm tra (mục 1, tải 11 đến 13,5): CPU mỗi thao tác của main ở 7000 điểm 9,9 ms so với 14,9 (−34%), 14000 điểm 21,6 so với 28,6 (−25%); kịch bản ortho-audit (3 lần phóng, 16 lần cuộn, 3 lần thu nhỏ trên PNG 8k, tải khoảng 2,1) 2,21 so với 4,04 ms (−45%). Các lần main khác: tải 5 đến 12 cho 17,4 (+17%) và 24,9 (−13%); tải 3,4 đến 5,5 cho 8,1 (−46%) và 16,9 (−41%); tải 5,7 đến 10,3 cho 11,4 (−23%) và 19,5 (−32%). CPU luồng chính trên i7 dao động khoảng 2 lần theo tải (suy luận: xung nhịp i7-14700T từ 1,3 đến 5,2 GHz, chưa kiểm), nên mức lệch ≤ 20% so với đợt kiểm tra của SC-1161 chỉ đạt khi tải gần như cũ; T010 còn mở.
 
 Chưa đo hoặc chưa đạt:
-- Mọi số trên là SwiftShader; chưa đo trên GPU thật, Windows hoặc Electron.
+- Mọi số trên là SwiftShader; chưa đo trên GPU thật, Windows hoặc Electron (Electron chỉ chạy luồng e2e trên Linux, xem mục dưới).
 - Ortho PNG 10000×9000: RSS 1,07 × main (SC chỉ yêu cầu mở, phóng, dịch được); kim tự tháp PNG giữ ảnh gốc đã giải mã trong worker.
-- TIFF của bộ đo nén deflate có tổng quan như FR-1168 sẽ ghi; web hiện ghi TIFF một dải không nén nên đi đường một dải (517 ms ở trên).
-- e2e/flycam.desktop.mjs (ngoài phạm vi tệp, cần Electron và nhân Windows, chưa chạy) còn tìm `[data-pane=ortho] .fly-raster img`; nay Ortho là `canvas.fly-raster`, cần sửa bộ chọn.
+- TIFF lát ô của bộ đo nén deflate có tổng quan như FR-1168 sẽ ghi; web hiện ghi TIFF một dải không nén nên đi đường một dải (đo lại ở 8192² trong mục dưới).
+- Các dòng TIFF lát ô, PNG và 10000×9000 ở bảng trên chưa đo lại sau các sửa ở mục dưới.
+
+#### Đo lại sau review PR 80
+Bộ đo đã sửa: `ortho-strip.tif` (mới) và `dsm-strip.tif` nay là 8192², một dải không nén như surface.ts ghi; kịch bản `ortho-strip` là ortho.png cạnh ortho.tif một dải, đúng như kết quả web hiện nay. Mỗi bộ dữ liệu chỉ ghi tệp cần (dưới 320 MB) rồi xóa:
+```sh
+PROJ_DATA=$GISBIN/../share/proj nice -n 10 $GISBIN/python apps/web/bench/flycam-viewer/make-data.py <dữ liệu> ortho.png ortho-strip.tif   # rồi dsm.png dsm-strip.tif
+RUNS=3 withchrome nice -n 10 node apps/web/bench/flycam-viewer/run.mjs <dữ liệu> out.json ortho-strip ortho-png   # hoặc dsm-strip
+```
+Main là fa3ae14 với cùng bộ đo, "trước" là 1158021, "sau" là commit sửa review. SwiftShader, 1440×900, DPR 1, trung vị 3 trình duyệt mới. DSM "trước" chạy trên mã đã sửa Ortho nhưng chưa đọc thẳng dải; đường float giống 1158021.
+
+| Kịch bản | Main | Trước | Sau | Tải 1 phút main / trước / sau |
+|---|---|---|---|---|
+| Ortho PNG + TIFF một dải 8192² | img 434 ms, giải mã xong 1102 ms; phóng p95 655 ms; tác vụ dài 641 ms; RSS 961 + 918 MiB | 4966 ms (4767, 4966, 5350); RSS 892 + 176 MiB | 1333 ms (1283, 1333, 1900); p95 cuộn 17,0 ms, kéo 16,8 ms; không tác vụ dài; RSS 893 + 183 MiB (0,57 ×) | 6,8 đến 7,2 / 3,2 đến 3,8 / 6,6 đến 6,7 |
+| DSM float32 TIFF một dải 8192², lượt 1 | img 329 ms, giải mã xong 677 ms; phóng p95 417 ms; tác vụ dài 401 ms; RSS 942 + 897 MiB | 1950 ms (1950, 2150, 1600); RSS 680 + 227 MiB | 716 ms (716, 787, 633); p95 cuộn 16,9 ms, kéo 21,4 ms; không tác vụ dài; RSS 680 + 226 MiB (0,49 ×) | 4,0 đến 4,5 / 4,4 đến 6,9 / 4,0 đến 4,2 |
+| DSM float32 TIFF một dải 8192², lượt 2 | img 305 ms, giải mã xong 837 ms; tác vụ dài 458 ms; RSS 942 + 897 MiB | 2416 ms (2416, 1750, 2433); RSS 691 + 194 MiB | 833 ms (833, 817, 867); p95 cuộn 17,7 ms, kéo 20,6 ms; một tác vụ 56 ms khi mở; RSS 665 + 200 MiB (0,47 ×) | 4,1 đến 4,3 / 5,8 đến 9,7 / 4,9 đến 7,4 |
+
+- Ortho: khi có PNG, worker đọc trọn dải RGBA (256 MiB ở 8192²) rồi mới bỏ để giải mã PNG. Nay `tiff()` dừng sau phần đầu tệp nếu TIFF 8 bit cần đọc trọn và có PNG. Kiểm thử đơn vị đếm byte đã đọc: chỉ phần đầu, không chạm dải. RSS hiển thị của kịch bản này gồm cả Blob TIFF 256 MiB mà trang đo giữ; chỉ PNG là 670 MiB.
+- DSM: 517 ms và 0,29 × ở bảng trên là TIFF 4096². Ở 8192², mã 1158021 cần 1,6 đến 2,4 s, không đạt 1,5 s của SC-1163. Đo trong Node trên i7: `readRasters` của geotiff mất 1466 đến 1580 ms để chép từng mẫu; dựng kim tự tháp tới mức 3 mất 495 đến 597 ms; tô màu và bóng 20 ô mất 101 đến 136 ms. Dải không nén little-endian nay được cắt thẳng thành Float32Array (222 đến 261 ms).
+- Bộ đệm ô 64 MiB ở luồng chính từng bỏ cả ô đang hiện, nên ở DPR 2 không bao giờ ổn định. Đo bằng probe của review (DPR 2, canvas 2880×1728, ortho.png 8192², một lần cuộn tới tỉ lệ 0,505, khoảng 360 ô, 90 MiB), 3 lần mỗi bên. Trước: 4762 đến 7680 drawImage mỗi giây khi không thao tác (trung vị 4915), vẫn `data-busy` sau 13 s, 239 đến 371 lần xin ô. Sau: 0 lần mỗi giây, xong trước 8 s, 2 lần xin ô (64 và 336 khóa). Tải 4,6 đến 7,8 / 6,2 đến 8,0. Ô đang hiện hoặc đang vẽ lót không bị bỏ nữa, nên bộ đệm có thể vượt 64 MiB theo cỡ màn hình.
+- Thử bỏ 3 worker phụ khi mở ortho-strip: 1148 ms (tải 5,9 đến 6,8) so với 1300 ms (tải 4,9 đến 5,4). Giữ nguyên vì TIFF lát ô cần chúng ngay từ đầu.
+- e2e/flycam.desktop.mjs đạt trên Electron 45.7.0 linux-x64 (SHA-256 khớp SHASUMS256.txt, `--ozone-platform=headless`, GTK 3 từ môi trường riêng, `sandbox: true`, trang file://). Python của perf-desktop-env, nhân `ov-flycam-kernel-dc`. Ortho dùng `canvas.fly-raster` và chờ hết `data-busy` mà không có thông báo lỗi; module worker chạy được từ file://. Trên main fa3ae14 luồng này hỏng ở dòng 97 (`getByLabel('Thư mục ảnh')` khớp thêm nút 'Thêm thư mục ảnh…' của SPEC 115), nên dòng đó nay dùng `exact`. Chưa chạy trên Windows.
+- Worker không khởi động được (chặn script) thì Bình đồ, Bề mặt và 3D báo lỗi, bỏ `data-busy`; e2e/flycam.viewer.mjs chặn tiles.worker và cloud.worker để kiểm.
 
 ### Xử lý web
 Chưa đo.

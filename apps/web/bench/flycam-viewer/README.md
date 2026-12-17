@@ -7,8 +7,10 @@ main and on a branch, so copy this folder into a main worktree to get the baseli
 
 ```sh
 . ~/ov/env.sh
-# 1. data (about 545 MB, delete after measuring): 16 JPEGs, 8192^2 ortho/DSM as PNG and as tiled
-#    deflate GeoTIFF with overviews, a single-strip DSM TIFF, a 10000x9000 PNG, WebP tiles
+# 1. data (about 1 GB, delete after measuring): 16 JPEGs, 8192^2 ortho/DSM as PNG, as tiled deflate
+#    GeoTIFF with overviews and as single-strip TIFF like surface.ts, a 10000x9000 PNG, WebP tiles.
+#    File names after the folder write only those (the i7 caps one dataset at 600 MB), e.g.
+#    ... make-data.py ~/ov/wt/viewer-data ortho.png ortho-strip.tif
 PROJ_DATA=$GISBIN/../share/proj nice -n 10 $GISBIN/python apps/web/bench/flycam-viewer/make-data.py ~/ov/wt/viewer-data
 # 2. bench: builds the page into a temp dir, RUNS fresh browsers per scenario, waits while load > 14
 RUNS=3 COUNT=1 withchrome nice -n 10 node apps/web/bench/flycam-viewer/run.mjs ~/ov/wt/viewer-data out.json quick
@@ -22,14 +24,15 @@ Scenarios (`run.mjs`):
 
 - `points-7k`, `points-14k`, `points-100k`: report sample only; 30 drag moves and 20 wheels.
 - `ply-2m`, `ply-20m`: the 14000-point preview plus a binary `cloud.ply`.
-- `ortho-tif`, `ortho-png`, `ortho-big` (10000x9000 PNG), `dsm-tif`, `dsm-png`, `dsm-strip`: 3 zoom
-  clicks, 20 wheels, 20 drag moves, 3 zoom-out clicks.
+- `ortho-tif`, `ortho-png`, `ortho-strip` (PNG plus single-strip TIFF, as the web writes today),
+  `ortho-big` (10000x9000 PNG), `dsm-tif`, `dsm-png`, `dsm-strip`: 3 zoom clicks, 20 wheels, 20 drag
+  moves, 3 zoom-out clicks.
 - `photos`: 176-photo import and the Photos pane.
 - `las-2m`: `cloud.las` from 2 million points through the export pane; `PDAL=<pdal>` adds `pdal info --summary`.
 - `gl-1m`: the WebGL2 prototype in `gl-points.ts`; `probe`: WebGL/WebGPU adapter and decode costs.
 
 `quick` (SC-1161, under 10 minutes on the i7) is `points-7k points-14k ply-2m ortho-tif ortho-png
-ortho-big dsm-tif dsm-png dsm-strip`.
+ortho-strip ortho-big dsm-tif dsm-png dsm-strip`.
 
 Output: `summary` holds medians over runs, `results` every run with its 1-minute load. Per scenario:
 first view (until no view is `[data-busy]`, then two frames; for `ply-*` also the preview and the first

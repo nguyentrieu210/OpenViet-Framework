@@ -300,6 +300,7 @@ function LasExport({ run, done }: { run: Run; done: (s: string) => void }) {
             if (data.type === 'las') downloadBlob(data.blob, 'cloud.las');
             else if (data.type === 'error') done('Không xuất được cloud.las: ' + data.message);
           };
+          worker.onerror = (e) => (worker.terminate(), set(''), done('Không xuất được cloud.las: ' + (e.message || 'không chạy được luồng nền')));
           worker.postMessage({ type: 'las', file, epsg } satisfies CloudRequest);
         }}
       >

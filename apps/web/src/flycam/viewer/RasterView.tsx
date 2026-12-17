@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { downloadBlob } from '@openviet-framework/workbench';
 import { metrics, type Run, type XY } from '../results';
-import { RAMPS, fit, levelFor, rampCss, tileRect, visibleTiles, zoomAt, type Info, type Style, type View } from './tiles';
+import { RAMPS, evict, fit, levelFor, rampCss, tileRect, visibleTiles, zoomAt, type Info, type Style, type View } from './tiles';
 import type { TileReply, TileRequest } from './tiles.worker';
 import type { Base } from './measure';
 
 type Sample = { d: number; x: number; y: number; z?: number };
 type Volume = { base: number; cut: number; fill: number; area: number; skipped: number };
 const f2 = (v: number) => v.toLocaleString('vi-VN', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+// Tiles off screen are dropped past this; on-screen ones stay (a 4K canvas at DPR 2 needs more).
 const CACHE = 64 * 2 ** 20;
 type Live = { pts: XY[]; style: Style; version: number; request: () => void; zoom?: (f: number) => void; measure: (m: TileRequest) => Promise<unknown> };
 
@@ -53,6 +54,7 @@ export function RasterView({ run, name, children }: { run: Run; name: 'ortho' | 
       view: View | undefined,
       frame = 0,
       asked = new Set<string>(),
+      keep = new Set<string>(),
       askedVersion = -1,
       bytes = 0,
       id = 0,
@@ -102,6 +104,7 @@ export function RasterView({ run, name, children }: { run: Run; name: 'ortho' | 
             }
           }
       }
+      keep = new Set([...keys, ...under]);
       [...under].sort((a, b) => +b.split('/')[0] - +a.split('/')[0]).forEach(draw);
       keys.filter((k) => tiles.get(k)?.version === version).forEach(draw);
       const p = st.pts.map(([x, y]) => [(x - v.x) * v.scale, (y - v.y) * v.scale]);
@@ -142,6 +145,16 @@ export function RasterView({ run, name, children }: { run: Run; name: 'ortho' | 
         worker.postMessage({ type: 'value', x, y } satisfies TileRequest);
       }
     };
+    const fail = (message: string) => {
+      asking = false;
+      asked.clear();
+      for (const ok of pending.values()) ok(undefined);
+      pending.clear();
+      setError(message);
+      host.toggleAttribute('data-busy', false);
+    };
+    // A worker that cannot start (module script blocked, CSP) only fires an error event.
+    worker.onerror = (e) => fail(e.message || 'không chạy được luồng nền hiển thị ảnh');
     worker.onmessage = ({ data }: MessageEvent<TileReply>) => {
       if (data.type === 'info') {
         levels = data.info.levels;
@@ -159,10 +172,7 @@ export function RasterView({ run, name, children }: { run: Run; name: 'ortho' | 
         if (tiles.has(data.key)) drop(data.key);
         tiles.set(data.key, { bitmap: data.bitmap, version: data.version });
         bytes += data.bitmap.width * data.bitmap.height * 4;
-        for (const k of tiles.keys()) {
-          if (bytes <= CACHE) break;
-          drop(k);
-        }
+        if (bytes > CACHE) for (const k of evict([...tiles].map(([k, t]): [string, number] => [k, t.bitmap.width * t.bitmap.height * 4]), bytes, CACHE, keep)) drop(k);
         request();
       } else if (data.type === 'idle') {
         asked.clear();
@@ -177,14 +187,7 @@ export function RasterView({ run, name, children }: { run: Run; name: 'ortho' | 
       } else if (data.type === 'measure') {
         pending.get(data.id)?.(data.result);
         pending.delete(data.id);
-      } else {
-        asking = false;
-        asked.clear();
-        for (const ok of pending.values()) ok(undefined);
-        pending.clear();
-        setError(data.message);
-        host.toggleAttribute('data-busy', false);
-      }
+      } else fail(data.message);
     };
     const png = run.files.get(name + '.png'),
       tif = run.files.get(name + '.tif');
@@ -192,6 +195,7 @@ export function RasterView({ run, name, children }: { run: Run; name: 'ortho' | 
     const helpers = Array.from({ length: tif ? Math.min(3, (navigator.hardwareConcurrency || 2) - 2) : 0 }, () => {
       const h = new Worker(new URL('./tiles.worker.ts', import.meta.url), { type: 'module' }),
         c = new MessageChannel();
+      h.onerror = worker.onerror;
       h.postMessage({ type: 'helper', port: c.port1 } satisfies TileRequest, [c.port1]);
       return [h, c.port2] as const;
     });

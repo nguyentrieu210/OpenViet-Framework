@@ -156,14 +156,14 @@ async function points(ply: boolean) {
 async function raster() {
   const pane = q.get('pane') ?? 'ortho',
     src = q.get('src') ?? 'tif';
-  const report = synth(7000, src === 'strip' ? 4096 : 8192);
+  const report = synth(7000);
   if (src === 'big') report.orthoGrid = { left: 500000, top: 1200000, gsd: 0.048, width: 10000, height: 9000 };
   const files = new Map<string, File>();
   const add = async (data: string, name: string) => files.set(name, await fetchFile('/data/' + data, name, name.endsWith('.png') ? 'image/png' : 'image/tiff'));
   if (src === 'big') await add('big.png', 'ortho.png');
   else if (pane === 'ortho') {
     await add('ortho.png', 'ortho.png');
-    if (src === 'tif') await add('ortho.tif', 'ortho.tif');
+    if (src !== 'png') await add(src === 'strip' ? 'ortho-strip.tif' : 'ortho.tif', 'ortho.tif');
   } else {
     await add('dsm.png', 'dsm.png');
     if (src !== 'png') await add(src === 'strip' ? 'dsm-strip.tif' : 'dsm.tif', 'dsm.tif');

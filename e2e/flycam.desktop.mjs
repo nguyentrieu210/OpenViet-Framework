@@ -94,7 +94,8 @@ try {
   await expect(button('Chạy tự động')).toBeEnabled();
   await expect(root).not.toContainText(/colmap|invoking remote/i);
   await button('Đóng').click();
-  await page.getByLabel('Thư mục ảnh').setInputFiles(join(src, 'images'));
+  // exact: the toolbar button 'Thêm thư mục ảnh…' also matches a substring search.
+  await page.getByLabel('Thư mục ảnh', { exact: true }).setInputFiles(join(src, 'images'));
   await expect(page.locator('.ov-fly-list button')).toHaveCount(13);
   await expect(page.locator('.ov-fly-list img').first()).toBeVisible();
   await expect(page.locator('.ov-fly-list button').nth(5)).toContainText('0.jpg');
@@ -145,12 +146,15 @@ try {
   await expect(page.getByRole('heading', { name: 'Tệp kết quả' })).toBeVisible();
   await button('Mô hình 3D').click();
   console.log('PASS 5 steps, alignment, DEM alone, orthomosaic and export');
-  await expect(page.locator('canvas')).toBeVisible();
+  // Ortho and DEM panes are canvases too now.
+  await expect(page.getByLabel('Mô hình điểm và camera')).toBeVisible();
   if (process.env.FLYCAM_PREVIEW) await page.screenshot({ path: process.env.FLYCAM_PREVIEW });
   await expect(root).not.toContainText(/colmap|invoking remote/i);
   await button('Bình đồ').click();
-  const ortho = page.locator('[data-pane=ortho] .fly-raster img');
+  // Ortho tiles come from a module worker; a blocked worker shows an alert instead of clearing data-busy.
+  const ortho = page.locator('[data-pane=ortho] canvas.fly-raster');
   await expect(ortho).toBeVisible();
+  await expect(page.locator('[data-pane=ortho] [data-busy], [data-pane=ortho] [role=alert]')).toHaveCount(0, { timeout: 30000 });
   await ortho.click({ position: { x: 100, y: 100 } });
   await ortho.click({ position: { x: 200, y: 100 } });
   await expect(page.locator('[data-pane=ortho]')).not.toContainText('Đường đo 0.00 m');

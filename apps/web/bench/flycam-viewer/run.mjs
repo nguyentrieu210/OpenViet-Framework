@@ -17,7 +17,7 @@ import { loadavg, tmpdir } from 'node:os';
 const here = dirname(fileURLToPath(import.meta.url));
 const web = resolve(here, '../..');
 const [dataDir, outFile = 'flycam-viewer-bench.json', ...pick] = process.argv.slice(2);
-if (!dataDir || !existsSync(join(dataDir, 'ortho.tif'))) throw Error('usage: run.mjs <data-dir from make-data.py> [out.json] [scenario... | quick]');
+if (!dataDir || !existsSync(dataDir)) throw Error('usage: run.mjs <data-dir from make-data.py> [out.json] [scenario... | quick]');
 const RUNS = Number(process.env.RUNS ?? 3);
 const points = { moves: 30, wheels: 20 };
 const raster = { zooms: 3, wheels: 20, drags: 20 };
@@ -33,6 +33,8 @@ const scenarios = {
   'gl-1m': { q: 'mode=gl&finish=1&n=1000000', ...points },
   'ortho-tif': { q: 'mode=raster&pane=ortho&src=tif', ...raster },
   'ortho-png': { q: 'mode=raster&pane=ortho&src=png', ...raster },
+  // What the web writes today: ortho.png next to a single-strip RGBA ortho.tif.
+  'ortho-strip': { q: 'mode=raster&pane=ortho&src=strip', ...raster },
   'ortho-big': { q: 'mode=raster&pane=ortho&src=big', ...raster },
   'dsm-tif': { q: 'mode=raster&pane=dsm&src=tif', ...raster },
   // The audit's ortho case (3 zooms, 16 wheels, 3 zooms on the 8k PNG) to compare main with it.
@@ -42,7 +44,7 @@ const scenarios = {
   photos: { q: 'mode=photos&photos=176', scrolls: 12 },
 };
 // Quick mode (SC-1161, under 10 minutes on the i7): the SC-1162 and SC-1163 cases.
-const quick = ['points-7k', 'points-14k', 'ply-2m', 'ortho-tif', 'ortho-png', 'ortho-big', 'dsm-tif', 'dsm-png', 'dsm-strip'];
+const quick = ['points-7k', 'points-14k', 'ply-2m', 'ortho-tif', 'ortho-png', 'ortho-strip', 'ortho-big', 'dsm-tif', 'dsm-png', 'dsm-strip'];
 const chosen = !pick.length || pick[0] === 'quick' ? quick : pick;
 for (const name of chosen) if (!scenarios[name]) throw Error('unknown scenario ' + name);
 

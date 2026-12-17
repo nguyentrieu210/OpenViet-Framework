@@ -184,7 +184,7 @@ export function PointView({ run }: { run: Run }) {
       loading = true;
       busy();
       worker = new Worker(new URL('./cloud.worker.ts', import.meta.url), { type: 'module' });
-      worker.onmessage = ({ data }: MessageEvent<CloudReply>) => {
+      const reply = (data: CloudReply) => {
         if (data.type === 'progress') return setStatus(`Đang nạp cloud.ply ${Math.floor((100 * data.done) / data.count)}%`);
         worker?.terminate();
         loading = false;
@@ -201,6 +201,9 @@ export function PointView({ run }: { run: Run }) {
         busy();
         input();
       };
+      worker.onmessage = (e: MessageEvent<CloudReply>) => reply(e.data);
+      // A worker that cannot start (module script blocked, CSP) only fires an error event.
+      worker.onerror = (e) => reply({ type: 'error', message: e.message || 'không chạy được luồng nền' });
       worker.postMessage({
         type: 'load',
         file,

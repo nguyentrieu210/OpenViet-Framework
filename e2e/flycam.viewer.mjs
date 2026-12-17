@@ -278,6 +278,20 @@ try {
   await expect(page.locator('p[role=status]')).toContainText(/^Mặt đáy 25,00 m · Đào [\d.,]+ m³ · Đắp [\d.,]+ m³ · Diện tích [\d.,]+ m²$/);
   await page.close();
 
+  // A worker that cannot start (module script blocked) leaves an error, not a pane busy forever.
+  for (const [pane, files, block, text] of [
+    ['dem', { 'report.json': report(['dsm.tif', 'dsm.png']), 'dsm.tif': dsmTif, 'dsm.png': await pngOf(browser) }, /tiles\.worker/, 'Không hiển thị được dsm'],
+    ['model', { 'report.json': report(['cloud.ply']), 'cloud.ply': cloudPly }, /cloud\.worker/, 'cloud.ply không đọc được'],
+  ]) {
+    served = files;
+    page = await browser.newPage();
+    await page.route(block, (r) => r.abort());
+    await page.goto(origin + '/?mode=e2e&pane=' + pane);
+    await expect(page.locator('.fly-view')).toContainText(text);
+    await idle(page);
+    await page.close();
+  }
+
   // Report tables and the run settings.
   page = await open(browser, 'report', { 'report.json': report([]) });
   await expect(page.getByRole('table', { name: 'Thời gian từng bước' })).toContainText('Ghép điểm');

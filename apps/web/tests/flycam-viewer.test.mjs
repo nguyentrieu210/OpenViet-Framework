@@ -2,10 +2,11 @@
 // and the optional report tables.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { register } from 'node:module';
 import { STRIDE, plyHeader, pointBudget, readChunk } from '../src/flycam/viewer/ply.ts';
 import { RECORD, SCALE, emptyBounds, lasChunk, lasHeader, utmWkt } from '../src/flycam/viewer/las.ts';
 import { profile, sample, surfaceLength, volume } from '../src/flycam/viewer/measure.ts';
-import { RAMPS, colorize, fit, halve, halvings, levelFor, tileRect, visibleTiles, zoomAt } from '../src/flycam/viewer/tiles.ts';
+import { RAMPS, colorize, evict, fit, halve, halvings, levelFor, tileRect, visibleTiles, zoomAt } from '../src/flycam/viewer/tiles.ts';
 import { HOME, adapt, orbitMatrix, toScreen } from '../src/flycam/viewer/points.ts';
 import { parseResult } from '../src/flycam/results.ts';
 
@@ -178,6 +179,68 @@ test('tile pyramid helpers pick the level, the visible tiles and keep the cursor
   assert.equal(zoomAt(view, 1e6, 0, 0, view.scale, 8).scale, 8);
   const h = halve(new Float32Array([1, 3, -9999, 5]), 2, 2, 1, -9999);
   assert.deepEqual([...h.data], [3]);
+});
+
+test('the tile cache drops the oldest tiles off screen but never one on screen', () => {
+  const sizes = [['a', 4], ['b', 4], ['c', 4], ['d', 4]];
+  assert.deepEqual(evict(sizes, 16, 8, new Set()), ['a', 'b']);
+  assert.deepEqual(evict(sizes, 16, 8, new Set(['a', 'c'])), ['b', 'd']);
+  // More tiles on screen than the cap holds (DPR 2): nothing is dropped, so nothing is asked for again.
+  assert.deepEqual(evict(sizes, 16, 8, new Set(['a', 'b', 'c', 'd'])), []);
+  assert.deepEqual(evict(sizes, 8, 8, new Set()), []);
+});
+
+/** Little-endian single-strip uncompressed float32 TIFF: the layout surface.ts writes for dsm.tif. */
+function floatStrip(w, h, values) {
+  const tags = [[256, 4, w], [257, 4, h], [258, 3, 32], [259, 3, 1], [262, 3, 1], [273, 4, 256], [277, 3, 1], [278, 4, h], [279, 4, values.byteLength], [284, 3, 1], [339, 3, 3]];
+  const head = Buffer.alloc(256);
+  head.write('II', 0, 'latin1');
+  head.writeUInt16LE(42, 2);
+  head.writeUInt32LE(8, 4);
+  head.writeUInt16LE(tags.length, 8);
+  tags.forEach(([id, type, v], i) => {
+    head.writeUInt16LE(id, 10 + 12 * i);
+    head.writeUInt16LE(type, 12 + 12 * i);
+    head.writeUInt32LE(1, 14 + 12 * i);
+    head.writeUInt32LE(v, 18 + 12 * i);
+  });
+  return new Blob([head, values]);
+}
+
+test('a PNG preview replaces a single-strip 8-bit GeoTIFF without reading the strip; float strips are read', async () => {
+  // tiles.worker.ts imports its siblings without an extension (Vite style), assigns onmessage and
+  // reads blobs through geotiff's FileReader source.
+  register('data:text/javascript,' + encodeURIComponent('export async function resolve(s, c, next) { try { return await next(s, c); } catch (e) { if (/^[.][.]?[/]/.test(s)) return next(s + ".ts", c); throw e; } }'));
+  globalThis.onmessage = null;
+  globalThis.FileReader ??= class {
+    readAsArrayBuffer(b) {
+      b.arrayBuffer().then((r) => ((this.result = r), this.onload()));
+    }
+  };
+  const { tiff } = await import('../src/flycam/viewer/tiles.worker.ts');
+  const { writeArrayBuffer } = await import('geotiff');
+  const w = 600,
+    h = 400,
+    ends = [];
+  class Counted extends Blob {
+    slice(a, b) {
+      ends.push(b);
+      return super.slice(a, b);
+    }
+  }
+  // Single strip, uncompressed, 4 x 8-bit samples: the layout surface.ts writes for ortho.tif.
+  const rgba = new Counted([writeArrayBuffer(new Uint8Array(w * h * 4).fill(7), { width: w, height: h })]);
+  assert.equal(await tiff(rgba, undefined, true), undefined);
+  assert.ok(Math.max(...ends) < w * h, 'only the header is read, not the ' + w * h * 4 + ' byte strip: ' + Math.max(...ends));
+  assert.equal((await tiff(rgba)).label, 'GeoTIFF một dải');
+  assert.ok(Math.max(...ends) >= w * h * 4);
+  // geotiff's writer is big-endian (geotiff reads it); surface.ts writes little-endian (bytes taken as is).
+  const z = Float32Array.from({ length: w * h }, (_, i) => 20 + i * 0.25);
+  for (const blob of [new Blob([writeArrayBuffer(z, { width: w, height: h })]), floatStrip(w, h, z)]) {
+    const dem = await tiff(blob, undefined, true);
+    assert.equal(dem.float, true);
+    assert.deepEqual([...(await dem.read(0, 597, 398, 600, 400))], [...z.subarray(398 * w + 597, 398 * w + 600), ...z.subarray(399 * w + 597, 399 * w + 600)]);
+  }
 });
 
 test('colour ramps, hillshade on a flat tile and NoData transparency', () => {

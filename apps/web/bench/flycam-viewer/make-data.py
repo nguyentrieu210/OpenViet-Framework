@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """Synthetic data for the Flycam result-viewer bench (SPEC 116).
 
-Writes into OUT (about 520 MB; delete it after the bench):
+Writes into OUT (about 1 GB; delete it after the bench). Names after OUT write only those files,
+so a run can stay under the dev host's 600 MB cap:
   photo0..15.jpg   4000x3000 aerial-like JPEGs (photos pane)
   ortho.png        8192^2 RGBA, NoData alpha outside the flight footprint (as surface.ts)
   ortho.tif        same pixels, tiled 256, DEFLATE, internal overviews down to 512 px
+  ortho-strip.tif  same pixels, one uncompressed RGBA strip: the layout surface.ts writes today
   dsm.png          8192^2 colour preview with the surface.ts ramp
   dsm.tif          float32 heights, tiled 256, DEFLATE + float predictor, NoData -9999, overviews
-  dsm-strip.tif    4096^2 float32 single-strip uncompressed, the layout web results wrote before SPEC 116
+  dsm-strip.tif    same heights, one uncompressed float32 strip: the layout surface.ts writes today
   big.png          10000x9000 RGBA ortho, larger than MAX_TEXTURE_SIZE 8192
   tile0..23.webp   256^2 tiles cut from the ortho (decode probe)
 All rasters are EPSG:32648 at left 500000, top 1200000 over 480 m (main.tsx uses the same grid).
 Needs numpy + GDAL (micromamba env "gis"):
 
-  $GISBIN/python apps/web/bench/flycam-viewer/make-data.py <out>
+  $GISBIN/python apps/web/bench/flycam-viewer/make-data.py <out> [file...]
 """
 import os
 import sys
@@ -23,6 +25,7 @@ from osgeo import gdal, osr
 
 gdal.UseExceptions()
 out = sys.argv[1]
+ONLY = set(sys.argv[2:])
 os.makedirs(out, exist_ok=True)
 SIDE = int(os.environ.get("SIDE", 8192))
 srs = osr.SpatialReference()
@@ -59,6 +62,8 @@ def mem(bands, kind=gdal.GDT_Byte, nodata=None):
 
 
 def save(name, src, driver, options=(), overviews=None):
+    if ONLY and name not in ONLY:
+        return
     path = os.path.join(out, name)
     if overviews:
         # Overviews must exist before the copy so GTiff stores them inside the file.
@@ -95,12 +100,15 @@ def heights(side, s):
 
 
 for i in range(16):
+    if ONLY and f"photo{i}.jpg" not in ONLY:
+        continue
     t, s = texture(4000, 3000, i), texture(4000, 3000, 100 + i, 0.02)
     save(f"photo{i}.jpg", mem([u8(40 + 170 * t), u8(60 + 150 * t * (0.7 + 0.3 * s)), u8(30 + 120 * s)]), "JPEG", ["QUALITY=92"])
 
 bands, s = ortho(SIDE, SIDE, 7)
 save("ortho.png", mem(bands), "PNG")
 save("ortho.tif", mem(bands), "GTiff", ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256", "COMPRESS=DEFLATE", "PHOTOMETRIC=RGB", "ALPHA=YES"], "AVERAGE")
+save("ortho-strip.tif", mem(bands), "GTiff", ["TILED=NO", f"BLOCKYSIZE={SIDE}", "PHOTOMETRIC=RGB", "ALPHA=YES"])
 for k in range(24):
     x, y = SIDE // 2 - 768 + 256 * (k % 6), SIDE // 2 - 512 + 256 * (k // 6)
     save(f"tile{k}.webp", mem([b[y : y + 256, x : x + 256] for b in bands]), "WEBP", ["QUALITY=80"])
@@ -111,8 +119,8 @@ save("dsm.png", mem([u8(25 + 210 * f) * inside, u8(104 + 105 * f) * inside, u8(1
 z = np.where(inside, 18 + 38 * f, -9999).astype(np.float32)
 del f
 save("dsm.tif", mem([z], gdal.GDT_Float32, -9999), "GTiff", ["TILED=YES", "BLOCKXSIZE=256", "BLOCKYSIZE=256", "COMPRESS=DEFLATE", "PREDICTOR=3"], "AVERAGE")
-half = SIDE // 2
-save("dsm-strip.tif", mem([z[::2, ::2].copy()], gdal.GDT_Float32, -9999), "GTiff", ["TILED=NO", f"BLOCKYSIZE={half}"])
+save("dsm-strip.tif", mem([z], gdal.GDT_Float32, -9999), "GTiff", ["TILED=NO", f"BLOCKYSIZE={SIDE}"])
 del z
-bands, _ = ortho(10000, 9000, 11)
-save("big.png", mem(bands), "PNG")
+if not ONLY or "big.png" in ONLY:
+    bands, _ = ortho(10000, 9000, 11)
+    save("big.png", mem(bands), "PNG")

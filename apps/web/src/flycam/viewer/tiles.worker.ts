@@ -69,7 +69,8 @@ function memory(data: Pixels, width: number, height: number, float: boolean, noD
   };
 }
 
-async function tiff(blob: Blob, pool?: Pool): Promise<Source> {
+/** `png`: a PNG preview exists, so an 8-bit TIFF that would need one full read is skipped (undefined). */
+export async function tiff(blob: Blob, pool?: Pool, png = false): Promise<Source | undefined> {
   const file = await fromBlob(blob);
   // Decoded blocks are cached per image (geotiff's own cache, off in fromBlob) so a tile's one-pixel
   // hillshade margin does not decode its neighbours again; trimmed below to bound memory.
@@ -89,8 +90,26 @@ async function tiff(blob: Blob, pool?: Pool): Promise<Source> {
   const width = first.getWidth(),
     height = first.getHeight();
   if (!first.isTiled || (images.length === 1 && Math.max(width, height) > 2 * TILE)) {
-    // Single strip or no overviews: one full read here, then a pyramid in memory.
-    const all = await first.readRasters({ interleave: true, pool });
+    // Single strip or no overviews: one full read here, then a pyramid in memory. The PNG decodes
+    // faster than that read (an 8192^2 RGBA strip is 256 MiB before de-interleaving); floats need it.
+    if (png && !float) return undefined;
+    const fd = first.fileDirectory,
+      strips = (await fd.loadValue('StripOffsets')) as ArrayLike<number> | undefined,
+      bytes = width * height * first.getBytesPerPixel();
+    // An uncompressed little-endian single strip (what surface.ts writes) already is the pixel array:
+    // slice its bytes instead of geotiff's per-sample copy (1.5 s of the 2 s first view at 8192^2 float32).
+    const raw =
+      first.littleEndian &&
+      !first.isTiled &&
+      strips?.length === 1 &&
+      strips[0] + bytes <= blob.size &&
+      Number(fd.getValue('Compression') ?? 1) === 1 &&
+      Number(fd.getValue('PlanarConfiguration') ?? 1) === 1 &&
+      first.getBytesPerPixel() === (float ? 4 : bands) &&
+      (float || first.getSampleFormat() === 1)
+        ? await blob.slice(strips[0], strips[0] + bytes).arrayBuffer()
+        : undefined;
+    const all = raw ? (float ? new Float32Array(raw) : new Uint8Array(raw)) : await first.readRasters({ interleave: true, pool });
     return memory(pixels(all, bands, float), width, height, float, noData, 'GeoTIFF một dải');
   }
   return {
@@ -223,9 +242,9 @@ async function handle(m: TileRequest) {
           return Object.assign(p, { terminate: () => p.close() }) as unknown as Worker;
         })
       : undefined;
-    // Tiled GeoTIFF first; a PNG decodes faster than a single-strip RGBA TIFF; floats need the TIFF.
-    let s = m.tif && (await tiff(m.tif, pool).catch(() => undefined));
-    if (m.png && (!s || (!s.float && s.label !== 'GeoTIFF lát ô'))) s = await png(m.png);
+    // Tiled GeoTIFF or float TIFF first; otherwise the PNG preview.
+    let s = m.tif && (await tiff(m.tif, pool, !!m.png).catch(() => undefined));
+    if (!s && m.png) s = await png(m.png);
     if (!s) throw Error('Không đọc được GeoTIFF hoặc PNG của kết quả.');
     src = s;
     // Metres per image pixel: a preview PNG can be coarser than the result grid.

@@ -43,6 +43,20 @@ export function tileRect(key: string, levels: Size[]) {
     h = Math.min(TILE, height - ty * TILE);
   return { level: l, tx, ty, w, h, x: tx * TILE * fx, y: ty * TILE * fy, width: w * fx, height: h * fy };
 }
+/**
+ * Keys to drop, oldest first, until `bytes` fits `cap`. Keys in `keep` (on screen or drawn under a
+ * missing tile) stay even past the cap: dropping one would ask for it again and never settle.
+ */
+export function evict(sizes: Iterable<[string, number]>, bytes: number, cap: number, keep: Set<string>) {
+  const out: string[] = [];
+  for (const [k, n] of sizes) {
+    if (bytes <= cap) break;
+    if (keep.has(k)) continue;
+    out.push(k);
+    bytes -= n;
+  }
+  return out;
+}
 /** View that shows the whole raster centred in a canvas of w x h. */
 export function fit({ width, height }: Size, w: number, h: number): View {
   const scale = Math.min(w / width, h / height);
