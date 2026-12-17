@@ -1,4 +1,4 @@
-# SPEC 032 — Tham chiếu CAD ↔ GIS chỉ đọc trong Workbench
+# SPEC 033 — Tham chiếu CAD ↔ GIS chỉ đọc trong Workbench
 
 Nguồn yêu cầu: OpenVietGis SPEC 102 tại main a1466a6b (FR-001…FR-009, SC-001, SC-004, SC-005). Máy chủ GIS Rust là chủ phép đặt, quyền và phiên bản: route reference của phiên bản CAD, route links, đọc đối tượng ghim phiên bản và route ô raster. Workbench chỉ kiểm, hiển thị và từ chối khi không chứng minh được; không ghi gì qua đường tham chiếu. Giao diện cũ của OpenVietGis đã gỡ ở PR #248; bản hiện có nằm ở `packages/workbench/src/gis/CadReference.tsx` và `cadFrame.ts`. SPEC 006, 028 và 029 (FR-064, COLLAB-02) vẫn áp dụng.
 
