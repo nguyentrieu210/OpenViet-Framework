@@ -226,8 +226,9 @@ test('SPEC 116 FR-1169: inspectPhotos keeps file order, first copy wins, same fl
     assert.deepEqual(got.map(photoStatus), ['GPS', 'GPS', 'Bản trùng', 'Bản trùng', 'Lỗi', 'Lỗi']);
     assert.deepEqual(got.map((p) => !!p.thumb), [true, true, false, true, false, false]);
     assert.ok(expected[1].thumb instanceof Blob);
-    // Without workers the lanes run on the page.
-    assert.deepEqual((await inspectPhotos(files, new Map([[expected[0].sha256, 0]]), 1, undefined)).map(strip), expected.slice(1).map(strip));
+    // Without workers, or when starting one throws, the lanes run on the page.
+    for (const spawn of [undefined, () => { throw Error('blocked'); }])
+      assert.deepEqual((await inspectPhotos(files, new Map([[expected[0].sha256, 0]]), 1, spawn)).map(strip), expected.slice(1).map(strip));
     // A stale batch stops and returns nothing.
     assert.equal(await inspectPhotos(files, new Map(), 0, workers(files).spawn, () => {}, () => false), undefined);
   });
@@ -237,6 +238,20 @@ test('SPEC 116 FR-1169: inspectPhotos keeps file order, first copy wins, same fl
   const gone = [new Gone([fixture()], 'gone.jpg')];
   await assert.rejects(inspectPhoto(gone[0], new Map(), 0), /gone/);
   await assert.rejects(inspectPhotos(gone, new Map(), 0, workers(gone).spawn), /gone/);
+  // A lane still busy when another fails or the batch goes stale reports no more progress.
+  const slow = [new File([fixture()], 'slow.jpg'), ...gone, new File([fixture()], 'fast.jpg')];
+  const steps = [];
+  // Answers after 35 (slow), 10 (gone) and 5 ms (fast).
+  const order = [slow[0], {}, {}, {}, {}, ...slow.slice(1)];
+  await assert.rejects(inspectPhotos(slow, new Map(), 0, workers(order).spawn, (n) => steps.push(n)), /gone/);
+  const shown = steps.length;
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(steps.length, shown);
+  const late = [];
+  const files = [0, 1, 2].map((i) => new File([fixture(true, ({ text }) => text(188, '2026:12:15 06:00:0' + i))], i + '.jpg'));
+  assert.equal(await inspectPhotos(files, new Map(), 0, workers(files).spawn, (n) => late.push(n), () => !late.length), undefined);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.deepEqual(late, [1]);
 });
 
 test('SPEC 116 FR-1169: a photo saved without a thumbnail gets one from a single worker, else shows itself', async () => {

@@ -304,13 +304,20 @@ export async function inspectPhotos(
     done = 0,
     failed = false;
   async function lane() {
-    const worker = spawn?.();
+    let worker: Worker | undefined;
+    try {
+      worker = spawn?.();
+    } catch {
+      // Inspect on the page, as when the worker fails later.
+    }
     try {
       while (next < files.length && !failed && live()) {
         const i = next++,
           file = files[i];
         const page = () => inspectPhoto(file, undefined, 0);
         const photo = worker ? await ask<Photo>(worker, file).catch(page) : await page();
+        // No progress once the caller has shown an error or started another batch.
+        if (failed || !live()) break;
         out[i] = { ...photo, file };
         step(++done);
       }
