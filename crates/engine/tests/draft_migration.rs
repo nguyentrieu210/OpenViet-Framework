@@ -29,7 +29,11 @@ fn service(store: Arc<dyn DocumentStore>, version: u32) -> DocumentService {
     )
 }
 
-fn batch(source_version: u32, target_version: u32, rows: Vec<(Uuid, i64, Value)>) -> DraftMigration {
+fn batch(
+    source_version: u32,
+    target_version: u32,
+    rows: Vec<(Uuid, i64, Value)>,
+) -> DraftMigration {
     DraftMigration {
         source_version,
         target_version,
@@ -57,8 +61,16 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
     let admin = Principal::from_verified(tenant, "admin".into(), [Role::Admin]).unwrap();
     let editor = Principal::from_verified(tenant, "editor".into(), [Role::Editor]).unwrap();
     let (old, new) = (service(store.clone(), 1), service(store.clone(), 2));
-    let a = old.create(&admin, "qa", "Form", json!({"code":"A"}), None).await.unwrap().id;
-    let b = old.create(&admin, "qa", "Form", json!({"code":"B"}), None).await.unwrap().id;
+    let a = old
+        .create(&admin, "qa", "Form", json!({"code":"A"}), None)
+        .await
+        .unwrap()
+        .id;
+    let b = old
+        .create(&admin, "qa", "Form", json!({"code":"B"}), None)
+        .await
+        .unwrap()
+        .id;
     let rows = |note: &str| {
         vec![
             (a, 1, json!({"code":"A","note":note})),
@@ -73,7 +85,11 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
         batch(3, 2, rows("x")),
         batch(1, 2, vec![]),
         batch(1, 2, too_many),
-        batch(1, 2, vec![(a, 1, json!({"code":"A"})), (a, 1, json!({"code":"A"}))]),
+        batch(
+            1,
+            2,
+            vec![(a, 1, json!({"code":"A"})), (a, 1, json!({"code":"A"}))],
+        ),
         batch(1, 2, vec![(a, 1, json!("not an object"))]),
     ] {
         assert!(matches!(
@@ -81,21 +97,32 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
             Err(EngineError::BadRequest(_))
         ));
     }
-    for (writer, input) in [(&new, batch(1, 3, rows("x"))), (&old, batch(1, 2, rows("x")))] {
+    for (writer, input) in [
+        (&new, batch(1, 3, rows("x"))),
+        (&old, batch(1, 2, rows("x"))),
+    ] {
         assert!(matches!(
             writer.migrate_drafts(&admin, "qa", "Form", input).await,
             Err(EngineError::Conflict(_))
         ));
     }
     // One stale row rolls back the whole batch.
-    let stale = batch(1, 2, vec![(a, 1, json!({"code":"A","note":"x"})), (b, 7, json!({"code":"B","note":"x"}))]);
+    let stale = batch(
+        1,
+        2,
+        vec![
+            (a, 1, json!({"code":"A","note":"x"})),
+            (b, 7, json!({"code":"B","note":"x"})),
+        ],
+    );
     assert!(matches!(
         new.migrate_drafts(&admin, "qa", "Form", stale).await,
         Err(EngineError::Conflict(_))
     ));
     unchanged(&new, &admin, [a, b]).await;
     assert!(matches!(
-        new.migrate_drafts(&editor, "qa", "Form", batch(1, 2, rows("x"))).await,
+        new.migrate_drafts(&editor, "qa", "Form", batch(1, 2, rows("x")))
+            .await,
         Err(EngineError::Denied)
     ));
     // Schema management is admin-only, and admins bypass tenant operation rules,
@@ -134,15 +161,115 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
         .await
         .is_err());
     // A stale replay cannot overwrite a later edit.
-    new.update(&admin, "qa", "Form", a, 2, json!({"code":"A","note":"edited"}))
-        .await
-        .unwrap();
+    new.update(
+        &admin,
+        "qa",
+        "Form",
+        a,
+        2,
+        json!({"code":"A","note":"edited"}),
+    )
+    .await
+    .unwrap();
     assert!(matches!(
-        new.migrate_drafts(&admin, "qa", "Form", batch(1, 2, rows("migrated"))).await,
+        new.migrate_drafts(&admin, "qa", "Form", batch(1, 2, rows("migrated")))
+            .await,
         Err(EngineError::Conflict(_))
     ));
     let doc = new.read(&admin, "qa", "Form", a).await.unwrap();
-    assert_eq!((doc.version, doc.data["note"].as_str()), (3, Some("edited")));
+    assert_eq!(
+        (doc.version, doc.data["note"].as_str()),
+        (3, Some("edited"))
+    );
+}
+
+// SPEC 004 T005: signed Marketplace DocTypes are never patched by draft migration.
+#[tokio::test]
+async fn signed_marketplace_doctypes_are_not_draft_migrated() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use ovf_engine::marketplace::*;
+    use rsa::{
+        pkcs8::{EncodePublicKey, LineEnding},
+        Pkcs1v15Sign, RsaPrivateKey, RsaPublicKey,
+    };
+    use sha2::{Digest, Sha256};
+
+    let key = RsaPrivateKey::new(&mut rand::thread_rng(), 2048).unwrap();
+    let payload = PackagePayload {
+        publisher_id: "publisher".into(),
+        format_version: 1,
+        app: serde_json::from_value(
+            json!({"id":"market_app","label":"Signed application","version":1,"doctypes":[
+            {"name":"Note","label":"Note","version":1,"fields":[
+                {"name":"title","label":"Title","field_type":"text","required":true}]}]}),
+        )
+        .unwrap(),
+        license: "Apache-2.0".into(),
+        homepage: "https://example.com".into(),
+        capabilities: vec!["metadata".into()],
+        plugins: vec![],
+        previous_digest: None,
+        requires_subscription: false,
+    };
+    let bytes = serde_json::to_vec(&payload).unwrap();
+    let signature = key
+        .sign(Pkcs1v15Sign::new::<Sha256>(), &Sha256::digest(&bytes))
+        .unwrap();
+    let envelope = serde_json::to_vec(&SignedPackage {
+        publisher_id: "publisher".into(),
+        payload_base64: STANDARD.encode(bytes),
+        signature_base64: STANDARD.encode(signature),
+    })
+    .unwrap();
+    let trust = [TrustedPublisher {
+        id: "publisher".into(),
+        public_key_pem: RsaPublicKey::from(&key)
+            .to_public_key_pem(LineEnding::LF)
+            .unwrap(),
+        capabilities: vec!["metadata".into()],
+    }];
+    let package = verify_package(&envelope, &trust).unwrap();
+    let mut registry = AppRegistry::default();
+    registry.register(package.payload.app.clone()).unwrap();
+    let svc = DocumentService::new(
+        Arc::new(registry),
+        Arc::new(CedarAuthorizer::new().unwrap()),
+        Arc::new(MemoryDocumentStore::new()),
+    )
+    .with_marketplace(
+        Arc::new(MarketplaceCatalog::from_packages(vec![package.clone()]).unwrap()),
+        None,
+    );
+    let admin = Principal::from_verified(Uuid::new_v4(), "admin".into(), [Role::Admin]).unwrap();
+    svc.install_marketplace_package(
+        &admin,
+        MarketplaceInstall {
+            app_id: "market_app".into(),
+            version: 1,
+            digest: package.digest.clone(),
+            accept_capabilities: vec!["metadata".into()],
+        },
+    )
+    .await
+    .unwrap();
+    let id = svc
+        .create(&admin, "market_app", "Note", json!({"title":"kept"}), None)
+        .await
+        .unwrap()
+        .id;
+    // Denied (not Conflict/BadRequest) proves the Marketplace guard fired before any version check.
+    assert!(matches!(
+        svc.migrate_drafts(
+            &admin,
+            "market_app",
+            "Note",
+            batch(1, 2, vec![(id, 1, json!({"title":"patched"}))])
+        )
+        .await,
+        Err(EngineError::Denied)
+    ));
+    let doc = svc.read(&admin, "market_app", "Note", id).await.unwrap();
+    assert_eq!((doc.version, doc.data["title"].as_str()), (1, Some("kept")));
 }
 
 #[tokio::test]
