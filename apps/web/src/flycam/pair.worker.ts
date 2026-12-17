@@ -14,16 +14,18 @@ export type Setup = {
   envelope?: [number, number];
 };
 let setup: Setup, computer: Computer;
-const decoded = new Map<number, Uint8ClampedArray>();
-async function image(view: Frame) {
-  const data = decoded.get(view.index) ?? (await pixels(view, setup.cam));
-  decoded.delete(view.index);
-  if (decoded.size >= 3) decoded.delete(decoded.keys().next().value!);
-  decoded.set(view.index, data);
+const post = self.postMessage.bind(self) as (v: unknown, t?: Transferable[]) => void;
+// SPEC 116 T029: photos another lane decoded come with the pair; one decoded here goes to the
+// coordinator at once (a copy) for the pairs after it.
+async function image(view: Frame, given: Uint8ClampedArray | null) {
+  if (given) return given;
+  const data = await pixels(view, setup.cam);
+  post({ decoded: view.index, pixels: data });
   return data;
 }
-const post = self.postMessage.bind(self) as (v: unknown, t?: Transferable[]) => void;
-self.onmessage = async ({ data }: MessageEvent<Setup | { a: Frame; b: Frame }>) => {
+self.onmessage = async ({
+  data,
+}: MessageEvent<Setup | { a: Frame; b: Frame; pixels: (Uint8ClampedArray | null)[] }>) => {
   if ('cam' in data) {
     setup = data;
     computer = createComputer(data.threads, data.memory, data.useGPU);
@@ -39,8 +41,8 @@ self.onmessage = async ({ data }: MessageEvent<Setup | { a: Frame; b: Frame }>) 
       setup.cam,
       data.a,
       data.b,
-      await image(data.a),
-      await image(data.b),
+      await image(data.a, data.pixels[0]),
+      await image(data.b, data.pixels[1]),
       setup.points,
       setup.strip,
       (x, y, z, r, g, b) => {

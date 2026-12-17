@@ -2,7 +2,7 @@ import { elevations, fillHoles, scaledGrid } from './quality';
 import { hash } from './photos';
 import { Voxels, sub, dot } from './stereo';
 import type { Setup } from './pair.worker';
-import { densePairs, type Input, type Dense, type TerrainInput } from './dense';
+import { densePairs, sharedPhotos, type Input, type Dense, type TerrainInput } from './dense';
 const missing = -9999;
 function percentile(a: number[], q: number) {
   return a.sort((a, b) => a - b)[Math.floor((a.length - 1) * q)];
@@ -145,6 +145,11 @@ async function build(input: Input) {
   let next = 0,
     consumed = 0;
   const waiting: (() => void)[] = [];
+  // A quarter of the memory budget holds decoded photos that later pairs need.
+  const photos = sharedPhotos(
+    pairs.map(([i, j]) => [views[i].index, views[j].index]),
+    Math.floor((input.memory * 1048576) / 4 / (4 * cam.width * cam.height)),
+  );
   Promise.all(
     pool.map(async (worker) => {
       while (next < pairs.length) {
@@ -152,14 +157,24 @@ async function build(input: Input) {
         // Stay at most two rounds ahead of the fusion below.
         while (k >= consumed + 2 * lanes) await new Promise<void>((r) => waiting.push(r));
         const [i, j] = pairs[k];
+        // Post right after take(): other lanes may wait for the photos it reserves.
+        const given = await photos.take(views[i].index, views[j].index);
         slots[k].resolve(
           await new Promise<Lane>((resolve, reject) => {
-            worker.onmessage = ({ data }) => (data.error ? reject(Error(data.error)) : resolve(data));
+            worker.onmessage = ({ data }) =>
+              data.decoded != null
+                ? photos.put(data.decoded, data.pixels)
+                : data.error
+                  ? reject(Error(data.error))
+                  : resolve(data);
             worker.onerror = (e) => {
               e.preventDefault();
               reject(Error('Không dựng được điểm dày. Thử chế độ Tiết kiệm và kiểm tra RAM.'));
             };
-            worker.postMessage({ a: views[i], b: views[j] });
+            worker.postMessage(
+              { a: views[i], b: views[j], pixels: given },
+              given.flatMap((p) => (p ? [p.buffer] : [])),
+            );
           }),
         );
       }

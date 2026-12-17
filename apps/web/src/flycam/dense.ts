@@ -80,6 +80,43 @@ export function densePairs(
   return selected;
 }
 
+// SPEC 116 T029: each photo decoded once across the pair lanes, not once per pair. take() gives a
+// pair its own copy of each photo another lane decoded, waiting while one decodes it, or null:
+// decode it and put() it. A photo is kept while undispatched pairs need it, at most room photos.
+export function sharedPhotos(pairs: [number, number][], room: number) {
+  const left = new Map<number, number>();
+  for (const pair of pairs) for (const v of pair) left.set(v, (left.get(v) ?? 0) + 1);
+  const kept = new Map<number, Uint8ClampedArray>(),
+    decoding = new Map<number, { promise: Promise<Uint8ClampedArray>; done: (p: Uint8ClampedArray) => void }>();
+  return {
+    kept,
+    async take(...views: number[]) {
+      // Wait before reserving anything: a lane never waits while others wait for its photo.
+      const waited = new Map<number, Uint8ClampedArray>();
+      for (const v of views) {
+        const pending = decoding.get(v)?.promise;
+        if (pending) waited.set(v, await pending);
+      }
+      return views.map((v) => {
+        left.set(v, left.get(v)! - 1);
+        const pixels = kept.get(v) ?? waited.get(v);
+        if (!left.get(v)) kept.delete(v);
+        if (pixels) return pixels.slice();
+        if (!decoding.has(v)) {
+          let done!: (p: Uint8ClampedArray) => void;
+          decoding.set(v, { promise: new Promise((r) => (done = r)), done });
+        }
+        return null;
+      });
+    },
+    put(v: number, pixels: Uint8ClampedArray) {
+      if (left.get(v)! > 0 && kept.size < room) kept.set(v, pixels);
+      decoding.get(v)?.done(pixels);
+      decoding.delete(v);
+    },
+  };
+}
+
 export function measure(
   model: Model,
   photos: Photo[],

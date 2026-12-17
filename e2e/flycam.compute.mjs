@@ -73,6 +73,26 @@ export async function checkCompute() {
             equal(ref, await device.run(t), 'WebGPU ' + kind);
           }
         device.close();
+        // SPEC 116 FR-1165: rectify() in WASM (resampling, SIMD Census) equals the JavaScript one,
+        // across strips, odd widths, black borders, flat and stepped patches.
+        const { rectify } = await get('stereo');
+        const { rectifyVector } = await get('sweep');
+        let rectified = 0;
+        for (const [W, H, w, h] of [[5, 5, 5, 5], [37, 29, 37, 29], [64, 48, 48, 64], [181, 97, 181, 97], [257, 300, 257, 300], [1800, 120, 1800, 120]])
+          for (const kind of ['noise', 'flat', 'steps']) {
+            const data = Uint8ClampedArray.from({ length: 4 * W * H }, (_, i) =>
+              i % 4 === 3 ? 255 : kind === 'noise' ? rand() & 255 : kind === 'flat' ? 120 : 100 + 5 * ((((i >> 2) % W) >> 2) % 3),
+            );
+            const cam = { width: W, height: H, focal: 0.9 * W, cx: W / 2 + 0.3, cy: H / 2 - 0.2 };
+            const v = { r: [0.9995, -0.03, 0.01, 0.03, 0.9995, -0.02, -0.01, 0.02, 1] };
+            for (const axes of [[[1, 0.004, 0], [-0.004, 1, 0.003], [0, -0.003, 1]], [[0.6, 0.8, 0], [-0.8, 0.6, 0.01], [0, -0.01, 1]]]) {
+              const js = rectify(data, v, cam, axes, w, h),
+                simd = rectify(data, v, cam, axes, w, h, { rectify: rectifyVector });
+              equal(js.packed, simd.packed, 'rectify Census ' + kind + ' ' + W + '×' + H);
+              equal(js.color, simd.color, 'rectify colour ' + kind + ' ' + W + '×' + H);
+              rectified++;
+            }
+          }
         // SPEC 116 FR-1165: voxel fusion keeps one mean point per cell, also after the table grows.
         const { Voxels } = await get('stereo');
         const fused = new Voxels(0.5, [100, 200, 10]);
@@ -148,6 +168,10 @@ export async function checkCompute() {
         const cpu = createComputer(3, 2048, false);
         equal(ref, await cpu.run(t), 'worker boundaries');
         cpu.stop();
+        // One lane sweeps in this thread, in slices with halo rows.
+        const one = createComputer(1, 2048, false);
+        equal(ref, await one.run(t), 'one lane slices');
+        one.stop();
         const gpu = createComputer(2, 2048, true);
         equal(ref, await gpu.run(t), 'GPU end strip');
         // Lose readback on the second submission. The first GPU tile must
@@ -164,17 +188,19 @@ export async function checkCompute() {
           GPUBuffer.prototype.mapAsync = original;
           gpu.stop();
         }
-        return { calls, cpu: [...cpu.used], gpu: [...gpu.used], matched };
+        return { calls, cpu: [...cpu.used], one: [...one.used], gpu: [...gpu.used], matched, rectified };
       },
       assets.map((f) => f.fileName),
     );
     assert.equal(result.calls, 2);
     assert.deepEqual(result.cpu, ['WASM SIMD × 3']);
+    assert.deepEqual(result.one, ['WASM SIMD']);
     assert.deepEqual(result.gpu, ['WebGPU', 'WASM SIMD × 2']);
     console.log(
       'PASS Flycam WebGPU SwiftShader, SIMD, parallel strips, ties, halos, 492 vector cases and interrupted GPU readback',
     );
     console.log('PASS Flycam SIMD matcher equals JavaScript in 20 cases,', result.matched, 'mutual matches');
+    console.log('PASS Flycam WASM rectification equals JavaScript in', result.rectified, 'cases');
   } finally {
     await browser.close();
   }

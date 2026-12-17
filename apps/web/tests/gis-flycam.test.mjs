@@ -367,6 +367,190 @@ test('Flycam dense pairs follow camera geometry, not sparse track counts (SPEC 1
   assert.equal(densePairs(views, pairs.map(([a, b]) => [a, b, 7]), 100, cam).size, 0);
 });
 
+test('Flycam voxel fusion: one point per voxel, mean of float32 sums, across table growth (SPEC 116 T029)', async () => {
+  const { Voxels } = await import('../src/flycam/stereo.ts');
+  let seed = 11;
+  const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  const edge = 0.05,
+    origin = [10, 20, 30];
+  const voxels = new Voxels(edge, origin);
+  const reference = new Map();
+  // 60000 voxels, more than 0.7 of the first table, so the records move when it grows.
+  for (let i = 0; i < 150000; i++) {
+    const x = 10 + 12 * next(),
+      y = 20 + 12 * next() - 3,
+      z = 30 + 0.2 * next(),
+      r = 256 * next(),
+      g = 256 * next(),
+      b = 256 * next();
+    voxels.add(x, y, z, r, g, b);
+    const f = [(x - origin[0]) / edge, (y - origin[1]) / edge, (z - origin[2]) / edge];
+    const key = f.map(Math.floor);
+    const sums = reference.get(key.join()) ?? { key, n: 0, s: [0, 0, 0, 0, 0, 0] };
+    [f[0] - key[0], f[1] - key[1], f[2] - key[2], r, g, b].forEach((v, k) => (sums.s[k] = Math.fround(sums.s[k] + v)));
+    sums.n++;
+    reference.set(key.join(), sums);
+  }
+  assert.ok(voxels.size > 45875 && voxels.size === reference.size);
+  const want = [...reference.values()].map(({ key, n, s }) => [
+    ...key.map((v, k) => origin[k] + (v + s[k] / n) * edge),
+    ...s.slice(3).map((v) => Math.round(v / n)),
+  ]);
+  const got = [];
+  voxels.forEach((...p) => got.push(p));
+  const order = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+  assert.deepEqual(got.sort(order), want.sort(order));
+});
+
+test('Flycam rectification matches the per-sample luminance and full-window census it replaced (SPEC 116 T029)', async () => {
+  const { rectify } = await import('../src/flycam/stereo.ts');
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  // The code before T029, kept as the reference.
+  function before(data, v, cam, axes, w, h) {
+    const t = [0, 3, 6].flatMap((i) => axes.map((a) => dot(v.r.slice(i, i + 3), a)));
+    const gray = new Uint8Array(w * h),
+      color = new Uint32Array(w * h);
+    const f = cam.focal;
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const u = x + 0.5 - w / 2,
+          b = y + 0.5 - h / 2,
+          z = t[6] * u + t[7] * b + t[8] * f;
+        if (z <= 0) continue;
+        const px = ((t[0] * u + t[1] * b + t[2] * f) * f) / z + cam.cx - 0.5;
+        const py = ((t[3] * u + t[4] * b + t[5] * f) * f) / z + cam.cy - 0.5;
+        if (px < 0 || px >= cam.width - 1 || py < 0 || py >= cam.height - 1) continue;
+        const i = (Math.floor(py) * cam.width + Math.floor(px)) * 4,
+          j = i + 4 * cam.width;
+        const a = px - Math.floor(px),
+          c = py - Math.floor(py);
+        const lum = (k) => (data[k] * 77 + data[k + 1] * 150 + data[k + 2] * 29) / 256;
+        gray[y * w + x] =
+          1 + Math.round(((lum(i) * (1 - a) + lum(i + 4) * a) * (1 - c) + (lum(j) * (1 - a) + lum(j + 4) * a) * c) * 0.995);
+        color[y * w + x] = data[i] | (data[i + 1] << 8) | (data[i + 2] << 16);
+      }
+    const packed = new Uint32Array(gray.length);
+    for (let y = 2; y < h - 2; y++)
+      for (let x = 2; x < w - 2; x++) {
+        const i = y * w + x,
+          m = gray[i];
+        if (!m) continue;
+        let code = 0,
+          min = 255,
+          max = 0;
+        for (let dy = -2; dy <= 2; dy++)
+          for (let dx = -2; dx <= 2; dx++) {
+            const a = gray[i + dy * w + dx];
+            code = (code << 1) | Number(a < m);
+            min = Math.min(min, a);
+            max = Math.max(max, a);
+          }
+        if (min > 0 && max - min >= 6) packed[i] = ((((code >>> 13) << 12) | (code & 4095)) << 8) | m;
+      }
+    return { packed, color };
+  }
+  let seed = 7;
+  const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  const cam = { width: 240, height: 180, focal: 216, cx: 120.3, cy: 89.6 };
+  const data = new Uint8ClampedArray(4 * cam.width * cam.height);
+  for (let p = 0; p < cam.width * cam.height; p++) {
+    const x = p % cam.width,
+      y = Math.floor(p / cam.width);
+    // Texture, flat patches below the census threshold and a black border outside the photo.
+    const g = x < 6 || y > 172 ? 0 : (x >> 4) % 3 ? 120 + 70 * Math.sin(x / 3) * Math.cos(y / 4) + 30 * next() : 90;
+    data.set([g, g * 0.8 + 25 * next(), g * 0.6, 255], 4 * p);
+  }
+  const s = Math.sin(0.04),
+    c = Math.cos(0.04);
+  const view = { r: [c, -s, 0.02, s, c, -0.03, -0.02, 0.03, 1] };
+  for (const [axes, w, h] of [
+    [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], 240, 180],
+    [[[0.999, 0.03, 0.01], [-0.03, 0.999, 0.02], [-0.01, -0.02, 1]], 180, 240],
+  ]) {
+    const want = before(data, view, cam, axes, w, h),
+      got = rectify(data, view, cam, axes, w, h);
+    assert.ok(want.packed.some((v) => v) && want.packed.some((v, i) => !v && want.color[i]));
+    assert.deepEqual(got.packed, want.packed);
+    assert.deepEqual(got.color, want.color);
+  }
+});
+
+test('Flycam pair lanes share each decoded photo and never wait while holding one (SPEC 116 T029)', async () => {
+  const { sharedPhotos } = await import('../src/flycam/dense.ts');
+  const photo = (v) => Uint8ClampedArray.from({ length: 8 }, (_, i) => v * 10 + i);
+  const photos = sharedPhotos([[0, 1], [1, 0], [1, 2], [2, 3]], 10);
+  // Lane A reserves 0 and 1; lane B needs both and waits instead of reserving 1 and waiting for 0.
+  assert.deepEqual(await photos.take(0, 1), [null, null]);
+  let b;
+  const waiting = photos.take(1, 0).then((p) => (b = p));
+  await Promise.resolve();
+  assert.equal(b, undefined);
+  const one = photo(1);
+  photos.put(0, photo(0));
+  photos.put(1, one);
+  await waiting;
+  assert.deepEqual(b, [photo(1), photo(0)]);
+  assert.notEqual(b[0], one, 'each pair gets its own copy to transfer');
+  // Photo 0 has no pairs left and is released; photo 1 is still kept for pair [1, 2].
+  assert.deepEqual([...photos.kept.keys()], [1]);
+  const [kept, two] = await photos.take(1, 2);
+  assert.deepEqual(kept, photo(1));
+  assert.equal(two, null);
+  photos.put(2, photo(2));
+  assert.deepEqual(await photos.take(2, 3), [photo(2), null]);
+  photos.put(3, photo(3));
+  assert.equal(photos.kept.size, 0);
+  // No room: nothing is kept and the next pair decodes again.
+  const none = sharedPhotos([[0, 1], [0, 2]], 0);
+  await none.take(0, 1);
+  none.put(0, photo(0));
+  assert.deepEqual(await none.take(0, 2), [null, null]);
+});
+
+test('Flycam overview halving matches the generic 2x2 mean it replaced (SPEC 116 T029)', async () => {
+  const { half } = await import('../src/flycam/quality.ts');
+  // The code before T029, kept as the reference.
+  function reference(src, width, height) {
+    const bands = src instanceof Float32Array ? 1 : 4;
+    const w = Math.ceil(width / 2),
+      h = Math.ceil(height / 2);
+    const dst = bands === 1 ? new Float32Array(w * h).fill(-9999) : new Uint8ClampedArray(w * h * 4);
+    const sum = [0, 0, 0, 0];
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        let count = 0;
+        sum.fill(0);
+        for (let i = 2 * y; i < Math.min(2 * y + 2, height); i++)
+          for (let j = 2 * x; j < Math.min(2 * x + 2, width); j++) {
+            const k = (i * width + j) * bands;
+            if (bands === 1 ? src[k] === -9999 : !src[k + 3]) continue;
+            for (let b = 0; b < bands; b++) sum[b] += src[k + b];
+            count++;
+          }
+        if (!count) continue;
+        for (let b = 0; b < bands; b++) dst[(y * w + x) * bands + b] = sum[b] / count;
+        if (bands === 4) dst[(y * w + x) * 4 + 3] = 255;
+      }
+    return { pixels: dst, width: w, height: h };
+  }
+  let seed = 11;
+  const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  for (const [width, height] of [[1, 1], [2, 2], [3, 5], [8, 7], [33, 20]]) {
+    // Thirds and halves round in float32 and in the clamped bytes; NoData and transparent cells skip.
+    const z = Float32Array.from({ length: width * height }, () => (next() < 0.3 ? -9999 : 100 + next() / 3));
+    const rgba = Uint8ClampedArray.from({ length: 4 * width * height }, (_, i) =>
+      i % 4 === 3 ? (next() < 0.3 ? 0 : 255) : Math.floor(256 * next()),
+    );
+    for (const src of [z, rgba]) {
+      const a = half(src, width, height),
+        b = reference(src, width, height);
+      assert.equal(a.width, b.width);
+      assert.equal(a.height, b.height);
+      assert.deepEqual([...a.pixels], [...b.pixels]);
+    }
+  }
+});
+
 test('Flycam keeps the largest features like the stable sort it replaced (SPEC 116 T023)', async () => {
   const { strongest } = await import('../src/flycam/photos.ts');
   let seed = 3;

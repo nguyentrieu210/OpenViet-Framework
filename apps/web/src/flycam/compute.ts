@@ -1,4 +1,4 @@
-import { scalar, simd, vector, type Tile, planes } from './sweep';
+import { scalar, simd, sweepPlanes, rectifyVector, type Tile, planes } from './sweep';
 import { gpuSweep } from './webgpu';
 
 function slice(t: Tile, start: number, end: number): Tile {
@@ -86,8 +86,12 @@ export function createComputer(threads: number, memory: number, useGPU: boolean)
         const output = new Uint16Array(6 * n),
           dest = planes(output, n);
         for (let start = 0; start < t.h; start += rows) {
-          const end = Math.min(t.h, start + rows);
-          planes(vector(slice(t, start, end)), t.w * (end - start)).forEach((p, k) => dest[k].set(p, t.w * start));
+          const end = Math.min(t.h, start + rows),
+            rowsOf = (a: Uint32Array) => a.subarray(start * t.w, (end + 4) * t.w);
+          // SPEC 116 T029: views in, planes out of module memory; no copies of the strip in between.
+          sweepPlanes({ ...t, h: end - start, left: rowsOf(t.left), right: rowsOf(t.right) }).forEach((p, k) =>
+            dest[k].set(p, t.w * start),
+          );
         }
         used.add('WASM SIMD');
         return output;
@@ -98,6 +102,6 @@ export function createComputer(threads: number, memory: number, useGPU: boolean)
     used.add('JavaScript');
     return scalar(t);
   }
-  return { run, stop, used };
+  return { run, stop, used, rectify: rectifyVector };
 }
 export type Computer = ReturnType<typeof createComputer>;
