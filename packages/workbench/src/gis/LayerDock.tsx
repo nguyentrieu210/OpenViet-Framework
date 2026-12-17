@@ -21,6 +21,7 @@ import {useFrameFilter,useGis} from './projectModel';
 import {describe,type LayerState} from './useProject';
 import {CreateDialog} from './ProjectTools';
 import {normalizeSearchText} from '../registries';
+import {useMapCommands} from './commands';
 
 export function Swatch({row}:{row:LayerState}){
   const kind=row.meta.geometryType,custom=glyph(row);
@@ -182,6 +183,14 @@ export function LayerTools({locked,groups,toggle,filter,toggleFilter,selected,gr
   const [themes,toggleThemes]=useState(false);
   const readable=m.layers.filter(r=>r.meta.readable);
   const addBlocked=locked||m.doc.dirty||!m.doc.allowed;
+  const row=m.layer,index=row?m.layers.indexOf(row):-1;
+  // Legacy command line UP, DOWN, HIDE and SHOW (LiveApp 0c49d376) act on the active layer.
+  useMapCommands('gis.layer_tree',[
+    {id:'layer.up',title:'Đưa lớp lên',off:locked||index<=0,run:()=>m.reorder(row!.meta.id,-1)},
+    {id:'layer.down',title:'Đưa lớp xuống',off:locked||index<0||index>=m.layers.length-1,run:()=>m.reorder(row!.meta.id,1)},
+    {id:'layer.hide',title:'Ẩn lớp đang chọn',off:locked||!row?.meta.readable||!row.visible,run:()=>{m.show(row!,false);m.choose(null)}},
+    {id:'layer.show_all',title:'Hiện tất cả lớp',off:locked||!readable.some(r=>!r.visible),run:()=>m.showGroup(readable,true)},
+  ]);
   const commands=[
     [IconPlus,'Thêm lớp',addBlocked,()=>setCreate(true)],
     [IconFolderAdd,selected>1?'Gộp '+selected+' lớp đã chọn':'Thêm nhóm cho lớp đang chọn',locked||!selected||!m.doc.allowed,group],

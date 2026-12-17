@@ -121,3 +121,20 @@ test('DOCK-08 · a denied lazy page is removed from both views without hiding al
   await expect(panel.locator('output')).toContainText('1 lớp · 2 đối tượng');
   expect(hits).toBe(1);
 });
+
+test('DOCK-08 · legacy HIDE hides the active layer and SHOW restores every readable layer',async t=>{
+  const {page,find,service}=await session(t);
+  const shown=page.getByLabel('Hiển thị Ranh giới',{exact:true}),other=page.getByLabel('Hiển thị Điểm khảo sát',{exact:true});
+  await page.locator('[data-tree-layer="'+service.layers[1].wire.id+'"]').click();
+  await expect((await find('HIDE')).first()).toHaveAttribute('data-command','gis:layer.hide');
+  await page.keyboard.press('Enter');
+  await expect(shown).not.toBeChecked();
+  await expect(other).toBeChecked();
+  await find('HIDE');
+  await expect(page.locator('dialog[open] [data-command="gis:layer.hide"]')).toHaveCount(0);
+  await expect((await find('SHOW')).first()).toHaveAttribute('data-command','gis:layer.show_all');
+  await page.keyboard.press('Enter');
+  await expect(shown).toBeChecked();
+  await find('SHOW');
+  await expect(page.locator('dialog[open] [data-command="gis:layer.show_all"]')).toHaveCount(0);
+});
