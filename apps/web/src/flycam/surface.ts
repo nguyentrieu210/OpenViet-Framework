@@ -204,95 +204,117 @@ export async function surface(
     if (restored.length)
       notify({ label: 'Khôi phục Ortho · ' + restored.length + '/' + done.length + ' ô', percent: 86 });
     const legacy = !quality.dense && quality.ortho !== 0;
-    // SPEC 116 FR-1166: resizing each photo is most of the Ortho time, so decoders share it and
-    // hand every photo once, in camera order, to one projecting worker. Skip finished tiles.
-    const list = views.flatMap((v, order) => {
-      const [x0, x1, y0, y1] = boxes[order];
-      let needed = false;
-      if (x1 > x0 && y1 > y0)
-        for (let ty = Math.floor(y0 / T); ty <= Math.floor((y1 - 1) / T); ty++)
-          for (let tx = Math.floor(x0 / T); tx <= Math.floor((x1 - 1) / T); tx++) needed ||= !done[ty * across + tx];
-      return needed
-        ? [{ order, r: v.r.to1DArray(), center: v.center, file: photos[v.index].file, box: boxes[order] }]
-        : [];
+    // SPEC 116 FR-1166: projection runs in row bands of whole tiles; each band takes the photos
+    // reaching an unfinished tile of its rows, in camera order. Decoders resize each photo once.
+    const threads = model.summary.config.threads,
+      decoders = Math.max(1, Math.floor(threads / 3)),
+      lanes = Math.max(1, Math.min(down, threads - decoders));
+    const bands = Array.from({ length: lanes }, (_, k) => {
+      const r0 = Math.floor((down * k) / lanes) * T,
+        r1 = Math.min(height, Math.floor((down * (k + 1)) / lanes) * T);
+      const list = views.flatMap((v, order) => {
+        const [x0, x1, y0, y1] = boxes[order];
+        let needed = false;
+        if (x1 > x0 && y1 > y0)
+          for (let ty = Math.floor(Math.max(y0, r0) / T); ty * T < Math.min(y1, r1); ty++)
+            for (let tx = Math.floor(x0 / T); tx * T < x1; tx++) needed ||= !done[ty * across + tx];
+        return needed
+          ? [{ order, r: v.r.to1DArray(), center: v.center, file: photos[v.index].file, box: boxes[order] }]
+          : [];
+      });
+      return { r0, r1, list };
     });
-    const decoders = Math.max(1, Math.min(4, model.summary.config.threads - 1));
-    const channels = Array.from({ length: decoders }, () => new MessageChannel());
+    const queue = views.flatMap((v, order) => {
+      const wanted = bands.flatMap((b, k) => (b.list.some((u) => u.order === order) ? [k] : []));
+      return wanted.length ? [{ order, file: photos[v.index].file, bands: wanted }] : [];
+    });
+    const channels = Array.from({ length: decoders }, () => bands.map(() => new MessageChannel()));
+    const total = bands.reduce((s, b) => s + b.list.length, 0);
     let steps = 0,
       flushed = 0,
       sequence = saved.length,
       saving = Promise.resolve();
     const pending: [number, Uint8ClampedArray<ArrayBuffer>][] = [];
-    const elevation = z.slice();
-    const message: Band = {
-      kind: 'band',
-      rows: [0, height],
-      width,
-      left,
-      top,
-      gsd,
-      scale,
-      base: [base.width, base.height],
-      factor: quality.dem,
-      demWidth: dem.width,
-      z: elevation,
-      zRow: 0,
-      cam,
-      legacy,
-      views: list,
-      across,
-      done,
-      last,
-      checkpoint: !!job,
-      ports: channels.map((c) => c.port1),
-    };
-    const [{ band: image }] = await Promise.all([
-      call<{ band: Uint8ClampedArray<ArrayBuffer> }>(
-        worker(0),
-        message,
-        signal,
-        [elevation.buffer, ...message.ports],
-        (e) => {
-          if (e.event === 'tile') return pending.push([e.tile!, e.rgba!]);
-          steps++;
-          notify({
-            label: 'Tạo Ortho · ' + Math.max(1, Math.round((views.length * steps) / list.length)) + '/' + views.length,
-            percent: 86 + (12 * steps) / list.length,
-          });
-          // Final tiles every four photos, relaxed: they can be projected again.
-          if (job && pending.length && steps - flushed >= 4) {
-            flushed = steps;
-            const batch = pending.splice(0);
-            saving = saving.then(() =>
-              writePart(
-                job,
-                'ortho:tiles:' + sequence++,
-                { width, height, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
-                'Ortho · ' + Math.round((views.length * steps) / list.length) + '/' + views.length + ' ảnh',
-                [],
-                false,
-                'relaxed',
-              ),
-            );
-          }
-        },
+    // All at once and fail fast: a band waits for its photos from every decoder.
+    const [parts] = await Promise.all([
+      Promise.all(
+        bands.map(({ r0, r1, list }, k) => {
+          const zRow = Math.floor(((r0 + 0.5) * scale) / quality.dem),
+            zEnd = Math.min(dem.height, Math.floor(((r1 - 0.5) * scale) / quality.dem) + 1);
+          const slice = z.slice(zRow * dem.width, Math.max(zRow, zEnd) * dem.width);
+          const message: Band = {
+            kind: 'band',
+            rows: [r0, r1],
+            width,
+            left,
+            top,
+            gsd,
+            scale,
+            base: [base.width, base.height],
+            factor: quality.dem,
+            demWidth: dem.width,
+            z: slice,
+            zRow,
+            cam,
+            legacy,
+            views: list,
+            across,
+            done,
+            last,
+            checkpoint: !!job,
+            ports: channels.map((c) => c[k].port1),
+          };
+          return call<{ band: Uint8ClampedArray<ArrayBuffer> }>(
+            worker(k),
+            message,
+            signal,
+            [slice.buffer, ...message.ports],
+            (e) => {
+              if (e.event === 'tile') return pending.push([e.tile!, e.rgba!]);
+              steps++;
+              notify({
+                label: 'Tạo Ortho · ' + Math.max(1, Math.round((views.length * steps) / total)) + '/' + views.length,
+                percent: 86 + (12 * steps) / total,
+              });
+              // Final tiles every four photos per band, relaxed: they can be projected again.
+              if (job && pending.length && steps - flushed >= 4 * lanes) {
+                flushed = steps;
+                const batch = pending.splice(0);
+                saving = saving.then(() =>
+                  writePart(
+                    job,
+                    'ortho:tiles:' + sequence++,
+                    { width, height, tiles: batch.map(([t]) => t), data: new Blob(batch.map(([, rgba]) => rgba)) },
+                    'Ortho · ' + Math.round((views.length * steps) / total) + '/' + views.length + ' ảnh',
+                    [],
+                    false,
+                    'relaxed',
+                  ),
+                );
+              }
+            },
+          );
+        }),
       ),
-      ...channels.map(({ port2 }, d) =>
-        call(
-          worker(d + 1),
+      ...channels.map((c, d) => {
+        const ports = c.map(({ port2 }) => port2);
+        return call(
+          worker(lanes + d),
           {
             kind: 'decode',
             cam,
             legacy,
-            port: port2,
-            views: list.flatMap((v, i) => (i % decoders === d ? [{ order: v.order, file: v.file }] : [])),
+            ports,
+            views: queue.filter((_, i) => i % decoders === d),
           } satisfies Decode,
           signal,
-          [port2],
-        ),
-      ),
+          ports,
+        );
+      }),
     ]);
     await saving;
+    const image = new Uint8ClampedArray(4 * width * height);
+    for (const [k, { r0 }] of bands.entries()) image.set(parts[k].band, 4 * r0 * width);
     for (const [t, rgba] of restored) {
       const [x, y, w, h] = rect(t);
       for (let row = 0; row < h; row++)

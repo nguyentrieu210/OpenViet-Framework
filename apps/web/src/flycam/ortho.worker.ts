@@ -1,8 +1,9 @@
 import { sampleColor, tiff } from './quality';
 import type { Camera } from 'colmap-wasm';
 import type { Result } from './results';
-// SPEC 116 FR-1166: image work off the main thread. Decoders resize each photo once; one
-// band worker projects them in camera order, so each cell keeps the same winner and colour.
+// SPEC 116 FR-1166: image work off the main thread. Decoders resize each photo once and hand
+// it to the row bands that need it; each band projects in camera order, so every cell keeps
+// the same winner and colour.
 type Grid = NonNullable<Result['grid']>;
 export type Band = {
   kind: 'band';
@@ -33,8 +34,9 @@ export type Decode = {
   kind: 'decode';
   cam: Camera;
   legacy: boolean;
-  port: MessagePort;
-  views: { order: number; file: File }[];
+  // One port per band; each view lists the bands that project it.
+  ports: MessagePort[];
+  views: { order: number; file: File; bands: number[] }[];
 };
 export type Raster = {
   kind: 'raster';
@@ -63,18 +65,19 @@ async function shrink({ file, side }: { file: Blob; side: number }) {
 }
 
 // Resize a photo exactly as the projection used to, then hand it over. At most one photo
-// per decoder waits in the band worker, which acknowledges each one after use.
-async function decode({ cam, legacy, port, views }: Decode) {
+// per decoder waits in each band worker, which acknowledges each one after use.
+async function decode({ cam, legacy, ports, views }: Decode) {
   const frame = new OffscreenCanvas(cam.width, cam.height),
     source = frame.getContext('2d', { willReadFrequently: true })!;
   // Reproduce interrupted legacy projections exactly, including their resize filter.
   if (!legacy) source.imageSmoothingQuality = 'high';
   let waiting = 0,
     wake = () => {};
-  port.onmessage = () => {
-    waiting--;
-    wake();
-  };
+  for (const port of ports)
+    port.onmessage = () => {
+      waiting--;
+      wake();
+    };
   for (const v of views) {
     const bitmap = await createImageBitmap(v.file);
     try {
@@ -84,8 +87,11 @@ async function decode({ cam, legacy, port, views }: Decode) {
     }
     const colors = source.getImageData(0, 0, cam.width, cam.height).data;
     while (waiting) await new Promise<void>((r) => (wake = r));
-    waiting++;
-    port.postMessage({ order: v.order, colors }, [colors.buffer]);
+    waiting = v.bands.length;
+    // Every band gets a copy; the last one takes the buffer.
+    v.bands.forEach((b, i) =>
+      ports[b].postMessage({ order: v.order, colors }, i === v.bands.length - 1 ? [colors.buffer] : []),
+    );
   }
   return { decoded: views.length };
 }

@@ -203,6 +203,8 @@ async function align(
       });
       if (batch.length !== input.length) throw Error('Thiếu đặc trưng của một số ảnh.');
       for (const f of batch) {
+        // SPEC 116 FR-1166: one photo per task; trimming a whole batch held the page 250 ms.
+        await new Promise((r) => setTimeout(r));
         if (f.count > limit) {
           // The extractor emits rows in scan order. Prefer larger, repeatable
           // features across the whole frame, never just the top scan lines.
