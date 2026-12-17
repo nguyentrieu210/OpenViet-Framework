@@ -336,3 +336,34 @@ Kết luận:
 - Chưa đạt: chuỗi đầy đủ 0,877× main, chưa tới 0,75×, vì căn ảnh chiếm khoảng 80 trong 94 s và nằm ngoài cụm này (T031, T032). DSM có 4 ô lệch quá 1 mm như trên. Vì vậy T041 chưa đánh dấu.
 - Chưa kiểm: bản dựng chéo Windows với LTO (không dựng được trên i7), luồng OpenCV trên Windows (Concurrency runtime thay cho pthreads), gdalinfo trên bản đóng gói Windows thật, ảnh drone thật.
 - Script đo nằm ngoài repo trên i7: ~/ov/wt/flycam-perf-parity-desktop-{tilecheck.py, prodcheck.py, prodrun.sh, fullrun.sh, cmpout.py, gate.sh, xcache.sh, xcache.py}.
+
+### Khung Ảnh: ảnh thu nhỏ và nhập trong worker (T050)
+Lệnh trên i7 (SwiftShader, 1440×900, DPR 1, Chromium 160.0.8195.19, `nice -n 10`, mỗi lượt 3 trình duyệt mới; chạy liền nhau main → nhánh → nhánh → main từ 00:23 đến 00:26 ngày 18/12/2026):
+```sh
+PROJ_DATA=$GISBIN/../share/proj nice -n 10 $GISBIN/python apps/web/bench/flycam-viewer/make-data.py <dữ liệu> photo0.jpg … photo15.jpg   # 16 JPEG 4000×3000, 37 MB, đã xóa sau khi đo
+RUNS=3 withchrome nice -n 10 node apps/web/bench/flycam-viewer/run.mjs <dữ liệu> out.json photos
+```
+Main là 6874b3f trong worktree tách rời có chép cùng bộ đo; nhánh là 2d1e8b5 ở lượt 1 và 2. Trang đo nhân 16 ảnh thành 176 tệp khác SHA-256 (397 MiB) và nhập như HostedFlycam.add: main gọi inspectPhoto tuần tự, nhánh gọi inspectPhotos với 4 worker (hardwareConcurrency 8). Sau đó gắn PhotoPane trong khung 864×280 px, đúng chỗ khung Ảnh nằm dưới của bố cục Dockview mặc định (6 cột, khoảng 12 ảnh mỗi trang). Mỗi lần chạy lật 16 trang: PageDown cuộn khung đúng một trang bằng script; lần lật xong khi mọi ảnh thu nhỏ trong khung đã giải mã (img.decode()) và thêm hai khung hình, tính từ lúc bấm phím. Giải mã lấy từ sự kiện `Decode Image` của trace trong lúc lật. RSS là của tiến trình renderer từ khung đầu tới cuối các lần lật, như đợt kiểm tra (313 lên 467 MiB).
+
+| Số đo, trung vị 3 lần | Main lượt 1 / lượt 2 | Nhánh lượt 1 / lượt 2 | SC-1169 |
+|---|---|---|---|
+| Lật trang | 335 ms (228, 354, 335) / 231 ms (231, 213, 296); p95 606 / 623 ms | 28,3 ms (28,3, 28,3, 28,5) / 28,5 ms (29,0, 27,9, 28,5); p95 36,1 / 41,4 ms | ≤ 50 ms: đạt |
+| Phím tới khung thứ hai | 121,5 / 152,9 ms; p95 342 / 242 ms; 14 đến 16 tác vụ dài mỗi lần chạy | 24,0 / 24,5 ms; p95 32,6 / 31,0 ms; không tác vụ dài khi lật | |
+| Giải mã khi lật | 263 / 255 lần, 43,6 / 46,3 ms mỗi lần (CPU 42,7 / 45,7 ms) | 165 / 164 lần, 0,037 / 0,034 ms (CPU 0,040 / 0,036 ms) | ≤ 2 ms: đạt |
+| RSS renderer tăng khi lật | +677 / +744 MiB (khung đầu 654 đến 748, cuối 1331 / 1401 MiB); GPU +769 / +850 MiB | +6 / +5 MiB (khung đầu 199 đến 201, cuối 205 MiB); GPU +14 / +14 MiB | ≤ 20 MiB: đạt |
+| Nhập 176 ảnh | 8503 ms (9302, 8503, 8401) / 8504 ms (8446, 8504, 8586); CPU luồng chính 1137 / 1134 ms | 3028 ms (2961, 3069, 3028) / 3151 ms (3128, 3151, 3153), 0,36 / 0,37 × main; CPU luồng chính 60 / 72 ms; worker bận 2231 / 2269 ms | ≤ 8 s với 4 worker: đạt |
+| Tải 1 phút | 0,74 đến 1,76 / 3,12 đến 3,31 | 2,05 đến 2,20 / 2,13 đến 3,08 | |
+
+Lượt 3 đo lại trên 360ee52, bản chỉ thêm kiểm tra ở đường lỗi và đường đợt cũ, chạy nhánh lúc 00:38 rồi main lúc 00:39 (tải 1,07 đến 1,20 / 1,39 đến 2,00). Nhánh: lật trang 27,8 ms (28,7, 27,8, 26,8), p95 44,7 ms (một lần 52,4 ms); giải mã 0,033 ms mỗi ảnh; RSS renderer +5 MiB; nhập 2996 ms (2937, 3025, 2996). Main: lật trang 207,6 ms (p95 579 ms); giải mã 43,6 ms; RSS renderer +693 MiB; nhập 8437 ms.
+
+- Ảnh thu nhỏ là JPEG 128×96, chất lượng 0,8, mã hóa trên OffscreenCanvas từ đúng lần createImageBitmap(file, {resizeWidth: 128}) mà bước kiểm tra vẫn làm. 176 ảnh thu nhỏ tổng 516 KiB (2,9 KiB mỗi ảnh), bằng 0,13% của 397 MiB ảnh, nên bản tự lưu (recovery.ts lưu nguyên danh sách ảnh) chỉ lớn thêm chừng đó. project.json không đổi.
+- Nhập: mỗi worker nhận một tệp một lần; kết quả xếp lại theo thứ tự tệp, bản trùng SHA-256 đánh dấu sau cùng theo thứ tự như inspectPhoto, bản trùng không bị coi là lỗi giải mã. Worker không chạy được hoặc lỗi với tệp nào thì tệp đó kiểm tra lại trên trang, nên thông báo lỗi giữ nguyên. Kiểm thử đơn vị (scripts/flycam.test.mjs) so inspectPhotos với inspectPhoto từng ảnh khi worker trả lời ngược thứ tự, khi một hay mọi worker không nạp được, khi không có worker và khi đọc tệp lỗi.
+- Sửa sau rà soát PR #83: worker không nạp được script (tab mở trước khi triển khai lại nên tệp assets/photos.worker-*.js đã mất, mất mạng, tiện ích chặn) chỉ báo `error` một lần rồi im (Chromium 160), nên làn đó nay bỏ worker và kiểm tra các tệp còn lại trên trang thay vì treo ở "Kiểm tra ảnh k/N"; thumbOf cũng bỏ worker hỏng để các ảnh xếp hàng sau vẫn xong. Ô ảnh theo chỉ số nên khi ảnh ở một ô đổi sang ảnh chưa có ảnh thu nhỏ (mở dự án có bản trùng), ô xóa ảnh cũ trước khi chờ worker. Kiểm thử: scripts/flycam.test.mjs với worker giả báo lỗi một lần như trình duyệt (trước khi sửa hai ca bị hủy vì Promise treo), e2e/flycam.viewer.mjs đổi 40 ô ảnh sang 40 ảnh khác, có và không chặn photos.worker (trước khi sửa: 16 ô ngoài lề quan sát giữ ảnh cũ; khi chặn worker trang không nhập xong trong 30 s). Hai đường này không chạy trong kịch bản đo `photos` (ảnh nào cũng có ảnh thu nhỏ, worker không lỗi) nên số đo ở trên không đổi và không đo lại.
+- Ảnh tự lưu từ trước T050 không có ảnh thu nhỏ: khung Ảnh xin một worker tạo lại khi ô ảnh tới gần khung nhìn, lần lượt từng ảnh, rồi giữ trên ảnh. Kịch bản `photos-old` (1 lần, tải 2,0): 16 lần lật liền nhau (khoảng 23 ms mỗi lần vì ô chưa có ảnh thì không chờ gì), worker tạo lại 9 ảnh thu nhỏ (43,5 ms mỗi lần giải mã, ngoài luồng chính), không tác vụ dài, CPU luồng chính 75 ms, RSS renderer +5 MiB. Số lật trang của kịch bản này không dùng được vì ô chưa có ảnh không có thẻ img.
+- Bản đo đầu tiên bắt đầu chờ giải mã sau hai khung của phép đo trễ khung, nhánh ra 58 ms (1 lần, tải 2,0). img.decode() trả về sau ít nhất một khung kể cả khi ảnh đã sẵn, nên bộ đo nay chờ từ lúc bấm phím cho cả hai bên.
+- Đợt kiểm tra đo 176 ms mỗi lần giải mã ở tải 11 đến 13 với dải ảnh cũ trước SPEC 115; nay main giải mã 43 đến 46 ms mỗi lần ở tải 1 đến 3. So sánh dùng hai bên chạy liền nhau.
+
+Chưa đo hoặc còn thiếu:
+- Ảnh drone thật (entropy cao hơn nên ảnh thu nhỏ lớn hơn và giải mã lâu hơn), GPU thật, Windows và Electron.
+- Độ nét: ô lưới rộng 124 px trở lên nên ảnh 128 px bị phóng tới khoảng 1,6 lần khi khung rộng, nhiều hơn ở DPR 2; chưa xem bằng mắt.
+- Mở lại dự án .ovfly trên web vẫn kiểm tra tuần tự trên trang (project.ts ngoài T050) nhưng nay giữ ảnh thu nhỏ từ lần giải mã đó; bản Windows mở lại dự án dùng liên kết file:// mà worker không đọc được nên khung Ảnh vẫn hiện ảnh gốc. Ghi thành T051.

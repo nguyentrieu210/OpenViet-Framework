@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ToolIcon, type Glyph } from '@openviet-framework/workbench/gis/map';
-import { photoName, photoStatus, type Photo } from './photos';
+import { photoName, photoStatus, thumbOf, type Photo } from './photos';
 import { MenuItem, type Action } from './Chrome';
 
 export type Tone = 'done' | 'running' | 'ready' | 'locked' | 'stale' | 'error' | 'empty';
@@ -119,20 +119,44 @@ export function Tree({ name, nodes }: { name: string; nodes: TreeNode[] }) {
   );
 }
 
+// SPEC 116 FR-1169: Vite bundles photos.worker.ts from this literal (see inspectPhotos).
+export const photoWorker = () => new Worker(new URL('./photos.worker.ts', import.meta.url), { type: 'module' });
+
 function Thumb({ photo }: { photo: Photo }) {
   const [src, setSrc] = useState('');
+  const box = useRef<HTMLElement>(null);
   useEffect(() => {
     if (photo.unreadable) return;
-    if (photo.link) {
+    if (photo.link && !photo.thumb) {
       setSrc(photo.link.url);
       return;
     }
-    const url = URL.createObjectURL(photo.file);
-    setSrc(url);
-    return () => URL.revokeObjectURL(url);
+    let url = '',
+      live = true;
+    const show = (blob: Blob) => live && setSrc((url = URL.createObjectURL(blob)));
+    // A photo saved without a thumbnail gets one from a worker once its tile comes near the view.
+    const near = new IntersectionObserver(
+      ([e]) => {
+        if (!e.isIntersecting) return;
+        near.disconnect();
+        void thumbOf(photo, photoWorker).then(show);
+      },
+      { root: box.current?.closest('.ov-fly-list'), rootMargin: '100%' },
+    );
+    if (photo.thumb) show(photo.thumb);
+    else {
+      // Tiles are keyed by index: drop the image of the photo this tile showed before.
+      setSrc('');
+      near.observe(box.current!);
+    }
+    return () => {
+      live = false;
+      near.disconnect();
+      URL.revokeObjectURL(url);
+    };
   }, [photo]);
   return (
-    <i className="fly-thumb">
+    <i className="fly-thumb" ref={box}>
       {photo.unreadable ? 'Ảnh lỗi' : src && <img src={src} alt="" loading="lazy" decoding="async" />}
     </i>
   );

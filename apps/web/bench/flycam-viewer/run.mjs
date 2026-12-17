@@ -41,7 +41,10 @@ const scenarios = {
   'ortho-audit': { q: 'mode=raster&pane=ortho&src=png', zooms: 3, wheels: 16 },
   'dsm-png': { q: 'mode=raster&pane=dsm&src=png', ...raster },
   'dsm-strip': { q: 'mode=raster&pane=dsm&src=strip', ...raster },
-  photos: { q: 'mode=photos&photos=176', scrolls: 12 },
+  // SC-1169: 176-photo import, then 16 PageDown flips of the docked Photos pane (about 12 photos a page).
+  photos: { q: 'mode=photos&photos=176', flips: 16 },
+  // The same with the thumbnails dropped, as an older autosave: `thumbs` counts those made again.
+  'photos-old': { q: 'mode=photos&photos=176&old=1', flips: 16 },
 };
 // Quick mode (SC-1161, under 10 minutes on the i7): the SC-1162 and SC-1163 cases.
 const quick = ['points-7k', 'points-14k', 'ply-2m', 'ortho-tif', 'ortho-png', 'ortho-strip', 'ortho-big', 'dsm-tif', 'dsm-png', 'dsm-strip'];
@@ -149,9 +152,12 @@ function analyse(events, from, to) {
   const page = events.find((e) => e.name === 'bench-ready')?.pid;
   const byThread = new Map();
   let decodedMs = 0;
+  // SC-1169: every image decode in the window, wall and thread CPU ms.
+  const decodes = [];
   for (const e of events) {
     if (e.ts < from || e.ts >= to || e.ph !== 'X' || !e.dur) continue;
     if (/^(ImageDecodeTask|Decode Image)$/.test(e.name)) decodedMs = Math.max(decodedMs, (e.ts + e.dur - from) / 1000);
+    if (e.name === 'Decode Image') decodes.push([e.dur / 1000, (e.tdur ?? 0) / 1000]);
     const key = e.pid + ':' + e.tid;
     if (!byThread.has(key)) byThread.set(key, []);
     byThread.get(key).push(e);
@@ -180,7 +186,8 @@ function analyse(events, from, to) {
     g.cpuMs += cpu;
   }
   for (const k of Object.keys(threads)) if (threads[k].busyMs < 1) delete threads[k];
-  return { threads, long, decodedMs };
+  const decode = { n: decodes.length, medianMs: median(decodes.map((d) => d[0])), cpuMs: decodes.reduce((s, d) => s + d[1], 0) };
+  return { threads, long, decodedMs, decode };
 }
 
 const CATEGORIES = ['toplevel', 'devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink.user_timing', 'gpu', 'viz'];
@@ -265,11 +272,7 @@ async function once(name, s, count) {
       if (few(s.drags, 2)) await drag(x - 80, y - 30, few(s.drags, 2));
       for (let i = 0; i < few(s.zooms, 1); i++) await input(() => button('Thu nhỏ').click());
     }
-    if (s.scrolls) {
-      const [x, y] = await centre('.ov-fly-list');
-      await page.mouse.move(x, y);
-      for (let i = 0; i < few(s.scrolls, 1); i++) await input(() => page.mouse.wheel(0, 400));
-    }
+    for (let i = 0; i < few(s.flips, 1); i++) await input(() => page.keyboard.press('PageDown'));
     // Let the last view complete so trailing work counts against the inputs.
     await page.waitForFunction(() => !window.__bench.open, null, { timeout: 60e3, polling: 20 });
     await page.evaluate(() => performance.mark('bench-end'));
@@ -295,6 +298,7 @@ async function once(name, s, count) {
           handlerMs: median(list.map((e) => e.handler)),
           frameMs: median(list.map((e) => e.frame)),
           frameP95Ms: pct(list.map((e) => e.frame), 0.95),
+          settleMs: median(list.map((e) => e.settle)),
           settleP95Ms: pct(list.map((e) => e.settle), 0.95),
         },
       ]),
@@ -303,7 +307,8 @@ async function once(name, s, count) {
     return {
       name, load, errors, error: B.error, count: !!count,
       firstViewMs: B.firstViewMs, previewMs: B.previewMs, cloudMs: B.cloudMs, parseMs: B.parseMs, mountMs: B.mountMs, status: B.status,
-      importMs: B.importMs, jsonMiB: B.jsonMiB, lasMs: B.lasMs, lasBoundsMm, pdal,
+      importMs: B.importMs, workers: B.workers, photoMiB: B.photoMiB, thumbKiB: B.thumbKiB, shown: B.shown, thumbs: B.thumbs,
+      jsonMiB: B.jsonMiB, lasMs: B.lasMs, lasBoundsMm, pdal,
       probe: B.mode === 'probe' ? { fullDecodeMs: B.fullDecodeMs, tilesDecodeMs: B.tilesDecodeMs, webgl: B.webgl, maxTexture: B.maxTexture, webgpu: B.webgpu, deviceMemory: B.deviceMemory } : undefined,
       renderer: B.renderer,
       inputs, k, frameP95Ms: pct(all, 0.95), settleP95Ms: pct(B.events.map((e) => e.settle), 0.95),
@@ -350,10 +355,15 @@ for (const name of chosen) {
     load1: rs.map((r) => r.load[0]),
     firstViewMs: m((r) => r.firstViewMs), previewMs: m((r) => r.previewMs), cloudMs: m((r) => r.cloudMs), parseMs: m((r) => r.parseMs), mountMs: m((r) => r.mountMs),
     importMs: m((r) => r.importMs), lasMs: m((r) => r.lasMs), lasBoundsMm: m((r) => r.lasBoundsMm), pdal: rs[0]?.pdal, decodedMs: m((r) => r.trace?.view.decodedMs),
+    workers: rs[0]?.workers, photoMiB: rs[0]?.photoMiB, thumbKiB: rs[0]?.thumbKiB, thumbs: m((r) => r.thumbs),
     inputs: Object.fromEntries(types.map((t) => [t, {
       handlerMs: m((r) => r.inputs[t]?.handlerMs), frameMs: m((r) => r.inputs[t]?.frameMs),
-      frameP95Ms: m((r) => r.inputs[t]?.frameP95Ms), settleP95Ms: m((r) => r.inputs[t]?.settleP95Ms),
+      frameP95Ms: m((r) => r.inputs[t]?.frameP95Ms), settleMs: m((r) => r.inputs[t]?.settleMs), settleP95Ms: m((r) => r.inputs[t]?.settleP95Ms),
     }])),
+    // SC-1169: image decodes while paging, and RSS growth from the first view to the end.
+    decodesInteract: m((r) => r.trace?.interact.decode.n), decodeMedianMs: m((r) => r.trace?.interact.decode.medianMs),
+    decodeCpuMsPerImage: m((r) => r.trace && r.trace.interact.decode.cpuMs / r.trace.interact.decode.n),
+    rendererGrowMiB: m((r) => r.end.rss.renderer - r.view.rss.renderer), gpuGrowMiB: m((r) => r.end.rss.gpu - r.view.rss.gpu),
     frameP95Ms: m((r) => r.frameP95Ms), settleP95Ms: m((r) => r.settleP95Ms),
     mainCpuMsView: m((r) => main(r, 'view', 'cpuMs')),
     mainCpuMsPerInput: m((r) => main(r, 'interact', 'cpuMs') / r.k),

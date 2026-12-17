@@ -8,9 +8,10 @@ import { Profiler, useState, type ProfilerOnRenderCallback, type ReactNode } fro
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { DemView, ExportPane, ModelView, OrthoView, Report } from '../../src/flycam/Results';
-import { PhotoPane } from '../../src/flycam/Workspace';
+import * as Workspace from '../../src/flycam/Workspace';
 import { parseResult, type Result, type Run } from '../../src/flycam/results';
-import { inspectPhoto, type Photo } from '../../src/flycam/photos';
+import * as Photos from '../../src/flycam/photos';
+import type { Photo } from '../../src/flycam/photos';
 import '../../src/flycam/flycam.css';
 import { glScene } from './gl-points';
 
@@ -57,15 +58,16 @@ for (const type of ['pointermove', 'wheel', 'click', 'keydown']) {
   addEventListener(type, () => (start = performance.now()), { capture: true });
   addEventListener(type, (e) => {
     if (type === 'pointermove' && !(e as PointerEvent).buttons) return;
-    const t0 = start,
-      handler = performance.now() - t0;
+    const t0 = start;
+    const flip = mode === 'photos' ? flipped(t0, e) : undefined;
+    const handler = performance.now() - t0;
     // Inputs follow each other after their frames, like a user dragging; settle (until the view is
     // complete, no [data-busy]) is filled in later and may span later inputs.
     void twoFrames().then(async (t) => {
       const e: Ev = { type, handler, frame: t - t0 };
       B.events.push(e);
       B.open = (B.open ?? 0) + 1;
-      e.settle = await settled(t0, 10e3);
+      e.settle = await (flip ?? settled(t0, 10e3));
       B.open--;
     });
   });
@@ -179,14 +181,38 @@ async function raster() {
   B.firstViewMs = await settled(t0);
 }
 
-function Photos({ photos }: { photos: Photo[] }) {
+function Pane({ photos }: { photos: Photo[] }) {
   const [selected, select] = useState(0);
   const [filter, setFilter] = useState('Tất cả');
+  // The default Dockview layout docks Photos at the bottom: 60% of the width, at most 300 px high.
   return (
-    <PhotoPane photos={photos} visible={photos.map((_, i) => i)} selected={selected} select={select} filter={filter} setFilter={setFilter} summary={photos.length + ' ảnh'} />
+    <div style={{ width: 864, height: 280 }}>
+      <Workspace.PhotoPane photos={photos} visible={photos.map((_, i) => i)} selected={selected} select={select} filter={filter} setFilter={setFilter} summary={photos.length + ' ảnh'} />
+    </div>
   );
 }
-// mode=photos: sequential import as HostedFlycam.add, then the Photos pane grid.
+// SPEC 116 FR-1169: PageDown flips the Photos grid by one page by script; the flip is done when
+// every thumbnail in view has decoded, then two frames. It starts at the input: img.decode()
+// resolves a frame after the request even for an image that is ready.
+async function flipped(t0: number, e: Event) {
+  const list = host.querySelector('.ov-fly-list')!;
+  e.preventDefault();
+  list.scrollTop += list.clientHeight;
+  const box = list.getBoundingClientRect();
+  const shown = [...list.querySelectorAll<HTMLImageElement>('img')].filter((i) => {
+    const r = i.getBoundingClientRect();
+    return r.bottom > box.top && r.top < box.bottom;
+  });
+  B.shown = (B.shown ?? 0) + shown.length;
+  await Promise.race([Promise.all(shown.map((i) => i.decode().catch(() => {}))), sleep(10e3)]);
+  B.thumbs = imported.filter((p) => (p as { thumb?: Blob }).thumb).length;
+  return (await twoFrames()) - t0;
+}
+let imported: Photo[] = [];
+// A spread namespace: main has neither export, and Rollup rejects a missing one read directly.
+const { inspectPhotos, photoWorker } = { ...Photos, ...Workspace } as Record<string, any>;
+// mode=photos: import as HostedFlycam.add (inspectPhotos in workers where the code has it, else
+// inspectPhoto one by one as on main 6874b3f), then the Photos pane grid.
 async function photos() {
   const total = Number(q.get('photos') ?? 176);
   const unique = await Promise.all(Array.from({ length: 16 }, async (_, i) => (await fetch('/data/photo' + i + '.jpg')).arrayBuffer()));
@@ -195,14 +221,21 @@ async function photos() {
     { length: total },
     (_, i) => new File([unique[i % 16], new Uint8Array([i & 255, i >> 8])], 'DJI_' + String(i).padStart(4, '0') + '.JPG', { type: 'image/jpeg' }),
   );
-  const seen = new Map<string, number>(),
-    list: Photo[] = [];
+  const seen = new Map<string, number>();
+  B.workers = inspectPhotos ? Math.max(2, Math.min(4, navigator.hardwareConcurrency - 1)) : 0;
   performance.mark('view-start');
   const t0 = performance.now();
-  for (const [i, f] of files.entries()) list.push(await inspectPhoto(f, seen, i));
+  let list: Photo[] = [];
+  if (inspectPhotos) list = await inspectPhotos(files, seen, 0, photoWorker);
+  else for (const [i, f] of files.entries()) list.push(await Photos.inspectPhoto(f, seen, i));
   B.importMs = performance.now() - t0;
+  B.photoMiB = files.reduce((s, f) => s + f.size, 0) / 2 ** 20;
+  B.thumbKiB = list.reduce((s, p) => s + ((p as { thumb?: Blob }).thumb?.size ?? 0), 0) / 1024;
+  // old=1: an autosave from before thumbnails; the pane makes them in a worker as tiles come near.
+  if (q.get('old')) for (const p of list) delete (p as { thumb?: Blob }).thumb;
+  imported = list;
   const t1 = performance.now();
-  mount(<Photos photos={list} />);
+  mount(<Pane photos={list} />);
   const loaded = () => [...host.querySelectorAll<HTMLImageElement>('.ov-fly-list img')].filter((i) => i.getBoundingClientRect().top < innerHeight);
   while (!loaded().every((i) => i.complete)) await sleep(5);
   B.firstViewMs = (await twoFrames()) - t1;
@@ -252,8 +285,25 @@ async function las() {
   B.lasMs = (await linked) - t0;
 }
 
+// mode=e2e&pane=photos: 40 small JPEGs inspected as HostedFlycam.add does, in the Photos pane;
+// __bench.swap() then puts 40 other photos without thumbnails in the same tiles (an opened project).
+async function photoTiles() {
+  const jpeg = async (fill: string) => {
+    const c = new OffscreenCanvas(64, 48),
+      g = c.getContext('2d')!;
+    g.fillStyle = fill;
+    g.fillRect(0, 0, 64, 48);
+    return c.convertToBlob({ type: 'image/jpeg' });
+  };
+  const [red, green] = await Promise.all([jpeg('#f00'), jpeg('#0f0')]);
+  const files = Array.from({ length: 40 }, (_, i) => new File([red, new Uint8Array([i])], 'a' + i + '.jpg', { type: 'image/jpeg' }));
+  mount(<Pane photos={await inspectPhotos(files, new Map(), 0, photoWorker)} />);
+  B.swap = () => mount(<Pane photos={files.map((_, i) => ({ file: new File([green], 'b' + i + '.jpg', { type: 'image/jpeg' }) }))} />);
+}
+
 // mode=e2e&pane=model|dem|report|export: the small result e2e/flycam.viewer.mjs serves under /e2e/.
 async function e2e() {
+  if (q.get('pane') === 'photos') return photoTiles();
   const report = parseResult(await (await fetch('/e2e/report.json')).text(), { id: 'bench', source: 'bench' });
   const files = new Map<string, File>();
   for (const name of Object.keys(report.files)) files.set(name, await fetchFile('/e2e/' + name, name, 'application/octet-stream'));
