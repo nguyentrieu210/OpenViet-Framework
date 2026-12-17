@@ -12,6 +12,7 @@ import * as Workspace from '../../src/flycam/Workspace';
 import { parseResult, type Result, type Run } from '../../src/flycam/results';
 import * as Photos from '../../src/flycam/photos';
 import type { Photo } from '../../src/flycam/photos';
+import { defaults, openProject } from '../../src/flycam/project';
 import '../../src/flycam/flycam.css';
 import { glScene } from './gl-points';
 
@@ -211,16 +212,20 @@ async function flipped(t0: number, e: Event) {
 let imported: Photo[] = [];
 // A spread namespace: main has neither export, and Rollup rejects a missing one read directly.
 const { inspectPhotos, photoWorker } = { ...Photos, ...Workspace } as Record<string, any>;
-// mode=photos: import as HostedFlycam.add (inspectPhotos in workers where the code has it, else
-// inspectPhoto one by one as on main 6874b3f), then the Photos pane grid.
-async function photos() {
+// The 16 photo<i>.jpg made into `photos` files. Distinct trailing bytes after EOI keep every
+// SHA-256 unique, like a real flight.
+async function flight() {
   const total = Number(q.get('photos') ?? 176);
   const unique = await Promise.all(Array.from({ length: 16 }, async (_, i) => (await fetch('/data/photo' + i + '.jpg')).arrayBuffer()));
-  // Distinct trailing bytes after EOI keep every SHA-256 unique, like a real flight.
-  const files = Array.from(
+  return Array.from(
     { length: total },
     (_, i) => new File([unique[i % 16], new Uint8Array([i & 255, i >> 8])], 'DJI_' + String(i).padStart(4, '0') + '.JPG', { type: 'image/jpeg' }),
   );
+}
+// mode=photos: import as HostedFlycam.add (inspectPhotos in workers where the code has it, else
+// inspectPhoto one by one as on main 6874b3f), then the Photos pane grid.
+async function photos() {
+  const files = await flight();
   const seen = new Map<string, number>();
   B.workers = inspectPhotos ? Math.max(2, Math.min(4, navigator.hardwareConcurrency - 1)) : 0;
   performance.mark('view-start');
@@ -239,6 +244,34 @@ async function photos() {
   const loaded = () => [...host.querySelectorAll<HTMLImageElement>('.ov-fly-list img')].filter((i) => i.getBoundingClientRect().top < innerHeight);
   while (!loaded().every((i) => i.complete)) await sleep(5);
   B.firstViewMs = (await twoFrames()) - t1;
+}
+
+// mode=reopen (SPEC 116 FR-1169): the same photos saved as a web .ovfly (project.json and
+// images/<i>.jpg) and reopened as HostedFlycam.load does. openProject gets photoWorker; main 010b7e6
+// ignores it and inspects one by one on the page. Then the Photos pane: the first view waits for
+// the tiles' images to exist and load.
+async function reopen() {
+  const files = await flight();
+  const picked = (f: File, path: string) => Object.defineProperty(f, 'webkitRelativePath', { value: 'bench.ovfly/' + path });
+  const photos = await Promise.all(files.map(async (f) => ({ sha256: await Photos.hash(f), name: f.name })));
+  const json = JSON.stringify({ ...defaults, id: crypto.randomUUID(), version: 1, photos });
+  const tree = [picked(new File([json], 'project.json'), 'project.json'), ...files.map((f, i) => picked(f, 'images/' + i + '.jpg'))];
+  let spawned = 0;
+  await twoFrames();
+  performance.mark('view-start');
+  const t0 = performance.now();
+  const opened = await openProject(tree, () => {}, () => (spawned++, photoWorker()));
+  B.reopenMs = performance.now() - t0;
+  B.workers = spawned;
+  B.photoMiB = files.reduce((s, f) => s + f.size, 0) / 2 ** 20;
+  B.thumbKiB = opened.photos.reduce((s, p) => s + (p.thumb?.size ?? 0), 0) / 1024;
+  imported = opened.photos;
+  const t1 = performance.now();
+  mount(<Pane photos={opened.photos} />);
+  const loaded = () => [...host.querySelectorAll<HTMLImageElement>('.ov-fly-list img')].filter((i) => i.getBoundingClientRect().top < innerHeight);
+  for (let l = loaded(); !l.length || !l.every((i) => i.complete); l = loaded()) await sleep(5);
+  B.firstViewMs = (await twoFrames()) - t1;
+  B.shown = loaded().length;
 }
 
 async function gl() {
@@ -338,7 +371,7 @@ async function probe() {
   B.deviceMemory = (navigator as any).deviceMemory;
 }
 
-const modes: Record<string, () => Promise<void>> = { points: () => points(false), ply: () => points(true), raster, photos, gl, probe, e2e, las };
+const modes: Record<string, () => Promise<void>> = { points: () => points(false), ply: () => points(true), raster, photos, reopen, gl, probe, e2e, las };
 modes[mode]().then(
   () => {
     performance.mark('bench-ready');

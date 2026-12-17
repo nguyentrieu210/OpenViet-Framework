@@ -56,6 +56,10 @@ try {
   page.on('console', (m) => {
     if (m.type() === 'error') console.log(m.text().slice(0, 160));
   });
+  let photoWorkers = 0;
+  page.on('worker', (w) => {
+    if (/photos\.worker/.test(w.url())) photoWorkers++;
+  });
   page.context().on('request', (r) => {
     const u = new URL(r.url());
     if (/^https?:$/.test(u.protocol) && u.origin !== origin && u.origin !== allowed) blocked.push(u.origin);
@@ -74,8 +78,12 @@ try {
     await (await wait).saveAs(join(root, name));
   };
   const open = async () => {
+    const before = photoWorkers;
     await page.getByLabel('Thư mục dự án').setInputFiles(src);
+    // SPEC 116 FR-1169: the reopen inspects the photos in photos.worker and keeps their thumbnails.
+    await expect.poll(() => photoWorkers, { message: 'reopen without photos.worker' }).toBeGreaterThan(before);
     await expect(page.locator('.ov-fly-list button')).toHaveCount(8);
+    await expect(page.locator('.ov-fly-list img').first()).toHaveJSProperty('naturalWidth', 128);
     await button('Căn ảnh…').click();
   };
   await open();

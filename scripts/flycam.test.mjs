@@ -1,6 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { photoPoints, readPhoto } from '../apps/web/src/flycam/photos.ts';
+
+// project.ts imports siblings without an extension, as Vite resolves them.
+registerHooks({
+  resolve: (s, c, next) => next(/^\.\/[\w-]+$/.test(s) && c.parentURL?.endsWith('/flycam/project.ts') ? s + '.ts' : s, c),
+});
+// desktop.ts reads the Windows bridge at import: a stand-in that records saved images and returns `links`.
+const bridge = { images: [], links: undefined };
+globalThis.window = {
+  flycamNative: {
+    activate: async (manifest) => (JSON.parse(await manifest.text()).version === 2 ? bridge.links : undefined),
+    begin: async () => true,
+    image: async (...args) => void bridge.images.push(args),
+    finish: async () => '',
+  },
+};
 
 import { fixture } from '../e2e/spatial-jpeg.mjs';
 const jpeg = (data) => new File([data], 'ảnh-01.jpg', { type: 'image/jpeg' });
@@ -274,4 +290,80 @@ test('SPEC 116 FR-1169: a photo saved without a thumbnail gets one from a single
     assert.ok(failing.made.length === 3 && failing.made.every((w) => w.closed));
     assert.ok(lost.every((p) => !p.thumb));
   });
+});
+
+const project = import('../apps/web/src/flycam/project.ts');
+// A file picked inside a chosen a.ovfly folder.
+const picked = (path, data, name = path) =>
+  Object.defineProperty(new File([data], name), 'webkitRelativePath', { value: 'a.ovfly/' + path });
+
+test('SPEC 116 FR-1169: reopening a web .ovfly inspects in workers with the same order, copies and errors as one by one', async () => {
+  const { inspectPhoto } = await photos;
+  const { openProject, defaults } = await project;
+  const other = (s) => fixture(true, ({ text }) => text(188, '2026:12:15 06:00:0' + s));
+  const names = ['a.jpg', 'b.jpg', 'copy-of-a.jpg', 'broken.jpg', 'not.jpg'];
+  const data = [fixture(), other(1), fixture(), other(2), Uint8Array.of(1, 2, 3)];
+  const image = (i, d = data[i]) => picked('images/' + i + '.jpg', d, names[i]);
+  await decoding(async () => {
+    // Before T051: inspectPhoto one by one on the page.
+    const seen = new Map(),
+      expected = [];
+    for (const i of names.keys()) expected.push({ ...(await inspectPhoto(image(i), seen, i)), name: names[i] });
+    const rows = expected.map(({ sha256, name }) => ({ sha256, name }));
+    const manifest = picked('project.json', JSON.stringify({ ...defaults, id: crypto.randomUUID(), version: 1, photos: rows }));
+    const strip = ({ file, thumb, ...rest }) => rest;
+    const images = names.map((_, i) => image(i));
+    const { made, spawn } = workers(images);
+    const steps = [];
+    const got = await openProject([manifest, ...images], (n) => steps.push(n), spawn);
+    assert.deepEqual(got.photos.map(strip), expected.map(strip));
+    assert.ok(got.photos.every((p, i) => p.file === images[i]));
+    assert.deepEqual(got.photos.map((p) => p.duplicateOf), [undefined, undefined, 0, undefined, undefined]);
+    assert.ok(made.length >= 2 && made.length <= 4 && made.every((w) => w.closed));
+    assert.ok(got.photos[0].thumb instanceof Blob && steps.length === names.length + 1 && Math.max(...steps) < names.length);
+    // Without workers the page inspects, as before.
+    assert.deepEqual((await openProject([manifest, ...images], () => {})).photos.map(strip), expected.map(strip));
+    // The first missing or changed photo in order is reported, whatever the workers finish first.
+    const changed = (i) => (k) => (k === i ? image(k, other(7)) : undefined);
+    const missing = (i) => (k) => (k === i ? false : undefined);
+    const cases = [
+      [[changed(1)], 'Ảnh số 2 đã thay đổi.'],
+      [[missing(3)], 'Thiếu ảnh số 4'],
+      [[changed(1), missing(3)], 'Ảnh số 2 đã thay đổi.'],
+      [[missing(1), changed(3)], 'Thiếu ảnh số 2'],
+      [[missing(0)], 'Thiếu ảnh số 1'],
+      [[changed(4)], 'Ảnh số 5 đã thay đổi.'],
+    ];
+    for (const [edits, message] of cases) {
+      const list = names.map((_, k) => edits.map((e) => e(k)).find((v) => v !== undefined) ?? image(k)).filter(Boolean);
+      await assert.rejects(openProject([manifest, ...list], () => {}, workers(list).spawn), { message });
+    }
+  });
+});
+
+test('SPEC 116 FR-1169: a Windows project saves its thumbnails into the .ovfly and reads them back', async () => {
+  const { openProject, saveProject, defaults } = await project;
+  const photos = [
+    { sha256: 'a'.repeat(64), name: 'a.jpg' },
+    { sha256: 'a'.repeat(64), name: 'copy.jpg' },
+    { sha256: 'b'.repeat(64), name: 'b.jpg' },
+  ];
+  const manifest = picked('project.json', JSON.stringify({ ...defaults, id: crypto.randomUUID(), version: 2, photos }));
+  bridge.links = [
+    { url: 'file:///a.jpg', size: 9, thumb: Uint8Array.of(255, 216, 7) },
+    { url: 'file:///copy.jpg', size: 9 },
+    { url: 'file:///b.jpg', size: 8, thumb: Uint8Array.of(255, 216, 8) },
+  ];
+  const opened = await openProject([manifest], () => {});
+  const [a, copy, b] = opened.photos;
+  assert.deepEqual(a.link, { url: 'file:///a.jpg', size: 9, index: 0 });
+  assert.deepEqual([a.thumb.type, [...new Uint8Array(await a.thumb.arrayBuffer())]], ['image/jpeg', [255, 216, 7]]);
+  assert.deepEqual([copy.thumb, copy.duplicateOf, b.duplicateOf], [undefined, 0, undefined]);
+  // Saving the reopened project hands each linked photo's thumbnail to the bridge, none when absent.
+  bridge.images = [];
+  await saveProject(opened.params, opened.photos, () => {});
+  assert.deepEqual(
+    bridge.images.map(([i, , prior, thumb]) => [i, prior, thumb && [...thumb]]),
+    [[0, 0, [255, 216, 7]], [1, 1, undefined], [2, 2, [255, 216, 8]]],
+  );
 });

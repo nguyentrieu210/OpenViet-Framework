@@ -419,3 +419,33 @@ Chưa đo hoặc còn thiếu:
 - Ảnh drone thật (entropy cao hơn nên ảnh thu nhỏ lớn hơn và giải mã lâu hơn), GPU thật, Windows và Electron.
 - Độ nét: ô lưới rộng 124 px trở lên nên ảnh 128 px bị phóng tới khoảng 1,6 lần khi khung rộng, nhiều hơn ở DPR 2; chưa xem bằng mắt.
 - Mở lại dự án .ovfly trên web vẫn kiểm tra tuần tự trên trang (project.ts ngoài T050) nhưng nay giữ ảnh thu nhỏ từ lần giải mã đó; bản Windows mở lại dự án dùng liên kết file:// mà worker không đọc được nên khung Ảnh vẫn hiện ảnh gốc. Ghi thành T051.
+
+### Mở lại dự án .ovfly: kiểm tra trong worker, ảnh thu nhỏ của bản Windows (T051)
+Lệnh trên i7 như T050 (SwiftShader, 1440×900, DPR 1, Chromium 160.0.8195.19, `nice -n 10`, mỗi lần một trình duyệt mới; 18/12/2026 từ 01:53 đến 02:01):
+```sh
+PROJ_DATA=$GISBIN/../share/proj nice -n 10 $GISBIN/python apps/web/bench/flycam-viewer/make-data.py <dữ liệu> photo0.jpg … photo15.jpg   # 16 JPEG 4000×3000, 37 MB, đã xóa sau khi đo
+RUNS=3 withchrome nice -n 10 node apps/web/bench/flycam-viewer/run.mjs <dữ liệu> out.json reopen
+```
+Kịch bản `reopen` (mới): cùng 176 tệp khác SHA-256 (397 MiB) như `photos`; trang đo ghi project.json phiên bản 1 có SHA-256 từng ảnh, đặt webkitRelativePath `bench.ovfly/project.json` và `bench.ovfly/images/<i>.jpg` như khi chọn thư mục dự án, rồi gọi openProject như HostedFlycam.load. Mở lại tính tới khi openProject trả về. CPU luồng chính và tác vụ trên 50 ms lấy từ trace, từ lúc gọi tới khi khung Ảnh hiện xong. Khung Ảnh (PhotoPane 864×280 px) hiện xong khi mọi ô trong khung nhìn (42 ô) đã có ảnh nạp xong, thêm hai khung hình, tính từ lúc gắn. Main là 010b7e6 trong checkout riêng có chép main.tsx và run.mjs của nhánh (main bỏ qua đối số photoWorker và kiểm tra từng ảnh trên trang); nhánh là mã của commit này. Lượt 1 và 2: main → nhánh → nhánh → main, 3 trình duyệt mỗi bên. Lượt 3: mỗi lần gọi một trình duyệt, xen kẽ main, nhánh, nhánh, main, main, nhánh.
+
+| Số đo, trung vị 3 lần | Main lượt 1 / 2 / 3 | Nhánh lượt 1 / 2 / 3 |
+|---|---|---|
+| Mở lại 176 ảnh | 10793 ms (10793, 10795, 9925) / 11979 ms (10795, 15065, 11979) / 9586 ms (9586, 10927, 9532) | 2991 ms (2991, 2976, 3408) / 4395 ms (3355, 4395, 4480) / 3587 ms (3526, 5154, 3587); 0,28 / 0,37 / 0,37 × main; 4 worker |
+| CPU luồng chính, mở lại và khung Ảnh | 1517 / 1774 / 1331 ms | 106 / 142 / 146 ms (0,07 / 0,08 / 0,11 × main); worker 1651 / 1975 / 1822 ms CPU |
+| Tác vụ trên 50 ms | 0 hoặc 1 mỗi lần, dài nhất 84 ms | 0 hoặc 1 mỗi lần, dài nhất 73 ms |
+| Khung Ảnh hiện xong sau khi mở lại | 106 / 154 / 122 ms | 142 / 186 / 168 ms |
+| Ảnh thu nhỏ sau khi mở lại | 176, tổng 516 KiB | 176, tổng 516 KiB |
+| Tải 1 phút lúc chạy | 3,05 đến 3,21 / 3,45 đến 4,96 / 3,34 đến 4,55 | 2,87 đến 3,11 / 2,96 đến 4,00 / 3,81 đến 4,64 |
+
+- Bộ đo chờ tải ≤ 4 trước mỗi lần gọi run.mjs; bản dựng Vite trong chính lần gọi đẩy tải lên, nên 4 lần chạy bắt đầu ở tải 4,44 đến 4,96.
+- Không có tác vụ nào từ 100 ms ở cả hai bên: main kiểm tra từng ảnh bằng các bước async ngắn, nên cái giá nằm ở thời gian và CPU luồng chính chứ không ở tác vụ dài.
+- Khung Ảnh của nhánh xong chậm hơn main 32 đến 46 ms ở cả ba lượt. Hai bên đều đã có ảnh thu nhỏ từ bước kiểm tra, nên khác biệt không do giải mã ảnh gốc; chưa tách nguyên nhân (có thể do 4 worker đang đóng lúc gắn khung). Tính từ lúc mở, khung Ảnh xong sau khoảng 3,1 đến 4,6 s thay cho 9,7 đến 12,1 s.
+- Thứ tự, bản trùng và lỗi: openProject gom ảnh tới ảnh thiếu đầu tiên, kiểm tra bằng inspectPhotos (2 đến 4 worker, `spawn` do HostedFlycam truyền như khi nhập), rồi báo ảnh thiếu hoặc đã đổi đầu tiên theo thứ tự như bản tuần tự. Kiểm thử đơn vị (scripts/flycam.test.mjs) so openProject qua worker giả trả lời ngược thứ tự với inspectPhoto từng ảnh (thứ tự, bản trùng, ảnh giải mã lỗi, tệp không phải JPEG), không có worker, và 6 ca ảnh thiếu, ảnh đổi và cả hai; hai ca mới hỏng trên project.ts của main. Khác bản tuần tự: bản trùng nay có ảnh thu nhỏ (worker giải mã mọi ảnh, như khi nhập ở T050); nếu một ảnh không đọc được (tệp mất giữa chừng) và một ảnh đứng trước đã đổi, lỗi báo có thể là lỗi đọc thay cho ảnh đổi.
+- e2e/flycam.wasm.mjs: mỗi lần mở survey.ovfly trên web có photos.worker khởi động và ô đầu của khung Ảnh là ảnh 128 px.
+- Bản Windows: khi lưu dự án liên kết, trang gửi ảnh thu nhỏ của từng ảnh (Uint8Array qua contextBridge và IPC) cùng liên kết; main.cjs ghi `<id>.ovfly/thumbs/<i>.jpg` trước project.json và bỏ ảnh thu nhỏ không phải Uint8Array hoặc lớn hơn 256 KiB thay vì làm hỏng lần lưu. Khi mở, activate đọc lại tệp thường (không theo liên kết tượng trưng) đến 256 KiB; khung Ảnh dùng thumb nên không đặt src `file://` của ảnh gốc. project.json không đổi nên khóa nguồn và kết quả cũ vẫn khớp. Ảnh thu nhỏ không nằm trong SHA-256 của project.json: tệp bị thay chỉ đổi hình của ô ảnh, không đổi ảnh đem xử lý.
+- e2e/flycam.desktop.mjs đạt trên Electron 45.7.0 linux-x64 (zip khớp SHASUMS256.txt, `--ozone-platform=headless`, GTK 3 từ môi trường micromamba riêng, Python của perf-desktop-env, nhân t041; Electron và GTK đã xóa sau khi kiểm): thư mục dự án liên kết chỉ có project.json và thumbs/0.jpg đến 7.jpg, mỗi tệp dưới 32 KiB; khi mở lại, và mở lại sau khi chuyển thư mục ảnh, mọi ô của khung Ảnh là `blob:`, ô đã nạp rộng 128 px. Cùng tệp kiểm chạy trên main 010b7e6 dừng ở phép kiểm thư mục (không có thumbs); bỏ phép kiểm đó thì các ô là `file:`, 2 ô trong khung nhìn rộng 800 px, tức đã giải mã ảnh gốc của fixture.
+- Số liệu thô trên i7: ~/ov/wt/flycam-reopen-runs (main-1, branch-1, branch-2, main-2 và r3-*.json của lượt 3). Script ngoài repo: ~/ov/wt/flycam-reopen-{bench.sh, bench2.sh, sum.py, desk.sh, electron-setup.sh, verify.sh}.
+
+Chưa đo hoặc còn thiếu:
+- Dự án Windows lưu trước T051 không có thumbs: khung Ảnh vẫn hiện ảnh gốc như trước, vì worker không đọc được `file://`; lưu lại cũng không tạo thumbs cho ảnh chỉ có liên kết.
+- Thời gian khung Ảnh và CPU trên Electron với 176 ảnh 4000×3000 (không có bộ đo Electron; e2e chỉ có 8 ảnh 800×600), Windows thật, ảnh drone thật.

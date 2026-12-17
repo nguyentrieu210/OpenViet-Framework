@@ -18,9 +18,13 @@ export type Hardware = { cuda?: string | null; opencl?: string | null };
 type Bridge = {
   hardware: () => Promise<Hardware>;
   begin: (id: string) => Promise<boolean>;
-  image: (index: number, file: File, prior?: number) => Promise<void>;
+  // SPEC 116 FR-1169: the photo's 128 px JPEG thumbnail is saved into the .ovfly and read back.
+  image: (index: number, file: File, prior?: number, thumb?: Uint8Array) => Promise<void>;
   finish: (json: string) => Promise<string>;
-  activate: (manifest: File, expected: string) => Promise<{ url: string; size: number }[] | undefined>;
+  activate: (
+    manifest: File,
+    expected: string,
+  ) => Promise<{ url: string; size: number; thumb?: Uint8Array }[] | undefined>;
   reopen: (file: File) => Promise<{ json: string; previews: Record<string, Uint8Array> }>;
   run: (
     job: string,

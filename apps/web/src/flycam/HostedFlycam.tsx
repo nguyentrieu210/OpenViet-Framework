@@ -480,7 +480,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         setFault(0);
         reveal(next);
       } else {
-        const opened = await openProject(files, (i) => progress({ label: 'Đọc ảnh ' + (i + 1), percent: 0 }));
+        const opened = await openProject(files, (i) => progress({ label: 'Đọc ảnh ' + (i + 1), percent: 0 }), photoWorker);
         reset();
         setPhotos(opened.photos);
         save(opened.snapshot);
