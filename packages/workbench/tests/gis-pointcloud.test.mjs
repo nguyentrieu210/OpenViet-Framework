@@ -162,3 +162,24 @@ test('SPEC 032 FR-009 · line of sight visible, blocked at the first roof sample
   assert.equal(lineOfSight(c,mask({hidden:[2]}),a,b,32648).state,'blocked');
   assert.throws(()=>lineOfSight(c,mask({hidden:[]}),a,[0,20,9],32648),/trùng nhau/);
 });
+
+test('SPEC 032 FR-011 · OBJ to GLB read back by glb(): quads, negative indices, limits',async()=>{
+  const hook=registerHooks({resolve(name,ctx,next){return next(name==='./cloudLoad'?name+'.ts':name,ctx)}});
+  const {objToGlb}=await import('../src/gis/objGlb.ts'),{glb}=await import('../src/gis/cloudMesh.ts');hook.deregister();
+  // A unit cube: two quads with relative (negative) indices, one triangle with v/vt/vn references, comments and blank lines.
+  const obj=['# cube','v 0 0 0','v 1 0 0','v 1 1 0','v 0 1 0','v 0 0 1','v 1 0 1','v 1 1 1','v 0 1 1','',
+    'f -8 -7 -6 -5','f 5/1/1 6/2/1 7/3/1 8/4/1','vn 0 0 1','f 1//1 2//1 6//1'].join('\n');
+  const bytes=objToGlb(obj),v=new DataView(bytes);
+  const doc=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,20,v.getUint32(12,true))));
+  assert.equal(doc.meshes.length,1);assert.equal(doc.buffers[0].uri,undefined);
+  assert.equal(doc.accessors[1].count,15);assert.deepEqual([doc.accessors[0].min,doc.accessors[0].max],[[0,0,0],[1,1,1]]);
+  const c=glb(v,100);
+  assert.equal(c.count,8);assert.deepEqual([...c.points.subarray(18,21)],[1,1,1]);
+  for(const [bad,reason] of [
+    ['v 0 0 0\nv 1 0 0\nf 1 2 3','ngoài khoảng'],['v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 0','ngoài khoảng'],
+    ['v 0 0 0\nv 1 0 0\nv 0 1 0\nf -4 1 2','ngoài khoảng'],['v 0 0 NaN\nv 1 0 0\nv 0 1 0\nf 1 2 3','Đỉnh OBJ'],
+    ['v 0 0 1e39\nf 1 1 1','Đỉnh OBJ'],['v 0 0 0\nf 1 1','ít nhất 3'],['v 0 0 0','không có mặt'],['','rỗng'],
+    ['v 0 0 0\nv 1 0 0\nv 0 1 0\n'+'f 1 2 3\n'.repeat(100001),'100 000 tam giác'],[' '.repeat(10*1024*1024+1),'10 MiB']
+  ])assert.throws(()=>objToGlb(bad),new RegExp(reason),bad.slice(0,30));
+  assert.doesNotThrow(()=>objToGlb('v 0 0 0\nv 1 0 0\nv 0 1 0\n'+'f 1 2 3\n'.repeat(100000)));
+});

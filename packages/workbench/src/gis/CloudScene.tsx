@@ -153,11 +153,11 @@ export default function CloudScene(){
   const unit=frame(cloud?.epsg)==='source'?' đơn vị nguồn':' m';
   return <>
     <strong>Đám mây điểm và lưới</strong>
-    <input type="file" multiple aria-label="Mở dữ liệu 3D" accept=".las,.laz,.nc,.glb,.json" onChange={e=>{
+    <input type="file" multiple aria-label="Mở dữ liệu 3D" accept=".las,.laz,.nc,.glb,.obj,.json" onChange={e=>{
       const files=Array.from(e.target.files??[]);e.target.value='';
       if(files.length){set(files);bounds('');reset();run({files,region:'',limit})}
     }}/>
-    <small>LAS, LAZ, COPC, NetCDF tĩnh hoặc GLB · 64 MiB · 2 triệu điểm. EPT và 3D Tiles cần chọn cả JSON và ô gốc. Đọc trong trình duyệt.</small>
+    <small>LAS, LAZ, COPC, NetCDF tĩnh, GLB hoặc OBJ (10 MiB, 100 000 tam giác) · 64 MiB · 2 triệu điểm. EPT và 3D Tiles cần chọn cả JSON và ô gốc. Đọc trong trình duyệt.</small>
     <div className="ovg-space-actions"><label>Giới hạn điểm<select aria-label="Giới hạn điểm" value={limit} onChange={e=>lod(+e.target.value)}>
       {[5000,25000,100000].map(n=><option key={n}>{n}</option>)}</select></label>
       <button onClick={()=>turn([0,.62,1])}>Đặt lại góc</button></div>

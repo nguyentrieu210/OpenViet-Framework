@@ -2,6 +2,7 @@ import createLaz from 'laz-perf/lib/worker/laz-perf.js';
 import wasm from 'laz-perf/lib/worker/laz-perf.wasm?url';
 import {guard,limits,lasCloud,type Cloud} from './cloudLoad';
 import {netcdf,glb} from './cloudMesh';
+import {objMaxBytes,objToGlb} from './objGlb';
 
 type Request={files:File[];limit:number;region:string};
 async function decode({files,limit,region}:Request):Promise<Cloud>{
@@ -26,6 +27,10 @@ async function decode({files,limit,region}:Request):Promise<Cloud>{
   guard(file.size>0&&file.size<=64*1024*1024,'Mỗi nguồn tối đa 64 MiB.');
   const data=await file.arrayBuffer(),view=new DataView(data);
   if(/\.nc$/i.test(file.name))return netcdf(view,limit,box);
+  if(/\.obj$/i.test(file.name)){
+    guard(file.size<=objMaxBytes,'OBJ rỗng hoặc vượt quá 10 MiB.');
+    const cloud=glb(new DataView(objToGlb(new TextDecoder().decode(data))),limit,box);cloud.kind='OBJ → GLB · tọa độ cục bộ';return cloud;
+  }
   if(/\.glb$/i.test(file.name)){
     const cloud=glb(view,limit,box);if(kind)cloud.kind=kind+' · tọa độ cục bộ';return cloud;
   }

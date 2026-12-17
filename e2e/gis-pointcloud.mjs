@@ -125,3 +125,13 @@ test('SPEC 032 SC-004 · line of sight blocked by the roof within 0.5 m, green t
   await expect(result).toHaveText('Chưa xác định: 79/79 mẫu không có điểm');
   await expect.poll(async()=>{const [r,g,b]=await pixel(.5);return Math.abs(r-g)<20&&Math.abs(g-b)<20&&r>60}).toBe(true);
 });
+
+test('SPEC 032 SC-004 · OBJ with quads and negative indices opens; more than 100 000 triangles refused',async t=>{
+  const {panel,load,status}=await open(t);
+  const obj='v 0 0 0\nv 2 0 0\nv 2 3 0\nv 0 3 0\nv 0 0 4\nv 2 3 4\nf -6 -5 -4 -3\nf 1/1 2/2 5/3\nf 3//1 4//1 6//1\n';
+  await load('model.obj',Buffer.from(obj));
+  await expect(status).toHaveText('OBJ → GLB · tọa độ cục bộ · 6 hiển thị · 6 trong vùng / 6');
+  await expect(panel).toContainText('Z 0.00 – 4.00');
+  await load('big.obj',Buffer.from('v 0 0 0\nv 1 0 0\nv 0 1 0\n'+'f 1 2 3\n'.repeat(100001)));
+  await expect(panel.getByRole('alert')).toHaveText('OBJ vượt quá 100 000 tam giác.');
+});
