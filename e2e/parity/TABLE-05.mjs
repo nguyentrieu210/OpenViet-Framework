@@ -66,17 +66,18 @@ test('TABLE-05 · linked restore checks revision, permission and details, never 
     project_id:layer.projectId,source_id:layer.sourceId,reverted_from_changeset_id:null,operation_count:1,
     summary:entry.summary,created_at:new Date().toISOString(),actor_display_snapshot:'Test',operations:[op],
     base_content_revision:base,resulting_content_revision:result};
-  let writes=0;
+  let writes=0,detail=wire,want={n:1},receipt;
   const client=new GisClient(async(path,init)=>{
     if(path.endsWith('/auth/csrf'))return Response.json({token:'dev'});
-    if(init.method==='GET')return Response.json(wire);
+    if(init.method==='GET')return Response.json(detail);
     writes++;
     assert.ok(path.endsWith('/sources/'+layer.sourceId+'/changesets'));
     const body=JSON.parse(init.body);
-    assert.deepEqual(body.operations,[{op_type:'update',feature_id:'u',properties:{n:1}}]);
-    assert.equal(body.base_content_revision,result);
-    return Response.json({...wire,id:id(),summary:body.summary,operation_id:body.operation_id,
-      base_content_revision:result,resulting_content_revision:'c'.repeat(64),operations:[{...op,before_properties:{n:2},after_properties:{n:1}}]});
+    assert.deepEqual(body.operations,[{op_type:'update',feature_id:'u',properties:want}]);
+    assert.equal(body.base_content_revision,detail.resulting_content_revision);
+    receipt={...detail,id:id(),summary:body.summary,operation_id:body.operation_id,base_content_revision:body.base_content_revision,
+      resulting_content_revision:id().replaceAll('-','').repeat(2),operations:[{...op,before_properties:detail.operations[0].after_properties,after_properties:want}]};
+    return Response.json(receipt);
   });
   await assert.rejects(client.reverse({...layer,canAttributes:false},entry,id()),e=>e.status===403);
   await assert.rejects(client.reverse({...layer,contentRevision:base},entry,id()),e=>e.status===409);
@@ -89,4 +90,10 @@ test('TABLE-05 · linked restore checks revision, permission and details, never 
   assert.equal(writes,1);assert.equal(row.reverts,null);
   assert.ok(isReversal(row,entry,token));assert.equal(reversalMode(row),'REDO');
   assert.ok(!isReversal(row,entry,id()));assert.ok(!isReversal({...row,summary:'UNDO_TABLE · '+id()},entry,token));
+  // Redo reverses the restore itself: attributes only, pinned to the restore result, receipt checked again.
+  detail=receipt;want={n:2};
+  await assert.rejects(client.reverse(layer,row,id()),e=>e.status===409);
+  const again=id(),redo=await client.reverse({...layer,contentRevision:row.result},row,again);
+  assert.equal(writes,2);assert.equal(redo.summary,'REDO_TABLE · '+row.id);assert.equal(redo.base,row.result);
+  assert.ok(isReversal(redo,row,again));assert.equal(reversalMode(redo),'UNDO');
 });

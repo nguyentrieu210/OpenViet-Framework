@@ -3,14 +3,16 @@ import {GisError,type AttributeOptions} from './api';
 import {RecordLinks} from './LayerProfiles';
 import {useTableTools} from './TableTools';
 import {useGis} from './projectModel';
-import {collectIds,combineIds,condition,formatAttribute,modes,originals,rectangle,type QueryMode,type Result} from './attributeQuery';
+import {collectIds,combineIds,expression,formatAttribute,modes,originals,rectangle,type Clause,type QueryMode,type Result} from './attributeQuery';
+import {queryPolygon} from './mapSelection';
 import './attributeTable.css';
 
 const labels:Record<string,string>={eq:'=',neq:'≠',gt:'>',gte:'≥',lt:'<',lte:'≤',contains:'Chứa',null:'Là NULL',present:'Có giá trị'};
+const blank:Clause={field:'',op:'eq',raw:'',negate:false};
 
 export function AttributeTable({back}:{back:()=>void}){
   const m=useGis(),row=m.layer!,layer=row.meta;
-  const [column,field]=useState(''),[op,operator]=useState('eq'),[raw,input]=useState('');
+  const [clauses,setClauses]=useState([blank]),[join,setJoin]=useState<'and'|'or'>('and');
   const [location,place]=useState(''),[box,bounds]=useState(''),[predicate,relate]=useState('intersects');
   const [order,sort]=useState({sort:'',descending:false});
   const [page,set]=useState<Result>();
@@ -21,20 +23,19 @@ export function AttributeTable({back}:{back:()=>void}){
   const selected=new Set(m.selection.filter(s=>s.layerId===layer.id).map(s=>s.featureId));
   const references=m.layers.map(l=>l.meta).filter(r=>r.readable&&r.processable&&r.id!==layer.id);
   const ref=references.find(r=>r.id===location);
-  const current=layer.fields.find(f=>f.id===column);
-  const key=JSON.stringify([column,op,raw,location,box,predicate,order,ref?.contentRevision,ref?.schemaRevision]);
+  const keyOf=(o:typeof order)=>JSON.stringify([clauses,join,location,box,predicate,o,ref?.contentRevision,ref?.schemaRevision]);
+  const key=keyOf(order);
   const selectionKey=JSON.stringify([...selected].sort());
   const suspended=m.busy||m.loading||!row.visible||!layer.readable;
   const locked=pending||suspended;
   const tools=useTableTools(page,selected,locked);
   const active=page?.rows[index];
-  const nullOp=op==='null'||op==='present';
-  const flag=current?.type==='boolean';
 
   function options():AttributeOptions{
-    const filter=current?condition(current,op,raw):undefined;
+    const filter=expression(layer.fields,clauses,join);
     if(!location)return {...order,filter};
     if(location==='box')return {...order,filter,spatial:rectangle(box,predicate)};
+    if(location==='polygon')return {...order,filter,spatial:queryPolygon(box,predicate)};
     if(!ref)throw Error('Lớp tham chiếu không còn khả dụng.');
     return {...order,filter,reference:ref,spatial:{predicate,reference_layer_id:ref.id}};
   }
@@ -108,37 +109,50 @@ export function AttributeTable({back}:{back:()=>void}){
     checked={selected.has(id)} onChange={()=>pick(id)}/>;
   function changeOrder(id:string){
     const next={sort:id,descending:order.sort===id&&!order.descending};
-    last.current=JSON.stringify([column,op,raw,location,box,predicate,next,ref?.contentRevision,ref?.schemaRevision]);
+    last.current=keyOf(next);
     sort(next);run(0,next,true);
   }
   return <section className="gis-panel ovg-table ovg-query" aria-label="Truy vấn toàn lớp">
     <form onSubmit={e=>{e.preventDefault();run(0,order,true)}}>
       <button type="button" onClick={back}>‹ Đã tải</button>
       <strong>{layer.name}</strong>
-      <select aria-label="Trường lọc" value={column} onChange={e=>{
-        const f=layer.fields.find(x=>x.id===e.target.value);
-        field(e.target.value);input(f?.type==='boolean'?'true':'');operator(f?.type==='text'?'contains':'eq');
-      }}>
-        <option value="">Mọi dòng</option>
-        {layer.fields.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
-      </select>
-      {current&&<>
-        <select aria-label="Điều kiện" value={op} onChange={e=>operator(e.target.value)}>
-          {['eq','neq',...(!flag?['gt','gte','lt','lte']:[]),...(current.type==='text'?['contains']:[]),
-            ...(current.nullable?['null','present']:[])].map(id=><option key={id} value={id}>{labels[id]}</option>)}
-        </select>
-        {!nullOp&&(flag?<select aria-label="Giá trị lọc" value={raw} onChange={e=>input(e.target.value)}>
-          <option value="true">Có</option><option value="false">Không</option></select>:
-          <input aria-label="Giá trị lọc" value={raw} onChange={e=>input(e.target.value)} placeholder={op==='contains'?'Phân biệt hoa thường':'Giá trị'}/>)}
-      </>}
-      <select aria-label="Lọc theo vị trí" value={location} onChange={e=>place(e.target.value)}>
-        <option value="">Mọi vị trí</option><option value="box">Khung WGS 84</option>
+      {clauses.map((c,i)=>{
+        const f=layer.fields.find(x=>x.id===c.field),n=i?' '+(i+1):'';
+        const patch=(p:Partial<Clause>)=>setClauses(clauses.map((x,j)=>j===i?{...x,...p}:x));
+        return <span className="ovg-clause" key={i}>
+          {i===1&&<select aria-label="Kết hợp điều kiện" value={join} onChange={e=>setJoin(e.target.value==='or'?'or':'and')}>
+            <option value="and">Tất cả (AND)</option><option value="or">Ít nhất một (OR)</option>
+          </select>}
+          <select aria-label={'Trường lọc'+n} value={c.field} onChange={e=>{
+            const type=layer.fields.find(x=>x.id===e.target.value)?.type;
+            patch({field:e.target.value,raw:type==='boolean'?'true':'',op:type==='text'?'contains':'eq',negate:false});
+          }}>
+            <option value="">{i?'Chọn trường':'Mọi dòng'}</option>
+            {layer.fields.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}
+          </select>
+          {f&&<>
+            <select aria-label={'Điều kiện'+n} value={c.op} onChange={e=>patch({op:e.target.value})}>
+              {['eq','neq',...(f.type!=='boolean'?['gt','gte','lt','lte']:[]),...(f.type==='text'?['contains']:[]),
+                ...(f.nullable?['null','present']:[])].map(id=><option key={id} value={id}>{labels[id]}</option>)}
+            </select>
+            {c.op!=='null'&&c.op!=='present'&&(f.type==='boolean'?<select aria-label={'Giá trị lọc'+n} value={c.raw} onChange={e=>patch({raw:e.target.value})}>
+              <option value="true">Có</option><option value="false">Không</option></select>:
+              <input aria-label={'Giá trị lọc'+n} value={c.raw} onChange={e=>patch({raw:e.target.value})} placeholder={c.op==='contains'?'Phân biệt hoa thường':'Giá trị'}/>)}
+            <label title="Phủ định"><input type="checkbox" aria-label={'Phủ định'+n} checked={c.negate} onChange={e=>patch({negate:e.target.checked})}/>NOT</label>
+          </>}
+          {clauses.length>1&&<button type="button" aria-label={'Xóa điều kiện'+n} onClick={()=>setClauses(clauses.filter((_,j)=>j!==i))}>×</button>}
+        </span>;
+      })}
+      <button type="button" disabled={clauses.length>=6||clauses.some(c=>!c.field)} onClick={()=>setClauses([...clauses,blank])}>+ Điều kiện</button>
+      <select aria-label="Lọc theo vị trí" value={location} onChange={e=>{place(e.target.value);bounds('')}}>
+        <option value="">Mọi vị trí</option><option value="box">Khung WGS 84</option><option value="polygon">Đa giác WGS 84</option>
         {references.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}
       </select>
       {!!location&&<select aria-label="Quan hệ không gian" value={predicate} onChange={e=>relate(e.target.value)}>
         <option value="intersects">Giao</option><option value="within">Nằm trong</option><option value="contains">Bao chứa</option>
       </select>}
       {location==='box'&&<input aria-label="Khung WGS 84" placeholder="Tây Nam Đông Bắc" value={box} onChange={e=>bounds(e.target.value)}/>}
+      {location==='polygon'&&<textarea aria-label="Đa giác WGS 84" rows={3} maxLength={16000} placeholder="Kinh độ Vĩ độ, mỗi đỉnh một dòng" value={box} onChange={e=>bounds(e.target.value)}/>}
       <button type="submit" disabled={locked}>Truy vấn</button>
       {pending&&<button type="button" onClick={stop}>Hủy tải</button>}
     </form>
