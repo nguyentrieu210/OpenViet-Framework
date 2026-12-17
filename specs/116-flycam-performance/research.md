@@ -120,7 +120,43 @@ Bản sao trên i7, chưa commit, dùng làm điểm xuất phát cho FR-1161:
 Mỗi cụm ghi số đo của mình vào đúng tiểu mục dưới đây: lệnh, commit, tải từng lần, trung vị của main và của nhánh chạy liền nhau.
 
 ### Khung xem
-Chưa đo.
+Lệnh trên i7 (SwiftShader, 1440×900, DPR 1, Chromium 160.0.8195.19, `nice -n 10`, mỗi kịch bản 3 trình duyệt mới, COUNT=1 thêm một lần đếm lệnh vẽ):
+```sh
+PROJ_DATA=$GISBIN/../share/proj nice -n 10 $GISBIN/python apps/web/bench/flycam-viewer/make-data.py <dữ liệu>   # 545 MB, đã xóa sau khi đo
+RUNS=3 COUNT=1 withchrome nice -n 10 node apps/web/bench/flycam-viewer/run.mjs <dữ liệu> out.json quick
+node apps/web/bench/flycam-viewer/table.mjs out.json
+```
+Main là 4347212 (main 81d6e6b cộng hồ sơ spec) trong worktree tách rời có chép cùng bộ đo; nhánh là 06a8243 (mã khung xem). Lần đo cuối chạy liền nhau: main 20:44 đến 20:48 (4 phút 16 giây), nhánh 20:48 đến 20:51 (2 phút 54 giây), cả hai dưới 10 phút. Bộ đo bắt đầu thao tác 1,5 s sau khi điều hướng: vết Chromium cho thấy khi tắt widget about:blank ban đầu (1 s sau điều hướng) luồng chính của trang chờ GPU khoảng 0,4 s trên SwiftShader, làm p95 cuộn của nhánh vọt lên 420 đến 520 ms trong khoảng một phần ba số lần chạy TIFF lát ô trước khi sửa.
+
+Số gốc main ở chế độ nhanh và nhánh, trung vị 3 lần:
+
+| Kịch bản | Main | Nhánh | Tải 1 phút main / nhánh |
+|---|---|---|---|
+| 3D 7000 điểm | khung đầu 97,6 ms; CPU luồng chính 9,9 ms mỗi thao tác; kéo p95 16,7 ms; 7176 fillRect và 176 fillText mỗi thao tác | khung đầu 64,9 ms; CPU 1,2 ms; kéo p95 16,9 ms; 2 drawArrays | 3,8 đến 5,4 / 4,9 đến 5,1 |
+| 3D 14000 điểm | 126 ms; CPU 21,6 ms; kéo p95 25,3 ms | 77,5 ms; CPU 1,6 ms; kéo p95 17,0 ms | 5,9 đến 8,8 / 4,6 đến 4,7 |
+| cloud.ply 2000000 điểm | chỉ vẽ mẫu 14000 điểm: 99,9 ms; CPU 17,7 ms | bản xem trước 48 ms, khung đầu từ đám mây đầy đủ 366 ms, nạp và vẽ đủ 1666 ms (917 đến 1730); CPU 2,1 ms; p95 20,1 ms; tác vụ dài nhất 54 ms; heap 5/6 MiB; RSS 187 + 191 MiB; 14 drawArrays mỗi thao tác (các khung tinh dần, theo mã 2 lệnh mỗi khung) | 8,1 đến 8,5 / 4,6 đến 5,3 |
+| Ortho 8192² TIFF lát ô có tổng quan | main chỉ có PNG: khung 296 ms, giải mã xong 879 ms; phóng p95 607 ms; tác vụ dài 592 ms; RSS 962 + 896 MiB | ô thấy được 234 ms; p95 mọi thao tác 28,6 ms (phóng 30,1, cuộn 17,9, kéo 19,9); tác vụ dài nhất 55 ms; RSS 401 + 183 MiB (0,31 × main) | 7,5 đến 8,1 / 5,6 đến 6,1 |
+| Ortho PNG 8192² | 331 ms, giải mã xong 992 ms; phóng p95 609 ms; RSS 960 + 896 MiB | 1083 ms; p95 31,0 ms; tác vụ dài nhất 57 ms; RSS 669 + 181 MiB (0,46 ×) | 7,2 đến 7,8 / 6,7 đến 7,1 |
+| Ortho PNG 10000×9000 | 500 ms, giải mã xong 1423 ms; phóng p95 865 ms; tác vụ dài 850 ms; RSS 552 + 392 MiB | 1083 ms; p95 31,3 ms; không tác vụ dài; RSS 828 + 183 MiB (1,07 ×) | 7,0 đến 7,1 / 6,6 đến 6,8 |
+| DSM 8192² TIFF lát ô float32 | main chỉ có PNG: 394 ms, giải mã xong 608 ms; phóng p95 495 ms; RSS 938 + 897 MiB | ô thấy được 250 ms (250, 284, 250); p95 29,4 ms; không tác vụ dài; RSS 411 + 184 MiB (0,32 ×) | 6,3 đến 6,7 / 6,1 đến 6,5 |
+| DSM PNG 8192² | 297 ms, giải mã xong 695 ms; phóng p95 359 ms; RSS 936 + 873 MiB | 733 ms; p95 31,4 ms; không tác vụ dài; RSS 671 + 191 MiB (0,48 ×) | 5,2 đến 5,9 / 5,3 đến 6,0 |
+| DSM TIFF một dải | 67 ms, giải mã xong 536 ms; phóng p95 396 ms; RSS 938 + 878 MiB | 517 ms; p95 30,1 ms; không tác vụ dài; RSS 357 + 171 MiB (0,29 ×) | 4,8 đến 5,4 / 4,7 đến 5,0 |
+
+Khung đầu raster của main là lúc thẻ img hiện, trước khi giải mã xong; của nhánh là khi các ô thấy được đã vẽ. Lần đo liền nhau trước đó (cùng mã, bộ đo chưa chờ 1,5 s, main tải 5,7 đến 13,3, nhánh 7,0 đến 10,1) cho cùng xu hướng, trừ DSM TIFF lát ô 350 ms (417, 300, 350) ở tải khoảng 8; ở tải khoảng 2 là 233 ms. Ngưỡng 300 ms của SC-1163 vì vậy chưa vững khi host bận.
+
+Lần chạy riêng trên nhánh:
+- cloud.ply 20000000 điểm (1 lần, tải 4,0): “Hiển thị 5.000.000 / 20.000.000 điểm”; khung đầu từ đám mây 967 ms, vẽ đủ 2250 ms; CPU 3,5 ms mỗi thao tác; không tác vụ dài; heap 5/6 MiB; RSS 232 + 257 MiB.
+- las-2m (3 lần, tải 3,9 đến 7,7, `PDAL=$GISBIN/pdal`): chuyển cloud.ply 2000000 điểm thành cloud.las trong worker 183 ms (182 đến 234), không tác vụ dài; biên ở đầu tệp lệch 0,41 mm so với biên đúng của PLY; `pdal info` 2.9.2 đọc 2000000 điểm, EPSG 32648, PDRF 7, LAS 1.4, tỉ lệ 0,001.
+- photos (1 lần, tải 7,6, mã SPEC 115 không đổi): nhập 176 ảnh 9,7 s, tác vụ dài nhất 213 ms; cuộn dải ảnh p95 16,7 ms. Chỉ là chạy thử, không có main để so.
+- e2e/flycam.viewer.mjs: đổi thang màu vẽ lại 14 đến 34 ms, bật bóng 4 đến 18 ms (ngưỡng 100 ms); Z tại con trỏ bằng giá trị ô GeoTIFF; tắt WebGL2 thì mở khung 2D có lý do.
+
+So với đợt kiểm tra (mục 1, tải 11 đến 13,5): CPU mỗi thao tác của main ở 7000 điểm 9,9 ms so với 14,9 (−34%), 14000 điểm 21,6 so với 28,6 (−25%); kịch bản ortho-audit (3 lần phóng, 16 lần cuộn, 3 lần thu nhỏ trên PNG 8k, tải khoảng 2,1) 2,21 so với 4,04 ms (−45%). Các lần main khác: tải 5 đến 12 cho 17,4 (+17%) và 24,9 (−13%); tải 3,4 đến 5,5 cho 8,1 (−46%) và 16,9 (−41%); tải 5,7 đến 10,3 cho 11,4 (−23%) và 19,5 (−32%). CPU luồng chính trên i7 dao động khoảng 2 lần theo tải (suy luận: xung nhịp i7-14700T từ 1,3 đến 5,2 GHz, chưa kiểm), nên mức lệch ≤ 20% so với đợt kiểm tra của SC-1161 chỉ đạt khi tải gần như cũ; T010 còn mở.
+
+Chưa đo hoặc chưa đạt:
+- Mọi số trên là SwiftShader; chưa đo trên GPU thật, Windows hoặc Electron.
+- Ortho PNG 10000×9000: RSS 1,07 × main (SC chỉ yêu cầu mở, phóng, dịch được); kim tự tháp PNG giữ ảnh gốc đã giải mã trong worker.
+- TIFF của bộ đo nén deflate có tổng quan như FR-1168 sẽ ghi; web hiện ghi TIFF một dải không nén nên đi đường một dải (517 ms ở trên).
+- e2e/flycam.desktop.mjs (ngoài phạm vi tệp, cần Electron và nhân Windows, chưa chạy) còn tìm `[data-pane=ortho] .fly-raster img`; nay Ortho là `canvas.fly-raster`, cần sửa bộ chọn.
 
 ### Xử lý web
 Chưa đo.

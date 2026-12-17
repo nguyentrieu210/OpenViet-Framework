@@ -225,6 +225,9 @@ async function once(name, s, count) {
       const m = (await cdp.send('Performance.getMetrics')).metrics;
       return Math.round(m.find((x) => x.name === 'JSHeapUsedSize').value / 2 ** 20);
     };
+    // Chromium shuts the initial about:blank widget down 1 s after navigation and waits for the GPU
+    // there (a 0.4 s stall of the page's main thread on SwiftShader seen in traces), so start inputs later.
+    await page.waitForFunction(() => performance.now() > 1500, null, { polling: 50 });
     const ready = await page.evaluate(() => ({ commits: __bench.commits, calls: { ...__bench.calls }, long: __bench.long.length }));
     const view = { heapMiB: await heap(), rss: memory() };
     await page.evaluate(() => performance.mark('interact-start'));

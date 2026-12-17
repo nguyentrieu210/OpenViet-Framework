@@ -33,7 +33,9 @@ ortho-big dsm-tif dsm-png dsm-strip`.
 
 Output: `summary` holds medians over runs, `results` every run with its 1-minute load. Per scenario:
 first view (until no view is `[data-busy]`, then two frames; for `ply-*` also the preview and the first
-frame from the whole cloud), per input the time to the second animation frame (p50, p95) and until the
+frame from the whole cloud), per input (inputs start 1.5 s after navigation, past Chromium's teardown
+of the initial about:blank widget, which stalls the page for about 0.4 s on SwiftShader) the time to
+the second animation frame (p50, p95) and until the
 view is complete again, page main-thread CPU per input from the trace, long tasks (50 ms or more),
 React commits, JS heap after GC, renderer and GPU process RSS, and with `COUNT=1` 2D/WebGL calls per
 input from one extra instrumented run.
