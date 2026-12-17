@@ -449,6 +449,65 @@ mod tests {
         ));
     }
 
+    fn validator(id: &str, memory_limit_bytes: Option<usize>) -> PluginManifest {
+        PluginManifest {
+            id: id.into(),
+            label: id.into(),
+            version: 1,
+            description: None,
+            capabilities: [Capability::ReadInput, Capability::ValidateHook]
+                .into_iter()
+                .collect(),
+            hooks: vec!["ovf_validate".into()],
+            fuel_limit: None,
+            memory_limit_bytes,
+            document_hooks: vec![],
+        }
+    }
+
+    #[test]
+    fn memory_input_and_output_bounds_are_enforced() {
+        let mut rt = PluginRuntime::new().unwrap();
+        // Four 64 KiB pages exceed the declared one-page limit, so the guest never runs.
+        let greedy = r#"(module (memory (export "memory") 4)
+          (func (export "ovf_alloc") (param i32) (result i32) i32.const 0)
+          (func (export "ovf_validate") (param i32 i32) (result i64) i64.const 1))"#;
+        rt.register(validator("greedy", Some(64 * 1024)), greedy.as_bytes())
+            .unwrap();
+        assert!(matches!(
+            rt.run_validate_hook("greedy", &serde_json::json!({})),
+            Err(PluginError::Execution(_))
+        ));
+
+        // The infinite loop would exhaust fuel if the oversized input reached the guest.
+        let spin = r#"(module (memory (export "memory") 1)
+          (func (export "ovf_alloc") (param i32) (result i32) i32.const 0)
+          (func (export "ovf_validate") (param i32 i32) (result i64) (loop $l (br $l)) i64.const 0))"#;
+        rt.register(validator("spin", None), spin.as_bytes()).unwrap();
+        let oversized = serde_json::json!({ "blob": "x".repeat(MAX_PAYLOAD_BYTES) });
+        assert!(matches!(
+            rt.run_validate_hook("spin", &oversized),
+            Err(PluginError::PayloadTooLarge)
+        ));
+
+        let loud = r#"(module (memory (export "memory") 2)
+          (func (export "ovf_alloc") (param i32) (result i32) i32.const 0)
+          (func (export "ovf_validate") (param i32 i32) (result i64) i64.const 65537))"#;
+        rt.register(validator("loud", None), loud.as_bytes()).unwrap();
+        assert!(matches!(
+            rt.run_validate_hook("loud", &serde_json::json!({})),
+            Err(PluginError::Execution(message)) if message.contains("output length")
+        ));
+    }
+
+    #[test]
+    fn manifest_with_unknown_capability_cannot_be_read() {
+        let mut manifest = serde_json::to_value(validator("probe", None)).unwrap();
+        assert!(serde_json::from_value::<PluginManifest>(manifest.clone()).is_ok());
+        manifest["capabilities"] = serde_json::json!(["read_input", "network"]);
+        assert!(serde_json::from_value::<PluginManifest>(manifest).is_err());
+    }
+
     #[test]
     fn reject_undeclared_log_or_wasi_imports() {
         let mut rt = PluginRuntime::new().unwrap();

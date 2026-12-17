@@ -2,7 +2,7 @@
 
 ## Goal
 
-Complete onboarding and multi-organization entry without giving an unassigned identity access to an existing tenant. Credential registration and recovery stay in the configured OIDC provider; organization membership and business authority belong to Framework.
+Complete onboarding and multi-organization entry without giving an unassigned identity access to an existing tenant. Credential registration and recovery stay in the configured OIDC provider; organization membership and business authority belong to Framework. A trusted Framework host may mount the same-origin adapter described in [identity.md](../../docs/identity.md) to present sign-in, registration and recovery forms; it forwards them to the provider API without persisting credentials, and the provider remains the credential authority.
 
 ## Required behavior
 

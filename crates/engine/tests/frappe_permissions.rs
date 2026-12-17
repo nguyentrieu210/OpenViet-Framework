@@ -20,7 +20,7 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
         Arc::new(CedarAuthorizer::new().unwrap()),
         store.clone(),
     );
-    let input = serde_json::from_value(json!({
+    let source = json!({
         "name":"Inspection",
         "fields":[
             {"fieldname":"title","fieldtype":"Data","reqd":1},
@@ -32,8 +32,8 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
             {"role":"Reader","read":1}
         ],
         "openviet_role_map":{"Inspector":"editor","Reader":"viewer"}
-    }))
-    .unwrap();
+    });
+    let input = serde_json::from_value(source.clone()).unwrap();
     let preview = service
         .import_frappe_doctype(&admin, &input, false)
         .await
@@ -104,6 +104,75 @@ async fn exercise(store: Arc<dyn DocumentStore>) {
             .dry_run_valid
     );
     assert_eq!(store.list_permissions(tenant).await.unwrap().len(), 3);
+
+    // FR-001: role rules left by a removed schema block a planned re-import without side effects.
+    let named = |name: &str| {
+        let mut value = source.clone();
+        value["name"] = json!(name);
+        value
+    };
+    let probe = serde_json::from_value(named("Probe")).unwrap();
+    service
+        .import_frappe_doctype(&admin, &probe, true)
+        .await
+        .unwrap();
+    service
+        .delete_custom_doctype(&admin, "Probe", 1)
+        .await
+        .unwrap();
+    let history = service
+        .list_custom_doctype_history(&admin, "Probe")
+        .await
+        .unwrap()
+        .len();
+    assert!(matches!(
+        service.import_frappe_doctype(&admin, &probe, true).await,
+        Err(EngineError::Conflict(_))
+    ));
+    assert!(store
+        .list_custom_doctypes(tenant)
+        .await
+        .unwrap()
+        .iter()
+        .all(|doc| doc.name != "Probe"));
+    assert_eq!(
+        service
+            .list_custom_doctype_history(&admin, "Probe")
+            .await
+            .unwrap()
+            .len(),
+        history
+    );
+    assert_eq!(store.list_permissions(tenant).await.unwrap().len(), 6);
+
+    // FR-002: 32 valid named profiles pass the DocPerm review; a 33rd is a conflict, even in a preview.
+    for (count, over) in [(32, false), (33, true)] {
+        let mut crowded = named("Crowded");
+        crowded["openviet_role_map"] = (0..count)
+            .map(|i| (format!("Source{i}"), json!(format!("profile{i}"))))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+        crowded["openviet_role_profiles"] = (0..count)
+            .map(|i| (format!("profile{i}"), json!("viewer")))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+        crowded["permissions"] = (0..count)
+            .map(|i| json!({"role": format!("Source{i}"), "read": 1}))
+            .collect();
+        let report = service
+            .import_frappe_doctype(&admin, &serde_json::from_value(crowded).unwrap(), false)
+            .await
+            .unwrap();
+        assert!(!report.dry_run_valid);
+        if over {
+            assert_eq!(report.conflicts.len(), 1, "{:?}", report.conflicts);
+            assert!(report.conflicts[0].starts_with("DocPerm:"));
+        } else {
+            // Below the cap only the tenant's missing role records block the import.
+            assert_eq!(report.conflicts.len(), count, "{:?}", report.conflicts);
+            assert!(report.conflicts.iter().all(|c| c.starts_with("role 'profile")));
+        }
+    }
 }
 
 #[tokio::test]

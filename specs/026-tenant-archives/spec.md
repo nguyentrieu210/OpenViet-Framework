@@ -18,7 +18,7 @@ Capture and verification run outside the HTTP request. A durable record exposes 
 
 The service does not impose the legacy 50,000-row or 64-MiB total archive limit. Deployment policy provides a configurable per-archive byte quota. A single row/chunk and a single attachment remain individually bounded, so a large total archive does not require loading it into RAM. The development memory store is not a large-volume storage backend.
 
-Upload accepts sequential chunks and persists checkpoints. Retrying an identical index is idempotent; a changed descriptor or payload at the same index is a conflict. A complete ordered inventory and a SHA-256 chain are verified before an upload becomes restorable. Missing, duplicate, corrupt, cross-tenant, extra and unknown-table content must fail explicitly. Cancellation and loss of the worker lease stop further writes and prevent restore commit. Browser upload checkpoints contain archive identity and checksum, never credentials.
+FR-001 Upload accepts sequential chunks and persists checkpoints. Retrying an identical index is idempotent; a changed descriptor or payload at the same index is a conflict. A complete ordered inventory and a SHA-256 chain are verified before an upload becomes restorable. Missing, duplicate, corrupt, cross-tenant, extra and unknown-table content must fail explicitly. Cancellation and loss of the worker lease stop further writes and prevent restore commit. Browser upload checkpoints contain archive identity and checksum, never credentials.
 
 ## Recovery invariants
 
@@ -26,7 +26,7 @@ Attachment UUID, tenant, storage key, declared byte count and SHA-256 must agree
 
 A process exit or unavailable storage can interrupt compensation. Once the worker releases the guard, retry can reuse matching bytes or write missing blobs. Tenant reconciliation can remove residual unreferenced bytes under the same guard. Archive deletion waits for the active worker to release its job guard.
 
-Database restore is one insert-only SERIALIZABLE transaction. Existing identical records are accepted; differing primary keys are conflicts. Posted ledgers and append-only audit history are never overwritten. Duplicate primary keys inside the archive are rejected. Completion state and restored rows commit atomically under a final worker fence. PostgreSQL also locks and checks current directory, membership and consulted role profiles before commit; a concurrent revocation rolls back the entire restore.
+FR-002 Database restore is one insert-only SERIALIZABLE transaction. Existing identical records are accepted; differing primary keys are conflicts. Posted ledgers and append-only audit history are never overwritten. Duplicate primary keys inside the archive are rejected. Completion state and restored rows commit atomically under a final worker fence. PostgreSQL also locks and checks current directory, membership and consulted role profiles before commit; a concurrent revocation rolls back the entire restore.
 
 ## Transfer behavior
 

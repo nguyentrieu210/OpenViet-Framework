@@ -209,6 +209,60 @@ async fn verify_publication(store: Arc<dyn DocumentStore>) {
         svc.list_site_content(&admin, "page").await.unwrap()[0].version,
         4
     );
+
+    // FR-002: launcher links with roles reach only those members; links without roles reach all.
+    let publish = |payload| SiteContentInput {
+        expected_version: None,
+        publish: Some(true),
+        payload,
+    };
+    for (key, roles) in [("finance", json!(["approver"])), ("handbook", json!([]))] {
+        svc.save_site_content(
+            &admin,
+            "external_app",
+            key,
+            publish(json!({"title":key,"url":"https://apps.example.com/","roles":roles})),
+        )
+        .await
+        .unwrap();
+    }
+    let approver = Principal::from_verified(tenant, "approver".into(), [Role::Approver]).unwrap();
+    for (member, expected) in [(&viewer, vec!["handbook"]), (&approver, vec!["finance", "handbook"])] {
+        let mut keys: Vec<String> = svc
+            .published_member_content(member, "external_app")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|content| content.key)
+            .collect();
+        keys.sort();
+        assert_eq!(keys, expected);
+    }
+
+    // FR-003: dashboard widgets must reference an existing saved report of the same tenant.
+    let report = |name: &str| {
+        serde_json::from_value::<ovf_engine::UpsertSavedReportInput>(json!({
+            "name":name,"label":name,"app":"publication","doctype":"Lead","columns":["name"]
+        }))
+        .unwrap()
+    };
+    let own = svc.upsert_saved_report(&admin, report("leads")).await.unwrap().id;
+    let foreign = svc.upsert_saved_report(&outsider, report("leads")).await.unwrap().id;
+    for (key, report_id) in [("missing", Uuid::new_v4()), ("foreign", foreign), ("own", own)] {
+        let saved = svc
+            .save_site_content(
+                &admin,
+                "dashboard",
+                key,
+                publish(json!({"title":key,"widgets":[{"report_id":report_id,"width":"half"}]})),
+            )
+            .await;
+        if key == "own" {
+            saved.unwrap();
+        } else {
+            assert!(matches!(saved, Err(EngineError::BadRequest(_))), "{key}");
+        }
+    }
 }
 
 #[tokio::test]

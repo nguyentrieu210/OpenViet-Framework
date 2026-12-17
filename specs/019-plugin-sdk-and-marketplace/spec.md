@@ -7,7 +7,7 @@
 ## Sandbox and resource limits
 
 - Plugins execute inside an isolated `wasmtime::Engine` and per-invocation `wasmtime::Store` with no WASI filesystem, socket, clock, or environment capabilities granted by default.
-- Every execution enforces deterministic execution bounds:
+- FR-001 Every execution enforces deterministic execution bounds:
   - **CPU fuel budget**: `consume_fuel(true)` with bounded fuel per call (default `200_000`, configurable max `2_000_000`), terminating infinite loops safely with `FuelExhausted`.
   - **Memory cap**: linear memory bounded via `StoreLimitsBuilder` (default 4 MiB per invocation).
   - **Payload cap**: JSON input/output payloads bounded to 64 KiB.
@@ -15,7 +15,7 @@
 ## Capability manifest and host ABI
 
 - Every plugin declares a `PluginManifest` (`id`, `label`, `version`, `capabilities`, `hooks`) validated on registration.
-- Supported baseline capabilities: `read_input`, `emit_log`, `validate_hook`. Plugins requesting undeclared or unknown capabilities are rejected at registration.
+- FR-002 Supported baseline capabilities: `read_input`, `emit_log`, `validate_hook`. Plugins requesting undeclared or unknown capabilities are rejected at registration.
 - Guest module ABI (pure WebAssembly memory interface, zero WASI requirement):
   - Exports `memory`, `ovf_alloc(len: i32) -> i32`, and hook entrypoints such as `ovf_validate(ptr: i32, len: i32) -> i64` returning packed `(out_ptr << 32) | out_len` pointing to a UTF-8 JSON `PluginHookResult { ok: bool, errors: Vec<PluginValidationIssue>, metadata: Value }`.
   - Optional host import `env::ovf_log(ptr: i32, len: i32)` is wired only when `emit_log` capability is granted and appends bounded log entries to the invocation trace.
@@ -26,7 +26,7 @@
 OpenViet GIS Server is an optional signed service application with its own installation, data, readiness, activation and owner confirmation. It requires neither ERP nor the GIS Workbench. A Cloud export requires permission to download the source and explicit consent to copy it to a ready GIS Server. The destination independently authenticates the user and checks project permissions before publishing.
 
 
-Native metadata/WASM packages are signed over exact payload bytes by an operator-trusted publisher. Publisher identity is covered by the signature. Packages declare bounded capabilities, which must be allowed by operator trust and accepted by a tenant administrator. WASM hooks may target only the package's own declared DocTypes. No package changes the global trust policy.
+FR-003 Native metadata/WASM packages are signed over exact payload bytes by an operator-trusted publisher. Publisher identity is covered by the signature. Packages declare bounded capabilities, which must be allowed by operator trust and accepted by a tenant administrator. WASM hooks may target only the package's own declared DocTypes. No package changes the global trust policy.
 
 Public catalog/download endpoints expose verified releases. Operator provisioning loads code, and tenant installation activates a reviewed version and digest. A retained installation can continue running if its entire DocType definitions, dependency declarations and subscription requirement match the latest verified runtime schema. Tenant metadata advertises the installed release. A change to those runtime schema contracts requires the tenant to review the newer release before its data routes can resume. Missing pins, revoked consent or paid access, disabled applications and unavailable dependencies deny access.
 
