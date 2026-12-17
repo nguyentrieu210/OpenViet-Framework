@@ -13,11 +13,13 @@ test('COLLAB-05 · feature comments, task revision and whole changeset decision'
     operation_count:2,operations:[],summary:'Hai mốc',base_content_revision:'e'.repeat(64),
     resulting_content_revision:wire.source.content_revision,reverted_from_changeset_id:null};
   const tasks=[],reviews=[],comments=[{...scope,feature_id:'b',body:'Hàng khác'}],calls=[];
+  let revoked=false;
   await page.route('**/changesets?limit=200',r=>r.fulfill({json:{items:[change]}}));
   await page.route('**/changesets/'+change.id,r=>r.fulfill({json:{...change,operations:['a','b'].map((feature_id,ordinal)=>({
     feature_id,ordinal,op_type:'create',before_properties:null,after_properties:{},before_geometry:null,after_geometry:null}))}}));
   await page.route('**/collaboration/**',r=>{
     const q=r.request(),u=new URL(q.url()),kind=u.pathname.split('/collaboration/')[1].split('/')[0];
+    if(revoked)return r.fulfill({status:403,json:{}});
     if(q.method()==='GET'){
       if(kind==='comments')assert.equal(u.searchParams.get('feature_id'),'a');
       return r.fulfill({json:{items:({members:[{id:me,display_name:'An'}],tasks,comments,reviews})[kind]}});
@@ -44,4 +46,19 @@ test('COLLAB-05 · feature comments, task revision and whole changeset decision'
   await button('Gửi duyệt cả đợt').click();await button('Duyệt cả đợt').click();
   await expect(box).toContainText('Đã duyệt');
   assert.deepEqual(calls,['POST comments','POST tasks','PATCH tasks','POST reviews','POST reviews']);
+  // A second session comments while this one types: refresh keeps the draft and shows every message once.
+  const refresh=box.getByRole('button',{name:'Làm mới',exact:true});
+  await box.locator('textarea').fill('Nháp đang gõ');
+  comments.push({...scope,id:id(),body:'Từ phiên khác',author_name:'Bình',created_at:change.created_at});
+  await refresh.click();
+  await expect(box.getByText('Từ phiên khác')).toHaveCount(1);
+  await expect(box.getByText('Kiểm tra tọa độ')).toHaveCount(1);
+  await expect(box.locator('textarea')).toHaveValue('Nháp đang gõ');
+  // Access removed: the next refresh shows the refusal and no longer lists the thread.
+  revoked=true;
+  await refresh.click();
+  await expect(box.getByRole('alert')).toBeVisible();
+  await expect(box).not.toContainText('Từ phiên khác');
+  await expect(box.locator('textarea')).toHaveCount(0);
+  assert.equal(calls.length,5);
 });

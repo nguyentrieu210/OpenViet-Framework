@@ -28,5 +28,7 @@ test('COLLAB-03 · the same shell and one GIS sketch survive CAD and 3D sandbox 
     await rail('gis').click();await expect(canvas).toBeVisible();
     await expect(vertex).toHaveCount(1);await expect(page.locator('.ovg-online')).toHaveCount(1);
     assert.ok(await root.evaluate(el=>el.isConnected));
+    // GIS docks live in the Framework Dockview; no nested Dockview appears after switching apps.
+    await expect(page.locator('.dv-dockview')).toHaveCount(1);
   }
 });

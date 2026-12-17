@@ -1,4 +1,5 @@
 import test from 'node:test';
+import assert from 'node:assert/strict';
 import {expect} from '@playwright/test';
 import {session} from './session.mjs';
 
@@ -33,10 +34,19 @@ test('COLLAB-01 · project DEM via authenticated tiles, visible feature, linked 
   await page.getByLabel('Hiển thị Ranh giới',{exact:true}).uncheck();
   await expect(dock).toContainText('2 đối tượng');
   await page.getByLabel('Hiển thị Ranh giới',{exact:true}).check();
+  // 2D → 3D: pan the main map; the linked scene follows, so applying its camera back keeps the new centre.
+  const center=async()=>(await canvas.getAttribute('data-center')).split(',').map(Number);
+  const start=await center();
+  for(let i=0;i<3;i++)await canvas.press('ArrowLeft');
+  await expect.poll(async()=>Math.hypot(...(await center()).map((v,i)=>v-start[i]))).toBeGreaterThan(1);
+  const panned=await center();
   await page.getByLabel('Độ nghiêng 3D').fill('33');
   await button('Áp góc sang 2D').click();
   await expect(canvas).toHaveAttribute('data-pitch','33');
+  const applied=await center();
+  assert.ok(Math.hypot(...applied.map((v,i)=>v-panned[i]))<.5,'3D did not follow the 2D centre: '+[start,panned,applied].join(' | '));
   await button('Góc ban đầu').click();await expect(canvas).toHaveAttribute('data-pitch','0');
+  assert.ok(Math.hypot(...(await center()).map((v,i)=>v-start[i]))<.5,'original view not restored');
   await button('Địa hình').click();
   page.once('dialog',d=>d.accept());
   await dock.getByLabel('Băng cao độ mét').selectOption(id);
