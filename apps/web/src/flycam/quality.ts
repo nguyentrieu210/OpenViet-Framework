@@ -98,3 +98,219 @@ export function elevations(src: Float32Array, grid: Grid, factor: number) {
     }
   return dst;
 }
+
+type Pixels = Float32Array | Uint8ClampedArray;
+// 2x2 mean that skips NoData (Float32) or transparent pixels (RGBA); odd edges average what exists.
+function half(src: Pixels, width: number, height: number) {
+  const bands = src instanceof Float32Array ? 1 : 4;
+  const w = Math.ceil(width / 2),
+    h = Math.ceil(height / 2);
+  const dst = bands === 1 ? new Float32Array(w * h).fill(-9999) : new Uint8ClampedArray(w * h * 4);
+  const sum = [0, 0, 0, 0];
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      let count = 0;
+      sum.fill(0);
+      for (let i = 2 * y; i < Math.min(2 * y + 2, height); i++)
+        for (let j = 2 * x; j < Math.min(2 * x + 2, width); j++) {
+          const k = (i * width + j) * bands;
+          if (bands === 1 ? src[k] === -9999 : !src[k + 3]) continue;
+          for (let b = 0; b < bands; b++) sum[b] += src[k + b];
+          count++;
+        }
+      if (!count) continue;
+      for (let b = 0; b < bands; b++) dst[(y * w + x) * bands + b] = sum[b] / count;
+      if (bands === 4) dst[(y * w + x) * 4 + 3] = 255;
+    }
+  return { pixels: dst, width: w, height: h };
+}
+
+// SPEC 116 FR-1168: uncompressed 256 px tiled, pixel-is-area UTM GeoTIFF with internal
+// overviews halved until the longer side is at most 512. Float32 with NoData or unassociated RGBA.
+export function tiff(g: Grid, epsg: number, pixels: Pixels, name: string) {
+  const scalar = pixels instanceof Float32Array;
+  const bands = scalar ? 1 : 4,
+    side = 256,
+    tileBytes = side * side * 4;
+  const levels = [{ pixels, width: g.width, height: g.height }];
+  for (let l = levels[0]; Math.max(l.width, l.height) > 512; levels.push(l)) l = half(l.pixels, l.width, l.height);
+  const tiles = levels.map((l) => Math.ceil(l.width / side) * Math.ceil(l.height / side));
+  const d = new DataView(new ArrayBuffer(512 * levels.length + 8 * tiles.reduce((a, b) => a + b)));
+  let end = 8;
+  const patches: [number, number][] = [];
+  d.setUint16(0, 0x4949, true);
+  d.setUint16(2, 42, true);
+  d.setUint32(4, 8, true);
+  levels.forEach((l, level) => {
+    // [tag, type, values]: 2 ASCII, 3 SHORT, 4 LONG, 12 DOUBLE.
+    const tags: [number, number, number[] | string][] = [
+      [254, 4, [level ? 1 : 0]],
+      [256, 4, [l.width]],
+      [257, 4, [l.height]],
+      [258, 3, Array(bands).fill(scalar ? 32 : 8)],
+      [259, 3, [1]],
+      [262, 3, [scalar ? 1 : 2]],
+      [277, 3, [bands]],
+      [284, 3, [1]],
+      [322, 3, [side]],
+      [323, 3, [side]],
+      [324, 4, Array(tiles[level]).fill(0)],
+      [325, 4, Array(tiles[level]).fill(tileBytes)],
+      scalar ? [339, 3, [3]] : [338, 3, [2]],
+    ];
+    if (!level)
+      tags.push(
+        [33550, 12, [g.gsd, g.gsd, 0]],
+        [33922, 12, [0, 0, 0, g.left, g.top, 0]],
+        [34735, 3, [1, 1, 0, 4, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, epsg, 3076, 0, 1, 9001]],
+      );
+    if (scalar) tags.push([42113, 2, '-9999\0']);
+    const ifd = end;
+    d.setUint16(ifd, tags.length, true);
+    end = ifd + 2 + 12 * tags.length + 4;
+    tags.forEach(([id, type, values], k) => {
+      const e = ifd + 2 + 12 * k,
+        size = { 2: 1, 3: 2, 4: 4, 12: 8 }[type]!;
+      let at = e + 8;
+      if (values.length * size > 4) {
+        at = end;
+        end += values.length * size + ((values.length * size) & 1);
+        d.setUint32(e + 8, at, true);
+      }
+      d.setUint16(e, id, true);
+      d.setUint16(e + 2, type, true);
+      d.setUint32(e + 4, values.length, true);
+      if (id === 324) patches.push([at, level]);
+      for (let i = 0; i < values.length; i++)
+        if (type === 2) d.setUint8(at + i, (values as string).charCodeAt(i));
+        else if (type === 3) d.setUint16(at + 2 * i, (values as number[])[i], true);
+        else if (type === 4) d.setUint32(at + 4 * i, (values as number[])[i], true);
+        else d.setFloat64(at + 8 * i, (values as number[])[i], true);
+    });
+    // Next IFD: the following level starts where this one's values end.
+    d.setUint32(ifd + 2 + 12 * tags.length, level + 1 < levels.length ? end : 0, true);
+  });
+  end = Math.ceil(end / 16) * 16;
+  let data = end;
+  for (const [at, level] of patches)
+    for (let t = 0; t < tiles[level]; t++, data += tileBytes) d.setUint32(at + 4 * t, data, true);
+  const parts: BlobPart[] = [d.buffer.slice(0, end)];
+  for (const l of levels) {
+    const across = Math.ceil(l.width / side);
+    for (let ty = 0; ty * side < l.height; ty++) {
+      // One row of tiles; edge padding is NoData or transparent.
+      const row = scalar ? new Float32Array(across * side * side).fill(-9999) : new Uint8ClampedArray(across * tileBytes);
+      for (let tx = 0; tx < across; tx++)
+        for (let r = 0; r < side && ty * side + r < l.height; r++) {
+          const from = ((ty * side + r) * l.width + tx * side) * bands;
+          row.set(
+            l.pixels.subarray(from, from + Math.min(side, l.width - tx * side) * bands),
+            (tx * side * side + r * side) * bands,
+          );
+        }
+      parts.push(row);
+    }
+  }
+  return new File(parts, name, { type: 'image/tiff' });
+}
+
+// Float32 band of a GeoTIFF written here: the tiled layout above or the single strip of older runs.
+export async function readTiff(file: Blob) {
+  const d = new DataView(await file.arrayBuffer());
+  const ifd = d.getUint32(4, true),
+    tags = new Map<number, number[]>();
+  for (let k = 0; d.getUint16(0, true) === 0x4949 && k < d.getUint16(ifd, true); k++) {
+    const e = ifd + 2 + 12 * k,
+      type = d.getUint16(e + 2, true),
+      count = d.getUint32(e + 4, true);
+    if (type !== 3 && type !== 4) continue;
+    const size = type === 3 ? 2 : 4,
+      at = count * size > 4 ? d.getUint32(e + 8, true) : e + 8;
+    tags.set(
+      d.getUint16(e, true),
+      Array.from({ length: count }, (_, i) => (size === 2 ? d.getUint16(at + 2 * i, true) : d.getUint32(at + 4 * i, true))),
+    );
+  }
+  const [width, height] = [tags.get(256)?.[0] ?? 0, tags.get(257)?.[0] ?? 0];
+  const offsets = tags.get(324) ?? tags.get(273);
+  if (!width || !height || !offsets || tags.get(258)?.[0] !== 32 || tags.get(259)?.[0] !== 1 || tags.get(277)?.[0] !== 1)
+    throw Error('Lưới DEM lưu không đầy đủ.');
+  const tw = tags.get(322)?.[0] ?? width,
+    th = tags.get(323)?.[0] ?? tags.get(278)?.[0] ?? height,
+    across = Math.ceil(width / tw);
+  const z = new Float32Array(width * height);
+  offsets.forEach((at, t) => {
+    const x = (t % across) * tw,
+      y = Math.floor(t / across) * th;
+    for (let r = 0; r < th && y + r < height; r++)
+      z.set(new Float32Array(d.buffer, at + 4 * r * tw, Math.min(tw, width - x)), (y + r) * width + x);
+  });
+  return { width, height, z };
+}
+
+// SPEC 116 FR-1168: interpolate an interior NoData hole only when every cell of it lies
+// within `reach` cells (8-neighbour steps) of a value. Holes touching the edge and larger
+// holes stay NoData. Row and column interpolation fills a plane exactly. Returns cells filled.
+export function fillHoles(z: Float32Array, width: number, height: number, reach = 8) {
+  const dist = new Int32Array(z.length).fill(-1),
+    queue = new Int32Array(z.length);
+  let n = 0;
+  for (let i = 0; i < z.length; i++)
+    if (z[i] !== -9999) {
+      dist[i] = 0;
+      queue[n++] = i;
+    }
+  for (let k = 0; k < n; k++) {
+    const i = queue[k],
+      x = i % width,
+      y = (i - x) / width;
+    if (dist[i] < reach)
+      for (let b = Math.max(0, y - 1); b <= Math.min(height - 1, y + 1); b++)
+        for (let a = Math.max(0, x - 1); a <= Math.min(width - 1, x + 1); a++)
+          if (dist[b * width + a] < 0) {
+            dist[b * width + a] = dist[i] + 1;
+            queue[n++] = b * width + a;
+          }
+  }
+  const src = z.slice(),
+    seen = new Uint8Array(z.length);
+  let filled = 0;
+  for (let s = 0; s < z.length; s++) {
+    if (src[s] !== -9999 || seen[s]) continue;
+    let ok = true;
+    n = 0;
+    queue[n++] = s;
+    seen[s] = 1;
+    for (let k = 0; k < n; k++) {
+      const i = queue[k],
+        x = i % width,
+        y = (i - x) / width;
+      if (dist[i] < 0 || !x || !y || x === width - 1 || y === height - 1) ok = false;
+      for (const j of [x ? i - 1 : -1, x < width - 1 ? i + 1 : -1, y ? i - width : -1, y < height - 1 ? i + width : -1])
+        if (j >= 0 && src[j] === -9999 && !seen[j]) {
+          seen[j] = 1;
+          queue[n++] = j;
+        }
+    }
+    if (!ok) continue;
+    // An interior hole: every scan along a row or column ends on a value inside the grid.
+    for (let k = 0; k < n; k++) {
+      const i = queue[k],
+        x = i % width,
+        y = (i - x) / width;
+      let l = x,
+        r = x,
+        u = y,
+        v = y;
+      while (src[y * width + l] === -9999) l--;
+      while (src[y * width + r] === -9999) r++;
+      while (src[u * width + x] === -9999) u--;
+      while (src[v * width + x] === -9999) v++;
+      const row = src[y * width + l] + ((src[y * width + r] - src[y * width + l]) * (x - l)) / (r - l),
+        column = src[u * width + x] + ((src[v * width + x] - src[u * width + x]) * (y - u)) / (v - u);
+      z[i] = (row / (r - l) + column / (v - u)) / (1 / (r - l) + 1 / (v - u));
+    }
+    filled += n;
+  }
+  return filled;
+}

@@ -90,6 +90,19 @@ try {
   assert.ok(wasm > 0 && report.registered >= 6 && report.ties >= 100);
   assert.equal(report.status, 'complete');
   assert.equal(report.config.acceleration.extraction, 'WASM');
+  // SPEC 116 FR-1168: stage times, residual tables, focal source and pairing.
+  const timed = (r) => {
+    const sum = r.stages.reduce((s, t) => s + t.seconds, 0);
+    assert.ok(r.stages.every((t) => t.name && t.seconds >= 0) && Math.abs(sum - r.seconds) <= 0.05 * r.seconds + 0.05);
+    assert.ok(['user', 'exif', 'estimated'].includes(r.config.focalSource));
+    assert.ok(['sequence', 'gps', 'all'].includes(r.config.pairing));
+  };
+  const rms = (rows) => Math.sqrt(rows.reduce((s, m) => s + m.dx ** 2 + m.dy ** 2, 0) / rows.length);
+  timed(report);
+  assert.deepEqual(report.stages.map((t) => t.name).slice(0, 3), ['features', 'matching', 'align']);
+  const checks = report.fit.markers.filter((m) => m.role === 'check');
+  assert.ok(checks.length && report.fit.markers.every((m) => m.rays >= 2 && Number.isFinite(m.dz)));
+  assert.ok(Math.abs(rms(checks) - report.fit.xy) < 1e-6, JSON.stringify(report.fit.markers));
   await download('sparse.zip');
   await download('cloud.ply');
   await copyFile(join(root, 'cloud.ply'), join(root, 'original.ply'));
@@ -135,7 +148,7 @@ try {
   await step('Tạo Ortho');
   await expect(button('Bình đồ')).toHaveAttribute('aria-pressed', 'true', { timeout: 150000 });
   await button('Xuất…').click();
-  for (const f of ['report.json', 'cloud.ply', 'dsm.tif', 'dtm.tif', 'ortho.tif']) await download(f);
+  for (const f of ['report.json', 'cloud.ply', 'dsm.tif', 'dtm.tif', 'ortho.tif', 'ortho.png']) await download(f);
   const full = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
   assert.equal(full.resumed, true);
   assert.ok(full.dense > 1000 && full.densePairs >= 2 && full.denseResumed);
@@ -168,11 +181,22 @@ try {
         'with rasterio.open("dsm.tif") as a, rasterio.open("ortho.tif") as b:',
         ' assert a.crs.to_epsg()==b.crs.to_epsg()==32648 and a.transform==b.transform',
         ' assert a.nodata==-9999 and a.read(1,masked=True).count()>100 and np.std(b.read(1))>1 and b.count==4',
+        // SPEC 116 FR-1168: 256 px tiles, overviews down to 512 px, same pixels as the PNG.
+        ' for f in (a,b):',
+        '  n,w,h=0,f.width,f.height',
+        '  while max(w,h)>512: n,w,h=n+1,(w+1)//2,(h+1)//2',
+        '  assert set(f.block_shapes)=={(256,256)} and len(f.overviews(1))==n>0,(f.block_shapes,f.overviews(1))',
+        '  assert f.profile["tiled"] and f.compression is None',
+        ' from PIL import Image',
+        ' png=np.asarray(Image.open("ortho.png").convert("RGBA")).transpose(2,0,1); tif=b.read(); seen=tif[3]>0',
+        ' assert (tif[3]==png[3]).all() and (tif[:3,seen]==png[:3,seen]).all()',
+        ' small=b.read(out_shape=(4,(b.height+1)//2,(b.width+1)//2)); assert small.shape[0]==4 and small[3].any()',
       ].join('\n'),
     ],
     { cwd: root },
   );
-  console.log('PASS web DEM Ortho GeoTIFF and PLY');
+  console.log('PASS web DEM Ortho GeoTIFF and PLY', full.coverageBefore, '->', full.coverage);
+  assert.ok(full.coverageBefore <= full.coverage);
   await checkResume(origin, root, src, full);
   await checkS3(page, browser, root, origin, (url) => {
     allowed = url;
@@ -226,6 +250,12 @@ try {
   await download('report.json');
   const gps = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
   assert.equal(gps.fit.epsg, 32648);
+  timed(gps);
+  // GPS fit: one residual per registered camera, the same RMS as fit.xy; no EXIF 35 mm focal here.
+  assert.equal(gps.fit.cameras.length, gps.registered);
+  assert.ok(Math.abs(rms(gps.fit.cameras) - gps.fit.xy) < 1e-6);
+  assert.equal(gps.config.focalSource, 'estimated');
+  console.log('Stages', JSON.stringify(gps.stages), gps.config.pairing, gps.coverageBefore, '->', gps.coverage);
   assert.ok(gps.dense > 1000 && gps.files['dtm.tif']);
   assert.ok(gps.files['ortho.tif'] && gps.files['dsm.tif']);
   console.log(

@@ -76,10 +76,11 @@ async function update(
   edit: (parts: IDBObjectStore, job: Job) => void,
   create?: Job,
   remove = false,
+  durability: IDBTransactionDurability = 'strict',
 ) {
   const db = await database();
   return new Promise<Job>((resolve, reject) => {
-    const tx = db.transaction(['jobs', 'parts'], 'readwrite', { durability: 'strict' });
+    const tx = db.transaction(['jobs', 'parts'], 'readwrite', { durability });
     const jobs = tx.objectStore('jobs'),
       parts = tx.objectStore('parts');
     let next: Job, failure: unknown;
@@ -174,6 +175,18 @@ export async function readPart<T>(key: Key | undefined, part: string): Promise<T
     req.onerror = () => reject(storageError(req.error));
   });
 }
+export async function readParts<T>(key: Key | undefined, prefix: string): Promise<T[]> {
+  if (!key) return [];
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const req = db
+      .transaction('parts')
+      .objectStore('parts')
+      .getAll(IDBKeyRange.bound([key.id, prefix], [key.id, prefix + '￿']));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(storageError(req.error));
+  });
+}
 export async function reopen(job: Job, owner: string) {
   if (job.owner !== owner) throw Error(conflict);
   const live = (await listJobs(owner)).find((x) => x.id === job.id);
@@ -194,20 +207,29 @@ export async function writePart(
   label: string,
   discard: string[] = [],
   complete = false,
+  // SPEC 116 FR-1166: relaxed for parts that can be computed again.
+  durability: IDBTransactionDurability = 'strict',
 ) {
   if (!key) return;
   const amount = bytes(value);
-  await update(key, (parts, job) => {
-    for (const prefix of discard) {
-      parts.delete(IDBKeyRange.bound([key.id, prefix], [key.id, prefix + '\uffff']));
-      for (const k of Object.keys(job.sizes)) if (k.startsWith(prefix)) delete job.sizes[k];
-    }
-    parts.put(value, [key.id, part]);
-    // Matching an exhaustive flight can produce many thousands of rows.
-    // Keep a running size for write-once pair rows, not a growing manifest.
-    if (part.startsWith('cpu:')) job.sizes['cpu:'] = (job.sizes['cpu:'] ?? 0) + amount;
-    else job.sizes[part] = amount;
-    job.label = label;
-    job.complete = complete;
-  });
+  await update(
+    key,
+    (parts, job) => {
+      for (const prefix of discard) {
+        parts.delete(IDBKeyRange.bound([key.id, prefix], [key.id, prefix + '\uffff']));
+        for (const k of Object.keys(job.sizes)) if (k.startsWith(prefix)) delete job.sizes[k];
+      }
+      parts.put(value, [key.id, part]);
+      // Matching an exhaustive flight can produce many thousands of rows.
+      // Keep a running size for write-once rows, not a growing manifest.
+      const row = /^(cpu|match|ortho):/.exec(part)?.[0];
+      if (row) job.sizes[row] = (job.sizes[row] ?? 0) + amount;
+      else job.sizes[part] = amount;
+      job.label = label;
+      job.complete = complete;
+    },
+    undefined,
+    false,
+    durability,
+  );
 }

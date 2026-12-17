@@ -14,7 +14,7 @@ export async function checkCompute() {
     build: {
       write: false,
       lib: {
-        entry: ['compute', 'webgpu', 'sweep'].map((k) => resolve('apps/web/src/flycam/' + k + '.ts')),
+        entry: ['compute', 'webgpu', 'sweep', 'matcher.worker', 'stereo', 'project'].map((k) => resolve('apps/web/src/flycam/' + k + '.ts')),
         formats: ['es'],
       },
     },
@@ -73,6 +73,76 @@ export async function checkCompute() {
             equal(ref, await device.run(t), 'WebGPU ' + kind);
           }
         device.close();
+        // SPEC 116 FR-1165: voxel fusion keeps one mean point per cell, also after the table grows.
+        const { Voxels } = await get('stereo');
+        const fused = new Voxels(0.5, [100, 200, 10]);
+        fused.add(100.1, 200.1, 10.1, 10, 20, 30);
+        fused.add(100.3, 200.3, 10.3, 31, 40, 50);
+        fused.add(99.9, 200.1, 10.1, 255, 0, 0);
+        for (let i = 0; i < 200000; i++) fused.add(300 + (i % 400), 200 + Math.floor(i / 400), 10, 1, 2, 3);
+        for (let i = 0; i < 200000; i++) fused.add(300.2 + (i % 400), 200.2 + Math.floor(i / 400), 10.2, 3, 4, 5);
+        const voxels = [];
+        fused.forEach((x, y, z, r, g, b) => voxels.push([x, y, z, r, g, b]));
+        const near = (p, q) => p.every((v, i) => Math.abs(v - q[i]) < 1e-4);
+        if (fused.size !== 200002 || voxels.length !== 200002) throw Error('voxel count ' + fused.size);
+        if (!voxels.some((p) => near(p, [100.2, 200.2, 10.2, 21, 30, 40]))) throw Error('voxel mean');
+        if (!voxels.some((p) => near(p, [99.9, 200.1, 10.1, 255, 0, 0]))) throw Error('voxel neighbour');
+        if (!voxels.some((p) => near(p, [300.1, 200.1, 10.1, 2, 3, 4]))) throw Error('voxel after growth');
+        // Workers follow the machine: min(cores - 1, RAM / 0.8 GB, cap), RAM = max(4, memory / 2).
+        const { machine } = await get('project');
+        const as = (cores, memory) => {
+          Object.defineProperty(navigator, 'hardwareConcurrency', { value: cores, configurable: true });
+          Object.defineProperty(navigator, 'deviceMemory', { value: memory, configurable: true });
+        };
+        const budgets = [];
+        for (const [cores, memory, cap] of [
+          [8, 16, 6],
+          [16, 8, 6],
+          [16, 32, 12],
+          [2, 4, 6],
+        ]) {
+          as(cores, memory);
+          budgets.push(machine({ mode: 'balanced' }, cap));
+        }
+        budgets.push(machine({ mode: 'custom', threads: 3, ram: 5 }, 6));
+        if (JSON.stringify(budgets) !== JSON.stringify([
+          { threads: 6, ram: 8 },
+          { threads: 5, ram: 4 },
+          { threads: 12, ram: 16 },
+          { threads: 1, ram: 4 },
+          { threads: 3, ram: 5 },
+        ]))
+          throw Error('machine ' + JSON.stringify(budgets));
+        // SPEC 116 FR-1165: the SIMD matcher equals the JavaScript one bit for bit,
+        // including duplicate rows (index ties), zero rows and odd sizes.
+        const matcher = await get('matcher.worker');
+        if (!matcher.simd()) throw Error('Missing WASM SIMD matcher');
+        // Unit-length rows scaled to 512 like COLMAP's uint8 SIFT descriptors.
+        const rows = (n, kind) => {
+          const out = new Uint8Array(128 * n);
+          for (let r = 0; r < n && kind !== 'zero'; r++) {
+            const v = Array.from({ length: 128 }, (_, i) => (kind === 'ties' ? (r % 3) * 9 + (i % 7) : rand() % 64));
+            const norm = Math.hypot(...v) || 1;
+            v.forEach((x, i) => (out[128 * r + i] = Math.min(255, Math.round((512 * x) / norm))));
+          }
+          return out;
+        };
+        let matched = 0;
+        for (const [n, m] of [[1, 1], [3, 5], [17, 16], [64, 63], [301, 257]])
+          for (const kind of ['random', 'ties', 'zero', 'copies']) {
+            const x = rows(n, kind),
+              y = kind === 'copies' ? x.map((v) => Math.max(0, v - (rand() % 3))) : rows(m, kind);
+            const a = matcher.scalar(x, y),
+              b = matcher.vector(x, y);
+            for (const d of [0, 1])
+              for (const f of ['best', 'second', 'index']) equal(a[d][f], b[d][f], 'matcher ' + kind + ' ' + f);
+            const p = matcher.mutual(a),
+              q = matcher.mutual(b);
+            equal(p.ia, q.ia, 'matcher ia');
+            equal(p.ib, q.ib, 'matcher ib');
+            matched += p.ia.length;
+          }
+        if (!matched) throw Error('Matcher cases never pass the ratio test');
         const t = tile(289, 267),
           ref = scalar(t);
         const cpu = createComputer(3, 2048, false);
@@ -94,7 +164,7 @@ export async function checkCompute() {
           GPUBuffer.prototype.mapAsync = original;
           gpu.stop();
         }
-        return { calls, cpu: [...cpu.used], gpu: [...gpu.used] };
+        return { calls, cpu: [...cpu.used], gpu: [...gpu.used], matched };
       },
       assets.map((f) => f.fileName),
     );
@@ -104,6 +174,7 @@ export async function checkCompute() {
     console.log(
       'PASS Flycam WebGPU SwiftShader, SIMD, parallel strips, ties, halos, 492 vector cases and interrupted GPU readback',
     );
+    console.log('PASS Flycam SIMD matcher equals JavaScript in 20 cases,', result.matched, 'mutual matches');
   } finally {
     await browser.close();
   }

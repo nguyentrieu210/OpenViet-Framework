@@ -44,9 +44,10 @@ export async function checkResume(origin, root, src, reference) {
     await boot();
     await importPhotos(project);
     await expect(page.getByLabel('Tự lưu trên máy')).toBeChecked();
+    // SPEC 116 FR-1165 saves matches in batches of 32 pairs, so stop once they are saved.
     await page.evaluate(() => {
       new MutationObserver(() => {
-        if (document.querySelector('.fly-status')?.textContent?.includes('Ghép điểm')) location.reload();
+        if (document.querySelector('.fly-status')?.textContent?.includes('Căn ảnh')) location.reload();
       }).observe(document.body, { childList: true, subtree: true, characterData: true });
     });
     await button('Chạy tự động').click();
@@ -54,12 +55,16 @@ export async function checkResume(origin, root, src, reference) {
     await listen();
     await button('Chạy tiếp').click();
     await expect(status()).toContainText(/Dựng điểm dày · cặp [3-9]\//, { timeout: 210000 });
-    assert.ok((await page.evaluate(() => window.stages)).every((t) => !t.startsWith('Tìm điểm')));
+    const resumed = await page.evaluate(() => window.stages);
+    assert.ok(resumed.every((t) => !t.startsWith('Tìm điểm')));
+    // Every pair comes back from the batches: progress starts at n/n.
+    assert.ok(resumed.filter((t) => t.startsWith('Ghép điểm')).every((t) => /(\d+)\/\1\b/.test(t)), resumed.join('\n'));
     await ctx.close();
     // Eliminate the input folder as well as every in-memory object.
     await rm(project, { recursive: true, force: true });
     await boot();
-    await expect(page.getByLabel('Dự án tự lưu')).toContainText('Điểm dày');
+    // SPEC 116 FR-1166 saves the fused cloud once, so the newest checkpoint is the alignment.
+    await expect(page.getByLabel('Dự án tự lưu')).toContainText('Đã căn ảnh');
     console.log('Restart', await page.locator('.fly-recovery article div').first().innerText());
     const second = await ctx.newPage();
     await second.goto(url);
@@ -71,8 +76,9 @@ export async function checkResume(origin, root, src, reference) {
     await second.close();
     await expect(status()).toContainText(/Dựng điểm dày · cặp /, { timeout: 60000 });
     const dense = await page.evaluate(() => window.stages);
+    // SPEC 116 FR-1166 saves the fused cloud once, so interrupted pairs run again; alignment does not.
     assert.ok(
-      dense.every((t) => !/(Tìm điểm|Ghép điểm|bình sai|Dựng điểm dày · cặp [12]\/)/.test(t)),
+      dense.every((t) => !/(Tìm điểm|Ghép điểm|bình sai)/.test(t)),
       JSON.stringify(dense),
     );
     // Simulate F5 while the orthomosaic is being assembled.
@@ -82,13 +88,15 @@ export async function checkResume(origin, root, src, reference) {
           location.reload();
       }).observe(document.body, { childList: true, subtree: true, characterData: true });
     });
-    await expect(page.locator('.fly-recovery article')).toContainText('Ortho', { timeout: 180000 });
+    // Before the first final tile is saved the newest checkpoint is the DEM (SPEC 116 FR-1166).
+    await expect(page.locator('.fly-recovery article')).toContainText(/Ortho|Đã tạo DEM/, { timeout: 180000 });
     await listen();
     await button('Chạy tiếp').click();
     await expect(button('Bình đồ')).toBeEnabled({ timeout: 120000 });
     const ortho = await page.evaluate(() => window.stages);
+    // Only final Ortho tiles are saved (SPEC 116 FR-1166); the hashes below prove the same product.
     assert.ok(
-      ortho.every((t) => !/(Tìm điểm|Ghép điểm|bình sai|Dựng điểm dày|Tạo Ortho · [12]\/)/.test(t)),
+      ortho.every((t) => !/(Tìm điểm|Ghép điểm|bình sai|Dựng điểm dày)/.test(t)),
       JSON.stringify(ortho),
     );
     await ctx.close();

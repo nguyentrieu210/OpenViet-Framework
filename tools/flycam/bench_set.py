@@ -4,7 +4,7 @@ The fixture scene rendered along a serpentine grid, upsampled to a drone-sized
 frame with sensor noise, and tagged with WGS84 GPS so the web app can build
 DEM and Ortho in GPS mode. Needs numpy, opencv, pillow and pyproj.
 
-    python tools/flycam/bench_set.py OUT [--cols 9] [--rows 6] [--width 4000] [--quality 92]
+    python tools/flycam/bench_set.py OUT [--cols 9] [--rows 6] [--width 4000] [--quality 92] [--focal35 31]
 """
 
 import argparse
@@ -28,7 +28,7 @@ def dms(value):
     return (r(d), r(m), r(round(s * 10000), 10000))
 
 
-def build(root, cols=9, rows=6, width=4000, quality=92, noise=6):
+def build(root, cols=9, rows=6, width=4000, quality=92, noise=6, focal35=0):
     root = Path(root)
     # Same 4 m spacing as fixture.large(): about 90 % forward and side overlap.
     route = [
@@ -48,6 +48,9 @@ def build(root, cols=9, rows=6, width=4000, quality=92, noise=6):
         lon, lat = wgs.transform(500000 + cx, 1200000 + cy)
         exif = Image.Exif()
         exif[0x0110] = "Bench 4000"
+        if focal35:
+            # SPEC 116: FocalLengthIn35mmFilm. 31 mm is 3582 px on 4000 x 3000; the scene uses 3600.
+            exif[0x8769] = {0xA405: focal35}
         # fixture.make(): ground plane at 50 m, camera 40 m + (i % 3) * 1.3 m above it.
         exif[0x8825] = {
             1: "N",
@@ -75,5 +78,6 @@ if __name__ == "__main__":
     a.add_argument("--rows", type=int, default=6)
     a.add_argument("--width", type=int, default=4000)
     a.add_argument("--quality", type=int, default=92)
+    a.add_argument("--focal35", type=int, default=0)
     o = a.parse_args()
-    build(o.out, o.cols, o.rows, o.width, o.quality)
+    build(o.out, o.cols, o.rows, o.width, o.quality, focal35=o.focal35)

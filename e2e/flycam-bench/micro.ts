@@ -3,6 +3,7 @@
 import { vector, scalar, type Tile } from '../../apps/web/src/flycam/sweep';
 import { createComputer } from '../../apps/web/src/flycam/compute';
 import { gpuSweep } from '../../apps/web/src/flycam/webgpu';
+import { scalar as matchScalar, vector as matchVector } from '../../apps/web/src/flycam/matcher.worker';
 import { SiftMatcher } from '../../apps/web/node_modules/colmap-wasm/dist/sift-matcher.js';
 import { sha256 } from '../../apps/web/node_modules/@noble/hashes/esm/sha2.js';
 
@@ -55,17 +56,8 @@ async function matching(o: { gpu: boolean }) {
   for (const n of [1400, 2400, 4096]) {
     const x = descriptors(n),
       y = descriptors(n);
-    const worker = new Worker(new URL('../../apps/web/src/flycam/matcher.worker.ts', import.meta.url), {
-      type: 'module',
-    });
-    const once = () =>
-      new Promise((r) => {
-        worker.onmessage = r;
-        worker.postMessage({ x, y });
-      });
-    await once();
-    await time('match JS worker 1 pair ' + n + 'x' + n, once);
-    worker.terminate();
+    await time('match JS 1 pair ' + n + 'x' + n, () => matchScalar(x, y), 1);
+    await time('match WASM SIMD 1 pair ' + n + 'x' + n, () => matchVector(x, y));
   }
   if (o.gpu && (navigator as Navigator & { gpu?: GPU }).gpu) {
     try {

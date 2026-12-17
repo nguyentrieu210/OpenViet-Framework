@@ -1,7 +1,7 @@
-import { elevations, scaledGrid } from './quality';
-import { createComputer } from './compute';
-import { readPart, writePart } from './recovery';
-import { stereo, sub, dot, pixels } from './stereo';
+import { elevations, fillHoles, scaledGrid } from './quality';
+import { hash } from './photos';
+import { Voxels, sub, dot } from './stereo';
+import type { Setup } from './pair.worker';
 import type { Input, Dense, TerrainInput } from './dense';
 const missing = -9999;
 function percentile(a: number[], q: number) {
@@ -50,7 +50,7 @@ function plan({ points, views, cam, pairs, memory, mapped }: Input) {
   }
   if (!selected.size)
     throw Error('Thiếu cặp ảnh chung điểm có góc nhìn phù hợp để dựng dày. Bổ sung ảnh chồng phủ.');
-  if (!mapped) return { selected };
+  if (!mapped) return { selected, voxel: depth / cam.focal };
   // Estimate ground spacing from camera range, then account for grid memory and canvas size.
   const bounds = [0, 1].map((k) => {
     const a = points.map((p) => p[k]),
@@ -68,11 +68,11 @@ function plan({ points, views, cam, pairs, memory, mapped }: Input) {
   const width = Math.ceil(w / gsd),
     height = Math.ceil(h / gsd);
   if (!(width > 0 && height > 0 && Number.isFinite(gsd))) throw Error('Kiểm tra phạm vi và đơn vị của mốc.');
-  return { selected, grid: { left, top, gsd, width, height }, coarsened: gsd > nominal * 1.001 };
+  return { selected, grid: { left, top, gsd, width, height }, coarsened: gsd > nominal * 1.001, voxel: gsd };
 }
 
-// Fill isolated holes only. A morphological opening estimates the visible
-// ground envelope. Never turn an unobserved region into terrain.
+// Fill isolated holes only: the median, then holes within 8 cells of a value (SPEC 116 FR-1168).
+// A morphological opening estimates the visible ground envelope. Never turn a large unobserved region into terrain.
 function filter(z: Float32Array, w: number, h: number, gsd: number) {
   const smooth = new Float32Array(z.length).fill(missing);
   const values: number[] = [];
@@ -88,6 +88,9 @@ function filter(z: Float32Array, w: number, h: number, gsd: number) {
       }
     }
   z.set(smooth);
+  let before = 0;
+  for (const v of z) if (v !== missing) before++;
+  fillHoles(z, w, h);
   const ground = z.slice(),
     tmp = new Float32Array(z.length);
   function pass(
@@ -121,34 +124,124 @@ function filter(z: Float32Array, w: number, h: number, gsd: number) {
     }
   }
   for (let i = 0; i < z.length; i++) if (z[i] !== missing) ground[i] = Math.min(ground[i], z[i]);
-  return ground;
+  return { ground, before };
 }
 
+type Lane = { points: Float64Array; colors: Uint8Array; engines: string[] };
 async function build(input: Input) {
   const { views, cam, points, strip } = input;
-  const { selected, grid, coarsened } = plan(input);
+  const { selected, grid, coarsened, voxel } = plan(input);
   const z = grid ? new Float32Array(grid.width * grid.height).fill(missing) : undefined;
   const counts = z ? new Uint16Array(z.length) : undefined;
-  const chunks: Blob[] = [];
-  let count = 0,
-    used = 0,
-    completed = 0;
-  const sample: number[][] = [];
-  let data = new DataView(new ArrayBuffer(27 * 65536)),
-    offset = 0;
-  function flush() {
-    if (offset) chunks.push(new Blob([data.buffer.slice(0, offset) as ArrayBuffer]));
-    offset = 0;
-  }
-  let seed = 7;
   // Bound gross mismatches over repeating textures by the independently
   // registered height envelope. Local, unreferenced models have no up axis.
   const elevations = points.map((p) => p[2]);
   const floor = percentile(elevations, 0.002),
     ceiling = percentile(elevations, 0.998);
   const tolerance = Math.max((ceiling - floor) * 0.2, 15 * (grid?.gsd ?? 0));
-  function emit(x: number, y: number, height: number, r: number, g: number, b: number) {
-    if (grid && (height < floor - tolerance || height > ceiling + tolerance)) return;
+  const pairs = [...selected.values()];
+  // SPEC 116 FR-1165: pairs run in parallel lanes, about 48 bytes per pixel each. Their points
+  // are fused in pair order, so the DSM and the cloud do not depend on which lane ends first.
+  const lanes = Math.max(
+    1,
+    Math.min(
+      input.useGPU ? 1 : input.threads,
+      pairs.length,
+      Math.floor((input.memory * 1048576) / (48 * cam.width * cam.height)),
+    ),
+  );
+  const slots = pairs.map(() => {
+    let resolve!: (v: Lane) => void, reject!: (e: unknown) => void;
+    const promise = new Promise<Lane>((a, b) => ((resolve = a), (reject = b)));
+    promise.catch(() => {});
+    return { promise, resolve, reject };
+  });
+  const pool = Array.from({ length: lanes }, () => {
+    const worker = new Worker(new URL('./pair.worker.ts', import.meta.url), { type: 'module' });
+    worker.postMessage({
+      cam,
+      points,
+      strip,
+      memory: input.memory / lanes,
+      threads: lanes > 1 ? 1 : input.threads,
+      useGPU: input.useGPU,
+      envelope: grid ? [floor - tolerance, ceiling + tolerance] : undefined,
+    } satisfies Setup);
+    return worker;
+  });
+  let next = 0,
+    consumed = 0;
+  const waiting: (() => void)[] = [];
+  Promise.all(
+    pool.map(async (worker) => {
+      while (next < pairs.length) {
+        const k = next++;
+        // Stay at most two rounds ahead of the fusion below.
+        while (k >= consumed + 2 * lanes) await new Promise<void>((r) => waiting.push(r));
+        const [i, j] = pairs[k];
+        slots[k].resolve(
+          await new Promise<Lane>((resolve, reject) => {
+            worker.onmessage = ({ data }) => (data.error ? reject(Error(data.error)) : resolve(data));
+            worker.onerror = (e) => {
+              e.preventDefault();
+              reject(Error('Không dựng được điểm dày. Thử chế độ Tiết kiệm và kiểm tra RAM.'));
+            };
+            worker.postMessage({ a: views[i], b: views[j] });
+          }),
+        );
+      }
+    }),
+  ).catch((e) => slots.forEach((s) => s.reject(e)));
+  const fused = new Voxels(voxel, points[0].slice(0, 3));
+  const engines = new Set<string>();
+  let raw = 0,
+    used = 0;
+  try {
+    for (const [k, slot] of slots.entries()) {
+      const lane = await slot.promise;
+      consumed++;
+      waiting.splice(0).forEach((r) => r());
+      self.postMessage({
+        progress: {
+          label: 'Dựng điểm dày · cặp ' + (k + 1) + '/' + pairs.length,
+          percent: 70 + (13 * (k + 1)) / pairs.length,
+        },
+      });
+      lane.engines.forEach((e) => engines.add(e));
+      const { points: xyz, colors } = lane;
+      const n = xyz.length / 3;
+      if (n) used++;
+      raw += n;
+      for (let p = 0; p < 3 * n; p += 3) {
+        const x = xyz[p],
+          y = xyz[p + 1],
+          height = xyz[p + 2];
+        fused.add(x, y, height, colors[p], colors[p + 1], colors[p + 2]);
+        if (!grid || !z || !counts) continue;
+        const col = Math.floor((x - grid.left) / grid.gsd),
+          row = Math.floor((grid.top - y) / grid.gsd);
+        if (col < 0 || row < 0 || col >= grid.width || row >= grid.height) continue;
+        const i = row * grid.width + col;
+        if (!counts[i]) z[i] = height;
+        else z[i] += (height - z[i]) / (counts[i] + 1);
+        if (counts[i] < 65535) counts[i]++;
+      }
+    }
+  } finally {
+    pool.forEach((w) => w.terminate());
+  }
+  if (raw < 1000) throw Error('Không đủ điểm dày khớp hai chiều. Kiểm tra độ phủ, độ nét và tiêu cự.');
+  const chunks: Blob[] = [],
+    sample: number[][] = [],
+    data = new DataView(new ArrayBuffer(27 * 65536));
+  let offset = 0,
+    count = 0,
+    seed = 7;
+  const flush = () => {
+    if (offset) chunks.push(new Blob([new Uint8Array(data.buffer, 0, offset)]));
+    offset = 0;
+  };
+  fused.forEach((x, y, height, r, g, b) => {
     if (offset === data.byteLength) flush();
     data.setFloat64(offset, x, true);
     data.setFloat64(offset + 8, y, true);
@@ -157,89 +250,12 @@ async function build(input: Input) {
     data.setUint8(offset + 25, g);
     data.setUint8(offset + 26, b);
     offset += 27;
-    fuse(x, y, height, r, g, b);
-  }
-  function fuse(x: number, y: number, height: number, r: number, g: number, b: number) {
     count++;
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     const pick = count <= 14000 ? count - 1 : Math.floor((seed * count) / 4294967296);
     if (pick < 14000) sample[pick] = [x, y, height, r, g, b];
-    if (!grid || !z || !counts) return;
-    const col = Math.floor((x - grid.left) / grid.gsd),
-      row = Math.floor((grid.top - y) / grid.gsd);
-    if (col < 0 || row < 0 || col >= grid.width || row >= grid.height) return;
-    const i = row * grid.width + col;
-    if (!counts[i]) z[i] = height;
-    else z[i] += (height - z[i]) / (counts[i] + 1);
-    if (counts[i] < 65535) counts[i]++;
-  }
-  const computer = createComputer(input.threads, input.memory, input.useGPU);
-  const decoded = new Map<number, Uint8ClampedArray>();
-  const capacity = Math.max(
-    2,
-    Math.min(16, Math.floor((input.memory * 1048576) / (32 * cam.width * cam.height))),
-  );
-  async function image(index: number) {
-    const existing = decoded.get(index);
-    decoded.delete(index);
-    if (decoded.size >= capacity) decoded.delete(decoded.keys().next().value!);
-    const data = existing ?? (await pixels(views[index], cam));
-    decoded.set(index, data);
-    return data;
-  }
-  try {
-    for (const [i, j] of selected.values()) {
-      const part = 'pair:' + i + ':' + j;
-      const cached = await readPart<Blob>(input.job, part);
-      self.postMessage({
-        progress: {
-          label:
-            (cached ? 'Khôi phục điểm dày · cặp ' : 'Dựng điểm dày · cặp ') +
-            ++completed +
-            '/' +
-            selected.size,
-          percent: 70 + (13 * completed) / selected.size,
-        },
-      });
-      const a = views[i],
-        b = views[j],
-        before = count;
-      if (cached) {
-        if (cached.size % 27) throw Error('Dữ liệu điểm dày bị hỏng.');
-        chunks.push(cached);
-        for (let start = 0; start < cached.size; start += 27 * 65536) {
-          const view = new DataView(await cached.slice(start, start + 27 * 65536).arrayBuffer());
-          for (let k = 0; k < view.byteLength; k += 27)
-            fuse(
-              view.getFloat64(k, true),
-              view.getFloat64(k + 8, true),
-              view.getFloat64(k + 16, true),
-              view.getUint8(k + 24),
-              view.getUint8(k + 25),
-              view.getUint8(k + 26),
-            );
-        }
-      } else {
-        const first = chunks.length;
-        await stereo(computer, cam, a, b, await image(i), await image(j), points, strip, emit);
-        if (input.job) {
-          flush();
-          await writePart(
-            input.job,
-            part,
-            new Blob(chunks.slice(first)),
-            'Điểm dày · ' + completed + '/' + selected.size + ' cặp',
-          );
-        }
-      }
-      if (count > before) used++;
-    }
-  } finally {
-    computer.stop();
-    decoded.clear();
-  }
+  });
   flush();
-  if (count < 1000) throw Error('Không đủ điểm dày khớp hai chiều. Kiểm tra độ phủ, độ nét và tiêu cự.');
   const header =
     'ply\nformat binary_little_endian 1.0\nelement vertex ' +
     count +
@@ -247,9 +263,11 @@ async function build(input: Input) {
   const cloud = new File([header, ...chunks], 'cloud.ply', { type: 'application/octet-stream' });
   return {
     cloud,
+    // SPEC 116 FR-1166: hashed here, where the cloud was written, never on the main thread.
+    hash: await hash(cloud, undefined, 2 ** 30),
     count,
     sample,
-    engines: [...computer.used],
+    engines: [...engines],
     pairs: used,
     grid,
     z,
@@ -262,9 +280,9 @@ self.onmessage = async (e: MessageEvent<Input | TerrainInput>) => {
       const { elevations: src, base, factor } = e.data;
       const grid = scaledGrid(base, factor);
       const z = elevations(src, base, factor);
-      const ground = filter(z, grid.width, grid.height, grid.gsd);
+      const { ground, before } = filter(z, grid.width, grid.height, grid.gsd);
       if (!z.some((v) => v !== missing)) throw Error('Điểm dày chưa tạo được vùng phủ liên tục.');
-      self.postMessage({ result: { z, ground } }, { transfer: [z.buffer, ground.buffer] });
+      self.postMessage({ result: { z, ground, before } }, { transfer: [z.buffer, ground.buffer] });
       return;
     }
     const result = await build(e.data);

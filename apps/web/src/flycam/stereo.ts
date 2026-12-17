@@ -15,6 +15,85 @@ const unit = (v: number[]) => {
   return v.map((x) => x / length);
 };
 
+// SPEC 116 FR-1165: fuse the pairs' points to one per voxel with the mean position and
+// colour. Open addressing over typed arrays, 40 bytes a voxel; slot order is deterministic.
+export class Voxels {
+  size = 0;
+  private cap = 1 << 16;
+  private keys = new Int32Array(3 * this.cap);
+  private sums = new Float32Array(6 * this.cap);
+  private counts = new Uint32Array(this.cap);
+  constructor(
+    private edge: number,
+    private origin: number[],
+  ) {}
+  private slot(ix: number, iy: number, iz: number) {
+    const { keys, counts } = this,
+      mask = this.cap - 1;
+    let h = (Math.imul(ix, 73856093) ^ Math.imul(iy, 19349663) ^ Math.imul(iz, 83492791)) & mask;
+    while (counts[h] && (keys[3 * h] !== ix || keys[3 * h + 1] !== iy || keys[3 * h + 2] !== iz))
+      h = (h + 1) & mask;
+    return h;
+  }
+  add(x: number, y: number, z: number, r: number, g: number, b: number) {
+    const fx = (x - this.origin[0]) / this.edge,
+      fy = (y - this.origin[1]) / this.edge,
+      fz = (z - this.origin[2]) / this.edge;
+    const ix = Math.floor(fx),
+      iy = Math.floor(fy),
+      iz = Math.floor(fz);
+    let h = this.slot(ix, iy, iz);
+    if (!this.counts[h]) {
+      if (++this.size > 0.7 * this.cap) {
+        this.grow();
+        h = this.slot(ix, iy, iz);
+      }
+      this.keys[3 * h] = ix;
+      this.keys[3 * h + 1] = iy;
+      this.keys[3 * h + 2] = iz;
+    }
+    this.counts[h]++;
+    const s = this.sums,
+      k = 6 * h;
+    s[k] += fx - ix;
+    s[k + 1] += fy - iy;
+    s[k + 2] += fz - iz;
+    s[k + 3] += r;
+    s[k + 4] += g;
+    s[k + 5] += b;
+  }
+  private grow() {
+    const { keys, sums, counts } = this;
+    this.cap *= 2;
+    this.keys = new Int32Array(3 * this.cap);
+    this.sums = new Float32Array(6 * this.cap);
+    this.counts = new Uint32Array(this.cap);
+    for (let h = 0; h < counts.length; h++) {
+      if (!counts[h]) continue;
+      const to = this.slot(keys[3 * h], keys[3 * h + 1], keys[3 * h + 2]);
+      this.keys.set(keys.subarray(3 * h, 3 * h + 3), 3 * to);
+      this.sums.set(sums.subarray(6 * h, 6 * h + 6), 6 * to);
+      this.counts[to] = counts[h];
+    }
+  }
+  forEach(sink: PointSink) {
+    const { keys, sums, counts, edge, origin } = this;
+    for (let h = 0; h < counts.length; h++) {
+      const n = counts[h];
+      if (!n) continue;
+      const k = 6 * h;
+      sink(
+        origin[0] + (keys[3 * h] + sums[k] / n) * edge,
+        origin[1] + (keys[3 * h + 1] + sums[k + 1] / n) * edge,
+        origin[2] + (keys[3 * h + 2] + sums[k + 2] / n) * edge,
+        Math.round(sums[k + 3] / n),
+        Math.round(sums[k + 4] / n),
+        Math.round(sums[k + 5] / n),
+      );
+    }
+  }
+}
+
 export async function pixels(view: Frame, cam: Camera) {
   const image = await createImageBitmap(view.file);
   try {

@@ -1,4 +1,3 @@
-import type { Key } from './recovery';
 import type { Camera } from 'colmap-wasm';
 import type { Result } from './results';
 import type { Progress } from './desktop';
@@ -6,7 +5,6 @@ import type { Photo } from './photos';
 import type { Model } from './browser';
 import type { Frame } from './stereo';
 export type Input = {
-  job?: Key;
   views: Frame[];
   cam: Camera;
   points: number[][];
@@ -19,6 +17,8 @@ export type Input = {
 };
 export type Dense = {
   cloud: File;
+  // SHA-256 of cloud, absent in checkpoints saved before SPEC 116.
+  hash?: string;
   count: number;
   sample: number[][];
   pairs: number;
@@ -34,12 +34,10 @@ export function measure(
   photos: Photo[],
   signal: AbortSignal,
   notify: (p: Progress) => void,
-  job: Key | undefined,
   cam: Camera,
 ) {
   signal.throwIfAborted();
   const input: Input = {
-    job,
     views: model.geo.views.map((v) => ({
       index: v.index,
       center: v.center,
@@ -60,7 +58,7 @@ export function measure(
 
 export type TerrainInput = { elevations: Float32Array; base: NonNullable<Dense['grid']>; factor: number };
 export function terrain(input: TerrainInput, signal: AbortSignal) {
-  return dispatch<{ z: Float32Array; ground: Float32Array }>(input, signal);
+  return dispatch<{ z: Float32Array; ground: Float32Array; before: number }>(input, signal);
 }
 
 function dispatch<T>(input: Input | TerrainInput, signal: AbortSignal, notify?: (p: Progress) => void) {
