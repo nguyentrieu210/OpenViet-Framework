@@ -4,18 +4,21 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 const base=process.env.OPENVIETGIS_E08_RUST_URL;
 assert.match(base,/^http:\/\/127\.0\.0\.1:\d+$/);
-assert.match(process.env.OPENVIETGIS_TEST_DATABASE_URL,/127\.0\.0\.1:54359\/openvietgis_test$/);
+const db=new URL(process.env.OPENVIETGIS_TEST_DATABASE_URL??'');
+assert.equal(db.hostname,'127.0.0.1');
+assert.match(db.pathname,/^\/(openvietgis_test|ov114_\w+)$/);
 assert.equal(process.env.OPENVIETGIS_ENVIRONMENT,'test');
-const container='ovg114-postgis-dev';
-assert.equal(execFileSync('docker',['inspect','--format','{{index .Config.Labels "purpose"}}',container],{encoding:'utf8'}).trim(),'ovg114-synthetic');
+const psql=(input,...args)=>execFileSync(process.env.GIS114_PSQL||'psql',['-X','-v','ON_ERROR_STOP=1','-d',db.href,...args],{input,encoding:'utf8'});
+// Refuse any database not created for this check: it must carry the synthetic marker comment.
+assert.equal(psql('','-Atc',"SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=current_database()").trim(),'ovg114-synthetic');
 const user=randomUUID(),link=randomUUID(),sid=randomUUID(),secret=randomBytes(30).toString('hex');
 const hash=createHash('sha256').update(secret).digest('hex');
-execFileSync('docker',['exec','-i',container,'psql','-v','ON_ERROR_STOP=1','-U','openvietgis','-d','openvietgis_test'],{input:`
+psql(`
 INSERT INTO identity.users(id,display_name,status,created_at,updated_at) VALUES ('${user}','SPEC114 integration fixture','active',now(),now());
 INSERT INTO identity.identity_links(id,user_id,issuer,subject,email_verified,created_at) VALUES ('${link}','${user}','https://fixture.spec114.test','${user}',false,now());
 INSERT INTO identity.web_sessions(id,user_id,identity_link_id,secret_hash,issued_at,expires_at) VALUES ('${sid}','${user}','${link}',decode('${hash}','hex'),now(),now()+ interval '1 hour');
 UPDATE platform.installation_state SET initialized_at=now(),updated_at=now() WHERE singleton_key='installation';
-`});
+`);
 const cookie='ovg_session=ovgs_'+sid.replaceAll('-','')+'.'+secret;
 let csrf;
 async function call(path,method='GET',body,expected=[200,201]){

@@ -13,7 +13,7 @@ const context=JSON.parse(process.env.GIS114_FIXTURE_SCOPE??'null');
 assert.ok(cookie&&context?.scope&&context?.layer&&context?.feature);
 const env=new URL(process.env.OPENVIETGIS_TEST_DATABASE_URL??'');
 assert.equal(env.hostname,'127.0.0.1');
-assert.equal(env.pathname,'/openvietgis_test');
+assert.match(env.pathname,/^\/(openvietgis_test|ov114_\w+)$/);
 assert.equal(process.env.OPENVIETGIS_ENVIRONMENT,'test');
 const dist=resolve(process.env.GIS114_FIXTURE_DIST??'apps/web/.verify-114');
 const mime={'.js':'text/javascript','.css':'text/css','.html':'text/html','.wasm':'application/wasm'};
