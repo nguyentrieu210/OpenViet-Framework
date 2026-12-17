@@ -1139,6 +1139,27 @@ export class GisClient {
     check(offset===bytes&&Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')===hash);
     return new Blob([buffer],{type:mime});
   }
+  // Whole-layer FlatGeobuf (stored EPSG) or GeoParquet (EPSG:4326, from 4326 or 3857 layers) through the integration hub.
+  async hubExport(layer:GisLayer,format:'flatgeobuf'|'geoparquet',signal:AbortSignal){
+    check(layer.canExport);
+    const output=format==='geoparquet'?4326:layer.nativeCrs;
+    if(format==='geoparquet'&&layer.nativeCrs!==4326&&layer.nativeCrs!==3857)
+      throw new GisError(422,'GeoParquet chỉ xuất lớp EPSG:4326 hoặc EPSG:3857. Chọn FlatGeobuf để giữ hệ gốc.');
+    const mime=format==='flatgeobuf'?'application/flatgeobuf':'application/vnd.apache.parquet';
+    const response=await this.send('/api/v1'+projectPath(layer)+'/integration-hub/adapters/qgis/layers/'+uuid(layer.id)+'/export?format='+format,
+      {signal,method:'GET',headers:{Accept:mime},credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store'});
+    if(!response.ok)throw new GisError(response.status,messages[response.status]??'Máy chủ chưa xuất được lớp.');
+    const head=(name:string)=>response.headers.get(name),hash=head('x-content-sha256'),declared=head('content-length');
+    check(head('content-type')?.split(';')[0]===mime&&typeof hash==='string'&&/^[a-f0-9]{64}$/.test(hash)&&
+      head('x-openvietgis-crs')==='EPSG:'+output&&head('x-openvietgis-content-revision')===layer.contentRevision&&
+      head('x-openvietgis-schema-revision')===layer.schemaRevision&&
+      (layer.featureCount===null||head('x-openvietgis-feature-count')===String(layer.featureCount)));
+    const buffer=new Uint8Array(await response.arrayBuffer());
+    const digest=await crypto.subtle.digest('SHA-256',buffer);
+    check(buffer.byteLength>0&&buffer.byteLength<=64*1024*1024&&(declared===null||Number(declared)===buffer.byteLength)&&
+      Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')===hash);
+    return new Blob([buffer],{type:mime});
+  }
   async calculate(layer:GisLayer,input:CalculationInput,preview:boolean,signal?:AbortSignal){
     if(!layer.readable||!layer.canAttributes)throw new GisError(403,'Bạn không thể tính trường trên lớp này.');
     const {ids,field,expression}=input;

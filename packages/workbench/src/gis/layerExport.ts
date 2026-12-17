@@ -1,6 +1,7 @@
 import type {GisLayer,GisClient,GisFeature,GisGeometry} from './api';
 import {sameSource} from './sourceCatalog';
 import {readShape,type XY} from './mapGeometry';
+import {strToU8,zipSync} from 'fflate';
 
 export async function checkSource(gis:GisClient,layer:GisLayer,signal:AbortSignal){
   const fresh=await gis.resolveSource(layer,layer.id,signal);
@@ -64,8 +65,11 @@ function kml(g:GisGeometry|null){
     }).join('')+'</Polygon>')];
   return parts.length===1?parts[0]:'<MultiGeometry>'+parts.join('')+'</MultiGeometry>';
 }
-export const formats={geojson:'GeoJSON',gpkg:'GeoPackage',zip:'Shapefile ZIP',csv:'CSV · WKT',kml:'KML',gpx:'GPX',dxf:'DXF · XY'};
+export const formats={geojson:'GeoJSON',gpkg:'GeoPackage',zip:'Shapefile ZIP',fgb:'FlatGeobuf · EPSG gốc',parquet:'GeoParquet · WGS 84',
+  csv:'CSV · WKT',kml:'KML',kmz:'KMZ',gpx:'GPX',dxf:'DXF · XY'};
 export type Format=keyof typeof formats;
+// The server writes GeoParquet in WGS 84 only, so it is offered for 4326 and 3857 layers.
+export const offered=(nativeCrs:number)=>(Object.keys(formats) as Format[]).filter(f=>f!=='parquet'||nativeCrs===4326||nativeCrs===3857);
 export function encode(format:Format,features:GisFeature[],fields:string[],project?:(p:XY)=>XY){
   const doc='<?xml version="1.0" encoding="UTF-8"?>';
   if(format==='geojson')return new Blob([JSON.stringify({type:'FeatureCollection',features})],{type:'application/geo+json'});
@@ -76,11 +80,13 @@ export function encode(format:Format,features:GisFeature[],fields:string[],proje
     return new Blob(['\ufeff',rows.map(row=>row.map(csv).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
   }
   const title=(f:GisFeature)=>'<name>'+xml(f.properties.name??f.id)+'</name>';
-  if(format==='kml'){
+  if(format==='kml'||format==='kmz'){
     const id='<Data name="'+xml(free('_id'))+'"><value>';
     const content=features.map(f=>'<Placemark>'+title(f)+'<ExtendedData>'+id+xml(f.id)+'</value></Data>'+fields.map(k=>'<Data name="'+xml(k)+'"><value>'+
       xml(f.properties[k])+'</value></Data>').join('')+'</ExtendedData>'+kml(f.geometry)+'</Placemark>').join('');
-    return new Blob([doc,'<kml xmlns="http://www.opengis.net/kml/2.2"><Document>',content,'</Document></kml>'],{type:'application/vnd.google-earth.kml+xml'});
+    const text=doc+'<kml xmlns="http://www.opengis.net/kml/2.2"><Document>'+content+'</Document></kml>';
+    return format==='kml'?new Blob([text],{type:'application/vnd.google-earth.kml+xml'}):
+      new Blob([new Uint8Array(zipSync({'doc.kml':strToU8(text)}))],{type:'application/vnd.google-earth.kmz'});
   }
   const shapes=features.map(f=>{
     const shape=readShape(f.geometry);

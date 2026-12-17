@@ -4,7 +4,7 @@ import {IconClose,IconDownload} from '@arco-design/web-react/icon';
 import {catalog,exchange,outside,conversion} from './displayCrs';
 import {GisError,type GisClient} from './api';
 import {useGis} from './projectModel';
-import {checkSource,collectFeatures,encode,formats,type Format} from './layerExport';
+import {checkSource,collectFeatures,encode,formats,offered,type Format} from './layerExport';
 
 function stem(name:string){
   return name.trim().replace(/[\u0000-\u001f<>:"/\\|?*]/g,'_').slice(0,120).replace(/\.+$/,'');
@@ -26,7 +26,7 @@ export function LayerExport(){
   const [plan,preview]=useState<Plan|null>(null);
   const [approved,approve]=useState(false);
   const [status,progress]=useState(''), [error,warn]=useState('');
-  const binary=format==='gpkg'||format==='zip';
+  const binary=format==='gpkg'||format==='zip',hub=format==='fgb'||format==='parquet';
   const close=()=>{request.current?.abort();m.showExport('')};
   useLayoutEffect(()=>{
     const el=element.current!;
@@ -42,7 +42,10 @@ export function LayerExport(){
     try{
       await checkSource(m.gis,layer,signal);
       let blob:Blob;
-      if(binary){
+      if(hub){
+        progress('Đang tạo tệp…');
+        blob=await m.gis.hubExport(layer,format==='fgb'?'flatgeobuf':'geoparquet',signal);
+      }else if(binary){
         if(!plan){
           const p=await m.gis.planExport(layer,format==='gpkg'?'geopackage':'shapefile_zip',signal,output);
           signal.throwIfAborted();
@@ -92,12 +95,13 @@ export function LayerExport(){
         <fieldset disabled={!!status}>
           <label className="gis-field">Định dạng<select value={format} onChange={e=>{
             change(e.target.value as Format);preview(null);approve(false);warn('');
-          }}>{Object.entries(formats).map(([key,text])=><option key={key} value={key}>{text}</option>)}</select></label>
+          }}>{offered(layer.nativeCrs).map(key=><option key={key} value={key}>{formats[key]}</option>)}</select></label>
           <label className="gis-field">Tên tệp (.{format})<input required maxLength={120} value={name} onChange={e=>rename(e.target.value)}/></label>
           {(binary||format==='dxf')&&<label className="gis-field">Hệ tọa độ đầu ra<select value={binary?output:drawing} onChange={e=>{
             (binary?destination:units)(Number(e.target.value));preview(null);approve(false);warn('');
           }}>{(binary?exchange:catalog).map(c=><option key={c.code} value={c.code}>EPSG:{c.code} · {c.name}{c.code===layer.nativeCrs?' · Gốc':''}{c.code===m.doc.projectCrs?' · Dự án':''}</option>)}</select></label>}
-          {binary?<p>Máy chủ tạo tệp cho toàn lớp · EPSG:{layer.nativeCrs} → EPSG:{output}. Kiểm tra trường dữ liệu trước khi xác nhận.</p>:<>
+          {hub?<p>Máy chủ tạo tệp cho toàn lớp · EPSG:{format==='fgb'?layer.nativeCrs:4326}, đủ trường thuộc tính. Tệp được kiểm tra mã băm trước khi lưu.</p>:
+          binary?<p>Máy chủ tạo tệp cho toàn lớp · EPSG:{layer.nativeCrs} → EPSG:{output}. Kiểm tra trường dữ liệu trước khi xác nhận.</p>:<>
             <label className="gis-field">Phạm vi<select value={only?'selected':'all'} onChange={e=>limit(e.target.value==='selected')}>
               <option value="all">Toàn bộ lớp</option>
               <option value="selected" disabled={!selected.size}>Đang chọn ({selected.size})</option>
