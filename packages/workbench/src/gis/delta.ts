@@ -76,7 +76,7 @@ export function overlay(rows:LayerState[],b?:Batch){
   });
 }
 export function useDelta(key:string|undefined,viewer:string|undefined,scope:GisScope,gis:GisClient,
-  rows:LayerState[],connected:boolean,refresh:()=>void,revoke:(id:string)=>void){
+  rows:LayerState[],connected:boolean,refresh:()=>void,revoke:(id:string)=>void,lease:(items:Item[])=>string|undefined=()=>undefined){
   const [batch,set]=useState<Batch>(),[message,note]=useState(''),[ready,enable]=useState(false);
   const [active,toggle]=useState(false),lock=useRef(false);
   const [online,network]=useState(navigator.onLine);
@@ -125,7 +125,7 @@ export function useDelta(key:string|undefined,viewer:string|undefined,scope:GisS
         if(!batch.items.every(item=>allowed(now,item)))throw new GisError(403,'Quyền chỉnh sửa đã thay đổi. Chưa gửi bản nháp.','WRITE_DENIED');
         current={...batch,hold:undefined,sent:true,stamp:crypto.randomUUID()};
         await replace(batch,current);
-        await gis.sendDelta(now,batch.id,batch.items,signal);
+        await gis.sendDelta(now,batch.id,batch.items,signal,lease(batch.items));
       }
       await replace(current);note('');refresh();
     }catch(error){
