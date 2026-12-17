@@ -2,6 +2,7 @@
 
 import json, os, subprocess, math
 from concurrent.futures import ThreadPoolExecutor
+from itertools import combinations
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
@@ -9,6 +10,7 @@ import cv2
 import pycolmap as pc
 from accelerator import cuda_run, match_opencl, AccelerationError
 from rasterio.warp import transform
+from scipy.optimize import least_squares
 
 KERNEL = Path(
     os.environ.get(
@@ -401,13 +403,14 @@ def locate(project, views, work):
     fit = kernel(dict(views=views, marks=marks), work)
     markers = []
     for m in marks:
-        d = convert(intersect(m["observations"], views), fit) - m["xyz"]
+        point, rays = triangulate(m["observations"], views)
+        d = convert(point, fit) - m["xyz"]
         markers.append(
             dict(
                 id=m["id"],
                 role=m["role"],
                 **dict(zip(("dx", "dy", "dz"), d.round(4).tolist())),
-                rays=len(m["observations"]),
+                rays=rays,
             )
         )
     return dict(
@@ -415,16 +418,51 @@ def locate(project, views, work):
     )
 
 
-def intersect(obs, views):
-    """Least-squares point nearest to the mark's rays; the kernel refines the same rays."""
-    a, b = np.zeros((3, 3)), np.zeros(3)
-    for j, u, v in obs:
-        fx, fy, cx, cy = views[j]["k"]
-        d = np.array(views[j]["r"]).T @ [(u - cx) / fx, (v - cy) / fy, 1.0]
-        p = np.eye(3) - np.outer(d, d) / (d @ d)
-        a += p
-        b += p @ views[j]["c"]
-    return np.linalg.solve(a, b)
+def triangulate(obs, views, limit=3.0, hypotheses=2016):
+    """ovg-processing gcp::triangulate with the policy in src/main.rs (2 views, 1 degree, 3 px,
+    2016 pairs): the ray pair with most inliers, then refit and refine on pixels until the inliers
+    settle. fit.markers must show the point and ray count the kernel used, without a bad click."""
+    r, c, k = (np.array([views[j][n] for j, _, _ in obs], float) for n in "rck")
+    px = np.array([[u, v] for _, u, v in obs], float)
+    d = np.einsum("nji,nj->ni", r, np.c_[(px - k[:, 2:]) / k[:, :2], np.ones(len(obs))])
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    cos = math.cos(math.radians(1))
+
+    def error(x, ids):
+        q = np.einsum("nij,nj->ni", r[ids], x - c[ids])
+        return k[ids, :2] * q[:, :2] / q[:, 2:] + k[ids, 2:] - px[ids], q[:, 2]
+
+    def score(x):
+        e, z = error(x, slice(None))
+        e = np.linalg.norm(e, axis=1)
+        ok = (z > 1e-9) & (e <= limit)
+        return np.flatnonzero(ok).tolist(), float(((e[ok] / limit) ** 2).sum())
+
+    def intersect(ids):
+        p = np.eye(3) - np.einsum("ni,nj->nij", d[ids], d[ids])
+        return np.linalg.solve(p.sum(0), np.einsum("nij,nj->i", p, c[ids]))
+
+    def spread(ids):
+        return len(ids) >= 2 and bool((np.abs(d[ids] @ d[ids].T) <= cos).any())
+
+    best = None
+    pairs = sorted((abs(d[i] @ d[j]), i, j) for i, j in combinations(range(len(obs)), 2))
+    for angle, i, j in pairs[:hypotheses]:
+        if angle > cos:
+            break
+        ids, cost = score(intersect([i, j]))
+        if spread(ids) and (best is None or (len(ids), -cost) > (len(best[0]), -best[1])):
+            best = ids, cost
+    ids = best and best[0]
+    for _ in range(8):
+        if not ids:
+            break
+        x = least_squares(lambda x: error(x, ids)[0].ravel(), intersect(ids), method="lm").x
+        ids, old = score(x)[0], ids
+        if ids == old:
+            return x, len(ids)
+        ids = ids if spread(ids) else None
+    raise ValueError("Tia của mốc không hội tụ.")
 
 
 def convert(points, fit):

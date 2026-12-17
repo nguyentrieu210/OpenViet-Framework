@@ -1,5 +1,6 @@
 """SPEC 116 desktop compute: thread budget, parallel decode, EXIF focal, GPS pairing, report fields."""
 
+import copy
 import hashlib
 import json
 import os
@@ -117,6 +118,7 @@ class Alignment(unittest.TestCase):
         plain["profile"].update(cls.PROFILE)
         (base / "plain/work").mkdir()
         cls.plain = align(plain, base / "plain", base / "plain/work", settings(plain["profile"]), lambda *_: None)
+        cls.project, cls.work = plain, base / "plain/work"
         root = base / "exif"
         p = make(root)
         p["ref"]["focal"] = 0
@@ -159,10 +161,31 @@ class Alignment(unittest.TestCase):
         self.assertEqual(len(markers), 7)
         self.assertEqual({m["role"] for m in markers.values()}, {"control", "check"})
         self.assertTrue(all(m["rays"] >= 2 for m in markers.values()))
-        # The Python ray intersection reproduces the kernel's own check residuals.
+        # fit.markers repeats the kernel's triangulation, so check marks equal its residuals.
         for q in r["fit"]["residuals"]:
             m = markers[q["id"]]
-            self.assertLess(np.abs(np.array([m["dx"], m["dy"], m["dz"]]) - q["delta_m"]).max(), 0.01)
+            self.assertLess(np.abs(np.array([m["dx"], m["dy"], m["dz"]]) - q["delta_m"]).max(), 0.001)
+
+    def test_bad_click_is_dropped_like_the_kernel(self):
+        """One click 40 px off on a check and a control mark: the kernel keeps the other rays."""
+        p = copy.deepcopy(self.project)
+        seen = {v["i"] for v in self.plain["views"]}
+        rays = {}
+        for role in ("check", "control"):
+            m = max((m for m in p["marks"] if m["role"] == role), key=lambda m: len(m["observations"]))
+            next(o for o in m["observations"] if o[0] in seen)[1] += 40
+            rays[m["id"]] = sum(o[0] in seen for o in m["observations"]) - 1
+        fit = locate(p, self.plain["views"], self.work)
+        markers = {m["id"]: m for m in fit["markers"]}
+        self.assertTrue(fit["passed"])
+        self.assertEqual({i: markers[i]["rays"] for i in rays}, rays)
+        clean = {m["id"]: m for m in locate(self.project, self.plain["views"], self.work)["markers"]}
+        for i in rays:
+            # An intersection over every click moved these marks by 1.4 to 1.9 m.
+            self.assertLess(max(abs(markers[i][k] - clean[i][k]) for k in ("dx", "dy", "dz")), 0.01)
+        for q in fit["residuals"]:
+            m = markers[q["id"]]
+            self.assertLess(np.abs(np.array([m["dx"], m["dy"], m["dz"]]) - q["delta_m"]).max(), 0.001)
 
 
 class GpsResiduals(unittest.TestCase):
