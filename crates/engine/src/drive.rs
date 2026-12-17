@@ -263,3 +263,64 @@ pub trait DriveStore: Send + Sync {
         bytes: Option<Vec<u8>>,
     ) -> Result<()>;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn new_item(change: Action) -> Change {
+        let id = Uuid::new_v4();
+        Change {
+            id,
+            operation: id,
+            revision: 0,
+            change,
+        }
+    }
+    fn upload(size: u64) -> Change {
+        new_item(Action::Upload {
+            name: "data.bin".into(),
+            parent: None,
+            content_type: "application/octet-stream".into(),
+            hash: "0".repeat(64),
+            size,
+        })
+    }
+    fn stored(size: u64) -> Item {
+        Item {
+            id: Uuid::new_v4(),
+            name: "old.bin".into(),
+            folder: false,
+            parent: None,
+            content_type: String::new(),
+            size,
+            revision: 1,
+            modified: Utc::now(),
+            trashed: false,
+            organization: false,
+            readers: vec![],
+        }
+    }
+    fn over_quota(result: Result<Option<Item>>) -> bool {
+        matches!(result, Err(EngineError::Conflict(m)) if m == "drive quota exceeded")
+    }
+
+    #[test]
+    fn drive_quota_counts_account_and_tenant_bytes_but_not_folders() {
+        let limits = (100, 1000);
+        let mine = [stored(60)];
+        assert!(upload(40).plan_with_limits(&mine, 60, 1, "me", limits).unwrap().is_some());
+        assert!(over_quota(upload(41).plan_with_limits(&mine, 60, 1, "me", limits)));
+        // Another account's bytes only count against the organization total.
+        assert!(upload(100).plan_with_limits(&[], 900, 1, "peer", limits).unwrap().is_some());
+        assert!(over_quota(upload(1).plan_with_limits(&[], 1000, 1, "peer", limits)));
+        let folder = new_item(Action::Folder {
+            name: "Docs".into(),
+            parent: None,
+        });
+        assert!(folder
+            .plan_with_limits(&[stored(100)], 1000, 1, "me", limits)
+            .unwrap()
+            .is_some());
+    }
+}
