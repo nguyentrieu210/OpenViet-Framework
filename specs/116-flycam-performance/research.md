@@ -129,4 +129,26 @@ Chưa đo.
 Chưa đo.
 
 ### Xử lý Windows: sản phẩm và nhân
-Chưa đo.
+Nhánh claude/flycam-perf-parity-desktop: T040 f24cd6b, T041 b81e138, T042 ee2736a. Mã main là bản `git archive origin/main` 81d6e6b (tools/flycam như b4d4e88). Cả hai dùng nhân release dựng từ OpenVietGis 277af6fb: main ở ~/ov/wt/perf-desktop-kernel/bin/release, nhánh ở ~/ov/wt/flycam-perf-parity-desktop-kernel/bin/{t040,t041} (`cargo build --release --locked`). Môi trường ~/ov/wt/perf-desktop-env, OPENBLAS_NUM_THREADS=1, OMP_NUM_THREADS=2, `nice -n 10`. Main và nhánh chạy xen kẽ, mỗi bên 3 lần; trong ngoặc là từng lần; tải là tải 1 phút lúc bắt đầu từng lần.
+
+| Kịch bản | main | nhánh | Tải |
+|---|---|---|---|
+| Nhân mỗi ô 1024×571, 16 camera 960×720, 536380 đỉnh (tilecheck.py, ô đầu của lần chạy 27 ảnh) | debug 2,00 s (2,08, 2,00, 1,78); release 0,40 s (0,40, 0,38, 0,44) | T040 (Renderer và lưới): 0,285 s với 2 luồng, 0,226 s với 8 luồng. Nhân cuối không OBJ: 0,255 s (2 luồng), 0,189 s (8 luồng). ortho.rgba và ground.bin trùng byte với main | 7,11; 7,25; nhánh 6,73 đến 6,35 |
+| Ghi OBJ của ô trên (79405402 byte) | np.savetxt 2,77 s (2,73, 2,77, 2,94) | nhân ghi 0,38 s với 2 luồng (0,37, 0,43, 0,38), 0,43 s với 8 luồng, gồm 0,06 s chép văn bản; văn bản trùng byte | như trên |
+| Chiều sâu 39 cặp, chạy lại sản phẩm chế độ tiết kiệm trên một kết quả căn ảnh chung (prodcheck.py), mã T041 | 6,59 s (6,59, 8,09, 5,83) | 3,10 s (4,01, 2,94, 3,10), nhanh 2,1× | main 4,43, 5,93, 6,25; nhánh 5,20, 6,33, 5,59 |
+| Cùng kịch bản, mã T042 | chiều sâu 6,59 s (6,59, 6,13, 8,11); bề mặt 4,12 s; tổng 12,19 s (11,72, 12,19, 14,15) | chiều sâu 4,06 s (2,91, 4,63, 4,06), nhanh 1,62×; bề mặt gồm lấp lỗ, COG, ảnh xem trước 3,51 s; tổng 9,62 s (7,07, 10,35, 9,62) | main 2,83, 2,93, 4,02; nhánh 2,93, 3,10, 4,61 |
+| Bộ đệm chiều sâu 39 cặp | 524144286 byte, 13,4 MB mỗi cặp | 291210354 byte, 7,47 MB mỗi cặp, 0,556× | |
+| Đỉnh RSS khi chạy lại sản phẩm | 261 đến 295 MiB | 327 đến 387 MiB | |
+| Chuỗi đầy đủ chế độ tiết kiệm, 27 ảnh 4000×3000, bộ đệm mới, đầu ra ortho, dsm, dtm, mesh (bench_flight.py --mode low) | 94,01 s (94,01, 93,08, 98,18); căn ảnh 79,9 s; sản phẩm 15,33 s (stereo 9,27, lập chỉ mục 1,68, ô 4,56) | 82,42 s (89,79, 76,74, 82,42), 0,877× main; căn ảnh 73,7 s; sản phẩm 8,54 s (stereo 3,62, lập chỉ mục 1,45, ô 3,35), 0,557× | main 3,52, 8,76, 7,46; nhánh 7,55, 9,32, 11,66 |
+| Bộ đệm của chuỗi đầy đủ | 624,7 MB | 391,7 MB | |
+
+Đối chiếu sản phẩm (cmpout.py trên lần chạy sản phẩm thứ nhất):
+- DSM của T041 so với main: trung vị lệch 0, trung bình 1,3 µm, p99 3,8 µm; 4 trong 137878 ô lệch quá 1 mm (lớn nhất 30,6 mm) vì điểm cách mép ô vài µm đổi ô khi lưu float32. DTM: 2 trong 130778 ô quá 1 mm. Ortho khác 57 điểm ảnh do DEM khác; gốc lưới lệch 2,8e-7 m. Mã main chạy hai lần cho kết quả trùng nhau.
+- T042, gdalinfo (GDAL 3.10.3) trên ortho.tif, dsm.tif, dtm.tif: LAYOUT=COG, COMPRESSION=DEFLATE, khối 256×256, tổng quan 266×143 và 133×71; DSM và DTM có NoData Value=-9999 và không còn NaN. Main ghi NoData nan, không có tổng quan. Độ phủ trước và sau lấp: DSM 0,9031 lên 0,9056 (thêm 386 ô), DTM 0,8566 lên 0,8991 (thêm 6501 ô). Tệp lớn hơn vì có tổng quan: dsm.tif 215 lên 341 KB, ortho.tif 422 lên 554 KB.
+- Lấp lỗ bằng rasterio fillnodata với 20 lần làm trơn: trên mặt phẳng nghiêng, lỗ 5×5 sai 0,1 mm (không làm trơn 13,6 mm), lỗ 9×9 sai 1,25 mm; lỗ 30×30 và dải mép giữ -9999 (test_products.HoleFill). Lưới 4000² mất 0,32 s.
+
+Kết luận:
+- Đạt: nhân mỗi ô ≤ 0,3 s với ortho trùng byte (T040); stereo ≥ 1,4× (39 cặp); OBJ ≤ 0,5 s cùng văn bản (đo trên ô 536380 đỉnh; ô 768² khoảng 591000 đỉnh, ước tính 0,42 đến 0,47 s); bộ đệm ≤ 0,6×; COG, NoData -9999, lấp lỗ, độ phủ trong báo cáo (T042); test_flight qua.
+- Chưa đạt: chuỗi đầy đủ 0,877× main, chưa tới 0,75×, vì căn ảnh chiếm khoảng 80 trong 94 s và nằm ngoài cụm này (T031, T032). DSM có 4 ô lệch quá 1 mm như trên. Vì vậy T041 chưa đánh dấu.
+- Chưa kiểm: bản dựng chéo Windows với LTO (không dựng được trên i7), luồng OpenCV trên Windows (Concurrency runtime thay cho pthreads), gdalinfo trên bản đóng gói Windows thật, ảnh drone thật.
+- Script đo nằm ngoài repo trên i7: ~/ov/wt/flycam-perf-parity-desktop-{tilecheck.py, prodcheck.py, prodrun.sh, fullrun.sh, cmpout.py, gate.sh}.
