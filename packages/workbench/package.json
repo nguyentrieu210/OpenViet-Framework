@@ -10,6 +10,7 @@
     "./gis": "./src/gis/GisWorkbench.tsx",
     "./gis/fieldMath": "./src/gis/fieldMath.ts",
     "./gis/map": "./src/gis/map.ts",
+    "./gis/desktop.css": "./src/gis/desktop.css",
     "./style.css": "./src/style.css"
   },
   "scripts": {

@@ -56,9 +56,9 @@ export function Recovery({
   }
   if (!jobs.length && !error) return null;
   return (
-    <section aria-label="Dự án tự lưu" className="fly-recovery">
+    <section aria-label="Dự án tự lưu" className="fly-card fly-recovery">
       <header>
-        <strong>Dự án trên máy này</strong>
+        <h2>Dự án trên máy này</h2>
         <small>Khoảng {volume(jobs.reduce((total, j) => total + size(j), 0))}</small>
       </header>
       {error && <div role="alert">{error}</div>}
@@ -72,12 +72,14 @@ export function Recovery({
               {j.durable ? '' : ' · Bộ nhớ tạm'}
             </small>
           </div>
-          <Button type="primary" disabled={busy || !!removing} onClick={() => onOpen(j)}>
-            {j.complete ? 'Mở kết quả đã lưu' : 'Chạy tiếp'}
-          </Button>
-          <Button disabled={busy || !!removing} onClick={() => remove(j)}>
-            Xóa bản lưu
-          </Button>
+          <span className="fly-actions">
+            <Button type="primary" disabled={busy || !!removing} onClick={() => onOpen(j)}>
+              {j.complete ? 'Mở kết quả đã lưu' : 'Chạy tiếp'}
+            </Button>
+            <Button status="danger" disabled={busy || !!removing} onClick={() => remove(j)}>
+              Xóa bản lưu
+            </Button>
+          </span>
         </article>
       ))}
       <small>

@@ -1,262 +1,375 @@
-.ov-fly {
+/* Flycam workbench. Theme tokens only: no literal colours, so light, dark and every palette apply. */
+.fly-standalone {
   display: flex;
   flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  overflow: auto;
-  color: var(--text-primary);
+  height: 100dvh;
   background: var(--surface-page);
-  font: 14px/1.45 var(--ov-font);
+  color: var(--text-primary);
+  font-family: var(--ov-font);
 }
-.ov-fly[data-over='true'] {
-  outline: 2px dashed var(--wb-active,var(--fly-action));
-  outline-offset: -5px;
-}
-.ov-fly h2,
-.ov-fly h3,
-.ov-fly p {
-  margin: 0;
-}
-.ov-fly h2 {
-  font-size: 17px;
-}
-.ov-fly-tools {
+.fly-appbar {
   display: flex;
+  flex: none;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 14px;
-  flex-wrap: wrap;
-}
-.ov-fly > .ov-fly-tools {
+  gap: var(--ov-space-s);
+  height: 40px;
+  padding: 0 var(--ov-space-m);
+  color: var(--wb-header-text);
+  background: var(--wb-header);
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--surface-card);
+  font-size: var(--ov-body);
 }
-.ov-fly-tools span,
-.ov-fly small,
-.ov-fly p,
-.ov-fly figcaption span {
-  color: var(--text-muted);
-  font-size: 13px;
+.fly-appbar .fly-mark {
+  display: grid;
+  width: 24px;
+  height: 24px;
 }
-.ov-fly-tools [role='status'] {
-  margin-right: auto;
+.fly-appbar small {
+  color: var(--wb-header-muted);
+  font-size: var(--ov-caption);
 }
-.ov-fly-start {
-  flex: 1;
+.fly-appbar button {
   display: grid;
   place-items: center;
-  align-content: center;
-  text-align: center;
-  padding: 24px;
-  gap: 10px;
-  background: radial-gradient(ellipse at center, var(--surface-selected), transparent 68%);
-}
-.ov-fly-start > svg {
-  color: var(--wb-active,var(--fly-action));
-  font-size: 42px;
-}
-.ov-fly-start h3 {
-  font-size: 21px;
-}
-.ov-fly-start button {
-  margin-block: 8px;
-}
-.ov-fly-main {
-  flex: 1;
-  min-height: 260px;
-  display: grid;
-  grid-template-columns: clamp(216px, 25%, 340px) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-}
-.ov-fly aside {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  background: var(--surface-card);
-  border-right: 1px solid var(--border-subtle);
-}
-.ov-fly-list {
-  flex: 1;
-  overflow: auto;
-  padding: 0 6px;
-  scrollbar-width: thin;
-}
-.ov-fly-list button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 10px;
+  width: var(--ov-control-m);
+  height: var(--ov-control-m);
+  margin-left: auto;
   color: inherit;
   background: none;
-  font: inherit;
-  cursor: pointer;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--ov-radius);
+  font-size: 16px;
+  cursor: pointer;
 }
-.ov-fly-list button:hover {
+.fly-appbar button:hover {
   background: var(--surface-hover);
 }
-.ov-fly-list [aria-pressed='true'] {
-  background: var(--surface-selected);
-  color: var(--wb-active,var(--fly-action));
-  font-weight: 600;
-}
-.ov-fly-list span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-right: auto;
-}
-.ov-fly-list small {
-  flex: none;
-  font-size: 12px;
-}
-.ov-fly figure {
+
+.ov-fly {
+  --fly-canvas: color-mix(in srgb, var(--surface-page) 90%, var(--ov-teal));
+  --fly-camera: var(--wb-active);
+  --fly-done: color-mix(in srgb, var(--ov-teal) 62%, var(--text-primary));
   display: flex;
+  flex: 1;
   flex-direction: column;
+  height: 100%;
   min-height: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  background: var(--surface-page);
+  font: 13px/1.4 var(--ov-font);
+}
+.ov-fly[data-over='true'] {
+  outline: 2px dashed var(--wb-active);
+  outline-offset: -4px;
+}
+.ov-fly :is(h2, h3, p) {
   margin: 0;
 }
-.ov-fly-image {
-  min-height: 0;
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
-}
-.ov-fly-image img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  border-radius: 4px;
-}
-.ov-fly figcaption {
-  display: grid;
-  gap: 2px;
-  padding: 12px 16px;
-  overflow-wrap: anywhere;
-  border-top: 1px solid var(--border-subtle);
-  background: var(--surface-card);
+.ov-fly :is(button, a, input, select, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--wb-active);
+  outline-offset: 1px;
 }
 
-.ov-fly .fly-title,
-.ov-fly select,
-.ov-fly .fly-form input:not([type='checkbox']) {
-  min-width: 0;
-  width: 100%;
+/* Menu bar and toolbar reuse the GIS desktop strips. */
+.ovg-desktop.fly-chrome .ovg-command-line {
+  gap: var(--ov-space-s);
+}
+.fly-menubar {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding-left: 3px;
+  white-space: nowrap;
+}
+.fly-menubar > div {
+  position: relative;
+}
+.ovg-desktop .fly-menubar > div > button {
+  height: 22px;
+  padding: 1px 7px;
+}
+.ov-fly .ovg-menu [role^='menuitem'][aria-disabled='true'] {
+  opacity: 0.62;
+  cursor: default;
+}
+.ov-fly .ovg-menu [role^='menuitem'][aria-disabled='true']:hover {
+  color: inherit;
+  background: none;
+}
+.ov-fly .ovg-menu .fly-why {
+  margin-left: auto;
+  padding-left: var(--ov-space-l);
+  color: var(--text-muted);
+}
+.ov-fly .ovg-menu .fly-why + small {
+  margin-left: var(--ov-space-m);
+}
+.ovg-desktop.fly-chrome .fly-title {
+  width: clamp(150px, 18vw, 280px);
+  height: 21px;
+  margin-left: auto;
+  padding: 1px 6px;
   font: inherit;
-  padding: 6px 8px;
   color: inherit;
   background: var(--surface-card);
   border: 1px solid var(--border-control);
-  border-radius: 5px;
+  border-radius: 2px;
 }
-.ov-fly .fly-title {
-  width: clamp(150px, 21%, 350px);
-  margin-right: auto;
+.fly-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
 }
-.fly-actions,
+.ov-fly .ovg-tools-row .fly-toolbar .ovg-strip:last-child {
+  border-right: 0;
+}
+.ov-fly .ovg-tools-row button[aria-disabled='true'] {
+  opacity: 0.34;
+  filter: grayscale(1);
+  cursor: default;
+}
+.ov-fly .ovg-tools-row button[aria-disabled='true']:hover {
+  background: none;
+  border-color: transparent;
+}
+.fly-autosave {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 0 var(--ov-space-s);
+  white-space: nowrap;
+}
+.fly-autosave input {
+  accent-color: var(--wb-active);
+}
 .fly-status {
   display: flex;
   align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(46vw, 620px);
+  margin-left: auto;
+  padding: 0 var(--ov-space-s);
 }
-.fly-tabs,
-.fly-status,
-.fly-view > .fly-actions {
-  padding: 8px 12px;
+.fly-autosave + .fly-status {
+  margin-left: 0;
+}
+.fly-status span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fly-status progress {
+  flex: none;
+  width: 110px;
+  accent-color: var(--wb-active);
+}
+.ovg-desktop .fly-status button {
+  border-color: var(--border-control);
+  background: var(--surface-card);
+}
+.fly-chrome .arco-btn {
+  flex: none;
+  margin-right: var(--ov-space-xs);
+}
+
+/* Dock */
+.fly-space {
+  position: relative;
+  z-index: 0;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.ov-fly .fly-space .ovf-dockview {
+  width: 100%;
+  height: 100%;
+  --dv-tabs-and-actions-container-height: 30px;
+  --dv-tabs-and-actions-container-font-size: 12px;
+  --dv-tab-font-size: 12px;
+  --dv-tab-margin: 0;
+  --dv-tabs-and-actions-container-background-color: var(--wb-tabbar);
+  --dv-group-view-background-color: var(--surface-card);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--surface-card);
+  --dv-activegroup-visiblepanel-tab-color: var(--wb-active);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--wb-tabbar);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-muted);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--surface-card);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--text-primary);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--wb-tabbar);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-muted);
+  --dv-tab-divider-color: var(--border-subtle);
+  --dv-separator-border: var(--border-control);
+  --dv-sash-color: var(--border-subtle);
+  --dv-active-sash-color: var(--wb-active);
+  --dv-drag-over-background-color: color-mix(in srgb, var(--wb-active) 14%, transparent);
+  --dv-drag-over-border-color: var(--wb-active);
+  --dv-icon-hover-background-color: var(--surface-hover);
+  --dv-scrollbar-background-color: var(--surface-hover);
+  --dv-paneview-active-outline-color: var(--wb-active);
+}
+.fly-tab {
+  gap: 6px;
+  padding-right: 2px;
+  font-size: 12px;
+}
+.fly-tab svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.fly-tab span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fly-tab button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  padding: 0;
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.fly-tab button:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+.fly-slot {
+  height: 100%;
+  overflow: auto;
+  container-type: inline-size;
+  background: var(--surface-card);
+}
+.fly-slot:is([data-pane='photo'], [data-pane='model'], [data-pane='ortho'], [data-pane='dem']) {
+  overflow: hidden;
+  background: var(--fly-canvas);
+}
+.fly-pane {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.fly-empty {
+  padding: var(--ov-space-m);
+  color: var(--text-muted);
+}
+
+/* Viewers */
+.fly-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+}
+.fly-viewbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-space-xs);
+  min-height: 30px;
+  padding: 3px 6px;
+  font-size: 12px;
   background: var(--surface-card);
   border-bottom: 1px solid var(--border-subtle);
 }
-.fly-status {
-  background: var(--surface-selected);
-  overflow-wrap: anywhere;
+.fly-viewbar :is(span, small) {
+  color: var(--text-muted);
 }
-.fly-actions button:not(.arco-btn),
-.fly-form button {
-  background: var(--surface-raised);
-  border: 1px solid var(--border-control);
-  border-radius: 5px;
-  padding: 6px 10px;
+.ov-fly :is(.fly-viewbar, .fly-form, .fly-files) button:not(.arco-btn) {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 8px;
   color: inherit;
   font: inherit;
-  cursor: pointer;
   text-align: left;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-control);
+  border-radius: var(--ov-radius);
+  cursor: pointer;
 }
-.fly-actions button:disabled,
-.fly-form button:disabled {
-  opacity: 0.52;
+.ov-fly :is(.fly-viewbar, .fly-form, .fly-files) button:not(.arco-btn):not(:disabled):hover {
+  border-color: var(--wb-active);
+}
+.ov-fly :is(.fly-viewbar, .fly-form) button[aria-pressed='true'],
+.ov-fly .fly-form .fly-primary {
+  color: var(--wb-active);
+  background: var(--surface-selected);
+  border-color: var(--wb-active);
+  font-weight: 600;
+}
+.ov-fly :is(.fly-viewbar, .fly-form, .fly-files) button:disabled {
+  opacity: 0.45;
   cursor: default;
 }
-.fly-actions button:not(.arco-btn)[aria-pressed='true'],
-.fly-form button[aria-pressed='true'],
-.fly-form .fly-primary {
-  background: var(--fly-action);
-  color: #fff;
-  border-color: var(--fly-action);
-}
-.fly-actions button:not(:disabled):hover,
-.fly-form button:not(:disabled):hover {
-  border-color: var(--fly-action);
-}
-.ov-fly-main[data-panel='true'] {
-  grid-template-columns: clamp(196px, 20%, 290px) minmax(120px, 1fr) clamp(272px, 26%, 375px);
-}
-.fly-side {
-  padding: 0;
-  margin: 0;
-  border: 0;
-  min-width: 0;
+.fly-view canvas {
+  flex: 1;
+  width: 100%;
   min-height: 0;
-  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  background: var(--fly-canvas);
 }
-.fly-form {
-  height: 100%;
-  min-width: 0;
-  overflow: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px;
+.fly-hint {
+  padding: 4px 8px;
+  color: var(--text-muted);
+  font-size: 12px;
   background: var(--surface-card);
-  border-left: 1px solid var(--border-subtle);
-  overflow-wrap: anywhere;
+  border-top: 1px solid var(--border-subtle);
 }
-.fly-form h3 {
-  font-size: 15px;
-  margin-top: 5px;
+.fly-raster {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  cursor: crosshair;
+  background: var(--fly-canvas);
 }
-.fly-form label {
-  display: grid;
-  gap: 4px;
-  font-size: 13px;
-  min-width: 0;
+.fly-raster img {
+  display: block;
+  width: 100%;
 }
-.fly-form .fly-check {
-  display: flex;
-  gap: 6px;
-  align-items: center;
+.fly-raster svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
-.fly-grid,
-.fly-modes {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+.fly-raster polygon {
+  fill: color-mix(in srgb, var(--wb-active) 26%, transparent);
+  stroke: var(--surface-card);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.fly-raster circle {
+  fill: var(--wb-active);
+  stroke: var(--surface-card);
+  vector-effect: non-scaling-stroke;
 }
 .ov-fly-image {
-  display: block;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
+  padding: var(--ov-space-m);
   text-align: center;
+  background: var(--fly-canvas);
 }
 .fly-frame {
   position: relative;
 }
-.fly-frame svg,
-.fly-frame img {
+.fly-frame :is(img, svg) {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -266,266 +379,738 @@
 .fly-frame svg {
   pointer-events: none;
 }
-.fly-result {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(285px, 27%, 400px);
-  grid-template-rows: minmax(0, 1fr);
-}
-.fly-view {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-}
-.fly-view canvas,
-.fly-raster {
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-  touch-action: none;
-}
-.fly-view canvas {
-  cursor: grab;
-}
-.fly-view small {
-  padding: 8px;
-}
-.fly-raster {
-  overflow: auto;
+.ov-fly-image[data-place='true'] img {
   cursor: crosshair;
-  background: #10212c;
 }
-.fly-raster img {
-  display: block;
-  width: 100%;
+.fly-frame g {
+  fill: var(--wb-active);
+  stroke: var(--surface-card);
 }
-.fly-raster svg {
-  position: absolute;
-  inset: 0;
-  height: 100%;
-  width: 100%;
-  pointer-events: none;
+.fly-frame g[data-role='check'] {
+  fill: var(--danger);
 }
-.ov-fly .fly-brand {
-  font-size: 23px;
-  color: var(--fly-action);
-  vertical-align: -1px;
-}
-.ov-fly .ov-fly-tools .arco-btn span {
-  color: inherit;
-  font-size: inherit;
-}
-.ov-fly .arco-btn-primary:not(:disabled) {
-  color: white;
-  background: var(--fly-action);
-  border-color: var(--fly-action);
-}
-.ov-fly .arco-btn-primary:not(:disabled):hover {
-  background: var(--fly-hover);
-}
-.ov-fly .arco-btn {
-  border-radius: 5px;
-}
-.ov-fly-start {
-  background:
-    radial-gradient(ellipse at center, var(--surface-card), transparent 74%),
-    radial-gradient(
-      circle at 1px 1px,
-      color-mix(in srgb, var(--text-muted) 14%, transparent) 1px,
-      transparent 1.3px
-    );
-  background-size:
-    auto,
-    24px 24px;
-}
-.ov-fly-start .fly-terrain {
-  width: clamp(180px, 26vw, 350px);
-  height: auto;
-  color: var(--fly-action);
-}
-.ov-fly-start .fly-actions {
-  margin-block: 6px;
-}
-.ov-fly-start .arco-btn {
-  height: 39px;
-  padding: 0 20px;
-}
-.ov-fly-start h3 {
-  font-size: clamp(21px, 1.9vw, 28px);
-  letter-spacing: -0.02em;
-}
-.ov-fly-start p {
-  font-size: 15px;
-}
-.ov-fly .fly-form p {
-  border-left: 3px solid #c88a35;
-  padding: 7px 10px;
-  background: var(--surface-raised);
-}
-.ov-fly .fly-form h3:not(:first-child) {
-  margin-top: 10px;
-  padding-top: 10px;
+.ov-fly figcaption {
+  display: grid;
+  flex: none;
+  gap: 1px;
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  background: var(--surface-card);
   border-top: 1px solid var(--border-subtle);
 }
-.ov-fly .fly-view canvas {
-  cursor: grab;
-  background: radial-gradient(ellipse at center, #244458, #10212c);
+.ov-fly figcaption span {
+  color: var(--text-muted);
 }
 
-.ov-fly-report{width:min(1200px,94vw);padding:0;border:1px solid var(--border-subtle);border-radius:10px;background:var(--surface-card);color:var(--text-primary);font-size:13px}
-.ov-fly-report::backdrop{background:#0d1f3570}
-.ov-fly-report>header{display:flex;align-items:center;gap:10px;padding:10px}
-.ov-fly-report>header strong{margin-right:auto}
-.ov-fly-report>div{display:grid;height:min(700px,80vh);grid-template-columns:220px minmax(0,1fr) 236px}
-.ov-fly-report aside,.ov-fly-report form{display:flex;flex-direction:column;gap:8px;min-width:0;padding:10px;overflow:auto}
-.ov-fly-report form{padding:0;flex:none}
-.ov-fly-report :is(button,input,select){font:inherit;background:var(--surface-raised);color:inherit;padding:6px;border:1px solid var(--border-subtle);border-radius:5px;min-width:0}
-.ov-fly-report button{cursor:pointer;overflow-wrap:anywhere}
-.ov-fly-report button:disabled{opacity:.48}
-.ov-fly-report button[aria-pressed=true]{box-shadow:inset 3px 0 var(--brand-accent);background:var(--surface-selected)}
-.ov-fly-report small{display:block}
-.ov-fly-report section{display:grid;place-items:center;background:#16202b;overflow:hidden}
-.ov-fly-report section>div{position:relative;max-width:100%;max-height:100%}
-.ov-fly-report section img{display:block;max-width:100%;max-height:min(700px,80vh);cursor:crosshair}
-.ov-fly-report i{position:absolute;transform:translate(-50%,-50%);pointer-events:none;width:11px;height:11px;border-radius:50%;border:2px solid white;box-shadow:0 0 0 2px #192637;background:#e34040}
-
-.fly-downloads { display: inline-flex; align-items: center; gap: 12px; }
-.fly-downloads a { color: var(--text-primary); font-size: 12px; text-underline-offset: 3px; }
-.fly-downloads span { color:var(--fly-action); font-weight:600; white-space:nowrap; }
-.fly-downloads a {display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
-.fly-downloads a:hover {color:var(--fly-hover)}
-@media(max-width:1280px){.fly-downloads span{display:none}}
-.fly-downloads a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
-
-/* Desktop workspace */
-.fly-desktop {
-  flex: 1 1 0;
-  min-height: 335px;
-  display:grid;
-  grid-template-columns:clamp(208px,19vw,310px) minmax(0,1fr);
-  grid-template-rows:minmax(0,1fr);
-  background:#263749;
+/* Workspace tree */
+.fly-tree {
+  padding: var(--ov-space-xs) 0;
 }
-.fly-desktop .ov-fly-main { grid-template-columns:minmax(0,1fr); }
-.fly-desktop .ov-fly-main[data-panel='true'] {grid-template-columns:minmax(0,1fr) clamp(265px,24vw,370px)}
-.fly-desktop .ov-fly-start {
-  --surface-card:#243649;
-  background:radial-gradient(ellipse at center,#30495d,transparent 72%),radial-gradient(circle at 1px 1px,#ffffff15 1px,transparent 1.3px);
-  background-size:auto,22px 22px;
-  color:#fff;
-  padding:14px;
-  overflow:auto;
-  gap:6px;
+.fly-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.fly-desktop .ov-fly-start :is(p,small) {color:#d2deed}
-.fly-desktop .ov-fly-start .fly-terrain {max-height:clamp(85px,16vh,180px);color:#54d6bc}
-.fly-desktop .fly-view>small {background:var(--surface-card)}
-.fly-desktop .ov-fly-tools {padding:6px 10px;gap:4px}
-.fly-desktop .ov-fly-list button {padding:5px 8px;font-size:13px;border-radius:2px}
-.fly-desktop .ov-fly-image {color:#dce8f5}
-.fly-desktop figcaption {padding:6px 12px;gap:1px}
-.fly-desktop figcaption span {font-size:12px}
-.fly-desktop aside {overflow:auto}
-.fly-desktop .ov-fly-list {min-height:65px}
-.fly-tree {border-bottom:1px solid var(--border-subtle); padding:0 0 6px; font-size:13px}
-.fly-tree strong {display:block;padding:7px 12px;background:var(--surface-page);border-bottom:1px solid var(--border-subtle)}
-.fly-tree div {margin:8px 10px 4px;font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.fly-tree div svg {color:#ca8c2e;margin-right:4px}
-.fly-tree button, .fly-film button {
-  display:flex; align-items:center;gap:8px;
-  color:inherit;cursor:pointer;background:transparent;font:inherit;border:0;
+.fly-tree [role='treeitem'] {
+  outline: none;
+  cursor: pointer;
 }
-.fly-tree button {padding:5px 10px 5px 31px;width:100%;position:relative}
-.fly-tree button:before {content:"";position:absolute;left:16px;top:0;height:50%;width:9px;border:solid var(--border-control);border-width:0 0 1px 1px}
-.fly-tree button small {margin-left:auto;font-size:12px}
-.fly-tree button svg {color:var(--fly-action);font-size:15px}
-.fly-tree button:hover:not(:disabled),.fly-film button:hover:not(:disabled) {background:var(--surface-hover)}
-.fly-tree button[aria-pressed=true] {background:var(--surface-selected);box-shadow:inset 3px 0 var(--fly-action);font-weight:600}
-.fly-tree button:disabled,.fly-film button:disabled {opacity:.55;cursor:default}
-.ov-fly>.ov-fly-tools,.ov-fly>.fly-tabs {padding:6px 12px;justify-content:flex-start}
-.ov-fly>.ov-fly-tools h2 {margin-right:8px}
-.ov-fly>.ov-fly-tools .fly-downloads {margin-left:auto}
-.ov-fly>.ov-fly-tools .fly-title {width:clamp(134px,16vw,270px)}
-.ov-fly .arco-btn {padding-inline:11px}
-.fly-steps {display:flex;gap:6px}
-.ov-fly .fly-steps button {display:flex;gap:6px;align-items:center;border:none;background:transparent;padding:4px 8px;font-size:13px}
-.ov-fly .fly-steps button[aria-current="step"] {color:var(--wb-active,var(--fly-action));font-weight:600;opacity:1}
-.fly-steps b {width:22px;height:22px;display:grid;place-items:center;border-radius:50%;background:var(--surface-page);box-shadow:inset 0 0 0 1px var(--border-control)}
-.fly-steps [aria-current="step"] b {background:var(--fly-action);color:#fff;box-shadow:none}
-.fly-checkbar {display:flex;align-items:center;gap:8px;padding:6px 14px;font-size:13px;background:var(--surface-selected);border-bottom:1px solid var(--border-subtle)}
-.fly-checkbar>div {margin-right:auto}
-.fly-checkbar[data-blocked=true] {box-shadow:inset 4px 0 #d79527;background:color-mix(in srgb,#d79527 11%,var(--surface-card))}
-.fly-film {border-top:1px solid var(--border-control);background:var(--surface-card);height:106px;flex:none;display:flex;align-items:center;padding:6px 12px;gap:6px}
-.fly-film>div:first-child {display:grid;min-width:90px;gap:3px}
-.fly-strip {display:flex;align-items:center;flex:1;min-width:0;gap:6px}
-.fly-strip button {width:102px;min-width:0;flex-direction:column;padding:4px;gap:2px;border:2px solid transparent;border-radius:4px}
-.fly-strip button[aria-pressed=true] {border-color:var(--fly-action);background:var(--surface-selected)}
-.fly-strip img,.fly-strip span {width:100%;height:55px;object-fit:contain;background:#202e3e;color:white}
-.fly-strip small {font-size:11px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;width:100%}
-.fly-form button[aria-expanded] {display:flex;justify-content:space-between;align-items:center}
-.fly-form button[aria-expanded]:after {content:'＋'}
-.fly-form button[aria-expanded=true]:after {content:'−'}
-@media (max-height:740px) {
-  .fly-film {height:83px}
-  .fly-strip img,.fly-strip span {height:42px}
-  .fly-desktop {min-height:325px}
-  .fly-tree button {padding-block:2px}
-  .fly-desktop .ov-fly-tools {padding-block:3px}
-}
-.ov-fly {--fly-action:var(--ov-action,#1263ac);--fly-hover:var(--ov-action-hover,#0c4f90)}
-.ov-fly .fly-steps {gap:2px;align-items:center;flex-wrap:wrap}
-.ov-fly .fly-steps button {height:38px;padding:5px 10px;color:var(--text-primary);font-size:14px;font-weight:500}
-.ov-fly .fly-steps button:not(:disabled):hover {background:var(--surface-hover)}
-.ov-fly .fly-steps button[aria-current="step"] {background:var(--surface-selected);color:var(--fly-action)}
-.ov-fly .fly-steps button[data-ready=true]:not([aria-current]) b {color:var(--fly-action);box-shadow:inset 0 0 0 1px var(--fly-action)}
-.ov-fly .fly-steps button+button {margin-left:8px;position:relative}
-.ov-fly .fly-steps button+button:before {content:'';position:absolute;left:-10px;top:15px;border:solid var(--border-control);border-width:1.5px 1.5px 0 0;width:6px;height:6px;transform:rotate(45deg)}
-.ov-fly .fly-steps button:disabled {opacity:.7}
-.ov-fly .fly-steps button[aria-current] {opacity:1}
-.ov-fly .fly-checkbar .arco-btn-primary {min-width:130px}
-.ov-fly button {border-radius:var(--ov-radius,4px)}
-.ov-fly .fly-status {background:var(--surface-raised);border-left:3px solid var(--fly-action)}
-.fly-status progress {accent-color:var(--fly-action)}
-.ov-fly .fly-form {gap:8px;padding:12px}
-.ov-fly .fly-form h3 {font-size:var(--ov-subtitle)}
-.ov-fly .fly-strip button[aria-pressed=true] {border-color:var(--fly-action)}
-.fly-form button[aria-expanded]:after {content:'+'}
-.fly-form button[aria-expanded=true]:after {content:'−'}
-
-.ov-fly .fly-recovery {
-  display: grid;
-  gap: 8px;
-  padding: 14px 18px;
-  width: min(650px, 92%);
-  background: var(--surface-card);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  text-align: left;
-  max-height: 34vh;
-  overflow: auto;
-  flex-shrink: 0;
-}
-.fly-recovery header, .fly-recovery article {
+.fly-node {
   display: flex;
   align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px var(--ov-space-s);
+}
+.fly-node svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+.fly-node > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fly-node small {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--ov-space-s);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.fly-node small:empty {
+  display: none;
+}
+.fly-node small::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  vertical-align: 1px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+.fly-tree [role='group'] .fly-node {
+  padding-left: 26px;
+}
+.fly-tree [role='treeitem']:hover > .fly-node {
+  background: var(--surface-hover);
+}
+.fly-tree [aria-selected='true'] > .fly-node {
+  background: var(--surface-selected);
+}
+.fly-tree [role='treeitem']:focus-visible > .fly-node {
+  outline: 2px solid var(--wb-active);
+  outline-offset: -2px;
+}
+.fly-tree [data-tone='done'] small {
+  color: var(--fly-done);
+}
+.fly-tree [data-tone='done'] small::before {
+  background: currentColor;
+}
+.fly-tree [data-tone='running'] small {
+  color: var(--wb-active);
+  font-weight: 600;
+}
+.fly-tree :is([data-tone='error'], [data-tone='stale']) small {
+  color: var(--danger);
+}
+.fly-tree [data-tone='error'] small::before {
+  background: currentColor;
+}
+.fly-tree [data-tone='ready'] small::before {
+  color: var(--wb-active);
+}
+.ov-fly .fly-context {
+  position: fixed;
+  z-index: 40;
+  display: grid;
+  min-width: 220px;
+  padding: 3px;
+  font-size: 12px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-control);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--text-primary) 16%, transparent);
+}
+.fly-context [role='menuitem'] {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 27px;
+  padding: 2px 10px 2px 6px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+  background: none;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.fly-context [role='menuitem']:is(:hover, :focus-visible):not([aria-disabled='true']) {
+  color: var(--wb-active);
+  background: var(--surface-selected);
+}
+.fly-context svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+.fly-context small:not(.fly-why) {
+  color: var(--text-muted);
+}
+
+/* Reference */
+.fly-reference {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ov-space-s);
+  padding: var(--ov-space-s);
+}
+.fly-reference h3 {
+  font-size: 13px;
+}
+.fly-table {
+  max-height: 34vh;
+  overflow: auto;
+  border: 1px solid var(--border-subtle);
+}
+.fly-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.fly-table :is(th, td) {
+  padding: 3px 6px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.fly-table :is(th, td):first-child,
+.fly-table tbody th {
+  text-align: left;
+}
+.fly-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-weight: 600;
+  background: var(--wb-tabbar);
+}
+.fly-table tbody tr {
+  cursor: pointer;
+}
+.fly-table tbody tr:hover {
+  background: var(--surface-hover);
+}
+.fly-table tbody tr[data-selected='true'] {
+  background: var(--surface-selected);
+}
+.fly-table tbody th button {
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.fly-table input {
+  accent-color: var(--wb-active);
+}
+.fly-total {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+/* Photos */
+.fly-photos {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.fly-summary {
+  min-width: 0;
+  margin-right: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.fly-viewbar .fly-summary span {
+  color: var(--text-muted);
+}
+.fly-viewbar .fly-summary .fly-why,
+.fly-readiness .fly-why {
+  color: var(--danger);
+}
+.ov-fly .fly-viewbar select {
+  height: 24px;
+  padding: 0 4px;
+  color: inherit;
+  font: inherit;
+  background: var(--surface-card);
+  border: 1px solid var(--border-control);
+  border-radius: var(--ov-radius);
+}
+.ov-fly-list {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 6px;
+  padding: 6px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.ov-fly-list[data-view='grid'] {
+  grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+}
+.ov-fly-list[data-view='list'] {
+  gap: 1px;
+}
+.ov-fly-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  background: var(--surface-raised);
+  border: 2px solid transparent;
+  border-radius: var(--ov-radius);
+  cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 132px;
+}
+.ov-fly-list[data-view='list'] button {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--ov-space-s);
+  padding: 3px 8px;
+  background: none;
+  border-width: 1px;
+  contain-intrinsic-size: auto 26px;
+}
+.ov-fly-list button:hover {
+  background: var(--surface-hover);
+}
+.ov-fly-list button[aria-pressed='true'] {
+  background: var(--surface-selected);
+  border-color: var(--wb-active);
+}
+.ov-fly-list button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ov-fly-list[data-view='list'] button span {
+  flex: 1;
+}
+.ov-fly-list small {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ov-fly-list b {
+  font-weight: 400;
+}
+.ov-fly-list b[data-aligned='true'] {
+  color: var(--fly-done);
+}
+.ov-fly-list b[data-aligned='false'] {
+  color: var(--danger);
+}
+.fly-thumb {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-style: normal;
+  background: var(--fly-canvas);
+  border-radius: 2px;
+}
+.fly-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Console and report */
+.fly-console {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ov-space-m);
+  padding: var(--ov-space-s) var(--ov-space-m);
+}
+@container (min-width: 640px) {
+  .fly-console:has(.fly-report) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  }
+}
+.fly-console h3,
+.fly-report h3 {
+  margin-bottom: var(--ov-space-xs);
+  font-size: 13px;
+}
+.fly-log {
+  margin: 0;
+  padding: 0;
+  font-size: 12px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.fly-log li {
+  padding: 1px 0;
+}
+.fly-log time {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.fly-report p {
+  margin-bottom: var(--ov-space-xs);
+  padding: 4px 8px;
+  font-size: 12px;
+  background: var(--surface-raised);
+  border-left: 3px solid var(--wb-active);
+}
+.fly-report dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 10px;
+  margin: 0;
+  font-size: 12px;
+}
+.fly-report dl > div {
+  display: contents;
+}
+.fly-report dt {
+  color: var(--text-muted);
+}
+.fly-report dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fly-export {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.fly-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: var(--ov-space-xs);
+}
+
+/* Start page */
+.ov-fly-start {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-content: start;
+  gap: var(--ov-space-m);
+  height: 100%;
+  padding: var(--ov-space-l);
+  overflow: auto;
+  background: var(--surface-page);
+}
+.ov-fly-start .fly-begin {
+  grid-row: span 2;
+}
+@container (max-width: 760px) {
+  .ov-fly-start {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ov-fly-start .fly-begin {
+    grid-row: auto;
+  }
+}
+.fly-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: var(--ov-space-l);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--ov-radius);
+}
+.fly-card h2 {
+  font-size: var(--ov-subtitle);
+  line-height: var(--ov-subtitle-line);
+}
+.fly-card :is(p, small) {
+  color: var(--text-muted);
+}
+.fly-begin {
+  min-height: 240px;
+  border: 1px dashed var(--border-control);
+}
+.fly-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-space-s);
+}
+.fly-link {
+  display: inline-flex;
+  align-items: center;
+  height: var(--ov-control-m);
+  padding: 0 var(--ov-space-m);
+  color: var(--text-primary);
+  text-decoration: none;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-control);
+  border-radius: var(--ov-radius);
+}
+.fly-link:hover {
+  color: var(--wb-active);
+  border-color: var(--wb-active);
+}
+.fly-recovery header {
+  display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: 10px;
 }
-.fly-recovery article { padding-top: 8px; border-top: 1px solid var(--border-subtle); }
-.fly-recovery article > div { flex: 1; overflow-wrap: anywhere; }
-.ov-fly .fly-recovery .arco-btn { height: 32px; padding: 0 12px; }
-.fly-autosave { display: flex; gap: 5px; align-items: center; font-size: 13px; white-space: nowrap; }
-.fly-autosave input { accent-color: var(--fly-action); }
-.ov-fly-start:has(.fly-recovery) { align-content: safe center; overflow: auto; }
-.ov-fly-start:has(.fly-recovery) .fly-terrain { display: none; }
+.fly-recovery article {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-space-s);
+  padding-top: var(--ov-space-s);
+  border-top: 1px solid var(--border-subtle);
+}
+.fly-recovery article > div {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fly-recovery article > div > div {
+  color: var(--text-muted);
+}
 
-.ov-fly .fly-quality-bar { flex-wrap:wrap; gap:10px; padding:9px 14px }
-.fly-quality-bar fieldset { min-width:0; padding:0; border:0; margin:0 }
-.fly-quality-bar .fly-quality { display:flex; align-items:center; gap:8px; font-weight:500 }
-.ov-fly .fly-quality select { width:100%; font-variant-numeric:tabular-nums }
-.ov-fly .fly-quality-bar select { width:auto; min-width:168px; background-color:var(--surface-card) }
-.ov-fly .fly-quality-bar>div { flex:1 1 245px; line-height:1.45 }
-.ov-fly .fly-quality-bar>div>div { font-size:12px; color:var(--text-secondary) }
-.ov-fly .fly-steps:has(button:nth-child(6)) button { padding-inline:6px; font-size:13px }
+/* Forms in panes and dialogs */
+.fly-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-space-s);
+  min-width: 0;
+  padding: var(--ov-space-m);
+  overflow-wrap: anywhere;
+}
+.fly-form h3 {
+  font-size: 13px;
+}
+.fly-form h3:not(:first-child) {
+  margin-top: var(--ov-space-xs);
+  padding-top: var(--ov-space-s);
+  border-top: 1px solid var(--border-subtle);
+}
+.fly-form label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+.fly-form .fly-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fly-form small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.fly-form p {
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--surface-raised);
+  border-left: 3px solid var(--wb-active);
+}
+.ov-fly .fly-form :is(select, input:not([type='checkbox'])) {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  color: inherit;
+  font: inherit;
+  background: var(--surface-card);
+  border: 1px solid var(--border-control);
+  border-radius: var(--ov-radius);
+}
+.fly-grid,
+.fly-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ov-space-s);
+}
+.fly-form button[aria-expanded] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.fly-form button[aria-expanded]::after {
+  content: '+';
+}
+.fly-form button[aria-expanded='true']::after {
+  content: '−';
+}
+.fly-form .fly-quality {
+  display: grid;
+  font-weight: 500;
+}
+
+/* Native modal dialogs for step settings */
+.fly-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-height: min(86vh, 780px);
+  padding: 0;
+  color: var(--text-primary);
+  font: 13px/1.4 var(--ov-font);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--text-primary) 22%, transparent);
+}
+.fly-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.fly-dialog:modal,
+.ov-fly-report:modal {
+  overscroll-behavior: contain;
+}
+.fly-dialog::backdrop,
+.ov-fly-report::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: color-mix(in srgb, var(--ov-ink) 48%, transparent);
+}
+.fly-dialog > header {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-space-s);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.fly-dialog h2 {
+  margin: 0 auto 0 0;
+  font-size: 15px;
+}
+.fly-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--text-muted);
+  font-size: 18px;
+  background: none;
+  border: 0;
+  border-radius: var(--ov-radius);
+  cursor: pointer;
+}
+.fly-close:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+.fly-dialog-body {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow: auto;
+}
+.fly-dialog-body .fly-form {
+  padding: 0;
+}
+.fly-dialog > footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ov-space-s);
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+.fly-readiness {
+  padding: 6px 10px;
+  font-size: 12px;
+  background: var(--surface-raised);
+  border-left: 3px solid var(--fly-done);
+}
+.fly-readiness[data-blocked='true'] {
+  border-left-color: var(--danger);
+}
+.fly-dialog .fly-why {
+  color: var(--danger);
+}
+
+/* Flight audit dialog */
+.ov-fly-report {
+  width: min(1200px, 94vw);
+  padding: 0;
+  color: var(--text-primary);
+  font-size: 13px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+.ov-fly-report > header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+}
+.ov-fly-report > header strong {
+  margin-right: auto;
+}
+.ov-fly-report > div {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr) 236px;
+  height: min(700px, 80vh);
+}
+.ov-fly-report :is(aside, form) {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  overflow: auto;
+}
+.ov-fly-report form {
+  flex: none;
+  padding: 0;
+}
+.ov-fly-report :is(button, input, select) {
+  min-width: 0;
+  padding: 6px;
+  color: inherit;
+  font: inherit;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--ov-radius);
+}
+.ov-fly-report button {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.ov-fly-report button:disabled {
+  opacity: 0.48;
+}
+.ov-fly-report button[aria-pressed='true'] {
+  background: var(--surface-selected);
+  box-shadow: inset 3px 0 var(--wb-active);
+}
+.ov-fly-report small {
+  display: block;
+}
+.ov-fly-report section {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--fly-canvas);
+}
+.ov-fly-report section > div {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+}
+.ov-fly-report section img {
+  display: block;
+  max-width: 100%;
+  max-height: min(700px, 80vh);
+  cursor: crosshair;
+}
+.ov-fly-report i {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  pointer-events: none;
+  background: var(--danger);
+  border: 2px solid var(--surface-card);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--text-primary);
+  transform: translate(-50%, -50%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ov-fly :is(button, a, .fly-node) {
+    transition:
+      background-color 0.15s,
+      border-color 0.15s,
+      color 0.15s;
+  }
+}

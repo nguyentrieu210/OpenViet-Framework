@@ -278,7 +278,8 @@ try{
     console.log(id,'loaded');
   }
   await rail('flycam').click();
-  await page.locator('.ov-fly').getByRole('button',{name:'Tệp ứng dụng'}).click();
+  await page.locator('.ov-fly').getByRole('menuitem',{name:'Tệp',exact:true}).click();
+  await page.locator('.ov-fly').getByRole('menuitem',{name:/^Tệp ứng dụng/}).click();
   await expect(page).toHaveURL(origin+'/cloud');
   await expect(page.locator('.ov-drive nav button[aria-pressed=true]')).toHaveText('Tệp ứng dụng');
   await rail('gis').click();

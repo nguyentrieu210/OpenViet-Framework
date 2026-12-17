@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { downloadBlob } from '@openviet-framework/workbench';
 import { metrics, type Run, type Result, type XY } from './results';
 import { native } from './desktop';
@@ -9,6 +9,7 @@ function Scene({ r }: { r: Result }) {
   useEffect(() => {
     const el = canvas.current!,
       ctx = el.getContext('2d')!;
+    const camera = getComputedStyle(el).getPropertyValue('--fly-camera').trim() || 'orange';
     const data = [...r.points, ...r.cameras.map((v) => v.center)];
     const center = [0, 1, 2].map((k) => data.reduce((s, v) => s + v[k], 0) / data.length);
     const local = data.map((p) => p.map((v, i) => (i < 3 ? v - center[i] : v)));
@@ -38,7 +39,7 @@ function Scene({ r }: { r: Result }) {
       }
       for (const p of projected)
         if (p.i >= r.points.length) {
-          ctx.fillStyle = '#ffd26e';
+          ctx.fillStyle = camera;
           ctx.fillRect(p.x - 4, p.y - 4, 8, 8);
           ctx.font = 12 * devicePixelRatio + 'px sans-serif';
           ctx.fillText(String(1 + r.cameras[p.i - r.points.length].index), p.x + 6, p.y - 4);
@@ -70,7 +71,7 @@ function Scene({ r }: { r: Result }) {
   }, [r]);
   return <canvas aria-label="Mô hình điểm và camera" ref={canvas} />;
 }
-function Raster({ run, name }: { run: Run; name: string }) {
+function Raster({ run, name, children }: { run: Run; name: string; children?: ReactNode }) {
   const grid = (name === 'ortho.png' && run.report.orthoGrid) || run.report.grid!;
   const [url, set] = useState('');
   const [pts, update] = useState<XY[]>([]);
@@ -85,7 +86,28 @@ function Raster({ run, name }: { run: Run; name: string }) {
   );
   const range = name === 'dtm.png' ? run.report.dtmRange : run.report.dsmRange;
   return (
-    <>
+    <div className="fly-view">
+      <div className="fly-viewbar" role="toolbar" aria-label="Công cụ xem và đo">
+        {children}
+        <button type="button" aria-label="Phóng to" onClick={() => scale(Math.min(8, zoom * 1.5))}>
+          +
+        </button>
+        <button type="button" aria-label="Thu nhỏ" onClick={() => scale(Math.max(1, zoom / 1.5))}>
+          −
+        </button>
+        <button type="button" disabled={!pts.length} onClick={() => update(pts.slice(0, -1))}>
+          Lùi điểm
+        </button>
+        <button type="button" disabled={!pts.length} onClick={() => update([])}>
+          Đo lại
+        </button>
+        <span>
+          Đường đo {distance.toFixed(2)} m · Diện tích {area.toFixed(2)} m²
+        </span>
+        {name !== 'ortho.png' && range && (
+          <span>Thang màu {range.map((v) => v.toFixed(2)).join(' – ')} m</span>
+        )}
+      </div>
       <div className="fly-raster">
         <div
           style={{ width: 100 * zoom + '%', position: 'relative' }}
@@ -96,188 +118,208 @@ function Raster({ run, name }: { run: Run; name: string }) {
         >
           {url && <img alt={name} src={url} draggable={false} />}
           <svg viewBox="0 0 1000 1000" preserveAspectRatio="none">
-            <polygon
-              points={pts.map(([x, y]) => x * 1000 + ',' + y * 1000).join(' ')}
-              fill="#20aaff44"
-              stroke="white"
-              strokeWidth="2"
-            />
+            <polygon points={pts.map(([x, y]) => x * 1000 + ',' + y * 1000).join(' ')} />
             {pts.map(([x, y], i) => (
-              <circle key={i} cx={x * 1000} cy={y * 1000} r={5} fill="#ffc251" />
+              <circle key={i} cx={x * 1000} cy={y * 1000} r={5} />
             ))}
           </svg>
         </div>
       </div>
-      <div className="fly-actions">
-        <button onClick={() => scale(Math.min(8, zoom * 1.5))}>+</button>
-        <button onClick={() => scale(Math.max(1, zoom / 1.5))}>−</button>
-        <span>
-          Đường đo {distance.toFixed(2)} m · Diện tích {area.toFixed(2)} m²
-        </span>
-        <button onClick={() => update(pts.slice(0, -1))}>Lùi điểm</button>
-        <button onClick={() => update([])}>Đo lại</button>
-        {name !== 'ortho.png' && range && (
-          <span>Thang màu {range.map((v) => v.toFixed(2)).join(' – ')} m</span>
-        )}
-      </div>
-    </>
+    </div>
   );
 }
-export function Results({
-  stage,
-  publishWeb,
+
+// One boundary per document so a renderer can be swapped in a single place.
+export function ModelView({ run }: { run: Run }) {
+  return (
+    <div className="fly-view">
+      <Scene r={run.report} />
+      <small className="fly-hint">Kéo để xoay · Cuộn để thu phóng · Nhấp đúp để đặt lại · Ô màu là tâm chụp</small>
+    </div>
+  );
+}
+export function OrthoView({ run }: { run: Run }) {
+  return <Raster run={run} name="ortho.png" />;
+}
+export function DemView({ run }: { run: Run }) {
+  const layers = (['dsm.png', 'dtm.png'] as const).filter((f) => run.files.has(f));
+  const [layer, choose] = useState<string>(layers[0]);
+  return (
+    <Raster key={layer} run={run} name={layer}>
+      {layers.length > 1 &&
+        layers.map((f) => (
+          <button type="button" key={f} aria-pressed={layer === f} onClick={() => choose(f)}>
+            {f === 'dsm.png' ? 'DSM' : 'DTM'}
+          </button>
+        ))}
+    </Raster>
+  );
+}
+
+export function Report({ run }: { run: Run }) {
+  const r = run.report;
+  return (
+    <div className="fly-report">
+      <h3>{r.status === 'rejected' ? 'Điểm kiểm không đạt' : 'Báo cáo xử lý'}</h3>
+      {r.warnings.map((w, i) => (
+        <p key={i}>{w}</p>
+      ))}
+      <dl>
+        <dt>Căn ảnh</dt>
+        <dd>
+          Đã căn {r.registered}/{r.total} ảnh · {r.ties.toLocaleString('vi-VN')} điểm liên kết · {r.error.toFixed(3)} px
+        </dd>
+        {!!r.unregistered.length && (
+          <>
+            <dt>Không căn được</dt>
+            <dd>Ảnh số {r.unregistered.map((i) => i + 1).join(', ')}</dd>
+          </>
+        )}
+        <dt>Cấu hình</dt>
+        <dd>
+          {r.config.threads} luồng · {r.config.memoryMiB} MiB ·{' '}
+          {r.config.alignmentPixels ? null : r.config.side + ' px · '}
+          {r.seconds} giây
+        </dd>
+        {r.config.acceleration && (
+          <>
+            <dt>{r.resumed ? 'Dùng lại kết quả căn ảnh' : 'Bộ xử lý'}</dt>
+            <dd>
+              {String(r.config.acceleration.device)} · Tìm điểm bằng {String(r.config.acceleration.extraction)} · Ghép
+              điểm bằng {String(r.config.acceleration.matching)}
+              {r.config.acceleration.reason && <> · {String(r.config.acceleration.reason)}</>}
+            </dd>
+          </>
+        )}
+        <dt>Hệ tọa độ</dt>
+        <dd>
+          {r.fit.epsg && r.status === 'complete' ? 'EPSG:' + r.fit.epsg : 'Hệ tương đối'}
+          {r.fit.height && ' · ' + r.fit.height}
+        </dd>
+        {r.fit.xy != null && (
+          <>
+            <dt>RMSE</dt>
+            <dd>
+              Ngang {r.fit.xy.toFixed(4)} m · đứng {r.fit.z?.toFixed(4)} m
+            </dd>
+          </>
+        )}
+        {r.fit.residuals?.map((m) => (
+          <div key={m.id}>
+            <dt>Điểm kiểm {m.id}</dt>
+            <dd>{m.distance_m.toFixed(4)} m</dd>
+          </div>
+        ))}
+        {!!r.fit.rejected?.length && (
+          <>
+            <dt>Mốc loại</dt>
+            <dd>{r.fit.rejected.join(', ')}</dd>
+          </>
+        )}
+        {!!r.dense && (
+          <>
+            <dt>Điểm dày</dt>
+            <dd>
+              {r.dense.toLocaleString('vi-VN')} điểm
+              {r.densePairs
+                ? ' · ' + r.densePairs + ' cặp ảnh' + (r.denseResumed ? ' · đã dùng lại' : '')
+                : r.faces
+                  ? ' · ' + r.faces + ' mặt'
+                  : ''}
+              {Array.isArray(r.denseEngines) && r.denseEngines.length > 0 && ' · ' + r.denseEngines.map(String).join(', ')}
+            </dd>
+          </>
+        )}
+        {(r.config.alignmentPixels || r.config.densePixels || r.config.orthoPixels) && (
+          <>
+            <dt>Cạnh ảnh</dt>
+            <dd>
+              {[
+                r.config.alignmentPixels && 'Căn ảnh ' + r.config.alignmentPixels + ' px',
+                r.config.densePixels && 'Điểm dày ' + r.config.densePixels + ' px',
+                r.config.orthoPixels && 'Nguồn Ortho ' + r.config.orthoPixels + ' px',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </dd>
+          </>
+        )}
+        {r.grid && (
+          <>
+            <dt>DEM{r.demResumed ? ' đã dùng lại' : ''}</dt>
+            <dd>
+              {r.grid.width} × {r.grid.height} · {r.grid.gsd.toFixed(3)} m/px · phủ {((r.coverage || 0) * 100).toFixed(1)}%
+            </dd>
+          </>
+        )}
+        {r.orthoGrid && (
+          <>
+            <dt>Ortho</dt>
+            <dd>
+              {r.orthoGrid.width} × {r.orthoGrid.height} · {r.orthoGrid.gsd.toFixed(3)} m/px
+            </dd>
+          </>
+        )}
+      </dl>
+    </div>
+  );
+}
+
+export function ExportPane({
   run,
   busy,
   start,
   done,
+  publishWeb,
 }: {
-  stage: number;
-  publishWeb: StartWeb;
   run: Run;
   busy: boolean;
   start: () => void;
   done: (s: string) => void;
+  publishWeb: StartWeb;
 }) {
-  const [view, select] = useState(
-    stage >= 4 && run.files.has('ortho.png')
-      ? 'ortho.png'
-      : stage >= 3 && run.files.has('dsm.png')
-        ? 'dsm.png'
-        : stage >= 3 && run.files.has('dtm.png')
-          ? 'dtm.png'
-          : '3d',
-  );
   const [publish, toggle] = useState(false);
   const r = run.report;
-  const labels: Record<string, string> = {
-    'ortho.png': 'Bình đồ',
-    'dsm.png': 'Bề mặt',
-    'dtm.png': 'Địa hình',
-  };
-  const downloads = (
-    <>
-      <h3>Tệp kết quả</h3>
-      {run.local && <button onClick={() => native?.reveal()}>Mở thư mục kết quả</button>}
-      {['report.json', ...Object.keys(r.files)].map((f) => (
-        <button
-          key={f}
-          onClick={() => {
-            if (run.local) native?.exportFile(f).catch((e) => done(String(e)));
-            else downloadBlob(run.files.get(f)!, f);
-          }}
-        >
-          ↓ {f}
-        </button>
-      ))}
-    </>
-  );
   const available =
     (run.local || (!native && run.webOrtho)) && r.status === 'complete' && r.files['ortho.tif'] && r.fit.epsg;
+  // A result without a publishable ortho always shows its files.
+  const s3 = publish && !!available;
   return (
-    <div className="fly-result">
-      <div className="fly-view">
-        <div className="fly-actions">
-          <button aria-pressed={view === '3d'} onClick={() => select('3d')}>
-            Đám mây 3D
+    <div className="fly-export">
+      <div className="fly-viewbar">
+        <button type="button" aria-pressed={!s3} onClick={() => toggle(false)}>
+          Tệp kết quả
+        </button>
+        {available && (
+          <button type="button" aria-pressed={s3} onClick={() => toggle(true)} disabled={busy}>
+            WebP và S3
           </button>
-          {Object.entries(labels)
-            .filter(([key]) => run.files.has(key))
-            .map(([key, label]) => (
-              <button key={key} aria-pressed={view === key} onClick={() => select(key)}>
-                {label}
-              </button>
-            ))}
-          {available && (
-            <button onClick={() => toggle(!publish)} disabled={busy}>
-              {publish ? 'Báo cáo' : 'WebP và S3'}
-            </button>
-          )}
-        </div>
-        {view === '3d' ? (
-          <>
-            <Scene r={r} />
-            <small>Kéo để xoay · Cuộn để thu phóng · Nhấp đúp để đặt lại · Ô vàng là tâm chụp</small>
-          </>
-        ) : (
-          <Raster key={view} name={view} run={run} />
         )}
       </div>
-      {publish ? (
+      {s3 ? (
         <Publish run={run} publishWeb={publishWeb} busy={busy} start={start} done={done} />
       ) : (
         <div className="fly-form">
-          {stage === 5 && downloads}
-          <h3>{r.status === 'rejected' ? 'Điểm kiểm không đạt' : 'Báo cáo xử lý'}</h3>
-          {r.warnings.map((w, i) => (
-            <p key={i}>{w}</p>
-          ))}
-          <strong>
-            Đã căn {r.registered}/{r.total} ảnh
-          </strong>
-          <span>
-            {r.ties.toLocaleString('vi-VN')} điểm liên kết · {r.error.toFixed(3)} px
-          </span>
-          {!!r.unregistered.length && (
-            <p>Ảnh không căn được (số thứ tự) {r.unregistered.map((i) => i + 1).join(', ')}</p>
+          <h3>Tệp kết quả</h3>
+          {run.local && (
+            <button type="button" onClick={() => native?.reveal()}>
+              Mở thư mục kết quả
+            </button>
           )}
-          <span>
-            {r.config.threads} luồng · {r.config.memoryMiB} MiB ·{' '}
-            {r.config.alignmentPixels ? null : r.config.side + ' px · '}
-            {r.seconds} giây
-          </span>
-          {r.config.acceleration && (
-            <>
-              <strong>
-                {r.resumed ? 'Dùng lại kết quả căn ảnh' : 'Căn ảnh'} · {String(r.config.acceleration.device)}
-              </strong>
-              <span>
-                Tìm điểm bằng {String(r.config.acceleration.extraction)} · Ghép điểm bằng{' '}
-                {String(r.config.acceleration.matching)}
-              </span>
-              {r.config.acceleration.reason && <span>{String(r.config.acceleration.reason)}</span>}
-            </>
-          )}
-          <strong>{r.fit.epsg && r.status === 'complete' ? 'EPSG:' + r.fit.epsg : 'Hệ tương đối'}</strong>
-          {r.fit.height && <span>{r.fit.height}</span>}
-          {r.fit.xy != null && (
-            <span>
-              RMSE ngang {r.fit.xy.toFixed(4)} m · đứng {r.fit.z?.toFixed(4)} m
-            </span>
-          )}
-          {r.fit.residuals?.map((m) => (
-            <span key={m.id}>
-              Điểm kiểm {m.id} · {m.distance_m.toFixed(4)} m
-            </span>
-          ))}
-          {!!r.fit.rejected?.length && <span>Mốc loại {r.fit.rejected.join(', ')}</span>}
-          {Array.isArray(r.denseEngines) && r.denseEngines.length > 0 && (
-            <span>Dựng dày · {r.denseEngines.map(String).join(', ')}</span>
-          )}
-          {!!r.dense && (
-            <span>
-              {r.dense.toLocaleString('vi-VN')} điểm dày{' '}
-              {r.densePairs
-                ? '· ' + r.densePairs + ' cặp ảnh' + (r.denseResumed ? ' · đã dùng lại' : '')
-                : r.faces
-                  ? '· ' + r.faces + ' mặt'
-                  : ''}
-            </span>
-          )}
-          {r.config.alignmentPixels && <span>Căn ảnh · {r.config.alignmentPixels} px</span>}
-          {r.config.densePixels && <span>Điểm dày · {r.config.densePixels} px</span>}
-          {r.config.orthoPixels && <span>Ảnh nguồn Ortho · {r.config.orthoPixels} px</span>}
-          {r.orthoGrid && (
-            <span>
-              Ortho · {r.orthoGrid.width} × {r.orthoGrid.height} · {r.orthoGrid.gsd.toFixed(3)} m/px
-            </span>
-          )}
-          {r.grid && (
-            <span>
-              DEM{r.demResumed ? ' đã dùng lại' : ''} · {r.grid.width} × {r.grid.height} ·{' '}
-              {r.grid.gsd.toFixed(3)} m/px · phủ {((r.coverage || 0) * 100).toFixed(1)}%
-            </span>
-          )}
-          {stage !== 5 && downloads}
+          <div className="fly-files">
+            {['report.json', ...Object.keys(r.files)].map((f) => (
+              <button
+                type="button"
+                key={f}
+                onClick={() => {
+                  if (run.local) native?.exportFile(f).catch((e) => done(String(e)));
+                  else downloadBlob(run.files.get(f)!, f);
+                }}
+              >
+                ↓ {f}
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

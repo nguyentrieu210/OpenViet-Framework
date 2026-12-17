@@ -1,17 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@arco-design/web-react';
-import {
-  IconCloud,
-  IconDownload,
-  IconImage,
-  IconLocation,
-  IconClose,
-  IconLeft,
-  IconRight,
-} from '@arco-design/web-react/icon';
+import { IconLocation } from '@arco-design/web-react/icon';
 import { Recovery, volume } from './SavedFlights';
 import { begin, exclusive, reopen, type Phase, type Job } from './recovery';
-import { useIdentity, downloadBlob } from '@openviet-framework/workbench';
+import { useIdentity, downloadBlob, WorkbenchContext } from '@openviet-framework/workbench';
+import '@openviet-framework/workbench/gis/desktop.css';
 import {
   orderedFlight,
   readiness,
@@ -25,13 +18,17 @@ import {
 } from './photos';
 import { native, type Progress } from './desktop';
 import { defaults, filesByName, openProject, saveProject, type Params, type Snapshot } from './project';
-import { Settings, WebStageBar } from './Settings';
+import { QualitySelect, Settings, type Stage } from './Settings';
 import { original, type Quality } from './quality';
 import { Survey } from './Survey';
-import { Results } from './Results';
+import { DemView, ExportPane, ModelView, OrthoView, Report } from './Results';
 import { parseResult, type Run } from './results';
 import type { Marker } from './survey';
-import { ProjectTree, Film, type Tab } from './Workspace';
+import { PhotoPane, Tree, type Tone, type TreeNode } from './Workspace';
+import { Reference } from './Reference';
+import { FlySpace, useFlySpace, type Pane } from './FlySpace';
+import { Dialog, Menubar, Toolbar, useCommands, type Action } from './Chrome';
+import notices from './wasm-notices.txt?url';
 import './flycam.css';
 
 const SurveyReport = lazy(() => import('./SurveyReport'));
@@ -42,11 +39,13 @@ function Preview({
   marks,
   index,
   place,
+  tools,
 }: {
   photo: Photo;
   marks: Marker[];
   index: number;
   place?: (x: number, y: number) => void;
+  tools: ReactNode;
 }) {
   const { file, position } = photo;
   const [url, setUrl] = useState('');
@@ -64,8 +63,17 @@ function Preview({
     return () => URL.revokeObjectURL(src);
   }, [file, photo.link]);
   return (
-    <figure>
-      <div className="ov-fly-image" data-zoom={zoom > 1}>
+    <figure className="fly-view">
+      <div className="fly-viewbar" role="toolbar" aria-label="Công cụ xem ảnh">
+        {tools}
+        <button type="button" aria-label="Phóng to ảnh" onClick={() => scale(Math.min(8, zoom * 2))}>
+          +
+        </button>
+        <button type="button" aria-label="Thu nhỏ ảnh" onClick={() => scale(Math.max(1, zoom / 2))}>
+          −
+        </button>
+      </div>
+      <div className="ov-fly-image" data-zoom={zoom > 1} data-place={!!place}>
         <div className="fly-frame" style={{ width: zoom * 100 + '%', height: zoom * 100 + '%' }}>
           {failed
             ? 'Không xem được ảnh này.'
@@ -73,7 +81,6 @@ function Preview({
                 <img
                   alt={photoName(photo)}
                   src={url}
-                  style={{ cursor: place ? 'crosshair' : 'default' }}
                   onClick={(e) => {
                     if (!place) return;
                     const r = e.currentTarget.getBoundingClientRect(),
@@ -96,13 +103,7 @@ function Preview({
                 if (!v) return null;
                 const a = dims[0] / 100;
                 return (
-                  <g
-                    key={m.id}
-                    transform={'translate(' + v[1] + ',' + v[2] + ')'}
-                    fill={m.role === 'check' ? '#ffe269' : '#68ffcd'}
-                    stroke="#10334a"
-                    strokeWidth={a / 6}
-                  >
+                  <g key={m.id} transform={'translate(' + v[1] + ',' + v[2] + ')'} data-role={m.role} strokeWidth={a / 6}>
                     <circle r={a * 0.65} />
                     <text x={a} fontSize={2 * a} paintOrder="stroke">
                       {m.id}
@@ -115,14 +116,8 @@ function Preview({
         </div>
       </div>
       <figcaption>
-        <div className="fly-actions">
-          <strong>{photoName(photo)}</strong>
-          <button onClick={() => scale(Math.min(8, zoom * 2))}>+</button>
-          <button onClick={() => scale(Math.max(1, zoom / 2))}>−</button>
-          {photo.duplicateOf != null && (
-            <small>Trùng ảnh số {photo.duplicateOf + 1} · bỏ qua khi xử lý</small>
-          )}
-        </div>
+        <strong>{photoName(photo)}</strong>
+        {photo.duplicateOf != null && <small>Trùng ảnh số {photo.duplicateOf + 1} · bỏ qua khi xử lý</small>}
         <span>
           {[
             photo.camera,
@@ -150,39 +145,56 @@ function Preview({
   );
 }
 
-function Terrain() {
-  const project = (x: number, y: number) => {
-    const summit = (a: number, b: number, spread: number) =>
-      Math.exp(-((x - a) ** 2 + (y - b) ** 2) / spread);
-    const z = 65 * summit(5, 10, 21) + 40 * summit(13, 7, 13) + 17 * summit(12, 14, 8);
-    return [160 + (x - y) * 8, 91 + (x + y - 16) * 3.5 - z].join(',');
-  };
-  const indices = Array.from({ length: 17 }, (_, i) => i);
+// Per-step settings for dense cloud, DEM and orthomosaic, reusing the step quality fields.
+function QualityStep({
+  field,
+  run,
+  quality,
+  off,
+  busy,
+  onRun,
+  onClose,
+}: {
+  field: Stage;
+  run: Run;
+  quality: Quality;
+  off: string;
+  busy: boolean;
+  onRun: (q: Quality) => void;
+  onClose: () => void;
+}) {
+  const [choice, choose] = useState(quality);
+  const r = run.report;
+  const spacing = r.grid ? r.grid.gsd / (r.config.quality?.dem ?? 1) : r.denseGsd;
+  const title = { dense: 'Dựng điểm dày', dem: 'Tạo DEM', ortho: 'Tạo Ortho' }[field];
+  const info = {
+    dense: 'Dùng ảnh gốc và vị trí máy ảnh đã căn.',
+    dem: 'Dùng lại điểm dày để tạo DSM và DTM ước tính.',
+    ortho: 'Chiếu ảnh lên DEM đã tạo. Có thể chọn kích thước ô riêng.',
+  }[field];
   return (
-    <svg className="fly-terrain" viewBox="0 0 320 170" aria-hidden="true">
-      <g stroke="currentColor" strokeLinejoin="round" strokeWidth="1.15">
-        {indices.slice(0, -1).map((j) => (
-          <polygon
-            key={j}
-            fill="var(--surface-card)"
-            points={[
-              ...indices.map((i) => project(i, j)),
-              ...indices.map((i) => project(16 - i, j + 1)),
-            ].join(' ')}
-          />
-        ))}
-        {indices.map((i) => (
-          <polyline key={i} points={indices.map((j) => project(i, j)).join(' ')} fill="none" opacity=".65" />
-        ))}
-      </g>
-      <path
-        d="M25 62V39H48M272 39H295V62M295 112V135H272M48 135H25V112"
-        stroke="currentColor"
-        fill="none"
-        strokeWidth="3"
-      />
-      <path d="M160 9L160 30M149 19.5H171" stroke="#e68e2c" strokeWidth="3" />
-    </svg>
+    <Dialog
+      title={title}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Đóng</Button>
+          <Button type="primary" data-autofocus disabled={busy || !!off} onClick={() => onRun(choice)}>
+            {title}
+          </Button>
+        </>
+      }
+    >
+      <p>{info}</p>
+      {native ? null : (
+        <fieldset disabled={busy || !!off} className="fly-pane">
+          <div className="fly-form">
+            <QualitySelect field={field} quality={choice} change={choose} spacing={spacing} />
+          </div>
+        </fieldset>
+      )}
+      {off && <p className="fly-why">{off}</p>}
+    </Dialog>
   );
 }
 
@@ -196,24 +208,28 @@ function AccountFlycam(props: Props) {
   const owner = JSON.stringify([serverUrl, principal.tenant_id, principal.user_id]);
   return <Workspace key={owner} {...props} owner={owner} />;
 }
+type Log = { time: string; text: string };
 function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string }) {
+  const workbench = useContext(WorkbenchContext);
   const checkpoint = useRef<Job | undefined>(undefined);
   const [autoSave, setAutoSave] = useState(!native);
   const [pending, setPending] = useState<Phase>();
   const input = useRef<HTMLInputElement>(null),
     directory = useRef<HTMLInputElement>(null),
     folder = useRef<HTMLInputElement>(null),
-    output = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLDivElement>(null),
-    batch = useRef(0);
+    output = useRef<HTMLInputElement>(null),
+    title = useRef<HTMLInputElement>(null);
+  const batch = useRef(0);
   const [showReport, review] = useState(false);
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [selected, select] = useState(0),
     [mark, chooseMark] = useState(0);
+  const [placing, setPlacing] = useState(false);
   const [filter, filterBy] = useState('Tất cả');
-  const [notice, say] = useState(''),
+  const [notice, setNotice] = useState(''),
     [over, drag] = useState(false);
-  const [tab, go] = useState<Tab>('Ảnh');
+  const [log, setLog] = useState<Log[]>([]);
+  const [dialog, setDialog] = useState<'align' | Stage>();
   const [params, setParams] = useState<Params>(defaults);
   const [snapshot, save] = useState<Snapshot>();
   const browserModel = useRef<import('./browser').Model | undefined>(undefined);
@@ -225,16 +241,24 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
   const check = readiness(photos);
   const needGPS = params.ref.mode === 'gps' && !check.gps;
   const blocked = check.missing > 0 || needGPS;
-  const [stage, setStage] = useState(2);
-  const [editing, editStep] = useState(false);
   const [working, setWorking] = useState(0);
-  const step = working || (tab === 'Kết quả' ? stage : tab === 'Xử lý' ? 2 : 1);
+  const [fault, setFault] = useState(0);
   const mapped = !!run?.report.fit.epsg && run.report.status === 'complete';
   const dem = run?.files.has('dsm.png') || run?.files.has('dtm.png');
   const ortho = run?.files.has('ortho.png');
+  const products = [run && 'model', dem && 'dem', ortho && 'ortho'].filter(Boolean) as Pane[];
+  const space = useFlySpace(owner, products);
   const workflow = native
     ? ['Chọn ảnh', 'Căn ảnh', 'Tạo DEM', 'Tạo Ortho', 'Xuất']
     : ['Chọn ảnh', 'Căn ảnh', 'Điểm dày', 'Tạo DEM', 'Tạo Ortho', 'Xuất'];
+  const stepOf = (key: string) => workflow.indexOf(key) + 1;
+  function note(text: string) {
+    setLog((old) => [...old.slice(-199), { time: new Date().toLocaleTimeString('vi-VN'), text }]);
+  }
+  function say(text: string) {
+    setNotice(text);
+    if (text) note(text);
+  }
   function canVisit(n: number) {
     if (busy) return false;
     if (!photos.length) return n === 1;
@@ -251,20 +275,58 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
     if (n === 5) return !!run;
     return true;
   }
-  function visit(n: number) {
-    if (!canVisit(n)) return;
-    if (n === 1) return photos.length ? go('Ảnh') : input.current?.click();
-    if (n === 2) return go('Xử lý');
-    if (!native) {
-      setStage(n);
-      editStep(n >= 3 && n <= 5);
-      go('Kết quả');
-      return;
-    }
-    if (n === 3 && !dem) return void process('dem');
-    if (n === 4 && !ortho) return void process('ortho');
-    setStage(n);
-    go('Kết quả');
+  // Why a step cannot open yet. Empty when it can.
+  function reason(n: number) {
+    if (busy) return 'Đang xử lý';
+    if (n === 1) return '';
+    if (!photos.length) return 'Chưa có ảnh';
+    if (canVisit(n)) return '';
+    if (!run) return n === workflow.length ? 'Chưa có kết quả' : 'Căn ảnh trước';
+    if (run.report.status !== 'complete') return 'Căn ảnh chưa đạt';
+    const key = workflow[n - 1];
+    if (key !== 'Điểm dày' && !mapped) return 'Cần GPS hoặc mốc đo';
+    if (!native && !browserModel.current) return 'Chạy lại Căn ảnh trong phiên này';
+    if (key === 'Tạo DEM') return 'Dựng điểm dày trước';
+    return 'Tạo DEM trước';
+  }
+  // Whether a finished step can run again with new settings in this session.
+  function rerun(n: number) {
+    if (busy) return 'Đang xử lý';
+    if (native) return mapped ? '' : 'Cần GPS hoặc mốc đo';
+    if (!browserModel.current || run?.report.status !== 'complete') return 'Chạy lại Căn ảnh trong phiên này';
+    const key = workflow[n - 1];
+    if (key !== 'Điểm dày' && !mapped) return 'Cần GPS hoặc mốc đo';
+    if (key === 'Tạo DEM' && !run.report.dense) return 'Dựng điểm dày trước';
+    if (key === 'Tạo Ortho' && !dem) return 'Tạo DEM trước';
+    return '';
+  }
+  function step(n: number): { tone: Tone; text: string } {
+    const key = workflow[n - 1];
+    const complete = [!check.missing && photos.length > 0, run?.report.status === 'complete', !!run?.report.dense, !!dem, !!ortho][
+      native && n > 2 ? n : n - 1
+    ];
+    const phase = pending === 'auto' || pending === 'align' ? 'Căn ảnh' : pending === 'dense' ? 'Điểm dày' : pending === 'dem' ? 'Tạo DEM' : 'Tạo Ortho';
+    if (working === n) return { tone: 'running', text: 'Đang chạy' };
+    if (!photos.length && n > 1) return { tone: 'empty', text: '' };
+    if (fault === n) return { tone: 'error', text: 'Lỗi · xem nhật ký' };
+    if (n === 2 && run?.report.status === 'rejected') return { tone: 'error', text: 'Mốc không đạt' };
+    if (pending && phase === key) return { tone: 'stale', text: 'Bị gián đoạn' };
+    if (n === 1 && photos.length && check.missing) return { tone: 'locked', text: 'Cần thêm ' + check.missing + ' ảnh' };
+    if (complete) return { tone: 'done', text: 'Xong' };
+    if (n === 2 && needGPS) return { tone: 'locked', text: 'Thiếu GPS có độ cao' };
+    const why = reason(n);
+    if (why) return { tone: 'locked', text: why };
+    return { tone: n === 1 && !photos.length ? 'empty' : 'ready', text: n === 1 && !photos.length ? 'Chưa có ảnh' : 'Sẵn sàng' };
+  }
+  function reveal(next?: Run) {
+    if (!next) return;
+    const id: Pane = next.files.has('ortho.png') ? 'ortho' : next.files.has('dsm.png') || next.files.has('dtm.png') ? 'dem' : 'model';
+    // The product panel is added by the layout effect after this render.
+    requestAnimationFrame(() => {
+      space.open(id);
+      // A rejected or partial run explains itself in the report.
+      if (next.report.status !== 'complete') space.open('console');
+    });
   }
 
   function done(msg: string) {
@@ -276,6 +338,7 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
   }
   function start() {
     executing(true);
+    setFault(0);
     progress({ label: 'Đang chuẩn bị', percent: 0 });
     say('');
   }
@@ -314,23 +377,27 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       batch.current++;
     };
   }, []);
+  // Log each kind of progress once, not every counter update.
+  const kind = useRef('');
+  useEffect(() => {
+    const label = state?.label;
+    const k = label?.replace(/[\d.,/%·\s]+/g, ' ').trim() ?? '';
+    if (label && k !== kind.current) note(label);
+    kind.current = k;
+  }, [state?.label]);
   const visible = photos
     .map((_, i) => i)
     .filter((i) => filter === 'Tất cả' || photoStatus(photos[i]) === filter);
   const pos = visible.indexOf(selected);
-  useEffect(() => {
-    list.current?.children[pos]?.scrollIntoView({ block: 'nearest' });
-  }, [pos, active, tab]);
   function reset() {
     batch.current++;
     review(false);
     setPhotos([]);
     select(0);
     filterBy('Tất cả');
-    go('Ảnh');
-    setStage(2);
-    editStep(false);
     chooseMark(0);
+    setPlacing(false);
+    setFault(0);
     change(defaults);
     done('');
   }
@@ -361,13 +428,14 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       }
       setPhotos([...photos, ...group]);
       filterBy('Tất cả');
-      go('Ảnh');
+      space.open('photo');
       change(
         params === defaults && readiness([...photos, ...group]).gps
           ? { ...params, ref: { ...params.ref, mode: 'gps' } }
           : params,
       );
       done(skipped ? 'Đã bỏ qua ' + skipped + ' tệp khác định dạng.' : '');
+      note('Đã thêm ' + group.length + ' ảnh.');
     } catch (e) {
       done(friendlyError(e));
     }
@@ -391,9 +459,9 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
               new File([new Uint8Array(data)], name, { type: 'image/png' }),
             ]),
           );
-          setStage(5);
-          result({ report: checked, files: previews, local: true });
-          go('Kết quả');
+          const next = { report: checked, files: previews, local: true };
+          result(next);
+          reveal(next);
           done('');
           return;
         }
@@ -406,10 +474,9 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         }
         detach();
         browserModel.current = undefined;
-        setStage(6);
-        editStep(false);
-        result({ report, files: verified, local: false });
-        go('Kết quả');
+        const next = { report, files: verified, local: false };
+        result(next);
+        reveal(next);
       } else {
         const opened = await openProject(files, (i) => progress({ label: 'Đọc ảnh ' + (i + 1), percent: 0 }));
         reset();
@@ -425,11 +492,13 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
   async function web(launch: Phase, restore?: Job, choice?: Quality) {
     if (busy) return;
     start();
-    setWorking(launch === 'dense' ? 3 : launch === 'dem' ? 4 : launch === 'ortho' ? 5 : 2);
+    const target = launch === 'dense' ? 3 : launch === 'dem' ? 4 : launch === 'ortho' ? 5 : 2;
+    setWorking(target);
     const abort = (stop.current = new AbortController());
     const old = restore ?? checkpoint.current;
     const cache = !!restore || autoSave;
     const id = old?.id ?? crypto.randomUUID();
+    let reached = target;
     const execute = async () => {
       let input = { photos, params, snapshot };
       const q = params.profile.quality ?? original;
@@ -449,7 +518,6 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         setParams(input.params);
         save(input.snapshot);
         select(0);
-        go('Xử lý');
         setAutoSave(true);
         browserModel.current = undefined;
         checkpoint.current = restore;
@@ -471,7 +539,6 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         setParams(input.params);
         save(undefined);
         result(undefined);
-        go('Xử lý');
       }
       abort.signal.throwIfAborted();
       const { processBrowser } = await import('./browser');
@@ -483,8 +550,10 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
         input.snapshot,
         abort.signal,
         (update) => {
-          if (launch === 'auto' && update.percent < 99)
-            setWorking(update.percent >= 86 ? 5 : update.percent >= 85 ? 4 : update.percent >= 70 ? 3 : 2);
+          if (launch === 'auto' && update.percent < 99) {
+            reached = update.percent >= 86 ? 5 : update.percent >= 85 ? 4 : update.percent >= 70 ? 3 : 2;
+            setWorking(reached);
+          }
           progress(update);
         },
         previous,
@@ -494,19 +563,9 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       );
       abort.signal.throwIfAborted();
       browserModel.current = built.model;
-      setStage(
-        built.run.files.has('ortho.png')
-          ? 5
-          : built.run.files.has('dsm.png')
-            ? 4
-            : built.run.report.dense
-              ? 3
-              : 2,
-      );
-      editStep(false);
       result(built.run);
       setPending(undefined);
-      go('Kết quả');
+      reveal(built.run);
       done(
         job
           ? (restore?.complete ? 'Đã mở kết quả tự lưu.' : 'Đã tự lưu trên máy.') +
@@ -519,11 +578,13 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       else await execute();
     } catch (e) {
       if (cache && checkpoint.current && !restore?.complete) setPending(launch);
+      if (!abort.signal.aborted) setFault(reached);
       done(abort.signal.aborted ? 'Đã dừng. Có thể chạy lại.' : friendlyError(e));
     }
   }
   async function process(launch?: 'dense' | 'auto' | 'align' | 'dem' | 'ortho') {
     if (busy || (launch && blocked)) return;
+    const target = launch === 'dem' ? 3 : launch === 'ortho' ? 4 : 2;
     try {
       progress({ label: 'Chuẩn bị dự án', percent: 0 });
       if (launch && !native) return web(launch);
@@ -547,7 +608,6 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
       }
       start();
       const id = crypto.randomUUID();
-      const target = launch === 'dem' ? 3 : launch === 'ortho' ? 4 : 2;
       setWorking(target);
       const { json, previews } = await native.run(id, launch);
       const report = parseResult(json, saved, id);
@@ -557,41 +617,392 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
           new File([new Uint8Array(data)], name, { type: 'image/png' }),
         ]),
       );
-      setStage(report.status !== 'complete' ? 2 : launch === 'auto' && files.has('ortho.png') ? 4 : target);
-      result({ report, files, local: true });
-      go('Kết quả');
+      const next = { report, files, local: true };
+      result(next);
+      reveal(next);
       done('');
     } catch (e) {
+      if (launch) setFault(target);
       done(friendlyError(e));
     }
   }
-  if (!active) return null;
+
   const current = photos[selected];
-  const total = (name: string) => photos.filter((p) => photoStatus(p) === name).length;
-  const count = total('GPS');
+  const count = photos.filter((p) => photoStatus(p) === 'GPS').length;
   const points = () =>
     new File([JSON.stringify(photoPoints(photos))], 'flycam.geojson', { type: 'application/geo+json' });
-  const choose = (
-    <Button type="primary" icon={<IconImage />} disabled={busy} onClick={() => input.current?.click()}>
-      {current ? 'Thêm ảnh' : 'Chọn ảnh'}
-    </Button>
-  );
-  const open = (
-    <Button disabled={busy} onClick={() => folder.current?.click()}>
-      Mở dự án
-    </Button>
-  );
-  const chooseFolder = (
-    <Button disabled={busy} onClick={() => directory.current?.click()}>
-      Chọn thư mục
-    </Button>
-  );
-  function move(n: number, focus = false) {
-    if (n < 0 || n >= visible.length) return;
-    select(visible[n]);
-    if (focus) (list.current?.children[n] as HTMLElement)?.focus();
-  }
   const m = params.marks[mark];
+  const gcp = params.ref.mode === 'gcp';
+  const canPlace = gcp && !!m && !busy;
+  const aligned = run
+    ? (i: number) => !run.report.unregistered.includes(i) && run.report.cameras.some((c) => c.index === i)
+    : undefined;
+  function move(n: number) {
+    if (n >= 0 && n < visible.length) select(visible[n]);
+  }
+  function close() {
+    if (snapshot || checkpoint.current || confirm('Đóng bộ ảnh chưa lưu?')) reset();
+  }
+  const why = (n: number) => reason(n);
+  const last = workflow.length;
+  const stepAction = (n: number, id: string, title: string, glyph: Action['glyph'], run: () => void): Action => ({
+    id,
+    title,
+    glyph,
+    off: why(n),
+    state: step(n).text,
+    run,
+  });
+  const steps: Action[] = [
+    { ...stepAction(1, 'add', 'Thêm ảnh…', 'addPoint', () => input.current?.click()), key: 'Ctrl+O', state: undefined },
+    stepAction(2, 'align', 'Căn ảnh…', 'processing', () => setDialog('align')),
+    ...(native ? [] : [stepAction(3, 'dense', 'Dựng điểm dày…', 'draw', () => setDialog('dense'))]),
+    stepAction(stepOf('Tạo DEM'), 'dem', 'Tạo DEM…', 'area', () => setDialog('dem')),
+    stepAction(stepOf('Tạo Ortho'), 'ortho', 'Tạo Ortho…', 'grid', () => setDialog('ortho')),
+    stepAction(last, 'export', 'Xuất…', 'exportLayer', () => space.open('export')),
+  ];
+  const file = {
+    open: { id: 'open', title: 'Mở dự án…', glyph: 'open', key: 'Ctrl+Shift+O', off: busy ? 'Đang xử lý' : '', run: () => folder.current?.click() },
+    folder: { id: 'folder', title: 'Thêm thư mục ảnh…', glyph: 'layer', off: busy ? 'Đang xử lý' : '', run: () => directory.current?.click() },
+    save: {
+      id: 'save',
+      title: 'Lưu dự án',
+      glyph: 'save',
+      key: 'Ctrl+S',
+      off: busy ? 'Đang xử lý' : !photos.length ? 'Chưa có ảnh' : snapshot ? 'Đã lưu' : '',
+      run: () => void process(),
+    },
+    result: {
+      id: 'result',
+      title: 'Mở kết quả…',
+      glyph: 'database',
+      off: busy ? 'Đang xử lý' : !snapshot ? 'Mở hoặc lưu dự án trước' : '',
+      run: () => output.current?.click(),
+    },
+    geojson: {
+      id: 'geojson',
+      title: 'Xuất GeoJSON (' + count + ')',
+      glyph: 'exportLayer',
+      off: busy ? 'Đang xử lý' : !count ? 'Chưa có ảnh có GPS' : '',
+      run: () => downloadBlob(points(), 'flycam.geojson'),
+    },
+    close: {
+      id: 'close',
+      title: 'Bỏ bộ ảnh khỏi phiên',
+      glyph: 'clear',
+      off: busy ? 'Đang xử lý' : !photos.length ? 'Chưa có ảnh' : '',
+      run: close,
+    },
+  } satisfies Record<string, Action>;
+  const tools = {
+    audit: { id: 'audit', title: 'Kiểm tra ảnh bay', glyph: 'table', off: busy ? 'Đang xử lý' : !photos.length ? 'Chưa có ảnh' : '', run: () => review(true) },
+    map: { id: 'map', title: 'Xem trên GIS', glyph: 'locate', off: busy ? 'Đang xử lý' : !count ? 'Chưa có ảnh có GPS' : '', run: () => onMap?.(points()) },
+  } satisfies Record<string, Action>;
+  const docs: Action[] = (
+    [
+      ['model', 'Mô hình 3D', run ? '' : 'Chưa căn ảnh'],
+      ['ortho', 'Bình đồ', ortho ? '' : 'Chưa tạo Ortho'],
+      ['dem', 'Bề mặt', dem ? '' : 'Chưa tạo DEM'],
+      ['photo', 'Ảnh chụp', ''],
+    ] as const
+  ).map(([id, title, off]) => ({
+    id: 'view.' + id,
+    title,
+    glyph: id === 'model' ? 'model' : id === 'ortho' ? 'layer' : id === 'dem' ? 'style' : 'identify',
+    off,
+    pressed: space.active === id,
+    run: () => space.open(id),
+  }));
+  const panes: Action[] = (['workspace', 'reference', 'photos', 'console', 'export'] as Pane[]).map((id) => ({
+    id: 'pane.' + id,
+    title: { workspace: 'Không gian làm việc', reference: 'Tham chiếu', photos: 'Ảnh', console: 'Báo cáo / Nhật ký', export: 'Xuất sản phẩm' }[id as 'workspace'],
+    glyph: id === 'workspace' ? 'list' : id === 'reference' ? 'table' : id === 'photos' ? 'grid' : id === 'console' ? 'info' : 'exportLayer',
+    state: space.has(id) ? 'Đang mở' : '',
+    run: () => space.toggle(id),
+  }));
+  const addMark = () => {
+    let k = params.marks.length + 1;
+    while (params.marks.some((x) => x.id === 'M' + k)) k++;
+    change({ ...params, marks: [...params.marks, { id: 'M' + k, role: 'control', xyz: [0, 0, 0], observations: [] }] });
+    chooseMark(params.marks.length);
+    setPlacing(true);
+    space.open('photo');
+  };
+  const stopAction: Action = {
+    id: 'stop',
+    title: 'Dừng xử lý',
+    glyph: 'clear',
+    off: processing ? '' : 'Không có tác vụ đang chạy',
+    run: () => (native ? native.cancel() : stop.current?.abort()),
+  };
+  const resume: Action[] =
+    pending && !busy && !native ? [{ id: 'resume', title: 'Chạy tiếp', glyph: 'next', run: () => void web(pending) }] : [];
+  const menus: Record<string, Action[]> = {
+    Tệp: [
+      steps[0],
+      file.folder,
+      file.open,
+      file.save,
+      file.result,
+      file.geojson,
+      file.close,
+      ...(onCloud ? [{ id: 'cloud', title: 'Tệp ứng dụng', glyph: 'database', run: onCloud } as Action] : []),
+      ...(native
+        ? []
+        : ([
+            { id: 'windows', title: 'Tải Windows x64', glyph: 'exportLayer', href: windowsZip, run: () => {} },
+            { id: 'sha', title: 'SHA-256', glyph: 'list', href: windowsZip + '.sha256', run: () => {} },
+          ] as Action[])),
+    ],
+    'Chỉnh sửa': [
+      { id: 'rename', title: 'Đổi tên dự án', glyph: 'edit', off: photos.length ? '' : 'Chưa có ảnh', run: () => title.current?.focus() },
+      { id: 'mark.add', title: 'Thêm mốc', glyph: 'addPoint', off: busy ? 'Đang xử lý' : !gcp ? 'Chọn GCP ở Tham chiếu' : !photos.length ? 'Chưa có ảnh' : '', run: addMark },
+      {
+        id: 'mark.place',
+        title: placing ? 'Thôi đặt mốc trên ảnh' : 'Đặt mốc trên ảnh',
+        glyph: 'locate',
+        off: canPlace ? '' : !gcp ? 'Chọn GCP ở Tham chiếu' : 'Thêm mốc trước',
+        run: () => {
+          setPlacing(!placing);
+          space.open('photo');
+        },
+      },
+      { id: 'photo.prev', title: 'Ảnh trước', glyph: 'previous', key: 'PageUp', off: pos > 0 ? '' : 'Đang ở ảnh đầu', run: () => move(pos - 1) },
+      { id: 'photo.next', title: 'Ảnh sau', glyph: 'next', key: 'PageDown', off: pos >= 0 && pos < visible.length - 1 ? '' : 'Đang ở ảnh cuối', run: () => move(pos + 1) },
+    ],
+    Xem: [
+      ...docs,
+      ...panes,
+      { id: 'layout.reset', title: 'Khôi phục bố cục mặc định', glyph: 'refresh', run: space.reset },
+    ],
+    'Quy trình': [...steps, ...resume, stopAction],
+    'Công cụ': [tools.audit, ...(onMap ? [tools.map] : []), file.geojson],
+    'Trợ giúp': [
+      ...(workbench ? [{ id: 'palette', title: 'Tìm lệnh', glyph: 'identify', key: 'Ctrl+K', run: workbench.openPalette } as Action] : []),
+      { id: 'notices', title: 'Giấy phép thư viện', glyph: 'info', href: notices, run: () => {} },
+    ],
+  };
+  useCommands(
+    workbench?.commands,
+    Object.values(menus).flat().filter((a) => a.id !== 'palette'),
+    active,
+  );
+  if (!active) return null;
+
+  const node = (id: string, label: string, glyph: Action['glyph'], n: number, open: () => void, menu: Action[], text?: string): TreeNode => {
+    const s = step(n);
+    return { id, label, glyph, tone: s.tone, state: s.tone === 'done' && text ? text : s.text, open, menu };
+  };
+  const nodes: TreeNode[] = [
+    node('photos', 'Ảnh (' + photos.length + ')', 'grid', 1, () => space.open('photos'), [steps[0], file.folder, tools.audit, file.close], check.valid + ' dùng được'),
+    {
+      id: 'marks',
+      label: 'Mốc đo (' + params.marks.length + ')',
+      glyph: 'locate',
+      tone: params.marks.length ? 'done' : 'empty',
+      state: gcp ? 'GCP' : params.ref.mode === 'gps' ? 'GPS ảnh' : 'Tương đối',
+      open: () => space.open('reference'),
+      menu: [{ id: 'open.reference', title: 'Mở Tham chiếu', glyph: 'table', run: () => space.open('reference') }, menus['Chỉnh sửa'][1]],
+    },
+    node('align', 'Căn ảnh', 'processing', 2, () => (run ? space.open('model') : !why(2) && setDialog('align')), [docs[0], steps[1]], run && run.report.registered + '/' + run.report.total + ' ảnh'),
+    ...(native
+      ? []
+      : [
+          node('dense', 'Đám mây điểm', 'draw', 3, () => (run?.report.dense ? space.open('model') : !why(3) && setDialog('dense')), [docs[0], steps[2]], run?.report.dense?.toLocaleString('vi-VN') + ' điểm'),
+        ]),
+    node('dem', 'Mô hình độ cao (DEM)', 'area', stepOf('Tạo DEM'), () => (dem ? space.open('dem') : !why(stepOf('Tạo DEM')) && setDialog('dem')), [docs[2], steps[native ? 2 : 3]]),
+    node('ortho', 'Bình đồ (Ortho)', 'grid', stepOf('Tạo Ortho'), () => (ortho ? space.open('ortho') : !why(stepOf('Tạo Ortho')) && setDialog('ortho')), [docs[1], steps[native ? 3 : 4]]),
+  ];
+
+  const summary = photos.length ? (
+    <>
+      <strong>
+        {check.valid}/{photos.length} ảnh dùng được
+      </strong>
+      {!!check.duplicates && <span> · {check.duplicates} trùng</span>}
+      {!!check.broken && <span> · {check.broken} không đọc được</span>}
+      {!!check.missing && <span className="fly-why"> · Cần thêm {check.missing} ảnh JPEG khác nhau chụp cùng khu vực.</span>}
+    </>
+  ) : (
+    <strong>Chưa có ảnh</strong>
+  );
+  const hint = check.missing
+    ? 'Cần thêm ' + check.missing + ' ảnh JPEG khác nhau chụp cùng khu vực.'
+    : needGPS
+      ? 'Thiếu vị trí có độ cao. Chọn Đám mây 3D ở Sản phẩm khi chạy tự động để tiếp tục.'
+      : native
+        ? snapshot
+          ? 'Đã lưu dự án. Có thể chạy lại.'
+          : 'Căn ảnh trước hoặc chạy tự động. Chọn nơi lưu khi được hỏi.'
+        : autoSave
+          ? 'Khi chạy, lưu ' + volume(photos.reduce((n, p) => n + p.file.size, 0)) + ' ảnh và tiến độ trong trình duyệt này.'
+          : 'Tự lưu đang tắt. Đóng trang sẽ mất tiến độ.';
+
+  const startPage = (
+    <div className="ov-fly-start">
+      <section className="fly-card fly-begin">
+        <h2>Bắt đầu chuyến bay</h2>
+        <p>Kéo thả ảnh JPEG có vùng chồng phủ vào cửa sổ này, hoặc chọn ảnh từ máy.</p>
+        <div className="fly-actions">
+          <Button type="primary" disabled={busy} onClick={() => input.current?.click()}>
+            Chọn ảnh
+          </Button>
+          <Button disabled={busy} onClick={() => directory.current?.click()}>
+            Chọn thư mục
+          </Button>
+          <Button disabled={busy} onClick={() => folder.current?.click()}>
+            Mở dự án
+          </Button>
+        </div>
+        <small>
+          {native
+            ? 'Thử nhanh bằng Mở dự án → Du-an-mau.ovfly trong thư mục ứng dụng.'
+            : 'Căn ảnh và dựng 3D ngay trên web. Ảnh không tải lên máy chủ.'}
+        </small>
+      </section>
+      {!native && <Recovery owner={owner} busy={busy} onOpen={(job) => web(job.phase, job)} />}
+      {!native && (
+        <section className="fly-card fly-app" aria-labelledby="fly-windows">
+          <h2 id="fly-windows">Ứng dụng Windows</h2>
+          <p>Xử lý chuyến bay lớn trên máy Windows x64, dùng GPU NVIDIA hoặc OpenCL khi có.</p>
+          <div className="fly-actions">
+            <a className="fly-link" href={windowsZip} download>
+              Tải Windows x64
+            </a>
+            <a className="fly-link" href={windowsZip + '.sha256'} download title="Tải mã kiểm tra tệp ZIP">
+              SHA-256
+            </a>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+  const photoTools = (
+    <>
+      <button type="button" aria-label="Ảnh trước" disabled={pos <= 0} onClick={() => move(pos - 1)}>
+        ‹
+      </button>
+      <span>
+        {pos + 1} / {visible.length}
+      </span>
+      <button type="button" aria-label="Ảnh sau" disabled={pos === visible.length - 1} onClick={() => move(pos + 1)}>
+        ›
+      </button>
+      {gcp && (
+        <button type="button" aria-pressed={placing && canPlace} disabled={!canPlace} onClick={() => setPlacing(!placing)}>
+          Đặt mốc {m?.id ?? ''}
+        </button>
+      )}
+    </>
+  );
+  const slots = {
+    titles: { photo: current ? photoName(current) : 'Bắt đầu' },
+    workspace: <Tree name={params.name} nodes={nodes} />,
+    reference: (
+      <fieldset disabled={busy} className="fly-pane">
+        <Reference
+          photos={photos}
+          params={params}
+          change={change}
+          run={run}
+          selected={selected}
+          select={(i) => {
+            filterBy('Tất cả');
+            select(i);
+            space.open('photo');
+          }}
+          mark={mark}
+          chooseMark={(i) => {
+            chooseMark(i);
+            setPlacing(true);
+          }}
+          aligned={aligned}
+        >
+          <Survey
+            params={params}
+            change={change}
+            index={mark}
+            setIndex={(i) => {
+              chooseMark(i);
+              setPlacing(true);
+            }}
+            photo={selected}
+            notice={say}
+          />
+        </Reference>
+      </fieldset>
+    ),
+    photos: (
+      <PhotoPane
+        photos={photos}
+        visible={visible}
+        selected={selected}
+        select={(i) => {
+          select(i);
+          space.open('photo');
+        }}
+        filter={filter}
+        setFilter={filterBy}
+        aligned={aligned}
+        summary={summary}
+      />
+    ),
+    console: (
+      <div className="fly-console">
+        <section aria-labelledby="fly-log">
+          <h3 id="fly-log">Nhật ký</h3>
+          {log.length ? (
+            <ol className="fly-log">
+              {log.map((l, i) => (
+                <li key={i}>
+                  <time>{l.time}</time> {l.text}
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="fly-empty">Các bước xử lý và thông báo sẽ hiện ở đây.</p>
+          )}
+        </section>
+        {run && <Report run={run} />}
+      </div>
+    ),
+    export: run ? (
+      <ExportPane run={run} busy={busy} start={start} done={done} publishWeb={publishWeb} />
+    ) : (
+      <p className="fly-empty">Chưa có kết quả để xuất. Chạy Quy trình → Căn ảnh… trước.</p>
+    ),
+    photo: current ? (
+      <Preview
+        key={selected}
+        photo={current}
+        index={selected}
+        tools={photoTools}
+        marks={gcp ? params.marks : []}
+        place={
+          placing && canPlace
+            ? (x, y) => {
+                const marks = params.marks.slice();
+                marks[mark] = {
+                  ...m,
+                  observations: [...m.observations.filter(([i]) => i !== selected), [selected, x, y]],
+                };
+                change({ ...params, marks });
+              }
+            : undefined
+        }
+      />
+    ) : (
+      startPage
+    ),
+    model: run && <ModelView key={run.report.id} run={run} />,
+    ortho: run && ortho && <OrthoView key={run.report.id} run={run} />,
+    dem: run && dem && <DemView key={run.report.id} run={run} />,
+  };
+  const qualityRun = (field: Stage, q: Quality) => {
+    setDialog(undefined);
+    if (native) void process(field === 'dense' ? 'dense' : field);
+    else void web(field, undefined, q);
+  };
   return (
     <section
       className="ov-fly"
@@ -647,87 +1058,31 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
           }}
         />
       ))}
-      <div className="ov-fly-tools">
-        <h2>
-          <span className="fly-brand" aria-hidden="true">
-            ◈
-          </span>{' '}
-          OpenViệt Flycam
-        </h2>
-        {current && (
-          <input
-            aria-label="Tên dự án"
-            className="fly-title"
-            disabled={busy}
-            value={params.name}
-            onChange={(e) => change({ ...params, name: e.target.value })}
-          />
-        )}
-        {!native && (
-          <div className="fly-downloads">
-            <span>Chạy trên web</span>
-            <a href={windowsZip} download>
-              <IconDownload /> Tải Windows x64
-            </a>
-            <a href={windowsZip + '.sha256'} download title="Tải mã kiểm tra tệp ZIP">
-              SHA-256
-            </a>
-          </div>
-        )}
-        {onCloud && (
-          <Button icon={<IconCloud />} onClick={onCloud}>
-            Tệp ứng dụng
-          </Button>
-        )}
-        {current && (
-          <>
-            {open}
-            {choose}
-            {chooseFolder}
-            <Button disabled={busy || !!snapshot} onClick={() => process()}>
-              Lưu dự án
-            </Button>
-            <Button disabled={busy || !snapshot} onClick={() => output.current?.click()}>
-              Mở kết quả
-            </Button>
-            <Button
-              type="text"
+      <header className="ovg-desktop fly-chrome">
+        <div className="ovg-command-line">
+          <Menubar items={menus} label="Trình đơn Flycam" />
+          {current && (
+            <input
+              ref={title}
+              aria-label="Tên dự án"
+              className="fly-title"
               disabled={busy}
-              aria-label="Bỏ bộ ảnh khỏi phiên"
-              icon={<IconClose />}
-              onClick={() => {
-                if (snapshot || checkpoint.current || confirm('Đóng bộ ảnh chưa lưu?')) reset();
-              }}
+              value={params.name}
+              onChange={(e) => change({ ...params, name: e.target.value })}
             />
-          </>
-        )}
-      </div>
-      <div className="fly-actions fly-tabs">
-        <div className="fly-steps" aria-label="Các bước dựng ảnh">
-          {workflow.map((title, i) => {
-            const complete = (
-              native
-                ? [!check.missing, !!run, dem, ortho, false]
-                : [!check.missing, !!run, !!run?.report.dense, dem, ortho, false]
-            )[i];
-            return (
-              <button
-                key={title}
-                aria-label={'Bước ' + (i + 1) + ' ' + title}
-                data-ready={!!complete}
-                aria-current={step === i + 1 ? 'step' : undefined}
-                disabled={!canVisit(i + 1)}
-                onClick={() => visit(i + 1)}
-              >
-                <b>{i + 1}</b>
-                {title}
-              </button>
-            );
-          })}
+          )}
         </div>
-        <span style={{ flex: 1 }} />
-        {!native && current && (
-          <>
+        <div className="ovg-tools-row">
+          <Toolbar
+            label="Thanh công cụ Flycam"
+            groups={[
+              [steps[0], file.folder, file.open, file.save, file.result, file.close],
+              steps.slice(1),
+              [tools.audit, file.geojson, ...(onMap ? [tools.map] : [])],
+              docs,
+            ]}
+          />
+          {!native && current && (
             <label
               className="fly-autosave"
               title="Khi chạy, lưu ảnh và tiến độ trong hồ sơ trình duyệt này. Đóng bộ ảnh để quản lý các bản lưu."
@@ -743,150 +1098,42 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
               />
               Tự lưu trên máy
             </label>
-            {pending && !busy && (
-              <Button type="primary" onClick={() => web(pending)}>
-                Chạy tiếp
-              </Button>
-            )}
-          </>
-        )}
-        {current && (
-          <>
-            <Button disabled={busy} onClick={() => review(true)}>
-              Kiểm tra ảnh bay
-            </Button>
-            <Button
-              icon={<IconDownload />}
-              disabled={!count || busy}
-              onClick={() => downloadBlob(points(), 'flycam.geojson')}
-            >
-              Xuất GeoJSON ({count})
-            </Button>
-            {onMap && (
-              <Button icon={<IconLocation />} disabled={!count || busy} onClick={() => onMap(points())}>
-                Xem trên GIS
-              </Button>
-            )}
-          </>
-        )}
-      </div>
-      {current && tab === 'Kết quả' && run && !native && (
-        <WebStageBar
-          key={run.report.id + '-' + stage + '-' + editing}
-          stage={stage}
-          editing={editing}
-          run={run}
-          busy={busy}
-          quality={params.profile.quality ?? original}
-          available={!!browserModel.current}
-          visit={visit}
-          settings={() => go('Xử lý')}
-          onRun={(phase, q) => web(phase, undefined, q)}
-        />
-      )}
-      {current && tab === 'Kết quả' && run && native && (
-        <div className="fly-checkbar">
-          <div>
-            <strong>
-              {run.report.status === 'rejected'
-                ? 'Kiểm tra lại mốc đo'
-                : stage === 5
-                  ? 'Xuất sản phẩm'
-                  : stage === 4
-                    ? 'Bình đồ trực giao'
-                    : stage === 3
-                      ? 'Mô hình độ cao'
-                      : run.report.dense
-                        ? 'Đã dựng đám mây điểm dày'
-                        : 'Đã căn ' + run.report.registered + ' ảnh'}
-            </strong>
-            <div>
-              {stage === 5
-                ? native
-                  ? 'Chọn tệp ở bên phải để lưu. Bình đồ đã định vị có thể xuất lên WebP và S3.'
-                  : 'Tải tệp bên phải hoặc chọn WebP và S3 để xuất bản bình đồ.'
-                : !mapped
-                  ? run.report.status === 'rejected'
-                    ? 'Sai số mốc vượt ngưỡng. Kiểm tra tọa độ và dấu đo trước khi chạy lại.'
-                    : 'Chọn nguồn tọa độ ở Mốc đo để tạo bản đồ. Có thể xuất kết quả hiện tại.'
-                  : stage === 2
-                    ? 'Kiểm tra camera và các điểm liên kết trước khi dựng bề mặt.'
-                    : stage === 3
-                      ? native
-                        ? 'Xem lớp bề mặt và địa hình ước tính trước khi tạo bình đồ.'
-                        : 'Kiểm tra DSM và DTM ước tính từ điểm dày trước khi tạo bình đồ.'
-                      : 'Kiểm tra độ phủ và đo trên bình đồ trước khi xuất.'}
-            </div>
-          </div>
-          <Button disabled={busy} onClick={() => go('Xử lý')}>
-            Thiết lập
-          </Button>
-          {stage === 2 && mapped && canVisit(3) ? (
-            <Button type="primary" onClick={() => visit(3)}>
-              Tạo DEM
-            </Button>
-          ) : stage === 3 && canVisit(4) ? (
-            <Button type="primary" onClick={() => visit(4)}>
-              Tạo Ortho
-            </Button>
-          ) : stage !== 5 ? (
-            <Button disabled={busy} type="primary" onClick={() => visit(5)}>
-              Xuất sản phẩm
-            </Button>
-          ) : null}
-        </div>
-      )}
-      {current && tab !== 'Kết quả' && (
-        <div className="fly-checkbar" data-blocked={blocked}>
-          <div>
-            <strong>
-              {check.valid}/{photos.length} ảnh dùng được
-            </strong>
-            {!!check.duplicates && <span> · {check.duplicates} trùng</span>}
-            {!!check.broken && <span> · {check.broken} không đọc được</span>}
-            <div>
-              {check.missing
-                ? 'Cần thêm ' + check.missing + ' ảnh JPEG khác nhau chụp cùng khu vực.'
-                : needGPS
-                  ? 'Thiếu vị trí có độ cao. Chọn Đám mây 3D để tiếp tục.'
-                  : step === 1
-                    ? native
-                      ? 'Đọc trực tiếp ảnh gốc. Giữ ảnh ở vị trí hiện tại.'
-                      : 'Chọn các ảnh liên tiếp có vùng chồng phủ.'
-                    : native
-                      ? snapshot
-                        ? 'Đã lưu dự án. Có thể chạy lại.'
-                        : 'Căn ảnh trước hoặc chạy tự động. Chọn nơi lưu khi được hỏi.'
-                      : autoSave
-                        ? 'Khi chạy, lưu ' +
-                          volume(photos.reduce((n, p) => n + p.file.size, 0)) +
-                          ' ảnh và tiến độ trong trình duyệt này.'
-                        : 'Tự lưu đang tắt. Đóng trang sẽ mất tiến độ.'}
-            </div>
-          </div>
-          {step === 1 ? (
-            <Button type="primary" disabled={busy || !!check.missing} onClick={() => go('Xử lý')}>
-              Tiếp tục
-            </Button>
-          ) : (
-            <>
-              <Button disabled={busy} onClick={() => go('Ảnh')}>
-                Quay lại
-              </Button>
+          )}
+          <div role="status" className="fly-status" data-busy={busy} title={state?.label ?? notice}>
+            {state ? (
               <>
-                {params.profile.stage === 'full' && (
-                  <Button disabled={busy || blocked} onClick={() => process('auto')}>
-                    Chạy tự động
-                  </Button>
+                <progress value={state.percent} max={100} aria-label="Tiến độ" />
+                <span>{state.label}</span>
+                {processing ? (
+                  <button type="button" onClick={stopAction.run}>
+                    Dừng
+                  </button>
+                ) : (
+                  state.label.startsWith('Kiểm tra ảnh') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        batch.current++;
+                        done('Đã hủy thêm ảnh.');
+                      }}
+                    >
+                      Hủy
+                    </button>
+                  )
                 )}
-                <Button type="primary" disabled={busy || blocked} onClick={() => process('align')}>
-                  Căn ảnh
-                </Button>
               </>
-            </>
+            ) : (
+              <span>{notice}</span>
+            )}
+          </div>
+          {pending && !busy && !native && current && (
+            <Button type="primary" size="small" onClick={() => web(pending)}>
+              Chạy tiếp
+            </Button>
           )}
         </div>
-      )}
+      </header>
+      <FlySpace slots={slots} space={space} />
       {current && showReport && (
         <Suspense fallback={<span role="status">Đang mở báo cáo…</span>}>
           <SurveyReport
@@ -900,191 +1147,60 @@ function Workspace({ active, onCloud, onMap, owner }: Props & { owner: string })
           />
         </Suspense>
       )}
-      {(notice || state) && (
-        <div role="status" className="fly-status">
-          {state ? (
+      {dialog === 'align' && (
+        <Dialog
+          title="Căn ảnh"
+          onClose={() => setDialog(undefined)}
+          footer={
             <>
-              <progress value={state.percent} max={100} />
-              {state.label}
-              {processing ? (
-                <button onClick={() => (native ? native.cancel() : stop.current?.abort())}>Dừng</button>
-              ) : (
-                state.label.startsWith('Kiểm tra ảnh') && (
-                  <button
-                    onClick={() => {
-                      batch.current++;
-                      done('Đã hủy thêm ảnh.');
-                    }}
-                  >
-                    Hủy
-                  </button>
-                )
-              )}
-            </>
-          ) : (
-            notice
-          )}
-        </div>
-      )}
-      <div className="fly-desktop">
-        <aside>
-          <ProjectTree
-            name={params.name}
-            count={photos.length}
-            markers={params.marks.length}
-            tab={tab}
-            go={go}
-            busy={busy}
-            ready={!!run}
-          />
-          {current && (
-            <>
-              <div className="ov-fly-tools">
-                <strong>
-                  {photos.length} ảnh · {count} điểm GPS
-                </strong>
-                <select
-                  aria-label="Lọc ảnh"
-                  value={filter}
-                  onChange={(e) => {
-                    if (tab === 'Kết quả') go('Ảnh');
-                    const v = e.target.value;
-                    filterBy(v);
-                    select(v === 'Tất cả' ? 0 : photos.findIndex((p) => photoStatus(p) === v));
+              <Button onClick={() => setDialog(undefined)}>Đóng</Button>
+              {params.profile.stage === 'full' && (
+                <Button
+                  disabled={busy || blocked}
+                  onClick={() => {
+                    setDialog(undefined);
+                    void process('auto');
                   }}
                 >
-                  {['Tất cả', 'GPS', 'Thiếu GPS', 'Bản trùng', 'Lỗi'].map((k) => {
-                    const n = k === 'Tất cả' ? photos.length : total(k);
-                    return (
-                      <option key={k} disabled={!n} value={k}>
-                        {k} ({n})
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-              <div
-                className="ov-fly-list"
-                ref={list}
-                onKeyDown={(e) => {
-                  if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
-                    e.preventDefault();
-                    move(pos + (e.key === 'ArrowDown' ? 1 : -1), true);
-                  }
+                  Chạy tự động
+                </Button>
+              )}
+              <Button
+                type="primary"
+                data-autofocus
+                disabled={busy || blocked}
+                onClick={() => {
+                  setDialog(undefined);
+                  void process('align');
                 }}
               >
-                {visible.map((i) => (
-                  <button
-                    key={i}
-                    tabIndex={i === selected ? 0 : -1}
-                    aria-pressed={i === selected}
-                    onClick={() => {
-                      select(i);
-                      if (tab === 'Kết quả') go('Ảnh');
-                    }}
-                  >
-                    <span title={photoName(photos[i])}>
-                      {i + 1}. {photoName(photos[i])}
-                    </span>
-                    <small>{photoStatus(photos[i])}</small>
-                  </button>
-                ))}
-              </div>
-              <div className="ov-fly-tools">
-                <Button
-                  icon={<IconLeft />}
-                  aria-label="Ảnh trước"
-                  disabled={!pos}
-                  onClick={() => move(pos - 1)}
-                />
-                <span>
-                  {pos + 1} / {visible.length}
-                </span>
-                <Button
-                  icon={<IconRight />}
-                  aria-label="Ảnh sau"
-                  disabled={pos === visible.length - 1}
-                  onClick={() => move(pos + 1)}
-                />
-              </div>
+                Căn ảnh
+              </Button>
             </>
-          )}
-        </aside>
-        {!current ? (
-          <div className="ov-fly-start">
-            {!native && <Recovery owner={owner} busy={busy} onOpen={(job) => web(job.phase, job)} />}
-            <Terrain />
-            <h3>Thêm ảnh vào dự án</h3>
-            <p>Kéo thả ảnh JPEG có vùng chồng phủ hoặc chọn cả thư mục.</p>
-            <div className="fly-actions">
-              {choose}
-              {chooseFolder}
-              {open}
-            </div>
-            <small>
-              {native
-                ? 'Thử nhanh bằng Mở dự án → Du-an-mau.ovfly trong thư mục ứng dụng.'
-                : 'Căn ảnh và dựng 3D ngay trên web. Ảnh không tải lên máy chủ.'}
-            </small>
-          </div>
-        ) : tab === 'Kết quả' && run ? (
-          <Results
-            stage={native || stage < 3 ? stage : stage - 1}
-            key={run.report.id + '-' + stage}
-            run={run}
-            busy={busy}
-            start={start}
-            publishWeb={publishWeb}
-            done={done}
-          />
-        ) : (
-          <div className="ov-fly-main" data-panel={tab !== 'Ảnh'}>
-            <Preview
-              key={selected}
-              photo={current}
-              index={selected}
-              marks={params.ref.mode === 'gcp' ? params.marks : []}
-              place={
-                tab === 'Mốc đo' && params.ref.mode === 'gcp' && m && !busy
-                  ? (x, y) => {
-                      const marks = params.marks.slice();
-                      marks[mark] = {
-                        ...m,
-                        observations: [...m.observations.filter(([i]) => i !== selected), [selected, x, y]],
-                      };
-                      change({ ...params, marks });
-                    }
-                  : undefined
-              }
-            />
-            {tab !== 'Ảnh' && (
-              <fieldset disabled={busy} className="fly-side">
-                {tab === 'Mốc đo' ? (
-                  <Survey
-                    params={params}
-                    change={change}
-                    index={mark}
-                    setIndex={chooseMark}
-                    photo={selected}
-                    notice={say}
-                  />
-                ) : (
-                  <Settings qualityChange={qualityChange} gps={check.gps} params={params} change={change} />
-                )}
-              </fieldset>
-            )}
-          </div>
-        )}
-      </div>
-      <Film
-        photos={photos}
-        visible={visible}
-        pos={pos}
-        move={(n) => {
-          move(n);
-          if (tab === 'Kết quả') go('Ảnh');
-        }}
-      />
+          }
+        >
+          <p className="fly-readiness" data-blocked={blocked}>
+            {summary}
+            <br />
+            {hint}
+          </p>
+          <fieldset disabled={busy} className="fly-pane">
+            <Settings qualityChange={qualityChange} gps={check.gps} params={params} change={change} />
+          </fieldset>
+        </Dialog>
+      )}
+      {run && dialog && dialog !== 'align' && (
+        <QualityStep
+          key={dialog}
+          field={dialog}
+          run={run}
+          busy={busy}
+          quality={params.profile.quality ?? original}
+          off={rerun(stepOf(dialog === 'dense' ? 'Điểm dày' : dialog === 'dem' ? 'Tạo DEM' : 'Tạo Ortho'))}
+          onClose={() => setDialog(undefined)}
+          onRun={(q) => qualityRun(dialog, q)}
+        />
+      )}
     </section>
   );
 }

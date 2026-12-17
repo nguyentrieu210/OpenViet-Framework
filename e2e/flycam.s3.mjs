@@ -123,7 +123,7 @@ export async function checkS3(page, browser, root, origin, allow) {
   const endpoint = 'https://127.0.0.1:' + server.address().port;
   const button = (name) => page.getByRole('button', { name, exact: true });
   const publish = () => button('Xuất bản WebP lên S3').click();
-  const status = page.getByRole('status');
+  const status = page.locator('.fly-status');
   const path = '/local-flight/flycam/index.html';
   allow(endpoint);
   try {

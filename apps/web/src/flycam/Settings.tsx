@@ -1,5 +1,3 @@
-import { Button } from '@arco-design/web-react';
-import type { Run } from './results';
 import { original, type Quality } from './quality';
 import notices from './wasm-notices.txt?url';
 import { native, type Hardware } from './desktop';
@@ -53,9 +51,9 @@ const labels = {
   dem: 'Độ phân giải DEM',
   ortho: 'Độ phân giải Ortho',
 };
-type Stage = keyof Quality;
+export type Stage = keyof Quality;
 
-function QualitySelect({
+export function QualitySelect({
   field,
   quality,
   change,
@@ -103,100 +101,6 @@ function QualitySelect({
   );
 }
 
-export function WebStageBar({
-  stage,
-  editing,
-  run,
-  quality,
-  available,
-  busy,
-  onRun,
-  visit,
-  settings,
-}: {
-  stage: number;
-  editing: boolean;
-  run: Run;
-  quality: Quality;
-  available: boolean;
-  busy: boolean;
-  onRun: (phase: Stage, q: Quality) => void;
-  visit: (step: number) => void;
-  settings: () => void;
-}) {
-  const [choice, choose] = useState(quality);
-  const r = run.report;
-  const next = editing ? stage : stage + 1;
-  const field: Stage | undefined =
-    !available || r.status !== 'complete'
-      ? undefined
-      : next === 3
-        ? 'dense'
-        : !r.fit.epsg
-          ? undefined
-          : next === 4
-            ? 'dem'
-            : next === 5
-              ? 'ortho'
-              : undefined;
-  const title =
-    r.status === 'rejected'
-      ? 'Kiểm tra lại mốc đo'
-      : stage === 6
-        ? 'Xuất sản phẩm'
-        : stage === 5 && r.files['ortho.png']
-          ? 'Bình đồ trực giao'
-          : stage >= 4 && r.grid
-            ? 'Mô hình độ cao'
-            : stage >= 3 && r.dense
-              ? r.dense.toLocaleString('vi-VN') + ' điểm dày'
-              : 'Đã căn ' + r.registered + ' ảnh';
-  const actions = { dense: 'Dựng điểm dày', dem: 'Tạo DEM', ortho: 'Tạo Ortho' };
-  const info = {
-    dense: 'Dùng ảnh gốc và vị trí máy ảnh đã căn.',
-    dem: 'Dùng lại điểm dày để tạo DSM và DTM ước tính.',
-    ortho: 'Chiếu ảnh lên DEM đã tạo. Có thể chọn kích thước ô riêng.',
-  };
-  const spacing = r.grid ? r.grid.gsd / (r.config.quality?.dem ?? 1) : r.denseGsd;
-  return (
-    <div className="fly-checkbar fly-quality-bar">
-      <div>
-        <strong>{title}</strong>
-        <div>
-          {r.status === 'rejected'
-            ? 'Sai số mốc vượt ngưỡng. Kiểm tra dấu đo trước khi chạy lại.'
-            : field
-              ? info[field]
-              : !r.fit.epsg
-                ? 'Cần GPS hoặc mốc đo để tạo DEM và Ortho.'
-                : stage === 6
-                  ? 'Tải từng tệp bên phải hoặc chọn WebP và S3 để xuất bản.'
-                  : 'Kiểm tra độ phủ trước khi xuất.'}
-        </div>
-      </div>
-      <Button disabled={busy} onClick={settings}>
-        Thiết lập
-      </Button>
-      {field ? (
-        <>
-          <fieldset disabled={busy}>
-            <QualitySelect field={field} quality={choice} change={choose} spacing={spacing} />
-          </fieldset>
-          <Button type="primary" disabled={busy} onClick={() => onRun(field, choice)}>
-            {actions[field]}
-          </Button>
-        </>
-      ) : (
-        stage !== 6 && (
-          <Button type="primary" disabled={busy} onClick={() => visit(6)}>
-            Xuất sản phẩm
-          </Button>
-        )
-      )}
-    </div>
-  );
-}
-
 export function Settings({
   params,
   qualityChange,
@@ -234,7 +138,7 @@ export function Settings({
   );
   return (
     <div className="fly-form">
-      <h3>{native ? 'Căn ảnh' : '2 · Chất lượng căn ảnh'}</h3>
+      <h3>{native ? 'Căn ảnh' : 'Chất lượng căn ảnh'}</h3>
       {!native && (
         <>
           {modeButtons}
@@ -243,7 +147,7 @@ export function Settings({
             GiB
           </small>
           <small>Ảnh thu nhỏ chỉ dùng để căn. Dựng điểm dày và tạo Ortho đọc lại ảnh gốc.</small>
-          <h3>3–5 · Thiết lập từng bước</h3>
+          <h3>Thiết lập từng bước</h3>
           {(['dense', 'dem', 'ortho'] as const).map((field) => (
             <QualitySelect key={field} field={field} quality={p.quality ?? original} change={qualityChange} />
           ))}
