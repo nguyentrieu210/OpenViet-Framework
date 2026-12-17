@@ -86,21 +86,23 @@ try {
   await expect(root).toContainText('Cần thêm 1 ảnh');
   await expect(root).toContainText('1 trùng');
   await expect(root).toContainText('1 không đọc được');
-  await button('Xử lý').click();
+  await button('Căn ảnh…').click();
   await expect(button('Chạy tự động')).toBeDisabled();
+  await button('Đóng').click();
   await page.getByLabel('Chọn ảnh JPEG').setInputFiles(img(2));
-  await button('Tiếp tục').click();
+  await button('Căn ảnh…').click();
   await expect(button('Chạy tự động')).toBeEnabled();
   await expect(root).not.toContainText(/colmap|invoking remote/i);
+  await button('Đóng').click();
   await page.getByLabel('Thư mục ảnh').setInputFiles(join(src, 'images'));
   await expect(page.locator('.ov-fly-list button')).toHaveCount(13);
-  await expect(page.locator('.fly-film img').first()).toBeVisible();
+  await expect(page.locator('.ov-fly-list img').first()).toBeVisible();
   await expect(page.locator('.ov-fly-list button').nth(5)).toContainText('0.jpg');
   await expect(page.locator('.ov-fly-list button').last()).toContainText('7.jpg');
   await app.evaluate(({ dialog }, base) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [base] });
   }, base);
-  await button('Tiếp tục').click();
+  await button('Căn ảnh…').click();
   if (process.env.FLYCAM_PREVIEW)
     await page.screenshot({ path: process.env.FLYCAM_PREVIEW + '.workspace.png' });
   await expect(page.getByLabel('Bộ xử lý')).toHaveValue('auto');
@@ -117,37 +119,41 @@ try {
   await page.getByLabel('Thư mục dự án').setInputFiles(src);
   await expect(page.locator('.ov-fly-list button')).toHaveCount(8);
   console.log('opened', await page.locator('figcaption').textContent());
-  await button('Mốc đo').click();
+  await page.getByRole('treeitem', { name: /^Mốc đo/ }).click();
   await expect(page.getByLabel('Mốc đang đo')).toBeVisible();
-  await button('Xử lý').click();
+  await button('Căn ảnh…').click();
   await expect(button('Tiết kiệm')).toHaveAttribute('aria-pressed', 'true');
   await button('Chạy tự động').click();
   await expect(button('Dừng')).toBeVisible();
   await button('Dừng').click();
-  await expect(page.getByRole('status')).toContainText('Đã dừng');
+  await expect(page.locator('.fly-status')).toContainText('Đã dừng');
+  await button('Căn ảnh…').click();
   await page.getByLabel('Bộ xử lý').selectOption('cpu');
   await button('Căn ảnh').click();
-  await expect(button('Tạo DEM')).toBeVisible({ timeout: 120000 });
-  await expect(button('Bình đồ')).toHaveCount(0);
+  await expect(button('Tạo DEM…')).toBeEnabled({ timeout: 120000 });
+  await expect(button('Bình đồ')).toBeDisabled();
   await expect(root).toContainText('Ghép điểm bằng CPU');
+  await button('Tạo DEM…').click();
   await button('Tạo DEM').click();
-  await expect(button('Tạo Ortho')).toBeVisible({ timeout: 180000 });
+  await expect(button('Tạo Ortho…')).toBeEnabled({ timeout: 180000 });
   await expect(button('Bề mặt')).toHaveAttribute('aria-pressed', 'true');
-  await expect(button('Bình đồ')).toHaveCount(0);
+  await expect(button('Bình đồ')).toBeDisabled();
+  await button('Tạo Ortho…').click();
   await button('Tạo Ortho').click();
   await expect(button('Bình đồ')).toHaveAttribute('aria-pressed', 'true', { timeout: 180000 });
-  await button('Xuất sản phẩm').click();
+  await button('Xuất…').click();
   await expect(page.getByRole('heading', { name: 'Tệp kết quả' })).toBeVisible();
-  await button('Đám mây 3D').click();
+  await button('Mô hình 3D').click();
   console.log('PASS 5 steps, alignment, DEM alone, orthomosaic and export');
   await expect(page.locator('canvas')).toBeVisible();
   if (process.env.FLYCAM_PREVIEW) await page.screenshot({ path: process.env.FLYCAM_PREVIEW });
   await expect(root).not.toContainText(/colmap|invoking remote/i);
   await button('Bình đồ').click();
-  await expect(page.locator('.fly-raster img')).toBeVisible();
-  await page.locator('.fly-raster img').click({ position: { x: 100, y: 100 } });
-  await page.locator('.fly-raster img').click({ position: { x: 200, y: 100 } });
-  await expect(root).not.toContainText('Đường đo 0.00 m');
+  const ortho = page.locator('[data-pane=ortho] .fly-raster img');
+  await expect(ortho).toBeVisible();
+  await ortho.click({ position: { x: 100, y: 100 } });
+  await ortho.click({ position: { x: 200, y: 100 } });
+  await expect(page.locator('[data-pane=ortho]')).not.toContainText('Đường đo 0.00 m');
   await app.evaluate(({ dialog }, base) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: base + '/saved.json' });
   }, base);
@@ -156,11 +162,13 @@ try {
   const report = JSON.parse(await readFile(join(base, 'saved.json'), 'utf8'));
   assert.ok(report.fit.passed && report.dense > 1000);
   console.log('desktop result', report.registered, report.ties, report.dense, report.coverage);
-  await button('Ảnh').click();
+  await button('Ảnh chụp').click();
   await page
     .getByLabel('Thư mục kết quả')
     .setInputFiles(join(base, report.project + '.ovfly', report.id + '.ovresult'));
+  await page.locator('.dv-tab', { hasText: 'Báo cáo / Nhật ký' }).click();
   await expect(page.getByText('Báo cáo xử lý', { exact: true })).toBeVisible();
+  await button('Xuất…').click();
   await button('WebP và S3').click();
   await expect(button('Xuất bản WebP lên S3')).toBeDisabled();
   const endpoint = 'https://127.0.0.1:' + server.address().port;
@@ -215,15 +223,15 @@ try {
     await browser.close();
   }
   await button('Xóa cấu hình').click();
-  await button('Ảnh').click();
+  await button('Ảnh chụp').click();
   await page.getByLabel('Tên dự án').fill('Dự án lưu lại');
-  await expect(button('Kết quả')).toBeDisabled();
+  await expect(button('Mở kết quả…')).toBeDisabled();
   await app.evaluate(({ dialog }, base) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [base] });
   }, base);
   const before = new Set(await readdir(base));
   await button('Lưu dự án').click();
-  await expect(page.getByRole('status')).toContainText('Đã lưu');
+  await expect(page.locator('.fly-status')).toContainText('Đã lưu');
   const path = (await readdir(base)).filter((x) => x.endsWith('.ovfly')).find((x) => !before.has(x));
   assert.ok(path);
   await button('Bỏ bộ ảnh khỏi phiên').click();
@@ -246,7 +254,7 @@ try {
   await button('Bỏ bộ ảnh khỏi phiên').click();
   await writeFile(join(moved, '0.jpg'), 'changed');
   await page.getByLabel('Thư mục dự án').setInputFiles(linked);
-  await expect(page.getByRole('status')).toContainText('ảnh bị thay đổi');
+  await expect(page.locator('.fly-status')).toContainText('ảnh bị thay đổi');
   await expect(root).not.toContainText(/invoking remote/i);
   console.log('PASS no originals copied, linked preview, move, relink, changed photo rejected');
   console.log(

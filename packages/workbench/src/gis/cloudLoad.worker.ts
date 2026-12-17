@@ -1,7 +1,8 @@
 import createLaz from 'laz-perf/lib/worker/laz-perf.js';
 import wasm from 'laz-perf/lib/worker/laz-perf.wasm?url';
-import {lasHeader,vertex,guard,collector,limits,type Cloud} from './cloudLoad';
+import {guard,limits,lasCloud,type Cloud} from './cloudLoad';
 import {netcdf,glb} from './cloudMesh';
+import {objMaxBytes,objToGlb} from './objGlb';
 
 type Request={files:File[];limit:number;region:string};
 async function decode({files,limit,region}:Request):Promise<Cloud>{
@@ -26,32 +27,19 @@ async function decode({files,limit,region}:Request):Promise<Cloud>{
   guard(file.size>0&&file.size<=64*1024*1024,'Mỗi nguồn tối đa 64 MiB.');
   const data=await file.arrayBuffer(),view=new DataView(data);
   if(/\.nc$/i.test(file.name))return netcdf(view,limit,box);
+  if(/\.obj$/i.test(file.name)){
+    guard(file.size<=objMaxBytes,'OBJ rỗng hoặc vượt quá 10 MiB.');
+    const cloud=glb(new DataView(objToGlb(new TextDecoder().decode(data))),limit,box);cloud.kind='OBJ → GLB · tọa độ cục bộ';return cloud;
+  }
   if(/\.glb$/i.test(file.name)){
     const cloud=glb(view,limit,box);if(kind)cloud.kind=kind+' · tọa độ cục bộ';return cloud;
   }
-  const header=lasHeader(view),out=collector(header.count,limit,kind||header.kind,box);
-  if(!header.compressed){
-    for(let i=0;i<header.count;i++)vertex(view,header.offset+header.stride*i,header,out);
-  }else{
-    const mod=await createLaz({locateFile:()=>wasm});
-    const src=mod._malloc(file.size),dest=mod._malloc(header.stride);
-    guard(src&&dest);
-    const reader=new mod.LASZip();
-    try{
-      mod.HEAPU8.set(new Uint8Array(data),src);
-      reader.open(src,file.size);
-      guard(reader.getCount()===header.count&&reader.getPointLength()===header.stride&&reader.getPointFormat()===header.format);
-      for(let i=0;i<header.count;i++){
-        reader.getPoint(dest);
-        vertex(new DataView(mod.HEAPU8.buffer,dest,header.stride),0,header,out);
-      }
-    }finally{reader.delete();mod._free(dest);mod._free(src)}
-  }
-  return out.finish();
+  return lasCloud(data,limit,kind,box,()=>createLaz({locateFile:()=>wasm}));
 }
 self.onmessage=async({data}:MessageEvent<Request>)=>{
   try{
     const cloud=await decode(data);
-    self.postMessage({cloud},{transfer:[cloud.points.buffer,...cloud.faces?[cloud.faces.buffer]:[]]});
+    const extra=[cloud.faces,cloud.classes,cloud.returns,cloud.intensity].flatMap(a=>a?[a.buffer]:[]);
+    self.postMessage({cloud},{transfer:[cloud.points.buffer,...extra]});
   }catch(e){self.postMessage({error:e instanceof Error&&e.message.length<120?e.message:'Không giải mã được nguồn.'})}
 };

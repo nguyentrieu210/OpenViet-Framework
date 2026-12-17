@@ -2,7 +2,8 @@ import {GeometryVertices} from './VertexGrid';
 import {useMetric} from './MeasureOptions';
 import {FeatureAttributes} from './FeatureAttributes';
 import {FeatureTeam} from './FeatureTeam';
-import {CadOverlay} from './SpatialReview';
+import {CadOverlay,cadHandleAt} from './SpatialReview';
+import {checkReference} from './cadFrame';
 import {RasterSurface} from './RasterSurface';
 import {RecordLinks} from './LayerProfiles';
 import {checkForm,profile} from './layerProfiles';
@@ -96,7 +97,17 @@ export function MapPanel() {
   },[]);
   const accepts=(e:React.DragEvent)=>!!m.transfer.current&&e.dataTransfer.types.includes(sourceMime)&&
     !m.busy&&!m.loading&&!m.doc.pending&&!m.doc.working&&workspaceActive;
+  const press=useRef<[number,number]|null>(null);
+  const cad=m.cadFrame&&!m.cadFrame.hidden&&checkReference(m.cadFrame.reference,m.scope,'render').ok?m.cadFrame:undefined;
   return <div ref={m.desktop?m.mountCanvas:undefined} className="ovg-project-map" data-globe={globe}
+    onPointerDownCapture={e=>{press.current=[e.clientX,e.clientY]}}
+    onClickCapture={e=>{
+      // Identify a CAD element without consuming the click: the active map tool still receives it.
+      const at=press.current;
+      if(!cad||globe||!at||Math.hypot(e.clientX-at[0],e.clientY-at[1])>4||!checkReference(cad.reference,m.scope,'identify').ok)return;
+      const handle=cadHandleAt(e.clientX,e.clientY);
+      if(handle)m.displayCad({...cad,active:handle});
+    }}
     onDragOver={e=>{
       if(!accepts(e))return;
       e.preventDefault();e.stopPropagation();e.dataTransfer.dropEffect='copy';highlight(true);
@@ -158,7 +169,7 @@ export function MapPanel() {
           {[7,4].map(width=><polyline key={width} stroke={width===7?'white':'#0070d8'} strokeWidth={width}
             points={m.trail!.points.map(p=>toScreen(p,view,size).join(',')).join(' ')}/>)}
         </g>}
-        {m.cadFrame&&<CadOverlay frame={m.cadFrame} view={view} size={size}/>}
+        {cad&&<CadOverlay frame={cad} view={view} size={size}/>}
       </>}
       tool={tool} onToolChange={setTool} activeLayerId={m.layer?.meta.id}
     fitLayerKey={m.layerFit} fitSetKey={setFit} onPick={(hits,mode)=>void region.select(hits,mode)} marked={marked} layers={layers} topLayerFirst onCenter={m.doc.track} restoreCamera={m.doc.camera} selected={m.draft && m.layer ? {layerId:m.layer.meta.id,featureId:m.draft.feature.id} : m.selected}

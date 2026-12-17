@@ -37,9 +37,17 @@ export function Marks({parts,xy,radius}:{parts:Trace[];xy:(point:XY)=>XY;radius:
     <g key={i}>{points.map((p,j)=>{const [cx,cy]=xy(p);return <circle key={j} cx={cx} cy={cy} r={radius} fill="currentColor" vectorEffect="non-scaling-stroke"/>})}</g>:
     <polyline key={i} fill="none" vectorEffect="non-scaling-stroke" points={points.map(p=>xy(p).join(',')).join(' ')}/>)}</>;
 }
+// The overlay sits under the map canvas, so map tools keep every event; identify hit-tests through the canvas.
+// shortcut: hits only the painted 2 px stroke or 4 px point, add a wider transparent stroke if users miss lines.
 export function CadOverlay({frame,view,size}:{frame:CadFrame;view:MapView;size:MapSize}){
-  return <g pointerEvents="none" data-cad-version={frame.drawing.version}>{frame.features.map(row=>
-    <g key={row.id} color={row.id===frame.active?'#ff7b11':'#16d8ff'} stroke="currentColor" strokeWidth={row.id===frame.active?4:2}>
+  return <g data-cad-version={frame.drawing.version}>{frame.features.map(row=>
+    <g key={row.id} data-cad-handle={row.id} pointerEvents="visiblePainted" color={row.id===frame.active?'#ff7b11':'#16d8ff'} stroke="currentColor" strokeWidth={row.id===frame.active?4:2}>
       <Marks parts={row.parts} xy={p=>toScreen(p,view,size)} radius={4}/>
     </g>)}</g>;
+}
+export function cadHandleAt(x:number,y:number){
+  for(const el of document.elementsFromPoint(x,y)){
+    const hit=el.closest('[data-cad-handle]');
+    if(hit)return hit.getAttribute('data-cad-handle')??undefined;
+  }
 }

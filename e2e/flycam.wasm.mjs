@@ -62,7 +62,13 @@ try {
   });
   await page.goto(origin + '/flycam.html');
   const button = (name) => page.getByRole('button', { name, exact: true });
+  // Quy trình steps open a settings dialog; its primary button runs the step.
+  const step = async (name) => {
+    await button(name + '…').click();
+    await button(name).click();
+  };
   const download = async (name) => {
+    if (!(await button('↓ ' + name).isVisible())) await button('Xuất…').click();
     const wait = page.waitForEvent('download');
     await button('↓ ' + name).click();
     await (await wait).saveAs(join(root, name));
@@ -70,13 +76,13 @@ try {
   const open = async () => {
     await page.getByLabel('Thư mục dự án').setInputFiles(src);
     await expect(page.locator('.ov-fly-list button')).toHaveCount(8);
-    await button('Tiếp tục').click();
+    await button('Căn ảnh…').click();
   };
   await open();
   await button('Căn ảnh').click();
   await button('Dừng').click();
-  await expect(page.getByRole('status')).toContainText('Đã dừng');
-  await button('Căn ảnh').click();
+  await expect(page.locator('.fly-status')).toContainText('Đã dừng');
+  await step('Căn ảnh');
   await expect(page.locator('canvas')).toBeVisible({ timeout: 210000 });
   await download('report.json');
   const report = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
@@ -110,25 +116,25 @@ try {
   for (const invalid of ['missing', 'corrupt']) {
     if (invalid === 'corrupt') await writeFile(join(incoming, 'cloud.ply'), 'truncated');
     await loadResult();
-    await expect(page.getByRole('status')).toContainText('Thiếu hoặc sai tệp cloud.ply');
-    await expect(button('Dựng điểm dày')).toBeEnabled();
-    await expect(button('Đám mây 3D')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.fly-status')).toContainText('Thiếu hoặc sai tệp cloud.ply');
+    await expect(button('Dựng điểm dày…')).toBeEnabled();
+    await expect(button('Mô hình 3D')).toHaveAttribute('aria-pressed', 'true');
   }
-  await button('Dựng điểm dày').click();
-  await expect(page.getByRole('status')).toContainText('Dựng điểm dày', { timeout: 30000 });
+  await step('Dựng điểm dày');
+  await expect(page.locator('.fly-status')).toContainText('Dựng điểm dày', { timeout: 30000 });
   await button('Dừng').click();
-  await expect(page.getByRole('status')).toContainText('Đã dừng');
-  await button('Dựng điểm dày').click();
-  await expect(button('Tạo DEM')).toBeVisible({ timeout: 150000 });
+  await expect(page.locator('.fly-status')).toContainText('Đã dừng');
+  await step('Dựng điểm dày');
+  await expect(button('Tạo DEM…')).toBeEnabled({ timeout: 150000 });
   await expect(button('↓ dsm.tif')).toHaveCount(0);
-  await expect(button('Bước 5 Tạo Ortho')).toBeDisabled();
-  await button('Tạo DEM').click();
-  await expect(button('Tạo Ortho')).toBeVisible({ timeout: 150000 });
+  await expect(button('Tạo Ortho…')).toBeDisabled();
+  await step('Tạo DEM');
+  await expect(button('Tạo Ortho…')).toBeEnabled({ timeout: 150000 });
   assert.deepEqual(await savedIds(), alignmentIds);
-  await expect(button('Bình đồ')).toHaveCount(0);
-  await button('Tạo Ortho').click();
+  await expect(button('Bình đồ')).toBeDisabled();
+  await step('Tạo Ortho');
   await expect(button('Bình đồ')).toHaveAttribute('aria-pressed', 'true', { timeout: 150000 });
-  await button('Xuất sản phẩm').click();
+  await button('Xuất…').click();
   for (const f of ['report.json', 'cloud.ply', 'dsm.tif', 'dtm.tif', 'ortho.tif']) await download(f);
   const full = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
   assert.equal(full.resumed, true);
@@ -175,13 +181,14 @@ try {
   await copyFile(join(root, 'ortho.tif'), join(incoming, 'ortho.png'));
   await copyFile(join(root, 'original.ply'), join(incoming, 'cloud.ply'));
   await loadResult();
+  await button('Xuất…').click();
   await expect(button('↓ sparse.zip')).toBeVisible();
-  await expect(button('Đám mây 3D')).toHaveAttribute('aria-pressed', 'true');
-  await expect(button('Bình đồ')).toHaveCount(0);
+  await expect(button('Mô hình 3D')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button('Bình đồ')).toBeDisabled();
   await expect(button('↓ ortho.png')).toHaveCount(0);
   await expect(button('↓ dsm.tif')).toHaveCount(0);
   console.log('PASS failed result import preserves DEM workflow, unlisted preview ignored');
-  await button('Ảnh').click();
+  await button('Ảnh chụp').click();
   project.marks.find((m) => m.role === 'check').xyz[0] += 5;
   await writeFile(path, JSON.stringify(project));
   await open();
@@ -189,7 +196,7 @@ try {
   await expect(page.getByText('Điểm kiểm không đạt', { exact: true })).toBeVisible({ timeout: 210000 });
   await expect(button('↓ ortho.tif')).toHaveCount(0);
   await expect(button('WebP và S3')).toHaveCount(0);
-  await expect(button('Tạo DEM')).toHaveCount(0);
+  await expect(button('Tạo DEM…')).toBeDisabled();
   await page.goto(origin + '/flycam.html');
   execFileSync(
     'python',
@@ -211,11 +218,11 @@ try {
   await page
     .getByLabel('Chọn ảnh JPEG')
     .setInputFiles(Array.from({ length: 8 }, (_, i) => join(src, 'gps' + i + '.jpg')));
-  await button('Tiếp tục').click();
+  await button('Căn ảnh…').click();
   await expect(page.getByLabel('Sản phẩm khi chạy tự động')).toHaveValue('gps');
   await button('Tiết kiệm').click();
   await button('Chạy tự động').click();
-  await expect(button('Bình đồ')).toBeVisible({ timeout: 210000 });
+  await expect(button('Bình đồ')).toBeEnabled({ timeout: 210000 });
   await download('report.json');
   const gps = JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
   assert.equal(gps.fit.epsg, 32648);
@@ -232,15 +239,16 @@ try {
     await download('report.json');
     return JSON.parse(await readFile(join(root, 'report.json'), 'utf8'));
   };
-  await button('Bước 4 Tạo DEM').click();
+  await button('Tạo DEM…').click();
   await page.getByLabel('Độ phân giải DEM').selectOption('2');
   await button('Tạo DEM').click();
-  await expect(button('Tạo Ortho')).toBeEnabled({ timeout: 90000 });
+  await expect(button('Tạo Ortho…')).toBeEnabled({ timeout: 90000 });
   const half = await readReport();
   assert.equal(half.grid.gsd, gps.grid.gsd * 2);
   assert.equal(half.files['cloud.ply'], gps.files['cloud.ply']);
   assert.equal(half.files['ortho.tif'], undefined);
   assert.ok(half.denseResumed && half.resumed);
+  await button('Tạo Ortho…').click();
   await page.getByLabel('Độ phân giải Ortho').selectOption('4');
   await button('Tạo Ortho').click();
   await expect(button('Bình đồ')).toHaveAttribute('aria-pressed', 'true', { timeout: 90000 });
@@ -270,21 +278,21 @@ try {
     .filter({ hasText: 'Chuyến bay mới' })
     .getByRole('button', { name: 'Mở kết quả đã lưu' })
     .click();
-  await expect(button('Bình đồ')).toBeVisible({ timeout: 30000 });
-  await button('Bước 5 Tạo Ortho').click();
+  await expect(button('Bình đồ')).toBeEnabled({ timeout: 30000 });
+  await button('Tạo Ortho…').click();
   await expect(page.getByLabel('Độ phân giải Ortho')).toHaveValue('4');
   await page.getByLabel('Độ phân giải Ortho').selectOption('1');
   await button('Tạo Ortho').click();
-  await expect(button('Xuất sản phẩm')).toBeEnabled({ timeout: 90000 });
+  await expect(button('Xuất…')).toBeEnabled({ timeout: 90000 });
   const fine = await readReport();
   assert.ok(fine.demResumed && fine.denseResumed && fine.resumed);
   assert.equal(fine.files['dsm.tif'], half.files['dsm.tif']);
   assert.equal(fine.orthoGrid.gsd, gps.grid.gsd);
   assert.notEqual(fine.files['ortho.tif'], coarse.files['ortho.tif']);
-  await button('Bước 3 Điểm dày').click();
+  await button('Dựng điểm dày…').click();
   await page.getByLabel('Chất lượng điểm dày').selectOption('640');
   await button('Dựng điểm dày').click();
-  await expect(button('Tạo DEM')).toBeEnabled({ timeout: 150000 });
+  await expect(button('Tạo DEM…')).toBeEnabled({ timeout: 150000 });
   const fast = await readReport();
   assert.ok(fast.resumed && !fast.denseResumed);
   assert.equal(fast.config.densePixels, 640);
@@ -292,11 +300,12 @@ try {
   assert.equal(fast.files['sparse.zip'], gps.files['sparse.zip']);
   assert.notEqual(fast.files['cloud.ply'], gps.files['cloud.ply']);
   assert.equal(fast.files['dsm.tif'], undefined);
-  await button('Tạo DEM').click();
-  await expect(button('Tạo Ortho')).toBeEnabled({ timeout: 60000 });
+  await step('Tạo DEM');
+  await expect(button('Tạo Ortho…')).toBeEnabled({ timeout: 60000 });
+  await button('Tạo Ortho…').click();
   await page.getByLabel('Độ phân giải Ortho').selectOption('0');
   await button('Tạo Ortho').click();
-  await expect(button('Xuất sản phẩm')).toBeEnabled({ timeout: 90000 });
+  await expect(button('Xuất…')).toBeEnabled({ timeout: 90000 });
   const sourceGrid = await readReport();
   assert.equal(sourceGrid.config.quality.ortho, 0);
   assert.equal(sourceGrid.config.orthoPixels, 800);

@@ -29,7 +29,7 @@ export async function checkResume(origin, root, src, reference) {
   const importPhotos = async (dir) => {
     await page.getByLabel('Thư mục dự án').setInputFiles(dir);
     await expect(page.locator('.ov-fly-list button')).toHaveCount(8);
-    await button('Tiếp tục').click();
+    await button('Căn ảnh…').click();
   };
   const status = () => page.locator('.fly-status');
   const listen = async () =>
@@ -85,7 +85,7 @@ export async function checkResume(origin, root, src, reference) {
     await expect(page.locator('.fly-recovery article')).toContainText('Ortho', { timeout: 180000 });
     await listen();
     await button('Chạy tiếp').click();
-    await expect(button('Bình đồ')).toBeVisible({ timeout: 120000 });
+    await expect(button('Bình đồ')).toBeEnabled({ timeout: 120000 });
     const ortho = await page.evaluate(() => window.stages);
     assert.ok(
       ortho.every((t) => !/(Tìm điểm|Ghép điểm|bình sai|Dựng điểm dày|Tạo Ortho · [12]\/)/.test(t)),
@@ -94,7 +94,8 @@ export async function checkResume(origin, root, src, reference) {
     await ctx.close();
     await boot();
     await button('Mở kết quả đã lưu').click();
-    await expect(button('Bình đồ')).toBeVisible({ timeout: 30000 });
+    await expect(button('Bình đồ')).toBeEnabled({ timeout: 30000 });
+    await button('Xuất…').click();
     await expect(button('WebP và S3')).toBeVisible();
     for (const name of ['cloud.ply', 'dsm.tif', 'dtm.tif', 'ortho.tif']) {
       const wait = page.waitForEvent('download');
@@ -120,6 +121,7 @@ export async function checkResume(origin, root, src, reference) {
     await button('Căn ảnh').click();
     await expect(status()).toContainText('Không đủ chỗ');
     await page.getByLabel('Tự lưu trên máy').uncheck();
+    await button('Căn ảnh…').click();
     await button('Căn ảnh').click();
     await expect(status()).toContainText('Tìm điểm', { timeout: 60000 });
     await button('Dừng').click();

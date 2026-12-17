@@ -35,6 +35,7 @@ export type {IDockviewPanelProps as WorkspacePanelProps} from 'dockview-react';
 export type { BusinessWorkspace, WorkspacePanel } from './WorkspaceDock';
 export { panelKey } from './registries';
 export { csvCell, downloadBlob } from './dataQuery';
+export { CommandPalette } from './components/CommandPalette';
 export { useDocumentCreation } from './components/DocTypePanel';
 export { DocumentDialog } from './components/doctype/DocumentOverlays';
 export {companySelectionKey,rememberedCompany,selectedCompany,companyTree} from './companyDirectory';

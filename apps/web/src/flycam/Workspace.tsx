@@ -1,57 +1,121 @@
-import { useEffect, useState, useRef } from 'react';
-import {
-  IconFolder,
-  IconImage,
-  IconLocation,
-  IconSettings,
-  IconApps,
-  IconLeft,
-  IconRight,
-} from '@arco-design/web-react/icon';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { ToolIcon, type Glyph } from '@openviet-framework/workbench/gis/map';
 import { photoName, photoStatus, type Photo } from './photos';
+import { MenuItem, type Action } from './Chrome';
 
-export type Tab = 'Ảnh' | 'Mốc đo' | 'Xử lý' | 'Kết quả';
-export function ProjectTree({
-  name,
-  count,
-  markers,
-  tab,
-  go,
-  busy,
-  ready,
-}: {
-  name: string;
-  count: number;
-  markers: number;
-  tab: Tab;
-  go: (tab: Tab) => void;
-  busy: boolean;
-  ready: boolean;
-}) {
-  const items = [
-    ['Ảnh', IconImage, count + ' ảnh'],
-    ['Mốc đo', IconLocation, markers + ' mốc'],
-    ['Xử lý', IconSettings, ''],
-    ['Kết quả', IconApps, ready ? '3D' : ''],
-  ] as const;
+export type Tone = 'done' | 'running' | 'ready' | 'locked' | 'stale' | 'error' | 'empty';
+export type TreeNode = { id: string; label: string; glyph: Glyph; state: string; tone: Tone; open: () => void; menu: Action[] };
+
+// Workspace tree: one root (the flight) and one row per data block, each with its step state.
+export function Tree({ name, nodes }: { name: string; nodes: TreeNode[] }) {
+  const ref = useRef<HTMLUListElement>(null);
+  const [focus, setFocus] = useState(0);
+  const [menu, setMenu] = useState<{ node: TreeNode; x: number; y: number }>();
+  const items = () => Array.from(ref.current?.querySelectorAll<HTMLElement>('[role=treeitem]') ?? []);
+  useEffect(() => {
+    if (!menu) return;
+    ref.current?.parentElement?.querySelector<HTMLElement>('.fly-context [role=menuitem]')?.focus();
+    const outside = (e: Event) => {
+      if (!(e.target as Element).closest?.('.fly-context')) setMenu(undefined);
+    };
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [menu]);
+  function go(n: number) {
+    const list = items();
+    const next = Math.max(0, Math.min(list.length - 1, n));
+    setFocus(next);
+    list[next]?.focus();
+  }
+  function key(e: KeyboardEvent<HTMLElement>, n: number, node?: TreeNode) {
+    const map: Record<string, number> = { ArrowDown: n + 1, ArrowUp: n - 1, Home: 0, End: nodes.length, ArrowLeft: 0, ArrowRight: n ? n : 1 };
+    if (e.key in map) {
+      e.preventDefault();
+      e.stopPropagation();
+      go(map[e.key]);
+    } else if ((e.key === 'Enter' || e.key === ' ') && node) {
+      e.preventDefault();
+      node.open();
+    } else if ((e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) && node) {
+      e.preventDefault();
+      const r = e.currentTarget.getBoundingClientRect();
+      setMenu({ node, x: r.left + 24, y: r.bottom });
+    }
+  }
+  const close = () => {
+    setMenu(undefined);
+    items()[focus]?.focus();
+  };
   return (
-    <nav className="fly-tree" aria-label="Cây dự án">
-      <strong>Không gian làm việc</strong>
-      <div title={name}>
-        <IconFolder /> {name || 'Dự án mới'}
-      </div>
-      {items.map(([key, Icon, detail]) => (
-        <button
-          key={key}
-          aria-label={key}
-          aria-pressed={tab === key}
-          disabled={busy || !count || (key === 'Kết quả' && !ready)}
-          onClick={() => go(key)}
+    <div className="fly-tree">
+      <ul ref={ref} role="tree" aria-label="Không gian làm việc">
+        <li
+          role="treeitem"
+          aria-expanded="true"
+          aria-label={name || 'Dự án mới'}
+          aria-level={1}
+          aria-selected={focus === 0}
+          tabIndex={focus === 0 ? 0 : -1}
+          onFocus={(e) => e.target === e.currentTarget && setFocus(0)}
+          onKeyDown={(e) => e.target === e.currentTarget && key(e, 0)}
         >
-          <Icon /> {key} <small>{detail}</small>
-        </button>
-      ))}
-    </nav>
+          <span className="fly-node" title={name}>
+            <ToolIcon name="open" />
+            <strong>{name || 'Dự án mới'}</strong>
+          </span>
+          <ul role="group">
+            {nodes.map((node, i) => (
+              <li
+                key={node.id}
+                role="treeitem"
+                aria-level={2}
+                aria-selected={focus === i + 1}
+                tabIndex={focus === i + 1 ? 0 : -1}
+                data-tone={node.tone}
+                onFocus={() => setFocus(i + 1)}
+                onKeyDown={(e) => key(e, i + 1, node)}
+                onDoubleClick={node.open}
+                onClick={node.open}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setFocus(i + 1);
+                  setMenu({ node, x: e.clientX, y: e.clientY });
+                }}
+              >
+                <span className="fly-node">
+                  <ToolIcon name={node.glyph} />
+                  <span>{node.label}</span>
+                  <small>{node.state}</small>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </li>
+      </ul>
+      {menu && (
+        <div
+          role="menu"
+          aria-label={menu.node.label}
+          className="ovg-menu fly-context"
+          style={{ left: menu.x, top: menu.y }}
+          onKeyDown={(e) => {
+            const list = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role=menuitem]'));
+            const at = list.indexOf(document.activeElement as HTMLElement);
+            if (e.key === 'Escape' || e.key === 'Tab') {
+              e.preventDefault();
+              close();
+            } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              list[(at + (e.key === 'ArrowUp' ? -1 : 1) + list.length) % list.length]?.focus();
+            }
+          }}
+        >
+          {menu.node.menu.map((a) => (
+            <MenuItem key={a.id} action={a} close={close} />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -67,70 +131,109 @@ function Thumb({ photo }: { photo: Photo }) {
     setSrc(url);
     return () => URL.revokeObjectURL(url);
   }, [photo]);
-  return photo.unreadable ? <span>Ảnh lỗi</span> : src ? <img src={src} alt="" loading="lazy" /> : null;
+  return (
+    <i className="fly-thumb">
+      {photo.unreadable ? 'Ảnh lỗi' : src && <img src={src} alt="" loading="lazy" decoding="async" />}
+    </i>
+  );
 }
 
-// Keep only the visible strip mounted, even on long flights.
-export function Film({
+const filters = ['Tất cả', 'GPS', 'Thiếu GPS', 'Bản trùng', 'Lỗi'];
+// Photos pane: thumbnails or a list, filterable, with alignment marks after processing.
+export function PhotoPane({
   photos,
   visible,
-  pos,
-  move,
+  selected,
+  select,
+  filter,
+  setFilter,
+  aligned,
+  summary,
 }: {
   photos: Photo[];
   visible: number[];
-  pos: number;
-  move: (index: number) => void;
+  selected: number;
+  select: (i: number) => void;
+  filter: string;
+  setFilter: (f: string) => void;
+  aligned?: (i: number) => boolean;
+  summary: ReactNode;
 }) {
-  const strip = useRef<HTMLDivElement>(null);
-  const [perPage, setPerPage] = useState(7);
+  const list = useRef<HTMLDivElement>(null);
+  const [grid, setGrid] = useState(true);
+  const pos = visible.indexOf(selected);
   useEffect(() => {
-    const observer = new ResizeObserver(([entry]) =>
-      setPerPage(Math.max(1, Math.floor(entry.contentRect.width / 108))),
-    );
-    observer.observe(strip.current!);
-    return () => observer.disconnect();
-  }, []);
-  const start = Math.floor(pos / perPage) * perPage;
+    list.current?.children[pos]?.scrollIntoView({ block: 'nearest' });
+  }, [pos]);
+  const total = (k: string) => (k === 'Tất cả' ? photos.length : photos.filter((p) => photoStatus(p) === k).length);
   return (
-    <div className="fly-film" aria-label="Dải ảnh">
-      <div>
-        <strong>Ảnh chụp</strong>
-        <small>{visible.length ? pos + 1 + ' / ' + visible.length : 'Chưa có ảnh'}</small>
-      </div>
-      {!!visible.length && (
-        <button aria-label="Nhóm ảnh trước" disabled={!start} onClick={() => move(start - 1)}>
-          <IconLeft />
-        </button>
-      )}
-      <div className="fly-strip" ref={strip}>
-        {visible.slice(start, start + perPage).map((i, j) => {
-          const photo = photos[i];
-          return (
-            <button
-              key={i}
-              title={photoName(photo) + ' · ' + photoStatus(photo)}
-              aria-pressed={j + start === pos}
-              onClick={() => move(j + start)}
-            >
-              <Thumb photo={photo} />
-              <small>
-                {photo.duplicateOf != null ? 'Trùng · ' : ''}
-                {photoName(photo)}
-              </small>
-            </button>
-          );
-        })}
-        {!visible.length && <small>Ảnh bạn chọn sẽ hiện ở đây</small>}
-      </div>
-      {!!visible.length && (
-        <button
-          aria-label="Nhóm ảnh sau"
-          disabled={start + perPage >= visible.length}
-          onClick={() => move(start + perPage)}
+    <div className="fly-photos">
+      <div className="fly-viewbar">
+        <div className="fly-summary">{summary}</div>
+        <select
+          aria-label="Lọc ảnh"
+          value={filter}
+          onChange={(e) => {
+            const v = e.target.value;
+            setFilter(v);
+            select(v === 'Tất cả' ? 0 : photos.findIndex((p) => photoStatus(p) === v));
+          }}
         >
-          <IconRight />
+          {filters.map((k) => (
+            <option key={k} disabled={!total(k)} value={k}>
+              {k} ({total(k)})
+            </option>
+          ))}
+        </select>
+        <button type="button" aria-pressed={grid} onClick={() => setGrid(true)}>
+          Lưới
         </button>
+        <button type="button" aria-pressed={!grid} onClick={() => setGrid(false)}>
+          Danh sách
+        </button>
+      </div>
+      {photos.length ? (
+        <div
+          className="ov-fly-list"
+          data-view={grid ? 'grid' : 'list'}
+          ref={list}
+          onKeyDown={(e) => {
+            const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+            if (!step) return;
+            e.preventDefault();
+            const n = pos + step;
+            if (n < 0 || n >= visible.length) return;
+            select(visible[n]);
+            (list.current?.children[n] as HTMLElement | undefined)?.focus();
+          }}
+        >
+          {visible.map((i) => {
+            const status = photoStatus(photos[i]);
+            const done = aligned?.(i);
+            return (
+              <button
+                type="button"
+                key={i}
+                tabIndex={i === selected ? 0 : -1}
+                aria-pressed={i === selected}
+                title={photoName(photos[i]) + ' · ' + status}
+                data-status={status}
+                onClick={() => select(i)}
+              >
+                {grid && <Thumb photo={photos[i]} />}
+                <span>
+                  {i + 1}. {photoName(photos[i])}
+                </span>
+                <small>
+                  {status}
+                  {done != null && <b data-aligned={done}>{done ? ' · Đã căn' : ' · Chưa căn'}</b>}
+                </small>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="fly-empty">Chưa có ảnh. Kéo thả ảnh JPEG vào đây hoặc dùng Tệp → Thêm ảnh.</p>
       )}
     </div>
   );
