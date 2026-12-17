@@ -146,7 +146,8 @@ def dense(views, work, progress):
 
     def build(pair):
         a, b = pair
-        path = cache / f"{a}-{b}.npz"
+        # Older builds trust {a}-{b}.npz as absolute points: offset blocks never take that name.
+        path = cache / f"{a}-{b}.f32.npz"
         signature = path.with_suffix(".sha256")
         if path.is_file() and signature.is_file():
             # A partial or non-ASCII receipt invalidates just this pair.
@@ -163,14 +164,14 @@ def dense(views, work, progress):
             return
         # float32 offsets from the left camera centre: 15 instead of 27 bytes a point.
         origin = np.asarray(views[a]["c"], float)
-        temp = cache / f"{a}-{b}.next.npz"
+        temp = cache / f"{a}-{b}.f32.next.npz"
         np.savez(
             temp, xyz=(result[0] - origin).astype("<f4"), rgb=result[1], origin=origin
         )
         temp.replace(path)
         with path.open("rb") as f:
             digest = hashlib.file_digest(f, "sha256").hexdigest()
-        receipt = cache / f"{a}-{b}.next"
+        receipt = cache / f"{a}-{b}.f32.next"
         receipt.write_text(digest)
         receipt.replace(signature)
 
@@ -184,9 +185,9 @@ def dense(views, work, progress):
                 45 + int(25 * (seq + 1) / len(todo)),
             )
     paths = [
-        cache / f"{a}-{b}.npz"
+        cache / f"{a}-{b}.f32.npz"
         for a, b in sorted(pairs)
-        if (cache / f"{a}-{b}.npz").is_file()
+        if (cache / f"{a}-{b}.f32.npz").is_file()
     ]
     if not paths:
         raise ValueError(
@@ -196,8 +197,8 @@ def dense(views, work, progress):
 
 
 def depth(block):
-    """Absolute float64 points of a cached pair; older caches stored them directly."""
-    return block["xyz"] + block.get("origin", 0)
+    """Absolute float64 points of a cached pair."""
+    return block["xyz"] + block["origin"]
 
 
 def process(views, fit, work, dest, profile, progress, report, scratch):

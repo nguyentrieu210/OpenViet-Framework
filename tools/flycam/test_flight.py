@@ -150,7 +150,7 @@ class DepthCache(unittest.TestCase):
                     self.assertEqual(build(), paths)
                     stereo.assert_called_once()
                     pair = stereo.call_args.args[:2]
-                    self.assertEqual(target.stem, "-".join(str(v["i"]) for v in pair))
+                    self.assertEqual(target.name.split(".")[0], "-".join(str(v["i"]) for v in pair))
                     stereo.reset_mock()
                     self.assertEqual(build(), paths)
                     stereo.assert_not_called()

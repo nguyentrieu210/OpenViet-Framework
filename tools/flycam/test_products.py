@@ -1,5 +1,6 @@
 """SPEC 116 unit checks for the Windows products and packaging."""
 
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,21 +37,29 @@ class DepthBlocks(unittest.TestCase):
         rgb = rng.integers(0, 255, (1000, 3), dtype=np.uint8)
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch("products.stereo", return_value=(pts, rgb)),
+            patch("products.stereo", return_value=(pts, rgb)) as stereo,
         ):
             work = Path(tmp)
             np.save(work / "sparse.npy", np.ones((3, 3)))
+            # A verified block of an older build, which reads xyz as absolute points.
+            cache = work / "depth"
+            cache.mkdir()
+            np.savez(cache / "0-1.npz", xyz=pts[:5], rgb=rgb[:5])
+            legacy = (cache / "0-1.npz").read_bytes()
+            (cache / "0-1.sha256").write_text(hashlib.sha256(legacy).hexdigest())
             paths = dense(views, work, lambda *_: None)
-            self.assertEqual(len(paths), 3)
+            self.assertEqual(stereo.call_count, 3)
+            self.assertEqual(
+                [p.name for p in paths], ["0-1.f32.npz", "0-2.f32.npz", "1-2.f32.npz"]
+            )
+            # The older build still finds only its own block and receipt.
+            self.assertEqual((cache / "0-1.npz").read_bytes(), legacy)
+            self.assertFalse((cache / "0-2.npz").exists() or (cache / "1-2.npz").exists())
             with np.load(paths[0]) as block:
                 self.assertEqual(block["xyz"].dtype, np.float32)
                 self.assertLess(np.abs(depth(block) - pts).max(), 1e-4)
                 self.assertTrue(np.array_equal(block["rgb"], rgb))
             self.assertLessEqual(paths[0].stat().st_size, 15 * len(pts) + 1024)
-            old = work / "old.npz"
-            np.savez(old, xyz=pts, rgb=rgb)
-            with np.load(old) as block:
-                self.assertTrue(np.array_equal(depth(block), pts))
 
 
 class HoleFill(unittest.TestCase):
