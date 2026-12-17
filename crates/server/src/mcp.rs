@@ -3,7 +3,7 @@
 //! Cedar RBAC, PostgreSQL RLS, and immutable Audit Trail.
 use crate::{authenticate, require_runtime, ApiError, AppState};
 use axum::{extract::State, http::HeaderMap, Json};
-use ovf_engine::{DocumentQuery, GlobalSearchInput, Principal};
+use ovf_engine::{DocumentQuery, EngineError, GlobalSearchInput, Principal};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -163,8 +163,11 @@ async fn execute_tool(state: &AppState, actor: &Principal, name: &str, args: &Va
                 Ok(doctypes) => doctypes,
                 Err(err) => return tool_err(err.to_string()),
             };
-            if let Ok(custom) = runtime.service.list_custom_doctypes(actor).await {
-                all.extend(custom);
+            // A caller denied custom schemas keeps the base list; any other failure is reported.
+            match runtime.service.list_custom_doctypes(actor).await {
+                Ok(custom) => all.extend(custom),
+                Err(EngineError::Denied) => {}
+                Err(err) => return tool_err(err.to_string()),
             }
             tool_ok(json!({ "doctypes": all }))
         }
