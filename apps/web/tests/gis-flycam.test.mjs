@@ -189,3 +189,68 @@ test('Flycam GCP table maps headers, separators and CRS and names the bad line (
   assert.ok(!validReference({ ...v2, heightKind: 'geoid' }));
   assert.throws(() => checkMarkers([{ id: 'P', role: 'check', xyz: [1, 2, 3], observations: [], sigma: 0 }], 0));
 });
+
+test('Flycam textured scene GLB is read strictly (OpenVietGis 098 T002)', async () => {
+  const { parseScene, MAX_TRIANGLES } = await import('../src/flycam/glb.ts');
+  // SOI and a baseline SOF0 header: height 2, width 3, three components.
+  const jpeg = (w = 3, h = 2) =>
+    Uint8Array.of(255, 216, 255, 192, 0, 17, 8, h >> 8, h & 255, w >> 8, w & 255, 3, 1, 34, 0, 2, 17, 1, 3, 17, 1, 255, 217);
+  const pad = (b) => Uint8Array.from({ length: Math.ceil(b.length / 4) * 4 }, (_, i) => b[i] ?? 0);
+  const build = ({ triangles = 1, mime = 'image/jpeg', image = jpeg(), uvCount = 3, uri, edit = (d) => d } = {}) => {
+    const parts = [
+      new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, -1]),
+      new Float32Array([0, 0, 1, 0, 0, 1]),
+      Uint32Array.from({ length: triangles * 3 }, (_, i) => i % 3),
+      image,
+    ].map((a) => pad(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)));
+    let offset = 0;
+    const views = parts.map((p, i) => {
+      const v = { buffer: 0, byteOffset: offset, byteLength: i === 3 ? image.length : p.length };
+      offset += p.length;
+      return v;
+    });
+    const doc = edit({
+      asset: { version: '2.0' },
+      meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, indices: 2, mode: 4, material: 0 }] }],
+      buffers: [{ byteLength: offset }],
+      bufferViews: views,
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 3, type: 'VEC3' },
+        { bufferView: 1, componentType: 5126, count: uvCount, type: 'VEC2' },
+        { bufferView: 2, componentType: 5125, count: triangles * 3, type: 'SCALAR' },
+      ],
+      images: [{ bufferView: 3, mimeType: mime, ...(uri ? { uri } : {}) }],
+    });
+    const json = new TextEncoder().encode(JSON.stringify(doc));
+    const head = pad(json).map((b, i) => (i < json.length ? b : 32));
+    const bin = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    parts.reduce((at, p) => (bin.set(p, at), at + p.length), 0);
+    const out = new Uint8Array(28 + head.length + bin.length);
+    const v = new DataView(out.buffer);
+    out.set(new TextEncoder().encode('glTF'), 0);
+    v.setUint32(4, 2, true);
+    v.setUint32(8, out.length, true);
+    v.setUint32(12, head.length, true);
+    out.set(new TextEncoder().encode('JSON'), 16);
+    out.set(head, 20);
+    v.setUint32(20 + head.length, bin.length, true);
+    out.set(new TextEncoder().encode('BIN\0'), 24 + head.length);
+    out.set(bin, 28 + head.length);
+    return out.buffer;
+  };
+  const scene = parseScene(build());
+  assert.deepEqual([...scene.indices], [0, 1, 2]);
+  assert.deepEqual([scene.positions.length, scene.uvs.length, scene.width, scene.height], [9, 6, 3, 2]);
+  assert.deepEqual([...scene.jpeg.slice(0, 2)], [255, 216]);
+  assert.throws(() => parseScene(build({ uri: 'texture.jpg' })), /tệp ngoài/);
+  assert.throws(
+    () => parseScene(build({ edit: (d) => ({ ...d, buffers: [{ ...d.buffers[0], uri: 'data.bin' }] }) })),
+    /tệp ngoài/,
+  );
+  assert.throws(() => parseScene(build({ uvCount: 4 })), /vượt ra ngoài bộ đệm/);
+  assert.throws(() => parseScene(build({ mime: 'image/png' })), /JPEG/);
+  assert.throws(() => parseScene(build({ image: Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10) })), /JPEG/);
+  assert.throws(() => parseScene(build({ image: jpeg(4097, 2) })), /4096 px/);
+  assert.equal(parseScene(build({ triangles: MAX_TRIANGLES })).indices.length, MAX_TRIANGLES * 3);
+  assert.throws(() => parseScene(build({ triangles: MAX_TRIANGLES + 1 })), /tam giác/);
+});

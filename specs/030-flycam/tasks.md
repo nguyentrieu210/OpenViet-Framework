@@ -66,3 +66,6 @@ T001 → T002 → US1 → US2 → US3 → US4 → US5 → T010. Có thể kiểm
 
 ## US2 · Mốc VN-2000 cho Tối ưu camera (OpenVietGis SPEC 096)
 - [x] T030 [US2] FR-004 OpenVietGis 096 T005: nhập bảng mốc phân cách bằng dấu phẩy, chấm phẩy hoặc tab, ánh xạ tiêu đề id, role, x|e|lon, y|n|lat, z|h và σ, báo lỗi theo số dòng; bộ mốc ghi EPSG (4326, 4756, múi VN-2000, UTM) và loại độ cao; trình duyệt vẫn chỉ khớp WGS84/UTM và chỉ sang “Tối ưu camera”. Phạm vi `apps/web/src/flycam/survey.ts`, `apps/web/src/flycam/Survey.tsx`, `apps/web/src/flycam/project.ts`, `apps/web/src/flycam/georef.ts`, `apps/web/tests/gis-flycam.test.mjs`, `specs/030-flycam/spec.md`, `specs/030-flycam/data-model.md`, `specs/030-flycam/tasks.md`. | check: gcp-table
+
+## US3 · Xem mô hình 3D có vân (OpenVietGis SPEC 098)
+- [x] T031 [US3] FR-007 OpenVietGis 098 T002: đọc scene GLB của mô hình 3D chặt như cloudMesh (một lưới có POSITION, TEXCOORD_0 và chỉ số, đúng một ảnh JPEG nhúng, không URI ngoài, accessor nằm trong bộ đệm, tối đa 400 000 tam giác và vân 4096 px) và vẽ bằng WebGL2 có xoay, thu phóng, EPSG, gốc ENU và trục, không thêm phụ thuộc. Phạm vi `apps/web/src/flycam/glb.ts`, `apps/web/src/flycam/ModelView.tsx`, `apps/web/tests/gis-flycam.test.mjs`, `specs/030-flycam/tasks.md`. | check: model-glb
