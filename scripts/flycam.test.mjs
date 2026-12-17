@@ -182,7 +182,8 @@ function workers(order, broken = () => false) {
     const w = {
       postMessage({ file, only }) {
         const reply = (data) => setTimeout(() => w.onmessage({ data }), 5 * (order.length - order.indexOf(file)));
-        if (fail) return setTimeout(() => w.onerror({ preventDefault() {}, message: 'load' }));
+        // A worker whose script fails to load fires `error` once and then never answers (Chromium 160).
+        if (fail) return w.dead || ((w.dead = true), setTimeout(() => w.onerror({ preventDefault() {}, message: 'load' })));
         photos.then((m) => (only ? m.thumbnail(file).then((r) => r?.thumb) : m.inspectPhoto(file, undefined, 0))).then(reply, (e) => reply({ failed: String(e) }));
       },
       terminate: () => (w.closed = true),
@@ -265,10 +266,12 @@ test('SPEC 116 FR-1169: a photo saved without a thumbnail gets one from a single
     assert.ok(thumbs.every((t, i) => t instanceof Blob && t !== list[i].file && list[i].thumb === t));
     assert.equal(await thumbOf(list[0], spawn), thumbs[0]);
     assert.equal(made.length, 1);
-    const lost = [{ file: new File([fixture()], 'broken.jpg') }, { file: new File([fixture()], 'c.jpg') }];
+    const lost = [{ file: new File([fixture()], 'broken.jpg') }, ...['c', 'd', 'e'].map((n) => ({ file: new File([fixture()], n + '.jpg') }))];
     const failing = workers(lost.map((p) => p.file), () => true);
     assert.equal(await thumbOf(lost[0], workers([lost[0].file]).spawn), lost[0].file);
-    assert.equal(await thumbOf(lost[1], failing.spawn), lost[1].file);
-    assert.equal(lost[0].thumb ?? lost[1].thumb, undefined);
+    // A painter that fails to load is dropped, so the photos queued behind it still settle.
+    assert.deepEqual(await Promise.all(lost.slice(1).map((p) => thumbOf(p, failing.spawn))), lost.slice(1).map((p) => p.file));
+    assert.ok(failing.made.length === 3 && failing.made.every((w) => w.closed));
+    assert.ok(lost.every((p) => !p.thumb));
   });
 });

@@ -289,8 +289,9 @@ function ask<T>(worker: Worker, file: Blob, only = false) {
 
 // SPEC 116 FR-1169: inspect a batch in 2 to 4 workers. Results keep file order and the first copy
 // of the same bytes wins, as with inspectPhoto one by one. A file the worker fails on is inspected
-// on the page, so errors stay the same. `spawn` lives with the caller: Vite rejects a worker
-// whose own bundle (this module) starts it again. Undefined once `live` turns false.
+// on the page, so errors stay the same, and so is the rest of that lane. `spawn` lives with the
+// caller: Vite rejects a worker whose own bundle (this module) starts it again. Undefined once
+// `live` turns false.
 export async function inspectPhotos(
   files: File[],
   seen: Map<string, number>,
@@ -315,7 +316,9 @@ export async function inspectPhotos(
         const i = next++,
           file = files[i];
         const page = () => inspectPhoto(file, undefined, 0);
-        const photo = worker ? await ask<Photo>(worker, file).catch(page) : await page();
+        // A worker that failed to load fires `error` once and then never answers: drop it.
+        const drop = () => (worker?.terminate(), (worker = undefined), page());
+        const photo = worker ? await ask<Photo>(worker, file).catch(drop) : await page();
         // No progress once the caller has shown an error or started another batch.
         if (failed || !live()) break;
         out[i] = { ...photo, file };
@@ -353,6 +356,9 @@ export function thumbOf(photo: Photo, spawn: () => Worker): Promise<Blob> {
       if (thumb) photo.thumb = thumb;
       return thumb ?? photo.file;
     } catch {
+      // As in inspectPhotos: the next photo gets a new painter.
+      painter?.terminate();
+      painter = undefined;
       return photo.file;
     } finally {
       if (!--waiting) {

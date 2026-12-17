@@ -209,6 +209,8 @@ async function flipped(t0: number, e: Event) {
   return (await twoFrames()) - t0;
 }
 let imported: Photo[] = [];
+// A spread namespace: main has neither export, and Rollup rejects a missing one read directly.
+const { inspectPhotos, photoWorker } = { ...Photos, ...Workspace } as Record<string, any>;
 // mode=photos: import as HostedFlycam.add (inspectPhotos in workers where the code has it, else
 // inspectPhoto one by one as on main 6874b3f), then the Photos pane grid.
 async function photos() {
@@ -220,8 +222,6 @@ async function photos() {
     (_, i) => new File([unique[i % 16], new Uint8Array([i & 255, i >> 8])], 'DJI_' + String(i).padStart(4, '0') + '.JPG', { type: 'image/jpeg' }),
   );
   const seen = new Map<string, number>();
-  // A spread namespace: main has neither export, and Rollup rejects a missing one read directly.
-  const { inspectPhotos, photoWorker } = { ...Photos, ...Workspace } as Record<string, any>;
   B.workers = inspectPhotos ? Math.max(2, Math.min(4, navigator.hardwareConcurrency - 1)) : 0;
   performance.mark('view-start');
   const t0 = performance.now();
@@ -285,8 +285,25 @@ async function las() {
   B.lasMs = (await linked) - t0;
 }
 
+// mode=e2e&pane=photos: 40 small JPEGs inspected as HostedFlycam.add does, in the Photos pane;
+// __bench.swap() then puts 40 other photos without thumbnails in the same tiles (an opened project).
+async function photoTiles() {
+  const jpeg = async (fill: string) => {
+    const c = new OffscreenCanvas(64, 48),
+      g = c.getContext('2d')!;
+    g.fillStyle = fill;
+    g.fillRect(0, 0, 64, 48);
+    return c.convertToBlob({ type: 'image/jpeg' });
+  };
+  const [red, green] = await Promise.all([jpeg('#f00'), jpeg('#0f0')]);
+  const files = Array.from({ length: 40 }, (_, i) => new File([red, new Uint8Array([i])], 'a' + i + '.jpg', { type: 'image/jpeg' }));
+  mount(<Pane photos={await inspectPhotos(files, new Map(), 0, photoWorker)} />);
+  B.swap = () => mount(<Pane photos={files.map((_, i) => ({ file: new File([green], 'b' + i + '.jpg', { type: 'image/jpeg' }) }))} />);
+}
+
 // mode=e2e&pane=model|dem|report|export: the small result e2e/flycam.viewer.mjs serves under /e2e/.
 async function e2e() {
+  if (q.get('pane') === 'photos') return photoTiles();
   const report = parseResult(await (await fetch('/e2e/report.json')).text(), { id: 'bench', source: 'bench' });
   const files = new Map<string, File>();
   for (const name of Object.keys(report.files)) files.set(name, await fetchFile('/e2e/' + name, name, 'application/octet-stream'));

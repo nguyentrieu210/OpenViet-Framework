@@ -144,7 +144,11 @@ function Thumb({ photo }: { photo: Photo }) {
       { root: box.current?.closest('.ov-fly-list'), rootMargin: '100%' },
     );
     if (photo.thumb) show(photo.thumb);
-    else near.observe(box.current!);
+    else {
+      // Tiles are keyed by index: drop the image of the photo this tile showed before.
+      setSrc('');
+      near.observe(box.current!);
+    }
     return () => {
       live = false;
       near.disconnect();

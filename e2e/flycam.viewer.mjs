@@ -128,11 +128,12 @@ const origin = 'http://127.0.0.1:' + server.address().port;
 const swiftshader = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 const browser = await chromium.launch({ args: swiftshader });
 const errors = [];
-async function open(b, pane, files) {
+async function open(b, pane, files, block) {
   served = files;
   const page = await b.newPage({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
   page.on('pageerror', (e) => errors.push(pane + ': ' + e.message));
   page.setDefaultTimeout(30000);
+  if (block) await page.route(block, (r) => r.abort());
   await page.goto(origin + '/?mode=e2e&pane=' + pane);
   await page.waitForFunction(() => window.__bench?.ready);
   assert.equal(await page.evaluate(() => window.__bench.error), undefined);
@@ -292,6 +293,27 @@ try {
     await page.close();
   }
 
+  // SPEC 116 FR-1169: photos inspected in workers show their thumbnails; tiles reused for photos
+  // without one drop the old image and show the new photo. Also when photos.worker cannot load: it
+  // fires `error` once and then never answers.
+  for (const block of [undefined, /photos\.worker/]) {
+    page = await open(browser, 'photos', {}, block);
+    const tiles = () =>
+      page.evaluate(() => {
+        const list = document.querySelector('.ov-fly-list').getBoundingClientRect();
+        return [...document.querySelectorAll('.ov-fly-list > button')].map((b) => {
+          const r = b.getBoundingClientRect();
+          return { src: b.querySelector('img')?.src, shown: r.bottom > list.top && r.top < list.bottom };
+        });
+      });
+    const old = (await tiles()).map((t) => t.src);
+    assert.ok(old.length === 40 && old.every(Boolean), String(block));
+    await page.evaluate(() => window.__bench.swap());
+    await expect.poll(async () => (await tiles()).filter((t) => old.includes(t.src)).length).toBe(0);
+    await expect.poll(async () => (await tiles()).filter((t) => t.shown && !t.src).length).toBe(0);
+    await page.close();
+  }
+
   // Report tables and the run settings.
   page = await open(browser, 'report', { 'report.json': report([]) });
   await expect(page.getByRole('table', { name: 'Thời gian từng bước' })).toContainText('Ghép điểm');
@@ -332,7 +354,7 @@ try {
     await flat.close();
   }
   assert.deepEqual(errors, []);
-  console.log('PASS Flycam viewer: WebGL2 cloud.ply, broken PLY, context loss, 2D without WebGL2, DEM readout and redraw, measurements, LAS, report tables');
+  console.log('PASS Flycam viewer: WebGL2 cloud.ply, broken PLY, context loss, 2D without WebGL2, DEM readout and redraw, measurements, LAS, report tables, photo tiles');
 } finally {
   await browser.close();
   server.close();
