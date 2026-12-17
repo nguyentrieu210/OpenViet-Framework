@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {createLazPerf} from 'laz-perf';
+import {collector,lasHeader,lasCloud,vertex} from '../src/gis/cloudLoad.ts';
+
+const strides={1:28,3:34,6:30,7:36};
+function vlr(user,id,payload){
+  const b=Buffer.alloc(54+payload.length);
+  b.write(user,2);b.writeUInt16LE(id,18);b.writeUInt16LE(payload.length,20);payload.copy(b,54);
+  return b;
+}
+const geoKeys=keys=>Buffer.from(new Uint16Array([1,1,0,keys.length,...keys.flatMap(([key,value])=>[key,0,1,value])]).buffer);
+// Synthetic LAS: point i has z=i, class i%32, return i%7+1, intensity 3i; noise in the flag bits around them.
+function las(minor,format,n,vlrs=[]){
+  const wide=format>=6,head=minor===4?375:227,stride=strides[format],meta=Buffer.concat(vlrs),offset=head+meta.length;
+  const b=Buffer.alloc(offset+n*stride);
+  b.write('LASF');b[24]=1;b[25]=minor;b.writeUInt16LE(head,94);b.writeUInt32LE(offset,96);b.writeUInt32LE(vlrs.length,100);
+  b[104]=format;b.writeUInt16LE(stride,105);b.writeUInt32LE(minor===4?0:n,107);
+  if(minor===4)b.writeBigUInt64LE(BigInt(n),247);
+  for(let j=0;j<3;j++)b.writeDoubleLE(0.01,131+j*8);
+  meta.copy(b,head);
+  for(let i=0;i<n;i++){
+    const at=offset+i*stride;
+    b.writeInt32LE(i*100,at);b.writeInt32LE(-i*100,at+4);b.writeInt32LE(i*100,at+8);b.writeUInt16LE(i*3,at+12);
+    if(wide){b[at+14]=(i%7+1)|3<<4;b[at+15]=0xf0;b[at+16]=i%32}
+    else{b[at+14]=(i%7+1)|2<<3|0xc0;b[at+15]=i%32|0xe0}
+  }
+  return b;
+}
+const view=b=>new DataView(b.buffer,b.byteOffset,b.length);
+const decode=(b,limit=100000)=>lasCloud(b.buffer.slice(b.byteOffset,b.byteOffset+b.length),limit,'',undefined,()=>assert.fail('no LAZ'));
+function histogram(values){
+  const h=new Map();for(const v of values)h.set(v,(h.get(v)??0)+1);
+  return [...h].sort((a,b)=>a[0]-b[0]);
+}
+
+test('SPEC 032 FR-001 · LAS 1.2 formats 1 and 3, LAS 1.4 formats 6 and 7 keep class, return and intensity',async()=>{
+  for(const [minor,format] of [[2,1],[2,3],[4,6],[4,7]]){
+    const c=await decode(las(minor,format,40));
+    assert.equal(c.kind,'LAS');assert.equal(c.points.length,120);
+    for(let i=0;i<40;i++){
+      assert.deepEqual([c.points[i*3+2],c.classes[i],c.returns[i],c.intensity[i]],[i,i%32,i%7+1,i*3],'format '+format+' point '+i);
+    }
+    assert.equal(c.epsg,undefined);
+  }
+});
+test('SPEC 032 FR-001 · sampling keeps each attribute with its own point',async()=>{
+  const c=await decode(las(4,6,1000),100);
+  assert.equal(c.points.length,300);assert.equal(c.inside,1000);
+  for(let k=0;k<100;k++){
+    const i=Math.round(c.points[k*3+2]);
+    assert.deepEqual([c.classes[k],c.returns[k],c.intensity[k]],[i%32,i%7+1,i*3]);
+  }
+  // The old collector and vertex signatures still work for XYZ-only callers (EXT-08).
+  const b=las(2,1,3),h=lasHeader(view(b)),out=collector(h.count,100,'x');
+  for(let i=0;i<3;i++)vertex(view(b),h.offset+h.stride*i,h,out);
+  const xyz=out.finish();assert.deepEqual([...xyz.points],[0,0,0,1,-1,1,2,-2,2]);assert.equal(xyz.classes,undefined);
+});
+test('SPEC 032 FR-001 · EPSG from GeoKey 3072 or 2048 and from the last WKT authority',async()=>{
+  const proj=k=>vlr('LASF_Projection',34735,geoKeys(k));
+  assert.equal((await decode(las(2,1,3,[proj([[1024,1],[3072,32648]])]))).epsg,32648);
+  assert.equal((await decode(las(2,3,3,[proj([[1024,2],[2048,4326]])]))).epsg,4326);
+  assert.equal((await decode(las(2,1,3,[proj([[2048,4326],[3072,9210]])]))).epsg,9210);
+  assert.equal((await decode(las(2,1,3,[proj([[3072,32767]])]))).epsg,undefined);
+  const wkt1='PROJCS["VN-2000 / UTM zone 48N",GEOGCS["VN-2000",AUTHORITY["EPSG","4756"]],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AUTHORITY["EPSG","3405"]]';
+  assert.equal((await decode(las(4,6,3,[vlr('LASF_Projection',2112,Buffer.from(wkt1+'\0'))]))).epsg,3405);
+  const wkt2='PROJCRS["VN-2000 / TM-3 105-45",BASEGEOGCRS["VN-2000",ID["EPSG",4756]],ID["EPSG",9210]]';
+  assert.equal((await decode(las(4,7,3,[vlr('other',1,Buffer.alloc(8)),vlr('LASF_Projection',2112,Buffer.from(wkt2))]))).epsg,9210);
+  // A VLR running past the point offset is refused.
+  const bad=las(2,1,3,[proj([[3072,32648]])]);bad.writeUInt16LE(400,227+20);
+  await assert.rejects(decode(bad));
+});
+test('SPEC 032 FR-001 · LAZ and COPC of 0c49d376 match PDAL 2.9.2 class, return and intensity',async()=>{
+  const fixture=name=>execFileSync('git',['-C',process.env.OVF_LEGACY_GIS||'../legacy-gis','show','0c49d376:apps/frontend/src/fixtures/point-cloud/'+name],{maxBuffer:2000000});
+  const classes=[[2,1656],[3,5135],[4,10307],[5,32904],[15,1656],[16,5135],[17,10307],[18,32900]];
+  for(const [name,kind,sum] of [['ellipsoid-1.4.laz','LAZ',4915100000],['ellipsoid.copc.laz','COPC',19150000]]){
+    const b=fixture(name);
+    const c=await lasCloud(b.buffer.slice(b.byteOffset,b.byteOffset+b.length),100000,'',undefined,()=>createLazPerf());
+    assert.equal(c.kind,kind);assert.equal(c.points.length,300000);assert.equal(c.epsg,3857);
+    assert.deepEqual(histogram(c.classes),classes);
+    assert.deepEqual(histogram(c.returns),[[1,50002],[2,49998]]);
+    assert.equal(c.intensity.reduce((a,v)=>a+v,0),sum);
+  }
+});
