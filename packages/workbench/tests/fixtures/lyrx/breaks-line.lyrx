@@ -1,0 +1,93 @@
+{
+ "type": "CIMLayerDocument",
+ "version": "3.3.0",
+ "build": 52636,
+ "layers": [
+  "CIMPATH=map/thua_dat.json"
+ ],
+ "layerDefinitions": [
+  {
+   "type": "CIMFeatureLayer",
+   "name": "Thửa đất",
+   "uRI": "CIMPATH=map/thua_dat.json",
+   "renderer": {
+    "type": "CIMClassBreaksRenderer",
+    "field": "n",
+    "classBreakType": "GraduatedColor",
+    "minimumBreak": 0,
+    "breaks": [
+     {
+      "type": "CIMClassBreak",
+      "upperBound": 10,
+      "symbol": {
+       "type": "CIMSymbolReference",
+       "symbol": {
+        "type": "CIMLineSymbol",
+        "symbolLayers": [
+         {
+          "type": "CIMSolidStroke",
+          "enable": true,
+          "width": 1.5,
+          "color": {
+           "type": "CIMRGBColor",
+           "values": [
+            0,
+            0,
+            255,
+            100
+           ]
+          },
+          "effects": [
+           {
+            "type": "CIMGeometricEffectDashes",
+            "dashTemplate": [
+             6,
+             4.5
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      }
+     },
+     {
+      "type": "CIMClassBreak",
+      "upperBound": 20,
+      "symbol": {
+       "type": "CIMSymbolReference",
+       "symbol": {
+        "type": "CIMLineSymbol",
+        "symbolLayers": [
+         {
+          "type": "CIMSolidStroke",
+          "enable": true,
+          "width": 1.5,
+          "color": {
+           "type": "CIMRGBColor",
+           "values": [
+            255,
+            0,
+            0,
+            100
+           ]
+          },
+          "effects": [
+           {
+            "type": "CIMGeometricEffectDashes",
+            "dashTemplate": [
+             6,
+             4.5
+            ]
+           }
+          ]
+         }
+        ]
+       }
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

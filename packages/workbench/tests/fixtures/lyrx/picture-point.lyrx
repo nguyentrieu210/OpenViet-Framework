@@ -1,0 +1,32 @@
+{
+ "type": "CIMLayerDocument",
+ "version": "3.3.0",
+ "build": 52636,
+ "layers": [
+  "CIMPATH=map/thua_dat.json"
+ ],
+ "layerDefinitions": [
+  {
+   "type": "CIMFeatureLayer",
+   "name": "Thửa đất",
+   "uRI": "CIMPATH=map/thua_dat.json",
+   "renderer": {
+    "type": "CIMSimpleRenderer",
+    "symbol": {
+     "type": "CIMSymbolReference",
+     "symbol": {
+      "type": "CIMPointSymbol",
+      "symbolLayers": [
+       {
+        "type": "CIMPictureMarker",
+        "enable": true,
+        "size": 12,
+        "url": "https://example.invalid/marker.png"
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

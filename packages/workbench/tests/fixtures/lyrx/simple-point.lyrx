@@ -1,0 +1,86 @@
+{
+ "type": "CIMLayerDocument",
+ "version": "3.3.0",
+ "build": 52636,
+ "layers": [
+  "CIMPATH=map/thua_dat.json"
+ ],
+ "layerDefinitions": [
+  {
+   "type": "CIMFeatureLayer",
+   "name": "Thửa đất",
+   "uRI": "CIMPATH=map/thua_dat.json",
+   "renderer": {
+    "type": "CIMSimpleRenderer",
+    "symbol": {
+     "type": "CIMSymbolReference",
+     "symbol": {
+      "type": "CIMPointSymbol",
+      "symbolLayers": [
+       {
+        "type": "CIMVectorMarker",
+        "enable": true,
+        "size": 9,
+        "frame": {
+         "xmin": -5,
+         "ymin": -5,
+         "xmax": 5,
+         "ymax": 5
+        },
+        "markerGraphics": [
+         {
+          "type": "CIMMarkerGraphic",
+          "geometry": {
+           "rings": [
+            [
+             [
+              -5,
+              -5
+             ],
+             [
+              -5,
+              5
+             ],
+             [
+              5,
+              5
+             ],
+             [
+              5,
+              -5
+             ],
+             [
+              -5,
+              -5
+             ]
+            ]
+           ]
+          },
+          "symbol": {
+           "type": "CIMPolygonSymbol",
+           "symbolLayers": [
+            {
+             "type": "CIMSolidFill",
+             "enable": true,
+             "color": {
+              "type": "CIMRGBColor",
+              "values": [
+               255,
+               0,
+               0,
+               50
+              ]
+             }
+            }
+           ]
+          }
+         }
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}
