@@ -35,8 +35,39 @@ export type Marker = {
   role: 'control' | 'check';
   xyz: [number, number, number];
   observations: [number, number, number][];
+  /** Survey one-sigma in metres, from the table's optional σ column. */
+  sigma?: number;
 };
-export type Reference = { mode: 'relative' | 'gps' | 'gcp'; epsg: number; height: string; focal: number };
+export type Reference = {
+  mode: 'relative' | 'gps' | 'gcp';
+  epsg: number;
+  height: string;
+  focal: number;
+  /** Height kind of the marker set; absent in projects saved before it existed. */
+  heightKind?: 'ellipsoidal' | 'orthometric';
+};
+export const utmEpsg = (epsg: number) =>
+  Number.isInteger(epsg) && [326, 327].includes(Math.floor(epsg / 100)) && epsg % 100 >= 1 && epsg % 100 <= 60;
+/** Marker CRS: WGS 84 or VN-2000 geographic (lon, lat), a VN-2000 zone or WGS 84 / UTM. */
+export function gcpCrs(epsg: number): 'geographic' | 'projected' | undefined {
+  if (!Number.isInteger(epsg)) return;
+  if (epsg === 4326 || epsg === 4756) return 'geographic';
+  const vn2000 = epsg === 3405 || epsg === 3406 || (epsg >= 5896 && epsg <= 5899) || (epsg >= 9205 && epsg <= 9218);
+  if (vn2000 || utmEpsg(epsg)) return 'projected';
+}
+/** The browser similarity fit works in WGS 84 / UTM metres only. */
+export function similarityCrs(epsg: number, height: string) {
+  if (utmEpsg(epsg) && height.trim()) return;
+  throw Error(
+    gcpCrs(epsg) && !utmEpsg(epsg)
+      ? `EPSG:${epsg} chỉ dùng cho bước “Tối ưu camera” trên Flycam desktop. Căn chỉnh trên trình duyệt cần WGS84/UTM.`
+      : 'Chọn WGS84/UTM và khai báo hệ cao.',
+  );
+}
+export const validReference = (r: Reference) =>
+  ['relative', 'gps', 'gcp'].includes(r?.mode) &&
+  typeof r.height === 'string' &&
+  (r.heightKind === undefined || ['ellipsoidal', 'orthometric'].includes(r.heightKind));
 export function checkMarkers(marks: Marker[], count: number) {
   const ids = new Set<string>();
   for (const m of marks) {
@@ -47,7 +78,8 @@ export function checkMarkers(marks: Marker[], count: number) {
       !Array.isArray(m.xyz) ||
       m.xyz.length !== 3 ||
       !m.xyz.every(Number.isFinite) ||
-      !Array.isArray(m.observations)
+      !Array.isArray(m.observations) ||
+      (m.sigma !== undefined && !(m.sigma >= 0.001 && m.sigma <= 100))
     )
       throw Error('Kiểm tra tên, vai trò, tọa độ và mã mốc trùng.');
     ids.add(m.id);
@@ -65,16 +97,66 @@ export function checkMarkers(marks: Marker[], count: number) {
     }
   }
 }
-export function parseMarks(text: string) {
-  const rows = text
-    .trim()
+const columns: Record<string, string> = {
+  id: 'id',
+  role: 'role',
+  x: 'x',
+  e: 'x',
+  lon: 'x',
+  y: 'y',
+  n: 'y',
+  lat: 'y',
+  z: 'z',
+  h: 'z',
+  sigma: 'sigma',
+  σ: 'sigma',
+};
+/** GCP table in the marker CRS `epsg`: comma, semicolon or tab rows. A header row
+ * (it has an `id` column) names the columns in any order; without one the order is
+ * id,role,x,y,z[,σ]. Geographic x is longitude. Errors name the line. */
+export function parseMarks(text: string, epsg = 32648) {
+  const crs = gcpCrs(epsg);
+  if (!crs) throw Error('Hệ tọa độ mốc phải là 4326, 4756, múi VN-2000 hoặc WGS84/UTM.');
+  const lines = text
     .split(/\r?\n/)
-    .map((s) => s.split(/[,;\t]/).map((v) => v.trim()));
-  if (rows[0]?.join(',').toLowerCase() === 'id,role,x,y,z') rows.shift();
-  const result = rows.map((row) => {
-    const [id, role, x, y, z] = row;
-    if (row.length !== 5 || row.some((v) => !v)) throw Error('Mỗi hàng cần đủ id,role,x,y,z.');
-    return { id, role: role.toLowerCase(), xyz: [+x, +y, +z], observations: [] } as Marker;
+    .map((s, i) => ({ s, line: i + 1 }))
+    .filter((r) => r.s.trim());
+  if (!lines.length) throw Error('Chưa có mốc.');
+  const sep = lines[0].s.includes('\t') ? '\t' : lines[0].s.includes(';') ? ';' : ',';
+  const split = (s: string) => s.split(sep).map((v) => v.trim());
+  // Semicolon and tab tables may use a decimal comma.
+  const num = (v = '') => (v ? Number(sep === ',' ? v : v.replace(',', '.')) : NaN);
+  let at: Record<string, number> = { id: 0, role: 1, x: 2, y: 3, z: 4, sigma: 5 };
+  const head = split(lines[0].s).map((v) => columns[v.toLowerCase()]);
+  const headed = head.includes('id');
+  if (headed) {
+    at = {};
+    const { line } = lines.shift()!;
+    head.forEach((k, i) => {
+      if (k && k in at) throw Error(`Cột ${k} lặp lại ở dòng ${line}.`);
+      if (k) at[k] = i;
+    });
+    const missing = ['role', 'x', 'y', 'z'].filter((k) => !(k in at));
+    if (missing.length) throw Error(`Thiếu cột ${missing.join(', ')} ở dòng ${line}.`);
+  }
+  const ids = new Set<string>();
+  const result = lines.map(({ s, line }) => {
+    const row = split(s);
+    const fail = (why: string) => Error(`Lỗi ở dòng ${line}: ${why}`);
+    if (!headed && (row.length < 5 || row.length > 6))
+      throw fail('cần id,role,x,y,z và σ (tùy chọn).');
+    const cell = (k: string) => (k in at ? row[at[k]] : undefined);
+    const [id = '', role = ''] = [cell('id'), cell('role')?.toLowerCase()];
+    const xyz: Marker['xyz'] = [num(cell('x')), num(cell('y')), num(cell('z'))];
+    const sigma = cell('sigma') ? num(cell('sigma')) : undefined;
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id) || ids.has(id)) throw fail('mã mốc trống, sai ký tự hoặc trùng.');
+    if (role !== 'control' && role !== 'check') throw fail('vai trò là control hoặc check.');
+    if (!xyz.every(Number.isFinite)) throw fail('tọa độ phải là số.');
+    if (crs === 'geographic' && (Math.abs(xyz[0]) > 180 || Math.abs(xyz[1]) > 90))
+      throw fail('kinh độ hoặc vĩ độ ngoài phạm vi; cột x/lon là kinh độ.');
+    if (sigma !== undefined && !(sigma >= 0.001 && sigma <= 100)) throw fail('σ phải từ 0,001 đến 100 m.');
+    ids.add(id);
+    return { id, role, xyz, observations: [], ...(sigma === undefined ? {} : { sigma }) } as Marker;
   });
   if (!result.length) throw Error('Chưa có mốc.');
   checkMarkers(result, 0);
