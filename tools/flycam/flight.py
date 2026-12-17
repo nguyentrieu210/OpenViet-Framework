@@ -14,14 +14,49 @@ import time
 import math
 import numpy as np
 import cv2
-from alignment import align, locate, convert
-from products import process
 from profiles import settings, space
 from accelerator import select, AccelerationError
 
 
 def progress(label, percent):
     print(json.dumps(dict(label=label, percent=percent)), flush=True)
+
+
+# Progress label prefixes that open a report stage (report.json "stages", SPEC 116).
+STAGES = (
+    ("Xác minh", "inspect"),
+    ("Đọc ảnh", "decode"),
+    ("Tìm đặc trưng", "features"),
+    ("Ghép cặp", "matching"),
+    ("Căn ảnh", "align"),
+    ("Tiếp tục", "resume"),
+    ("Định vị", "georef"),
+    ("Chiều sâu", "dense"),
+    ("Lập chỉ mục", "binning"),
+    ("Bề mặt", "surface"),
+    ("Kiểm tra toàn vẹn", "finalize"),
+)
+
+
+class Stages(list):
+    """Progress callback that times stages by label; the first starts with the run and the
+    last stays open until close()."""
+
+    def __init__(self, start):
+        super().__init__()
+        self.opened = start
+
+    def __call__(self, label, percent):
+        name = next((n for p, n in STAGES if label.startswith(p)), None)
+        if name and (not self or self[-1]["name"] != name):
+            self.close(time.monotonic())
+            self.append(dict(name=name, seconds=0.0))
+        progress(label, percent)
+
+    def close(self, now):
+        if self:
+            self[-1]["seconds"] = round(now - self.opened, 2)
+            self.opened = now
 
 
 def digest(path):
@@ -134,15 +169,16 @@ def cache_lock(work):
 
 def run(root, job=None, cache_dir=None, sources=None, phase="auto"):
     start = time.monotonic()
+    step = Stages(start)
     try:
-        return _run(root, job, cache_dir, sources, phase, start, False)
+        return _run(root, job, cache_dir, sources, phase, start, False, step)
     except AccelerationError:
         progress("GPU gặp lỗi, thử lại bằng CPU", 1)
-        return _run(root, job, cache_dir, sources, phase, start, True)
+        return _run(root, job, cache_dir, sources, phase, start, True, step)
 
 
-def _run(root, job, cache_dir, sources, phase, start, retry):
-    progress("Xác minh ảnh nguồn", 2)
+def _run(root, job, cache_dir, sources, phase, start, retry, step):
+    step("Xác minh ảnh nguồn", 2)
     p, total, source_hash = inspect(root, sources)
     job = job or str(uuid.uuid4())
     if str(uuid.UUID(job)) != job:
@@ -163,20 +199,25 @@ def _run(root, job, cache_dir, sources, phase, start, retry):
         raise ValueError("Bước xử lý không hợp lệ.")
     cfg = settings(options)
     cfg["phase"] = phase
+    # OpenMP reads OMP_NUM_THREADS once, when pycolmap loads just below (first run of the process).
+    os.environ["OMP_NUM_THREADS"] = str(cfg["threads"])
+    from alignment import align, locate, convert
+    from products import process
+
     hw = cfg["acceleration"] = select(options.get("accelerator", "auto"), retry)
     if hw["reason"]:
-        progress(hw["reason"], 4)
+        step(hw["reason"], 4)
     cv2.setNumThreads(cfg["threads"])
+    # Threads follow free RAM, so they stay out of the key; 6 and 7 mark EXIF focal and GPS pairing.
     key = hashlib.sha256(
         json.dumps(
             [
-                4 if hw["backend"] == "cpu" else [5, hw["backend"]],
+                6 if hw["backend"] == "cpu" else [7, hw["backend"]],
                 [f["sha256"] for f in p["photos"]],
                 p["ref"]["focal"],
                 cfg["side"],
                 cfg["pairs"],
                 cfg["mode"],
-                cfg["threads"],
             ]
         ).encode()
     ).hexdigest()
@@ -194,13 +235,13 @@ def _run(root, job, cache_dir, sources, phase, start, retry):
         space(work, reserve if resumed and align_only else max(reserve, total * 2))
         if resumed:
             hw["device"] = model.get("device", "CPU")
-            progress("Tiếp tục từ mô hình đã xác minh", 38)
+            step("Tiếp tục từ mô hình đã xác minh", 38)
 
         else:
             with tempfile.TemporaryDirectory(dir=work) as temp:
                 stage = Path(temp) / "stage"
                 stage.mkdir()
-                model = align(p, root, stage, cfg, progress, sources)
+                model = align(p, root, stage, cfg, step, sources)
                 model["device"] = hw["device"]
                 if model_dir.exists():
                     shutil.rmtree(model_dir)
@@ -215,8 +256,9 @@ def _run(root, job, cache_dir, sources, phase, start, retry):
                 )
         if not math.isfinite(model["error"]) or model["error"] < 0:
             raise ValueError("Không xác định được sai số chiếu lại. Kiểm tra độ phủ.")
+        cfg.update(focalSource=model.get("focalSource"), pairing=model.get("pairing"))
         views = model["views"]
-        progress("Định vị và kiểm tra độc lập", 43)
+        step("Định vị và kiểm tra độc lập", 43)
         fit = locate(p, views, model_dir)
         failed = fit.get("passed") is False
         if failed:
@@ -240,6 +282,7 @@ def _run(root, job, cache_dir, sources, phase, start, retry):
             total=len(p["photos"]),
             unregistered=[i for i in range(len(p["photos"])) if i not in used],
             ties=model["ties"],
+            pairs=model.get("pairs"),
             error=model["error"],
             resumed=resumed,
             cameras=[
@@ -291,7 +334,7 @@ def _run(root, job, cache_dir, sources, phase, start, retry):
                         model_dir,
                         dest,
                         cfg,
-                        progress,
+                        step,
                         report,
                         Path(scratch),
                     )
@@ -299,11 +342,14 @@ def _run(root, job, cache_dir, sources, phase, start, retry):
                     report["warnings"].append(
                         "DTM ước tính từ bề mặt nhìn thấy, không đo được đất dưới tán kín."
                     )
-            progress("Kiểm tra toàn vẹn và đóng kết quả", 97)
+            step("Kiểm tra toàn vẹn và đóng kết quả", 97)
             if inspect(root, sources)[2] != source_hash:
                 raise ValueError("Dự án đã thay đổi khi xử lý.")
             report["files"] = {f.name: digest(f) for f in dest.iterdir()}
-            report["seconds"] = round(time.monotonic() - start, 2)
+            now = time.monotonic()
+            step.close(now)
+            report["stages"] = list(step)
+            report["seconds"] = round(now - start, 2)
             write(dest / "report.json", report)
             dest.rename(final)
         progress("Điểm kiểm không đạt" if failed else "Đã hoàn tất", 100)

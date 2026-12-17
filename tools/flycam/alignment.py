@@ -1,6 +1,7 @@
 """Local COLMAP provider, coordinate conversion and the OpenVietGIS kernel boundary."""
 
 import json, os, subprocess, math
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
@@ -33,6 +34,12 @@ def kernel(payload, cwd):
 
 def camera_image(file):
     """Read the primary JPEG frame even in an MPF container."""
+    return read_photo(file)[0]
+
+
+def read_photo(file, side=0):
+    """camera_image plus the upright full size and the EXIF FocalLengthIn35mmFilm (0 when
+    absent). With side, JPEG DCT scaling decodes only what a side-px thumbnail needs."""
     with file.open("rb") as stream:
         if stream.read(2) != bytes((255, 216)):
             raise ValueError("Tệp không có đầu JPEG.")
@@ -40,7 +47,14 @@ def camera_image(file):
         with Image.open(file) as im:
             if im.format in ("JPEG", "MPO"):
                 im.seek(0)
-                return ImageOps.exif_transpose(im).convert("RGB")
+                exif = im.getexif()
+                full = im.size[::-1] if exif.get(0x0112) in (5, 6, 7, 8) else im.size
+                f35 = exif.get_ifd(0x8769).get(0xA405) or 0
+                k = side / max(im.size)
+                # The 1/2, 1/4, 1/8 scales keep the pixel grid exact only when they divide the size.
+                if 0 < k < 1 and im.size[0] % 8 == 0 == im.size[1] % 8:
+                    im.draft("RGB", (math.ceil(im.size[0] * k), math.ceil(im.size[1] * k)))
+                return ImageOps.exif_transpose(im).convert("RGB"), full, float(f35)
     except (OSError, SyntaxError, ValueError, TypeError, KeyError, IndexError):
         pass
     # Some camera metadata cannot be parsed by the first decoder. Read bytes
@@ -51,7 +65,8 @@ def camera_image(file):
         raise ValueError("Lỗi giải mã JPEG.") from error
     if mat is None:
         raise ValueError("Lỗi giải mã JPEG.")
-    return Image.fromarray(cv2.cvtColor(mat, cv2.COLOR_BGR2RGB))
+    img = Image.fromarray(cv2.cvtColor(mat, cv2.COLOR_BGR2RGB))
+    return img, img.size, 0.0
 
 
 def align(project, source, work, profile, progress, sources=None):
@@ -62,32 +77,43 @@ def align(project, source, work, profile, progress, sources=None):
     size = None
     broken = duplicates = 0
     seen = set()
+    todo = []
     for i, photo in enumerate(project["photos"]):
         if photo["sha256"] in seen:
             duplicates += 1
             continue
         seen.add(photo["sha256"])
+        todo.append(i)
+
+    def load(i):
+        file = Path(sources[i]) if sources is not None else source / "images" / f"{i}.jpg"
         try:
-            file = (
-                Path(sources[i])
-                if sources is not None
-                else source / "images" / f"{i}.jpg"
-            )
+            img, full, f35 = read_photo(file, profile["side"])
+        except (OSError, ValueError):
+            return None
+        img.thumbnail((profile["side"], profile["side"]), Image.Resampling.LANCZOS)
+        img.save(images / f"{i:09d}.jpg", quality=97)
+        return img.size, full, f35
+
+    focal35 = []
+    progress(f"Đọc ảnh 0/{len(project['photos'])}", 3)
+    # Pillow decodes, resizes and encodes outside the GIL; map keeps the photo order.
+    with ThreadPoolExecutor(profile["threads"]) as pool:
+        for i, done in zip(todo, pool.map(load, todo)):
             progress(
                 f"Đọc ảnh {i + 1}/{len(project['photos'])}",
                 3 + int(8 * i / len(project["photos"])),
             )
-            img = camera_image(file)
-        except (OSError, ValueError):
-            broken += 1
-            continue
-        if size and size != img.size:
-            raise ValueError("Tách các ảnh khác kích thước thành nhóm cùng camera.")
-        size = img.size
-        img.thumbnail((profile["side"], profile["side"]), Image.Resampling.LANCZOS)
-        w, h = img.size
-        img.save(images / f"{i:09d}.jpg", quality=97)
-        unique.add(photo["sha256"])
+            if done is None:
+                broken += 1
+                continue
+            (w, h), full, f35 = done
+            if size and size != full:
+                raise ValueError("Tách các ảnh khác kích thước thành nhóm cùng camera.")
+            size = full
+            if f35 > 0:
+                focal35.append(f35)
+            unique.add(project["photos"][i]["sha256"])
     if not unique and broken:
         raise ValueError(
             f"Không giải mã được {broken} ảnh. Kiểm tra tệp JPEG gốc và quyền đọc thư mục ảnh."
@@ -103,12 +129,17 @@ def align(project, source, work, profile, progress, sources=None):
     db = str(work / "matches.db")
     focal = project["ref"]["focal"]
     reader = pc.ImageReaderOptions()
+    source_of_focal = "user" if focal else "estimated"
     if focal:
         if not (0.1 * size[0] < focal < 20 * size[0]):
             raise ValueError("Tiêu cự pixel không phù hợp.")
         reader.camera_params = ",".join(
             map(str, [focal * scale[0], focal * scale[1], w / 2, h / 2])
         )
+    elif focal35:
+        # The re-encoded copies carry no EXIF, so pass the 35 mm prior as the SIMPLE_RADIAL start.
+        reader.camera_params = f"{exif_focal(np.median(focal35), w, h)},{w / 2},{h / 2},0"
+        source_of_focal = "exif"
     options = pc.FeatureExtractionOptions()
     options.num_threads = threads
     options.max_image_size = profile["side"]
@@ -120,7 +151,9 @@ def align(project, source, work, profile, progress, sources=None):
         progress("Tìm đặc trưng · " + hardware.get("extraction", "CPU"), 12)
         if backend == "cuda":
             params = (
-                ["--ImageReader.camera_params", reader.camera_params] if focal else []
+                ["--ImageReader.camera_params", reader.camera_params]
+                if reader.camera_params
+                else []
             )
             cuda_run(
                 "feature_extractor",
@@ -149,6 +182,7 @@ def align(project, source, work, profile, progress, sources=None):
                 device=pc.Device.cpu,
             )
         progress("Ghép cặp ảnh · " + hardware.get("matching", "CPU"), 23)
+        pairing = profile["pairs"]
         if backend in ("cuda", "hybrid"):
             cuda_run(
                 "sequential_matcher"
@@ -163,7 +197,25 @@ def align(project, source, work, profile, progress, sources=None):
             matching = pc.FeatureMatchingOptions()
             matching.num_threads = threads
             matching.use_gpu = False
-            if profile["pairs"] == "sequence":
+            if pairing == "sequence" and gps_priors(project, db):
+                pairing = "gps"
+                # k = 10 nearest on the ground, then the 2 next photos (pairs already matched are skipped).
+                near = pc.SpatialPairingOptions(
+                    max_num_neighbors=10, min_num_neighbors=10, ignore_z=True
+                )
+                near.num_threads = threads
+                pc.match_spatial(
+                    db, matching_options=matching, pairing_options=near, device=pc.Device.cpu
+                )
+                pairs = pc.SequentialPairingOptions(overlap=2, quadratic_overlap=False)
+                pairs.num_threads = threads
+                pc.match_sequential(
+                    db,
+                    matching_options=matching,
+                    pairing_options=pairs,
+                    device=pc.Device.cpu,
+                )
+            elif pairing == "sequence":
                 pairs = pc.SequentialPairingOptions()
                 pairs.num_threads = threads
                 pc.match_sequential(
@@ -178,6 +230,8 @@ def align(project, source, work, profile, progress, sources=None):
         if backend == "cpu":
             raise
         raise AccelerationError() from exc
+    with pc.Database.open(db) as conn:
+        matched = conn.num_matched_image_pairs()
     progress("Căn ảnh và bình sai", 35)
     opts = pc.IncrementalPipelineOptions()
     opts.random_seed = 42
@@ -236,7 +290,41 @@ def align(project, source, work, profile, progress, sources=None):
         ties=len(xyz),
         error=model.compute_mean_reprojection_error(),
         colmap=pc.__version__,
+        focalSource=source_of_focal,
+        pairing=pairing,
+        pairs=matched,
     )
+
+
+def exif_focal(f35, w, h):
+    """FocalLengthIn35mmFilm to pixels by the diagonal (43.27 mm for a 36 x 24 mm frame)."""
+    return f35 * math.hypot(w, h) / 43.27
+
+
+def gps_priors(project, db):
+    """Store UTM photo positions as pose priors when at least 80% of photos have GPS."""
+    def lonlat(photo):
+        try:
+            x, y = float(photo["position"]["longitude"]), float(photo["position"]["latitude"])
+        except (TypeError, KeyError, ValueError):
+            return None
+        return (x, y) if abs(x) <= 180 and -80 <= y <= 84 else None
+
+    fixes = {i: q for i, p in enumerate(project["photos"]) if (q := lonlat(p))}
+    # Distinct fixes, so a receiver stuck on one position keeps the sequence pairs.
+    if len(set(fixes.values())) < 0.8 * len(project["photos"]):
+        return False
+    lon, lat = next(iter(fixes.values()))
+    epsg = (32600 if lat >= 0 else 32700) + min(60, int((lon + 180) // 6) + 1)
+    e, n = transform(4326, epsg, [q[0] for q in fixes.values()], [q[1] for q in fixes.values()])
+    where = {i: (e[k], n[k]) for k, i in enumerate(fixes)}
+    with pc.Database.open(db) as conn:
+        for image in conn.read_all_images():
+            i = int(Path(image.name).stem)
+            if i in where:
+                prior = pc.PosePrior(np.array([*where[i], 0.0]), pc.PosePriorCoordinateSystem.CARTESIAN)
+                conn.write_pose_prior(image.image_id, prior)
+    return True
 
 
 def matrix(v):
@@ -271,7 +359,14 @@ def locate(project, views, work):
         e, n = transform(4326, epsg, [q[1] for q in fixes], [q[2] for q in fixes])
         gps = [[q[0], [e[k], n[k], q[3]]] for k, q in enumerate(fixes)]
         fit = kernel(dict(views=views, gps=gps), work)
-        return dict(mode=mode, epsg=epsg, height="EXIF · chưa xác minh hệ cao", **fit)
+        delta = convert([views[j]["c"] for j, _ in gps], fit) - [p for _, p in gps]
+        cameras = [
+            dict(index=views[j]["i"], **dict(zip(("dx", "dy", "dz"), d.round(4).tolist())))
+            for (j, _), d in zip(gps, delta)
+        ]
+        return dict(
+            mode=mode, epsg=epsg, height="EXIF · chưa xác minh hệ cao", cameras=cameras, **fit
+        )
     epsg = ref["epsg"]
     if (
         mode != "gcp"
@@ -304,7 +399,32 @@ def locate(project, views, work):
     if not marks:
         raise ValueError("Cần mốc khống chế và điểm kiểm.")
     fit = kernel(dict(views=views, marks=marks), work)
-    return dict(mode=mode, epsg=epsg, height=ref["height"], sampled=sampled, **fit)
+    markers = []
+    for m in marks:
+        d = convert(intersect(m["observations"], views), fit) - m["xyz"]
+        markers.append(
+            dict(
+                id=m["id"],
+                role=m["role"],
+                **dict(zip(("dx", "dy", "dz"), d.round(4).tolist())),
+                rays=len(m["observations"]),
+            )
+        )
+    return dict(
+        mode=mode, epsg=epsg, height=ref["height"], sampled=sampled, markers=markers, **fit
+    )
+
+
+def intersect(obs, views):
+    """Least-squares point nearest to the mark's rays; the kernel refines the same rays."""
+    a, b = np.zeros((3, 3)), np.zeros(3)
+    for j, u, v in obs:
+        fx, fy, cx, cy = views[j]["k"]
+        d = np.array(views[j]["r"]).T @ [(u - cx) / fx, (v - cy) / fy, 1.0]
+        p = np.eye(3) - np.outer(d, d) / (d @ d)
+        a += p
+        b += p @ views[j]["c"]
+    return np.linalg.solve(a, b)
 
 
 def convert(points, fit):
