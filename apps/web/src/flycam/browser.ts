@@ -20,6 +20,7 @@ import type { Result, Run } from './results';
 import type { Progress } from './desktop';
 import { calibrate, locate } from './georef';
 import { surface, call, type Shrunk } from './surface';
+import type { Retiff } from './ortho.worker';
 
 type Pair = [number, number];
 type Notify = (progress: Progress) => void;
@@ -423,6 +424,16 @@ export async function processBrowser(
       if (!dense?.cloud) throw Error('Thiếu tệp điểm dày đã lưu.');
       run.files.set('cloud.ply', dense.cloud);
     }
+    const png = run.files.get('ortho.png');
+    if (run.webOrtho && !run.files.has('ortho.tif') && png && run.report.orthoGrid) {
+      const worker = new Worker(new URL('./ortho.worker.ts', import.meta.url), { type: 'module' });
+      try {
+        const retiff: Retiff = { kind: 'retiff', png, grid: run.report.orthoGrid, epsg: run.report.fit.epsg! };
+        run.files.set('ortho.tif', (await call<{ tif: File }>(worker, retiff, signal)).tif);
+      } finally {
+        worker.terminate();
+      }
+    }
     return { model: existing, run };
   }
   const model = existing ?? (await align(photos, params, signal, notify, job, lap));
@@ -548,6 +559,8 @@ export async function processBrowser(
   const outputs = new Map(files);
   outputs.delete('sparse.zip');
   if (report.dense) outputs.delete('cloud.ply');
+  // SPEC 116 FR-1166: ortho.tif holds the ortho.png pixels; reopening rebuilds it.
+  if (run.webOrtho && report.orthoGrid) outputs.delete('ortho.tif');
   await writePart(
     job,
     'result',

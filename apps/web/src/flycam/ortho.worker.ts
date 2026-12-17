@@ -45,8 +45,9 @@ export type Raster = {
   name: string;
   values: Float32Array | Uint8ClampedArray<ArrayBuffer>;
 };
+export type Retiff = { kind: 'retiff'; png: Blob; grid: Grid; epsg: number };
 const T = 256;
-const post = self.postMessage.bind(self) as (v: unknown, t?: Transferable[]) => void;
+const post =self.postMessage.bind(self) as (v: unknown, t?: Transferable[]) => void;
 
 async function shrink({ file, side }: { file: Blob; side: number }) {
   const image = await createImageBitmap(file);
@@ -206,9 +207,26 @@ async function raster({ grid, epsg, name, values }: Raster) {
   return { png, tif: tiff(grid, epsg, values, name + '.tif'), low, high, valid };
 }
 
-self.onmessage = async ({ data }: MessageEvent<Band | Decode | Raster | { kind: 'shrink'; file: Blob; side: number }>) => {
+// Saved results keep ortho.png only. Its pixels are opaque or fully transparent black, so
+// they survive the premultiplied canvas exactly and the GeoTIFF comes back byte for byte.
+async function retiff({ png, grid, epsg }: Retiff) {
+  const bitmap = await createImageBitmap(png, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  try {
+    if (bitmap.width !== grid.width || bitmap.height !== grid.height) throw Error('Ortho đã lưu không khớp lưới.');
+    const ctx = new OffscreenCanvas(grid.width, grid.height).getContext('2d')!;
+    ctx.drawImage(bitmap, 0, 0);
+    return { tif: tiff(grid, epsg, ctx.getImageData(0, 0, grid.width, grid.height).data, 'ortho.tif') };
+  } finally {
+    bitmap.close();
+  }
+}
+
+self.onmessage = async ({
+  data,
+}: MessageEvent<Band | Decode | Raster | Retiff | { kind: 'shrink'; file: Blob; side: number }>) => {
   try {
     if (data.kind === 'shrink') post(await shrink(data));
+    else if (data.kind === 'retiff') post(await retiff(data));
     else if (data.kind === 'raster') post(await raster(data));
     else if (data.kind === 'decode') post(await decode(data));
     else await band(data);
