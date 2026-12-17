@@ -82,6 +82,8 @@ export function gisFixture() {
       return out({ permissions: state.readOnly ? ['project.read'] : ['project.read', 'project.edit'] });
     }
     // SPEC 085 edit leases: one token per feature for 45 s; another token gets FEATURE_LOCKED.
+    // service-workspaces.mjs passes no request body; the server answers that with 422.
+    if (path.startsWith(projectPath + '/collaboration/edit-locks') && method !== 'GET' && !payload) return out({}, 422);
     if (path === projectPath + '/collaboration/edit-locks') {
       if (method === 'GET') return out({ items: [...locks].map(([feature_id, l]) => ({ source_id: l.source, feature_id,
         actor_id: l.actor, actor_name: l.name, expires_at: l.expires })) });
