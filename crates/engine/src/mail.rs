@@ -156,6 +156,12 @@ impl MailSender for SmtpMailSender {
         Ok(())
     }
 }
+fn smtp_root(path: String) -> Result<Certificate> {
+    let pem = std::fs::read(path)
+        .map_err(|_| EngineError::BadRequest("cannot read OVF_SMTP_CA_FILE".into()))?;
+    Certificate::from_pem(&pem)
+        .map_err(|_| EngineError::BadRequest("invalid OVF_SMTP_CA_FILE".into()))
+}
 pub fn mailer_from_env() -> Result<Arc<dyn MailSender>> {
     let value = |key: &str| env::var(key).ok().filter(|v| !v.is_empty());
     let Some(host) = value("OVF_SMTP_HOST") else {
@@ -185,12 +191,7 @@ pub fn mailer_from_env() -> Result<Arc<dyn MailSender>> {
         .unwrap_or(default_port);
     let from = value("OVF_SMTP_FROM")
         .ok_or_else(|| EngineError::BadRequest("OVF_SMTP_FROM is required".into()))?;
-    let root = value("OVF_SMTP_CA_FILE").map(|path| {
-        let pem = std::fs::read(path)
-            .map_err(|_| EngineError::BadRequest("cannot read OVF_SMTP_CA_FILE".into()))?;
-        Certificate::from_pem(&pem)
-            .map_err(|_| EngineError::BadRequest("invalid OVF_SMTP_CA_FILE".into()))
-    }).transpose()?;
+    let root = value("OVF_SMTP_CA_FILE").map(smtp_root).transpose()?;
     Ok(Arc::new(SmtpMailSender::with_root(SmtpConfig {
         host,
         port,
@@ -276,5 +277,25 @@ mod tests {
         let mut bad = input;
         bad.subject = "Title\r\nBcc: attacker@example.invalid".into();
         assert!(sender.message(bad).is_err());
+    }
+
+    #[test]
+    fn smtp_ca_file_must_be_a_readable_pem_and_never_relaxes_tls() {
+        let dir = env!("CARGO_MANIFEST_DIR");
+        let ca = || smtp_root(format!("{dir}/tests/fixtures/smtp-test-ca.pem"));
+        assert!(smtp_root(format!("{dir}/tests/fixtures/missing-ca.pem")).is_err());
+        assert!(smtp_root(format!("{dir}/Cargo.toml")).is_err());
+        let config = |mode: &str| SmtpConfig {
+            host: "smtp.example.invalid".into(),
+            port: 587,
+            mode: mode.into(),
+            from: "sender@example.invalid".into(),
+            username: None,
+            password: None,
+        };
+        for mode in ["starttls", "tls"] {
+            assert!(SmtpMailSender::with_root(config(mode), Some(ca().unwrap())).is_ok());
+        }
+        assert!(SmtpMailSender::with_root(config("plain"), Some(ca().unwrap())).is_err());
     }
 }
