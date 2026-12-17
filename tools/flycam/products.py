@@ -121,8 +121,9 @@ def stereo(a, b, work, sparse):
     )
     if valid.sum() < 100:
         return
-    points = xyz[valid].astype(float) @ (r1 @ ra) + a["c"]
-    return points, left[valid, ::-1]
+    # The float32 points of reprojectImageTo3D and their float64 rotation into the model:
+    # depth() rebuilds the old float64 points bit for bit, so DSM cells cannot move.
+    return xyz[valid], left[valid, ::-1], r1 @ ra
 
 
 def dense(views, work, progress):
@@ -146,8 +147,9 @@ def dense(views, work, progress):
 
     def build(pair):
         a, b = pair
-        # Older builds trust {a}-{b}.npz as absolute points: offset blocks never take that name.
-        path = cache / f"{a}-{b}.f32.npz"
+        # Older builds read {a}-{b}.npz as absolute points and {a}-{b}.f32.npz as offsets
+        # from the camera centre: rectified blocks never take those names.
+        path = cache / f"{a}-{b}.r32.npz"
         signature = path.with_suffix(".sha256")
         if path.is_file() and signature.is_file():
             # A partial or non-ASCII receipt invalidates just this pair.
@@ -162,16 +164,20 @@ def dense(views, work, progress):
         result = stereo(views[a], views[b], work, sparse)
         if result is None:
             return
-        # float32 offsets from the left camera centre: 15 instead of 27 bytes a point.
-        origin = np.asarray(views[a]["c"], float)
-        temp = cache / f"{a}-{b}.f32.next.npz"
+        # 15 instead of 27 bytes a point.
+        xyz, rgb, rotation = result
+        temp = cache / f"{a}-{b}.r32.next.npz"
         np.savez(
-            temp, xyz=(result[0] - origin).astype("<f4"), rgb=result[1], origin=origin
+            temp,
+            xyz=xyz,
+            rgb=rgb,
+            rotation=rotation,
+            origin=np.asarray(views[a]["c"], float),
         )
         temp.replace(path)
         with path.open("rb") as f:
             digest = hashlib.file_digest(f, "sha256").hexdigest()
-        receipt = cache / f"{a}-{b}.f32.next"
+        receipt = cache / f"{a}-{b}.r32.next"
         receipt.write_text(digest)
         receipt.replace(signature)
 
@@ -185,9 +191,9 @@ def dense(views, work, progress):
                 45 + int(25 * (seq + 1) / len(todo)),
             )
     paths = [
-        cache / f"{a}-{b}.f32.npz"
+        cache / f"{a}-{b}.r32.npz"
         for a, b in sorted(pairs)
-        if (cache / f"{a}-{b}.f32.npz").is_file()
+        if (cache / f"{a}-{b}.r32.npz").is_file()
     ]
     if not paths:
         raise ValueError(
@@ -197,8 +203,8 @@ def dense(views, work, progress):
 
 
 def depth(block):
-    """Absolute float64 points of a cached pair."""
-    return block["xyz"] + block["origin"]
+    """Absolute float64 points of a cached pair, by the same expression as before the cache."""
+    return block["xyz"].astype(float) @ block["rotation"] + block["origin"]
 
 
 def process(views, fit, work, dest, profile, progress, report, scratch):

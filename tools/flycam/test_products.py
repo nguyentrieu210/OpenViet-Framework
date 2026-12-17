@@ -27,39 +27,55 @@ class Packaging(unittest.TestCase):
 
 
 class DepthBlocks(unittest.TestCase):
-    def test_float32_offsets_and_old_cache(self):
+    def test_exact_points_and_old_caches(self):
         views = [
             {"i": i, "c": [500000.0 + 4 * i, 1200000.0, 80.0], "r": np.eye(3)}
             for i in range(3)
         ]
         rng = np.random.default_rng(1)
-        pts = np.array(views[0]["c"]) + rng.normal(0, 60, (1000, 3))
-        rgb = rng.integers(0, 255, (1000, 3), dtype=np.uint8)
+        n = 20000
+        # Rectified-camera points as reprojectImageTo3D gives them, and a rotation into the model.
+        cam = rng.normal(0, 60, (n, 3)).astype("f4")
+        rotation = np.linalg.qr(rng.normal(size=(3, 3)))[0]
+        rgb = rng.integers(0, 255, (n, 3), dtype=np.uint8)
+        points = cam.astype(float) @ rotation + views[0]["c"]
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch("products.stereo", return_value=(pts, rgb)) as stereo,
+            patch("products.stereo", return_value=(cam, rgb, rotation)) as stereo,
         ):
             work = Path(tmp)
             np.save(work / "sparse.npy", np.ones((3, 3)))
-            # A verified block of an older build, which reads xyz as absolute points.
+            # Verified blocks of older builds: absolute float64, then float32 camera offsets.
             cache = work / "depth"
             cache.mkdir()
-            np.savez(cache / "0-1.npz", xyz=pts[:5], rgb=rgb[:5])
-            legacy = (cache / "0-1.npz").read_bytes()
-            (cache / "0-1.sha256").write_text(hashlib.sha256(legacy).hexdigest())
+            legacy = {}
+            offsets = (points[:5] - views[0]["c"]).astype("f4")
+            for name, xyz in (("0-1", points[:5]), ("0-1.f32", offsets)):
+                np.savez(cache / f"{name}.npz", xyz=xyz, rgb=rgb[:5], origin=views[0]["c"])
+                legacy[name] = (cache / f"{name}.npz").read_bytes()
+                (cache / f"{name}.sha256").write_text(hashlib.sha256(legacy[name]).hexdigest())
             paths = dense(views, work, lambda *_: None)
             self.assertEqual(stereo.call_count, 3)
             self.assertEqual(
-                [p.name for p in paths], ["0-1.f32.npz", "0-2.f32.npz", "1-2.f32.npz"]
+                [p.name for p in paths], ["0-1.r32.npz", "0-2.r32.npz", "1-2.r32.npz"]
             )
-            # The older build still finds only its own block and receipt.
-            self.assertEqual((cache / "0-1.npz").read_bytes(), legacy)
-            self.assertFalse((cache / "0-2.npz").exists() or (cache / "1-2.npz").exists())
+            # Older builds still find only their own blocks and receipts.
+            for name, data in legacy.items():
+                self.assertEqual((cache / f"{name}.npz").read_bytes(), data)
+            for name in ("0-2", "1-2", "0-2.f32", "1-2.f32"):
+                self.assertFalse((cache / f"{name}.npz").exists())
             with np.load(paths[0]) as block:
                 self.assertEqual(block["xyz"].dtype, np.float32)
-                self.assertLess(np.abs(depth(block) - pts).max(), 1e-4)
+                got = depth(block)
                 self.assertTrue(np.array_equal(block["rgb"], rgb))
-            self.assertLessEqual(paths[0].stat().st_size, 15 * len(pts) + 1024)
+            self.assertLessEqual(paths[0].stat().st_size, 15 * n + 2048)
+            # Bit-equal to the float64 points, so a point 1 um inside a DSM cell stays in it.
+            self.assertTrue(np.array_equal(got, points))
+            edge = points[:, :2] - 1e-6
+            self.assertTrue((np.floor((got[:, :2] - edge) / 0.05) == 0).all())
+            # The float32 offsets of the previous cache moved some of these points a cell over.
+            offsets = (points - views[0]["c"]).astype("f4") + np.array(views[0]["c"])
+            self.assertTrue((np.floor((offsets[:, :2] - edge) / 0.05) != 0).any())
 
 
 class HoleFill(unittest.TestCase):
