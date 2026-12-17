@@ -32,9 +32,17 @@ test('COLLAB-04 · typed GIS change stops in standard form',async t=>{
   const cmd=page.getByLabel('Nhập lệnh AI');
   await cmd.fill('Sửa thuộc tính Tên thành Mốc Bắc');await cmd.press('Enter');
   await expect(page.getByText(/Mốc A → Mốc Bắc/)).toBeVisible();
+  // The preview names the layer, scope and pinned content revision before any draft opens.
+  await expect(page.getByText(/Điểm khảo sát · 1 đối tượng · a · phiên bản 0{11}/)).toBeVisible();
   await button('Mở bản nháp').click();
   const dlg=page.getByRole('dialog',{name:'Sửa thuộc tính'});
   await expect(dlg.getByLabel(/^Tên/)).toHaveValue('Mốc Bắc');
   await dlg.getByRole('button',{name:'Hủy',exact:true}).click();
+  await expect(dlg).toHaveCount(0);
+  // F5: the proposal lives only in memory, so a reload neither replays it nor reopens the draft.
+  await page.reload();
+  await expect(page.locator('.gis-layer')).toHaveCount(2);
+  await expect(page.getByText(/Mốc A → Mốc Bắc/)).toHaveCount(0);
+  await expect(dlg).toHaveCount(0);
   assert.deepEqual(leaks,[]);assert.equal(service.layers[0].items[0].attributes.name,'Mốc A');
 });

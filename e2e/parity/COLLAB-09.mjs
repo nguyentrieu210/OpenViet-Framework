@@ -37,6 +37,24 @@ test('COLLAB-09 · changed source on reconnect retains local batch without posti
   await expect(button('Tải bản nháp')).toBeVisible();
   assert.equal(attempts,0);
 });
+test('COLLAB-09 · edit access revoked offline holds the batch, no POST, stays on the online project',async t=>{
+  const {page,service,save,button}=await edit(t);
+  let attempts=0;
+  await page.route('**/changesets',r=>{attempts++;return r.abort()});
+  await page.context().setOffline(true);
+  await save.click();
+  await expect(button('Bỏ lô')).toBeVisible();
+  service.readOnly=true;
+  await page.context().setOffline(false);
+  await expect(page.getByText('Quyền dự án đã thay đổi')).toBeVisible({timeout:10000});
+  await expect(page.locator('.ovg-local-project')).toHaveCount(0);
+  await button('Thử lại').click();
+  await expect(page.locator('.ovg-online')).toHaveCount(1);
+  await expect(page.getByText(/Quyền chỉnh sửa đã thay đổi\. Chưa gửi/)).toBeVisible({timeout:10000});
+  await expect(button('Bỏ lô')).toBeVisible();
+  await expect(page.locator('.ovg-local-project')).toHaveCount(0);
+  assert.equal(attempts,0);
+});
 test('COLLAB-09 · failed storage transaction keeps the form without direct POST',async t=>{
   const {page,field,dlg,save}=await edit(t);
   let attempts=0;
